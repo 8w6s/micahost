@@ -1,8 +1,12 @@
 ---
 import Workspace from '../../components/Workspace.astro';
+import { dashboard } from '../../../server/accounts';
 
-export function getStaticPaths() {
-  return [undefined, 'dich-vu', 'don-hang', 'ho-tro'].map((section) => ({ params: { section } }));
-}
+export const prerender = false;
+const account = Astro.locals.account;
+if (!account) return Astro.redirect('/dang-nhap/', 303);
+if (account.role !== 'customer') return Astro.redirect(dashboard(account.role), 303);
+const section = Astro.params.section ?? '';
+if (!['', 'dich-vu', 'don-hang', 'ho-tro'].includes(section)) return new Response('Không tìm thấy trang.', { status: 404 });
 ---
-<Workspace area="customer" section={Astro.params.section ?? ''} />
+<Workspace area="customer" section={section} account={account} />

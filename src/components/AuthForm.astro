@@ -1,0 +1,61 @@
+---
+import '../styles/global.css';
+
+interface Props { register?: boolean }
+const { register = false } = Astro.props;
+const title = register ? 'Tạo tài khoản' : 'Đăng nhập';
+const errors = {
+  invalid: register ? 'Kiểm tra lại email và mật khẩu.' : 'Email hoặc mật khẩu không đúng.',
+  password: 'Mật khẩu phải dài từ 12 đến 128 ký tự và khớp với ô xác nhận.',
+  unavailable: 'Không thể tạo tài khoản bằng email này.',
+  limit: 'Có quá nhiều yêu cầu. Hãy thử lại sau ít phút.',
+};
+const error = Astro.url.searchParams.get('error') ?? '';
+const message = Object.hasOwn(errors, error) ? errors[error as keyof typeof errors] : '';
+---
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <title>{title} — Micahost</title>
+</head>
+<body>
+  <main class="auth-page">
+    <a class="brand" href="/" aria-label="Micahost, về trang chủ">
+      <img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost
+    </a>
+    <section class="auth-card" aria-labelledby="auth-title">
+      <h1 id="auth-title">{title}</h1>
+      <p>{register ? 'Tạo tài khoản khách hàng Micahost.' : 'Truy cập tài khoản Micahost của bạn.'}</p>
+      {message && <p class="auth-error" role="alert">{message}</p>}
+      <form action={register ? '/api/auth/register' : '/api/auth/login'} method="post">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required />
+        <label for="password">Mật khẩu</label>
+        <input id="password" name="password" type="password" autocomplete={register ? 'new-password' : 'current-password'} minlength={register ? 12 : undefined} maxlength="128" required />
+        {register && <><label for="confirmation">Xác nhận mật khẩu</label><input id="confirmation" name="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="128" required /></>}
+        <button class="button button-primary" type="submit">{title}</button>
+      </form>
+      <p class="auth-switch">{register ? 'Đã có tài khoản?' : 'Chưa có tài khoản?'} <a href={register ? '/dang-nhap/' : '/dang-ky/'}>{register ? 'Đăng nhập' : 'Đăng ký'}</a></p>
+    </section>
+  </main>
+</body>
+</html>
+
+<style>
+  .auth-page { width: min(100% - 40px, 420px); margin: 0 auto; padding: clamp(32px, 10vh, 96px) 0 40px; }
+  .brand { margin-bottom: 24px; }
+  .auth-card { padding: clamp(20px, 5vw, 28px); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  h1 { margin: 0; font-size: 26px; }
+  p { margin: 6px 0 20px; color: var(--muted); font-size: 14px; }
+  form { display: grid; gap: 8px; }
+  label { color: var(--ink); font-size: 14px; font-weight: 700; }
+  input { width: 100%; min-height: 44px; margin-bottom: 8px; padding: 10px 12px; border: 1px solid #3a414d; border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+  .button { margin-top: 8px; }
+  .auth-error { padding: 10px 12px; border-radius: 8px; background: #43252d; color: #ffc5cf; }
+  .auth-switch { margin: 18px 0 0; text-align: center; }
+  .auth-switch a { color: #8cc8ff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+</style>

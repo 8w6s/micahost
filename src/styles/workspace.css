@@ -24,6 +24,10 @@
 .ws-sidebar-foot strong, .ws-sidebar-foot small { display: block; }
 .ws-sidebar-foot strong { font-size: 13px; }
 .ws-sidebar-foot small { color: var(--dim); font-size: 12px; }
+.ws-account { min-width: 0; }
+.ws-account small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-signout { margin-top: 12px; }
+.ws-signout button { width: 100%; }
 .ws-main { flex: 1; min-width: 0; max-width: 1520px; padding: 24px 32px 32px; }
 .ws-topline { display: flex; align-items: center; justify-content: space-between; gap: 16px; color: var(--dim); font-size: 11px; font-weight: 800; letter-spacing: .06em; }
 .ws-topline a { color: #a5cfff; font-size: 12px; letter-spacing: normal; white-space: nowrap; }
@@ -72,6 +76,8 @@
 .ws-steps strong { font-size: 13px; }
 .ws-steps small { margin-top: 3px; color: var(--dim); font-size: 12px; }
 .ws-orders-card { margin-top: 16px; }
+.ws-empty { display: grid; justify-items: start; gap: 12px; margin-top: 16px; }
+.ws-empty p { margin: 0; color: var(--muted); font-size: 14px; }
 .ws-order { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 24px; padding: 14px 0; border-bottom: 1px solid var(--border); }
 .ws-order > span:not(.ws-status) { color: var(--muted); font-size: 13px; }
 .ws-status, .ws-count { display: inline-flex; align-items: center; width: fit-content; padding: 4px 9px; border-radius: 100px; background: #242933; color: #c4cedc; font-size: 11px; font-weight: 800; white-space: nowrap; }

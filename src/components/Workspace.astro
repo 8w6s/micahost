@@ -3,9 +3,10 @@ import '../styles/global.css';
 import '../styles/workspace.css';
 import Icon from './Icon.astro';
 import { plans } from '../data/plans';
+import type { Account } from '../../server/accounts';
 
-interface Props { area: 'customer' | 'admin'; section: string; }
-const { area, section } = Astro.props;
+interface Props { area: 'customer' | 'admin'; section: string; account: Account; }
+const { area, section, account } = Astro.props;
 const admin = area === 'admin';
 const base = admin ? '/quan-tri/' : '/khach-hang/';
 const nav = admin ? [
@@ -19,14 +20,6 @@ const nav = admin ? [
   { label: 'Hỗ trợ', path: 'ho-tro/', icon: 'support' as const },
 ];
 const current = nav.find((item) => item.path.replace(/\/$/, '') === section) ?? nav[0];
-const services = [
-  { name: 'Website cá nhân', kind: 'Hosting 02', resources: '1 vCPU · 2 GB RAM · 20 GB', status: 'Minh họa' },
-  { name: 'Máy chủ thử nghiệm', kind: 'VPS 02', resources: '2 vCPU · 4 GB RAM · 60 GB', status: 'Minh họa' },
-];
-const orders = [
-  { id: 'DH-002', item: 'VPS 02', total: 'Chưa có giá', status: 'Minh họa' },
-  { id: 'DH-001', item: 'Hosting 02', total: 'Chưa có giá', status: 'Minh họa' },
-];
 ---
 <!doctype html>
 <html lang="vi">
@@ -49,45 +42,47 @@ const orders = [
         <p class="ws-nav-label">{admin ? 'QUẢN LÝ' : 'TÀI KHOẢN'}</p>
         {nav.map((item) => <a class:list={['ws-nav-item', { active: item.path.replace(/\/$/, '') === section }]} href={`${base}${item.path}`} aria-current={item.path.replace(/\/$/, '') === section ? 'page' : undefined}><Icon name={item.icon} /><span>{item.label}</span></a>)}
       </nav>
-      <div class="ws-sidebar-foot"><span class="ws-avatar">M</span><div><strong>{admin ? 'Quản trị viên' : 'Khách hàng'}</strong><small>Chế độ xem mẫu</small></div></div>
+      <div class="ws-sidebar-foot"><span class="ws-avatar" aria-hidden="true">{account.email[0].toUpperCase()}</span><div class="ws-account"><strong>{admin ? 'Quản trị viên' : 'Khách hàng'}</strong><small title={account.email}>{account.email}</small></div></div>
+      <form class="ws-signout" action="/api/auth/logout" method="post"><button class="ws-secondary" type="submit">Đăng xuất</button></form>
     </aside>
     <main class="ws-main" id="workspace-main">
-      <div class="ws-topline"><span>{admin ? 'QUẢN TRỊ' : 'KHU VỰC KHÁCH HÀNG'} <span class="ws-top-separator">/</span> {current.label}</span><a href={admin ? '/khach-hang/' : '/quan-tri/'}>{admin ? 'Xem góc khách hàng' : 'Xem góc quản trị'} <Icon name="arrow-right" /></a></div>
+      <div class="ws-topline"><span>{admin ? 'QUẢN TRỊ' : 'KHU VỰC KHÁCH HÀNG'} <span class="ws-top-separator">/</span> {current.label}</span></div>
       <div class="ws-page-head"><div><h1>{current.label}</h1><p>{section === '' ? (admin ? 'Theo dõi hoạt động và danh mục dịch vụ.' : 'Theo dõi dịch vụ và đơn hàng tại một nơi.') : section === 'dich-vu' ? 'Các dịch vụ và tài nguyên của bạn.' : section === 'goi-dich-vu' ? 'Danh mục cấu hình tham khảo hiện có.' : section === 'ho-tro' ? 'Tìm thông tin trước khi bắt đầu.' : 'Theo dõi các đơn hàng của bạn.'}</p></div>{!admin && <a class="ws-primary" href="/#plans">Khám phá dịch vụ <Icon name="arrow-right" /></a>}</div>
-      <div class="ws-demo"><Icon name="info" /><p><strong>Bản xem trước.</strong> Các dịch vụ và đơn hàng trên trang là dữ liệu mẫu.</p></div>
+      <div class="ws-demo"><Icon name="info" /><p><strong>Danh mục tham khảo.</strong> Micahost đang chuẩn bị mở bán.</p></div>
 
       {section === '' && <>
         <div class="ws-stats">
           {(admin ? [
             { label: 'Gói tham khảo', value: plans.length, detail: 'Hosting và VPS', icon: 'catalog' as const },
-            { label: 'Đơn hàng mẫu', value: orders.length, detail: 'Dữ liệu minh họa', icon: 'invoice' as const },
+            { label: 'Đơn hàng', value: 0, detail: 'Chưa có đơn hàng', icon: 'invoice' as const },
             { label: 'Giá dịch vụ', value: 'Chưa cập nhật', detail: 'Chờ xác nhận', icon: 'chart' as const },
           ] : [
-            { label: 'Dịch vụ mẫu', value: services.length, detail: 'Hosting và VPS', icon: 'server' as const },
-            { label: 'Đơn hàng mẫu', value: orders.length, detail: 'Dữ liệu minh họa', icon: 'invoice' as const },
+            { label: 'Dịch vụ đang dùng', value: 0, detail: 'Hosting và VPS', icon: 'server' as const },
+            { label: 'Đơn hàng của tôi', value: 0, detail: 'Chưa có đơn hàng', icon: 'invoice' as const },
             { label: 'Hỗ trợ', value: 'Chưa kết nối', detail: 'Trung tâm hỗ trợ', icon: 'support' as const },
           ]).map((stat) => <article class="ws-stat"><div class="ws-stat-top"><span>{stat.label}</span><Icon name={stat.icon} /></div><strong>{stat.value}</strong><small>{stat.detail}</small></article>)}
         </div>
         <div class="ws-overview-grid">
-          <section class="ws-card"><div class="ws-card-head"><div><h2><Icon name={admin ? 'catalog' : 'server'} /> {admin ? 'Gói dịch vụ' : 'Dịch vụ của tôi'}</h2><p>{admin ? 'Một số cấu hình trong danh mục mẫu.' : 'Tổng quan các dịch vụ minh họa.'}</p></div><a href={admin ? '/quan-tri/goi-dich-vu/' : '/khach-hang/dich-vu/'}>Xem tất cả <Icon name="arrow-right" /></a></div>
-            <div class="ws-item-list">{(admin ? plans.slice(0, 3).map((plan) => ({ name: plan.name, subtitle: plan.use, meta: plan.ram })) : services.map((item) => ({ name: item.name, subtitle: item.kind, meta: item.resources }))).map((item) => <div class="ws-item"><span class="ws-item-icon"><Icon name="server" /></span><div class="ws-item-name"><strong>{item.name}</strong><small>{item.subtitle}</small></div><span class="ws-item-meta">{item.meta}</span></div>)}</div>
+          <section class="ws-card"><div class="ws-card-head"><div><h2><Icon name={admin ? 'catalog' : 'server'} /> {admin ? 'Gói dịch vụ' : 'Dịch vụ của tôi'}</h2><p>{admin ? 'Cấu hình trong danh mục tham khảo.' : 'Dịch vụ đã cấp sẽ xuất hiện tại đây.'}</p></div><a href={admin ? '/quan-tri/goi-dich-vu/' : '/khach-hang/dich-vu/'}>Xem tất cả <Icon name="arrow-right" /></a></div>
+            {admin ? <div class="ws-item-list">{plans.slice(0, 3).map((plan) => <div class="ws-item"><span class="ws-item-icon"><Icon name="server" /></span><div class="ws-item-name"><strong>{plan.name}</strong><small>{plan.use}</small></div><span class="ws-item-meta">{plan.ram}</span></div>)}</div>
+              : <div class="ws-empty"><p>Chưa có dịch vụ.</p><a class="ws-secondary" href="/#plans">Xem các gói <Icon name="arrow-right" /></a></div>}
           </section>
           <section class="ws-card ws-getting-started"><div class="ws-card-head"><div><h2><Icon name="check" /> Bắt đầu</h2><p>{admin ? 'Các bước chuẩn bị trước khi mở bán.' : 'Những điều cần biết trước khi chọn dịch vụ.'}</p></div></div>
             <div class="ws-steps"><div><span>01</span><p><strong>{admin ? 'Hoàn thiện danh mục' : 'Tìm dịch vụ phù hợp'}</strong><small>{admin ? 'Xác nhận thông số và giá từng gói.' : 'So sánh hosting và VPS theo nhu cầu.'}</small></p></div><div><span>02</span><p><strong>{admin ? 'Kết nối nhà cung cấp' : 'Kiểm tra cấu hình'}</strong><small>{admin ? 'Thiết lập cấp phát và thanh toán sau.' : 'Xem CPU, RAM và dung lượng dự kiến.'}</small></p></div></div>
             <a class="ws-secondary" href={admin ? '/quan-tri/goi-dich-vu/' : '/#guide'}>{admin ? 'Xem danh mục' : 'Cách lựa chọn'} <Icon name="arrow-right" /></a>
           </section>
         </div>
-        <section class="ws-card ws-orders-card"><div class="ws-card-head"><div><h2><Icon name="invoice" /> Đơn hàng gần đây</h2><p>Ví dụ cách hiển thị đơn hàng trong tài khoản.</p></div><a href={`${base}don-hang/`}>Xem tất cả <Icon name="arrow-right" /></a></div><div class="ws-order-list">{orders.map((order) => <div class="ws-order"><div><strong>{order.id}</strong><small>{order.item}</small></div><span>{order.total}</span><span class="ws-status">{order.status}</span></div>)}</div></section>
+        <section class="ws-card ws-orders-card"><div class="ws-card-head"><div><h2><Icon name="invoice" /> Đơn hàng gần đây</h2><p>Chưa có đơn hàng.</p></div><a href={`${base}don-hang/`}>Xem tất cả <Icon name="arrow-right" /></a></div></section>
       </>}
 
-      {section === 'dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>Dịch vụ của tôi</h2><p>Thông tin mẫu để hình dung giao diện quản lý.</p></div><span class="ws-count">{services.length} dịch vụ mẫu</span></div><div class="ws-service-grid">{services.map((item) => <article class="ws-service"><div class="ws-service-head"><span class="ws-item-icon"><Icon name="server" /></span><span class="ws-status">{item.status}</span></div><h3>{item.name}</h3><p>{item.kind}</p><div class="ws-service-resources"><span>CPU · RAM · Lưu trữ</span><strong>{item.resources}</strong></div><small>Quản lý dịch vụ sẽ khả dụng sau khi kết nối nhà cung cấp.</small></article>)}</div></section>}
+      {section === 'dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>Chưa có dịch vụ</h2><p>Dịch vụ đã cấp sẽ xuất hiện tại đây.</p></div></div><div class="ws-empty"><a class="ws-secondary" href="/#plans">Xem các gói <Icon name="arrow-right" /></a></div></section>}
 
       {section === 'goi-dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>Danh mục cấu hình</h2><p>Các gói đang dùng chung với trang giới thiệu.</p></div><span class="ws-count">{plans.length} gói mẫu</span></div><div class="ws-table-wrap"><table class="ws-table"><thead><tr><th>GÓI</th><th>LOẠI</th><th>CPU</th><th>RAM</th><th>LƯU TRỮ</th><th>GIÁ</th></tr></thead><tbody>{plans.map((plan) => <tr><th scope="row">{plan.name}</th><td>{plan.kind === 'vps' ? 'Cloud VPS' : 'Hosting'}</td><td>{plan.cpu}</td><td>{plan.ram}</td><td>{plan.disk}</td><td><span class="ws-status">Chưa cập nhật</span></td></tr>)}</tbody></table></div><p class="ws-table-note">Giá và tài nguyên sẽ được xác nhận khi kết nối nhà cung cấp.</p></section>}
 
-      {section === 'don-hang' && <section class="ws-card"><div class="ws-card-head"><div><h2>Danh sách đơn hàng</h2><p>Đơn hàng dưới đây chỉ để minh họa.</p></div><span class="ws-count">{orders.length} đơn mẫu</span></div><div class="ws-order-list">{orders.map((order) => <div class="ws-order"><div><strong>{order.id}</strong><small>{order.item}</small></div><span>{order.total}</span><span class="ws-status">{order.status}</span></div>)}</div><div class="ws-inline-note"><Icon name="info" /> Lịch sử giao dịch thực sẽ xuất hiện sau khi thanh toán được kết nối.</div></section>}
+      {section === 'don-hang' && <section class="ws-card"><div class="ws-card-head"><div><h2>Chưa có đơn hàng</h2><p>Lịch sử đơn hàng sẽ hiển thị tại đây khi Micahost mở bán.</p></div></div></section>}
 
       {section === 'ho-tro' && <div class="ws-support-grid"><section class="ws-card"><div class="ws-card-head"><div><h2>Hướng dẫn bắt đầu</h2><p>Thông tin cơ bản để chọn dịch vụ.</p></div></div><div class="ws-support-links"><a href="/#guide"><span><strong>Chọn hosting hay VPS?</strong><small>Xem gợi ý theo nhu cầu của bạn.</small></span><Icon name="arrow-right" /></a><a href="/#faq"><span><strong>Câu hỏi thường gặp</strong><small>Tìm hiểu về cấu hình và dịch vụ.</small></span><Icon name="arrow-right" /></a></div></section><section class="ws-card ws-support-note"><span class="ws-item-icon"><Icon name="support" /></span><h2>Yêu cầu hỗ trợ</h2><p>Hệ thống ticket sẽ được kết nối khi Micahost sẵn sàng vận hành.</p><span class="ws-status">Chưa khả dụng</span></section></div>}
-      <footer class="ws-footer">© 2026 Micahost <span>·</span> Giao diện xem trước</footer>
+      <footer class="ws-footer">© 2026 Micahost</footer>
     </main>
   </div>
   <script>
