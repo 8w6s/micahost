@@ -1,6 +1,6 @@
-# Hosting Shop
+# Micahost
 
-Nền tảng ban đầu cho shop hosting và VPS. Tên Orbit, cấu hình và nội dung hiện là dữ liệu minh họa, chưa dùng để bán hàng.
+Nền tảng ban đầu cho Micahost. Cấu hình và nội dung hiện là dữ liệu minh họa, chưa dùng để bán hàng.
 
 ## Chạy tại máy
 
@@ -24,4 +24,4 @@ bun run check:api
 - Giao diện giới thiệu dịch vụ, bảng cấu hình hosting/VPS, FAQ và hộp thoại cấu hình minh họa.
 - API mới chỉ có health check và danh mục mẫu.
 - Chưa có tài khoản, database, thanh toán, quản trị, cấp phát hoặc vận hành server. Cần chọn nhà cung cấp và kết nối API của họ trước khi bán.
-- Thay thương hiệu, thông số, giá, liên hệ và chính sách bằng thông tin thật trước khi xuất bản công khai.
+- Cập nhật thông số, giá, liên hệ và chính sách bằng thông tin thật trước khi xuất bản công khai.

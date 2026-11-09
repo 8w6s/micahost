@@ -14,17 +14,18 @@ const questions = [
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
   <link rel="stylesheet" href="/fontawesome/css/all.min.css" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="description" content="Tìm hiểu hosting và VPS cho website, ứng dụng và bot." />
-  <title>Orbit — Hosting & VPS</title>
+  <title>Micahost — Hosting & VPS</title>
 </head>
 <body>
   <a class="skip-link" href="#main">Đến nội dung chính</a>
   <div class="preview-notice">Bản xem trước · Giá và cấu hình chưa chính thức</div>
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand" href="#top" aria-label="Orbit, về đầu trang"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a>
+      <a class="brand" href="#top" aria-label="Micahost, về đầu trang"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
       <nav class="desktop-nav" aria-label="Điều hướng chính">
         <a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#guide">Cách lựa chọn</a><a href="#faq">Câu hỏi thường gặp</a>
       </nav>
@@ -63,7 +64,7 @@ const questions = [
     <section class="guide container section" id="guide"><div class="section-intro"><div><p class="eyebrow">CÁCH LỰA CHỌN</p><h2>Bắt đầu từ dự án của bạn.</h2></div><p>Chọn môi trường trước, sau đó so sánh tài nguyên theo ứng dụng và dữ liệu cần chạy.</p></div><div class="choice-grid"><article><span class="choice-label">01 / BẮT ĐẦU ĐƠN GIẢN</span><h3>Bot, website hoặc API nhỏ?</h3><p>Hosting ứng dụng là điểm bắt đầu để tham khảo khi bạn muốn tập trung vào ứng dụng của mình.</p><a href="#plans" data-category="hosting">Xem gói Hosting <Icon name="arrow-right" /></a></article><article><span class="choice-label">02 / CẦN TỰ QUẢN LÝ</span><h3>Cần một máy chủ riêng ảo?</h3><p>VPS phù hợp khi bạn cần quản lý hệ điều hành và cài đặt phần mềm theo nhu cầu.</p><a href="#plans" data-category="vps">Xem gói VPS <Icon name="arrow-right" /></a></article><div class="choice-tip"><span>TRƯỚC KHI CHỌN</span><p>Kiểm tra CPU, RAM, dung lượng, giá và chính sách sao lưu theo nhu cầu thực tế.</p></div></div></section>
     <section class="faq-section section" id="faq"><div class="container faq-layout"><div><p class="eyebrow">HỎI ĐÁP</p><h2>Thông tin trước<br />khi bắt đầu.</h2><p class="faq-intro">Những câu hỏi thường gặp về hosting và VPS.</p></div><div class="faq-list">{questions.map(([question, answer]) => <details><summary>{question}<Icon name="plus" class="faq-icon" /></summary><p>{answer}</p></details>)}</div></div></section>
   </main>
-  <footer><div class="container footer-inner"><div><a class="brand" href="#top"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a><p>Hosting & VPS cho dự án của bạn.</p></div><div class="footer-links"><a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#faq">Hỏi đáp</a></div><p class="footer-note">© 2026 Orbit · Tên thương hiệu tạm thời</p></div></footer>
+  <footer><div class="container footer-inner"><div><a class="brand" href="#top"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>Hosting & VPS cho dự án của bạn.</p></div><div class="footer-links"><a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#faq">Hỏi đáp</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
   <dialog aria-labelledby="dialog-title" id="plan-dialog"><form method="dialog"><div class="dialog-heading"><div><p class="eyebrow">CẤU HÌNH MINH HỌA</p><h2 id="dialog-title"></h2></div><button class="close-button" aria-label="Đóng"><Icon name="close" /></button></div><p>Thông số này chưa phải cấu hình bán chính thức.</p><dl class="dialog-specs"><div><dt>CPU</dt><dd id="dialog-cpu"></dd></div><div><dt>RAM</dt><dd id="dialog-ram"></dd></div><div><dt>Lưu trữ</dt><dd id="dialog-disk"></dd></div><div><dt>Giá</dt><dd>Sắp cập nhật</dd></div></dl><button class="button button-primary">Đã hiểu</button></form></dialog>
   <script>
     import { animate } from 'animejs';

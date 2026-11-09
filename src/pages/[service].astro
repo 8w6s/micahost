@@ -22,16 +22,17 @@ const productPlans = plans.filter((plan) => plan.kind === kind);
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
   <link rel="stylesheet" href="/fontawesome/css/all.min.css" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="description" content={description} />
-  <title>{title} — Orbit</title>
+  <title>{title} — Micahost</title>
 </head>
 <body>
   <a class="skip-link" href="#main">Đến nội dung chính</a>
   <div class="preview-notice">Bản xem trước · Giá và cấu hình chưa chính thức</div>
   <header class="product-header"><div class="container product-header-inner">
-    <a class="brand" href="/" aria-label="Orbit, về trang chủ"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a>
+    <a class="brand" href="/" aria-label="Micahost, về trang chủ"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <nav aria-label="Điều hướng dịch vụ"><a href="/hosting/" aria-current={!isVps ? 'page' : undefined}>Hosting</a><a href="/vps/" aria-current={isVps ? 'page' : undefined}>Cloud VPS</a></nav>
     <a class="product-home" href="/">Trang chủ <Icon name="arrow-right" /></a>
   </div></header>
@@ -44,10 +45,11 @@ const productPlans = plans.filter((plan) => plan.kind === kind);
         <p class="product-lead">{description}</p>
         <div class="hero-actions"><a class="button button-primary" href="#cau-hinh">So sánh cấu hình <Icon name="arrow-right" /></a><a class="plain-link" href="#ung-dung">Xem ứng dụng</a></div>
       </div>
-      <aside class="product-summary" aria-label="Giới thiệu dịch vụ">
-        <div class="product-summary-head"><span><Icon name={isVps ? 'server' : 'box'} /></span><span>ORBIT / {isVps ? 'VPS' : 'HOSTING'}</span></div>
-        <div><p class="summary-label">DỊCH VỤ</p><h2>{title}</h2><p>{isVps ? 'Cho dự án cần quyền quản lý hệ điều hành.' : 'Cho bot, website nhỏ và API.'}</p></div>
-        <div class="summary-bottom"><span>CPU <b>·</b> RAM <b>·</b> LƯU TRỮ</span><span>01 — 03</span></div>
+      <aside class="product-summary" aria-label="Khám phá dịch vụ">
+        <div class="summary-title"><span class="summary-icon"><Icon name={isVps ? 'server' : 'box'} /></span><span class="summary-kicker">DỊCH VỤ MICAHOST</span></div>
+        <div class="summary-main"><span>KHÁM PHÁ</span><h2>{title}</h2><p>{isVps ? 'Một môi trường riêng để bạn xây dựng theo cách của mình.' : 'Không gian cho những ý tưởng đang bắt đầu.'}</p></div>
+        <div class="summary-tags"><span>{isVps ? 'Hệ điều hành' : 'Bot Discord'}</span><span>{isVps ? 'Ứng dụng' : 'Website'}</span><span>{isVps ? 'API & dịch vụ' : 'API'}</span></div>
+        <a href="#cau-hinh" class="summary-action">Khám phá cấu hình <Icon name="arrow-right" /></a>
       </aside>
     </div></section>
 
@@ -55,7 +57,7 @@ const productPlans = plans.filter((plan) => plan.kind === kind);
       <div class="section-intro"><div><p class="eyebrow">CẤU HÌNH THAM KHẢO</p><h2>So sánh các gói {title}.</h2></div><p>Chọn theo tài nguyên dự kiến. Các thông số và giá đang chờ xác nhận.</p></div>
       <div class="comparison-wrap" tabindex="0" role="region" aria-label={`Bảng so sánh ${title}`}>
         <table class="comparison-table"><thead><tr><th scope="col">Gói</th><th scope="col">Phù hợp cho</th><th scope="col">CPU</th><th scope="col">RAM</th><th scope="col">Lưu trữ</th><th scope="col">Giá</th></tr></thead><tbody>
-          {productPlans.map((plan) => <tr><th scope="row">{plan.name}</th><td>{plan.use}</td><td>{plan.cpu}</td><td>{plan.ram}</td><td>{plan.disk}</td><td><span class="price-pending">Sắp cập nhật</span></td></tr>)}
+          {productPlans.map((plan) => <tr><th scope="row">{plan.name}<span class="plan-use-mobile">{plan.use}</span></th><td data-label="Phù hợp">{plan.use}</td><td data-label="CPU">{plan.cpu}</td><td data-label="RAM">{plan.ram}</td><td data-label="Lưu trữ">{plan.disk}</td><td data-label="Giá"><span class="price-pending">Sắp cập nhật</span></td></tr>)}
         </tbody></table>
       </div>
       <p class="comparison-hint">Thông số minh họa · Giá và điều kiện dịch vụ sẽ được công bố khi mở bán.</p>
@@ -67,6 +69,6 @@ const productPlans = plans.filter((plan) => plan.kind === kind);
 
     <section class="product-next"><div class="container product-next-inner"><div><p class="eyebrow">TÌM HIỂU THÊM</p><h2>{isVps ? 'Bạn cần môi trường đơn giản hơn?' : 'Cần tự quản lý hệ điều hành?'}</h2><p>{isVps ? 'Xem hosting ứng dụng cho bot, website và API nhỏ.' : 'Khám phá VPS cho các dự án cần môi trường riêng.'}</p></div><a class="plain-link" href={isVps ? '/hosting/' : '/vps/'}>{isVps ? 'Xem hosting' : 'Xem Cloud VPS'} <Icon name="arrow-right" /></a></div></section>
   </main>
-  <footer><div class="container footer-inner"><div><a class="brand" href="/"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a><p>Hosting & VPS cho dự án của bạn.</p></div><div class="footer-links"><a href="/hosting/">Hosting</a><a href="/vps/">Cloud VPS</a><a href="/#faq">Hỏi đáp</a></div><p class="footer-note">© 2026 Orbit · Tên thương hiệu tạm thời</p></div></footer>
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>Hosting & VPS cho dự án của bạn.</p></div><div class="footer-links"><a href="/hosting/">Hosting</a><a href="/vps/">Cloud VPS</a><a href="/#faq">Hỏi đáp</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
 </body>
 </html>
