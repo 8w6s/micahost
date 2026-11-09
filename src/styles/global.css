@@ -152,16 +152,7 @@ dialog form > p { color: var(--muted); font-size: 12px; }
   .footer-inner { align-items: start; flex-direction: column; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-.icon {
-  display: inline-block;
-  flex: none;
-  width: 1em;
-  height: 1em;
-  background-color: currentColor;
-  -webkit-mask: var(--icon-url) center / contain no-repeat;
-  mask: var(--icon-url) center / contain no-repeat;
-  vertical-align: -0.12em;
-}
+.icon { display: inline-block; flex: none; width: 1em; text-align: center; vertical-align: -0.08em; }
 .icon-diagonal { transform: rotate(-45deg); }
 .menu-button .icon, .close-button .icon { font-size: 20px; }
 .header-link .icon, .plain-link .icon, .service-list a .icon, .plan-detail .icon { margin-left: 12px; }

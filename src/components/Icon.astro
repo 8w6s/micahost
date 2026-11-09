@@ -5,6 +5,13 @@ interface Props {
   class?: string;
 }
 const { name, class: className } = Astro.props;
+const names: Record<IconName, string> = {
+  'arrow-right': 'arrow-right',
+  close: 'xmark',
+  plus: 'plus',
+  menu: 'bars',
+  box: 'box',
+  database: 'server',
+};
 ---
-<span class:list={['icon', className]} style={`--icon-url: url('/icons-solar/${name}.svg')`} aria-hidden="true"></span>
-
+<i class:list={['fa-duotone', `fa-${names[name]}`, 'icon', className]} aria-hidden="true"></i>
