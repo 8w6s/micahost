@@ -1,20 +1,12 @@
 ---
 import '../styles/global.css';
-const hosting = [
-  { name: 'START', desc: 'Cho dự án đầu tiên', cpu: '0.5 vCPU', ram: '512 MB RAM', disk: '5 GB NVMe' },
-  { name: 'BUILD', desc: 'Cho ứng dụng đang lớn', cpu: '1 vCPU', ram: '2 GB RAM', disk: '20 GB NVMe', popular: true },
-  { name: 'SCALE', desc: 'Cho nhiều tài nguyên hơn', cpu: '2 vCPU', ram: '4 GB RAM', disk: '40 GB NVMe' },
-];
-const vps = [
-  { name: 'VPS 1', desc: 'Một điểm khởi đầu linh hoạt', cpu: '1 vCPU', ram: '2 GB RAM', disk: '30 GB NVMe' },
-  { name: 'VPS 2', desc: 'Cho website và dịch vụ', cpu: '2 vCPU', ram: '4 GB RAM', disk: '60 GB NVMe', popular: true },
-  { name: 'VPS 4', desc: 'Cho khối lượng lớn hơn', cpu: '4 vCPU', ram: '8 GB RAM', disk: '100 GB NVMe' },
-];
-const faqs = [
-  ['Hosting và VPS khác nhau thế nào?', 'Hosting phù hợp khi bạn muốn tập trung chạy ứng dụng. VPS cho bạn một máy chủ ảo với quyền quản trị hệ điều hành và nhiều khả năng tùy chỉnh hơn.'],
-  ['Làm sao để bắt đầu?', 'Chọn loại dịch vụ và cấu hình phù hợp. Quy trình đặt hàng và thanh toán sẽ được kết nối khi có nhà cung cấp và thông tin kinh doanh.'],
-  ['Tôi có thể nâng cấp sau không?', 'Khả năng nâng cấp và cách tính phí phụ thuộc vào nhà cung cấp hạ tầng. Thông tin này sẽ được công bố cùng bảng giá chính thức.'],
-  ['Dữ liệu của tôi có được sao lưu không?', 'Chính sách sao lưu phụ thuộc vào dịch vụ thực tế. Hãy giữ một bản sao dữ liệu riêng và kiểm tra chính sách trước khi đặt hàng.'],
+const plans = [
+  { type: 'hosting', name: 'Hosting Starter', desc: 'Cho bot Discord, website nhỏ và những dự án đầu tiên.', cpu: '0.5 vCPU', ram: '512 MB', disk: '5 GB', icon: 'H', color: 'blue' },
+  { type: 'hosting', name: 'Hosting Plus', desc: 'Thêm tài nguyên cho ứng dụng của bạn phát triển.', cpu: '1 vCPU', ram: '2 GB', disk: '20 GB', icon: 'H', color: 'violet' },
+  { type: 'hosting', name: 'Hosting Pro', desc: 'Cho ứng dụng cần nhiều bộ nhớ và dung lượng hơn.', cpu: '2 vCPU', ram: '4 GB', disk: '40 GB', icon: 'H', color: 'indigo' },
+  { type: 'vps', name: 'VPS Starter', desc: 'Máy chủ ảo để bắt đầu và tùy chỉnh theo nhu cầu.', cpu: '1 vCPU', ram: '2 GB', disk: '30 GB', icon: 'V', color: 'teal' },
+  { type: 'vps', name: 'VPS Plus', desc: 'Không gian riêng cho website và dịch vụ của bạn.', cpu: '2 vCPU', ram: '4 GB', disk: '60 GB', icon: 'V', color: 'blue' },
+  { type: 'vps', name: 'VPS Pro', desc: 'Cấu hình lớn hơn cho các dự án đang mở rộng.', cpu: '4 vCPU', ram: '8 GB', disk: '100 GB', icon: 'V', color: 'violet' },
 ];
 ---
 <!doctype html>
@@ -22,49 +14,56 @@ const faqs = [
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Nền tảng giới thiệu hosting và VPS cho dự án của bạn." />
+  <meta name="description" content="Khám phá các gói hosting và VPS." />
   <title>Orbit — Hosting & VPS</title>
 </head>
 <body>
-  <div class="demo-strip">BẢN THỬ NGHIỆM <span>— Cấu hình minh họa, chưa mở bán</span></div>
-  <header class="header wrap">
-    <a class="brand" href="#top" aria-label="Orbit trang chủ"><span class="brand-mark">✳</span> orbit<span class="brand-dot">.</span></a>
-    <nav class="desktop-nav" aria-label="Điều hướng chính"><a href="#products">Sản phẩm</a><a href="#why">Giải pháp</a><a href="#pricing">Bảng giá</a><a href="#faq">Câu hỏi thường gặp</a></nav>
-    <a class="nav-cta" href="#pricing">Khám phá dịch vụ <span>↗</span></a>
-    <button class="menu-toggle" aria-label="Mở menu" aria-expanded="false">☰</button>
-  </header>
-  <nav class="mobile-nav" aria-label="Điều hướng điện thoại" hidden><a href="#products">Sản phẩm</a><a href="#why">Giải pháp</a><a href="#pricing">Bảng giá</a><a href="#faq">Câu hỏi thường gặp</a></nav>
-  <main id="top">
-    <section class="hero wrap">
-      <div class="hero-copy reveal"><div class="eyebrow"><span class="pulse"></span> KHÔNG GIAN CHO Ý TƯỞNG CỦA BẠN</div><h1>Đưa dự án<br/>của bạn <em>đi xa.</em></h1><p>Hosting và VPS cho những điều bạn muốn xây dựng. Bắt đầu từ một ý tưởng nhỏ, phát triển theo cách của riêng bạn.</p><div class="hero-actions"><a class="button primary" href="#pricing">Xem các gói dịch vụ <span>↗</span></a><a class="text-link" href="#products">Tìm hiểu thêm <span>↓</span></a></div><div class="hero-note"><span class="note-icon">✦</span> Dành cho website, ứng dụng, bot và nhiều hơn thế.</div></div>
-      <div class="hero-art reveal" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orb orb-big"><div class="orb-grid"></div></div><div class="orb orb-small"></div><div class="art-label label-one"><span>●</span> YOUR NEXT PROJECT</div><div class="art-label label-two">BUILD / DEPLOY / GROW</div><div class="cross cross-one">✳</div><div class="cross cross-two">+</div><div class="art-caption">A LITTLE SPACE<br/>FOR BIG IDEAS <span>↗</span></div></div>
+  <header class="header"><div class="header-inner"><a class="brand" href="/" aria-label="Orbit trang chủ"><span class="logo">O</span><span>orbit</span></a><nav aria-label="Điều hướng chính"><a class="current" href="#catalog">Cửa hàng</a><a href="#faq">Hỗ trợ</a></nav><div class="header-actions"><span class="preview-label">BẢN THỬ NGHIỆM</span><button class="theme-toggle" type="button" aria-label="Đổi giao diện sáng tối" title="Đổi giao diện sáng tối">☾</button><a class="account-link" href="#about">Về dịch vụ</a></div></div></header>
+  <main class="container">
+    <section class="intro card" id="about"><div class="intro-brand"><div class="shop-icon">O</div><div><div class="intro-title"><h1>Orbit Hosting</h1><span class="demo-badge">Bản thử nghiệm</span></div><p>Hosting & VPS cho dự án của bạn</p></div></div><div class="intro-info"><span><b>Hosting</b><small>CHO WEBSITE & BOT</small></span><span><b>VPS</b><small>MÁY CHỦ ẢO</small></span></div></section>
+    <div class="notice"><span>i</span><p>Các gói và thông số bên dưới chỉ là ví dụ. Giá và đặt hàng sẽ được cập nhật khi dịch vụ sẵn sàng.</p></div>
+    <section id="catalog" aria-labelledby="catalog-title"><div class="catalog-heading"><div><h2 id="catalog-title">Khám phá dịch vụ</h2><p>Chọn cấu hình phù hợp để bắt đầu dự án của bạn.</p></div><span class="count" id="count">6 gói</span></div>
+      <div class="controls"><label class="search"><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="Tìm hosting, VPS..." aria-label="Tìm dịch vụ" /><kbd>/</kbd></label><label class="sort-label"><span class="sr-only">Sắp xếp</span><select id="sort"><option value="default">Sắp xếp mặc định</option><option value="name">Tên A–Z</option><option value="ram">RAM thấp đến cao</option></select></label></div>
+      <div class="filters" aria-label="Lọc theo loại dịch vụ"><button class="selected" data-filter="all" aria-pressed="true">Tất cả <span>6</span></button><button data-filter="hosting" aria-pressed="false">Hosting <span>3</span></button><button data-filter="vps" aria-pressed="false">VPS <span>3</span></button></div>
+      <div class="product-grid" id="product-grid">{plans.map((plan) => <article class="product-card card" data-type={plan.type} data-name={plan.name.toLowerCase()} data-ram={parseFloat(plan.ram) * (plan.ram.includes('GB') ? 1024 : 1)}><div class:list={['product-image', plan.color]}><div class="server-icon" aria-hidden="true"><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div></div><span class="image-badge">Cấu hình minh họa</span></div><div class="product-body"><span class:list={['category', plan.type]}>{plan.type === 'hosting' ? 'Hosting' : 'VPS'}</span><h3>{plan.name}</h3><p class="description">{plan.desc}</p><div class="specs"><span><small>CPU</small><b>{plan.cpu}</b></span><span><small>RAM</small><b>{plan.ram}</b></span><span><small>Ổ đĩa</small><b>{plan.disk}</b></span></div><div class="product-bottom"><div class="price"><b>Sắp cập nhật</b><small>Giá / tháng</small></div><button class="details" data-plan={plan.name} data-cpu={plan.cpu} data-memory={plan.ram} data-disk={plan.disk}>Chi tiết</button></div></div></article>)}</div><div class="empty card" id="empty" hidden><strong>Không tìm thấy dịch vụ</strong><p>Thử từ khóa khác hoặc chọn lại danh mục.</p><button id="clear-filter">Xóa bộ lọc</button></div>
     </section>
-    <div class="ticker"><div class="wrap ticker-inner"><span>MADE FOR WHAT'S NEXT</span><b>✳</b><span>WEBSITES & APPS</span><b>✳</b><span>DISCORD BOTS</span><b>✳</b><span>YOUR IDEAS, ONLINE</span></div></div>
-    <section class="section wrap" id="products"><div class="section-head"><div><span class="kicker">01 / SẢN PHẨM</span><h2>Một nơi cho<br/><em>mọi dự định.</em></h2></div><p>Chọn không gian phù hợp với cách bạn xây dựng, từ ứng dụng nhỏ đến máy chủ cần toàn quyền kiểm soát.</p></div><div class="product-grid"><article class="product-card hosting"><div class="card-top"><span>01 — HOSTING</span><span>↗</span></div><div class="product-symbol">✳</div><h3>Hosting ứng dụng</h3><p>Một điểm bắt đầu gọn gàng cho website, API hay bot của bạn.</p><a href="#pricing" data-select="hosting">Khám phá hosting <span>↗</span></a></article><article class="product-card vps"><div class="card-top"><span>02 — VPS</span><span>↗</span></div><div class="server-graphic"><i></i><i></i><i></i></div><h3>Máy chủ VPS</h3><p>Không gian riêng để cài đặt, tùy chỉnh và vận hành theo nhu cầu.</p><a href="#pricing" data-select="vps">Khám phá VPS <span>↗</span></a></article></div></section>
-    <section class="section why" id="why"><div class="wrap"><div class="section-head"><div><span class="kicker">02 / TẠI SAO LÀ ORBIT</span><h2>Ít rào cản hơn.<br/><em>Nhiều điều để làm hơn.</em></h2></div><p>Chúng tôi đang xây dựng trải nghiệm giúp việc đưa dự án lên mạng trở nên dễ hiểu hơn.</p></div><div class="feature-grid"><article><span>01 / RÕ RÀNG</span><h3>Chọn đúng thứ bạn cần.</h3><p>Cấu hình và thông tin dịch vụ được trình bày dễ so sánh, để bạn có thể bắt đầu với sự tự tin.</p></article><article><span>02 / CHỦ ĐỘNG</span><h3>Mọi thứ trong tầm tay.</h3><p>Một khu vực khách hàng sẽ giúp bạn theo dõi dịch vụ, hóa đơn và các kỳ gia hạn.</p></article><article><span>03 / ĐỒNG HÀNH</span><h3>Có người để hỏi.</h3><p>Kênh hỗ trợ sẽ được công bố khi dịch vụ sẵn sàng, để bạn biết tìm trợ giúp ở đâu.</p></article></div></div></section>
-    <section class="section wrap" id="pricing"><div class="section-head"><div><span class="kicker">03 / CẤU HÌNH MINH HỌA</span><h2>Bắt đầu từ<br/><em>điều vừa đủ.</em></h2></div><p>Những cấu hình dưới đây chỉ để hình dung sản phẩm. Giá, tài nguyên và vị trí sẽ được xác nhận sau.</p></div><div class="pricing-toolbar"><div class="tabs" role="tablist" aria-label="Loại dịch vụ"><button class="active" role="tab" aria-selected="true" data-tab="hosting">Hosting</button><button role="tab" aria-selected="false" data-tab="vps">VPS</button></div><span>GIÁ CHÍNH THỨC SẼ ĐƯỢC CẬP NHẬT</span></div><div class="plans" data-panel="hosting">{hosting.map((p) => <article class:list={['plan', {featured:p.popular}]}><div class="plan-title"><div><small>HOSTING / {p.name}</small><h3>{p.name}</h3><p>{p.desc}</p></div>{p.popular && <span class="tag">GỢI Ý</span>}</div><div class="price">Sắp cập nhật <small>/ tháng</small></div><div class="divider"></div><ul><li>{p.cpu}</li><li>{p.ram}</li><li>{p.disk}</li></ul><button class="plan-button" data-plan={p.name}>Xem cấu hình <span>↗</span></button></article>)}</div><div class="plans" data-panel="vps" hidden>{vps.map((p) => <article class:list={['plan', {featured:p.popular}]}><div class="plan-title"><div><small>VPS / {p.name}</small><h3>{p.name}</h3><p>{p.desc}</p></div>{p.popular && <span class="tag">GỢI Ý</span>}</div><div class="price">Sắp cập nhật <small>/ tháng</small></div><div class="divider"></div><ul><li>{p.cpu}</li><li>{p.ram}</li><li>{p.disk}</li></ul><button class="plan-button" data-plan={p.name}>Xem cấu hình <span>↗</span></button></article>)}</div><p class="plan-footnote">* Tất cả thông số trên là ví dụ, chưa phải cam kết dịch vụ.</p></section>
-    <section class="section faq-section" id="faq"><div class="wrap faq-layout"><div><span class="kicker">04 / CÂU HỎI THƯỜNG GẶP</span><h2>Bạn thắc mắc?<br/><em>Chúng tôi lắng nghe.</em></h2><p>Một vài thông tin để bạn bắt đầu tìm hiểu về dịch vụ.</p></div><div class="faq-list">{faqs.map(([q,a],i) => <details><summary><span><small>0{i+1}</small>{q}</span><b>+</b></summary><p>{a}</p></details>)}</div></div></section>
-    <section class="bottom-cta wrap"><div><span class="kicker">MỘT Ý TƯỞNG TỐT CẦN MỘT ĐIỂM BẮT ĐẦU</span><h2>Sẵn sàng tạo ra<br/><em>điều tiếp theo?</em></h2><p>Không gian cho dự án tiếp theo của bạn đang dần thành hình.</p><a class="button light" href="#pricing">Khám phá các gói <span>↗</span></a></div><div class="bottom-star" aria-hidden="true">✳</div></section>
+    <section class="help card" id="faq"><div><span class="help-icon">?</span></div><div><h2>Bạn cần tìm hiểu thêm?</h2><p>Hosting phù hợp để chạy ứng dụng; VPS dành cho nhu cầu quản lý máy chủ linh hoạt hơn. Chính sách, hỗ trợ và thông tin liên hệ sẽ được cập nhật trước khi mở bán.</p></div></section>
   </main>
-  <footer class="wrap footer"><div><a class="brand" href="#top"><span class="brand-mark">✳</span> orbit<span class="brand-dot">.</span></a><p>Không gian cho những ý tưởng<br/>đáng được bắt đầu.</p></div><div><strong>KHÁM PHÁ</strong><a href="#products">Sản phẩm</a><a href="#pricing">Cấu hình</a><a href="#faq">Câu hỏi thường gặp</a></div><div><strong>THÔNG TIN</strong><span>Thông tin liên hệ và chính sách<br/>sẽ được cập nhật.</span></div><div class="footer-bottom"><span>© 2026 ORBIT. TÊN THƯƠNG HIỆU TẠM THỜI.</span><a href="#top">LÊN ĐẦU TRANG ↑</a></div></footer>
-  <dialog id="plan-dialog"><form method="dialog"><button class="close" aria-label="Đóng">×</button><span class="kicker">CẤU HÌNH MINH HỌA</span><h2 id="dialog-title"></h2><p>Gói này đang được xây dựng. Giá, cấu hình chính thức và khả năng đặt hàng sẽ được cập nhật khi kết nối nhà cung cấp.</p><button class="button primary">Đã hiểu <span>↗</span></button></form></dialog>
+  <footer><div class="container footer-inner"><a class="brand" href="/"><span class="logo">O</span><span>orbit</span></a><p>Hosting & VPS cho dự án của bạn</p><span>© 2026 Orbit · Tên thương hiệu tạm thời</span></div></footer>
+  <dialog id="plan-dialog"><form method="dialog"><div class="dialog-head"><div><span class="category">Cấu hình minh họa</span><h2 id="dialog-title"></h2></div><button class="close" aria-label="Đóng">×</button></div><p class="dialog-desc">Thông số dưới đây dùng để minh họa và chưa phải cấu hình bán chính thức.</p><dl><div><dt>CPU</dt><dd id="dialog-cpu"></dd></div><div><dt>RAM</dt><dd id="dialog-memory"></dd></div><div><dt>Ổ đĩa</dt><dd id="dialog-disk"></dd></div><div><dt>Giá</dt><dd>Sắp cập nhật</dd></div></dl><button class="done">Đã hiểu</button></form></dialog>
   <script>
-    import { animate, stagger } from 'animejs';
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!reduced) animate('.reveal', { opacity: [0, 1], translateY: [22, 0], delay: stagger(100), duration: 850, ease: 'outExpo' });
-    const tabs = document.querySelectorAll<HTMLButtonElement>('[data-tab]');
-    function selectTab(name: string) {
-      tabs.forEach(tab => { const active = tab.dataset.tab === name; tab.classList.toggle('active', active); tab.setAttribute('aria-selected', String(active)); });
-      document.querySelectorAll<HTMLElement>('[data-panel]').forEach(panel => panel.hidden = panel.dataset.panel !== name);
+    import { animate } from 'animejs';
+    const cards = [...document.querySelectorAll<HTMLElement>('.product-card')];
+    const grid = document.querySelector<HTMLElement>('#product-grid')!;
+    const search = document.querySelector<HTMLInputElement>('#search')!;
+    const sort = document.querySelector<HTMLSelectElement>('#sort')!;
+    const count = document.querySelector<HTMLElement>('#count')!;
+    const empty = document.querySelector<HTMLElement>('#empty')!;
+    const filters = [...document.querySelectorAll<HTMLButtonElement>('[data-filter]')];
+    let category = 'all';
+    function update() {
+      const query = search.value.trim().toLocaleLowerCase('vi');
+      let visible = 0;
+      cards.forEach(card => { const show = (category === 'all' || card.dataset.type === category) && (card.dataset.name || '').includes(query); card.hidden = !show; if (show) visible++; });
+      const ordered = [...cards];
+      if (sort.value === 'name') ordered.sort((a, b) => (a.dataset.name || '').localeCompare(b.dataset.name || '', 'vi'));
+      if (sort.value === 'ram') ordered.sort((a, b) => Number(a.dataset.ram) - Number(b.dataset.ram));
+      ordered.forEach(card => grid.append(card));
+      count.textContent = `${visible} gói`; empty.hidden = visible !== 0;
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) animate(cards.filter(card => !card.hidden), { opacity: [0.65, 1], duration: 180 });
     }
-    tabs.forEach(tab => tab.addEventListener('click', () => selectTab(tab.dataset.tab || 'hosting')));
-    document.querySelectorAll<HTMLElement>('[data-select]').forEach(link => link.addEventListener('click', () => selectTab(link.dataset.select || 'hosting')));
-    const dialog = document.querySelector<HTMLDialogElement>('#plan-dialog');
-    document.querySelectorAll<HTMLButtonElement>('[data-plan]').forEach(button => button.addEventListener('click', () => { const title = document.querySelector('#dialog-title'); if (title) title.textContent = button.dataset.plan || ''; dialog?.showModal(); }));
-    const toggle = document.querySelector<HTMLButtonElement>('.menu-toggle');
-    const menu = document.querySelector<HTMLElement>('.mobile-nav');
-    toggle?.addEventListener('click', () => { if (!menu) return; menu.hidden = !menu.hidden; toggle.setAttribute('aria-expanded', String(!menu.hidden)); });
-    menu?.querySelectorAll('a').forEach(link => link.addEventListener('click', () => { menu.hidden = true; toggle?.setAttribute('aria-expanded', 'false'); }));
+    filters.forEach(button => button.addEventListener('click', () => { category = button.dataset.filter || 'all'; filters.forEach(item => { const active = item === button; item.classList.toggle('selected', active); item.setAttribute('aria-pressed', String(active)); }); update(); }));
+    search.addEventListener('input', update); sort.addEventListener('change', update);
+    document.querySelector('#clear-filter')?.addEventListener('click', () => { search.value = ''; filters[0].click(); });
+    document.addEventListener('keydown', event => { if (event.key === '/' && document.activeElement !== search && !(document.activeElement instanceof HTMLInputElement)) { event.preventDefault(); search.focus(); } });
+    const dialog = document.querySelector<HTMLDialogElement>('#plan-dialog')!;
+    document.querySelectorAll<HTMLButtonElement>('[data-plan]').forEach(button => button.addEventListener('click', () => { for (const key of ['title', 'cpu', 'memory', 'disk']) { const element = document.querySelector(`#dialog-${key}`); if (element) element.textContent = button.dataset[key === 'title' ? 'plan' : key] || ''; } dialog.showModal(); }));
+    const theme = document.querySelector<HTMLButtonElement>('.theme-toggle')!;
+    const stored = localStorage.getItem('orbit-theme');
+    if (stored === 'dark') document.documentElement.dataset.theme = 'dark';
+    function updateThemeButton() { const dark = document.documentElement.dataset.theme === 'dark'; theme.textContent = dark ? '☀' : '☾'; theme.setAttribute('aria-label', dark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'); }
+    updateThemeButton();
+    theme.addEventListener('click', () => { const dark = document.documentElement.dataset.theme !== 'dark'; document.documentElement.dataset.theme = dark ? 'dark' : 'light'; localStorage.setItem('orbit-theme', dark ? 'dark' : 'light'); updateThemeButton(); });
   </script>
 </body>
 </html>
