@@ -1,0 +1,10 @@
+---
+type IconName = 'arrow-right' | 'close' | 'plus' | 'menu' | 'box' | 'database';
+interface Props {
+  name: IconName;
+  class?: string;
+}
+const { name, class: className } = Astro.props;
+---
+<span class:list={['icon', className]} style={`--icon-url: url('/icons-solar/${name}.svg')`} aria-hidden="true"></span>
+
