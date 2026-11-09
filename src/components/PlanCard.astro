@@ -15,7 +15,7 @@ const { plan } = Astro.props;
 <article class="plan-card" data-kind={plan.kind} hidden={plan.kind !== 'hosting'}>
   <div class="plan-card-head">
     <span class="plan-category">{plan.kind === 'hosting' ? 'Hosting ứng dụng' : 'Máy chủ VPS'}</span>
-    <Icon name={plan.kind === 'hosting' ? 'box' : 'database'} class="plan-icon" />
+    <Icon name={plan.kind === 'hosting' ? 'box' : 'server'} class="plan-icon" />
   </div>
   <h3>{plan.name}</h3>
   <p class="plan-description">{plan.use}</p>

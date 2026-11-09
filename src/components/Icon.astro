@@ -1,5 +1,5 @@
 ---
-type IconName = 'arrow-right' | 'close' | 'plus' | 'menu' | 'box' | 'database';
+type IconName = 'arrow-right' | 'close' | 'plus' | 'menu' | 'box' | 'server';
 interface Props {
   name: IconName;
   class?: string;
@@ -11,7 +11,7 @@ const names: Record<IconName, string> = {
   plus: 'plus',
   menu: 'bars',
   box: 'box',
-  database: 'server',
+  server: 'server',
 };
 ---
 <i class:list={['fa-duotone', `fa-${names[name]}`, 'icon', className]} aria-hidden="true"></i>
