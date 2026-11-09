@@ -1,0 +1,72 @@
+---
+import '../styles/global.css';
+import Icon from '../components/Icon.astro';
+import { plans } from '../data/plans';
+
+export function getStaticPaths() {
+  return [{ params: { service: 'hosting' } }, { params: { service: 'vps' } }];
+}
+
+const isVps = Astro.params.service === 'vps';
+const kind = isVps ? 'vps' : 'hosting';
+const title = isVps ? 'Cloud VPS' : 'Hosting ứng dụng';
+const description = isVps
+  ? 'Máy chủ ảo cho những dự án cần tự quản lý hệ điều hành và cài đặt phần mềm.'
+  : 'Một nơi để bắt đầu với bot Discord, website nhỏ hoặc API của bạn.';
+const uses = isVps
+  ? [{ title: 'Website & dịch vụ', text: 'Chạy website, API hoặc các dịch vụ cần môi trường riêng.' }, { title: 'Tự quản lý hệ thống', text: 'Chọn hệ điều hành và phần mềm theo yêu cầu dự án.' }, { title: 'Môi trường thử nghiệm', text: 'Dành không gian riêng cho việc xây dựng và thử nghiệm.' }]
+  : [{ title: 'Bot Discord', text: 'Bắt đầu với ứng dụng bot và các tác vụ phục vụ cộng đồng.' }, { title: 'Website nhỏ', text: 'Không gian cho trang giới thiệu hoặc dự án cá nhân.' }, { title: 'API & ứng dụng', text: 'Triển khai backend hoặc các dịch vụ nhỏ của bạn.' }];
+const productPlans = plans.filter((plan) => plan.kind === kind);
+---
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="/fontawesome/css/all.min.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content={description} />
+  <title>{title} — Orbit</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Đến nội dung chính</a>
+  <div class="preview-notice">Bản xem trước · Giá và cấu hình chưa chính thức</div>
+  <header class="product-header"><div class="container product-header-inner">
+    <a class="brand" href="/" aria-label="Orbit, về trang chủ"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a>
+    <nav aria-label="Điều hướng dịch vụ"><a href="/hosting/" aria-current={!isVps ? 'page' : undefined}>Hosting</a><a href="/vps/" aria-current={isVps ? 'page' : undefined}>Cloud VPS</a></nav>
+    <a class="product-home" href="/">Trang chủ <Icon name="arrow-right" /></a>
+  </div></header>
+  <main id="main">
+    <section class="product-hero"><div class="container product-hero-grid">
+      <div>
+        <a href="/" class="breadcrumb">Trang chủ</a><span class="breadcrumb-separator"> / </span><span class="breadcrumb-current">{title}</span>
+        <p class="eyebrow">{isVps ? 'MÁY CHỦ ẢO' : 'HOSTING ỨNG DỤNG'}</p>
+        <h1>{isVps ? 'Không gian riêng cho dự án của bạn.' : 'Tập trung xây dựng ứng dụng của bạn.'}</h1>
+        <p class="product-lead">{description}</p>
+        <div class="hero-actions"><a class="button button-primary" href="#cau-hinh">So sánh cấu hình <Icon name="arrow-right" /></a><a class="plain-link" href="#ung-dung">Xem ứng dụng</a></div>
+      </div>
+      <aside class="product-summary" aria-label="Giới thiệu dịch vụ">
+        <div class="product-summary-head"><span><Icon name={isVps ? 'server' : 'box'} /></span><span>ORBIT / {isVps ? 'VPS' : 'HOSTING'}</span></div>
+        <div><p class="summary-label">DỊCH VỤ</p><h2>{title}</h2><p>{isVps ? 'Cho dự án cần quyền quản lý hệ điều hành.' : 'Cho bot, website nhỏ và API.'}</p></div>
+        <div class="summary-bottom"><span>CPU <b>·</b> RAM <b>·</b> LƯU TRỮ</span><span>01 — 03</span></div>
+      </aside>
+    </div></section>
+
+    <section class="section product-plans" id="cau-hinh"><div class="container">
+      <div class="section-intro"><div><p class="eyebrow">CẤU HÌNH THAM KHẢO</p><h2>So sánh các gói {title}.</h2></div><p>Chọn theo tài nguyên dự kiến. Các thông số và giá đang chờ xác nhận.</p></div>
+      <div class="comparison-wrap" tabindex="0" role="region" aria-label={`Bảng so sánh ${title}`}>
+        <table class="comparison-table"><thead><tr><th scope="col">Gói</th><th scope="col">Phù hợp cho</th><th scope="col">CPU</th><th scope="col">RAM</th><th scope="col">Lưu trữ</th><th scope="col">Giá</th></tr></thead><tbody>
+          {productPlans.map((plan) => <tr><th scope="row">{plan.name}</th><td>{plan.use}</td><td>{plan.cpu}</td><td>{plan.ram}</td><td>{plan.disk}</td><td><span class="price-pending">Sắp cập nhật</span></td></tr>)}
+        </tbody></table>
+      </div>
+      <p class="comparison-hint">Thông số minh họa · Giá và điều kiện dịch vụ sẽ được công bố khi mở bán.</p>
+    </div></section>
+
+    <section class="section container product-uses" id="ung-dung"><div class="section-intro"><div><p class="eyebrow">DỰ ÁN CỦA BẠN</p><h2>Bạn có thể bắt đầu từ đâu?</h2></div><p>Chọn cấu hình dựa trên phần mềm và lượng tài nguyên dự kiến sử dụng.</p></div>
+      <div class="use-grid">{uses.map((use, index) => <article><span>0{index + 1}</span><h3>{use.title}</h3><p>{use.text}</p></article>)}</div>
+    </section>
+
+    <section class="product-next"><div class="container product-next-inner"><div><p class="eyebrow">TÌM HIỂU THÊM</p><h2>{isVps ? 'Bạn cần môi trường đơn giản hơn?' : 'Cần tự quản lý hệ điều hành?'}</h2><p>{isVps ? 'Xem hosting ứng dụng cho bot, website và API nhỏ.' : 'Khám phá VPS cho các dự án cần môi trường riêng.'}</p></div><a class="plain-link" href={isVps ? '/hosting/' : '/vps/'}>{isVps ? 'Xem hosting' : 'Xem Cloud VPS'} <Icon name="arrow-right" /></a></div></section>
+  </main>
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a><p>Hosting & VPS cho dự án của bạn.</p></div><div class="footer-links"><a href="/hosting/">Hosting</a><a href="/vps/">Cloud VPS</a><a href="/#faq">Hỏi đáp</a></div><p class="footer-note">© 2026 Orbit · Tên thương hiệu tạm thời</p></div></footer>
+</body>
+</html>
