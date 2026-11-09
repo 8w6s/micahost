@@ -37,7 +37,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .header-link .icon { margin-left: 16px; }
 .menu-button, .mobile-nav { display: none; }
 .hero { position: relative; overflow: hidden; border-bottom: 1px solid #182a41; background: #0b1729; }
-.hero-inner { min-height: 520px; display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 40px; padding-block: 72px; }
+.hero-inner { min-height: 570px; display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 40px; padding-block: 72px; }
+.hero-copy { position: relative; z-index: 1; }
 .eyebrow { color: var(--blue); font-size: 12px; letter-spacing: .12em; font-weight: 700; margin: 0; }
 h1, h2, h3, p { overflow-wrap: break-word; }
 .hero h1 { font-size: clamp(44px, 5vw, 64px); letter-spacing: -.035em; line-height: 1.1; margin: 20px 0; }
@@ -49,30 +50,26 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .button-primary:hover, .header-link:hover { background: #388bf1; }
 .plain-link { min-height: 48px; display: inline-flex; align-items: center; gap: 14px; padding: 10px 18px; border: 1px solid #324762; border-radius: 8px; color: #d8e4f4; font-size: 14px; font-weight: 700; }
 .plain-link:hover { border-color: var(--blue); }
-.hero-art { position: relative; height: 390px; overflow: hidden; display: grid; place-items: center; }
-.art-grid { position: absolute; inset: 0; background-image: linear-gradient(#29415e50 1px, transparent 1px), linear-gradient(90deg, #29415e50 1px, transparent 1px); background-size: 40px 40px; mask-image: radial-gradient(ellipse, black 20%, transparent 75%); }
-.art-orbit { position: absolute; width: 390px; max-width: 95%; height: 210px; border: 1px solid #31577e; border-radius: 50%; transform: rotate(-28deg); }
-.orbit-two { transform: rotate(28deg); border-color: #264764; }
-.art-server { position: relative; z-index: 1; width: min(310px, 80%); padding: 18px; background: #142842; border: 1px solid #365575; border-radius: 14px; box-shadow: 0 24px 60px #0006; }
-.server-top { display: flex; justify-content: space-between; align-items: center; padding: 0 4px 16px; font-size: 12px; font-weight: 700; letter-spacing: .09em; color: #aac7e8; }
-.server-top i { font-size: 22px; color: #66b7ff; }
-.server-unit { min-height: 52px; display: flex; align-items: center; gap: 14px; margin-top: 7px; padding: 0 14px; border: 1px solid #35506c; background: #1a3452; border-radius: 6px; color: #d2e1f1; font-size: 12px; font-weight: 700; }
-.server-unit i { color: #6db8ff; font-size: 17px; }
-.server-unit b { color: #62bded; margin-left: auto; letter-spacing: 3px; }
-.art-caption { position: absolute; bottom: 18px; color: #7b96b3; font-size: 11px; letter-spacing: .1em; font-weight: 600; }
+.hero-art { position: relative; height: 460px; display: grid; place-items: center; overflow: hidden; }
+.hero-art::before { content: ''; position: absolute; width: 70%; aspect-ratio: 1; border-radius: 50%; background: #1484ee; filter: blur(90px); opacity: .13; }
+.hero-art canvas { position: relative; width: 100%; height: 100%; }
+.globe-caption { position: absolute; bottom: 12px; color: #6582a4; font-size: 10px; font-weight: 700; letter-spacing: .16em; }
 .section { padding-block: 100px; }
 .section-intro { display: flex; justify-content: space-between; align-items: end; gap: 40px; margin-bottom: 36px; }
 .section-intro h2, .faq-layout h2 { margin: 12px 0 0; font-size: clamp(32px, 3.4vw, 44px); line-height: 1.2; letter-spacing: -.03em; }
 .section-intro > p { max-width: 380px; margin: 0; color: var(--muted); font-size: 15px; }
 .services { padding-bottom: 90px; }
 .service-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
-.service-list article { display: grid; grid-template-columns: 38px 1fr auto; gap: 16px; align-items: start; padding: 26px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.service-index { display: grid; place-items: center; width: 38px; height: 38px; color: var(--blue); background: #183354; border-radius: 8px; font-weight: 700; }
-.service-list h3, .guide-grid h3 { font-size: 19px; line-height: 1.25; margin: 2px 0 8px; }
-.service-list p, .guide-grid p { color: var(--muted); font-size: 14px; margin: 0; }
+.service-list article { display: flex; flex-direction: column; gap: 28px; padding: 30px; background: linear-gradient(135deg, #15263d, #101c30 70%); border: 1px solid var(--border); border-radius: var(--radius); }
+.service-top, .service-bottom { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.service-index { display: grid; place-items: center; width: 54px; height: 54px; color: #76baff; background: #203d60; border: 1px solid #32547a; border-radius: 10px; font-size: 23px; }
+.service-number, .choice-label { color: #7da0c4; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.service-list h3 { font-size: 24px; line-height: 1.25; margin: 0 0 8px; }
+.service-list p { color: var(--muted); font-size: 15px; margin: 0; }
+.service-bottom { border-top: 1px solid var(--border); padding-top: 18px; }
+.service-bottom > span { color: var(--dim); font-size: 13px; }
 .service-list a { color: var(--blue); font-size: 13px; font-weight: 700; padding: 10px 0; }
 .service-list a .icon { margin-left: 8px; }
-.service-icon { color: var(--blue); margin-right: 6px; }
 .plans-section { background: #0c1627; border-block: 1px solid #192b42; }
 .plan-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
 .plan-toolbar > p { color: var(--dim); font-size: 13px; margin: 0; }
@@ -101,10 +98,15 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .plan-detail:hover { background: var(--blue-strong); border-color: var(--blue-strong); }
 .plan-detail .icon { margin-left: 10px; }
 .plans-note { color: var(--dim); font-size: 13px; margin: 18px 0 0; }
-.guide-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-.guide-grid article { padding: 26px; border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius); }
-.guide-grid article > span { color: var(--blue); font-weight: 700; font-size: 13px; }
-.guide-grid h3 { margin-top: 22px; }
+.choice-grid { display: grid; grid-template-columns: 1fr 1fr .72fr; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
+.choice-grid article, .choice-tip { padding: 30px; }
+.choice-grid article + article, .choice-tip { border-left: 1px solid var(--border); }
+.choice-grid h3 { font-size: 21px; line-height: 1.3; margin: 24px 0 12px; }
+.choice-grid p { color: var(--muted); font-size: 14px; margin: 0; }
+.choice-grid a { display: inline-flex; gap: 10px; margin-top: 24px; color: var(--blue); font-size: 14px; font-weight: 700; }
+.choice-tip { background: #192d47; }
+.choice-tip span { color: #9bc9ff; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.choice-tip p { margin-top: 24px; }
 .faq-section { background: #0c1627; border-top: 1px solid #192b42; }
 .faq-layout { display: grid; grid-template-columns: .8fr 1.2fr; gap: 80px; }
 .faq-intro { color: var(--muted); font-size: 15px; }
@@ -135,8 +137,8 @@ dialog form > p { color: var(--muted); font-size: 14px; }
   .header-inner { gap: 32px; }
   .desktop-nav { gap: 16px; }
   .hero-inner { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .service-list article { grid-template-columns: 38px 1fr; }
-  .service-list a { grid-column: 2; }
+  .choice-grid { grid-template-columns: 1fr 1fr; }
+  .choice-tip { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); }
 }
 @media (max-width: 700px) {
   .container { width: calc(100% - 40px); }
@@ -148,11 +150,12 @@ dialog form > p { color: var(--muted); font-size: 14px; }
   .hero-inner { grid-template-columns: 1fr; padding-block: 56px 32px; }
   .hero h1 { font-size: clamp(39px, 9vw, 54px); }
   .hero-description { font-size: 16px; }
-  .hero-art { height: 300px; }
+  .hero-art { height: 310px; margin: 0 -10px -12px; }
   .section { padding-block: 72px; }
   .section-intro { display: block; }
   .section-intro > p { margin-top: 16px; }
-  .service-list, .guide-grid { grid-template-columns: 1fr; }
+  .service-list, .choice-grid { grid-template-columns: 1fr; }
+  .choice-grid article + article, .choice-tip { border-left: 0; border-top: 1px solid var(--border); }
   .plan-list { grid-template-columns: 1fr; }
   .plan-toolbar { align-items: start; flex-direction: column; gap: 12px; }
   .faq-layout { grid-template-columns: 1fr; gap: 24px; }
