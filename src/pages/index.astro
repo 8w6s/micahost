@@ -33,13 +33,13 @@ const questions = [
     <div class="container header-inner">
       <a class="brand" href="#top" aria-label="Orbit, về đầu trang"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a>
       <nav class="desktop-nav" aria-label="Điều hướng chính">
-        <a href="#services">Dịch vụ</a><a href="#plans">Cấu hình</a><a href="#guide">Cách lựa chọn</a><a href="#faq">Câu hỏi thường gặp</a>
+        <a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#guide">Cách lựa chọn</a><a href="#faq">Câu hỏi thường gặp</a>
       </nav>
       <a class="header-link" href="#plans">Xem các gói <Icon name="arrow-right" class="icon-diagonal" /></a>
       <button type="button" class="menu-button" aria-expanded="false" aria-controls="mobile-nav"><Icon name="menu" /> Menu</button>
     </div>
     <nav class="mobile-nav container" id="mobile-nav" aria-label="Điều hướng điện thoại" hidden>
-      <a href="#services">Dịch vụ</a><a href="#plans">Cấu hình</a><a href="#guide">Cách lựa chọn</a><a href="#faq">Câu hỏi thường gặp</a>
+      <a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#guide">Cách lựa chọn</a><a href="#faq">Câu hỏi thường gặp</a>
     </nav>
   </header>
   <main id="main">
@@ -47,15 +47,20 @@ const questions = [
       <div class="container hero-inner">
         <div class="hero-copy">
           <p class="eyebrow">HOSTING & VPS</p>
-          <h1>Hạ tầng cho<br />dự án của bạn.</h1>
-          <p class="hero-description">Từ bot Discord, website đến ứng dụng riêng. Tìm cấu hình phù hợp với công việc bạn muốn làm.</p>
+          <h1>Hosting & Cloud VPS<br /><span>cho dự án của bạn.</span></h1>
+          <p class="hero-description">Từ bot Discord, website đến ứng dụng riêng — chọn không gian phù hợp và bắt đầu xây dựng.</p>
           <div class="hero-actions"><a class="button button-primary" href="#plans">Xem cấu hình <Icon name="arrow-right" class="icon-diagonal" /></a><a class="plain-link" href="#services">Tìm hiểu dịch vụ <Icon name="arrow-right" /></a></div>
         </div>
-        <div class="hero-panel">
-          <div class="panel-top"><span>CHỌN THEO NHU CẦU</span><span>01 / 02</span></div>
-          <a href="#plans" data-category="hosting"><span class="panel-number">01</span><span><strong>Hosting ứng dụng</strong><small>Cho website, bot và API</small></span><Icon name="arrow-right" class="panel-arrow icon-diagonal" /></a>
-          <a href="#plans" data-category="vps"><span class="panel-number">02</span><span><strong>Máy chủ VPS</strong><small>Cho môi trường cần tùy chỉnh</small></span><Icon name="arrow-right" class="panel-arrow icon-diagonal" /></a>
-          <p>Chọn một loại dịch vụ để xem cấu hình minh họa.</p>
+        <div class="hero-art" aria-hidden="true">
+          <div class="art-grid"></div>
+          <div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div>
+          <div class="art-server">
+            <div class="server-top"><span>ORBIT / CLOUD</span><i class="fa-duotone fa-cloud"></i></div>
+            <div class="server-unit"><i class="fa-duotone fa-server"></i><span>HOSTING</span><b>•••</b></div>
+            <div class="server-unit"><i class="fa-duotone fa-server"></i><span>CLOUD VPS</span><b>•••</b></div>
+            <div class="server-unit"><i class="fa-duotone fa-database"></i><span>STORAGE</span><b>•••</b></div>
+          </div>
+          <span class="art-caption">HOSTING / VPS / ỨNG DỤNG</span>
         </div>
       </div>
     </section>
@@ -67,15 +72,15 @@ const questions = [
       </div>
     </section>
     <section class="plans-section section" id="plans"><div class="container">
-      <div class="section-intro"><div><p class="eyebrow">CẤU HÌNH</p><h2>Chọn tài nguyên phù hợp.</h2></div><p>CPU, RAM và lưu trữ được đặt cạnh nhau để bạn dễ so sánh.</p></div>
-      <div class="plan-toolbar"><div class="filters" role="group" aria-label="Lọc loại dịch vụ"><button type="button" data-filter="hosting" aria-pressed="true">Hosting</button><button type="button" data-filter="vps" aria-pressed="false">VPS</button></div><p><span aria-hidden="true"></span> Cấu hình minh họa</p></div>
+      <div class="section-intro"><div><p class="eyebrow">CẤU HÌNH</p><h2>Chọn cấu hình cho dự án.</h2></div><p>So sánh CPU, RAM và dung lượng của từng gói. Giá và cấu hình dưới đây đang chờ xác nhận.</p></div>
+      <div class="plan-toolbar"><div class="filters" role="group" aria-label="Lọc loại dịch vụ"><button type="button" data-filter="hosting" aria-pressed="true"><Icon name="box" /> Hosting</button><button type="button" data-filter="vps" aria-pressed="false"><Icon name="server" /> Cloud VPS</button></div><p><span aria-hidden="true"></span> Cấu hình minh họa</p></div>
       <div class="plan-list">{plans.map((plan) => <PlanCard plan={plan} />)}</div>
       <p class="plans-note">Thông số chỉ để hình dung sản phẩm. Dịch vụ chưa mở bán.</p>
     </div></section>
     <section class="guide container section" id="guide"><div class="section-intro"><div><p class="eyebrow">CÁCH LỰA CHỌN</p><h2>Bắt đầu với nhu cầu thực tế.</h2></div><p>Không cần chọn gói lớn nhất. Hãy xem ứng dụng của bạn cần bao nhiêu tài nguyên.</p></div><div class="guide-grid"><article><span>01</span><h3>Xác định ứng dụng</h3><p>Bot, website hay một hệ điều hành cần tự quản lý? Câu trả lời giúp bạn chọn giữa hosting và VPS.</p></article><article><span>02</span><h3>Ước lượng tài nguyên</h3><p>Kiểm tra CPU, RAM và dung lượng theo phần mềm và dữ liệu dự kiến sử dụng.</p></article><article><span>03</span><h3>Kiểm tra dịch vụ</h3><p>Xem giá, sao lưu, hỗ trợ và điều kiện nâng cấp trước khi đặt hàng.</p></article></div></section>
     <section class="faq-section section" id="faq"><div class="container faq-layout"><div><p class="eyebrow">HỎI ĐÁP</p><h2>Thông tin trước<br />khi bắt đầu.</h2><p class="faq-intro">Những câu hỏi thường gặp về hosting và VPS.</p></div><div class="faq-list">{questions.map(([question, answer]) => <details><summary>{question}<Icon name="plus" class="faq-icon" /></summary><p>{answer}</p></details>)}</div></div></section>
   </main>
-  <footer><div class="container footer-inner"><div><a class="brand" href="#top"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a><p>Hosting & VPS cho dự án của bạn.</p></div><div class="footer-links"><a href="#services">Dịch vụ</a><a href="#plans">Cấu hình</a><a href="#faq">Hỏi đáp</a></div><p class="footer-note">© 2026 Orbit · Tên thương hiệu tạm thời</p></div></footer>
+  <footer><div class="container footer-inner"><div><a class="brand" href="#top"><span class="brand-symbol" aria-hidden="true"></span>orbit<span class="brand-period">.</span></a><p>Hosting & VPS cho dự án của bạn.</p></div><div class="footer-links"><a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#faq">Hỏi đáp</a></div><p class="footer-note">© 2026 Orbit · Tên thương hiệu tạm thời</p></div></footer>
   <dialog aria-labelledby="dialog-title" id="plan-dialog"><form method="dialog"><div class="dialog-heading"><div><p class="eyebrow">CẤU HÌNH MINH HỌA</p><h2 id="dialog-title"></h2></div><button class="close-button" aria-label="Đóng"><Icon name="close" /></button></div><p>Thông số này chưa phải cấu hình bán chính thức.</p><dl class="dialog-specs"><div><dt>CPU</dt><dd id="dialog-cpu"></dd></div><div><dt>RAM</dt><dd id="dialog-ram"></dd></div><div><dt>Lưu trữ</dt><dd id="dialog-disk"></dd></div><div><dt>Giá</dt><dd>Sắp cập nhật</dd></div></dl><button class="button button-primary">Đã hiểu</button></form></dialog>
   <script>
     import { animate } from 'animejs';

@@ -19,15 +19,16 @@ const { plan } = Astro.props;
   </div>
   <h3>{plan.name}</h3>
   <p class="plan-description">{plan.use}</p>
+  <div class="plan-price"><strong>Sắp cập nhật</strong><span> / tháng</span></div>
+  <p class="plan-status">Giá chính thức sẽ được công bố sau</p>
   <dl class="plan-specs">
     <div><dt>CPU</dt><dd>{plan.cpu}</dd></div>
     <div><dt>RAM</dt><dd>{plan.ram}</dd></div>
     <div><dt>Lưu trữ</dt><dd>{plan.disk}</dd></div>
   </dl>
   <div class="plan-footer">
-    <div class="plan-price"><strong>Sắp cập nhật</strong><span>Giá / tháng</span></div>
     <button type="button" class="plan-detail" data-name={plan.name} data-cpu={plan.cpu} data-ram={plan.ram} data-disk={plan.disk} aria-label={`Xem chi tiết ${plan.name}`}>
-      Chi tiết <Icon name="arrow-right" />
+      Xem cấu hình <Icon name="arrow-right" />
     </button>
   </div>
 </article>
