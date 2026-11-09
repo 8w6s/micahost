@@ -13,7 +13,8 @@
   "dependencies": {
     "animejs": "^4.0.0",
     "astro": "^6.0.0",
-    "elysia": "^1.4.0"
+    "elysia": "^1.4.0",
+    "globe.gl": "^2.46.2"
   },
   "devDependencies": {
     "@types/bun": "latest",
