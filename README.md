@@ -21,7 +21,7 @@ bun run check:api
 
 ## Trạng thái
 
-- Giao diện cửa hàng, tìm kiếm, lọc hosting/VPS, sắp xếp, giao diện sáng/tối và hộp thoại cấu hình minh họa.
+- Giao diện giới thiệu dịch vụ, bảng cấu hình hosting/VPS, FAQ và hộp thoại cấu hình minh họa.
 - API mới chỉ có health check và danh mục mẫu.
 - Chưa có tài khoản, database, thanh toán, quản trị, cấp phát hoặc vận hành server. Cần chọn nhà cung cấp và kết nối API của họ trước khi bán.
 - Thay thương hiệu, thông số, giá, liên hệ và chính sách bằng thông tin thật trước khi xuất bản công khai.
