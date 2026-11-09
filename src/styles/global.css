@@ -83,10 +83,6 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .plan-toolbar > p { color: var(--muted); font-size: 11px; }
 .plan-toolbar > p span { display: inline-block; background: var(--accent); width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; }
 .plan-list { border-top: 1px solid var(--border); }
-.plan-row { display: grid; grid-template-columns: minmax(190px, 1.3fr) minmax(280px, 2fr) minmax(120px, .8fr) auto; gap: 24px; align-items: center; padding: 24px; border-bottom: 1px solid var(--border); background: var(--surface); }
-.plan-name > span { color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: .05em; }
-.plan-name h3 { font-size: 16px; margin: 4px 0; }
-.plan-name p, .plan-price span { color: var(--muted); font-size: 11px; margin: 0; }
 .plan-specs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; }
 .plan-specs dt, .dialog-specs dt { color: var(--muted); font-size: 11px; }
 .plan-specs dd, .dialog-specs dd { margin: 4px 0 0; font-size: 13px; font-weight: 700; }
@@ -128,7 +124,6 @@ dialog form > p { color: var(--muted); font-size: 12px; }
   .desktop-nav { gap: 16px; }
   .header-inner { gap: 32px; }
   .hero-inner { grid-template-columns: 1fr 320px; gap: 32px; }
-  .plan-row { grid-template-columns: 1fr 2fr auto; }
   .plan-price { grid-column: 1; }
   .plan-detail { grid-column: 3; }
 }
@@ -147,7 +142,6 @@ dialog form > p { color: var(--muted); font-size: 12px; }
   .section-intro > p { margin-top: 16px; }
   .service-list article { grid-template-columns: 32px 1fr; gap: 16px; }
   .service-list a { grid-column: 2; padding: 0; }
-  .plan-row { grid-template-columns: 1fr auto; gap: 20px; padding: 20px; }
   .plan-specs { grid-column: 1 / -1; grid-row: 2; }
   .plan-price { grid-column: 1; grid-row: 3; }
   .plan-detail { grid-column: 2; grid-row: 3; }
@@ -174,3 +168,34 @@ dialog form > p { color: var(--muted); font-size: 12px; }
 .faq-list summary .faq-icon { font-size: 20px; color: var(--accent); }
 .faq-list details[open] summary .faq-icon { transform: rotate(45deg); }
 .service-icon { color: var(--accent); font-size: 20px; margin-right: 8px; }
+.plan-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  border: 0;
+}
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px #20282008, 0 4px 14px #2028200d;
+  transition: border-color .16s, box-shadow .16s;
+}
+.plan-card:hover { border-color: #aebfb0; box-shadow: 0 4px 16px #20282014; }
+.plan-card-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.plan-category { color: var(--accent); background: var(--accent-soft); padding: 4px 10px; border-radius: 100px; font-size: 10px; font-weight: 700; }
+.plan-icon { color: var(--accent); font-size: 24px; }
+.plan-card h3 { margin: 20px 0 4px; font-size: 19px; letter-spacing: -.03em; }
+.plan-description { margin: 0 0 20px; color: var(--muted); font-size: 12px; }
+.plan-card .plan-specs { display: block; border-top: 1px solid var(--border); }
+.plan-card .plan-specs div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.plan-card .plan-specs dd { margin: 0; text-align: right; }
+.plan-footer { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-top: auto; padding-top: 20px; }
+.plan-footer .plan-detail { flex-shrink: 0; }
+@media (max-width: 800px) { .plan-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 540px) { .plan-list { grid-template-columns: 1fr; } }
+.plan-price span { color: var(--muted); font-size: 11px; }

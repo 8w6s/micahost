@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import Icon from '../components/Icon.astro';
+import PlanCard from '../components/PlanCard.astro';
 
 const plans = [
   { kind: 'hosting', name: 'Hosting 01', cpu: '0.5 vCPU', ram: '512 MB', disk: '5 GB', use: 'Bot và ứng dụng nhỏ' },
@@ -67,12 +68,7 @@ const questions = [
     <section class="plans-section section" id="plans"><div class="container">
       <div class="section-intro"><div><p class="eyebrow">CẤU HÌNH</p><h2>Chọn tài nguyên phù hợp.</h2></div><p>CPU, RAM và lưu trữ được đặt cạnh nhau để bạn dễ so sánh.</p></div>
       <div class="plan-toolbar"><div class="filters" role="group" aria-label="Lọc loại dịch vụ"><button type="button" data-filter="hosting" aria-pressed="true">Hosting</button><button type="button" data-filter="vps" aria-pressed="false">VPS</button></div><p><span aria-hidden="true"></span> Cấu hình minh họa</p></div>
-      <div class="plan-list">{plans.map(plan => <article class="plan-row" data-kind={plan.kind} hidden={plan.kind !== 'hosting'}>
-        <div class="plan-name"><span>{plan.kind === 'hosting' ? 'HOSTING' : 'VPS'}</span><h3>{plan.name}</h3><p>{plan.use}</p></div>
-        <dl class="plan-specs"><div><dt>CPU</dt><dd>{plan.cpu}</dd></div><div><dt>RAM</dt><dd>{plan.ram}</dd></div><div><dt>Lưu trữ</dt><dd>{plan.disk}</dd></div></dl>
-        <div class="plan-price"><strong>Sắp cập nhật</strong><span>Giá / tháng</span></div>
-        <button type="button" class="plan-detail" data-name={plan.name} data-cpu={plan.cpu} data-ram={plan.ram} data-disk={plan.disk}>Chi tiết <Icon name="arrow-right" class="icon-diagonal" /></button>
-      </article>)}</div>
+      <div class="plan-list">{plans.map((plan) => <PlanCard plan={plan} />)}</div>
       <p class="plans-note">Thông số chỉ để hình dung sản phẩm. Dịch vụ chưa mở bán.</p>
     </div></section>
     <section class="guide container section" id="guide"><div class="section-intro"><div><p class="eyebrow">CÁCH LỰA CHỌN</p><h2>Bắt đầu với nhu cầu thực tế.</h2></div><p>Không cần chọn gói lớn nhất. Hãy xem ứng dụng của bạn cần bao nhiêu tài nguyên.</p></div><div class="guide-grid"><article><span>01</span><h3>Xác định ứng dụng</h3><p>Bot, website hay một hệ điều hành cần tự quản lý? Câu trả lời giúp bạn chọn giữa hosting và VPS.</p></article><article><span>02</span><h3>Ước lượng tài nguyên</h3><p>Kiểm tra CPU, RAM và dung lượng theo phần mềm và dữ liệu dự kiến sử dụng.</p></article><article><span>03</span><h3>Kiểm tra dịch vụ</h3><p>Xem giá, sao lưu, hỗ trợ và điều kiện nâng cấp trước khi đặt hàng.</p></article></div></section>
