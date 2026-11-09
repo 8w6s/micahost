@@ -1,5 +1,5 @@
 ---
-type IconName = 'arrow-right' | 'close' | 'plus' | 'menu' | 'box' | 'server';
+type IconName = 'arrow-right' | 'close' | 'plus' | 'menu' | 'box' | 'server' | 'dashboard' | 'invoice' | 'support' | 'catalog' | 'info' | 'check' | 'chart';
 interface Props {
   name: IconName;
   class?: string;
@@ -12,6 +12,13 @@ const names: Record<IconName, string> = {
   menu: 'bars',
   box: 'box',
   server: 'server',
+  dashboard: 'grid-2',
+  invoice: 'file-invoice',
+  support: 'headset',
+  catalog: 'boxes-stacked',
+  info: 'circle-info',
+  check: 'circle-check',
+  chart: 'chart-line',
 };
 ---
 <i class:list={['fa-duotone', `fa-${names[name]}`, 'icon', className]} aria-hidden="true"></i>

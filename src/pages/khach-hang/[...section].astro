@@ -1,0 +1,8 @@
+---
+import Workspace from '../../components/Workspace.astro';
+
+export function getStaticPaths() {
+  return [undefined, 'dich-vu', 'don-hang', 'ho-tro'].map((section) => ({ params: { section } }));
+}
+---
+<Workspace area="customer" section={Astro.params.section ?? ''} />
