@@ -1,0 +1,102 @@
+import { database } from './accounts';
+
+export interface DeviceTelemetryInput {
+  accountId?: number | null;
+  viewportW: number;
+  viewportH: number;
+  screenW: number;
+  screenH: number;
+  dpr: number;
+  maxTouch: number;
+  orientation: string;
+  path: string;
+  userAgent: string;
+  ip: string;
+}
+
+export interface DeviceTelemetryRow {
+  id: number;
+  account_id: number | null;
+  viewport_w: number;
+  viewport_h: number;
+  screen_w: number;
+  screen_h: number;
+  dpr: number;
+  max_touch: number;
+  orientation: string;
+  path: string;
+  user_agent: string;
+  ip: string;
+  created_at: number;
+}
+
+let initialized = false;
+
+function ensureTable() {
+  const db = database();
+  if (initialized) return db;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS device_telemetry (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER,
+      viewport_w INTEGER NOT NULL,
+      viewport_h INTEGER NOT NULL,
+      screen_w INTEGER NOT NULL,
+      screen_h INTEGER NOT NULL,
+      dpr REAL NOT NULL DEFAULT 1,
+      max_touch INTEGER NOT NULL DEFAULT 0,
+      orientation TEXT NOT NULL DEFAULT 'portrait',
+      path TEXT NOT NULL DEFAULT '/',
+      user_agent TEXT NOT NULL DEFAULT '',
+      ip TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_device_telemetry_created ON device_telemetry(created_at DESC);
+  `);
+  initialized = true;
+  return db;
+}
+
+export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
+  const vw = Math.max(0, Math.min(16384, Math.round(Number(input.viewportW) || 0)));
+  const vh = Math.max(0, Math.min(16384, Math.round(Number(input.viewportH) || 0)));
+  if (vw <= 0 || vh <= 0) return;
+
+  const sw = Math.max(0, Math.min(16384, Math.round(Number(input.screenW) || vw)));
+  const sh = Math.max(0, Math.min(16384, Math.round(Number(input.screenH) || vh)));
+  const dpr = Math.max(0.5, Math.min(8, Number(input.dpr) || 1));
+  const maxTouch = Math.max(0, Math.min(32, Math.round(Number(input.maxTouch) || 0)));
+  const orientation = String(input.orientation || (vw >= vh ? 'landscape' : 'portrait')).slice(0, 24);
+  const path = String(input.path || '/').slice(0, 240);
+  const ua = String(input.userAgent || '').slice(0, 500);
+  const ip = String(input.ip || '').slice(0, 80);
+  const now = Date.now();
+
+  const db = ensureTable();
+  const recent = db
+    .query<{ id: number }, [string, number, number, string, number]>(
+      `SELECT id FROM device_telemetry
+       WHERE user_agent = ? AND viewport_w = ? AND viewport_h = ? AND path = ? AND created_at > ?
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(ua, vw, vh, path, now - 30_000);
+
+  if (recent) return;
+
+  db.query(
+    `INSERT INTO device_telemetry (
+      account_id, viewport_w, viewport_h, screen_w, screen_h,
+      dpr, max_touch, orientation, path, user_agent, ip, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(input.accountId ?? null, vw, vh, sw, sh, dpr, maxTouch, orientation, path, ua, ip, now);
+}
+
+export function listDeviceTelemetry(limit = 50): DeviceTelemetryRow[] {
+  const db = ensureTable();
+  const safeLimit = Math.max(1, Math.min(200, Math.round(limit)));
+  return db
+    .query<DeviceTelemetryRow, [number]>(
+      `SELECT * FROM device_telemetry ORDER BY created_at DESC LIMIT ?`,
+    )
+    .all(safeLimit);
+}

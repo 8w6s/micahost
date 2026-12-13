@@ -2080,3 +2080,89 @@ html { scrollbar-gutter: stable; }
   .zy-mobile-checkout > button { min-width: 0; flex: 1; min-height: 46px; padding-inline: 12px; white-space: nowrap; }
   .zy-mobile-checkout > button:disabled { cursor: not-allowed; opacity: .55; }
 }
+
+/* Mobile 384px-tuned layout (from collected device telemetry: 384x685/781, DPR 2.8125) */
+@media (max-width: 480px) {
+  .ws-main {
+    padding: 12px 12px 24px;
+    overflow-x: hidden;
+  }
+  .ws-top-right {
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+  .ws-top-right::-webkit-scrollbar,
+  .gateway-anchor-nav::-webkit-scrollbar,
+  .settings-tabs::-webkit-scrollbar,
+  .client-filter-tabs::-webkit-scrollbar,
+  [data-product-tabs]::-webkit-scrollbar {
+    display: none;
+  }
+  .ws-top-right > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .ws-ui-mode-toggle,
+  .ws-top-wallet,
+  .ws-top-client-link {
+    height: 32px;
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .ws-page-head {
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .ws-page-head h1 {
+    font-size: 22px;
+    line-height: 1.25;
+  }
+  .ws-page-head p {
+    font-size: 13px;
+  }
+  .ws-card {
+    padding: 14px 12px;
+    border-radius: 12px;
+  }
+  .ws-card-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .gateway-anchor-nav,
+  .settings-tabs,
+  .client-filter-tabs,
+  [data-product-tabs] {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding: 6px;
+  }
+  .gateway-anchor-nav > *,
+  .settings-tabs > *,
+  .client-filter-tabs > *,
+  [data-product-tabs] > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-size: 13px;
+    padding: 7px 11px;
+  }
+  .ws-sidebar {
+    width: min(300px, 84vw);
+  }
+  .ws-card input:not([type="checkbox"]):not([type="radio"]),
+  .ws-card select,
+  .ws-card textarea {
+    min-height: 42px;
+    font-size: 15px;
+  }
+}

@@ -1117,6 +1117,37 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
 
     initBetaUi();
     document.addEventListener('astro:page-load', initBetaUi);
+
+    const sendDeviceTelemetry = () => {
+      const vw = Math.round(window.innerWidth || document.documentElement.clientWidth || 0);
+      const vh = Math.round(window.innerHeight || document.documentElement.clientHeight || 0);
+      if (!vw || !vh) return;
+      const payload = JSON.stringify({
+        viewportW: vw,
+        viewportH: vh,
+        screenW: Math.round(window.screen?.width || vw),
+        screenH: Math.round(window.screen?.height || vh),
+        dpr: Number(window.devicePixelRatio || 1),
+        maxTouch: Number(navigator.maxTouchPoints || 0),
+        orientation: vw >= vh ? 'landscape' : 'portrait',
+        path: window.location.pathname,
+      });
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon('/api/telemetry/device', new Blob([payload], { type: 'application/json' }));
+      } else {
+        fetch('/api/telemetry/device', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(() => {});
+      }
+    };
+    sendDeviceTelemetry();
+    document.addEventListener('astro:page-load', sendDeviceTelemetry);
+    if (!(window as unknown as { __micahostTelemetryResize?: boolean }).__micahostTelemetryResize) {
+      (window as unknown as { __micahostTelemetryResize?: boolean }).__micahostTelemetryResize = true;
+      let telemetryTimer: ReturnType<typeof setTimeout> | undefined;
+      window.addEventListener('resize', () => {
+        clearTimeout(telemetryTimer);
+        telemetryTimer = setTimeout(sendDeviceTelemetry, 450);
+      });
+    }
     if (!(window as unknown as { __micahostBetaShortcut?: boolean }).__micahostBetaShortcut) {
       (window as unknown as { __micahostBetaShortcut?: boolean }).__micahostBetaShortcut = true;
       document.addEventListener('keydown', (e) => {
