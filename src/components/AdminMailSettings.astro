@@ -1,0 +1,306 @@
+---
+import type { SmtpPanelSettings } from '../../server/notifications';
+import { listEmailLogs } from '../../server/accounts';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props {
+  email: string;
+  status: string;
+  smtpSettings?: SmtpPanelSettings;
+  smtpSaved?: string;
+  smtpVerify?: string;
+  smtpLatency?: string;
+  smtpErr?: string;
+  emailTo?: string;
+  emailErr?: string;
+}
+
+const {
+  email,
+  status,
+  smtpSettings,
+  smtpSaved = '',
+  smtpVerify = '',
+  smtpLatency = '',
+  smtpErr = '',
+  emailTo = '',
+  emailErr = '',
+} = Astro.props;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.mailSettings;
+const isEn = lang === 'en';
+const directEmailStatus = Astro.url.searchParams.get('direct_email') ?? '';
+const directTo = Astro.url.searchParams.get('direct_to') ?? '';
+const directErr = Astro.url.searchParams.get('direct_err') ?? '';
+const emailLogs = listEmailLogs(40);
+const formatTime = (ms: number) =>
+  new Date(ms).toLocaleString(isEn ? 'en-US' : 'vi-VN', {
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+const source = smtpSettings?.source ?? 'none';
+const ready = source !== 'none';
+const statusBadge = source === 'panel'
+  ? m.badgePanel
+  : source === 'env'
+    ? m.badgeEnv
+    : m.badgeNone;
+---
+<section id="smtp" class="ws-card client-ticket-form" style="margin-top: 20px;">
+  <div class="ws-card-head">
+    <div>
+      <h2>{m.title}</h2>
+      <p>{m.subtitle}</p>
+    </div>
+    <span class:list={['ws-status', ready ? 'is-ok' : '']}>{statusBadge}</span>
+  </div>
+
+  {smtpSaved === '1' && (
+    <p class="client-alert success" role="status">
+      {m.savedPrefix} <code>••••</code>{m.savedSuffix}
+    </p>
+  )}
+  {smtpSaved === 'cleared' && (
+    <p class="client-alert success" role="status">
+      {m.clearedPrefix} <code>.env</code> {m.clearedSuffix}
+    </p>
+  )}
+  {smtpVerify === 'ok' && (
+    <p class="client-alert success" role="status">
+      {m.verifyOkPrefix}{smtpLatency ? ` (${smtpLatency} ms)` : ''}{m.verifyOkSuffix}
+    </p>
+  )}
+  {smtpVerify === 'err' && (
+    <p class="client-alert error" role="alert">
+      {m.verifyErrPrefix}{smtpErr ? `: ${smtpErr}` : '.'}
+    </p>
+  )}
+  {!smtpVerify && smtpErr && (
+    <p class="client-alert error" role="alert">{smtpErr}</p>
+  )}
+  {status === 'sent' && (
+    <p class="client-alert success" role="status">{m.testSentPrefix} {emailTo || email}.</p>
+  )}
+  {status === 'error' && (
+    <p class="client-alert error" role="alert">
+      {m.testErrPrefix}{emailErr ? `: ${emailErr}` : m.testErrFallback}
+    </p>
+  )}
+
+  <p class="service-detail-note">
+    {m.introPrefix} <code>••••</code>{m.introSuffix}
+  </p>
+
+  <form action="/admin/settings/" method="post" style="margin-top: 12px;">
+    <input type="hidden" name="intent" value="smtp-save" />
+    <div class="gateway-grid-2">
+      <label>
+        <span>{m.hostLabel}</span>
+        <input
+          name="smtp_host"
+          type="text"
+          required
+          maxlength="255"
+          value={smtpSettings?.host ?? ''}
+          placeholder={m.hostPlaceholder}
+        />
+      </label>
+      <label>
+        <span>{m.portLabel}</span>
+        <input
+          name="smtp_port"
+          type="number"
+          min="1"
+          max="65535"
+          required
+          value={smtpSettings?.port ?? 587}
+          placeholder="587"
+        />
+      </label>
+      <label>
+        <span>{m.secureLabel}</span>
+        <select name="smtp_secure">
+          <option value="0" selected={!smtpSettings?.secure}>{m.secureStarttls}</option>
+          <option value="1" selected={Boolean(smtpSettings?.secure)}>{m.secureTls}</option>
+        </select>
+      </label>
+      <label>
+        <span>{m.fromLabel}</span>
+        <input
+          name="smtp_from"
+          type="text"
+          required
+          maxlength="255"
+          value={smtpSettings?.from ?? ''}
+          placeholder="Micahost <noreply@domain.com>"
+        />
+      </label>
+      <label>
+        <span>{m.usernameLabel}</span>
+        <input
+          name="smtp_username"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="255"
+          value={smtpSettings?.username ?? ''}
+          placeholder={m.usernamePlaceholder}
+        />
+      </label>
+      <label>
+        <span>{m.passwordLabel} {smtpSettings?.hasPassword ? m.passwordSavedHint : ''}</span>
+        <input
+          name="smtp_password"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="512"
+          value={smtpSettings?.passwordMasked ?? ''}
+          placeholder={m.passwordPlaceholder}
+        />
+      </label>
+    </div>
+    <div class="client-form-foot">
+      <small>{m.passwordKeepHintPrefix} <code>••••</code>.</small>
+      <button class="ws-primary" type="submit">{m.saveBtn}</button>
+    </div>
+  </form>
+
+  {source === 'panel' && (
+    <form action="/admin/settings/" method="post" style="margin-top: 8px;">
+      <input type="hidden" name="intent" value="smtp-clear" />
+      <button class="ws-secondary" type="submit">{m.clearBtn}</button>
+    </form>
+  )}
+
+  <div class="gateway-grid-2" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); align-items: end;">
+    <form action="/admin/settings/" method="post">
+      <input type="hidden" name="intent" value="smtp-verify" />
+      <label>
+        <span>{m.verifyTitle}</span>
+        <small style="display: block; color: var(--dim); margin-bottom: 8px;">{m.verifyDesc}</small>
+      </label>
+      <button class="ws-secondary" type="submit" disabled={!ready}>{m.verifyBtn}</button>
+    </form>
+
+    <form action="/admin/settings/" method="post">
+      <input type="hidden" name="intent" value="test-email" />
+      <label>
+        <span>{m.testLabel}</span>
+        <input
+          name="test_email_to"
+          type="email"
+          maxlength="255"
+          value={emailTo || email}
+          placeholder={email}
+        />
+      </label>
+      <button class="ws-secondary" type="submit" disabled={!ready} style="margin-top: 8px;">{m.testBtn}</button>
+    </form>
+  </div>
+
+  <details style="margin-top: 14px;">
+    <summary style="font-size: 12px; color: var(--dim); cursor: pointer;">{m.envSummary}</summary>
+    <pre style="margin-top: 8px;"><code>MICAHOST_SMTP_URL=smtps://user:app_password@smtp.gmail.com:465
+MICAHOST_EMAIL_FROM="Micahost &lt;noreply@domain.com&gt;"</code></pre>
+  </details>
+</section>
+
+<section id="mail-compose" class="ws-card client-ticket-form" style="margin-top: 20px;">
+  <div class="ws-card-head">
+    <div>
+      <h2>{isEn ? 'Send Email to Customer' : 'Gửi email trực tiếp cho khách'}</h2>
+      <p>{isEn ? 'Dispatch a live email through your active SMTP transport and record it in the delivery log.' : 'Gửi email thực qua cấu hình SMTP hiện tại và lưu lại trạng thái vào nhật ký gửi mail.'}</p>
+    </div>
+  </div>
+
+  {directEmailStatus === 'sent' && (
+    <p class="client-alert success" role="status">
+      {isEn ? `Email sent to ${directTo}.` : `Đã gửi email tới ${directTo}.`}
+    </p>
+  )}
+  {directEmailStatus === 'invalid' && (
+    <p class="client-alert error" role="alert">
+      {isEn ? 'Please enter recipient email, subject, and message body.' : 'Vui lòng nhập đủ email người nhận, tiêu đề và nội dung.'}
+    </p>
+  )}
+  {directEmailStatus === 'error' && (
+    <p class="client-alert error" role="alert">
+      {isEn ? 'Failed to send email' : 'Gửi email thất bại'}{directTo ? ` (${directTo})` : ''}: {directErr || (isEn ? 'Unknown SMTP error.' : 'Lỗi SMTP không xác định.')}
+    </p>
+  )}
+
+  <form action="/admin/settings/" method="post" class="client-form-grid">
+    <input type="hidden" name="intent" value="admin-send-email" />
+    <div class="gateway-grid-2">
+      <label>
+        <span>{isEn ? 'Recipient email' : 'Email người nhận'}</span>
+        <input name="recipient_email" type="email" required maxlength="255" placeholder="customer@example.com" />
+      </label>
+      <label>
+        <span>{isEn ? 'Subject' : 'Tiêu đề email'}</span>
+        <input name="email_subject" type="text" required maxlength="180" placeholder={isEn ? 'Service notice / Billing update' : 'Thông báo dịch vụ / Cập nhật thanh toán'} />
+      </label>
+    </div>
+    <label>
+      <span>{isEn ? 'Message body' : 'Nội dung email'}</span>
+      <textarea name="email_body" rows="4" required maxlength="4000" placeholder={isEn ? 'Write your message...' : 'Nhập nội dung cần gửi tới khách hàng...'}></textarea>
+    </label>
+    <div class="client-form-foot">
+      <small>{ready ? (isEn ? 'SMTP transport is ready.' : 'SMTP đã sẵn sàng gửi.') : (isEn ? 'Configure SMTP above before sending.' : 'Cần cấu hình SMTP ở trên trước khi gửi.')}</small>
+      <button class="ws-primary" type="submit" disabled={!ready}>{isEn ? 'Send email' : 'Gửi email'}</button>
+    </div>
+  </form>
+</section>
+
+<section id="mail-logs" class="ws-card" style="margin-top: 20px;">
+  <div class="ws-card-head">
+    <div>
+      <h2>{isEn ? 'Email Delivery Log' : 'Nhật ký gửi mail'}</h2>
+      <p>{isEn ? 'Recent outbound notifications, OTP codes, and admin messages.' : 'Lịch sử các email thông báo, mã OTP và thư quản trị đã gửi đi.'}</p>
+    </div>
+    <span class="ws-status">{emailLogs.length}</span>
+  </div>
+
+  {emailLogs.length === 0 ? (
+    <p style="color: var(--dim); font-size: 13px; margin: 8px 0 0;">
+      {isEn ? 'No emails have been logged yet.' : 'Chưa có lượt gửi email nào được ghi nhận.'}
+    </p>
+  ) : (
+    <div class="ws-table-wrap">
+      <table class="ws-table">
+        <thead>
+          <tr>
+            <th>{isEn ? 'Time' : 'Thời gian'}</th>
+            <th>{isEn ? 'Recipient' : 'Người nhận'}</th>
+            <th>{isEn ? 'Subject' : 'Tiêu đề'}</th>
+            <th>{isEn ? 'Status' : 'Trạng thái'}</th>
+            <th>{isEn ? 'Details' : 'Chi tiết'}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {emailLogs.map((log) => (
+            <tr>
+              <td><span class="mono">{formatTime(log.created_at)}</span></td>
+              <td>{log.recipient}</td>
+              <td>{log.subject}</td>
+              <td>
+                <span class:list={['ws-status', log.status === 'sent' ? 'is-ok' : 'is-warn']}>
+                  {log.status === 'sent' ? (isEn ? 'Sent' : 'Đã gửi') : (isEn ? 'Failed' : 'Thất bại')}
+                </span>
+              </td>
+              <td>{log.error_message || '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
+</section>
+

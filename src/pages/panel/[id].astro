@@ -1,0 +1,473 @@
+﻿---
+import GameServerPanel from '../../components/GameServerPanel.astro';
+import ServerControlPanel from '../../components/ServerControlPanel.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+import {
+  adminReinstallServiceOs,
+  createServerSchedule,
+  deleteServerSchedule,
+  getCustomerService,
+  getInfraNode,
+  listAdminServiceEvents,
+  listAdminServices,
+  listCustomerServiceEvents,
+  listCustomerServices,
+  listServerSchedules,
+  recordPanelOperation,
+  toggleServerSchedule,
+  updateServiceDisplayName,
+  updateServiceSelectedOs,
+  updateServiceSshPublicKey,
+  type ShopService,
+} from '../../../server/shop';
+import { getPterodactylResources, getPterodactylServer, pterodactylConfigured } from '../../../server/pterodactyl';
+import {
+  createProxmoxBackup,
+  createProxmoxSnapshot,
+  deleteProxmoxBackup,
+  deleteProxmoxSnapshot,
+  getProxmoxVmConfig,
+  getProxmoxVmRrdData,
+  getProxmoxVmStatus,
+  listProxmoxBackups,
+  listProxmoxNodeStorages,
+  listProxmoxSnapshots,
+  listProxmoxTasks,
+  proxmoxConfigured,
+  restoreProxmoxBackup,
+  rollbackProxmoxSnapshot,
+  runProxmoxPowerAction,
+  updateProxmoxVmBootSettings,
+  updateProxmoxVmCloudInit,
+  type ProxmoxBackup,
+  type ProxmoxPowerAction,
+  type ProxmoxRrdPoint,
+  type ProxmoxRrdTimeframe,
+  type ProxmoxSnapshot,
+  type ProxmoxTask,
+  type ProxmoxVmConfig,
+  type ProxmoxVmStatus,
+} from '../../../server/proxmox';
+import { execDockerContainerCommand, inspectDockerContainer, runDockerContainerPower } from '../../../server/docker';
+
+export const prerender = false;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const pId = getMessages(lang).panel.idPage;
+
+const id = String(Astro.params.id ?? '');
+const requestedType = Astro.url.searchParams.get('type');
+const validTypes = ['vps', 'game', 'hosting'];
+if (requestedType !== null && !validTypes.includes(requestedType)) {
+  return new Response(
+    `<!doctype html><html lang="${lang}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${pId.invalidTypeTitle}</title><style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#111318;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px}main{max-width:460px}p{font-size:20px;line-height:1.5;margin:0 0 20px}a{color:#8da9ef;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}</style></head><body><main><p>${pId.invalidTypeText}</p><a href="/">${pId.invalidTypeBack}</a></main></body></html>`,
+    { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } },
+  );
+}
+if (id === 'demo' && requestedType === 'vps') {
+  const params = new URLSearchParams(Astro.url.searchParams);
+  params.delete('type');
+  const query = params.toString();
+  return Astro.redirect(`/panel/servers/demo/${query ? `?${query}` : ''}`, 308);
+}
+
+const preview = id === 'demo';
+const account = Astro.locals.account;
+if (!account && !preview) return Astro.redirect('/login/', 303);
+
+const demoService: ShopService = {
+  id: 'demo',
+  order_id: 'demo-order',
+  account_id: 0,
+  product_name: 'Minecraft Survival',
+  kind: 'hosting',
+  panel_type: 'game',
+  pterodactyl_identifier: 'a19c5e42',
+  location: 'Singapore · SG-1',
+  cpu: '4 vCPU',
+  ram: '8 GB',
+  disk: '80 GB NVMe',
+  status: 'active',
+  hostname: null,
+  ip_address: null,
+  management_url: null,
+  display_name: 'Survival SMP',
+  created_at: Date.now() - 6 * 24 * 60 * 60 * 1000,
+  activated_at: Date.now() - 6 * 24 * 60 * 60 * 1000,
+  expires_at: Date.now() + 24 * 24 * 60 * 60 * 1000,
+  auto_renew: 0,
+  ptero_databases: 2,
+  ptero_allocations: 2,
+  ptero_backups: 3,
+};
+
+const service = preview
+  ? demoService
+  : account
+    ? getCustomerService(id, account.id, account.role === 'admin')
+    : null;
+
+if (!service) return new Response(pId.notFound, { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+
+const allAccessibleServices = preview
+  ? [service]
+  : account
+    ? (account.role === 'admin' ? listAdminServices() : listCustomerServices(account.id))
+        .filter((item) => item.is_demo !== 1 && !item.product_name.startsWith('DEMO '))
+    : [];
+
+const isGame = service.panel_type === 'game' && !(service.docker_container_id && service.infra_node_id);
+const requestedTab = Astro.url.searchParams.get('tab') ?? 'overview';
+const tfParam = Astro.url.searchParams.get('timeframe');
+const timeframe: ProxmoxRrdTimeframe = tfParam === 'day' || tfParam === 'week' ? tfParam : 'hour';
+const isExpired = !preview && service.status === 'active' && service.expires_at <= Date.now();
+const hasProxmox = Boolean(!preview && service.panel_type === 'vps' && service.proxmox_node && service.proxmox_vmid && proxmoxConfigured(service.proxmox_node));
+
+if (!isGame && !preview && Astro.request.method === 'POST' && account) {
+  const origin = Astro.request.headers.get('origin');
+  const secFetchSite = Astro.request.headers.get('sec-fetch-site');
+  const localDevOrigin = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(Astro.url.hostname);
+  const isTryCloudflareDev = import.meta.env.DEV &&
+    typeof origin === 'string' &&
+    /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(origin) &&
+    (Astro.url.hostname === origin.slice(8) || ['localhost', '127.0.0.1', '[::1]', '::1'].includes(Astro.url.hostname));
+  const sameSiteNull = origin === 'null' && (localDevOrigin || secFetchSite === 'same-origin');
+  if (!origin || (origin !== Astro.url.origin && origin !== process.env.MICAHOST_ORIGIN && !isTryCloudflareDev && !sameSiteNull)) return new Response('Forbidden', { status: 403 });
+  const panelBlocked = account.role !== 'admin' && (service.status !== 'active' || isExpired);
+  const form = await Astro.request.formData();
+  const returnTab = String(form.get('return_tab') ?? requestedTab).replace(/[^a-z-]/g, '') || 'overview';
+  const redirectWith = (msg: string, tone: 'success' | 'error' = 'success', tabOverride?: string) => {
+    const u = new URL(`/panel/${service.id}/`, Astro.url.origin);
+    u.searchParams.set('tab', tabOverride || returnTab);
+    u.searchParams.set('op_msg', msg);
+    u.searchParams.set('op_tone', tone);
+    return Astro.redirect(u.pathname + u.search, 303);
+  };
+
+  try {
+    if (panelBlocked) throw new Error(pId.errInactive);
+    const powerAction = form.get('power_action');
+    const intent = String(form.get('intent') ?? '');
+
+    if (typeof powerAction === 'string' && powerAction) {
+      if (hasProxmox) {
+        if (!['start', 'shutdown', 'reboot', 'stop'].includes(powerAction)) throw new Error(pId.errInvalidPower);
+        await runProxmoxPowerAction(service.proxmox_node!, service.proxmox_vmid!, powerAction as ProxmoxPowerAction);
+        recordPanelOperation(service.id, account.id, `${pId.opProxmoxPowerPrefix} ${powerAction}`);
+        return redirectWith(`${pId.sentPowerPrefix} "${powerAction}" ${pId.sentPowerProxmoxSuffix}`);
+      }
+      if (service.docker_container_id && service.infra_node_id) {
+        const node = getInfraNode(service.infra_node_id);
+        if (!node) throw new Error(pId.errNoDockerNode);
+        const mapped = powerAction === 'shutdown' ? 'stop' : powerAction === 'reboot' ? 'restart' : powerAction === 'stop' ? 'kill' : 'start';
+        await runDockerContainerPower(node, service.docker_container_id, mapped);
+        recordPanelOperation(service.id, account.id, `${pId.opDockerPowerPrefix} ${mapped}`);
+        return redirectWith(`${pId.sentPowerPrefix} "${mapped}" ${pId.sentPowerDockerSuffix}`);
+      }
+      throw new Error(pId.errNoInfra);
+    }
+
+    if (intent === 'display-name') {
+      updateServiceDisplayName(service.id, service.account_id, String(form.get('display_name') ?? ''));
+      return redirectWith(pId.savedDisplayName, 'success', 'settings');
+    }
+    if (intent === 'ssh-key') {
+      const rawKey = String(form.get('ssh_public_key') ?? '');
+      updateServiceSshPublicKey(service.id, service.account_id, rawKey);
+      if (rawKey.trim() && service.docker_container_id && service.infra_node_id) {
+        const node = getInfraNode(service.infra_node_id);
+        if (node) {
+          const safeB64 = Buffer.from(rawKey.trim(), 'utf8').toString('base64');
+          await execDockerContainerCommand(
+            node,
+            service.docker_container_id,
+            `mkdir -p /root/.ssh && chmod 700 /root/.ssh && printf '%s\\n' "$(echo '${safeB64}' | base64 -d)" >> /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys`,
+          ).catch(() => {});
+        }
+      }
+      return redirectWith(pId.savedSshKey, 'success', 'ssh');
+    }
+    if (intent === 'panel-reinstall-os') {
+      if (service.panel_type !== 'vps' && !service.docker_container_id) throw new Error(pId.errReinstallVpsOnly);
+      const selectedOs = String(form.get('selected_os') ?? '');
+      const tplRaw = String(form.get('template_vmid') ?? '').trim();
+      const tplVmid = account.role === 'admin' && tplRaw ? Number(tplRaw) : undefined;
+      if (tplVmid && hasProxmox) {
+        await adminReinstallServiceOs(service.id, account.id, {
+          selectedOs,
+          templateVmid: tplVmid,
+          ciPassword: String(form.get('cipassword') ?? '') || undefined,
+        });
+        return redirectWith(`${pId.reinstallProxmoxPrefix} ${selectedOs} ${pId.reinstallProxmoxSuffix}`, 'success', 'settings');
+      }
+      updateServiceSelectedOs(service.id, account.id, selectedOs, account.role === 'admin');
+      return redirectWith(`${pId.reinstallRecordedPrefix} ${selectedOs}.`, 'success', 'settings');
+    }
+
+    if (intent === 'panel-cloudinit-password') {
+      if (service.panel_type !== 'vps' && !service.docker_container_id) throw new Error(pId.errCloudInitVpsOnly);
+      const ciPassword = String(form.get('cipassword') ?? '');
+      if (ciPassword.length < 6) throw new Error(pId.errCloudInitPassLen);
+      const ciUser = (String(form.get('ciuser') ?? '').trim() || 'root').replace(/[^a-zA-Z0-9_.-]/g, '') || 'root';
+      if (hasProxmox) {
+        await updateProxmoxVmCloudInit(service.proxmox_node!, service.proxmox_vmid!, {
+          ciuser: ciUser,
+          cipassword: ciPassword,
+        });
+        if (form.get('reboot_after') === '1') {
+          await runProxmoxPowerAction(service.proxmox_node!, service.proxmox_vmid!, 'reboot');
+        }
+        recordPanelOperation(service.id, account.id, pId.opCloudInitPass);
+        return redirectWith(pId.savedCloudInitPass, 'success', 'settings');
+      }
+      if (service.docker_container_id && service.infra_node_id) {
+        const node = getInfraNode(service.infra_node_id);
+        if (!node) throw new Error(pId.errNoDockerNode);
+        const pwB64 = Buffer.from(`${ciUser}:${ciPassword}`, 'utf8').toString('base64');
+        await execDockerContainerCommand(
+          node,
+          service.docker_container_id,
+          `echo '${pwB64}' | base64 -d | chpasswd`,
+        );
+        if (form.get('reboot_after') === '1') {
+          await runDockerContainerPower(node, service.docker_container_id, 'restart');
+        }
+        recordPanelOperation(service.id, account.id, `Cập nhật mật khẩu hệ thống (${ciUser})`);
+        return redirectWith(lang === 'en' ? 'Password updated directly on the server.' : 'Đã cập nhật mật khẩu trực tiếp trên máy chủ.', 'success', 'settings');
+      }
+      throw new Error(pId.errRequiresProxmox);
+    }
+    if (!hasProxmox) throw new Error(pId.errRequiresProxmox);
+
+    if (intent === 'snapshot-create') {
+      await createProxmoxSnapshot(service.proxmox_node!, service.proxmox_vmid!, String(form.get('snapname') ?? ''), String(form.get('description') ?? ''));
+      recordPanelOperation(service.id, account.id, `${pId.opSnapCreatePrefix} ${String(form.get('snapname') ?? '')}`);
+      return redirectWith(pId.savedSnapCreate, 'success', 'snapshots');
+    }
+    if (intent === 'snapshot-rollback') {
+      await rollbackProxmoxSnapshot(service.proxmox_node!, service.proxmox_vmid!, String(form.get('snapname') ?? ''));
+      recordPanelOperation(service.id, account.id, `${pId.opSnapRollbackPrefix} ${String(form.get('snapname') ?? '')}`);
+      return redirectWith(pId.savedSnapRollback, 'success', 'snapshots');
+    }
+    if (intent === 'snapshot-delete') {
+      const snapName = String(form.get('snapname') ?? '');
+      await deleteProxmoxSnapshot(service.proxmox_node!, service.proxmox_vmid!, snapName);
+      recordPanelOperation(service.id, account.id, `${pId.opSnapDeletePrefix} ${snapName}`);
+      return redirectWith(pId.savedSnapDelete, 'success', 'snapshots');
+    }
+    if (intent === 'backup-create') {
+      await createProxmoxBackup(service.proxmox_node!, service.proxmox_vmid!, String(form.get('storage') ?? '') || undefined, String(form.get('notes') ?? '') || undefined);
+      recordPanelOperation(service.id, account.id, pId.opBackupCreate);
+      return redirectWith(pId.savedBackupCreate, 'success', 'backups');
+    }
+    if (intent === 'backup-restore') {
+      await restoreProxmoxBackup(service.proxmox_node!, service.proxmox_vmid!, String(form.get('volid') ?? ''));
+      recordPanelOperation(service.id, account.id, pId.opBackupRestore);
+      return redirectWith(pId.savedBackupRestore, 'success', 'backups');
+    }
+    if (intent === 'backup-delete') {
+      await deleteProxmoxBackup(service.proxmox_node!, service.proxmox_vmid!, String(form.get('storage') ?? ''), String(form.get('volid') ?? ''));
+      recordPanelOperation(service.id, account.id, pId.opBackupDelete);
+      return redirectWith(pId.savedBackupDelete, 'success', 'backups');
+    }
+    if (intent === 'boot-settings') {
+      await updateProxmoxVmBootSettings(service.proxmox_node!, service.proxmox_vmid!, { onboot: form.get('onboot') === '1' });
+      return redirectWith(pId.savedBootSettings, 'success', 'startup');
+    }
+    if (intent === 'schedule-create') {
+      createServerSchedule(service.id, service.account_id, {
+        name: String(form.get('schedule_name') ?? ''),
+        action: String(form.get('schedule_action') ?? ''),
+        frequency: String(form.get('schedule_frequency') ?? ''),
+        weekday: form.get('schedule_weekday') ? Number(form.get('schedule_weekday')) : null,
+        runHour: Number(form.get('run_hour')),
+        runMinute: Number(form.get('run_minute')),
+      });
+      return redirectWith(pId.savedScheduleCreate, 'success', 'schedules');
+    }
+    if (intent === 'schedule-toggle') {
+      toggleServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id, form.get('enabled') === '1');
+      return redirectWith(pId.savedScheduleToggle, 'success', 'schedules');
+    }
+    if (intent === 'schedule-delete') {
+      deleteServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id);
+      return redirectWith(pId.savedScheduleDelete, 'success', 'schedules');
+    }
+    return redirectWith(pId.errUnknownOp, 'error');
+  } catch (error) {
+    return redirectWith(error instanceof Error ? error.message : pId.errOpFailed, 'error');
+  }
+}
+
+/* Game Server (Pterodactyl) state */
+const validGameTabs = ['overview', 'console', 'files', 'databases', 'backups', 'schedules', 'users', 'startup', 'sftp', 'settings'];
+const gameTab = requestedTab === 'settings' ? 'sftp' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
+const gameActive = preview || (service.status === 'active' && service.expires_at > Date.now());
+const hasPterodactylConfig = pterodactylConfigured();
+let gameConnected = false;
+let gameResources: Record<string, unknown> | null = null;
+let gameServerInfo: Record<string, unknown> | null = null;
+let gameConnectionError = '';
+
+if (isGame) {
+  if (preview) {
+    gameConnected = true;
+    gameServerInfo = {
+      attributes: {
+        identifier: 'a19c5e42',
+        name: 'Survival SMP',
+        node: 'SG-Node-01',
+        limits: { cpu: 400, memory: 8192, disk: 81920, databases: 2, allocations: 2, backups: 3 },
+        sftp_details: { ip: 'sftp.example.test', port: 2022 },
+        relationships: {
+          allocations: {
+            data: [{ attributes: { ip: '203.0.113.42', ip_alias: 'play.example.test', port: 25565, is_default: true } }],
+          },
+        },
+      },
+    };
+    gameResources = {
+      attributes: {
+        current_state: 'running',
+        resources: {
+          cpu_absolute: 24.5,
+          memory_bytes: 3.4 * 1024 * 1024 * 1024,
+          memory_limit_bytes: 8 * 1024 * 1024 * 1024,
+          disk_bytes: 18.2 * 1024 * 1024 * 1024,
+          network_rx_bytes: 420 * 1024 * 1024,
+          network_tx_bytes: 890 * 1024 * 1024,
+          uptime: 43210000,
+        },
+      },
+    };
+  } else if (service.pterodactyl_identifier && hasPterodactylConfig) {
+    try {
+      const [info, res] = await Promise.all([
+        getPterodactylServer(service.pterodactyl_identifier),
+        getPterodactylResources(service.pterodactyl_identifier),
+      ]);
+      gameServerInfo = info;
+      gameResources = res;
+      gameConnected = Boolean(info);
+    } catch {
+      gameConnectionError = pId.errPterodactyl;
+    }
+  }
+}
+
+/* VPS / Server Control Panel state */
+let proxmoxStatus: ProxmoxVmStatus | undefined;
+let vmConfig: ProxmoxVmConfig | undefined;
+let rrdPoints: ProxmoxRrdPoint[] = [];
+let snapshots: ProxmoxSnapshot[] = [];
+let backups: ProxmoxBackup[] = [];
+let backupStorages: string[] = [];
+let proxmoxTasks: ProxmoxTask[] = [];
+let proxmoxReadError = '';
+let dockerReady = false;
+
+if (!isGame) {
+  if (hasProxmox) {
+    const [statusRes, cfgRes, rrdRes, snapRes, bkRes, storeRes, taskRes] = await Promise.allSettled([
+      getProxmoxVmStatus(service.proxmox_node!, service.proxmox_vmid!),
+      getProxmoxVmConfig(service.proxmox_node!, service.proxmox_vmid!),
+      getProxmoxVmRrdData(service.proxmox_node!, service.proxmox_vmid!, timeframe),
+      listProxmoxSnapshots(service.proxmox_node!, service.proxmox_vmid!),
+      listProxmoxBackups(service.proxmox_node!, service.proxmox_vmid!),
+      listProxmoxNodeStorages(service.proxmox_node!),
+      listProxmoxTasks(service.proxmox_node!, service.proxmox_vmid!, 20),
+    ]);
+    if (statusRes.status === 'fulfilled') proxmoxStatus = statusRes.value;
+    else proxmoxReadError = statusRes.reason instanceof Error ? statusRes.reason.message : pId.errVmStatusRead;
+    if (cfgRes.status === 'fulfilled') vmConfig = cfgRes.value;
+    if (rrdRes.status === 'fulfilled') rrdPoints = rrdRes.value;
+    if (snapRes.status === 'fulfilled') snapshots = snapRes.value;
+    if (bkRes.status === 'fulfilled') backups = bkRes.value;
+    if (storeRes.status === 'fulfilled') {
+      backupStorages = storeRes.value.filter((s) => s.active && s.content.includes('backup')).map((s) => s.storage);
+    }
+    if (taskRes.status === 'fulfilled') proxmoxTasks = taskRes.value;
+  } else if (service.docker_container_id && service.infra_node_id) {
+    const node = getInfraNode(service.infra_node_id);
+    if (node) {
+      try {
+        const cStatus = await inspectDockerContainer(node, service.docker_container_id);
+        dockerReady = true;
+        proxmoxStatus = {
+          status: cStatus.state === 'running' ? 'running' : 'stopped',
+          cpu: cStatus.cpuPercent / 100,
+          mem: cStatus.memoryUsedBytes,
+          maxmem: cStatus.memoryLimitBytes || undefined,
+          uptime: 0,
+          netin: cStatus.netRxBytes,
+          netout: cStatus.netTxBytes,
+        };
+      } catch (error) {
+        proxmoxReadError = error instanceof Error ? error.message : pId.errDockerConnect;
+      }
+    }
+  }
+}
+
+const sameTypeServices = allAccessibleServices.filter((item) => item.panel_type === service.panel_type);
+const serviceEvents = !isGame && account
+  ? (account.role === 'admin' ? listAdminServiceEvents(service.id) : listCustomerServiceEvents(service.id, service.account_id))
+  : [];
+const schedules = !isGame && service.panel_type === 'vps' ? listServerSchedules(service.id, service.account_id) : [];
+const operationMessage = Astro.url.searchParams.get('op_msg') ?? undefined;
+const operationTone = Astro.url.searchParams.get('op_tone') === 'error' ? 'error' : 'success';
+const pageTitle = service.display_name || service.product_name;
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/png" href="/micahost-logo.png" />
+    <title>{preview ? pId.previewPrefix : ''}{pageTitle}{pId.panelSuffix}</title>
+  </head>
+  <body class="workspace-body">
+    {isGame ? (
+      <GameServerPanel
+        service={service}
+        services={sameTypeServices.length ? sameTypeServices : [service]}
+        accountEmail={account?.email ?? pId.fallbackCustomer}
+        accountRole={account?.role ?? 'customer'}
+        tab={gameTab}
+        preview={preview}
+        active={gameActive}
+        connected={preview || gameConnected}
+        hasConfig={preview || hasPterodactylConfig}
+        resources={gameResources}
+        serverInfo={gameServerInfo}
+        connectionError={gameConnectionError}
+      />
+    ) : (
+      <ServerControlPanel
+        service={service}
+        servers={sameTypeServices.length ? sameTypeServices : [service]}
+        accountEmail={account?.email ?? ''}
+        accountRole={account?.role ?? 'customer'}
+        preview={false}
+        isExpired={isExpired}
+        tab={requestedTab}
+        timeframe={timeframe}
+        proxmoxReady={hasProxmox || dockerReady}
+        proxmoxReadError={proxmoxReadError}
+        proxmoxStatus={proxmoxStatus}
+        vmConfig={vmConfig}
+        rrdPoints={rrdPoints}
+        snapshots={snapshots}
+        backups={backups}
+        backupStorages={backupStorages}
+        proxmoxTasks={proxmoxTasks}
+        serviceEvents={serviceEvents}
+        schedules={schedules}
+        operationMessage={operationMessage}
+        operationTone={operationTone}
+      />
+    )}
+  </body>
+</html>

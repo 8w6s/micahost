@@ -1,0 +1,204 @@
+---
+import type { CatalogProduct } from '../../server/shop';
+import type { PaymentAvailability } from '../../server/payment-availability';
+import type { Lang } from '../lib/i18n';
+
+interface Props {
+  plans: CatalogProduct[];
+  paymentAvailability: PaymentAvailability;
+  lang: Lang;
+}
+
+const { plans, paymentAvailability, lang } = Astro.props;
+const en = lang === 'en';
+
+const activeLocations = Array.from(new Set(plans.flatMap((p) => p.locations))).filter(Boolean);
+const locationLabel = activeLocations.length
+  ? activeLocations.join(' · ')
+  : (en ? 'Updating regions' : 'Đang cập nhật khu vực');
+
+const kindLabels = [
+  plans.some((p) => p.panel_type === 'web') ? 'Hosting' : '',
+  plans.some((p) => p.panel_type === 'vps') ? 'Cloud VPS' : '',
+  plans.some((p) => p.panel_type === 'game') ? 'Game Server' : '',
+].filter(Boolean);
+const kindSummary = kindLabels.length
+  ? kindLabels.join(' · ')
+  : (en ? 'Catalog updating' : 'Danh mục đang cập nhật');
+
+const payLabels = [
+  paymentAvailability.vietqr ? 'VietQR' : '',
+  paymentAvailability.wallet ? (en ? 'Wallet' : 'Ví số dư') : '',
+  paymentAvailability.crypto ? 'Crypto' : '',
+  paymentAvailability.paypal ? 'PayPal' : '',
+].filter(Boolean);
+const paySummary = payLabels.length
+  ? payLabels.join(' · ')
+  : (en ? 'Payment setup in progress' : 'Đang cấu hình thanh toán');
+const autoConfirmLabel = paymentAvailability.sepay
+  ? (en ? 'Auto-verified via SePay' : 'Tự động đối soát SePay')
+  : (en ? 'Verified per invoice' : 'Đối soát theo hóa đơn');
+
+const accessParts = [
+  'Web Panel',
+  plans.some((p) => p.panel_type === 'game' || p.panel_type === 'web') ? 'Console' : '',
+  plans.some((p) => p.panel_type === 'vps') ? 'SSH' : '',
+].filter(Boolean);
+const accessSummary = accessParts.join(' · ');
+---
+
+<div class="order-flow-grid" role="region" aria-label={en ? 'Order and provisioning flow' : 'Quy trình đặt và kích hoạt dịch vụ'}>
+  <article class="flow-step-card">
+    <div class="flow-step-top">
+      <span class="flow-step-badge is-blue">{en ? 'STEP 01' : 'BƯỚC 01'}</span>
+      <span class="flow-step-dot is-blue" aria-hidden="true"></span>
+    </div>
+    <div class="flow-step-icon is-blue" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 6.5h3.5M11.5 6.5H20" /><circle cx="9.5" cy="6.5" r="2" />
+        <path d="M4 12h9.5M17.5 12H20" /><circle cx="15.5" cy="12" r="2" />
+        <path d="M4 17.5h5.5M13.5 17.5H20" /><circle cx="11.5" cy="17.5" r="2" />
+      </svg>
+    </div>
+    <h3>{en ? 'Pick Plan & Location' : 'Chọn gói & Vị trí'}</h3>
+    <p>{kindSummary}</p>
+    <span class="flow-step-pill">{locationLabel}</span>
+  </article>
+
+  <article class="flow-step-card">
+    <div class="flow-step-top">
+      <span class="flow-step-badge is-green">{en ? 'STEP 02' : 'BƯỚC 02'}</span>
+      <span class="flow-step-dot is-green" aria-hidden="true"></span>
+    </div>
+    <div class="flow-step-icon is-green" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="3.5" width="7" height="7" rx="2" />
+        <rect x="6.25" y="6.25" width="1.5" height="1.5" rx="0.5" fill="currentColor" stroke="none" />
+        <rect x="13.5" y="3.5" width="7" height="7" rx="2" />
+        <rect x="16.25" y="6.25" width="1.5" height="1.5" rx="0.5" fill="currentColor" stroke="none" />
+        <rect x="3.5" y="13.5" width="7" height="7" rx="2" />
+        <rect x="6.25" y="16.25" width="1.5" height="1.5" rx="0.5" fill="currentColor" stroke="none" />
+        <rect x="13.5" y="13.5" width="3" height="3" rx="0.8" stroke="#22c55e" />
+        <path d="M19.5 13.5v3h-2M13.5 19.5h3M18 19.5h2.5" stroke="#22c55e" />
+      </svg>
+    </div>
+    <h3>{en ? 'Pay Invoice' : 'Thanh toán đơn hàng'}</h3>
+    <p>{paySummary}</p>
+    <span class="flow-step-pill"><i class="flow-pill-dot" aria-hidden="true"></i> {autoConfirmLabel}</span>
+  </article>
+
+  <article class="flow-step-card is-highlight">
+    <div class="flow-step-top">
+      <span class="flow-step-badge is-blue">{en ? 'STEP 03' : 'BƯỚC 03'}</span>
+      <span class="flow-step-dot is-blue" aria-hidden="true"></span>
+    </div>
+    <div class="flow-step-icon is-blue" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13 3.5 6 13h5.5l-1 7.5 7.5-9.5h-5.5l1-7.5Z" />
+      </svg>
+    </div>
+    <h3>{en ? 'Provision Service' : 'Khởi tạo dịch vụ'}</h3>
+    <p>{en ? 'Provisioned per plan config' : 'Cấp phát theo cấu hình gói'}</p>
+    <span class="flow-step-pill is-highlight">{en ? 'Automated or per-node setup' : 'Theo node hạ tầng đã chọn'}</span>
+  </article>
+
+  <article class="flow-step-card">
+    <div class="flow-step-top">
+      <span class="flow-step-badge is-indigo">{en ? 'STEP 04' : 'BƯỚC 04'}</span>
+      <span class="flow-step-dot is-green" aria-hidden="true"></span>
+    </div>
+    <div class="flow-step-icon is-indigo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m12 4-8 4.2 8 4.2 8-4.2-8-4.2Z" />
+        <path d="m4 12.2 8 4.2 8-4.2" />
+        <path d="m4 16.2 8 4.2 8-4.2" />
+      </svg>
+    </div>
+    <h3>{en ? 'Manage Online' : 'Nhận máy & Sử dụng'}</h3>
+    <p>{en ? 'Connection info in dashboard' : 'Quản lý tập trung 24/7'}</p>
+    <span class="flow-step-pill">{accessSummary}</span>
+  </article>
+</div>
+
+<style>
+  .order-flow-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 22px;
+  }
+  .flow-step-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+    padding: 18px 16px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: linear-gradient(180deg, #171b24 0%, #11141b 100%);
+  }
+  .flow-step-card.is-highlight {
+    border-color: rgba(3, 120, 245, 0.55);
+    background: linear-gradient(135deg, #162136 0%, #11151f 100%);
+  }
+  .flow-step-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    margin-bottom: 4px;
+  }
+  .flow-step-badge {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    padding: 3px 9px;
+    border-radius: 99px;
+    border: 1px solid transparent;
+  }
+  .flow-step-badge.is-blue { color: #54b2fc; background: rgba(3, 120, 245, 0.14); border-color: rgba(3, 120, 245, 0.35); }
+  .flow-step-badge.is-green { color: #4ade80; background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.35); }
+  .flow-step-badge.is-indigo { color: #9db2ff; background: rgba(88, 101, 242, 0.18); border-color: rgba(88, 101, 242, 0.4); }
+  .flow-step-dot { width: 7px; height: 7px; border-radius: 50%; }
+  .flow-step-dot.is-blue { background: #1193fc; }
+  .flow-step-dot.is-green { background: #22c55e; }
+  .flow-step-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: #0b0e14;
+    border: 1px solid #262b35;
+  }
+  .flow-step-icon.is-blue { color: #54b2fc; }
+  .flow-step-icon.is-green { color: #f2f3f5; }
+  .flow-step-icon.is-indigo { color: #9db2ff; }
+  .flow-step-card h3 { margin: 4px 0 0; font-size: 15px; font-weight: 700; color: var(--ink); }
+  .flow-step-card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .flow-step-pill {
+    margin-top: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 99px;
+    background: #0b0e14;
+    border: 1px solid #262b35;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .flow-step-pill.is-highlight { border-color: rgba(3, 120, 245, 0.4); color: #dbeafe; }
+  .flow-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; flex-shrink: 0; }
+  @media (max-width: 960px) {
+    .order-flow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 560px) {
+    .order-flow-grid { grid-template-columns: 1fr; }
+  }
+</style>

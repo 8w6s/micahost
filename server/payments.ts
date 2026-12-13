@@ -1,0 +1,1034 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import QRCode from 'qrcode';
+import { database } from './accounts';
+import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
+import {
+  getPaymentSettings,
+  listAdminInvoices,
+  listInvoicePaymentAttempts,
+  listPaymentBanks,
+  paymentMemo,
+  settleInvoiceAutomatically,
+  type InvoiceRow,
+} from './shop';
+
+export const SUPPORTED_FIATS = ['VND', 'USD', 'EUR', 'JPY', 'GBP', 'SGD', 'AUD', 'CAD'] as const;
+export type FiatCode = (typeof SUPPORTED_FIATS)[number];
+
+export const PAYPAL_CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD', 'SGD'] as const;
+export type PaypalCurrency = (typeof PAYPAL_CURRENCIES)[number];
+
+export const DEFAULT_FX_RATES: Record<FiatCode, number> = {
+  VND: 1,
+  USD: 0,
+  EUR: 0,
+  JPY: 0,
+  GBP: 0,
+  SGD: 0,
+  AUD: 0,
+  CAD: 0,
+};
+
+export interface CryptoCoinMeta {
+  id: string;
+  symbol: string;
+  network: string;
+  label: string;
+  decimals: number;
+  uriScheme?: string;
+}
+
+export const CRYPTO_COINS: CryptoCoinMeta[] = [
+  { id: 'usdt-trc20', symbol: 'USDT', network: 'TRC20 (Tron)', label: 'USDT · TRC20', decimals: 2 },
+  { id: 'usdt-bep20', symbol: 'USDT', network: 'BEP20 (BNB Chain)', label: 'USDT · BEP20', decimals: 2 },
+  { id: 'usdt-erc20', symbol: 'USDT', network: 'ERC20 (Ethereum)', label: 'USDT · ERC20', decimals: 2 },
+  { id: 'usdt-sol', symbol: 'USDT', network: 'SPL (Solana)', label: 'USDT · Solana', decimals: 2 },
+  { id: 'usdt-ton', symbol: 'USDT', network: 'Jetton (TON)', label: 'USDT · TON', decimals: 2 },
+  { id: 'usdc-erc20', symbol: 'USDC', network: 'ERC20 (Ethereum)', label: 'USDC · ERC20', decimals: 2 },
+  { id: 'usdc-sol', symbol: 'USDC', network: 'SPL (Solana)', label: 'USDC · Solana', decimals: 2 },
+  { id: 'btc', symbol: 'BTC', network: 'Bitcoin', label: 'Bitcoin (BTC)', decimals: 6, uriScheme: 'bitcoin' },
+  { id: 'eth', symbol: 'ETH', network: 'Ethereum', label: 'Ethereum (ETH)', decimals: 5, uriScheme: 'ethereum' },
+  { id: 'sol', symbol: 'SOL', network: 'Solana', label: 'Solana (SOL)', decimals: 4, uriScheme: 'solana' },
+  { id: 'ton', symbol: 'TON', network: 'The Open Network', label: 'Toncoin (TON)', decimals: 3 },
+  { id: 'ltc', symbol: 'LTC', network: 'Litecoin', label: 'Litecoin (LTC)', decimals: 4, uriScheme: 'litecoin' },
+  { id: 'trx', symbol: 'TRX', network: 'Tron', label: 'Tron (TRX)', decimals: 2 },
+  { id: 'bnb', symbol: 'BNB', network: 'BNB Smart Chain', label: 'BNB (BSC)', decimals: 4 },
+];
+
+export const DEFAULT_COIN_USD_RATES: Record<string, number> = {
+  USDT: 0,
+  USDC: 0,
+  BTC: 0,
+  ETH: 0,
+  SOL: 0,
+  TON: 0,
+  LTC: 0,
+  TRX: 0,
+  BNB: 0,
+};
+
+export interface SepaySettings {
+  enabled: boolean;
+  bank_code: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  webhook_token: string;
+  memo_prefix: string;
+}
+
+export interface CryptoWalletEntry {
+  coinId: string;
+  enabled: boolean;
+  address: string;
+  memoTag: string;
+}
+
+export interface CryptoSettings {
+  enabled: boolean;
+  mode: 'direct' | 'nowpayments' | 'both';
+  default_fiat: FiatCode;
+  markup_percent: number;
+  nowpayments_api_key: string;
+  nowpayments_ipn_secret: string;
+  coin_usd_rates: Record<string, number>;
+  wallets: CryptoWalletEntry[];
+}
+
+export interface PaypalSettings {
+  enabled: boolean;
+  mode: 'sandbox' | 'live';
+  client_id: string;
+  client_secret: string;
+  webhook_id: string;
+  currency: PaypalCurrency;
+  fee_percent: number;
+}
+
+function readSetting<T>(key: string): T | null {
+  const row = database().query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?').get(key);
+  if (!row?.value) return null;
+  try {
+    return JSON.parse(row.value) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeSetting(key: string, value: unknown) {
+  const now = Date.now();
+  database()
+    .query('INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+    .run(key, JSON.stringify(value), now);
+}
+
+export function maskSecret(value: string) {
+  const clean = value.trim();
+  if (!clean) return '';
+  if (clean.length <= 8) return '••••••••';
+  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+}
+
+function sha256Equal(a: string, b: string) {
+  const left = createHash('sha256').update(a).digest();
+  const right = createHash('sha256').update(b).digest();
+  return timingSafeEqual(left, right);
+}
+
+export function getFxRates(): Record<FiatCode, number> {
+  const stored = readSetting<Partial<Record<FiatCode, number>>>('fx_rates');
+  const rates: Record<FiatCode, number> = { ...DEFAULT_FX_RATES };
+  if (stored) {
+    for (const code of SUPPORTED_FIATS) {
+      if (code === 'VND') continue;
+      const val = Number(stored[code]);
+      if (val === 0 || isConfiguredFxRate(code, val)) rates[code] = val;
+    }
+  }
+  return rates;
+}
+
+export function saveFxRates(input: Partial<Record<FiatCode, number>>) {
+  const next = getFxRates();
+  for (const code of SUPPORTED_FIATS) {
+    if (code === 'VND' || input[code] === undefined) continue;
+    const val = Number(input[code]);
+    if (!Number.isFinite(val) || val < 0 || val > 10_000_000) {
+      throw new Error(`invalid rate for ${code}`);
+    }
+    next[code] = Math.round(val * 100) / 100;
+  }
+  writeSetting('fx_rates', next);
+}
+
+export function convertVndToFiat(amountVnd: number, fiat: FiatCode): number | null {
+  if (fiat === 'VND') return Math.max(1, Math.ceil(amountVnd));
+  const unitVnd = getFxRates()[fiat];
+  if (!Number.isFinite(unitVnd) || unitVnd <= 0) return null;
+  const raw = amountVnd / unitVnd;
+  if (fiat === 'JPY') return Math.max(1, Math.ceil(raw));
+  return Math.max(0.01, Math.ceil(raw * 100) / 100);
+}
+
+export function formatFiat(amount: number, fiat: FiatCode): string {
+  const locale = fiat === 'VND' ? 'vi-VN' : 'en-US';
+  const decimals = fiat === 'VND' || fiat === 'JPY' ? 0 : 2;
+  const formatted = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(amount);
+  return fiat === 'VND' ? `${formatted} ₫` : `${formatted} ${fiat}`;
+}
+
+export function getSepaySettings(): SepaySettings {
+  const stored = readSetting<Partial<SepaySettings>>('sepay_settings');
+  const bank = getPaymentSettings();
+  const banks = listPaymentBanks();
+  const preferredCode = (stored?.bank_code ?? process.env.SEPAY_BANK_CODE ?? 'ICB').trim().toUpperCase();
+  const sepayBank = banks.find(
+    (item) => item.code.toUpperCase() === preferredCode,
+  ) ?? banks.find((item) => item.bin === bank.bank_bin);
+  const webhookToken = (stored?.webhook_token ?? process.env.SEPAY_WEBHOOK_TOKEN ?? '').trim();
+  const accountNumber = (stored?.account_number ?? bank.account_number ?? process.env.SEPAY_ACCOUNT_NUMBER ?? '0985027640').trim();
+  const accountName = (stored?.account_name ?? bank.account_name ?? process.env.SEPAY_ACCOUNT_NAME ?? '').trim();
+  const defaultPrefix = sepayBank?.code.toUpperCase() === 'ICB' ? 'SEVQR' : 'MH';
+  return {
+    enabled: stored?.enabled !== undefined ? Boolean(stored.enabled) : Boolean(webhookToken && accountNumber),
+    bank_code: sepayBank?.code ?? '',
+    bank_name: sepayBank?.name ?? '',
+    account_number: accountNumber,
+    account_name: accountName,
+    webhook_token: webhookToken,
+    memo_prefix: (stored?.memo_prefix ?? process.env.SEPAY_MEMO_PREFIX ?? defaultPrefix).trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || defaultPrefix,
+  };
+}
+
+export function saveSepaySettings(input: Partial<SepaySettings> & { keepExistingToken?: boolean }) {
+  const current = getSepaySettings();
+  const bankCode = (input.bank_code ?? '').trim().toUpperCase().slice(0, 24);
+  const accountNumber = (input.account_number ?? '').replace(/[\s-]/g, '');
+  const accountName = (input.account_name ?? '').trim().replace(/\s+/g, ' ');
+  const memoPrefix = (input.memo_prefix ?? 'MH').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MH';
+  const tokenInput = (input.webhook_token ?? '').trim();
+  const webhookToken = tokenInput && !tokenInput.includes('••••')
+    ? tokenInput
+    : input.keepExistingToken !== false
+      ? current.webhook_token || randomBytes(20).toString('hex')
+      : '';
+  if (input.enabled) {
+    if (!listPaymentBanks().some((bank) => bank.code.toUpperCase() === bankCode) || !/^\d{6,24}$/.test(accountNumber) || accountName.length < 2) {
+      throw new Error('invalid sepay settings');
+    }
+  }
+  if (webhookToken && webhookToken.length < 12) throw new Error('invalid sepay token');
+  writeSetting('sepay_settings', {
+    enabled: Boolean(input.enabled),
+    bank_code: bankCode,
+    account_number: accountNumber,
+    account_name: accountName,
+    webhook_token: webhookToken,
+    memo_prefix: memoPrefix,
+  });
+}
+
+export function sepayPaymentCode(invoiceNumber: string, prefix = 'MH'): string {
+  const clean = invoiceNumber.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  return clean.startsWith(prefix) ? clean : `${prefix}${clean}`.slice(0, 25);
+}
+
+export function verifySepayAuthorization(authHeader: string | null): boolean {
+  const config = getSepaySettings();
+  if (!config.enabled || !config.webhook_token || !authHeader) return false;
+  const trimmed = authHeader.trim();
+  const match = /^(?:Apikey|Bearer)\s+(.+)$/i.exec(trimmed);
+  const provided = match ? match[1].trim() : trimmed;
+  if (!provided) return false;
+  return sha256Equal(provided, config.webhook_token);
+}
+
+export interface SepayWebhookPayload {
+  id?: number | string;
+  gateway?: string;
+  transactionDate?: string;
+  accountNumber?: string;
+  subAccount?: string | null;
+  code?: string | null;
+  content?: string | null;
+  transferType?: string;
+  transferAmount?: number | string;
+  referenceCode?: string | null;
+  description?: string | null;
+}
+
+function normalizeMatchText(value: string) {
+  return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+}
+
+export function processSepayWebhook(payload: SepayWebhookPayload) {
+  const config = getSepaySettings();
+  /* Thiếu hướng giao dịch không thể xem là tiền đã về. */
+  const transferType = String(payload.transferType ?? '').trim().toLowerCase();
+  if (transferType !== 'in') {
+    return {
+      ok: true,
+      status: 200,
+      ignored: transferType === 'out' ? 'outgoing_transfer' : 'unknown_transfer_type',
+    };
+  }
+  const amount = Math.floor(Number(payload.transferAmount ?? 0));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { ok: true, status: 200, ignored: 'invalid_amount' };
+  }
+  const incomingAcc = String(payload.accountNumber ?? '').replace(/\D/g, '');
+  const candidateText = normalizeMatchText(
+    [payload.code ?? '', payload.content ?? '', payload.description ?? ''].join(' '),
+  );
+  if (!candidateText) return { ok: true, status: 200, ignored: 'empty_content' };
+
+  const unpaid = listAdminInvoices().filter((inv) => inv.status === 'unpaid');
+  const matched = unpaid.find((inv) => {
+    const hasSnapshot = inv.payment_sepay_snapshot_version === 1 && inv.payment_sepay_enabled === 1;
+    const enabled = hasSnapshot || config.enabled;
+    if (!enabled) return false;
+    const expectedAcc = (hasSnapshot ? inv.payment_sepay_account_number ?? '' : config.account_number).replace(/\D/g, '');
+    if (expectedAcc && expectedAcc !== incomingAcc) return false;
+    const prefix = hasSnapshot ? inv.payment_sepay_memo_prefix || 'MH' : config.memo_prefix;
+    const tokens = [
+      normalizeMatchText(inv.number),
+      normalizeMatchText(paymentMemo(inv.number)),
+      normalizeMatchText(sepayPaymentCode(inv.number, prefix)),
+    ];
+    return tokens.some((token) => token.length >= 6 && candidateText.includes(token));
+  });
+  if (!matched) return { ok: true, status: 200, ignored: 'invoice_not_found' };
+
+  const externalId = String(payload.id ?? payload.referenceCode ?? '').trim();
+  if (!externalId) return { ok: false, status: 400, reason: 'missing_tx_id' };
+
+  const outcome = settleInvoiceAutomatically({
+    invoiceId: matched.id,
+    provider: 'sepay',
+    externalId,
+    reference: `SEPAY-${payload.referenceCode || externalId}`,
+    amountVnd: amount,
+    currency: 'VND',
+    amountDisplay: formatFiat(amount, 'VND'),
+    metadata: {
+      gateway: payload.gateway ?? '',
+      accountNumber: payload.accountNumber ?? '',
+      transactionDate: payload.transactionDate ?? '',
+      code: payload.code ?? '',
+    },
+    rawPayload: JSON.stringify(payload),
+  });
+
+  return { ok: true, status: 200, ...outcome, invoiceId: matched.id };
+}
+
+export function getCryptoSettings(): CryptoSettings {
+  const stored = readSetting<Partial<CryptoSettings>>('crypto_settings');
+  const rates: Record<string, number> = { ...DEFAULT_COIN_USD_RATES };
+  if (stored?.coin_usd_rates) {
+    for (const [symbol, val] of Object.entries(stored.coin_usd_rates)) {
+      const n = Number(val);
+      if (n === 0 || isConfiguredCoinUsdRate(symbol, n)) rates[symbol] = n;
+    }
+  }
+  const storedWallets = new Map((stored?.wallets ?? []).map((w) => [w.coinId, w]));
+  const wallets: CryptoWalletEntry[] = CRYPTO_COINS.map((coin) => {
+    const existing = storedWallets.get(coin.id);
+    return {
+      coinId: coin.id,
+      enabled: Boolean(existing?.enabled && existing?.address),
+      address: (existing?.address ?? '').trim(),
+      memoTag: (existing?.memoTag ?? '').trim(),
+    };
+  });
+  const fiat = SUPPORTED_FIATS.includes(stored?.default_fiat as FiatCode)
+    ? (stored!.default_fiat as FiatCode)
+    : 'USD';
+  return {
+    enabled: Boolean(stored?.enabled),
+    mode: stored?.mode === 'nowpayments' || stored?.mode === 'both' ? stored.mode : 'direct',
+    default_fiat: fiat,
+    markup_percent: Math.min(20, Math.max(0, Number(stored?.markup_percent ?? 0) || 0)),
+    nowpayments_api_key: (stored?.nowpayments_api_key || process.env.NOWPAYMENTS_API_KEY || '').trim(),
+    nowpayments_ipn_secret: (stored?.nowpayments_ipn_secret || process.env.NOWPAYMENTS_IPN_SECRET || '').trim(),
+    coin_usd_rates: rates,
+    wallets,
+  };
+}
+
+export function saveCryptoSettings(input: Partial<CryptoSettings>) {
+  const current = getCryptoSettings();
+  const mode = input.mode === 'nowpayments' || input.mode === 'both' ? input.mode : 'direct';
+  const defaultFiat = SUPPORTED_FIATS.includes(input.default_fiat as FiatCode)
+    ? (input.default_fiat as FiatCode)
+    : current.default_fiat;
+  const markup = Number(input.markup_percent ?? current.markup_percent);
+  if (!Number.isFinite(markup) || markup < 0 || markup > 20) throw new Error('invalid markup');
+
+  const keepOrSet = (incoming: string | undefined, fallback: string) => {
+    const trimmed = (incoming ?? '').trim();
+    if (!trimmed) return '';
+    return trimmed.includes('••••') ? fallback : trimmed;
+  };
+  const apiKey = input.nowpayments_api_key !== undefined
+    ? keepOrSet(input.nowpayments_api_key, current.nowpayments_api_key)
+    : current.nowpayments_api_key;
+  const ipnSecret = input.nowpayments_ipn_secret !== undefined
+    ? keepOrSet(input.nowpayments_ipn_secret, current.nowpayments_ipn_secret)
+    : current.nowpayments_ipn_secret;
+
+  const nextRates = { ...current.coin_usd_rates };
+  if (input.coin_usd_rates) {
+    for (const [sym, val] of Object.entries(input.coin_usd_rates)) {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 0 || n > 10_000_000) throw new Error(`invalid coin rate ${sym}`);
+      nextRates[sym] = n;
+    }
+  }
+
+  const incomingWallets = new Map((input.wallets ?? []).map((w) => [w.coinId, w]));
+  const nextWallets: CryptoWalletEntry[] = CRYPTO_COINS.map((coin) => {
+    const patch = incomingWallets.get(coin.id) ?? current.wallets.find((w) => w.coinId === coin.id);
+    const addr = (patch?.address ?? '').trim().slice(0, 140);
+    const memoTag = (patch?.memoTag ?? '').trim().slice(0, 80);
+    if (/[<>\r\n]/.test(addr) || /[<>\r\n]/.test(memoTag)) throw new Error('invalid wallet address');
+    return {
+      coinId: coin.id,
+      enabled: Boolean(patch?.enabled && addr.length >= 12),
+      address: addr,
+      memoTag,
+    };
+  });
+
+  writeSetting('crypto_settings', {
+    enabled: Boolean(input.enabled),
+    mode,
+    default_fiat: defaultFiat,
+    markup_percent: Math.round(markup * 100) / 100,
+    nowpayments_api_key: apiKey,
+    nowpayments_ipn_secret: ipnSecret,
+    coin_usd_rates: nextRates,
+    wallets: nextWallets,
+  });
+}
+
+export interface CryptoQuote {
+  coin: CryptoCoinMeta;
+  wallet: CryptoWalletEntry;
+  fiat: FiatCode;
+  fiatAmount: number;
+  fiatFormatted: string;
+  usdAmount: number;
+  coinAmount: string;
+  qrUri: string;
+  qrDataUrl: string;
+}
+
+export async function buildCryptoQuote(
+  amountVnd: number,
+  requestedCoinId: string,
+  requestedFiat: string,
+): Promise<CryptoQuote | null> {
+  const settings = getCryptoSettings();
+  if (!settings.enabled) return null;
+  const activeWallets = settings.wallets.filter((w) => w.enabled && w.address);
+  if (!activeWallets.length) return null;
+
+  const wallet = activeWallets.find((w) => w.coinId === requestedCoinId) ?? activeWallets[0];
+  const coin = CRYPTO_COINS.find((c) => c.id === wallet.coinId);
+  if (!coin) return null;
+
+  const fiat: FiatCode = SUPPORTED_FIATS.includes(requestedFiat as FiatCode)
+    ? (requestedFiat as FiatCode)
+    : settings.default_fiat;
+  const rates = getFxRates();
+  const coinUsdRate = settings.coin_usd_rates[coin.symbol];
+  if (rates.USD <= 0 || !coinUsdRate || coinUsdRate <= 0) return null;
+
+  const markupMultiplier = 1 + settings.markup_percent / 100;
+  const adjustedVnd = amountVnd * markupMultiplier;
+  const usdAmount = Math.max(0.01, Math.ceil((adjustedVnd / rates.USD) * 100) / 100);
+  const fiatAmount = convertVndToFiat(adjustedVnd, fiat);
+  if (fiatAmount === null) return null;
+  const rawCoin = usdAmount / coinUsdRate;
+  const factor = 10 ** coin.decimals;
+  const roundedCoin = Math.max(1 / factor, Math.ceil(rawCoin * factor) / factor);
+  const coinAmount = roundedCoin.toFixed(coin.decimals);
+
+  const qrUri = coin.uriScheme === 'bitcoin' || coin.uriScheme === 'litecoin'
+    ? `${coin.uriScheme}:${wallet.address}?amount=${coinAmount}`
+    : coin.id === 'ton' && wallet.memoTag
+      ? `ton://transfer/${wallet.address}?text=${encodeURIComponent(wallet.memoTag)}`
+      : wallet.address;
+
+  const qrDataUrl = await QRCode.toDataURL(qrUri, {
+    width: 220,
+    margin: 1,
+    color: { dark: '#111827', light: '#ffffff' },
+  });
+
+  return {
+    coin,
+    wallet,
+    fiat,
+    fiatAmount,
+    fiatFormatted: formatFiat(fiatAmount, fiat),
+    usdAmount,
+    coinAmount,
+    qrUri,
+    qrDataUrl,
+  };
+}
+
+function sortObjectKeys(obj: unknown): unknown {
+  if (Array.isArray(obj)) return obj.map(sortObjectKeys);
+  if (obj && typeof obj === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(obj as Record<string, unknown>).sort()) {
+      out[key] = sortObjectKeys((obj as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return obj;
+}
+
+export function verifyNowPaymentsSignature(rawBody: string, signatureHeader: string | null): boolean {
+  const settings = getCryptoSettings();
+  if (!settings.nowpayments_ipn_secret || !signatureHeader) return false;
+  try {
+    const parsed = JSON.parse(rawBody);
+    const sorted = JSON.stringify(sortObjectKeys(parsed));
+    const expected = createHmac('sha512', settings.nowpayments_ipn_secret).update(sorted).digest('hex');
+    return sha256Equal(signatureHeader.trim().toLowerCase(), expected.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export async function createNowPaymentsInvoice(
+  invoice: InvoiceRow,
+  origin: string,
+  fiatCode: FiatCode,
+): Promise<{ invoiceUrl: string; id: string; priceAmount: number; priceCurrency: string }> {
+  if (invoice.is_demo) throw new Error('legacy demo invoice is read-only');
+  const settings = getCryptoSettings();
+  if (!settings.enabled || !settings.nowpayments_api_key || settings.mode === 'direct') {
+    throw new Error('nowpayments disabled');
+  }
+  const adjustedVnd = invoice.amount * (1 + settings.markup_percent / 100);
+  const fiatAmount = convertVndToFiat(adjustedVnd, fiatCode);
+  const priceAmount = fiatCode === 'VND'
+    ? convertVndToFiat(adjustedVnd, 'USD')
+    : fiatAmount;
+  if (priceAmount === null) throw new Error('missing fiat rate');
+
+  const priceCurrency = fiatCode === 'VND' ? 'usd' : fiatCode.toLowerCase();
+  const response = await fetch('https://api.nowpayments.io/v1/invoice', {
+    method: 'POST',
+    headers: {
+      'x-api-key': settings.nowpayments_api_key,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      price_amount: priceAmount,
+      price_currency: priceCurrency,
+      order_id: invoice.id,
+      order_description: `Micahost ${invoice.number} - ${invoice.product_name}`,
+      ipn_callback_url: `${origin}/api/payments/crypto/webhook`,
+      success_url: `${origin}/customer/invoices/${invoice.id}/?crypto=success`,
+      cancel_url: `${origin}/customer/invoices/${invoice.id}/?crypto=cancelled`,
+    }),
+  });
+  const data = (await response.json()) as { id?: string; invoice_url?: string; message?: string };
+  if (!response.ok || !data.invoice_url || !data.id) {
+    throw new Error(data.message || 'NOWPayments create failed');
+  }
+  return { invoiceUrl: data.invoice_url, id: String(data.id), priceAmount, priceCurrency };
+}
+
+export function processNowPaymentsWebhook(payload: {
+  payment_id?: number | string;
+  payment_status?: string;
+  pay_address?: string;
+  price_amount?: number | string;
+  price_currency?: string;
+  pay_amount?: number | string;
+  actually_paid?: number | string;
+  pay_currency?: string;
+  order_id?: string;
+}) {
+  const status = String(payload.payment_status ?? '').toLowerCase();
+  if (status !== 'finished') {
+    return { ok: true, status: 200, ignored: `status_${status || 'unknown'}` };
+  }
+  const invoiceId = String(payload.order_id ?? '').trim();
+  const externalId = String(payload.payment_id ?? '').trim();
+  if (!invoiceId || !externalId) return { ok: false, status: 400, reason: 'missing_fields' };
+
+  const invoice = listAdminInvoices().find((i) => i.id === invoiceId);
+  if (!invoice) return { ok: true, status: 200, ignored: 'invoice_not_found' };
+
+  const checkout = listInvoicePaymentAttempts(invoice.id).find((attempt) => {
+    if (attempt.method !== 'crypto' || attempt.status !== 'pending') return false;
+    try {
+      return JSON.parse(attempt.metadata ?? '{}').gateway === 'nowpayments';
+    } catch {
+      return false;
+    }
+  });
+  if (!checkout) return { ok: true, status: 200, ignored: 'checkout_attempt_not_found' };
+
+  let quote: { priceAmount?: number; priceCurrency?: string };
+  try {
+    quote = JSON.parse(checkout.metadata ?? '{}') as typeof quote;
+  } catch {
+    return { ok: true, status: 200, ignored: 'invalid_checkout_quote' };
+  }
+  const expectedAmount = Number(quote.priceAmount);
+  const receivedAmount = Number(payload.price_amount);
+  const payAmount = Number(payload.pay_amount);
+  const actuallyPaid = Number(payload.actually_paid);
+  const expectedCurrency = String(quote.priceCurrency ?? '').toLowerCase();
+  const receivedCurrency = String(payload.price_currency ?? '').toLowerCase();
+  if (
+    !Number.isFinite(expectedAmount) || expectedAmount <= 0 ||
+    !Number.isFinite(receivedAmount) || receivedAmount + 0.01 < expectedAmount ||
+    !expectedCurrency || receivedCurrency !== expectedCurrency
+  ) {
+    return { ok: true, status: 200, ignored: 'quote_mismatch' };
+  }
+  const paidTolerance = Math.max(payAmount, actuallyPaid) * Number.EPSILON * 4;
+  if (
+    !Number.isFinite(payAmount) || payAmount <= 0 ||
+    !Number.isFinite(actuallyPaid) || actuallyPaid <= 0 ||
+    actuallyPaid + paidTolerance < payAmount
+  ) {
+    return { ok: true, status: 200, ignored: 'underpaid' };
+  }
+
+  const display = `${payload.pay_amount ?? ''} ${String(payload.pay_currency ?? 'CRYPTO').toUpperCase()}`.trim();
+  const outcome = settleInvoiceAutomatically({
+    invoiceId: invoice.id,
+    provider: 'crypto',
+    externalId,
+    reference: `NOWPAY-${externalId}`,
+    amountVnd: invoice.amount,
+    currency: String(payload.pay_currency ?? 'CRYPTO').toUpperCase(),
+    amountDisplay: display || `${invoice.amount} VND`,
+    metadata: {
+      gateway: 'nowpayments',
+      payAddress: payload.pay_address ?? '',
+      payAmount: payload.pay_amount,
+      payCurrency: payload.pay_currency,
+      priceAmount: payload.price_amount,
+      priceCurrency: payload.price_currency,
+    },
+    rawPayload: JSON.stringify(payload),
+  });
+  return { ok: true, status: 200, ...outcome };
+}
+
+export function getPaypalSettings(): PaypalSettings {
+  const stored = readSetting<Partial<PaypalSettings>>('paypal_settings');
+  const currency = PAYPAL_CURRENCIES.includes(stored?.currency as PaypalCurrency)
+    ? (stored!.currency as PaypalCurrency)
+    : 'USD';
+  const envMode = process.env.PAYPAL_MODE === 'live' ? 'live' : 'sandbox';
+  return {
+    enabled: Boolean(stored?.enabled),
+    mode: stored?.mode === 'live' ? 'live' : stored?.mode === 'sandbox' ? 'sandbox' : envMode,
+    client_id: (stored?.client_id || process.env.PAYPAL_CLIENT_ID || '').trim(),
+    client_secret: (stored?.client_secret || process.env.PAYPAL_CLIENT_SECRET || '').trim(),
+    webhook_id: (stored?.webhook_id ?? process.env.PAYPAL_WEBHOOK_ID ?? '').trim(),
+    currency,
+    fee_percent: Math.min(15, Math.max(0, Number(stored?.fee_percent ?? 0) || 0)),
+  };
+}
+
+export function savePaypalSettings(input: Partial<PaypalSettings>) {
+  const current = getPaypalSettings();
+  const mode = input.mode === 'live' ? 'live' : 'sandbox';
+  const currency = PAYPAL_CURRENCIES.includes(input.currency as PaypalCurrency)
+    ? (input.currency as PaypalCurrency)
+    : current.currency;
+  const feePercent = Number(input.fee_percent ?? current.fee_percent);
+  if (!Number.isFinite(feePercent) || feePercent < 0 || feePercent > 15) throw new Error('invalid paypal fee');
+
+  const keepOrSet = (incoming: string | undefined, fallback: string) => {
+    const trimmed = (incoming ?? '').trim();
+    if (!trimmed) return '';
+    return trimmed.includes('••••') ? fallback : trimmed;
+  };
+  const clientId = (input.client_id ?? current.client_id).trim();
+  const clientSecret = input.client_secret !== undefined
+    ? keepOrSet(input.client_secret, current.client_secret)
+    : current.client_secret;
+  const webhookId = (input.webhook_id ?? current.webhook_id).trim();
+  if (input.enabled && (!clientId || !clientSecret)) {
+    throw new Error('invalid paypal credentials');
+  }
+  writeSetting('paypal_settings', {
+    enabled: Boolean(input.enabled),
+    mode,
+    client_id: clientId,
+    client_secret: clientSecret,
+    webhook_id: webhookId,
+    currency,
+    fee_percent: Math.round(feePercent * 100) / 100,
+  });
+}
+
+export function computePaypalQuote(amountVnd: number, settings = getPaypalSettings()) {
+  const adjustedVnd = amountVnd * (1 + settings.fee_percent / 100);
+  const amount = convertVndToFiat(adjustedVnd, settings.currency);
+  if (amount === null) return null;
+  const formatted = formatFiat(amount, settings.currency);
+  const valueStr = settings.currency === 'JPY' ? String(Math.round(amount)) : amount.toFixed(2);
+  return { currency: settings.currency, amount, formatted, valueStr, feePercent: settings.fee_percent };
+}
+
+
+interface PaypalCheckoutOrder {
+  paypal_order_id: string;
+  invoice_id: string;
+  account_id: number;
+  invoice_amount: number;
+  currency: string;
+  amount_value: string;
+  mode: 'sandbox' | 'live';
+  status: 'created' | 'captured';
+  capture_id: string | null;
+  capture_value: string | null;
+  capture_payload: string | null;
+}
+
+interface PaypalCapture {
+  id: string;
+  status: string;
+  amount: { currency_code: string; value: string };
+}
+
+function getPaypalCheckoutOrder(paypalOrderId: string) {
+  return database().query<PaypalCheckoutOrder, [string]>(`
+    SELECT paypal_order_id, invoice_id, account_id, invoice_amount, currency,
+      amount_value, mode, status, capture_id, capture_value, capture_payload
+    FROM paypal_checkout_orders
+    WHERE paypal_order_id = ?
+  `).get(paypalOrderId);
+}
+
+function paypalAmountMinor(value: string, currency: string) {
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return null;
+  const places = currency === 'JPY' ? 0 : 2;
+  const [whole, fraction = ''] = value.split('.');
+  if (/[1-9]/.test(fraction.slice(places))) return null;
+  const scale = 10n ** BigInt(places);
+  const minor = fraction.slice(0, places).padEnd(places, '0');
+  return BigInt(whole) * scale + BigInt(minor || '0');
+}
+
+function paypalCaptureMeetsQuote(capture: PaypalCapture, order: PaypalCheckoutOrder) {
+  if (capture.amount.currency_code !== order.currency) return false;
+  const paid = paypalAmountMinor(capture.amount.value, order.currency);
+  const quoted = paypalAmountMinor(order.amount_value, order.currency);
+  return paid !== null && quoted !== null && paid >= quoted;
+}
+
+function savePaypalCapture(order: PaypalCheckoutOrder, capture: PaypalCapture, rawPayload: string) {
+  database().query(`
+    UPDATE paypal_checkout_orders
+    SET status = 'captured', capture_id = ?, capture_value = ?, capture_payload = ?, captured_at = ?
+    WHERE paypal_order_id = ? AND (capture_id IS NULL OR capture_id = ?)
+  `).run(
+    capture.id,
+    capture.amount.value,
+    rawPayload.slice(0, 16000),
+    Date.now(),
+    order.paypal_order_id,
+    capture.id,
+  );
+  const saved = getPaypalCheckoutOrder(order.paypal_order_id);
+  if (!saved || saved.capture_id !== capture.id || saved.capture_value !== capture.amount.value) {
+    throw new Error('PayPal capture mismatch');
+  }
+  return saved;
+}
+
+function settlePaypalCapture(order: PaypalCheckoutOrder, capture: PaypalCapture, rawPayload: string, via: 'return' | 'webhook') {
+  return settleInvoiceAutomatically({
+    invoiceId: order.invoice_id,
+    provider: 'paypal',
+    externalId: capture.id,
+    reference: `PAYPAL-${capture.id}`,
+    amountVnd: order.invoice_amount,
+    currency: order.currency,
+    amountDisplay: `${capture.amount.value} ${order.currency}`,
+    metadata: { paypalOrderId: order.paypal_order_id, captureId: capture.id, via },
+    rawPayload,
+    paypalOrderId: order.paypal_order_id,
+    providerAmountValue: capture.amount.value,
+  });
+}
+
+function paypalBaseUrl(mode: 'sandbox' | 'live') {
+  return mode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+}
+
+function paypalRequestId(action: 'create' | 'capture', key: string) {
+  /* PayPal limits this header to 38 characters; keep retries tied to one invoice or order. */
+  return createHash('sha256').update(`micahost:paypal:${action}:${key}`).digest('hex').slice(0, 38);
+}
+
+async function fetchPaypalAccessToken(settings: PaypalSettings): Promise<string> {
+  const credentials = Buffer.from(`${settings.client_id}:${settings.client_secret}`).toString('base64');
+  const res = await fetch(`${paypalBaseUrl(settings.mode)}/v1/oauth2/token`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${credentials}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: 'grant_type=client_credentials',
+  });
+  const data = (await res.json()) as { access_token?: string; error_description?: string };
+  if (!res.ok || !data.access_token) throw new Error(data.error_description || 'PayPal auth failed');
+  return data.access_token;
+}
+
+export async function createPaypalCheckoutOrder(invoice: InvoiceRow, origin: string) {
+  if (invoice.is_demo || invoice.status !== 'unpaid') throw new Error('invoice unavailable');
+  const settings = getPaypalSettings();
+  if (!settings.enabled || !settings.client_id || !settings.client_secret) {
+    throw new Error('paypal disabled');
+  }
+  const quote = computePaypalQuote(invoice.amount, settings);
+  if (!quote) throw new Error('missing paypal currency rate');
+  const callbackOrigin = (process.env.MICAHOST_ORIGIN || origin).replace(/\/+$/, '');
+  const requestKey = [invoice.id, settings.mode, quote.currency, quote.valueStr, callbackOrigin].join('|');
+  const token = await fetchPaypalAccessToken(settings);
+
+  const res = await fetch(`${paypalBaseUrl(settings.mode)}/v2/checkout/orders`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      'PayPal-Request-Id': paypalRequestId('create', requestKey),
+    },
+    body: JSON.stringify({
+      intent: 'CAPTURE',
+      purchase_units: [
+        {
+          reference_id: invoice.number,
+          custom_id: invoice.id,
+          description: `Micahost ${invoice.number} - ${invoice.product_name}`,
+          amount: {
+            currency_code: quote.currency,
+            value: quote.valueStr,
+          },
+        },
+      ],
+      application_context: {
+        brand_name: 'Micahost',
+        shipping_preference: 'NO_SHIPPING',
+        user_action: 'PAY_NOW',
+        return_url: `${callbackOrigin}/api/payments/paypal/capture?invoiceId=${encodeURIComponent(invoice.id)}`,
+        cancel_url: `${callbackOrigin}/customer/invoices/${invoice.id}/?paypal=cancelled`,
+      },
+    }),
+  });
+  const data = (await res.json()) as { id?: string; links?: Array<{ rel: string; href: string }>; message?: string };
+  const approveUrl = data.links?.find((link) => link.rel === 'approve')?.href;
+  if (!res.ok || !data.id || !approveUrl) {
+    throw new Error(data.message || 'PayPal create order failed');
+  }
+
+  database().query(`
+    INSERT OR IGNORE INTO paypal_checkout_orders
+      (paypal_order_id, invoice_id, account_id, invoice_amount, currency, amount_value, mode, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    data.id,
+    invoice.id,
+    invoice.account_id,
+    invoice.amount,
+    quote.currency,
+    quote.valueStr,
+    settings.mode,
+    Date.now(),
+  );
+  const saved = getPaypalCheckoutOrder(data.id);
+  if (!saved || saved.invoice_id !== invoice.id || saved.account_id !== invoice.account_id || saved.invoice_amount !== invoice.amount || saved.currency !== quote.currency || saved.amount_value !== quote.valueStr || saved.mode !== settings.mode) {
+    throw new Error('PayPal order record mismatch');
+  }
+  return { orderId: data.id, approveUrl, quote };
+}
+
+export async function capturePaypalCheckoutOrder(paypalOrderId: string, expectedInvoiceId: string) {
+  const order = getPaypalCheckoutOrder(paypalOrderId);
+  if (!order || order.invoice_id !== expectedInvoiceId) throw new Error('PayPal order unavailable');
+
+  const invoice = listAdminInvoices().find((item) => item.id === expectedInvoiceId);
+  if (!invoice || invoice.is_demo || invoice.account_id !== order.account_id || invoice.amount !== order.invoice_amount) {
+    throw new Error('invoice unavailable');
+  }
+  if (order.status === 'captured') {
+    if (!order.capture_id || !order.capture_value || !order.capture_payload) {
+      throw new Error('PayPal capture record incomplete');
+    }
+    return settlePaypalCapture(order, {
+      id: order.capture_id,
+      status: 'COMPLETED',
+      amount: { currency_code: order.currency, value: order.capture_value },
+    }, order.capture_payload, 'return');
+  }
+  if (invoice.status !== 'unpaid') throw new Error('invoice unavailable');
+
+  const settings = getPaypalSettings();
+  if (!settings.enabled || !settings.client_id || !settings.client_secret) {
+    throw new Error('paypal disabled');
+  }
+  if (settings.mode !== order.mode) throw new Error('PayPal mode changed');
+
+  const token = await fetchPaypalAccessToken(settings);
+  const res = await fetch(`${paypalBaseUrl(order.mode)}/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}/capture`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      'PayPal-Request-Id': paypalRequestId('capture', order.paypal_order_id),
+    },
+  });
+  const data = (await res.json()) as {
+    id?: string;
+    status?: string;
+    purchase_units?: Array<{
+      custom_id?: string;
+      payments?: { captures?: PaypalCapture[] };
+    }>;
+  };
+
+  if (!res.ok || data.id !== paypalOrderId) throw new Error('PayPal order mismatch');
+  if (data.status !== 'COMPLETED') {
+    throw new Error(`PayPal capture incomplete (${data.status ?? res.status})`);
+  }
+  const unit = data.purchase_units?.find((purchaseUnit) => purchaseUnit.custom_id === expectedInvoiceId);
+  const capture = unit?.payments?.captures?.[0];
+  if (!unit || !capture || capture.status !== 'COMPLETED') {
+    throw new Error('PayPal invoice mismatch');
+  }
+  if (!paypalCaptureMeetsQuote(capture, order)) throw new Error('PayPal amount mismatch');
+
+  const rawPayload = JSON.stringify(data);
+  savePaypalCapture(order, capture, rawPayload);
+  return settlePaypalCapture(order, capture, rawPayload, 'return');
+}
+
+export async function verifyPaypalWebhookSignature(headers: Headers, rawBody: string): Promise<boolean> {
+  const settings = getPaypalSettings();
+  if (!settings.enabled || !settings.webhook_id || !settings.client_id || !settings.client_secret) return false;
+  try {
+    const token = await fetchPaypalAccessToken(settings);
+    const event = JSON.parse(rawBody);
+    const res = await fetch(`${paypalBaseUrl(settings.mode)}/v1/notifications/verify-webhook-signature`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        auth_algo: headers.get('paypal-auth-algo') ?? '',
+        cert_url: headers.get('paypal-cert-url') ?? '',
+        transmission_id: headers.get('paypal-transmission-id') ?? '',
+        transmission_sig: headers.get('paypal-transmission-sig') ?? '',
+        transmission_time: headers.get('paypal-transmission-time') ?? '',
+        webhook_id: settings.webhook_id,
+        webhook_event: event,
+      }),
+    });
+    const data = (await res.json()) as { verification_status?: string };
+    return res.ok && data.verification_status === 'SUCCESS';
+  } catch {
+    return false;
+  }
+}
+
+export function processPaypalWebhook(event: {
+  event_type?: string;
+  resource?: {
+    id?: string;
+    status?: string;
+    custom_id?: string;
+    amount?: { currency_code?: string; value?: string };
+    supplementary_data?: { related_ids?: { order_id?: string } };
+  };
+}) {
+  if (event.event_type !== 'PAYMENT.CAPTURE.COMPLETED') {
+    return { ok: true, status: 200, ignored: event.event_type ?? 'unhandled_event' };
+  }
+  const captureId = String(event.resource?.id ?? '').trim();
+  const paypalOrderId = String(event.resource?.supplementary_data?.related_ids?.order_id ?? '').trim();
+  const invoiceId = String(event.resource?.custom_id ?? '').trim();
+  if (!captureId || !paypalOrderId || event.resource?.status !== 'COMPLETED') {
+    return { ok: true, status: 200, ignored: 'invalid_capture_resource' };
+  }
+
+  const order = getPaypalCheckoutOrder(paypalOrderId);
+  if (!order) return { ok: true, status: 200, ignored: 'paypal_order_not_found' };
+  if (invoiceId && invoiceId !== order.invoice_id) {
+    return { ok: true, status: 200, ignored: 'invoice_mismatch' };
+  }
+  const invoice = listAdminInvoices().find((item) => item.id === order.invoice_id);
+  if (!invoice || invoice.is_demo) return { ok: true, status: 200, ignored: 'invoice_not_found' };
+  if (invoice.account_id !== order.account_id || invoice.amount !== order.invoice_amount) {
+    return { ok: true, status: 200, ignored: 'invoice_changed' };
+  }
+
+  const capture: PaypalCapture = {
+    id: captureId,
+    status: 'COMPLETED',
+    amount: {
+      currency_code: event.resource?.amount?.currency_code ?? '',
+      value: event.resource?.amount?.value ?? '',
+    },
+  };
+  if (!paypalCaptureMeetsQuote(capture, order)) {
+    return { ok: true, status: 200, ignored: 'amount_or_currency_mismatch' };
+  }
+  if (order.status === 'captured' && order.capture_id !== captureId) {
+    return { ok: true, status: 200, ignored: 'capture_order_mismatch' };
+  }
+
+  const rawPayload = JSON.stringify(event);
+  savePaypalCapture(order, capture, rawPayload);
+  const outcome = settlePaypalCapture(order, capture, rawPayload, 'webhook');
+  return { ok: true, status: 200, ...outcome };
+}
+
+export async function createSepayBankQr(
+  invoice: Pick<InvoiceRow, 'number' | 'amount'>,
+  settings: SepaySettings = getSepaySettings(),
+) {
+  const bank = getPaymentSettings();
+  const accountNumber = settings.account_number || bank.account_number;
+  const accountName = settings.account_name || bank.account_name;
+  const banks = listPaymentBanks();
+  const matchedBank = banks.find(
+    (item) => item.code.toUpperCase() === settings.bank_code.toUpperCase(),
+  ) ?? banks.find((item) => item.bin === bank.bank_bin);
+  if (!matchedBank || !accountNumber || !accountName) return null;
+  const { VietQR } = await import('vietqr');
+  const memo = settings.enabled
+    ? sepayPaymentCode(invoice.number, settings.memo_prefix)
+    : paymentMemo(invoice.number);
+  const result = await new VietQR().genQRCodeBase64({
+    bank: matchedBank.bin,
+    accountName,
+    accountNumber,
+    amount: String(invoice.amount),
+    memo,
+    media: 'png',
+  });
+  return result.data.code === '00' ? result.data.data.qrDataURL : null;
+}

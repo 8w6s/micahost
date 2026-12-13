@@ -1,0 +1,13 @@
+---
+import '../../styles/ui-components.css';
+
+interface Props {
+  label: string;
+}
+
+const { label } = Astro.props;
+---
+
+<div class="mica-ui-table-wrap">
+  <table aria-label={label}><slot /></table>
+</div>

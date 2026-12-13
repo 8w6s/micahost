@@ -1,0 +1,54 @@
+---
+import LegalPage, { type LegalSection } from '../../components/LegalPage.astro';
+import { resolveLang } from '../../lib/i18n';
+
+export const prerender = false;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const en = lang === 'en';
+const configuredEmail = (process.env.MICAHOST_EMAIL_FROM ?? '').replace(/^.*<([^>]+)>.*/, '$1').trim() || 'support@micahost.local';
+
+const sections: LegalSection[] = en ? [
+  {
+    title: '1. Support Ticket (Fastest)',
+    paragraphs: ['Signed-in customers can open a priority support ticket directly in the Client Area with service and invoice context attached automatically.'],
+    bullets: [
+      'Client Area: /customer/support/new/',
+      'Service Status: /status/',
+    ],
+  },
+  {
+    title: '2. Direct Channels',
+    paragraphs: ['For pre-sales questions, billing verification, or urgent incidents:'],
+    bullets: [
+      `Support Email: ${configuredEmail}`,
+      'Operating Hours: 08:30 – 22:30 (GMT+7), daily.',
+    ],
+  },
+] : [
+  {
+    title: '1. Gửi Ticket hỗ trợ (Nhanh nhất)',
+    paragraphs: ['Khách hàng đã đăng nhập có thể tạo ticket ngay trong Khu vực khách hàng để đính kèm sẵn thông tin dịch vụ và hóa đơn cần kiểm tra.'],
+    bullets: [
+      'Tạo ticket: /customer/support/new/',
+      'Theo dõi trạng thái hệ thống: /status/',
+    ],
+  },
+  {
+    title: '2. Kênh liên hệ trực tiếp',
+    paragraphs: ['Hỗ trợ tư vấn gói dịch vụ, đối soát thanh toán và xử lý sự cố:'],
+    bullets: [
+      `Email hỗ trợ: ${configuredEmail}`,
+      'Giờ phản hồi trực tiếp: 08:30 – 22:30 (GMT+7) hàng ngày.',
+    ],
+  },
+];
+---
+<LegalPage
+  title={en ? 'Contact & Support — Micahost' : 'Liên hệ & Hỗ trợ — Micahost'}
+  description={en ? 'Contact Micahost billing and technical support.' : 'Thông tin liên hệ hỗ trợ kỹ thuật và đối soát thanh toán tại Micahost.'}
+  eyebrow={en ? 'Support' : 'Hỗ trợ'}
+  heading={en ? 'Contact Micahost' : 'Liên hệ Micahost'}
+  updated={en ? 'Response target: under 30 minutes during support hours' : 'Thời gian phản hồi mục tiêu: dưới 30 phút trong giờ hỗ trợ'}
+  lead={en ? 'Need help choosing a plan or checking a payment? Reach us via ticket or direct email.' : 'Cần tư vấn chọn gói hoặc kiểm tra giao dịch? Liên hệ qua ticket hoặc email hỗ trợ bên dưới.'}
+  sections={sections}
+/>

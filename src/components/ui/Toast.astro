@@ -1,0 +1,15 @@
+---
+import '../../styles/ui-components.css';
+import Icon from '../Icon.astro';
+---
+
+<div class="mica-ui-toast" data-ui-toast aria-live="polite" role="status" hidden>
+  <Icon name="check" />
+  <span data-ui-toast-message></span>
+</div>
+
+<script>
+  import { bindUiInteractions } from '../../lib/ui-client';
+
+  bindUiInteractions();
+</script>

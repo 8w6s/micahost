@@ -1,0 +1,1683 @@
+---
+import Icon from './Icon.astro';
+import Notice from './ui/Notice.astro';
+import Field from './ui/Field.astro';
+import AdminPterodactylProvisionForm from './AdminPterodactylProvisionForm.astro';
+import AdminDirectAdminProvisionForm from './AdminDirectAdminProvisionForm.astro';
+import { getCustomPlanPricing, isCatalogProductOrderable, VPS_OS_OPTIONS, listLocations, listPaymentBanks, type CatalogProduct, type InfraNode, type InvoiceRow, type IpPoolRow, type PaymentAttempt, type PaymentSettings, type ShopOrder, type ShopService } from '../../server/shop';
+import type { AdminAccountRow } from '../../server/accounts';
+import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, maskSecret, type CryptoSettings, type FiatCode, type PaypalSettings, type SepaySettings } from '../../server/payments';
+import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props {
+  section: string;
+  catalog: CatalogProduct[];
+  orders: ShopOrder[];
+  invoices: InvoiceRow[];
+  paymentAttempts: PaymentAttempt[];
+  services: ShopService[];
+  paymentSettings: PaymentSettings;
+  sepaySettings?: SepaySettings;
+  cryptoSettings?: CryptoSettings;
+  paypalSettings?: PaypalSettings;
+  fxRates?: Record<FiatCode, number>;
+  saved: boolean;
+  error: boolean;
+  directAdminConfigured?: boolean;
+  pterodactylProvisioningConfigured?: boolean;
+  ipPool?: IpPoolRow[];
+  infraNodes?: InfraNode[];
+  adminAccounts?: AdminAccountRow[];
+  serviceErrorDetail?: string;
+  opsSummary?: string;
+  ovhEnabled?: boolean;
+}
+const {
+  section,
+  catalog,
+  orders,
+  invoices,
+  paymentAttempts,
+  services,
+  paymentSettings,
+  saved,
+  error,
+  ipPool = [],
+  infraNodes = [],
+  adminAccounts = [],
+  serviceErrorDetail = '',
+  opsSummary = '',
+  ovhEnabled = false,
+} = Astro.props;
+const availableIps = ipPool.filter((row) => row.status === 'available');
+const enabledProxmoxNodes = infraNodes.filter((node) => node.driver === 'proxmox' && node.enabled === 1);
+const osOptions: readonly string[] = VPS_OS_OPTIONS;
+const parseSpecInt = (raw: string, kind: 'cpu' | 'ram' | 'disk'): number | undefined => {
+  const match = /(\d+(?:\.\d+)?)\s*(TB|T|GB|G|MB|M)?/i.exec(raw || '');
+  if (!match) return undefined;
+  const val = Number(match[1]);
+  const unit = (match[2] ?? '').toUpperCase();
+  if (kind === 'cpu') return Math.max(1, Math.min(128, Math.trunc(val)));
+  if (kind === 'ram') return Math.round(unit.startsWith('M') ? val : val * 1024);
+  return Math.round(unit.startsWith('T') ? val * 1024 : val);
+};
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.commerce;
+const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const searchLocale = lang === 'en' ? 'en' : 'vi';
+const opsParts = opsSummary ? opsSummary.split(':') : [];
+const opsMessage = opsParts.length === 3
+  ? `${m.opsSummaryPrefix} ${Number(opsParts[0] || 0)} ${m.opsSummaryRenewals} ${Number(opsParts[1] || 0)} ${m.opsSummaryStale} ${Number(opsParts[2] || 0)} ${m.opsSummaryExpired}`
+  : m.opsSummaryFallback;
+const daysRemaining = (expiresAt: number) => Math.ceil((expiresAt - Date.now()) / 86_400_000);
+const directAdminReady = Astro.props.directAdminConfigured ?? false;
+const pterodactylReady = Astro.props.pterodactylProvisioningConfigured ?? false;
+const sepaySettings = Astro.props.sepaySettings ?? getSepaySettings();
+const cryptoSettings = Astro.props.cryptoSettings ?? getCryptoSettings();
+const paypalSettings = Astro.props.paypalSettings ?? getPaypalSettings();
+const fxRates = Astro.props.fxRates ?? getFxRates();
+const bankReady = Boolean(paymentSettings.bank_name.trim() && paymentSettings.account_number.trim() && paymentSettings.account_name.trim());
+const sepayReady = isSepayPaymentReady(sepaySettings);
+const cryptoReady = isCryptoPaymentReady({ ...cryptoSettings, fx_rates: fxRates });
+const paypalReady = isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates });
+const gatewayLabel = (ready: boolean, enabled: boolean) => ready ? m.gwReady : enabled ? m.gwMissingConfig : m.gwDisabled;
+const gatewayTone = (ready: boolean, _enabled: boolean) => ready ? 'is-ok' : '';
+const locations = listLocations();
+const banks = listPaymentBanks();
+const currency = (amount: number) => new Intl.NumberFormat(intlLocale).format(amount) + ' ₫';
+const date = (stamp: number) => new Date(stamp).toLocaleDateString(intlLocale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+const orderStatus: Record<string, string> = { pending_payment: m.orderStatusPending, paid: m.orderStatusPaid, provisioning: m.orderStatusProvisioning, active: m.orderStatusActive, failed: m.orderStatusFailed, cancelled: m.orderStatusCancelled };
+const adminOrderTone = (order: ShopOrder) => order.is_demo === 1 ? '' : order.status === 'pending_payment' ? 'is-warn' : order.status === 'failed' ? 'is-err' : (order.status === 'active' || order.status === 'paid') ? 'is-ok' : '';
+const adminInvoiceTone = (item: InvoiceRow) => item.is_demo || item.refunded_at ? '' : item.status === 'paid' ? 'is-ok' : item.status === 'unpaid' && item.payment_status === 'rejected' ? 'is-err' : item.status === 'unpaid' ? 'is-warn' : '';
+const adminServiceNeedsInfrastructure = (service: ShopService) => service.panel_type === 'vps' && service.status === 'active' && (!service.proxmox_node || !service.proxmox_vmid);
+const adminServiceTone = (service: ShopService) => service.is_demo === 1 ? '' : service.status === 'failed' ? 'is-err' : adminServiceNeedsInfrastructure(service) ? 'is-warn' : service.status === 'active' && service.expires_at > Date.now() ? 'is-ok' : '';
+const methodLabel = (method?: string | null) => method === 'sepay' ? 'SePay' : method === 'crypto' ? 'Crypto' : method === 'paypal' ? 'PayPal' : m.methodBank;
+const parseMeta = (raw?: string | null): Record<string, unknown> => {
+  if (!raw) return {};
+  try { return JSON.parse(raw) as Record<string, unknown>; } catch { return {}; }
+};
+const formatMetaSummary = (raw?: string | null) => {
+  const m = parseMeta(raw);
+  const parts: string[] = [];
+  if (typeof m.coin === 'string' && m.coin) parts.push(m.coin);
+  if (typeof m.network === 'string' && m.network) parts.push(m.network);
+  if (typeof m.fiat === 'string' && m.fiat && typeof m.fiatFormatted === 'string') parts.push(m.fiatFormatted);
+  if (typeof m.amountDisplay === 'string' && m.amountDisplay) parts.push(m.amountDisplay);
+  if (typeof m.payerEmail === 'string' && m.payerEmail) parts.push(m.payerEmail);
+  if (typeof m.gateway === 'string' && m.gateway) parts.push(m.gateway);
+  return parts.join(' · ');
+};
+const cryptoSymbols = [...new Set(CRYPTO_COINS.map((coin) => coin.symbol))];
+const siteOrigin = Astro.url.origin;
+const isLocalOrigin = ['localhost', '127.0.0.1', '::1'].includes(new URL(siteOrigin).hostname);
+const sepayWebhookUrl = `${siteOrigin}/api/payments/sepay/webhook`;
+const cryptoWebhookUrl = `${siteOrigin}/api/payments/crypto/webhook`;
+const paypalWebhookUrl = `${siteOrigin}/api/payments/paypal/webhook`;
+const savedKey = Astro.url.searchParams.get('saved') ?? '';
+const errorKey = Astro.url.searchParams.get('error') ?? '';
+const savedMessages: Record<string, string> = {
+  draft: m.savedDraft,
+  product: m.savedProduct,
+  bank: m.savedBank,
+  sepay: m.savedSepay,
+  crypto: m.savedCrypto,
+  paypal: m.savedPaypal,
+  fx: m.savedFx,
+  refund: m.savedRefund,
+  'pool-provision': m.savedPoolProvision,
+  'direct-created': m.savedDirectCreated,
+  expiry: m.savedExpiry,
+  specs: m.savedSpecs,
+  'ip-reassigned': m.savedIpReassigned,
+  'proxmox-queued': m.savedProxmoxQueued,
+  'proxmox-power': m.savedProxmoxPower,
+  'proxmox-cloudinit': m.savedProxmoxCloudinit,
+  'proxmox-ip-synced': m.savedProxmoxIpSynced,
+  'os-reinstalled': m.savedOsReinstalled,
+  ops: opsMessage,
+  'ovh-backup': ovhEnabled ? m.savedOvhOn : m.savedOvhOff,
+};
+const sepayTest = Astro.url.searchParams.get('sepay_test') ?? '';
+const orderQuery = (Astro.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase(searchLocale);
+const visibleOrders = orders.filter((order) => !orderQuery || `${order.id} ${order.email} ${order.product_name} ${order.location}`.toLocaleLowerCase(searchLocale).includes(orderQuery));
+const invoiceStatus = Astro.url.searchParams.get('status') ?? 'all';
+const invoiceQuery = (Astro.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase(searchLocale);
+const invoicePaymentLabel = (item: (typeof invoices)[number]) => item.payment_status === 'pending' ? m.invPayPending : item.due_at < Date.now() ? m.invPayOverdue : m.invPayUnpaid;
+const visibleInvoices = invoices.filter((item) => (invoiceStatus === 'all' || (invoiceStatus === 'pending' ? item.status === 'unpaid' && item.payment_status === 'pending' : invoiceStatus === 'overdue' ? item.status === 'unpaid' && item.payment_status !== 'pending' && item.due_at < Date.now() : item.status === invoiceStatus)) && (!invoiceQuery || `${item.number} ${item.email} ${item.product_name} ${item.payment_reference ?? ''} ${item.payment_method ?? ''}`.toLocaleLowerCase(searchLocale).includes(invoiceQuery)));
+const attemptsByInvoice = new Map<string, PaymentAttempt[]>();
+for (const attempt of paymentAttempts) attemptsByInvoice.set(attempt.invoice_id, [...(attemptsByInvoice.get(attempt.invoice_id) ?? []), attempt]);
+const detailInvoiceId = section.startsWith('hoa-don/') ? section.slice('hoa-don/'.length) : '';
+const detailInvoice = detailInvoiceId ? invoices.find((item) => item.id === detailInvoiceId) ?? null : null;
+const serviceStatus = Astro.url.searchParams.get('status') ?? 'all';
+const serviceQuery = (Astro.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase(searchLocale);
+const expiringWindowMs = 7 * 86_400_000;
+const isServiceExpiringSoon = (service: ShopService) => service.is_demo !== 1 && service.status === 'active' && !adminServiceNeedsInfrastructure(service) && service.expires_at > Date.now() && service.expires_at <= Date.now() + expiringWindowMs;
+const expiringServiceCount = services.filter(isServiceExpiringSoon).length;
+const serviceActionCount = services.filter((service) => service.is_demo !== 1 && (service.status === 'pending' || service.status === 'provisioning' || service.status === 'failed' || adminServiceNeedsInfrastructure(service) || (service.status === 'active' && service.expires_at <= Date.now()))).length;
+const visibleServices = services.filter((service) => (serviceStatus === 'all' ? true : service.is_demo !== 1 && (serviceStatus === 'expiring' ? isServiceExpiringSoon(service) : serviceStatus === 'expired' ? service.status === 'active' && service.expires_at <= Date.now() && !adminServiceNeedsInfrastructure(service) : serviceStatus === 'active' ? service.status === 'active' && service.expires_at > Date.now() && !adminServiceNeedsInfrastructure(service) : serviceStatus === 'provisioning' ? ['pending', 'provisioning'].includes(service.status) || adminServiceNeedsInfrastructure(service) : service.status === serviceStatus)) && (!serviceQuery || `${service.id} ${service.email} ${service.product_name} ${service.display_name ?? ''} ${service.location} ${service.ip_address ?? ''} ${service.hostname ?? ''}`.toLocaleLowerCase(searchLocale).includes(serviceQuery)));
+---
+{saved && <p class="client-alert success" role="status">{savedMessages[savedKey] ?? m.savedDefault}</p>}
+{error && <p class="client-alert error" role="alert">{errorKey === 'service-op' ? (serviceErrorDetail || m.errServiceOp) : errorKey === 'location' ? m.errLocation : errorKey === 'product' ? m.errProduct : errorKey === 'pterodactyl-not-ready' ? m.errPterodactylNotReady : errorKey === 'save' ? m.errSave : errorKey === 'address' ? m.errAddress : errorKey === 'game-provision' ? m.errGameProvision : errorKey === 'hosting-provision' ? m.errHostingProvision : `${m.errDefaultPrefix} (${errorKey || m.errDefaultFallback}).`}</p>}
+
+{section === 'goi-dich-vu' && <section class="ws-card">{!pterodactylReady && <><Notice tone="warning" title={m.pteroNotReadyTitle}>{m.pteroNotReadyDesc}</Notice><a class="ws-secondary" href="/admin/infrastructure/#ptero-settings-title">{m.pteroSetupLink}</a><details class="admin-provider-config"><summary>{m.pteroEnvSummary}</summary><ul><li><code>MICAHOST_PTERODACTYL_URL</code></li><li><code>MICAHOST_PTERODACTYL_CLIENT_API_KEY</code></li><li><code>MICAHOST_PTERODACTYL_APPLICATION_API_KEY</code></li><li><code>MICAHOST_PTERODACTYL_OWNER_ID</code></li></ul></details></>}<div class="ws-card-head"><div><h2>{m.catalogTitle}</h2><p>{m.catalogSubtitle}</p></div><span class="ws-count">{catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)).length}{' '}{m.plansSellingUnit}</span></div><div class="admin-service-ops-bar" style="margin-bottom: 14px;">{ovhEnabled ? <><span class="ws-status is-ok">{m.ovhBackupOnBadge}</span><a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhConfigLink}</a><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="0" /><button class="ws-secondary" type="submit">{m.ovhDisableBtn}</button></form></> : <><small style="color:var(--dim);">{m.ovhDisabledSmall}</small><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="1" /><input type="hidden" name="open_pricing" value="1" /><button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.ovhEnableBtn}</button></form></>}</div><form class="admin-location-add" action="/admin/products/" method="post"><Field id="new-location" label={m.addLocationLabel} hint={m.addLocationHint} required><input id="new-location" name="location_name" maxlength="60" required placeholder={m.addLocationPlaceholder} /></Field><button class="ws-secondary" type="submit" name="intent" value="add-location">{m.addLocationBtn}</button></form>
+<details class="admin-product-create">
+  <summary class="admin-product-summary"><strong>Định giá cấu hình tự chọn (Slider)</strong><small>Tùy chỉnh đơn giá từng vCPU, GB RAM, GB Disk và mức làm tròn cho khách tự kéo cấu hình.</small></summary>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:12px;">
+    {(['hosting', 'vps', 'game'] as const).map((kindKey) => {
+      const cfg = getCustomPlanPricing()[kindKey];
+      const title = kindKey === 'vps' ? 'Cloud VPS' : kindKey === 'game' ? 'Game Server' : 'Hosting';
+      return (
+        <form class="admin-product-card" action="/admin/products/" method="post">
+          <input type="hidden" name="intent" value="save-custom-pricing" />
+          <input type="hidden" name="custom_kind" value={kindKey} />
+          <span class="client-kicker">{title}</span>
+          <label class="admin-publish"><input type="checkbox" name="enabled" value="1" checked={cfg.enabled} /> Bật Slider tự cấu hình cho {title}</label>
+          <div class="admin-product-specs">
+            <label>Giá nền (đ/tháng)<input name="base_price" type="number" min="0" step="1000" value={cfg.basePrice} required /></label>
+            <label>Làm tròn số tiền (đ)<input name="round_to" type="number" min="1" step="500" value={cfg.roundTo} required /></label>
+          </div>
+          <div class="admin-product-specs">
+            <label>Giá / 1 vCPU (đ)<input name="cpu_price" type="number" min="0" step="1000" value={cfg.cpuPrice} required /></label>
+            <label>CPU Min / Max / Step<div style="display:flex;gap:6px;"><input name="cpu_min" type="number" min="1" value={cfg.cpuMin} style="width:33%" /><input name="cpu_max" type="number" min="1" value={cfg.cpuMax} style="width:33%" /><input name="cpu_step" type="number" min="1" value={cfg.cpuStep} style="width:33%" /></div></label>
+          </div>
+          <div class="admin-product-specs">
+            <label>Giá / 1 GB RAM (đ)<input name="ram_price" type="number" min="0" step="1000" value={cfg.ramPrice} required /></label>
+            <label>RAM Min / Max / Step<div style="display:flex;gap:6px;"><input name="ram_min" type="number" min="1" value={cfg.ramMin} style="width:33%" /><input name="ram_max" type="number" min="1" value={cfg.ramMax} style="width:33%" /><input name="ram_step" type="number" min="1" value={cfg.ramStep} style="width:33%" /></div></label>
+          </div>
+          <div class="admin-product-specs">
+            <label>Giá / 1 GB Disk (đ)<input name="disk_price" type="number" min="0" step="100" value={cfg.diskPrice} required /></label>
+            <label>Disk Min / Max / Step<div style="display:flex;gap:6px;"><input name="disk_min" type="number" min="5" value={cfg.diskMin} style="width:33%" /><input name="disk_max" type="number" min="5" value={cfg.diskMax} style="width:33%" /><input name="disk_step" type="number" min="1" value={cfg.diskStep} style="width:33%" /></div></label>
+          </div>
+          <button class="ws-primary" type="submit">Lưu định giá {title}</button>
+        </form>
+      );
+    })}
+  </div>
+</details><details class="admin-product-create" data-profit-calc>
+  <summary class="admin-product-summary">
+    <strong>{lang === 'en' ? 'Cost & Profit Margin Calculator' : 'Bảng tính giá vốn & Lợi nhuận (AWS / OVH)'}</strong>
+    <small>{lang === 'en' ? 'Estimate net profit per plan in real time.' : 'Nhập giá vốn USD/EUR/VNĐ để tính lãi ròng và % margin theo từng gói.'}</small>
+  </summary>
+  <div class="admin-product-card" style="display:grid;gap:14px;">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+      <label style="display:grid;gap:4px;font-size:12px;color:var(--muted);">
+        <span>{lang === 'en' ? 'USD → VND Rate' : 'Tỷ giá USD → VNĐ'}</span>
+        <input type="number" value="25500" min="1000" step="100" data-calc-usd style="min-height:36px;padding:6px 10px;border:1px solid #3a414d;border-radius:8px;background:var(--bg);color:var(--ink);" />
+      </label>
+      <label style="display:grid;gap:4px;font-size:12px;color:var(--muted);">
+        <span>{lang === 'en' ? 'EUR → VND Rate' : 'Tỷ giá EUR → VNĐ'}</span>
+        <input type="number" value="27500" min="1000" step="100" data-calc-eur style="min-height:36px;padding:6px 10px;border:1px solid #3a414d;border-radius:8px;background:var(--bg);color:var(--ink);" />
+      </label>
+      <label style="display:grid;gap:4px;font-size:12px;color:var(--muted);">
+        <span>{lang === 'en' ? 'Gateway Fee (%)' : 'Phí cổng thanh toán (%)'}</span>
+        <input type="number" value="0" min="0" max="30" step="0.1" data-calc-fee style="min-height:36px;padding:6px 10px;border:1px solid #3a414d;border-radius:8px;background:var(--bg);color:var(--ink);" />
+      </label>
+    </div>
+    <div class="ws-table-wrap">
+      <table class="ws-table">
+        <thead>
+          <tr>
+            <th>{lang === 'en' ? 'Plan' : 'Gói'}</th>
+            <th>{lang === 'en' ? 'Sell Price' : 'Giá bán'}</th>
+            <th>{lang === 'en' ? 'Cost Input' : 'Giá vốn'}</th>
+            <th>{lang === 'en' ? 'Net Profit' : 'Lãi ròng'}</th>
+            <th>Margin</th>
+          </tr>
+        </thead>
+        <tbody>
+          {catalog.filter((p) => p.monthly_price && p.monthly_price > 0).map((p) => (
+            <tr data-calc-row data-sell={String(p.monthly_price ?? 0)}>
+              <td><strong>{p.name}</strong><small class="admin-subline">{p.cpu} · {p.ram}</small></td>
+              <td>{new Intl.NumberFormat('vi-VN').format(p.monthly_price ?? 0)} ₫</td>
+              <td>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input type="number" min="0" step="0.1" placeholder="0" data-calc-cost style="width:90px;min-height:32px;padding:4px 8px;border:1px solid #3a414d;border-radius:6px;background:var(--bg);color:var(--ink);" />
+                  <select data-calc-unit style="min-height:32px;padding:4px 6px;border:1px solid #3a414d;border-radius:6px;background:var(--bg);color:var(--ink);">
+                    <option value="USD">USD</option>
+                    <option value="EUR">EUR</option>
+                    <option value="VND">VNĐ</option>
+                  </select>
+                </div>
+              </td>
+              <td><strong data-calc-profit>—</strong></td>
+              <td><span class="ws-status" data-calc-margin>—</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <script>
+    const calcRoot = document.querySelector<HTMLElement>('[data-profit-calc]');
+    if (calcRoot) {
+      const usdEl = calcRoot.querySelector<HTMLInputElement>('[data-calc-usd]');
+      const eurEl = calcRoot.querySelector<HTMLInputElement>('[data-calc-eur]');
+      const feeEl = calcRoot.querySelector<HTMLInputElement>('[data-calc-fee]');
+      const rows = [...calcRoot.querySelectorAll<HTMLElement>('[data-calc-row]')];
+      const fmt = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.round(n)) + ' ₫';
+      const recalc = () => {
+        const usd = Math.max(1, Number(usdEl?.value || 25500));
+        const eur = Math.max(1, Number(eurEl?.value || 27500));
+        const feePct = Math.max(0, Number(feeEl?.value || 0)) / 100;
+        for (const row of rows) {
+          const sell = Number(row.dataset.sell || 0);
+          const costRaw = Number(row.querySelector<HTMLInputElement>('[data-calc-cost]')?.value || 0);
+          const unit = row.querySelector<HTMLSelectElement>('[data-calc-unit]')?.value || 'USD';
+          const profitEl = row.querySelector<HTMLElement>('[data-calc-profit]');
+          const marginEl = row.querySelector<HTMLElement>('[data-calc-margin]');
+          if (!costRaw) {
+            if (profitEl) profitEl.textContent = '—';
+            if (marginEl) { marginEl.textContent = '—'; marginEl.className = 'ws-status'; }
+            continue;
+          }
+          const costVnd = unit === 'USD' ? costRaw * usd : unit === 'EUR' ? costRaw * eur : costRaw;
+          const net = sell * (1 - feePct) - costVnd;
+          const margin = sell > 0 ? (net / sell) * 100 : 0;
+          if (profitEl) profitEl.textContent = fmt(net);
+          if (marginEl) {
+            marginEl.textContent = `${margin.toFixed(1)}%`;
+            marginEl.className = `ws-status ${net >= 0 ? 'is-ok' : 'is-err'}`;
+          }
+        }
+      };
+      calcRoot.addEventListener('input', recalc);
+      calcRoot.addEventListener('change', recalc);
+    }
+    document.querySelectorAll<HTMLDialogElement>('dialog.admin-product-modal').forEach((dlg) => {
+      const badge = dlg.querySelector<HTMLElement>('[data-modal-ovh-cost]');
+      const priceInput = dlg.querySelector<HTMLInputElement>('input[name="price"]');
+      const profitEl = dlg.querySelector<HTMLElement>('[data-modal-ovh-profit]');
+      if (!badge || !priceInput || !profitEl) return;
+      const costVnd = Number(badge.dataset.modalOvhCost || 0);
+      if (costVnd <= 0) return;
+      priceInput.addEventListener('input', () => {
+        const sell = Number(priceInput.value || 0);
+        const net = sell - costVnd;
+        const margin = sell > 0 ? ((net / sell) * 100).toFixed(1) : '0.0';
+        profitEl.textContent = `${new Intl.NumberFormat('vi-VN').format(Math.round(net))} ₫ (${margin}%)`;
+        profitEl.style.color = net >= 0 ? '#4ade80' : '#f87171';
+      });
+    });
+  </script>
+</details><details class="admin-product-create"><summary class="admin-product-summary"><strong>{m.addPlanSummaryTitle}</strong><small>{m.addPlanSummarySub}</small></summary><form class="admin-product-card" action="/admin/products/" method="post"><span class="client-kicker">{m.addPlanKicker}</span><label>{m.serviceTypeLabel}<select name="panel_type" data-product-panel-select data-pterodactyl-ready={pterodactylReady ? 'true' : 'false'}><option value="web">{m.typeWeb}</option><option value="game">{m.typeGame}</option><option value="vps">{m.typeVps}</option></select></label><label>{m.planNameLabel}<input name="name" maxlength="80" required placeholder={m.planNamePlaceholder} /></label><label>{m.shortDescLabel}<input name="use_case" maxlength="240" required placeholder={m.shortDescPlaceholder} /></label><div class="admin-product-specs"><label>CPU<input name="cpu" maxlength="40" required placeholder={m.cpuPlaceholder} /></label><label>RAM<input name="ram" maxlength="40" required placeholder={m.ramPlaceholder} /></label><label>{m.diskLabel}<input name="disk" maxlength="60" required placeholder={m.diskPlaceholder} /></label></div><div class="admin-product-specs"><label>{m.cpuGroupOptLabel}<input name="cpu_group" maxlength="60" placeholder={m.cpuGroupPlaceholder} /></label><label>{m.ramTypeLabel}<input name="ram_type" maxlength="40" placeholder={m.ramTypePlaceholder} /></label><label>{m.storageSpecLabel}<input name="storage_spec" maxlength="60" placeholder={m.storageSpecPlaceholder} /></label><label>{m.networkSpecLabel}<input name="network_spec" maxlength="60" placeholder={m.networkSpecPlaceholder} /></label></div><fieldset class="admin-ptero-quota" data-ptero-quota hidden><legend>{m.pteroQuotaLegend}</legend><div class="admin-product-specs"><label>{m.pteroDbLabel}<input name="ptero_databases" type="number" min="0" max="100" step="1" value="0" /></label><label>{m.pteroAllocLabel}<input name="ptero_allocations" type="number" min="0" max="100" step="1" value="0" /></label><label>{m.pteroBackupLabel}<input name="ptero_backups" type="number" min="0" max="100" step="1" value="0" /></label></div><small>{m.pteroQuotaHint}</small></fieldset><div class="admin-product-specs"><label>{m.priceMonthlyLabel}<input name="price" type="number" min="0" max="100000000" step="1" required /></label><label>{m.setupFeeLabel}<input name="setup_fee" type="number" min="0" max="100000000" step="1" value="0" /></label><label>{m.preorderDaysLabel}<input name="preorder_days" type="number" min="1" max="90" step="1" value="7" /></label></div><label class="admin-publish"><input type="checkbox" name="is_preorder" value="1" /> {m.isPreorderLabel}</label><small class="admin-publish-note">{m.priceIntNote}</small><fieldset><legend>{m.availLocationsLegend}</legend>{locations.map((location) => <label class="admin-location"><input type="checkbox" name="location" value={location} />{location}</label>)}</fieldset><label class="admin-publish"><input type="checkbox" name="enabled" value="1" data-product-publish-toggle /> {m.publishNowLabel}</label><small class="admin-publish-note">{m.publishNote}</small><small class="admin-publish-note" data-pterodactyl-note hidden>{m.pteroDraftNote}</small><button class="ws-primary" type="submit">{m.createPlanBtn}</button></form></details>{[
+  { key: 'web', title: 'Server', items: catalog.filter((item) => item.panel_type === 'web') },
+  { key: 'vps', title: 'Cloud VPS', items: catalog.filter((item) => item.panel_type === 'vps') },
+  { key: 'game', title: 'Game Server', items: catalog.filter((item) => item.panel_type === 'game') },
+].map((group) => group.items.length > 0 && <div class="admin-product-group"><h3 class="admin-group-title">{group.title} <span class="ws-count">{group.items.length}</span></h3><div class="ws-table-wrap admin-product-table-wrap"><table class="ws-table admin-product-table"><thead><tr><th>{m.colPlanName}</th><th>{m.colSpecs}</th><th>{m.colPriceMonth}</th><th>{m.colLocations}</th><th>{m.colStatus}</th><th>{m.colActions}</th></tr></thead><tbody>{group.items.map((item) => { const assignedNode = item.provision_config?.infraNodeId ? infraNodes.find((n) => n.id === item.provision_config?.infraNodeId) : undefined; const nodeHint = assignedNode ? `${assignedNode.name}${assignedNode.location ? ` · ${assignedNode.location}` : ''}` : (item.provision_config?.pveNode || item.provision_config?.infraNode || ''); return <tr><th scope="row"><strong>{item.name}</strong>{nodeHint && <small class="admin-subline">Node: {nodeHint}</small>}</th><td data-label={m.colSpecs}><small>{item.cpu} · {item.ram} · {item.disk}</small></td><td data-label={m.colPriceMonth}><strong>{item.monthly_price ? currency(item.monthly_price) : m.unconfiguredPrice}</strong></td><td data-label={m.colLocations}>{item.locations.length}{' '}{m.locationsUnit}</td><td data-label={m.colStatus}><span class:list={['ws-status', { 'is-ok': item.enabled === 1 && isCatalogProductOrderable(item) }]}>{item.enabled && !isCatalogProductOrderable(item) ? m.statusProviderPaused : item.enabled ? m.statusSelling : item.is_template === 1 ? m.statusTemplate : m.statusDraft}</span></td><td data-label={m.colActions}><a class="ws-secondary" href={`/admin/products/${item.id}/`}>{m.editBtn}</a></td></tr>; })}</tbody></table></div></div>)}{catalog.map((item) => <dialog id={`product-modal-${item.id}`} class="mica-ui-dialog admin-product-modal" aria-labelledby={`product-modal-title-${item.id}`}><div class="admin-product-modal-head"><h3 id={`product-modal-title-${item.id}`}>{m.editModalTitlePrefix}{' '}{item.name}</h3><button type="button" class="admin-product-modal-close" data-close-modal aria-label={m.closeAria}>✕</button></div><form class="admin-product-card" action="/admin/products/" method="post"><input type="hidden" name="product_id" value={item.id} /><input type="hidden" name="panel_type" value={item.panel_type} /><div class="admin-modal-tabs" role="tablist"><button type="button" role="tab" class="active" aria-selected="true" data-modal-tab="general">{m.tabGeneral}</button><button type="button" role="tab" aria-selected="false" data-modal-tab="pricing">{m.tabPricing}</button><button type="button" role="tab" aria-selected="false" data-modal-tab="visibility">{m.tabVisibility}</button><button type="button" role="tab" aria-selected="false" data-modal-tab="provisioning">{m.tabProvisioning}</button></div><div class="admin-modal-pane" data-modal-pane="general"><div class="admin-product-head"><div><span class="client-kicker">{item.panel_type === 'vps' ? 'CLOUD VPS' : item.panel_type === 'game' ? 'GAME SERVER' : 'SERVER / HOSTING'}</span><label>{m.planNameLabel}<input name="name" maxlength="80" required value={item.name} /></label><label>{m.descLabel}<input name="use_case" maxlength="240" required value={item.use_case} /></label></div><span class:list={['ws-status', { 'is-ok': item.enabled === 1 && isCatalogProductOrderable(item) }]}>{item.enabled && !isCatalogProductOrderable(item) ? m.statusProviderPaused : item.enabled ? m.statusSelling : item.is_template === 1 ? m.statusTemplate : m.statusDraft}</span></div></div><div class="admin-modal-pane" data-modal-pane="pricing" hidden><div class="admin-product-specs"><label>CPU<input name="cpu" maxlength="40" required value={item.cpu} /></label><label>RAM<input name="ram" maxlength="40" required value={item.ram} /></label><label>{m.diskLabel}<input name="disk" maxlength="60" required value={item.disk} /></label></div><div class="admin-product-specs"><label>{m.cpuGroupLabel}<input name="cpu_group" maxlength="60" value={item.cpu_group ?? ''} placeholder={m.cpuGroupPlaceholder} /></label><label>{m.ramTypeLabel}<input name="ram_type" maxlength="40" value={item.ram_type ?? ''} placeholder={m.ramTypePlaceholder} /></label><label>{m.storageSpecLabel}<input name="storage_spec" maxlength="60" value={item.storage_spec ?? ''} placeholder={m.storageSpecPlaceholder} /></label><label>{m.networkSpecLabel}<input name="network_spec" maxlength="60" value={item.network_spec ?? ''} placeholder={m.networkSpecPlaceholder} /></label></div>{item.panel_type === 'game' && <fieldset class="admin-ptero-quota"><legend>{m.pteroQuotaLegend}</legend><div class="admin-product-specs"><label>{m.pteroDbLabel}<input name="ptero_databases" type="number" min="0" max="100" step="1" value={item.ptero_databases} /></label><label>{m.pteroAllocLabel}<input name="ptero_allocations" type="number" min="0" max="100" step="1" value={item.ptero_allocations} /></label><label>{m.pteroBackupLabel}<input name="ptero_backups" type="number" min="0" max="100" step="1" value={item.ptero_backups} /></label></div><small>{m.pteroQuotaHint}</small></fieldset>}<div class="admin-product-specs"><label for={`price-${item.id}`}>{m.priceMonthlyLabel}<input id={`price-${item.id}`} name="price" type="number" min="0" max="100000000" step="1" value={item.monthly_price ?? ''} placeholder={m.unconfiguredPrice} /></label><label>{m.setupFeeLabel}<input name="setup_fee" type="number" min="0" max="100000000" step="1" value={item.setup_fee ?? 0} /></label><label>{m.preorderDaysLabel}<input name="preorder_days" type="number" min="1" max="90" step="1" value={item.preorder_days ?? 7} /></label></div><label class="admin-publish"><input type="checkbox" name="is_preorder" value="1" checked={item.is_preorder === 1} /> {m.isPreorderLabel}</label>{ovhEnabled && item.provision_config?.ovhPlanCode && (() => {
+  const srcPrice = Number(item.provision_config?.ovhSourcePrice ?? 0);
+  const srcCurr = (item.provision_config?.ovhCurrency ?? 'USD').toUpperCase();
+  const rate = srcCurr === 'EUR' ? 27500 : srcCurr === 'USD' ? 25500 : 1;
+  const costVnd = Math.round(srcPrice * rate);
+  const sellVnd = Number(item.monthly_price ?? 0);
+  const net = sellVnd - costVnd;
+  const margin = sellVnd > 0 ? ((net / sellVnd) * 100).toFixed(1) : '0.0';
+  return (
+    <div class="admin-ovh-link-badge" data-modal-ovh-cost={String(costVnd)} style="display:grid;gap:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span>{m.ovhSourceLabel} <strong>{item.provision_config.ovhPlanCode}</strong>{srcPrice ? ` (${srcPrice} ${srcCurr} ≈ ${new Intl.NumberFormat('vi-VN').format(costVnd)} ₫)` : ''}{item.provision_config.ovhAutoSync ? ` · ${m.ovhAutoSyncOn}` : ` · ${m.ovhAutoSyncOff}`}</span>
+        <a href="/admin/pricing-sync/">{m.ovhManageLink}</a>
+      </div>
+      {costVnd > 0 && (
+        <div style="font-size:12px;color:var(--muted);">
+          {lang === 'en' ? 'Est. Profit:' : 'Lãi dự kiến:'}{' '}
+          <strong data-modal-ovh-profit style={`color:${net >= 0 ? '#4ade80' : '#f87171'};`}>
+            {new Intl.NumberFormat('vi-VN').format(net)} ₫ ({margin}%)
+          </strong>
+        </div>
+      )}
+    </div>
+  );
+})()}</div><div class="admin-modal-pane" data-modal-pane="visibility" hidden><fieldset><legend>{m.availLocationsLegend}</legend>{locations.map((location) => <label class="admin-location"><input type="checkbox" name="location" value={location} checked={item.locations.includes(location)} />{location}</label>)}</fieldset><fieldset><legend>{m.stockLegend}</legend><div class="admin-stock-grid">{locations.map((location) => { const rem = item.location_remaining?.[location]; return <label class="admin-stock-item"><span>{location}{typeof rem === 'number' ? ` (${m.remainingPrefix} ${rem})` : ''}</span><input type="number" name={`stock::${location}`} min="0" max="100000" step="1" value={item.location_stock?.[location] ?? ''} placeholder="∞" /></label>; })}</div></fieldset><label class="admin-publish"><input type="checkbox" name="enabled" value="1" checked={item.enabled === 1} disabled={!pterodactylReady && item.panel_type === 'game' && item.enabled !== 1} /> {m.publishPlanLabel}</label><small class="admin-publish-note">{m.publishNote}</small></div><div class="admin-modal-pane" data-modal-pane="provisioning" hidden>{item.panel_type === 'game' ? <div class="admin-product-specs"><label>Nest ID<input name="prov_nest_id" type="number" min="1" value={item.provision_config?.nestId ?? ''} placeholder="1" /></label><label>Egg ID<input name="prov_egg_id" type="number" min="1" value={item.provision_config?.eggId ?? ''} placeholder="15" /></label><label>Node ID<input name="prov_node_id" type="number" min="1" value={item.provision_config?.nodeId ?? ''} placeholder="1" /></label><label>Docker Image<input name="prov_image" value={item.provision_config?.image ?? ''} placeholder="ghcr.io/pterodactyl/yolks:java_21" /></label><label>Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label></div> : item.panel_type === 'vps' ? <div class="admin-product-specs"><label>{m.provInfraNodeProxmox}<select name="prov_infra_node_id"><option value="">{m.provAutoCluster}</option>{infraNodes.filter((n) => n.driver === 'proxmox').map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name}{node.default_node ? ` (${node.default_node})` : ''}{node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label><label>{m.provPveNodeOverride}<input name="prov_pve_node" value={item.provision_config?.pveNode ?? ''} placeholder={m.provPveNodePlaceholder} /></label><label>Template VMID<input name="prov_template_vmid" type="number" min="100" value={item.provision_config?.templateVmid ?? ''} placeholder="9000" /></label><label>Storage<input name="prov_storage" value={item.provision_config?.storage ?? ''} placeholder="local-lvm" /></label><label>Network Bridge<input name="prov_bridge" value={item.provision_config?.bridge ?? ''} placeholder="vmbr0" /></label><label>{m.provDefaultOs}<input name="prov_os" value={item.provision_config?.os ?? ''} placeholder="Ubuntu 24.04 LTS" /></label></div> : <div class="admin-product-specs"><label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name} ({node.driver.toUpperCase()}){node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label><label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label><label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? ''} placeholder="node:22-alpine" /></label><label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="3000" /></label><label>{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label></div>}<small class="admin-publish-note">{m.provHintPrefix} <a href="/admin/infrastructure/">{m.provHintLink}</a>.</small></div><div class="admin-modal-footer"><button class="ws-secondary" type="button" data-close-modal>{m.cancelBtn}</button><button class="ws-primary" type="submit">{m.saveConfigBtn}</button></div></form></dialog>)}
+</section>}
+
+{section.startsWith('goi-dich-vu/') && (() => {
+  const editProdId = section.slice('goi-dich-vu/'.length);
+  const item = catalog.find((p) => p.id === editProdId);
+  if (!item) {
+    return (
+      <section class="ws-card">
+        <div class="client-empty compact">
+          <strong>{lang === 'en' ? 'Product not found' : 'Không tìm thấy gói dịch vụ'}</strong>
+          <p><a class="ws-secondary" href="/admin/products/">{lang === 'en' ? 'Back to Products' : 'Quay lại danh sách gói'}</a></p>
+        </div>
+      </section>
+    );
+  }
+  const srcPrice = item.provision_config?.ovhSourcePrice ?? 0;
+  const srcCurr = item.provision_config?.ovhSourceCurrency ?? 'USD';
+  const costVnd = srcPrice > 0 ? Math.round(srcPrice * (srcCurr === 'USD' ? (fxRates?.USD ?? 25500) : srcCurr === 'EUR' ? (fxRates?.EUR ?? 27500) : 1)) : 0;
+  const net = item.price_monthly - costVnd;
+  const margin = item.price_monthly > 0 ? Math.round((net / item.price_monthly) * 100) : 0;
+
+  return (
+    <section class="ws-card admin-product-full-editor" data-product-editor>
+      <div class="ws-card-head" style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:20px;">
+        <div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;display:flex;align-items:center;gap:6px;">
+            <a href="/admin/products/" style="color:var(--muted);text-decoration:none;">← {lang === 'en' ? 'Products' : 'Gói dịch vụ'}</a>
+            <span>/</span>
+            <span>{item.name}</span>
+          </div>
+          <h2 style="margin:0;">{lang === 'en' ? 'Edit' : 'Chỉnh sửa'}{' '}{item.name}</h2>
+          <p style="margin:4px 0 0;">{item.category_label} · {item.panel_type.toUpperCase()}</p>
+        </div>
+        <span class:list={['ws-status', item.enabled ? 'is-live' : 'is-pending']}>{item.enabled ? m.statusSelling : item.price_monthly > 0 ? m.statusDraft : m.statusSample}</span>
+      </div>
+
+      <form action={`/admin/products/${item.id}/`} method="post" style="display:grid;gap:20px;">
+        <input type="hidden" name="intent" value="save-product" />
+        <input type="hidden" name="product_id" value={item.id} />
+
+        <div class="admin-modal-tabs" role="tablist" data-product-tabs style="display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--border);padding-bottom:12px;">
+          <button type="button" class="is-active" data-product-tab="basic">{lang === 'en' ? 'Basic' : 'Cơ bản'}</button>
+          <button type="button" data-product-tab="specs">{lang === 'en' ? 'Specs & Pricing' : 'Tài nguyên & Giá'}</button>
+          <button type="button" data-product-tab="visibility">{lang === 'en' ? 'Locations & Stock' : 'Vị trí & Mở bán'}</button>
+          <button type="button" data-product-tab="provisioning">{lang === 'en' ? 'Provisioning' : 'Cấp phát'}</button>
+        </div>
+
+        <div class="admin-modal-pane is-active" data-product-pane="basic">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;">
+            <label>{lang === 'en' ? 'Plan Name' : 'Tên gói'}<input name="name" value={item.name} required /></label>
+            <label>{lang === 'en' ? 'Category Label' : 'Nhãn danh mục'}<input name="category_label" value={item.category_label} required /></label>
+            <label style="grid-column:1 / -1;">{lang === 'en' ? 'Description' : 'Mô tả ngắn'}<input name="description" value={item.description} required /></label>
+          </div>
+        </div>
+
+        <div class="admin-modal-pane" data-product-pane="specs" hidden>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;">
+            <label>CPU<input name="cpu" value={item.cpu} required /></label>
+            <label>RAM<input name="ram" value={item.ram} required /></label>
+            <label>{lang === 'en' ? 'Storage' : 'Ổ cứng'}<input name="disk" value={item.disk} required /></label>
+            <label>{lang === 'en' ? 'Bandwidth' : 'Băng thông'}<input name="bandwidth" value={item.bandwidth} required /></label>
+            <label>{lang === 'en' ? 'Monthly Price (VND)' : 'Giá / tháng (VNĐ)'}<input name="price_monthly" type="number" min="0" step="1000" value={item.price_monthly} required /></label>
+          </div>
+
+          {item.provision_config?.ovhPlanCode && (
+            <div class="admin-ovh-link-badge" data-modal-ovh-cost={String(costVnd)} style="display:grid;gap:8px;margin-top:16px;padding:14px;border-radius:10px;background:rgba(56,189,248,0.06);border:1px solid rgba(56,189,248,0.2);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span>{m.ovhSourceLabel} <strong>{item.provision_config.ovhPlanCode}</strong>{srcPrice ? ` (${srcPrice} ${srcCurr} ≈ ${new Intl.NumberFormat('vi-VN').format(costVnd)} ₫)` : ''}{item.provision_config.ovhAutoSync ? ` · ${m.ovhAutoSyncOn}` : ` · ${m.ovhAutoSyncOff}`}</span>
+                <a href="/admin/pricing-sync/">{m.ovhManageLink}</a>
+              </div>
+              {costVnd > 0 && (
+                <div style="font-size:13px;color:var(--muted);">
+                  {lang === 'en' ? 'Est. Profit:' : 'Lãi dự kiến:'}{' '}
+                  <strong data-modal-ovh-profit style={`color:${net >= 0 ? '#4ade80' : '#f87171'};`}>
+                    {new Intl.NumberFormat('vi-VN').format(net)} ₫ ({margin}%)
+                  </strong>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div class="admin-modal-pane" data-product-pane="visibility" hidden>
+          <div style="display:grid;gap:16px;">
+            <fieldset>
+              <legend>{m.availLocationsLegend}</legend>
+              <div style="display:flex;flex-wrap:wrap;gap:12px;">
+                {locations.map((location) => <label class="admin-location"><input type="checkbox" name="location" value={location} checked={item.locations.includes(location)} />{location}</label>)}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>{m.stockLegend}</legend>
+              <div class="admin-stock-grid">
+                {locations.map((location) => {
+                  const rem = item.location_remaining?.[location];
+                  return <label class="admin-stock-item"><span>{location}{typeof rem === 'number' ? ` (${m.remainingPrefix} ${rem})` : ''}</span><input type="number" name={`stock::${location}`} min="0" max="100000" step="1" value={item.location_stock?.[location] ?? ''} placeholder="∞" /></label>;
+                })}
+              </div>
+            </fieldset>
+            <label class="admin-publish"><input type="checkbox" name="enabled" value="1" checked={item.enabled === 1} disabled={!pterodactylReady && item.panel_type === 'game' && item.enabled !== 1} /> {m.publishPlanLabel}</label>
+            <small class="admin-publish-note">{m.publishNote}</small>
+          </div>
+        </div>
+
+        <div class="admin-modal-pane" data-product-pane="provisioning" hidden>
+          {item.panel_type === 'game' ? (
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+              <label>Nest ID<input name="prov_nest_id" type="number" min="1" value={item.provision_config?.nestId ?? ''} placeholder="1" /></label>
+              <label>Egg ID<input name="prov_egg_id" type="number" min="1" value={item.provision_config?.eggId ?? ''} placeholder="15" /></label>
+              <label>Node ID<input name="prov_node_id" type="number" min="1" value={item.provision_config?.nodeId ?? ''} placeholder="1" /></label>
+              <label>Docker Image<input name="prov_image" value={item.provision_config?.image ?? ''} placeholder="ghcr.io/pterodactyl/yolks:java_21" /></label>
+              <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label>
+            </div>
+          ) : item.panel_type === 'vps' ? (
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+              <label>{m.provInfraNodeProxmox}<select name="prov_infra_node_id"><option value="">{m.provAutoCluster}</option>{infraNodes.filter((n) => n.driver === 'proxmox').map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name}{node.default_node ? ` (${node.default_node})` : ''}{node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
+              <label>{m.provPveNodeOverride}<input name="prov_pve_node" value={item.provision_config?.pveNode ?? ''} placeholder={m.provPveNodePlaceholder} /></label>
+              <label>Template VMID<input name="prov_template_vmid" type="number" min="100" value={item.provision_config?.templateVmid ?? ''} placeholder="9000" /></label>
+              <label>Storage<input name="prov_storage" value={item.provision_config?.storage ?? ''} placeholder="local-lvm" /></label>
+              <label>Network Bridge<input name="prov_bridge" value={item.provision_config?.bridge ?? ''} placeholder="vmbr0" /></label>
+              <label>{m.provDefaultOs}<input name="prov_os" value={item.provision_config?.os ?? ''} placeholder="Ubuntu 24.04 LTS" /></label>
+            </div>
+          ) : (
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+              <label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name} ({node.driver.toUpperCase()}){node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
+              <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
+              <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? ''} placeholder="node:22-alpine" /></label>
+              <label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="3000" /></label>
+              <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label>
+            </div>
+          )}
+          <small class="admin-publish-note" style="display:block;margin-top:12px;">{m.provHintPrefix}{' '}<a href="/admin/infrastructure/">{m.provHintLink}</a>.</small>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:12px;border-top:1px solid var(--border);padding-top:16px;">
+          <a class="ws-secondary" href="/admin/products/">{m.cancelBtn}</a>
+          <button class="ws-primary" type="submit">{m.saveConfigBtn}</button>
+        </div>
+      </form>
+      <style is:inline>
+        .admin-product-full-editor label {
+          display: grid;
+          gap: 6px;
+          font-size: 13px;
+          font-weight: 500;
+          color: var(--muted, #94a3b8);
+        }
+        .admin-product-full-editor input:not([type="checkbox"]):not([type="radio"]),
+        .admin-product-full-editor select {
+          width: 100%;
+          min-height: 40px;
+          padding: 8px 12px;
+          border-radius: 8px;
+          border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+          background: rgba(15, 23, 42, 0.65);
+          color: var(--text, #f8fafc);
+          font-size: 14px;
+          outline: none;
+          transition: border-color 0.15s ease;
+        }
+        .admin-product-full-editor input:not([type="checkbox"]):not([type="radio"]):focus,
+        .admin-product-full-editor select:focus {
+          border-color: var(--accent, #38bdf8);
+        }
+        .admin-product-full-editor [data-product-tabs] button {
+          padding: 8px 16px;
+          border-radius: 8px;
+          border: 1px solid transparent;
+          background: transparent;
+          color: var(--muted, #94a3b8);
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+        .admin-product-full-editor [data-product-tabs] button:hover {
+          color: var(--text, #f8fafc);
+          background: rgba(255, 255, 255, 0.05);
+        }
+        .admin-product-full-editor [data-product-tabs] button.is-active {
+          color: #38bdf8;
+          background: rgba(56, 189, 248, 0.12);
+          border-color: rgba(56, 189, 248, 0.35);
+        }
+        .admin-product-full-editor fieldset {
+          border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+          border-radius: 10px;
+          padding: 14px 16px;
+          margin: 0;
+        }
+        .admin-product-full-editor legend {
+          padding: 0 6px;
+          font-size: 13px;
+          font-weight: 600;
+          color: var(--text, #f8fafc);
+        }
+        .admin-product-full-editor .admin-location,
+        .admin-product-full-editor .admin-publish {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          cursor: pointer;
+          color: var(--text, #f8fafc);
+        }
+      </style>
+      <script is:inline>
+        (() => {
+          const root = document.querySelector('[data-product-editor]');
+          if (!root) return;
+          const tabs = root.querySelectorAll('[data-product-tab]');
+          const panes = root.querySelectorAll('[data-product-pane]');
+          tabs.forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const target = btn.getAttribute('data-product-tab');
+              tabs.forEach((b) => b.classList.toggle('is-active', b === btn));
+              panes.forEach((p) => {
+                const match = p.getAttribute('data-product-pane') === target;
+                p.classList.toggle('is-active', match);
+                if (match) p.removeAttribute('hidden');
+                else p.setAttribute('hidden', '');
+              });
+            });
+          });
+          const priceInput = root.querySelector('input[name="price_monthly"]');
+          const ovhBox = root.querySelector('[data-modal-ovh-cost]');
+          const profitEl = root.querySelector('[data-modal-ovh-profit]');
+          if (priceInput && ovhBox && profitEl) {
+            const cost = Number(ovhBox.getAttribute('data-modal-ovh-cost') || '0');
+            priceInput.addEventListener('input', () => {
+              const price = Number(priceInput.value || '0');
+              const net = price - cost;
+              const margin = price > 0 ? Math.round((net / price) * 100) : 0;
+              profitEl.textContent = `${new Intl.NumberFormat('vi-VN').format(net)} ₫ (${margin}%)`;
+              profitEl.style.color = net >= 0 ? '#4ade80' : '#f87171';
+            });
+          }
+        })();
+      </script>
+    </section>
+  );
+})()}
+
+{section === 'don-hang' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.ordersTitle}</h2><p>{m.ordersSubtitle}</p></div><span class="ws-count">{orders.length} {m.ordersUnit}</span></div><div class="client-table-tools"><form action="/admin/orders/" method="get"><label class="visually-hidden" for="admin-order-search">{m.orderSearchSr}</label><input id="admin-order-search" name="q" type="search" placeholder={m.orderSearchPlaceholder} value={orderQuery} /><button class="ws-secondary" type="submit">{m.searchBtn}</button></form><a class="ws-secondary" href={`/api/admin/export?type=orders&q=${encodeURIComponent(orderQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a></div>{visibleOrders.length ? <div class="ws-table-wrap admin-order-table-wrap"><table class="ws-table admin-order-table"><thead><tr><th>{m.colOrderCode}</th><th>{m.colCustomer}</th><th>{m.colProduct}</th><th>{m.colRegion}</th><th>{m.colTotal}</th><th>{m.colOrderDate}</th><th>{m.colStatusUpper}</th><th>{m.colActions}</th></tr></thead><tbody>{visibleOrders.map((order) => <tr><th scope="row">{order.id.slice(0, 8).toUpperCase()}</th><td data-label={m.colCustomer}>{order.email}</td><td data-label={m.colProduct}>{order.product_name} · {order.term_months} {m.monthsUnit}</td><td data-label={m.colRegion}>{order.location}</td><td data-label={m.colTotal} style="white-space:nowrap;">{order.is_demo === 1 ? '—' : currency(order.amount)}</td><td data-label={m.colOrderDate}>{date(order.created_at)}</td><td data-label={m.colStatusUpper}><span class:list={['ws-status', adminOrderTone(order)]}>{order.is_demo === 1 ? m.demoOrderBadge : orderStatus[order.status] ?? order.status}</span></td><td><div class="ws-inline-actions"><a class="ws-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;" href={`/admin/invoices/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Invoices' : 'Hóa đơn'}</a><a class="ws-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;" href={`/admin/services/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Services' : 'Dịch vụ'}</a>{order.status === 'pending_payment' && order.is_demo !== 1 && <form method="post" action="/admin/orders/" data-confirm={lang === 'en' ? `Cancel unpaid order #${order.id.slice(0, 8).toUpperCase()} and its unpaid invoice?` : `Hủy đơn chưa thanh toán #${order.id.slice(0, 8).toUpperCase()} và hóa đơn liên quan?`} data-confirm-title={lang === 'en' ? 'Cancel Order' : 'Hủy đơn hàng'} data-confirm-label={lang === 'en' ? 'Cancel Order' : 'Hủy đơn'}><input type="hidden" name="intent" value="cancel-order" /><input type="hidden" name="order_id" value={order.id} /><button type="submit" class="ws-btn is-sm is-danger">{lang === 'en' ? 'Cancel' : 'Hủy đơn'}</button></form>}</div></td></tr>)}</tbody></table></div> : <div class="client-empty compact"><span class="client-empty-icon"><Icon name="order" /></span><strong>{orders.length ? m.ordersEmptyMatch : m.ordersEmptyNone}</strong><p>{orders.length ? m.ordersEmptyMatchDesc : m.ordersEmptyNoneDesc}</p></div>}</section>}
+
+{section === 'hoa-don' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.invoicesTitle}</h2><p>{m.invoicesSubtitle}</p></div><span class="ws-count">{invoices.filter((item) => item.status === 'unpaid').length} {m.unpaidUnit}</span></div><div class="client-table-tools"><nav class="client-filter-tabs" aria-label={m.invFilterAria}><a class:list={{ active: invoiceStatus === 'all' }} href="/admin/invoices/">{m.filterAll}</a><a class:list={{ active: invoiceStatus === 'pending' }} href="?status=pending">{m.filterPending}</a><a class:list={{ active: invoiceStatus === 'overdue' }} href="?status=overdue">{m.filterOverdue}</a><a class:list={{ active: invoiceStatus === 'unpaid' }} href="?status=unpaid">{m.filterUnpaid}</a><a class:list={{ active: invoiceStatus === 'paid' }} href="?status=paid">{m.filterPaid}</a><a class:list={{ active: invoiceStatus === 'cancelled' }} href="?status=cancelled">{m.filterCancelled}</a></nav><form action="/admin/invoices/" method="get"><input type="hidden" name="status" value={invoiceStatus} /><label class="visually-hidden" for="admin-invoice-search">{m.invSearchSr}</label><input id="admin-invoice-search" name="q" type="search" placeholder={m.invSearchPlaceholder} value={invoiceQuery} /><button class="ws-secondary" type="submit">{m.searchBtn}</button><a class="ws-secondary" href={`/api/admin/export?type=invoices&status=${encodeURIComponent(invoiceStatus)}&q=${encodeURIComponent(invoiceQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a></form></div>{visibleInvoices.length ? <div class="ws-table-wrap admin-invoice-table-wrap"><table class="ws-table admin-invoice-table"><thead><tr><th>{m.colInvoice}</th><th>{m.colProduct}</th><th>{m.colAmount}</th><th>{m.colTxRef}</th><th>{m.colStatusUpper}</th><th>{m.colReconcile}</th></tr></thead><tbody>{visibleInvoices.map((item) => { const attempts = attemptsByInvoice.get(item.id) ?? []; const receive = item.payment_sepay_snapshot_version === 1 && item.payment_sepay_enabled === 1 ? { bankName: item.payment_sepay_bank_name, accountNumber: item.payment_sepay_account_number } : { bankName: item.payment_bank_name ?? paymentSettings.bank_name, accountNumber: item.payment_account_number ?? paymentSettings.account_number }; return <tr><th scope="row"><a class="ticket-subject" href={`/admin/invoices/${item.id}/`}>{item.number}</a><small class="admin-subline">{item.email}</small><small class="admin-subline">{m.duePrefix} {date(item.due_at)}</small></th><td data-label={m.colProduct}>{item.product_name} · {item.location}{item.is_demo ? <small class="admin-subline">{m.demoRecordOldNote}</small> : receive.accountNumber && <small class="admin-subline">{m.receiveAtPrefix} {receive.bankName} · {receive.accountNumber}</small>}</td><td data-label={m.colAmount}>{currency(item.amount)}</td><td data-label={m.colTxRef}>{item.payment_reference ?? m.noPaymentReported}{item.payment_method && <small class="admin-subline"><span class="ws-count">{methodLabel(item.payment_method)}</span>{formatMetaSummary(item.payment_metadata) ? ` · ${formatMetaSummary(item.payment_metadata)}` : ''}</small>}{item.service_status === 'suspended' && item.payment_status === 'pending' && <small class="admin-subline">{m.suspendedPendingNote}</small>}{attempts.length > 0 && <details class="payment-history"><summary>{attempts.length} {m.attemptsCountSuffix}</summary><ul>{attempts.map((attempt) => <li><strong>{attempt.status === 'pending' ? m.attemptPending : attempt.status === 'confirmed' ? m.attemptConfirmed : m.attemptRejected} · {methodLabel(attempt.method)}</strong><small>{date(attempt.created_at)} · {attempt.reference}</small>{formatMetaSummary(attempt.metadata) && <small>{formatMetaSummary(attempt.metadata)}</small>}{attempt.review_note && <small>{m.reasonPrefix} {attempt.review_note}</small>}{attempt.reviewer_email && <small>Admin: {attempt.reviewer_email}</small>}</li>)}</ul></details>}</td><td data-label={m.colStatusUpper}><span class:list={['ws-status', adminInvoiceTone(item)]}>{item.is_demo ? m.demoRecordBadge : item.refunded_at ? m.refundedToWallet : item.status === 'paid' ? m.invStatusPaid : item.status === 'cancelled' ? m.invStatusCancelled : item.payment_status === 'pending' ? m.invStatusPending : item.payment_status === 'rejected' ? m.invStatusRejected : item.status === 'unpaid' && item.due_at < Date.now() ? m.invStatusOverdue : m.invStatusUnpaid}</span>{item.refund_note && <small class="admin-subline">{m.refundNotePrefix} {item.refund_note}</small>}{item.payment_review_note && <small class="admin-subline">{m.rejectNotePrefix} {item.payment_review_note}</small>}</td><td data-label={m.colReconcile}>{item.is_demo ? <small class="admin-subline">{m.demoRecordCannotReconcile}</small> : item.status === 'unpaid' && item.payment_status === 'pending' ? <form class="admin-payment-actions" action="/admin/invoices/" method="post"><input type="hidden" name="invoice_id" value={item.id} /><input name="review_note" minlength="4" maxlength="240" required placeholder={m.rejectReasonPlaceholder} aria-label={`${m.rejectReasonAriaPrefix} ${item.number}`} /><button class="ws-primary" type="submit" name="decision" value="confirm" formnovalidate>{m.confirmPaidBtn}</button><button class="ws-secondary" type="submit" name="decision" value="reject">{m.rejectBtn}</button></form> : item.status === 'paid' && !item.refunded_at && item.invoice_type !== 'topup' ? <details class="admin-refund-box"><summary><Icon name="refund" /> {m.refundBoxSummary}</summary><form class="admin-refund-form" action="/admin/invoices/" method="post" data-confirm={`${m.refundConfirmPre} ${currency(item.amount)} ${m.refundConfirmMid} ${item.number} ${m.refundConfirmPost}`} data-confirm-title={m.refundConfirmTitle} data-confirm-label={m.refundConfirmLabel}><input type="hidden" name="intent" value="refund-to-wallet" /><input type="hidden" name="invoice_id" value={item.id} /><input name="refund_note" minlength="4" maxlength="200" required placeholder={m.refundReasonPlaceholder} /><label class="admin-refund-suspend"><input type="checkbox" name="suspend_service" value="1" /> {m.refundSuspendCheck}</label><button class="ws-secondary" type="submit">{m.refundSubmitPrefix} {currency(item.amount)}</button></form></details> : '—'}</td></tr>; })}</tbody></table></div> : <div class="client-empty compact"><span class="client-empty-icon"><Icon name="invoice" /></span><strong>{invoiceStatus === 'overdue' ? m.invEmptyOverdue : invoices.length ? m.invEmptyMatch : m.invEmptyNone}</strong><p>{invoiceStatus === 'overdue' ? m.invEmptyOverdueDesc : invoices.length ? m.invEmptyMatchDesc : m.invEmptyNoneDesc}</p></div>}</section>}
+
+{section.startsWith('hoa-don/') && (detailInvoice ? (() => {
+  const detailAttempts = attemptsByInvoice.get(detailInvoice.id) ?? [];
+  const detailReceive = detailInvoice.payment_sepay_snapshot_version === 1 && detailInvoice.payment_sepay_enabled === 1
+    ? { bankName: detailInvoice.payment_sepay_bank_name, accountNumber: detailInvoice.payment_sepay_account_number, accountName: detailInvoice.payment_sepay_account_name, mode: 'SePay' }
+    : { bankName: detailInvoice.payment_bank_name ?? paymentSettings.bank_name, accountNumber: detailInvoice.payment_account_number ?? paymentSettings.account_number, accountName: detailInvoice.payment_account_name ?? paymentSettings.account_name, mode: 'Manual Bank' };
+  const isEn = lang === 'en';
+  const detailStatusLabel = detailInvoice.is_demo
+    ? m.demoRecordBadge
+    : detailInvoice.refunded_at
+      ? m.refundedToWallet
+      : detailInvoice.status === 'paid'
+        ? m.invStatusPaid
+        : detailInvoice.status === 'cancelled'
+          ? m.invStatusCancelled
+          : detailInvoice.payment_status === 'pending'
+            ? m.invStatusPending
+            : detailInvoice.payment_status === 'rejected'
+              ? m.invStatusRejected
+              : detailInvoice.status === 'unpaid' && detailInvoice.due_at < Date.now()
+                ? m.invStatusOverdue
+                : m.invStatusUnpaid;
+  return (
+    <section class="ws-card admin-invoice-detail">
+      <div class="ws-card-head no-print">
+        <div>
+          <a class="ws-secondary" href="/admin/invoices/" style="margin-bottom: 10px; display: inline-flex;"><Icon name="arrow-left" /> {isEn ? 'Back to invoices' : 'Quay lại danh sách hóa đơn'}</a>
+          <h2>{detailInvoice.number}</h2>
+          <p>{detailInvoice.product_name} · {detailInvoice.location} · {detailInvoice.term_months} {m.monthsUnit}</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class:list={['ws-status', adminInvoiceTone(detailInvoice)]}>{detailStatusLabel}</span>
+          {detailInvoice.status === 'paid' && !detailInvoice.is_demo && (
+            <button class="ws-secondary" type="button" data-print-invoice><Icon name="print" /> {isEn ? 'Print / PDF' : 'In / Xuất PDF'}</button>
+          )}
+        </div>
+      </div>
+
+      {detailInvoice.status === 'paid' && !detailInvoice.is_demo && (
+        <div class="invoice-print-sheet" aria-hidden="true">
+          <div class="invoice-print-head">
+            <div class="invoice-print-brand">
+              <strong>MicaHost</strong>
+              <span>{isEn ? 'Cloud & NAT Infrastructure Billing' : 'Hệ thống thanh toán hạ tầng Cloud & NAT'}</span>
+            </div>
+            <div class="invoice-print-meta">
+              <h2>{isEn ? 'Payment Receipt / Invoice' : 'Hóa đơn thanh toán'}</h2>
+              <p><strong>{detailInvoice.number}</strong></p>
+              <p>{isEn ? 'Status:' : 'Trạng thái:'} <strong>{isEn ? 'PAID' : 'ĐÃ THANH TOÁN'}</strong></p>
+            </div>
+          </div>
+          <div class="invoice-print-grid">
+            <div class="invoice-print-box">
+              <h3>{isEn ? 'Billed To' : 'Thông tin khách hàng'}</h3>
+              <p><strong>{detailInvoice.account_name || detailInvoice.email}</strong></p>
+              <p>{detailInvoice.email}</p>
+              <p>{isEn ? 'Customer ID:' : 'Mã khách hàng:'} #{detailInvoice.account_id}</p>
+            </div>
+            <div class="invoice-print-box">
+              <h3>{isEn ? 'Transaction Traceability' : 'Thông tin truy xuất giao dịch'}</h3>
+              <p>{isEn ? 'Paid Date:' : 'Ngày thanh toán:'} {detailInvoice.paid_at ? date(detailInvoice.paid_at) : date(detailInvoice.due_at)}</p>
+              <p>{isEn ? 'Method:' : 'Phương thức:'} {detailInvoice.payment_method ? detailInvoice.payment_method.toUpperCase() : 'WALLET'}</p>
+              <p>{isEn ? 'Reference:' : 'Mã tham chiếu:'} {detailInvoice.payment_reference || detailInvoice.id}</p>
+              <p>{isEn ? 'Order ID:' : 'Mã đơn hàng:'} {detailInvoice.order_id.slice(0, 8).toUpperCase()}</p>
+            </div>
+          </div>
+          <table class="invoice-print-table">
+            <thead>
+              <tr>
+                <th>{isEn ? 'Description' : 'Nội dung dịch vụ'}</th>
+                <th>{isEn ? 'Period / Region' : 'Chu kỳ / Khu vực'}</th>
+                <th class="is-num">{isEn ? 'Amount' : 'Thành tiền'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  {detailInvoice.invoice_type === 'topup'
+                    ? (isEn ? 'Wallet Balance Top-Up' : 'Nạp tiền vào ví số dư')
+                    : detailInvoice.invoice_type === 'upgrade'
+                      ? `${detailInvoice.product_name} → ${detailInvoice.upgrade_target_product_name ?? ''}`
+                      : `${detailInvoice.product_name}${detailInvoice.selected_os ? ` (${detailInvoice.selected_os})` : ''}`}
+                </td>
+                <td>{detailInvoice.invoice_type === 'topup' ? '—' : `${detailInvoice.term_months} ${m.monthsUnit} · ${detailInvoice.location}`}</td>
+                <td class="is-num">{currency(detailInvoice.amount + (detailInvoice.discount_amount ?? 0))}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="invoice-print-totals">
+            {(detailInvoice.discount_amount ?? 0) > 0 && (
+              <div>
+                <span>{isEn ? `Discount (${detailInvoice.coupon_code ?? ''})` : `Giảm giá (${detailInvoice.coupon_code ?? ''})`}</span>
+                <span>-{currency(detailInvoice.discount_amount ?? 0)}</span>
+              </div>
+            )}
+            <div class="is-grand">
+              <span>{isEn ? 'Total Paid' : 'Tổng đã thanh toán'}</span>
+              <span>{currency(detailInvoice.amount)}</span>
+            </div>
+          </div>
+          <p class="invoice-print-foot">
+            {isEn
+              ? `Electronic invoice generated automatically by MicaHost · Invoice ID: ${detailInvoice.id}`
+              : `Hóa đơn điện tử được xuất tự động từ hệ thống MicaHost · Mã đối chiếu: ${detailInvoice.id}`}
+          </p>
+        </div>
+      )}
+
+      <div class="gateway-grid-2 no-print" style="margin-bottom: 16px;">
+        <div class="ws-card" style="margin:0;">
+          <h3 style="margin-top:0;">{isEn ? 'Customer & Order' : 'Khách hàng & Đơn hàng'}</h3>
+          <dl class="invoice-summary">
+            <div><dt>{isEn ? 'Customer' : 'Khách hàng'}</dt><dd><a class="ticket-subject" href={`/admin/customers/?q=${encodeURIComponent(detailInvoice.email ?? '')}`}>{detailInvoice.account_name || detailInvoice.email}</a> <small class="admin-subline">{detailInvoice.email} · #{detailInvoice.account_id}</small></dd></div>
+            <div><dt>{isEn ? 'Order ID' : 'Mã đơn hàng'}</dt><dd><a class="ticket-subject" href={`/admin/orders/?q=${encodeURIComponent(detailInvoice.order_id.slice(0, 8))}`}>{detailInvoice.order_id}</a></dd></div>
+            <div><dt>{isEn ? 'Invoice Type' : 'Loại hóa đơn'}</dt><dd>{detailInvoice.invoice_type ?? 'service'}</dd></div>
+            <div><dt>{isEn ? 'Service' : 'Dịch vụ liên quan'}</dt><dd>{detailInvoice.service_id ? <a class="ticket-subject" href={`/admin/services/?q=${encodeURIComponent(detailInvoice.service_id)}`}>{detailInvoice.service_id.slice(0, 8).toUpperCase()} ({detailInvoice.service_status ?? '—'})</a> : (detailInvoice.service_status ?? '—')}</dd></div>
+          </dl>
+        </div>
+        <div class="ws-card" style="margin:0;">
+          <h3 style="margin-top:0;">{isEn ? 'Billing & Payment Snapshot' : 'Chi tiết thanh toán & Đối soát'}</h3>
+          <dl class="invoice-summary">
+            <div><dt>{isEn ? 'Amount' : 'Số tiền'}</dt><dd><strong>{currency(detailInvoice.amount)}</strong>{detailInvoice.coupon_code && (detailInvoice.discount_amount ?? 0) > 0 && <small class="admin-subline">{detailInvoice.coupon_code} (-{currency(detailInvoice.discount_amount ?? 0)})</small>}</dd></div>
+            <div><dt>{isEn ? 'Due Date' : 'Hạn thanh toán'}</dt><dd>{date(detailInvoice.due_at)}</dd></div>
+            <div><dt>{isEn ? 'Paid Date' : 'Ngày thanh toán'}</dt><dd>{detailInvoice.paid_at ? date(detailInvoice.paid_at) : '—'}</dd></div>
+            <div><dt>{isEn ? 'Method & Ref' : 'Phương thức & Mã GD'}</dt><dd>{detailInvoice.payment_method ? methodLabel(detailInvoice.payment_method) : '—'} · <code>{detailInvoice.payment_reference ?? '—'}</code>{formatMetaSummary(detailInvoice.payment_metadata) && <small class="admin-subline">{formatMetaSummary(detailInvoice.payment_metadata)}</small>}</dd></div>
+            {detailReceive.accountNumber && <div><dt>{isEn ? 'Receiving Account' : 'Tài khoản nhận'}</dt><dd>{detailReceive.mode} · {detailReceive.bankName} · {detailReceive.accountNumber}</dd></div>}
+          </dl>
+        </div>
+      </div>
+
+      {detailInvoice.refunded_at && (
+        <p class="client-alert no-print" role="status">{m.refundedToWallet} ({date(detailInvoice.refunded_at)}){detailInvoice.refund_note ? `: ${detailInvoice.refund_note}` : ''}</p>
+      )}
+      {detailInvoice.payment_review_note && (
+        <p class="client-alert error no-print" role="alert">{m.rejectNotePrefix} {detailInvoice.payment_review_note}</p>
+      )}
+
+      {!detailInvoice.is_demo && detailInvoice.status === 'unpaid' && detailInvoice.payment_status === 'pending' && (
+        <form class="admin-payment-actions no-print" action={`/admin/invoices/${detailInvoice.id}/`} method="post" style="margin-bottom: 16px;">
+          <input type="hidden" name="invoice_id" value={detailInvoice.id} />
+          <input name="review_note" minlength="4" maxlength="240" required placeholder={m.rejectReasonPlaceholder} aria-label={`${m.rejectReasonAriaPrefix} ${detailInvoice.number}`} />
+          <button class="ws-primary" type="submit" name="decision" value="confirm" formnovalidate>{m.confirmPaidBtn}</button>
+          <button class="ws-secondary" type="submit" name="decision" value="reject">{m.rejectBtn}</button>
+        </form>
+      )}
+
+      {!detailInvoice.is_demo && detailInvoice.status === 'paid' && !detailInvoice.refunded_at && detailInvoice.invoice_type !== 'topup' && (
+        <details class="admin-refund-box no-print" style="margin-bottom: 16px;">
+          <summary><Icon name="refund" /> {m.refundBoxSummary}</summary>
+          <form class="admin-refund-form" action={`/admin/invoices/${detailInvoice.id}/`} method="post" data-confirm={`${m.refundConfirmPre} ${currency(detailInvoice.amount)} ${m.refundConfirmMid} ${detailInvoice.number} ${m.refundConfirmPost}`} data-confirm-title={m.refundConfirmTitle} data-confirm-label={m.refundConfirmLabel}>
+            <input type="hidden" name="intent" value="refund-to-wallet" />
+            <input type="hidden" name="invoice_id" value={detailInvoice.id} />
+            <input name="refund_note" minlength="4" maxlength="200" required placeholder={m.refundReasonPlaceholder} />
+            <label class="admin-refund-suspend"><input type="checkbox" name="suspend_service" value="1" /> {m.refundSuspendCheck}</label>
+            <button class="ws-secondary" type="submit">{m.refundSubmitPrefix} {currency(detailInvoice.amount)}</button>
+          </form>
+        </details>
+      )}
+
+      <div class="ws-card no-print" style="margin:0;">
+        <h3 style="margin-top:0;">{isEn ? `Payment Attempt History (${detailAttempts.length})` : `Lịch sử đối soát & thử thanh toán (${detailAttempts.length})`}</h3>
+        {detailAttempts.length ? (
+          <div class="ws-table-wrap">
+            <table class="ws-table">
+              <thead>
+                <tr>
+                  <th>{isEn ? 'Time' : 'Thời gian'}</th>
+                  <th>{isEn ? 'Method' : 'Phương thức'}</th>
+                  <th>{isEn ? 'Reference' : 'Mã tham chiếu'}</th>
+                  <th>{isEn ? 'Status' : 'Trạng thái'}</th>
+                  <th>{isEn ? 'Reviewer / Note' : 'Ghi chú / Người duyệt'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detailAttempts.map((attempt) => (
+                  <tr>
+                    <td>{date(attempt.created_at)}</td>
+                    <td>{methodLabel(attempt.method)}{formatMetaSummary(attempt.metadata) && <small class="admin-subline">{formatMetaSummary(attempt.metadata)}</small>}</td>
+                    <td><code>{attempt.reference}</code></td>
+                    <td><span class:list={['ws-status', attempt.status === 'confirmed' ? 'is-ok' : attempt.status === 'rejected' ? 'is-danger' : 'is-warn']}>{attempt.status === 'pending' ? m.attemptPending : attempt.status === 'confirmed' ? m.attemptConfirmed : m.attemptRejected}</span></td>
+                    <td>{attempt.review_note || '—'}{attempt.reviewer_email && <small class="admin-subline">Admin: {attempt.reviewer_email}</small>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p style="color:var(--muted); margin:0;">{m.noPaymentReported}</p>}
+      </div>
+    </section>
+  );
+})() : (
+  <section class="ws-card">
+    <p class="client-alert error">{lang === 'en' ? 'Invoice not found.' : 'Không tìm thấy hóa đơn.'}</p>
+    <a class="ws-secondary" href="/admin/invoices/">{lang === 'en' ? 'Back to invoices' : 'Quay lại danh sách hóa đơn'}</a>
+  </section>
+))}
+
+{section === 'dich-vu' && <section class="ws-card">
+  <div class="ws-card-head">
+    <div>
+      <h2>{m.servicesTitle}</h2>
+      <p>{m.servicesSubtitle}</p>
+    </div>
+    <span class="ws-count">{serviceActionCount} {m.needActionUnit}</span>
+  </div>
+
+  <div class="admin-service-ops-bar">
+    <button type="button" class="ws-primary" data-open-modal="admin-create-service-dialog">{m.createDirectBtn}</button>
+    <form action="/admin/services/" method="post">
+      <input type="hidden" name="intent" value="run-billing-ops" />
+      <button type="submit" class="ws-secondary">{m.runBillingOpsBtn}</button>
+    </form>
+    <a class="ws-secondary" href={`/api/admin/export?type=services&status=${encodeURIComponent(serviceStatus)}&q=${encodeURIComponent(serviceQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a>
+  </div>
+
+  <div class="client-table-tools">
+    <nav class="client-filter-tabs" aria-label={m.srvFilterAria}>
+      <a class:list={{ active: serviceStatus === 'all' }} href="/admin/services/">{m.filterAll}</a>
+      <a class:list={{ active: serviceStatus === 'pending' }} href="?status=pending">{m.srvFilterPending}</a>
+      <a class:list={{ active: serviceStatus === 'provisioning' }} href="?status=provisioning">{m.srvFilterProvisioning}</a>
+      <a class:list={{ active: serviceStatus === 'failed' }} href="?status=failed">{m.srvFilterFailed}</a>
+      <a class:list={{ active: serviceStatus === 'active' }} href="?status=active">{m.srvFilterActive}</a>
+      <a class:list={{ active: serviceStatus === 'expiring' }} href="?status=expiring">{m.srvFilterExpiring}{expiringServiceCount > 0 ? ` (${expiringServiceCount})` : ''}</a>
+      <a class:list={{ active: serviceStatus === 'expired' }} href="?status=expired">{m.srvFilterExpired}</a>
+      <a class:list={{ active: serviceStatus === 'suspended' }} href="?status=suspended">{m.srvFilterSuspended}</a>
+      <a class:list={{ active: serviceStatus === 'terminated' }} href="?status=terminated">{m.srvFilterTerminated}</a>
+    </nav>
+    <form action="/admin/services/" method="get">
+      <input type="hidden" name="status" value={serviceStatus} />
+      <label class="visually-hidden" for="admin-service-search">{m.srvSearchSr}</label>
+      <input id="admin-service-search" name="q" type="search" placeholder={m.srvSearchPlaceholder} value={serviceQuery} />
+      <button class="ws-secondary" type="submit">{m.searchBtn}</button>
+    </form>
+  </div>
+
+  <datalist id="infra-node-datalist">
+    {enabledProxmoxNodes.map((node) => (
+      <option value={node.default_node || node.name}>{node.name} ({node.location || node.driver})</option>
+    ))}
+  </datalist>
+
+  <dialog id="admin-create-service-dialog" class="mica-ui-dialog admin-product-modal" aria-labelledby="admin-create-service-title">
+    <div class="admin-product-modal-head">
+      <h3 id="admin-create-service-title">{m.createDirectTitle}</h3>
+      <button type="button" class="admin-product-modal-close" data-close-modal aria-label={m.closeAria}>✕</button>
+    </div>
+    <form class="admin-product-card" action="/admin/services/" method="post">
+      <input type="hidden" name="intent" value="create-direct-service" />
+      <label>
+        {m.customerLabel}
+        <select name="account_id" required>
+          {adminAccounts.length ? adminAccounts.map((acc) => (
+            <option value={acc.id}>{acc.email} — {acc.full_name || acc.username || `#${acc.id}`}</option>
+          )) : <option value="">{m.noCustomerAccounts}</option>}
+        </select>
+      </label>
+      <div class="admin-product-specs">
+        <label>
+          {m.planLabel}
+          <select name="product_id" required>
+            {catalog.map((prod) => (
+              <option value={prod.id}>{prod.name} ({prod.panel_type.toUpperCase()} · {prod.cpu} · {prod.ram}){prod.enabled !== 1 ? ` ${m.draftTag}` : ''}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {m.locRegionLabel}
+          <select name="location" required>
+            {locations.map((loc) => <option value={loc}>{loc}</option>)}
+          </select>
+        </label>
+        <label>
+          {m.termLabel}
+          <select name="term_months">
+            <option value="1">1 {m.monthsUnit}</option>
+            <option value="3">3 {m.monthsUnit}</option>
+            <option value="6">6 {m.monthsUnit}</option>
+            <option value="12">12 {m.monthsUnit}</option>
+          </select>
+        </label>
+      </div>
+      <div class="admin-product-specs">
+        <label>
+          {m.osVpsLabel}
+          <select name="selected_os">
+            <option value="">{m.defaultByPlanOption}</option>
+            {osOptions.map((os) => <option value={os}>{os}</option>)}
+          </select>
+        </label>
+        <label>
+          {m.billingModeLabel}
+          <select name="billing_mode">
+            <option value="paid_free">{m.billingModeFree}</option>
+            <option value="unpaid_invoice">{m.billingModeUnpaid}</option>
+          </select>
+        </label>
+        <label>
+          {m.provModeLabel}
+          <select name="provision_mode">
+            <option value="auto_pool">{m.provModeAutoPool}</option>
+            <option value="pending">{m.provModePending}</option>
+          </select>
+        </label>
+      </div>
+      <div class="admin-product-specs">
+        <label>
+          {m.pickIpPoolPrefix}{availableIps.length}{' '}{m.pickIpPoolEmptySuffix}
+          <select name="ip_pool_id">
+            <option value="">{m.autoIpByLocOption}</option>
+            {availableIps.map((ip) => (
+              <option value={ip.id}>{ip.ip_address}/{ip.cidr_prefix}{ip.location ? ` · ${ip.location}` : ''}{ip.node ? ` · ${ip.node}` : ''}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {m.customIpLabel}
+          <input name="custom_ip" maxlength="45" placeholder={m.customIpPlaceholder} />
+        </label>
+        <label>
+          {m.hostnameOptLabel}
+          <input name="hostname" maxlength="253" placeholder="vps-custom.micahost.vn" />
+        </label>
+      </div>
+      <label>
+        {m.internalNoteLabel}
+        <input name="note" maxlength="240" placeholder={m.internalNotePlaceholder} />
+      </label>
+      <div class="admin-modal-footer">
+        <button class="ws-secondary" type="button" data-close-modal>{m.cancelBtn}</button>
+        <button class="ws-primary" type="submit" disabled={adminAccounts.length === 0 || catalog.length === 0}>{m.createDirectSubmit}</button>
+      </div>
+    </form>
+  </dialog>
+
+  <p class="client-alert">{serviceStatus === 'expired' ? m.srvExpiredBanner : m.srvDefaultBanner}</p>
+
+  {visibleServices.length ? <div class="admin-services">{visibleServices.map((service) => {
+    const remainingDays = daysRemaining(service.expires_at);
+    return (
+      <article class="admin-service">
+        <div class="admin-service-heading">
+          <div>
+            <span class="client-kicker">{service.email}</span>
+            <h3>{service.is_demo === 1 ? service.product_name.replace(/^DEMO\s*·\s*/, '') : service.product_name}</h3>
+            <p>{service.is_demo === 1 ? service.location.replace(/^DEMO\s*·\s*/, '') : service.location} · {service.cpu} · {service.ram} · {service.disk}{service.selected_os ? ` · ${service.selected_os}` : ''}</p>
+          </div>
+          <span class:list={['ws-status', adminServiceTone(service)]}>{service.is_demo === 1 ? m.viewOnlyBadge : adminServiceNeedsInfrastructure(service) ? m.srvStatVmUnlinked : service.status === 'pending' ? m.srvStatPending : service.status === 'active' && service.expires_at < Date.now() ? m.srvStatExpired : service.status === 'active' ? m.srvStatActive : service.status === 'failed' ? m.srvStatFailed : service.status === 'suspended' ? m.srvStatSuspended : service.status === 'terminated' ? m.srvStatTerminated : m.srvStatProvisioning}</span>
+        </div>
+
+        {service.is_demo ? <p class="client-alert">{m.demoServiceNote}</p> : service.status === 'pending' || service.status === 'provisioning' || service.status === 'failed' ? (
+          <div class="admin-service-provision-stack">
+            {service.status_note && <Notice tone={service.status === 'failed' ? 'danger' : 'warning'} title={service.status === 'failed' ? m.autoProvFailTitle : m.provStatusTitle}>{service.status_note}</Notice>}
+
+            {service.kind === 'vps' && (
+              <div class="admin-quick-pool-box">
+                <div class="admin-quick-pool-head">
+                  <strong>{m.quickPoolTitle}</strong>
+                  <span>{availableIps.length} {m.freeIpsInPoolUnit}</span>
+                </div>
+                <small>{m.quickPoolHint}</small>
+                <form class="admin-quick-pool-form" action="/admin/services/" method="post">
+                  <input type="hidden" name="service_id" value={service.id} />
+                  <label>
+                    {m.selectIpPoolLabel}
+                    <select name="ip_pool_id">
+                      <option value="">{m.autoPickIpLocPrefix} ({service.location}) --</option>
+                      {availableIps.map((ip) => (
+                        <option value={ip.id}>{ip.ip_address}/{ip.cidr_prefix}{ip.location ? ` · ${ip.location}` : ''}{ip.node ? ` · ${ip.node}` : ''}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {m.osLabel}
+                    <select name="selected_os">
+                      {osOptions.map((os) => <option value={os} selected={service.selected_os === os}>{os}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Hostname
+                    <input name="hostname" maxlength="253" value={service.hostname || `vps-${service.id.slice(0, 6)}.micahost.vn`} required />
+                  </label>
+                  <label>
+                    {m.quickPoolNodeLabel}
+                    <input name="proxmox_node" maxlength="64" required list="infra-node-datalist" value={service.proxmox_node ?? (enabledProxmoxNodes[0]?.default_node || enabledProxmoxNodes[0]?.name || '')} placeholder="pve-node-1" />
+                  </label>
+                  <label>
+                    {m.quickPoolVmidLabel}
+                    <input name="proxmox_vmid" type="number" min="100" max="999999999" required value={service.proxmox_vmid ?? ''} placeholder="101" />
+                  </label>
+                  <label>
+                    SSH User
+                    <input name="ssh_username" maxlength="32" value={service.ssh_username || 'root'} placeholder="root" />
+                  </label>
+                  <label>
+                    SSH Port
+                    <input name="ssh_port" type="number" min="1" max="65535" value={service.ssh_port ?? 22} />
+                  </label>
+                  <div class="admin-quick-pool-actions">
+                    <button class="ws-primary" name="intent" value="quick-pool-provision" type="submit" disabled={availableIps.length === 0}>{m.quickPoolBtn}</button>
+                    {availableIps.length === 0 && <small>{m.noFreeIpsPrefix} <a href="/admin/infrastructure/#ip-pool">{m.addIpLink}</a> {m.orManualIpSuffix}</small>}
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {service.kind === 'vps' && (
+              <details class="admin-connection-edit">
+                <summary>{m.pveCloneSummary}</summary>
+                <form class="admin-proxmox-clone-form" action="/admin/services/" method="post">
+                  <input type="hidden" name="intent" value="proxmox-service-provision" />
+                  <input type="hidden" name="service_id" value={service.id} />
+                  <label>
+                    {m.pveNodeLabel}
+                    <input name="node" maxlength="64" required list="infra-node-datalist" value={service.proxmox_node ?? (enabledProxmoxNodes[0]?.default_node || enabledProxmoxNodes[0]?.name || '')} placeholder="pve-node-1" />
+                  </label>
+                  <label>
+                    {m.sourceTemplateVmidLabel}
+                    <input name="template_vmid" type="number" min="100" max="999999999" required placeholder="9000" />
+                  </label>
+                  <label>
+                    {m.newVmidOptLabel}
+                    <input name="new_vmid" type="number" min="100" max="999999999" placeholder={m.newVmidAutoPlaceholder} />
+                  </label>
+                  <label>
+                    {m.pickIpPoolPrefix}{availableIps.length}{' '}{m.pickIpPoolEmptySuffix}
+                    <select name="ip_pool_id" data-service-ip-select>
+                      <option value="">{m.manualOrDhcpOption}</option>
+                      {availableIps.map((ip) => (
+                        <option
+                          value={ip.id}
+                          data-cidr={`${ip.ip_address}/${ip.cidr_prefix}`}
+                          data-gateway={ip.gateway}
+                          data-bridge={ip.bridge}
+                        >
+                          {ip.ip_address}/{ip.cidr_prefix}{ip.location ? ` · ${ip.location}` : ''}{ip.node ? ` · ${ip.node}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    IP CIDR Cloud-Init
+                    <input name="ip_cidr" maxlength="64" placeholder={m.ipCidrPlaceholder} />
+                  </label>
+                  <label>
+                    Gateway IPv4/IPv6
+                    <input name="gateway" maxlength="45" placeholder="103.55.12.1" />
+                  </label>
+                  <label>
+                    {m.netBridgeLabel}
+                    <input name="bridge" maxlength="32" value="vmbr0" placeholder="vmbr0" />
+                  </label>
+                  <label>
+                    VLAN Tag (1–4094)
+                    <input name="vlan_tag" type="number" min="1" max="4094" placeholder={m.vlanPlaceholder} />
+                  </label>
+                  <label>
+                    {m.rateLimitLabel}
+                    <input name="rate_limit_mb" type="number" min="1" max="10000" step="0.5" placeholder={m.rateLimitPlaceholder} />
+                  </label>
+                  <label>
+                    {m.vcpuCountLabel}
+                    <input name="cores" type="number" min="1" max="128" value={parseSpecInt(service.cpu, 'cpu') ?? 1} />
+                  </label>
+                  <label>
+                    RAM (MB)
+                    <input name="memory_mb" type="number" min="256" max="524288" step="128" value={parseSpecInt(service.ram, 'ram') ?? 2048} />
+                  </label>
+                  <label>
+                    {m.bootDiskGbLabel}
+                    <input name="disk_gb" type="number" min="10" max="65536" value={parseSpecInt(service.disk, 'disk') ?? 30} />
+                  </label>
+                  <label>
+                    {m.targetStorageOptLabel}
+                    <input name="storage" maxlength="64" placeholder="local-lvm" />
+                  </label>
+                  <label>
+                    DNS Nameserver
+                    <input name="nameserver" maxlength="128" placeholder="1.1.1.1 8.8.8.8" />
+                  </label>
+                  <label>
+                    Hostname
+                    <input name="hostname" maxlength="253" value={service.hostname || `vps-${service.id.slice(0, 8)}.micahost.vn`} />
+                  </label>
+                  <label>
+                    Cloud-Init SSH User
+                    <input name="ssh_username" maxlength="32" value={service.ssh_username || 'root'} />
+                  </label>
+                  <label>
+                    {m.ciPassLabel}
+                    <input name="cipassword" type="password" maxlength="128" placeholder={m.ciPassPlaceholder} />
+                  </label>
+                  <label class="admin-refund-suspend">
+                    <input type="checkbox" name="start_after_create" value="1" checked />
+                    {m.bootAndReadIpCheck}
+                  </label>
+                  <div class="admin-proxmox-clone-actions">
+                    <button class="ws-primary" type="submit">{m.pveCloneSubmit}</button>
+                  </div>
+                </form>
+              </details>
+            )}
+
+            {['pending', 'failed'].includes(service.status) ? (
+              <>
+                <form action="/admin/services/" method="post" class="admin-retry-bar">
+                  <input type="hidden" name="service_id" value={service.id} />
+                  <button class="ws-secondary" name="intent" value="retry-provision" type="submit">{m.retryAutoProvBtn}</button>
+                  <small>{m.retryAutoProvHint}</small>
+                </form>
+                {service.panel_type === 'game' && <AdminPterodactylProvisionForm service={service} />}
+                {service.panel_type === 'web' && <AdminDirectAdminProvisionForm service={service} configured={directAdminReady} />}
+              </>
+            ) : service.status === 'provisioning' ? (
+              <p class="client-alert">{m.provisionInProgress}</p>
+            ) : null}
+
+            <details class="admin-connection-edit">
+              <summary>{m.manualConnSummary}</summary>
+              <form class="admin-provision-form" action="/admin/services/" method="post">
+                <input type="hidden" name="service_id" value={service.id} />
+                <label>Hostname<input name="hostname" maxlength="253" placeholder="vps-01.example.com" /></label>
+                <label>{m.ipAddrLabel}<input name="ip_address" maxlength="45" placeholder="203.0.113.10" /></label>
+                <label>{m.mgmtUrlLabel}<input name="management_url" type="url" placeholder="https://panel.example.com" /></label>
+                {service.panel_type === 'game' && <label>{m.pteroIdLabel}<input name="pterodactyl_identifier" maxlength="64" pattern="[A-Za-z0-9-]{8,64}" required placeholder="a1b2c3d4" /><small>{m.pteroIdHint}</small></label>}
+                {service.kind === 'vps' && <div class="admin-ssh-key"><strong>{m.sshKeyTitle}</strong>{service.ssh_public_key ? <pre>{service.ssh_public_key}</pre> : <p>{m.sshKeyMissing}</p>}<small>{m.sshKeyHint}</small><div class="admin-vps-fields"><label>{m.sshUserLabel}<input name="ssh_username" maxlength="32" placeholder={m.sshUserPlaceholder} /></label><label>{m.sshPortLabel}<input name="ssh_port" type="number" min="1" max="65535" placeholder="22" /></label><label>{m.pveNodeOptLabel}<input name="proxmox_node" maxlength="64" required list="infra-node-datalist" value={service.proxmox_node ?? ''} placeholder="pve-node-1" /></label><label>{m.pveVmidOptLabel}<input name="proxmox_vmid" type="number" min="100" max="999999999" required value={service.proxmox_vmid ?? ''} placeholder="101" /></label></div></div>}
+                <button class="ws-primary" name="intent" value="activate" type="submit">{m.markProvisionedBtn}</button>
+                <label>{m.customerNoteOptLabel}<input name="status_note" minlength="4" maxlength="240" placeholder={m.customerNotePlaceholder} /></label>
+                <select name="status"><option value="provisioning" selected={service.status === 'provisioning'}>{m.srvStatProvisioning}</option><option value="failed">{m.srvStatFailed}</option></select>
+                <button class="ws-secondary" name="intent" value="status" type="submit">{m.updateStatusBtn}</button>
+                <small>{m.manualConnFootHint}</small>
+              </form>
+            </details>
+          </div>
+        ) : (
+          <div class="admin-service-active">
+            {adminServiceNeedsInfrastructure(service) && <p class="client-alert" role="status">{m.adminVpsVmLinkHint}</p>}
+            <div class="admin-service-active-meta">
+              <span><strong>IP / Host:</strong> {service.ip_address ?? service.hostname ?? m.noAddressYet}</span>
+              {service.kind === 'vps' && service.ip_address && <span><strong>SSH:</strong> <code>{service.ssh_username || 'root'}@{service.ip_address}:{service.ssh_port || 22}</code></span>}
+              {service.selected_os && <span><strong>OS:</strong> {service.selected_os}</span>}
+              <span><strong>{m.expiryMetaLabel}</strong> {date(service.expires_at)} ({remainingDays >= 0 ? `${m.daysRemainingPrefix} ${remainingDays} ${m.daysUnit}` : `${m.daysOverduePrefix} ${Math.abs(remainingDays)} ${m.daysUnit}`})</span>
+              {service.proxmox_node && service.proxmox_vmid && <span>Proxmox {service.proxmox_node} · VM {service.proxmox_vmid}</span>}
+              {service.status !== 'terminated' && <a class="ws-secondary" href={`/panel/${service.id}/`}>{m.openControlPanelBtn}</a>}
+              {service.management_url && <a class="ws-secondary" href={service.management_url} target="_blank" rel="noreferrer">{m.openExternalPanelBtn}</a>}
+            </div>
+
+            {invoices.filter((item) => item.order_id === service.order_id && item.status === 'unpaid').map((item) => <span class="admin-subline">{m.invoiceWord}{' '}<a href={`/admin/invoices/?q=${encodeURIComponent(item.number)}`}>{item.number}</a> · {invoicePaymentLabel(item)} · {currency(item.amount)}</span>)}
+
+            {service.panel_type === 'game' && service.status !== 'terminated' && <details class="admin-connection-edit"><summary>{m.linkPteroSummary}</summary><form action="/admin/services/" method="post"><input type="hidden" name="service_id" value={service.id} /><label>Server identifier<input name="pterodactyl_identifier" maxlength="64" pattern="[A-Za-z0-9-]{8,64}" value={service.pterodactyl_identifier ?? ''} placeholder="a1b2c3d4" /></label><button class="ws-secondary" name="intent" value="pterodactyl-link" type="submit">{m.saveLinkBtn}</button><small>{m.pteroEnvNote}</small></form></details>}
+
+            {service.status !== 'terminated' && (
+              <details class="admin-connection-edit">
+                <summary>{m.extendReassignSummary}</summary>
+                <div class="admin-lifecycle-grid">
+                  <form action="/admin/services/" method="post">
+                    <input type="hidden" name="intent" value="extend-expiry" />
+                    <input type="hidden" name="service_id" value={service.id} />
+                    <span class="client-kicker">{m.extendKicker}</span>
+                    <label>
+                      {m.deltaDaysLabel}
+                      <input name="delta_days" type="number" min="-3650" max="3650" value="30" required />
+                    </label>
+                    <label>
+                      {m.expiryNoteLabel}
+                      <input name="expiry_note" maxlength="240" placeholder={m.expiryNotePlaceholder} />
+                    </label>
+                    {service.status === 'suspended' && (
+                      <label class="admin-refund-suspend">
+                        <input type="checkbox" name="unsuspend" value="1" checked />
+                        {m.unsuspendCheck}
+                      </label>
+                    )}
+                    <button class="ws-primary" type="submit">{m.updateExpiryBtn}</button>
+                  </form>
+
+                  <form action="/admin/services/" method="post">
+                    <input type="hidden" name="intent" value="reassign-ip" />
+                    <input type="hidden" name="service_id" value={service.id} />
+                    <span class="client-kicker">{m.reassignIpKicker}</span>
+                    <label>
+                      {m.pickNewIpPrefix}{availableIps.length}{' '}{m.pickIpPoolEmptySuffix}
+                      <select name="ip_pool_id">
+                        <option value="">{m.pickNewIpOption}</option>
+                        {availableIps.map((ip) => (
+                          <option value={ip.id}>{ip.ip_address}/{ip.cidr_prefix}{ip.location ? ` · ${ip.location}` : ''}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {m.manualNewIpLabel}
+                      <input name="custom_ip" maxlength="45" placeholder="203.0.113.99" />
+                    </label>
+                    <button class="ws-secondary" type="submit">{m.reassignIpBtn}</button>
+                  </form>
+                </div>
+              </details>
+            )}
+
+            {service.status !== 'terminated' && (
+              <details class="admin-connection-edit">
+                <summary>{m.resizeSpecsSummary}</summary>
+                <form action="/admin/services/" method="post">
+                  <input type="hidden" name="intent" value="resize-specs" />
+                  <input type="hidden" name="service_id" value={service.id} />
+                  <div class="admin-product-specs">
+                    <label>CPU<input name="cpu" maxlength="40" required value={service.cpu} /></label>
+                    <label>RAM<input name="ram" maxlength="40" required value={service.ram} /></label>
+                    <label>{m.diskLabel}<input name="disk" maxlength="60" required value={service.disk} /></label>
+                  </div>
+                  {service.kind === 'vps' && (
+                    <label>
+                      {m.osLabel}
+                      <select name="selected_os">
+                        {!service.selected_os && <option value="">{m.keepCurrentOsOption}</option>}
+                        {osOptions.map((os) => <option value={os} selected={service.selected_os === os}>{os}</option>)}
+                        {service.selected_os && !osOptions.includes(service.selected_os) && <option value={service.selected_os} selected>{service.selected_os}</option>}
+                      </select>
+                    </label>
+                  )}
+                  <button class="ws-primary" type="submit">{m.saveNewSpecsBtn}</button>
+                </form>
+              </details>
+            )}
+
+            {service.kind === 'vps' && service.status !== 'terminated' && (
+              <details class="admin-connection-edit">
+                <summary>{m.pveControlSummary}</summary>
+                <div class="admin-proxmox-ops-stack">
+                  {service.proxmox_node && service.proxmox_vmid ? (
+                    <div class="admin-proxmox-power-bar">
+                      <form class="admin-proxmox-power-form" action="/admin/services/" method="post">
+                        <input type="hidden" name="intent" value="proxmox-power" />
+                        <input type="hidden" name="service_id" value={service.id} />
+                        <button type="submit" name="power_action" value="start" class="ws-primary">Start</button>
+                        <button type="submit" name="power_action" value="reboot" class="ws-secondary">Reboot</button>
+                        <button type="submit" name="power_action" value="shutdown" class="ws-secondary">Shutdown</button>
+                        <button type="submit" name="power_action" value="stop" class="ws-secondary">Stop</button>
+                        <button type="submit" name="power_action" value="reset" class="ws-secondary">Reset</button>
+                        <button type="submit" name="power_action" value="suspend" class="ws-secondary">Suspend</button>
+                        <button type="submit" name="power_action" value="resume" class="ws-secondary">Resume</button>
+                      </form>
+                      <form class="admin-proxmox-sync-form" action="/admin/services/" method="post">
+                        <input type="hidden" name="intent" value="proxmox-sync-ip" />
+                        <input type="hidden" name="service_id" value={service.id} />
+                        <button type="submit" class="ws-secondary">{m.syncIpAgentBtn}</button>
+                      </form>
+                    </div>
+                  ) : (
+                    <small class="admin-proxmox-hint">{m.pveUnlinkedHint}</small>
+                  )}
+
+                  <div class="admin-lifecycle-grid">
+                    <form action="/admin/services/" method="post">
+                      <input type="hidden" name="intent" value="proxmox-cloudinit" />
+                      <input type="hidden" name="service_id" value={service.id} />
+                      <span class="client-kicker">{m.cloudInitKicker}</span>
+                      <label>
+                        SSH / Cloud-Init User
+                        <input name="ssh_username" maxlength="32" value={service.ssh_username || 'root'} placeholder="root" />
+                      </label>
+                      <label>
+                        {m.resetCiPassLabel}
+                        <input name="cipassword" type="password" maxlength="128" placeholder={m.keepUnchangedPlaceholder} />
+                      </label>
+                      <div class="admin-proxmox-two-cols">
+                        <label>
+                          DNS Nameserver
+                          <input name="nameserver" maxlength="128" placeholder="1.1.1.1 8.8.8.8" />
+                        </label>
+                        <label>
+                          Search Domain
+                          <input name="searchdomain" maxlength="128" placeholder="micahost.vn" />
+                        </label>
+                      </div>
+                      <div class="admin-proxmox-two-cols">
+                        <label>
+                          VLAN Tag (1–4094)
+                          <input name="vlan_tag" type="number" min="1" max="4094" placeholder="VD: 100" />
+                        </label>
+                        <label>
+                          {m.rateLimitLabel}
+                          <input name="rate_limit_mb" type="number" min="1" max="10000" step="0.5" placeholder="VD: 125" />
+                        </label>
+                      </div>
+                      <label class="admin-refund-suspend">
+                        <input type="checkbox" name="reboot_after" value="1" />
+                        {m.rebootApplyCheck}
+                      </label>
+                      <button class="ws-primary" type="submit">{m.saveCloudInitBtn}</button>
+                    </form>
+
+                    <form action="/admin/services/" method="post">
+                      <input type="hidden" name="intent" value="reinstall-os" />
+                      <input type="hidden" name="service_id" value={service.id} />
+                      <span class="client-kicker">{m.rebuildOsKicker}</span>
+                      <label>
+                        {m.targetOsLabel}
+                        <select name="selected_os" required>
+                          {osOptions.map((os) => <option value={os} selected={service.selected_os === os}>{os}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        {m.sourceTemplateOptLabel}
+                        <input name="template_vmid" type="number" min="100" max="999999999" placeholder={m.templateClonePlaceholder} />
+                      </label>
+                      <label>
+                        {m.newCiPassLabel}
+                        <input name="cipassword" type="password" maxlength="128" placeholder={m.optPlaceholder} />
+                      </label>
+                      <label>
+                        {m.newSshKeyLabel}
+                        <textarea name="ssh_public_key" rows="2" maxlength="16384" placeholder="ssh-ed25519 AAAA..."></textarea>
+                      </label>
+                      <button class="ws-secondary" type="submit">{m.rebuildOsBtn}</button>
+                    </form>
+                  </div>
+                </div>
+              </details>
+            )}
+
+            {service.kind === 'vps' && service.status !== 'terminated' && <details class="admin-connection-edit"><summary>{m.editSshPveSummary}</summary>{service.ssh_public_key && <div class="admin-ssh-key"><strong>{m.sshKeyTitle}</strong><pre>{service.ssh_public_key}</pre></div>}<form action="/admin/services/" method="post"><input type="hidden" name="service_id" value={service.id} /><label>Hostname<input name="hostname" maxlength="253" value={service.hostname ?? ''} /></label><label>{m.ipAddrLabel}<input name="ip_address" maxlength="45" value={service.ip_address ?? ''} /></label><label>{m.mgmtUrlLabel}<input name="management_url" type="url" value={service.management_url ?? ''} /></label><label>{m.sshUserLabel}<input name="ssh_username" maxlength="32" value={service.ssh_username ?? ''} placeholder={m.sshUserPlaceholder} /></label><label>{m.sshPortLabel}<input name="ssh_port" type="number" min="1" max="65535" value={service.ssh_port ?? 22} /></label><label>Proxmox Node<input name="proxmox_node" maxlength="64" list="infra-node-datalist" value={service.proxmox_node ?? ''} placeholder="pve-node-1" /></label><label>Proxmox VMID<input name="proxmox_vmid" type="number" min="100" max="999999999" value={service.proxmox_vmid ?? ''} placeholder="101" /></label><button class="ws-primary" name="intent" value="connection" type="submit">{m.saveConnBtn}</button></form></details>}
+
+            {service.status !== 'terminated' && <form class="admin-service-status-form" action="/admin/services/" method="post"><input type="hidden" name="service_id" value={service.id} /><label>{m.customerNoteOptLabel}<input name="status_note" minlength="4" maxlength="240" placeholder={m.statusNotePlaceholder} /></label><select name="status"><option value="active" selected={service.status === 'active'}>{m.srvStatActive}</option><option value="suspended" selected={service.status === 'suspended'}>{m.statSuspend}</option><option value="terminated">{m.statTerminate}</option></select><button class="ws-secondary" type="submit" name="intent" value="status">{m.updateBtn}</button></form>}
+          </div>
+        )}
+      </article>
+    );
+  })}</div> : <div class="client-empty compact"><span class="client-empty-icon"><Icon name="server" /></span><strong>{serviceStatus === 'expired' ? m.srvEmptyExpired : services.length ? m.srvEmptyMatch : m.srvEmptyNone}</strong><p>{serviceStatus === 'expired' ? m.srvEmptyExpiredDesc : services.length ? m.srvEmptyMatchDesc : m.srvEmptyNoneDesc}</p></div>}
+</section>}
+
+{section === 'cai-dat' && <div class="gateway-admin-stack">
+  {isLocalOrigin && <Notice tone="warning" title={m.localWebhookTitle}>{m.localWebhookDesc}</Notice>}
+  <nav class="client-filter-tabs gateway-anchor-nav" data-admin-gw-tabs aria-label={m.gwNavAria}>
+    <a href="#bank" class="active">{m.navBank}</a>
+    <a href="#sepay">{m.navSepay}</a>
+    <a href="#crypto">{m.navCrypto}</a>
+    <a href="#paypal">PayPal</a>
+    <a href="#fx">{m.navFx}</a>
+    <a href="#smtp">{m.navSmtp}</a>
+  </nav>
+  <script>
+    const gwNav = document.querySelector<HTMLElement>('[data-admin-gw-tabs]');
+    if (gwNav) {
+      const links = [...gwNav.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')];
+      const ids = links.map((a) => a.getAttribute('href')!.slice(1));
+      const showCard = (id: string) => {
+        const activeId = ids.includes(id) ? id : ids[0];
+        links.forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#${activeId}`));
+        ids.forEach((cid) => {
+          const sec = document.getElementById(cid);
+          if (sec) sec.hidden = cid !== activeId;
+        });
+      };
+      showCard(window.location.hash.slice(1));
+      links.forEach((a) => {
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          const id = a.getAttribute('href')!.slice(1);
+          history.replaceState(null, '', `#${id}`);
+          showCard(id);
+        });
+      });
+    }
+  </script>
+
+  <section id="bank" class="ws-card client-ticket-form">
+    <div class="ws-card-head">
+      <div><h2>{m.bankTitle}</h2><p>{m.bankSubtitle}</p></div>
+      <span class:list={['ws-status', bankReady ? 'is-ok' : '']}>{bankReady ? m.bankConfigured : m.bankUnconfigured}</span>
+    </div>
+    <form action="/admin/settings/" method="post">
+      <input type="hidden" name="intent" value="bank" />
+      <label for="bank-bin">{m.selectBankLabel} <small>{m.selectBankHint}</small></label>
+      <select id="bank-bin" name="bank_bin">
+        <option value="">{m.noQrOption}</option>
+        {banks.map((bank) => <option value={bank.bin} selected={paymentSettings.bank_bin === bank.bin}>{bank.short_name} · {bank.bin}</option>)}
+      </select>
+      <label for="bank-name">{m.displayBankNameLabel}</label>
+      <input id="bank-name" name="bank_name" maxlength="80" required value={paymentSettings.bank_name} />
+      <label for="account-number">{m.accountNumberLabel}</label>
+      <input id="account-number" name="account_number" inputmode="numeric" maxlength="24" required value={paymentSettings.account_number} />
+      <label for="account-name">{m.accountHolderLabel}</label>
+      <input id="account-name" name="account_name" maxlength="100" required value={paymentSettings.account_name} />
+      <label for="payment-note">{m.extraNoteLabel}</label>
+      <textarea id="payment-note" name="note" maxlength="240" rows="2">{paymentSettings.note}</textarea>
+      <div class="client-form-foot">
+        <small>{m.bankFootNote}</small>
+        <button class="ws-primary" type="submit">{m.saveBankBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="sepay" class="ws-card client-ticket-form">
+    <div class="ws-card-head">
+      <div><h2>{m.sepayTitle}</h2><p>{m.sepaySubtitle}</p><small>{m.sepaySnapshotNote}</small></div>
+      <span class:list={['ws-status', gatewayTone(sepayReady, sepaySettings.enabled)]}>{gatewayLabel(sepayReady, sepaySettings.enabled)}</span>
+    </div>
+    {sepaySettings.enabled && !sepayReady && <Notice tone="warning" title={m.sepayNotReadyTitle}>{m.sepayNotReadyDesc}</Notice>}
+    <div class="gateway-webhook-box payment-detail">
+      <div>
+        <small>{m.sepayWebhookHint}</small>
+        <code>{sepayWebhookUrl}</code>
+      </div>
+      <button type="button" class="ws-secondary" data-copy-payment={sepayWebhookUrl}>{m.copyUrlBtn}</button>
+      <span class="payment-copy-status" role="status" aria-live="polite"></span>
+    </div>
+    <form action="/admin/settings/" method="post">
+      <input type="hidden" name="intent" value="sepay" />
+      <label class="admin-publish"><input type="checkbox" name="sepay_enabled" value="1" checked={sepaySettings.enabled} /> {m.sepayEnableLabel}</label>
+      <div class="gateway-grid-2">
+        <label>{m.sepayBankLabel}
+          <select name="sepay_bank_code">
+            <option value="">{m.followDefaultBankOption}</option>
+            {banks.map((bank) => <option value={bank.code} selected={sepaySettings.bank_code === bank.code}>{bank.short_name} ({bank.code})</option>)}
+          </select>
+        </label>
+        <label>{m.sepayMemoPrefixLabel}
+          <input name="sepay_memo_prefix" maxlength="12" value={sepaySettings.memo_prefix} placeholder="MH" />
+        </label>
+        <label>{m.sepayAccountNumberLabel}
+          <input name="sepay_account_number" maxlength="24" value={sepaySettings.account_number} placeholder={m.leaveBlankDefaultBank} />
+        </label>
+        <label>{m.sepayAccountNameLabel}
+          <input name="sepay_account_name" maxlength="100" value={sepaySettings.account_name} placeholder={m.leaveBlankDefaultBank} />
+        </label>
+      </div>
+      <label>Webhook Bearer / API Key Token
+        <input name="sepay_webhook_token" type="password" autocomplete="new-password" maxlength="200" value={maskSecret(sepaySettings.webhook_token)} placeholder={m.sepayTokenPlaceholder} />
+      </label>
+      <div class="client-form-foot">
+        <small>{m.sepayTokenHint1} <code>Authorization: Apikey &lt;token&gt;</code> {m.sepayTokenHint2} <code>••••</code>.</small>
+        <button class="ws-primary" type="submit">{m.saveSepayBtn}</button>
+      </div>
+    </form>
+    {sepayTest && <Notice tone={sepayTest === 'settled' ? 'success' : 'warning'} title={m.sepayTestTitle}>{sepayTest === 'settled' ? m.sepayTestSettled : `${m.sepayTestFailedPre} (${sepayTest}). ${m.sepayTestFailedPost}`}</Notice>}
+    <form action="/admin/settings/" method="post" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
+      <input type="hidden" name="intent" value="test-sepay" />
+      <strong style="display:block;margin-bottom:8px;">{m.sepayTestHeading}</strong>
+      <div class="gateway-grid-2">
+        <label>{m.sepayTestInvLabel}
+          <input name="test_invoice_number" required placeholder="MICA-20261115-XXXXXX" />
+        </label>
+        <label>{m.sepayTestAmtLabel}
+          <input name="test_amount" type="number" min="1000" required placeholder="50000" />
+        </label>
+      </div>
+      <div class="client-form-foot">
+        <small>{m.sepayTestNote}</small>
+        <button class="ws-secondary" type="submit">{m.sepayTestBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="crypto" class="ws-card client-ticket-form">
+    <div class="ws-card-head">
+      <div><h2>{m.cryptoTitle}</h2><p>{m.cryptoSubPre}{' '}{CRYPTO_COINS.length}{' '}{m.cryptoSubPost}</p></div>
+      <span class:list={['ws-status', gatewayTone(cryptoReady, cryptoSettings.enabled)]}>{gatewayLabel(cryptoReady, cryptoSettings.enabled)}</span>
+    </div>
+    {cryptoSettings.enabled && !cryptoReady && <Notice tone="warning" title={m.cryptoNotReadyTitle}>{m.cryptoNotReadyDesc}</Notice>}
+    <div class="gateway-webhook-box payment-detail">
+      <div>
+        <small>NOWPayments IPN Callback URL</small>
+        <code>{cryptoWebhookUrl}</code>
+      </div>
+      <button type="button" class="ws-secondary" data-copy-payment={cryptoWebhookUrl}>{m.copyUrlBtn}</button>
+      <span class="payment-copy-status" role="status" aria-live="polite"></span>
+    </div>
+    <form action="/admin/settings/" method="post">
+      <input type="hidden" name="intent" value="crypto" />
+      <label class="admin-publish"><input type="checkbox" name="crypto_enabled" value="1" checked={cryptoSettings.enabled} /> {m.cryptoEnableLabel}</label>
+      <div class="gateway-grid-3">
+        <label>{m.cryptoModeLabel}
+          <select name="crypto_mode">
+            <option value="both" selected={cryptoSettings.mode === 'both'}>{m.cryptoModeBoth}</option>
+            <option value="direct" selected={cryptoSettings.mode === 'direct'}>{m.cryptoModeDirect}</option>
+            <option value="nowpayments" selected={cryptoSettings.mode === 'nowpayments'}>{m.cryptoModeNowpayments}</option>
+          </select>
+        </label>
+        <label>{m.cryptoDefaultFiatLabel}
+          <select name="crypto_default_fiat">
+            {SUPPORTED_FIATS.map((fiat) => <option value={fiat} selected={cryptoSettings.default_fiat === fiat}>{fiat}</option>)}
+          </select>
+        </label>
+        <label>{m.cryptoMarkupLabel}
+          <input name="crypto_markup_percent" type="number" step="0.1" min="0" max="25" value={cryptoSettings.markup_percent} />
+        </label>
+      </div>
+      <div class="gateway-grid-2">
+        <label>NOWPayments API Key
+          <input name="nowpayments_api_key" type="password" autocomplete="new-password" maxlength="200" value={maskSecret(cryptoSettings.nowpayments_api_key)} placeholder={m.nowpApiKeyPlaceholder} />
+        </label>
+        <label>NOWPayments IPN Secret
+          <input name="nowpayments_ipn_secret" type="password" autocomplete="new-password" maxlength="200" value={maskSecret(cryptoSettings.nowpayments_ipn_secret)} placeholder="HMAC SHA-512 IPN secret" />
+        </label>
+      </div>
+
+      <p class="client-alert">{m.cryptoRatesAlert}</p>
+      <fieldset class="gateway-subbox">
+        <legend>{m.cryptoRatesLegend}</legend>
+        <div class="gateway-rates-grid">
+          {cryptoSymbols.map((sym) => (
+            <label>{sym} (USD)
+              <input name={`rate_${sym}`} type="number" step="any" min="0" placeholder={m.unconfiguredPlaceholder} value={cryptoSettings.coin_usd_rates[sym] > 0 ? cryptoSettings.coin_usd_rates[sym] : ''} />
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset class="gateway-subbox">
+        <legend>{m.walletsLegendPrefix} ({cryptoSettings.wallets.filter((w) => w.enabled && w.address).length}/{CRYPTO_COINS.length} {m.walletsLegendSuffix})</legend>
+        <div class="gateway-wallet-list">
+          {CRYPTO_COINS.map((coin) => {
+            const wallet = cryptoSettings.wallets.find((w) => w.coinId === coin.id);
+            return (
+              <div class="gateway-wallet-row">
+                <label class="gateway-wallet-toggle">
+                  <input type="checkbox" name={`wallet_enabled_${coin.id}`} value="1" checked={Boolean(wallet?.enabled)} />
+                  <span><strong>{coin.symbol}</strong><small>{coin.network}</small></span>
+                </label>
+                <input name={`wallet_addr_${coin.id}`} maxlength="160" value={wallet?.address ?? ''} placeholder={`${m.walletAddrPlaceholderPrefix} ${coin.label}`} aria-label={`${m.walletAddrPlaceholderPrefix} ${coin.label}`} />
+                <input name={`wallet_memo_${coin.id}`} maxlength="80" value={wallet?.memoTag ?? ''} placeholder={m.walletMemoPlaceholder} aria-label={`Memo ${coin.label}`} />
+              </div>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      <div class="client-form-foot">
+        <small>{m.cryptoFootNote}</small>
+        <button class="ws-primary" type="submit">{m.saveCryptoBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="paypal" class="ws-card client-ticket-form">
+    <div class="ws-card-head">
+      <div><h2>PayPal Checkout REST API v2</h2><p>{m.paypalSubtitle}</p></div>
+      <span class:list={['ws-status', gatewayTone(paypalReady, paypalSettings.enabled)]}>{paypalReady ? `${m.gwReady} (${paypalSettings.mode.toUpperCase()})` : gatewayLabel(paypalReady, paypalSettings.enabled)}</span>
+    </div>
+    {paypalSettings.enabled && !paypalReady && <Notice tone="warning" title={m.paypalNotReadyTitle}>{m.paypalNotReadyDesc}</Notice>}
+    <div class="gateway-webhook-box payment-detail">
+      <div>
+        <small>PayPal Webhook Listener URL (Event: <code>PAYMENT.CAPTURE.COMPLETED</code>)</small>
+        <code>{paypalWebhookUrl}</code>
+      </div>
+      <button type="button" class="ws-secondary" data-copy-payment={paypalWebhookUrl}>{m.copyUrlBtn}</button>
+      <span class="payment-copy-status" role="status" aria-live="polite"></span>
+    </div>
+    <form action="/admin/settings/" method="post">
+      <input type="hidden" name="intent" value="paypal" />
+      <label class="admin-publish"><input type="checkbox" name="paypal_enabled" value="1" checked={paypalSettings.enabled} /> {m.paypalEnableLabel}</label>
+      <div class="gateway-grid-3">
+        <label>{m.paypalModeLabel}
+          <select name="paypal_mode">
+            <option value="sandbox" selected={paypalSettings.mode === 'sandbox'}>{m.paypalSandbox}</option>
+            <option value="live" selected={paypalSettings.mode === 'live'}>{m.paypalLive}</option>
+          </select>
+        </label>
+        <label>{m.paypalCurrencyLabel}
+          <select name="paypal_currency">
+            {PAYPAL_CURRENCIES.map((cur) => <option value={cur} selected={paypalSettings.currency === cur}>{cur}</option>)}
+          </select>
+        </label>
+        <label>{m.paypalFeeLabel}
+          <input name="paypal_fee_percent" type="number" step="0.1" min="0" max="15" value={paypalSettings.fee_percent} />
+        </label>
+      </div>
+      <div class="gateway-grid-2">
+        <label>PayPal Client ID
+          <input name="paypal_client_id" maxlength="200" value={paypalSettings.client_id} placeholder="AYSq3RD..." />
+        </label>
+        <label>PayPal Client Secret
+          <input name="paypal_client_secret" type="password" autocomplete="new-password" maxlength="200" value={maskSecret(paypalSettings.client_secret)} placeholder="EGnHDxD..." />
+        </label>
+      </div>
+      <label>PayPal Webhook ID
+        <input name="paypal_webhook_id" maxlength="100" value={paypalSettings.webhook_id} placeholder="4JH8629..." />
+      </label>
+      <div class="client-form-foot">
+        <small>{m.paypalFootPre}{' '}{paypalSettings.currency}{' '}{m.paypalFootPost}</small>
+        <button class="ws-primary" type="submit">{m.savePaypalBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="fx" class="ws-card client-ticket-form">
+    <div class="ws-card-head">
+      <div><h2>{m.fxTitle}</h2><p>{m.fxSubtitle}</p></div>
+    </div>
+    <form action="/admin/settings/" method="post">
+      <input type="hidden" name="intent" value="fx" />
+      <div class="gateway-rates-grid">
+        {SUPPORTED_FIATS.filter((fiat) => fiat !== 'VND').map((fiat) => (
+          <label>1 {fiat} = ? VND
+            <input name={`fx_${fiat}`} type="number" step="0.01" min="0" placeholder={m.unconfiguredPlaceholder} value={fxRates[fiat] > 0 ? fxRates[fiat] : ''} />
+          </label>
+        ))}
+      </div>
+      <div class="client-form-foot">
+        <small>{m.fxFootNote}</small>
+        <button class="ws-primary" type="submit">{m.saveFxBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="ovh-backup" class="ws-card client-ticket-form">
+    <div class="ws-card-head">
+      <div><h2>{m.ovhSectionTitle}</h2><p>{m.ovhSectionSubtitle}</p></div>
+      <span class:list={['ws-status', ovhEnabled ? 'is-ok' : '']}>{ovhEnabled ? m.ovhStatusOn : m.ovhStatusOff}</span>
+    </div>
+    <form action="/admin/settings/" method="post">
+      <input type="hidden" name="intent" value="toggle-ovh-backup" />
+      <input type="hidden" name="enabled" value={ovhEnabled ? '0' : '1'} />
+      <div class="client-form-foot">
+        <small>{m.ovhFootNote}</small>
+        <div class="ws-inline-actions">
+          {ovhEnabled && <a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhOpenPageBtn}</a>}
+          <button class={ovhEnabled ? 'ws-secondary' : 'ws-primary'} type="submit">
+            <Icon name="cloud-sync" /> {ovhEnabled ? m.ovhDisableBtn : m.ovhEnableSystemBtn}
+          </button>
+        </div>
+      </div>
+    </form>
+  </section>
+</div>}
+
+<script>
+  const bankSelect = document.querySelector<HTMLSelectElement>('#bank-bin');
+  const bankName = document.querySelector<HTMLInputElement>('#bank-name');
+  bankSelect?.addEventListener('change', () => {
+    const option = bankSelect.selectedOptions[0];
+    if (option?.value && bankName) bankName.value = option.textContent?.split(' · ')[0] ?? '';
+  });
+  document.querySelectorAll<HTMLSelectElement>('[data-product-panel-select]').forEach((select) => {
+    const form = select.closest('form');
+    const quotaFields = form?.querySelector<HTMLElement>('[data-ptero-quota]');
+    const publishToggle = form?.querySelector<HTMLInputElement>('[data-product-publish-toggle]');
+    const providerNote = form?.querySelector<HTMLElement>('[data-pterodactyl-note]');
+    if (!quotaFields) return;
+    const syncProductFields = () => {
+      const isGame = select.value === 'game';
+      const providerBlocked = isGame && select.dataset.pterodactylReady !== 'true';
+      quotaFields.hidden = !isGame;
+      if (publishToggle) publishToggle.disabled = providerBlocked;
+      if (providerNote) providerNote.hidden = !providerBlocked;
+    };
+    syncProductFields();
+    select.addEventListener('change', syncProductFields);
+  });
+  document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const tabBtn = target.closest<HTMLButtonElement>('[data-modal-tab]');
+    if (tabBtn) {
+      const modal = tabBtn.closest('dialog');
+      const tabName = tabBtn.dataset.modalTab;
+      if (modal && tabName) {
+        modal.querySelectorAll<HTMLButtonElement>('[data-modal-tab]').forEach((btn) => {
+          const active = btn.dataset.modalTab === tabName;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-selected', String(active));
+        });
+        modal.querySelectorAll<HTMLElement>('[data-modal-pane]').forEach((pane) => {
+          pane.hidden = pane.dataset.modalPane !== tabName;
+        });
+      }
+      return;
+    }
+    const openBtn = target.closest<HTMLButtonElement>('[data-open-modal]');
+    if (openBtn) {
+      const dialog = document.getElementById(openBtn.dataset.openModal || '');
+      if (dialog instanceof HTMLDialogElement) {
+        dialog.querySelectorAll<HTMLButtonElement>('[data-modal-tab]').forEach((btn) => {
+          const active = btn.dataset.modalTab === 'general';
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-selected', String(active));
+        });
+        dialog.querySelectorAll<HTMLElement>('[data-modal-pane]').forEach((pane) => {
+          pane.hidden = pane.dataset.modalPane !== 'general';
+        });
+        dialog.showModal();
+      }
+      return;
+    }
+    const closeBtn = target.closest('[data-close-modal]');
+    if (closeBtn) {
+      closeBtn.closest('dialog')?.close();
+      return;
+    }
+    if (target instanceof HTMLDialogElement && target.classList.contains('admin-product-modal')) {
+      target.close();
+    }
+  });
+  document.querySelectorAll<HTMLSelectElement>('[data-service-ip-select]').forEach((select) => {
+    select.addEventListener('change', () => {
+      const form = select.closest('form');
+      const opt = select.selectedOptions[0];
+      if (!form || !opt) return;
+      const cidrInput = form.querySelector<HTMLInputElement>('input[name="ip_cidr"]');
+      const gwInput = form.querySelector<HTMLInputElement>('input[name="gateway"]');
+      const bridgeInput = form.querySelector<HTMLInputElement>('input[name="bridge"]');
+      if (cidrInput && opt.dataset.cidr) cidrInput.value = opt.dataset.cidr;
+      if (gwInput && opt.dataset.gateway !== undefined) gwInput.value = opt.dataset.gateway;
+      if (bridgeInput && opt.dataset.bridge) bridgeInput.value = opt.dataset.bridge;
+    });
+  });
+</script>

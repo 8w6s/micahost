@@ -1,0 +1,7 @@
+---
+import AuthForm from '../../components/AuthForm.astro';
+import { emailDeliveryReady } from '../../../server/notifications';
+export const prerender = false;
+const emailReady = emailDeliveryReady();
+---
+<AuthForm mode="forgot" emailDeliveryReady={emailReady} />

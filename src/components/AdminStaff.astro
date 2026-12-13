@@ -1,0 +1,218 @@
+---
+import type { STAFF_PERMISSION_DEFS, StaffMemberRow, StaffRoleRow } from '../../server/accounts';
+import Icon from './Icon.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props {
+  roles: StaffRoleRow[];
+  members: StaffMemberRow[];
+  permissionDefs: typeof STAFF_PERMISSION_DEFS;
+  currentAccountId: number;
+  flash?: string;
+  error?: string;
+}
+
+const { roles, members, permissionDefs, currentAccountId, flash = '', error = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.staff;
+
+const permEnLabels: Record<string, string> = {
+  products: 'Plans & Inventory',
+  billing: 'Orders & Invoice Reconciliation',
+  services: 'Provisioning & Infrastructure',
+  abuse: 'Abuse & Customers',
+  tickets: 'Support Tickets',
+  coupons: 'Coupons & KPI Reports',
+  settings: 'Payment Settings & Audit Logs',
+  staff: 'Staff & RBAC Permissions',
+};
+const permLabel = (key: string, fallback: string) => (lang === 'en' ? (permEnLabels[key] ?? fallback) : fallback);
+
+const hasBit = (maskStr: string, bit: number) => {
+  try {
+    return (BigInt(maskStr || '0') & (1n << BigInt(bit))) !== 0n;
+  } catch {
+    return false;
+  }
+};
+---
+
+<section class="ws-stack">
+  {flash && <p class="ws-notice is-ok"><Icon name="check" /> {flash}</p>}
+  {error && <p class="ws-notice is-err"><Icon name="warning" /> {error}</p>}
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.assignTitle}</h2>
+        <p>{m.assignSubtitle}</p>
+      </div>
+    </div>
+    <form class="admin-form-grid" method="post" action="/admin/staff/">
+      <input type="hidden" name="intent" value="assign-staff" />
+      <div class="admin-form-row">
+        <label>
+          <span>{m.emailLabel}</span>
+          <input type="email" name="email" required placeholder={m.emailPlaceholder} />
+        </label>
+        <label>
+          <span>{m.roleLabel}</span>
+          <select name="staff_role_id">
+            <option value="">{m.superAdminFull}</option>
+            {roles.map((r) => (
+              <option value={r.id}>{r.name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div class="ws-form-actions">
+        <button type="submit" class="ws-btn is-primary">{m.saveAssignBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.listTitlePrefix} ({members.length})</h2>
+        <p>{m.listSubtitle}</p>
+      </div>
+    </div>
+    {members.length === 0 ? (
+      <p class="ws-empty-note">{m.empty}</p>
+    ) : (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colStaff}</th>
+              <th>{m.colCurrentRole}</th>
+              <th>{m.colUpdateRevoke}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {members.map((member) => {
+              const isSelf = member.id === currentAccountId;
+              return (
+                <tr>
+                  <td>
+                    <div class="ws-cell-main">{member.full_name || member.email}</div>
+                    <div class="ws-cell-sub">{member.email} · #{member.id}</div>
+                  </td>
+                  <td>
+                    {member.staff_role_id ? (
+                      <span class="ws-badge is-info">{member.staff_role_name || member.staff_role_id}</span>
+                    ) : (
+                      <span class="ws-badge is-ok">{m.superAdmin}</span>
+                    )}
+                  </td>
+                  <td>
+                    <div class="ws-inline-actions">
+                      <form method="post" action="/admin/staff/" class="ws-inline-form">
+                        <input type="hidden" name="intent" value="assign-staff" />
+                        <input type="hidden" name="email" value={member.email} />
+                        <select name="staff_role_id" aria-label={`${m.roleAriaPrefix} ${member.email}`}>
+                          <option value="" selected={!member.staff_role_id}>{m.superAdmin}</option>
+                          {roles.map((r) => (
+                            <option value={r.id} selected={member.staff_role_id === r.id}>{r.name}</option>
+                          ))}
+                        </select>
+                        <button type="submit" class="ws-btn is-sm">{m.changeRoleBtn}</button>
+                      </form>
+                      {!isSelf && (
+                        <form method="post" action="/admin/staff/">
+                          <input type="hidden" name="intent" value="revoke-staff" />
+                          <input type="hidden" name="account_id" value={String(member.id)} />
+                          <button type="submit" class="ws-btn is-sm is-danger">{m.revokeBtn}</button>
+                        </form>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.rbacTitle}</h2>
+        <p>{m.rbacSubtitle}</p>
+      </div>
+    </div>
+    <form class="admin-form-grid" method="post" action="/admin/staff/">
+      <input type="hidden" name="intent" value="save-role" />
+      <div class="admin-form-row">
+        <label>
+          <span>{m.roleNameLabel}</span>
+          <input type="text" name="name" required minlength="2" maxlength="60" placeholder={m.roleNamePlaceholder} />
+        </label>
+        <label>
+          <span>{m.shortDescLabel}</span>
+          <input type="text" name="description" maxlength="240" placeholder={m.shortDescPlaceholder} />
+        </label>
+      </div>
+      <div class="staff-perm-grid">
+        {permissionDefs.map((perm) => (
+          <label class="staff-perm-check">
+            <input type="checkbox" name="perm_bit" value={String(perm.bit)} />
+            <span>{permLabel(perm.key, perm.label)}</span>
+          </label>
+        ))}
+      </div>
+      <div class="ws-form-actions">
+        <button type="submit" class="ws-btn is-primary">{m.createRoleBtn}</button>
+      </div>
+    </form>
+
+    {roles.length > 0 && (
+      <div class="staff-role-list">
+        {roles.map((r) => (
+          <details class="staff-role-item">
+            <summary>
+              <div>
+                <strong>{r.name}</strong>
+                {r.description && <span class="ws-cell-sub"> — {r.description}</span>}
+              </div>
+              <span class="ws-badge">{r.member_count} {m.memberCountUnit}</span>
+            </summary>
+            <form class="admin-form-grid staff-role-edit" method="post" action="/admin/staff/">
+              <input type="hidden" name="intent" value="save-role" />
+              <input type="hidden" name="id" value={r.id} />
+              <div class="admin-form-row">
+                <label>
+                  <span>{m.roleNameLabel}</span>
+                  <input type="text" name="name" required value={r.name} minlength="2" maxlength="60" />
+                </label>
+                <label>
+                  <span>{m.descLabel}</span>
+                  <input type="text" name="description" value={r.description} maxlength="240" />
+                </label>
+              </div>
+              <div class="staff-perm-grid">
+                {permissionDefs.map((perm) => (
+                  <label class="staff-perm-check">
+                    <input type="checkbox" name="perm_bit" value={String(perm.bit)} checked={hasBit(r.permissions_mask, perm.bit)} />
+                    <span>{permLabel(perm.key, perm.label)}</span>
+                  </label>
+                ))}
+              </div>
+              <div class="ws-inline-actions">
+                <button type="submit" class="ws-btn is-primary is-sm">{m.updatePermBtn}</button>
+              </div>
+            </form>
+            <form method="post" action="/admin/staff/" class="staff-role-delete">
+              <input type="hidden" name="intent" value="delete-role" />
+              <input type="hidden" name="id" value={r.id} />
+              <button type="submit" class="ws-btn is-sm is-danger">{m.deleteRoleBtn}</button>
+            </form>
+          </details>
+        ))}
+      </div>
+    )}
+  </section>
+</section>

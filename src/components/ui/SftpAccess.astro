@@ -1,0 +1,134 @@
+---
+import CopyValue from './CopyValue.astro';
+import EmptyState from './EmptyState.astro';
+import Icon from '../Icon.astro';
+import Notice from './Notice.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Props {
+  preview?: boolean;
+  address?: string | null;
+  canUseSsh: boolean;
+  sshUser: string;
+  sshPort: number;
+  sftpCommand: string;
+  sftpUri: string;
+  sshKeySaved: boolean;
+  sshAccessIssue: string;
+  sshTabHref: string;
+  supportHref: string;
+}
+
+const {
+  preview = false,
+  address = null,
+  canUseSsh,
+  sshUser,
+  sshPort,
+  sftpCommand,
+  sftpUri,
+  sshKeySaved,
+  sshAccessIssue,
+  sshTabHref,
+  supportHref,
+} = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const s = getMessages(lang).ui.sftp;
+---
+
+<section class="server-panel-card panel-tab-section sftp-access">
+  <div class="server-panel-card-title">
+    <span class="server-panel-card-icon"><Icon name="folder" /></span>
+    <div>
+      <span class="server-panel-eyebrow">{s.eyebrow}</span>
+      <h3>{s.title}</h3>
+    </div>
+  </div>
+
+  {!preview && canUseSsh && address && <Notice tone="info" title={s.noticeConnected}>
+    {s.noticeConnectedDesc}
+  </Notice>}
+
+  {!preview && canUseSsh && address ? (
+    <>
+      <dl class="server-panel-spec-list large sftp-connection-details">
+        <div><dt>Host</dt><dd><code>{address}</code></dd></div>
+        <div><dt>{s.portLabel}</dt><dd>{sshPort}</dd></div>
+        <div><dt>{s.userLabel}</dt><dd><code>{sshUser}</code></dd></div>
+        <div><dt>Public key</dt><dd>{sshKeySaved ? s.keySaved : s.keyMissing}</dd></div>
+      </dl>
+
+      <p class="server-panel-note"><strong>{s.conditionPrefix}</strong> {s.conditionBody}</p>
+
+      <div class="panel-ssh-clients">
+        <CopyValue
+          label={s.cmdLabel}
+          value={sftpCommand}
+          note={s.cmdNote}
+        />
+        {sftpUri && <CopyValue
+          label="SFTP URI"
+          value={sftpUri}
+          note={s.uriNote}
+        />}
+      </div>
+
+      <div class="sftp-command-guide">
+        <h4>{s.guideTitle}</h4>
+        <p>{s.guideIntro}</p>
+        <div class="sftp-command-list">
+          <code><span>ls -la</span><small>{s.cmdLs}</small></code>
+          <code><span>cd /var/www</span><small>{s.cmdCd}</small></code>
+          <code><span>put ./backup.zip</span><small>{s.cmdPut}</small></code>
+          <code><span>get backup.zip</span><small>{s.cmdGet}</small></code>
+          <code><span>exit</span><small>{s.cmdExit}</small></code>
+        </div>
+        <p class="server-panel-note">{s.guideOutroPrefix} <code>lcd</code>. {s.guideOutroSuffix}</p>
+      </div>
+
+      <div class="panel-inline-links">
+        <a class="server-panel-action-link" href={sshTabHref}>{s.manageSshLink} <Icon name="arrow-right" /></a>
+      </div>
+    </>
+  ) : (
+    <EmptyState
+      icon="folder"
+      title={preview ? s.emptyPreviewTitle : canUseSsh ? s.emptyWaitingTitle : s.emptyLockedTitle}
+      description={preview
+        ? s.emptyPreviewDesc
+        : canUseSsh
+          ? s.emptyWaitingDesc
+          : sshAccessIssue}
+      actionLabel={preview ? undefined : s.contactSupport}
+      actionHref={preview ? undefined : supportHref}
+    />
+  )}
+</section>
+
+<style>
+  .sftp-connection-details code { overflow-wrap: anywhere; }
+  .sftp-command-guide {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+    border: 1px solid var(--panel-border, #2b2e37);
+    border-radius: 10px;
+    background: var(--panel-surface-muted, #181a1f);
+  }
+  .sftp-command-guide h4,
+  .sftp-command-guide p { margin: 0; }
+  .sftp-command-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 8px;
+  }
+  .sftp-command-list code {
+    display: grid;
+    gap: 5px;
+    padding: 10px;
+    border: 1px solid var(--panel-border, #2b2e37);
+    border-radius: 8px;
+    color: var(--panel-text, #f2f3f5);
+  }
+  .sftp-command-list small { color: var(--panel-muted, #949ba4); }
+</style>

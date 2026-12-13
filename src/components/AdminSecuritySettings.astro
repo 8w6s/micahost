@@ -1,0 +1,72 @@
+---
+import { getSecuritySettings } from '../../server/accounts';
+import { resolveLang } from '../lib/i18n';
+import Icon from './Icon.astro';
+
+interface Props {
+  smtpReady?: boolean;
+  saved?: boolean;
+}
+
+const { smtpReady = false, saved = false } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const isEn = lang === 'en';
+const settings = getSecuritySettings();
+---
+
+<section id="security" class="ws-card client-ticket-form" style="margin-top: 20px;">
+  <div class="ws-card-head">
+    <div>
+      <h2><Icon name="shield" /> {isEn ? 'Security & Auth Notice' : 'Bảo mật & Thông báo đăng nhập'}</h2>
+      <p>{isEn ? 'Control customer email OTP verification on login and promotional/security notices.' : 'Bật xác thực OTP qua email khi khách đăng nhập và thông báo/quảng cáo tại trang đăng nhập.'}</p>
+    </div>
+    <span class:list={['ws-status', settings.require_customer_login_otp === 1 ? 'is-ok' : '']}>
+      {settings.require_customer_login_otp === 1 ? (isEn ? 'Login OTP On' : 'OTP đăng nhập: Bật') : (isEn ? 'Login OTP Off' : 'OTP đăng nhập: Tắt')}
+    </span>
+  </div>
+
+  {saved && (
+    <p class="client-alert success" role="status">
+      {isEn ? 'Security and login notice settings saved.' : 'Đã lưu cài đặt bảo mật và thông báo đăng nhập.'}
+    </p>
+  )}
+
+  {settings.require_customer_login_otp === 1 && !smtpReady && (
+    <p class="client-alert error" role="alert">
+      {isEn
+        ? 'Email OTP is enabled, but SMTP is not configured yet. Customer login OTP will be skipped until SMTP is ready.'
+        : 'Đang bật OTP đăng nhập nhưng chưa cấu hình SMTP. Hệ thống sẽ tạm bỏ qua OTP tới khi SMTP sẵn sàng.'}
+    </p>
+  )}
+
+  <form class="admin-product-card" action="/admin/settings/#security" method="post">
+    <input type="hidden" name="intent" value="save-security-settings" />
+    <label class="admin-publish">
+      <input type="checkbox" name="require_customer_login_otp" value="1" checked={settings.require_customer_login_otp === 1} />
+      {isEn ? 'Require 6-digit Email OTP when customers sign in' : 'Yêu cầu mã OTP 6 chữ số qua email khi khách hàng đăng nhập'}
+    </label>
+    <div class="admin-product-specs">
+      <label>
+        {isEn ? 'OTP expiration (minutes)' : 'Thời hạn mã OTP (phút)'}
+        <input name="otp_ttl_minutes" type="number" min="3" max="60" value={String(settings.otp_ttl_minutes)} required />
+      </label>
+    </div>
+    <label class="admin-publish" style="margin-top: 8px;">
+      <input type="checkbox" name="login_banner_enabled" value="1" checked={settings.login_banner_enabled === 1} />
+      {isEn ? 'Show promotional / announcement banner on Login & Register pages' : 'Hiển thị banner thông báo / quảng cáo trên trang Đăng nhập & Đăng ký'}
+    </label>
+    <label>
+      {isEn ? 'Banner message' : 'Nội dung thông báo / quảng cáo'}
+      <input
+        name="login_banner_text"
+        type="text"
+        maxlength="280"
+        value={settings.login_banner_text}
+        placeholder={isEn ? 'e.g. Flash Sale 20% off NAT VPS with code MICA20' : 'vd: Giảm 20% gói NAT VPS mới với mã MICA20'}
+      />
+    </label>
+    <div>
+      <button class="ws-primary" type="submit">{isEn ? 'Save security settings' : 'Lưu cài đặt bảo mật'}</button>
+    </div>
+  </form>
+</section>

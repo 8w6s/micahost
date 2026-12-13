@@ -1,0 +1,246 @@
+---
+import type { SupportTicket } from '../../server/accounts';
+import type { AbuseReportRow, InvoiceRow, ShopService } from '../../server/shop';
+import Icon from './Icon.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props {
+  invoices: InvoiceRow[];
+  services: ShopService[];
+  tickets: SupportTicket[];
+  abuseReports: AbuseReportRow[];
+  flash?: string;
+  error?: string;
+}
+
+const { invoices, services, tickets, abuseReports, flash = '', error = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.actionQueue;
+const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const now = Date.now();
+const nonDemoInvoices = invoices.filter((item) => item.is_demo !== 1);
+const nonDemoServices = services.filter((item) => item.is_demo !== 1);
+
+const pendingPayments = nonDemoInvoices.filter((item) => item.payment_status === 'pending');
+const problemServices = nonDemoServices.filter((item) => ['failed', 'provisioning', 'pending'].includes(item.status));
+const pendingAbuse = abuseReports.filter((item) => item.status === 'pending');
+const openTickets = tickets.filter((item) => item.status === 'open');
+const expiredServices = nonDemoServices.filter((item) => item.status === 'active' && item.expires_at <= now);
+
+const fmtVnd = (n: number) => `${new Intl.NumberFormat(intlLocale).format(n)} ₫`;
+const fmtTime = (ts: number) => new Date(ts).toLocaleString(intlLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+const totalQueue = pendingPayments.length + problemServices.length + pendingAbuse.length + openTickets.length;
+---
+
+<section class="ws-stack">
+  {flash && <p class="ws-notice is-ok"><Icon name="check" /> {flash}</p>}
+  {error && <p class="ws-notice is-err"><Icon name="warning" /> {error}</p>}
+
+  <div class="ws-stats">
+    <a class="ws-stat" href="#pending-payments">
+      <span>{m.statPendingPay}</span>
+      <strong>{pendingPayments.length}</strong>
+    </a>
+    <a class="ws-stat" href="#problem-services">
+      <span>{m.statProblemSrv}</span>
+      <strong>{problemServices.length}</strong>
+    </a>
+    <a class="ws-stat" href="#pending-abuse">
+      <span>{m.statPendingAbuse}</span>
+      <strong>{pendingAbuse.length}</strong>
+    </a>
+    <a class="ws-stat" href="#open-tickets">
+      <span>{m.statOpenTickets}</span>
+      <strong>{openTickets.length}</strong>
+    </a>
+  </div>
+
+  {totalQueue === 0 && expiredServices.length === 0 && (
+    <div class="ws-card">
+      <p class="ws-empty">{m.allClear}</p>
+    </div>
+  )}
+
+  <section class="ws-card" id="pending-payments">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.payTitlePrefix} ({pendingPayments.length})</h2>
+        <p class="admin-subline">{m.paySubtitle}</p>
+      </div>
+      <a class="ws-secondary" href="/admin/invoices/?status=pending">{m.openInvoicesLink} <Icon name="arrow-right" /></a>
+    </div>
+    {pendingPayments.length === 0 ? (
+      <p class="ws-empty">{m.payEmpty}</p>
+    ) : (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colInvoice}</th>
+              <th>{m.colCustomer}</th>
+              <th>{m.colPlanContent}</th>
+              <th>{m.colAmount}</th>
+              <th>{m.colRef}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pendingPayments.map((inv) => (
+              <tr>
+                <td><strong>{inv.number}</strong><small class="admin-subline">{fmtTime(inv.due_at)}</small></td>
+                <td>{inv.customer_email ?? `#${inv.account_id}`}</td>
+                <td>{inv.product_name}</td>
+                <td><strong>{fmtVnd(inv.amount)}</strong></td>
+                <td><code>{inv.payment_reference || '—'}</code></td>
+                <td>
+                  <div class="ws-inline-actions">
+                    <form method="post" action="/admin/action-required/">
+                      <input type="hidden" name="intent" value="approve-payment" />
+                      <input type="hidden" name="invoice_id" value={inv.id} />
+                      <button class="ws-primary" type="submit">{m.approveBtn}</button>
+                    </form>
+                    <form method="post" action="/admin/action-required/">
+                      <input type="hidden" name="intent" value="reject-payment" />
+                      <input type="hidden" name="invoice_id" value={inv.id} />
+                      <button class="ws-secondary" type="submit">{m.rejectBtn}</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+
+  <section class="ws-card" id="problem-services">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.srvTitlePrefix} ({problemServices.length})</h2>
+        <p class="admin-subline">{m.srvSubtitle}</p>
+      </div>
+      <a class="ws-secondary" href="/admin/services/?status=failed">{m.openServicesLink} <Icon name="arrow-right" /></a>
+    </div>
+    {problemServices.length === 0 ? (
+      <p class="ws-empty">{m.srvEmpty}</p>
+    ) : (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colService}</th>
+              <th>{m.colCustomer}</th>
+              <th>{m.colTypeLoc}</th>
+              <th>{m.colStatus}</th>
+              <th>{m.colError}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {problemServices.map((srv) => (
+              <tr>
+                <td><strong>{srv.display_name || srv.hostname || srv.product_name}</strong><small class="admin-subline">#{srv.id.slice(0, 8)}</small></td>
+                <td>{srv.customer_email}</td>
+                <td>{srv.panel_type.toUpperCase()} · {srv.location}</td>
+                <td><span class:list={['ws-status', srv.status === 'failed' ? 'is-err' : 'is-warn']}>{srv.status === 'failed' ? m.statusFailed : srv.status === 'provisioning' ? m.statusProvisioning : m.statusPending}</span></td>
+                <td><small>{srv.provision_error || m.noErrorInfo}</small></td>
+                <td>
+                  <div class="ws-inline-actions">
+                    {srv.status === 'provisioning' ? (
+                      <button class="ws-secondary" type="button" disabled>{m.retryInProgress}</button>
+                    ) : (
+                      <form method="post" action="/admin/action-required/">
+                        <input type="hidden" name="intent" value="retry-provision" />
+                        <input type="hidden" name="service_id" value={srv.id} />
+                        <button class="ws-primary" type="submit">{m.retryBtn}</button>
+                      </form>
+                    )}
+                    <a class="ws-secondary" href={`/admin/services/?q=${encodeURIComponent(srv.id)}`}>{m.detailLink}</a>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+
+  {pendingAbuse.length > 0 && (
+    <section class="ws-card" id="pending-abuse">
+      <div class="ws-card-head">
+        <div>
+          <h2>{m.abuseTitlePrefix} ({pendingAbuse.length})</h2>
+          <p class="admin-subline">{m.abuseSubtitle}</p>
+        </div>
+        <a class="ws-secondary" href="/admin/abuse/?status=pending">{m.openAbuseLink} <Icon name="arrow-right" /></a>
+      </div>
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colServiceIp}</th>
+              <th>{m.colCustomer}</th>
+              <th>{m.colType}</th>
+              <th>{m.colDesc}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pendingAbuse.map((rep) => (
+              <tr>
+                <td><strong>{rep.service_label}</strong><small class="admin-subline">{rep.ip_address || m.noIp}</small></td>
+                <td>{rep.customer_email}</td>
+                <td><span class="ws-status is-err">{rep.category.toUpperCase()} · {rep.severity}</span></td>
+                <td>{rep.summary}</td>
+                <td>
+                  <form method="post" action="/admin/action-required/">
+                    <input type="hidden" name="intent" value="suspend-abuse" />
+                    <input type="hidden" name="report_id" value={rep.id} />
+                    <button class="ws-secondary" type="submit">{m.suspendBtn}</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )}
+
+  {openTickets.length > 0 && (
+    <section class="ws-card" id="open-tickets">
+      <div class="ws-card-head">
+        <div>
+          <h2>{m.ticketsTitlePrefix} ({openTickets.length})</h2>
+          <p class="admin-subline">{m.ticketsSubtitle}</p>
+        </div>
+        <a class="ws-secondary" href="/admin/support/">{m.viewAllLink} <Icon name="arrow-right" /></a>
+      </div>
+      <div class="ws-list">
+        {openTickets.slice(0, 8).map((t) => (
+          <a class="ws-item" href={`/admin/support/${t.id}/`}>
+            <div>
+              <strong>{t.subject}</strong>
+              <small>{t.customer_email ?? `#${t.account_id}`} · {fmtTime(t.updated_at)}</small>
+            </div>
+            <span class="ws-status is-warn">{m.ticketOpenBadge}</span>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {expiredServices.length > 0 && (
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2>{m.expiredTitlePrefix} ({expiredServices.length})</h2>
+          <p class="admin-subline">{m.expiredSubtitle}</p>
+        </div>
+        <a class="ws-secondary" href="/admin/services/?status=expired">{m.viewAtServicesLink} <Icon name="arrow-right" /></a>
+      </div>
+    </section>
+  )}
+</section>

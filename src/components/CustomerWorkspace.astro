@@ -1,0 +1,2308 @@
+---
+import Icon from './Icon.astro';
+import { formatCustomerId } from '../lib/ui';
+import EmptyState from './ui/EmptyState.astro';
+import Notice from './ui/Notice.astro';
+import UiSelect from './UiSelect.astro';
+import TicketThread from './TicketThread.astro';
+import CopyValue from './ui/CopyValue.astro';
+import AnalyticsChart from './AnalyticsChart.astro';
+import { getMessages, localizeCatalogUseCase, localizePaymentCopy, resolveLang } from '../lib/i18n';
+import { formatLocalizedServiceEventNote } from '../lib/service-events';
+import type { IconName } from '../lib/ui';
+import { randomUUID } from 'node:crypto';
+import type { Account, SupportReply, SupportTicket, SupportTicketRow } from '../../server/accounts';
+import { VPS_OS_OPTIONS, WEB_RUNTIME_OPTIONS, calculateTermCharge, getCustomPlanPricing, getInfraNetworkConfig, resolveServiceConnectionView, type CatalogProduct, type CustomerActivityItem, type CustomerSshKey, type DailyRevenuePoint, type InvoiceRow, type PaymentAttempt, type PaymentSettings, type ServiceDomainRow, type ShopOrder, type ShopService, type UpgradePlanOption, type WalletTransaction } from '../../server/shop';
+import { CRYPTO_COINS, SUPPORTED_FIATS, getFxRates, type CryptoQuote, type CryptoSettings, type FiatCode, type PaypalSettings, type SepaySettings } from '../../server/payments';
+import { isCryptoDirectPaymentReady, isCryptoPaymentReady, isNowPaymentsReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
+
+interface PaypalQuoteSummary {
+  currency: string;
+  amount: number;
+  formatted: string;
+  valueStr: string;
+  feePercent: number;
+}
+
+interface Props {
+  section: string;
+  tickets: SupportTicket[];
+  ticketStatus: string;
+  ticketQuery: string;
+  ticketCreated: boolean;
+  ticketError: boolean;
+  ticket: SupportTicketRow | null;
+  replies: SupportReply[];
+  account: Account;
+  replyError: string;
+  replySent: boolean;
+  catalog: CatalogProduct[];
+  gameUnavailable?: boolean;
+  invoices: InvoiceRow[];
+  orders: ShopOrder[];
+  services: ShopService[];
+  service: ShopService | null;
+  ticketService: ShopService | null;
+  invoice: InvoiceRow | null;
+  paymentAttempts: PaymentAttempt[];
+  paymentSettings: PaymentSettings;
+  paymentQr: string | null;
+  paymentMemo: string;
+  shopError: string;
+  paymentPending: boolean;
+  sepaySettings?: SepaySettings;
+  sepayCode?: string;
+  sepayQr?: string | null;
+  cryptoSettings?: CryptoSettings;
+  cryptoQuote?: CryptoQuote | null;
+  paypalSettings?: PaypalSettings;
+  paypalQuote?: PaypalQuoteSummary | null;
+  fxRates?: Record<FiatCode, number>;
+  selectedFiat?: FiatCode;
+  sshKeys?: CustomerSshKey[];
+  savedState?: string;
+  walletTransactions?: WalletTransaction[];
+  spendingSeries?: DailyRevenuePoint[];
+  recentActivity?: CustomerActivityItem[];
+  upgradeOptions?: UpgradePlanOption[];
+  walletError?: string;
+  paidBalance?: boolean;
+  serviceErrorDetail?: string;
+  serviceDomains?: ServiceDomainRow[];
+}
+const { section, tickets, ticketStatus, ticketQuery, ticketCreated, ticketError, ticket, replies, account, replyError, replySent, catalog, gameUnavailable = false, invoices, orders, services, service, ticketService, invoice, paymentAttempts, paymentSettings, paymentQr, paymentMemo, shopError, paymentPending, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, selectedFiat = 'USD', sshKeys = [], savedState = '', walletTransactions = [], spendingSeries = [], recentActivity = [], upgradeOptions = [], walletError = '', paidBalance = false, serviceErrorDetail = '', serviceDomains = [] } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const c = getMessages(lang).customer;
+const panelMessages = getMessages(lang).panel.vps;
+const activityDetail = (act: CustomerActivityItem) => {
+  if (act.kind === 'service') return formatLocalizedServiceEventNote(act.detail, act.action, lang, panelMessages, act.awaitingInfrastructure);
+  if (lang === 'en') {
+    const paid = act.detail.match(/^Thanh toán hóa đơn (.+) bằng Ví$/);
+    if (paid) return c.overview.activityWalletInvoicePaid.replace('{invoice}', paid[1]);
+  }
+  return act.detail;
+};
+const dateLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const termDuration = (months: number) => `${months} ${months === 1 ? c.common.month : c.common.months}`;
+const activityIcon = (act: CustomerActivityItem): IconName => {
+  if (act.kind === 'wallet') {
+    if (act.action === 'payment') return 'invoice';
+    if (act.action === 'refund') return 'refund';
+    if (act.action === 'topup') return 'wallet-plus';
+    if (act.action === 'admin_adjust') return 'sliders';
+    return 'wallet';
+  }
+
+  const detail = act.detail.toLocaleLowerCase('vi');
+  if (act.action === 'renewal') return 'renew';
+  if (act.action === 'renewal_invoice' || /hóa đơn|invoice|thanh toán/.test(detail)) return 'invoice';
+  if (/\bos\b|hệ điều hành|cloud-init/.test(detail)) return 'settings';
+  if (/lịch|schedule/.test(detail)) return 'calendar';
+  if (/kết nối|connection|mạng/.test(detail)) return 'network';
+  if (act.action === 'created' || /cấp phát|provision/.test(detail)) return 'server';
+  return 'activity';
+};
+const fxRates = Astro.props.fxRates ?? getFxRates();
+const requestedPlanType = Astro.url.searchParams.get('type') ?? Astro.url.searchParams.get('loai') ?? '';
+const ticketSubjectPrefill = (Astro.url.searchParams.get('subject') ?? '').slice(0, 120);
+const ticketBodyPrefill = (Astro.url.searchParams.get('body') ?? '').slice(0, 5000);
+const requestedTicketDepartment = Astro.url.searchParams.get('department') ?? '';
+const ticketDepartmentPrefill = ['Dịch vụ', 'Thanh toán', 'Kỹ thuật', 'Khác', 'Services', 'Billing', 'Technical', 'Other'].includes(requestedTicketDepartment) ? requestedTicketDepartment : '';
+const defaultPlanType = catalog.some((plan) => plan.panel_type === 'web') ? 'hosting' : catalog.some((plan) => plan.panel_type === 'game') ? 'game' : catalog.some((plan) => plan.panel_type === 'vps') ? 'vps' : 'hosting';
+const planType = requestedPlanType === 'hosting' || requestedPlanType === 'game' || requestedPlanType === 'vps' ? requestedPlanType : defaultPlanType;
+const selectedPlan = Astro.url.searchParams.get('plan') ?? Astro.url.searchParams.get('goi') ?? '';
+const requestedCycle = Astro.url.searchParams.get('term') ?? Astro.url.searchParams.get('ky') ?? '1';
+const cycle = ['1', '3', '6', '12'].includes(requestedCycle) ? requestedCycle : '1';
+const requestedLocation = Astro.url.searchParams.get('location') ?? '';
+const requestedOs = (Astro.url.searchParams.get('os') ?? '').trim();
+const requestedCoupon = (Astro.url.searchParams.get('coupon') ?? '').trim().toUpperCase();
+const checkoutKey = randomUUID();
+const sepayMethodReady = isSepayPaymentReady(sepaySettings);
+const manualBankMethodReady = Boolean(paymentSettings.bank_name && paymentSettings.account_number && paymentSettings.account_name);
+const bankMethodReady = sepayMethodReady || manualBankMethodReady;
+const cryptoMethodReady = isCryptoPaymentReady({ ...cryptoSettings, fx_rates: fxRates });
+const paypalConfigured = isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates });
+const paypalMethodReady = Boolean(paypalConfigured && paypalQuote);
+const invoicePaymentAvailable = bankMethodReady || cryptoMethodReady || paypalMethodReady;
+const checkoutAvailable = bankMethodReady || cryptoMethodReady || paypalConfigured;
+const readyPaymentMethods = [
+  bankMethodReady ? (sepayMethodReady ? c.common.sepayOrQr : c.common.bankTransferLower) : null,
+  cryptoMethodReady ? 'Crypto' : null,
+  paypalConfigured ? 'PayPal' : null,
+].filter(Boolean);
+const requestedPayTab = Astro.url.searchParams.get('tab') ?? '';
+const defaultPayTab = requestedPayTab === 'crypto' && cryptoMethodReady ? 'crypto'
+  : requestedPayTab === 'paypal' && paypalMethodReady ? 'paypal'
+  : bankMethodReady ? 'bank'
+  : cryptoMethodReady ? 'crypto'
+  : paypalMethodReady ? 'paypal'
+  : 'bank';
+const activeCryptoWallets = isCryptoDirectPaymentReady({ ...cryptoSettings, fx_rates: fxRates })
+  ? (cryptoSettings?.wallets ?? []).filter((w) => {
+      const symbol = CRYPTO_COINS.find((coin) => coin.id === w.coinId)?.symbol;
+      const fiatRate = selectedFiat === 'VND' ? fxRates.USD : fxRates[selectedFiat];
+      return w.enabled && w.address && symbol && (cryptoSettings?.coin_usd_rates[symbol] ?? 0) > 0 && fiatRate > 0;
+    })
+  : [];
+const paypalReturnState = Astro.url.searchParams.get('paypal') ?? '';
+const cryptoReturnState = Astro.url.searchParams.get('crypto') ?? '';
+const gwMethodLabel = (method?: string | null) => method === 'sepay' ? 'SePay' : method === 'crypto' ? 'Crypto' : method === 'paypal' ? 'PayPal' : c.common.bankTransfer;
+const plansForType = catalog.filter((plan) => plan.panel_type === (planType === 'hosting' ? 'web' : planType));
+const allCompareLocations = [...new Set(catalog.flatMap((plan) => plan.locations))].sort((a, b) => a.localeCompare(b, lang));
+const typeLocations = [...new Set(plansForType.flatMap((plan) => plan.locations))].sort((a, b) => a.localeCompare(b, lang));
+const otherPlanType = planType === 'vps' ? 'hosting' : 'vps';
+const otherPlans = catalog.filter((plan) => plan.kind === otherPlanType);
+const otherPlanTitle = otherPlanType === 'vps' ? 'Cloud VPS' : c.order.hostingCardTitle;
+const currentPlan = plansForType.find((plan) => plan.id === selectedPlan) ?? plansForType[0];
+const activePlanId = currentPlan?.id ?? '';
+const orderPlanGroups = (() => {
+  const hasGroups = plansForType.some((p) => Boolean((p.cpu_group ?? '').trim()));
+  const groupMap = new Map<string, { title: string; subtitle: string; items: { plan: CatalogProduct; index: number }[] }>();
+  plansForType.forEach((p, index) => {
+    const title = hasGroups ? ((p.cpu_group ?? '').trim() || c.common.standardConfig) : '';
+    const sub = [p.storage_spec, p.ram_type].filter(Boolean).join(' · ');
+    const existing = groupMap.get(title);
+    if (existing) {
+      existing.items.push({ plan: p, index });
+    } else {
+      groupMap.set(title, { title, subtitle: sub, items: [{ plan: p, index }] });
+    }
+  });
+  return Array.from(groupMap.values());
+})();
+const defaultOsLabel = (plan?: CatalogProduct) => plan?.provision_config?.os || (plan?.panel_type === 'game' ? (plan.provision_config?.image || 'Pterodactyl Container') : plan?.panel_type === 'vps' ? 'Ubuntu 24.04 LTS' : (plan?.provision_config?.dockerImage || WEB_RUNTIME_OPTIONS[0]));
+const runtimeDisplayLabel = (runtime: string) => runtime === 'Docker Tùy chỉnh' && lang === 'en' ? 'Custom Docker image' : runtime;
+const money = (stamp: number) => new Date(stamp).toLocaleDateString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' })
+const walletNote = (note: string | null | undefined) => {
+  const invoice = note?.match(/^Thanh toán hóa đơn (.+) bằng Ví$/);
+  return lang === 'en' && invoice ? c.wallet.paidInvoiceNote.replace('{number}', invoice[1]) : note || '—';
+};
+const invoiceServiceName = (name: string, location: string) => {
+  if (lang === 'en' && name === 'Nạp tiền vào Ví Micahost') return c.wallet.typeTopup;
+  return `${name} · ${location}`;
+};;;
+const currency = (amount: number) => new Intl.NumberFormat(dateLocale).format(amount) + ' ₫';
+const servicePanelHref = (item: ShopService) => `/panel/${item.id}/`;
+const serviceNeedsInfrastructure = (item: ShopService) =>
+  item.panel_type === 'vps' &&
+  item.status === 'active' &&
+  (!item.proxmox_node || !item.proxmox_vmid) &&
+  !(item.docker_container_id && item.infra_node_id) &&
+  !item.ip_address;
+const serviceAddress = (item: ShopService) => item.is_demo === 1 ? c.services.demoAddress : serviceNeedsInfrastructure(item) ? c.services.notAssigned : item.ip_address ?? item.hostname ?? c.services.notAssigned;
+const serviceEndpoint = (item: ShopService) => item.is_demo === 1 || serviceNeedsInfrastructure(item) ? '' : item.ip_address ?? item.hostname ?? '';
+const serviceDomainIp = (row: ServiceDomainRow) => {
+  const target = services.find((item) => item.id === row.service_id);
+  return target && target.is_demo !== 1 && target.status === 'active' && target.expires_at > Date.now() && !serviceNeedsInfrastructure(target) ? target.ip_address ?? '' : '';
+};
+const serviceTypeLabel = (item: ShopService) => item.panel_type === 'vps' ? 'CLOUD VPS' : item.panel_type === 'game' ? 'GAME SERVER' : 'WEB HOSTING';
+const deptEnMap: Record<string, string> = { 'Dịch vụ': 'Services', 'Thanh toán': 'Billing', 'Kỹ thuật': 'Technical', 'Khác': 'General' };
+const deptLabel = (dept: string) => (lang === 'en' ? (deptEnMap[dept] ?? dept) : dept);
+const dbLabelEnMap: Record<string, string> = {
+  'Nạp tiền vào Ví Micahost': 'Micahost Wallet Top-up',
+  'Ví tài khoản': 'Account Wallet',
+  'Số dư Ví Micahost': 'Micahost Wallet Balance',
+};
+const localizeDbLabel = (val: string) => (lang === 'en' ? (dbLabelEnMap[val] ?? val) : val);
+const serviceLabel = (service: ShopService) => service.is_demo === 1 ? c.common.demoData : serviceNeedsInfrastructure(service) ? c.services.awaitingInfrastructure : service.status === 'active' && service.expires_at <= Date.now() ? c.common.expired : service.status === 'active' ? c.common.active : service.status === 'pending' ? c.common.pending : service.status === 'provisioning' ? c.common.provisioning : service.status === 'failed' ? c.common.failed : service.status === 'suspended' ? c.common.suspended : service.status === 'terminated' ? c.common.terminated : service.status;
+const serviceStatusFilter = Astro.url.searchParams.get('status') ?? 'all';
+const serviceQueryRaw = (Astro.url.searchParams.get('q') ?? '').trim();
+const serviceQuery = serviceQueryRaw.toLocaleLowerCase(lang);
+const serviceView = Astro.url.searchParams.get('view') === 'grid' ? 'grid' : 'table';
+const serviceFilterHref = (statusValue: string, viewValue = serviceView) => {
+  const params = new URLSearchParams();
+  if (statusValue && statusValue !== 'all') params.set('status', statusValue);
+  if (serviceQueryRaw) params.set('q', serviceQueryRaw);
+  if (viewValue === 'grid') params.set('view', 'grid');
+  const query = params.toString();
+  return `/customer/services/${query ? `?${query}` : ''}`;
+};
+const matchesServiceStatus = (item: ShopService) => {
+  if (item.is_demo === 1) return serviceStatusFilter === 'all';
+  if (serviceStatusFilter === 'active') return item.status === 'active' && item.expires_at > Date.now() && !serviceNeedsInfrastructure(item);
+  if (serviceStatusFilter === 'provisioning') return ['pending', 'provisioning'].includes(item.status) || serviceNeedsInfrastructure(item);
+  if (serviceStatusFilter === 'attention') return ['failed', 'suspended', 'terminated'].includes(item.status) || (item.status === 'active' && item.expires_at <= Date.now());
+  return true;
+};
+const visibleServices = services.filter((item) => matchesServiceStatus(item) && (!serviceQuery || `${item.display_name ?? ''} ${item.product_name} ${item.location} ${item.ip_address ?? ''} ${item.hostname ?? ''}`.toLocaleLowerCase('vi').includes(serviceQuery)));
+const orderStatusFilter = Astro.url.searchParams.get('status') ?? 'all';
+const orderQueryRaw = (Astro.url.searchParams.get('q') ?? '').trim();
+const orderQuery = orderQueryRaw.toLocaleLowerCase('vi');
+const orderNeedsInfrastructure = (order: ShopOrder) => order.service_status === 'active' && services.some((item) => item.order_id === order.id && serviceNeedsInfrastructure(item));
+const orderFilterHref = (statusValue: string) => {
+  const params = new URLSearchParams();
+  if (statusValue && statusValue !== 'all') params.set('status', statusValue);
+  if (orderQueryRaw) params.set('q', orderQueryRaw);
+  const query = params.toString();
+  return `/customer/orders/${query ? `?${query}` : ''}`;
+};
+const matchesOrderStatus = (item: ShopOrder) => {
+  if (orderStatusFilter === 'pending_payment') return item.status === 'pending_payment';
+  if (orderStatusFilter === 'processing') return ['paid', 'provisioning'].includes(item.status) || orderNeedsInfrastructure(item);
+  if (orderStatusFilter === 'active') return item.status === 'active' && !orderNeedsInfrastructure(item);
+  if (orderStatusFilter === 'closed') return ['cancelled', 'failed'].includes(item.status);
+  return true;
+};
+const visibleOrders = orders.filter((item) => matchesOrderStatus(item) && (!orderQuery || `${item.id} ${item.product_name} ${item.location}`.toLocaleLowerCase('vi').includes(orderQuery)));
+const invoiceStatus = Astro.url.searchParams.get('status') ?? 'all';
+const invoiceQueryRaw = (Astro.url.searchParams.get('q') ?? '').trim();
+const invoiceQuery = invoiceQueryRaw.toLocaleLowerCase('vi');
+const invoiceFilterHref = (statusValue: string) => {
+  const params = new URLSearchParams();
+  if (statusValue && statusValue !== 'all') params.set('status', statusValue);
+  if (invoiceQueryRaw) params.set('q', invoiceQueryRaw);
+  const query = params.toString();
+  return `/customer/invoices/${query ? `?${query}` : ''}`;
+};
+const ticketFilterHref = (statusValue: string) => {
+  const params = new URLSearchParams();
+  if (statusValue && statusValue !== 'all') params.set('status', statusValue);
+  if (ticketQuery.trim()) params.set('q', ticketQuery.trim());
+  const query = params.toString();
+  return `/customer/support/${query ? `?${query}` : ''}`;
+};
+const invoiceNeedsProvisionedVpsPayment = (item: InvoiceRow) => {
+  if (item.is_demo === 1 || item.status !== 'unpaid' || item.invoice_type === 'topup') return false;
+  const service = services.find((entry) => entry.order_id === item.order_id);
+  return Boolean(service && serviceNeedsInfrastructure(service));
+};
+const invoiceStatusLabel = (item: InvoiceRow) => item.is_demo ? c.common.demoInvoice : item.refunded_at ? c.common.refundedToWallet : item.status === 'paid' ? c.common.paid : item.status === 'cancelled' ? c.common.cancelled : item.payment_status === 'pending' ? c.common.verifying : item.payment_status === 'rejected' ? c.common.rejected : invoiceNeedsProvisionedVpsPayment(item) ? c.services.awaitingInfrastructure : item.due_at < Date.now() ? c.common.overdue : c.common.unpaid;
+const visibleInvoices = invoices.filter((item) => (invoiceStatus === 'all' || item.status === invoiceStatus) && (!invoiceQuery || `${item.number} ${item.product_name} ${item.location}`.toLocaleLowerCase(lang).includes(invoiceQuery)));
+const orderInvoice = (order: ShopOrder) => invoices.find((item) => item.order_id === order.id);
+const serviceInvoices = service ? invoices.filter((item) => item.order_id === service.order_id) : [];
+const invoiceService = invoice ? services.find((item) => item.order_id === invoice.order_id) ?? null : null;
+const invoiceNeedsInfrastructure = Boolean(invoice && invoice.status === 'unpaid' && invoice.invoice_type !== 'topup' && invoiceService && serviceNeedsInfrastructure(invoiceService));
+const serviceUnpaidInvoice = serviceInvoices.find((item) => item.status === 'unpaid') ?? null;
+const statusText = (value: string) => value === 'active' ? c.common.active : value === 'pending' ? c.common.pending : value === 'provisioning' ? c.common.provisioning : value === 'failed' ? c.common.failed : value === 'suspended' ? c.common.suspended : value === 'terminated' ? c.common.terminated : value;
+const serviceIsExpired = Boolean(service && service.status === 'active' && service.expires_at <= Date.now() && !serviceNeedsInfrastructure(service));
+const serviceState = service ? service.is_demo === 1 ? c.common.demoData : serviceIsExpired ? c.common.expired : serviceNeedsInfrastructure(service) ? c.services.awaitingInfrastructure : statusText(service.status) : '';
+
+const vpsServices = services.filter((item) => item.panel_type === 'vps');
+const gameServices = services.filter((item) => item.panel_type === 'game');
+const hostingServices = services.filter((item) => item.panel_type === 'web');
+const activeVpsCount = vpsServices.filter((item) => item.is_demo !== 1 && item.status === 'active' && item.expires_at > Date.now() && !serviceNeedsInfrastructure(item)).length;
+const pendingVpsCount = vpsServices.filter((item) => item.is_demo !== 1 && (['pending', 'provisioning'].includes(item.status) || serviceNeedsInfrastructure(item))).length;
+const activeGameCount = gameServices.filter((item) => item.is_demo !== 1 && item.status === 'active' && item.expires_at > Date.now()).length;
+const pendingGameCount = gameServices.filter((item) => item.is_demo !== 1 && ['pending', 'provisioning'].includes(item.status)).length;
+const activeHostingCount = hostingServices.filter((item) => item.is_demo !== 1 && item.status === 'active' && item.expires_at > Date.now()).length;
+const firstActiveVps = vpsServices.find((item) => item.is_demo !== 1 && item.status === 'active' && item.expires_at > Date.now() && !serviceNeedsInfrastructure(item));
+const firstWaitingVps = vpsServices.find((item) => item.is_demo !== 1 && serviceNeedsInfrastructure(item));
+const firstWaitingGame = gameServices.find((item) => item.is_demo !== 1 && !(item.status === 'active' && item.expires_at > Date.now()));
+const firstActiveGame = gameServices.find((item) => item.is_demo !== 1 && item.status === 'active' && item.expires_at > Date.now());
+const unpaidInvoices = invoices.filter((item) => item.status === 'unpaid');
+const unpaidTotal = unpaidInvoices.reduce((sum, item) => sum + item.amount, 0);
+
+const openTickets = tickets.filter((item) => item.status === 'open');
+const totalActiveServices = activeVpsCount + activeGameCount + activeHostingCount;
+const pendingServiceCount = services.filter((item) => item.is_demo !== 1 && (serviceNeedsInfrastructure(item) || ['pending', 'provisioning'].includes(item.status))).length;
+const accountSummary = [
+  totalActiveServices ? `${totalActiveServices} ${totalActiveServices === 1 ? c.overview.runningSummaryOne : c.overview.runningSummary}` : '',
+  pendingServiceCount ? `${pendingServiceCount} ${pendingServiceCount === 1 ? c.overview.waitingSummaryOne : c.overview.waitingSummary}` : '',
+  unpaidInvoices.length ? `${unpaidInvoices.length} ${c.overview.pendingInvoicesSuffix} (${currency(unpaidTotal)})` : '',
+].filter(Boolean).join(' · ') || c.overview.emptyWelcome;
+
+const serviceTone = (item: ShopService) => {
+  if (item.is_demo === 1) return '';
+  if (serviceNeedsInfrastructure(item)) return 'is-warn';
+  if (item.status === 'active' && item.expires_at > Date.now()) return 'is-ok';
+  if (item.status === 'failed') return 'is-err';
+  return '';
+};
+const invoiceTone = (item: InvoiceRow) => {
+  if (item.is_demo || item.refunded_at) return '';
+  if (item.status === 'paid') return 'is-ok';
+  if (item.status === 'unpaid' && item.payment_status === 'rejected') return 'is-err';
+  if (item.status === 'unpaid') return 'is-warn';
+  return '';
+};
+const orderStatusText = (order: ShopOrder) => (
+  order.is_demo === 1 ? c.common.demoOrder :
+    order.service_status === 'suspended' ? c.common.suspended :
+      orderNeedsInfrastructure(order) ? c.services.awaitingInfrastructure :
+        order.status === 'pending_payment' ? c.common.pendingPayment :
+          order.status === 'provisioning' ? c.common.provisioning :
+            order.status === 'active' ? c.common.active :
+              order.status === 'failed' ? c.common.failed :
+                order.status === 'cancelled' ? c.common.cancelled :
+                  order.status === 'paid' ? c.common.paid : order.status
+);
+const orderTone = (order: ShopOrder) => {
+  if (order.is_demo === 1 || order.service_status === 'suspended') return '';
+  if (order.status === 'pending_payment' || orderNeedsInfrastructure(order)) return 'is-warn';
+  if (order.status === 'failed') return 'is-err';
+  if (order.status === 'active' || order.status === 'paid') return 'is-ok';
+  return '';
+};
+const ownActiveServicesForDomain = services.filter((s) => s.is_demo !== 1 && s.status === 'active' && s.expires_at > Date.now() && !serviceNeedsInfrastructure(s) && Boolean(s.ip_address));
+const hasDomainServiceWaiting = services.some((s) => s.is_demo !== 1 && ['pending', 'provisioning', 'active'].includes(s.status) && (!s.ip_address || serviceNeedsInfrastructure(s)));
+const domainSslLabels: Record<ServiceDomainRow['ssl_status'], string> = {
+  pending: c.domains.sslPending,
+  active: c.domains.sslActive,
+  error: c.domains.sslError,
+};
+const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
+  pending: 'is-warn',
+  active: 'is-ok',
+  error: 'is-err',
+};
+---
+{section === 'ten-mien' && (
+  <section class="ws-stack">
+    {savedState === 'domain-added' && <p class="client-alert success" role="status">{c.domains.added}</p>}
+    {savedState === 'domain-deleted' && <p class="client-alert success" role="status">{c.domains.deleted}</p>}
+    {shopError && <p class="client-alert error" role="alert">{shopError}</p>}
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2>{c.domains.title}</h2>
+          <p>{c.domains.sub}</p>
+        </div>
+      </div>
+      {ownActiveServicesForDomain.length === 0 ? (
+        <div class="client-empty compact">
+          <span class="client-empty-icon"><Icon name={hasDomainServiceWaiting ? 'server' : 'catalog'} /></span>
+          <strong>{hasDomainServiceWaiting ? c.domains.waitingTitle : c.domains.needTitle}</strong>
+          <p>{hasDomainServiceWaiting ? c.domains.waitingForService : c.domains.needActiveService}</p>
+          <div class="client-empty-actions">
+            <a class="ws-secondary" href={hasDomainServiceWaiting ? '/customer/services/' : '/customer/order/'}>
+              {hasDomainServiceWaiting ? c.domains.trackService : c.domains.orderService}
+              <Icon name="arrow-right" />
+            </a>
+          </div>
+        </div>
+      ) : (
+        <form class="admin-form-grid" method="post" action="/customer/domains/">
+          <input type="hidden" name="intent" value="add-domain" />
+          <label>
+            <span>{c.domains.targetService}</span>
+            <select name="service_id" required>
+              {ownActiveServicesForDomain.map((s) => (
+                <option value={s.id}>{(s.display_name || s.product_name) + (s.ip_address ? ` (${s.ip_address})` : '')}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>{c.domains.domainLabel}</span>
+            <input type="text" name="domain" required placeholder="app.example.com" />
+          </label>
+          <label>
+            <span>{c.domains.targetPort}</span>
+            <input type="number" name="target_port" min="1" max="65535" value="80" required />
+          </label>
+          <div class="ws-form-actions">
+            <button type="submit" class="ws-primary">{c.domains.saveBtn}</button>
+          </div>
+        </form>
+      )}
+    </section>
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2>{c.domains.listTitle} ({serviceDomains.length})</h2>
+          <p>{serviceDomains.length || ownActiveServicesForDomain.length ? <>{c.domains.listSubPrefix}{' '}<code>A</code>{' '}{c.domains.listSubSuffix}</> : c.domains.listSubWaiting}</p>
+        </div>
+      </div>
+      {serviceDomains.length === 0 ? (
+        <p class="ws-empty-note">{c.domains.empty}</p>
+      ) : (
+        <div class="ws-table-wrap">
+          <table class="ws-table">
+            <thead>
+              <tr>
+                <th>{c.domains.colDomain}</th>
+                <th>{c.domains.colServicePort}</th>
+                <th>{c.domains.colSsl}</th>
+                <th>{c.domains.colActions}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {serviceDomains.map((item) => (
+                <tr>
+                  <td><code>{item.domain}</code></td>
+                  <td>
+                    <div class="ws-cell-main">{item.service_label}</div>
+                    <div class="ws-cell-sub">Port <code>:{item.target_port}</code>{serviceDomainIp(item) ? ` · IP ${serviceDomainIp(item)}` : ''}</div>
+                  </td>
+                  <td><span class:list={['ws-badge', domainSslClass[item.ssl_status]]}>{domainSslLabels[item.ssl_status]}</span></td>
+                  <td>
+                    <form method="post" action="/customer/domains/" data-confirm={c.domains.deleteConfirm} data-confirm-title={c.domains.deleteConfirmTitle} data-confirm-label={c.domains.deleteConfirmLabel}>
+                      <input type="hidden" name="intent" value="delete-domain" />
+                      <input type="hidden" name="id" value={item.id} />
+                      <button type="submit" class="ws-btn is-sm is-danger">{c.domains.deleteConfirmLabel}</button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  </section>
+)}
+
+{section === '' && <>
+  <section class="client-welcome">
+    <div>
+      <span class="client-kicker">{account.full_name || c.overview.accountLabel}</span>
+      <h2>{c.overview.title}</h2>
+      <p>
+        {accountSummary}
+      </p>
+    </div>
+    <div class="ws-welcome-actions">
+      <a class="ws-primary" href="/customer/order/">{c.common.orderNow} <Icon name="arrow-right" /></a>
+      <a class="ws-secondary" href="/customer/wallet/"><Icon name="wallet-plus" /> {c.overview.topupWallet} ({currency(account.balance ?? 0)})</a>
+      <a class="ws-secondary" href="/customer/support/new/">{c.overview.openSupport}</a>
+    </div>
+  </section>
+
+  <nav class="ws-shortcuts" aria-label={c.overview.shortcutsAria}>
+    <a class="ws-shortcut" href="/customer/order/">
+      <span class="ws-shortcut-icon"><Icon name="shop" /></span>
+      <span class="ws-shortcut-copy"><strong>{c.overview.buyService}</strong><small>{c.overview.buyServiceSub}</small></span>
+    </a>
+    <a class="ws-shortcut" href="/customer/wallet/">
+      <span class="ws-shortcut-icon"><Icon name="wallet" /></span>
+      <span class="ws-shortcut-copy"><strong>{c.overview.walletTitle}</strong><small>{c.overview.balancePrefix}{' '}{currency(account.balance ?? 0)}</small></span>
+    </a>
+    <a class="ws-shortcut" href={firstActiveGame ? servicePanelHref(firstActiveGame) : firstActiveVps ? servicePanelHref(firstActiveVps) : firstWaitingGame ? `/customer/services/${firstWaitingGame.id}/` : firstWaitingVps ? `/customer/services/${firstWaitingVps.id}/` : '/panel/game-servers/demo/'}>
+      <span class="ws-shortcut-icon"><Icon name={firstWaitingGame || firstWaitingVps ? 'server' : 'console'} /></span>
+      <span class="ws-shortcut-copy"><strong>{firstWaitingGame || firstWaitingVps ? c.overview.trackProvisioning : c.overview.panelServer}</strong><small>{firstActiveGame ? c.overview.openGamePanel : firstActiveVps ? c.overview.openVpsPanel : firstWaitingGame ? c.overview.waitingSummaryOne : firstWaitingVps ? c.services.awaitingInfrastructure : c.overview.viewDemo}</small></span>
+      {(gameServices.length + vpsServices.length) > 0 && <span class="ws-shortcut-badge">{gameServices.length + vpsServices.length}</span>}
+    </a>
+    <a class="ws-shortcut" href="/customer/invoices/?status=unpaid">
+      <span class="ws-shortcut-icon"><Icon name="invoice" /></span>
+      <span class="ws-shortcut-copy"><strong>{c.overview.payInvoices}</strong><small>{unpaidInvoices.length ? currency(unpaidTotal) : c.overview.noUnpaidInvoices}</small></span>
+      {unpaidInvoices.length > 0 && <span class="ws-shortcut-badge">{unpaidInvoices.length}</span>}
+    </a>
+    <a class="ws-shortcut" href="/customer/account/">
+      <span class="ws-shortcut-icon"><Icon name="shield-check" /></span>
+      <span class="ws-shortcut-copy"><strong>{c.overview.securitySsh}</strong><small>{sshKeys.length}{' '}{sshKeys.length === 1 ? c.overview.savedSshCountOne : c.overview.savedSshCount}</small></span>
+    </a>
+  </nav>
+
+  <div class="ws-stats ws-stats-4 client-stats">
+    <a class="ws-stat" href="/customer/services/">
+      <span class="ws-stat-top">Cloud VPS <Icon name="server" /></span>
+      <strong>{vpsServices.length}</strong>
+      <small>{activeVpsCount}{' '}{activeVpsCount === 1 ? c.overview.runningSummaryOne : c.overview.runningSummary}{' · '}{pendingVpsCount}{' '}{c.overview.pendingProvision}</small>
+    </a>
+    <a class="ws-stat" href="/customer/services/">
+      <span class="ws-stat-top">Game Server <Icon name="gamepad" /></span>
+      <strong>{gameServices.length}</strong>
+      <small>{activeGameCount}{' '}{activeGameCount === 1 ? c.overview.runningSummaryOne : c.overview.runningSummary}{' · '}{pendingGameCount}{' '}{c.overview.pendingProvision}</small>
+    </a>
+    <a class="ws-stat" href="/customer/wallet/">
+      <span class="ws-stat-top">{c.overview.walletBalance} <Icon name="wallet" /></span>
+      <strong>{currency(account.balance ?? 0)}</strong>
+      <small>{unpaidInvoices.length ? `${unpaidInvoices.length} ${c.overview.pendingInvoicesSuffix} (${currency(unpaidTotal)})` : c.overview.instantOneClick}</small>
+    </a>
+    <a class="ws-stat" href="/customer/support/">
+      <span class="ws-stat-top">{c.overview.openTicketsTitle} <Icon name="support" /></span>
+      <strong>{openTickets.length}</strong>
+      <small>{c.overview.totalTickets}: {tickets.length}</small>
+    </a>
+  </div>
+
+  {spendingSeries.length > 0 && (
+    <AnalyticsChart
+      days={spendingSeries}
+      title={c.overview.spendingTitle}
+      subtitle={c.overview.spendingSub}
+      countLabel={c.overview.spendingUnit}
+      countLabelSingular={c.overview.spendingUnitOne}
+      chartId="customer-spending"
+    />
+  )}
+
+  {recentActivity.length > 0 && (
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div><h2><Icon name="activity" /> {c.overview.activityTitle}</h2><p>{c.overview.activitySub}</p></div>
+        <a href="/customer/wallet/">{c.overview.viewWalletHistory} <Icon name="arrow-right" /></a>
+      </div>
+      <div class="ws-item-list">
+        {recentActivity.slice(0, 6).map((act) => (
+          <a class="ws-item" href={act.href}>
+            <span class="ws-item-icon"><Icon name={activityIcon(act)} /></span>
+            <span class="ws-item-name">
+              <strong>{act.title}</strong>
+              <small>{activityDetail(act)}</small>
+            </span>
+            <small class="ws-activity-time">{new Date(act.createdAt).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })}</small>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <div class="ws-overview-grid ws-dashboard-grid-even ws-dashboard-products">
+    <section class="ws-card overview-vps-card">
+      <div class="ws-card-head">
+        <div><h2><Icon name="server" /> Cloud VPS <span class="ws-count">{vpsServices.length}</span></h2><p>{c.overview.vpsSub}</p></div>
+        <a href={firstActiveVps ? '/panel/' : firstWaitingVps ? `/customer/services/${firstWaitingVps.id}/` : vpsServices.length ? '/customer/services/' : '/customer/order/?type=vps'}>{firstActiveVps ? c.common.openPanel : firstWaitingVps ? c.overview.trackVpsSetup : vpsServices.length ? c.overview.viewServices : c.overview.buyVps} <Icon name="arrow-right" /></a>
+      </div>
+      {vpsServices.length ? <div class="ws-item-list">
+        {vpsServices.slice(0, 4).map((item) => (
+          <div class="ws-item">
+            <span class="ws-item-icon"><Icon name="server" /></span>
+            <div class="ws-item-name">
+              <strong><a href={`/customer/services/${item.id}/`}>{item.display_name || item.product_name}</a></strong>
+              <small>{item.location} · {item.cpu} / {item.ram}{serviceNeedsInfrastructure(item) ? ` · ${c.services.notAssigned}` : item.ip_address || item.hostname ? ` · ${item.ip_address ?? item.hostname}` : ''}</small>
+            </div>
+            <div class="ws-item-actions">
+              <span class:list={['ws-status', serviceTone(item)]}>{serviceLabel(item)}</span>
+              {item.is_demo !== 1 && item.status === 'active' && item.expires_at > Date.now() && <a class="ws-btn-sm primary" href={serviceNeedsInfrastructure(item) ? `/customer/services/${item.id}/` : servicePanelHref(item)}>{serviceNeedsInfrastructure(item) ? c.overview.trackVpsSetup : 'Panel'}</a>}
+            </div>
+          </div>
+        ))}
+      </div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="server" title={c.overview.noVpsTitle} description={c.overview.noVpsDesc}>
+        <a slot="actions" class="ws-secondary" href="/customer/order/?type=vps">{c.overview.viewVpsPlans} <Icon name="arrow-right" /></a>
+      </EmptyState>}
+    </section>
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div><h2><Icon name="console" /> Game Server <span class="ws-count">{gameServices.length}</span></h2><p>{c.overview.gameSub}</p></div>
+        <a href={firstActiveGame ? servicePanelHref(firstActiveGame) : '/customer/order/?type=game'}>{firstActiveGame ? c.common.openPanel : c.overview.orderService} <Icon name="arrow-right" /></a>
+      </div>
+      {gameServices.length ? <div class="ws-item-list">
+        {gameServices.slice(0, 4).map((item) => (
+          <div class="ws-item">
+            <span class="ws-item-icon"><Icon name="console" /></span>
+            <div class="ws-item-name">
+              <strong><a href={`/customer/services/${item.id}/`}>{item.display_name || item.product_name}</a></strong>
+              <small>{item.location} · {item.cpu} / {item.ram} · {c.overview.expiresPrefix} {money(item.expires_at)}</small>
+            </div>
+            <div class="ws-item-actions">
+              <span class:list={['ws-status', serviceTone(item)]}>{serviceLabel(item)}</span>
+              {item.status === 'active' && item.expires_at > Date.now() && <a class="ws-btn-sm primary" href={servicePanelHref(item)}>Panel</a>}
+            </div>
+          </div>
+        ))}
+      </div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" actionsClassName="client-empty-actions" icon="console" title={c.overview.noGameTitle} description={c.overview.noGameDesc}>
+        <a slot="actions" class="ws-secondary" href="/customer/order/?type=game">{c.overview.viewGamePlans} <Icon name="arrow-right" /></a>
+      </EmptyState>}
+    </section>
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div><h2><Icon name="catalog" /> {c.overview.hostingTitle} <span class="ws-count">{hostingServices.length}</span></h2><p>{c.overview.hostingSub}</p></div>
+        <a href="/customer/services/">{c.common.viewAll} <Icon name="arrow-right" /></a>
+      </div>
+      {hostingServices.length ? <div class="ws-item-list">
+        {hostingServices.slice(0, 4).map((item) => (
+          <div class="ws-item">
+            <span class="ws-item-icon"><Icon name="catalog" /></span>
+            <div class="ws-item-name">
+              <strong><a href={`/customer/services/${item.id}/`}>{item.display_name || item.product_name}</a></strong>
+              <small>{item.location} · {item.cpu} / {item.ram} · {c.overview.expiresPrefix} {money(item.expires_at)}</small>
+            </div>
+            <div class="ws-item-actions">
+              <span class:list={['ws-status', serviceTone(item)]}>{serviceLabel(item)}</span>
+              {item.status === 'active' && item.expires_at > Date.now() && <a class="ws-btn-sm primary" href={servicePanelHref(item)}>Panel</a>}
+            </div>
+          </div>
+        ))}
+      </div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="catalog" title={c.overview.noHostingTitle} description={c.overview.noHostingDesc}>
+        <a slot="actions" class="ws-secondary" href="/customer/order/?type=hosting">{c.overview.viewHostingPlans} <Icon name="arrow-right" /></a>
+      </EmptyState>}
+    </section>
+  </div>
+
+  <div class="ws-overview-grid ws-dashboard-grid-even ws-dashboard-row">
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div><h2><Icon name="order" /> {c.overview.recentOrdersTitle} <span class="ws-count">{orders.length}</span></h2><p>{c.overview.recentOrdersSub}</p></div>
+        <a href="/customer/orders/">{c.common.viewAll} <Icon name="arrow-right" /></a>
+      </div>
+      {orders.length ? <div class="ws-item-list">
+        {orders.slice(0, 4).map((order) => {
+          const linkedInv = orderInvoice(order);
+          return (
+            <a class="ws-item" href={linkedInv ? `/customer/invoices/${linkedInv.id}/` : '/customer/orders/'}>
+              <span class="ws-item-icon"><Icon name="order" /></span>
+              <span class="ws-item-name">
+                <strong>{linkedInv?.invoice_type === 'topup' ? c.wallet.topupTitle : order.product_name} · #{order.id.slice(0, 8).toUpperCase()}</strong>
+                <small>{linkedInv?.invoice_type === 'topup' ? money(order.created_at) : `${order.location} · ${termDuration(order.term_months)} · ${money(order.created_at)}`}</small>
+              </span>
+              <span class="ws-item-meta">
+                <span class:list={['ws-status', orderTone(order)]}>{orderStatusText(order)}</span>
+                <small>{order.is_demo === 1 ? '—' : currency(order.amount)}</small>
+              </span>
+            </a>
+          );
+        })}
+      </div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="order" title={c.overview.noOrdersTitle} description={c.overview.noOrdersDesc}>
+        <a slot="actions" class="ws-secondary" href="/customer/order/">{c.overview.orderService} <Icon name="arrow-right" /></a>
+      </EmptyState>}
+    </section>
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div><h2><Icon name="invoice" /> {c.overview.recentInvoicesTitle} <span class="ws-count">{invoices.length}</span></h2><p>{c.overview.recentInvoicesSub}</p></div>
+        <a href="/customer/invoices/">{c.common.viewAll} <Icon name="arrow-right" /></a>
+      </div>
+      {invoices.length ? <div class="ws-item-list">
+        {invoices.slice(0, 4).map((item) => (
+          <a class="ws-item" href={`/customer/invoices/${item.id}/`}>
+            <span class="ws-item-icon"><Icon name="invoice" /></span>
+            <span class="ws-item-name">
+              <strong>{item.number}</strong>
+              <small>{item.product_name} · {c.overview.duePrefix} {money(item.due_at)}</small>
+            </span>
+            <span class="ws-item-meta">
+              <span class:list={['ws-status', invoiceTone(item)]}>{invoiceStatusLabel(item)}</span>
+              <small>{currency(item.amount)}</small>
+            </span>
+          </a>
+        ))}
+      </div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="invoice" title={c.overview.noInvoicesTitle} description={c.overview.noInvoicesDesc}>
+        <a slot="actions" class="ws-secondary" href="/customer/order/">{c.overview.pickPlan} <Icon name="arrow-right" /></a>
+      </EmptyState>}
+    </section>
+  </div>
+
+  <div class="ws-overview-grid ws-dashboard-row">
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div><h2><Icon name="support" /> {c.overview.recentSupportTitle} <span class="ws-count">{tickets.length}</span></h2><p>{c.overview.recentSupportSub}</p></div>
+        <a href="/customer/support/">{c.common.viewAll} <Icon name="arrow-right" /></a>
+      </div>
+      {tickets.length ? <div class="ws-item-list">
+        {tickets.slice(0, 4).map((item) => (
+          <a class="ws-item" href={`/customer/support/${item.id}/`}>
+            <span class="ws-item-icon"><Icon name="support" /></span>
+            <span class="ws-item-name">
+              <strong>#{item.id} · {item.subject}</strong>
+              <small>{item.department}{item.service_name ? ` · ${item.service_name}` : ''} · {item.reply_count} {c.overview.repliesUnit} · {money(item.created_at)}</small>
+            </span>
+            <span class:list={['ws-status', item.status === 'open' ? 'is-ok' : '']}>{item.status === 'open' ? c.overview.ticketOpen : c.overview.ticketClosed}</span>
+          </a>
+        ))}
+      </div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="support" title={c.overview.noTicketsTitle} description={c.overview.noTicketsDesc}>
+        <a slot="actions" class="ws-secondary" href="/customer/support/new/">{c.overview.createTicket} <Icon name="arrow-right" /></a>
+      </EmptyState>}
+    </section>
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div><h2><Icon name="check" /> {c.overview.setupStepsTitle}</h2><p>{c.overview.setupStepsSub}</p></div>
+      </div>
+      <div class="ws-steps">
+        <div><span>01</span><p><strong>{c.overview.step1Title}</strong><small>{c.overview.step1Desc}</small></p></div>
+        <div><span>02</span><p><strong>{c.overview.step2Title}</strong><small>{checkoutAvailable ? `${c.overview.step2PayPrefix} ${readyPaymentMethods.join(', ')} ${c.overview.step2PaySuffix}` : `${c.overview.step2NoPay} ${c.overview.step2PaySuffix}`}</small></p></div>
+        <div><span>03</span><p><strong>{c.overview.step3Title}</strong><small>{c.overview.step3Desc}</small></p></div>
+      </div>
+      <a class="ws-secondary" href="/customer/order/">{c.overview.viewPricing} <Icon name="arrow-right" /></a>
+    </section>
+  </div>
+</>}
+
+{section === 'dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>{c.services.listTitle} <span class="ws-count">{visibleServices.length}{' '}{visibleServices.length === 1 ? c.services.unitOne : c.services.unit}</span></h2><p>{c.services.listSub}</p></div><a class="ws-primary" href="/customer/order/">{c.common.orderNow} <Icon name="arrow-right" /></a></div>{services.length > 0 && <div class="client-table-tools"><nav class="client-filter-tabs" aria-label={c.services.filterAria}><a class:list={{ active: serviceStatusFilter === 'all' }} href={serviceFilterHref('all')}>{c.services.filterAll}</a><a class:list={{ active: serviceStatusFilter === 'active' }} href={serviceFilterHref('active')}>{c.services.filterActive}</a><a class:list={{ active: serviceStatusFilter === 'provisioning' }} href={serviceFilterHref('provisioning')}>{c.services.filterProvisioning}</a><a class:list={{ active: serviceStatusFilter === 'attention' }} href={serviceFilterHref('attention')}>{c.services.filterAttention}</a></nav><div class="client-tools-right"><div class="client-view-switch" role="group" aria-label={c.services.viewModeAria}><a class:list={{ active: serviceView === 'table' }} href={serviceFilterHref(serviceStatusFilter, 'table')}>{c.services.viewTable}</a><a class:list={{ active: serviceView === 'grid' }} href={serviceFilterHref(serviceStatusFilter, 'grid')}>{c.services.viewGrid}</a></div><form action="/customer/services/" method="get">{serviceStatusFilter !== 'all' && <input type="hidden" name="status" value={serviceStatusFilter} />}{serviceView === 'grid' && <input type="hidden" name="view" value="grid" />}<label class="visually-hidden" for="service-search">{c.services.searchLabel}</label><input id="service-search" name="q" type="search" placeholder={c.services.searchPlaceholder} value={serviceQueryRaw} /><button class="ws-secondary" type="submit">{c.common.search}</button></form></div></div>}{visibleServices.length ? serviceView === 'grid' ? <div class="ws-service-grid">{visibleServices.map((item) => <article class="ws-service"><div class="ws-service-head"><span class="client-kicker">{serviceTypeLabel(item)} · {item.location}</span><span class:list={['ws-status', serviceTone(item)]}>{serviceLabel(item)}</span></div><h3><a class="ticket-subject" href={`/customer/services/${item.id}/`}>{item.display_name || item.product_name}</a></h3>{item.display_name && <small class="admin-subline" style="margin-bottom:4px;">{item.product_name}</small>}<p>{serviceAddress(item)}</p><div class="ws-service-resources"><span>{c.services.specsLabel}</span><strong>{item.cpu} · {item.ram} · {item.disk}</strong></div><div class="service-state-actions"><small>{c.services.expiresLabel}&nbsp;{money(item.expires_at)}</small>{['vps', 'game', 'web'].includes(item.panel_type) && item.is_demo !== 1 && item.status === 'active' && item.expires_at > Date.now() && <a class="ws-secondary" href={serviceNeedsInfrastructure(item) ? `/customer/services/${item.id}/` : servicePanelHref(item)}>{serviceNeedsInfrastructure(item) ? c.overview.trackVpsSetup : c.common.openPanel}</a>}</div></article>)}</div> : <div class="ws-table-wrap customer-service-table-wrap"><table class="ws-table customer-service-table"><thead><tr><th>{c.services.colService}</th><th>{c.services.colRegion}</th><th>{c.services.colSpecs}</th><th>{c.services.colAddress}</th><th>{c.services.colExpires}</th><th>{c.services.colStatus}</th></tr></thead><tbody>{visibleServices.map((service) => <tr><th scope="row"><a class="ticket-subject" href={`/customer/services/${service.id}/`}>{service.display_name || service.product_name}{service.display_name && <small class="admin-subline">{service.product_name}</small>}</a></th><td data-label={c.services.colRegion}>{service.location}</td><td data-label={c.services.colSpecs}>{service.cpu} · {service.ram} · {service.disk}</td><td data-label={c.services.colAddress}><span class="service-table-address">{serviceAddress(service)}</span>{!serviceNeedsInfrastructure(service) && ['vps', 'game', 'web'].includes(service.panel_type) && service.is_demo !== 1 && service.status === 'active' && service.expires_at > Date.now() ? <small class="admin-subline"><a class="ticket-subject" href={servicePanelHref(service)}>{c.common.openPanel}</a></small> : !serviceNeedsInfrastructure(service) && service.management_url && <small class="admin-subline"><a class="ticket-subject" href={service.management_url} target="_blank" rel="noreferrer">{c.common.openPanel}</a></small>}</td><td data-label={c.services.colExpires}>{money(service.expires_at)}</td><td data-label={c.services.colStatus}><span class:list={['ws-status', serviceTone(service)]}>{serviceLabel(service)}</span>{serviceNeedsInfrastructure(service) && ['vps', 'game', 'web'].includes(service.panel_type) && service.is_demo !== 1 && service.status === 'active' && service.expires_at > Date.now() && <small class="admin-subline"><a class="ticket-subject" href={`/customer/services/${service.id}/`}>{c.overview.trackVpsSetup}</a></small>}</td></tr>)}</tbody></table></div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="server" title={services.length ? c.services.emptyFilteredTitle : c.services.emptyTitle} description={services.length ? c.services.emptyFilteredDesc : c.services.emptyDesc}>
+        <a slot="actions" class="ws-secondary" href={services.length ? '/customer/services/' : '/customer/order/'}>{services.length ? c.services.viewAllServices : c.services.explorePlans} <Icon name="arrow-right" /></a>
+      </EmptyState>}</section>}
+
+{section.startsWith('dich-vu/') && service && <section class="ws-card client-service-detail"><a class="ticket-back" href="/customer/services/"><Icon name="arrow-right" /> {c.services.backToList}</a><div class="ws-card-head service-detail-head"><div><span class="client-kicker">{serviceTypeLabel(service)} · {service.location}</span><h2>{service.product_name}</h2><p>{c.services.orderPrefix}{' '}{service.order_id.slice(0, 8).toUpperCase()}{' · '}{c.services.createdPrefix}{' '}{money(service.created_at)}</p></div><span class:list={['ws-status', serviceTone(service)]}>{serviceState}</span></div>{service.is_demo === 1 && <div class="client-alert service-state-panel">{c.services.demoNotice}</div>}{service.is_demo !== 1 && ['vps', 'game', 'web'].includes(service.panel_type) && service.status === 'active' && !serviceIsExpired && <div class="service-state-actions"><a class="ws-primary" href={servicePanelHref(service)}>{serviceNeedsInfrastructure(service) ? c.services.viewProvisionStatus : c.services.openControlPanel} <Icon name="arrow-right" /></a></div>}{service.is_demo !== 1 && serviceNeedsInfrastructure(service) && <div class="client-alert service-state-panel" role="status"><div><strong>{c.services.vmUnlinkedTitle}</strong><p>{c.services.vmUnlinkedDesc}</p></div><div class="service-state-actions"><a class="ws-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.services.createSupportTicket}</a></div></div>}{service.is_demo !== 1 && serviceIsExpired && <div class="client-alert error service-state-panel" role="alert"><div><strong>{c.services.expiredTitle}</strong><p>{c.services.expiredDesc}</p></div></div>}{service.is_demo !== 1 && service.status === 'pending' && <div class="client-alert service-state-panel" role="status"><div><strong>{c.services.pendingTitle}</strong><p>{c.services.pendingDesc}</p>{service.status_note && <p>{c.services.notePrefix} {service.status_note}</p>}</div></div>}{service.is_demo !== 1 && service.status === 'provisioning' && <div class="client-alert service-state-panel" role="status"><div><strong>{c.services.provisioningTitle}</strong><p>{c.services.provisioningDesc}</p>{service.status_note && <p>{c.services.progressPrefix} {service.status_note}</p>}</div></div>}{service.is_demo !== 1 && service.status === 'failed' && <div class="client-alert error service-state-panel" role="alert"><div><strong>{c.services.failedTitle}</strong><p>{c.services.failedDesc}</p>{service.status_note && <p>{c.services.detailPrefix} {service.status_note}</p>}</div><div class="service-state-actions"><a class="ws-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.services.createSupportTicket}</a></div></div>}{service.is_demo !== 1 && service.status === 'suspended' && <div class="client-alert service-state-panel" role="status"><div><strong>{c.services.suspendedTitle}</strong><p>{serviceUnpaidInvoice ? serviceUnpaidInvoice.payment_status === 'pending' ? c.services.suspendedPendingPay : c.services.suspendedUnpaid : c.services.suspendedOther}</p></div><div class="service-state-actions">{serviceUnpaidInvoice && <a class="ws-secondary" href={`/customer/invoices/${serviceUnpaidInvoice.id}/`}>{c.common.openInvoice}</a>}<a class="ws-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.services.askAboutService}</a></div></div>}{service.is_demo !== 1 && service.status === 'terminated' && <div class="client-alert service-state-panel" role="status"><div><strong>{c.services.terminatedTitle}</strong><p>{c.services.terminatedDesc}</p></div><div class="service-state-actions"><a class="ws-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.common.supportLink}</a><a class="ws-primary" href="/customer/order/">{c.services.chooseAnotherService}</a></div></div>}<div class="service-detail-grid"><section><span class="client-kicker">{serviceNeedsInfrastructure(service) ? c.services.configurationKicker : c.services.resourcesKicker}</span><dl><div><dt>CPU</dt><dd>{service.cpu}</dd></div><div><dt>RAM</dt><dd>{service.ram}</dd></div><div><dt>{c.services.storageLabel}</dt><dd>{service.disk}</dd></div>{service.selected_os && <div><dt>{c.services.osLabel}</dt><dd>{service.selected_os}</dd></div>}<div><dt>{c.services.expiryDateLabel}</dt><dd>{money(service.expires_at)}</dd></div></dl></section>{(() => {
+  const infraNetwork = getInfraNetworkConfig();
+  const conn = service ? resolveServiceConnectionView(service, infraNetwork) : null;
+  return (
+    <section><span class="client-kicker">{c.services.connectionKicker}</span>{serviceNeedsInfrastructure(service) ? <p class="service-detail-note">{c.services.connectionPendingNote}</p> : service.is_demo === 1 ? <p class="service-detail-note">{c.services.demoConnectionNote}</p> : conn && (conn.connectHost || service.ip_address || service.hostname) ? <div class="service-copy-stack">{conn.isNat && conn.natPublicHost ? <CopyValue label={c.services.natPublicHostLabel} value={conn.natPublicHost} note={infraNetwork.natPortNote || `${c.services.natSshPortPrefix} ${conn.sshPort}`} /> : null}{conn.natPortRange ? <CopyValue label={lang === 'en' ? 'Forwarded NAT Ports' : 'Dải port NAT được cấp'} value={conn.natPortRange} note={lang === 'en' ? `SSH Port: ${conn.sshPort} · Internal IP: ${conn.internalIp || 'VPS'}` : `Port SSH: ${conn.sshPort} · IP nội bộ: ${conn.internalIp || 'VPS'}`} /> : null}{service.ip_address ? <CopyValue label={conn.hasSeparateNat ? c.services.lanIpLabel : conn.isNat ? c.services.natIpLabel : c.services.ipLabel} value={service.ip_address} /> : <dl><div><dt>{c.services.ipLabel}</dt><dd>{c.services.notAssigned}</dd></div></dl>}{service.hostname ? <CopyValue label={c.services.hostnameLabel} value={service.hostname} /> : <dl><div><dt>{c.services.hostnameLabel}</dt><dd>{c.services.notAssigned}</dd></div></dl>}</div> : <p class="service-detail-note">{c.services.connectionPendingNote}</p>}{service.is_demo !== 1 && !serviceNeedsInfrastructure(service) && conn?.panelUrl && <a class="ws-primary service-panel-link" href={conn.panelUrl} target="_blank" rel="noreferrer">{c.services.openPanelServer} <Icon name="arrow-right" /></a>}{service.is_demo !== 1 && service.panel_type === 'web' && service.hosting_username && <div class="service-copy-stack"><CopyValue label={c.services.daUsernameLabel} value={service.hosting_username} note={c.services.daUsernameNote} /></div>}{service.is_demo !== 1 && !serviceNeedsInfrastructure(service) && service.kind === 'vps' && conn?.connectHost && (service.ssh_username ? <div class="service-copy-stack"><CopyValue label={c.services.sshCmdLabel} value={`ssh ${conn.sshPort !== 22 ? `-p ${conn.sshPort} ` : ''}${service.ssh_username}@${conn.connectHost}`} note={c.services.sshCmdNote} /></div> : <p class="service-detail-note">{c.services.sshPendingNote}</p>)}</section>
+  );
+})()}</div>{shopError === 'payment-unavailable' && <p class="client-alert error" role="alert">{c.services.paymentUnavailable}</p>}
+{shopError === 'renewal' && <p class="client-alert error" role="alert">{c.services.renewalErr}</p>}
+{shopError === 'renewal-payment-pending' && <p class="client-alert error" role="alert">{c.services.renewalPendingErr}</p>}
+{Astro.url.searchParams.has('renew') && <p class="client-alert success" role="status">{c.services.renewalUpdated}</p>}
+{savedState === 'reinstall' && <p class="client-alert success" role="status">{c.services.reinstallSaved}</p>}
+{shopError === 'reinstall' && <p class="client-alert error" role="alert">{serviceErrorDetail || c.services.reinstallErrFallback}</p>}
+{service.is_demo === 1 ? <p class="service-detail-note">{c.services.demoNoRenewal}</p> : serviceNeedsInfrastructure(service) ? null : service.status === 'active' ? <>
+  <div class="service-renewal service-renewal-pro">
+    <div>
+      <span class="client-kicker"><Icon name="renew" /> {c.services.renewalKicker}</span>
+      <h3>{service.auto_renew === 0 ? c.services.autoRenewOff : c.services.autoRenewOn}</h3>
+      <p>{service.expires_at <= Date.now() ? c.services.expiredRenewDesc : c.services.activeRenewDesc}</p>
+    </div>
+    <div class="service-renewal-forms">
+      <form class="service-manual-renew-form" action={`/customer/services/${service.id}/`} method="post">
+        <input type="hidden" name="intent" value="renew-now" />
+        <label class="visually-hidden" for="manual-renew-months">{c.services.selectRenewTerm}</label>
+        <select id="manual-renew-months" name="term_months">
+          <option value="1" selected={service.term_months === 1}>{c.services.renewPlus}{termDuration(1)}</option>
+          <option value="3" selected={service.term_months === 3}>{c.services.renewPlus}{termDuration(3)}</option>
+          <option value="6" selected={service.term_months === 6}>{c.services.renewPlus}{termDuration(6)}</option>
+          <option value="12" selected={service.term_months === 12}>{c.services.renewPlus}{termDuration(12)}</option>
+        </select>
+        <button class="ws-primary" type="submit" disabled={!checkoutAvailable}>
+          <Icon name="renew" /> {checkoutAvailable ? c.services.createRenewInvoice : c.services.paymentNotConfigured}
+        </button>
+      </form>
+      <form action={`/customer/services/${service.id}/`} method="post">
+        <input type="hidden" name="auto_renew" value={service.auto_renew === 0 ? '1' : '0'} />
+        <button class="ws-secondary" type="submit">{service.auto_renew === 0 ? c.services.enableAutoRenew : c.services.disableAutoRenew}</button>
+      </form>
+    </div>
+  </div>
+{!serviceIsExpired && !serviceNeedsInfrastructure(service) && upgradeOptions.length > 0 && (
+    <section class="service-upgrade-box" aria-label={c.services.upgradeAria}>
+      <div class="service-upgrade-head">
+        <img src="/assets/upgrade-scale.svg" alt="" width="72" height="44" />
+        <div>
+          <h3><Icon name="upgrade" /> {c.services.upgradeTitle}</h3>
+          <p>{c.services.upgradeDescPrefix} ({money(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>
+        </div>
+      </div>
+      {shopError === 'upgrade' && <p class="client-alert error" role="alert">{serviceErrorDetail || c.services.upgradeErrFallback}</p>}
+      <form class="service-upgrade-form" action={`/customer/services/${service.id}/`} method="post">
+        <input type="hidden" name="intent" value="upgrade-plan" />
+        <label>
+          {c.services.selectTargetPlan}
+          <select name="target_product_id" required>
+            {upgradeOptions.map((opt) => (
+              <option value={opt.productId}>
+                {opt.name} ({opt.cpu} · {opt.ram} · {opt.disk}) — {c.services.prorateNow} {currency(opt.proratedAmount)} · {c.services.nextCycle} {currency(opt.monthlyPrice)}{c.common.perMonth}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button class="ws-primary" type="submit"><Icon name="upgrade" /> {c.services.createUpgradeInvoice}</button>
+      </form>
+    </section>
+  )}
+  {service.kind === 'vps' && service.status === 'active' && !serviceIsExpired && (
+    <section class="service-reinstall-box">
+      <div class="ws-card-head">
+        <div>
+          <h3><Icon name="os-linux" /> {c.services.reinstallTitle}</h3>
+          <p>{c.services.reinstallSubPrefix}{' '}<strong>{service.selected_os ?? c.common.defaultOs}</strong>.</p>
+        </div>
+      </div>
+      <form class="service-reinstall-form" action={`/customer/services/${service.id}/`} method="post">
+        <input type="hidden" name="intent" value="reinstall-os" />
+        <div class="gateway-grid-2">
+          <label>
+            {c.services.targetOsLabel}
+            <select name="target_os" required>
+              {Array.from(new Set([...(service.selected_os ? [service.selected_os] : []), ...VPS_OS_OPTIONS])).map((osItem) => (
+                <option value={osItem} selected={service.selected_os === osItem}>{osItem}</option>
+              ))}
+            </select>
+          </label>
+          {sshKeys.length > 0 && (
+            <label>
+              {c.services.pickFromSshVault}
+              <select data-reinstall-ssh-pick>
+                <option value="">{c.services.keepCurrentSsh}</option>
+                {sshKeys.map((k) => <option value={k.public_key} title={k.fingerprint}>{k.label} ({k.fingerprint.slice(0, 18)}…)</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+        <label>
+          <span><Icon name="terminal" /> {c.services.newSshKeyLabel}</span>
+          <textarea name="ssh_public_key" rows="2" maxlength="16384" spellcheck="false" placeholder={c.services.newSshKeyPlaceholder} data-reinstall-ssh-input></textarea>
+        </label>
+        <div class="client-form-foot">
+          <small>{c.services.reinstallNote}{' '}<a class="ticket-subject" href={`/customer/support/new/?service=${service.id}`}>{c.services.reinstallSupportLink}</a></small>
+          <button class="ws-secondary" type="submit"><Icon name="key" /> {c.services.reinstallBtn}</button>
+        </div>
+      </form>
+    </section>
+  )}
+</> : <p class="service-detail-note">{c.services.renewalActiveOnly}</p>}<div class="ws-card-head related-invoices-head"><div><h3>{c.services.serviceInvoicesTitle}</h3><p>{c.services.serviceInvoicesSub}</p></div><a href="/customer/invoices/">{c.services.allInvoices} <Icon name="arrow-right" /></a></div>{serviceInvoices.length ? <div class="ws-table-wrap"><table class="ws-table service-invoice-table"><thead><tr><th>{c.services.colInvoice}</th><th>{c.services.colTerm}</th><th>{c.services.colDue}</th><th>{c.services.colStatus}</th><th>{c.services.colAmount}</th></tr></thead><tbody>{serviceInvoices.map((item) => <tr><th scope="row"><a class="ticket-subject" href={`/customer/invoices/${item.id}/`}>{item.number}</a></th><td data-label={c.services.colTerm}>{termDuration(item.term_months)}</td><td data-label={c.services.colDue}>{money(item.due_at)}</td><td data-label={c.services.colStatus}><span class:list={['ws-status', invoiceTone(item)]}>{invoiceStatusLabel(item)}</span>{invoiceNeedsProvisionedVpsPayment(item) && <small class="invoice-state-note">{c.invoices.waitingForVpsPayment}</small>}</td><td data-label={c.services.colAmount}>{currency(item.amount)}</td></tr>)}</tbody></table></div> : <p class="service-detail-note">{c.services.noServiceInvoices}</p>}{!serviceNeedsInfrastructure(service) && <div class="service-help-link"><span>{c.services.needHelpServer}</span><a class="ws-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.services.sendRequest} <Icon name="arrow-right" /></a></div>}</section>}
+
+{section === 'mua-server' && <>
+  {shopError === 'unavailable' && <p class="client-alert error" role="alert">{c.order.errUnavailable}</p>}
+  {shopError === 'game-unavailable' && <p class="client-alert error" role="alert">{c.order.gameUnavailableDesc}</p>}
+  {shopError === 'wallet-balance' && <div class="client-alert error client-alert-actions" role="alert"><p>{c.order.errWalletBalance}</p><a class="ws-secondary" href="/customer/wallet/">{c.order.walletTopupLink} <Icon name="arrow-right" /></a></div>}
+  {shopError === 'checkout-conflict' && <p class="client-alert error" role="alert">{c.order.errConflict}</p>}
+  {shopError === 'payment-unavailable' && <p class="client-alert error" role="alert">{c.order.errPaymentUnavailable}</p>}
+  {shopError === 'ssh-key' && <p class="client-alert error" role="alert">{c.order.errSshKey}</p>}
+  {shopError === 'coupon' && <p class="client-alert error" role="alert">{c.order.errCoupon}</p>}
+  <ol class="zy-checkout-steps" aria-label={c.order.stepsAria}>
+    <li class="is-active"><span>1</span><strong>{c.order.step1}</strong></li>
+    <li><span>2</span><strong>{c.order.step2}</strong></li>
+    <li><span>3</span><strong>{c.order.step3}</strong></li>
+  </ol>
+  <nav class="zy-kind-grid" aria-label={c.order.kindAria}>
+    <a data-tab-kind="hosting" aria-pressed={planType === 'hosting' ? 'true' : 'false'} class:list={['zy-kind-card', { active: planType === 'hosting' }]} href="#hosting">
+      <span class="zy-kind-icon"><Icon name="docker" /></span>
+      <span class="zy-kind-copy"><strong>{c.order.hostingCardTitle}</strong><small>{c.order.hostingCardDesc}</small></span>
+    </a>
+    <a data-tab-kind="vps" aria-pressed={planType === 'vps' ? 'true' : 'false'} class:list={['zy-kind-card', { active: planType === 'vps' }]} href="#vps">
+      <span class="zy-kind-icon"><Icon name="cloud" /></span>
+      <span class="zy-kind-copy"><strong>{c.order.vpsCardTitle}</strong><small>{c.order.vpsCardDesc}</small></span>
+    </a>
+    <a data-tab-kind="game" aria-pressed={planType === 'game' ? 'true' : 'false'} class:list={['zy-kind-card', { active: planType === 'game' }]} href="#game">
+      <span class="zy-kind-icon"><Icon name="gamepad" /></span>
+      <span class="zy-kind-copy"><strong>{c.order.gameCardTitle}</strong><small>{gameUnavailable ? c.order.gamePausedShort : c.order.gameCardDesc}</small></span>
+    </a>
+  </nav>
+  <div class:list={['client-order-layout', { 'client-order-layout-empty': plansForType.length === 0 }]}><div class="zy-order-left"><section class:list={['ws-card', 'zy-catalog-card', { 'client-order-empty-card': plansForType.length === 0 }]}>
+    <div class="ws-card-head">
+      <div>
+        <h2>{planType === 'vps' ? c.order.vpsHeaderTitle : planType === 'game' ? c.order.gameHeaderTitle : c.order.hostingHeaderTitle}</h2>
+        <p>{planType === 'vps' ? c.order.vpsHeaderSub : planType === 'game' ? (gameUnavailable ? c.order.gamePausedShort : c.order.gameHeaderSub) : c.order.hostingHeaderSub}</p>
+      </div>
+      <div class="zy-catalog-tools">
+        {catalog.length > 0 && (!['hosting', 'game', 'vps'].includes(requestedPlanType) || Astro.url.searchParams.get('compare') === '1') && <a class="ws-secondary" href="#bang-so-sanh-goi"><Icon name="compare" /> {c.order.compareBtn}</a>}
+        {plansForType.length > 0 && <span class="ws-count">{plansForType.length}{' '}{plansForType.length === 1 ? c.order.configsCountOne : c.order.configsCountSuffix}</span>}
+      </div>
+    </div>
+    {plansForType.length && currentPlan ? <form class="client-plan-picker" action="/customer/order/" method="get"><input type="hidden" name="type" value={planType} />
+      {plansForType.length > 1 && (
+        <div class="zy-plan-toolbar" role="region" aria-label={c.order.filterAria}>
+          <input type="search" placeholder={c.order.searchPlaceholder} data-order-plan-search aria-label={c.order.searchAria} />
+          <select data-order-plan-location aria-label={c.order.regionAria}>
+            <option value="all">{c.order.allRegions} ({typeLocations.length})</option>
+            {typeLocations.map((loc) => <option value={loc}>{loc}</option>)}
+          </select>
+          <select data-order-plan-sort aria-label={c.order.sortAria}>
+            <option value="default">{c.order.sortDefault}</option>
+            <option value="price-asc">{c.order.sortAsc}</option>
+            <option value="price-desc">{c.order.sortDesc}</option>
+          </select>
+        </div>
+      )}
+      {orderPlanGroups.map((grp) => (
+        <div class="zy-plan-table" style="margin-bottom: 12px;">
+          {grp.title && (
+            <div class="zy-group-head">
+              <h3>{grp.title}</h3>
+              {grp.subtitle && <p>{grp.subtitle}</p>}
+            </div>
+          )}
+          <div class="zy-plan-head" aria-hidden="true"><span>{c.order.colPlan}</span><span>CPU</span><span>RAM</span><span>Disk</span><span>{c.order.colNetwork}</span><span>{c.order.colPrice}</span></div>
+          {grp.items.map(({ plan, index }) => (
+            <label class:list={['client-plan-option', 'zy-plan-row', { selected: activePlanId === plan.id }]} data-plan-option data-plan-index={String(index)} data-plan-id={plan.id} data-plan-name={plan.name} data-plan-use={localizeCatalogUseCase(plan.use_case, lang)} data-plan-cpu={plan.cpu} data-plan-ram={plan.ram} data-plan-disk={plan.disk} data-plan-os={defaultOsLabel(plan)} data-plan-os-label={runtimeDisplayLabel(defaultOsLabel(plan))} data-plan-price={String(plan.monthly_price ?? 0)} data-plan-setup-fee={String(plan.setup_fee ?? 0)} data-plan-preorder={String(plan.is_preorder ?? 0)} data-plan-preorder-days={String(plan.preorder_days ?? 7)} data-plan-ram-type={plan.ram_type || 'DDR4 ECC'} data-plan-network={plan.network_spec || '1 Gbps Shared'} data-plan-locations={JSON.stringify(plan.locations)} data-plan-search={`${plan.name} ${plan.cpu} ${plan.ram} ${plan.disk} ${plan.cpu_group ?? ''} ${plan.network_spec ?? ''} ${plan.use_case} ${plan.locations.join(' ')}`.toLocaleLowerCase(lang)} data-plan-databases={plan.ptero_databases} data-plan-allocations={plan.ptero_allocations} data-plan-backups={plan.ptero_backups}>
+              <span class="zy-plan-main"><input type="radio" name="plan" value={plan.id} checked={activePlanId === plan.id} /><span class="client-plan-copy"><strong>{plan.name}{plan.is_preorder === 1 && <span class="zy-badge-preorder">{c.order.preorderBadge}</span>}</strong><small>{plan.locations.join(', ')}</small></span></span>
+              <span class="client-plan-spec"><small>CPU</small><strong>{plan.cpu}</strong></span>
+              <span class="client-plan-spec"><small>RAM</small><strong>{plan.ram}</strong></span>
+              <span class="client-plan-spec"><small>Disk</small><strong>{plan.disk}</strong></span>
+              <span class="client-plan-spec"><small>{c.order.colNetwork}</small><strong>{plan.network_spec || '1 Gbps Shared'}</strong></span>
+              <span class="client-plan-price">{plan.monthly_price ? `${currency(plan.monthly_price)}${c.common.perMonth}` : c.common.contact}</span>
+            </label>
+          ))}
+        </div>
+      ))}
+      <p class="client-alert" data-order-plan-empty hidden>{c.order.filterEmpty}</p>
+      <div class="zy-selected-specs">
+        <div><span>{c.order.ramType}</span><strong data-plan-spec-ram-type>{currentPlan.ram_type || 'DDR4 ECC'}</strong></div>
+        <div><span>{planType === 'hosting' ? c.order.runtimeLabel : planType === 'game' ? c.order.serverSoftwareLabel : c.order.osRuntimeLabel}</span><strong data-plan-spec-os>{runtimeDisplayLabel(defaultOsLabel(currentPlan))}</strong></div>
+      </div>
+      <div class="zy-preorder-banner" data-plan-preorder-banner hidden={currentPlan.is_preorder !== 1}>
+        <Icon name="info" />
+        <span>{c.order.preorderBannerPrefix} <strong data-plan-preorder-days>{currentPlan.preorder_days || 7}</strong> {c.order.preorderBannerSuffix}</span>
+      </div>
+      <div class="client-cycle"><label for="billing-cycle">{c.order.billingCycle}</label><UiSelect id="billing-cycle" name="term" value={cycle} options={[{ value: '1', label: c.order.term1 }, { value: '3', label: c.order.term3 }, { value: '6', label: c.order.term6 }, { value: '12', label: c.order.term12 }]} /><noscript><button class="ws-secondary" type="submit">{c.order.viewSpecsBtn} <Icon name="arrow-right" /></button></noscript></div>
+    </form>
+    : <div class="client-empty compact"><strong>{gameUnavailable && planType === 'game' ? c.order.gameUnavailableTitle : `${c.order.emptyPlansPrefix} ${planType === 'vps' ? 'Cloud VPS' : planType === 'game' ? 'Game Server' : c.order.hostingCardTitle} ${c.order.emptyPlansSuffix}`}</strong><p>{gameUnavailable && planType === 'game' ? c.order.gameUnavailableDesc : c.order.emptyPlansDesc}</p>{planType !== 'game' && <details class="client-service-guide"><summary>{c.order.guideSummary}</summary><div><p><strong>{c.order.hostingCardTitle}:</strong> {c.order.guideHosting}</p><p><strong>Cloud VPS:</strong> {c.order.guideVps}</p></div></details>}<div class="client-empty-actions">{otherPlans.length > 0 && <a class="ws-secondary" href={`?type=${otherPlanType}&term=${cycle}`}>{`${c.order.viewOtherPrefix} ${otherPlanTitle}`} <Icon name="arrow-right" /></a>}<a class="ws-secondary" href="/customer/support/new/">{c.services.createSupportTicket} <Icon name="arrow-right" /></a></div></div>}
+    {(() => {
+      const customCfg = getCustomPlanPricing()[planType === 'vps' || planType === 'game' ? planType : 'hosting'];
+      if (!customCfg.enabled || plansForType.length === 0 || !currentPlan) return null;
+      const initPrice = Math.max(customCfg.roundTo, Math.round((customCfg.basePrice + customCfg.cpuMin * customCfg.cpuPrice + customCfg.ramMin * customCfg.ramPrice + customCfg.diskMin * customCfg.diskPrice) / customCfg.roundTo) * customCfg.roundTo);
+      return (
+        <details class="zy-custom-builder" data-custom-builder data-custom-kind={planType} data-custom-cfg={JSON.stringify(customCfg)}>
+          <summary>
+            <span class="zy-custom-title"><strong>Tự chọn cấu hình</strong><small>Giá tính theo CPU, RAM và Disk</small></span>
+            <strong class="zy-custom-price" data-custom-preview-price>{currency(initPrice)}{c.common.perMonth}</strong>
+          </summary>
+          <div class="zy-custom-controls">
+            <label style="display:grid;gap:4px;">
+              <span style="display:flex;justify-content:space-between;font-size:13px;"><span>CPU</span><strong data-custom-cpu-val>{customCfg.cpuMin} vCPU</strong></span>
+              <input type="range" min={customCfg.cpuMin} max={customCfg.cpuMax} step={customCfg.cpuStep} value={customCfg.cpuMin} data-custom-slider="cpu" />
+            </label>
+            <label style="display:grid;gap:4px;">
+              <span style="display:flex;justify-content:space-between;font-size:13px;"><span>RAM</span><strong data-custom-ram-val>{customCfg.ramMin} GB</strong></span>
+              <input type="range" min={customCfg.ramMin} max={customCfg.ramMax} step={customCfg.ramStep} value={customCfg.ramMin} data-custom-slider="ram" />
+            </label>
+            <label style="display:grid;gap:4px;">
+              <span style="display:flex;justify-content:space-between;font-size:13px;"><span>Disk NVMe</span><strong data-custom-disk-val>{customCfg.diskMin} GB</strong></span>
+              <input type="range" min={customCfg.diskMin} max={customCfg.diskMax} step={customCfg.diskStep} value={customCfg.diskMin} data-custom-slider="disk" />
+            </label>
+          </div>
+        </details>
+      );
+    })()}
+  </section>
+  {catalog.length > 0 && (!['hosting', 'game', 'vps'].includes(requestedPlanType) || Astro.url.searchParams.get('compare') === '1') && (<section class="ws-card client-compare-card" id="bang-so-sanh-goi" data-client-compare data-default-kind="all" data-plan-unit={c.order.planCountUnit} data-lang={lang}>
+      <div class="ws-card-head">
+        <div>
+          <h2><Icon name="compare" /> {c.order.compareAllTitle}</h2>
+          <p>{c.order.compareAllSub}</p>
+        </div>
+        <span class="ws-count" data-client-compare-count>{catalog.length}{' '}{c.order.planCountUnit}</span>
+      </div>
+      <div class="client-compare-tools">
+        <div class="client-filter-tabs" role="group" aria-label={c.order.filterKindAria}>
+          <button type="button" class="active" data-compare-kind="all" aria-pressed="true">{c.common.all} ({catalog.length})</button>
+          <button type="button" data-compare-kind="vps" aria-pressed="false">Cloud VPS</button>
+          <button type="button" data-compare-kind="hosting" aria-pressed="false">{c.order.hostingCardTitle}</button>
+          <button type="button" data-compare-kind="game" aria-pressed="false">Game Server</button>
+        </div>
+        <div class="zy-plan-toolbar">
+          <input type="search" placeholder={c.order.compareSearchPlaceholder} data-client-compare-search aria-label={c.order.compareSearchAria} />
+          <select data-client-compare-location aria-label={c.order.compareLocAria}>
+            <option value="all">{c.order.allRegions} ({allCompareLocations.length})</option>
+            {allCompareLocations.map((loc) => <option value={loc}>{loc}</option>)}
+          </select>
+          <select data-client-compare-sort aria-label={c.order.compareSortAria}>
+            <option value="default">{c.order.sortDefault}</option>
+            <option value="price-asc">{c.order.sortAsc}</option>
+            <option value="price-desc">{c.order.sortDesc}</option>
+          </select>
+        </div>
+      </div>
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{c.order.colServicePlan}</th>
+              <th>{c.order.colSpecs}</th>
+              <th>{c.order.colRegion}</th>
+              <th>{c.order.colMonthlyPrice}</th>
+              <th>{c.order.colAction}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {catalog.map((plan, index) => {
+              const rowKind = plan.panel_type === 'game' ? 'game' : plan.kind === 'vps' ? 'vps' : 'hosting';
+              const sameTab = rowKind === planType;
+              return (
+                <tr
+                  data-client-compare-row
+                  data-index={String(index)}
+                  data-kind={rowKind}
+                  data-price={String(plan.monthly_price ?? 0)}
+                  data-locations={JSON.stringify(plan.locations)}
+                  data-search={`${plan.name} ${plan.cpu} ${plan.ram} ${plan.disk} ${plan.use_case} ${plan.locations.join(' ')}`.toLocaleLowerCase(lang)}
+                >
+                  <td>
+                    <div class="zy-compare-name">
+                      <strong>{plan.name}</strong>
+                      <span class="ws-status">{rowKind === 'vps' ? 'Cloud VPS' : rowKind === 'game' ? 'Game Server' : c.order.hostingCardTitle}</span>
+                    </div>
+                    <small class="admin-subline">{localizeCatalogUseCase(plan.use_case, lang)}</small>
+                  </td>
+                  <td data-label={c.order.colSpecs}>
+                    <strong>{plan.cpu} · {plan.ram}</strong>
+                    <small class="admin-subline">{plan.disk}</small>
+                  </td>
+                  <td data-label={c.order.colRegion}><small>{plan.locations.join(', ')}</small></td>
+                  <td class="zy-compare-price" data-label={c.order.colMonthlyPrice}><strong>{plan.monthly_price ? currency(plan.monthly_price) : c.common.contact}</strong></td>
+                  <td data-label={c.order.colAction}>
+                    {sameTab ? (
+                      <button type="button" class="ws-secondary zy-compare-action" data-pick-plan={plan.id}>{c.order.pickPlan}</button>
+                    ) : (
+                      <a class="ws-secondary zy-compare-action" href={`/customer/order/?type=${rowKind}&plan=${plan.id}&term=${cycle}`}>{c.order.viewAndOrder}</a>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p class="client-alert" data-client-compare-empty hidden>{c.order.compareEmpty}</p>
+    </section>
+  )}
+  <section class="ws-card zy-sla-card" aria-label={c.order.slaAria}>
+    <div class="zy-sla-grid">
+      <div class="zy-sla-item">
+        <Icon name="check" />
+        <div>
+          <strong>{c.order.sla1Title}</strong>
+          <small>{c.order.sla1Desc}</small>
+        </div>
+      </div>
+      <div class="zy-sla-item">
+        <Icon name="activity" />
+        <div>
+          <strong>{c.order.sla2Title}</strong>
+          <small>{c.order.sla2Desc}</small>
+        </div>
+      </div>
+      <div class="zy-sla-item">
+        <Icon name="support" />
+        <div>
+          <strong>{c.order.sla3Title}</strong>
+          <small>{c.order.sla3Desc}</small>
+        </div>
+      </div>
+    </div>
+  </section>
+  </div>{plansForType.length > 0 && currentPlan && (() => { const initialTermCalc = calculateTermCharge(currentPlan.monthly_price ?? 0, Number(cycle)); const initialSetupFee = Math.max(0, Number(currentPlan.setup_fee ?? 0) || 0); const initialTotal = initialTermCalc.finalSubtotal + initialSetupFee; const initialIsPreorder = currentPlan.is_preorder === 1; const walletBal = account.balance ?? 0; const canPayWallet = walletBal >= initialTotal && initialTotal > 0; return (<aside class="ws-card client-order-summary zy-summary-card" data-order-summary data-number-locale={dateLocale} data-i18n={JSON.stringify({ walletEnoughPrefix: c.order.walletEnoughPrefix, walletShortPrefix: c.order.walletShortPrefix, walletTopupLink: c.order.walletTopupLink, submitPreorder: c.order.submitPreorder, submitOrder: c.order.submitOrder, submitWallet: c.order.submitWallet, enterCoupon: c.order.enterCoupon, invalidCoupon: c.order.invalidCoupon, couponCodePrefix: c.order.couponCodePrefix, couponAppliedPrefix: c.order.couponAppliedPrefix, couponDiscountPrefix: c.order.couponDiscountPrefix, termDiscountPrefix: c.order.termDiscountPrefix, summaryPreorder: c.order.summaryPreorder, summaryService: c.order.summaryService, onceSuffix: c.order.onceSuffix, freeSetup: c.order.freeSetup, off: c.common.off, month: c.common.month, months: c.common.months, forPrefix: c.order.forPrefix, plusSetup: c.order.plusSetup, everyPrefix: c.order.everyPrefix })}><div class="zy-summary-head"><span class="client-kicker" data-summary-kicker>{planType === 'vps' ? (initialIsPreorder ? c.order.summaryPreorderVps : 'Cloud VPS') : planType === 'game' ? 'Game Server' : c.order.hostingCardTitle}</span><span class="zy-summary-rate"><strong data-summary-price>{currency(currentPlan.monthly_price ?? 0)}</strong><small>{c.common.perMonth}</small></span></div><h2 data-summary-name>{currentPlan.name}</h2><p data-summary-use>{localizeCatalogUseCase(currentPlan.use_case, lang)}</p><details class="zy-summary-specs"><summary>{c.order.viewSpecsBtn}</summary><dl><div><dt>{c.order.locationLabel}</dt><dd data-summary-location>{requestedLocation && currentPlan.locations.includes(requestedLocation) ? requestedLocation : (currentPlan.locations[0] ?? c.order.notSelected)}</dd></div><div><dt>{planType === 'hosting' ? c.order.runtimeLabel : planType === 'game' ? c.order.serverSoftwareLabel : c.order.osLabel}</dt><dd data-summary-os>{runtimeDisplayLabel(defaultOsLabel(currentPlan))}</dd></div><div><dt>CPU</dt><dd data-summary-cpu>{currentPlan.cpu}</dd></div><div><dt>RAM</dt><dd data-summary-ram>{currentPlan.ram}</dd></div><div><dt>Disk</dt><dd data-summary-disk>{currentPlan.disk}</dd></div><div><dt>{c.order.networkLabel}</dt><dd data-summary-network>{currentPlan.network_spec || '1 Gbps Shared'}</dd></div>{planType === 'game' && <><div><dt>{c.order.databases}</dt><dd data-summary-databases>{currentPlan.ptero_databases || c.common.off}</dd></div><div><dt>{c.order.allocations}</dt><dd data-summary-allocations>{currentPlan.ptero_allocations || c.common.off}</dd></div><div><dt>{c.order.backups}</dt><dd data-summary-backups>{currentPlan.ptero_backups || c.common.off}</dd></div></>}<div><dt>{c.services.colTerm}</dt><dd data-summary-term>{termDuration(Number(cycle))}</dd></div><div><dt>{c.order.setupFeeLabel}</dt><dd data-summary-setup-dl>{initialSetupFee > 0 ? `${currency(initialSetupFee)} ${c.order.onceSuffix}` : c.order.freeSetup}</dd></div></dl></details><form class="client-checkout" action="/customer/order/" method="post"><input type="hidden" name="product_id" value={currentPlan.id} data-checkout-product /><input type="hidden" name="kind" value={planType} /><input type="hidden" name="custom_plan" value="0" data-checkout-custom-plan /><input type="hidden" name="custom_kind" value={planType} data-checkout-custom-kind /><input type="hidden" name="custom_cpu" value="1" data-checkout-custom-cpu /><input type="hidden" name="custom_ram" value="1" data-checkout-custom-ram /><input type="hidden" name="custom_disk" value="20" data-checkout-custom-disk /><input type="hidden" name="term_months" value={cycle} data-checkout-term /><input type="hidden" name="idempotency_key" value={checkoutKey} /><label for="product-location">{c.order.selectLocation}</label><select id="product-location" name="location" required data-checkout-location>{currentPlan.locations.map((location) => { const rem = currentPlan.location_remaining?.[location]; const out = typeof rem === 'number' && rem === 0; return <option value={location} selected={requestedLocation === location} disabled={out}>{location}{typeof rem === 'number' ? (out ? ` ${c.order.outOfStock}` : ` ${c.order.remainingPrefix} ${rem} ${c.order.remainingSuffix}`) : ''}</option>; })}</select>{planType === 'hosting' && <><label for="web-runtime-select">{c.order.runtimeFieldLabel}</label><select id="web-runtime-select" name="selected_os" data-checkout-os>{Array.from(new Set([...(currentPlan.provision_config?.dockerImage ? [currentPlan.provision_config.dockerImage] : []), ...WEB_RUNTIME_OPTIONS])).map((runtimeName) => <option value={runtimeName} selected={(requestedOs || defaultOsLabel(currentPlan)) === runtimeName}>{runtimeDisplayLabel(runtimeName)}</option>)}</select></>}{planType === 'vps' && <><label for="vps-os-select">{c.order.osLabel}</label><select id="vps-os-select" name="selected_os" data-checkout-os>{Array.from(new Set([...(currentPlan.provision_config?.os ? [currentPlan.provision_config.os] : []), ...VPS_OS_OPTIONS])).map((osName) => <option value={osName} selected={(requestedOs || defaultOsLabel(currentPlan)) === osName}>{osName}</option>)}</select><details class="zy-checkout-extra"><summary><Icon name="key" /> {c.order.sshPublicKeyLabel} <span>{c.common.optional}</span></summary><div class="ssh-key-input"><label for="vps-ssh-key">{c.order.sshPublicKeyLabel} <span>{c.common.optional}</span></label>{sshKeys.length > 0 && <div class="ssh-quick-picks" aria-label={c.order.sshQuickAria}><span class="ssh-quick-label">{c.order.sshQuickLabel}</span>{sshKeys.map((item) => <button type="button" class="ssh-quick-pick" data-fill-ssh={item.public_key} title={item.fingerprint}>{item.label}</button>)}</div>}<textarea id="vps-ssh-key" name="ssh_public_key" rows="2" maxlength="16384" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder={c.order.sshPlaceholder}></textarea><small>{c.order.sshHint}</small><label class="ssh-save-toggle"><input type="checkbox" name="save_ssh_key" value="1" data-save-ssh-toggle /><span>{c.order.saveSshCheckbox}</span></label><input type="text" name="ssh_key_label" maxlength="60" placeholder={c.order.sshNamePlaceholder} data-ssh-label hidden /></div></details></>}<details class="zy-checkout-extra" open={Boolean(requestedCoupon)}><summary><Icon name="coupon" /> {c.order.couponLabel} <span>{c.common.optional}</span></summary><div class="zy-coupon-box"><label for="checkout-coupon"><Icon name="coupon" /> {c.order.couponLabel} <span>{c.common.optional}</span></label><div class="zy-coupon-row"><input id="checkout-coupon" type="text" name="coupon_code" maxlength="32" autocomplete="off" spellcheck="false" value={requestedCoupon} placeholder={c.order.couponPlaceholder} data-coupon-input /><button class="ws-secondary" type="button" data-apply-coupon>{c.order.applyBtn}</button></div><small class="zy-coupon-feedback" data-coupon-feedback hidden></small></div></details><div class="zy-total-box"><div class="zy-discount-row" data-summary-term-discount-row hidden={initialTermCalc.termDiscount <= 0}><span data-summary-term-discount-label>{c.order.termDiscountPrefix} ({Math.round(initialTermCalc.rate * 100)}%)</span><strong data-summary-term-discount-amount>-{currency(initialTermCalc.termDiscount)}</strong></div><div class="zy-discount-row" data-summary-discount-row hidden><span data-summary-discount-label>{c.order.couponLabel}</span><strong data-summary-discount-amount>-0 ₫</strong></div><div class="zy-discount-row" data-summary-setup-row hidden={initialSetupFee === 0}><span>{c.order.setupRowLabel}</span><strong data-summary-setup-amount>{currency(initialSetupFee)}</strong></div><div class="zy-total-row"><div><strong>{c.order.totalLabel}</strong><small data-summary-total-label>{`${c.order.forPrefix} ${termDuration(Number(cycle))}${initialSetupFee > 0 ? c.order.plusSetup : ''}`}</small></div><strong class="zy-total-amount" data-summary-total>{currency(initialTotal)}</strong></div><div class="zy-repeat-row"><div><span>{c.order.repeatTitle}</span><small>{c.order.repeatSub}</small></div><div><strong data-summary-repeat-total>{currency(initialTermCalc.finalSubtotal)}</strong><small data-summary-repeat-term>{`${c.order.everyPrefix} ${termDuration(Number(cycle))}`}</small></div></div></div><div class="zy-wallet-checkout-box" data-wallet-checkout data-wallet-balance={String(walletBal)}><label class="zy-wallet-toggle"><input type="checkbox" name="pay_with_wallet" value="1" data-wallet-pay-toggle disabled={!canPayWallet} /><span><Icon name="wallet" /> {c.order.payWithWalletLabel} ({currency(walletBal)})</span></label><small class="zy-wallet-note" data-wallet-pay-note>{canPayWallet ? `${c.order.walletEnoughPrefix} ${currency(walletBal - initialTotal)}).` : <>{c.order.walletShortPrefix}{' '}{currency(Math.max(0, initialTotal - walletBal))} · <a href="/customer/wallet/">{c.order.walletTopupLink}</a></>}</small></div>{(checkoutAvailable || walletBal >= initialTotal) ? <button class="ws-primary zy-checkout-btn" type="submit" data-checkout-submit>{initialIsPreorder ? c.order.submitPreorder : c.order.submitOrder} <Icon name="arrow-right" /></button> : <p class="client-alert">{c.order.paymentNotReadyNote}</p>}</form><small>{c.order.cancelAnytimeNote}</small></aside>); })()}</div>{plansForType.length > 0 && currentPlan && <div class="zy-mobile-checkout" data-mobile-checkout><span data-mobile-total>{currency(currentPlan.monthly_price ?? 0)}</span><button class="ws-primary" type="button" data-mobile-checkout-submit>{c.order.submitOrder}</button></div>}
+  <script>
+    const picker = document.querySelector<HTMLFormElement>('.client-plan-picker');
+    const summary = document.querySelector<HTMLElement>('[data-order-summary]');
+    if (picker && summary) {
+      const cycleSelect = picker.querySelector<HTMLSelectElement>('#billing-cycle');
+      const options = picker.querySelectorAll<HTMLLabelElement>('[data-plan-option]');
+      const formatVnd = (amount: number) => new Intl.NumberFormat(summary.dataset.numberLocale || 'vi-VN').format(amount) + ' ₫';
+      const TERM_RATES: Record<number, number> = { 1: 0, 3: 0.05, 6: 0.10, 12: 0.15 };
+      const calcTermCharge = (monthly: number, months: number) => {
+        const gross = Math.max(0, Math.round(monthly) * Math.max(1, months));
+        const rate = TERM_RATES[months] ?? 0;
+        const termDiscount = Math.round(gross * rate);
+        return { gross, rate, termDiscount, finalSubtotal: Math.max(0, gross - termDiscount) };
+      };
+      const checkedLabelInit = picker.querySelector<HTMLInputElement>('input[name="plan"]:checked')?.closest<HTMLLabelElement>('[data-plan-option]');
+      const initialMonthly = Number(checkedLabelInit?.dataset.planPrice ?? '0');
+      let currentMonthly = initialMonthly;
+      let currentSetupFee = Math.max(0, Number(checkedLabelInit?.dataset.planSetupFee ?? '0') || 0);
+      let currentIsPreorder = checkedLabelInit?.dataset.planPreorder === '1';
+      let currentSubtotal = calcTermCharge(initialMonthly, Number(cycleSelect?.value ?? '1')).finalSubtotal;
+      let appliedCouponDiscount = 0;
+
+      const couponInput = summary.querySelector<HTMLInputElement>('[data-coupon-input]');
+      const applyCouponBtn = summary.querySelector<HTMLButtonElement>('[data-apply-coupon]');
+      const couponFeedback = summary.querySelector<HTMLElement>('[data-coupon-feedback]');
+      const discountRow = summary.querySelector<HTMLElement>('[data-summary-discount-row]');
+      const discountLabel = summary.querySelector<HTMLElement>('[data-summary-discount-label]');
+      const discountAmountEl = summary.querySelector<HTMLElement>('[data-summary-discount-amount]');
+
+      const walletBox = summary.querySelector<HTMLElement>('[data-wallet-checkout]');
+      const walletToggle = summary.querySelector<HTMLInputElement>('[data-wallet-pay-toggle]');
+      const walletNote = summary.querySelector<HTMLElement>('[data-wallet-pay-note]');
+      const checkoutSubmitBtn = summary.querySelector<HTMLButtonElement>('[data-checkout-submit]');
+      const walletBalance = Number(walletBox?.dataset.walletBalance ?? '0');
+      let oi18n: Record<string, string> = {};
+      try { oi18n = JSON.parse(summary.dataset.i18n ?? '{}'); } catch {}
+
+      const syncWalletOption = (finalTotal: number) => {
+        const enough = finalTotal > 0 && walletBalance >= finalTotal;
+        if (walletToggle) {
+          walletToggle.disabled = !enough;
+          if (!enough) walletToggle.checked = false;
+        }
+        if (walletNote) {
+          if (enough) {
+            walletNote.textContent = `${oi18n.walletEnoughPrefix ?? 'Enough balance — instant activation (remaining'} ${formatVnd(walletBalance - finalTotal)}).`;
+          } else {
+            walletNote.innerHTML = `${oi18n.walletShortPrefix ?? 'Short by'} ${formatVnd(Math.max(0, finalTotal - walletBalance))} · <a href="/customer/wallet/">${oi18n.walletTopupLink ?? 'Top up Wallet'}</a>`;
+          }
+        }
+        if (checkoutSubmitBtn) {
+          const useWallet = Boolean(walletToggle?.checked && !walletToggle.disabled);
+          const arrowSvg = checkoutSubmitBtn.querySelector('svg')?.outerHTML ?? '';
+          const defaultLabel = currentIsPreorder
+            ? (oi18n.submitPreorder ?? 'Preorder and pay')
+            : (oi18n.submitOrder ?? 'Order and pay');
+          checkoutSubmitBtn.innerHTML = `${useWallet ? (oi18n.submitWallet ?? 'Order & Pay with Wallet') : defaultLabel} ${arrowSvg}`;
+        }
+      };
+
+      const updateDisplayedTotal = () => {
+        const recurringTotal = Math.max(1000, currentSubtotal - appliedCouponDiscount);
+        const totalEl = summary.querySelector<HTMLElement>('[data-summary-total]');
+        const effectiveTotal = currentSubtotal > 0 ? recurringTotal + currentSetupFee : 0;
+        if (totalEl) totalEl.textContent = formatVnd(effectiveTotal);
+        syncWalletOption(effectiveTotal);
+      };
+      const setText = (rootEl: Element, selector: string, text: string) => {
+        const el = rootEl.querySelector<HTMLElement>(selector);
+        if (el) el.textContent = text;
+      };
+
+      walletToggle?.addEventListener('change', () => {
+        syncWalletOption(currentSubtotal > 0 ? Math.max(1000, currentSubtotal - appliedCouponDiscount) : 0);
+      });
+
+      const clearCouponDisplay = () => {
+        appliedCouponDiscount = 0;
+        if (discountRow) discountRow.hidden = true;
+        updateDisplayedTotal();
+      };
+
+      const validateCoupon = async (silentIfEmpty = true) => {
+        const code = (couponInput?.value ?? '').trim().toUpperCase();
+        const productId = summary.querySelector<HTMLInputElement>('[data-checkout-product]')?.value ?? '';
+        const term = summary.querySelector<HTMLInputElement>('[data-checkout-term]')?.value ?? '1';
+        if (!code) {
+          clearCouponDisplay();
+          if (couponFeedback) {
+            couponFeedback.hidden = silentIfEmpty;
+            couponFeedback.textContent = silentIfEmpty ? '' : (oi18n.enterCoupon ?? 'Please enter a coupon code.');
+            couponFeedback.className = 'zy-coupon-feedback is-err';
+          }
+          return;
+        }
+        try {
+          const params = new URLSearchParams({ code, product_id: productId, term });
+          const customFlag = summary.querySelector<HTMLInputElement>('[data-checkout-custom-plan]');
+          if (customFlag?.value === '1') {
+            params.set('custom', '1');
+            params.set('custom_kind', summary.querySelector<HTMLInputElement>('[data-checkout-custom-kind]')?.value ?? 'vps');
+            params.set('custom_cpu', summary.querySelector<HTMLInputElement>('[data-checkout-custom-cpu]')?.value ?? '1');
+            params.set('custom_ram', summary.querySelector<HTMLInputElement>('[data-checkout-custom-ram]')?.value ?? '1');
+            params.set('custom_disk', summary.querySelector<HTMLInputElement>('[data-checkout-custom-disk]')?.value ?? '20');
+          }
+          const url = `/api/coupons/validate?${params}`;
+          const res = await fetch(url, { headers: { Accept: 'application/json' } });
+          const data = (await res.json()) as { valid?: boolean; code?: string; discountAmount?: number; finalAmount?: number; description?: string; error?: string };
+          if (!res.ok || !data.valid) {
+            clearCouponDisplay();
+            if (couponFeedback) {
+              couponFeedback.hidden = false;
+              couponFeedback.textContent = data.error || (oi18n.invalidCoupon ?? 'Invalid coupon code.');
+              couponFeedback.className = 'zy-coupon-feedback is-err';
+            }
+            return;
+          }
+          appliedCouponDiscount = data.discountAmount ?? 0;
+          if (couponInput && data.code) couponInput.value = data.code;
+          if (discountRow && discountLabel && discountAmountEl) {
+            discountRow.hidden = false;
+            discountLabel.textContent = `${oi18n.couponCodePrefix ?? 'Code'} ${data.code}`;
+            discountAmountEl.textContent = `-${formatVnd(appliedCouponDiscount)}`;
+          }
+          if (couponFeedback) {
+            couponFeedback.hidden = false;
+            couponFeedback.textContent = `${oi18n.couponAppliedPrefix ?? 'Applied'} ${data.code}: ${data.description || `${oi18n.couponDiscountPrefix ?? 'Discount'} ` + formatVnd(appliedCouponDiscount)}`;
+            couponFeedback.className = 'zy-coupon-feedback is-ok';
+          }
+          updateDisplayedTotal();
+        } catch {}
+      };
+
+      const syncOrderSummary = () => {
+        const checked = picker.querySelector<HTMLInputElement>('input[name="plan"]:checked');
+        const label = checked?.closest<HTMLLabelElement>('[data-plan-option]');
+        if (!label) return;
+        options.forEach((item) => item.classList.toggle('selected', item === label));
+        const term = cycleSelect?.value ?? '1';
+        const price = Number(label.dataset.planPrice ?? '0');
+        currentMonthly = price;
+        currentSetupFee = Math.max(0, Number(label.dataset.planSetupFee ?? '0') || 0);
+        currentIsPreorder = label.dataset.planPreorder === '1';
+        const termCalc = calcTermCharge(price, Number(term));
+        currentSubtotal = termCalc.finalSubtotal;
+        const planId = label.dataset.planId ?? '';
+        const termDiscountRow = summary.querySelector<HTMLElement>('[data-summary-term-discount-row]');
+        if (termDiscountRow) {
+          termDiscountRow.hidden = termCalc.termDiscount <= 0;
+          setText(termDiscountRow, '[data-summary-term-discount-label]', `${oi18n.termDiscountPrefix ?? 'Term discount'} (${Math.round(termCalc.rate * 100)}%)`);
+          setText(termDiscountRow, '[data-summary-term-discount-amount]', `-${formatVnd(termCalc.termDiscount)}`);
+        }
+        const setupRow = summary.querySelector<HTMLElement>('[data-summary-setup-row]');
+        if (setupRow) {
+          setupRow.hidden = currentSetupFee === 0;
+          setText(setupRow, '[data-summary-setup-amount]', formatVnd(currentSetupFee));
+        }
+        const preorderBanner = picker.querySelector<HTMLElement>('[data-plan-preorder-banner]');
+        if (preorderBanner) {
+          preorderBanner.hidden = !currentIsPreorder;
+          setText(preorderBanner, '[data-plan-preorder-days]', label.dataset.planPreorderDays ?? '7');
+        }
+        setText(summary, '[data-summary-kicker]', label.dataset.planPreorder === '1' ? (oi18n.summaryPreorder ?? 'Preorder') : (planId.startsWith('vps-') ? 'Cloud VPS' : (oi18n.summaryService ?? 'Service')));
+        setText(summary, '[data-summary-name]', label.dataset.planName ?? '');
+        setText(summary, '[data-summary-use]', label.dataset.planUse ?? '');
+        setText(summary, '[data-summary-price]', formatVnd(price));
+        setText(summary, '[data-summary-cpu]', label.dataset.planCpu ?? '');
+        setText(summary, '[data-summary-ram]', label.dataset.planRam ?? '');
+        setText(summary, '[data-summary-disk]', label.dataset.planDisk ?? '');
+        setText(summary, '[data-summary-network]', label.dataset.planNetwork ?? '1 Gbps Shared');
+        setText(summary, '[data-summary-setup-dl]', currentSetupFee > 0 ? `${formatVnd(currentSetupFee)} ${oi18n.onceSuffix ?? '(one-time)'}` : (oi18n.freeSetup ?? 'Free (0 ₫)'));
+        const osSelectEl = summary.querySelector<HTMLSelectElement>('[data-checkout-os]');
+        if (osSelectEl && label.dataset.planOs) {
+          const preferred = label.dataset.planOs;
+          const hasMatch = [...osSelectEl.options].some((opt) => opt.value === preferred);
+          if (hasMatch) osSelectEl.value = preferred;
+        }
+        setText(summary, '[data-summary-os]', osSelectEl?.selectedOptions[0]?.textContent?.trim() || (label.dataset.planOsLabel ?? label.dataset.planOs ?? ''));
+        setText(summary, '[data-summary-databases]', Number(label.dataset.planDatabases ?? 0) ? String(label.dataset.planDatabases) : (oi18n.off ?? 'Off'));
+        setText(summary, '[data-summary-allocations]', Number(label.dataset.planAllocations ?? 0) ? String(label.dataset.planAllocations) : (oi18n.off ?? 'Off'));
+        setText(summary, '[data-summary-backups]', Number(label.dataset.planBackups ?? 0) ? String(label.dataset.planBackups) : (oi18n.off ?? 'Off'));
+        const termUnit = Number(term) === 1 ? (oi18n.month ?? 'month') : (oi18n.months ?? 'months');
+        setText(summary, '[data-summary-term]', `${term} ${termUnit}`);
+        setText(summary, '[data-summary-total-label]', `${oi18n.forPrefix ?? 'for'} ${term} ${termUnit}${currentSetupFee > 0 ? (oi18n.plusSetup ?? ' + setup fee') : ''}`);
+        updateDisplayedTotal();
+        setText(summary, '[data-summary-repeat-total]', formatVnd(termCalc.finalSubtotal));
+        setText(summary, '[data-summary-repeat-term]', `${oi18n.everyPrefix ?? 'every'} ${term} ${termUnit}`);
+
+        setText(picker, '[data-plan-spec-os]', label.dataset.planOsLabel ?? label.dataset.planOs ?? '');
+        setText(picker, '[data-plan-spec-ram-type]', label.dataset.planRamType ?? '');
+
+        const productInput = summary.querySelector<HTMLInputElement>('[data-checkout-product]');
+        const termInput = summary.querySelector<HTMLInputElement>('[data-checkout-term]');
+        const locationSelect = summary.querySelector<HTMLSelectElement>('[data-checkout-location]');
+        if (productInput) productInput.value = planId;
+        if (termInput) termInput.value = term;
+        const customFlag = summary.querySelector<HTMLInputElement>('[data-checkout-custom-plan]');
+        if (customFlag) customFlag.value = '0';
+        if (locationSelect && label.dataset.planLocations) {
+          try {
+            const locations = JSON.parse(label.dataset.planLocations) as string[];
+            const previous = locationSelect.value;
+            locationSelect.replaceChildren(
+              ...locations.map((loc) => {
+                const option = document.createElement('option');
+                option.value = loc;
+                option.textContent = loc;
+                option.selected = loc === previous;
+                return option;
+              })
+            );
+            setText(summary, '[data-summary-location]', locationSelect.value || locations[0] || '');
+          } catch {}
+        }
+
+        const url = new URL(window.location.href);
+        url.searchParams.set('plan', planId);
+        url.searchParams.set('term', term);
+        window.history.replaceState(null, '', url);
+        document.querySelectorAll<HTMLAnchorElement>('[data-tab-kind]').forEach((tab) => {
+          const kind = tab.dataset.tabKind;
+          if (kind) tab.href = `?type=${kind}&term=${term}`;
+        });
+        if (couponInput?.value.trim()) void validateCoupon(true);
+      };
+      const checkoutKey = summary.querySelector<HTMLInputElement>('input[name="idempotency_key"]');
+      const renewCheckoutKey = () => {
+        if (checkoutKey && typeof crypto.randomUUID === 'function') checkoutKey.value = crypto.randomUUID();
+      };
+      const syncPlanLinkTerms = () => {
+        const term = cycleSelect?.value ?? '1';
+        const currentPath = location.pathname.replace(/\/$/, '');
+        document.querySelectorAll<HTMLAnchorElement>('a[href*="type="]').forEach((link) => {
+          const url = new URL(link.href, location.href);
+          if (url.pathname.replace(/\/$/, '') !== currentPath) return;
+          url.searchParams.set('term', term);
+          link.setAttribute('href', `${url.pathname}${url.search}${url.hash}`);
+        });
+      };
+      syncPlanLinkTerms();
+      if (couponInput?.value.trim()) void validateCoupon(true);
+
+      picker.addEventListener('change', () => {
+        syncOrderSummary();
+        syncPlanLinkTerms();
+      if (couponInput?.value.trim()) void validateCoupon(true);
+        renewCheckoutKey();
+      });
+      summary.addEventListener('mica:custom-plan-updated', (event) => {
+        const detail = (event as CustomEvent<{ monthly: number }>).detail;
+        currentMonthly = Math.max(0, Number(detail?.monthly) || 0);
+        const term = Number(summary.querySelector<HTMLInputElement>('[data-checkout-term]')?.value ?? cycleSelect?.value ?? '1');
+        const termCalc = calcTermCharge(currentMonthly, term);
+        currentSubtotal = termCalc.finalSubtotal;
+        appliedCouponDiscount = 0;
+        const unit = term === 1 ? (oi18n.month ?? 'month') : (oi18n.months ?? 'months');
+        const termLabel = `${term} ${unit}`;
+        const row = summary.querySelector<HTMLElement>('[data-summary-term-discount-row]');
+        if (row) {
+          row.hidden = termCalc.termDiscount <= 0;
+          setText(row, '[data-summary-term-discount-label]', `${oi18n.termDiscountPrefix ?? 'Discount'} (${Math.round(termCalc.rate * 100)}%)`);
+          setText(row, '[data-summary-term-discount-amount]', `-${formatVnd(termCalc.termDiscount)}`);
+        }
+        setText(summary, '[data-summary-term]', termLabel);
+        setText(summary, '[data-summary-total-label]', `${oi18n.forPrefix ?? 'for'} ${termLabel}`);
+        setText(summary, '[data-summary-repeat-total]', formatVnd(termCalc.finalSubtotal));
+        setText(summary, '[data-summary-repeat-term]', `${oi18n.everyPrefix ?? 'every'} ${termLabel}`);
+        if (discountRow) discountRow.hidden = true;
+        updateDisplayedTotal();
+        if (couponInput?.value.trim()) void validateCoupon(true);
+      });
+      summary.querySelector<HTMLSelectElement>('[data-checkout-location]')?.addEventListener('change', (ev) => {
+        const select = ev.currentTarget as HTMLSelectElement;
+        const locEl = summary.querySelector<HTMLElement>('[data-summary-location]');
+        if (locEl) locEl.textContent = select.value;
+        renewCheckoutKey();
+      });
+      summary.querySelector<HTMLSelectElement>('[data-checkout-os]')?.addEventListener('change', (ev) => {
+        const select = ev.currentTarget as HTMLSelectElement;
+        const osEl = summary.querySelector<HTMLElement>('[data-summary-os]');
+        if (osEl) osEl.textContent = select.selectedOptions[0]?.textContent?.trim() || select.value;
+        renewCheckoutKey();
+      });
+      applyCouponBtn?.addEventListener('click', () => {
+        void validateCoupon(false);
+        renewCheckoutKey();
+      });
+      couponInput?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          void validateCoupon(false);
+          renewCheckoutKey();
+        }
+      });
+      couponInput?.addEventListener('input', () => {
+        if (!couponInput.value.trim()) {
+          clearCouponDisplay();
+          if (couponFeedback) couponFeedback.hidden = true;
+        }
+        renewCheckoutKey();
+      });
+      summary.querySelector<HTMLTextAreaElement>('textarea[name="ssh_public_key"]')?.addEventListener('input', (ev) => {
+        const val = (ev.currentTarget as HTMLTextAreaElement).value.trim();
+        summary.querySelectorAll<HTMLButtonElement>('[data-fill-ssh]').forEach((btn) => {
+          btn.classList.toggle('active', Boolean(val) && (btn.dataset.fillSsh ?? '').trim() === val);
+        });
+        renewCheckoutKey();
+      });
+      summary.querySelectorAll<HTMLButtonElement>('[data-fill-ssh]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const area = summary.querySelector<HTMLTextAreaElement>('textarea[name="ssh_public_key"]');
+          const value = btn.dataset.fillSsh ?? '';
+          if (!area || !value) return;
+          area.value = value;
+          summary.querySelectorAll<HTMLButtonElement>('[data-fill-ssh]').forEach((other) => other.classList.toggle('active', other === btn));
+          const saveBox = summary.querySelector<HTMLInputElement>('[data-save-ssh-toggle]');
+          const labelInput = summary.querySelector<HTMLInputElement>('[data-ssh-label]');
+          if (saveBox) saveBox.checked = false;
+          if (labelInput) labelInput.hidden = true;
+          renewCheckoutKey();
+        });
+      });
+      const saveSshToggle = summary.querySelector<HTMLInputElement>('[data-save-ssh-toggle]');
+      const sshLabelInput = summary.querySelector<HTMLInputElement>('[data-ssh-label]');
+      saveSshToggle?.addEventListener('change', () => {
+        if (sshLabelInput) {
+          sshLabelInput.hidden = !saveSshToggle.checked;
+          if (saveSshToggle.checked) sshLabelInput.focus();
+        }
+        renewCheckoutKey();
+      });
+
+      const orderSearchInput = picker.querySelector<HTMLInputElement>('[data-order-plan-search]');
+      const orderLocSelect = picker.querySelector<HTMLSelectElement>('[data-order-plan-location]');
+      const orderSortSelect = picker.querySelector<HTMLSelectElement>('[data-order-plan-sort]');
+      const orderPlanEmpty = picker.querySelector<HTMLElement>('[data-order-plan-empty]');
+      const orderTable = picker.querySelector<HTMLElement>('.zy-plan-table');
+      const orderRows = Array.from(picker.querySelectorAll<HTMLLabelElement>('[data-plan-option]'));
+      const filterOrderPlans = () => {
+        const q = (orderSearchInput?.value ?? '').trim().toLocaleLowerCase('vi');
+        const loc = orderLocSelect?.value ?? 'all';
+        const sort = orderSortSelect?.value ?? 'default';
+        const ordered = [...orderRows].sort((a, b) => {
+          if (sort === 'price-asc') return Number(a.dataset.planPrice ?? 0) - Number(b.dataset.planPrice ?? 0);
+          if (sort === 'price-desc') return Number(b.dataset.planPrice ?? 0) - Number(a.dataset.planPrice ?? 0);
+          return Number(a.dataset.planIndex ?? 0) - Number(b.dataset.planIndex ?? 0);
+        });
+        let visibleCount = 0;
+        for (const row of ordered) {
+          let locs: string[] = [];
+          try { locs = JSON.parse(row.dataset.planLocations ?? '[]'); } catch {}
+          const text = row.dataset.planSearch ?? '';
+          const matched = (!q || text.includes(q)) && (loc === 'all' || locs.includes(loc));
+          row.hidden = !matched;
+          if (matched) visibleCount++;
+          orderTable?.appendChild(row);
+        }
+        if (orderPlanEmpty) orderPlanEmpty.hidden = visibleCount > 0;
+      };
+      orderSearchInput?.addEventListener('input', filterOrderPlans);
+      orderLocSelect?.addEventListener('change', filterOrderPlans);
+      orderSortSelect?.addEventListener('change', filterOrderPlans);
+
+      document.querySelectorAll<HTMLButtonElement>('[data-pick-plan]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.dataset.pickPlan ?? '';
+          const radio = picker.querySelector<HTMLInputElement>(`input[name="plan"][value="${CSS.escape(targetId)}"]`);
+          if (!radio) return;
+          const row = radio.closest<HTMLLabelElement>('[data-plan-option]');
+          if (row && row.hidden) {
+            if (orderSearchInput) orderSearchInput.value = '';
+            if (orderLocSelect) orderLocSelect.value = 'all';
+            filterOrderPlans();
+          }
+          radio.checked = true;
+          syncOrderSummary();
+          renewCheckoutKey();
+          summary.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      });
+    }
+
+    const compareCard = document.querySelector<HTMLElement>('[data-client-compare]');
+    if (compareCard) {
+      const tabs = Array.from(compareCard.querySelectorAll<HTMLButtonElement>('[data-compare-kind]'));
+      const searchEl = compareCard.querySelector<HTMLInputElement>('[data-client-compare-search]');
+      const locEl = compareCard.querySelector<HTMLSelectElement>('[data-client-compare-location]');
+      const sortEl = compareCard.querySelector<HTMLSelectElement>('[data-client-compare-sort]');
+      const countEl = compareCard.querySelector<HTMLElement>('[data-client-compare-count]');
+      const emptyEl = compareCard.querySelector<HTMLElement>('[data-client-compare-empty]');
+      const tbody = compareCard.querySelector<HTMLTableSectionElement>('tbody');
+      const rows = Array.from(compareCard.querySelectorAll<HTMLTableRowElement>('[data-client-compare-row]'));
+      let activeKind = compareCard.dataset.defaultKind || 'all';
+
+      const applyCompare = () => {
+        const q = (searchEl?.value ?? '').trim().toLocaleLowerCase(compareCard.dataset.lang || 'vi');
+        const loc = locEl?.value ?? 'all';
+        const sort = sortEl?.value ?? 'default';
+        const ordered = [...rows].sort((a, b) => {
+          if (sort === 'price-asc') return Number(a.dataset.price ?? 0) - Number(b.dataset.price ?? 0);
+          if (sort === 'price-desc') return Number(b.dataset.price ?? 0) - Number(a.dataset.price ?? 0);
+          return Number(a.dataset.index ?? 0) - Number(b.dataset.index ?? 0);
+        });
+        let visible = 0;
+        for (const row of ordered) {
+          let locs: string[] = [];
+          try { locs = JSON.parse(row.dataset.locations ?? '[]'); } catch {}
+          const kindMatch = activeKind === 'all' || row.dataset.kind === activeKind;
+          const qMatch = !q || (row.dataset.search ?? '').includes(q);
+          const locMatch = loc === 'all' || locs.includes(loc);
+          const show = kindMatch && qMatch && locMatch;
+          row.hidden = !show;
+          if (show) visible++;
+          tbody?.appendChild(row);
+        }
+        if (countEl) countEl.textContent = `${visible} ${compareCard.dataset.planUnit || 'gói'}`;
+        if (emptyEl) emptyEl.hidden = visible > 0;
+      };
+
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          activeKind = tab.dataset.compareKind || 'all';
+          tabs.forEach((t) => {
+            const on = t === tab;
+            t.classList.toggle('active', on);
+            t.setAttribute('aria-pressed', String(on));
+          });
+          applyCompare();
+        });
+      });
+      searchEl?.addEventListener('input', applyCompare);
+      locEl?.addEventListener('change', applyCompare);
+      sortEl?.addEventListener('change', applyCompare);
+      applyCompare();
+    }
+  </script>
+</>}
+
+{section === 'vi-tien' && <div class="wallet-page-stack">
+  <section class="ws-card wallet-hero-card">
+    <div class="wallet-hero-main">
+      <img src="/assets/pay-wallet.svg" alt="" width="56" height="56" />
+      <div>
+        <span class="client-kicker">{c.wallet.balanceKicker}</span>
+        <strong class="wallet-hero-balance">{currency(account.balance ?? 0)}</strong>
+        <p>{c.wallet.balanceDesc}</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="wallet-plus" /> {c.wallet.topupTitle}</h2>
+        <p>{c.wallet.topupSub}</p>
+      </div>
+    </div>
+    {!checkoutAvailable && <Notice tone="warning" title={c.wallet.topupUnavailableTitle}>{c.wallet.topupUnavailableDesc} <a class="ticket-subject" href="/customer/support/">{c.wallet.topupUnavailableLink} <Icon name="arrow-right" /></a></Notice>}
+    {walletError && <p class="client-alert error" role="alert">{walletError}</p>}
+    <form class="wallet-topup-form" action="/customer/wallet/" method="post">
+      <input type="hidden" name="intent" value="topup" />
+      <div class="wallet-presets" role="group" aria-label={c.wallet.presetsAria}>
+        {[100_000, 200_000, 500_000, 1_000_000, 2_000_000].map((preset) => (
+          <button type="button" class="ws-secondary wallet-preset-btn" data-topup-preset={String(preset)} aria-pressed={preset === 200_000 ? 'true' : 'false'} disabled={!checkoutAvailable}>{currency(preset)}</button>
+        ))}
+      </div>
+      <div class="wallet-topup-inputs">
+        <label for="wallet-topup-amount">
+          {c.wallet.amountLabel}
+          <input id="wallet-topup-amount" type="text" inputmode="numeric" autocomplete="off" value="200.000" required disabled={!checkoutAvailable} />
+          <input id="wallet-topup-amount-raw" name="amount" type="hidden" value="200000" disabled={!checkoutAvailable} />
+        </label>
+        <button class="ws-primary" type="submit" disabled={!checkoutAvailable}><Icon name="wallet-plus" /> {c.wallet.createTopupBtn} <Icon name="arrow-right" /></button>
+      </div>
+    </form>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="coins" /> {c.wallet.historyTitle} <span class="ws-count">{walletTransactions.length}</span></h2>
+        <p>{c.wallet.historySub}</p>
+      </div>
+    </div>
+    {walletTransactions.length ? (
+      <div class="ws-table-wrap wallet-history-wrap">
+        <table class="ws-table wallet-history-table">
+          <thead>
+            <tr>
+              <th>{c.wallet.colTime}</th>
+              <th>{c.wallet.colType}</th>
+              <th>{c.wallet.colDesc}</th>
+              <th>{c.wallet.colDelta}</th>
+              <th>{c.wallet.colBalanceAfter}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {walletTransactions.map((tx) => {
+              const txType = tx.reference_type === 'admin' ? 'admin_adjust' : tx.type;
+              const kindLabel = txType === 'topup' ? c.wallet.typeTopup : txType === 'payment' ? c.wallet.typePayment : txType === 'refund' ? c.wallet.typeRefund : c.wallet.typeAdjust;
+              const isPositive = tx.amount >= 0;
+              return (
+                <tr>
+                  <td data-label={c.wallet.colTime}>{money(tx.created_at)}</td>
+                  <td data-label={c.wallet.colType}>
+                    <span class:list={['ws-status', txType === 'topup' ? 'is-ok' : txType === 'refund' ? 'is-info' : txType === 'payment' ? 'is-brand' : isPositive ? 'is-ok' : 'is-warn']}>
+                      <Icon name={txType === 'topup' ? 'wallet-plus' : txType === 'refund' ? 'refund' : txType === 'payment' ? 'invoice' : 'sliders'} /> {kindLabel}
+                    </span>
+                  </td>
+                  <td data-label={c.wallet.colDesc}>{walletNote(tx.note)}</td>
+                  <td data-label={c.wallet.colDelta}><strong class:list={[isPositive ? 'tx-plus' : 'tx-minus']}>{isPositive ? `+${currency(tx.amount)}` : currency(tx.amount)}</strong></td>
+                  <td data-label={c.wallet.colBalanceAfter}><strong>{currency(tx.balance_after)}</strong></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="wallet" title={c.wallet.emptyTitle} description={c.wallet.emptyDesc}>
+        <a slot="actions" class="ws-secondary" href="/customer/order/">{c.services.explorePlans} <Icon name="arrow-right" /></a>
+      </EmptyState>
+    )}
+  </section>
+  <script>
+    const amountInput = document.querySelector<HTMLInputElement>('#wallet-topup-amount');
+    const amountRawInput = document.querySelector<HTMLInputElement>('#wallet-topup-amount-raw');
+    const formatVndDots = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const topupPresets = [...document.querySelectorAll<HTMLButtonElement>('[data-topup-preset]')];
+    const syncTopupValue = (rawVal: string) => {
+      const digits = rawVal.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+      if (amountRawInput) amountRawInput.value = digits;
+      if (amountInput) amountInput.value = digits ? formatVndDots(digits) : '';
+      topupPresets.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.topupPreset === digits)));
+    };
+    if (amountInput) {
+      syncTopupValue(amountInput.value);
+      amountInput.addEventListener('input', () => {
+        const prevLen = amountInput.value.length;
+        const prevPos = amountInput.selectionStart ?? prevLen;
+        syncTopupValue(amountInput.value);
+        const nextLen = amountInput.value.length;
+        const nextPos = Math.max(0, prevPos + (nextLen - prevLen));
+        amountInput.setSelectionRange(nextPos, nextPos);
+      });
+    }
+    topupPresets.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (amountInput && btn.dataset.topupPreset) {
+          syncTopupValue(btn.dataset.topupPreset);
+          amountInput.focus();
+        }
+      });
+    });
+    document.querySelector<HTMLFormElement>('.wallet-topup-form')?.addEventListener('submit', () => {
+      if (amountInput) syncTopupValue(amountInput.value);
+    });
+  </script>
+</div>}
+
+{section === 'hoa-don' && <section class="ws-card"><div class="ws-card-head"><div><h2>{c.invoices.listTitle}</h2><p>{c.invoices.listSub}</p></div></div>{invoices.length > 0 && <div class="client-table-tools"><nav class="client-filter-tabs" aria-label={c.invoices.filterAria}><a class:list={{ active: invoiceStatus === 'all' }} href={invoiceFilterHref('all')}>{c.common.all}</a><a class:list={{ active: invoiceStatus === 'unpaid' }} href={invoiceFilterHref('unpaid')}>{c.common.unpaid}</a><a class:list={{ active: invoiceStatus === 'paid' }} href={invoiceFilterHref('paid')}>{c.common.paid}</a><a class:list={{ active: invoiceStatus === 'cancelled' }} href={invoiceFilterHref('cancelled')}>{c.common.cancelled}</a></nav><form action="/customer/invoices/" method="get">{invoiceStatus !== 'all' && <input type="hidden" name="status" value={invoiceStatus} />}<label class="visually-hidden" for="invoice-search">{c.invoices.searchLabel}</label><input id="invoice-search" name="q" type="search" placeholder={c.invoices.searchPlaceholder} value={invoiceQueryRaw} /><button class="ws-secondary" type="submit">{c.common.search}</button></form></div>}{visibleInvoices.length ? <div class="ws-table-wrap customer-invoice-table-wrap"><table class="ws-table customer-invoice-table"><thead><tr><th>{c.services.colInvoice}</th><th>{c.invoices.colService}</th><th>{c.services.colDue}</th><th>{c.orders.colStatus}</th><th>{c.services.colAmount}</th></tr></thead><tbody>{visibleInvoices.map((item) => <tr><th scope="row"><a class="ticket-subject" href={`/customer/invoices/${item.id}/`}>{item.number}</a></th><td data-label={c.invoices.colService}>{invoiceServiceName(item.product_name, item.location)}</td><td data-label={c.services.colDue}>{money(item.due_at)}</td><td><span class:list={['ws-status', invoiceTone(item)]}>{invoiceStatusLabel(item)}</span>{invoiceNeedsProvisionedVpsPayment(item) && <small class="invoice-state-note">{c.invoices.waitingForVpsPayment}</small>}</td><td data-label={c.services.colAmount}>{currency(item.amount)}</td></tr>)}</tbody></table></div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="invoice" title={c.invoices.emptyTitle} description={c.invoices.emptyDesc}>
+        <a slot="actions" class="ws-secondary" href="/customer/order/">{c.invoices.chooseService} <Icon name="arrow-right" /></a>
+      </EmptyState>}</section>}
+
+{invoice && section.startsWith('hoa-don/') && <section class="ws-card client-invoice-detail" data-invoice-live-poll={!invoice.is_demo && invoice.status === 'unpaid' ? invoice.id : undefined} data-paid-label={c.common.paid} data-panel-label={c.services.openControlPanel} data-track-label={c.invoices.trackService} data-paid-banner={c.invoices.livePaidBanner}>
+  <div class="ws-card-head">
+    <div>
+      <span class="client-kicker">{invoice.is_demo ? c.invoices.kickerDemo : invoice.invoice_type === 'topup' ? c.invoices.kickerTopup : invoice.invoice_type === 'upgrade' ? c.invoices.kickerUpgrade : c.invoices.kickerDefault}</span>
+      <h2>{invoice.number}</h2>
+      <p>{invoice.invoice_type === 'topup' ? c.invoices.topupSubtitle : invoice.invoice_type === 'upgrade' ? `${c.invoices.upgradeFrom} ${invoice.product_name} ${c.invoices.upgradeTo} ${invoice.upgrade_target_product_name ?? c.invoices.higherPlanFallback} · ${invoice.location}` : `${invoice.product_name}${invoice.selected_os ? ` · ${invoice.selected_os}` : ''} · ${invoice.location} · ${termDuration(invoice.term_months)}`}</p>
+    </div>
+    <span class:list={['ws-status', invoiceTone(invoice)]} data-invoice-status-pill>{invoiceStatusLabel(invoice)}</span>
+  </div>
+  <dl class:list={["invoice-summary", invoice.invoice_type !== 'topup' && invoice.period_end > invoice.period_start && 'has-period']}>
+    {invoice.invoice_type !== 'topup' && invoice.period_end > invoice.period_start && <div><dt>{c.invoices.billingPeriodLabel}</dt><dd>{money(invoice.period_start)} – {money(invoice.period_end)}</dd></div>}
+    <div><dt>{c.invoices.dueDateLabel}</dt><dd>{money(invoice.due_at)}</dd></div>
+    <div><dt>{c.invoices.totalPayLabel}</dt><dd>{currency(invoice.amount)}{invoice.coupon_code && (invoice.discount_amount ?? 0) > 0 && <small class="invoice-coupon-tag"><Icon name="coupon" /> {c.invoices.couponApplied} {invoice.coupon_code} (-{currency(invoice.discount_amount ?? 0)})</small>}</dd></div>
+  </dl>
+  {invoice.status === 'paid' && !invoice.is_demo && (
+    <div class="invoice-print-sheet" aria-hidden="true">
+      <div class="invoice-print-head">
+        <div class="invoice-print-brand">
+          <strong>MicaHost</strong>
+          <span>{lang === 'en' ? 'Cloud & NAT Infrastructure Billing' : 'Hệ thống thanh toán hạ tầng Cloud & NAT'}</span>
+        </div>
+        <div class="invoice-print-meta">
+          <h2>{lang === 'en' ? 'Payment Receipt / Invoice' : 'Hóa đơn thanh toán'}</h2>
+          <p><strong>{invoice.number}</strong></p>
+          <p>{lang === 'en' ? 'Status:' : 'Trạng thái:'} <strong>{lang === 'en' ? 'PAID' : 'ĐÃ THANH TOÁN'}</strong></p>
+        </div>
+      </div>
+      <div class="invoice-print-grid">
+        <div class="invoice-print-box">
+          <h3>{lang === 'en' ? 'Billed To' : 'Thông tin khách hàng'}</h3>
+          <p><strong>{account.full_name || account.email}</strong></p>
+          <p>{account.email}</p>
+          <p>{lang === 'en' ? 'Customer ID:' : 'Mã khách hàng:'} {formatCustomerId(account.id)}</p>
+        </div>
+        <div class="invoice-print-box">
+          <h3>{lang === 'en' ? 'Transaction Traceability' : 'Thông tin truy xuất giao dịch'}</h3>
+          <p>{lang === 'en' ? 'Paid Date:' : 'Ngày thanh toán:'} {invoice.paid_at ? money(invoice.paid_at) : money(invoice.due_at)}</p>
+          <p>{lang === 'en' ? 'Method:' : 'Phương thức:'} {invoice.payment_method ? invoice.payment_method.toUpperCase() : 'WALLET'}</p>
+          <p>{lang === 'en' ? 'Reference:' : 'Mã tham chiếu:'} {invoice.payment_reference || invoice.id}</p>
+          <p>{lang === 'en' ? 'Order ID:' : 'Mã đơn hàng:'} {invoice.order_id.slice(0, 8).toUpperCase()}</p>
+        </div>
+      </div>
+      <table class="invoice-print-table">
+        <thead>
+          <tr>
+            <th>{lang === 'en' ? 'Description' : 'Nội dung dịch vụ'}</th>
+            <th>{lang === 'en' ? 'Period / Region' : 'Chu kỳ / Khu vực'}</th>
+            <th class="is-num">{lang === 'en' ? 'Amount' : 'Thành tiền'}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              {invoice.invoice_type === 'topup'
+                ? (lang === 'en' ? 'Wallet Balance Top-Up' : 'Nạp tiền vào ví số dư')
+                : invoice.invoice_type === 'upgrade'
+                  ? `${invoice.product_name} → ${invoice.upgrade_target_product_name ?? ''}`
+                  : `${localizeDbLabel(invoice.product_name)}${invoice.selected_os ? ` (${invoice.selected_os})` : ''}`}
+            </td>
+            <td>
+              {invoice.invoice_type === 'topup'
+                ? '—'
+                : `${termDuration(invoice.term_months)} · ${invoice.location}`}
+            </td>
+            <td class="is-num">{currency(invoice.amount + (invoice.discount_amount ?? 0))}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="invoice-print-totals">
+        {(invoice.discount_amount ?? 0) > 0 && (
+          <div>
+            <span>{lang === 'en' ? `Discount (${invoice.coupon_code ?? ''})` : `Giảm giá (${invoice.coupon_code ?? ''})`}</span>
+            <span>-{currency(invoice.discount_amount ?? 0)}</span>
+          </div>
+        )}
+        <div class="is-grand">
+          <span>{lang === 'en' ? 'Total Paid' : 'Tổng đã thanh toán'}</span>
+          <span>{currency(invoice.amount)}</span>
+        </div>
+      </div>
+      <p class="invoice-print-foot">
+        {lang === 'en'
+          ? `Electronic invoice generated automatically by MicaHost · Invoice ID: ${invoice.id}`
+          : `Hóa đơn điện tử được xuất tự động từ hệ thống MicaHost · Mã đối chiếu: ${invoice.id}`}
+      </p>
+    </div>
+  )}
+  <div class="client-alert success" data-invoice-live-banner hidden role="status"></div>
+  {paidBalance && <p class="client-alert success" role="status">{c.invoices.paidByWalletBanner}</p>}
+  {shopError === 'insufficient-balance' && <p class="client-alert error" role="alert">{c.invoices.errInsufficientBalance}</p>}
+  {shopError === 'payment-pending' && <p class="client-alert error" role="alert">{c.invoices.errPaymentPending}</p>}
+  {shopError === 'payment' && <p class="client-alert error" role="alert">{c.invoices.errPayment}</p>}
+  {shopError === 'duplicate-reference' && <p class="client-alert error" role="alert">{c.invoices.errDuplicateRef}</p>}
+  {shopError === 'paypal' && <p class="client-alert error" role="alert">{c.invoices.errPaypal}</p>}
+  {shopError === 'crypto-gateway' && <p class="client-alert error" role="alert">{c.invoices.errCryptoGateway}</p>}
+  {paypalReturnState === 'success' && <p class="client-alert success" role="status">{c.invoices.paypalSuccess}</p>}
+  {paypalReturnState === 'cancelled' && <p class="client-alert" role="status">{c.invoices.paypalCancelled}</p>}
+  {cryptoReturnState === 'success' && <p class="client-alert success" role="status">{c.invoices.cryptoSuccess}</p>}
+  {cryptoReturnState === 'cancelled' && <p class="client-alert" role="status">{c.invoices.cryptoCancelled}</p>}
+  {paymentPending && !invoice.is_demo && <p class="client-alert success" role="status">{c.invoices.refReceivedPrefix} {invoice.invoice_type === 'topup' ? c.invoices.refReceivedTopup : invoice.service_status === null || invoice.service_status === 'pending' || invoice.service_status === 'provisioning' ? c.invoices.refReceivedNew : invoice.service_status === 'suspended' ? c.invoices.refReceivedSuspended : c.invoices.refReceivedRenew}</p>}
+  {invoice.refunded_at && <p class="client-alert" role="status"><Icon name="refund" /> {c.invoices.refundedBannerPrefix} <strong>{currency(invoice.amount)}</strong> {c.invoices.refundedBannerSuffix}{invoice.refund_note ? ` (${invoice.refund_note})` : ''}.</p>}
+  {invoice.is_demo ? <div class="client-alert">{c.invoices.demoNotice}</div> : invoice.status === 'paid'
+    ? <div class="client-alert success">
+      {invoice.invoice_type === 'topup'
+        ? <>{c.invoices.topupCreditedPrefix} <strong>{currency(invoice.amount)}</strong> {c.invoices.topupCreditedSuffix} <a class="ws-primary" href="/customer/wallet/"><Icon name="wallet" /> {c.invoices.openMyWallet}</a></>
+        : invoice.service_status === 'pending' || invoice.service_status === 'provisioning'
+        ? <>{c.invoices.paidProvisioning} <a class="ws-secondary" href={invoiceService ? '/customer/services/' + invoiceService.id + '/' : '/customer/services/'}>{c.invoices.trackService}</a></>
+        : invoice.service_status === 'active' && invoiceService
+          ? serviceNeedsInfrastructure(invoiceService)
+            ? <>{c.invoices.paidAwaitingInfrastructure} <a class="ws-secondary" href={'/customer/services/' + invoiceService.id + '/'}>{c.invoices.trackService}</a> <a class="ws-secondary" href={'/customer/support/new/?service=' + invoiceService.id}>{c.services.sendRequest}</a></>
+            : <>{c.invoices.paidActive} <a class="ws-primary" href={servicePanelHref(invoiceService)}>{c.services.openControlPanel} <Icon name="arrow-right" /></a> <a class="ws-secondary" href={'/customer/services/' + invoiceService.id + '/'}>{c.invoices.serviceDetails}</a></>
+          : invoice.service_status === 'failed'
+            ? <>{c.invoices.paidFailed} <a class="ws-secondary" href={invoiceService ? '/customer/services/' + invoiceService.id + '/' : '/customer/services/'}>{c.invoices.trackService}</a></>
+            : invoice.service_status === 'suspended'
+              ? <>{c.invoices.paidSuspended} {invoiceService && <><a class="ws-secondary" href={'/customer/services/' + invoiceService.id + '/'}>{c.common.openService}</a> <a class="ws-secondary" href={'/customer/support/new/?service=' + invoiceService.id}>{c.services.sendRequest}</a></>}</>
+              : invoice.service_status === 'terminated'
+                ? c.invoices.paidTerminated
+                : c.invoices.paidGeneric}
+    </div>
+    : invoice.status === 'cancelled'
+      ? <div class="client-alert">{c.invoices.cancelledNotice} {invoice.order_status === 'cancelled' ? <a class="ws-secondary" href="/customer/order/">{c.invoices.chooseOtherPlan}</a> : invoice.service_status && <a class="ws-secondary" href="/customer/services/">{c.common.openService}</a>}</div>
+      : invoice.payment_status === 'pending'
+        ? <div class="client-alert">{c.invoices.pendingReviewPrefix} ({gwMethodLabel(invoice.payment_method)}): <strong>{invoice.payment_reference}</strong>. {c.invoices.pendingReviewSuffix}</div>
+        : invoiceNeedsInfrastructure && invoiceService
+          ? <div class="client-alert client-alert-actions" role="status"><p>{c.invoices.unpaidAwaitingInfrastructure}</p><div class="client-alert-links"><a class="ws-secondary" href={`/customer/services/${invoiceService.id}/`}>{c.invoices.trackService}</a><a class="ws-secondary" href={`/customer/support/new/?service=${invoiceService.id}`}>{c.services.sendRequest}</a></div></div>
+            : !invoicePaymentAvailable && invoice.invoice_type === 'topup'
+              ? <p class="client-alert">{c.invoices.noPaymentReadyTopup}</p>
+              : <div class="gateway-checkout invoice-checkout-grid" data-gateway-checkout>
+                <aside class="invoice-checkout-summary" aria-label={lang === 'en' ? 'Invoice Summary' : 'Thông tin hóa đơn'}>
+                  <div class="invoice-checkout-card">
+                    <span class="client-kicker">{lang === 'en' ? 'Invoice summary' : 'Thông tin hóa đơn'}</span>
+                    <div class="invoice-checkout-rows">
+                      <div>
+                        <span>{lang === 'en' ? 'Invoice code' : 'Mã hóa đơn'}</span>
+                        <strong>{invoice.number}</strong>
+                      </div>
+                      <div>
+                        <span>{lang === 'en' ? 'Description' : 'Mô tả'}</span>
+                        <strong>{invoice.invoice_type === 'topup' ? c.invoices.topupSubtitle : `${invoice.product_name} · ${termDuration(invoice.term_months)}`}</strong>
+                      </div>
+                      <div class="is-total">
+                        <span>{lang === 'en' ? 'Amount due' : 'Số tiền'}</span>
+                        <strong>{currency(invoice.amount)}</strong>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="invoice-countdown-box" data-invoice-countdown={String(invoice.due_at)} data-expired-label={lang === 'en' ? 'Expired' : 'Đã quá hạn'}>
+                    <span>{lang === 'en' ? 'Payment expires in' : 'Link thanh toán hết hạn sau'}</span>
+                    <strong data-countdown-display>--:--</strong>
+                  </div>
+                  <div class="invoice-wait-status" data-invoice-wait-status role="status">
+                    <span class="invoice-spinner" aria-hidden="true"></span>
+                    <span>{lang === 'en' ? 'Waiting for payment...' : 'Đang chờ thanh toán'}</span>
+                  </div>
+                </aside>
+                <div class="invoice-checkout-methods">
+                {invoice.invoice_type !== 'topup' && (
+                  <div class="wallet-pay-box">
+                    <div class="wallet-pay-info">
+                      <img src="/assets/pay-wallet.svg" alt="" width="44" height="44" />
+                      <div>
+                        <strong>{c.invoices.walletPayTitle}</strong>
+                        <small>{c.invoices.availableBalanceLabel} <strong>{currency(account.balance ?? 0)}</strong>{(account.balance ?? 0) >= invoice.amount ? c.invoices.walletEnoughSuffix : `${c.invoices.walletShortPrefix} ${currency(invoice.amount - (account.balance ?? 0))}`}</small>
+                      </div>
+                    </div>
+                    {(account.balance ?? 0) >= invoice.amount ? (
+                      <form action={`/customer/invoices/${invoice.id}/`} method="post">
+                        <input type="hidden" name="intent" value="pay-balance" />
+                        <button class="ws-primary" type="submit"><Icon name="wallet" /> {c.invoices.payNowWithWallet} ({currency(invoice.amount)})</button>
+                      </form>
+                    ) : (
+                      <a class="ws-secondary" href="/customer/wallet/"><Icon name="wallet-plus" /> {c.invoices.topupMore}</a>
+                    )}
+                  </div>
+                )}
+                {!invoicePaymentAvailable && (
+                  <p class="client-alert">{c.invoices.noExternalGateway}</p>
+                )}
+                {invoicePaymentAvailable && <>
+                <ol class="zy-checkout-steps compact" aria-label={c.invoices.payStepsAria}>
+                  <li class="is-done"><span>✓</span><strong>{c.invoices.payStep1}</strong></li>
+                  <li class="is-active"><span>2</span><strong>{c.invoices.payStep2}</strong></li>
+                  <li><span>3</span><strong>{invoice.invoice_type === 'topup' ? c.invoices.payStep3Topup : c.invoices.payStep3}</strong></li>
+                </ol>
+                <div class="gateway-method-tabs" role="tablist" aria-label={c.invoices.selectGatewayAria}>
+                  <button type="button" role="tab" aria-selected={defaultPayTab === 'bank' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'bank', 'is-disabled': !bankMethodReady }]} data-gw-tab={bankMethodReady ? 'bank' : undefined} disabled={!bankMethodReady}><Icon name="qr" /> {sepayMethodReady ? c.invoices.tabSepay : c.invoices.tabBank}{!bankMethodReady && <small class="gw-unavail">{lang === 'en' ? 'Unavailable' : 'Chưa khả dụng'}</small>}</button>
+                  <button type="button" role="tab" aria-selected={defaultPayTab === 'crypto' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'crypto', 'is-disabled': !cryptoMethodReady }]} data-gw-tab={cryptoMethodReady ? 'crypto' : undefined} disabled={!cryptoMethodReady}><Icon name="crypto" /> {c.invoices.tabCrypto}{!cryptoMethodReady && <small class="gw-unavail">{lang === 'en' ? 'Unavailable' : 'Chưa khả dụng'}</small>}</button>
+                  <button type="button" role="tab" aria-selected={defaultPayTab === 'paypal' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'paypal', 'is-disabled': !paypalMethodReady }]} data-gw-tab={paypalMethodReady ? 'paypal' : undefined} disabled={!paypalMethodReady}><Icon name="paypal" /> PayPal{paypalSettings?.currency ? ` (${paypalSettings.currency})` : ''}{!paypalMethodReady && <small class="gw-unavail">{lang === 'en' ? 'Unavailable' : 'Chưa khả dụng'}</small>}</button>
+                </div>
+
+                {bankMethodReady && <div class="gateway-panel" data-gw-panel="bank" hidden={defaultPayTab !== 'bank'}>
+                  <div class="gateway-mini-steps">
+                    <span><strong>1.</strong>{' '}{c.invoices.bankStep1}</span>
+                    <span><strong>2.</strong>{' '}{c.invoices.bankStep2}</span>
+                    <span><strong>3.</strong>{' '}{sepayMethodReady ? c.invoices.bankStep3Sepay : c.invoices.bankStep3Manual}</span>
+                  </div>
+                  {sepayMethodReady
+                    ? sepayQr
+                      ? <p class="client-alert success">{c.invoices.sepayAutoDesc1}{' '}<strong>{sepayCode}</strong>;{' '}{c.invoices.sepayAutoDesc2}</p>
+                      : <p class="client-alert">{c.invoices.sepayNoQr1} <strong>{sepayCode}</strong>; {c.invoices.sepayNoQr2}</p>
+                    : <p class="client-alert">{c.invoices.manualBankGuide}</p>}
+                  {(() => {
+                    const displayAcc = sepayMethodReady ? (sepaySettings?.account_number || paymentSettings.account_number) : paymentSettings.account_number;
+                    const displayName = sepayMethodReady ? (sepaySettings?.account_name || paymentSettings.account_name) : paymentSettings.account_name;
+                    const displayBank = sepayMethodReady ? (sepaySettings?.bank_name || sepaySettings?.bank_code || paymentSettings.bank_name) : paymentSettings.bank_name;
+                    const displayMemo = sepayMethodReady ? sepayCode : paymentMemo;
+                    const displayQr = sepayMethodReady ? sepayQr : paymentQr;
+                    return (
+                      <div class="payment-instructions">
+                        <div class="payment-detail"><span>{c.invoices.bankName}</span><strong>{localizePaymentCopy(displayBank, lang)}</strong></div>
+                        <div class="payment-detail"><span>{c.invoices.accountNumber}</span><div class="payment-copy-row"><strong>{displayAcc}</strong><button class="payment-copy" type="button" data-copy-payment={displayAcc}>{c.common.copy}</button></div><small class="payment-copy-status" aria-live="polite"></small></div>
+                        <div class="payment-detail"><span>{c.invoices.accountHolder}</span><strong>{displayName}</strong></div>
+                        <div class="payment-detail"><span>{c.invoices.transferMemo}</span><div class="payment-copy-row"><strong>{displayMemo}</strong><button class="payment-copy" type="button" data-copy-payment={displayMemo}>{c.common.copy}</button></div><small class="payment-copy-status" aria-live="polite"></small></div>
+                        {paymentSettings.note && <p>{localizePaymentCopy(paymentSettings.note, lang)}</p>}
+                        {displayQr && <div class="payment-qr"><img src={displayQr} alt={`QR ${currency(invoice.amount)} · ${invoice.number}`} width="220" height="220" /><p>{c.invoices.qrScanNote}</p></div>}
+                      </div>
+                    );
+                  })()}
+                  {invoice.payment_status === 'rejected' && <p class="client-alert error">{c.invoices.rejectedPrevRef}</p>}
+                  <form class="client-ticket-form" action={'/customer/invoices/' + invoice.id + '/'} method="post">
+                    <label for="payment-reference">{c.invoices.bankRefLabel}{' '}{sepayMethodReady ? c.invoices.bankRefSepayNote : ''}</label>
+                    <input id="payment-reference" name="reference" minlength="4" maxlength="120" required placeholder={c.invoices.bankRefPlaceholder} />
+                    <button class="ws-primary" type="submit">{c.invoices.submitBankRef}</button>
+                  </form>
+                </div>}
+
+                {cryptoMethodReady && <div id="pay-crypto" class="gateway-panel" data-gw-panel="crypto" hidden={defaultPayTab !== 'crypto'}>
+                  <div class="gateway-mini-steps">
+                    <span><strong>1.</strong> {c.invoices.cryptoStep1}</span>
+                    <span><strong>2.</strong> {c.invoices.cryptoStep2}</span>
+                    <span><strong>3.</strong> {c.invoices.cryptoStep3}</span>
+                  </div>
+                  {cryptoQuote && <>
+                    <form class="gateway-crypto-controls" action={`/customer/invoices/${invoice.id}/#pay-crypto`} method="get">
+                      <input type="hidden" name="tab" value="crypto" />
+                      <label>{c.invoices.fiatLabel}
+                        <select name="fiat" onchange="this.form.submit()">
+                          {SUPPORTED_FIATS.filter((f) => f === 'VND' ? fxRates.USD > 0 : fxRates[f] > 0).map((f) => <option value={f} selected={selectedFiat === f}>{f}</option>)}
+                        </select>
+                      </label>
+                      <label>{c.invoices.coinNetworkLabel}
+                        <select name="coin" onchange="this.form.submit()">
+                          {activeCryptoWallets.map((wallet) => {
+                            const meta = CRYPTO_COINS.find((c) => c.id === wallet.coinId);
+                            return <option value={wallet.coinId} selected={cryptoQuote.coin.id === wallet.coinId}>{meta?.label ?? wallet.coinId}</option>;
+                          })}
+                        </select>
+                      </label>
+                      <button class="ws-secondary" type="submit">{c.invoices.refreshRateBtn}</button>
+                    </form>
+
+                    <div class="gateway-quote-banner gateway-quote-banner-4">
+                      <div><span>{c.invoices.originalAmount}</span><strong>{currency(invoice.amount)}</strong></div>
+                      <div><span>{c.invoices.convertedAmount} ({cryptoQuote.fiat})</span><strong>{cryptoQuote.fiatFormatted}</strong></div>
+                      <div><span>{c.invoices.markupFee}</span><strong>{cryptoSettings?.markup_percent ?? 0}%</strong><small>{c.invoices.markupIncluded}</small></div>
+                      <div><span>{c.invoices.mustSendExact}</span><strong>{cryptoQuote.coinAmount}{' '}<span class="gateway-coin-unit">{cryptoQuote.coin.symbol}</span></strong><small>{cryptoQuote.coin.network}</small></div>
+                    </div>
+
+                    <div class="payment-instructions">
+                      <div class="payment-detail"><span>{c.invoices.coinAmountLabel} {cryptoQuote.coin.symbol}</span><div class="payment-copy-row"><strong>{cryptoQuote.coinAmount}</strong><button class="payment-copy" type="button" data-copy-payment={cryptoQuote.coinAmount}>{c.common.copy}</button></div><small class="payment-copy-status" aria-live="polite"></small></div>
+                      <div class="payment-detail"><span>{c.invoices.walletAddressLabel} ({cryptoQuote.coin.network})</span><div class="payment-copy-row"><strong class="mono-break">{cryptoQuote.wallet.address}</strong><button class="payment-copy" type="button" data-copy-payment={cryptoQuote.wallet.address}>{c.common.copy}</button></div><small class="payment-copy-status" aria-live="polite"></small></div>
+                      {cryptoQuote.wallet.memoTag && <div class="payment-detail"><span>{c.invoices.memoTagLabel}</span><div class="payment-copy-row"><strong>{cryptoQuote.wallet.memoTag}</strong><button class="payment-copy" type="button" data-copy-payment={cryptoQuote.wallet.memoTag}>{c.common.copy}</button></div><small class="payment-copy-status" aria-live="polite"></small></div>}
+                      <div class="payment-qr">
+                        <img src={cryptoQuote.qrDataUrl} alt={`QR ${cryptoQuote.coin.label}`} width="220" height="220" />
+                        <p>{c.invoices.wrongNetworkWarnPrefix}{' '}<strong>{cryptoQuote.coin.network}</strong>. {c.invoices.wrongNetworkWarnSuffix}</p>
+                      </div>
+                    </div>
+
+                    <form class="client-ticket-form" action={'/customer/invoices/' + invoice.id + '/'} method="post">
+                      <input type="hidden" name="intent" value="crypto-txid" />
+                      <input type="hidden" name="coin_id" value={cryptoQuote.coin.id} />
+                      <input type="hidden" name="coin_label" value={cryptoQuote.coin.symbol} />
+                      <input type="hidden" name="network" value={cryptoQuote.coin.network} />
+                      <input type="hidden" name="coin_amount" value={`${cryptoQuote.coinAmount} ${cryptoQuote.coin.symbol}`} />
+                      <input type="hidden" name="fiat" value={cryptoQuote.fiat} />
+                      <input type="hidden" name="fiat_formatted" value={cryptoQuote.fiatFormatted} />
+                      <label for="crypto-txid">{c.invoices.txidLabel}</label>
+                      <input id="crypto-txid" name="reference" minlength="8" maxlength="128" required placeholder={c.invoices.txidPlaceholder} />
+                      <button class="ws-primary" type="submit">{c.invoices.submitCryptoBtn}</button>
+                    </form>
+                  </>}
+
+                  {isNowPaymentsReady({ ...cryptoSettings, default_fiat: selectedFiat, fx_rates: fxRates }) && (
+                    <form class="gateway-hosted-box" action="/api/payments/crypto/create" method="post">
+                      <input type="hidden" name="invoice_id" value={invoice.id} />
+                      <input type="hidden" name="fiat" value={selectedFiat} />
+                      <div>
+                        <strong>{c.invoices.nowPaymentsTitle}</strong>
+                        <small>{c.invoices.nowPaymentsSub} ({selectedFiat}).</small>
+                      </div>
+                      <button class="ws-secondary" type="submit">{c.invoices.openNowPayments} <Icon name="arrow-right" /></button>
+                    </form>
+                  )}
+                </div>}
+
+                {paypalMethodReady && paypalQuote && <div class="gateway-panel" data-gw-panel="paypal" hidden={defaultPayTab !== 'paypal'}>
+                  <div class="gateway-quote-banner">
+                    <div><span>{c.invoices.invoiceValue}</span><strong>{currency(invoice.amount)}</strong></div>
+                    <div><span>{c.invoices.gatewayFee}</span><strong>{paypalQuote.feePercent}%</strong></div>
+                    <div><span>{c.invoices.paypalTotal}</span><strong>{paypalQuote.formatted}</strong></div>
+                  </div>
+                  <p class="client-alert">{c.invoices.paypalDescPrefix} ({paypalSettings?.mode === 'sandbox' ? 'Sandbox' : 'Live'}), {c.invoices.paypalDescSuffix}</p>
+                  <form action="/api/payments/paypal/create-order" method="post">
+                    <input type="hidden" name="invoice_id" value={invoice.id} />
+                    <button class="ws-primary" type="submit">{c.invoices.payWithPaypal} ({paypalQuote.formatted}) <Icon name="arrow-right" /></button>
+                  </form>
+                </div>}
+                </>}
+                </div>
+              </div>}
+</section>}
+<script>
+  document.querySelectorAll<HTMLElement>('[data-gateway-checkout]').forEach((root) => {
+    const tabs = root.querySelectorAll<HTMLButtonElement>('[data-gw-tab]');
+    const panels = root.querySelectorAll<HTMLElement>('[data-gw-panel]');
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const target = tab.dataset.gwTab;
+        tabs.forEach((btn) => {
+          const active = btn.dataset.gwTab === target;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-selected', String(active));
+        });
+        panels.forEach((panel) => {
+          panel.hidden = panel.dataset.gwPanel !== target;
+        });
+      });
+    });
+  });
+
+  const countdownBox = document.querySelector<HTMLElement>('[data-invoice-countdown]');
+  let countdownExpired = false;
+  if (countdownBox) {
+    const dueMs = Number(countdownBox.dataset.invoiceCountdown || 0);
+    const display = countdownBox.querySelector<HTMLElement>('[data-countdown-display]');
+    const expiredLabel = countdownBox.dataset.expiredLabel || 'Đã quá hạn';
+    const renderCountdown = () => {
+      if (!display || !dueMs) return;
+      const diff = Math.max(0, Math.floor((dueMs - Date.now()) / 1000));
+      if (diff <= 0) {
+        countdownExpired = true;
+        display.textContent = expiredLabel;
+        countdownBox.classList.add('is-expired');
+        return;
+      }
+      const d = Math.floor(diff / 86400);
+      const h = Math.floor((diff % 86400) / 3600);
+      const m = Math.floor((diff % 3600) / 60);
+      const s = diff % 60;
+      const pad = (n: number) => String(n).padStart(2, '0');
+      display.textContent = d > 0 ? `${d}d ${pad(h)}:${pad(m)}:${pad(s)}` : h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    };
+    renderCountdown();
+    const cdTimer = window.setInterval(() => {
+      renderCountdown();
+      if (countdownExpired) window.clearInterval(cdTimer);
+    }, 1000);
+  }
+
+  const liveInvoiceSection = document.querySelector<HTMLElement>('[data-invoice-live-poll]');
+  if (liveInvoiceSection) {
+    const invoiceId = liveInvoiceSection.dataset.invoiceLivePoll;
+    const statusPill = liveInvoiceSection.querySelector<HTMLElement>('[data-invoice-status-pill]');
+    const liveBanner = liveInvoiceSection.querySelector<HTMLElement>('[data-invoice-live-banner]');
+    const waitStatus = liveInvoiceSection.querySelector<HTMLElement>('[data-invoice-wait-status]');
+    if (invoiceId) {
+      let stopped = false;
+      let inFlight = false;
+      let retryDelay = 4_000;
+      let timer: number | undefined;
+      const pollInvoice = async () => {
+        if (stopped || document.hidden || inFlight || countdownExpired) return;
+        inFlight = true;
+        try {
+          const res = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}/status`, {
+            headers: { Accept: 'application/json' },
+            cache: 'no-store',
+          });
+          if (!res.ok) {
+            retryDelay = Math.min(retryDelay * 2, 30_000);
+            return;
+          }
+          const data = (await res.json()) as {
+            status?: string;
+            service_id?: string | null;
+            service_status?: string | null;
+          };
+          retryDelay = 4_000;
+          if (data.status === 'paid') {
+            stopped = true;
+            if (statusPill) {
+              statusPill.textContent = liveInvoiceSection.dataset.paidLabel || 'Đã thanh toán';
+              statusPill.className = 'ws-status is-ok';
+            }
+            if (waitStatus) waitStatus.hidden = true;
+            const targetHref = data.service_id && data.service_status === 'active' ? `/panel/${data.service_id}/` : '/customer/services/';
+            if (liveBanner) {
+              liveBanner.hidden = false;
+              const label = data.service_status === 'active'
+                ? (liveInvoiceSection.dataset.panelLabel || 'Mở bảng điều khiển')
+                : (liveInvoiceSection.dataset.trackLabel || 'Theo dõi dịch vụ');
+              liveBanner.replaceChildren();
+              const msg = document.createElement('strong');
+              msg.textContent = liveInvoiceSection.dataset.paidBanner || 'Thanh toán thành công! Đang chuyển hướng... ';
+              const link = document.createElement('a');
+              link.className = 'ws-primary';
+              link.href = targetHref;
+              link.textContent = label;
+              liveBanner.append(msg, link);
+            }
+            window.setTimeout(() => { window.location.href = targetHref; }, 3000);
+          } else if (data.status && data.status !== 'unpaid') {
+            stopped = true;
+          }
+        } catch {
+          retryDelay = Math.min(retryDelay * 2, 30_000);
+        } finally {
+          inFlight = false;
+          if (!stopped && !document.hidden && !countdownExpired) {
+            timer = window.setTimeout(() => void pollInvoice(), retryDelay);
+          }
+        }
+      };
+      const handleVisibilityChange = () => {
+        if (document.hidden) {
+          if (timer !== undefined) window.clearTimeout(timer);
+          timer = undefined;
+          return;
+        }
+        if (stopped) return;
+        if (timer !== undefined) window.clearTimeout(timer);
+        timer = undefined;
+        void pollInvoice();
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      void pollInvoice();
+    }
+  }
+
+  const reinstallPick = document.querySelector<HTMLSelectElement>('[data-reinstall-ssh-pick]');
+  const reinstallInput = document.querySelector<HTMLTextAreaElement>('[data-reinstall-ssh-input]');
+  if (reinstallPick && reinstallInput) {
+    reinstallPick.addEventListener('change', () => {
+      if (reinstallPick.value) reinstallInput.value = reinstallPick.value;
+    });
+  }
+</script>
+
+{invoice && section.startsWith('hoa-don/') && invoice.payment_status === 'rejected' && invoice.payment_review_note && <p class="client-alert error" role="alert"><strong>{c.invoices.rejectReasonLabel}</strong> {invoice.payment_review_note}</p>}
+{invoice && section.startsWith('hoa-don/') && paymentAttempts.length > 0 && <details class="payment-history customer-payment-history"><summary>{c.invoices.paymentHistorySummary} {paymentAttempts.length} {c.invoices.attemptUnit}</summary><ul>{paymentAttempts.map((attempt) => <li><strong>{attempt.status === 'pending' ? c.common.verifying : attempt.status === 'confirmed' ? c.invoices.attemptConfirmed : c.common.rejected}</strong><small>{money(attempt.created_at)} · {attempt.reference}</small>{attempt.review_note && <small>{c.invoices.rejectReasonLabel} {attempt.review_note}</small>}</li>)}</ul></details>}
+{invoice && section.startsWith('hoa-don/') && Astro.url.searchParams.has('cancelled') && <p class="client-alert success" role="status">{c.invoices.cancelledBanner}</p>}
+{invoice && section.startsWith('hoa-don/') && shopError === 'cancel' && <p class="client-alert error" role="alert">{c.invoices.cancelError}</p>}
+{invoice && section.startsWith('hoa-don/') && invoice.status === 'unpaid' && invoice.order_status === 'pending_payment' && invoice.service_status === null && invoice.payment_status !== 'pending' && <section class="ws-card invoice-cancel-card"><div><span class="client-kicker">{c.invoices.changeMindKicker}</span><h2>{c.invoices.cancelOrderTitle}</h2><p>{c.invoices.cancelOrderSub}</p></div><form action={`/customer/invoices/${invoice.id}/`} method="post" data-confirm={c.invoices.cancelConfirm} data-confirm-title={c.invoices.cancelConfirmTitle} data-confirm-label={c.invoices.cancelConfirmLabel}><input type="hidden" name="intent" value="cancel" /><button class="ws-secondary" type="submit">{c.invoices.cancelOrderBtn}</button></form></section>}
+
+{section === 'don-hang' && <section class="ws-card customer-order-list"><div class="ws-card-head"><div><h2>{c.orders.listTitle} <span class="ws-count">{visibleOrders.length}&nbsp;{visibleOrders.length === 1 ? c.orders.unitOne : c.orders.unit}</span></h2><p>{c.orders.listSub}</p></div>{orders.length > 0 && <a class="ws-primary" href="/customer/order/">{c.common.orderNow} <Icon name="arrow-right" /></a>}</div>{orders.length > 0 && <div class="client-table-tools"><nav class="client-filter-tabs" aria-label={c.orders.filterAria}><a class:list={{ active: orderStatusFilter === 'all' }} href={orderFilterHref('all')}>{c.common.all}</a><a class:list={{ active: orderStatusFilter === 'pending_payment' }} href={orderFilterHref('pending_payment')}>{c.common.pendingPayment}</a><a class:list={{ active: orderStatusFilter === 'processing' }} href={orderFilterHref('processing')}>{c.orders.filterProcessing}</a><a class:list={{ active: orderStatusFilter === 'active' }} href={orderFilterHref('active')}>{c.common.active}</a><a class:list={{ active: orderStatusFilter === 'closed' }} href={orderFilterHref('closed')}>{c.orders.filterClosed}</a></nav><form action="/customer/orders/" method="get">{orderStatusFilter !== 'all' && <input type="hidden" name="status" value={orderStatusFilter} />}<label class="visually-hidden" for="order-search">{c.orders.searchLabel}</label><input id="order-search" name="q" type="search" placeholder={c.orders.searchPlaceholder} value={orderQueryRaw} /><button class="ws-secondary" type="submit">{c.common.search}</button></form></div>}{visibleOrders.length ? <div class="ws-table-wrap customer-order-table-wrap"><table class="ws-table customer-order-table"><thead><tr><th>{c.orders.colOrder}</th><th>{c.orders.colPlan}</th><th>{c.orders.colRegion}</th><th>{c.orders.colDate}</th><th>{c.orders.colStatus}</th><th>{c.orders.colInvoice}</th></tr></thead><tbody>{visibleOrders.map((order) => <tr><th scope="row">{order.id.slice(0, 8).toUpperCase()}</th><td data-label={c.orders.colPlan}>{orderInvoice(order)?.invoice_type === 'topup' ? `${c.wallet.topupTitle} · ${currency(orderInvoice(order)?.amount ?? order.amount)}` : `${order.product_name} · ${termDuration(order.term_months)}`}</td><td data-label={c.orders.colRegion}>{orderInvoice(order)?.invoice_type === 'topup' ? c.orders.walletRegion : order.location}</td><td data-label={c.orders.colDate}>{money(order.created_at)}</td><td><span class:list={['ws-status', orderTone(order)]}>{orderStatusText(order)}</span></td><td data-label={c.orders.colInvoice}>{orderInvoice(order) ? <a class="ticket-subject" href={`/customer/invoices/${orderInvoice(order)?.id}/`}>{c.common.openInvoice}</a> : '—'}</td></tr>)}</tbody></table></div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="order" title={orders.length ? c.orders.emptyFilteredTitle : c.orders.emptyTitle} description={orders.length ? c.orders.emptyFilteredDesc : c.orders.emptyDesc}>
+        <a slot="actions" class="ws-secondary" href={orders.length ? '/customer/orders/' : '/customer/order/'}>{orders.length ? c.orders.viewAllOrders : c.invoices.chooseService} <Icon name="arrow-right" /></a>
+      </EmptyState>}</section>}
+
+{section === 'ho-tro' && <section class="ws-card"><div class="ws-card-head"><div><h2>{c.support.listTitle}</h2><p>{c.support.listSub}</p></div>{tickets.length > 0 || ticketStatus !== "all" || ticketQuery ? <a class="ws-primary" href="/customer/support/new/">{c.support.createBtn} <Icon name="plus" /></a> : null}</div>{tickets.length > 0 || ticketStatus !== "all" || ticketQuery ? <div class="client-table-tools"><nav class="client-filter-tabs" aria-label={c.support.filterAria}><a class:list={{ active: ticketStatus === 'all' }} href={ticketFilterHref('all')}>{c.common.all}</a><a class:list={{ active: ticketStatus === 'open' }} href={ticketFilterHref('open')}>{c.overview.ticketOpen}</a><a class:list={{ active: ticketStatus === 'closed' }} href={ticketFilterHref('closed')}>{c.overview.ticketClosed}</a></nav><form action="/customer/support/" method="get">{ticketStatus !== 'all' && <input type="hidden" name="status" value={ticketStatus} />}<label class="visually-hidden" for="ticket-search">{c.support.searchLabel}</label><input id="ticket-search" name="q" type="search" placeholder={c.support.searchPlaceholder} value={ticketQuery} /><button class="ws-secondary" type="submit">{c.common.search}</button></form></div> : null}{ticketCreated && <p class="client-alert success" role="status">{c.support.createdBanner}</p>}{tickets.length ? <div class="ws-table-wrap customer-ticket-table-wrap"><table class="ws-table customer-ticket-table"><thead><tr><th>{c.support.colId}</th><th>{c.support.colSubject}</th><th>{c.support.colService}</th><th>{c.support.colDept}</th><th>{c.support.colCreated}</th><th>{c.support.colStatus}</th></tr></thead><tbody>{tickets.map((ticket) => <tr><th scope="row">#{ticket.id}</th><td data-label={c.support.colSubject}><a class="ticket-subject" href={`/customer/support/${ticket.id}/`}>{ticket.subject}<small>{ticket.reply_count} {c.overview.repliesUnit}</small></a></td><td data-label={c.support.colService}>{ticket.service_name ?? '—'}{ticket.service_location && <small class="admin-subline">{ticket.service_location}</small>}</td><td data-label={c.support.colDept}>{deptLabel(ticket.department)}</td><td data-label={c.support.colCreated}>{money(ticket.created_at)}</td><td><span class="ws-status">{ticket.status === 'open' ? c.overview.ticketOpen : c.overview.ticketClosed}</span></td></tr>)}</tbody></table></div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="support" title={ticketStatus !== 'all' || ticketQuery ? c.support.emptyFilteredTitle : c.support.emptyTitle} description={ticketStatus !== 'all' || ticketQuery ? c.support.emptyFilteredDesc : c.support.emptyDesc}>
+        {tickets.length === 0 && (ticketStatus === 'all' && !ticketQuery
+          ? <a slot="actions" class="ws-secondary" href="/customer/support/new/">{c.support.createTicketBtn} <Icon name="arrow-right" /></a>
+          : <a slot="actions" class="ws-secondary" href="/customer/support/">{c.support.viewAllTickets} <Icon name="arrow-right" /></a>)}
+      </EmptyState>}</section>}
+
+{section === 'ho-tro-moi' && <section class="ws-card client-ticket-form"><div class="ws-card-head"><div><h2>{c.support.newTitle}</h2><p>{c.support.newSub}</p></div><a href="/customer/support/">{c.support.backToList}</a></div>{ticketError && <p class="client-alert error" role="alert">{c.support.validationError}</p>}{ticketService && <p class="client-alert">{c.support.attachedServicePrefix}{' '}<strong>{ticketService.product_name}</strong> · {ticketService.location}</p>}<form action="/customer/support/new/" method="post">{services.length > 0 && <><label for="ticket-service">{c.support.relatedServiceLabel} <span>{c.common.optional}</span></label><select id="ticket-service" name="service_id"><option value="">{c.support.noSpecificService}</option>{services.map((item) => <option value={item.id} selected={ticketService?.id === item.id}>{item.product_name} · {item.location}{serviceEndpoint(item) ? ` (${serviceEndpoint(item)})` : serviceNeedsInfrastructure(item) ? ` · ${c.services.awaitingInfrastructure}` : ''}</option>)}</select></>}<label for="ticket-subject">{c.support.subjectLabel}</label><input id="ticket-subject" name="subject" minlength="4" maxlength="120" required value={ticketSubjectPrefill || (ticketService ? `${c.support.supportPrefix} ${ticketService.product_name}` : undefined)} placeholder={c.support.subjectPlaceholder} /><label for="ticket-department">{c.support.deptLabel}</label><select id="ticket-department" name="department"><option value="Dịch vụ" selected={ticketDepartmentPrefill === 'Dịch vụ'}>{c.support.deptService}</option><option value="Thanh toán" selected={ticketDepartmentPrefill === 'Thanh toán'}>{c.support.deptBilling}</option><option value="Kỹ thuật" selected={ticketDepartmentPrefill === 'Kỹ thuật'}>{c.support.deptTech}</option><option value="Khác" selected={ticketDepartmentPrefill === 'Khác'}>{c.support.deptOther}</option></select><label for="ticket-body">{c.support.bodyLabel}</label><textarea id="ticket-body" name="body" minlength="10" maxlength="5000" required rows="7" placeholder={ticketService ? `${c.support.bodyServiceLabel} ${ticketService.product_name}\n${c.support.bodyLocationLabel} ${ticketService.location}\n${ticketService.is_demo !== 1 && !serviceNeedsInfrastructure(ticketService) && ticketService.ip_address ? `${c.services.ipLabel}: ${ticketService.ip_address}\n` : ''}\n${c.support.bodyIssuePrompt}` : c.support.bodyPlaceholderDefault}>{ticketBodyPrefill}</textarea><div class="client-form-foot"><small>{c.support.privateNote}</small><button class="ws-primary" type="submit">{c.support.submitBtn} <Icon name="arrow-right" /></button></div></form></section>}
+
+{ticket && section.startsWith('ho-tro/') && <><TicketThread ticket={ticket} replies={replies} error={replyError} />{replySent && <p class="client-alert success" role="status">{c.support.replySent}</p>}</>}
+
+<script>
+  (() => {
+    const orderSummary = document.querySelector<HTMLElement>('[data-order-summary]');
+    let oi18n: Record<string, string> = {};
+    try { oi18n = JSON.parse(orderSummary?.dataset.i18n ?? '{}'); } catch {}
+
+    const syncMobileCheckout = () => {
+      const bar = document.querySelector<HTMLElement>('[data-mobile-checkout]');
+      const summary = document.querySelector<HTMLElement>('[data-order-summary]');
+      if (!bar) return;
+      if (!summary) {
+        bar.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      const total = summary.querySelector<HTMLElement>('[data-summary-total]')?.textContent?.trim();
+      const amount = bar.querySelector<HTMLElement>('[data-mobile-total]');
+      if (total && amount) amount.textContent = total;
+      const submit = bar.querySelector<HTMLButtonElement>('[data-mobile-checkout-submit]');
+      const original = summary.querySelector<HTMLButtonElement>('[data-checkout-submit]');
+      if (submit && original) {
+        submit.disabled = original.disabled;
+        submit.textContent = original.textContent?.trim() || submit.textContent;
+      }
+    };
+    const scheduleMobileCheckoutSync = () => requestAnimationFrame(syncMobileCheckout);
+    document.addEventListener('input', scheduleMobileCheckoutSync);
+    document.addEventListener('change', scheduleMobileCheckoutSync);
+    window.addEventListener('mica:order-updated', scheduleMobileCheckoutSync);
+    document.querySelector('[data-mobile-checkout-submit]')?.addEventListener('click', () => {
+      const form = document.querySelector<HTMLFormElement>('[data-order-summary] .client-checkout');
+      const submit = form?.querySelector<HTMLButtonElement>('[data-checkout-submit]');
+      if (form && submit && !submit.disabled) form.requestSubmit(submit);
+    });
+    syncMobileCheckout();
+
+    const kindCache = new Map<string, HTMLElement>();
+    const activeTerm = () => new URLSearchParams(window.location.search).get('term') || '1';
+
+    async function loadKindLayout(kind: string): Promise<HTMLElement | null> {
+      const cached = kindCache.get(kind);
+      if (cached) return cached.cloneNode(true) as HTMLElement;
+      const url = `/customer/order/?type=${encodeURIComponent(kind)}&term=${encodeURIComponent(activeTerm())}`;
+      const res = await fetch(url, { headers: { Accept: 'text/html' } });
+      if (!res.ok) return null;
+      const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+      const layout = doc.querySelector('.client-order-layout') as HTMLElement | null;
+      if (layout) kindCache.set(kind, layout);
+      return layout ? (layout.cloneNode(true) as HTMLElement) : null;
+    }
+
+    function prefetchOtherKinds() {
+      const activeCard = document.querySelector<HTMLElement>('a.zy-kind-card.active[data-tab-kind]');
+      const currentKind = activeCard?.dataset.tabKind;
+      const currentLayout = document.querySelector<HTMLElement>('.client-order-layout');
+      if (currentKind && currentLayout) {
+        kindCache.set(currentKind, currentLayout.cloneNode(true) as HTMLElement);
+      }
+      for (const kind of ['hosting', 'vps', 'game']) {
+        if (kind !== currentKind && !kindCache.has(kind)) {
+          void loadKindLayout(kind);
+        }
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', prefetchOtherKinds, { once: true });
+    } else {
+      prefetchOtherKinds();
+    }
+
+    document.addEventListener('click', async (event) => {
+      const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a.zy-kind-card[data-tab-kind]') : null;
+      if (!target || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+
+      const kind = target.dataset.tabKind;
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('type', kind);
+      nextUrl.searchParams.delete('plan');
+      window.history.replaceState(null, '', nextUrl);
+      const kindGrid = document.querySelector('.zy-kind-grid');
+      const orderLayout = document.querySelector('.client-order-layout');
+      if (!kind || !kindGrid || !orderLayout) return;
+
+      kindGrid.querySelectorAll<HTMLAnchorElement>('a.zy-kind-card[data-tab-kind]').forEach((card) => {
+        const active = card === target;
+        card.classList.toggle('active', active);
+        card.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+
+      const nextLayout = await loadKindLayout(kind);
+      if (!nextLayout) return;
+      orderLayout.replaceWith(nextLayout);
+      window.dispatchEvent(new Event('mica:order-updated'));
+    });
+
+    function fmtVnd(amount: number) {
+      return `${Math.max(0, Math.round(amount)).toLocaleString('vi-VN')} ₫`;
+    }
+
+    document.addEventListener('change', (event) => {
+      if (event.target instanceof Element && event.target.closest('[data-plan-option]')) {
+        const customFlag = document.querySelector<HTMLInputElement>('[data-checkout-custom-plan]');
+        if (customFlag) customFlag.value = '0';
+        const customBuilder = document.querySelector<HTMLDetailsElement>('[data-custom-builder]');
+        if (customBuilder) customBuilder.open = false;
+      }
+
+      const cycle = event.target instanceof HTMLSelectElement && event.target.id === 'billing-cycle'
+        ? event.target
+        : null;
+      if (!cycle) return;
+      const summary = document.querySelector<HTMLElement>('[data-order-summary]');
+      const termInput = summary?.querySelector<HTMLInputElement>('[data-checkout-term]');
+      if (termInput) termInput.value = cycle.value;
+      if (summary?.querySelector<HTMLInputElement>('[data-checkout-custom-plan]')?.value !== '1') return;
+
+      const builder = document.querySelector<HTMLElement>('[data-custom-builder]');
+      if (!builder || !summary) return;
+      let cfg: Record<string, number> = {};
+      try {
+        cfg = JSON.parse(builder.dataset.customCfg || '{}');
+      } catch {
+        return;
+      }
+      const cpu = Number(builder.querySelector<HTMLInputElement>('[data-custom-slider="cpu"]')?.value || cfg.cpuMin || 1);
+      const ram = Number(builder.querySelector<HTMLInputElement>('[data-custom-slider="ram"]')?.value || cfg.ramMin || 1);
+      const disk = Number(builder.querySelector<HTMLInputElement>('[data-custom-slider="disk"]')?.value || cfg.diskMin || 10);
+      const roundTo = Math.max(1, Number(cfg.roundTo || 1000));
+      const raw = Number(cfg.basePrice || 0) + cpu * Number(cfg.cpuPrice || 0) + ram * Number(cfg.ramPrice || 0) + disk * Number(cfg.diskPrice || 0);
+      const monthly = Math.max(roundTo, Math.round(raw / roundTo) * roundTo);
+      const months = Math.max(1, Number(cycle.value) || 1);
+      const rate = months === 12 ? 0.15 : months === 6 ? 0.1 : months === 3 ? 0.05 : 0;
+      const gross = monthly * months;
+      const discount = Math.round(gross * rate);
+      const total = Math.max(roundTo, Math.round((gross - discount) / roundTo) * roundTo);
+      const unit = months === 1 ? (oi18n.month || 'month') : (oi18n.months || 'months');
+      const termLabel = `${months} ${unit}`;
+      const setText = (selector: string, value: string) => {
+        const el = summary.querySelector<HTMLElement>(selector);
+        if (el) el.textContent = value;
+      };
+      const discountRow = summary.querySelector<HTMLElement>('[data-summary-term-discount-row]');
+      if (discountRow) {
+        discountRow.hidden = discount <= 0;
+        setText('[data-summary-term-discount-label]', `${oi18n.termDiscountPrefix || 'Discount'} (${Math.round(rate * 100)}%)`);
+        setText('[data-summary-term-discount-amount]', `-${fmtVnd(discount)}`);
+      }
+      setText('[data-summary-term]', termLabel);
+      setText('[data-summary-total-label]', `${oi18n.forPrefix || 'for'} ${termLabel}`);
+      setText('[data-summary-total]', fmtVnd(total));
+      setText('[data-summary-repeat-total]', fmtVnd(total));
+      setText('[data-summary-repeat-term]', `${oi18n.everyPrefix || 'every'} ${termLabel}`);
+      summary.dispatchEvent(new CustomEvent('mica:custom-plan-updated', { detail: { monthly } }));
+    });
+
+    document.addEventListener('input', (event) => {
+      const slider = event.target instanceof HTMLInputElement ? event.target.closest<HTMLInputElement>('[data-custom-slider]') : null;
+      if (!slider) return;
+      const builder = slider.closest<HTMLElement>('[data-custom-builder]');
+      if (!builder) return;
+      document.querySelectorAll<HTMLInputElement>('[data-plan-option] input[name="plan"]:checked').forEach((plan) => {
+        plan.checked = false;
+        plan.closest<HTMLElement>('[data-plan-option]')?.classList.remove('selected');
+      });
+      let cfg: Record<string, number> = {};
+      try {
+        cfg = JSON.parse(builder.dataset.customCfg || '{}');
+      } catch {
+        return;
+      }
+      const cpu = Number(builder.querySelector<HTMLInputElement>('[data-custom-slider="cpu"]')?.value || cfg.cpuMin || 1);
+      const ram = Number(builder.querySelector<HTMLInputElement>('[data-custom-slider="ram"]')?.value || cfg.ramMin || 1);
+      const disk = Number(builder.querySelector<HTMLInputElement>('[data-custom-slider="disk"]')?.value || cfg.diskMin || 10);
+      const roundTo = Math.max(1, Number(cfg.roundTo || 1000));
+      const raw = Number(cfg.basePrice || 0) + cpu * Number(cfg.cpuPrice || 0) + ram * Number(cfg.ramPrice || 0) + disk * Number(cfg.diskPrice || 0);
+      const monthly = Math.max(roundTo, Math.round(raw / roundTo) * roundTo);
+
+      const cpuEl = builder.querySelector('[data-custom-cpu-val]');
+      const ramEl = builder.querySelector('[data-custom-ram-val]');
+      const diskEl = builder.querySelector('[data-custom-disk-val]');
+      const priceEl = builder.querySelector('[data-custom-preview-price]');
+      if (cpuEl) cpuEl.textContent = `${cpu} vCPU`;
+      if (ramEl) ramEl.textContent = `${ram} GB`;
+      if (diskEl) diskEl.textContent = `${disk} GB`;
+      if (priceEl) priceEl.textContent = `${fmtVnd(monthly)}/tháng`;
+
+      const kind = builder.dataset.customKind || 'vps';
+      const kindLabel = kind === 'vps' ? 'Cloud VPS' : kind === 'game' ? 'Game Server' : 'Hosting';
+      const summary = document.querySelector<HTMLElement>('[data-order-summary]');
+      if (!summary) return;
+      const setTxt = (sel: string, val: string) => { const el = summary.querySelector(sel); if (el) el.textContent = val; };
+      setTxt('[data-summary-name]', `Custom ${kindLabel} (${cpu} vCPU · ${ram} GB RAM · ${disk} GB NVMe)`);
+      setTxt('[data-summary-use]', 'Cấu hình tự chọn theo nhu cầu');
+      setTxt('[data-summary-price]', fmtVnd(monthly));
+      setTxt('[data-summary-cpu]', `${cpu} vCPU`);
+      setTxt('[data-summary-ram]', `${ram} GB`);
+      setTxt('[data-summary-disk]', `${disk} GB NVMe`);
+
+      const term = Math.max(1, Number(summary.querySelector<HTMLInputElement>('[data-checkout-term]')?.value || 1));
+      const rate = term === 12 ? 0.15 : term === 6 ? 0.1 : term === 3 ? 0.05 : 0;
+      const gross = monthly * term;
+      const termDiscount = Math.round(gross * rate);
+      const finalTotal = Math.max(roundTo, Math.round((gross - termDiscount) / roundTo) * roundTo);
+      setTxt('[data-summary-total]', fmtVnd(finalTotal));
+      setTxt('[data-summary-repeat-total]', fmtVnd(finalTotal));
+
+      const discountRow = summary.querySelector<HTMLElement>('[data-summary-term-discount-row]');
+      if (discountRow) {
+        discountRow.hidden = termDiscount <= 0;
+        setTxt('[data-summary-term-discount-label]', `Giảm chu kỳ (${Math.round(rate * 100)}%)`);
+        setTxt('[data-summary-term-discount-amount]', `-${fmtVnd(termDiscount)}`);
+      }
+
+      const walletBox = summary.querySelector<HTMLElement>('[data-wallet-checkout]');
+      const walletToggle = summary.querySelector<HTMLInputElement>('[data-wallet-pay-toggle]');
+      const walletNote = summary.querySelector<HTMLElement>('[data-wallet-pay-note]');
+      if (walletBox && walletToggle) {
+        const bal = Number(walletBox.dataset.walletBalance || 0);
+        const canPay = bal >= finalTotal && finalTotal > 0;
+        walletToggle.disabled = !canPay;
+        if (!canPay) walletToggle.checked = false;
+        if (walletNote) {
+          walletNote.textContent = canPay
+            ? `Đủ số dư thanh toán ngay (còn lại ${fmtVnd(bal - finalTotal)}).`
+            : `Ví hiện tại thiếu ${fmtVnd(Math.max(0, finalTotal - bal))}.`;
+        }
+      }
+
+      const setVal = (sel: string, val: string) => { const el = summary.querySelector<HTMLInputElement>(sel); if (el) el.value = val; };
+      setVal('[data-checkout-custom-plan]', '1');
+      setVal('[data-checkout-custom-kind]', kind);
+      setVal('[data-checkout-custom-cpu]', String(cpu));
+      setVal('[data-checkout-custom-ram]', String(ram));
+      setVal('[data-checkout-custom-disk]', String(disk));
+      summary.dispatchEvent(new CustomEvent('mica:custom-plan-updated', { detail: { monthly } }));
+    });
+  })();
+</script>

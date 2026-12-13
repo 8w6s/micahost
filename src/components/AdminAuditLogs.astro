@@ -1,0 +1,119 @@
+---
+import Icon from './Icon.astro';
+import type { IconName } from '../lib/ui';
+import type { AdminAuditLog } from '../../server/shop';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props {
+  logs: AdminAuditLog[];
+  query: string;
+}
+
+const { logs, query } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.audit;
+const fmtTime = (ts: number) =>
+  new Date(ts).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+
+const auditActionTone = (action: string) => {
+  const a = action.toLowerCase();
+  if (a.includes('mở khóa') || a.includes('bỏ khóa') || a.includes('khôi phục')) return 'is-ok';
+  if (a.includes('xóa') || a.includes('từ chối') || a.includes('chấm dứt') || a.includes('khóa') || a.includes('ban') || a.includes('cấm') || a.includes('lỗi')) return 'is-err';
+  if (a.includes('tạm ngưng') || a.includes('tắt') || a.includes('trừ') || a.includes('thu hồi') || a.includes('hoàn tiền') || a.includes('hủy') || a.includes('hạ quyền')) return 'is-warn';
+  if (a.includes('cộng') || a.includes('xác nhận') || a.includes('tạo') || a.includes('mở bán') || a.includes('bật') || a.includes('cấp quyền')) return 'is-ok';
+  if (a.includes('tỷ giá') || a.includes('sepay') || a.includes('crypto') || a.includes('paypal') || a.includes('ovhcloud') || a.includes('đồng bộ')) return 'is-purple';
+  if (a.includes('cập nhật') || a.includes('cấu hình') || a.includes('liên kết') || a.includes('lưu') || a.includes('đổi')) return 'is-info';
+  return 'is-brand';
+};
+
+const auditActionEnMap: Record<string, string> = {
+  'Tạo & cấp dịch vụ trực tiếp': 'Direct Create & Provision',
+  'Xác nhận thanh toán': 'Confirm Payment',
+  'Từ chối thanh toán': 'Reject Payment',
+  'Hoàn tiền về ví': 'Refund to Wallet',
+  'Cấp phát VPS': 'Provision VPS',
+  'Khóa tài khoản': 'Ban Account',
+  'Mở khóa tài khoản': 'Unban Account',
+  'Tạo vai trò nhân sự': 'Create Staff Role',
+  'Cập nhật vai trò nhân sự': 'Update Staff Role',
+  'Cộng số dư ví': 'Credit Wallet Balance',
+  'Trừ số dư ví': 'Debit Wallet Balance',
+  'Tạo mã giảm giá': 'Create Coupon',
+  'Cập nhật cài đặt': 'Update Settings',
+};
+const auditActionLabel = (action: string) => (lang === 'en' ? (auditActionEnMap[action] ?? action) : action);
+
+const auditTargetMeta = (targetType: string): { label: string; icon: IconName } => {
+  const t = targetType.trim().toLowerCase();
+  if (t === 'account') return { label: m.targets.account, icon: 'user-cog' };
+  if (t === 'settings' || t === 'setting') return { label: m.targets.setting, icon: 'settings' };
+  if (t === 'invoice') return { label: m.targets.invoice, icon: 'invoice' };
+  if (t === 'service') return { label: m.targets.service, icon: 'server' };
+  if (t === 'product') return { label: m.targets.product, icon: 'catalog' };
+  if (t === 'coupon') return { label: m.targets.coupon, icon: 'coupon' };
+  if (t === 'ip_pool') return { label: m.targets.ip_pool, icon: 'network' };
+  if (t === 'infra_node' || t === 'node') return { label: m.targets.node, icon: 'infrastructure' };
+  if (t === 'schedule' || t === 'automation_job') return { label: m.targets.automation_job, icon: 'clock' };
+  return { label: targetType || m.targets.system, icon: 'audit' };
+};
+---
+<section class="ws-card">
+  <div class="ws-card-head">
+    <div>
+      <h2><Icon name="audit" /> {m.title} <span class="ws-count">{logs.length}</span></h2>
+      <p>{m.subtitle}</p>
+    </div>
+  </div>
+
+  <div class="client-table-tools">
+    <form action="/admin/audit/" method="get">
+      <label class="visually-hidden" for="audit-search">{m.searchAria}</label>
+      <input id="audit-search" name="q" type="search" placeholder={m.searchPlaceholder} value={query} />
+      <button class="ws-secondary" type="submit">{m.searchBtn}</button>
+    </form>
+    <a class="ws-secondary" href={`/api/admin/export?type=audit&q=${encodeURIComponent(query)}`}><Icon name="export" /> {m.exportCsv}</a>
+  </div>
+
+  {logs.length ? (
+    <div class="ws-table-wrap">
+      <table class="ws-table">
+        <thead>
+          <tr>
+            <th>{m.colTime}</th>
+            <th>{m.colActor}</th>
+            <th>{m.colAction}</th>
+            <th>{m.colTarget}</th>
+            <th>{m.colDetail}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {logs.map((row) => {
+            const meta = auditTargetMeta(row.target_type);
+            return (
+              <tr>
+                <td><small>{fmtTime(row.created_at)}</small></td>
+                <td><strong>{row.actor_email}</strong></td>
+                <td><span class:list={['ws-status', auditActionTone(row.action)]}>{auditActionLabel(row.action)}</span></td>
+                <td>
+                  <span class="audit-target-pill"><Icon name={meta.icon} /> {meta.label}</span>
+                  {row.target_id && <small class="mono-break" style="display:block;color:var(--dim);margin-top:3px">#{row.target_id}</small>}
+                </td>
+                <td>{row.detail || '—'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  ) : (
+    <p class="service-detail-note">{m.empty}</p>
+  )}
+</section>

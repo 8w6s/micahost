@@ -1,0 +1,52 @@
+---
+import PanelDashboard from '../../components/PanelDashboard.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+import { getProxmoxVmStatus, proxmoxConfigured, type ProxmoxVmStatus } from '../../../server/proxmox';
+import { listAdminServices, listCustomerServices } from '../../../server/shop';
+
+export const prerender = false;
+
+const account = Astro.locals.account;
+if (!account) return Astro.redirect('/login/', 303);
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const pd = getMessages(lang).panel.dashboard;
+
+const vpsServices = account.role === 'admin' ? listAdminServices() : listCustomerServices(account.id);
+const isProxmoxConfigured = proxmoxConfigured();
+const liveStatuses: Record<string, ProxmoxVmStatus> = {};
+
+if (isProxmoxConfigured) {
+  const candidates = vpsServices.filter((srv) => srv.status === 'active' && srv.proxmox_node && srv.proxmox_vmid);
+  const results = await Promise.allSettled(
+    candidates.map(async (srv) => {
+      const vmStatus = await getProxmoxVmStatus(srv.proxmox_node!, srv.proxmox_vmid!);
+      return { id: srv.id, vmStatus };
+    }),
+  );
+  for (const item of results) {
+    if (item.status === 'fulfilled' && item.value.vmStatus) {
+      liveStatuses[item.value.id] = item.value.vmStatus;
+    }
+  }
+}
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <title>{pd.pageTitle}</title>
+</head>
+<body class="workspace-body">
+  <PanelDashboard
+    services={vpsServices}
+    accountEmail={account.email}
+    accountRole={account.role}
+    proxmoxConfigured={isProxmoxConfigured}
+    liveStatuses={liveStatuses}
+  />
+</body>
+</html>

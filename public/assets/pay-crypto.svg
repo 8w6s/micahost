@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" role="img" aria-labelledby="crypto-title">
+  <title id="crypto-title">Thanh toán Crypto đa chuỗi USDT BTC ETH</title>
+  <defs>
+    <linearGradient id="cr-bg" x1="4" y1="2" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#171b24" />
+      <stop offset="1" stop-color="#090b10" />
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="46" height="46" rx="12" fill="url(#cr-bg)" stroke="#262b35" stroke-width="1.25" />
+  <circle cx="24" cy="25.8" r="9" stroke="#0378f5" stroke-opacity="0.35" stroke-width="1.2" stroke-dasharray="2.5 2.5" />
+  <path d="M24 17.5 16.5 30.5h15L24 17.5Z" stroke="#262b35" stroke-width="1.4" stroke-linejoin="round" />
+  <path d="M24 26V17.5M24 26l-7.5 4.5M24 26l7.5 4.5" stroke="#1193fc" stroke-opacity="0.5" stroke-width="1.2" stroke-linecap="round" />
+  <circle cx="24" cy="26" r="2.1" fill="#1193fc" />
+  <circle cx="24" cy="17.5" r="6.75" fill="#090b10" stroke="#1193fc" stroke-width="1.5" />
+  <path d="M22.2 15.1h2.4a1.2 1.2 0 0 1 0 2.4h-2.4m0-2.4v4.8m0-2.4h2.7a1.2 1.2 0 0 1 0 2.4h-2.7M23.3 13.9v1.2M24.8 13.9v1.2M23.3 19.9v1.2M24.8 19.9v1.2" stroke="#f2f3f5" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="16.5" cy="30.5" r="6.75" fill="#090b10" stroke="#5865f2" stroke-width="1.5" />
+  <path d="m16.5 26.2 2.8 4.2-2.8 1.6-2.8-1.6 2.8-4.2Z" fill="#f2f3f5" fill-opacity="0.9" />
+  <path d="m16.5 34.8 2.8-3.4-2.8 1.6-2.8-1.6 2.8 3.4Z" fill="#5865f2" />
+  <circle cx="31.5" cy="30.5" r="6.75" fill="#090b10" stroke="#22c55e" stroke-width="1.5" />
+  <path d="M28.6 28.2h5.8M31.5 28.2v5.2" stroke="#f2f3f5" stroke-width="1.55" stroke-linecap="round" />
+  <path d="M28.3 30.7c0 .85 1.43 1.4 3.2 1.4s3.2-.55 3.2-1.4" stroke="#22c55e" stroke-width="1.35" stroke-linecap="round" />
+</svg>

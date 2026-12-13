@@ -1,0 +1,14 @@
+---
+import { formatServiceEventNote, listAdminServiceEvents, type ShopService } from '../../server/shop';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props { services: ShopService[] }
+const { services } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const sh = getMessages(lang).admin.serviceHistory;
+const date = (stamp: number) => new Date(stamp).toLocaleString(sh.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+const history = services.map((service) => ({ service, events: listAdminServiceEvents(service.id) }));
+---
+<section class="ws-card service-history"><div class="ws-card-head"><div><h2>{sh.title}</h2><p>{sh.desc}</p></div></div>
+  {history.some((item) => item.events.length) ? <div class="admin-service-history">{history.filter((item) => item.events.length).map(({ service, events }) => <article><div><strong>{service.is_demo === 1 ? service.product_name.replace(/^DEMO\s*·\s*/, '') : service.product_name} · {service.email}</strong><small>{service.is_demo === 1 ? service.location.replace(/^DEMO\s*·\s*/, '') : service.location}</small></div><ol>{events.slice(0, 6).map((event) => <li><div><strong>{formatServiceEventNote(service.is_demo === 1 ? event.note.replace(/^DEMO\s*·\s*/, '').replace(/^Dữ liệu giả để review giao diện; /, sh.samplePrefix) : event.note)}</strong><small>{event.actor_role === 'admin' ? sh.actorAdmin : sh.actorSystem}</small></div><time datetime={new Date(event.created_at).toISOString()}>{date(event.created_at)}</time></li>)}</ol></article>)}</div> : <p class="service-detail-note">{sh.empty}</p>}
+</section>

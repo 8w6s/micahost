@@ -1,104 +1,1017 @@
 ---
+import { ClientRouter } from 'astro:transitions';
+import { formatCustomerId } from '../lib/ui';
 import '../styles/global.css';
 import '../styles/workspace.css';
 import Icon from './Icon.astro';
-import { plans } from '../data/plans';
-import type { Account } from '../../server/accounts';
+import DemoBanner from './ui/DemoBanner.astro';
+import LangToggle from './LangToggle.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+import PasswordInput from './ui/PasswordInput.astro';
+import UiSkeleton from './UiSkeleton.astro';
+import UiButton from './UiButton.astro';
+import ConfirmDialog from './ui/ConfirmDialog.astro';
+import CustomerWorkspace from './CustomerWorkspace.astro';
+import AdminSupport from './AdminSupport.astro';
+import AdminCommerce from './AdminCommerce.astro';
+import AdminCustomers from './AdminCustomers.astro';
+import AdminCoupons from './AdminCoupons.astro';
+import AdminAuditLogs from './AdminAuditLogs.astro';
+import AdminInfrastructure from './AdminInfrastructure.astro';
+import AdminMailSettings from './AdminMailSettings.astro';
+import AdminSecuritySettings from './AdminSecuritySettings.astro';
+import AdminOvhPricing from './AdminOvhPricing.astro';
+import AdminAnalytics from './AdminAnalytics.astro';
+import AdminAutomation from './AdminAutomation.astro';
+import AdminActionQueue from './AdminActionQueue.astro';
+import AdminAbuse from './AdminAbuse.astro';
+import AdminStaff from './AdminStaff.astro';
+import AdminDomains from './AdminDomains.astro';
+import AdminUpdates from './AdminUpdates.astro';
+import AdminServiceHistory from './AdminServiceHistory.astro';
+import { getModularUiConfig, renderModularUiCss, type ModularUiConfig, type SystemUpdateRow } from '../../server/updates';
+import ServiceHistory from './ServiceHistory.astro';
+import AnalyticsChart from './AnalyticsChart.astro';
+import { STAFF_PERMISSION_DEFS, type AccountSessionRow, type AdminAccountRow, type LoginHistoryRow, type StaffMemberRow, type StaffRoleRow, type SupportReply, type SupportTicketRow } from '../../server/accounts';
+import { formatClientIp, parseUserAgent } from '../lib/user-agent';
+import { isCatalogProductOrderable } from '../../server/shop';
+import type { AbuseReportRow, AdminAnalyticsSeries, AdminAuditLog, AdminFinancialReport, AdminServerScheduleRow, AutomationSettings, CatalogProduct, CustomerActivityItem, CustomerSshKey, DailyRevenuePoint, InfraNode, InvoiceRow, IpPoolRow, OvhSyncReport, PaymentAttempt, PaymentSettings, ServiceDomainRow, ShopCoupon, ShopOrder, ShopService, SystemHealthDiagnostics, UpgradePlanOption, WalletTransaction } from '../../server/shop';
+import type { CryptoQuote, CryptoSettings, FiatCode, PaypalSettings, SepaySettings } from '../../server/payments';
+import type { SmtpPanelSettings } from '../../server/notifications';
+import type { OvhCatalogPlan, OvhCloudSettings, OvhConnectionResult } from '../../server/ovhcloud';
+import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../server/proxmox';
+import type { Account, SupportTicket } from '../../server/accounts';
 
-interface Props { area: 'customer' | 'admin'; section: string; account: Account; }
-const { area, section, account } = Astro.props;
+interface InfraClusterState {
+  nodes: ProxmoxNode[];
+  selectedNode: string;
+  templates: ProxmoxTemplate[];
+  storages: ProxmoxStorage[];
+  bridges: ProxmoxNetworkBridge[];
+  nextVmid?: number;
+  tasks: ProxmoxTask[];
+  error?: string;
+}
+
+interface PaypalQuoteSummary {
+  currency: string;
+  amount: number;
+  formatted: string;
+  valueStr: string;
+  feePercent: number;
+}
+
+interface Props { area: 'customer' | 'admin'; section: string; account: Account; tickets?: SupportTicket[]; adminTickets?: SupportTicketRow[]; ticketStatus?: string; ticketQuery?: string; ticketCreated?: boolean; ticketError?: boolean; ticket?: SupportTicketRow | null; replies?: SupportReply[]; replyError?: string; replySent?: boolean; catalog?: CatalogProduct[]; gameUnavailable?: boolean; customerInvoices?: InvoiceRow[]; customerOrders?: ShopOrder[]; customerServices?: ShopService[]; sshKeys?: CustomerSshKey[]; savedState?: string; service?: ShopService | null; ticketService?: SupportTicket | ShopService | null; invoice?: InvoiceRow | null; paymentAttempts?: PaymentAttempt[]; paymentSettings?: PaymentSettings; paymentQr?: string | null; paymentMemo?: string; shopError?: string; paymentPending?: boolean; sepaySettings?: SepaySettings; sepayCode?: string; sepayQr?: string | null; cryptoSettings?: CryptoSettings; cryptoQuote?: CryptoQuote | null; paypalSettings?: PaypalSettings; paypalQuote?: PaypalQuoteSummary | null; fxRates?: Record<FiatCode, number>; selectedFiat?: FiatCode; commerce?: { catalog: CatalogProduct[]; orders: ShopOrder[]; invoices: InvoiceRow[]; paymentAttempts: PaymentAttempt[]; services: ShopService[]; paymentSettings: PaymentSettings; sepaySettings?: SepaySettings; cryptoSettings?: CryptoSettings; paypalSettings?: PaypalSettings; fxRates?: Record<FiatCode, number>; checkoutAvailable: boolean }; actionSaved?: boolean; actionError?: boolean; emailStatus?: string; connectionConfigured?: boolean; connectionTest?: ProxmoxConnectionResult; infraCluster?: InfraClusterState; infraProvisioned?: string; infraError?: string; adminAccounts?: AdminAccountRow[]; customerRole?: string; customerQuery?: string; customerError?: string; coupons?: ShopCoupon[]; couponError?: string; auditLogs?: AdminAuditLog[]; auditQuery?: string; walletTransactions?: WalletTransaction[]; spendingSeries?: DailyRevenuePoint[]; walletError?: string; paidBalance?: boolean; serviceErrorDetail?: string; opsSummary?: string; ipPool?: IpPoolRow[]; infraNodes?: InfraNode[]; ipSaved?: string; nodeSaved?: string; analyticsSeries?: AdminAnalyticsSeries | null; recentActivity?: CustomerActivityItem[]; upgradeOptions?: UpgradePlanOption[]; accountSessions?: AccountSessionRow[]; loginHistory?: LoginHistoryRow[]; ovhSettings?: OvhCloudSettings | null; ovhCatalog?: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; warning?: string; fetchedAt?: number } | null; ovhConnectionTest?: OvhConnectionResult | null; ovhSyncReport?: OvhSyncReport | null; ovhActionMessage?: string; ovhActionError?: string; financialReport?: AdminFinancialReport | null; analytics30?: AdminAnalyticsSeries | null; automationSettings?: AutomationSettings | null; adminSchedules?: AdminServerScheduleRow[]; systemHealth?: SystemHealthDiagnostics | null; automationMessage?: string; automationError?: string; abuseReports?: AbuseReportRow[]; abuseStatus?: string; queueFlash?: string; queueError?: string; proxmoxPanelSettings?: ProxmoxPanelSettings; proxmoxSaved?: string; staffRoles?: StaffRoleRow[]; staffMembers?: StaffMemberRow[]; serviceDomains?: ServiceDomainRow[]; smtpSettings?: SmtpPanelSettings; smtpSaved?: string; smtpVerify?: string; smtpLatency?: string; smtpErr?: string; emailTo?: string; emailErr?: string; systemUpdates?: SystemUpdateRow[]; modularUiConfig?: ModularUiConfig; updateFlash?: string; updateError?: string; updateBuildOutput?: string; }
+const { area, section, account, tickets = [], adminTickets = [], ticketStatus = 'all', ticketQuery = '', ticketCreated = false, ticketError = false, ticket = null, replies = [], replyError = '', replySent = false, catalog = [], gameUnavailable = false, customerInvoices = [], customerOrders = [], customerServices = [], sshKeys = [], savedState = '', service = null, ticketService = null, invoice = null, paymentAttempts = [], paymentSettings = { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, paymentQr = null, paymentMemo = '', shopError = '', paymentPending = false, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, fxRates, selectedFiat = 'USD', commerce = { catalog: [], orders: [], invoices: [], paymentAttempts: [], services: [], paymentSettings: { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, checkoutAvailable: false }, actionSaved = false, actionError = false, emailStatus = '', smtpSettings, smtpSaved = '', smtpVerify = '', smtpLatency = '', smtpErr = '', emailTo = '', emailErr = '', connectionConfigured = false, adminAccounts = [], customerRole = 'all', customerQuery = '', customerError = '', coupons = [], couponError = '', auditLogs = [], auditQuery = '', walletTransactions = [], spendingSeries = [], walletError = '', paidBalance = false, serviceErrorDetail = '', opsSummary = '', ipPool = [], infraNodes = [], ipSaved = '', nodeSaved = '', analyticsSeries = null, recentActivity = [], upgradeOptions = [], accountSessions = [], loginHistory = [], ovhSettings = null, ovhCatalog = null, ovhConnectionTest = null, ovhSyncReport = null, ovhActionMessage = '', ovhActionError = '', financialReport = null, analytics30 = null, automationSettings = null, adminSchedules = [], systemHealth = null, automationMessage = '', automationError = '', abuseReports = [], abuseStatus = 'all', queueFlash = '', queueError = '', proxmoxSaved = '', staffRoles = [], staffMembers = [], serviceDomains = [], systemUpdates = [], modularUiConfig, updateFlash = '', updateError = '', updateBuildOutput = '' } = Astro.props;
+const activeModularUiConfig = modularUiConfig ?? getModularUiConfig();
+const modularUiCss = renderModularUiCss();
+const wsLang = resolveLang(Astro.cookies, Astro.url);
+const wsMsg = getMessages(wsLang);
+const wt = wsMsg.workspace;
+const dateLocale = wsLang === 'en' ? 'en-US' : 'vi-VN';
+const otherSessionsCount = accountSessions.filter((s) => !s.is_current).length;
+const hasMultipleSessions = otherSessionsCount > 0;
+const fmtSessionTime = (ts: number) => new Date(ts).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+const fmtSessionRemaining = (expiresAt: number) => {
+  const diffMs = Math.max(0, expiresAt - Date.now());
+  const days = Math.floor(diffMs / 86_400_000);
+  const hours = Math.floor((diffMs % 86_400_000) / 3_600_000);
+  if (days > 0) return `${wt.account.remainingDaysPrefix} ${days} ${wt.account.dayUnit} ${hours} ${wt.account.hourUnit}`;
+  const mins = Math.max(1, Math.floor((diffMs % 3_600_000) / 60_000));
+  return hours > 0 ? `${wt.account.remainingDaysPrefix} ${hours} ${wt.account.hourUnit} ${mins} ${wt.account.minuteUnit}` : `${wt.account.remainingDaysPrefix} ${mins} ${wt.account.minuteUnit}`;
+};
+const activeCustomerServicesCount = customerServices.filter((item) => item.is_demo !== 1 && item.status === 'active' && item.expires_at > Date.now() && (item.panel_type !== 'vps' || Boolean(item.proxmox_node && item.proxmox_vmid))).length;
+const pendingCustomerServicesCount = customerServices.filter((item) => item.is_demo !== 1 && (['pending', 'provisioning'].includes(item.status) || (item.status === 'active' && item.panel_type === 'vps' && !(item.proxmox_node && item.proxmox_vmid)))).length;
+const unpaidCustomerInvoicesCount = customerInvoices.filter((item) => item.is_demo !== 1 && item.status === 'unpaid').length;
+const customerServiceInvoiceSummary = [
+  `${activeCustomerServicesCount} ${wt.account.runningSuffix}`,
+  pendingCustomerServicesCount ? `${pendingCustomerServicesCount} ${wt.account.pendingServicesSuffix}` : '',
+  `${unpaidCustomerInvoicesCount} ${wt.account.unpaidSuffix}`,
+].filter(Boolean).join(' · ');
 const admin = area === 'admin';
-const base = admin ? '/quan-tri/' : '/khach-hang/';
+const base = admin ? '/admin/' : '/customer/';
+const ovhEnabled = Boolean(ovhSettings?.enabled);
+const nonDemoServicesPre = commerce.services.filter((item) => item.is_demo !== 1);
+const nonDemoInvoicesPre = commerce.invoices.filter((item) => item.is_demo !== 1);
+const pendingAbuseCount = abuseReports.filter((item) => item.status === 'pending').length;
+const sidebarActionBadge = nonDemoInvoicesPre.filter((item) => item.payment_status === 'pending').length
+  + nonDemoServicesPre.filter((item) => ['failed', 'pending', 'provisioning'].includes(item.status)).length
+  + adminTickets.filter((item) => item.status === 'open').length
+  + pendingAbuseCount;
+const domainsEnabled = process.env.MICAHOST_ENABLE_DOMAINS === '1';
 const nav = admin ? [
-  { label: 'Tổng quan', path: '', icon: 'dashboard' as const },
-  { label: 'Gói dịch vụ', path: 'goi-dich-vu/', icon: 'catalog' as const },
-  { label: 'Đơn hàng', path: 'don-hang/', icon: 'invoice' as const },
+  { label: wt.navAdmin.overview, path: '', section: '', group: wt.groups.overview, icon: 'dashboard' as const, badge: 0 },
+  { label: wt.navAdmin.actionQueue, path: 'action-required/', section: 'can-xu-ly', group: wt.groups.overview, icon: 'warning' as const, badge: sidebarActionBadge },
+  { label: wt.navAdmin.products, path: 'products/', section: 'goi-dich-vu', group: wt.groups.store, icon: 'catalog' as const, badge: 0 },
+  ...(ovhEnabled || section === 'nguon-gia'
+    ? [{ label: wt.navAdmin.ovhPricing, path: 'pricing-sync/', section: 'nguon-gia', group: wt.groups.store, icon: 'cloud-sync' as const, badge: 0 }]
+    : []),
+  { label: wt.navAdmin.coupons, path: 'coupons/', section: 'ma-giam-gia', group: wt.groups.store, icon: 'coupon' as const, badge: 0 },
+  { label: wt.navAdmin.orders, path: 'orders/', section: 'don-hang', group: wt.groups.store, icon: 'order' as const, badge: 0 },
+  { label: wt.navAdmin.invoices, path: 'invoices/', section: 'hoa-don', group: wt.groups.store, icon: 'invoice' as const, badge: 0 },
+  { label: wt.navAdmin.services, path: 'services/', section: 'dich-vu', group: wt.groups.ops, icon: 'server' as const, badge: 0 },
+  { label: wt.navAdmin.infrastructure, path: 'infrastructure/', section: 'ha-tang', group: wt.groups.ops, icon: 'infrastructure' as const, badge: 0 },
+  { label: wt.navAdmin.customers, path: 'customers/', section: 'khach-hang', group: wt.groups.ops, icon: 'users' as const, badge: 0 },
+  { label: wt.navAdmin.support, path: 'support/', section: 'ho-tro', group: wt.groups.ops, icon: 'support' as const, badge: 0 },
+  { label: wt.navAdmin.abuse, path: 'abuse/', section: 'vi-pham', group: wt.groups.ops, icon: 'shield' as const, badge: pendingAbuseCount },
+  ...(domainsEnabled || section === 'ten-mien-khach'
+    ? [{ label: wt.navAdmin.domains, path: 'domains/', section: 'ten-mien-khach', group: wt.groups.ops, icon: 'globe' as const, badge: 0 }]
+    : []),
+  { label: wt.navAdmin.analytics, path: 'analytics/', section: 'bao-cao', group: wt.groups.account, icon: 'analytics' as const, badge: 0 },
+  { label: wt.navAdmin.automation, path: 'automation/', section: 'tu-dong-hoa', group: wt.groups.account, icon: 'automation' as const, badge: 0 },
+  { label: wt.navAdmin.staff, path: 'staff/', section: 'nhan-su', group: wt.groups.account, icon: 'users' as const, badge: 0 },
+  { label: wsLang === 'en' ? 'SMTP & Mail' : 'Quản lý Mail (SMTP)', path: 'settings/?tab=mail', section: 'cai-dat-mail', group: wt.groups.account, icon: 'mail' as const, badge: 0 },
+  { label: wsLang === 'en' ? 'System Updates' : 'Cập nhật (.micaup)', path: 'updates/', section: 'cap-nhat', group: wt.groups.account, icon: 'cloud-sync' as const, badge: 0 },
+  { label: wt.navAdmin.settings, path: 'settings/', section: 'cai-dat', group: wt.groups.account, icon: 'settings' as const, badge: 0 },
+  { label: wt.navAdmin.audit, path: 'audit/', section: 'nhat-ky', group: wt.groups.account, icon: 'audit' as const, badge: 0 },
+  { label: wt.navAdmin.account, path: 'account/', section: 'tai-khoan', group: wt.groups.account, icon: 'user' as const, badge: 0 },
 ] : [
-  { label: 'Tổng quan', path: '', icon: 'dashboard' as const },
-  { label: 'Dịch vụ của tôi', path: 'dich-vu/', icon: 'server' as const },
-  { label: 'Đơn hàng', path: 'don-hang/', icon: 'invoice' as const },
-  { label: 'Hỗ trợ', path: 'ho-tro/', icon: 'support' as const },
+  { label: wt.navCustomer.overview, path: '', section: '', group: wt.groups.overview, icon: 'dashboard' as const },
+  { label: wt.navCustomer.services, path: 'services/', section: 'dich-vu', group: wt.groups.services, icon: 'server' as const },
+  ...(domainsEnabled || section === 'ten-mien'
+    ? [{ label: wt.navCustomer.domains, path: 'domains/', section: 'ten-mien', group: wt.groups.services, icon: 'globe' as const }]
+    : []),
+  { label: wt.navCustomer.vpsPricing, path: 'order/?type=vps&compare=1#bang-so-sanh-goi', section: 'mua-server-vps', group: wt.groups.services, icon: 'cloud' as const },
+  { label: wt.navCustomer.order, path: 'order/', section: 'mua-server', group: wt.groups.services, icon: 'shop' as const },
+  { label: wt.navCustomer.wallet, path: 'wallet/', section: 'vi-tien', group: wt.groups.billingSupport, icon: 'wallet' as const },
+  { label: wt.navCustomer.orders, path: 'orders/', section: 'don-hang', group: wt.groups.billingSupport, icon: 'order' as const },
+  { label: wt.navCustomer.invoices, path: 'invoices/', section: 'hoa-don', group: wt.groups.billingSupport, icon: 'invoice' as const },
+  { label: wt.navCustomer.support, path: 'support/', section: 'ho-tro', group: wt.groups.billingSupport, icon: 'support' as const },
+  { label: wt.navCustomer.account, path: 'account/', section: 'tai-khoan', group: wt.groups.account, icon: 'user' as const },
 ];
-const current = nav.find((item) => item.path.replace(/\/$/, '') === section) ?? nav[0];
+const sectionLabels: Record<string, string> = { 'ho-tro-moi': wt.sectionLabels.newSupport, 'nguon-gia': wt.sectionLabels.ovhPricing };
+const current = nav.find((item) => item.section === section) ?? (sectionLabels[section] ? { label: sectionLabels[section], path: '', icon: 'support' as const } : section.startsWith('ho-tro/') ? { label: wt.sectionLabels.ticketDetail, path: '', icon: 'support' as const } : section.startsWith('hoa-don/') ? { label: wt.sectionLabels.invoiceDetail, path: '', icon: 'invoice' as const } : section.startsWith('dich-vu/') ? { label: wt.sectionLabels.serviceDetail, path: '', icon: 'server' as const } : section.startsWith('goi-dich-vu/') ? { label: wt.navAdmin.products, path: 'products/', icon: 'catalog' as const } : nav[0]);
+const catalogReady = commerce.catalog.some((item) => item.enabled === 1 && isCatalogProductOrderable(item) && item.monthly_price !== null && item.monthly_price > 0 && item.locations.length > 0);
+const bankReady = Boolean(commerce.paymentSettings.bank_name && commerce.paymentSettings.account_number && commerce.paymentSettings.account_name);
+const paymentReady = commerce.checkoutAvailable;
+const readinessCount = Number(catalogReady) + Number(paymentReady);
+const nonDemoServices = commerce.services.filter((item) => item.is_demo !== 1);
+const nonDemoOrders = commerce.orders.filter((item) => item.is_demo !== 1);
+const nonDemoInvoices = commerce.invoices.filter((item) => item.is_demo !== 1);
+const aw = wsMsg.admin.workspace;
+const adminActionItems = [
+  { label: aw.actPendingPay, detail: aw.actPendingPayDetail, href: '/admin/invoices/?status=pending', count: nonDemoInvoices.filter((item) => item.payment_status === 'pending').length },
+  { label: aw.actFailedSrv, detail: aw.actFailedSrvDetail, href: '/admin/services/?status=failed', count: nonDemoServices.filter((item) => item.status === 'failed').length },
+  { label: aw.actPendingSrv, detail: aw.actPendingSrvDetail, href: '/admin/services/?status=pending', count: nonDemoServices.filter((item) => item.status === 'pending').length },
+  { label: aw.actOpenTicket, detail: aw.actOpenTicketDetail, href: '/admin/support/?status=open', count: adminTickets.length },
+  { label: aw.actOverdueInv, detail: aw.actOverdueInvDetail, href: '/admin/invoices/?status=overdue', count: nonDemoInvoices.filter((item) => item.status === 'unpaid' && item.payment_status !== 'pending' && item.due_at < Date.now()).length },
+  { label: aw.actExpiredSrv, detail: aw.actExpiredSrvDetail, href: '/admin/services/?status=expired', count: nonDemoServices.filter((item) => item.status === 'active' && item.expires_at <= Date.now()).length },
+  { label: aw.actProvSrv, detail: aw.actProvSrvDetail, href: '/admin/services/?status=provisioning', count: nonDemoServices.filter((item) => item.status === 'provisioning').length },
+].filter((item) => item.count > 0);
+const adminActionCount = adminActionItems.reduce((sum, item) => sum + item.count, 0);
+const orderStatusLabel: Record<string, string> = { pending_payment: aw.orderPendingPay, paid: aw.orderPaid, provisioning: aw.orderProv, active: aw.orderActive, failed: aw.orderFailed, cancelled: aw.orderCancelled };
+const adminFormatVnd = (amount: number) => `${new Intl.NumberFormat(aw.locale).format(amount)} ₫`;
+const adminFormatDate = (ts: number) => new Date(ts).toLocaleDateString(aw.locale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+const initialClockLabel = new Intl.DateTimeFormat(dateLocale, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+const paidInvoices = nonDemoInvoices.filter((item) => item.status === 'paid' && !item.refunded_at);
+const paidRevenue = paidInvoices.reduce((sum, item) => sum + item.amount, 0);
+const pendingVerifyInvoices = nonDemoInvoices.filter((item) => item.payment_status === 'pending');
+const activeServices = nonDemoServices.filter((item) => item.status === 'active' && item.expires_at > Date.now());
+const vpsServicesCount = nonDemoServices.filter((item) => item.kind === 'vps').length;
+const hostingServicesCount = nonDemoServices.filter((item) => item.kind === 'hosting').length;
+const pendingProvisionCount = nonDemoServices.filter((item) => ['pending', 'provisioning'].includes(item.status)).length;
+const pendingOrdersCount = nonDemoOrders.filter((item) => item.status === 'pending_payment').length;
+const enabledCatalogCount = commerce.catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item) && item.monthly_price !== null && item.monthly_price > 0 && item.locations.length > 0).length;
+const adminServiceLabel = (item: ShopService) => item.is_demo === 1 ? aw.srvDemo : item.status === 'active' && item.expires_at <= Date.now() ? aw.srvExpired : item.status === 'active' ? aw.srvActive : item.status === 'pending' ? aw.srvPending : item.status === 'provisioning' ? aw.srvProv : item.status === 'failed' ? aw.srvFailed : item.status === 'suspended' ? aw.srvSuspended : item.status === 'terminated' ? aw.srvTerminated : item.status;
+const adminServiceTone = (item: ShopService) => item.is_demo === 1 ? '' : item.status === 'failed' ? 'is-err' : item.status === 'active' && item.expires_at > Date.now() ? 'is-ok' : '';
+const adminInvoiceLabel = (item: InvoiceRow) => item.refunded_at ? aw.invRefunded : item.status === 'paid' ? aw.invPaid : item.status === 'cancelled' ? aw.invCancelled : item.payment_status === 'rejected' ? aw.invRejected : item.payment_status === 'pending' ? aw.invPending : item.due_at < Date.now() ? aw.invOverdue : aw.invUnpaid;
+const adminInvoiceTone = (item: InvoiceRow) => item.is_demo || item.refunded_at ? '' : item.status === 'paid' ? 'is-ok' : item.status === 'unpaid' && item.payment_status === 'rejected' ? 'is-err' : item.status === 'unpaid' ? 'is-warn' : '';
+const adminOrderTone = (status: string, isDemo = false) => isDemo ? '' : status === 'pending_payment' ? 'is-warn' : status === 'failed' ? 'is-err' : (status === 'active' || status === 'paid') ? 'is-ok' : '';
 ---
 <!doctype html>
-<html lang="vi">
+<html lang={wsLang}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
-  <link rel="stylesheet" href="/fontawesome/css/all.min.css" />
-  <title>{current.label} · {admin ? 'Quản trị' : 'Khách hàng'} — Micahost</title>
+
+  <title>{current.label} · {admin ? wt.adminTitle : wt.customerTitle} — Micahost</title>
+  <ClientRouter />
+  {modularUiCss && <style set:html={modularUiCss}></style>}
 </head>
-<body class="workspace-body">
-  <a class="skip-link" href="#workspace-main">Đến nội dung chính</a>
+<body class="workspace-body" data-lang={wsLang} data-copied={wt.copied} data-copied-short={wt.copiedShort} data-copy-failed={wt.copyFailed} data-open-menu={wt.openMenu} data-close-menu={wt.closeMenu} data-email-hidden={wt.emailHiddenTitle} data-collapse-sidebar={wt.collapseSidebarTitle} data-expand-sidebar={wt.expandSidebarTitle} data-confirm-title={wt.confirmTitle} data-confirm-continue={wt.confirmContinue}>
+  <a class="skip-link" href="#workspace-main">{wt.skipToContent}</a>
   <div class="workspace-shell">
-    <header class="ws-mobile-header"><a class="ws-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong></a><button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label="Mở menu"><Icon name="menu" /></button></header>
-    <aside class="ws-sidebar" id="workspace-sidebar">
-      <a class="ws-brand ws-sidebar-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{admin ? 'ADMIN' : 'CLIENT'}</span></a>
-      <a class="ws-store-link" href="/"><span class="ws-store-icon"><Icon name="box" /></span><span>Về trang dịch vụ</span><Icon name="arrow-right" /></a>
-      <nav aria-label={admin ? 'Điều hướng quản trị' : 'Điều hướng khách hàng'}>
-        <p class="ws-nav-label">{admin ? 'QUẢN LÝ' : 'TÀI KHOẢN'}</p>
-        {nav.map((item) => <a class:list={['ws-nav-item', { active: item.path.replace(/\/$/, '') === section }]} href={`${base}${item.path}`} aria-current={item.path.replace(/\/$/, '') === section ? 'page' : undefined}><Icon name={item.icon} /><span>{item.label}</span></a>)}
+    <header class="ws-mobile-header"><a class="ws-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong></a><button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label={wt.openMenu}><span class="ws-menu-bars"></span></button></header>
+    <button class="ws-backdrop" type="button" aria-label={wt.closeMenu} hidden></button>
+    <aside class="ws-sidebar" id="workspace-sidebar" data-active-section={section} data-active-badge={String(nav.reduce((count, item) => item.section === section && 'badge' in item ? item.badge : count, 0))}>
+      <div class="ws-sidebar-top">
+        <a class="ws-brand ws-sidebar-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{admin ? 'ADMIN' : 'CLIENT'}</span></a>
+        <button type="button" class="ws-collapse-btn" data-toggle-sidebar aria-label={wt.toggleSidebar} title={wt.collapseSidebarTitle}>«</button>
+      </div>
+      {admin && <a class="ws-store-link" href="/services/"><span class="ws-store-icon"><Icon name="box" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wt.viewStore}</span><Icon name="arrow-right" /></a>}
+      {admin && <a class="ws-store-link ws-store-link-sub" href="/customer/services/"><span class="ws-store-icon"><Icon name="server" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span><Icon name="arrow-right" /></a>}
+      {!admin && account.role === 'admin' && <a class="ws-store-link" href="/admin/"><span class="ws-store-icon"><Icon name="dashboard" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wsLang === 'en' ? 'Admin Panel' : 'Trang quản trị'}</span><Icon name="arrow-right" /></a>}
+      <nav aria-label={admin ? wt.adminNavAria : wt.customerNavAria}>
+        {[...new Set(nav.map((item) => item.group))].map((group) =>
+          <div class="ws-nav-group">
+            <p class="ws-nav-label">{group}</p>
+            {nav.filter((item) => item.group === group).map((item) => {
+              const reqSettingsTab = Astro.url.searchParams.get('tab');
+              const activeSettingsTab = reqSettingsTab === 'mail' || reqSettingsTab === 'security' || reqSettingsTab === 'payment'
+                ? reqSettingsTab
+                : (smtpSaved || smtpVerify || smtpErr || emailStatus || emailErr)
+                  ? 'mail'
+                  : Astro.url.searchParams.get('saved') === 'security'
+                    ? 'security'
+                    : 'payment';
+              const active =
+                item.section === 'mua-server-vps'
+                  ? false
+                  : item.section === 'mua-server'
+                    ? section === 'mua-server'
+                    : item.section === 'cai-dat-mail'
+                      ? section === 'cai-dat' && activeSettingsTab === 'mail'
+                      : item.section === 'cai-dat'
+                        ? section === 'cai-dat' && activeSettingsTab !== 'mail'
+                        : item.section === section || (item.section === 'ho-tro' && section.startsWith('ho-tro/')) || (item.section === 'hoa-don' && section.startsWith('hoa-don/')) || (!admin && item.section === 'dich-vu' && section.startsWith('dich-vu/'));
+              return <a class:list={['ws-nav-item', { active }]} href={`${base}${item.path}`} aria-current={active ? 'page' : undefined}><Icon name={item.icon} /><span>{item.label}</span>{admin && !active && 'badge' in item && Number(item.badge) > 0 && <span class="ws-nav-badge" data-nav-badge={item.section} data-badge-count={String(item.badge)}>{item.badge}</span>}</a>;
+            })}
+          </div>
+        )}
       </nav>
-      <div class="ws-sidebar-foot"><span class="ws-avatar" aria-hidden="true">{account.email[0].toUpperCase()}</span><div class="ws-account"><strong>{admin ? 'Quản trị viên' : 'Khách hàng'}</strong><small title={account.email}>{account.email}</small></div></div>
-      <form class="ws-signout" action="/api/auth/logout" method="post"><button class="ws-secondary" type="submit">Đăng xuất</button></form>
+      <div class="ws-sidebar-foot">
+        <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo.png" alt="" width="28" height="28" /></span>
+        <div class="ws-account">
+          <div class="ws-foot-name-row"><strong>{account.full_name || (admin ? wt.adminRole : wt.customerRole)}</strong><button type="button" class="ws-id-copy" data-copy-account-id={formatCustomerId(account.id)} title={wt.copyAccountId}>{formatCustomerId(account.id)}</button></div>
+          <div class="ws-email-row"><small data-sidebar-email data-raw-email={account.email} data-masked-email={(() => { const [local, domain = ''] = account.email.split('@'); if (!domain) return account.email; if (local.length <= 2) return `${local[0] ?? '*'}***@${domain}`; return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`; })()} title={account.email}>{account.email}</small><button type="button" class="ws-email-toggle" data-toggle-email-mask aria-label={wt.toggleEmailMask} title={wt.toggleEmailMask}><span data-eye-show><Icon name="eye" /></span><span data-eye-hide hidden><Icon name="eye-off" /></span></button></div>
+        </div>
+        <button type="button" class="ws-user-menu-btn" data-user-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label={wsLang === 'en' ? 'Account menu' : 'Menu tài khoản'}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="18.5" r="1.5"/></svg>
+        </button>
+        <div class="ws-user-menu" data-user-menu role="menu" hidden>
+          <div class="ws-user-menu-head">
+            <strong>{account.full_name || (admin ? wt.adminRole : wt.customerRole)}</strong>
+            <small>{formatCustomerId(account.id)}</small>
+          </div>
+          <a class="ws-user-menu-item" role="menuitem" href={admin ? '/admin/account/' : '/customer/account/'}><Icon name="user" size={15} /><span>{wsLang === 'en' ? 'Account' : 'Tài khoản'}</span></a>
+          {!admin && <a class="ws-user-menu-item" role="menuitem" href="/customer/wallet/"><Icon name="wallet" size={15} /><span>{adminFormatVnd(account.balance ?? 0)}</span></a>}
+          {!admin && <a class="ws-user-menu-item" role="menuitem" href="/customer/invoices/"><Icon name="invoice" size={15} /><span>{wsLang === 'en' ? 'Invoices' : 'Hóa đơn'}</span></a>}
+          <div class="ws-user-menu-sep" role="separator"></div>
+          <form action="/api/auth/logout" method="post">
+            <button type="submit" class="ws-user-menu-item is-danger" role="menuitem"><Icon name="logout" size={15} /><span>{wsMsg.common.signOut}</span></button>
+          </form>
+        </div>
+      </div>
     </aside>
     <main class="ws-main" id="workspace-main">
-      <div class="ws-topline"><span>{admin ? 'QUẢN TRỊ' : 'KHU VỰC KHÁCH HÀNG'} <span class="ws-top-separator">/</span> {current.label}</span></div>
-      <div class="ws-page-head"><div><h1>{current.label}</h1><p>{section === '' ? (admin ? 'Theo dõi hoạt động và danh mục dịch vụ.' : 'Theo dõi dịch vụ và đơn hàng tại một nơi.') : section === 'dich-vu' ? 'Các dịch vụ và tài nguyên của bạn.' : section === 'goi-dich-vu' ? 'Danh mục cấu hình tham khảo hiện có.' : section === 'ho-tro' ? 'Tìm thông tin trước khi bắt đầu.' : 'Theo dõi các đơn hàng của bạn.'}</p></div>{!admin && <a class="ws-primary" href="/#plans">Khám phá dịch vụ <Icon name="arrow-right" /></a>}</div>
-      <div class="ws-demo"><Icon name="info" /><p><strong>Danh mục tham khảo.</strong> Micahost đang chuẩn bị mở bán.</p></div>
+      <UiSkeleton variant="workspace" />
+      <p class="ws-loading-status" role="status" hidden>{wsMsg.common.loading}</p>
+      <div class="ws-topline">
+        <span>{admin ? wsMsg.common.adminArea.toUpperCase() : wsMsg.common.clientArea.toUpperCase()} <span class="ws-top-separator">/</span> {current.label}</span>
+        <div class="ws-top-right">
+          <LangToggle lang={wsLang} />
+          {admin && <a class="ws-top-wallet ws-top-client-link" href="/customer/services/" title={wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}><Icon name="server" /><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span></a>}
+          {!admin && account.role === 'admin' && <a class="ws-top-wallet ws-top-client-link" href="/admin/" title={wsLang === 'en' ? 'Admin Panel' : 'Trang quản trị'}><Icon name="dashboard" /><span>{wsLang === 'en' ? 'Admin Panel' : 'Quản trị'}</span></a>}
+          {!admin && <a class="ws-top-wallet" href="/customer/wallet/" title={wsMsg.common.walletTitle}><Icon name="wallet" /><strong>{adminFormatVnd(account.balance ?? 0)}</strong></a>}
+          <span class="ws-top-clock-wrap"><Icon name="clock" /><time class="ws-top-clock" data-live-clock>{initialClockLabel}</time></span>
+        </div>
+      </div>
+      <div class="ws-page-head"><div><h1>{current.label}</h1><p>{section === '' ? (admin ? wt.pageSubtitles.homeAdmin : wt.pageSubtitles.homeCustomer) : section === 'can-xu-ly' ? wt.pageSubtitles.actionQueue : section === 'vi-pham' ? wt.pageSubtitles.abuse : section === 'ten-mien' ? wt.pageSubtitles.domainsCustomer : section === 'ten-mien-khach' ? wt.pageSubtitles.domainsAdmin : section === 'nhan-su' ? wt.pageSubtitles.staff : section === 'dich-vu' ? (admin ? wt.pageSubtitles.servicesAdmin : wt.pageSubtitles.servicesCustomer) : section.startsWith('dich-vu/') ? wt.pageSubtitles.serviceDetail : section === 'goi-dich-vu' || section.startsWith('goi-dich-vu/') ? wt.pageSubtitles.products : section === 'nguon-gia' ? wt.pageSubtitles.ovhPricing : section === 'ma-giam-gia' ? wt.pageSubtitles.coupons : section === 'khach-hang' ? wt.pageSubtitles.customers : section === 'vi-tien' ? wt.pageSubtitles.wallet : section.startsWith('ho-tro') ? wt.pageSubtitles.support : section === 'hoa-don' || section.startsWith('hoa-don/') ? wt.pageSubtitles.invoices : section === 'bao-cao' ? wt.pageSubtitles.analytics : section === 'tu-dong-hoa' ? wt.pageSubtitles.automation : section === 'nhat-ky' ? wt.pageSubtitles.audit : section === 'mua-server' ? wt.pageSubtitles.order : section === 'ha-tang' ? wt.pageSubtitles.infrastructure : section === 'cai-dat' ? wt.pageSubtitles.settings : section === 'tai-khoan' ? wt.pageSubtitles.account : section === 'cap-nhat' ? wt.pageSubtitles.updates : wt.pageSubtitles.orders}</p></div>{admin && section === '' && <a class="ws-primary ws-home-store" href="/services/">{wt.openStore} <Icon name="arrow-right" /></a>}</div>
+      {!admin && invoice && invoice.status === 'paid' && !invoice.is_demo && section.startsWith('hoa-don/') && <div class="invoice-print-actions"><button class="ws-secondary" type="button" id="print-invoice"><Icon name="print" /> {wt.printInvoice}</button></div>}
+      {admin && section === 'goi-dich-vu' && commerce.catalog.every((item) => item.enabled !== 1) && <div class="ws-demo"><Icon name="info" /><p><strong>{aw.noCatalogStrong}</strong> {aw.noCatalogDesc}</p></div>}
+      {admin && section === '' && readinessCount < 2 && <section class="admin-readiness" aria-labelledby="readiness-title"><div class="admin-readiness-head"><div><span class="client-kicker">{aw.readinessKicker}</span><h2 id="readiness-title">{aw.readinessTitle}</h2><p>{aw.readinessDesc}</p></div><span class="ws-count">{readinessCount}{aw.readinessRequiredSuffix}</span></div><div class="admin-readiness-grid"><a class="admin-readiness-item" href="/admin/products/"><span class:list={['readiness-dot', { ready: catalogReady }]}></span><span><strong>{aw.readinessPkgTitle}</strong><small>{catalogReady ? aw.readinessPkgOk : aw.readinessPkgEmpty}</small></span><Icon name="arrow-right" /></a><a class="admin-readiness-item" href="/admin/settings/"><span class:list={['readiness-dot', { ready: paymentReady }]}></span><span><strong>{aw.readinessPayTitle}</strong><small>{paymentReady ? aw.readinessPayOk : aw.readinessPayEmpty}</small></span><Icon name="arrow-right" /></a><a class="admin-readiness-item" href="/admin/infrastructure/"><span class:list={['readiness-dot', { ready: connectionConfigured }]}></span><span><strong>{aw.readinessPveTitle}</strong><small>{connectionConfigured ? aw.readinessPveOk : aw.readinessPveEmpty}</small></span><Icon name="arrow-right" /></a></div><p class="admin-readiness-note">{aw.readinessNote}</p></section>}
 
-      {section === '' && <>
-        <div class="ws-stats">
-          {(admin ? [
-            { label: 'Gói tham khảo', value: plans.length, detail: 'Hosting và VPS', icon: 'catalog' as const },
-            { label: 'Đơn hàng', value: 0, detail: 'Chưa có đơn hàng', icon: 'invoice' as const },
-            { label: 'Giá dịch vụ', value: 'Chưa cập nhật', detail: 'Chờ xác nhận', icon: 'chart' as const },
-          ] : [
-            { label: 'Dịch vụ đang dùng', value: 0, detail: 'Hosting và VPS', icon: 'server' as const },
-            { label: 'Đơn hàng của tôi', value: 0, detail: 'Chưa có đơn hàng', icon: 'invoice' as const },
-            { label: 'Hỗ trợ', value: 'Chưa kết nối', detail: 'Trung tâm hỗ trợ', icon: 'support' as const },
-          ]).map((stat) => <article class="ws-stat"><div class="ws-stat-top"><span>{stat.label}</span><Icon name={stat.icon} /></div><strong>{stat.value}</strong><small>{stat.detail}</small></article>)}
-        </div>
-        <div class="ws-overview-grid">
-          <section class="ws-card"><div class="ws-card-head"><div><h2><Icon name={admin ? 'catalog' : 'server'} /> {admin ? 'Gói dịch vụ' : 'Dịch vụ của tôi'}</h2><p>{admin ? 'Cấu hình trong danh mục tham khảo.' : 'Dịch vụ đã cấp sẽ xuất hiện tại đây.'}</p></div><a href={admin ? '/quan-tri/goi-dich-vu/' : '/khach-hang/dich-vu/'}>Xem tất cả <Icon name="arrow-right" /></a></div>
-            {admin ? <div class="ws-item-list">{plans.slice(0, 3).map((plan) => <div class="ws-item"><span class="ws-item-icon"><Icon name="server" /></span><div class="ws-item-name"><strong>{plan.name}</strong><small>{plan.use}</small></div><span class="ws-item-meta">{plan.ram}</span></div>)}</div>
-              : <div class="ws-empty"><p>Chưa có dịch vụ.</p><a class="ws-secondary" href="/#plans">Xem các gói <Icon name="arrow-right" /></a></div>}
+      {!admin && <CustomerWorkspace section={section} tickets={tickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticket={ticket} replies={replies} account={account} replyError={replyError} replySent={replySent} catalog={catalog} gameUnavailable={gameUnavailable} invoices={customerInvoices} orders={customerOrders} services={customerServices} sshKeys={sshKeys} savedState={savedState} service={service} ticketService={ticketService as ShopService | null} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={paymentMemo} shopError={shopError} paymentPending={paymentPending} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} />}
+      {!admin && service && section.startsWith('dich-vu/') && <ServiceHistory service={service} accountId={account.id} />}
+      {admin && section.startsWith('ho-tro') && <AdminSupport tickets={adminTickets} ticket={ticket} replies={replies} status={ticketStatus} query={ticketQuery} error={replyError} updated={replySent} />}
+      {admin && section === 'khach-hang' && <AdminCustomers accounts={adminAccounts} currentAccountId={account.id} roleFilter={customerRole} query={customerQuery} saved={actionSaved} errorMessage={customerError} />}
+      {section === 'tai-khoan' && <div class="account-stack">
+        <div class="service-detail-grid">
+          <section class="account-profile-card">
+            <span class="client-kicker">{wt.account.kicker}</span>
+            <div class="account-identity-head">
+              <div class="account-avatar-box">
+                <img src="/micahost-logo.png" alt="Avatar Micahost" width="44" height="44" />
+              </div>
+              <div class="account-identity-meta">
+                <div class="account-identity-title">
+                  <h2>{account.full_name || (admin ? wt.adminRole : wt.customerFullDefault)}</h2>
+                  <span class="account-id-badge">ID {formatCustomerId(account.id)}</span>
+                </div>
+                <small>{account.email}</small>
+              </div>
+            </div>
+            <dl>
+              <div><dt>{wt.account.idLabel}</dt><dd><code class="account-id-code">{formatCustomerId(account.id)}</code></dd></div>
+              <div><dt>{wt.account.emailLabel}</dt><dd>{account.email}</dd></div>
+              {account.created_at > 0 && <div><dt>{wt.account.createdAtLabel}</dt><dd>{adminFormatDate(account.created_at)}</dd></div>}
+              {!admin && <div><dt>{wt.account.walletBalanceLabel}</dt><dd><a href="/customer/wallet/">{adminFormatVnd(account.balance ?? 0)}</a></dd></div>}
+              {!admin && <div><dt>{wt.account.servicesInvoicesLabel}</dt><dd>{customerServiceInvoiceSummary}</dd></div>}
+              {admin && <div><dt>{wt.account.activeSessionsLabel}</dt><dd>{accountSessions.length} {wt.account.devicesSuffix}</dd></div>}
+            </dl>
+            {savedState === 'profile' && <p class="client-alert success" role="status">{wt.account.profileSaved}</p>}
+            {shopError === 'profile' && <p class="client-alert error" role="alert">{wt.account.profileError}</p>}
+            <form class="account-name-form" action={`${base}account/`} method="post">
+              <input type="hidden" name="intent" value="update-profile" />
+              <label for="account-full-name">{wt.account.displayNameLabel}</label>
+              <div class="account-name-row">
+                <input id="account-full-name" name="full_name" maxlength="80" value={account.full_name} placeholder={wt.account.displayNamePlaceholder} />
+                <button class="ws-secondary" type="submit">{wt.account.saveNameBtn}</button>
+              </div>
+            </form>
           </section>
-          <section class="ws-card ws-getting-started"><div class="ws-card-head"><div><h2><Icon name="check" /> Bắt đầu</h2><p>{admin ? 'Các bước chuẩn bị trước khi mở bán.' : 'Những điều cần biết trước khi chọn dịch vụ.'}</p></div></div>
-            <div class="ws-steps"><div><span>01</span><p><strong>{admin ? 'Hoàn thiện danh mục' : 'Tìm dịch vụ phù hợp'}</strong><small>{admin ? 'Xác nhận thông số và giá từng gói.' : 'So sánh hosting và VPS theo nhu cầu.'}</small></p></div><div><span>02</span><p><strong>{admin ? 'Kết nối nhà cung cấp' : 'Kiểm tra cấu hình'}</strong><small>{admin ? 'Thiết lập cấp phát và thanh toán sau.' : 'Xem CPU, RAM và dung lượng dự kiến.'}</small></p></div></div>
-            <a class="ws-secondary" href={admin ? '/quan-tri/goi-dich-vu/' : '/#guide'}>{admin ? 'Xem danh mục' : 'Cách lựa chọn'} <Icon name="arrow-right" /></a>
+          <section class="client-ticket-form">
+            <div class="ws-card-head"><div><h2>{wt.account.changePasswordTitle}</h2><p>{wt.account.changePasswordSub}</p></div></div>
+            {actionSaved && (!savedState || savedState === '1') && <p class="client-alert success" role="status">{wt.account.passwordSaved}</p>}
+            {actionError && shopError !== 'ssh-key' && shopError !== 'profile' && <p class="client-alert error" role="alert">{wt.account.passwordError}</p>}
+            <form action={`${base}account/`} method="post">
+              <label for="current-password">{wt.account.currentPasswordLabel}</label>
+              <PasswordInput id="current-password" name="current_password" autocomplete="current-password" maxLength={20} required />
+              <label for="new-password">{wt.account.newPasswordLabel}</label>
+              <PasswordInput id="new-password" name="new_password" autocomplete="new-password" minLength={5} maxLength={20} required />
+              <label for="confirm-password">{wt.account.confirmPasswordLabel}</label>
+              <PasswordInput id="confirm-password" name="confirm_password" autocomplete="new-password" minLength={5} maxLength={20} required />
+              <div class="client-form-foot"><small>{wt.account.logoutOthersHint}</small><button class="ws-primary" type="submit">{wt.account.updatePasswordBtn}</button></div>
+            </form>
           </section>
         </div>
-        <section class="ws-card ws-orders-card"><div class="ws-card-head"><div><h2><Icon name="invoice" /> Đơn hàng gần đây</h2><p>Chưa có đơn hàng.</p></div><a href={`${base}don-hang/`}>Xem tất cả <Icon name="arrow-right" /></a></div></section>
+        <section class="ws-card account-sessions-card">
+          <div class="ws-card-head">
+            <div><h2><Icon name="devices" /> {wt.account.sessionsTitle} <span class="ws-count">{accountSessions.length}</span></h2><p>{wt.account.sessionsSubPrefix} {formatCustomerId(account.id)}.</p></div>
+            {hasMultipleSessions && (
+              <form action={`${base}account/`} method="post" data-confirm={wt.account.revokeOthersConfirm} data-confirm-title={wt.account.revokeOthersTitle} data-confirm-label={wt.account.revokeOthersLabel}>
+                <input type="hidden" name="intent" value="revoke-other-sessions" />
+                <button class="ws-secondary" type="submit"><Icon name="shield-check" /> {otherSessionsCount === 1 ? wt.account.revokeOthersBtnSingle : <>{wt.account.revokeOthersBtnPrefix} {otherSessionsCount} {wt.account.revokeOthersBtnSuffix}</>}</button>
+              </form>
+            )}
+          </div>
+          {savedState === 'sessions-revoked' && <p class="client-alert success" role="status">{wt.account.sessionsRevoked}</p>}
+          {savedState === 'session-revoked' && <p class="client-alert success" role="status">{wt.account.sessionRevoked}</p>}
+          {accountSessions.length > 0 ? (
+            <div class="ws-table-wrap account-session-table-wrap">
+              <table class="ws-table account-session-table">
+                <thead><tr><th>{wt.account.colOsDevice}</th><th>{wt.account.colBrowser}</th><th>{wt.account.colIp}</th><th>{wt.account.colLoginExpiry}</th><th>{wt.account.colStatus}</th></tr></thead>
+                <tbody>
+                  {accountSessions.map((sess) => {
+                    const parsed = parseUserAgent(sess.user_agent, wsLang);
+                    return (
+                      <tr>
+                        <td data-label={wt.account.colOsDevice}>
+                          <strong>{parsed.os}</strong>
+                          <small class="admin-subline">{parsed.device} · {wt.account.sessionPrefix}{sess.token_prefix}</small>
+                        </td>
+                        <td data-label={wt.account.colBrowser}>
+                          <strong>{parsed.browser}</strong>
+                          {parsed.raw && <small class="admin-subline account-ua-raw" title={parsed.raw}>{parsed.raw}</small>}
+                        </td>
+                        <td data-label={wt.account.colIp}><code>{formatClientIp(sess.ip_address, wsLang)}</code></td>
+                        <td data-label={wt.account.colLoginExpiry}>
+                          <small>{fmtSessionTime(sess.created_at)}</small>
+                          <small class="admin-subline">{fmtSessionRemaining(sess.expires_at)} ({wt.account.expiresPrefix} {fmtSessionTime(sess.expires_at)})</small>
+                        </td>
+                        <td data-label={wt.account.colStatus}>
+                          <div class="account-session-state">
+                            <span class:list={['ws-status', { 'is-ok': sess.is_current }]}>{sess.is_current ? wt.account.currentSession : wt.account.activeSession}</span>
+                            {!sess.is_current && (
+                              <form action={`${base}account/`} method="post">
+                                <input type="hidden" name="intent" value="revoke-session" />
+                                <input type="hidden" name="token_prefix" value={sess.token_prefix} />
+                                <button class="ws-secondary account-revoke-btn" type="submit">{wt.account.signOutOne}</button>
+                              </form>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p class="service-detail-note">{wt.account.noActiveSessions}</p>
+          )}
+        </section>
+        <section class="ws-card account-sessions-card">
+          <div class="ws-card-head">
+            <div><h2><Icon name="activity" /> {wt.account.loginHistoryTitle} <span class="ws-count">{loginHistory.length}</span></h2><p>{wt.account.loginHistorySub}</p></div>
+          </div>
+          {loginHistory.length > 0 ? (
+            <div class="ws-table-wrap account-login-table-wrap">
+              <table class="ws-table account-login-table">
+                <thead><tr><th>{wt.account.colLoginTime}</th><th>{wt.account.colOsDeviceType}</th><th>{wt.account.colBrowserUa}</th><th>{wt.account.colIp}</th><th>{wt.account.colStatus}</th></tr></thead>
+                <tbody>
+                  {loginHistory.map((item) => {
+                    const parsed = parseUserAgent(item.user_agent, wsLang);
+                    return (
+                      <tr>
+                        <td data-label={wt.account.colLoginTime}>
+                          <strong>{fmtSessionTime(item.created_at)}</strong>
+                          <small class="admin-subline">{wt.account.sessionPrefix}{item.token_prefix || 'legacy'}</small>
+                        </td>
+                        <td data-label={wt.account.colOsDeviceType}>
+                          <strong>{parsed.os}</strong>
+                          <small class="admin-subline">{parsed.device}</small>
+                        </td>
+                        <td data-label={wt.account.colBrowserUa}>
+                          <strong>{parsed.browser}</strong>
+                          {parsed.raw && <small class="admin-subline account-ua-raw" title={parsed.raw}>{parsed.raw}</small>}
+                        </td>
+                        <td data-label={wt.account.colIp}><code>{formatClientIp(item.ip_address, wsLang)}</code></td>
+                        <td data-label={wt.account.colStatus}>
+                          <span class:list={['ws-status', { 'is-ok': item.is_current }]}>
+                            {item.is_current ? wt.account.currentSession : item.is_active ? wt.account.activeSession : wt.account.endedSession}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p class="service-detail-note">{wt.account.noLoginHistory}</p>
+          )}
+        </section>
+        {!admin && <section class="ws-card client-ticket-form ssh-vault-card">
+          <div class="ws-card-head"><div><h2><Icon name="key" /> {wt.account.sshVaultTitle} <span class="ws-count">{sshKeys.length}</span></h2><p>{wt.account.sshVaultSub}</p></div></div>
+          {savedState === 'ssh-key' && <p class="client-alert success" role="status">{wt.account.sshSaved}</p>}
+          {savedState === 'ssh-removed' && <p class="client-alert success" role="status">{wt.account.sshRemoved}</p>}
+          {shopError === 'ssh-key' && <p class="client-alert error" role="alert">{wt.account.sshError}</p>}
+          {sshKeys.length > 0 && <div class="ssh-vault-list">
+            {sshKeys.map((item) => (
+              <div class="ssh-vault-row">
+                <div>
+                  <strong>{item.label}</strong>
+                  <small class="mono-break">{item.fingerprint}</small>
+                </div>
+                <form action="/customer/account/" method="post">
+                  <input type="hidden" name="intent" value="delete-ssh-key" />
+                  <input type="hidden" name="key_id" value={item.id} />
+                  <button class="ws-secondary" type="submit">{wt.account.deleteBtn}</button>
+                </form>
+              </div>
+            ))}
+          </div>}
+          <form action="/customer/account/" method="post">
+            <input type="hidden" name="intent" value="add-ssh-key" />
+            <label for="ssh-vault-label">{wt.account.sshLabelField}</label>
+            <input id="ssh-vault-label" name="ssh_label" maxlength="60" placeholder={wt.account.sshLabelPlaceholder} required />
+            <label for="ssh-vault-pub">{wt.account.sshPubField}</label>
+            <textarea id="ssh-vault-pub" name="ssh_public_key" rows="3" maxlength="16384" spellcheck="false" placeholder="ssh-ed25519 AAAA... user@host" required></textarea>
+            <div class="client-form-foot"><small>{wt.account.sshHint}</small><button class="ws-primary" type="submit">{wt.account.saveSshBtn}</button></div>
+          </form>
+        </section>}
+      </div>}
+      {admin && section === 'cai-dat' && (() => {
+        const reqTab = Astro.url.searchParams.get('tab');
+        const settingsTab = reqTab === 'mail' || reqTab === 'security' || reqTab === 'payment'
+          ? reqTab
+          : (smtpSaved || smtpVerify || smtpErr || emailStatus || emailErr)
+            ? 'mail'
+            : Astro.url.searchParams.get('saved') === 'security'
+              ? 'security'
+              : 'payment';
+        return (
+          <>
+            <nav class="client-filter-tabs" style="margin-bottom: 16px;" aria-label={wsLang === 'en' ? 'Settings sections' : 'Danh mục cài đặt'}>
+              <a class:list={{ active: settingsTab === 'payment' }} href="/admin/settings/?tab=payment">{wsLang === 'en' ? 'Payment Gateways' : 'Cổng thanh toán'}</a>
+              <a class:list={{ active: settingsTab === 'mail' }} href="/admin/settings/?tab=mail">{wsLang === 'en' ? 'SMTP & Email' : 'SMTP & Quản lý Mail'}</a>
+              <a class:list={{ active: settingsTab === 'security' }} href="/admin/settings/?tab=security">{wsLang === 'en' ? 'Security & Login OTP' : 'Bảo mật & OTP'}</a>
+            </nav>
+            {settingsTab === 'payment' && (
+              <AdminCommerce section={section} {...commerce} saved={actionSaved} error={actionError} ipPool={ipPool} infraNodes={infraNodes} adminAccounts={adminAccounts} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} ovhEnabled={ovhEnabled} />
+            )}
+            {settingsTab === 'mail' && (
+              <AdminMailSettings
+                email={account.email}
+                status={emailStatus}
+                smtpSettings={smtpSettings}
+                smtpSaved={smtpSaved}
+                smtpVerify={smtpVerify}
+                smtpLatency={smtpLatency}
+                smtpErr={smtpErr}
+                emailTo={emailTo}
+                emailErr={emailErr}
+              />
+            )}
+            {settingsTab === 'security' && (
+              <AdminSecuritySettings
+                smtpReady={(smtpSettings?.source ?? 'none') !== 'none'}
+                saved={Astro.url.searchParams.get('saved') === 'security'}
+              />
+            )}
+          </>
+        );
+      })()}
+      {admin && (['goi-dich-vu', 'don-hang', 'hoa-don', 'dich-vu'].includes(section) || section.startsWith('hoa-don/') || section.startsWith('goi-dich-vu/')) && <AdminCommerce section={section} {...commerce} saved={actionSaved} error={actionError} ipPool={ipPool} infraNodes={infraNodes} adminAccounts={adminAccounts} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} ovhEnabled={ovhEnabled} />}
+      {admin && section === 'ma-giam-gia' && <AdminCoupons coupons={coupons} saved={actionSaved} errorMessage={couponError} />}
+      {admin && section === 'nhat-ky' && <AdminAuditLogs logs={auditLogs} query={auditQuery} />}
+      {admin && section === 'ha-tang' && <AdminInfrastructure services={commerce.services} connectionConfigured={Astro.props.connectionConfigured ?? false} connectionTest={Astro.props.connectionTest} proxmoxPanelSettings={Astro.props.proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={Astro.props.infraCluster} infraProvisioned={Astro.props.infraProvisioned ?? ''} infraError={Astro.props.infraError ?? ''} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} />}
+      {admin && section === 'dich-vu' && <AdminServiceHistory services={commerce.services} />}
+      {admin && section === 'nguon-gia' && ovhSettings && ovhCatalog && (
+        <AdminOvhPricing
+          settings={ovhSettings}
+          catalogPlans={ovhCatalog.plans}
+          catalogSource={ovhCatalog.source}
+          catalogWarning={ovhCatalog.warning}
+          catalogFetchedAt={ovhCatalog.fetchedAt}
+          products={commerce.catalog}
+          connectionTest={ovhConnectionTest}
+          syncReport={ovhSyncReport}
+          actionMessage={ovhActionMessage}
+          actionError={ovhActionError}
+        />
+      )}
+      {admin && section === 'bao-cao' && financialReport && analytics30 && (
+        <AdminAnalytics report={financialReport} series30={analytics30} />
+      )}
+      {admin && section === 'tu-dong-hoa' && automationSettings && systemHealth && (
+        <AdminAutomation
+          automation={automationSettings}
+          schedules={adminSchedules}
+          health={systemHealth}
+          ovhEnabled={ovhEnabled}
+          actionMessage={automationMessage}
+          actionError={automationError}
+        />
+      )}
+      {admin && section === 'can-xu-ly' && (
+        <AdminActionQueue
+          invoices={commerce.invoices}
+          services={commerce.services}
+          tickets={adminTickets}
+          abuseReports={abuseReports}
+          flash={queueFlash}
+          error={queueError}
+        />
+      )}
+      {admin && section === 'vi-pham' && (
+        <AdminAbuse
+          reports={abuseReports}
+          services={commerce.services}
+          statusFilter={abuseStatus}
+          flash={queueFlash}
+          error={queueError}
+        />
+      )}
+      {admin && section === 'nhan-su' && (
+        <AdminStaff
+          roles={staffRoles}
+          members={staffMembers}
+          permissionDefs={STAFF_PERMISSION_DEFS}
+          currentAccountId={account.id}
+          flash={queueFlash}
+          error={queueError}
+        />
+      )}
+      {admin && section === 'ten-mien-khach' && (
+        <AdminDomains
+          domains={serviceDomains}
+          flash={queueFlash}
+          error={queueError}
+        />
+      )}
+      {admin && section === 'cap-nhat' && (
+        <AdminUpdates
+          updates={systemUpdates}
+          uiConfig={activeModularUiConfig}
+          flash={updateFlash}
+          error={updateError}
+          buildOutput={updateBuildOutput}
+        />
+      )}
+      {admin && section === '' && <>
+        <div class="ws-stats ws-stats-4">
+          <a class="ws-stat" href="/admin/invoices/">
+            <div class="ws-stat-top"><span>{aw.statRevTitle}</span><Icon name="chart" /></div>
+            <strong>{adminFormatVnd(paidRevenue)}</strong>
+            <small>{paidInvoices.length} {aw.statRevPaidSuffix} · {pendingVerifyInvoices.length} {aw.statRevPendingSuffix}</small>
+          </a>
+          <a class="ws-stat" href="/admin/services/">
+            <div class="ws-stat-top"><span>{aw.statSrvTitle}</span><Icon name="server" /></div>
+            <strong>{activeServices.length} / {nonDemoServices.length}</strong>
+            <small>{vpsServicesCount} VPS · {hostingServicesCount} Hosting · {pendingProvisionCount} {aw.statSrvPendingSuffix}</small>
+          </a>
+          <a class="ws-stat" href="/admin/orders/">
+            <div class="ws-stat-top"><span>{aw.statOrdTitle}</span><Icon name="order" /></div>
+            <strong>{nonDemoOrders.length}</strong>
+            <small>{pendingOrdersCount} {aw.statOrdPendingSuffix}</small>
+          </a>
+          <a class="ws-stat" href="/admin/support/">
+            <div class="ws-stat-top"><span>{aw.statSupTitle}</span><Icon name="support" /></div>
+            <strong>{adminTickets.length} {aw.statSupOpenSuffix}</strong>
+            <small>{enabledCatalogCount}/{commerce.catalog.length} {aw.statSupPkgSuffix} · {connectionConfigured ? aw.statSupPveOk : aw.statSupPveNo}</small>
+          </a>
+        </div>
+
+        <nav class="ws-shortcuts" aria-label={aw.shortcutsAria}>
+          <a class="ws-shortcut" href="/admin/infrastructure/">
+            <span class="ws-shortcut-icon"><Icon name="infrastructure" /></span>
+            <span class="ws-shortcut-copy"><strong>{aw.scInfraTitle}</strong><small>{connectionConfigured ? aw.scInfraOk : aw.scInfraNo}{ipPool.length > 0 ? ` · ${ipPool.filter((row) => row.status === 'available').length} ${aw.scInfraIpSuffix}` : ''}</small></span>
+            {pendingProvisionCount > 0 && <span class="ws-shortcut-badge">{pendingProvisionCount}</span>}
+          </a>
+          <a class="ws-shortcut" href="/admin/invoices/?status=pending">
+            <span class="ws-shortcut-icon"><Icon name="invoice" /></span>
+            <span class="ws-shortcut-copy"><strong>{aw.scInvTitle}</strong><small>{aw.scInvDesc}</small></span>
+            {pendingVerifyInvoices.length > 0 && <span class="ws-shortcut-badge">{pendingVerifyInvoices.length}</span>}
+          </a>
+          <a class="ws-shortcut" href="/admin/products/">
+            <span class="ws-shortcut-icon"><Icon name="catalog" /></span>
+            <span class="ws-shortcut-copy"><strong>{aw.scPkgTitle}</strong><small>{enabledCatalogCount} {aw.scPkgSuffix}</small></span>
+          </a>
+          <a class="ws-shortcut" href="/admin/services/">
+            <span class="ws-shortcut-icon"><Icon name="server" /></span>
+            <span class="ws-shortcut-copy"><strong>{aw.scSrvTitle}</strong><small>{aw.scSrvDesc}</small></span>
+          </a>
+          <a class="ws-shortcut" href="/admin/settings/">
+            <span class="ws-shortcut-icon"><Icon name="settings" /></span>
+            <span class="ws-shortcut-copy"><strong>{aw.scSetTitle}</strong><small>{paymentReady ? bankReady ? aw.scSetBankOk : aw.scSetPayOk : aw.scSetPayNo}</small></span>
+          </a>
+        </nav>
+
+        {analyticsSeries && (
+          <AnalyticsChart
+            days={analyticsSeries.days}
+            title={aw.chartTitle}
+            subtitle={`${aw.chartSubTotal} ${adminFormatVnd(analyticsSeries.totalRevenue)} ${aw.chartSubThrough} ${analyticsSeries.totalPaidInvoices} ${aw.chartSubInv} ${adminFormatVnd(analyticsSeries.averageOrderValue)}${aw.chartSubPerOrder}`}
+            byPaymentMethod={analyticsSeries.byPaymentMethod}
+            byProductKind={analyticsSeries.byProductKind}
+            chartId="admin-revenue"
+          />
+        )}
+
+        <div class="ws-overview-grid ws-dashboard-grid-even">
+          <section class="ws-card" aria-labelledby="admin-action-title">
+            <div class="ws-card-head">
+              <div><h2 id="admin-action-title"><Icon name="check" /> {aw.actionQueueTitle}</h2><p>{aw.actionQueueDesc}</p></div>
+              <span class="ws-count">{adminActionCount} {aw.actionQueueCountUnit}</span>
+            </div>
+            {adminActionItems.length > 0 ? (
+              <div class="admin-action-list ws-dashboard-row">
+                {adminActionItems.map((item) => (
+                  <a class="admin-action-row" href={item.href}>
+                    <span class="admin-action-copy"><strong>{item.label}</strong><small>{item.detail}</small></span>
+                    <span class="admin-action-count">{item.count}</span>
+                    <Icon name="arrow-right" />
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div class="client-empty compact">
+                <span class="client-empty-icon"><Icon name="check" /></span>
+                <strong>{aw.actionQueueEmptyTitle}</strong>
+                <p>{aw.actionQueueEmptyDesc}</p>
+              </div>
+            )}
+          </section>
+
+          <section class="ws-card">
+            <div class="ws-card-head">
+              <div><h2><Icon name="support" /> {aw.openTicketsTitle} <span class="ws-count">{adminTickets.length}</span></h2><p>{aw.openTicketsDesc}</p></div>
+              <a href="/admin/support/">{aw.allLink} <Icon name="arrow-right" /></a>
+            </div>
+            {adminTickets.length ? (
+              <div class="ws-item-list">
+                {adminTickets.slice(0, 4).map((t) => (
+                  <a class="ws-item" href={`/admin/support/${t.id}/`}>
+                    <span class="ws-item-icon"><Icon name="support" /></span>
+                    <span class="ws-item-name">
+                      <strong>#{t.id} · {t.subject}</strong>
+                      <small>{t.email} · {t.department} · {adminFormatDate(t.updated_at)}</small>
+                    </span>
+                    <span class="ws-status">{t.reply_count} {aw.repliesSuffix}</span>
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div class="client-empty compact">
+                <span class="client-empty-icon"><Icon name="support" /></span>
+                <strong>{aw.noOpenTicketsTitle}</strong>
+                <p>{aw.noOpenTicketsDesc}</p>
+                <a class="ws-secondary" href="/admin/support/">{aw.viewTicketHistory} <Icon name="arrow-right" /></a>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div class="ws-overview-grid ws-dashboard-grid-even ws-dashboard-row">
+          <section class="ws-card">
+            <div class="ws-card-head">
+              <div><h2><Icon name="server" /> {aw.recentSrvTitle} <span class="ws-count">{commerce.services.length}</span></h2><p>{aw.recentSrvDesc}</p></div>
+              <a href="/admin/services/">{aw.viewAllLink} <Icon name="arrow-right" /></a>
+            </div>
+            {commerce.services.length ? (
+              <div class="ws-item-list">
+                {commerce.services.slice(0, 5).map((srv) => (
+                  <a class="ws-item" href={`/admin/services/?q=${encodeURIComponent(srv.id)}`}>
+                    <span class="ws-item-icon"><Icon name="server" /></span>
+                    <span class="ws-item-name">
+                      <strong>{srv.product_name} · {srv.email ?? srv.id.slice(0, 8)}</strong>
+                      <small>{srv.location}{srv.proxmox_node && srv.proxmox_vmid ? ` · ${srv.proxmox_node} #${srv.proxmox_vmid}` : srv.ip_address ? ` · ${srv.ip_address}` : ` · ${aw.noVmAttached}`}</small>
+                    </span>
+                    <span class:list={['ws-status', adminServiceTone(srv)]}>{adminServiceLabel(srv)}</span>
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div class="client-empty compact">
+                <span class="client-empty-icon"><Icon name="server" /></span>
+                <strong>{aw.noSrvTitle}</strong>
+                <p>{aw.noSrvDesc}</p>
+                <a class="ws-secondary" href="/admin/orders/">{aw.viewOrdersLink} <Icon name="arrow-right" /></a>
+              </div>
+            )}
+          </section>
+
+          <section class="ws-card">
+            <div class="ws-card-head">
+              <div><h2><Icon name="catalog" /> {aw.shopPlansTitle} <span class="ws-count">{commerce.catalog.length}</span></h2><p>{aw.shopPlansDesc}</p></div>
+              <a href="/admin/products/">{aw.manageLink} <Icon name="arrow-right" /></a>
+            </div>
+            {commerce.catalog.length ? (
+              <div class="ws-item-list">
+                {commerce.catalog.slice(0, 5).map((plan) => (
+                  <a class="ws-item" href="/admin/products/">
+                    <span class="ws-item-icon"><Icon name="catalog" /></span>
+                    <span class="ws-item-name">
+                      <strong>{plan.name}</strong>
+                      <small>{plan.cpu} · {plan.ram} · {plan.disk}</small>
+                    </span>
+                    <span class="ws-item-meta">
+                      <span class:list={['ws-status', plan.enabled === 1 && isCatalogProductOrderable(plan) ? 'is-ok' : '']}>{plan.enabled === 1 && !isCatalogProductOrderable(plan) ? aw.planProviderPaused : plan.enabled === 1 ? aw.planSelling : plan.is_template === 1 ? aw.planTemplate : aw.planDraft}</span>
+                      <small>{plan.monthly_price ? `${adminFormatVnd(plan.monthly_price)}${aw.perMonth}` : aw.unpriced}</small>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div class="client-empty compact">
+                <span class="client-empty-icon"><Icon name="catalog" /></span>
+                <strong>{aw.noPlansTitle}</strong>
+                <p>{aw.noPlansDesc}</p>
+                <a class="ws-secondary" href="/admin/products/">{aw.createFirstPlan} <Icon name="arrow-right" /></a>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div class="ws-overview-grid ws-dashboard-grid-even ws-dashboard-row">
+          <section class="ws-card">
+            <div class="ws-card-head">
+              <div><h2><Icon name="order" /> {aw.recentOrdTitle} <span class="ws-count">{commerce.orders.length}</span></h2><p>{aw.recentOrdDesc}</p></div>
+              <a href="/admin/orders/">{aw.viewAllLink} <Icon name="arrow-right" /></a>
+            </div>
+            {commerce.orders.length ? (
+              <div class="ws-item-list">
+                {commerce.orders.slice(0, 5).map((order) => (
+                  <a class="ws-item" href="/admin/orders/">
+                    <span class="ws-item-icon"><Icon name="order" /></span>
+                    <span class="ws-item-name">
+                      <strong>{order.product_name} · {order.email}</strong>
+                      <small>{order.location} · {order.term_months} {aw.monthUnit} · {adminFormatDate(order.created_at)}</small>
+                    </span>
+                    <span class="ws-item-meta">
+                      <span class:list={['ws-status', adminOrderTone(order.status, order.is_demo === 1)]}>{order.is_demo === 1 ? aw.demoOrderBadge : orderStatusLabel[order.status] ?? order.status}</span>
+                      <small>{order.is_demo === 1 ? '—' : adminFormatVnd(order.amount)}</small>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div class="client-empty compact">
+                <span class="client-empty-icon"><Icon name="order" /></span>
+                <strong>{aw.noOrdTitle}</strong>
+                <p>{aw.noOrdDesc}</p>
+                <a class="ws-secondary" href="/admin/products/">{aw.checkPlansLink} <Icon name="arrow-right" /></a>
+              </div>
+            )}
+          </section>
+
+          <section class="ws-card">
+            <div class="ws-card-head">
+              <div><h2><Icon name="invoice" /> {aw.recentInvTitle} <span class="ws-count">{commerce.invoices.length}</span></h2><p>{aw.recentInvDesc}</p></div>
+              <a href="/admin/invoices/">{aw.viewAllLink} <Icon name="arrow-right" /></a>
+            </div>
+            {commerce.invoices.length ? (
+              <div class="ws-item-list">
+                {commerce.invoices.slice(0, 5).map((inv) => (
+                  <a class="ws-item" href="/admin/invoices/">
+                    <span class="ws-item-icon"><Icon name="invoice" /></span>
+                    <span class="ws-item-name">
+                      <strong>{inv.number} · {inv.email}</strong>
+                      <small>{inv.product_name} · {aw.duePrefix} {adminFormatDate(inv.due_at)}</small>
+                    </span>
+                    <span class="ws-item-meta">
+                      <span class:list={['ws-status', adminInvoiceTone(inv)]}>{adminInvoiceLabel(inv)}</span>
+                      <small>{adminFormatVnd(inv.amount)}</small>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div class="client-empty compact">
+                <span class="client-empty-icon"><Icon name="invoice" /></span>
+                <strong>{aw.noInvTitle}</strong>
+                <p>{aw.noInvDesc}</p>
+                <a class="ws-secondary" href="/admin/settings/">{aw.paySettingsLink} <Icon name="arrow-right" /></a>
+              </div>
+            )}
+          </section>
+        </div>
       </>}
-
-      {section === 'dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>Chưa có dịch vụ</h2><p>Dịch vụ đã cấp sẽ xuất hiện tại đây.</p></div></div><div class="ws-empty"><a class="ws-secondary" href="/#plans">Xem các gói <Icon name="arrow-right" /></a></div></section>}
-
-      {section === 'goi-dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>Danh mục cấu hình</h2><p>Các gói đang dùng chung với trang giới thiệu.</p></div><span class="ws-count">{plans.length} gói mẫu</span></div><div class="ws-table-wrap"><table class="ws-table"><thead><tr><th>GÓI</th><th>LOẠI</th><th>CPU</th><th>RAM</th><th>LƯU TRỮ</th><th>GIÁ</th></tr></thead><tbody>{plans.map((plan) => <tr><th scope="row">{plan.name}</th><td>{plan.kind === 'vps' ? 'Cloud VPS' : 'Hosting'}</td><td>{plan.cpu}</td><td>{plan.ram}</td><td>{plan.disk}</td><td><span class="ws-status">Chưa cập nhật</span></td></tr>)}</tbody></table></div><p class="ws-table-note">Giá và tài nguyên sẽ được xác nhận khi kết nối nhà cung cấp.</p></section>}
-
-      {section === 'don-hang' && <section class="ws-card"><div class="ws-card-head"><div><h2>Chưa có đơn hàng</h2><p>Lịch sử đơn hàng sẽ hiển thị tại đây khi Micahost mở bán.</p></div></div></section>}
-
-      {section === 'ho-tro' && <div class="ws-support-grid"><section class="ws-card"><div class="ws-card-head"><div><h2>Hướng dẫn bắt đầu</h2><p>Thông tin cơ bản để chọn dịch vụ.</p></div></div><div class="ws-support-links"><a href="/#guide"><span><strong>Chọn hosting hay VPS?</strong><small>Xem gợi ý theo nhu cầu của bạn.</small></span><Icon name="arrow-right" /></a><a href="/#faq"><span><strong>Câu hỏi thường gặp</strong><small>Tìm hiểu về cấu hình và dịch vụ.</small></span><Icon name="arrow-right" /></a></div></section><section class="ws-card ws-support-note"><span class="ws-item-icon"><Icon name="support" /></span><h2>Yêu cầu hỗ trợ</h2><p>Hệ thống ticket sẽ được kết nối khi Micahost sẵn sàng vận hành.</p><span class="ws-status">Chưa khả dụng</span></section></div>}
       <footer class="ws-footer">© 2026 Micahost</footer>
     </main>
   </div>
+  <ConfirmDialog />
   <script>
+    import '../lib/custom-select';
+    const bodyDs = document.body.dataset;
+    document.addEventListener('submit', async (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || !form.dataset.confirm || form.dataset.confirmed === 'true') return;
+      event.preventDefault();
+      const confirmed = window.micaConfirm
+        ? await window.micaConfirm(form.dataset.confirm, {
+            title: form.dataset.confirmTitle || bodyDs.confirmTitle || 'Confirm action',
+            confirmLabel: form.dataset.confirmLabel || bodyDs.confirmContinue || 'Continue',
+            danger: form.dataset.confirmDanger !== 'false',
+          })
+        : window.confirm(form.dataset.confirm);
+      if (!confirmed) return;
+      form.dataset.confirmed = 'true';
+      form.submit();
+    });
     const button = document.querySelector<HTMLButtonElement>('.ws-menu');
+    const backdrop = document.querySelector<HTMLButtonElement>('.ws-backdrop');
     const sidebar = document.querySelector<HTMLElement>('.ws-sidebar');
+    const workspaceMain = document.querySelector<HTMLElement>('.ws-main');
+    const loadingStatus = document.querySelector<HTMLElement>('.ws-loading-status');
+    document.querySelectorAll<HTMLAnchorElement>('.workspace-shell a[href]').forEach((link) => {
+      link.addEventListener('click', (event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.href === window.location.href || link.classList.contains('zy-kind-card')) return;
+        const target = new URL(link.href);
+        if (target.origin !== window.location.origin || !/^\/(customer|admin)(\/|$)/.test(target.pathname)) return;
+        if (target.hash && target.pathname === window.location.pathname && target.search === window.location.search) return;
+        event.preventDefault();
+        workspaceMain?.classList.add('is-loading');
+        workspaceMain?.setAttribute('aria-busy', 'true');
+        if (loadingStatus) loadingStatus.hidden = false;
+        requestAnimationFrame(() => requestAnimationFrame(() => { window.location.href = link.href; }));
+      });
+    });
+
+    window.addEventListener('pageshow', () => {
+      workspaceMain?.classList.remove('is-loading');
+      workspaceMain?.removeAttribute('aria-busy');
+      if (loadingStatus) loadingStatus.hidden = true;
+    });
     button?.addEventListener('click', () => {
       if (!sidebar) return;
       const open = sidebar.classList.toggle('is-open');
       button.setAttribute('aria-expanded', String(open));
-      button.setAttribute('aria-label', open ? 'Đóng menu' : 'Mở menu');
+      button.setAttribute('aria-label', open ? (bodyDs.closeMenu || 'Close menu') : (bodyDs.openMenu || 'Open menu'));
+      if (backdrop) backdrop.hidden = !open;
+    });
+    backdrop?.addEventListener('click', () => button?.click());
+    window.matchMedia('(min-width: 801px)').addEventListener('change', (event) => {
+      if (event.matches && button?.getAttribute('aria-expanded') === 'true') button.click();
     });
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || button?.getAttribute('aria-expanded') !== 'true') return;
       button.click();
       button.focus();
     });
+    document.querySelectorAll<HTMLButtonElement>('#print-invoice, [data-print-invoice]').forEach((btn) => {
+      btn.addEventListener('click', () => window.print());
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-copy-payment]').forEach((copy) => {
+      copy.addEventListener('click', async () => {
+        const status = copy.closest('.payment-detail')?.querySelector<HTMLElement>('.payment-copy-status');
+        try {
+          const value = copy.dataset.copyPayment;
+          if (!value || !navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+          await navigator.clipboard.writeText(value);
+          if (status) status.textContent = bodyDs.copied || 'Copied.';
+        } catch {
+          if (status) status.textContent = bodyDs.copyFailed || 'Cannot copy.';
+        }
+      });
+    });
+    const clockEl = document.querySelector<HTMLElement>('[data-live-clock]');
+    if (clockEl) {
+      const clockFormatter = new Intl.DateTimeFormat(bodyDs.lang === 'en' ? 'en-US' : 'vi-VN', {
+        weekday: 'long',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+        timeZone: 'Asia/Ho_Chi_Minh',
+      });
+      const renderClock = () => {
+        clockEl.textContent = clockFormatter.format(new Date());
+      };
+      renderClock();
+      window.setInterval(renderClock, 1000);
+    }
+
+    const emailEl = document.querySelector<HTMLElement>('[data-sidebar-email]');
+    const emailToggleBtn = document.querySelector<HTMLButtonElement>('[data-toggle-email-mask]');
+    if (emailEl && emailToggleBtn) {
+      const eyeShow = emailToggleBtn.querySelector<HTMLElement>('[data-eye-show]');
+      const eyeHide = emailToggleBtn.querySelector<HTMLElement>('[data-eye-hide]');
+      const applyEmailMask = (masked: boolean) => {
+        const raw = emailEl.dataset.rawEmail ?? '';
+        const hiddenText = emailEl.dataset.maskedEmail ?? raw;
+        emailEl.textContent = masked ? hiddenText : raw;
+        emailEl.title = masked ? (bodyDs.emailHidden || 'Email hidden') : raw;
+        if (eyeShow) eyeShow.hidden = masked;
+        if (eyeHide) eyeHide.hidden = !masked;
+        emailToggleBtn.setAttribute('aria-pressed', String(masked));
+      };
+      let isMasked = false;
+      try { isMasked = window.localStorage.getItem('mica_email_masked') === '1'; } catch {}
+      applyEmailMask(isMasked);
+      emailToggleBtn.addEventListener('click', () => {
+        isMasked = !isMasked;
+        try { window.localStorage.setItem('mica_email_masked', isMasked ? '1' : '0'); } catch {}
+        applyEmailMask(isMasked);
+      });
+    }
+
+    document.querySelectorAll<HTMLButtonElement>('[data-copy-account-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idText = btn.dataset.copyAccountId ?? '';
+        if (!idText) return;
+        try {
+          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(idText);
+          btn.textContent = bodyDs.copiedShort || 'Copied';
+          window.setTimeout(() => { btn.textContent = idText; }, 1400);
+        } catch {}
+      });
+    });
+
+    const shellEl = document.querySelector<HTMLElement>('.workspace-shell');
+    const collapseBtn = document.querySelector<HTMLButtonElement>('[data-toggle-sidebar]');
+    if (shellEl && collapseBtn) {
+      const applySidebarCollapsed = (collapsed: boolean) => {
+        shellEl.classList.toggle('is-collapsed', collapsed);
+        collapseBtn.textContent = collapsed ? '»' : '«';
+        collapseBtn.setAttribute('aria-pressed', String(collapsed));
+        collapseBtn.title = collapsed ? (bodyDs.expandSidebar || 'Expand sidebar (>>)') : (bodyDs.collapseSidebar || 'Collapse sidebar (<<)');
+      };
+      let collapsed = false;
+      try { collapsed = window.localStorage.getItem('mica_sidebar_collapsed') === '1'; } catch {}
+      applySidebarCollapsed(collapsed);
+      collapseBtn.addEventListener('click', () => {
+        collapsed = !collapsed;
+        try { window.localStorage.setItem('mica_sidebar_collapsed', collapsed ? '1' : '0'); } catch {}
+        applySidebarCollapsed(collapsed);
+      });
+    }
+
+    const sidebarEl = document.getElementById('workspace-sidebar');
+    if (sidebarEl) {
+      const activeSec = sidebarEl.dataset.activeSection ?? '';
+      const activeBadge = Number(sidebarEl.dataset.activeBadge ?? '0');
+      if (activeSec) {
+        try { window.localStorage.setItem(`mica_seen_badge_${activeSec}`, String(activeBadge)); } catch {}
+      }
+      sidebarEl.querySelectorAll<HTMLElement>('[data-nav-badge]').forEach((badgeEl) => {
+        const sec = badgeEl.dataset.navBadge ?? '';
+        const count = Number(badgeEl.dataset.badgeCount ?? '0');
+        let seen = -1;
+        try {
+          const raw = window.localStorage.getItem(`mica_seen_badge_${sec}`);
+          if (raw !== null) seen = Number(raw);
+        } catch {}
+        if (count <= seen) badgeEl.hidden = true;
+      });
+    }
+
+    document.querySelectorAll<HTMLElement>('.admin-modal-tabs, .client-filter-tabs').forEach((strip) => {
+      strip.addEventListener('wheel', (event) => {
+        if (strip.scrollWidth <= strip.clientWidth) return;
+        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+          event.preventDefault();
+          strip.scrollLeft += event.deltaY;
+        }
+      }, { passive: false });
+    });
+    const userMenuBtn = document.querySelector<HTMLButtonElement>('[data-user-menu-btn]');
+    const userMenu = document.querySelector<HTMLElement>('[data-user-menu]');
+    if (userMenuBtn && userMenu) {
+      const setUserMenu = (open: boolean) => {
+        userMenu.hidden = !open;
+        userMenuBtn.setAttribute('aria-expanded', String(open));
+      };
+      userMenuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setUserMenu(userMenu.hidden);
+      });
+      document.addEventListener('click', (e) => {
+        if (!userMenu.hidden && !userMenu.contains(e.target as Node) && !userMenuBtn.contains(e.target as Node)) {
+          setUserMenu(false);
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !userMenu.hidden) setUserMenu(false);
+      });
+    }
   </script>
 </body>
 </html>

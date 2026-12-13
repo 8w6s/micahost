@@ -1,0 +1,160 @@
+---
+import '../styles/global.css';
+import '../styles/server-panel.css';
+import '../styles/ui-components.css';
+import Icon from './Icon.astro';
+import PanelWorkspaceFrame from './PanelWorkspaceFrame.astro';
+import Badge from './ui/Badge.astro';
+import Metric from './ui/Metric.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+import type { ProxmoxVmStatus } from '../../server/proxmox';
+import type { ShopService } from '../../server/shop';
+
+interface Props {
+  services: ShopService[];
+  accountEmail: string;
+  accountRole?: 'customer' | 'admin';
+  proxmoxConfigured?: boolean;
+  liveStatuses?: Record<string, ProxmoxVmStatus>;
+}
+
+const { services, accountEmail, accountRole = 'customer', proxmoxConfigured = false, liveStatuses = {} } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const pd = getMessages(lang).panel.dashboard;
+const dateLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+
+const isAdmin = accountRole === 'admin';
+const homeHref = isAdmin ? '/admin/' : '/customer/';
+const serviceNeedsVm = (srv: ShopService) => srv.kind === 'vps' && (!srv.proxmox_node || !srv.proxmox_vmid);
+const activeServices = services.filter((s) => s.status === 'active' && s.expires_at > Date.now() && !serviceNeedsVm(s));
+const pendingServices = services.filter((s) => ['pending', 'provisioning'].includes(s.status) || s.status === 'active' && serviceNeedsVm(s));
+const needsActionServices = services.filter((s) => ['pending', 'provisioning', 'failed', 'suspended'].includes(s.status) || s.status === 'active' && (s.expires_at <= Date.now() || serviceNeedsVm(s)));
+const dateStr = (ts: number) => new Date(ts).toLocaleDateString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+
+const statusMeta = (srv: ShopService) => {
+  const live = liveStatuses[srv.id];
+  if (live) {
+    const state = live.status.toLowerCase();
+    if (state === 'running') return { label: pd.statusRunning, tone: 'success' as const };
+    if (state === 'stopped') return { label: pd.statusStopped, tone: 'neutral' as const };
+    if (state === 'paused') return { label: pd.statusPaused, tone: 'warning' as const };
+    return { label: pd.statusUnknownVm, tone: 'warning' as const };
+  }
+  if (srv.status === 'active' && srv.expires_at <= Date.now()) return { label: pd.statusExpired, tone: 'danger' as const };
+  if (srv.status === 'active' && srv.kind === 'vps') {
+    if (!srv.proxmox_node || !srv.proxmox_vmid) return { label: pd.statusVmNotLinked, tone: 'warning' as const };
+    if (!proxmoxConfigured) return { label: pd.statusProxmoxOffline, tone: 'warning' as const };
+    return { label: pd.statusUnknownVm, tone: 'warning' as const };
+  }
+  if (srv.status === 'active') return { label: pd.statusActivated, tone: 'success' as const };
+  if (['pending', 'provisioning'].includes(srv.status)) return { label: pd.statusProvisioning, tone: 'info' as const };
+  if (srv.status === 'suspended') return { label: pd.statusSuspended, tone: 'warning' as const };
+  if (srv.status === 'failed') return { label: pd.statusFailed, tone: 'danger' as const };
+  if (srv.status === 'terminated') return { label: pd.statusTerminated, tone: 'neutral' as const };
+  return { label: pd.statusNotReady, tone: 'neutral' as const };
+};
+---
+
+<PanelWorkspaceFrame accountEmail={accountEmail} accountRole={accountRole} title={isAdmin ? pd.titleAdmin : pd.titleCustomer} breadcrumbLabel={pd.breadcrumb}>
+<div class="server-panel-shell" style="display:block;min-height:auto;background:transparent;">
+  <div class="server-panel-main" style="padding:0;">
+    <div class="server-panel-container">
+      <header class="server-panel-heading">
+        <div class="server-panel-identity">
+          <div class="server-panel-title-line">
+            <span class="server-panel-app-badge">
+              <Icon name="server" />
+            </span>
+            <h1>{isAdmin ? pd.h1Admin : pd.h1Customer}</h1>
+          </div>
+          <div class="server-panel-pills">
+            <span class="server-panel-pill"><Icon name="server" /> {services.length} {pd.unitVps}</span>
+            <span class="server-panel-pill"><Icon name="check" /> {activeServices.length} {pd.pillActive}</span>
+            {pendingServices.length > 0 && <span class="server-panel-pill"><Icon name="calendar" /> {pendingServices.length} {pd.pillPending}</span>}
+          </div>
+        </div>
+        <div class="server-panel-power-actions">
+          <a class="btn-power btn-start" href={isAdmin ? '/admin/infrastructure/' : '/customer/order/?type=vps'}>
+            <Icon name={isAdmin ? 'infrastructure' : 'plus'} /> {isAdmin ? pd.btnInfra : pd.btnBuyVps}
+          </a>
+          <a class="btn-power btn-neutral" href={homeHref}>
+            {isAdmin ? pd.btnBackAdmin : pd.btnBackCustomer}
+          </a>
+        </div>
+      </header>
+
+      <div class="panel-hub-kpis">
+        <Metric label={pd.metricTotal} value={String(services.length)} detail={accountEmail} icon="server" tone="blue" />
+        <Metric label={pd.metricActive} value={String(activeServices.length)} detail={pd.metricActiveDetail} icon="check" tone="green" />
+        <Metric label={pd.metricNeedAction} value={String(needsActionServices.length)} detail={pd.metricNeedActionDetail} icon="info" tone="amber" />
+      </div>
+
+      {services.length ? (
+        <section class="panel-hub-list" aria-label={pd.listAria}>
+          {services.map((srv) => {
+            const st = statusMeta(srv);
+            const live = liveStatuses[srv.id];
+            const cpuText = live?.cpu !== undefined ? `${Math.round(live.cpu * 100)}% (${srv.cpu})` : srv.cpu;
+            const ramText = live && live.mem !== undefined && live.maxmem
+              ? `${Math.round((live.mem / live.maxmem) * 100)}% · ${srv.ram}`
+              : srv.ram;
+            return (
+              <article class="panel-hub-row">
+                <div class="panel-hub-main">
+                  <span class="panel-hub-icon"><Icon name="server" /></span>
+                  <div class="panel-hub-name">
+                    <div class="panel-hub-title">
+                      <a href={`/panel/${srv.id}/`}>{srv.display_name || srv.product_name}</a>
+                      <Badge tone={st.tone} dot class="server-panel-pill">{st.label}</Badge>
+                    </div>
+                    <small>
+                      {srv.is_demo === 1 || serviceNeedsVm(srv) ? pd.noIp : srv.ip_address ?? srv.hostname ?? pd.noIp} · {srv.proxmox_node && srv.proxmox_vmid ? `${srv.proxmox_node} #${srv.proxmox_vmid}` : srv.location} · {pd.expiresPrefix} {dateStr(srv.expires_at)}
+                    </small>
+                  </div>
+                </div>
+
+                <div class="panel-hub-stat">
+                  <span>CPU</span>
+                  <strong>{cpuText}</strong>
+                </div>
+                <div class="panel-hub-stat">
+                  <span>RAM</span>
+                  <strong>{ramText}</strong>
+                </div>
+                <div class="panel-hub-stat">
+                  <span>{pd.colStorage}</span>
+                  <strong>{srv.disk}</strong>
+                </div>
+
+                <div class="panel-hub-actions">
+                  <a class="btn-power btn-neutral" href={`/panel/${srv.id}/?tab=console`} title={pd.openConsoleTitle}>
+                    <Icon name="console" />
+                  </a>
+                  <a class="btn-power btn-neutral" href={`/panel/${srv.id}/?tab=analytics`} title={pd.openRrdTitle}>
+                    <Icon name="chart" />
+                  </a>
+                  <a class="btn-power btn-start" href={`/panel/${srv.id}/`}>
+                    {pd.manageBtn} <Icon name="arrow-right" />
+                  </a>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      ) : (
+        <section class="server-panel-card">
+          <div class="server-panel-feature-empty">
+            <span class="server-panel-empty-icon"><Icon name="server" /></span>
+            <strong>{isAdmin ? pd.emptyAdminTitle : pd.emptyCustomerTitle}</strong>
+            <p>{isAdmin ? pd.emptyAdminDesc : pd.emptyCustomerDesc}</p>
+            <div class="panel-inline-links">
+              <a class="btn-power btn-start" href={isAdmin ? '/admin/infrastructure/' : '/customer/order/?type=vps'}>{isAdmin ? pd.emptyAdminBtn : pd.emptyCustomerBtn}</a>
+              <a class="btn-power btn-neutral" href={homeHref}>{isAdmin ? pd.btnBackAdmin : pd.emptyBackCustomer}</a>
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  </div>
+</div>
+</PanelWorkspaceFrame>

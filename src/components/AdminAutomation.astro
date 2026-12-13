@@ -1,0 +1,228 @@
+---
+import Icon from './Icon.astro';
+import { formatBytes } from '../lib/ui';
+import { getMessages, resolveLang } from '../lib/i18n';
+import type { AdminServerScheduleRow, AutomationSettings, SystemHealthDiagnostics } from '../../server/shop';
+
+interface Props {
+  automation: AutomationSettings;
+  schedules: AdminServerScheduleRow[];
+  health: SystemHealthDiagnostics;
+  ovhEnabled?: boolean;
+  actionMessage?: string;
+  actionError?: string;
+}
+
+const { automation, schedules, health, ovhEnabled = false, actionMessage = '', actionError = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.automation;
+const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+
+const fmtTime = (ms: number | null | undefined) =>
+  ms
+    ? new Date(ms).toLocaleString(intlLocale, {
+        hour: '2-digit',
+        minute: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        timeZone: 'Asia/Ho_Chi_Minh',
+      })
+    : m.notRunYet;
+
+const fmtUptime = (seconds: number) => {
+  const s = Math.max(0, Math.trunc(seconds));
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m ${s % 60}s`;
+};
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const actionLabels: Record<string, string> = {
+  reboot: m.actReboot,
+  backup: m.actBackup,
+  snapshot: m.actSnapshot,
+  start: m.actStart,
+  stop: m.actStop,
+};
+---
+
+<div class="ws-stack">
+  {actionMessage && <p class="client-alert success" role="status">{actionMessage}</p>}
+  {actionError && <p class="client-alert error" role="alert">{actionError}</p>}
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="automation" /> {m.policyTitle}</h2>
+        <p>{m.policySubtitle}</p>
+      </div>
+      <form method="post" action="/admin/automation/">
+        <input type="hidden" name="intent" value="run-maintenance-sweep" />
+        <button class="ws-secondary" type="submit"><Icon name="rocket" /> {m.runSweepBtn}</button>
+      </form>
+    </div>
+
+    <form method="post" action="/admin/automation/" class="admin-settings-form">
+      <input type="hidden" name="intent" value="save-automation-settings" />
+      <div class="gateway-grid-3">
+        <label>
+          <span>{m.renewalLeadLabel}</span>
+          <input type="number" name="renewalLeadDays" min="1" max="30" value={automation.renewalLeadDays} required />
+        </label>
+        <label>
+          <span>{m.staleCancelLabel}</span>
+          <input type="number" name="staleInvoiceCancelDays" min="1" max="30" value={automation.staleInvoiceCancelDays} required />
+        </label>
+        <label>
+          <span>{m.graceHoursLabel}</span>
+          <input type="number" name="suspendGraceHours" min="0" max="720" value={automation.suspendGraceHours} required />
+        </label>
+      </div>
+
+      <div class="ws-inline-actions" style="justify-content: space-between;">
+        {ovhEnabled ? (
+          <label class="gateway-wallet-toggle">
+            <input type="checkbox" name="autoSyncOvhEnabled" value="1" checked={automation.autoSyncOvhEnabled} />
+            <span>{m.autoSyncOvhLabel}</span>
+          </label>
+        ) : (
+          <>
+            <input type="hidden" name="autoSyncOvhEnabled" value={automation.autoSyncOvhEnabled ? '1' : '0'} />
+            <small style="color:var(--dim);">{m.ovhDisabledHint}</small>
+          </>
+        )}
+        <small style="color:var(--dim);">
+          {m.lastSweepPrefix} <strong>{fmtTime(automation.lastSweepAt)}</strong>
+          {automation.lastSweepSummary ? ` · ${automation.lastSweepSummary}` : ''}
+        </small>
+      </div>
+
+      <div class="admin-form-actions">
+        <button class="ws-primary" type="submit">{m.saveSettingsBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="server" /> {m.healthTitle}</h2>
+        <p>{m.healthSubtitle}</p>
+      </div>
+      <span class:list={['ws-status', health.schedulerActive ? 'is-ok' : 'is-warn']}>
+        {health.schedulerActive ? m.schedulerActive : m.schedulerInactive}
+      </span>
+    </div>
+
+    <div class="health-grid">
+      <div class="health-item">
+        <span>{m.runtimeUptime}</span>
+        <strong>{health.runtimeVersion}</strong>
+        <small>{m.continuousUptimePrefix} {fmtUptime(health.uptimeSeconds)}</small>
+      </div>
+      <div class="health-item">
+        <span>{m.sqliteDb}</span>
+        <strong>{formatBytes(health.dbSizeBytes) ?? '0 B'} ({health.journalMode.toUpperCase()})</strong>
+        <small>{health.dbPath.split(/[\\/]/).pop() || 'micahost.sqlite'}</small>
+      </div>
+      <div class="health-item">
+        <span>{m.proxmoxIntegration}</span>
+        <strong>{health.proxmoxProvisionActive ? m.proxmoxReady : m.proxmoxManual}</strong>
+        <small>{health.tableCounts.infraNodes} {m.infraNodesUnit} · {health.tableCounts.ipPool} {m.ipInPoolUnit}</small>
+      </div>
+      <div class="health-item">
+        <span>{m.accountsProducts}</span>
+        <strong>{health.tableCounts.accounts} {m.accountsUnit} · {health.tableCounts.catalogProducts} {m.plansUnit}</strong>
+        <small>{health.tableCounts.coupons} {m.couponsUnit}</small>
+      </div>
+      <div class="health-item">
+        <span>{m.ordersInvoices}</span>
+        <strong>{health.tableCounts.orders} {m.ordersUnit} · {health.tableCounts.invoices} {m.invoicesUnit}</strong>
+        <small>{health.tableCounts.services} {m.servicesCreatedUnit}</small>
+      </div>
+      <div class="health-item">
+        <span>{m.tasksLogs}</span>
+        <strong>{health.tableCounts.schedules} {m.schedulesUnit} · {health.tableCounts.auditLogs} {m.auditLogUnit}</strong>
+        <small>{m.autoSweepHint}</small>
+      </div>
+    </div>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="clock" /> {m.schedulesTitle}</h2>
+        <p>{m.schedulesSubtitle}</p>
+      </div>
+      <span class="ws-count">{schedules.length} {m.schedulesCountUnit}</span>
+    </div>
+
+    {schedules.length > 0 ? (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colNameServer}</th>
+              <th>{m.colCustomer}</th>
+              <th>{m.colTaskCycle}</th>
+              <th>{m.colLastRun}</th>
+              <th>{m.colStatus}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {schedules.map((sc) => (
+              <tr>
+                <td>
+                  <strong>{sc.name}</strong>
+                  <small style="display:block;color:var(--dim);">
+                    {sc.service_name}
+                    {sc.proxmox_node && sc.proxmox_vmid ? ` · ${sc.proxmox_node} #${sc.proxmox_vmid}` : ''}
+                  </small>
+                </td>
+                <td><small>{sc.customer_email}</small></td>
+                <td>
+                  <strong>{actionLabels[sc.action] ?? sc.action}</strong>
+                  <small style="display:block;color:var(--dim);">
+                    {sc.frequency === 'weekly' ? `${m.weeklyPrefix} ${sc.weekday}${m.weeklySuffix}` : m.dailyLabel} {m.atTime} {pad2(sc.run_hour)}:{pad2(sc.run_minute)}
+                  </small>
+                </td>
+                <td>
+                  <small style="display:block;">{fmtTime(sc.last_run_at)}</small>
+                  {sc.last_status && <small style="color:var(--dim);">{sc.last_status}</small>}
+                </td>
+                <td>
+                  <span class:list={['ws-status', sc.enabled === 1 ? 'is-ok' : '']}>
+                    {sc.enabled === 1 ? m.statusOn : m.statusPaused}
+                  </span>
+                </td>
+                <td>
+                  <div class="ws-inline-actions">
+                    <form method="post" action="/admin/automation/">
+                      <input type="hidden" name="intent" value="toggle-schedule" />
+                      <input type="hidden" name="schedule_id" value={sc.id} />
+                      <button class="ws-secondary" type="submit">
+                        {sc.enabled === 1 ? m.btnPause : m.btnEnable}
+                      </button>
+                    </form>
+                    <form method="post" action="/admin/automation/" data-confirm={`${m.deleteConfirmPrefix} "${sc.name}" ${m.deleteConfirmOf} ${sc.customer_email}?`} data-confirm-title={m.deleteTitle} data-confirm-label={m.deleteLabel}>
+                      <input type="hidden" name="intent" value="delete-schedule" />
+                      <input type="hidden" name="schedule_id" value={sc.id} />
+                      <button class="ws-secondary" type="submit">{m.deleteBtn}</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div class="ws-empty"><p>{m.schedulesEmpty}</p></div>
+    )}
+  </section>
+</div>

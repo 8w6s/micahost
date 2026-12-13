@@ -1,0 +1,31 @@
+---
+import '../../styles/ui-components.css';
+import { clampPercent, cx, formatBytes, formatPercent } from '../../lib/ui';
+
+interface Props {
+  label: string;
+  value: number;
+  max: number;
+  displayValue?: string;
+  displayMax?: string;
+  format?: 'number' | 'bytes';
+  tone?: 'blue' | 'green' | 'amber';
+}
+
+const { label, value, max, displayValue, displayMax, format = 'number', tone = 'blue' } = Astro.props;
+const safeValue = Number.isFinite(value) ? Math.max(0, value) : 0;
+const safeMax = Number.isFinite(max) && max > 0 ? max : 1;
+const percent = clampPercent(safeValue, safeMax);
+const currentText = displayValue ?? (format === 'bytes' ? formatBytes(safeValue) : formatPercent(safeValue, safeMax));
+const maxText = displayMax ?? (format === 'bytes' ? formatBytes(safeMax) : undefined);
+---
+
+<div class:list={['mica-ui-progress', 'mica-ui-progress-' + tone]}>
+  <div class="mica-ui-progress-heading">
+    <span>{label}</span>
+    <strong>{currentText}{maxText && <small> / {maxText}</small>}</strong>
+  </div>
+  <div class="mica-ui-progress-track" role="meter" aria-label={label} aria-valuemin="0" aria-valuemax={safeMax} aria-valuenow={Math.min(safeValue, safeMax)} aria-valuetext={formatPercent(safeValue, safeMax)}>
+    <span style={'width:' + percent + '%'}></span>
+  </div>
+</div>

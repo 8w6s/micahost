@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 180" fill="none">
+  <rect width="760" height="180" rx="14" fill="#12151b" stroke="#222a36" />
+  <g stroke="#2a3546" stroke-dasharray="4 4">
+    <path d="M195 90h65M395 90h65M595 90h40" />
+  </g>
+  <circle cx="228" cy="90" r="3.5" fill="#54b2fc" />
+  <circle cx="428" cy="90" r="3.5" fill="#22c55e" />
+  <rect x="28" y="34" width="166" height="112" rx="10" fill="#161b23" stroke="#2d3b50" />
+  <circle cx="48" cy="54" r="5" fill="#22c55e" />
+  <text x="62" y="58" fill="#e6edf3" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">Gateway &amp; SSL</text>
+  <text x="44" y="82" fill="#8b97a8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">SePay · Crypto · PayPal</text>
+  <rect x="44" y="100" width="134" height="28" rx="6" fill="#10141b" stroke="#243041" />
+  <text x="54" y="118" fill="#54b2fc" font-family="ui-monospace, monospace" font-size="11">TLS 1.3 · Webhook Auto</text>
+
+  <rect x="260" y="34" width="136" height="112" rx="10" fill="#161b23" stroke="#2d3b50" />
+  <circle cx="280" cy="54" r="5" fill="#54b2fc" />
+  <text x="294" y="58" fill="#e6edf3" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">Proxmox KVM</text>
+  <text x="276" y="82" fill="#8b97a8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Cloud VPS &amp; Cloud-Init</text>
+  <rect x="276" y="100" width="104" height="28" rx="6" fill="#10141b" stroke="#243041" />
+  <text x="286" y="118" fill="#e6edf3" font-family="ui-monospace, monospace" font-size="11">NVMe RAID · SSH</text>
+
+  <rect x="460" y="34" width="136" height="112" rx="10" fill="#161b23" stroke="#2d3b50" />
+  <circle cx="480" cy="54" r="5" fill="#a78bfa" />
+  <text x="494" y="58" fill="#e6edf3" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">Game &amp; Docker</text>
+  <text x="476" y="82" fill="#8b97a8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Pterodactyl &amp; Hosting</text>
+  <rect x="476" y="100" width="104" height="28" rx="6" fill="#10141b" stroke="#243041" />
+  <text x="486" y="118" fill="#22c55e" font-family="ui-monospace, monospace" font-size="11">Auto-Provision</text>
+
+  <rect x="636" y="34" width="96" height="112" rx="10" fill="#141e20" stroke="#1e4635" />
+  <circle cx="684" cy="70" r="18" fill="#172c25" stroke="#22c55e" stroke-width="1.75" />
+  <path d="M676 70l5.5 5.5 11-11" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="684" y="112" text-anchor="middle" fill="#e6edf3" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Giám sát</text>
+  <text x="684" y="128" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="10">24/7 Live</text>
+</svg>

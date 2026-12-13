@@ -1,0 +1,109 @@
+---
+import type { ServiceDomainRow } from '../../server/shop';
+import Icon from './Icon.astro';
+import Notice from './ui/Notice.astro';
+
+interface Props {
+  domains: ServiceDomainRow[];
+  flash?: string;
+  error?: string;
+}
+
+import { getMessages, resolveLang } from '../lib/i18n';
+
+const { domains, flash = '', error = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.domains;
+
+const sslLabels: Record<ServiceDomainRow['ssl_status'], string> = {
+  pending: m.sslPending,
+  active: m.sslActive,
+  error: m.sslError,
+};
+
+const sslClass: Record<ServiceDomainRow['ssl_status'], string> = {
+  pending: 'is-warn',
+  active: 'is-ok',
+  error: 'is-err',
+};
+
+const fmtTime = (ts: number) => new Date(ts).toLocaleString('vi-VN', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'Asia/Ho_Chi_Minh',
+});
+---
+
+<section class="ws-stack">
+  {flash && <p class="ws-notice is-ok"><Icon name="check" /> {flash}</p>}
+  {error && <p class="ws-notice is-err"><Icon name="warning" /> {error}</p>}
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.titlePrefix} ({domains.length})</h2>
+        <p>{m.subtitle}</p>
+      </div>
+    </div>
+
+    <Notice tone="warning" title={m.setupNoticeTitle}>{m.setupNoticeBody}</Notice>
+
+    {domains.length === 0 ? (
+      <p class="ws-empty-note">{m.empty}</p>
+    ) : (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colDomainPort}</th>
+              <th>{m.colCustomerService}</th>
+              <th>{m.colSslStatus}</th>
+              <th>{m.colUpdatedAt}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {domains.map((item) => (
+              <tr>
+                <td>
+                  <div class="ws-cell-main"><code>{item.domain}</code></div>
+                  <div class="ws-cell-sub">{m.targetPortPrefix} <code>:{item.target_port}</code>{item.ip_address ? ` · ${m.ipPrefix} ${item.ip_address}` : ''}</div>
+                </td>
+                <td>
+                  <div class="ws-cell-main">{item.service_label}</div>
+                  <div class="ws-cell-sub">{item.customer_email} · {item.service_id}</div>
+                </td>
+                <td>
+                  <span class={`ws-badge ${sslClass[item.ssl_status]}`}>{sslLabels[item.ssl_status]}</span>
+                </td>
+                <td class="ws-cell-sub">{fmtTime(item.updated_at)}</td>
+                <td>
+                  <div class="ws-inline-actions">
+                    <form method="post" action="/admin/domains/" class="ws-inline-form">
+                      <input type="hidden" name="intent" value="update-domain-ssl" />
+                      <input type="hidden" name="id" value={item.id} />
+                      <select name="ssl_status" aria-label={`${m.sslAriaPrefix} ${item.domain}`}>
+                        <option value="pending" selected={item.ssl_status === 'pending'}>{m.sslPending}</option>
+                        <option value="active" selected={item.ssl_status === 'active'}>{m.sslActive}</option>
+                        <option value="error" selected={item.ssl_status === 'error'}>{m.sslError}</option>
+                      </select>
+                      <button type="submit" class="ws-btn is-sm">{m.saveBtn}</button>
+                    </form>
+                    <form method="post" action="/admin/domains/" data-confirm={m.deleteConfirm} data-confirm-title={m.deleteConfirmTitle} data-confirm-label={m.deleteBtn}>
+                      <input type="hidden" name="intent" value="delete-domain" />
+                      <input type="hidden" name="id" value={item.id} />
+                      <button type="submit" class="ws-btn is-sm is-danger">{m.deleteBtn}</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+</section>

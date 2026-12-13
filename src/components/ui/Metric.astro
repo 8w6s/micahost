@@ -1,0 +1,25 @@
+---
+import '../../styles/ui-components.css';
+import Icon from '../Icon.astro';
+import { cx, type IconName } from '../../lib/ui';
+
+interface Props {
+  label: string;
+  value: string;
+  detail?: string;
+  icon?: IconName;
+  tone?: 'blue' | 'green' | 'violet' | 'amber';
+  class?: string;
+}
+
+const { label, value, detail, icon, tone = 'blue', class: className } = Astro.props;
+---
+
+<article class:list={['mica-ui-metric', 'mica-ui-metric-' + tone, className]}>
+  <div class="mica-ui-metric-head">
+    <span>{label}</span>
+    {icon && <span class="mica-ui-metric-icon"><Icon name={icon} /></span>}
+  </div>
+  <strong>{value}</strong>
+  {detail && <small>{detail}</small>}
+</article>

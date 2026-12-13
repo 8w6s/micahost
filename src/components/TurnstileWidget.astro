@@ -1,0 +1,12 @@
+---
+import { getTurnstileSiteKey, isTurnstileEnabled } from '../lib/turnstile';
+
+const enabled = isTurnstileEnabled();
+const siteKey = getTurnstileSiteKey();
+---
+{enabled && (
+  <div class="turnstile-wrap">
+    <div class="cf-turnstile" data-sitekey={siteKey} data-theme="dark"></div>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+  </div>
+)}

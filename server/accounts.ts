@@ -1,17 +1,27 @@
 import { Database } from 'bun:sqlite';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 export type Role = 'customer' | 'admin';
-export interface Account { id: number; email: string; role: Role }
+export interface Account {
+  id: number;
+  email: string;
+  username?: string;
+  role: Role;
+  balance: number;
+  full_name: string;
+  created_at: number;
+  banned_at?: number | null;
+  ban_reason?: string;
+}
 
 const sessionSeconds = 7 * 24 * 60 * 60;
 const hashOptions = { algorithm: 'argon2id', memoryCost: 65536, timeCost: 2 } as const;
 let db: Database | undefined;
 let dummyHash: Promise<string> | undefined;
 
-function database() {
+export function database() {
   if (db) return db;
   const path = process.env.MICAHOST_DB ?? resolve('data', 'micahost.sqlite');
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -32,8 +42,675 @@ function database() {
       expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      token_hash TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS password_reset_expiry ON password_reset_tokens(expires_at);
+    CREATE TABLE IF NOT EXISTS support_tickets (
+      id INTEGER PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      subject TEXT NOT NULL,
+      department TEXT NOT NULL,
+      body TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS support_tickets_owner ON support_tickets(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS support_replies (
+      id INTEGER PRIMARY KEY,
+      ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      author_role TEXT NOT NULL CHECK (author_role IN ('customer', 'admin')),
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS support_replies_ticket ON support_replies(ticket_id, created_at);
+    CREATE TABLE IF NOT EXISTS catalog_products (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('hosting', 'vps')),
+      name TEXT NOT NULL,
+      cpu TEXT NOT NULL,
+      ram TEXT NOT NULL,
+      disk TEXT NOT NULL,
+      use_case TEXT NOT NULL,
+      monthly_price INTEGER,
+      locations TEXT NOT NULL DEFAULT '[]',
+      ptero_databases INTEGER NOT NULL DEFAULT 0 CHECK (ptero_databases BETWEEN 0 AND 100),
+      ptero_allocations INTEGER NOT NULL DEFAULT 0 CHECK (ptero_allocations BETWEEN 0 AND 100),
+      ptero_backups INTEGER NOT NULL DEFAULT 0 CHECK (ptero_backups BETWEEN 0 AND 100),
+      enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+      is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)),
+      provision_config TEXT,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS orders (
+      id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      product_id TEXT NOT NULL REFERENCES catalog_products(id),
+      product_name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      location TEXT NOT NULL,
+      cpu TEXT NOT NULL,
+      ram TEXT NOT NULL,
+      disk TEXT NOT NULL,
+      term_months INTEGER NOT NULL,
+      monthly_price INTEGER NOT NULL,
+      amount INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending_payment', 'paid', 'provisioning', 'active', 'failed', 'cancelled')),
+      created_at INTEGER NOT NULL,
+      billing_anchor_at INTEGER,
+      ssh_public_key TEXT,
+      ptero_databases INTEGER NOT NULL DEFAULT 0 CHECK (ptero_databases BETWEEN 0 AND 100),
+      ptero_allocations INTEGER NOT NULL DEFAULT 0 CHECK (ptero_allocations BETWEEN 0 AND 100),
+      ptero_backups INTEGER NOT NULL DEFAULT 0 CHECK (ptero_backups BETWEEN 0 AND 100)
+    );
+    CREATE INDEX IF NOT EXISTS orders_owner ON orders(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS invoices (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id),
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      number TEXT NOT NULL UNIQUE,
+      amount INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('unpaid', 'paid', 'cancelled')),
+      due_at INTEGER NOT NULL,
+      paid_at INTEGER,
+      period_start INTEGER NOT NULL,
+      period_end INTEGER NOT NULL,
+      UNIQUE (order_id, period_start)
+    );
+    CREATE INDEX IF NOT EXISTS invoices_owner ON invoices(account_id, due_at DESC);
+    CREATE TABLE IF NOT EXISTS invoice_payment_details (
+      invoice_id TEXT PRIMARY KEY NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+      bank_name TEXT NOT NULL,
+      bank_bin TEXT NOT NULL,
+      account_number TEXT NOT NULL,
+      account_name TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      sepay_snapshot_version INTEGER NOT NULL DEFAULT 0,
+      sepay_enabled INTEGER NOT NULL DEFAULT 0,
+      sepay_bank_code TEXT NOT NULL DEFAULT '',
+      sepay_bank_name TEXT NOT NULL DEFAULT '',
+      sepay_account_number TEXT NOT NULL DEFAULT '',
+      sepay_account_name TEXT NOT NULL DEFAULT '',
+      sepay_memo_prefix TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS checkout_submissions (
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      idempotency_key TEXT NOT NULL,
+      order_id TEXT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+      invoice_id TEXT NOT NULL UNIQUE REFERENCES invoices(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (account_id, idempotency_key)
+    );
+    CREATE TABLE IF NOT EXISTS payments (
+      id TEXT PRIMARY KEY,
+      invoice_id TEXT NOT NULL REFERENCES invoices(id),
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      reference TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'rejected')),
+      created_at INTEGER NOT NULL,
+      reviewed_at INTEGER,
+      reviewed_by INTEGER REFERENCES accounts(id)
+    );
+    CREATE INDEX IF NOT EXISTS payments_status ON payments(status, created_at);
+    CREATE INDEX IF NOT EXISTS payments_reference ON payments(reference COLLATE NOCASE);
+    CREATE TABLE IF NOT EXISTS payment_review_notes (
+      payment_id TEXT PRIMARY KEY NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+      note TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS services (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      product_name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      location TEXT NOT NULL,
+      cpu TEXT NOT NULL,
+      ram TEXT NOT NULL,
+      disk TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'provisioning', 'active', 'suspended', 'terminated', 'failed')),
+      hostname TEXT,
+      ip_address TEXT,
+      management_url TEXT,
+      created_at INTEGER NOT NULL,
+      activated_at INTEGER,
+      expires_at INTEGER NOT NULL,
+      ssh_username TEXT,
+      ssh_port INTEGER,
+      proxmox_node TEXT,
+      proxmox_vmid INTEGER,
+      display_name TEXT
+    );
+    CREATE INDEX IF NOT EXISTS services_owner ON services(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS server_schedules (
+      id TEXT PRIMARY KEY,
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('start', 'shutdown', 'reboot', 'snapshot', 'backup')),
+      frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly')),
+      weekday INTEGER,
+      run_hour INTEGER NOT NULL CHECK (run_hour BETWEEN 0 AND 23),
+      run_minute INTEGER NOT NULL CHECK (run_minute BETWEEN 0 AND 59),
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+      last_run_at INTEGER,
+      last_status TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS server_schedules_service ON server_schedules(service_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS proxmox_provision_jobs (
+      id TEXT PRIMARY KEY,
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      actor_account_id INTEGER NOT NULL REFERENCES accounts(id),
+      node TEXT NOT NULL,
+      vmid INTEGER NOT NULL,
+      phase TEXT NOT NULL CHECK (phase IN ('clone', 'start')),
+      task_id TEXT,
+      input_json TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('starting', 'running', 'failed', 'complete')),
+      error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS proxmox_provision_jobs_status ON proxmox_provision_jobs(status, updated_at);
+    CREATE INDEX IF NOT EXISTS proxmox_provision_jobs_service ON proxmox_provision_jobs(service_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS service_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      actor_account_id INTEGER REFERENCES accounts(id),
+      event_type TEXT NOT NULL CHECK (event_type IN ('created', 'status', 'renewal', 'renewal_invoice')),
+      from_status TEXT,
+      to_status TEXT,
+      note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS service_events_history ON service_events(service_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS support_ticket_services (
+      ticket_id INTEGER PRIMARY KEY NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS service_preferences (
+      service_id TEXT PRIMARY KEY NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      auto_renew INTEGER NOT NULL DEFAULT 1 CHECK (auto_renew IN (0, 1)),
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS shop_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS payment_gateway_transactions (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL CHECK (provider IN ('sepay', 'crypto', 'paypal')),
+      external_id TEXT NOT NULL,
+      invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+      currency TEXT NOT NULL,
+      amount_display TEXT NOT NULL,
+      raw_payload TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL,
+      UNIQUE (provider, external_id)
+    );
+    CREATE TABLE IF NOT EXISTS paypal_checkout_orders (
+      paypal_order_id TEXT PRIMARY KEY,
+      invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      invoice_amount INTEGER NOT NULL,
+      currency TEXT NOT NULL,
+      amount_value TEXT NOT NULL,
+      mode TEXT NOT NULL CHECK (mode IN ('sandbox', 'live')),
+      status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'captured')),
+      capture_id TEXT UNIQUE,
+      capture_value TEXT,
+      capture_payload TEXT,
+      created_at INTEGER NOT NULL,
+      captured_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS paypal_checkout_orders_invoice ON paypal_checkout_orders(invoice_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS infra_nodes (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      driver TEXT NOT NULL CHECK (driver IN ('proxmox', 'docker')),
+      endpoint TEXT NOT NULL,
+      auth_token TEXT NOT NULL DEFAULT '',
+      default_node TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      cpu_cores INTEGER NOT NULL DEFAULT 16,
+      ram_gb INTEGER NOT NULL DEFAULT 64,
+      disk_gb INTEGER NOT NULL DEFAULT 1000,
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS customer_ssh_keys (
+      id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      public_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE (account_id, fingerprint)
+    );
+    CREATE INDEX IF NOT EXISTS customer_ssh_keys_owner ON customer_ssh_keys(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS coupons (
+      code TEXT PRIMARY KEY,
+      description TEXT NOT NULL DEFAULT '',
+      discount_type TEXT NOT NULL CHECK (discount_type IN ('percent', 'fixed')),
+      discount_value INTEGER NOT NULL CHECK (discount_value > 0),
+      max_discount INTEGER NOT NULL DEFAULT 0 CHECK (max_discount >= 0),
+      min_amount INTEGER NOT NULL DEFAULT 0 CHECK (min_amount >= 0),
+      applies_to TEXT NOT NULL DEFAULT 'all' CHECK (applies_to IN ('all', 'hosting', 'vps', 'game')),
+      max_uses INTEGER NOT NULL DEFAULT 0 CHECK (max_uses >= 0),
+      used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
+      expires_at INTEGER,
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+      actor_email TEXT NOT NULL DEFAULT 'system',
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL DEFAULT '',
+      target_id TEXT NOT NULL DEFAULT '',
+      detail TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS admin_audit_created ON admin_audit_logs(created_at DESC);
+    CREATE TABLE IF NOT EXISTS wallet_transactions (
+      id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      type TEXT NOT NULL CHECK (type IN ('topup', 'payment', 'refund', 'admin_adjust')),
+      amount INTEGER NOT NULL,
+      balance_after INTEGER NOT NULL,
+      reference_type TEXT NOT NULL DEFAULT '',
+      reference_id TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS wallet_transactions_owner ON wallet_transactions(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS login_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL DEFAULT '',
+      user_agent TEXT NOT NULL DEFAULT '',
+      ip_address TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS login_history_owner ON login_history(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS ip_pool (
+      id TEXT PRIMARY KEY,
+      ip_address TEXT NOT NULL UNIQUE,
+      cidr_prefix INTEGER NOT NULL DEFAULT 24 CHECK (cidr_prefix BETWEEN 8 AND 128),
+      gateway TEXT NOT NULL DEFAULT '',
+      node TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      bridge TEXT NOT NULL DEFAULT 'vmbr0',
+      status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'assigned', 'reserved')),
+      service_id TEXT REFERENCES services(id) ON DELETE SET NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ip_pool_status_loc ON ip_pool(status, location, node);
+    CREATE INDEX IF NOT EXISTS ip_pool_service ON ip_pool(service_id);
+    CREATE TABLE IF NOT EXISTS abuse_reports (
+      id TEXT PRIMARY KEY,
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      category TEXT NOT NULL CHECK (category IN ('ddos', 'spam', 'phishing', 'malware', 'scanning', 'bruteforce', 'mining', 'dmca', 'proxy_tor', 'resource_abuse', 'tos_violation', 'other')),
+      severity TEXT NOT NULL DEFAULT 'medium' CHECK (severity IN ('low', 'medium', 'high')),
+      summary TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'actioned', 'resolved')),
+      action_taken TEXT NOT NULL DEFAULT '',
+      resolution_note TEXT NOT NULL DEFAULT '',
+      created_by_admin_id INTEGER REFERENCES accounts(id),
+      resolved_by_admin_id INTEGER REFERENCES accounts(id),
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      resolved_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
+    CREATE TABLE IF NOT EXISTS staff_roles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      description TEXT NOT NULL DEFAULT '',
+      permissions_mask TEXT NOT NULL DEFAULT '0',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS service_domains (
+      id TEXT PRIMARY KEY,
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      domain TEXT NOT NULL UNIQUE,
+      target_port INTEGER NOT NULL DEFAULT 3000 CHECK (target_port BETWEEN 1 AND 65535),
+      ssl_status TEXT NOT NULL DEFAULT 'pending' CHECK (ssl_status IN ('pending', 'active', 'error')),
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS service_domains_owner_idx ON service_domains(account_id, created_at DESC);
   `);
+  type MigratedTable = 'accounts' | 'sessions' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes';
+  const hasColumn = (table: MigratedTable, column: string) => db!.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((item) => item.name === column);
+  const addColumn = (table: MigratedTable, column: string, declaration: string) => {
+    if (hasColumn(table, column)) return;
+    try {
+      db!.exec(`ALTER TABLE ${table} ADD COLUMN ${declaration}`);
+    } catch (error) {
+      if (!hasColumn(table, column)) throw error;
+    }
+  };
+  addColumn('catalog_products', 'panel_type', "panel_type TEXT NOT NULL DEFAULT 'web'");
+  addColumn('orders', 'panel_type', "panel_type TEXT NOT NULL DEFAULT 'web'");
+  addColumn('catalog_products', 'ptero_databases', 'ptero_databases INTEGER NOT NULL DEFAULT 0 CHECK (ptero_databases BETWEEN 0 AND 100)');
+  addColumn('catalog_products', 'ptero_allocations', 'ptero_allocations INTEGER NOT NULL DEFAULT 0 CHECK (ptero_allocations BETWEEN 0 AND 100)');
+  addColumn('catalog_products', 'ptero_backups', 'ptero_backups INTEGER NOT NULL DEFAULT 0 CHECK (ptero_backups BETWEEN 0 AND 100)');
+  addColumn('catalog_products', 'is_template', 'is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1))');
+  addColumn('catalog_products', 'provision_config', 'provision_config TEXT');
+  addColumn('catalog_products', 'location_stock', "location_stock TEXT NOT NULL DEFAULT '{}'");
+  addColumn('catalog_products', 'setup_fee', 'setup_fee INTEGER NOT NULL DEFAULT 0');
+  addColumn('catalog_products', 'is_preorder', 'is_preorder INTEGER NOT NULL DEFAULT 0');
+  addColumn('catalog_products', 'preorder_days', 'preorder_days INTEGER NOT NULL DEFAULT 7');
+  addColumn('catalog_products', 'cpu_group', "cpu_group TEXT NOT NULL DEFAULT ''");
+  addColumn('catalog_products', 'network_spec', "network_spec TEXT NOT NULL DEFAULT ''");
+  addColumn('catalog_products', 'ram_type', "ram_type TEXT NOT NULL DEFAULT ''");
+  addColumn('catalog_products', 'storage_spec', "storage_spec TEXT NOT NULL DEFAULT ''");
+  addColumn('orders', 'setup_fee', 'setup_fee INTEGER NOT NULL DEFAULT 0');
+  addColumn('accounts', 'staff_role_id', 'staff_role_id TEXT');
+  addColumn('orders', 'ptero_databases', 'ptero_databases INTEGER NOT NULL DEFAULT 0 CHECK (ptero_databases BETWEEN 0 AND 100)');
+  addColumn('orders', 'ptero_allocations', 'ptero_allocations INTEGER NOT NULL DEFAULT 0 CHECK (ptero_allocations BETWEEN 0 AND 100)');
+  addColumn('orders', 'ptero_backups', 'ptero_backups INTEGER NOT NULL DEFAULT 0 CHECK (ptero_backups BETWEEN 0 AND 100)');
+  addColumn('services', 'panel_type', "panel_type TEXT NOT NULL DEFAULT 'web'");
+  addColumn('services', 'pterodactyl_identifier', 'pterodactyl_identifier TEXT');
+  addColumn('services', 'hosting_username', 'hosting_username TEXT');
+  db!.exec("UPDATE catalog_products SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
+  db!.exec("UPDATE orders SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
+  db!.exec("UPDATE services SET panel_type = COALESCE((SELECT panel_type FROM orders WHERE orders.id = services.order_id), CASE WHEN services.kind = 'vps' THEN 'vps' ELSE 'web' END) WHERE panel_type = 'web'");
+  addColumn('orders', 'billing_anchor_at', 'billing_anchor_at INTEGER');
+  addColumn('orders', 'ssh_public_key', 'ssh_public_key TEXT');
+  addColumn('services', 'ssh_username', 'ssh_username TEXT');
+  addColumn('services', 'ssh_port', 'ssh_port INTEGER');
+  addColumn('services', 'proxmox_node', 'proxmox_node TEXT');
+  addColumn('services', 'proxmox_vmid', 'proxmox_vmid INTEGER');
+  addColumn('services', 'display_name', 'display_name TEXT');
+  addColumn('services', 'infra_driver', 'infra_driver TEXT');
+  addColumn('services', 'infra_node_id', 'infra_node_id TEXT');
+  addColumn('services', 'nat_public_host', 'nat_public_host TEXT');
+  addColumn('services', 'nat_port_start', 'nat_port_start INTEGER');
+  addColumn('services', 'nat_port_end', 'nat_port_end INTEGER');
+  addColumn('infra_nodes', 'nat_enabled', 'nat_enabled INTEGER NOT NULL DEFAULT 0');
+  addColumn('infra_nodes', 'nat_public_host', "nat_public_host TEXT NOT NULL DEFAULT ''");
+  addColumn('infra_nodes', 'nat_port_start', 'nat_port_start INTEGER NOT NULL DEFAULT 20000');
+  addColumn('infra_nodes', 'nat_port_end', 'nat_port_end INTEGER NOT NULL DEFAULT 29999');
+  addColumn('infra_nodes', 'nat_ports_per_vps', 'nat_ports_per_vps INTEGER NOT NULL DEFAULT 20');
+  addColumn('infra_nodes', 'nat_internal_cidr', "nat_internal_cidr TEXT NOT NULL DEFAULT '10.10.0.0/24'");
+  addColumn('services', 'docker_container_id', 'docker_container_id TEXT');
+  addColumn('services', 'docker_image', 'docker_image TEXT');
+  addColumn('services', 'workspace_root', 'workspace_root TEXT');
+  addColumn('services', 'status_note', 'status_note TEXT');
+  addColumn('payments', 'method', "method TEXT NOT NULL DEFAULT 'bank_transfer'");
+  addColumn('payments', 'metadata', 'metadata TEXT');
+  addColumn('invoice_payment_details', 'sepay_snapshot_version', 'sepay_snapshot_version INTEGER NOT NULL DEFAULT 0');
+  addColumn('invoice_payment_details', 'sepay_enabled', 'sepay_enabled INTEGER NOT NULL DEFAULT 0');
+  addColumn('invoice_payment_details', 'sepay_bank_code', "sepay_bank_code TEXT NOT NULL DEFAULT ''");
+  addColumn('invoice_payment_details', 'sepay_bank_name', "sepay_bank_name TEXT NOT NULL DEFAULT ''");
+  addColumn('invoice_payment_details', 'sepay_account_number', "sepay_account_number TEXT NOT NULL DEFAULT ''");
+  addColumn('invoice_payment_details', 'sepay_account_name', "sepay_account_name TEXT NOT NULL DEFAULT ''");
+  addColumn('invoice_payment_details', 'sepay_memo_prefix', "sepay_memo_prefix TEXT NOT NULL DEFAULT ''");
+  addColumn('accounts', 'balance', 'balance INTEGER NOT NULL DEFAULT 0');
+  addColumn('orders', 'coupon_code', 'coupon_code TEXT');
+  addColumn('orders', 'discount_amount', 'discount_amount INTEGER NOT NULL DEFAULT 0');
+  addColumn('orders', 'selected_os', 'selected_os TEXT');
+  addColumn('services', 'selected_os', 'selected_os TEXT');
+  addColumn('invoices', 'invoice_type', "invoice_type TEXT NOT NULL DEFAULT 'service'");
+  addColumn('invoices', 'term_months', 'term_months INTEGER');
+  addColumn('invoices', 'upgrade_target_product_id', 'upgrade_target_product_id TEXT');
+  addColumn('invoices', 'refunded_at', 'refunded_at INTEGER');
+  addColumn('invoices', 'refund_note', 'refund_note TEXT');
+  addColumn('sessions', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
+  addColumn('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
+  addColumn('sessions', 'ip_address', "ip_address TEXT NOT NULL DEFAULT ''");
+  addColumn('accounts', 'full_name', "full_name TEXT NOT NULL DEFAULT ''");
+  addColumn('accounts', 'username', "username TEXT NOT NULL DEFAULT ''");
+  addColumn('accounts', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
+  addColumn('accounts', 'banned_at', 'banned_at INTEGER');
+  addColumn('accounts', 'ban_reason', "ban_reason TEXT NOT NULL DEFAULT ''");
+  db!.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(LOWER(username)) WHERE username <> '';
+    CREATE TABLE IF NOT EXISTS security_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      require_customer_login_otp INTEGER NOT NULL DEFAULT 0 CHECK (require_customer_login_otp IN (0, 1)),
+      otp_ttl_minutes INTEGER NOT NULL DEFAULT 10 CHECK (otp_ttl_minutes BETWEEN 3 AND 60),
+      login_banner_enabled INTEGER NOT NULL DEFAULT 0 CHECK (login_banner_enabled IN (0, 1)),
+      login_banner_text TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT OR IGNORE INTO security_settings (id, require_customer_login_otp, otp_ttl_minutes, login_banner_enabled, login_banner_text, updated_at)
+    VALUES (1, 0, 10, 0, '', 0);
+    CREATE TABLE IF NOT EXISTS login_otp_challenges (
+      challenge_id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      next_path TEXT NOT NULL DEFAULT '',
+      expires_at INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS login_otp_expiry ON login_otp_challenges(expires_at);
+    CREATE TABLE IF NOT EXISTS email_logs (
+      id INTEGER PRIMARY KEY,
+      recipient TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('sent', 'failed')),
+      error_message TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS email_logs_created ON email_logs(created_at DESC);
+  `);
+  db!.exec(`
+    INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at)
+    SELECT
+      s.account_id,
+      s.token_hash,
+      COALESCE(s.user_agent, ''),
+      COALESCE(s.ip_address, ''),
+      CASE WHEN s.created_at > 0 THEN s.created_at ELSE MAX(0, s.expires_at - ${sessionSeconds * 1000}) END
+    FROM sessions s
+    WHERE s.token_hash <> ''
+      AND NOT EXISTS (SELECT 1 FROM login_history h WHERE h.token_hash = s.token_hash);
+
+    INSERT OR IGNORE INTO ip_pool
+      (id, ip_address, cidr_prefix, gateway, node, location, bridge, status, service_id, notes, created_at, updated_at)
+    SELECT
+      lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-a' || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))),
+      TRIM(s.ip_address),
+      CASE WHEN INSTR(TRIM(s.ip_address), ':') > 0 THEN 64 ELSE 24 END,
+      '',
+      COALESCE(s.proxmox_node, ''),
+      COALESCE(s.location, ''),
+      'vmbr0',
+      'assigned',
+      s.id,
+      'Đồng bộ tự động từ dịch vụ',
+      s.created_at,
+      s.created_at
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    WHERE s.ip_address IS NOT NULL
+      AND TRIM(s.ip_address) <> ''
+      AND s.status <> 'terminated'
+      AND o.product_id <> 'micahost-demo-vps'
+      AND o.product_name NOT LIKE 'DEMO %'
+      AND NOT EXISTS (SELECT 1 FROM ip_pool ip WHERE ip.ip_address = TRIM(s.ip_address));
+  `);
+  const abuseDdl = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'abuse_reports'").get()?.sql ?? '';
+  if (abuseDdl && !abuseDdl.includes('phishing')) {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE abuse_reports_v2 (
+        id TEXT PRIMARY KEY,
+        service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        category TEXT NOT NULL CHECK (category IN ('ddos', 'spam', 'phishing', 'malware', 'scanning', 'bruteforce', 'mining', 'dmca', 'proxy_tor', 'resource_abuse', 'tos_violation', 'other')),
+        severity TEXT NOT NULL DEFAULT 'medium' CHECK (severity IN ('low', 'medium', 'high')),
+        summary TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'actioned', 'resolved')),
+        action_taken TEXT NOT NULL DEFAULT '',
+        resolution_note TEXT NOT NULL DEFAULT '',
+        created_by_admin_id INTEGER REFERENCES accounts(id),
+        resolved_by_admin_id INTEGER REFERENCES accounts(id),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        resolved_at INTEGER
+      );
+      INSERT INTO abuse_reports_v2 SELECT * FROM abuse_reports;
+      DROP TABLE abuse_reports;
+      ALTER TABLE abuse_reports_v2 RENAME TO abuse_reports;
+      CREATE INDEX IF NOT EXISTS abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
+      PRAGMA foreign_keys = ON;
+    `);
+  }
   return db;
+}
+
+export interface SupportTicket {
+  id: number;
+  subject: string;
+  department: string;
+  body: string;
+  status: 'open' | 'closed';
+  created_at: number;
+  reply_count?: number;
+  service_id?: string | null;
+  service_name?: string | null;
+  service_location?: string | null;
+  service_ip?: string | null;
+}
+
+export interface SupportReply {
+  id: number;
+  ticket_id: number;
+  account_id: number;
+  author_role: Role;
+  email: string;
+  body: string;
+  created_at: number;
+}
+
+export interface SupportTicketRow extends SupportTicket {
+  email: string;
+  reply_count: number;
+  updated_at: number;
+}
+
+export function createSupportTicket(accountId: number, subject: string, department: string, body: string, serviceId = '') {
+  const departments = ['Dịch vụ', 'Thanh toán', 'Kỹ thuật', 'Khác'];
+  subject = subject.trim();
+  body = body.trim();
+  if (subject.length < 4 || subject.length > 120 || body.length < 10 || body.length > 5000 || !departments.includes(department) || (serviceId && !/^[0-9a-f-]{36}$/i.test(serviceId))) {
+    throw new Error('invalid ticket');
+  }
+  const db = database();
+  const run = db.transaction(() => {
+    if (serviceId && !db.query<{ id: string }, [string, number]>(
+      'SELECT id FROM services WHERE id = ? AND account_id = ?'
+    ).get(serviceId, accountId)) throw new Error('service unavailable');
+    const ticket = db.query<SupportTicket, [number, string, string, string, number]>(`
+      INSERT INTO support_tickets (account_id, subject, department, body, created_at)
+      VALUES (?, ?, ?, ?, ?) RETURNING id, subject, department, body, status, created_at
+    `).get(accountId, subject, department, body, Date.now());
+    if (!ticket) throw new Error('ticket not created');
+    if (serviceId) db.query('INSERT INTO support_ticket_services (ticket_id, service_id) VALUES (?, ?)').run(ticket.id, serviceId);
+    return ticket;
+  });
+  return run.immediate();
+}
+
+export function listSupportTickets(accountId: number) {
+  return database().query<SupportTicket, [number]>(`
+    SELECT t.id, t.subject, t.department, t.body, t.status, t.created_at,
+      s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
+      (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count
+    FROM support_tickets t LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id
+    LEFT JOIN services s ON s.id = ts.service_id WHERE t.account_id = ?
+    ORDER BY COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) DESC
+  `).all(accountId);
+}
+
+export function listAllSupportTickets(status = 'all', query = '') {
+  const statusFilter = status === 'open' || status === 'closed' ? status : 'all';
+  const search = `%${query.trim()}%`;
+  return database().query<SupportTicketRow, [string, string, string, string, string, string, string]>(`
+    SELECT t.id, t.account_id, t.subject, t.department, t.body, t.status, t.created_at,
+      s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
+      a.email, (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count,
+      COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) AS updated_at
+    FROM support_tickets t JOIN accounts a ON a.id = t.account_id
+    LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id LEFT JOIN services s ON s.id = ts.service_id
+    WHERE (? = 'all' OR t.status = ?) AND (a.email LIKE ? OR t.subject LIKE ? OR CAST(t.id AS TEXT) LIKE ? OR COALESCE(s.product_name, '') LIKE ? OR COALESCE(s.ip_address, '') LIKE ?)
+    ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END,
+      COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) DESC
+  `).all(statusFilter, statusFilter, search, search, search, search, search);
+}
+
+export function getSupportTicket(ticketId: number, accountId?: number) {
+  if (!Number.isSafeInteger(ticketId) || ticketId < 1) return null;
+  const store = database();
+  const ticket = accountId === undefined
+    ? store.query<SupportTicketRow, [number]>(`
+        SELECT t.id, t.account_id, t.subject, t.department, t.body, t.status, t.created_at, a.email,
+          s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
+          (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count,
+          COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) AS updated_at
+        FROM support_tickets t JOIN accounts a ON a.id = t.account_id
+        LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id LEFT JOIN services s ON s.id = ts.service_id
+        WHERE t.id = ?
+      `).get(ticketId)
+    : store.query<SupportTicketRow, [number, number]>(`
+        SELECT t.id, t.account_id, t.subject, t.department, t.body, t.status, t.created_at, a.email,
+          s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
+          (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count,
+          COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) AS updated_at
+        FROM support_tickets t JOIN accounts a ON a.id = t.account_id
+        LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id LEFT JOIN services s ON s.id = ts.service_id
+        WHERE t.id = ? AND t.account_id = ?
+      `).get(ticketId, accountId);
+  return ticket ?? null;
+}
+
+export function listSupportReplies(ticketId: number) {
+  return database().query<SupportReply, [number]>(`
+    SELECT r.id, r.ticket_id, r.account_id, r.author_role, a.email, r.body, r.created_at
+    FROM support_replies r JOIN accounts a ON a.id = r.account_id
+    WHERE r.ticket_id = ? ORDER BY r.created_at, r.id
+  `).all(ticketId);
+}
+
+export function replyToSupportTicket(ticketId: number, account: Account, body: string) {
+  body = body.trim();
+  if (!Number.isSafeInteger(ticketId) || ticketId < 1 || body.length < 10 || body.length > 5000) throw new Error('invalid reply');
+  const store = database();
+  const run = store.transaction(() => {
+    const ticket = store.query<{ status: string; account_id: number }, [number]>(
+      'SELECT status, account_id FROM support_tickets WHERE id = ?'
+    ).get(ticketId);
+    if (!ticket || (account.role === 'customer' && ticket.account_id !== account.id)) throw new Error('ticket not found');
+    if (ticket.status === 'closed' && account.role === 'customer') throw new Error('ticket closed');
+    store.query('INSERT INTO support_replies (ticket_id, account_id, author_role, body, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(ticketId, account.id, account.role, body, Date.now());
+    store.query("UPDATE support_tickets SET status = 'open' WHERE id = ?").run(ticketId);
+  });
+  run.immediate();
+}
+
+export function setSupportTicketStatus(ticketId: number, status: 'open' | 'closed') {
+  if (!Number.isSafeInteger(ticketId) || ticketId < 1) return false;
+  return Boolean(database().query("UPDATE support_tickets SET status = ? WHERE id = ? RETURNING id")
+    .get(status, ticketId));
 }
 
 export function normalizeEmail(value: string) {
@@ -45,48 +722,256 @@ export function validEmail(email: string) {
 }
 
 export function validNewPassword(password: string) {
-  return password.length >= 12 && password.length <= 128;
+  return password.length >= 5 && password.length <= 20;
 }
 
-export async function createAccount(email: string, password: string, role: Role) {
+export function createPasswordReset(email: string) {
   email = normalizeEmail(email);
-  if (!validEmail(email) || !validNewPassword(password)) throw new Error('invalid account');
-  const hash = await Bun.password.hash(password, hashOptions);
-  return database().query<Account, [string, string, Role]>(`
-    INSERT INTO accounts (email, password_hash, role) VALUES (?, ?, ?)
-    ON CONFLICT(email) DO NOTHING RETURNING id, email, role
-  `).get(email, hash, role);
+  if (!validEmail(email)) return null;
+  const account = database().query<{ id: number }, [string]>(
+    'SELECT id FROM accounts WHERE email = ?'
+  ).get(email);
+  if (!account) return null;
+  const token = randomBytes(32).toString('hex');
+  const now = Date.now();
+  const db = database();
+  const run = db.transaction(() => {
+    db.query('DELETE FROM password_reset_tokens WHERE expires_at <= ? OR account_id = ?').run(now, account.id);
+    db.query('INSERT INTO password_reset_tokens (token_hash, account_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run(tokenHash(token), account.id, now + 30 * 60 * 1000, now);
+  });
+  run.immediate();
+  return { accountId: account.id, token };
 }
 
-export async function authenticate(email: string, password: string): Promise<Account | null> {
-  const row = database().query<Account & { password_hash: string }, [string]>(`
-    SELECT id, email, role, password_hash FROM accounts WHERE email = ?
-  `).get(normalizeEmail(email));
+export async function resetPassword(token: string, password: string) {
+  if (!/^[a-f0-9]{64}$/i.test(token) || !validNewPassword(password)) return false;
+  const db = database();
+  const hash = tokenHash(token);
+  const candidate = db.query<{ account_id: number }, [string, number]>(
+    'SELECT account_id FROM password_reset_tokens WHERE token_hash = ? AND expires_at > ?'
+  ).get(hash, Date.now());
+  if (!candidate) return false;
+  const passwordHash = await Bun.password.hash(password, hashOptions);
+  const now = Date.now();
+  const run = db.transaction(() => {
+    const current = db.query<{ account_id: number }, [string, number]>(
+      'SELECT account_id FROM password_reset_tokens WHERE token_hash = ? AND expires_at > ?'
+    ).get(hash, now);
+    if (!current) return false;
+    db.query('UPDATE accounts SET password_hash = ? WHERE id = ?').run(passwordHash, current.account_id);
+    db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(current.account_id);
+    db.query('DELETE FROM sessions WHERE account_id = ?').run(current.account_id);
+    return true;
+  });
+  return run.immediate();
+}
+
+export function normalizeUsername(value: string) {
+  return value.trim().toLowerCase();
+}
+
+export function validUsername(value: string) {
+  return /^[a-z0-9_.-]{3,32}$/i.test(value.trim());
+}
+
+export async function createAccount(email: string, password: string, role: Role, fullName = '', username = '') {
+  email = normalizeEmail(email);
+  const rawUser = username.trim();
+  const cleanUsername = rawUser ? normalizeUsername(rawUser) : '';
+  if (rawUser && !validUsername(rawUser)) throw new Error('invalid username');
+  const rawDisplay = fullName.replace(/[\r\n\0]/g, ' ').trim();
+  const cleanName = (rawDisplay || rawUser).slice(0, 80);
+  if (!validEmail(email) || !validNewPassword(password)) throw new Error('invalid account');
+  const db = database();
+  if (cleanUsername) {
+    const taken = db.query<{ id: number }, [string]>('SELECT id FROM accounts WHERE LOWER(username) = ?').get(cleanUsername);
+    if (taken) return null;
+  }
+  const hash = await Bun.password.hash(password, hashOptions);
+  return db.query<Account, [string, string, string, Role, string, number]>(`
+    INSERT INTO accounts (email, username, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(email) DO NOTHING
+    RETURNING id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name, COALESCE(created_at, 0) AS created_at
+  `).get(email, cleanUsername, hash, role, cleanName, Date.now());
+}
+
+export async function authenticate(identifier: string, password: string): Promise<Account | null> {
+  const clean = identifier.trim();
+  const byEmail = clean.includes('@');
+  const row = database().query<Account & { password_hash: string; banned_at: number | null }, [string]>(`
+    SELECT id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name,
+      COALESCE(created_at, 0) AS created_at, banned_at, password_hash
+    FROM accounts WHERE ${byEmail ? 'email = ?' : "LOWER(username) = ? AND username <> ''"}
+  `).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
   const hash = row?.password_hash ?? await (dummyHash ??= Bun.password.hash(randomBytes(32).toString('hex'), hashOptions));
-  if (!await Bun.password.verify(password, hash) || !row) return null;
-  return { id: row.id, email: row.email, role: row.role };
+  if (!await Bun.password.verify(password, hash) || !row || (row.banned_at !== null && row.banned_at > 0)) return null;
+  return {
+    id: row.id,
+    email: row.email,
+    username: row.username,
+    role: row.role,
+    balance: row.balance,
+    full_name: row.full_name,
+    created_at: row.created_at,
+    banned_at: row.banned_at,
+  };
+}
+
+export async function changePassword(accountId: number, sessionToken: string | undefined, currentPassword: string, nextPassword: string) {
+  if (!validNewPassword(nextPassword)) throw new Error('invalid password');
+  const account = database().query<{ password_hash: string }, [number]>(
+    'SELECT password_hash FROM accounts WHERE id = ?'
+  ).get(accountId);
+  if (!account || !await Bun.password.verify(currentPassword, account.password_hash)) throw new Error('invalid password');
+  const hash = await Bun.password.hash(nextPassword, hashOptions);
+  const db = database();
+  const run = db.transaction(() => {
+    db.query('UPDATE accounts SET password_hash = ? WHERE id = ?').run(hash, accountId);
+    if (sessionToken && /^[a-f0-9]{64}$/.test(sessionToken)) {
+      db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash != ?').run(accountId, tokenHash(sessionToken));
+    } else {
+      db.query('DELETE FROM sessions WHERE account_id = ?').run(accountId);
+    }
+  });
+  run.immediate();
 }
 
 function tokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
 
-export function startSession(accountId: number) {
+export function purgeExpiredAuthTokens(now = Date.now()) {
+  const store = database();
+  const sessions = store.query('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
+  const resets = store.query('DELETE FROM password_reset_tokens WHERE expires_at <= ?').run(now).changes;
+  return sessions + resets;
+}
+
+export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string }) {
   const token = randomBytes(32).toString('hex');
+  const hash = tokenHash(token);
   const now = Date.now();
+  const userAgent = (meta?.userAgent ?? '').replace(/[\r\n\0]/g, ' ').trim().slice(0, 320);
+  const ipAddress = (meta?.ipAddress ?? '').replace(/[\r\n\0]/g, ' ').trim().slice(0, 64);
   const store = database();
   store.query('DELETE FROM sessions WHERE expires_at <= ?').run(now);
-  store.query('INSERT INTO sessions VALUES (?, ?, ?)').run(tokenHash(token), accountId, now + sessionSeconds * 1000);
+  store.query(
+    'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress);
+  store.query(
+    'INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).run(accountId, hash, userAgent, ipAddress, now);
   return { token, maxAge: sessionSeconds };
+}
+
+export interface AccountSessionRow {
+  token_prefix: string;
+  created_at: number;
+  expires_at: number;
+  user_agent: string;
+  ip_address: string;
+  is_current: boolean;
+}
+
+export interface LoginHistoryRow {
+  id: number;
+  token_prefix: string;
+  created_at: number;
+  user_agent: string;
+  ip_address: string;
+  is_active: boolean;
+  is_current: boolean;
+}
+
+export function listAccountSessions(accountId: number, currentToken?: string): AccountSessionRow[] {
+  const now = Date.now();
+  const currentHash = currentToken && /^[a-f0-9]{64}$/.test(currentToken) ? tokenHash(currentToken) : '';
+  return database().query<{
+    token_hash: string;
+    created_at: number;
+    expires_at: number;
+    user_agent: string;
+    ip_address: string;
+  }, [number, number]>(`
+    SELECT token_hash, COALESCE(created_at, 0) AS created_at, expires_at,
+      COALESCE(user_agent, '') AS user_agent, COALESCE(ip_address, '') AS ip_address
+    FROM sessions
+    WHERE account_id = ? AND expires_at > ?
+    ORDER BY created_at DESC, expires_at DESC
+  `).all(accountId, now).map((row) => ({
+    token_prefix: row.token_hash.slice(0, 12),
+    created_at: row.created_at || (row.expires_at - sessionSeconds * 1000),
+    expires_at: row.expires_at,
+    user_agent: row.user_agent,
+    ip_address: row.ip_address,
+    is_current: Boolean(currentHash && row.token_hash === currentHash),
+  }));
+}
+
+export function listLoginHistory(accountId: number, currentToken?: string, limit = 20): LoginHistoryRow[] {
+  const now = Date.now();
+  const store = database();
+  const currentHash = currentToken && /^[a-f0-9]{64}$/.test(currentToken) ? tokenHash(currentToken) : '';
+  const activeHashes = new Set(
+    store.query<{ token_hash: string }, [number, number]>(
+      'SELECT token_hash FROM sessions WHERE account_id = ? AND expires_at > ?'
+    ).all(accountId, now).map((item) => item.token_hash)
+  );
+  return store.query<{
+    id: number;
+    token_hash: string;
+    created_at: number;
+    user_agent: string;
+    ip_address: string;
+  }, [number, number]>(`
+    SELECT id, token_hash, created_at, COALESCE(user_agent, '') AS user_agent, COALESCE(ip_address, '') AS ip_address
+    FROM login_history
+    WHERE account_id = ?
+    ORDER BY created_at DESC, id DESC
+    LIMIT ?
+  `).all(accountId, Math.max(1, Math.min(50, limit))).map((row) => ({
+    id: row.id,
+    token_prefix: row.token_hash.slice(0, 12),
+    created_at: row.created_at,
+    user_agent: row.user_agent,
+    ip_address: row.ip_address,
+    is_active: Boolean(row.token_hash && activeHashes.has(row.token_hash)),
+    is_current: Boolean(currentHash && row.token_hash === currentHash),
+  }));
+}
+
+export function revokeOtherAccountSessions(accountId: number, currentToken: string | undefined): number {
+  if (!currentToken || !/^[a-f0-9]{64}$/.test(currentToken)) {
+    return database().query('DELETE FROM sessions WHERE account_id = ?').run(accountId).changes;
+  }
+  return database().query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?')
+    .run(accountId, tokenHash(currentToken)).changes;
+}
+
+export function revokeSingleAccountSession(accountId: number, tokenPrefix: string, currentToken?: string): boolean {
+  if (!/^[a-f0-9]{12}$/i.test(tokenPrefix)) return false;
+  const currentHash = currentToken && /^[a-f0-9]{64}$/.test(currentToken) ? tokenHash(currentToken) : '';
+  return database().query(
+    'DELETE FROM sessions WHERE account_id = ? AND substr(token_hash, 1, 12) = ? AND token_hash <> ?'
+  ).run(accountId, tokenPrefix.toLowerCase(), currentHash).changes > 0;
 }
 
 export function sessionAccount(token: string | undefined) {
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   return database().query<Account, [string, number]>(`
-    SELECT accounts.id, accounts.email, accounts.role
+    SELECT accounts.id, accounts.email, COALESCE(accounts.username, '') AS username, accounts.role, COALESCE(accounts.balance, 0) AS balance,
+      COALESCE(accounts.full_name, '') AS full_name, COALESCE(accounts.created_at, 0) AS created_at,
+      accounts.banned_at, COALESCE(accounts.ban_reason, '') AS ban_reason
     FROM sessions JOIN accounts ON accounts.id = sessions.account_id
-    WHERE token_hash = ? AND expires_at > ?
+    WHERE token_hash = ? AND expires_at > ? AND COALESCE(accounts.banned_at, 0) = 0
   `).get(tokenHash(token), Date.now());
+}
+
+export function getAccountBalance(accountId: number): number {
+  return database().query<{ balance: number }, [number]>(
+    'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
+  ).get(accountId)?.balance ?? 0;
 }
 
 export function endSession(token: string | undefined) {
@@ -96,5 +981,451 @@ export function endSession(token: string | undefined) {
 }
 
 export function dashboard(role: Role) {
-  return role === 'admin' ? '/quan-tri/' : '/khach-hang/';
+  return role === 'admin' ? '/admin/' : '/customer/';
 }
+
+export interface AdminAccountRow {
+  id: number;
+  email: string;
+  username: string;
+  full_name: string;
+  role: Role;
+  balance: number;
+  created_at: number;
+  banned_at: number | null;
+  ban_reason: string;
+  service_count: number;
+  order_count: number;
+  invoice_count: number;
+  total_spent: number;
+  ticket_count: number;
+  active_sessions: number;
+}
+
+export function listAccountsWithStats(): AdminAccountRow[] {
+  return database()
+    .query<AdminAccountRow, [number]>(`
+      SELECT
+        a.id,
+        a.email,
+        COALESCE(a.username, '') AS username,
+        COALESCE(a.full_name, '') AS full_name,
+        a.role,
+        COALESCE(a.balance, 0) AS balance,
+        COALESCE(a.created_at, 0) AS created_at,
+        a.banned_at,
+        COALESCE(a.ban_reason, '') AS ban_reason,
+        (SELECT COUNT(*) FROM services s WHERE s.account_id = a.id) AS service_count,
+        (SELECT COUNT(*) FROM orders o WHERE o.account_id = a.id) AS order_count,
+        (SELECT COUNT(*) FROM invoices i WHERE i.account_id = a.id) AS invoice_count,
+        (SELECT COALESCE(SUM(i.amount), 0) FROM invoices i WHERE i.account_id = a.id AND i.status = 'paid') AS total_spent,
+        (SELECT COUNT(*) FROM support_tickets t WHERE t.account_id = a.id) AS ticket_count,
+        (SELECT COUNT(*) FROM sessions se WHERE se.account_id = a.id AND se.expires_at > ?) AS active_sessions
+      FROM accounts a
+      ORDER BY a.id DESC
+    `)
+    .all(Date.now());
+}
+
+export function updateAccountSelfProfile(accountId: number, fullName: string) {
+  if (!Number.isSafeInteger(accountId) || accountId < 1) throw new Error('Tài khoản không hợp lệ.');
+  const cleanName = fullName.replace(/[\r\n\0]/g, ' ').trim();
+  if (cleanName.length > 80) throw new Error('Tên hiển thị tối đa 80 ký tự.');
+  const changes = database().query('UPDATE accounts SET full_name = ? WHERE id = ?').run(cleanName, accountId).changes;
+  if (changes < 1) throw new Error('Tài khoản không còn tồn tại.');
+  return cleanName;
+}
+
+export async function adminUpdateCustomerAccount(
+  targetAccountId: number,
+  actorAccountId: number,
+  input: { email?: string; fullName?: string; newPassword?: string; actorSessionToken?: string }
+) {
+  if (!Number.isSafeInteger(targetAccountId) || targetAccountId < 1 || !Number.isSafeInteger(actorAccountId) || actorAccountId < 1) {
+    throw new Error('Tài khoản không hợp lệ.');
+  }
+  const cleanName = (input.fullName ?? '').replace(/[\r\n\0]/g, ' ').trim();
+  if (cleanName.length > 80) throw new Error('Tên hiển thị tối đa 80 ký tự.');
+
+  const nextEmail = normalizeEmail(input.email ?? '');
+  if (!validEmail(nextEmail)) throw new Error('Địa chỉ email không hợp lệ.');
+
+  const nextPassword = input.newPassword ?? '';
+  if (nextPassword && !validNewPassword(nextPassword)) {
+    throw new Error('Mật khẩu mới phải dài từ 5 đến 20 ký tự.');
+  }
+  const nextHash = nextPassword ? await Bun.password.hash(nextPassword, hashOptions) : null;
+
+  const db = database();
+  const run = db.transaction(() => {
+    const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
+    if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
+
+    const target = db.query<{ id: number; email: string; full_name: string }, [number]>(
+      "SELECT id, email, COALESCE(full_name, '') AS full_name FROM accounts WHERE id = ?"
+    ).get(targetAccountId);
+    if (!target) throw new Error('Tài khoản không còn tồn tại.');
+
+    const conflict = db.query<{ id: number }, [string, number]>(
+      'SELECT id FROM accounts WHERE email = ? AND id <> ?'
+    ).get(nextEmail, targetAccountId);
+    if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
+
+    if (nextHash) {
+      db.query('UPDATE accounts SET email = ?, full_name = ?, password_hash = ? WHERE id = ?')
+        .run(nextEmail, cleanName, nextHash, targetAccountId);
+    } else {
+      db.query('UPDATE accounts SET email = ?, full_name = ? WHERE id = ?')
+        .run(nextEmail, cleanName, targetAccountId);
+    }
+
+    let sessionsRevoked = 0;
+    if (nextHash) {
+      if (targetAccountId === actorAccountId && input.actorSessionToken && /^[a-f0-9]{64}$/.test(input.actorSessionToken)) {
+        sessionsRevoked = db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?')
+          .run(targetAccountId, tokenHash(input.actorSessionToken)).changes;
+      } else {
+        sessionsRevoked = db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId).changes;
+      }
+    }
+
+    return {
+      prevEmail: target.email,
+      email: nextEmail,
+      prevName: target.full_name,
+      fullName: cleanName,
+      passwordChanged: Boolean(nextHash),
+      sessionsRevoked,
+    };
+  });
+  return run.immediate();
+}
+
+export function updateAccountRole(targetAccountId: number, role: Role, actorAccountId: number): boolean {
+  if (!Number.isSafeInteger(targetAccountId) || targetAccountId < 1 || !Number.isSafeInteger(actorAccountId) || actorAccountId < 1) {
+    throw new Error('Tài khoản không hợp lệ.');
+  }
+  if (role !== 'customer' && role !== 'admin') throw new Error('Vai trò không hợp lệ.');
+  if (targetAccountId === actorAccountId) {
+    throw new Error('Không thể tự thay đổi vai trò của tài khoản đang đăng nhập.');
+  }
+
+  const db = database();
+  const run = db.transaction(() => {
+    const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
+    if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
+
+    const target = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(targetAccountId);
+    if (!target) return false;
+    if (target.role === 'admin' && role === 'customer') {
+      const adminCount = db.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'").get()?.count ?? 0;
+      if (adminCount <= 1) throw new Error('Không thể hạ quyền quản trị viên cuối cùng.');
+    }
+
+    return db.query('UPDATE accounts SET role = ? WHERE id = ?').run(role, targetAccountId).changes > 0;
+  });
+  return run.immediate();
+}
+
+export function revokeAccountSessions(targetAccountId: number, actorAccountId: number): number {
+  if (!Number.isSafeInteger(targetAccountId) || targetAccountId < 1 || !Number.isSafeInteger(actorAccountId) || actorAccountId < 1) {
+    throw new Error('Tài khoản không hợp lệ.');
+  }
+  if (targetAccountId === actorAccountId) {
+    throw new Error('Không thể thu hồi phiên của chính tài khoản đang thao tác.');
+  }
+
+  const db = database();
+  const run = db.transaction(() => {
+    const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
+    if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
+    const target = db.query<{ id: number }, [number]>('SELECT id FROM accounts WHERE id = ?').get(targetAccountId);
+    if (!target) throw new Error('Tài khoản không còn tồn tại.');
+    return db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId).changes;
+  });
+  return run.immediate();
+}
+
+export function getAccountBanStatus(identifier: string): { banned: boolean; bannedAt: number | null; reason: string } | null {
+  const clean = identifier.trim();
+  if (!clean) return null;
+  const byEmail = clean.includes('@');
+  const row = database()
+    .query<{ banned_at: number | null; ban_reason: string }, [string]>(
+      `SELECT banned_at, ban_reason FROM accounts WHERE ${byEmail ? 'email = ?' : "LOWER(username) = ? AND username <> ''"}`
+    )
+    .get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
+  if (!row) return null;
+  return {
+    banned: row.banned_at !== null,
+    bannedAt: row.banned_at,
+    reason: row.ban_reason || '',
+  };
+}
+
+export function setAccountBanStatus(
+  targetAccountId: number,
+  actorAccountId: number,
+  banned: boolean,
+  reason = '',
+): { email: string; banned: boolean; reason: string; revokedSessions: number } {
+  if (!Number.isSafeInteger(targetAccountId) || targetAccountId < 1 || !Number.isSafeInteger(actorAccountId) || actorAccountId < 1) {
+    throw new Error('Tài khoản không hợp lệ.');
+  }
+  if (banned && targetAccountId === actorAccountId) {
+    throw new Error('Không thể khóa chính tài khoản đang thao tác.');
+  }
+
+  const cleanReason = banned ? reason.trim().slice(0, 300) : '';
+  const db = database();
+  const run = db.transaction(() => {
+    const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
+    if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
+    const target = db.query<{ id: number; email: string }, [number]>('SELECT id, email FROM accounts WHERE id = ?').get(targetAccountId);
+    if (!target) throw new Error('Tài khoản không còn tồn tại.');
+
+    if (banned) {
+      db.query('UPDATE accounts SET banned_at = ?, ban_reason = ? WHERE id = ?').run(Date.now(), cleanReason, targetAccountId);
+      const revokedSessions = db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId).changes;
+      return { email: target.email, banned: true, reason: cleanReason, revokedSessions };
+    }
+
+    db.query("UPDATE accounts SET banned_at = NULL, ban_reason = '' WHERE id = ?").run(targetAccountId);
+    return { email: target.email, banned: false, reason: '', revokedSessions: 0 };
+  });
+  return run.immediate();
+}
+
+export const STAFF_PERMISSION_DEFS = [
+  { bit: 0, key: 'products', label: 'Quản lý gói & Tồn kho' },
+  { bit: 1, key: 'billing', label: 'Đơn hàng & Đối soát hóa đơn' },
+  { bit: 2, key: 'services', label: 'Cấp phát dịch vụ & Hạ tầng' },
+  { bit: 3, key: 'abuse', label: 'Vi phạm & Khách hàng' },
+  { bit: 4, key: 'tickets', label: 'Ticket hỗ trợ' },
+  { bit: 5, key: 'coupons', label: 'Mã giảm giá & Báo cáo KPI' },
+  { bit: 6, key: 'settings', label: 'Cài đặt thanh toán & Nhật ký' },
+  { bit: 7, key: 'staff', label: 'Nhân sự & Phân quyền' },
+] as const;
+
+export interface StaffRoleRow {
+  id: string;
+  name: string;
+  description: string;
+  permissions_mask: string;
+  member_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface StaffMemberRow {
+  id: number;
+  email: string;
+  full_name: string;
+  role: Role;
+  staff_role_id: string | null;
+  staff_role_name: string | null;
+  permissions_mask: string | null;
+  created_at: number;
+}
+
+export function listStaffRoles(): StaffRoleRow[] {
+  return database().query<StaffRoleRow, []>(`
+    SELECT r.*, COUNT(a.id) AS member_count
+    FROM staff_roles r
+    LEFT JOIN accounts a ON a.staff_role_id = r.id AND a.role = 'admin'
+    GROUP BY r.id
+    ORDER BY r.created_at ASC
+  `).all();
+}
+
+export function saveStaffRole(input: { id?: string; name: string; description?: string; bits: number[] }): StaffRoleRow {
+  const name = input.name.trim();
+  const description = (input.description ?? '').trim().slice(0, 240);
+  if (name.length < 2 || name.length > 60) throw new Error('Tên vai trò cần từ 2 đến 60 ký tự.');
+
+  let mask = 0n;
+  for (const bit of input.bits) {
+    if (Number.isInteger(bit) && bit >= 0 && bit <= 30) mask |= (1n << BigInt(bit));
+  }
+  const now = Date.now();
+  const db = database();
+  const cleanId = (input.id ?? '').trim() || `role-${crypto.randomUUID().slice(0, 8)}`;
+
+  db.query(`
+    INSERT INTO staff_roles (id, name, description, permissions_mask, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, permissions_mask = excluded.permissions_mask, updated_at = excluded.updated_at
+  `).run(cleanId, name, description, mask.toString(), now, now);
+
+  return listStaffRoles().find((r) => r.id === cleanId)!;
+}
+
+export function deleteStaffRole(roleId: string) {
+  const id = roleId.trim();
+  if (!id) throw new Error('Thiếu mã vai trò.');
+  const db = database();
+  db.query('UPDATE accounts SET staff_role_id = NULL WHERE staff_role_id = ?').run(id);
+  db.query('DELETE FROM staff_roles WHERE id = ?').run(id);
+}
+
+export function listStaffMembers(): StaffMemberRow[] {
+  return database().query<StaffMemberRow, []>(`
+    SELECT a.id, a.email, a.full_name, a.role, a.staff_role_id, r.name AS staff_role_name, r.permissions_mask, a.created_at
+    FROM accounts a
+    LEFT JOIN staff_roles r ON r.id = a.staff_role_id
+    WHERE a.role = 'admin'
+    ORDER BY CASE WHEN a.staff_role_id IS NULL THEN 0 ELSE 1 END, a.id ASC
+  `).all();
+}
+
+export function assignStaffMember(input: { email: string; staffRoleId: string | null; actorAccountId: number }): { email: string; roleName: string } {
+  const email = normalizeEmail(input.email);
+  if (!validEmail(email)) throw new Error('Email nhân sự không hợp lệ.');
+  const db = database();
+  const target = db.query<{ id: number; email: string }, [string]>('SELECT id, email FROM accounts WHERE email = ?').get(email);
+  if (!target) throw new Error('Không tìm thấy tài khoản với email này.');
+  if (target.id === input.actorAccountId && input.staffRoleId) {
+    throw new Error('Không thể tự hạ quyền của chính mình.');
+  }
+  let roleName = 'Quản trị tối cao (Full)';
+  const cleanRoleId = (input.staffRoleId ?? '').trim() || null;
+  if (cleanRoleId) {
+    const roleRow = db.query<{ name: string }, [string]>('SELECT name FROM staff_roles WHERE id = ?').get(cleanRoleId);
+    if (!roleRow) throw new Error('Vai trò không tồn tại.');
+    roleName = roleRow.name;
+  }
+  db.query("UPDATE accounts SET role = 'admin', staff_role_id = ? WHERE id = ?").run(cleanRoleId, target.id);
+  return { email: target.email, roleName };
+}
+
+export function revokeStaffMember(input: { targetAccountId: number; actorAccountId: number }): { email: string } {
+  if (input.targetAccountId === input.actorAccountId) throw new Error('Không thể tự thu hồi quyền của chính mình.');
+  const db = database();
+  const target = db.query<{ id: number; email: string; role: Role }, [number]>('SELECT id, email, role FROM accounts WHERE id = ?').get(input.targetAccountId);
+  if (!target || target.role !== 'admin') throw new Error('Nhân sự không tồn tại.');
+  db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
+  db.query('DELETE FROM sessions WHERE account_id = ?').run(target.id);
+  return { email: target.email };
+}
+
+export function hasStaffPermission(accountId: number, bit: number): boolean {
+  const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null }, [number]>(`
+    SELECT a.role, a.staff_role_id, r.permissions_mask
+    FROM accounts a
+    LEFT JOIN staff_roles r ON r.id = a.staff_role_id
+    WHERE a.id = ?
+  `).get(accountId);
+  if (!row || row.role !== 'admin') return false;
+  if (!row.staff_role_id) return true;
+  if (!row.permissions_mask) return false;
+  return (BigInt(row.permissions_mask) & (1n << BigInt(bit))) !== 0n;
+}
+
+export interface SecuritySettingsRow {
+  require_customer_login_otp: number;
+  otp_ttl_minutes: number;
+  login_banner_enabled: number;
+  login_banner_text: string;
+  updated_at: number;
+}
+
+export function getSecuritySettings(): SecuritySettingsRow {
+  return (
+    database()
+      .query<SecuritySettingsRow, []>(
+        'SELECT require_customer_login_otp, otp_ttl_minutes, login_banner_enabled, login_banner_text, updated_at FROM security_settings WHERE id = 1'
+      )
+      .get() ?? {
+      require_customer_login_otp: 0,
+      otp_ttl_minutes: 10,
+      login_banner_enabled: 0,
+      login_banner_text: '',
+      updated_at: 0,
+    }
+  );
+}
+
+export function updateSecuritySettings(input: {
+  requireCustomerLoginOtp: boolean;
+  otpTtlMinutes: number;
+  loginBannerEnabled: boolean;
+  loginBannerText: string;
+}) {
+  const ttl = Math.max(3, Math.min(60, Math.round(Number(input.otpTtlMinutes) || 10)));
+  const banner = input.loginBannerText.replace(/[\r\n\0]/g, ' ').trim().slice(0, 280);
+  const now = Date.now();
+  database()
+    .query(
+      `UPDATE security_settings
+       SET require_customer_login_otp = ?, otp_ttl_minutes = ?, login_banner_enabled = ?, login_banner_text = ?, updated_at = ?
+       WHERE id = 1`
+    )
+    .run(input.requireCustomerLoginOtp ? 1 : 0, ttl, input.loginBannerEnabled ? 1 : 0, banner, now);
+}
+
+export function createLoginOtpChallenge(accountId: number, nextPath = '') {
+  const db = database();
+  const settings = getSecuritySettings();
+  const now = Date.now();
+  const expiresAt = now + settings.otp_ttl_minutes * 60_000;
+  const challengeId = randomBytes(24).toString('hex');
+  const code = String(randomInt(100_000, 1_000_000));
+  const codeHash = tokenHash(`${challengeId}:${code}`);
+  db.query('DELETE FROM login_otp_challenges WHERE expires_at <= ? OR account_id = ?').run(now, accountId);
+  db.query(
+    'INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
+  ).run(challengeId, accountId, codeHash, nextPath.slice(0, 200), expiresAt, now);
+  return { challengeId, code, ttlMinutes: settings.otp_ttl_minutes };
+}
+
+export function verifyLoginOtpChallenge(challengeId: string, code: string): { accountId: number; role: Role; nextPath: string } | null {
+  if (!/^[a-f0-9]{48}$/.test(challengeId) || !/^\d{6}$/.test(code.trim())) return null;
+  const db = database();
+  const now = Date.now();
+  const row = db
+    .query<{ challenge_id: string; account_id: number; code_hash: string; next_path: string; expires_at: number; attempts: number }, [string]>(
+      'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts FROM login_otp_challenges WHERE challenge_id = ?'
+    )
+    .get(challengeId);
+  if (!row || row.expires_at <= now || row.attempts >= 5) {
+    if (row) db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
+    return null;
+  }
+  if (row.code_hash !== tokenHash(`${challengeId}:${code.trim()}`)) {
+    db.query('UPDATE login_otp_challenges SET attempts = attempts + 1 WHERE challenge_id = ?').run(challengeId);
+    return null;
+  }
+  const acc = db
+    .query<{ id: number; role: Role; banned_at: number | null }, [number]>(
+      'SELECT id, role, banned_at FROM accounts WHERE id = ?'
+    )
+    .get(row.account_id);
+  db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
+  if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) return null;
+  return { accountId: acc.id, role: acc.role, nextPath: row.next_path };
+}
+
+export interface EmailLogRow {
+  id: number;
+  recipient: string;
+  subject: string;
+  status: 'sent' | 'failed';
+  error_message: string;
+  created_at: number;
+}
+
+export function recordEmailLog(recipient: string, subject: string, status: 'sent' | 'failed', errorMessage = '') {
+  database()
+    .query('INSERT INTO email_logs (recipient, subject, status, error_message, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(recipient.trim().slice(0, 180), subject.trim().slice(0, 200), status, errorMessage.trim().slice(0, 240), Date.now());
+}
+
+export function listEmailLogs(limit = 50): EmailLogRow[] {
+  const safeLimit = Math.max(1, Math.min(200, Math.round(limit)));
+  return database()
+    .query<EmailLogRow, [number]>(
+      'SELECT id, recipient, subject, status, error_message, created_at FROM email_logs ORDER BY created_at DESC, id DESC LIMIT ?'
+    )
+    .all(safeLimit);
+}
+

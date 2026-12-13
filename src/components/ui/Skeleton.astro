@@ -1,0 +1,17 @@
+---
+import { cx } from '../../lib/ui';
+import BrandLoader from './BrandLoader.astro';
+
+interface Props {
+  variant?: 'panel' | 'workspace';
+  class?: string;
+}
+
+const { variant = 'workspace', class: className } = Astro.props;
+---
+
+<div class:list={['ui-skeleton', variant === 'panel' ? 'server-panel-skeleton' : 'ws-skeleton', className]} aria-hidden="true">
+  <BrandLoader />
+  <div class="ui-skeleton-card"><span class="ui-skeleton-line short"></span><span class="ui-skeleton-line medium"></span><span class="ui-skeleton-line"></span><span class="ui-skeleton-line"></span><span class="ui-skeleton-line wide"></span></div>
+  <div class="ui-skeleton-card"><span class="ui-skeleton-line short"></span><span class="ui-skeleton-line medium"></span><span class="ui-skeleton-line"></span><span class="ui-skeleton-line wide"></span></div>
+</div>

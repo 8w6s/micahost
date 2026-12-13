@@ -1,0 +1,27 @@
+---
+interface Copy {
+  vietqrTitle: string;
+  vietqrDesc: string;
+  walletTitle: string;
+  walletDesc: string;
+  cryptoTitle: string;
+  cryptoDesc: string;
+  paypalTitle: string;
+  paypalDesc: string;
+}
+
+interface Props {
+  copy: Copy;
+  available: { sepay: boolean; crypto: boolean; paypal: boolean };
+  className?: string;
+}
+
+const { copy, available, className } = Astro.props;
+---
+
+<div class:list={['payment-method-strip', className]}>
+  {available.sepay && <article class="payment-method-card"><img src="/assets/pay-vietqr.svg" alt="" width="48" height="48" /><div><strong>{copy.vietqrTitle}</strong><p>{copy.vietqrDesc}</p></div></article>}
+  <article class="payment-method-card"><img src="/assets/pay-wallet.svg" alt="" width="48" height="48" /><div><strong>{copy.walletTitle}</strong><p>{copy.walletDesc}</p></div></article>
+  {available.crypto && <article class="payment-method-card"><img src="/assets/pay-crypto.svg" alt="" width="48" height="48" /><div><strong>{copy.cryptoTitle}</strong><p>{copy.cryptoDesc}</p></div></article>}
+  {available.paypal && <article class="payment-method-card"><img src="/assets/pay-paypal.svg" alt="" width="48" height="48" /><div><strong>{copy.paypalTitle}</strong><p>{copy.paypalDesc}</p></div></article>}
+</div>

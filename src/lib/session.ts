@@ -13,6 +13,10 @@ export function currentAccount(context: APIContext) {
   return sessionAccount(context.cookies.get(cookieName(context))?.value);
 }
 
+export function currentSessionToken(context: APIContext) {
+  return context.cookies.get(cookieName(context))?.value;
+}
+
 export function clearSession(context: APIContext) {
   const name = cookieName(context);
   endSession(context.cookies.get(name)?.value);
@@ -21,7 +25,17 @@ export function clearSession(context: APIContext) {
 
 export function setSession(context: APIContext, accountId: number) {
   endSession(context.cookies.get(cookieName(context))?.value);
-  const { token, maxAge } = startSession(accountId);
+  const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? context.request.headers.get('cf-connecting-ip') : null;
+  let clientIp = cfIp ?? '';
+  if (!clientIp) {
+    try {
+      clientIp = context.clientAddress ?? '';
+    } catch {
+      clientIp = '';
+    }
+  }
+  const userAgent = context.request.headers.get('user-agent') ?? '';
+  const { token, maxAge } = startSession(accountId, { userAgent, ipAddress: clientIp });
   context.cookies.set(cookieName(context), token, {
     path: '/', httpOnly: true, sameSite: 'lax', secure: secure(context), maxAge,
   });

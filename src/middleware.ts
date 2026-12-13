@@ -1,29 +1,119 @@
 import { defineMiddleware } from 'astro:middleware';
 import { dashboard } from '../server/accounts';
+import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
+
+const legacyPaths: Array<[string, string]> = [
+  ['/khach-hang/ho-tro-moi', '/customer/support/new'],
+  ['/khach-hang/mua-server', '/customer/order'],
+  ['/khach-hang/don-hang', '/customer/orders'],
+  ['/khach-hang/dich-vu', '/customer/services'],
+  ['/khach-hang/hoa-don', '/customer/invoices'],
+  ['/khach-hang/vi', '/customer/wallet'],
+  ['/khach-hang/ho-tro', '/customer/support'],
+  ['/khach-hang/tai-khoan', '/customer/account'],
+  ['/quan-tri/goi-dich-vu', '/admin/products'],
+  ['/quan-tri/don-hang', '/admin/orders'],
+  ['/quan-tri/hoa-don', '/admin/invoices'],
+  ['/quan-tri/dich-vu', '/admin/services'],
+  ['/quan-tri/ho-tro', '/admin/support'],
+  ['/quan-tri/cai-dat', '/admin/settings'],
+  ['/quan-tri/tai-khoan', '/admin/account'],
+  ['/customer/ho-tro-moi', '/customer/support/new'],
+  ['/customer/mua-server', '/customer/order'],
+  ['/customer/don-hang', '/customer/orders'],
+  ['/customer/dich-vu', '/customer/services'],
+  ['/customer/hoa-don', '/customer/invoices'],
+  ['/customer/vi', '/customer/wallet'],
+  ['/customer/ho-tro', '/customer/support'],
+  ['/customer/tai-khoan', '/customer/account'],
+  ['/admin/goi-dich-vu', '/admin/products'],
+  ['/admin/ma-giam-gia', '/admin/coupons'],
+  ['/admin/don-hang', '/admin/orders'],
+  ['/admin/hoa-don', '/admin/invoices'],
+  ['/admin/dich-vu', '/admin/services'],
+  ['/admin/ha-tang', '/admin/infrastructure'],
+  ['/admin/nhat-ky', '/admin/audit'],
+  ['/admin/ho-tro', '/admin/support'],
+  ['/admin/cai-dat', '/admin/settings'],
+  ['/admin/tai-khoan', '/admin/account'],
+  ['/quan-tri/ma-giam-gia', '/admin/coupons'],
+  ['/quan-tri/nhat-ky', '/admin/audit'],
+  ['/quan-tri/ha-tang', '/admin/infrastructure'],
+  ['/cua-hang', '/services'],
+  ['/dang-nhap', '/login'],
+  ['/dang-ky', '/register'],
+  ['/quen-mat-khau', '/forgot-password'],
+  ['/dat-lai-mat-khau', '/reset-password'],
+  ['/khach-hang', '/customer'],
+  ['/quan-tri', '/admin'],
+];
+
+function remapPath(path: string, aliases: Array<[string, string]>) {
+  const match = aliases.find(([from]) => path === from || path.startsWith(`${from}/`));
+  return match ? `${match[1]}${path.slice(match[0].length)}` : '';
+}
 
 export const onRequest = defineMiddleware(async (context, next) => {
   /*
    * Tunnel ghi đè Host thành địa chỉ loopback. Kiểm tra form theo origin
    * công khai đã cấu hình, không lấy origin từ header proxy do client gửi.
    */
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(context.request.method)) {
+  const isPaymentWebhook = /^\/api\/payments\/(?:sepay|crypto|paypal)\/webhook\/?$/.test(context.url.pathname);
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(context.request.method) && !isPaymentWebhook) {
     const origin = process.env.MICAHOST_ORIGIN ?? context.url.origin;
-    if (context.request.headers.get('origin') !== origin) return new Response('Forbidden', { status: 403 });
+    const requestOrigin = context.request.headers.get('origin');
+    const localDevOrigin = import.meta.env.DEV &&
+      ['localhost', '127.0.0.1', '[::1]', '::1'].includes(context.url.hostname);
+    const sameLocalOrigin = localDevOrigin && requestOrigin === context.url.origin;
+    const isTryCloudflareHost = import.meta.env.DEV && /^[a-z0-9-]+\.trycloudflare\.com$/i.test(context.url.hostname);
+    const referer = context.request.headers.get('referer');
+    const isTryCloudflareDev = import.meta.env.DEV && (
+      (typeof requestOrigin === 'string' &&
+        /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(requestOrigin) &&
+        (context.url.hostname === requestOrigin.slice(8) || ['localhost', '127.0.0.1', '[::1]', '::1'].includes(context.url.hostname))) ||
+      (isTryCloudflareHost && (!requestOrigin || requestOrigin === 'null') && (!referer || referer.startsWith(`https://${context.url.hostname}/`)))
+    );
+    const secFetchSite = context.request.headers.get('sec-fetch-site');
+    const sameSiteNullOrigin = requestOrigin === 'null' && secFetchSite === 'same-origin';
+    if (requestOrigin !== origin && !sameLocalOrigin && !isTryCloudflareDev && !sameSiteNullOrigin && !(localDevOrigin && requestOrigin === 'null')) {
+      return new Response('Forbidden', { status: 403 });
+    }
   }
 
   const path = context.url.pathname.replace(/\/$/, '');
-  const admin = /^\/quan-tri(?:\/|$)/.test(path);
-  const customer = /^\/khach-hang(?:\/|$)/.test(path);
-  const authPage = path === '/dang-nhap' || path === '/dang-ky';
-  if (!admin && !customer && !authPage && !path.startsWith('/api/auth/')) return next();
+  const trailingSlash = context.url.pathname.endsWith('/');
+  const canonicalPath = remapPath(path, legacyPaths);
+  if (canonicalPath) {
+    return context.redirect(`${canonicalPath}${trailingSlash ? '/' : ''}${context.url.search}`, 308);
+  }
+
+  const admin = /^\/admin(?:\/|$)/.test(path);
+  const customer = /^\/customer(?:\/|$)/.test(path);
+  const panel = /^\/panel(?:\/|$)/.test(path);
+  const publicPanelPreview = ['/panel/servers/demo', '/panel/demo', '/panel/game-servers/demo'].includes(path);
+  const panelApi = path.startsWith('/api/panel/');
+  const customerApi = path.startsWith('/api/invoices/') || (path.startsWith('/api/payments/') && !isPaymentWebhook);
+  const authPage = ['/login', '/register', '/forgot-password', '/reset-password'].includes(path);
+  const needsAccount = admin || customer || panel || panelApi || customerApi || authPage || path.startsWith('/api/auth/');
+  const publicPage = !path.startsWith('/api/') && !/\.[a-z0-9]+$/i.test(path);
+  if (!needsAccount && !publicPage) return next();
 
   const account = currentAccount(context);
   if (account) context.locals.account = account;
+  if (!needsAccount) {
+    const response = await next();
+    if (account) response.headers.set('Cache-Control', 'private, no-store');
+    return response;
+  }
+
   let response: Response;
-  if ((admin || customer) && !account) {
-    response = context.redirect('/dang-nhap/', 303);
-  } else if (account && (authPage || (admin && account.role !== 'admin') || (customer && account.role !== 'customer'))) {
+  if ((admin || customer || panel) && !publicPanelPreview && !account) {
+    const next = customer && path === '/customer/order'
+      ? safeCheckoutDestination(`${context.url.pathname}${context.url.search}`)
+      : '';
+    response = context.redirect(next ? `/login/?next=${encodeURIComponent(next)}` : '/login/', 303);
+  } else if (account && (authPage || (admin && account.role !== 'admin') || (customer && !['customer', 'admin'].includes(account.role)) || (panel && !['customer', 'admin'].includes(account.role)))) {
     response = context.redirect(dashboard(account.role), 303);
   } else {
     response = await next();
@@ -31,7 +121,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   response.headers.set('Cache-Control', 'private, no-store');
   response.headers.set('X-Frame-Options', 'DENY');
   response.headers.set('X-Content-Type-Options', 'nosniff');
-  response.headers.set('Referrer-Policy', 'no-referrer');
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (authPage) {
     response.headers.set('Content-Security-Policy', "default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'");
   }

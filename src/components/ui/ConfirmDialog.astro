@@ -1,0 +1,151 @@
+---
+import '../../styles/ui-components.css';
+import Icon from '../Icon.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const c = getMessages(lang).ui.confirm;
+---
+
+<dialog id="mica-confirm-dialog" class="mica-ui-dialog mica-confirm-dialog" aria-labelledby="mica-confirm-title">
+  <header>
+    <div>
+      <h2 id="mica-confirm-title">{c.defaultTitle}</h2>
+    </div>
+    <button type="button" data-confirm-cancel aria-label={c.closeAria}><Icon name="close" /></button>
+  </header>
+  <div class="mica-ui-dialog-body">
+    <p id="mica-confirm-message" class="mica-confirm-message"></p>
+    <div class="mica-confirm-actions">
+      <button type="button" class="mica-ui-button secondary" data-confirm-cancel>{c.cancelBtn}</button>
+      <button type="button" class="mica-ui-button primary" data-confirm-accept>{c.confirmBtn}</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+  type ConfirmOptions = {
+    title?: string;
+    confirmLabel?: string;
+    danger?: boolean;
+  };
+
+  declare global {
+    interface Window {
+      micaConfirm?: (message: string, options?: ConfirmOptions) => Promise<boolean>;
+    }
+  }
+
+  const dialog = document.querySelector<HTMLDialogElement>('#mica-confirm-dialog');
+  const titleEl = document.querySelector<HTMLElement>('#mica-confirm-title');
+  const msgEl = document.querySelector<HTMLElement>('#mica-confirm-message');
+  const acceptBtn = document.querySelector<HTMLButtonElement>('[data-confirm-accept]');
+
+  let activeResolve: ((ok: boolean) => void) | null = null;
+
+  const finish = (ok: boolean) => {
+    if (dialog?.open) dialog.close();
+    const resolve = activeResolve;
+    activeResolve = null;
+    resolve?.(ok);
+  };
+
+  dialog?.addEventListener('click', (event) => {
+    if (event.target === dialog) finish(false);
+    if (event.target instanceof Element && event.target.closest('[data-confirm-cancel]')) finish(false);
+  });
+
+  dialog?.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    finish(false);
+  });
+
+  acceptBtn?.addEventListener('click', () => finish(true));
+
+  window.micaConfirm = (message: string, options: ConfirmOptions = {}) => {
+    if (!dialog || !titleEl || !msgEl || !acceptBtn) {
+      return Promise.resolve(window.confirm(message));
+    }
+    if (activeResolve) finish(false);
+    const isEn = document.documentElement.lang === 'en';
+    titleEl.textContent = options.title ?? (isEn ? 'Confirm Action' : 'Xác nhận thao tác');
+    msgEl.textContent = message;
+    acceptBtn.textContent = options.confirmLabel ?? (options.danger ? (isEn ? 'Continue' : 'Tiếp tục') : (isEn ? 'Confirm' : 'Xác nhận'));
+    acceptBtn.classList.toggle('danger', Boolean(options.danger));
+    acceptBtn.classList.toggle('primary', !options.danger);
+    dialog.showModal();
+    acceptBtn.focus();
+    return new Promise<boolean>((resolve) => {
+      activeResolve = resolve;
+    });
+  };
+</script>
+
+<style>
+  .mica-confirm-dialog {
+    width: min(100vw - 32px, 430px);
+  }
+
+  .mica-confirm-message {
+    margin: 0;
+    color: var(--muted, #b5bac1);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .mica-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 20px;
+  }
+
+  .mica-ui-button {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 9px 16px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .mica-ui-button.secondary {
+    border-color: var(--border, #2a303b);
+    background: var(--surface-raised, #1b2029);
+    color: var(--ink, #f2f3f5);
+  }
+
+  .mica-ui-button.secondary:hover {
+    background: #2b2d34;
+  }
+
+  .mica-ui-button.primary {
+    border-color: #0266d6;
+    background: var(--brand, #0266d6);
+    color: #fff;
+  }
+
+  .mica-ui-button.primary:hover {
+    background: var(--brand-hover, #0378f5);
+  }
+
+  .mica-ui-button.danger {
+    border-color: #c83237;
+    background: #da373c;
+    color: #fff;
+  }
+
+  .mica-ui-button.danger:hover {
+    background: #b92d32;
+  }
+</style>

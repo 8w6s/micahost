@@ -1,0 +1,658 @@
+---
+import Badge from './ui/Badge.astro';
+import EmptyState from './ui/EmptyState.astro';
+import Notice from './ui/Notice.astro';
+import Icon from './Icon.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+import type { AdminAccountRow } from '../../server/accounts';
+
+interface Props {
+  accounts: AdminAccountRow[];
+  currentAccountId: number;
+  roleFilter?: string;
+  query?: string;
+  saved?: boolean;
+  errorMessage?: string;
+}
+
+const {
+  accounts,
+  currentAccountId,
+  roleFilter = 'all',
+  query = '',
+  saved = false,
+  errorMessage = '',
+} = Astro.props;
+
+const q = query.trim().toLowerCase();
+const filtered = accounts.filter((item) => {
+  if (roleFilter === 'customer' && item.role !== 'customer') return false;
+  if (roleFilter === 'admin' && item.role !== 'admin') return false;
+  if (roleFilter === 'banned' && !item.banned_at) return false;
+  if (
+    q
+    && !item.email.toLowerCase().includes(q)
+    && !(item.full_name || '').toLowerCase().includes(q)
+    && !(item.username || '').toLowerCase().includes(q)
+    && !String(item.id).includes(q)
+  ) {
+    return false;
+  }
+  return true;
+});
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.customers;
+const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+
+const formatVnd = (amount: number) => `${new Intl.NumberFormat(intlLocale).format(amount)} ₫`;
+const isDemoAccount = (item: AdminAccountRow) => item.email.toLowerCase().endsWith('.local');
+const liveAccounts = accounts.filter((item) => !isDemoAccount(item));
+const totalCustomers = liveAccounts.filter((item) => item.role === 'customer').length;
+const totalAdmins = liveAccounts.filter((item) => item.role === 'admin').length;
+const bannedCount = accounts.filter((item) => Boolean(item.banned_at)).length;
+const demoAccounts = accounts.length - liveAccounts.length;
+const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sessions, 0);
+---
+
+<section class="ws-card admin-customers-card">
+  <div class="ws-card-head">
+    <div>
+      <h2><Icon name="users" /> {m.title}</h2>
+      <p>{m.subtitle}</p>
+    </div>
+    <div class="admin-customer-badges">
+      <Badge tone="neutral">{totalCustomers} {m.customersUnit}</Badge>
+      <Badge tone="info">{totalAdmins} {m.adminsUnit}</Badge>
+      {bannedCount > 0 && <Badge tone="danger" dot>{bannedCount} {m.bannedUnit}</Badge>}
+      {demoAccounts > 0 && <Badge tone="neutral">{demoAccounts} {m.demoUnit}</Badge>}
+      <Badge tone="success" dot>{activeSessions} {m.sessionsUnit}</Badge>
+    </div>
+  </div>
+
+  {saved && (
+    <Notice tone="success" title={m.savedTitle}>
+      {m.savedDesc}
+    </Notice>
+  )}
+  {errorMessage && (
+    <Notice tone="danger" title={m.errTitle}>
+      {errorMessage}
+    </Notice>
+  )}
+
+  <form class="admin-customer-filters" method="get" action="/admin/customers/">
+    <label class="admin-customer-search">
+      <span class="visually-hidden">{m.searchSr}</span>
+      <input type="search" name="q" value={query} placeholder={m.searchPlaceholder} />
+    </label>
+    <select name="role" aria-label={m.roleFilterAria}>
+      <option value="all" selected={roleFilter === 'all'}>{m.roleAll}</option>
+      <option value="customer" selected={roleFilter === 'customer'}>{m.roleCustomer}</option>
+      <option value="admin" selected={roleFilter === 'admin'}>{m.roleAdmin}</option>
+      <option value="banned" selected={roleFilter === 'banned'}>{m.roleBanned}</option>
+    </select>
+    <button class="ws-secondary" type="submit">{m.filterBtn}</button>
+    {(query || roleFilter !== 'all') && <a class="ws-secondary" href="/admin/customers/">{m.clearFilter}</a>}
+    <a class="ws-secondary" href={`/api/admin/export?type=customers&status=${encodeURIComponent(roleFilter)}&q=${encodeURIComponent(query)}`}><Icon name="export" /> {m.exportCsv}</a>
+  </form>
+
+  {filtered.length ? (
+    <>
+      
+      <div class="ws-table-wrap admin-customers-table-wrap">
+      <table class="ws-table admin-customers-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>{m.colAccount}</th>
+            <th>{m.colRole}</th>
+            <th>{m.colActivity}</th>
+            <th>{m.colWallet}</th>
+            <th>{m.colPaid}</th>
+            <th>{m.colActions}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filtered.map((row) => {
+            const isSelf = row.id === currentAccountId;
+            const isBanned = Boolean(row.banned_at);
+            const nextRole = row.role === 'admin' ? 'customer' : 'admin';
+            return (
+              <tr class:list={{ 'is-banned-row': isBanned }}>
+                <td data-label="ID"><small>#{row.id}</small></td>
+                <td data-label={m.colAccount}>
+                  <div class="admin-customer-identity">
+                    <strong>{row.email}</strong>
+                    {(row.full_name || row.username) && <small class="admin-customer-name">{row.full_name}{row.username ? `${row.full_name ? ' · ' : ''}@${row.username}` : ''}</small>}
+                    {isBanned && (
+                      <div class="admin-ban-info">
+                        <Badge tone="danger" dot>{m.bannedBadge}</Badge>
+                        {row.ban_reason && <small class="admin-ban-reason">{m.banReasonPrefix} {row.ban_reason}</small>}
+                      </div>
+                    )}
+                    {isDemoAccount(row) && <Badge tone="neutral">{m.demoBadge}</Badge>}
+                    {isSelf && <small>{m.selfBadge}</small>}
+                  </div>
+                </td>
+                <td data-label={m.colRole}>
+                  <Badge tone={row.role === 'admin' ? 'info' : 'neutral'} dot={row.active_sessions > 0}>
+                    {row.role === 'admin' ? m.roleAdmin : m.roleCustomer}
+                  </Badge>
+                </td>
+                <td data-label={m.colActivity}>
+                  <div class="admin-customer-stats">
+                    <span>{row.service_count} {m.servicesUnit} · {row.order_count} {m.ordersUnit} · {row.invoice_count} {m.invoicesUnit}</span>
+                    <small>{row.ticket_count} {m.ticketsUnit} · {row.active_sessions} {m.sessionsShortUnit}</small>
+                  </div>
+                </td>
+                <td data-label={m.colWallet} style="white-space:nowrap;"><strong class="admin-wallet-balance">{formatVnd(row.balance ?? 0)}</strong></td>
+                <td data-label={m.colPaid} style="white-space:nowrap;"><strong>{formatVnd(row.total_spent)}</strong></td>
+                <td data-label={m.colActions}>
+                  <div class="admin-customer-actions">
+                    <button
+                      class="ws-secondary"
+                      type="button"
+                      data-account-edit
+                      data-account-id={row.id}
+                      data-account-email={row.email}
+                      data-account-name={row.full_name || ''}
+                    >
+                      <Icon name="edit" />
+                      <span>{m.editBtn}</span>
+                    </button>
+                    <button
+                      class="ws-secondary"
+                      type="button"
+                      data-wallet-adjust
+                      data-account-id={row.id}
+                      data-account-email={row.email}
+                      data-account-balance={row.balance ?? 0}
+                    >
+                      <Icon name="wallet-plus" />
+                      <span>{m.walletBtn}</span>
+                    </button>
+                    <form
+                      method="post"
+                      action="/admin/customers/"
+                      data-confirm={row.role === 'admin' ? `${m.demoteConfirmPrefix} "${row.email}" ${m.demoteConfirmSuffix}` : `${m.promoteConfirmPrefix} "${row.email}"?`}
+                      data-confirm-title={row.role === 'admin' ? m.demoteTitle : m.promoteTitle}
+                      data-confirm-label={row.role === 'admin' ? m.demoteLabel : m.promoteLabel}
+                      data-confirm-danger={row.role === 'admin' ? 'true' : 'false'}
+                    >
+                      <input type="hidden" name="intent" value="customer-role" />
+                      <input type="hidden" name="account_id" value={row.id} />
+                      <input type="hidden" name="role" value={nextRole} />
+                      <button class="ws-secondary" type="submit" disabled={isSelf} title={isSelf ? m.selfRoleDisabled : undefined}>
+                        <Icon name={row.role === 'admin' ? 'user' : 'shield-check'} />
+                        <span>{row.role === 'admin' ? m.demoteBtn : m.promoteBtn}</span>
+                      </button>
+                    </form>
+                    <form
+                      method="post"
+                      action="/admin/customers/"
+                      data-confirm={`${m.revokeConfirmPrefix} ${row.active_sessions} ${m.revokeConfirmMid} "${row.email}"?`}
+                      data-confirm-title={m.revokeTitle}
+                      data-confirm-label={m.revokeLabel}
+                    >
+                      <input type="hidden" name="intent" value="customer-revoke" />
+                      <input type="hidden" name="account_id" value={row.id} />
+                      <button class="ws-secondary" type="submit" disabled={isSelf || row.active_sessions === 0} title={isSelf ? m.selfRevokeDisabled : m.revokeTitleHint}>
+                        <Icon name="logout" />
+                        <span>{m.revokeLabel}</span>
+                      </button>
+                    </form>
+                    {isBanned ? (
+                      <form
+                        method="post"
+                        action="/admin/customers/"
+                        data-confirm={`${m.unbanConfirmPrefix} "${row.email}" ${m.unbanConfirmSuffix}`}
+                        data-confirm-title={m.unbanTitle}
+                        data-confirm-label={m.unbanLabel}
+                      >
+                        <input type="hidden" name="intent" value="customer-unban" />
+                        <input type="hidden" name="account_id" value={row.id} />
+                        <button class="ws-secondary admin-btn-unlock" type="submit">
+                          <Icon name="unlock" />
+                          <span>{m.unbanLabel}</span>
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        class="ws-secondary admin-btn-danger"
+                        type="button"
+                        data-account-ban
+                        data-account-id={row.id}
+                        data-account-email={row.email}
+                        disabled={isSelf}
+                        title={isSelf ? m.selfBanDisabled : m.banTitleHint}
+                      >
+                        <Icon name="ban" />
+                        <span>{m.banBtn}</span>
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      </div>
+    </>
+  ) : (
+    <EmptyState
+      icon="user"
+      title={m.emptyTitle}
+      description={m.emptyDesc}
+      actionLabel={m.emptyAction}
+      actionHref="/admin/customers/"
+    />
+  )}
+</section>
+
+<dialog id="admin-account-dialog" class="mica-ui-dialog admin-wallet-dialog" aria-labelledby="admin-account-title">
+  <header>
+    <div>
+      <h2 id="admin-account-title">{m.editModalTitle}</h2>
+      <p>{m.editModalDesc}</p>
+    </div>
+    <button type="button" data-account-close aria-label={m.closeDialogAria}><Icon name="close" /></button>
+  </header>
+  <div class="mica-ui-dialog-body">
+    <div class="admin-wallet-target">
+      <div>
+        <span>{m.accountIdLabel}</span>
+        <strong id="admin-account-id-label">—</strong>
+      </div>
+      <div>
+        <span>{m.currentEmailLabel}</span>
+        <strong id="admin-account-current-email">—</strong>
+      </div>
+    </div>
+    <form method="post" action="/admin/customers/" class="admin-wallet-modal-form">
+      <input type="hidden" name="intent" value="edit-account" />
+      <input type="hidden" name="account_id" id="admin-account-edit-id" value="" />
+      <label>
+        <span>{m.displayNameLabel}</span>
+        <input type="text" name="full_name" id="admin-account-edit-name" maxlength="80" placeholder={m.displayNamePlaceholder} />
+      </label>
+      <label>
+        <span>{m.loginEmailLabel}</span>
+        <input type="email" name="email" id="admin-account-edit-email" maxlength="254" required placeholder="customer@example.com" />
+      </label>
+      <label>
+        <span>{m.newPasswordLabel}</span>
+        <input type="password" name="new_password" id="admin-account-edit-password" minlength="5" maxlength="20" autocomplete="new-password" placeholder={m.newPasswordPlaceholder} />
+      </label>
+      <small class="admin-edit-hint">{m.editPasswordHint}</small>
+      <div class="admin-wallet-modal-actions">
+        <button type="button" class="ws-secondary" data-account-close>{m.cancelBtn}</button>
+        <button type="submit" class="ws-primary">{m.saveChangesBtn}</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="admin-wallet-dialog" class="mica-ui-dialog admin-wallet-dialog" aria-labelledby="admin-wallet-title">
+  <header>
+    <div>
+      <h2 id="admin-wallet-title">{m.walletModalTitle}</h2>
+      <p id="admin-wallet-subtitle">{m.walletModalDesc}</p>
+    </div>
+    <button type="button" data-wallet-close aria-label={m.closeDialogAria}><Icon name="close" /></button>
+  </header>
+  <div class="mica-ui-dialog-body">
+    <div class="admin-wallet-target">
+      <div>
+        <span>{m.accountLabel}</span>
+        <strong id="admin-wallet-email">—</strong>
+      </div>
+      <div>
+        <span>{m.currentBalanceLabel}</span>
+        <strong id="admin-wallet-current" class="admin-wallet-balance">0 ₫</strong>
+      </div>
+    </div>
+    <form method="post" action="/admin/customers/" class="admin-wallet-modal-form">
+      <input type="hidden" name="intent" value="adjust-balance" />
+      <input type="hidden" name="account_id" id="admin-wallet-account-id" value="" />
+      <div class="admin-wallet-presets">
+        <span>{m.quickPickLabel}</span>
+        <button type="button" class="ws-secondary" data-wallet-preset="100000">+100.000 ₫</button>
+        <button type="button" class="ws-secondary" data-wallet-preset="500000">+500.000 ₫</button>
+        <button type="button" class="ws-secondary" data-wallet-preset="1000000">+1.000.000 ₫</button>
+        <button type="button" class="ws-secondary" data-wallet-preset="-100000">-100.000 ₫</button>
+      </div>
+      <label>
+        <span>{m.deltaAmountLabel}</span>
+        <input type="number" name="delta_amount" id="admin-wallet-delta" step="1000" required placeholder={m.deltaAmountPlaceholder} />
+      </label>
+      <label>
+        <span>{m.adjustReasonLabel}</span>
+        <input type="text" name="note" id="admin-wallet-note" minlength="2" maxlength="200" required placeholder={m.adjustReasonPlaceholder} />
+      </label>
+      <div class="admin-wallet-modal-actions">
+        <button type="button" class="ws-secondary" data-wallet-close>{m.cancelBtn}</button>
+        <button type="submit" class="ws-primary">{m.saveWalletBtn}</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="admin-ban-dialog" class="mica-ui-dialog admin-wallet-dialog" aria-labelledby="admin-ban-title">
+  <header>
+    <div>
+      <h2 id="admin-ban-title">{m.banModalTitlePrefix} (<span id="admin-ban-email"></span>)</h2>
+      <p>{m.banModalDesc}</p>
+    </div>
+    <button type="button" data-ban-close aria-label={m.closeDialogAria}><Icon name="close" /></button>
+  </header>
+  <div class="mica-ui-dialog-body">
+    <form method="post" action="/admin/customers/" class="admin-wallet-modal-form">
+      <input type="hidden" name="intent" value="customer-ban" />
+      <input type="hidden" name="account_id" id="admin-ban-id" value="" />
+      <label>
+        <span>{m.banReasonLabel}</span>
+        <textarea name="ban_reason" id="admin-ban-reason" rows="3" maxlength="300" placeholder={m.banReasonPlaceholder}></textarea>
+      </label>
+      <small class="admin-edit-hint">{m.banHint}</small>
+      <div class="admin-wallet-modal-actions">
+        <button type="button" class="ws-secondary" data-ban-close>{m.cancelBtn}</button>
+        <button type="submit" class="ws-primary admin-btn-danger-solid">{m.confirmBanBtn}</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<script>
+  const walletDialog = document.querySelector<HTMLDialogElement>('#admin-wallet-dialog');
+  const walletEmailEl = document.querySelector<HTMLElement>('#admin-wallet-email');
+  const walletCurrentEl = document.querySelector<HTMLElement>('#admin-wallet-current');
+  const walletIdInput = document.querySelector<HTMLInputElement>('#admin-wallet-account-id');
+  const walletDeltaInput = document.querySelector<HTMLInputElement>('#admin-wallet-delta');
+  const walletNoteInput = document.querySelector<HTMLInputElement>('#admin-wallet-note');
+  const vndFormatter = new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN');
+
+  document.querySelectorAll<HTMLButtonElement>('[data-wallet-adjust]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!walletDialog || !walletIdInput || !walletDeltaInput || !walletNoteInput) return;
+      const balance = Number(btn.dataset.accountBalance || 0);
+      walletIdInput.value = btn.dataset.accountId || '';
+      if (walletEmailEl) walletEmailEl.textContent = btn.dataset.accountEmail || '—';
+      if (walletCurrentEl) walletCurrentEl.textContent = `${vndFormatter.format(balance)} ₫`;
+      walletDeltaInput.value = '';
+      walletNoteInput.value = '';
+      walletDialog.showModal();
+      walletDeltaInput.focus();
+    });
+  });
+
+  walletDialog?.querySelectorAll<HTMLButtonElement>('[data-wallet-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!walletDeltaInput) return;
+      walletDeltaInput.value = btn.dataset.walletPreset || '';
+      walletDeltaInput.focus();
+    });
+  });
+
+  walletDialog?.addEventListener('click', (event) => {
+    if (event.target === walletDialog || (event.target instanceof Element && event.target.closest('[data-wallet-close]'))) {
+      walletDialog.close();
+    }
+  });
+
+  const accountDialog = document.querySelector<HTMLDialogElement>('#admin-account-dialog');
+  const accountIdLabel = document.querySelector<HTMLElement>('#admin-account-id-label');
+  const accountCurrentEmailEl = document.querySelector<HTMLElement>('#admin-account-current-email');
+  const accountIdInput = document.querySelector<HTMLInputElement>('#admin-account-edit-id');
+  const accountNameInput = document.querySelector<HTMLInputElement>('#admin-account-edit-name');
+  const accountEmailInput = document.querySelector<HTMLInputElement>('#admin-account-edit-email');
+  const accountPassInput = document.querySelector<HTMLInputElement>('#admin-account-edit-password');
+
+  document.querySelectorAll<HTMLButtonElement>('[data-account-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!accountDialog || !accountIdInput || !accountNameInput || !accountEmailInput || !accountPassInput) return;
+      const id = btn.dataset.accountId || '';
+      const email = btn.dataset.accountEmail || '';
+      accountIdInput.value = id;
+      if (accountIdLabel) accountIdLabel.textContent = `#${id}`;
+      if (accountCurrentEmailEl) accountCurrentEmailEl.textContent = email || '—';
+      accountNameInput.value = btn.dataset.accountName || '';
+      accountEmailInput.value = email;
+      accountPassInput.value = '';
+      accountDialog.showModal();
+      accountNameInput.focus();
+    });
+  });
+
+  accountDialog?.addEventListener('click', (event) => {
+    if (event.target === accountDialog || (event.target instanceof Element && event.target.closest('[data-account-close]'))) {
+      accountDialog.close();
+    }
+  });
+
+  const banDialog = document.querySelector<HTMLDialogElement>('#admin-ban-dialog');
+  const banEmailEl = document.querySelector<HTMLElement>('#admin-ban-email');
+  const banIdInput = document.querySelector<HTMLInputElement>('#admin-ban-id');
+  const banReasonInput = document.querySelector<HTMLTextAreaElement>('#admin-ban-reason');
+
+  document.querySelectorAll<HTMLButtonElement>('[data-account-ban]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!banDialog || !banIdInput || !banReasonInput) return;
+      banIdInput.value = btn.dataset.accountId || '';
+      if (banEmailEl) banEmailEl.textContent = btn.dataset.accountEmail || '';
+      banReasonInput.value = '';
+      banDialog.showModal();
+    });
+  });
+
+  banDialog?.addEventListener('click', (event) => {
+    if (event.target === banDialog || (event.target instanceof Element && event.target.closest('[data-ban-close]'))) {
+      banDialog.close();
+    }
+  });
+</script>
+
+<style>
+  .admin-customers-card {
+    display: grid;
+    gap: 16px;
+  }
+
+  .admin-customer-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .admin-customer-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .admin-customer-search {
+    flex: 1 1 260px;
+    min-width: 0;
+  }
+
+  .admin-customer-filters input,
+  .admin-customer-filters select {
+    width: 100%;
+    min-height: 38px;
+    padding: 8px 12px;
+    border: 1px solid #2b313c;
+    border-radius: 8px;
+    background: #101319;
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    box-sizing: border-box;
+  }
+
+  .admin-customer-filters select,
+  .admin-customer-filters :global(.mica-dd) {
+    width: auto;
+    min-width: 175px;
+  }
+
+  .admin-customer-name {
+    color: #dbe6ff !important;
+    font-size: 12px !important;
+    font-weight: 700;
+  }
+
+  .admin-edit-hint {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.45;
+  }
+
+  @media (max-width: 640px) {
+    .admin-customer-filters :global(.mica-dd) {
+      width: 100%;
+    }
+  }
+
+  .admin-customer-identity,
+  .admin-customer-stats {
+    display: grid;
+    gap: 2px;
+  }
+
+  .admin-customer-identity strong {
+    max-width: 240px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .admin-customer-stats span {
+    color: var(--ink);
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  .admin-customer-identity small,
+  .admin-customer-stats small {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .admin-customer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 205px;
+  }
+
+  .admin-customer-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .admin-customer-actions button :global(.icon) {
+    width: 14px;
+    height: 14px;
+    color: #54b2fc;
+  }
+
+  .admin-customer-actions button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .admin-customers-table th,
+  .admin-customers-table td {
+    padding: 10px 8px;
+  }
+
+  .admin-customers-table tr.is-banned-row {
+    background: rgba(239, 68, 68, 0.05);
+  }
+
+  .admin-ban-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .admin-ban-reason {
+    font-size: 12px;
+    color: var(--err, #ef4444);
+  }
+
+  .admin-btn-danger {
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.35);
+  }
+
+  .admin-btn-danger:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.55);
+    color: #fecaca;
+  }
+
+  .admin-btn-danger-solid {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #fff;
+  }
+
+  .admin-btn-danger-solid:hover {
+    background: #b91c1c;
+    border-color: #b91c1c;
+  }
+
+  .admin-btn-unlock {
+    color: #86efac;
+    border-color: rgba(34, 197, 94, 0.35);
+  }
+
+  .admin-btn-unlock:hover:not(:disabled) {
+    background: rgba(34, 197, 94, 0.14);
+    border-color: rgba(34, 197, 94, 0.55);
+    color: #bbf7d0;
+  }
+
+  @media (max-width: 800px) {
+    .admin-customers-card > .ws-card-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+    .admin-customer-badges { width: 100%; gap: 6px; }
+    .admin-customers-table-wrap { overflow: visible; }
+    .admin-customers-table { display: block; width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0; }
+    .admin-customers-table thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    .admin-customers-table tbody { display: grid; gap: 10px; }
+    .admin-customers-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px 12px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
+    .admin-customers-table tbody td { display: block; min-width: 0; padding: 0; border: 0; font-size: 12px; overflow-wrap: anywhere; }
+    .admin-customers-table tbody td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--dim); font-size: 10px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
+    .admin-customers-table tbody td:nth-child(1) { grid-column: 1; grid-row: 1; }
+    .admin-customers-table tbody td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+    .admin-customers-table tbody td:nth-child(3) { grid-column: 2; grid-row: 1; justify-self: end; }
+    .admin-customers-table tbody td:nth-child(4) { grid-column: 1 / -1; }
+    .admin-customers-table tbody td:nth-child(7) { grid-column: 1 / -1; }
+    .admin-customers-table .admin-customer-identity strong { max-width: none; }
+    .admin-customers-table .admin-customer-actions { min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .admin-customers-table .admin-customer-actions > button,
+    .admin-customers-table .admin-customer-actions > form { min-width: 0; width: 100%; }
+    .admin-customers-table .admin-customer-actions > button,
+    .admin-customers-table .admin-customer-actions > form > button { width: 100%; min-height: 40px; justify-content: center; padding: 4px 6px; white-space: normal; line-height: 1.2; }
+  }
+
+  .admin-wallet-modal-form textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft, #0f131b);
+    color: var(--text);
+    font: inherit;
+    resize: vertical;
+  }
+</style>

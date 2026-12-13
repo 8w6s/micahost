@@ -1,0 +1,190 @@
+---
+import type { AbuseReportRow, ShopService } from '../../server/shop';
+import Icon from './Icon.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props {
+  reports: AbuseReportRow[];
+  services: ShopService[];
+  statusFilter: string;
+  flash?: string;
+  error?: string;
+}
+
+const { reports, services, statusFilter, flash = '', error = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.abuse;
+const nonDemoServices = services.filter((item) => item.is_demo !== 1 && item.status !== 'terminated');
+
+const categoryLabels: Record<string, string> = {
+  ddos: m.catDdos,
+  spam: m.catSpam,
+  phishing: m.catPhishing,
+  malware: m.catMalware,
+  scanning: m.catScanning,
+  bruteforce: m.catBruteforce,
+  mining: m.catMining,
+  dmca: m.catDmca,
+  proxy_tor: m.catProxyTor,
+  resource_abuse: m.catResourceAbuse,
+  tos_violation: m.catTosViolation,
+  other: m.catOther,
+};
+
+const severityLabels: Record<string, string> = {
+  high: m.sevHigh,
+  medium: m.sevMedium,
+  low: m.sevLow,
+};
+
+const statusLabels: Record<string, string> = {
+  pending: m.statPending,
+  actioned: m.statActioned,
+  resolved: m.statResolved,
+};
+
+const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+---
+
+<section class="ws-stack">
+  {flash && <p class="ws-notice is-ok"><Icon name="check" /> {flash}</p>}
+  {error && <p class="ws-notice is-err"><Icon name="warning" /> {error}</p>}
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.createTitle}</h2>
+        <p>{m.createSubtitle}</p>
+      </div>
+    </div>
+    <form class="admin-form-grid" method="post" action="/admin/abuse/">
+      <input type="hidden" name="intent" value="create-abuse" />
+      <label>
+        <span>{m.serviceLabel}</span>
+        <select name="service_id" required>
+          <option value="">{m.servicePlaceholder}</option>
+          {nonDemoServices.map((srv) => (
+            <option value={srv.id}>
+              {srv.display_name || srv.hostname || srv.product_name} ({srv.customer_email}{srv.ip_address ? ` · ${srv.ip_address}` : ''})
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span>{m.categoryLabel}</span>
+        <select name="category" required>
+          <option value="ddos">{m.catDdos}</option>
+          <option value="spam">{m.catSpam}</option>
+          <option value="phishing">{m.catPhishing}</option>
+          <option value="malware">{m.catMalware}</option>
+          <option value="scanning">{m.catScanning}</option>
+          <option value="bruteforce">{m.catBruteforce}</option>
+          <option value="mining">{m.catMining}</option>
+          <option value="dmca">{m.catDmca}</option>
+          <option value="proxy_tor">{m.catProxyTor}</option>
+          <option value="resource_abuse">{m.catResourceAbuse}</option>
+          <option value="tos_violation">{m.catTosViolation}</option>
+          <option value="other">{m.catOther}</option>
+        </select>
+      </label>
+      <label>
+        <span>{m.severityLabel}</span>
+        <select name="severity" required>
+          <option value="high">{m.sevHigh}</option>
+          <option value="medium" selected>{m.sevMedium}</option>
+          <option value="low">{m.sevLow}</option>
+        </select>
+      </label>
+      <label class="admin-span-full">
+        <span>{m.summaryLabel}</span>
+        <textarea name="summary" rows="2" required minlength="4" maxlength="1000" placeholder={m.summaryPlaceholder}></textarea>
+      </label>
+      <label class="admin-check admin-span-full">
+        <input type="checkbox" name="suspend_now" value="1" />
+        <span>{m.suspendNow}</span>
+      </label>
+      <div>
+        <button class="ws-primary" type="submit">{m.saveBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.listTitlePrefix} ({reports.length})</h2>
+      </div>
+      <nav class="client-filter-tabs" aria-label={m.filterAria}>
+        <a class:list={{ active: statusFilter === 'all' }} href="/admin/abuse/">{m.filterAll}</a>
+        <a class:list={{ active: statusFilter === 'pending' }} href="/admin/abuse/?status=pending">{m.statPending}</a>
+        <a class:list={{ active: statusFilter === 'actioned' }} href="/admin/abuse/?status=actioned">{m.statActioned}</a>
+        <a class:list={{ active: statusFilter === 'resolved' }} href="/admin/abuse/?status=resolved">{m.statResolved}</a>
+      </nav>
+    </div>
+
+    {reports.length === 0 ? (
+      <p class="ws-empty">{m.empty}</p>
+    ) : (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colTime}</th>
+              <th>{m.colServiceIp}</th>
+              <th>{m.colCustomer}</th>
+              <th>{m.colCatSev}</th>
+              <th>{m.colDetail}</th>
+              <th>{m.colStatus}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {reports.map((rep) => (
+              <tr>
+                <td><small>{fmtTime(rep.created_at)}</small></td>
+                <td>
+                  <strong>{rep.service_label}</strong>
+                  <small class="admin-subline">{rep.ip_address || m.noIp} · {rep.service_status}</small>
+                </td>
+                <td>{rep.customer_email}</td>
+                <td>
+                  <strong>{categoryLabels[rep.category] ?? rep.category}</strong>
+                  <small class="admin-subline">{severityLabels[rep.severity] ?? rep.severity}</small>
+                </td>
+                <td>
+                  <p>{rep.summary}</p>
+                  {rep.action_taken && <small class="admin-subline">{m.actionTakenPrefix} {rep.action_taken}</small>}
+                  {rep.resolution_note && <small class="admin-subline">{m.notePrefix} {rep.resolution_note}</small>}
+                </td>
+                <td>
+                  <span class:list={['ws-status', rep.status === 'resolved' ? 'is-ok' : rep.status === 'actioned' ? 'is-warn' : 'is-err']}>
+                    {statusLabels[rep.status] ?? rep.status}
+                  </span>
+                </td>
+                <td>
+                  <div class="ws-stack-sm">
+                    {rep.status === 'pending' && (
+                      <form method="post" action="/admin/abuse/">
+                        <input type="hidden" name="intent" value="suspend" />
+                        <input type="hidden" name="report_id" value={rep.id} />
+                        <button class="ws-secondary" type="submit">{m.suspendBtn}</button>
+                      </form>
+                    )}
+                    {rep.status !== 'resolved' && (
+                      <form class="ws-inline-form" method="post" action="/admin/abuse/">
+                        <input type="hidden" name="intent" value="resolve" />
+                        <input type="hidden" name="report_id" value={rep.id} />
+                        <input type="text" name="note" required minlength="3" maxlength="300" placeholder={m.resolvePlaceholder} />
+                        <button class="ws-primary" type="submit">{m.resolveBtn}</button>
+                      </form>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+</section>

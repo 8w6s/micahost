@@ -1,0 +1,45 @@
+---
+import '../../styles/ui-components.css';
+import Icon from '../Icon.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Props {
+  readOnly?: boolean;
+  title?: string;
+  modeLabel?: string;
+  text?: string;
+  ariaLabel?: string;
+  disclaimer?: string;
+}
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).ui.terminalDemo;
+const {
+  readOnly = false,
+  title = 'Terminal',
+  modeLabel = 'DEMO',
+  text = t.initialText,
+  ariaLabel = t.aria,
+  disclaimer = t.disclaimer,
+} = Astro.props;
+---
+
+<section class:list={['mica-ui-terminal', { 'is-read-only': readOnly }]} data-terminal-demo aria-label={ariaLabel}>
+  <header>
+    <span><Icon name="console" /> {title}</span>
+    <small>{modeLabel}</small>
+  </header>
+  <pre data-terminal-output><code>{text}</code></pre>
+  {!readOnly && <form data-terminal-form>
+    <label for="terminal-demo-input">$</label>
+    <input id="terminal-demo-input" data-terminal-input autocomplete="off" spellcheck="false" placeholder="help" />
+    <button type="submit" aria-label={t.submitAria}><Icon name="arrow-right" /></button>
+  </form>}
+  <p>{disclaimer}</p>
+</section>
+
+<script>
+  import { bindTerminalDemos } from '../../lib/ui-client';
+
+  bindTerminalDemos();
+</script>

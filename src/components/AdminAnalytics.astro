@@ -1,0 +1,159 @@
+---
+import Icon from './Icon.astro';
+import AnalyticsChart from './AnalyticsChart.astro';
+import { clampPercent, formatVnd } from '../lib/ui';
+import { getMessages, resolveLang } from '../lib/i18n';
+import type { AdminAnalyticsSeries, AdminFinancialReport } from '../../server/shop';
+
+interface Props {
+  report: AdminFinancialReport;
+  series30: AdminAnalyticsSeries;
+}
+
+const { report, series30 } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.analytics;
+const maxMonthRevenue = Math.max(1, ...report.monthlySeries.map((m) => m.revenue));
+const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.revenue));
+---
+
+<div class="ws-stack">
+  <div class="ws-inline-actions" style="justify-content: flex-end;">
+    <a class="ws-secondary" href="/api/admin/export?type=invoices"><Icon name="export" /> {lang === 'en' ? 'Export Invoices CSV' : 'Xuất CSV Hóa đơn'}</a>
+    <a class="ws-secondary" href="/api/admin/export?type=orders"><Icon name="export" /> {lang === 'en' ? 'Export Orders CSV' : 'Xuất CSV Đơn hàng'}</a>
+  </div>
+  <div class="ws-stats ws-stats-4">
+    <div class="ws-stat">
+      <div class="ws-stat-top"><span>{m.netRevenueTitle}</span><Icon name="analytics" /></div>
+      <strong>{formatVnd(report.totalNetRevenue)}</strong>
+      <small>{report.paidOrderCount}/{report.totalOrderCount} {m.paidOrdersSuffix} ({report.conversionRatePercent}%)</small>
+    </div>
+    <div class="ws-stat">
+      <div class="ws-stat-top"><span>{m.mrrTitle}</span><Icon name="server" /></div>
+      <strong>{formatVnd(report.estimatedMrr)}</strong>
+      <small>{report.activeServicesCount} {m.activeServicesSuffix}</small>
+    </div>
+    <div class="ws-stat">
+      <div class="ws-stat-top"><span>{m.aovTitle}</span><Icon name="order" /></div>
+      <strong>{formatVnd(report.averageOrderValue)}</strong>
+      <small>{report.pendingProvisionCount} {m.pendingProvisionSuffix}</small>
+    </div>
+    <div class="ws-stat">
+      <div class="ws-stat-top"><span>{m.unpaidTitle}</span><Icon name="invoice" /></div>
+      <strong>{formatVnd(report.unpaidAmount)}</strong>
+      <small>{report.unpaidCount} {m.unpaidInvoicesSuffix} · {report.suspendedServicesCount} {m.suspendedSuffix}</small>
+    </div>
+  </div>
+
+  <AnalyticsChart
+    days={series30.days}
+    title={m.chart30Title}
+    subtitle={`${m.chart30TotalPrefix} ${formatVnd(series30.totalRevenue)} ${m.chart30Via} ${series30.totalPaidInvoices} ${m.chart30Invoices} · ${m.chart30Avg} ${formatVnd(series30.averageOrderValue)}${m.chart30PerOrder}`}
+    byPaymentMethod={series30.byPaymentMethod}
+    byProductKind={series30.byProductKind}
+  />
+
+  <div class="analytics-grid-2">
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2><Icon name="analytics" /> {m.monthlyTitle}</h2>
+          <p>{m.monthlySubtitle}</p>
+        </div>
+      </div>
+      <div class="analytics-bars">
+        {report.monthlySeries.map((item) => {
+          const pct = item.revenue > 0 ? Math.max(6, Math.round(clampPercent(item.revenue, maxMonthRevenue))) : 0;
+          return (
+            <div class="analytics-bar-row">
+              <div class="analytics-bar-meta">
+                <span>{item.label} <small>({item.paidCount} {m.invoiceUnit})</small></span>
+                <strong>{formatVnd(item.revenue)}</strong>
+              </div>
+              <div class="analytics-bar-track">
+                <span class="analytics-bar-fill is-ok" style={`width:${pct}%`}></span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2><Icon name="catalog" /> {m.categoryTitle}</h2>
+          <p>{m.categorySubtitle}</p>
+        </div>
+      </div>
+      {report.categoryBreakdown.length > 0 ? (
+        <div class="analytics-bars">
+          {report.categoryBreakdown.map((cat) => {
+            const pct = cat.revenue > 0 ? Math.max(6, Math.round(clampPercent(cat.revenue, maxCategoryRevenue))) : 0;
+            return (
+              <div class="analytics-bar-row">
+                <div class="analytics-bar-meta">
+                  <span>{cat.label} <small>({cat.paidCount} {m.orderUnit} · {cat.activeCount} {m.runningUnit})</small></span>
+                  <strong>{formatVnd(cat.revenue)}</strong>
+                </div>
+                <div class="analytics-bar-track">
+                  <span class="analytics-bar-fill is-brand" style={`width:${pct}%`}></span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div class="ws-empty"><p>{m.categoryEmpty}</p></div>
+      )}
+    </section>
+  </div>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="users" /> {m.topCustomersTitle}</h2>
+        <p>{m.topCustomersSubtitle}</p>
+      </div>
+      <span class="ws-count">{report.topCustomers.length} {m.customerCountUnit}</span>
+    </div>
+    {report.topCustomers.length > 0 ? (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colCustomer}</th>
+              <th>{m.colPaidOrders}</th>
+              <th>{m.colRunningServices}</th>
+              <th>{m.colTotalSpent}</th>
+              <th>{m.colRevenueShare}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.topCustomers.map((cust) => {
+              const sharePct = report.totalNetRevenue > 0 ? Math.round((cust.totalSpent / report.totalNetRevenue) * 1000) / 10 : 0;
+              return (
+                <tr>
+                  <td>
+                    <strong>{cust.email}</strong>
+                    <small style="display:block;color:var(--dim);">ID #{cust.accountId}</small>
+                  </td>
+                  <td>{cust.paidCount} {m.orderUnit}</td>
+                  <td>
+                    <span class:list={['ws-status', cust.activeServices > 0 ? 'is-ok' : '']}>
+                      {cust.activeServices} {m.runningUnit}
+                    </span>
+                  </td>
+                  <td><strong>{formatVnd(cust.totalSpent)}</strong></td>
+                  <td>{sharePct}%</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div class="ws-empty"><p>{m.topCustomersEmpty}</p></div>
+    )}
+  </section>
+</div>

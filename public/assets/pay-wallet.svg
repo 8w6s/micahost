@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" role="img" aria-labelledby="pay-wallet-title">
+  <title id="pay-wallet-title">Thanh toán tức thì bằng Số dư Ví Micahost</title>
+  <defs>
+    <linearGradient id="pw-bg" x1="4" y1="2" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#171b24" />
+      <stop offset="1" stop-color="#090b10" />
+    </linearGradient>
+    <linearGradient id="pw-card" x1="10" y1="14" x2="36" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5865f2" stop-opacity="0.28" />
+      <stop offset="1" stop-color="#1193fc" stop-opacity="0.12" />
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="46" height="46" rx="12" fill="url(#pw-bg)" stroke="#262b35" stroke-width="1.25" />
+  <path d="M13 16V13.5a2.5 2.5 0 0 1 2.5-2.5H31a2 2 0 0 1 2 2v3" stroke="#54b2fc" stroke-width="1.6" stroke-linecap="round" />
+  <rect x="10.5" y="16" width="26.5" height="19" rx="3.5" fill="url(#pw-card)" stroke="#f2f3f5" stroke-width="1.65" />
+  <path d="M27.5 22.5h9.5v6h-9.5a3 3 0 0 1 0-6Z" fill="#0d111a" stroke="#54b2fc" stroke-width="1.5" />
+  <circle cx="28" cy="25.5" r="1.25" fill="#54b2fc" />
+  <path d="M14.5 22h7M14.5 26.5h4.5" stroke="#9db2ff" stroke-width="1.5" stroke-linecap="round" />
+  <circle cx="35.5" cy="34.5" r="6" fill="#090b10" stroke="#22c55e" stroke-width="1.6" />
+  <path d="m33.1 34.6 1.6 1.6 3.3-3.4" stroke="#22c55e" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

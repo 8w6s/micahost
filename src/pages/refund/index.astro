@@ -1,0 +1,55 @@
+---
+import LegalPage, { type LegalSection } from '../../components/LegalPage.astro';
+import { resolveLang } from '../../lib/i18n';
+
+export const prerender = false;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const en = lang === 'en';
+
+const sections: LegalSection[] = en ? [
+  {
+    title: '1. Eligible Refund Cases (Within 7 Days)',
+    paragraphs: ['Customers are eligible for a full refund or wallet credit within 7 days of purchase if the issue originates from Micahost:'],
+    bullets: [
+      'Service cannot be provisioned or delivered within the promised window.',
+      'Delivered specifications do not match the ordered plan and cannot be resolved.',
+      'Duplicate or overpaid bank transfer due to user entry mistake (excess amount refunded).',
+    ],
+  },
+  {
+    title: '2. Non-Refundable Cases',
+    paragraphs: ['Refunds are not issued when changing your mind after successful delivery, or for services suspended due to Terms of Service violations.'],
+  },
+  {
+    title: '3. Processing Time',
+    paragraphs: ['Approved refunds to Micahost Wallet are credited immediately; bank transfer refunds are processed within 1–3 business days after ticket verification.'],
+  },
+] : [
+  {
+    title: '1. Trường hợp được hoàn tiền (trong vòng 7 ngày)',
+    paragraphs: ['Khách hàng được hoàn tiền 100% về Ví Micahost hoặc tài khoản ngân hàng trong vòng 7 ngày kể từ khi thanh toán nếu lỗi thuộc về hệ thống:'],
+    bullets: [
+      'Không thể khởi tạo hoặc bàn giao máy chủ đúng thời gian cam kết.',
+      'Cấu hình bàn giao sai lệch so với gói đã đặt và không khắc phục được.',
+      'Chuyển khoản dư hoặc trùng lặp hóa đơn (hoàn lại phần tiền chênh lệch sau khi đối soát).',
+    ],
+  },
+  {
+    title: '2. Trường hợp không hỗ trợ hoàn tiền',
+    paragraphs: ['Không áp dụng hoàn tiền khi khách hàng tự đổi ý sau khi dịch vụ đã được kích hoạt đúng cam kết, hoặc dịch vụ bị khóa do vi phạm Điều khoản sử dụng.'],
+  },
+  {
+    title: '3. Thời gian xử lý',
+    paragraphs: ['Hoàn về Ví Micahost được xử lý ngay sau khi xác nhận ticket; hoàn qua chuyển khoản ngân hàng trong 1–3 ngày làm việc.'],
+  },
+];
+---
+<LegalPage
+  title={en ? 'Refund Policy — Micahost' : 'Chính sách hoàn tiền — Micahost'}
+  description={en ? 'Micahost 7-day refund policy for service faults and duplicate transfers.' : 'Chính sách hoàn tiền trong 7 ngày đối với lỗi hệ thống hoặc chuyển khoản dư tại Micahost.'}
+  eyebrow={en ? 'Billing Policy' : 'Thanh toán & Hoàn tiền'}
+  heading={en ? 'Refund Policy' : 'Chính sách hoàn tiền'}
+  updated={en ? 'Last updated: December 2026' : 'Cập nhật gần nhất: Tháng 12/2026'}
+  lead={en ? 'Transparent 7-day refund protection when infrastructure or provisioning falls short.' : 'Minh bạch quyền lợi hoàn tiền trong 7 ngày khi phát sinh lỗi cấp phát hoặc sai cấu hình.'}
+  sections={sections}
+/>

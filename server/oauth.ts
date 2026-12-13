@@ -1,0 +1,119 @@
+import { randomBytes } from 'node:crypto';
+import { database, dashboard, type Role } from './accounts';
+
+export type OAuthProvider = 'google' | 'discord';
+
+export function getOAuthProviders() {
+  const googleReady = Boolean((process.env.GOOGLE_CLIENT_ID ?? '').trim() && (process.env.GOOGLE_CLIENT_SECRET ?? '').trim());
+  const discordReady = Boolean((process.env.DISCORD_CLIENT_ID ?? '').trim() && (process.env.DISCORD_CLIENT_SECRET ?? '').trim());
+  return { google: googleReady, discord: discordReady };
+}
+
+function providerConfig(provider: OAuthProvider) {
+  if (provider === 'google') {
+    return {
+      clientId: (process.env.GOOGLE_CLIENT_ID ?? '').trim(),
+      clientSecret: (process.env.GOOGLE_CLIENT_SECRET ?? '').trim(),
+    };
+  }
+  return {
+    clientId: (process.env.DISCORD_CLIENT_ID ?? '').trim(),
+    clientSecret: (process.env.DISCORD_CLIENT_SECRET ?? '').trim(),
+  };
+}
+
+export function buildOAuthAuthorizeUrl(provider: OAuthProvider, origin: string, state: string): string | null {
+  const { clientId, clientSecret } = providerConfig(provider);
+  if (!clientId || !clientSecret) return null;
+  const redirectUri = `${origin}/api/auth/oauth/${provider}/callback`;
+  if (provider === 'google') {
+    const qs = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+    });
+    return `https://accounts.google.com/o/oauth2/v2/auth?${qs.toString()}`;
+  }
+  const qs = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: 'identify email',
+    state,
+  });
+  return `https://discord.com/api/oauth2/authorize?${qs.toString()}`;
+}
+
+export async function exchangeOAuthCode(
+  provider: OAuthProvider,
+  code: string,
+  origin: string,
+): Promise<{ email: string; name: string } | null> {
+  const { clientId, clientSecret } = providerConfig(provider);
+  if (!clientId || !clientSecret || !code) return null;
+  const redirectUri = `${origin}/api/auth/oauth/${provider}/callback`;
+  const tokenUrl = provider === 'google'
+    ? 'https://oauth2.googleapis.com/token'
+    : 'https://discord.com/api/oauth2/token';
+
+  const tokenRes = await fetch(tokenUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      code,
+      grant_type: 'authorization_code',
+      redirect_uri: redirectUri,
+    }),
+  });
+  if (!tokenRes.ok) return null;
+  const tokenData = (await tokenRes.json()) as { access_token?: string };
+  if (!tokenData.access_token) return null;
+
+  const userUrl = provider === 'google'
+    ? 'https://openidconnect.googleapis.com/v1/userinfo'
+    : 'https://discord.com/api/users/@me';
+  const userRes = await fetch(userUrl, {
+    headers: { Authorization: `Bearer ${tokenData.access_token}` },
+  });
+  if (!userRes.ok) return null;
+
+  const profile = (await userRes.json()) as {
+    email?: string;
+    name?: string;
+    global_name?: string;
+    username?: string;
+    verified?: boolean;
+  };
+  const email = (profile.email ?? '').trim().toLowerCase();
+  if (!email) return null;
+  if (provider === 'discord' && profile.verified === false) return null;
+  const name = (profile.name || profile.global_name || profile.username || email.split('@')[0] || '').trim().slice(0, 80);
+  return { email, name };
+}
+
+export function findOrCreateOAuthAccount(email: string, fullName: string): { id: number; role: Role; home: string } {
+  const db = database();
+  const normalized = email.trim().toLowerCase();
+  const existing = db.query<{ id: number; role: Role; status: string }, [string]>(
+    'SELECT id, role, status FROM accounts WHERE lower(email) = ?',
+  ).get(normalized);
+
+  if (existing) {
+    if (existing.status === 'suspended') throw new Error('suspended');
+    return { id: existing.id, role: existing.role, home: dashboard(existing.role) };
+  }
+
+  const randomSecret = randomBytes(24).toString('hex');
+  const hash = Bun.password.hashSync(randomSecret);
+  const now = Date.now();
+  const res = db.query(
+    'INSERT INTO accounts (email, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?)',
+  ).run(normalized, hash, 'customer', fullName, now);
+  const id = Number(res.lastInsertRowid);
+  return { id, role: 'customer', home: dashboard('customer') };
+}

@@ -1,0 +1,17 @@
+---
+import { getMessages, resolveLang } from '../lib/i18n';
+import { formatServiceEventNote, listCustomerServiceEvents, type ShopService } from '../../server/shop';
+import { formatLocalizedServiceEventNote } from '../lib/service-events';
+
+interface Props { service: ShopService; accountId: number }
+const { service, accountId } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).serviceHistory;
+const panelMessages = getMessages(lang).panel.vps;
+const events = listCustomerServiceEvents(service.id, accountId);
+const date = (stamp: number) => new Date(stamp).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+const eventNote = (event: (typeof events)[number]) => formatLocalizedServiceEventNote(formatServiceEventNote(event.note), event.event_type, lang, panelMessages, service.panel_type === 'vps' && service.status === 'active' && (!service.proxmox_node || !service.proxmox_vmid));
+---
+<section class="ws-card service-history"><div class="ws-card-head"><div><h2>{t.title}</h2><p>{service.product_name} · {service.location}</p></div></div>
+  {events.length ? <ol>{events.map((event) => <li><div><strong>{eventNote(event)}</strong><small>{event.actor_role === 'admin' ? t.actorAdmin : event.actor_role === 'customer' ? t.actorCustomer : t.actorSystem}</small></div><time datetime={new Date(event.created_at).toISOString()}>{date(event.created_at)}</time></li>)}</ol> : <p class="service-detail-note">{t.empty}</p>}
+</section>

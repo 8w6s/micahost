@@ -1,0 +1,1090 @@
+---
+import Icon from './Icon.astro';
+import AdminPterodactylSettings from './AdminPterodactylSettings.astro';
+import { getInfraNetworkConfig, getInfraNodeNatStats, listLocations, type InfraNode, type IpPoolRow, type ShopService } from '../../server/shop';
+import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../server/proxmox';
+import { getMessages, resolveLang } from '../lib/i18n';
+import '../styles/admin-infrastructure.css';
+
+interface InfraClusterState {
+  nodes: ProxmoxNode[];
+  selectedNode: string;
+  templates: ProxmoxTemplate[];
+  storages: ProxmoxStorage[];
+  bridges: ProxmoxNetworkBridge[];
+  nextVmid?: number;
+  tasks: ProxmoxTask[];
+  error?: string;
+}
+
+interface Props {
+  services: ShopService[];
+  connectionConfigured: boolean;
+  connectionTest?: ProxmoxConnectionResult;
+  proxmoxPanelSettings?: ProxmoxPanelSettings;
+  proxmoxSaved?: string;
+  infraCluster?: InfraClusterState;
+  infraProvisioned?: string;
+  infraError?: string;
+  ipPool?: IpPoolRow[];
+  infraNodes?: InfraNode[];
+  ipSaved?: string;
+  nodeSaved?: string;
+}
+
+const {
+  services,
+  connectionConfigured,
+  connectionTest,
+  proxmoxPanelSettings,
+  proxmoxSaved = '',
+  infraCluster,
+  infraProvisioned = '',
+  infraError = '',
+  ipPool = [],
+  infraNodes = [],
+  ipSaved = '',
+  nodeSaved = '',
+} = Astro.props;
+const locations = listLocations();
+const infraNetwork = getInfraNetworkConfig();
+const natSaved = Astro.url.searchParams.get('nat_saved') === '1';
+const availableIps = ipPool.filter((row) => row.status === 'available');
+const assignedIpCount = ipPool.filter((row) => row.status === 'assigned').length;
+const reservedIpCount = ipPool.filter((row) => row.status === 'reserved').length;
+const vpsServices = services.filter((service) => service.kind === 'vps' && service.is_demo !== 1);
+const queue = vpsServices.filter((service) => ['pending', 'provisioning', 'failed'].includes(service.status));
+const provisionCandidates = vpsServices.filter((service) => service.provision_job_status !== 'complete' && (['pending', 'provisioning', 'failed'].includes(service.status) || !service.proxmox_vmid));
+const defaultService = provisionCandidates[0];
+
+const parseCores = (raw?: string): number | undefined => {
+  const m = (raw ?? '').match(/(\d+)/);
+  const val = m ? Number(m[1]) : 0;
+  return val > 0 ? val : undefined;
+};
+const parseMemoryMb = (raw?: string): number | undefined => {
+  const m = (raw ?? '').match(/(\d+(?:\.\d+)?)\s*(gb|gib|mb|mib)?/i);
+  if (!m) return undefined;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  const unit = (m[2] ?? 'gb').toLowerCase();
+  return unit.startsWith('m') ? Math.round(num) : Math.round(num * 1024);
+};
+const parseDiskGb = (raw?: string): number | undefined => {
+  const m = (raw ?? '').match(/(\d+(?:\.\d+)?)\s*(tb|tib|gb|gib|mb|mib)?/i);
+  if (!m) return undefined;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  const unit = (m[2] ?? 'gb').toLowerCase();
+  const gb = unit.startsWith('t') ? num * 1024 : unit.startsWith('m') ? num / 1024 : num;
+  const rounded = Math.round(gb);
+  return rounded >= 10 ? rounded : 10;
+};
+
+const nodes = infraCluster?.nodes ?? [];
+const selectedNode = infraCluster?.selectedNode ?? '';
+const templates = infraCluster?.templates ?? [];
+const allStorages = infraCluster?.storages ?? [];
+const imageStorages = allStorages.filter((s) => s.active && (!s.content || s.content.includes('images') || s.content.includes('rootdir')));
+const storages = imageStorages.length ? imageStorages : allStorages;
+const bridges = infraCluster?.bridges ?? [];
+const tasks = infraCluster?.tasks ?? [];
+const canProvision = Boolean(connectionConfigured && !infraCluster?.error && nodes.length > 0 && templates.length > 0 && provisionCandidates.length > 0);
+
+const counts = {
+  pending: vpsServices.filter((service) => service.status === 'pending').length,
+  provisioning: vpsServices.filter((service) => service.status === 'provisioning').length,
+  failed: vpsServices.filter((service) => service.status === 'failed').length,
+  active: vpsServices.filter((service) => service.status === 'active').length,
+};
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.infrastructure;
+const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+
+const statusLabels: Record<ShopService['status'], string> = {
+  pending: m.statusPending,
+  provisioning: m.statusProvisioning,
+  active: m.statusActive,
+  suspended: m.statusSuspended,
+  terminated: m.statusTerminated,
+  failed: m.statusFailed,
+};
+const date = (timestamp: number) => new Date(timestamp).toLocaleDateString(intlLocale, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+const timeShort = (unixSec: number) => new Date(unixSec * 1000).toLocaleString(intlLocale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+const formatGiB = (bytes?: number) => bytes === undefined || !Number.isFinite(bytes) ? '—' : `${(bytes / (1024 ** 3)).toFixed(bytes >= 1024 ** 3 ? 1 : 2)} GB`;
+const formatUptime = (sec?: number) => {
+  if (sec === undefined || !Number.isFinite(sec)) return '—';
+  if (sec < 60) return `${Math.max(0, Math.round(sec))}s`;
+  const days = Math.floor(sec / 86400);
+  const hours = Math.floor((sec % 86400) / 3600);
+  return days > 0 ? `${days}d ${hours}h` : `${hours}h ${Math.floor((sec % 3600) / 60)}m`;
+};
+const connectionResult = !connectionConfigured
+  ? 'unconfigured'
+  : connectionTest?.ok
+    ? 'connected'
+    : connectionTest
+      ? 'failed'
+      : 'configured';
+
+const clientI18n = {
+  sshNoteHasKey: m.sshNoteHasKey,
+  sshNoteNoKey: m.sshNoteNoKey,
+  nodeFormSummary: m.nodeFormSummary,
+  nodeEditingPrefix: m.nodeEditingPrefix,
+};
+---
+
+<div class="infra-page" data-infra-i18n={JSON.stringify(clientI18n)}>
+  <section class:list={['infra-connection', connectionResult]} aria-live="polite">
+    <span class="infra-connection-icon"><Icon name={connectionResult === 'connected' ? 'check' : 'info'} /></span>
+    <div>
+      <strong>
+        {connectionResult === 'connected' ? m.connConnected :
+          connectionResult === 'failed' ? m.connFailed :
+            connectionResult === 'configured' ? m.connConfigured : m.connUnconfigured}
+      </strong>
+      <p>
+        {connectionResult === 'connected' ? connectionTest?.message ?? m.connMsgConnected :
+          connectionResult === 'failed' ? connectionTest?.message ?? m.connMsgFailed :
+            connectionResult === 'configured' ? m.connMsgConfigured :
+              m.connMsgUnconfigured}
+      </p>
+      {connectionConfigured && connectionTest?.version && <span class="infra-connection-version">Proxmox VE {connectionTest.version}</span>}
+      {connectionConfigured && connectionTest?.checkedAt && <small class="infra-connection-time">{m.checkedAtPrefix} {connectionTest.checkedAt}</small>}
+      <div class="ws-inline-actions" style="margin-top: 8px;">
+        <span class:list={['ws-status', proxmoxPanelSettings?.source === 'none' ? 'is-warn' : 'is-ok']}>
+          {proxmoxPanelSettings?.source === 'panel' ? m.srcPanel : proxmoxPanelSettings?.source === 'env' ? m.srcEnv : proxmoxPanelSettings?.source === 'node' ? m.srcNode : m.srcNone}
+        </span>
+        <span class:list={['ws-status', proxmoxPanelSettings?.hasTokenSecret ? 'is-ok' : '']}>
+          {proxmoxPanelSettings?.hasTokenSecret ? `${m.tokenSaved} ${proxmoxPanelSettings.tokenSecretMasked}` : m.tokenMissing}
+        </span>
+      </div>
+    </div>
+    <form action="/admin/infrastructure/" method="post">
+      <input type="hidden" name="intent" value="proxmox-check" />
+      <button type="submit" class="infra-button" disabled={!connectionConfigured} title={!connectionConfigured ? m.testConnTitleDisabled : undefined}>{m.testConnBtn}</button>
+    </form>
+  </section>
+
+  {proxmoxSaved === '1' && <div class="infra-banner ok"><Icon name="check" /><span>{m.pveSavedBannerPrefix} <code>••••</code>{m.pveSavedBannerSuffix}</span></div>}
+  {proxmoxSaved === 'cleared' && <div class="infra-banner ok"><Icon name="check" /><span>{m.pveClearedBanner}</span></div>}
+
+  <details class="infra-setup" open={!connectionConfigured || proxmoxSaved !== ''}>
+    <summary>{m.pveSetupSummary} {proxmoxPanelSettings?.hasTokenSecret ? `(${proxmoxPanelSettings.tokenSecretMasked})` : ''}</summary>
+    <p>{m.pveSetupDescPrefix} <code>••••</code>{m.pveSetupDescSuffix}</p>
+    <form class="admin-form-grid" action="/admin/infrastructure/" method="post" style="margin-top: 12px;">
+      <input type="hidden" name="intent" value="proxmox-save" />
+      <label>
+        <span>{m.pveUrlLabel}</span>
+        <input name="proxmox_url" type="url" required maxlength="512" value={proxmoxPanelSettings?.url ?? ''} placeholder="https://pve.example:8006" />
+      </label>
+      <label>
+        <span>{m.pveTokenIdLabel}</span>
+        <input name="proxmox_token_id" type="text" required maxlength="256" value={proxmoxPanelSettings?.tokenId ?? ''} placeholder="micahost@pve!api" />
+      </label>
+      <label>
+        <span>{m.pveTokenSecretLabel} {proxmoxPanelSettings?.hasTokenSecret ? m.pveTokenSecretSavedHint : ''}</span>
+        <input name="proxmox_token_secret" type="text" autocomplete="off" spellcheck="false" maxlength="512" value={proxmoxPanelSettings?.tokenSecretMasked ?? ''} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+      </label>
+      <div class="ws-inline-actions admin-span-full">
+        <button class="ws-primary" type="submit">{m.pveSaveBtn}</button>
+      </div>
+    </form>
+    {proxmoxPanelSettings?.source === 'panel' && (
+      <form action="/admin/infrastructure/" method="post" style="margin-top: 8px;">
+        <input type="hidden" name="intent" value="proxmox-clear" />
+        <button class="ws-secondary" type="submit">{m.pveClearBtn}</button>
+      </form>
+    )}
+    <details style="margin-top: 10px;">
+      <summary style="font-size: 12px; color: var(--dim); cursor: pointer;">{m.pveEnvSummary}</summary>
+      <pre><code>MICAHOST_PROXMOX_URL=https://pve.example:8006
+MICAHOST_PROXMOX_TOKEN_ID=micahost@pve!api
+MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
+    </details>
+  </details>
+
+  <details class="infra-setup">
+    <summary>{m.pveSpecSummary}</summary>
+    <p>{m.pveSpecIntro} <code>user@pam!tokenId=secret</code> {m.pveSpecIntroMid} <strong>{m.pveSpecIntroStrong}</strong> {m.pveSpecIntroSuffix} <code>Authorization: PVEAPIToken=...</code>).</p>
+    <ul>
+      <li><strong>{m.pveAclTitle}</strong> <code>VM.Allocate</code>, <code>VM.Clone</code>, <code>VM.Config.Disk</code>, <code>VM.Config.Network</code>, <code>VM.Config.Cloudinit</code>, <code>VM.Config.CPU</code>, <code>VM.Config.Memory</code>, <code>VM.PowerMgmt</code>, <code>Datastore.AllocateSpace</code>, <code>Sys.Audit</code>.</li>
+      <li><strong>{m.pveStepsTitle}</strong> (1) <code>POST /nodes/{'{node}'}/qemu/{'{vmid}'}/clone</code> (<code>UPID</code>) → (2) Poll <code>GET /nodes/{'{node}'}/tasks/{'{upid}'}/status</code> → <code>exitstatus: OK</code> → (3) <code>PUT /nodes/{'{node}'}/qemu/{'{newid}'}/config</code> (<code>cores</code>, <code>memory</code>, <code>net0</code>, <code>ipconfig0</code>, <code>ciuser</code>, <code>cipassword</code>, <code>nameserver</code>, <code>sshkeys</code>) + <code>PUT .../resize</code> + <code>PUT .../cloudinit</code> → (4) <code>POST .../status/start</code> → (5) <code>GET .../agent/network-get-interfaces</code>.</li>
+    </ul>
+    <small>{m.pveNoteAgent}</small>
+  </details>
+
+  <AdminPterodactylSettings />
+
+  {infraProvisioned && <div class="infra-banner ok"><Icon name="check" /><span>{m.provisionedBannerPre} <strong>#{infraProvisioned}</strong>. {m.provisionedBannerPost}</span></div>}
+  {infraError && <div class="infra-banner err"><Icon name="info" /><span>{infraError}</span></div>}
+  {ipSaved && <div class="infra-banner ok"><Icon name="check" /><span>{ipSaved === 'updated' ? m.ipUpdatedBanner : ipSaved === 'deleted' ? m.ipDeletedBanner : `${m.ipAddedPrefix} ${ipSaved} ${m.ipAddedSuffix}`}</span></div>}
+  {nodeSaved && <div class="infra-banner ok"><Icon name="check" /><span>{nodeSaved === 'deleted' ? m.nodeDeletedBanner : m.nodeSavedBanner}</span></div>}
+
+  <section class="infra-stats" aria-label={m.statsAria}>
+    <article><span>{m.statusPending}</span><strong>{counts.pending}</strong><small>{m.statPendingDesc}</small></article>
+    <article><span>{m.statusProvisioning}</span><strong>{counts.provisioning}</strong><small>{m.statProvisioningDesc}</small></article>
+    <article><span>{m.statFailedTitle}</span><strong>{counts.failed}</strong><small>{m.statFailedDesc}</small></article>
+    <article><span>{m.statusActive}</span><strong>{counts.active}</strong><small>{m.statActiveDesc}</small></article>
+  </section>
+
+  <div class="infra-grid">
+    <section class="infra-card infra-queue">
+      <div class="infra-card-head">
+        <div><span class="infra-kicker">{m.queueKicker}</span><h2>{m.queueTitle} <span>{queue.length}</span></h2></div>
+        <a href="/admin/services/">{m.openServicesLink} <Icon name="arrow-right" /></a>
+      </div>
+
+      {queue.length ? <div class="infra-service-list">
+        {queue.map((service) => <article class="infra-service">
+          <div class="infra-service-head">
+            <div><strong>{service.product_name}</strong><small>{service.email ?? `${m.servicePrefix} ${service.id.slice(0, 8)}`} · {service.location}</small></div>
+            <span class:list={['infra-status', `status-${service.status}`]}>{service.provision_job_status === 'complete' && service.status === 'provisioning' ? service.provision_job_phase === 'stopped' ? m.vmStoppedBadge : m.awaitingConnBadge : statusLabels[service.status]}</span>
+          </div>
+          <dl>
+            <div><dt>CPU</dt><dd>{service.cpu}</dd></div>
+            <div><dt>RAM</dt><dd>{service.ram}</dd></div>
+            <div><dt>Disk</dt><dd>{service.disk}</dd></div>
+            <div><dt>{m.createdLabel}</dt><dd>{date(service.created_at)}</dd></div>
+          </dl>
+          <div class="infra-service-foot">
+            <span>{service.ssh_public_key ? m.sshKeyReceived : m.sshKeyMissing}</span>
+            <span>{service.proxmox_node && service.proxmox_vmid ? `Proxmox ${service.proxmox_node} · VM ${service.proxmox_vmid}` : m.vmUnlinked}</span>
+            <a class="infra-link" href={`/admin/services/?q=${encodeURIComponent(service.id)}`}>{m.openHandleLink} <Icon name="arrow-right" /></a>
+          </div>
+          {service.provision_job_status && <div class:list={['infra-job-status', { 'has-error': Boolean(service.provision_error) }]} role="status">
+            <strong>{service.provision_job_status === 'failed' ? m.jobFailed : service.provision_job_status === 'complete' ? service.provision_job_phase === 'stopped' ? m.jobStopped : m.jobAwaitingIp : service.provision_job_status === 'starting' ? m.jobStarting : service.provision_job_phase === 'start' ? m.jobStartWait : m.jobCloning}</strong>
+            {service.provision_task_id && <code>{service.provision_task_id}</code>}
+            {service.provision_error && <p>{service.provision_error}</p>}
+            {service.provision_job_status === 'running' && service.provision_job_phase === 'clone' && <p>{m.jobCloningHint}</p>}{service.provision_job_status === 'complete' && service.status === 'provisioning' && service.provision_job_phase === 'stopped' && <p>{m.jobStoppedHint}</p>}{service.provision_job_status === 'complete' && service.status === 'provisioning' && service.provision_job_phase !== 'stopped' && <p>{m.jobAwaitingIpHint}</p>}
+          </div>}
+        </article>)}
+      </div> : <div class="infra-empty">
+        <span class="infra-empty-icon"><Icon name="server" /></span>
+        <strong>{m.queueEmptyTitle}</strong>
+        <p>{m.queueEmptyDesc}</p>
+      </div>}
+    </section>
+
+    <aside class="infra-card infra-workflow">
+      <div class="infra-card-head"><div><span class="infra-kicker">{m.workflowKicker}</span><h2>{m.workflowTitle}</h2></div></div>
+      <ol>
+        <li><span>01</span><div><strong>{m.step1Title}</strong><p>{m.step1Desc}</p></div></li>
+        <li><span>02</span><div><strong>{m.step2Title}</strong><p>{m.step2Desc}</p></div></li>
+        <li><span>03</span><div><strong>{m.step3Title}</strong><p>{m.step3Desc}</p></div></li>
+        <li><span>04</span><div><strong>{m.step4Title}</strong><p>{m.step4Desc}</p></div></li>
+        <li><span>05</span><div><strong>{m.step5Title}</strong><p>{m.step5Desc}</p></div></li>
+      </ol>
+      <form class="infra-provision-form" action="/admin/infrastructure/" method="post">
+        <input type="hidden" name="intent" value="proxmox-provision" />
+        <div class="infra-config">
+          <div class="infra-config-head">
+            <span class="infra-kicker">{m.configKicker}</span>
+            <span>{nodes.length ? `${m.nodesSyncedPrefix} ${nodes.length} ${m.nodesSyncedUnit}` : m.notSynced}</span>
+          </div>
+          <label>
+            {m.vpsInQueueLabel}
+            <select name="service_id" data-infra-service-select disabled={!provisionCandidates.length || !nodes.length} required>
+              {provisionCandidates.length ? provisionCandidates.map((srv) => (
+                <option
+                  value={srv.id}
+                  data-hostname={srv.hostname || `vps-${srv.id.slice(0, 6)}.micahost.vn`}
+                  data-cores={parseCores(srv.cpu) ?? ''}
+                  data-memory={parseMemoryMb(srv.ram) ?? ''}
+                  data-disk={parseDiskGb(srv.disk) ?? ''}
+                  data-ssh-user={srv.ssh_username || 'root'}
+                  data-has-key={srv.ssh_public_key ? '1' : '0'}
+                >
+                  {srv.product_name} · {srv.email ?? srv.id.slice(0, 8)} ({statusLabels[srv.status]})
+                </option>
+              )) : <option value="">{m.noVpsCandidate}</option>}
+            </select>
+          </label>
+          <div class="infra-config-row">
+            <label>
+              {m.nodeProxmoxLabel}
+              <select name="node" data-infra-node-select disabled={!nodes.length} required>
+                {nodes.length ? nodes.map((n) => (
+                  <option value={n.node} selected={n.node === selectedNode}>{n.node} ({n.status})</option>
+                )) : <option value="">{m.noNodeOption}</option>}
+              </select>
+            </label>
+            <label>
+              {m.sourceTemplateLabel}
+              <select name="template_vmid" disabled={!templates.length} required>
+                {templates.length ? templates.map((tpl) => (
+                  <option value={tpl.vmid}>VM {tpl.vmid} · {tpl.name || 'Template'}</option>
+                )) : <option value="">{m.noTemplateOption}</option>}
+              </select>
+            </label>
+          </div>
+          <div class="infra-config-row">
+            <label>
+              {m.storageLabel}
+              <select name="storage" disabled={!storages.length}>
+                {storages.length ? storages.map((st) => (
+                  <option value={st.storage}>{st.storage} ({formatGiB(st.avail)} {m.availUnit})</option>
+                )) : <option value="">{m.defaultTemplateOption}</option>}
+              </select>
+            </label>
+            <label>
+              {m.bridgeLabel}
+              <select name="bridge" data-infra-bridge disabled={!bridges.length}>
+                {bridges.length ? bridges.map((br) => (
+                  <option value={br.iface}>{br.iface}{br.cidr ? ` (${br.cidr})` : ''}</option>
+                )) : <option value="">{m.keepTemplateOption}</option>}
+              </select>
+            </label>
+          </div>
+          <div class="infra-config-row">
+            <label>
+              {m.newVmidLabel}
+              <input type="number" name="new_vmid" min="100" required disabled={!nodes.length} value={infraCluster?.nextVmid ?? ''} placeholder={m.newVmidPlaceholder} />
+            </label>
+            <label>
+              {m.hostnameLabel}
+              <input type="text" name="hostname" data-infra-hostname required disabled={!nodes.length} value={defaultService?.hostname || (defaultService ? `vps-${defaultService.id.slice(0, 6)}.micahost.vn` : '')} placeholder="vps-01.micahost.vn" />
+            </label>
+          </div>
+          <div class="infra-config-row">
+            <label>
+              {m.vcpuOptLabel}
+              <input type="number" name="cores" data-infra-cores min="1" max="128" disabled={!nodes.length} value={parseCores(defaultService?.cpu) ?? ''} placeholder={m.keepTemplatePlaceholder} />
+            </label>
+            <label>
+              {m.ramOptLabel}
+              <input type="number" name="memory_mb" data-infra-memory min="256" step="256" disabled={!nodes.length} value={parseMemoryMb(defaultService?.ram) ?? ''} placeholder="4096" />
+            </label>
+          </div>
+          <div class="infra-config-row">
+            <label>
+              {m.diskGbLabel}
+              <input type="number" name="disk_gb" data-infra-disk min="10" max="65536" disabled={!nodes.length} value={parseDiskGb(defaultService?.disk) ?? ''} placeholder={m.diskPlaceholder} />
+            </label>
+            <label>
+              {m.dnsLabel}
+              <input type="text" name="nameserver" disabled={!nodes.length} placeholder="1.1.1.1 8.8.8.8" />
+            </label>
+          </div>
+          <label>
+            {m.quickIpPoolPrefix}{availableIps.length} {m.quickIpPoolSuffix}
+            <select name="ip_pool_id" data-infra-ip-select disabled={!nodes.length || availableIps.length === 0}>
+              <option value="">{m.manualIpOption}</option>
+              {availableIps.map((row) => (
+                <option
+                  value={row.id}
+                  data-ip-cidr={`${row.ip_address}/${row.cidr_prefix}`}
+                  data-gateway={row.gateway || ''}
+                  data-bridge={row.bridge || ''}
+                >
+                  {row.ip_address}/{row.cidr_prefix}{row.location ? ` · ${row.location}` : ''}{row.node ? ` · ${row.node}` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div class="infra-config-row">
+            <label>
+              {m.ipCidrLabel}
+              <input type="text" name="ip_cidr" data-infra-ip-cidr disabled={!nodes.length} placeholder={m.ipCidrPlaceholder} />
+            </label>
+            <label>
+              {m.gatewayOptLabel}
+              <input type="text" name="gateway" data-infra-gateway disabled={!nodes.length} placeholder="103.x.x.1" />
+            </label>
+          </div>
+          <div class="infra-config-row">
+            <label>
+              {m.vlanOptLabel}
+              <input type="number" name="vlan_tag" min="1" max="4094" disabled={!nodes.length} placeholder="1–4094" />
+            </label>
+            <label>
+              {m.rateLimitLabel}
+              <input type="number" name="rate_limit_mb" min="1" max="10000" step="0.5" disabled={!nodes.length} placeholder="125 (~1 Gbps)" />
+            </label>
+          </div>
+          <div class="infra-config-row">
+            <label>
+              {m.sshUserLabel}
+              <input type="text" name="ssh_username" data-infra-ssh-user disabled={!nodes.length} value={defaultService?.ssh_username || 'root'} placeholder="root" />
+            </label>
+            <label>
+              {m.ciPassLabel}
+              <input type="password" name="cipassword" autocomplete="new-password" disabled={!nodes.length} placeholder={m.ciPassPlaceholder} />
+            </label>
+          </div>
+          <div class="infra-config-row">
+            <label class="infra-check">
+              <input type="checkbox" name="start_after_create" value="1" checked disabled={!nodes.length} />
+              <span>{m.startAfterClone}</span>
+            </label>
+            <small class="panel-form-hint">{m.startAfterCloneHint}</small>
+          </div>
+          <div class="infra-ssh-state">
+            <Icon name="info" />
+            <span data-infra-ssh-note>
+              {defaultService
+                ? (defaultService.ssh_public_key ? m.sshNoteHasKey : m.sshNoteNoKey)
+                : m.sshNoteDefault}
+            </span>
+          </div>
+          <div class="infra-vmid-state">
+            <span>{m.nextVmidSuggest}</span>
+            <strong>{infraCluster?.nextVmid ? `VMID #${infraCluster.nextVmid}` : m.waitingClusterSync}</strong>
+          </div>
+        </div>
+        <div class="infra-workflow-foot">
+          <button
+            class="infra-button primary"
+            type="submit"
+            disabled={!canProvision}
+            title={!canProvision ? m.cloneDisabledTitle : undefined}
+          >
+            {m.cloneSubmitBtn} <Icon name="arrow-right" />
+          </button>
+          <small>{m.cloneFootNote}</small>
+        </div>
+      </form>
+    </aside>
+  </div>
+
+  <section class="infra-card infra-cluster">
+    <div class="infra-card-head">
+      <div><span class="infra-kicker">{m.clusterKicker}</span><h2>{m.clusterTitle}</h2></div>
+      <span class="infra-muted">
+        {nodes.length
+          ? `Node ${selectedNode} · ${nodes.filter((n) => n.status === 'online').length}/${nodes.length} online`
+          : infraCluster?.error
+            ? m.clusterError
+            : m.clusterNotSynced}
+      </span>
+    </div>
+    {infraCluster?.error ? (
+      <div class="infra-cluster-empty"><Icon name="info" /><p>{infraCluster.error}</p></div>
+    ) : nodes.length ? (
+      <>
+        <div class="infra-node-grid">
+          {nodes.map((n) => (
+            <a href={`/admin/infrastructure/?node=${encodeURIComponent(n.node)}`} class:list={['infra-node-card', { active: n.node === selectedNode }]}>
+              <div class="infra-node-head">
+                <strong>{n.node}</strong>
+                <span class:list={['infra-node-badge', { online: n.status === 'online' }]}>{n.status}</span>
+              </div>
+              <div class="infra-node-metrics">
+                <span>CPU<b>{n.cpu !== undefined ? `${Math.round(n.cpu * 100)}%` : '—'} / {n.maxcpu ?? '—'}c</b></span>
+                <span>RAM<b>{n.mem !== undefined && n.maxmem ? `${Math.round((n.mem / n.maxmem) * 100)}%` : '—'}</b></span>
+                <span>Uptime<b>{formatUptime(n.uptime)}</b></span>
+              </div>
+            </a>
+          ))}
+        </div>
+        <div class="infra-cluster-split">
+          <div class="infra-cluster-col">
+            <h3>{m.storageBridgeHead} ({selectedNode})</h3>
+            <div class="infra-res-list">
+              {storages.map((st) => (
+                <div class="infra-res-item">
+                  <div>
+                    <strong>{st.storage} ({st.type})</strong>
+                    <small>{st.content || 'storage'}</small>
+                  </div>
+                  <span class="infra-res-meta">{formatGiB(st.avail)} {m.availUnit} / {formatGiB(st.total)}</span>
+                </div>
+              ))}
+              {bridges.map((br) => (
+                <div class="infra-res-item">
+                  <div>
+                    <strong>{br.iface} ({br.type})</strong>
+                    <small>{br.cidr || br.comments || m.bridgeFallbackDesc}</small>
+                  </div>
+                  <span class="infra-res-meta">{br.active ? 'active' : 'inactive'}</span>
+                </div>
+              ))}
+              {!storages.length && !bridges.length && <p class="infra-muted">{m.noStorageBridge}</p>}
+            </div>
+          </div>
+          <div class="infra-cluster-col">
+            <h3>{m.recentTasksHead} ({selectedNode})</h3>
+            <div class="infra-res-list">
+              {tasks.length ? tasks.map((t) => (
+                <div class="infra-res-item">
+                  <div>
+                    <strong>{t.type}{t.id ? ` · VM ${t.id}` : ''}</strong>
+                    <small>{t.user} · {timeShort(t.starttime)}</small>
+                  </div>
+                  <span class:list={['infra-res-meta', { err: t.status && t.status !== 'OK' }]}>{t.status || m.taskRunning}</span>
+                </div>
+              )) : <p class="infra-muted">{m.noTasksNote}</p>}
+            </div>
+          </div>
+        </div>
+      </>
+    ) : (
+      <div class="infra-cluster-empty"><Icon name="info" /><p>{m.clusterEmptyNote}</p></div>
+    )}
+  </section>
+
+  <section id="nat-panel-config" class="ws-card infra-pool-section">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.natTitle}</h2>
+        <p>{m.natSubtitle}</p>
+      </div>
+      <span class:list={['ws-status', { 'is-ok': infraNetwork.networkMode === 'nat' }]}>
+        {infraNetwork.networkMode === 'nat' ? m.natBadgeNat : m.natBadgeDedicated}
+      </span>
+    </div>
+    {natSaved && (
+      <div class="infra-banner is-ok" role="status">
+        <Icon name="check" />
+        <p>{m.natSavedBanner}</p>
+      </div>
+    )}
+    <form class="infra-ip-add-form" action="/admin/infrastructure/" method="post">
+      <input type="hidden" name="intent" value="save-infra-network" />
+      <div class="infra-ip-form-grid">
+        <label>
+          {m.natModeLabel}
+          <select name="network_mode">
+            <option value="nat" selected={infraNetwork.networkMode === 'nat'}>{m.natModeNat}</option>
+            <option value="dedicated" selected={infraNetwork.networkMode === 'dedicated'}>{m.natModeDedicated}</option>
+          </select>
+        </label>
+        <label>
+          {m.natHostLabel}
+          <input type="text" name="nat_public_host" value={infraNetwork.natPublicHost} placeholder={m.natHostPlaceholder} />
+        </label>
+        <label>
+          {m.natSshBaseLabel}
+          <input type="number" name="nat_ssh_port_base" min="1" max="65535" value={infraNetwork.natSshPortBase} />
+        </label>
+        <label>
+          {m.natPortsPerVpsLabel}
+          <input type="number" name="nat_ports_per_vps" min="1" max="1000" value={infraNetwork.natPortsPerVps} />
+        </label>
+        <label style="grid-column: span 2;">
+          {m.panelUrlLabel}
+          <input type="url" name="server_panel_url" value={infraNetwork.serverPanelUrl} placeholder="https://panel.example.com" />
+        </label>
+        <label style="grid-column: span 2;">
+          {m.natPortNoteLabel}
+          <input type="text" name="nat_port_note" maxlength="300" value={infraNetwork.natPortNote} placeholder={m.natPortNotePlaceholder} />
+        </label>
+      </div>
+      <div style="margin-top:12px;">
+        <button class="ws-primary" type="submit">{m.natSaveBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="ip-pool" class="ws-card infra-pool-section">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.ipamTitle}</h2>
+        <p>{m.ipamSubtitle}</p>
+      </div>
+      <div class="infra-head-actions">
+        <a class="infra-button" href="/api/admin/export?type=ip-pool"><Icon name="export" /> {m.exportCsvBtn}</a>
+      </div>
+    </div>
+
+    <div class="infra-ip-kpis">
+      <div class="infra-ip-kpi"><span>{m.kpiTotalIp}</span><strong>{ipPool.length}</strong></div>
+      <div class="infra-ip-kpi is-ok"><span>{m.kpiAvailIp}</span><strong>{availableIps.length}</strong></div>
+      <div class="infra-ip-kpi is-busy"><span>{m.kpiAssignedIp}</span><strong>{assignedIpCount}</strong></div>
+      <div class="infra-ip-kpi is-warn"><span>{m.kpiReservedIp}</span><strong>{reservedIpCount}</strong></div>
+    </div>
+
+    <form class="infra-ip-add-form" action="/admin/infrastructure/" method="post">
+      <input type="hidden" name="intent" value="add-ip-pool" />
+      <div class="infra-ip-form-grid">
+        <label>
+          {m.ipInputLabel}
+          <input name="ip_input" required placeholder={m.ipInputPlaceholder} />
+        </label>
+        <label>
+          {m.cidrLabel}
+          <input name="cidr_prefix" type="number" min="8" max="128" value="24" required />
+        </label>
+        <label>
+          {m.gatewayLabel}
+          <input name="gateway" placeholder="103.150.20.1" />
+        </label>
+        <label>
+          {m.locLabel}
+          <select name="location">
+            <option value="">{m.allLocationsOption}</option>
+            {locations.map((loc) => <option value={loc}>{loc}</option>)}
+          </select>
+        </label>
+        <label>
+          {m.prefNodeLabel}
+          <input name="node" maxlength="64" placeholder="pve-sg1" />
+        </label>
+        <label>
+          {m.bridgeFieldLabel}
+          <input name="bridge" maxlength="32" value="vmbr0" placeholder="vmbr0" />
+        </label>
+        <label>
+          {m.initStatusLabel}
+          <select name="status">
+            <option value="available">{m.statusAvailOption}</option>
+            <option value="reserved">{m.statusReservedOption}</option>
+          </select>
+        </label>
+        <label>
+          {m.notesLabel}
+          <input name="notes" maxlength="160" placeholder={m.notesPlaceholder} />
+        </label>
+      </div>
+      <div class="infra-ip-form-foot">
+        <small>{m.ipHelpPrefix} <code>A.B.C.10-25</code> {m.ipHelpMid} <code>A.B.C.10-A.B.C.25</code> {m.ipHelpSuffix}</small>
+        <button class="infra-button primary" type="submit">{m.addIpBtn}</button>
+      </div>
+    </form>
+
+    <div class="infra-ip-toolbar">
+      <div class="client-filter-tabs" role="group" aria-label={m.ipFilterAria}>
+        <button type="button" class="active" data-ip-filter="all">{m.ipFilterAll} ({ipPool.length})</button>
+        <button type="button" data-ip-filter="available">{m.ipFilterAvail} ({availableIps.length})</button>
+        <button type="button" data-ip-filter="assigned">{m.ipFilterAssigned} ({assignedIpCount})</button>
+        <button type="button" data-ip-filter="reserved">{m.ipFilterReserved} ({reservedIpCount})</button>
+      </div>
+      <input type="search" class="infra-ip-search" data-ip-filter-q placeholder={m.ipSearchPlaceholder} aria-label={m.ipSearchAria} />
+    </div>
+
+    {ipPool.length > 0 ? (
+      <div class="ws-table-wrap infra-ip-table-wrap">
+        <table class="ws-table infra-ip-table">
+          <thead>
+            <tr>
+              <th>{m.colIpAddr}</th>
+              <th>{m.colGwBridge}</th>
+              <th>{m.colNodeLoc}</th>
+              <th>{m.colStatus}</th>
+              <th>{m.colAssignedSrv}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ipPool.map((row) => (
+              <tr
+                data-ip-row
+                data-ip-status={row.status}
+                data-ip-search={`${row.ip_address}/${row.cidr_prefix} ${row.gateway} ${row.node} ${row.location} ${row.bridge} ${row.notes} ${row.service_hostname ?? ''} ${row.service_email ?? ''} ${row.service_name ?? ''}`.toLowerCase()}
+              >
+                <th scope="row">
+                  <code>{row.ip_address}/{row.cidr_prefix}</code>
+                  {row.notes && <small class="admin-subline">{row.notes}</small>}
+                </th>
+                <td data-label={m.colGwBridge}>
+                  <span>{row.gateway || '—'}</span>
+                  <small class="admin-subline">Bridge: {row.bridge || 'vmbr0'}</small>
+                </td>
+                <td data-label={m.colNodeLoc}>
+                  <span>{row.location || m.sharedLocation}</span>
+                  {row.node && <small class="admin-subline">Node: {row.node}</small>}
+                </td>
+                <td data-label={m.colStatus}>
+                  <span class:list={['ws-status', row.status === 'available' ? 'is-ok' : '']}>
+                    {row.status === 'available' ? m.ipStatAvail : row.status === 'assigned' ? m.ipStatAssigned : m.ipStatReserved}
+                  </span>
+                </td>
+                <td data-label={m.colAssignedSrv}>
+                  {row.status === 'assigned' && row.service_id ? (
+                    <a href={`/admin/services/?q=${encodeURIComponent(row.ip_address)}`}>
+                      <strong>{row.service_hostname || row.service_name || row.service_id.slice(0, 8)}</strong>
+                      {row.service_email && <small class="admin-subline">{row.service_email}</small>}
+                    </a>
+                  ) : (
+                    <span class="infra-muted">—</span>
+                  )}
+                </td>
+                <td data-label={m.colActions}>
+                  <div class="infra-row-actions">
+                    {row.status === 'assigned' ? (
+                      <form action="/admin/infrastructure/" method="post">
+                        <input type="hidden" name="intent" value="update-ip-pool" />
+                        <input type="hidden" name="ip_id" value={row.id} />
+                        <input type="hidden" name="status" value="available" />
+                        <button type="submit" class="ws-secondary">{m.reclaimIpBtn}</button>
+                      </form>
+                    ) : (
+                      <>
+                        <form action="/admin/infrastructure/" method="post">
+                          <input type="hidden" name="intent" value="update-ip-pool" />
+                          <input type="hidden" name="ip_id" value={row.id} />
+                          <input type="hidden" name="status" value={row.status === 'available' ? 'reserved' : 'available'} />
+                          <button type="submit" class="ws-secondary">
+                            {row.status === 'available' ? m.reserveIpBtn : m.releaseIpBtn}
+                          </button>
+                        </form>
+                        <form
+                          action="/admin/infrastructure/"
+                          method="post"
+                          data-confirm={`${m.deleteIpConfirmPrefix} ${row.ip_address}/${row.cidr_prefix} ${m.deleteIpConfirmSuffix}`}
+                          data-confirm-title={m.deleteIpTitle}
+                          data-confirm-label={m.deleteIpLabel}
+                        >
+                          <input type="hidden" name="intent" value="delete-ip-pool" />
+                          <input type="hidden" name="ip_id" value={row.id} />
+                          <button type="submit" class="ws-secondary is-danger">{m.deleteBtn}</button>
+                        </form>
+                      </>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p class="infra-muted" data-ip-empty-filter hidden style="padding: 14px 4px;">{m.ipEmptyFilter}</p>
+      </div>
+    ) : (
+      <div class="infra-cluster-empty"><Icon name="info" /><p>{m.ipEmptyAll}</p></div>
+    )}
+  </section>
+
+  <section id="infra-nodes" class="ws-card infra-nodes-section">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.nodesTitle} ({infraNodes.length})</h2>
+        <p>{m.nodesSubtitle}</p>
+      </div>
+      <span class="ws-count">{infraNodes.filter((n) => n.enabled === 1).length} {m.nodesEnabledUnit}</span>
+    </div>
+
+    {infraNodes.length > 0 && (
+      <div class="infra-node-grid">
+        {infraNodes.map((node) => {
+          const nodeServices = vpsServices.filter((s) => s.status !== 'terminated' && (s.infra_node_id === node.id || s.proxmox_node === node.name || (node.default_node && s.proxmox_node === node.default_node)));
+          const usedCores = nodeServices.reduce((sum, s) => sum + (parseCores(s.cpu) ?? 0), 0);
+          const usedRamGb = Number((nodeServices.reduce((sum, s) => sum + (parseMemoryMb(s.ram) ?? 0), 0) / 1024).toFixed(1));
+          const natStats = getInfraNodeNatStats(node);
+          return (
+            <article class:list={['infra-node-card', { 'is-disabled': node.enabled !== 1 }]}>
+              <div class="infra-node-card-head">
+                <div>
+                  <span class="client-kicker">{node.driver.toUpperCase()} · {node.location || m.defaultLabel}</span>
+                  <h3>{node.name}</h3>
+                </div>
+                <span class:list={['ws-status', node.enabled === 1 ? 'is-ok' : '']}>{node.enabled === 1 ? m.nodeActive : m.nodeDisabled}</span>
+              </div>
+              <div class="infra-node-meta">
+                <div><span>Endpoint</span><strong>{node.endpoint}</strong></div>
+                <div><span>Default Node</span><strong>{node.default_node || node.name}</strong></div>
+                <div><span>{m.nodeRawRes}</span><strong>{node.cpu_cores} vCPU · {node.ram_gb} GB RAM · {node.disk_gb} GB</strong></div>
+                <div><span>{m.nodeAllocated}</span><strong>{nodeServices.length} VPS · {usedCores}/{node.cpu_cores} vCPU · {usedRamGb}/{node.ram_gb} GB RAM</strong></div>
+                {node.nat_enabled === 1 && (
+                  <>
+                    <div><span>NAT Public</span><strong>{node.nat_public_host || infraNetwork.natPublicHost || '—'} · Ports {node.nat_port_start}-{node.nat_port_end}</strong></div>
+                    <div><span>{lang === 'en' ? 'NAT Slots' : 'NAT Slots'}</span><strong>{natStats.usedSlots}/{natStats.totalSlots} ({natStats.freeSlots} {lang === 'en' ? 'free' : 'trống'} · {node.nat_ports_per_vps} {lang === 'en' ? 'ports/VPS' : 'port/VPS'} · {node.nat_internal_cidr})</strong></div>
+                  </>
+                )}
+              </div>
+              <div class="infra-row-actions">
+                <button
+                  type="button"
+                  class="ws-secondary"
+                  data-edit-node
+                  data-node-id={node.id}
+                  data-node-name={node.name}
+                  data-node-driver={node.driver}
+                  data-node-endpoint={node.endpoint}
+                  data-node-default={node.default_node}
+                  data-node-location={node.location}
+                  data-node-cpu={node.cpu_cores}
+                  data-node-ram={node.ram_gb}
+                  data-node-disk={node.disk_gb}
+                  data-node-nat-enabled={node.nat_enabled === 1 ? '1' : '0'}
+                  data-node-nat-host={node.nat_public_host}
+                  data-node-nat-start={node.nat_port_start}
+                  data-node-nat-end={node.nat_port_end}
+                  data-node-nat-step={node.nat_ports_per_vps}
+                  data-node-nat-cidr={node.nat_internal_cidr}
+                  data-node-enabled={node.enabled === 1 ? '1' : '0'}
+                >
+                  {m.editBtn}
+                </button>
+                <form action="/admin/infrastructure/" method="post">
+                  <input type="hidden" name="intent" value="toggle-infra-node" />
+                  <input type="hidden" name="node_id" value={node.id} />
+                  <button type="submit" class="ws-secondary">{node.enabled === 1 ? m.disableNodeBtn : m.enableNodeBtn}</button>
+                </form>
+                <form
+                  action="/admin/infrastructure/"
+                  method="post"
+                  data-confirm={`${m.deleteNodeConfirmPrefix} "${node.name}" ${m.deleteNodeConfirmSuffix}`}
+                  data-confirm-title={m.deleteNodeTitle}
+                  data-confirm-label={m.deleteNodeLabel}
+                >
+                  <input type="hidden" name="intent" value="delete-infra-node" />
+                  <input type="hidden" name="node_id" value={node.id} />
+                  <button type="submit" class="ws-secondary is-danger">{m.deleteBtn}</button>
+                </form>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    )}
+
+    <details class="infra-setup" data-node-form-details open={infraNodes.length === 0}>
+      <summary data-node-form-summary>{m.nodeFormSummary}</summary>
+      <form class="infra-node-form" action="/admin/infrastructure/" method="post" data-node-form>
+        <input type="hidden" name="intent" value="save-infra-node" />
+        <input type="hidden" name="enabled_present" value="1" />
+        <input type="hidden" name="node_id" value="" data-node-field="node_id" />
+        <div class="infra-ip-form-grid">
+          <label>
+            {m.nodeNameLabel}
+            <input name="name" required maxlength="64" placeholder="pve-sg1" data-node-field="name" />
+          </label>
+          <label>
+            {m.nodeDriverLabel}
+            <select name="driver" data-node-field="driver">
+              <option value="proxmox">Proxmox VE (KVM)</option>
+              <option value="docker">Docker Host</option>
+            </select>
+          </label>
+          <label>
+            {m.nodeEndpointLabel}
+            <input name="endpoint" required maxlength="255" placeholder="https://pve-sg1.micahost.vn:8006" data-node-field="endpoint" />
+          </label>
+          <label>
+            {m.nodeTokenLabel}
+            <input name="auth_token" type="password" autocomplete="off" placeholder="user@pve!token=secret" />
+          </label>
+          <label>
+            {m.nodeDefaultIdLabel}
+            <input name="default_node" maxlength="64" placeholder="pve-sg1" data-node-field="default_node" />
+          </label>
+          <label>
+            {m.locLabel}
+            <select name="location" data-node-field="location">
+              <option value="">{m.selectLocOption}</option>
+              {locations.map((loc) => <option value={loc}>{loc}</option>)}
+            </select>
+          </label>
+          <label>
+            {m.nodeCpuLabel}
+            <input name="cpu_cores" type="number" min="1" max="1024" value="16" required data-node-field="cpu_cores" />
+          </label>
+          <label>
+            {m.nodeRamLabel}
+            <input name="ram_gb" type="number" min="1" max="4096" value="64" required data-node-field="ram_gb" />
+          </label>
+          <label>
+            {m.nodeDiskLabel}
+            <input name="disk_gb" type="number" min="10" max="500000" value="1000" required data-node-field="disk_gb" />
+          </label>
+          <label class="infra-check" style="grid-column: 1 / -1; margin-top: 6px;">
+            <input type="checkbox" name="nat_enabled" value="1" data-node-field="nat_enabled" />
+            <span>{lang === 'en' ? 'Enable dedicated NAT Port Pool for this Node (Home NAT sharing)' : 'Bật chia NAT Port Pool riêng cho Node này (Bán NAT tại nhà)'}</span>
+          </label>
+          <label>
+            {lang === 'en' ? 'Node Public NAT IP / DDNS' : 'IP / DDNS Public NAT của Node'}
+            <input name="nat_public_host" maxlength="253" placeholder="node1.home-nat.vn" data-node-field="nat_public_host" />
+          </label>
+          <label>
+            {lang === 'en' ? 'NAT Port Start' : 'Port NAT bắt đầu'}
+            <input name="nat_port_start" type="number" min="1024" max="65000" value="20000" data-node-field="nat_port_start" />
+          </label>
+          <label>
+            {lang === 'en' ? 'NAT Port End' : 'Port NAT kết thúc'}
+            <input name="nat_port_end" type="number" min="1025" max="65535" value="29999" data-node-field="nat_port_end" />
+          </label>
+          <label>
+            {lang === 'en' ? 'Ports per VPS (1 SSH + N-1 App)' : 'Số port cấp mỗi VPS (1 SSH + N-1 App)'}
+            <input name="nat_ports_per_vps" type="number" min="2" max="1000" value="20" data-node-field="nat_ports_per_vps" />
+          </label>
+          <label>
+            {lang === 'en' ? 'Internal LAN CIDR' : 'Dải LAN nội bộ (CIDR)'}
+            <input name="nat_internal_cidr" maxlength="32" value="10.10.0.0/24" placeholder="10.10.0.0/24" data-node-field="nat_internal_cidr" />
+          </label>
+        </div>
+        <div class="infra-ip-form-foot">
+          <label class="infra-check">
+            <input type="checkbox" name="enabled" value="1" checked data-node-field="enabled" />
+            <span>{m.nodeEnableNewCheck}</span>
+          </label>
+          <div class="infra-row-actions">
+            <button type="button" class="ws-secondary" data-node-form-reset hidden>{m.cancelEditBtn}</button>
+            <button type="submit" class="infra-button primary">{m.saveNodeBtn}</button>
+          </div>
+        </div>
+      </form>
+    </details>
+
+    {infraNodes.some((n) => n.enabled === 1 && n.nat_enabled === 1) && vpsServices.filter((s) => s.status !== 'terminated').length > 0 && (
+      <form class="infra-node-form" action="/admin/infrastructure/#infra-nodes" method="post" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);">
+        <input type="hidden" name="intent" value="assign-nat-node" />
+        <span class="client-kicker">{lang === 'en' ? 'Manual NAT Node & Port Allocation' : 'Cấp phát & Chia Node NAT thủ công'}</span>
+        <div class="infra-ip-form-grid" style="margin-top: 8px;">
+          <label>
+            {lang === 'en' ? 'VPS Service' : 'Dịch vụ VPS'}
+            <select name="service_id" required>
+              {vpsServices.filter((s) => s.status !== 'terminated').map((s) => (
+                <option value={s.id}>
+                  #{s.id.slice(0, 8).toUpperCase()} · {s.product_name} ({s.email}) {s.nat_port_start ? `[NAT :${s.ssh_port}, ${s.nat_port_start}-${s.nat_port_end}]` : (lang === 'en' ? '[No NAT]' : '[Chưa cấp NAT]')}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {lang === 'en' ? 'Target NAT Node' : 'Node NAT đích'}
+            <select name="node_id">
+              <option value="">{lang === 'en' ? 'Auto-select NAT Node with most free slots' : 'Tự động chọn Node NAT còn nhiều slot trống nhất'}</option>
+              {infraNodes.filter((n) => n.enabled === 1 && n.nat_enabled === 1).map((n) => {
+                const st = getInfraNodeNatStats(n);
+                return <option value={n.id}>{n.name} ({n.nat_public_host || 'default'} · {st.freeSlots}/{st.totalSlots} {lang === 'en' ? 'free slots' : 'slot trống'})</option>;
+              })}
+            </select>
+          </label>
+        </div>
+        <div class="infra-ip-form-foot">
+          <small style="color:var(--muted);">{lang === 'en' ? 'Automatically assigns internal LAN IP, 1 SSH port, and non-overlapping port-forward range on the selected Node.' : 'Hệ thống sẽ tự cấp IP LAN, 1 port SSH và dải port forward không trùng trên Node đã chọn.'}</small>
+          <button type="submit" class="ws-primary">{lang === 'en' ? 'Allocate NAT Node & Ports' : 'Cấp phát Node & Port NAT'}</button>
+        </div>
+      </form>
+    )}
+  </section>
+</div>
+
+<script>
+  const infraRoot = document.querySelector<HTMLElement>('.infra-page[data-infra-i18n]');
+  let infraI18n = {
+    sshNoteHasKey: 'Dịch vụ đã có SSH public key — sẽ tự nạp vào Cloud-Init.',
+    sshNoteNoKey: 'Dịch vụ chưa gắn SSH public key (vẫn có thể thêm sau trong Panel).',
+    nodeFormSummary: 'Thêm hoặc cập nhật Node hạ tầng',
+    nodeEditingPrefix: 'Đang sửa Node:',
+  };
+  try {
+    if (infraRoot?.dataset.infraI18n) infraI18n = { ...infraI18n, ...JSON.parse(infraRoot.dataset.infraI18n) };
+  } catch { /* fallback */ }
+
+  const nodeSelect = document.querySelector<HTMLSelectElement>('[data-infra-node-select]');
+  nodeSelect?.addEventListener('change', () => {
+    if (!nodeSelect.value) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('node', nodeSelect.value);
+    window.location.assign(url.toString());
+  });
+
+  const serviceSelect = document.querySelector<HTMLSelectElement>('[data-infra-service-select]');
+  const hostnameInput = document.querySelector<HTMLInputElement>('[data-infra-hostname]');
+  const coresInput = document.querySelector<HTMLInputElement>('[data-infra-cores]');
+  const memoryInput = document.querySelector<HTMLInputElement>('[data-infra-memory]');
+  const diskInput = document.querySelector<HTMLInputElement>('[data-infra-disk]');
+  const sshUserInput = document.querySelector<HTMLInputElement>('[data-infra-ssh-user]');
+  const sshNote = document.querySelector<HTMLElement>('[data-infra-ssh-note]');
+
+  serviceSelect?.addEventListener('change', () => {
+    const opt = serviceSelect.selectedOptions[0];
+    if (!opt) return;
+    if (hostnameInput && opt.dataset.hostname) hostnameInput.value = opt.dataset.hostname;
+    if (coresInput) coresInput.value = opt.dataset.cores ?? '';
+    if (memoryInput) memoryInput.value = opt.dataset.memory ?? '';
+    if (diskInput) diskInput.value = opt.dataset.disk ?? '';
+    if (sshUserInput && opt.dataset.sshUser) sshUserInput.value = opt.dataset.sshUser;
+    if (sshNote) {
+      sshNote.textContent = opt.dataset.hasKey === '1'
+        ? infraI18n.sshNoteHasKey
+        : infraI18n.sshNoteNoKey;
+    }
+  });
+
+  const ipPoolSelect = document.querySelector<HTMLSelectElement>('[data-infra-ip-select]');
+  const ipCidrInput = document.querySelector<HTMLInputElement>('[data-infra-ip-cidr]');
+  const gatewayInput = document.querySelector<HTMLInputElement>('[data-infra-gateway]');
+  const bridgeSelect = document.querySelector<HTMLSelectElement>('[data-infra-bridge]');
+  ipPoolSelect?.addEventListener('change', () => {
+    const opt = ipPoolSelect.selectedOptions[0];
+    if (!opt || !opt.value) return;
+    if (ipCidrInput && opt.dataset.ipCidr) ipCidrInput.value = opt.dataset.ipCidr;
+    if (gatewayInput) gatewayInput.value = opt.dataset.gateway ?? '';
+    if (bridgeSelect && opt.dataset.bridge) {
+      const hasBridge = Array.from(bridgeSelect.options).some((item) => item.value === opt.dataset.bridge);
+      if (hasBridge) {
+        bridgeSelect.value = opt.dataset.bridge;
+        bridgeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+  });
+
+  let currentIpStatusFilter = 'all';
+  const ipFilterButtons = document.querySelectorAll<HTMLButtonElement>('[data-ip-filter]');
+  const ipFilterSearch = document.querySelector<HTMLInputElement>('[data-ip-filter-q]');
+  const ipRows = document.querySelectorAll<HTMLTableRowElement>('[data-ip-row]');
+  const ipEmptyFilter = document.querySelector<HTMLElement>('[data-ip-empty-filter]');
+  const applyIpFilter = () => {
+    const q = (ipFilterSearch?.value ?? '').trim().toLowerCase();
+    let visibleCount = 0;
+    ipRows.forEach((row) => {
+      const statusOk = currentIpStatusFilter === 'all' || row.dataset.ipStatus === currentIpStatusFilter;
+      const queryOk = !q || (row.dataset.ipSearch ?? '').includes(q);
+      const show = statusOk && queryOk;
+      row.hidden = !show;
+      if (show) visibleCount += 1;
+    });
+    if (ipEmptyFilter) ipEmptyFilter.hidden = visibleCount > 0 || ipRows.length === 0;
+  };
+  ipFilterButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentIpStatusFilter = btn.dataset.ipFilter || 'all';
+      ipFilterButtons.forEach((item) => item.classList.toggle('active', item === btn));
+      applyIpFilter();
+    });
+  });
+  ipFilterSearch?.addEventListener('input', applyIpFilter);
+
+  const nodeFormDetails = document.querySelector<HTMLDetailsElement>('[data-node-form-details]');
+  const nodeFormSummary = document.querySelector<HTMLElement>('[data-node-form-summary]');
+  const nodeForm = document.querySelector<HTMLFormElement>('[data-node-form]');
+  const nodeFormReset = document.querySelector<HTMLButtonElement>('[data-node-form-reset]');
+  const resetNodeForm = () => {
+    if (!nodeForm) return;
+    nodeForm.reset();
+    const idField = nodeForm.querySelector<HTMLInputElement>('[data-node-field="node_id"]');
+    if (idField) idField.value = '';
+    if (nodeFormSummary) nodeFormSummary.textContent = infraI18n.nodeFormSummary;
+    if (nodeFormReset) nodeFormReset.hidden = true;
+    nodeForm.querySelectorAll<HTMLSelectElement>('select').forEach((sel) => sel.dispatchEvent(new Event('change', { bubbles: true })));
+  };
+  nodeFormReset?.addEventListener('click', resetNodeForm);
+  document.querySelectorAll<HTMLButtonElement>('[data-edit-node]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!nodeForm) return;
+      const setVal = (field: string, value: string) => {
+        const el = nodeForm.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-node-field="${field}"]`);
+        if (!el) return;
+        if (el instanceof HTMLInputElement && el.type === 'checkbox') {
+          el.checked = value === '1';
+        } else {
+          el.value = value;
+          if (el instanceof HTMLSelectElement) el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      };
+      setVal('node_id', btn.dataset.nodeId ?? '');
+      setVal('name', btn.dataset.nodeName ?? '');
+      setVal('driver', btn.dataset.nodeDriver ?? 'proxmox');
+      setVal('endpoint', btn.dataset.nodeEndpoint ?? '');
+      setVal('default_node', btn.dataset.nodeDefault ?? '');
+      setVal('location', btn.dataset.nodeLocation ?? '');
+      setVal('cpu_cores', btn.dataset.nodeCpu ?? '16');
+      setVal('ram_gb', btn.dataset.nodeRam ?? '64');
+      setVal('disk_gb', btn.dataset.nodeDisk ?? '1000');
+      setVal('nat_enabled', btn.dataset.nodeNatEnabled ?? '0');
+      setVal('nat_public_host', btn.dataset.nodeNatHost ?? '');
+      setVal('nat_port_start', btn.dataset.nodeNatStart ?? '20000');
+      setVal('nat_port_end', btn.dataset.nodeNatEnd ?? '29999');
+      setVal('nat_ports_per_vps', btn.dataset.nodeNatStep ?? '20');
+      setVal('nat_internal_cidr', btn.dataset.nodeNatCidr ?? '10.10.0.0/24');
+      setVal('enabled', btn.dataset.nodeEnabled ?? '1');
+      if (nodeFormDetails) nodeFormDetails.open = true;
+      if (nodeFormSummary) nodeFormSummary.textContent = `${infraI18n.nodeEditingPrefix} ${btn.dataset.nodeName ?? ''}`;
+      if (nodeFormReset) nodeFormReset.hidden = false;
+      nodeFormDetails?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
+</script>

@@ -1,0 +1,116 @@
+---
+import '../styles/global.css';
+import Icon from './Icon.astro';
+import LangToggle from './LangToggle.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+export interface LegalSection {
+  title: string;
+  paragraphs: string[];
+  bullets?: string[];
+}
+
+interface Props {
+  title: string;
+  description: string;
+  eyebrow: string;
+  heading: string;
+  updated: string;
+  lead: string;
+  sections: LegalSection[];
+}
+
+const { title, description, eyebrow, heading, updated, lead, sections } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang);
+const account = Astro.locals.account;
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content={description} />
+  <title>{title}</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">{m.common.skipToMain}</a>
+  <header class="product-header"><div class="container product-header-inner">
+    <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+    <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/">Hosting</a><a href="/vps/">Cloud VPS</a><a href="/game-server/">Game Server</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={account?.role === 'admin' ? '/admin/' : '/customer/'}>{account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
+  </div></header>
+
+  <main id="main" class="legal-main">
+    <article class="container legal-wrap">
+      <header class="legal-head">
+        <a href="/" class="breadcrumb">{m.common.home}</a>
+        <p class="eyebrow">{eyebrow}</p>
+        <h1>{heading}</h1>
+        <p class="legal-lead">{lead}</p>
+        <small class="legal-updated">{updated}</small>
+      </header>
+
+      <div class="legal-sections">
+        {sections.map((sec) => (
+          <section class="legal-card">
+            <h2>{sec.title}</h2>
+            {sec.paragraphs.map((p) => <p>{p}</p>)}
+            {sec.bullets && sec.bullets.length > 0 && (
+              <ul>
+                {sec.bullets.map((b) => <li>{b}</li>)}
+              </ul>
+            )}
+          </section>
+        ))}
+      </div>
+
+      <nav class="legal-related" aria-label={lang === 'en' ? 'Policy pages' : 'Các trang chính sách'}>
+        <a href="/terms/">{lang === 'en' ? 'Terms of Service' : 'Điều khoản dịch vụ'}</a>
+        <a href="/privacy/">{lang === 'en' ? 'Privacy Policy' : 'Chính sách bảo mật'}</a>
+        <a href="/refund/">{lang === 'en' ? 'Refund Policy' : 'Chính sách hoàn tiền'}</a>
+        <a href="/sla/">SLA</a>
+        <a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a>
+      </nav>
+    </article>
+  </main>
+
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{m.common.brandTagline}</p></div><div class="footer-links"><a href="/#services">{m.common.services}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/privacy/">{lang === 'en' ? 'Privacy' : 'Bảo mật'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/sla/">SLA</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
+
+  <style>
+    .legal-main { padding: 40px 0 76px; min-height: 70vh; }
+    .legal-wrap { max-width: 820px; display: grid; gap: 24px; }
+    .legal-head { display: grid; gap: 10px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+    .legal-head h1 { margin: 0; font-size: clamp(26px, 4vw, 38px); }
+    .legal-lead { margin: 0; color: var(--muted); font-size: 15.5px; line-height: 1.6; }
+    .legal-updated { color: var(--dim); font-size: 12.5px; }
+    .legal-sections { display: grid; gap: 16px; }
+    .legal-card { padding: 20px 22px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; gap: 10px; }
+    .legal-card h2 { margin: 0; font-size: 18px; color: var(--ink); }
+    .legal-card p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.65; }
+    .legal-card ul { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 6px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .legal-related { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 8px; }
+    .legal-related a { padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
+    .legal-related a:hover { color: var(--ink); border-color: var(--brand); }
+  </style>
+
+  <script>
+    const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
+    const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
+    const label = menuButton?.querySelector<HTMLElement>('[data-product-menu-label]');
+    const setMenuOpen = (open: boolean) => {
+      if (!menuButton || !menu) return;
+      menu.classList.toggle('is-open', open);
+      menuButton.setAttribute('aria-expanded', String(open));
+      const text = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
+      if (text) {
+        menuButton.setAttribute('aria-label', text);
+        if (label) label.textContent = text;
+      }
+    };
+    menuButton?.addEventListener('click', () => setMenuOpen(menuButton.getAttribute('aria-expanded') !== 'true'));
+    menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
+  </script>
+</body>
+</html>

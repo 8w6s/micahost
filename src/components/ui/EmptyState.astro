@@ -1,0 +1,41 @@
+---
+import '../../styles/ui-components.css';
+import Icon from '../Icon.astro';
+import Button from './Button.astro';
+import type { IconName } from '../../lib/ui';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Props {
+  icon?: IconName;
+  title: string;
+  description: string;
+  actionLabel?: string;
+  actionHref?: string;
+  className?: string;
+  iconClassName?: string;
+  actionsClassName?: string;
+}
+
+const {
+  icon = 'box',
+  title,
+  description,
+  actionLabel,
+  actionHref,
+  className = 'mica-ui-empty',
+  iconClassName = 'mica-ui-empty-icon',
+  actionsClassName = 'mica-ui-empty-actions',
+} = Astro.props;
+const hasActions = Astro.slots.has('actions');
+const lang = resolveLang(Astro.cookies, Astro.url);
+const es = getMessages(lang).ui.emptyState;
+---
+
+<div class={className}>
+  <span class={iconClassName}><Icon name={icon} /></span>
+  <h3>{title}</h3>
+  <p>{description}</p>
+  {hasActions && <div class={actionsClassName}><slot name="actions" /></div>}
+  {actionLabel && actionHref && <Button href={actionHref} variant="secondary">{actionLabel}</Button>}
+  {actionLabel && !actionHref && <Button variant="secondary" disabled aria-label={actionLabel} title={es.unwiredTitle}>{actionLabel}</Button>}
+</div>

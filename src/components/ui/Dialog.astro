@@ -1,0 +1,29 @@
+---
+import '../../styles/ui-components.css';
+import Icon from '../Icon.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Props {
+  id: string;
+  title: string;
+  description?: string;
+}
+
+const { id, title, description } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const dlg = getMessages(lang).ui.dialog;
+---
+
+<dialog id={id} class="mica-ui-dialog">
+  <header>
+    <div><h2>{title}</h2>{description && <p>{description}</p>}</div>
+    <button type="button" data-ui-dialog-close aria-label={dlg.closeAria}><Icon name="close" /></button>
+  </header>
+  <div class="mica-ui-dialog-body"><slot /></div>
+</dialog>
+
+<script>
+  import { bindUiInteractions } from '../../lib/ui-client';
+
+  bindUiInteractions();
+</script>

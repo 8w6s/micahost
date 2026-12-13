@@ -1,0 +1,163 @@
+---
+import Icon from './Icon.astro';
+import type { ShopCoupon } from '../../server/shop';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props {
+  coupons: ShopCoupon[];
+  saved: boolean;
+  errorMessage?: string;
+}
+
+const { coupons, saved, errorMessage = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.coupons;
+const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const fmtMoney = (v: number) => new Intl.NumberFormat(intlLocale).format(v) + ' ₫';
+const fmtDate = (ts: number) => new Date(ts).toLocaleString(intlLocale, { timeZone: 'Asia/Ho_Chi_Minh' });
+const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
+  all: m.scopeAll,
+  hosting: m.scopeHosting,
+  vps: m.scopeVps,
+  game: m.scopeGame,
+};
+---
+<div class="gateway-admin-stack">
+  {saved && <p class="client-alert success" role="status">{m.savedMsg}</p>}
+  {errorMessage && <p class="client-alert error" role="alert">{errorMessage}</p>}
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="coupon" /> {m.formTitle}</h2>
+        <p>{m.formSubtitle}</p>
+      </div>
+    </div>
+    <form class="admin-settings-form" action="/admin/coupons/" method="post">
+      <input type="hidden" name="intent" value="save-coupon" />
+      <div class="gateway-grid-3">
+        <label>
+          {m.codeLabel}
+          <input name="code" minlength="3" maxlength="32" placeholder="MICA20" style="text-transform: uppercase" required />
+        </label>
+        <label>
+          {m.typeLabel}
+          <select name="discount_type">
+            <option value="percent">{m.typePercent}</option>
+            <option value="fixed">{m.typeFixed}</option>
+          </select>
+        </label>
+        <label>
+          {m.valueLabel}
+          <input name="discount_value" type="number" min="1" step="1" placeholder="20" required />
+        </label>
+      </div>
+      <div class="gateway-grid-3">
+        <label>
+          {m.maxDiscountLabel}
+          <input name="max_discount" type="number" min="0" step="1000" value="0" />
+        </label>
+        <label>
+          {m.minAmountLabel}
+          <input name="min_amount" type="number" min="0" step="1000" value="0" />
+        </label>
+        <label>
+          {m.appliesToLabel}
+          <select name="applies_to">
+            <option value="all">{m.scopeAll}</option>
+            <option value="vps">{m.onlyVps}</option>
+            <option value="hosting">{m.onlyHosting}</option>
+            <option value="game">{m.onlyGame}</option>
+          </select>
+        </label>
+      </div>
+      <div class="gateway-grid-3">
+        <label>
+          {m.maxUsesLabel}
+          <input name="max_uses" type="number" min="0" step="1" value="0" />
+        </label>
+        <label>
+          {m.expiresDaysLabel}
+          <input name="expires_days" type="number" min="1" max="3650" placeholder="30" />
+        </label>
+        <label>
+          {m.descLabel}
+          <input name="description" maxlength="160" placeholder={m.descPlaceholder} />
+        </label>
+      </div>
+      <label class="gateway-wallet-toggle">
+        <input type="checkbox" name="enabled" value="1" checked />
+        <span>{m.enableToggle}</span>
+      </label>
+      <div class="admin-modal-footer">
+        <button class="ws-primary" type="submit">{m.saveBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.listTitle} <span class="ws-count">{coupons.length}</span></h2>
+        <p>{m.listSubtitle}</p>
+      </div>
+    </div>
+    {coupons.length ? (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{m.colCode}</th>
+              <th>{m.colDiscount}</th>
+              <th>{m.colScope}</th>
+              <th>{m.colUses}</th>
+              <th>{m.colExpires}</th>
+              <th>{m.colStatus}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {coupons.map((item) => (
+              <tr>
+                <th scope="row">
+                  <strong>{item.code}</strong>
+                  {item.description && <small style="display:block;color:var(--dim);font-weight:400">{item.description}</small>}
+                </th>
+                <td>
+                  {item.discount_type === 'percent' ? `${m.discountPrefix} ${item.discount_value}%` : `${m.discountPrefix} ${fmtMoney(item.discount_value)}`}
+                  {item.max_discount > 0 && <small style="display:block;color:var(--dim)">{m.maxPrefix} {fmtMoney(item.max_discount)}</small>}
+                  {item.min_amount > 0 && <small style="display:block;color:var(--dim)">{m.minPrefix} {fmtMoney(item.min_amount)}</small>}
+                </td>
+                <td>{scopeLabel[item.applies_to]}</td>
+                <td>{item.used_count} / {item.max_uses > 0 ? item.max_uses : '∞'}</td>
+                <td>{item.expires_at ? fmtDate(item.expires_at) : m.unlimited}</td>
+                <td>
+                  <span class:list={['ws-status', item.enabled === 1 ? 'is-ok' : '']}>
+                    {item.enabled === 1 ? m.statusOn : m.statusOff}
+                  </span>
+                </td>
+                <td>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <form action="/admin/coupons/" method="post" style="margin:0">
+                      <input type="hidden" name="intent" value="toggle-coupon" />
+                      <input type="hidden" name="code" value={item.code} />
+                      <input type="hidden" name="enabled" value={item.enabled === 1 ? '0' : '1'} />
+                      <button class="ws-secondary" type="submit">{item.enabled === 1 ? m.btnDisable : m.btnEnable}</button>
+                    </form>
+                    <form action="/admin/coupons/" method="post" style="margin:0" data-confirm={`${m.deleteConfirmPrefix} ${item.code}?`} data-confirm-title={m.deleteTitle} data-confirm-label={m.deleteBtn}>
+                      <input type="hidden" name="intent" value="delete-coupon" />
+                      <input type="hidden" name="code" value={item.code} />
+                      <button class="ws-secondary" type="submit">{m.deleteBtn}</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <p class="service-detail-note">{m.empty}</p>
+    )}
+  </section>
+</div>

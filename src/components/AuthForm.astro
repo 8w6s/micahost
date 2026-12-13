@@ -1,20 +1,60 @@
 ---
+import PasswordInput from './ui/PasswordInput.astro';
+import Notice from './ui/Notice.astro';
+import LangToggle from './LangToggle.astro';
+import TurnstileWidget from './TurnstileWidget.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+import { getSecuritySettings } from '../../server/accounts';
+import { getOAuthProviders } from '../../server/oauth';
 import '../styles/global.css';
 
-interface Props { register?: boolean }
-const { register = false } = Astro.props;
-const title = register ? 'Tạo tài khoản' : 'Đăng nhập';
+interface Props { register?: boolean; mode?: 'forgot' | 'reset'; token?: string; emailDeliveryReady?: boolean }
+const { register = false, mode = 'login', token = '', emailDeliveryReady = true } = Astro.props;
+const oauth = getOAuthProviders();
+const showOAuth = (mode === 'login' || register) && (oauth.google || oauth.discord);
+const lang = resolveLang(Astro.cookies, Astro.url);
+const isEn = lang === 'en';
+const m = getMessages(lang);
+const t = m.auth;
+const securitySettings = getSecuritySettings();
+const otpChallenge = mode === 'login' && !register ? (Astro.url.searchParams.get('otp_challenge') ?? '').trim() : '';
+const isOtpStep = /^[a-f0-9]{48}$/.test(otpChallenge);
+const title = isOtpStep
+  ? (isEn ? 'Verify Login OTP' : 'Xác thực OTP đăng nhập')
+  : mode === 'forgot'
+    ? t.forgotTitle
+    : mode === 'reset'
+      ? t.resetTitle
+      : register
+        ? t.registerTitle
+        : t.loginTitle;
+const submitLabel = isOtpStep
+  ? (isEn ? 'Verify & Sign In' : 'Xác nhận & Đăng nhập')
+  : mode === 'forgot'
+    ? t.forgotSubmit
+    : mode === 'reset'
+      ? t.resetSubmit
+      : title;
 const errors = {
-  invalid: register ? 'Kiểm tra lại email và mật khẩu.' : 'Email hoặc mật khẩu không đúng.',
-  password: 'Mật khẩu phải dài từ 12 đến 128 ký tự và khớp với ô xác nhận.',
-  unavailable: 'Không thể tạo tài khoản bằng email này.',
-  limit: 'Có quá nhiều yêu cầu. Hãy thử lại sau ít phút.',
+  invalid: register ? t.errInvalidRegister : (isEn ? 'Incorrect email/username or password.' : 'Email/tên đăng nhập hoặc mật khẩu không đúng.'),
+  username: isEn ? 'Username must be 3–32 characters (letters, numbers, ., _, -).' : 'Tên đăng nhập gồm 3–32 ký tự (chữ, số, ., _, -).',
+  otp: isEn ? 'Invalid or expired OTP code. Please try signing in again.' : 'Mã OTP không đúng hoặc đã hết hạn.',
+  password: t.errPassword,
+  unavailable: t.errUnavailable,
+  limit: t.errLimit,
+  expired: t.errExpired,
+  banned: t.errBanned,
 };
 const error = Astro.url.searchParams.get('error') ?? '';
-const message = Object.hasOwn(errors, error) ? errors[error as keyof typeof errors] : '';
+const message = Object.hasOwn(errors, error) ? errors[error as keyof typeof errors] : mode === 'reset' && !token ? errors.expired : '';
+const sent = Astro.url.searchParams.get('sent') === '1';
+const reset = Astro.url.searchParams.get('reset') === '1';
+const next = Astro.url.searchParams.get('next') ?? '';
+const authQuery = next ? `?next=${encodeURIComponent(next)}` : '';
+const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/auth/forgot-password' : mode === 'reset' ? '/api/auth/reset-password' : register ? '/api/auth/register' : '/api/auth/login';
 ---
 <!doctype html>
-<html lang="vi">
+<html lang={lang}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -24,22 +64,72 @@ const message = Object.hasOwn(errors, error) ? errors[error as keyof typeof erro
 </head>
 <body>
   <main class="auth-page">
-    <a class="brand" href="/" aria-label="Micahost, về trang chủ">
-      <img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost
-    </a>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;">
+      <a class="brand" href="/" style="margin-bottom:0;" aria-label={t.brandAria}>
+        <img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost
+      </a>
+      <LangToggle lang={lang} />
+    </div>
     <section class="auth-card" aria-labelledby="auth-title">
       <h1 id="auth-title">{title}</h1>
-      <p>{register ? 'Tạo tài khoản khách hàng Micahost.' : 'Truy cập tài khoản Micahost của bạn.'}</p>
+      <p>{isOtpStep ? (isEn ? 'Enter the 6-digit verification code sent to your email.' : 'Nhập mã xác thực 6 chữ số vừa được gửi tới email của bạn.') : mode === 'forgot' ? emailDeliveryReady ? t.forgotLeadReady : t.forgotLeadUnavailable : mode === 'reset' ? t.resetLead : register ? t.registerLead : t.loginLead}</p>
+      {securitySettings.login_banner_enabled === 1 && securitySettings.login_banner_text && !isOtpStep && (
+        <Notice tone="info" title={isEn ? 'Notice' : 'Thông báo'}>{securitySettings.login_banner_text}</Notice>
+      )}
+      {mode === 'forgot' && !emailDeliveryReady && <Notice tone="warning" title={t.forgotUnavailableTitle}>{t.forgotUnavailableDesc}</Notice>}
+      {sent && mode === 'forgot' && emailDeliveryReady && <p class="auth-success" role="status">{t.forgotSent}</p>}
+      {reset && <p class="auth-success" role="status">{t.resetSuccess}</p>}
       {message && <p class="auth-error" role="alert">{message}</p>}
-      <form action={register ? '/api/auth/register' : '/api/auth/login'} method="post">
-        <label for="email">Email</label>
-        <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required />
-        <label for="password">Mật khẩu</label>
-        <input id="password" name="password" type="password" autocomplete={register ? 'new-password' : 'current-password'} minlength={register ? 12 : undefined} maxlength="128" required />
-        {register && <><label for="confirmation">Xác nhận mật khẩu</label><input id="confirmation" name="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="128" required /></>}
-        <button class="button button-primary" type="submit">{title}</button>
-      </form>
-      <p class="auth-switch">{register ? 'Đã có tài khoản?' : 'Chưa có tài khoản?'} <a href={register ? '/dang-nhap/' : '/dang-ky/'}>{register ? 'Đăng nhập' : 'Đăng ký'}</a></p>
+      {isOtpStep ? (
+        <form action={action} method="post">
+          {next && <input type="hidden" name="next" value={next} />}
+          <input type="hidden" name="challenge_id" value={otpChallenge} />
+          <label for="otp">{isEn ? '6-digit OTP code' : 'Mã OTP 6 chữ số'}</label>
+          <input id="otp" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
+          <button class="button button-primary" type="submit">{submitLabel}</button>
+        </form>
+      ) : (mode !== 'reset' || token) && !(mode === 'forgot' && !emailDeliveryReady) && <form action={action} method="post">
+        {next && <input type="hidden" name="next" value={next} />}
+        {mode === 'reset' && <input type="hidden" name="token" value={token} />}
+        {register && (
+          <>
+            <label for="username">{isEn ? 'Username' : 'Tên đăng nhập'}</label>
+            <input id="username" name="username" type="text" autocomplete="username" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_.-]{3,32}" required placeholder={isEn ? 'e.g. nguyenvana' : 'vd: nguyenvana'} />
+            <small class="auth-hint">{isEn ? 'Used for sign-in and as your initial display name.' : 'Dùng để đăng nhập và làm tên hiển thị ban đầu.'}</small>
+          </>
+        )}
+        {mode !== 'reset' && (
+          <>
+            <label for="email">{register || mode === 'forgot' ? t.emailLabel : (isEn ? 'Email or username' : 'Email hoặc tên đăng nhập')}</label>
+            <input id="email" name="email" type={register || mode === 'forgot' ? 'email' : 'text'} autocomplete={register ? 'email' : 'username'} maxlength="254" required />
+          </>
+        )}
+        {mode !== 'forgot' && <><label for="password">{mode === 'reset' ? t.newPasswordLabel : t.passwordLabel}</label><PasswordInput id="password" name="password" autocomplete={register || mode === 'reset' ? 'new-password' : 'current-password'} minLength={register || mode === 'reset' ? 5 : undefined} maxLength={20} required describedBy={register || mode === 'reset' ? 'password-hint' : undefined} />{(register || mode === 'reset') && <small class="auth-hint" id="password-hint">{t.passwordHint}</small>}</>}
+        {(register || mode === 'reset') && <><label for="confirmation">{mode === 'reset' ? t.confirmNewPasswordLabel : t.confirmPasswordLabel}</label><PasswordInput id="confirmation" name="confirmation" autocomplete="new-password" minLength={5} maxLength={20} required describedBy="confirmation-hint" /><small class="auth-hint" id="confirmation-hint">{t.confirmHint}</small></>}
+        {mode !== 'reset' && <TurnstileWidget />}
+        <button class="button button-primary" type="submit" disabled={mode === 'forgot' && !emailDeliveryReady}>{submitLabel}</button>
+      </form>}
+      {showOAuth && (
+        <div class="auth-oauth">
+          <div class="auth-oauth-sep"><span>{isEn ? 'or continue with' : 'hoặc tiếp tục với'}</span></div>
+          <div class="auth-oauth-btns">
+            {oauth.google && (
+              <a class="auth-oauth-btn" href={`/api/auth/oauth/google${authQuery}`}>
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
+                <span>Google</span>
+              </a>
+            )}
+            {oauth.discord && (
+              <a class="auth-oauth-btn" href={`/api/auth/oauth/discord${authQuery}`}>
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="#5865F2" aria-hidden="true"><path d="M19.8 5.4A16.5 16.5 0 0 0 15.7 4a11.3 11.3 0 0 0-.5 1.1 15.3 15.3 0 0 0-4.4 0A11.3 11.3 0 0 0 10.3 4a16.5 16.5 0 0 0-4.1 1.4C3.6 9.3 2.9 13.1 3.3 16.8a16.7 16.7 0 0 0 5 2.5c.4-.5.8-1.1 1.1-1.7-.6-.2-1.2-.5-1.7-.9l.4-.3c3.3 1.5 6.9 1.5 10.2 0l.4.3c-.5.4-1.1.7-1.7.9.3.6.7 1.2 1.1 1.7a16.7 16.7 0 0 0 5-2.5c.5-4.3-.8-8-2.3-11.4zM9.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm4.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>
+                <span>Discord</span>
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+      {mode === 'login' && !register && <p class="auth-switch"><a href={`/forgot-password/${authQuery}`}>{t.forgotLink}</a></p>}
+      {mode === 'forgot' || mode === 'reset' ? <p class="auth-switch"><a href={`/login/${authQuery}`}>{t.backToLogin}</a>{mode === 'forgot' && !emailDeliveryReady && <> · <a href="/customer/support/new/">{t.createTicket}</a></>}</p> : <p class="auth-switch">{register ? t.alreadyHaveAccount : t.noAccount} <a href={`${register ? '/login/' : '/register/'}${authQuery}`}>{register ? t.loginTitle : t.registerLink}</a></p>}
     </section>
   </main>
 </body>
@@ -53,9 +143,18 @@ const message = Object.hasOwn(errors, error) ? errors[error as keyof typeof erro
   p { margin: 6px 0 20px; color: var(--muted); font-size: 14px; }
   form { display: grid; gap: 8px; }
   label { color: var(--ink); font-size: 14px; font-weight: 700; }
-  input { width: 100%; min-height: 44px; margin-bottom: 8px; padding: 10px 12px; border: 1px solid #3a414d; border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+  .auth-card :global(input) { width: 100%; min-height: 44px; margin-bottom: 0; padding: 10px 12px; border: 1px solid #3a414d; border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
   .button { margin-top: 8px; }
+  .auth-hint { margin-top: -4px; color: var(--muted); font-size: 12px; line-height: 1.4; }
   .auth-error { padding: 10px 12px; border-radius: 8px; background: #43252d; color: #ffc5cf; }
+  .auth-success { padding: 10px 12px; border-radius: 8px; background: #17392e; color: #b6f2d2; }
   .auth-switch { margin: 18px 0 0; text-align: center; }
-  .auth-switch a { color: #8cc8ff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+  .auth-switch a { color: #A5A5A5; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; transition: color .14s ease; }
+  .auth-switch a:hover { color: var(--ink); }
+  .auth-oauth { margin-top: 16px; display: grid; gap: 12px; }
+  .auth-oauth-sep { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+  .auth-oauth-sep::before, .auth-oauth-sep::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .auth-oauth-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 12px; border: 1px solid #3a414d; border-radius: 8px; background: var(--bg); color: var(--ink); font-size: 13.5px; font-weight: 700; text-decoration: none; transition: border-color .14s, background-color .14s; }
+  .auth-oauth-btn:hover { border-color: var(--brand); background: #181e2a; }
 </style>

@@ -1,0 +1,17 @@
+---
+import '../../styles/ui-components.css';
+import { cx, type UiTone } from '../../lib/ui';
+
+interface Props {
+  tone?: UiTone;
+  dot?: boolean;
+  class?: string;
+}
+
+const { tone = 'neutral', dot = false, class: className } = Astro.props;
+---
+
+<span class:list={['mica-ui-badge', 'mica-ui-badge-' + tone, className]}>
+  {dot && <i aria-hidden="true"></i>}
+  <slot />
+</span>

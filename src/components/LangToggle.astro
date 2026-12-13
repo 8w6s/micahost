@@ -1,0 +1,44 @@
+---
+import type { Lang } from '../lib/i18n';
+
+interface Props {
+  lang: Lang;
+  className?: string;
+}
+
+const { lang, className = '' } = Astro.props;
+const nextLang: Lang = lang === 'en' ? 'vi' : 'en';
+---
+<button
+  type="button"
+  class:list={['lang-toggle', className]}
+  data-lang-toggle={nextLang}
+  aria-label={lang === 'en' ? 'Chuyển sang Tiếng Việt' : 'Switch to English'}
+  title={lang === 'en' ? 'Chuyển sang Tiếng Việt' : 'Switch to English'}
+>
+  <span class:list={[{ active: lang === 'vi' }]}>VI</span>
+  <span aria-hidden="true">/</span>
+  <span class:list={[{ active: lang === 'en' }]}>EN</span>
+</button>
+
+<script>
+  const w = window as Window & { __micaLangBound?: boolean };
+  if (!w.__micaLangBound) {
+    w.__micaLangBound = true;
+    document.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      const btn = target?.closest<HTMLElement>('[data-lang-toggle]');
+      if (!btn) return;
+      const next = btn.getAttribute('data-lang-toggle');
+      if (next !== 'vi' && next !== 'en') return;
+      document.cookie = `micahost_lang=${next}; path=/; max-age=31536000; SameSite=Lax`;
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('lang')) {
+        url.searchParams.set('lang', next);
+        window.location.href = url.toString();
+      } else {
+        window.location.reload();
+      }
+    });
+  }
+</script>

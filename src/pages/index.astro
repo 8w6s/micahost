@@ -1,111 +1,221 @@
 ---
 import '../styles/global.css';
 import Icon from '../components/Icon.astro';
+import LangToggle from '../components/LangToggle.astro';
 import PlanCard from '../components/PlanCard.astro';
-import { plans } from '../data/plans';
+import PaymentMethodStrip from '../components/PaymentMethodStrip.astro';
+import OrderFlowDiagram from '../components/OrderFlowDiagram.astro';
+import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../server/shop';
+import { getPaymentAvailability } from '../../server/payment-availability';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+export const prerender = false;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang);
+const publishedPlans = listCatalogProducts(true);
+const plans = publishedPlans.filter(isCatalogProductOrderable);
+const gameUnavailable = publishedPlans.some((plan) => plan.panel_type === 'game') && !plans.some((plan) => plan.panel_type === 'game');
+const hasPublishedPlans = plans.length > 0;
+const hostingPlans = plans.filter((plan) => plan.panel_type === 'web');
+const vpsPlans = plans.filter((plan) => plan.panel_type === 'vps');
+const gamePlans = plans.filter((plan) => plan.panel_type === 'game');
+const hasHostingPlans = hostingPlans.length > 0;
+const hasVpsPlans = vpsPlans.length > 0;
+const hasGamePlans = gamePlans.length > 0;
+const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+const summarizeGroup = (group: typeof plans, fallback: string) => {
+  if (!group.length) return lang === 'en' ? 'Currently paused' : 'Chưa mở bán';
+  const prices = group.map((p) => p.monthly_price ?? 0).filter((p) => p > 0);
+  const minP = prices.length ? Math.min(...prices) : 0;
+  const locs = Array.from(new Set(group.flatMap((p) => p.locations))).filter(Boolean).join(', ');
+  const countText = lang === 'en' ? `${group.length} plans` : `${group.length} gói`;
+  const priceText = minP ? (lang === 'en' ? `from ${fmtVnd(minP)}/mo` : `từ ${fmtVnd(minP)}/tháng`) : fallback;
+  return [countText, priceText, locs].filter(Boolean).join(' · ');
+};
+const defaultCategory: 'hosting' | 'vps' | 'game' = hasHostingPlans ? 'hosting' : hasVpsPlans ? 'vps' : 'game';
+const hostingPath = '/hosting/';
+const vpsPath = '/vps/';
+const checkoutAvailable = isCheckoutAvailable();
+const paymentAvailability = getPaymentAvailability();
 
 const questions = [
-  ['Hosting và VPS khác nhau thế nào?', 'Hosting phù hợp với ứng dụng có nhu cầu đơn giản. VPS là máy chủ ảo cho phép bạn quản lý hệ điều hành và cài đặt phần mềm theo nhu cầu.'],
-  ['Các cấu hình trên đã mở bán chưa?', 'Chưa. Đây là các cấu hình minh họa. Giá, tài nguyên và quy trình đặt hàng sẽ được công bố sau khi kết nối nhà cung cấp.'],
-  ['Có thể nâng cấp hoặc sao lưu không?', 'Khả năng nâng cấp và chính sách sao lưu phụ thuộc vào nhà cung cấp. Những thông tin này sẽ được xác nhận trước khi mở bán.'],
+  [m.landing.faq.q1, m.landing.faq.a1],
+  [m.landing.faq.q2, !hasPublishedPlans ? m.landing.faq.a2Empty : checkoutAvailable ? m.landing.faq.a2Open : m.landing.faq.a2Paused],
+  [m.landing.faq.q3, m.landing.faq.a3],
 ];
 ---
 <!doctype html>
-<html lang="vi">
+<html lang={lang}>
 <head>
   <meta charset="utf-8" />
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
-  <link rel="stylesheet" href="/fontawesome/css/all.min.css" />
+
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Tìm hiểu hosting và VPS cho website, ứng dụng và bot." />
-  <title>Micahost — Hosting & VPS</title>
+  <meta name="description" content={m.landing.metaDescription} />
+  <title>{m.landing.title}</title>
 </head>
 <body>
-  <a class="skip-link" href="#main">Đến nội dung chính</a>
-  <div class="preview-notice">Bản xem trước · Giá và cấu hình chưa chính thức</div>
+  <a class="skip-link" href="#main">{m.common.skipToMain}</a>
+  {!hasPublishedPlans ? <div class="preview-notice">{m.landing.noticeEmpty}</div> : !checkoutAvailable && <div class="preview-notice">{m.landing.noticePaused}</div>}
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand" href="#top" aria-label="Micahost, về đầu trang"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
-      <nav class="desktop-nav" aria-label="Điều hướng chính">
-        <a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#guide">Cách lựa chọn</a><a href="#faq">Câu hỏi thường gặp</a>
+      <a class="brand" href="#top" aria-label={m.landing.brandTopAria}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+      <nav class="desktop-nav" aria-label={m.landing.mainNavAria}>
+        <a href="/services/">{m.common.services}</a><a href="#plans">{m.common.plans}</a><a href="#guide">{m.common.guide}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>
       </nav>
-      <a class="header-link" href="/khach-hang/">Khu vực khách hàng <Icon name="arrow-right" class="icon-diagonal" /></a>
-      <button type="button" class="menu-button" aria-expanded="false" aria-controls="mobile-nav"><Icon name="menu" /> Menu</button>
+      <div class="header-auth">
+        <LangToggle lang={lang} />
+        {Astro.locals.account
+          ? <a class="header-link" href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" class="icon-diagonal" /></a>
+          : <><a class="header-login" href="/login/">{m.common.signIn}</a><a class="header-link" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}
+      </div>
+      <button type="button" class="menu-button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /> <span data-menu-label>{m.workspace.openMenu}</span></button>
     </div>
-    <nav class="mobile-nav container" id="mobile-nav" aria-label="Điều hướng điện thoại" hidden>
-      <a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#guide">Cách lựa chọn</a><a href="#faq">Câu hỏi thường gặp</a><a href="/khach-hang/">Khu vực khách hàng</a>
+    <nav class="mobile-nav container" id="mobile-nav" aria-label={m.landing.mobileNavAria}>
+      <a href="/services/">{m.common.services}</a><a href="#plans">{m.common.plans}</a><a href="#guide">{m.common.guide}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>{Astro.locals.account ? <a href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea}</a> : <><a href="/login/">{m.common.signIn}</a><a href="/register/">{m.common.signUp}</a></>}
+      <div style="padding-top:6px;"><LangToggle lang={lang} /></div>
     </nav>
   </header>
   <main id="main">
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow">HOSTING & VPS</p>
-          <h1>Hosting & Cloud VPS<br /><span>cho dự án của bạn.</span></h1>
-          <p class="hero-description">Từ bot Discord, website đến ứng dụng riêng — chọn không gian phù hợp và bắt đầu xây dựng.</p>
-          <div class="hero-actions"><a class="button button-primary" href="#plans">Xem cấu hình <Icon name="arrow-right" class="icon-diagonal" /></a><a class="plain-link" href="#services">Tìm hiểu dịch vụ <Icon name="arrow-right" /></a></div>
+          <p class="eyebrow">HOSTING · CLOUD VPS · GAME SERVER</p>
+          <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
+          <p class="hero-description">{m.landing.heroDesc}</p>
+          <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
         </div>
-        <div class="hero-art" aria-hidden="true"><div id="network-globe"></div><span class="globe-caption">CÁC ĐỊA ĐIỂM MINH HỌA</span></div>
+        <div class="hero-art" aria-hidden="true"><div id="network-globe"></div><span class="globe-loading"><picture><source media="(prefers-reduced-motion: reduce)" srcset="/micahost-logo.png" /><img src="/assets/micahost_loading.svg" alt="" width="58" height="58" /></picture></span></div>
       </div>
     </section>
     <section class="services container section" id="services">
-      <div class="section-intro"><div><p class="eyebrow">DỊCH VỤ</p><h2>Bạn cần chạy gì?</h2></div><p>Hai lựa chọn cho những nhu cầu khác nhau. So sánh trước khi chọn cấu hình.</p></div>
+      <div class="section-intro"><div><p class="eyebrow">{m.landing.servicesEyebrow}</p><h2>{m.landing.servicesHeading}</h2></div><p>{m.landing.servicesSub}</p></div>
       <div class="service-list">
-        <article><div class="service-top"><span class="service-index"><Icon name="box" /></span><span class="service-number">01 / HOSTING</span></div><div><h3>Hosting ứng dụng</h3><p>Điểm khởi đầu cho bot Discord, website nhỏ hoặc API.</p></div><div class="service-bottom"><span>Bot · Website · API</span><a href="/hosting/" aria-label="Tìm hiểu hosting ứng dụng">Tìm hiểu thêm <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
-        <article><div class="service-top"><span class="service-index"><Icon name="server" /></span><span class="service-number">02 / CLOUD VPS</span></div><div><h3>Máy chủ VPS</h3><p>Máy chủ ảo để cài đặt và quản lý phần mềm theo nhu cầu.</p></div><div class="service-bottom"><span>Hệ điều hành · Ứng dụng</span><a href="/vps/" aria-label="Tìm hiểu máy chủ VPS">Tìm hiểu thêm <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
+        <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-docker.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.hostingTitle}</h3><p>{m.landing.hostingDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(hostingPlans, 'Bot · Website · API')}</span><a href={hostingPath} aria-label={m.landing.hostingCta}>{m.landing.hostingCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
+        <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-proxmox.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.vpsTitle}</h3><p>{m.landing.vpsDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(vpsPlans, m.landing.vpsTags)}</span><a href={vpsPath} aria-label={m.landing.vpsCta}>{m.landing.vpsCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
+        <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-pterodactyl.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.gameTitle}</h3><p>{gameUnavailable ? m.customer.order.gamePausedShort : m.landing.gameDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(gamePlans, m.landing.gameTags)}</span><a href="/game-server/" aria-label={m.landing.gameCta}>{m.landing.gameCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
       </div>
     </section>
     <section class="plans-section section" id="plans"><div class="container">
-      <div class="section-intro"><div><p class="eyebrow">CẤU HÌNH</p><h2>Chọn cấu hình cho dự án.</h2></div><p>So sánh CPU, RAM và dung lượng của từng gói. Giá và cấu hình dưới đây đang chờ xác nhận.</p></div>
-      <div class="plan-toolbar"><div class="filters" role="group" aria-label="Lọc loại dịch vụ"><button type="button" data-filter="hosting" aria-pressed="true"><Icon name="box" /> Hosting</button><button type="button" data-filter="vps" aria-pressed="false"><Icon name="server" /> Cloud VPS</button></div><p><span aria-hidden="true"></span> Cấu hình minh họa</p></div>
-      <div class="plan-list">{plans.map((plan) => <PlanCard plan={plan} />)}</div>
-      <div class="plans-bottom"><p class="plans-note">Thông số chỉ để hình dung sản phẩm. Dịch vụ chưa mở bán.</p><div><a href="/hosting/#cau-hinh">So sánh hosting <Icon name="arrow-right" /></a><a href="/vps/#cau-hinh">So sánh VPS <Icon name="arrow-right" /></a></div></div>
+      <div class="section-intro"><div><p class="eyebrow">{m.landing.plansEyebrow}</p><h2>{m.landing.plansHeading}</h2></div></div>
+      {hasPublishedPlans && <div class="plan-toolbar"><div class="filters" role="group" aria-label={m.landing.filterAria}><button type="button" data-filter="hosting" aria-pressed={defaultCategory === 'hosting' ? 'true' : 'false'}><Icon name="docker" /> {m.landing.filterHosting}</button><button type="button" data-filter="vps" aria-pressed={defaultCategory === 'vps' ? 'true' : 'false'}><Icon name="cloud" /> {m.landing.filterVps}</button>{hasGamePlans && <button type="button" data-filter="game" aria-pressed={defaultCategory === 'game' ? 'true' : 'false'}><Icon name="gamepad" /> {m.landing.filterGame}</button>}</div>{!checkoutAvailable && <p><span aria-hidden="true"></span> {m.landing.ordersPaused}</p>}</div>}
+      {plans.length ? <><div class="plan-list">{plans.map((plan) => <PlanCard plan={plan} defaultKind={defaultCategory} orderable={checkoutAvailable} />)}</div><div class="catalog-empty plans-empty plan-filter-empty" data-filter-empty role="status" hidden><span class="catalog-empty-icon" aria-hidden="true"><Icon name="server" /></span><div><h3>{m.landing.filterEmptyTitle}</h3><p>{m.landing.filterEmptyDesc}</p></div><a href="/services/">{m.landing.browseServices} <Icon name="arrow-right" /></a></div></> : <div class="catalog-empty plans-empty" role="status"><span class="catalog-empty-icon" aria-hidden="true"><Icon name="server" /></span><div><span class="catalog-empty-label">{m.landing.catalogUpdating}</span><h3>{m.landing.noPlansTitle}</h3><p>{m.landing.noPlansDesc}</p></div><a href="/services/">{m.landing.browseServices} <Icon name="arrow-right" /></a></div>}
+      <div class="plans-bottom">{hasPublishedPlans && <p class="plans-note">{m.landing.plansNote}</p>}<div><a href={hostingPath}>{m.landing.compareHosting} <Icon name="arrow-right" /></a><a href={vpsPath}>{m.landing.compareVps} <Icon name="arrow-right" /></a></div></div>
     </div></section>
-    <section class="guide container section" id="guide"><div class="section-intro"><div><p class="eyebrow">CÁCH LỰA CHỌN</p><h2>Bắt đầu từ dự án của bạn.</h2></div><p>Chọn môi trường trước, sau đó so sánh tài nguyên theo ứng dụng và dữ liệu cần chạy.</p></div><div class="choice-grid"><article><span class="choice-label">01 / BẮT ĐẦU ĐƠN GIẢN</span><h3>Bot, website hoặc API nhỏ?</h3><p>Hosting ứng dụng là điểm bắt đầu để tham khảo khi bạn muốn tập trung vào ứng dụng của mình.</p><a href="#plans" data-category="hosting">Xem gói Hosting <Icon name="arrow-right" /></a></article><article><span class="choice-label">02 / CẦN TỰ QUẢN LÝ</span><h3>Cần một máy chủ riêng ảo?</h3><p>VPS phù hợp khi bạn cần quản lý hệ điều hành và cài đặt phần mềm theo nhu cầu.</p><a href="#plans" data-category="vps">Xem gói VPS <Icon name="arrow-right" /></a></article><div class="choice-tip"><span>TRƯỚC KHI CHỌN</span><p>Kiểm tra CPU, RAM, dung lượng, giá và chính sách sao lưu theo nhu cầu thực tế.</p></div></div></section>
-    <section class="faq-section section" id="faq"><div class="container faq-layout"><div><p class="eyebrow">HỎI ĐÁP</p><h2>Thông tin trước<br />khi bắt đầu.</h2><p class="faq-intro">Những câu hỏi thường gặp về hosting và VPS.</p></div><div class="faq-list">{questions.map(([question, answer]) => <details><summary>{question}<Icon name="plus" class="faq-icon" /></summary><p>{answer}</p></details>)}</div></div></section>
+    <section class="payment-flow-section section" id="payment-flow"><div class="container">
+      <div class="section-intro"><div><p class="eyebrow">{m.landing.paymentEyebrow}</p><h2>{m.landing.paymentHeading}</h2></div><p>{m.landing.paymentSub}</p></div>
+      <PaymentMethodStrip copy={{ vietqrTitle: m.landing.payVietqrTitle, vietqrDesc: m.landing.payVietqrDesc, walletTitle: m.landing.payWalletTitle, walletDesc: m.landing.payWalletDesc, cryptoTitle: m.landing.payCryptoTitle, cryptoDesc: m.landing.payCryptoDesc, paypalTitle: m.landing.payPaypalTitle, paypalDesc: m.landing.payPaypalDesc }} available={paymentAvailability} />
+      <OrderFlowDiagram plans={plans} paymentAvailability={paymentAvailability} lang={lang} />
+    </div></section>
+    <section class="guide container section" id="guide"><div class="section-intro"><div><p class="eyebrow">{m.landing.guideEyebrow}</p><h2>{m.landing.guideHeading}</h2></div><p>{m.landing.guideSub}</p></div><div class="choice-grid"><article><span class="choice-label">{m.landing.choiceFastTag}</span><h3>{m.landing.choiceFastTitle}</h3><p>{m.landing.choiceFastDesc}</p><a href={hostingPath}>{m.landing.choiceFastCta} <Icon name="arrow-right" /></a></article><article><span class="choice-label">{m.landing.choiceVpsTag}</span><h3>{m.landing.choiceVpsTitle}</h3><p>{m.landing.choiceVpsDesc}</p><a href={vpsPath}>{m.landing.choiceVpsCta} <Icon name="arrow-right" /></a></article><div class="choice-tip"><span>{m.landing.choiceNoteLabel}</span><p>{m.landing.choiceNoteDesc}</p></div></div></section>
+    <section class="faq-section section" id="faq"><div class="container faq-layout"><div><p class="eyebrow">{m.landing.faqEyebrow}</p><h2>{m.landing.faqHeading}</h2><p class="faq-intro">{m.landing.faqIntro}</p></div><div class="faq-list">{questions.map(([question, answer]) => <details><summary>{question}<Icon name="plus" class="faq-icon" /></summary><p>{answer}</p></details>)}</div></div></section>
   </main>
-  <footer><div class="container footer-inner"><div><a class="brand" href="#top"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>Hosting & VPS cho dự án của bạn.</p></div><div class="footer-links"><a href="#services">Dịch vụ</a><a href="#plans">Bảng giá</a><a href="#faq">Hỏi đáp</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
-  <dialog aria-labelledby="dialog-title" id="plan-dialog"><form method="dialog"><div class="dialog-heading"><div><p class="eyebrow">CẤU HÌNH MINH HỌA</p><h2 id="dialog-title"></h2></div><button class="close-button" aria-label="Đóng"><Icon name="close" /></button></div><p>Thông số này chưa phải cấu hình bán chính thức.</p><dl class="dialog-specs"><div><dt>CPU</dt><dd id="dialog-cpu"></dd></div><div><dt>RAM</dt><dd id="dialog-ram"></dd></div><div><dt>Lưu trữ</dt><dd id="dialog-disk"></dd></div><div><dt>Giá</dt><dd>Sắp cập nhật</dd></div></dl><button class="button button-primary">Đã hiểu</button></form></dialog>
+  <footer>
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="#top"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+        <p>{m.common.brandTagline}</p>
+        <p class="footer-note">© 2026 Micahost</p>
+      </div>
+      <div class="footer-cols">
+        <div class="footer-col">
+          <h4>{m.landing.footerServices}</h4>
+          <a href="/hosting/">{m.landing.hostingTitle}</a>
+          <a href="/vps/">{m.landing.vpsTitle}</a>
+          <a href="/game-server/">{m.landing.gameTitle}</a>
+          <a href="/services/">{m.common.plans}</a>
+          <a href="/status/">{m.landing.footerStatus}</a>
+        </div>
+        <div class="footer-col">
+          <h4>{Astro.locals.account?.role === 'admin' ? m.common.adminArea : m.landing.footerAccount}</h4>
+          {Astro.locals.account?.role === 'admin' ? <>
+            <a href="/admin/">{m.common.adminArea}</a>
+            <a href="/admin/products/">{m.workspace.navAdmin.products}</a>
+            <a href="/admin/orders/">{m.workspace.navAdmin.orders}</a>
+            <a href="/admin/invoices/">{m.workspace.navAdmin.invoices}</a>
+          </> : <>
+            <a href="/customer/">{m.common.clientArea}</a>
+            <a href="/order/">{m.landing.footerOrder}</a>
+            <a href="/customer/invoices/">{m.landing.footerInvoices}</a>
+            <a href="/panel/">{m.landing.footerPanel}</a>
+          </>}
+        </div>
+        <div class="footer-col">
+          <h4>{m.landing.footerSupport}</h4>
+          <a href="/customer/support/new/">{m.landing.footerTicket}</a>
+          <a href="/terms/">{lang === 'en' ? 'Terms of Service' : 'Điều khoản dịch vụ'}</a>
+          <a href="/privacy/">{lang === 'en' ? 'Privacy Policy' : 'Chính sách bảo mật'}</a>
+          <a href="/refund/">{lang === 'en' ? 'Refund Policy' : 'Chính sách hoàn tiền'}</a>
+          <a href="/sla/">SLA</a>
+          <a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a>
+          <a href="#faq">{m.landing.footerFaq}</a>
+          <a href="#guide">{m.landing.footerGuide}</a>
+        </div>
+      </div>
+    </div>
+  </footer>
   <script>
-    import { animate } from 'animejs';
     import '../scripts/globe';
 
     const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
     const rows = document.querySelectorAll<HTMLElement>('[data-kind]');
-    const dialog = document.querySelector<HTMLDialogElement>('#plan-dialog');
+    const emptyState = document.querySelector<HTMLElement>('[data-filter-empty]');
     const menuButton = document.querySelector<HTMLButtonElement>('.menu-button');
     const menu = document.querySelector<HTMLElement>('#mobile-nav');
+    const siteHeader = document.querySelector<HTMLElement>('.site-header');
+
+    let lastScrollY = window.scrollY;
+    const syncHeaderScroll = () => {
+      if (!siteHeader) return;
+      const y = window.scrollY;
+      if (y <= 32 || menu?.classList.contains('is-open')) {
+        siteHeader.classList.remove('is-following', 'is-pushed-up');
+        lastScrollY = y;
+        return;
+      }
+      if (y > lastScrollY + 4) {
+        siteHeader.classList.add('is-following');
+        siteHeader.classList.remove('is-pushed-up');
+      } else if (y < lastScrollY - 4) {
+        siteHeader.classList.add('is-pushed-up');
+        siteHeader.classList.remove('is-following');
+      }
+      lastScrollY = y;
+    };
+    window.addEventListener('scroll', syncHeaderScroll, { passive: true });
 
     function selectCategory(category: string) {
       filters.forEach((button) => {
         button.setAttribute('aria-pressed', String(button.dataset.filter === category));
       });
-      rows.forEach((row) => { row.hidden = row.dataset.kind !== category; });
+      let visibleRows = 0;
+      rows.forEach((row) => {
+        row.hidden = row.dataset.kind !== category;
+        if (!row.hidden) visibleRows += 1;
+      });
+      if (emptyState) emptyState.hidden = visibleRows > 0;
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        animate([...rows].filter((row) => !row.hidden), { opacity: [0.75, 1], duration: 180 });
+        rows.forEach((row) => {
+          if (!row.hidden) row.animate([{ opacity: 0.75 }, { opacity: 1 }], { duration: 180 });
+        });
       }
     }
 
     filters.forEach((button) => button.addEventListener('click', () => selectCategory(button.dataset.filter ?? 'hosting')));
-    document.querySelectorAll<HTMLElement>('[data-category]').forEach((link) => link.addEventListener('click', () => selectCategory(link.dataset.category ?? 'hosting')));
-    document.querySelectorAll<HTMLButtonElement>('.plan-detail').forEach((button) => {
-      button.addEventListener('click', () => {
-        for (const key of ['name', 'cpu', 'ram', 'disk']) {
-          const element = document.querySelector(`#dialog-${key === 'name' ? 'title' : key}`);
-          if (element) element.textContent = button.dataset[key] ?? '';
-        }
-        dialog?.showModal();
-      });
-    });
-    menuButton?.addEventListener('click', () => {
-      if (!menu) return;
-      menu.hidden = !menu.hidden;
-      menuButton.setAttribute('aria-expanded', String(!menu.hidden));
-    });
-    menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => {
-      menu.hidden = true;
-      menuButton?.setAttribute('aria-expanded', 'false');
-    }));
+    const menuLabel = menuButton?.querySelector<HTMLElement>('[data-menu-label]');
+    const setMenuOpen = (open: boolean) => {
+      if (!menu || !menuButton) return;
+      menu.classList.toggle('is-open', open);
+      menuButton.setAttribute('aria-expanded', String(open));
+      const label = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
+      if (label) {
+        menuButton.setAttribute('aria-label', label);
+        if (menuLabel) menuLabel.textContent = label;
+      }
+    };
+    menuButton?.addEventListener('click', () => setMenuOpen(!menu?.classList.contains('is-open')));
+    menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
   </script>
 </body>
 </html>

@@ -1,0 +1,33 @@
+---
+import '../../styles/ui-components.css';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface TabItem {
+  value: string;
+  label: string;
+}
+
+interface Props {
+  id: string;
+  items: TabItem[];
+  selected: string;
+  label?: string;
+}
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const tb = getMessages(lang).ui.tabs;
+const { id, items, selected, label = tb.defaultLabel } = Astro.props;
+---
+
+<div class="mica-ui-tabset" data-ui-tabset>
+  <div id={id} class="mica-ui-tabs" role="tablist" aria-label={label} data-ui-tabs>
+    {items.map((item) => <button id={`${id}-tab-${item.value}`} type="button" role="tab" data-ui-tab={item.value} aria-controls={`${id}-panel-${item.value}`} aria-selected={item.value === selected} tabindex={item.value === selected ? 0 : -1}>{item.label}</button>)}
+  </div>
+  <div class="mica-ui-tab-panels"><slot /></div>
+</div>
+
+<script>
+  import { bindUiInteractions } from '../../lib/ui-client';
+
+  bindUiInteractions();
+</script>

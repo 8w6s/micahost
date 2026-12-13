@@ -1,0 +1,547 @@
+---
+import { randomUUID } from 'node:crypto';
+import '../../styles/global.css';
+import Icon from '../../components/Icon.astro';
+import LangToggle from '../../components/LangToggle.astro';
+import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, type CatalogProduct } from '../../../server/shop';
+import { getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
+
+export const prerender = false;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang);
+const c = m.customer;
+const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
+
+const publishedCatalog = listCatalogProducts(true);
+const catalog = publishedCatalog.filter(isCatalogProductOrderable);
+const checkoutAvailable = isCheckoutAvailable();
+const account = Astro.locals.account;
+const canDirectCheckout = Boolean(account && account.role !== 'admin');
+const walletBal = account?.balance ?? 0;
+
+const WEB_RUNTIME_OPTIONS = ['Node.js 22 LTS', 'Node.js 20 LTS', 'Python 3.12', 'Bun 1.x', 'Deno 2', 'Go 1.23', 'Static / Nginx'];
+const VPS_OS_OPTIONS = ['Ubuntu 24.04 LTS', 'Ubuntu 22.04 LTS', 'Debian 12', 'Rocky Linux 9', 'AlmaLinux 9'];
+
+const requestedType = Astro.url.searchParams.get('type') ?? '';
+const hostingPlans = catalog.filter((p) => p.kind === 'hosting' && p.panel_type !== 'game');
+const vpsPlans = catalog.filter((p) => p.kind === 'vps');
+const gamePlans = catalog.filter((p) => p.panel_type === 'game');
+
+const defaultType = hostingPlans.length ? 'hosting' : vpsPlans.length ? 'vps' : gamePlans.length ? 'game' : 'hosting';
+const planType: 'hosting' | 'vps' | 'game' = requestedType === 'hosting' || requestedType === 'vps' || requestedType === 'game' ? requestedType : defaultType;
+const plansForType = planType === 'vps' ? vpsPlans : planType === 'game' ? gamePlans : hostingPlans;
+
+const requestedPlanId = Astro.url.searchParams.get('plan') ?? '';
+const currentPlan: CatalogProduct | undefined = plansForType.find((p) => p.id === requestedPlanId) ?? plansForType[0];
+
+const requestedTerm = Astro.url.searchParams.get('term') ?? '1';
+const cycle = ['1', '3', '6', '12'].includes(requestedTerm) ? requestedTerm : '1';
+
+const defaultOsForPlan = (plan?: CatalogProduct) =>
+  plan?.provision_config?.os ||
+  (plan?.panel_type === 'game'
+    ? (plan.provision_config?.image || 'Pterodactyl Container')
+    : plan?.panel_type === 'vps'
+      ? 'Ubuntu 24.04 LTS'
+      : (plan?.provision_config?.dockerImage || WEB_RUNTIME_OPTIONS[0]));
+
+const requestedLocation = Astro.url.searchParams.get('location') ?? '';
+const activeLocation = currentPlan && currentPlan.locations.includes(requestedLocation)
+  ? requestedLocation
+  : (currentPlan?.locations[0] ?? '');
+
+const requestedOs = (Astro.url.searchParams.get('os') ?? '').trim();
+const activeOs = requestedOs || defaultOsForPlan(currentPlan);
+const requestedCoupon = (Astro.url.searchParams.get('coupon') ?? '').trim().toUpperCase();
+
+const initialTermCalc = currentPlan ? calculateTermCharge(currentPlan.monthly_price ?? 0, Number(cycle)) : { gross: 0, rate: 0, termDiscount: 0, finalSubtotal: 0 };
+const initialSetupFee = currentPlan ? Math.max(0, Number(currentPlan.setup_fee ?? 0) || 0) : 0;
+const initialTotal = initialTermCalc.finalSubtotal + initialSetupFee;
+const canPayWallet = canDirectCheckout && walletBal >= initialTotal && initialTotal > 0;
+const checkoutKey = randomUUID();
+
+const termChoices = [
+  { value: '1', label: lang === 'en' ? '1 mo' : '1 tháng', badge: '' },
+  { value: '3', label: lang === 'en' ? '3 mo' : '3 tháng', badge: '-5%' },
+  { value: '6', label: lang === 'en' ? '6 mo' : '6 tháng', badge: '-10%' },
+  { value: '12', label: lang === 'en' ? '12 mo' : '12 tháng', badge: '-15%' },
+];
+
+const buildNextHref = (type: string, planId: string, term: string, loc: string, os: string, coupon: string) => {
+  const qs = new URLSearchParams();
+  if (type) qs.set('type', type);
+  if (planId) qs.set('plan', planId);
+  if (term) qs.set('term', term);
+  if (loc) qs.set('location', loc);
+  if (os) qs.set('os', os);
+  if (coupon) qs.set('coupon', coupon);
+  const dest = `/customer/order/?${qs.toString()}`;
+  return account ? dest : `/login/?next=${encodeURIComponent(dest)}`;
+};
+
+const initialContinueHref = currentPlan
+  ? buildNextHref(planType, currentPlan.id, cycle, activeLocation, activeOs, requestedCoupon)
+  : (account ? '/customer/order/' : '/login/');
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content={lang === 'en' ? 'Configure your Micahost hosting, Cloud VPS, or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting, Cloud VPS hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.'} />
+  <title>{lang === 'en' ? 'Configure Order — Micahost' : 'Đặt dịch vụ nhanh — Micahost'}</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">{m.common.skipToMain}</a>
+  <header class="product-header"><div class="container product-header-inner">
+    <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+    <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/">Hosting</a><a href="/vps/">Cloud VPS</a><a href="/game-server/">Game Server</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={account?.role === 'admin' ? '/admin/' : '/customer/'}>{account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
+  </div></header>
+
+  <main id="main" class="public-order-main">
+    <section class="container public-order-wrap">
+      <div class="public-order-head">
+        <a href="/services/" class="breadcrumb">{m.common.services}</a>
+        <h1>{lang === 'en' ? 'Fast Order Setup' : 'Đặt dịch vụ nhanh'}</h1>
+        <p>{lang === 'en' ? 'Pick your plan and cycle in seconds. Advanced options are tucked neatly below.' : 'Chọn gói và chu kỳ thanh toán trong vài giây. Tùy chọn nâng cao nằm gọn bên dưới khi cần.'}</p>
+      </div>
+
+      <nav class="public-kind-tabs" aria-label={c.order.kindAria}>
+        <a class:list={['public-kind-tab', { active: planType === 'hosting' }]} href={`?type=hosting&term=${cycle}`}><Icon name="docker" /> {c.order.hostingCardTitle} ({hostingPlans.length})</a>
+        <a class:list={['public-kind-tab', { active: planType === 'vps' }]} href={`?type=vps&term=${cycle}`}><Icon name="cloud" /> Cloud VPS ({vpsPlans.length})</a>
+        <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> Game Server ({gamePlans.length})</a>
+      </nav>
+
+      {plansForType.length && currentPlan ? (
+        <div class="public-order-grid" data-public-order data-is-signed-in={account ? '1' : '0'} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon}>
+          <div class="public-order-plans">
+            {plansForType.map((plan) => (
+              <label class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-os={defaultOsForPlan(plan)}>
+                <div class="public-plan-top">
+                  <div>
+                    <input type="radio" name="pub_plan" value={plan.id} checked={currentPlan.id === plan.id} />
+                    <strong>{plan.name}</strong>
+                    {plan.is_preorder === 1 && <span class="public-badge">{c.order.preorderBadge}</span>}
+                  </div>
+                  <span class="public-plan-price"><strong>{currency(plan.monthly_price ?? 0)}</strong><small>{c.common.perMonth}</small></span>
+                </div>
+                <p class="public-plan-use">{localizeCatalogUseCase(plan.use_case, lang)}</p>
+                <div class="public-plan-specs">
+                  <span><Icon name="cpu" /> {plan.cpu}</span>
+                  <span><Icon name="ram" /> {plan.ram}</span>
+                  <span><Icon name="disk" /> {plan.disk}</span>
+                  <span><Icon name="location" /> {plan.locations.join(', ')}</span>
+                </div>
+              </label>
+            ))}
+          </div>
+
+          <aside class="public-order-summary">
+            <div class="public-summary-card">
+              <span class="summary-kicker">{planType === 'vps' ? 'Cloud VPS' : planType === 'game' ? 'Game Server' : c.order.hostingCardTitle}</span>
+              <h2 data-pub-summary-name>{currentPlan.name}</h2>
+
+              <div class="public-form-fields">
+                <div class="public-field-group">
+                  <span class="public-field-label">{c.order.billingCycle}</span>
+                  <div class="public-term-pills" role="group" aria-label={c.order.billingCycle}>
+                    {termChoices.map((tc) => (
+                      <button type="button" class:list={['public-term-pill', { active: cycle === tc.value }]} data-pub-term-btn={tc.value} aria-pressed={cycle === tc.value ? 'true' : 'false'}>
+                        <span>{tc.label}</span>
+                        {tc.badge && <small>{tc.badge}</small>}
+                      </button>
+                    ))}
+                  </div>
+                  <input type="hidden" value={cycle} data-pub-term />
+                </div>
+
+                <div class="public-field-group">
+                  <span class="public-field-label">{c.order.selectLocation}</span>
+                  <div class="public-loc-single" data-pub-loc-single hidden={currentPlan.locations.length > 1}>
+                    <Icon name="location" size={15} />
+                    <strong data-pub-loc-single-text>{activeLocation}</strong>
+                  </div>
+                  <select data-pub-location hidden={currentPlan.locations.length <= 1}>
+                    {currentPlan.locations.map((loc) => (
+                      <option value={loc} selected={activeLocation === loc}>{loc}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <details class="public-power-box" open={Boolean(requestedOs || requestedCoupon)}>
+                  <summary>{lang === 'en' ? 'Advanced options (OS / Coupon)' : 'Tùy chọn nâng cao (OS / Runtime, Mã giảm giá)'}</summary>
+                  <div class="public-power-inner">
+                    {planType !== 'game' && (
+                      <label>
+                        <span>{planType === 'hosting' ? c.order.runtimeFieldLabel : c.order.osLabel}</span>
+                        <select data-pub-os>
+                          {Array.from(new Set([defaultOsForPlan(currentPlan), ...(planType === 'hosting' ? WEB_RUNTIME_OPTIONS : VPS_OS_OPTIONS)])).map((opt) => (
+                            <option value={opt} selected={activeOs === opt}>{opt}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    <div class="public-coupon-field">
+                      <label for="pub-coupon">{c.order.couponLabel} <small>({c.common.optional})</small></label>
+                      <div class="public-coupon-row">
+                        <input id="pub-coupon" type="text" maxlength="32" value={requestedCoupon} placeholder={c.order.couponPlaceholder} data-pub-coupon />
+                        <button type="button" class="public-coupon-btn" data-pub-apply-coupon>{c.order.applyBtn}</button>
+                      </div>
+                      <small class="public-coupon-msg" data-pub-coupon-msg hidden></small>
+                    </div>
+                  </div>
+                </details>
+              </div>
+
+              <div class="public-totals">
+                <div class="public-total-row" data-pub-term-row hidden={initialTermCalc.termDiscount <= 0}>
+                  <span>{c.order.termDiscountPrefix} (<span data-pub-term-rate>{Math.round(initialTermCalc.rate * 100)}</span>%)</span>
+                  <strong class="is-green" data-pub-term-disc>-{currency(initialTermCalc.termDiscount)}</strong>
+                </div>
+                <div class="public-total-row" data-pub-coupon-row hidden>
+                  <span data-pub-coupon-label>{c.order.couponLabel}</span>
+                  <strong class="is-green" data-pub-coupon-disc>-0 ₫</strong>
+                </div>
+                <div class="public-total-row" data-pub-setup-row hidden={initialSetupFee === 0}>
+                  <span>{c.order.setupRowLabel}</span>
+                  <strong data-pub-setup-fee>{currency(initialSetupFee)}</strong>
+                </div>
+                <div class="public-total-grand">
+                  <span>{c.order.totalLabel}</span>
+                  <strong data-pub-total>{currency(initialTotal)}</strong>
+                </div>
+              </div>
+
+              {!checkoutAvailable && !canPayWallet ? (
+                <p class="catalog-order-note" role="status">{m.servicesPage.checkoutPaused}</p>
+              ) : canDirectCheckout ? (
+                <form class="public-direct-form" action="/customer/order/" method="post" data-pub-direct-form>
+                  <input type="hidden" name="product_id" value={currentPlan.id} data-direct-product />
+                  <input type="hidden" name="kind" value={planType} />
+                  <input type="hidden" name="term_months" value={cycle} data-direct-term />
+                  <input type="hidden" name="location" value={activeLocation} data-direct-location />
+                  <input type="hidden" name="selected_os" value={activeOs} data-direct-os />
+                  <input type="hidden" name="coupon_code" value={requestedCoupon} data-direct-coupon />
+                  <input type="hidden" name="idempotency_key" value={checkoutKey} data-direct-key />
+                  <label class="public-wallet-check" data-pub-wallet-wrap hidden={walletBal <= 0}>
+                    <input type="checkbox" name="pay_with_wallet" value="1" data-pub-wallet-toggle disabled={!canPayWallet} />
+                    <span>{c.order.payWithWalletLabel} ({currency(walletBal)})</span>
+                  </label>
+                  <button type="submit" class="button button-primary public-continue-btn">
+                    {lang === 'en' ? 'Pay & Activate Now' : 'Thanh toán ngay'} <Icon name="arrow-right" />
+                  </button>
+                </form>
+              ) : (
+                <a class="button button-primary public-continue-btn" href={initialContinueHref} data-pub-continue>
+                  {account
+                    ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng')
+                    : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán')} <Icon name="arrow-right" />
+                </a>
+              )}
+              <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates invoice immediately with VietQR ready.' : 'Tạo hóa đơn và hiện mã VietQR ngay lập tức.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cấu hình bạn chọn được giữ nguyên sau khi đăng nhập.')}</small>
+            </div>
+          </aside>
+        </div>
+      ) : (
+        <div class="catalog-empty" role="status">
+          <span class="catalog-empty-icon" aria-hidden="true"><Icon name="server" /></span>
+          <div>
+            <h2>{m.servicesPage.emptyAllTitle}</h2>
+            <p>{lang === 'en' ? 'No plans currently available in this category.' : 'Hiện chưa có gói khả dụng trong danh mục này.'}</p>
+          </div>
+          <a href="/services/">{m.common.services} <Icon name="arrow-right" /></a>
+        </div>
+      )}
+    </section>
+  </main>
+
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{m.common.brandTagline}</p></div><div class="footer-links"><a href="/#services">{m.common.services}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
+
+  <style>
+    .public-order-main { padding: 36px 0 72px; min-height: 70vh; }
+    .public-order-head { display: grid; gap: 8px; margin-bottom: 24px; }
+    .public-order-head h1 { margin: 0; font-size: clamp(26px, 4vw, 36px); }
+    .public-order-head p { margin: 0; color: var(--muted); max-width: 62ch; }
+    .public-kind-tabs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
+    .public-kind-tab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); font-weight: 700; font-size: 14px; text-decoration: none; }
+    .public-kind-tab:hover { color: var(--ink); border-color: #464c5a; }
+    .public-kind-tab.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .public-order-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr); gap: 24px; align-items: start; }
+    .public-order-plans { display: grid; gap: 12px; }
+    .public-plan-item { display: grid; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; transition: border-color .15s; }
+    .public-plan-item:hover { border-color: #4b5563; }
+    .public-plan-item.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+    .public-plan-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .public-plan-top > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .public-plan-top input[type="radio"] { accent-color: var(--brand); width: 16px; height: 16px; }
+    .public-badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: rgba(250, 204, 21, 0.14); color: #facc15; font-weight: 700; }
+    .public-plan-price { text-align: right; white-space: nowrap; }
+    .public-plan-price strong { font-size: 17px; color: var(--ink); }
+    .public-plan-price small { color: var(--muted); margin-left: 2px; }
+    .public-plan-use { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .public-plan-specs { display: flex; flex-wrap: wrap; gap: 10px 16px; font-size: 13px; color: var(--ink); }
+    .public-plan-specs span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+    .public-summary-card { display: grid; gap: 16px; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); position: sticky; top: 20px; }
+    .public-summary-card h2 { margin: 0; font-size: 20px; }
+    .public-form-fields { display: grid; gap: 14px; }
+    .public-field-group { display: grid; gap: 7px; }
+    .public-field-label { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+    .public-term-pills { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    .public-term-pill { display: grid; gap: 2px; justify-items: center; padding: 8px 6px; border: 1px solid #353d4b; border-radius: 9px; background: var(--bg); color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: border-color .14s, background .14s, color .14s; }
+    .public-term-pill small { font-size: 10.5px; color: #4ade80; font-weight: 700; }
+    .public-term-pill:hover { border-color: #54b2fc; color: var(--ink); }
+    .public-term-pill.active { border-color: var(--brand); background: rgba(3, 120, 245, 0.16); color: #fff; }
+    .public-loc-single { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid #303744; border-radius: 8px; background: var(--bg); font-size: 13px; color: var(--ink); }
+    .public-loc-single[hidden], .public-form-fields select[hidden] { display: none; }
+    .public-power-box { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); padding: 10px 12px; }
+    .public-power-box summary { cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--muted); list-style: none; }
+    .public-power-box summary::-webkit-details-marker { display: none; }
+    .public-power-box[open] summary { color: var(--ink); margin-bottom: 10px; }
+    .public-power-inner { display: grid; gap: 12px; }
+    .public-form-fields label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    .public-form-fields select, .public-coupon-row input { min-height: 38px; padding: 7px 10px; border: 1px solid #3a414d; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
+    .public-coupon-field { display: grid; gap: 6px; }
+    .public-coupon-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+    .public-coupon-row input { text-transform: uppercase; }
+    .public-coupon-btn { padding: 0 14px; border: 1px solid #3a414d; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .public-coupon-btn:hover { border-color: var(--brand); }
+    .public-coupon-msg { font-size: 12px; font-weight: 600; }
+    .public-coupon-msg.is-ok { color: #4ade80; }
+    .public-coupon-msg.is-err { color: #f87171; }
+    .public-totals { display: grid; gap: 8px; padding-top: 12px; border-top: 1px dashed var(--border); }
+    .public-total-row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
+    .public-total-row .is-green { color: #4ade80; }
+    .public-total-grand { display: flex; justify-content: space-between; align-items: baseline; padding-top: 8px; border-top: 1px solid var(--border); font-size: 15px; }
+    .public-total-grand strong { font-size: 22px; color: #9db2ff; }
+    .public-direct-form { display: grid; gap: 10px; }
+    .public-wallet-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+    .public-continue-btn { width: 100%; justify-content: center; }
+    .public-note { color: var(--muted); font-size: 12px; text-align: center; }
+    @media (max-width: 860px) {
+      .public-order-grid { grid-template-columns: 1fr; }
+      .public-summary-card { position: static; }
+    }
+  </style>
+
+  <script>
+    const root = document.querySelector<HTMLElement>('[data-public-order]');
+    if (root) {
+      const TERM_RATES: Record<number, number> = { 1: 0, 3: 0.05, 6: 0.10, 12: 0.15 };
+      const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.max(0, Math.round(n))) + ' ₫';
+      const isSignedIn = root.dataset.isSignedIn === '1';
+      const kind = root.dataset.kind || 'hosting';
+      const walletBal = Number(root.dataset.walletBal || 0);
+
+      const planItems = [...root.querySelectorAll<HTMLLabelElement>('[data-pub-plan]')];
+      const termInput = root.querySelector<HTMLInputElement>('[data-pub-term]');
+      const termButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-pub-term-btn]')];
+      const locSelect = root.querySelector<HTMLSelectElement>('[data-pub-location]');
+      const locSingle = root.querySelector<HTMLElement>('[data-pub-loc-single]');
+      const locSingleText = root.querySelector<HTMLElement>('[data-pub-loc-single-text]');
+      const osSelect = root.querySelector<HTMLSelectElement>('[data-pub-os]');
+      const couponInput = root.querySelector<HTMLInputElement>('[data-pub-coupon]');
+      const applyCouponBtn = root.querySelector<HTMLButtonElement>('[data-pub-apply-coupon]');
+      const couponMsg = root.querySelector<HTMLElement>('[data-pub-coupon-msg]');
+      const summaryName = root.querySelector<HTMLElement>('[data-pub-summary-name]');
+      const termRow = root.querySelector<HTMLElement>('[data-pub-term-row]');
+      const termRateEl = root.querySelector<HTMLElement>('[data-pub-term-rate]');
+      const termDiscEl = root.querySelector<HTMLElement>('[data-pub-term-disc]');
+      const couponRow = root.querySelector<HTMLElement>('[data-pub-coupon-row]');
+      const couponLabelEl = root.querySelector<HTMLElement>('[data-pub-coupon-label]');
+      const couponDiscEl = root.querySelector<HTMLElement>('[data-pub-coupon-disc]');
+      const setupRow = root.querySelector<HTMLElement>('[data-pub-setup-row]');
+      const setupFeeEl = root.querySelector<HTMLElement>('[data-pub-setup-fee]');
+      const totalEl = root.querySelector<HTMLElement>('[data-pub-total]');
+      const continueBtn = root.querySelector<HTMLAnchorElement>('[data-pub-continue]');
+
+      const directForm = root.querySelector<HTMLFormElement>('[data-pub-direct-form]');
+      const directProduct = root.querySelector<HTMLInputElement>('[data-direct-product]');
+      const directTerm = root.querySelector<HTMLInputElement>('[data-direct-term]');
+      const directLoc = root.querySelector<HTMLInputElement>('[data-direct-location]');
+      const directOs = root.querySelector<HTMLInputElement>('[data-direct-os]');
+      const directCoupon = root.querySelector<HTMLInputElement>('[data-direct-coupon]');
+      const directKey = root.querySelector<HTMLInputElement>('[data-direct-key]');
+      const walletToggle = root.querySelector<HTMLInputElement>('[data-pub-wallet-toggle]');
+
+      let couponDiscount = 0;
+      let appliedCouponCode = '';
+
+      const activePlanEl = () => planItems.find((item) => item.querySelector<HTMLInputElement>('input[type="radio"]')?.checked) ?? planItems[0];
+
+      const syncOutputs = (grand: number) => {
+        const plan = activePlanEl();
+        if (!plan) return;
+        const term = termInput?.value || '1';
+        const loc = locSelect?.value || '';
+        const os = osSelect?.value || plan.dataset.os || '';
+        if (continueBtn) {
+          const qs = new URLSearchParams();
+          qs.set('type', kind);
+          qs.set('plan', plan.dataset.id || '');
+          qs.set('term', term);
+          if (loc) qs.set('location', loc);
+          if (os) qs.set('os', os);
+          if (appliedCouponCode) qs.set('coupon', appliedCouponCode);
+          const dest = `/customer/order/?${qs.toString()}`;
+          continueBtn.href = isSignedIn ? dest : `/login/?next=${encodeURIComponent(dest)}`;
+        }
+        if (directForm) {
+          if (directProduct) directProduct.value = plan.dataset.id || '';
+          if (directTerm) directTerm.value = term;
+          if (directLoc) directLoc.value = loc;
+          if (directOs) directOs.value = os;
+          if (directCoupon) directCoupon.value = appliedCouponCode;
+          if (directKey && typeof crypto.randomUUID === 'function') directKey.value = crypto.randomUUID();
+          if (walletToggle) {
+            const enough = walletBal >= grand && grand > 0;
+            walletToggle.disabled = !enough;
+            if (!enough) walletToggle.checked = false;
+          }
+        }
+      };
+
+      const updateTotals = () => {
+        const plan = activePlanEl();
+        if (!plan) return;
+        const monthly = Number(plan.dataset.price || 0);
+        const setupFee = Math.max(0, Number(plan.dataset.setup || 0));
+        const months = Math.max(1, Number(termInput?.value || 1));
+        const gross = Math.round(monthly) * months;
+        const rate = TERM_RATES[months] ?? 0;
+        const termDisc = Math.round(gross * rate);
+        const subtotal = Math.max(0, gross - termDisc);
+        const finalCoupon = Math.min(subtotal, couponDiscount);
+        const grand = Math.max(0, subtotal - finalCoupon) + setupFee;
+
+        if (summaryName) summaryName.textContent = plan.dataset.name || '';
+        if (termRow) termRow.hidden = termDisc <= 0;
+        if (termRateEl) termRateEl.textContent = String(Math.round(rate * 100));
+        if (termDiscEl) termDiscEl.textContent = `-${fmtVnd(termDisc)}`;
+        if (couponRow) couponRow.hidden = finalCoupon <= 0;
+        if (couponLabelEl && appliedCouponCode) couponLabelEl.textContent = appliedCouponCode;
+        if (couponDiscEl) couponDiscEl.textContent = `-${fmtVnd(finalCoupon)}`;
+        if (setupRow) setupRow.hidden = setupFee <= 0;
+        if (setupFeeEl) setupFeeEl.textContent = fmtVnd(setupFee);
+        if (totalEl) totalEl.textContent = fmtVnd(grand);
+        syncOutputs(grand);
+      };
+
+      const syncLocations = () => {
+        const plan = activePlanEl();
+        if (!plan || !locSelect) return;
+        let locs: string[] = [];
+        try { locs = JSON.parse(plan.dataset.locations || '[]'); } catch {}
+        const prev = locSelect.value;
+        locSelect.replaceChildren(...locs.map((l) => {
+          const opt = document.createElement('option');
+          opt.value = l;
+          opt.textContent = l;
+          if (l === prev) opt.selected = true;
+          return opt;
+        }));
+        const multi = locs.length > 1;
+        locSelect.hidden = !multi;
+        if (locSingle) locSingle.hidden = multi;
+        if (locSingleText) locSingleText.textContent = locSelect.value || locs[0] || '';
+      };
+
+      const checkCoupon = async (silent = false) => {
+        const code = (couponInput?.value || '').trim().toUpperCase();
+        const plan = activePlanEl();
+        if (!code || !plan) {
+          couponDiscount = 0;
+          appliedCouponCode = '';
+          if (couponMsg && !silent) {
+            couponMsg.hidden = false;
+            couponMsg.className = 'public-coupon-msg is-err';
+            couponMsg.textContent = root.dataset.enterCoupon || 'Nhập mã giảm giá.';
+          }
+          updateTotals();
+          return;
+        }
+        try {
+          const qs = new URLSearchParams({
+            code,
+            product_id: plan.dataset.id || '',
+            term: termInput?.value || '1',
+          });
+          const res = await fetch(`/api/coupons/validate?${qs.toString()}`, { headers: { Accept: 'application/json' } });
+          const data = (await res.json()) as { valid?: boolean; discount?: number; code?: string; error?: string };
+          if (data.valid && typeof data.discount === 'number') {
+            couponDiscount = data.discount;
+            appliedCouponCode = data.code || code;
+            if (couponMsg) {
+              couponMsg.hidden = false;
+              couponMsg.className = 'public-coupon-msg is-ok';
+              couponMsg.textContent = `${appliedCouponCode}: -${fmtVnd(couponDiscount)}`;
+            }
+          } else {
+            couponDiscount = 0;
+            appliedCouponCode = '';
+            if (couponMsg) {
+              couponMsg.hidden = false;
+              couponMsg.className = 'public-coupon-msg is-err';
+              couponMsg.textContent = data.error || root.dataset.invalidCoupon || 'Mã không hợp lệ.';
+            }
+          }
+        } catch {
+          couponDiscount = 0;
+          appliedCouponCode = '';
+        }
+        updateTotals();
+      };
+
+      termButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = btn.dataset.pubTermBtn || '1';
+          if (termInput) termInput.value = val;
+          termButtons.forEach((b) => {
+            const active = b === btn;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-pressed', String(active));
+          });
+          updateTotals();
+          if (couponInput?.value.trim()) void checkCoupon(true);
+        });
+      });
+
+      planItems.forEach((item) => {
+        item.addEventListener('change', () => {
+          planItems.forEach((el) => el.classList.toggle('selected', el === item));
+          syncLocations();
+          couponDiscount = 0;
+          appliedCouponCode = '';
+          if (couponMsg) couponMsg.hidden = true;
+          updateTotals();
+          if (couponInput?.value.trim()) void checkCoupon(true);
+        });
+      });
+
+      locSelect?.addEventListener('change', updateTotals);
+      osSelect?.addEventListener('change', updateTotals);
+      applyCouponBtn?.addEventListener('click', () => void checkCoupon(false));
+      if (couponInput?.value.trim()) void checkCoupon(true);
+    }
+
+    const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
+    const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
+    const label = menuButton?.querySelector<HTMLElement>('[data-product-menu-label]');
+    const setMenuOpen = (open: boolean) => {
+      if (!menuButton || !menu) return;
+      menu.classList.toggle('is-open', open);
+      menuButton.setAttribute('aria-expanded', String(open));
+      const text = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
+      if (text) {
+        menuButton.setAttribute('aria-label', text);
+        if (label) label.textContent = text;
+      }
+    };
+    menuButton?.addEventListener('click', () => setMenuOpen(menuButton.getAttribute('aria-expanded') !== 'true'));
+    menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
+  </script>
+</body>
+</html>

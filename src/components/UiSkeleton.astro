@@ -1,0 +1,12 @@
+---
+import Skeleton from './ui/Skeleton.astro';
+
+interface Props {
+  variant?: 'panel' | 'workspace';
+  class?: string;
+}
+
+const props = Astro.props;
+---
+
+<Skeleton {...props} />

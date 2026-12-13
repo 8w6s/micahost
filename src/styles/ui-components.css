@@ -1,0 +1,321 @@
+.mica-ui-card {
+  min-width: 0;
+  border: 1px solid #292d36;
+  border-radius: 12px;
+  background: #12151b;
+  color: #eef0f4;
+}
+
+.mica-ui-card-normal { padding: 18px; }
+.mica-ui-card-compact { padding: 13px; }
+
+.mica-ui-section-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 14px;
+}
+
+.mica-ui-section-heading h2 {
+  margin: 3px 0 0;
+  color: #f4f5f8;
+  font-size: 20px;
+  letter-spacing: -.025em;
+}
+
+.mica-ui-section-heading p {
+  max-width: 620px;
+  margin: 6px 0 0;
+  color: #9da4b0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.mica-ui-eyebrow {
+  color: #8992a1;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .1em;
+}
+
+.mica-ui-section-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.mica-ui-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  gap: 7px;
+  min-height: 25px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.mica-ui-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.mica-ui-badge-neutral { border-color: #343945; background: #20242d; color: #bdc3cf; }
+.mica-ui-badge-info { border-color: #294779; background: #14294b; color: #A5A5A5; }
+.mica-ui-badge-success { border-color: #1e5943; background: #12372c; color: #83dfb5; }
+.mica-ui-badge-warning { border-color: #66502b; background: #3a2d18; color: #f3c778; }
+.mica-ui-badge-danger { border-color: #69353b; background: #3b2025; color: #ff9eaa; }
+
+.mica-ui-metric {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid #292d36;
+  border-radius: 11px;
+  background: #12151b;
+}
+
+.mica-ui-metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #9ba3af;
+  font-size: 12px;
+}
+
+.mica-ui-metric-icon {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
+  background: rgba(9, 49, 141, .26);
+  color: #A5A5A5;
+}
+
+.mica-ui-metric-icon .icon { width: 17px; height: 17px; }
+.mica-ui-metric-green .mica-ui-metric-icon { background: #183429; color: #87d9b0; }
+.mica-ui-metric-violet .mica-ui-metric-icon { background: #2a2342; color: #b9a5ff; }
+.mica-ui-metric-amber .mica-ui-metric-icon { background: #392d1b; color: #f2c274; }
+
+.mica-ui-metric > strong {
+  overflow-wrap: anywhere;
+  color: #f5f6f8;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.025em;
+}
+
+.mica-ui-metric > small {
+  color: #858d99;
+  font-size: 11px;
+}
+
+.mica-ui-progress { display: grid; gap: 8px; }
+.mica-ui-progress-heading { display: flex; justify-content: space-between; gap: 14px; color: #abb2bd; font-size: 12px; }
+.mica-ui-progress-heading strong { color: #e9ebef; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mica-ui-progress-heading small { color: #828a96; font-weight: 500; }
+.mica-ui-progress-track { height: 7px; overflow: hidden; border-radius: 999px; background: #292d36; }
+.mica-ui-progress-track span { display: block; height: 100%; border-radius: inherit; background: #3562aa; transition: width .2s ease; }
+.mica-ui-progress-green .mica-ui-progress-track span { background: #43c58c; }
+.mica-ui-progress-amber .mica-ui-progress-track span { background: #e9af55; }
+
+.mica-ui-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-height: 205px;
+  padding: 24px;
+  border: 1px dashed #343945;
+  border-radius: 10px;
+  text-align: center;
+}
+
+.mica-ui-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 3px;
+  border: 1px solid #343945;
+  border-radius: 11px;
+  background: #1a1e27;
+  color: #A5A5A5;
+}
+
+.mica-ui-empty-icon .icon { width: 20px; height: 20px; }
+.mica-ui-empty h3 { margin: 0; color: #eff1f5; font-size: 14px; }
+.mica-ui-empty p { max-width: 360px; margin: 0 0 6px; color: #979eaa; font-size: 12px; line-height: 1.6; }
+
+.mica-ui-field { display: grid; gap: 7px; min-width: 0; }
+.mica-ui-field > label { color: #dce0e7; font-size: 12px; font-weight: 700; }
+.mica-ui-field > label span { color: #f0919c; }
+.mica-ui-field-control input,
+.mica-ui-field-control select,
+.mica-ui-field-control textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 39px;
+  padding: 9px 11px;
+  border: 1px solid #343945;
+  border-radius: 8px;
+  outline: none;
+  background: #0d1016;
+  color: #f0f2f6;
+  font: inherit;
+  font-size: 12px;
+}
+
+.mica-ui-field-control textarea { min-height: 84px; resize: vertical; }
+.mica-ui-field-control input:focus,
+.mica-ui-field-control select:focus,
+.mica-ui-field-control textarea:focus { border-color: var(--brand-hover); box-shadow: 0 0 0 3px rgb(9 49 141 / 24%); }
+.mica-ui-field-hint,
+.mica-ui-field-error { color: #89919e; font-size: 10px; line-height: 1.5; }
+.mica-ui-field-error { color: #ff9eaa; }
+.mica-ui-field.has-error input,
+.mica-ui-field.has-error textarea { border-color: #9a4d56; }
+
+.mica-ui-copy-value {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #292d36;
+  border-radius: 9px;
+  background: #0f1218;
+}
+
+.mica-ui-copy-value > div { display: grid; gap: 5px; min-width: 0; }
+.mica-ui-copy-value span { color: #8f97a4; font-size: 10px; }
+.mica-ui-copy-value code { overflow-wrap: anywhere; color: #e7eaf0; font: 12px ui-monospace, Consolas, monospace; }
+.mica-ui-copy-value small { color: #818a98; font-size: 10px; }
+.mica-ui-copy-value button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border: 1px solid #343945;
+  border-radius: 8px;
+  background: #1b202a;
+  color: #bcc8e8;
+  cursor: pointer;
+}
+.mica-ui-copy-value button:hover { border-color: #5671bf; background: #222b3d; color: #fff; }
+.mica-ui-copy-value .icon { width: 17px; height: 17px; }
+
+.mica-ui-tabs { display: inline-flex; gap: 3px; padding: 4px; border: 1px solid #292d36; border-radius: 9px; background: #0e1117; }
+.mica-ui-tabs button { padding: 7px 11px; border: 0; border-radius: 6px; background: transparent; color: #989fac; font: inherit; font-size: 11px; cursor: pointer; }
+.mica-ui-tabs button[aria-selected="true"] { background: #252b38; color: #f5f6f8; box-shadow: inset 0 0 0 1px #373f50; }
+.mica-ui-tabs button:focus-visible { outline: 2px solid #4d78df; outline-offset: 2px; }
+.mica-ui-tab-panels { margin-top: 12px; }
+.mica-ui-tab-panel { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; color: #d8dce5; font-size: 11px; }
+.mica-ui-tab-panel[hidden] { display: none; }
+.mica-ui-tab-panel p { margin: 4px 0 0; color: #8e96a5; }
+.ui-kit-tab-details { display: grid; gap: 4px; }
+.ui-kit-tab-details > span { color: #8992a1; }
+
+.mica-ui-notice { display: flex; align-items: start; gap: 11px; padding: 13px 14px; border: 1px solid #2e3d57; border-radius: 9px; background: #121d2c; color: #bfd3fa; }
+.mica-ui-notice > .icon { flex: none; width: 17px; height: 17px; margin-top: 1px; }
+.mica-ui-notice > div { display: grid; gap: 3px; }
+.mica-ui-notice strong { font-size: 12px; }
+.mica-ui-notice p { margin: 0; color: #aabbd5; font-size: 11px; line-height: 1.55; }
+.mica-ui-notice-success { border-color: #285340; background: #11251e; color: #8ce0b7; }
+.mica-ui-notice-success p { color: #abd4bf; }
+.mica-ui-notice-warning { border-color: #614d2d; background: #2a2216; color: #f1c778; }
+.mica-ui-notice-warning p { color: #d1bd96; }
+.mica-ui-notice-danger { border-color: #69373d; background: #2b191d; color: #ff9eaa; }
+.mica-ui-notice-danger p { color: #d9afb4; }
+
+.mica-ui-dropdown { position: relative; display: inline-block; }
+.mica-ui-dropdown summary { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 11px; border: 1px solid #343945; border-radius: 8px; background: #171b23; color: #e3e6ec; font-size: 11px; font-weight: 700; cursor: pointer; list-style: none; }
+.mica-ui-dropdown summary::-webkit-details-marker { display: none; }
+.mica-ui-dropdown summary .icon { width: 13px; height: 13px; transform: rotate(90deg); }
+.mica-ui-dropdown[open] summary .icon { transform: rotate(-90deg); }
+.mica-ui-dropdown-menu { position: absolute; z-index: 10; top: calc(100% + 6px); right: 0; display: grid; min-width: 175px; padding: 5px; border: 1px solid #343945; border-radius: 9px; background: #171b23; box-shadow: 0 14px 36px rgb(0 0 0 / 35%); }
+.mica-ui-dropdown-menu a,
+.mica-ui-dropdown-menu button { padding: 9px; border: 0; border-radius: 6px; background: transparent; color: #cbd0d9; font: inherit; font-size: 11px; text-align: left; text-decoration: none; cursor: pointer; }
+.mica-ui-dropdown-menu a:hover,
+.mica-ui-dropdown-menu button:hover { background: #242a35; color: #fff; }
+
+.mica-ui-resource-control { display: grid; gap: 13px; padding: 14px; border: 1px solid #292d36; border-radius: 10px; background: #0f1218; }
+.mica-ui-resource-top { display: flex; justify-content: space-between; gap: 14px; }
+.mica-ui-resource-top > div { display: grid; gap: 4px; }
+.mica-ui-resource-top label { color: #dfe3ea; font-size: 12px; font-weight: 700; }
+.mica-ui-resource-top small { color: #858d99; font-size: 10px; }
+.mica-ui-resource-top strong { color: #f4f5f8; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mica-ui-resource-inputs { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 13px; }
+.mica-ui-resource-inputs input[type="range"] { width: 100%; }
+.mica-ui-resource-inputs > div { display: flex; align-items: center; gap: 7px; }
+.mica-ui-resource-inputs input[type="number"] { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 5px 8px; border: 1px solid #343945; border-radius: 7px; background: #161a22; color: #eff1f5; font: inherit; font-size: 11px; }
+.mica-ui-resource-inputs > div span { color: #8d95a2; font-size: 10px; }
+
+.mica-ui-table-wrap { overflow-x: auto; border: 1px solid #292d36; border-radius: 10px; }
+.mica-ui-table-wrap table { width: 100%; border-collapse: collapse; font-size: 11px; text-align: left; }
+.mica-ui-table-wrap th { padding: 10px 12px; background: #171b22; color: #929aa7; font-weight: 700; white-space: nowrap; }
+.mica-ui-table-wrap td { padding: 12px; border-top: 1px solid #272b34; color: #dce0e7; }
+.mica-ui-table-wrap tbody tr:hover { background: #171c25; }
+.mica-ui-table-wrap td small { display: block; margin-top: 4px; color: #828b99; font-size: 10px; }
+
+.mica-ui-dialog { width: min(460px, calc(100vw - 32px)); padding: 0; border: 1px solid #363c49; border-radius: 13px; background: #141820; color: #eff1f5; box-shadow: 0 26px 90px rgb(0 0 0 / 55%); }
+.mica-ui-dialog::backdrop { background: rgb(3 5 9 / 68%); backdrop-filter: blur(3px); }
+.mica-ui-dialog > header { display: flex; justify-content: space-between; gap: 18px; padding: 18px; border-bottom: 1px solid #292e38; }
+.mica-ui-dialog h2 { margin: 0; font-size: 16px; }
+.mica-ui-dialog header p { margin: 6px 0 0; color: #9ba3b0; font-size: 11px; line-height: 1.5; }
+.mica-ui-dialog header button { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border: 1px solid #343945; border-radius: 7px; background: #1b2029; color: #aeb6c3; cursor: pointer; }
+.mica-ui-dialog header .icon { width: 15px; height: 15px; }
+.mica-ui-dialog-body { padding: 18px; }
+
+.mica-ui-toast { position: fixed; z-index: 50; right: 22px; bottom: 22px; display: flex; align-items: center; gap: 9px; max-width: min(380px, calc(100vw - 32px)); padding: 12px 15px; border: 1px solid #3b4657; border-radius: 10px; background: #1a202a; color: #e9edf5; box-shadow: 0 15px 40px rgb(0 0 0 / 35%); font-size: 12px; opacity: 0; transform: translateY(8px); transition: opacity .16s ease, transform .16s ease; }
+.mica-ui-toast[hidden] { display: none; }
+.mica-ui-toast.is-visible { opacity: 1; transform: translateY(0); }
+.mica-ui-toast .icon { width: 16px; height: 16px; color: #78d6a8; }
+
+.mica-ui-danger-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px; border: 1px solid #61373d; border-radius: 10px; background: #21171a; }
+.mica-ui-danger-card h3 { margin: 0; color: #f1d8dc; font-size: 12px; }
+.mica-ui-danger-card p { margin: 5px 0 0; color: #bb999e; font-size: 10px; line-height: 1.5; }
+.mica-ui-danger-actions { flex: none; }
+
+.mica-ui-price { display: inline-flex; align-items: baseline; gap: 4px; }
+.mica-ui-price strong { color: #f4f6f8; font-size: 18px; font-variant-numeric: tabular-nums; }
+.mica-ui-price small { color: #9098a4; font-size: 10px; }
+
+.mica-ui-brand-loader { display: grid; grid-column: 1 / -1; place-items: center; min-height: 76px; }
+.mica-ui-brand-loader picture, .mica-ui-brand-loader img { display: block; width: var(--loader-size, 58px); height: var(--loader-size, 58px); object-fit: contain; }
+.mica-ui-flow-hint { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 14px; color: #aab2c0; font-size: 12px; line-height: 1.55; }
+.mica-ui-flow-hint .icon { flex: none; width: 15px; height: 15px; margin-top: 1px; color: #91a8e4; }
+
+.mica-ui-terminal { overflow: hidden; border: 1px solid #2b303a; border-radius: 10px; background: #0d1015; color: #d9e0eb; }
+.mica-ui-terminal > header { display: flex; align-items: center; justify-content: space-between; padding: 10px 13px; border-bottom: 1px solid #242a33; background: #151a22; font-size: 11px; font-weight: 700; }
+.mica-ui-terminal > header > span { display: inline-flex; align-items: center; gap: 8px; }
+.mica-ui-terminal > header .icon { width: 15px; height: 15px; color: #8da9ef; }
+.mica-ui-terminal > header small { color: #98a3b5; font-size: 9px; letter-spacing: .08em; }
+.mica-ui-terminal pre { min-height: 128px; max-height: 220px; overflow: auto; margin: 0; padding: 14px; color: #adb8c9; font: 11px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; }
+.mica-ui-terminal form { display: flex; align-items: center; gap: 9px; margin: 0 12px; border-top: 1px solid #242a33; }
+.mica-ui-terminal form label { color: #75d7a3; font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.mica-ui-terminal input { width: 100%; min-width: 0; height: 40px; border: 0; outline: 0; background: transparent; color: #e7edf7; font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.mica-ui-terminal form button { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border: 1px solid #34425e; border-radius: 7px; background: #19243a; color: #b3c8ff; }
+.mica-ui-terminal form button .icon { width: 15px; height: 15px; }
+.mica-ui-terminal > p { margin: 0; padding: 0 14px 12px; color: #7e899a; font-size: 10px; }
+
+@media (prefers-reduced-motion: reduce) { .mica-ui-toast { transition: none; } }
+
+@media (max-width: 620px) {
+  .mica-ui-section-heading { align-items: start; flex-direction: column; }
+  .mica-ui-section-actions { width: 100%; }
+  .mica-ui-danger-card { align-items: start; flex-direction: column; }
+  .mica-ui-danger-actions { width: 100%; }
+  .mica-ui-resource-inputs { grid-template-columns: minmax(0, 1fr) 95px; }
+}

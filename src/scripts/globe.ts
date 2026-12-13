@@ -32,10 +32,10 @@ if (container) {
     texture.height = 1024;
     const context = texture.getContext('2d');
     if (!context) return;
-    context.fillStyle = '#102a46';
+    context.fillStyle = '#0a1f4b';
     context.fillRect(0, 0, texture.width, texture.height);
-    context.fillStyle = '#65b5ff';
-    for (const [lat, lng] of landDots) {
+    context.fillStyle = '#A5A5A5';
+    for (const [lat, lng] of [...landDots, [16.5, 112.0], [10.0, 114.0]]) {
       const x = (lng + 180) / 360 * texture.width;
       const y = (90 - lat) / 180 * texture.height;
       context.beginPath();
@@ -46,29 +46,23 @@ if (container) {
     const globe = new Globe(element, { animateIn: false })
       .backgroundColor('rgba(0,0,0,0)')
       .showAtmosphere(true)
-      .atmosphereColor('#3f9fff')
+      .atmosphereColor('#17479d')
       .atmosphereAltitude(0.16)
       .globeImageUrl(texture.toDataURL())
       .pointsData(nodes)
-      .pointColor(() => '#b8e4ff')
-      .pointRadius(0.45)
-      .pointAltitude(0.012)
-      .labelsData(nodes)
-      .labelText('text')
-      .labelSize(1.4)
-      .labelColor(() => '#d9efff')
-      .labelDotRadius(0)
-      .labelAltitude(0.025)
+      .pointColor((point) => point.text === 'Việt Nam' ? '#68adff' : '#e4e8ef')
+      .pointRadius(0.9)
+      .pointAltitude(0.035)
       .arcsData(routes)
-      .arcColor(() => ['rgba(58, 150, 255, 0.25)', '#b7e8ff'])
-      .arcStroke(0.55)
+      .arcColor(() => ['rgba(76, 145, 255, 0.9)', 'rgba(165, 165, 165, 0.82)'])
+      .arcStroke(0.78)
       .arcAltitudeAutoScale(0.3)
       .arcDashLength(0.55)
       .arcDashGap(0.8)
       .arcDashInitialGap('phase')
       .arcDashAnimateTime(() => reducedMotion.matches ? 0 : 2400)
       .ringsData(reducedMotion.matches ? [] : nodes)
-      .ringColor(() => (t: number) => `rgba(115,190,255,${1 - t})`)
+      .ringColor(() => (t: number) => `rgba(104,173,255,${0.72 * (1 - t)})`)
       .ringMaxRadius(2.5)
       .ringPropagationSpeed(1.4)
       .ringRepeatPeriod(reducedMotion.matches ? 0 : 1800);
@@ -77,11 +71,12 @@ if (container) {
     controls.enableZoom = false;
     controls.enablePan = false;
     controls.autoRotate = !reducedMotion.matches;
-    controls.autoRotateSpeed = 0.45;
-    globe.pointOfView({ lat: 23, lng: 106, altitude: 2.15 }, 0);
+    controls.autoRotateSpeed = 0.12;
+    globe.pointOfView({ lat: 23, lng: 106, altitude: 1.9 }, 0);
     const resize = () => globe.width(element.clientWidth).height(element.clientHeight);
     new ResizeObserver(resize).observe(element);
     resize();
+    if (container.parentElement) container.parentElement.dataset.globeReady = 'true';
     new IntersectionObserver(([entry]) => entry.isIntersecting ? globe.resumeAnimation() : globe.pauseAnimation()).observe(element);
     reducedMotion.addEventListener('change', () => {
       controls.autoRotate = !reducedMotion.matches;

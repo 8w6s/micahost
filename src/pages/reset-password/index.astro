@@ -1,0 +1,7 @@
+---
+import AuthForm from '../../components/AuthForm.astro';
+export const prerender = false;
+const token = Astro.url.searchParams.get('token') ?? '';
+const validToken = /^[a-f0-9]{64}$/i.test(token);
+---
+<AuthForm mode="reset" token={validToken ? token : ''} />

@@ -1,0 +1,495 @@
+---
+import Icon from './Icon.astro';
+import UiSelect from './UiSelect.astro';
+import { formatVnd } from '../lib/ui';
+import { getMessages, resolveLang } from '../lib/i18n';
+import {
+  OVH_ENDPOINTS,
+  OVH_SUBSIDIARIES,
+  calculateOvhRetailPriceVnd,
+  maskOvhSecret,
+  type OvhCatalogPlan,
+  type OvhCloudSettings,
+  type OvhConnectionResult,
+} from '../../server/ovhcloud';
+import type { CatalogProduct, OvhSyncReport } from '../../server/shop';
+
+interface Props {
+  settings: OvhCloudSettings;
+  catalogPlans: OvhCatalogPlan[];
+  catalogSource: 'live' | 'cache' | 'curated';
+  catalogWarning?: string;
+  catalogFetchedAt?: number;
+  products: CatalogProduct[];
+  connectionTest?: OvhConnectionResult | null;
+  syncReport?: OvhSyncReport | null;
+  actionMessage?: string;
+  actionError?: string;
+}
+
+const {
+  settings,
+  catalogPlans,
+  catalogSource,
+  catalogWarning = '',
+  catalogFetchedAt,
+  products,
+  connectionTest = null,
+  syncReport = null,
+  actionMessage = '',
+  actionError = '',
+} = Astro.props;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang).admin.ovhPricing;
+const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+
+const fmtTime = (ms: number | null | undefined) =>
+  ms
+    ? new Date(ms).toLocaleString(intlLocale, {
+        hour: '2-digit',
+        minute: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        timeZone: 'Asia/Ho_Chi_Minh',
+      })
+    : m.neverRun;
+
+const linkedProducts = products.filter((p) => Boolean(p.provision?.ovhPlanCode));
+const autoSyncProducts = linkedProducts.filter((p) => Boolean(p.provision?.ovhAutoSync));
+
+const samplePlan = catalogPlans[0] ?? null;
+const sampleCalc = samplePlan ? calculateOvhRetailPriceVnd(samplePlan.sourcePrice, settings) : null;
+
+const sourceLabel =
+  catalogSource === 'live'
+    ? m.sourceLive
+    : catalogSource === 'cache'
+      ? m.sourceCache
+      : m.sourceCurated;
+
+const sourceTone = catalogSource === 'live' ? 'is-ok' : catalogSource === 'cache' ? 'is-info' : 'is-warn';
+const roundSteps = [1000, 5000, 10000];
+---
+
+<div class="ws-stack">
+  {actionMessage && <p class="client-alert success" role="status">{actionMessage}</p>}
+  {actionError && <p class="client-alert error" role="alert">{actionError}</p>}
+
+  {!settings.enabled ? (
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2><Icon name="cloud-sync" /> {m.backupTitle}</h2>
+          <p>{m.backupSubtitle}</p>
+        </div>
+        <span class="ws-status">{m.backupStatus}</span>
+      </div>
+      <p class="ws-card-note">{m.backupNote}</p>
+      <form method="post" action="/admin/pricing-sync/" class="ws-inline-actions">
+        <input type="hidden" name="intent" value="toggle-ovh-backup" />
+        <input type="hidden" name="enabled" value="1" />
+        <button class="ws-primary" type="submit"><Icon name="cloud-sync" /> {m.enableBackupBtn}</button>
+      </form>
+    </section>
+  ) : (
+    <>
+      {catalogWarning && <p class="client-alert warn" role="status">{m.warningPrefix} {catalogWarning}</p>}
+
+  {connectionTest && (
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2><Icon name="cloud-sync" /> {m.testTitle}</h2>
+          <p>{m.testCheckedAt} {connectionTest.checkedAt} · {m.testEndpoint} {OVH_ENDPOINTS[connectionTest.endpoint]} ({connectionTest.subsidiary})</p>
+        </div>
+        <span class:list={['ws-status', connectionTest.ok ? 'is-ok' : 'is-err']}>
+          {connectionTest.ok ? m.testReady : m.testFailed}
+        </span>
+      </div>
+      <p class="ws-card-note">{connectionTest.message}</p>
+      <div class="health-grid">
+        <div class="health-item">
+          <span>{m.publicCatalogApi}</span>
+          <strong>{connectionTest.publicCatalogOk ? m.statusActive : m.statusFallback}</strong>
+          <small>{connectionTest.planCount} {m.vpsPlansAvail}</small>
+        </div>
+        <div class="health-item">
+          <span>{m.authApi}</span>
+          <strong>{connectionTest.authenticatedOk ? m.authenticated : m.notConnected}</strong>
+          <small>{connectionTest.accountNichandle ? `NIC-handle: ${connectionTest.accountNichandle}` : m.publicApiOkNote}</small>
+        </div>
+        <div class="health-item">
+          <span>{m.subsidiaryCurrency}</span>
+          <strong>{connectionTest.subsidiary} · {settings.sourceCurrency}</strong>
+          <small>1 {settings.sourceCurrency} = {new Intl.NumberFormat(intlLocale).format(settings.exchangeRateVnd)} ₫</small>
+        </div>
+      </div>
+    </section>
+  )}
+
+  <div class="ws-stats ws-stats-4">
+    <div class="ws-stat">
+      <div class="ws-stat-top"><span>{m.statSourceTitle}</span><Icon name="cloud-sync" /></div>
+      <strong>{catalogPlans.length} {m.vpsUnit}</strong>
+      <small>{sourceLabel}</small>
+    </div>
+    <div class="ws-stat">
+      <div class="ws-stat-top"><span>{m.statLinkedTitle}</span><Icon name="catalog" /></div>
+      <strong>{linkedProducts.length} / {products.length}</strong>
+      <small>{autoSyncProducts.length} {m.autoSyncEnabledSuffix}</small>
+    </div>
+    <div class="ws-stat">
+      <div class="ws-stat-top"><span>{m.statMarginTitle}</span><Icon name="analytics" /></div>
+      <strong>+{settings.markupPercent}%</strong>
+      <small>{m.feePrefix} {formatVnd(settings.fixedFeeVnd)} · {m.roundPrefix} {formatVnd(settings.roundStepVnd)}</small>
+    </div>
+    <div class="ws-stat">
+      <div class="ws-stat-top"><span>{m.statLastSyncTitle}</span><Icon name="clock" /></div>
+      <strong>{settings.lastSyncAt ? fmtTime(settings.lastSyncAt) : m.notSynced}</strong>
+      <small>{settings.lastSyncSummary || `${m.cacheUpdatedPrefix} ${fmtTime(catalogFetchedAt)}`}</small>
+    </div>
+  </div>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="settings" /> {m.configTitle}</h2>
+        <p>{m.configSubtitle}</p>
+      </div>
+      <div class="ws-inline-actions">
+        <form method="post" action="/admin/pricing-sync/">
+          <input type="hidden" name="intent" value="test-ovh-connection" />
+          <button class="ws-secondary" type="submit"><Icon name="network" /> {m.testConnBtn}</button>
+        </form>
+        <form method="post" action="/admin/pricing-sync/">
+          <input type="hidden" name="intent" value="fetch-ovh-catalog" />
+          <button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.reloadOvhBtn}</button>
+        </form>
+        <form method="post" action="/admin/pricing-sync/">
+          <input type="hidden" name="intent" value="toggle-ovh-backup" />
+          <input type="hidden" name="enabled" value="0" />
+          <button class="ws-secondary" type="submit">{m.disableBackupBtn}</button>
+        </form>
+      </div>
+    </div>
+
+    <form method="post" action="/admin/pricing-sync/" class="admin-settings-form" id="ovh-settings-form">
+      <input type="hidden" name="intent" value="save-ovh-settings" />
+
+      <div class="gateway-grid-3">
+        <label>
+          <span>{m.endpointLabel}</span>
+          <UiSelect name="endpoint" value={settings.endpoint} options={Object.entries(OVH_ENDPOINTS).map(([key, url]) => ({ value: key, label: `${key.toUpperCase()} (${url})` }))} />
+        </label>
+        <label>
+          <span>{m.subsidiaryLabel}</span>
+          <UiSelect name="subsidiary" value={settings.subsidiary} options={OVH_SUBSIDIARIES.map((sub) => ({ value: sub, label: sub }))} />
+        </label>
+        <label>
+          <span>{m.currencyLabel}</span>
+          <select name="sourceCurrency" id="ovh-source-currency">
+            <option value="USD" selected={settings.sourceCurrency === 'USD'}>USD ($)</option>
+            <option value="EUR" selected={settings.sourceCurrency === 'EUR'}>EUR (€)</option>
+            <option value="SGD" selected={settings.sourceCurrency === 'SGD'}>SGD (S$)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="gateway-grid-3">
+        <label>
+          <span>{m.rateLabel}</span>
+          <input type="number" name="exchangeRateVnd" id="ovh-exchange-rate" min="1000" max="200000" step="10" value={settings.exchangeRateVnd} required />
+        </label>
+        <label>
+          <span>{m.markupLabel}</span>
+          <input type="number" name="markupPercent" id="ovh-markup-percent" min="0" max="500" step="0.5" value={settings.markupPercent} required />
+        </label>
+        <label>
+          <span>{m.fixedFeeLabel}</span>
+          <input type="number" name="fixedFeeVnd" id="ovh-fixed-fee" min="0" max="10000000" step="1000" value={settings.fixedFeeVnd} required />
+        </label>
+      </div>
+
+      <div class="gateway-grid-3">
+        <label>
+          <span>{m.roundStepLabel}</span>
+          <select name="roundStepVnd" id="ovh-round-step">
+            {roundSteps.map((step) => (
+              <option value={step} selected={settings.roundStepVnd === step}>{m.roundStepPrefix} {formatVnd(step)}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>{m.appKeyLabel}</span>
+          <input type="text" name="appKey" value={settings.appKey} maxlength="128" placeholder="OVH App Key" autocomplete="off" />
+        </label>
+        <label>
+          <span>{m.consumerKeyLabel}</span>
+          <input type="password" name="consumerKey" value={settings.consumerKey ? maskOvhSecret(settings.consumerKey) : ''} maxlength="128" placeholder={m.keepEmptyHint} autocomplete="new-password" />
+        </label>
+      </div>
+
+      <div class="gateway-grid-2">
+        <label>
+          <span>{m.appSecretLabel}</span>
+          <input type="password" name="appSecret" value={settings.appSecret ? maskOvhSecret(settings.appSecret) : ''} maxlength="128" placeholder={m.keepEmptyHint} autocomplete="new-password" />
+        </label>
+        <label class="gateway-wallet-toggle">
+          <input type="checkbox" name="enabled" value="1" checked={settings.enabled} />
+          <span>{m.enableSystemSync}</span>
+        </label>
+      </div>
+
+      {samplePlan && sampleCalc && (
+        <div
+          class="ovh-price-preview"
+          data-ovh-preview
+          data-sample-price={samplePlan.sourcePrice}
+          data-sample-name={samplePlan.modelName}
+        >
+          <span>{m.previewPrefix} <strong>{samplePlan.modelName}</strong> ({samplePlan.sourcePrice} <span data-preview-currency>{settings.sourceCurrency}</span>):</span>
+          <span>{m.previewCost} <strong data-preview-cost>{formatVnd(sampleCalc.baseCostVnd)}</strong></span>
+          <span>{m.previewRetail} <strong data-preview-retail>{formatVnd(sampleCalc.retailVnd)}</strong></span>
+          <span>{m.previewMargin} <strong data-preview-margin>{sampleCalc.marginPercent}%</strong></span>
+        </div>
+      )}
+
+      <div class="admin-form-actions">
+        <button class="ws-primary" type="submit">{m.saveConfigBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="analytics" /> {m.syncTitle}</h2>
+        <p>{m.syncSubtitle}</p>
+      </div>
+      <div class="ws-inline-actions">
+        <form method="post" action="/admin/pricing-sync/">
+          <input type="hidden" name="intent" value="sync-ovh-prices" />
+          <input type="hidden" name="dry_run" value="1" />
+          <button class="ws-secondary" type="submit">{m.dryRunBtn}</button>
+        </form>
+        <form method="post" action="/admin/pricing-sync/" data-confirm={m.syncConfirm} data-confirm-title={m.syncConfirmTitle} data-confirm-label={m.syncConfirmLabel}>
+          <input type="hidden" name="intent" value="sync-ovh-prices" />
+          <input type="hidden" name="dry_run" value="0" />
+          <button class="ws-primary" type="submit"><Icon name="cloud-sync" /> {m.syncNowBtn}</button>
+        </form>
+      </div>
+    </div>
+
+    {syncReport && (
+      <div class="ws-stack" style="margin-bottom: 18px;">
+        <p class:list={['client-alert', syncReport.dryRun ? 'warn' : 'success']}>
+          {syncReport.dryRun ? m.dryRunMode : m.appliedMode} · {m.checkedPrefix} {syncReport.checkedCount} {m.plansChangedMid} {syncReport.updatedCount} {m.plansChangedSuffix} ({syncReport.source}).
+        </p>
+        {syncReport.items.length > 0 && (
+          <div class="ws-table-wrap">
+            <table class="ws-table">
+              <thead>
+                <tr>
+                  <th>{m.colPlan}</th>
+                  <th>{m.colOvhCode}</th>
+                  <th>{m.colOvhPrice}</th>
+                  <th>{m.colOldPrice}</th>
+                  <th>{m.colNewPrice}</th>
+                  <th>{m.colResult}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {syncReport.items.map((item) => (
+                  <tr>
+                    <td><strong>{item.productName}</strong></td>
+                    <td><code>{item.ovhPlanCode}</code></td>
+                    <td>{item.sourcePrice} {item.currency}</td>
+                    <td>{item.previousPrice !== null ? formatVnd(item.previousPrice) : '—'}</td>
+                    <td><strong>{formatVnd(item.newPrice)}</strong></td>
+                    <td>
+                      <span class:list={['ws-status', item.updated ? 'is-ok' : '']}>
+                        {item.updated ? (syncReport.dryRun ? m.willUpdate : m.updated) : m.unchanged}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    )}
+
+    <form method="post" action="/admin/pricing-sync/" class="admin-settings-form">
+      <input type="hidden" name="intent" value="link-product-ovh" />
+      <div class="gateway-grid-3">
+        <label>
+          <span>{m.shopPlanLabel}</span>
+          <select name="product_id" required>
+            {products.map((prod) => (
+              <option value={prod.id}>
+                {prod.name} ({prod.monthly_price !== null ? formatVnd(prod.monthly_price) : m.unpriced}){prod.provision?.ovhPlanCode ? ` · [${prod.provision.ovhPlanCode}]` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>{m.ovhPlanCodeLabel}</span>
+          <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;" data-ovh-tier-filter>
+            {['all', 'starter', 'value', 'essential', 'comfort', 'elite'].map((tier) => (
+              <button type="button" class:list={['ws-secondary', { active: tier === 'all' }]} data-ovh-tier={tier} style="min-height:26px;padding:2px 9px;font-size:11.5px;border-radius:99px;">
+                {tier === 'all' ? (lang === 'en' ? 'All' : 'Tất cả') : tier[0].toUpperCase() + tier.slice(1)}
+              </button>
+            ))}
+          </div>
+          <select name="ovh_plan_code" data-ovh-plan-select>
+            <option value="">{m.unlinkOption}</option>
+            {catalogPlans.map((plan) => (
+              <option value={plan.planCode} data-ovh-text={`${plan.modelName} ${plan.planCode}`.toLowerCase()}>{plan.modelName} ({plan.planCode}) — {plan.sourcePrice} {plan.currency}</option>
+            ))}
+          </select>
+        </label>
+        <script>
+          const tierWrap = document.querySelector<HTMLElement>('[data-ovh-tier-filter]');
+          const planSel = document.querySelector<HTMLSelectElement>('[data-ovh-plan-select]');
+          if (tierWrap && planSel) {
+            const buttons = [...tierWrap.querySelectorAll<HTMLButtonElement>('[data-ovh-tier]')];
+            const options = [...planSel.querySelectorAll<HTMLOptionElement>('option[data-ovh-text]')];
+            buttons.forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const tier = btn.dataset.ovhTier || 'all';
+                buttons.forEach((b) => b.classList.toggle('active', b === btn));
+                let firstVisible = '';
+                for (const opt of options) {
+                  const match = tier === 'all' || (opt.dataset.ovhText || '').includes(tier);
+                  opt.hidden = !match;
+                  if (match && !firstVisible) firstVisible = opt.value;
+                }
+                if (tier !== 'all' && firstVisible) planSel.value = firstVisible;
+              });
+            });
+          }
+        </script>
+        <label>
+          <span>{m.markupOverridePrefix} {settings.markupPercent}%)</span>
+          <input type="number" name="ovh_markup_override" min="0" max="500" step="0.5" placeholder={`${settings.markupPercent}%`} />
+        </label>
+      </div>
+      <div class="ws-inline-actions" style="justify-content: space-between;">
+        <div class="ws-inline-actions">
+          <label class="gateway-wallet-toggle">
+            <input type="checkbox" name="ovh_auto_sync" value="1" checked />
+            <span>{m.autoSyncCheck}</span>
+          </label>
+          <label class="gateway-wallet-toggle">
+            <input type="checkbox" name="apply_price_now" value="1" checked />
+            <span>{m.applyPriceCheck}</span>
+          </label>
+        </div>
+        <button class="ws-primary" type="submit">{m.saveLinkBtn}</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="server" /> {m.refTablePrefix} ({catalogPlans.length} {m.refTablePlansUnit})</h2>
+        <p>{m.refTableSubtitle}</p>
+      </div>
+      <span class:list={['ws-status', sourceTone]}>{sourceLabel}</span>
+    </div>
+    <div class="ws-table-wrap">
+      <table class="ws-table">
+        <thead>
+          <tr>
+            <th>{m.colModelCode}</th>
+            <th>{m.colHardware}</th>
+            <th>{m.colDcLoc}</th>
+            <th>{m.colOvhPrice}</th>
+            <th>{m.colBaseCost}</th>
+            <th>{m.colSuggestedRetail}</th>
+            <th>{m.colShopLink}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {catalogPlans.map((plan) => {
+            const calc = calculateOvhRetailPriceVnd(plan.sourcePrice, settings);
+            const matched = products.filter((p) => p.provision?.ovhPlanCode === plan.planCode);
+            return (
+              <tr>
+                <td>
+                  <strong>{plan.modelName}</strong>
+                  <small style="display:block;color:var(--dim);"><code>{plan.planCode}</code> · {plan.family}</small>
+                </td>
+                <td>
+                  <strong>{plan.cpu} · {plan.ram} · {plan.disk}</strong>
+                  <small style="display:block;color:var(--dim);">{plan.bandwidth}</small>
+                </td>
+                <td><small>{plan.datacenters.join(', ')}</small></td>
+                <td><strong>{plan.sourcePrice} {plan.currency}</strong></td>
+                <td>{formatVnd(calc.baseCostVnd)}</td>
+                <td>
+                  <strong>{formatVnd(calc.retailVnd)}</strong>
+                  <small style="display:block;color:var(--dim);">{m.profitPrefix}{formatVnd(calc.profitVnd)} ({calc.marginPercent}%)</small>
+                </td>
+                <td>
+                  {matched.length > 0 ? (
+                    <div class="ws-stack" style="gap:4px;">
+                      {matched.map((p) => (
+                        <span class="ws-status is-ok">{p.name}</span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span class="ws-status">{m.unlinked}</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  </section>
+    </>
+  )}
+</div>
+
+<script>
+  const preview = document.querySelector<HTMLElement>('[data-ovh-preview]');
+  if (preview) {
+    const rateInput = document.querySelector<HTMLInputElement>('#ovh-exchange-rate');
+    const markupInput = document.querySelector<HTMLInputElement>('#ovh-markup-percent');
+    const feeInput = document.querySelector<HTMLInputElement>('#ovh-fixed-fee');
+    const stepInput = document.querySelector<HTMLSelectElement>('#ovh-round-step');
+    const currencyInput = document.querySelector<HTMLSelectElement>('#ovh-source-currency');
+    const costEl = preview.querySelector<HTMLElement>('[data-preview-cost]');
+    const retailEl = preview.querySelector<HTMLElement>('[data-preview-retail]');
+    const marginEl = preview.querySelector<HTMLElement>('[data-preview-margin]');
+    const currencyEl = preview.querySelector<HTMLElement>('[data-preview-currency]');
+    const samplePrice = Number(preview.dataset.samplePrice || '0');
+    const fmt = new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN', { maximumFractionDigits: 0 });
+
+    const recalc = () => {
+      const rate = Math.max(1000, Number(rateInput?.value || 0));
+      const markup = Math.max(0, Number(markupInput?.value || 0));
+      const fee = Math.max(0, Number(feeInput?.value || 0));
+      const step = Math.max(1000, Number(stepInput?.value || 5000));
+      const cost = Math.round(samplePrice * rate);
+      const rawRetail = cost * (1 + markup / 100) + fee;
+      const retail = Math.max(step, Math.ceil(rawRetail / step) * step);
+      const margin = retail > 0 ? Math.round(((retail - cost) / retail) * 1000) / 10 : 0;
+      if (costEl) costEl.textContent = `${fmt.format(cost)} ₫`;
+      if (retailEl) retailEl.textContent = `${fmt.format(retail)} ₫`;
+      if (marginEl) marginEl.textContent = `${margin}%`;
+      if (currencyEl && currencyInput) currencyEl.textContent = currencyInput.value;
+    };
+
+    [rateInput, markupInput, feeInput, stepInput, currencyInput].forEach((el) => {
+      el?.addEventListener('input', recalc);
+      el?.addEventListener('change', recalc);
+    });
+  }
+</script>

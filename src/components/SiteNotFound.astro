@@ -1,0 +1,92 @@
+---
+import Icon from './Icon.astro';
+import LangToggle from './LangToggle.astro';
+import { getMessages, type Lang } from '../lib/i18n';
+
+interface Props { lang?: Lang }
+const { lang = 'vi' } = Astro.props;
+const m = getMessages(lang);
+---
+
+<header class="product-header">
+  <div class="container product-header-inner">
+    <a class="brand" href="/" aria-label={m.notFound.brandAria}>
+      <img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />
+      micahost
+    </a>
+    <nav aria-label={m.notFound.navAria}>
+      <a href="/services/">{m.notFound.navServices}</a>
+      <a href="/vps/">{m.notFound.navVps}</a>
+    </nav>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <LangToggle lang={lang} />
+      <a class="product-home" href="/login/">{m.notFound.clientArea} <Icon name="arrow-right" /></a>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="not-found-page">
+  <section class="not-found-content" aria-labelledby="not-found-title">
+    <p class="eyebrow">{m.notFound.eyebrow}</p>
+    <h1 id="not-found-title">{m.notFound.heading}</h1>
+    <p>{m.notFound.desc}</p>
+    <div class="not-found-actions">
+      <a class="button button-primary" href="/services/">{m.notFound.exploreServices} <Icon name="arrow-right" /></a>
+      <a class="plain-link" href="/">{m.notFound.backHome}</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="container footer-inner">
+    <div>
+      <a class="brand" href="/">
+        <img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />
+        micahost
+      </a>
+      <p>{m.notFound.footerTagline}</p>
+    </div>
+    <div class="footer-links"><a href="/hosting/">Hosting</a><a href="/vps/">{m.notFound.navVps}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div>
+    <p class="footer-note">© 2026 Micahost</p>
+  </div>
+</footer>
+
+<style>
+  .not-found-page {
+    display: grid;
+    min-height: 62vh;
+    place-items: center;
+    padding: 72px 24px;
+  }
+
+  .not-found-content {
+    width: min(100%, 700px);
+    padding: 40px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+  }
+
+  .not-found-content h1 {
+    margin: 10px 0;
+    font-size: clamp(34px, 5vw, 56px);
+    line-height: 1.12;
+  }
+
+  .not-found-content > p:not(.eyebrow) {
+    color: var(--muted);
+  }
+
+  .not-found-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    margin-top: 24px;
+  }
+
+  @media (max-width: 600px) {
+    .not-found-page { min-height: 58vh; padding: 36px 20px; }
+    .not-found-content { padding: 24px; }
+  }
+</style>

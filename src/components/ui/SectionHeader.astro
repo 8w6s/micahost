@@ -1,0 +1,20 @@
+---
+import '../../styles/ui-components.css';
+
+interface Props {
+  eyebrow?: string;
+  title: string;
+  description?: string;
+}
+
+const { eyebrow, title, description } = Astro.props;
+---
+
+<header class="mica-ui-section-heading">
+  <div>
+    {eyebrow && <span class="mica-ui-eyebrow">{eyebrow}</span>}
+    <h2>{title}</h2>
+    {description && <p>{description}</p>}
+  </div>
+  <div class="mica-ui-section-actions"><slot name="actions" /></div>
+</header>

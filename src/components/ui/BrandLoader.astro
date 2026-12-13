@@ -1,0 +1,20 @@
+---
+import '../../styles/ui-components.css';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Props {
+  size?: number;
+  label?: string;
+}
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const bl = getMessages(lang).ui.brandLoader;
+const { size = 58, label = bl.defaultLabel } = Astro.props;
+---
+
+<div class="mica-ui-brand-loader" style={`--loader-size:${size}px`} role="status" aria-label={label}>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="/micahost-logo.png" />
+    <img src="/assets/micahost_loading.svg" width={size} height={size} alt="" />
+  </picture>
+</div>

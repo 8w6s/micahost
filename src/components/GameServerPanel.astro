@@ -1,0 +1,1773 @@
+---
+import '../styles/global.css';
+import '../styles/server-panel.css';
+import '../styles/game-server-panel.css';
+import Icon from './Icon.astro';
+import PanelWorkspaceFrame from './PanelWorkspaceFrame.astro';
+import Badge from './ui/Badge.astro';
+import Metric from './ui/Metric.astro';
+import Notice from './ui/Notice.astro';
+import ConfirmDialog from './ui/ConfirmDialog.astro';
+import FileUploadProgress from './ui/FileUploadProgress.astro';
+import GameFilePreviewRows from './ui/GameFilePreviewRows.astro';
+import TableSkeletonRows from './ui/TableSkeletonRows.astro';
+import { getInfraNetworkConfig } from '../../server/shop';
+import type { ShopService } from '../../server/shop';
+import { getMessages, resolveLang } from '../lib/i18n';
+import { formatBytes as formatByteSize } from '../lib/ui';
+
+interface Props {
+  service: ShopService | null;
+  services: ShopService[];
+  accountEmail: string;
+  accountRole: 'customer' | 'admin';
+  tab: string;
+  preview: boolean;
+  active: boolean;
+  connected: boolean;
+  hasConfig: boolean;
+  resources: unknown;
+  serverInfo: unknown;
+  connectionError: string;
+}
+
+const { service, services, accountEmail, accountRole, tab, preview, active, connected, hasConfig, resources, serverInfo, connectionError } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const g = getMessages(lang).panel.game;
+const isAdmin = !preview && accountRole === 'admin';
+const serverId = service?.id ?? '';
+const title = service?.display_name || service?.product_name || 'Game Server';
+const record = (value: unknown): Record<string, any> => value && typeof value === 'object' ? value as Record<string, any> : {};
+const unwrap = (value: unknown) => {
+  const root = record(value);
+  return record(root.attributes ?? record(root.data).attributes);
+};
+const resourceAttrs = unwrap(resources);
+const usage = record(resourceAttrs.resources);
+const serverAttrs = unwrap(serverInfo);
+const serverInfoData = record(record(serverInfo).data);
+const relationships = record(serverAttrs.relationships ?? serverInfoData.relationships ?? record(serverInfo).relationships);
+const allocationData = record(relationships.allocations);
+const allocations = Array.isArray(allocationData.data) ? allocationData.data.map((item) => unwrap(item)) : [];
+const primaryAllocation = allocations.find((item) => item.is_default) ?? allocations[0];
+const allocationHost = String(primaryAllocation?.ip_alias || primaryAllocation?.ip || '').trim();
+const connectHost = ['0.0.0.0', '::'].includes(allocationHost) ? '' : allocationHost;
+const allocationPort = Number(primaryAllocation?.port);
+const formattedAllocationHost = connectHost.includes(':') && !connectHost.startsWith('[') ? `[${connectHost}]` : connectHost;
+const allocationAddress = Number.isInteger(allocationPort) && allocationPort > 0
+  ? `${formattedAllocationHost}:${allocationPort}`
+  : formattedAllocationHost;
+const gameAddress = connectHost ? allocationAddress : service?.ip_address || service?.hostname || '';
+const limits = record(serverAttrs.limits);
+const percent = (value: number, max: number) => max > 0 ? Math.min(100, Math.round(value / max * 100)) : 0;
+const formatBytes = (value: unknown) => {
+  const bytes = value === null || value === '' ? Number.NaN : Number(value);
+  return formatByteSize(bytes, lang === 'en' ? 'en-US' : 'vi-VN') ?? '—';
+};
+const cpu = Number(usage.cpu_absolute);
+const memory = Number(usage.memory_bytes);
+const memoryMax = Number(usage.memory_limit_bytes);
+const disk = Number(usage.disk_bytes);
+const diskMax = Number(limits.disk) * 1024 * 1024;
+const liveState = typeof resourceAttrs.current_state === 'string' ? resourceAttrs.current_state : '';
+const serverInstalling = connected && (serverAttrs.is_installing === true || serverAttrs.status === 'installing');
+const serverInstallFailed = connected && serverAttrs.status === 'install_failed';
+const operable = active && !serverInstalling && !serverInstallFailed;
+const liveStateLabel = serverInstallFailed ? g.stateInstallFailed : serverInstalling ? g.stateInstalling : liveState === 'running' ? g.stateRunning : liveState === 'starting' ? g.stateStarting : liveState === 'stopping' ? g.stateStopping : liveState === 'offline' ? g.stateOffline : g.stateNoData;
+const bytesUsed = (bytes: number, max: number) => max > 0 ? `${formatBytes(bytes)} / ${formatBytes(max)}` : formatBytes(bytes);
+const serviceLabel = service?.status === 'active' ? g.svcActive : service?.status === 'pending' ? g.svcPending : service?.status === 'provisioning' ? g.svcProvisioning : service?.status === 'suspended' ? g.svcSuspended : service?.status === 'failed' ? g.svcFailed : service?.status === 'terminated' ? g.svcTerminated : g.svcNotReady;
+const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() ? g.rtExpired : service.status !== 'active' ? serviceLabel : !service.pterodactyl_identifier ? g.rtUnlinked : !hasConfig ? g.rtMissingKey : g.rtUnverified;
+const runtimeDetail = preview ? g.rdPreview : serverInstalling ? g.rdInstalling : serverInstallFailed ? g.rdInstallFailed : connected ? g.rdConnected : connectionError ? g.rdConnErr : service?.pterodactyl_identifier ? hasConfig ? g.rdUnverified : g.rdMissingCfg : g.rdUnlinked;
+
+const groups = [
+  { label: g.grpManage, items: [
+    { id: 'overview', label: g.tabOverview, icon: 'dashboard' as const },
+    { id: 'console', label: g.tabConsole, icon: 'console' as const },
+    { id: 'files', label: g.tabFiles, icon: 'folder' as const },
+    { id: 'databases', label: g.tabDatabases, icon: 'database' as const },
+    { id: 'backups', label: g.tabBackups, icon: 'backup' as const },
+  ] },
+  { label: g.grpConfig, items: [
+    { id: 'schedules', label: g.tabSchedules, icon: 'calendar' as const },
+    { id: 'users', label: g.tabUsers, icon: 'user' as const },
+    { id: 'startup', label: g.tabStartup, icon: 'play' as const },
+    { id: 'sftp', label: g.tabSftp, icon: 'terminal' as const },
+  ] },
+];
+const tabHref = (value: string) => `${preview ? '/panel/demo/' : `/panel/${serverId}/`}${value === 'overview' ? '' : `?tab=${value}`}`;
+const infraNetwork = getInfraNetworkConfig();
+const externalPanelUrl = !preview ? (service?.management_url || infraNetwork.serverPanelUrl || '') : '';
+const hasProviderUrl = Boolean(externalPanelUrl);
+const previewAddress = 'play.micahost.demo:25565';
+const effectiveAddress = preview ? previewAddress : (gameAddress || g.infoUnassigned);
+const hasRevealableAddress = preview || Boolean(gameAddress);
+const expiresTimestamp = preview ? (Date.now() + 31 * 86_400_000) : (service?.expires_at ?? 0);
+const daysLeft = expiresTimestamp > 0 ? Math.max(0, Math.ceil((expiresTimestamp - Date.now()) / 86_400_000)) : 0;
+const formattedExpiresDate = expiresTimestamp > 0
+  ? new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(expiresTimestamp)
+  : '—';
+const expiresLabel = expiresTimestamp > 0
+  ? `${formattedExpiresDate} · ${lang === 'en' ? `${daysLeft}d left` : `còn ${daysLeft} ngày`}`
+  : '—';
+---
+
+<PanelWorkspaceFrame
+  accountEmail={accountEmail}
+  accountRole={accountRole}
+  preview={preview}
+  title={title}
+  breadcrumbLabel={preview ? g.breadcrumbLabel : g.footerServices}
+  breadcrumbHref={preview ? '/services/#game-server' : isAdmin ? '/admin/services/' : '/customer/services/'}
+  panelNav={groups.flatMap((group) => group.items.map((item) => ({
+    label: item.label,
+    href: tabHref(item.id),
+    icon: item.icon,
+    group: group.label,
+    active: tab === item.id,
+  })))}
+  backHref={preview ? '/services/#game-server' : isAdmin ? '/admin/services/' : '/customer/services/'}
+  backLabel={g.footerServices}
+  serverMeta={{
+    name: title,
+    ip: service?.ip_address || undefined,
+    subtitle: service?.location || g.bcGame,
+    badge: preview ? 'Demo' : active ? 'Active' : undefined,
+    tone: active ? 'ok' : 'warn',
+  }}
+>
+<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-write-blocked={serverInstalling ? g.writeBlockedInstalling : serverInstallFailed ? g.writeBlockedFailed : !active ? g.writeBlockedInactive : ''} data-installation={serverInstalling ? 'installing' : serverInstallFailed ? 'failed' : 'ready'} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-game-i18n={JSON.stringify(g)}>
+  <div class="game-panel-main" style="padding:0;">
+    <div class="game-panel-wrap" style="padding:0;max-width:none;">
+      {!preview && services.length > 1 && (
+        <div style="display:flex;justify-content:flex-end;margin-bottom:12px;">
+          <select data-server-switch aria-label={g.switchAria} style="min-width:200px;">
+            {services.map((item) => <option value={item.id} selected={item.id === serverId}>{item.display_name || item.product_name}</option>)}
+          </select>
+        </div>
+      )}
+      <header class="game-panel-header zy-panel-header">
+        <div class="game-panel-title-row">
+          <div class="zy-header-left">
+            <span class="zy-header-icon" aria-hidden="true"><Icon name="server" size={20} /></span>
+            <div class="zy-header-title-wrap">
+              <div class="zy-header-name-row">
+                <h1>{title}</h1>
+                <span class="zy-header-status-pill">
+                  <span class:list={['game-panel-status-dot', { online: !preview && liveState === 'running' }]} data-live-dot></span>
+                  <span data-live-state>{preview ? (liveState === 'running' ? g.kickerSampleRunning : g.kickerSampleStopped) : service ? runtimeLabel : g.kickerSampleNode}</span>
+                </span>
+              </div>
+              <p class="zy-header-sub">{service?.product_name || g.subtitleDefault} · {service?.location || 'Pterodactyl'}</p>
+            </div>
+          </div>
+          <div class="game-panel-power-actions">
+            <button class="game-power-button start" type="button" data-power="start" disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> {g.powerStart}</button>
+            <button class="game-power-button" type="button" data-power="restart" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> {g.powerRestart}</button>
+            <button class="game-power-button stop" type="button" data-power="stop" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> {g.powerStop}</button>
+          </div>
+        </div>
+        {!preview && service && !service.pterodactyl_identifier && <Notice tone="warning" title={g.noticeUnlinkedTitle}>{g.noticeUnlinkedDesc}</Notice>}
+        {!preview && service?.pterodactyl_identifier && !hasConfig && <Notice tone="warning" title={g.noticeMissingCfgTitle}>{g.noticeMissingCfgDesc}</Notice>}
+        {connectionError && <Notice tone="danger" title={g.noticeSyncErrTitle}>{connectionError}</Notice>}
+        {serverInstalling && <Notice tone="info" title={g.noticeInstallingTitle}>{g.noticeInstallingDesc}</Notice>}
+        {serverInstallFailed && <Notice tone="danger" title={g.noticeInstallFailedTitle}>{g.noticeInstallFailedDesc}</Notice>}
+        {!operable && !serverInstalling && !serverInstallFailed && service && <Notice tone="warning" title={service.status === 'active' ? g.noticeExpiredTitle : g.noticeNotOperableTitle}>{service.status === 'active' ? g.noticeExpiredDesc : `${g.noticeNotOperablePrefix} ${serviceLabel}.`}</Notice>}
+        <p class="game-panel-feedback" role="status" data-feedback hidden></p>
+      </header>
+
+      {tab === 'overview' && <>
+        <section class="game-panel-card zy-terminal-card">
+          <div class="game-console-screen zy-terminal-screen" data-console-output aria-live="polite">
+            {preview ? (
+              <>
+                <div class="game-demo-log-line"><span class="zy-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
+                <div class="game-demo-log-line"><span>[23:05:11 INFO]:</span> Starting server version 1.21.4 (Paper) · {service?.location || 'Singapore · SG-1'}</div>
+                <div class="game-demo-log-line"><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</div>
+              </>
+            ) : (
+              <p class="game-console-placeholder">{connected ? g.ovConsoleWait : g.ovConsoleNoApi}</p>
+            )}
+          </div>
+          <form class="zy-terminal-cmd" data-console-command>
+            <span class="zy-cmd-prefix" aria-hidden="true">&gt;</span>
+            <input id="game-command" name="command" maxlength="500" autocomplete="off" placeholder={lang === 'en' ? 'Type a command...' : 'Nhập một command...'} disabled={preview || !connected} aria-label={g.conSendBtn} />
+            <button class="zy-cmd-send" type="submit" disabled={preview || !connected} aria-label={g.conSendBtn}><Icon name="arrow-right" size={16} /></button>
+          </form>
+        </section>
+
+        <section class="zy-stat-grid" aria-label={g.metricsAria} data-live-metrics>
+          <article class="zy-stat-card">
+            <span class="zy-stat-icon is-blue" aria-hidden="true"><Icon name="globe" size={18} /></span>
+            <div class="zy-stat-body">
+              <div class="zy-stat-label-row">
+                <span>{g.infoAddress}</span>
+                {hasRevealableAddress && (
+                  <div class="zy-ip-actions">
+                    <button type="button" class="zy-mini-btn" data-toggle-ip aria-label={lang === 'en' ? 'Show or hide address' : 'Hiện hoặc ẩn địa chỉ'} aria-pressed="false" title={lang === 'en' ? 'Show/Hide' : 'Hiện/Ẩn'}>
+                      <span data-eye-open><Icon name="eye" size={14} /></span>
+                      <span data-eye-closed hidden><Icon name="eye-off" size={14} /></span>
+                    </button>
+                    <button type="button" class="zy-mini-btn" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy} title={g.copyBtn}>
+                      <Icon name="copy" size={14} />
+                      <span class="visually-hidden" data-copy-label>{g.copyBtn}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <strong class="zy-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress ? '••••••••••••••••' : g.infoUnassigned}</strong>
+            </div>
+          </article>
+
+          <article class="zy-stat-card">
+            <span class="zy-stat-icon is-slate" aria-hidden="true"><Icon name="calendar" size={18} /></span>
+            <div class="zy-stat-body">
+              <span class="zy-stat-label">{lang === 'en' ? 'Expires' : 'Hết hạn'}</span>
+              <strong class="zy-stat-val">{expiresLabel}</strong>
+            </div>
+          </article>
+
+          <article class="zy-stat-card">
+            <span class="zy-stat-icon is-indigo" aria-hidden="true"><Icon name="clock" size={18} /></span>
+            <div class="zy-stat-body">
+              <span class="zy-stat-label">{g.metricStatus}</span>
+              <strong class="zy-stat-val" data-metric-slot="status">{runtimeLabel}</strong>
+            </div>
+          </article>
+
+          <article class="zy-stat-card">
+            <span class="zy-stat-icon is-purple" aria-hidden="true"><Icon name="cpu" size={18} /></span>
+            <div class="zy-stat-body">
+              <span class="zy-stat-label">{g.metricCpu}</span>
+              <strong class="zy-stat-val" data-metric-slot="cpu">{connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : `— / ${service?.cpu || '2 vCPU'}`}</strong>
+            </div>
+          </article>
+
+          <article class="zy-stat-card">
+            <span class="zy-stat-icon is-violet" aria-hidden="true"><Icon name="ram" size={18} /></span>
+            <div class="zy-stat-body">
+              <span class="zy-stat-label">{g.metricMemory}</span>
+              <strong class="zy-stat-val" data-metric-slot="memory">{connected ? bytesUsed(memory, memoryMax) : `— / ${service?.ram || '2 GB'}`}</strong>
+            </div>
+          </article>
+
+          <article class="zy-stat-card">
+            <span class="zy-stat-icon is-emerald" aria-hidden="true"><Icon name="disk" size={18} /></span>
+            <div class="zy-stat-body">
+              <span class="zy-stat-label">{g.metricDisk}</span>
+              <strong class="zy-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `0 Bytes / ${service?.disk || '30 GB'}`}</strong>
+            </div>
+          </article>
+        </section>
+
+        <div class="game-overview-grid">
+          <div class="game-overview-col">
+            <section class="game-panel-card game-shortcuts">
+              <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.ovShortcutsEyebrow}</span><h2>{g.ovShortcutsTitle}</h2></div></div>
+              <a href={tabHref('files')}><span><Icon name="folder" /></span><strong>{g.scFilesTitle}</strong><small>{g.scFilesDesc}</small><Icon name="arrow-right" /></a>
+              <a href={tabHref('backups')}><span><Icon name="backup" /></span><strong>{g.scBackupsTitle}</strong><small>{g.scBackupsDesc}</small><Icon name="arrow-right" /></a>
+              <a href={tabHref('startup')}><span><Icon name="play" /></span><strong>{g.scStartupTitle}</strong><small>{g.scStartupDesc}</small><Icon name="arrow-right" /></a>
+            </section>
+          </div>
+          <div class="game-overview-col">
+            <section class="game-panel-card game-server-info">
+              <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.ovInfoEyebrow}</span><h2>{g.ovInfoTitle}</h2></div></div>
+              <dl><div><dt>{g.infoGame}</dt><dd>{service?.product_name || g.infoUnconfigured}</dd></div><div><dt>CPU</dt><dd>{service?.cpu || '—'}</dd></div><div><dt>RAM</dt><dd>{service?.ram || '—'}</dd></div><div><dt>{g.infoStorage}</dt><dd>{service?.disk || '—'}</dd></div><div><dt>{g.infoPteroNode}</dt><dd>{preview ? g.infoSampleNode : connected ? (serverAttrs.node ?? serverAttrs.node_name ?? g.infoLinked) : g.infoDisconnected}</dd></div></dl>
+              {hasProviderUrl && <a class="game-provider-link" href={externalPanelUrl} target="_blank" rel="noreferrer">{g.openExternalPanel} <Icon name="arrow-right" /></a>}
+            </section>
+            <section class="game-panel-card game-usage-breakdown" aria-label={g.ovUsageAria}>
+              <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.ovUsageEyebrow}</span><h2>{g.ovUsageTitle}</h2></div><small>{preview ? g.detailSample : connected ? g.ovUsageLivePtero : g.ovUsageNoLive}</small></div>
+              <div class="game-usage-row" data-usage-row="cpu"><div><span>CPU</span><strong>{connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'}</strong></div><div class="game-usage-track"><span style={`--usage:${connected && Number.isFinite(cpu) ? Math.min(100, cpu) : 0}%`}></span></div></div>
+              <div class="game-usage-row" data-usage-row="memory"><div><span>{g.metricMemory}</span><strong>{connected ? bytesUsed(memory, memoryMax) : '—'}</strong></div><div class="game-usage-track"><span style={`--usage:${connected ? percent(memory, memoryMax) : 0}%`}></span></div></div>
+              <div class="game-usage-row" data-usage-row="disk"><div><span>{g.metricDisk}</span><strong>{connected ? bytesUsed(disk, diskMax) : '—'}</strong></div><div class="game-usage-track"><span style={`--usage:${connected ? percent(disk, diskMax) : 0}%`}></span></div></div>
+            </section>
+          </div>
+        </div>
+      </>}
+
+      {tab === 'console' && <section class="game-panel-card game-tab-card">
+        <div class="game-card-heading"><div><span class="game-panel-eyebrow">{preview ? g.conSampleEyebrow : g.conLiveEyebrow}</span><h2>{g.tabConsole}</h2><p>{g.conDesc}</p></div>{!preview && <Badge tone={connected ? 'success' : 'neutral'} dot>{connected ? g.conBadgeConnected : g.conBadgeDisconnected}</Badge>}</div>
+        {preview && <Notice tone="info" title={g.conSampleNoticeTitle}>{g.conSampleNoticeDesc}</Notice>}
+        <div class="game-console-screen game-console-full" data-console-output aria-live="polite">
+          {preview ? (
+            <>
+              <div class="game-demo-log-tag">{g.demoLogTagFull}</div>
+              <div class="game-demo-log-line"><span>[23:05:10 INFO]:</span> Booting Java 21 (ghcr.io/pterodactyl/yolks:java_21)</div>
+              <div class="game-demo-log-line"><span>[23:05:11 INFO]:</span> Starting minecraft server version 1.21.4 (Paper build #182)</div>
+              <div class="game-demo-log-line"><span>[23:05:12 INFO]:</span> Preparing level &quot;world&quot; · Spawn radius: 16</div>
+              <div class="game-demo-log-line"><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</div>
+              <div class="game-demo-log-line"><span>[23:06:01 INFO]:</span> [Spark] Profiler active · TPS 20.0 · MSPT 8.4ms</div>
+              <div class="game-demo-log-line"><span>[23:08:40 INFO]:</span> Player01[/198.51.100.24:51420] logged in at ([world]12.5, 64.0, -8.2)</div>
+              <div class="game-demo-log-line warn"><span>[23:09:15 WARN]:</span> {g.conDemoWarn}</div>
+            </>
+          ) : (
+            <p class="game-console-placeholder">{connected ? g.conWaitWs : g.conNoConn}</p>
+          )}
+        </div>
+        <form class="game-command-form" data-console-command><label for="game-command">{g.conLabelPrefix} <code>{g.conLabelExample}</code> {g.conLabelSuffix}</label><div><input id="game-command" name="command" maxlength="500" autocomplete="off" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} /><button class="game-power-button start" type="submit" disabled={preview || !connected}>{g.conSendBtn} <Icon name="arrow-right" /></button></div></form>
+      </section>}
+
+      {tab === 'files' && <section class="game-panel-card game-tab-card" data-files>
+        <div class="game-card-heading"><div><h2>{g.filesTitle}</h2><p>{preview ? g.filesDescPreview : g.filesDescLive}</p></div><button class="game-power-button" type="button" data-files-refresh disabled={preview || !connected}><Icon name="refresh" /> {g.refreshBtn}</button></div>
+        <div class="game-file-toolbar">
+          <div class="game-file-nav">
+            <button type="button" data-file-up data-demo-interactive="true" disabled={!preview && !connected}><Icon name="arrow-right" /> {g.parentDirBtn}</button>
+            <code data-file-path>/</code>
+          </div>
+          <div class="game-file-search">
+            <input type="search" placeholder={g.fileSearchPlaceholder} aria-label={g.fileSearchPlaceholder} data-file-search data-demo-interactive="true" disabled={!preview && !connected} />
+          </div>
+          <div class="game-file-actions">
+            <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}>{g.newFolderBtn}</button>
+            <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}>{g.uploadBtn}</button>
+            <input type="file" data-file-upload multiple hidden disabled={preview || !connected} />
+          </div>
+        </div>
+        {preview ? <details class="game-upload-sample" open>
+          <summary><span>{g.uploadSampleTitle}</span><span>{g.uploadSampleBadge}</span></summary>
+          <FileUploadProgress preview={preview} fileName="world-backup-2026-11-12.zip" percent={60} detail={g.uploadSampleDetail} />
+        </details> : <FileUploadProgress preview={preview} />}
+        <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
+        <form class="game-file-name-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
+        <div class="game-file-icon-templates" hidden aria-hidden="true"><template data-game-file-icon="folder"><Icon name="folder" size={18} /></template><template data-game-file-icon="image"><Icon name="image" size={18} /></template><template data-game-file-icon="box"><Icon name="box" size={18} /></template><template data-game-file-icon="console"><Icon name="console" size={18} /></template><template data-game-file-icon="code"><Icon name="code" size={18} /></template><template data-game-file-icon="database"><Icon name="database" size={18} /></template><template data-game-file-icon="archive-file"><Icon name="archive-file" size={18} /></template><template data-game-file-icon="text"><Icon name="text" size={18} /></template><template data-game-file-icon="file"><Icon name="file" size={18} /></template></div><div class="game-file-layout"><div class="game-file-list"><template data-file-loading-template><TableSkeletonRows rows={3} columns={4} leadingIcon /></template><table><thead><tr><th>{g.thName}</th><th>{g.thSize}</th><th>{g.thModified}</th>{!preview && <th>{g.thActions}</th>}</tr></thead><tbody data-file-rows aria-busy={!preview && connected ? 'true' : 'false'}>{preview ? <GameFilePreviewRows lang={lang} /> : connected ? <TableSkeletonRows rows={3} columns={4} leadingIcon /> : <tr><td colspan="4" class="game-empty-cell">{g.filesUnlinkedEmpty}</td></tr>}</tbody></table></div><form class="game-file-editor" data-file-editor hidden><div><strong data-file-name>{g.pickFileTitle}</strong><button type="button" class="game-power-button" data-file-close data-demo-interactive={preview ? 'true' : undefined}>{g.closeBtn}</button></div><p class="game-file-preview-note" data-demo-file-note hidden>{g.demoFileNote}</p><textarea data-file-content spellcheck="false" readonly={preview} data-demo-interactive={preview ? 'true' : undefined} disabled={!preview && !connected}></textarea><button class="game-power-button start" type="submit" data-file-save hidden={preview} disabled={!connected}>{g.saveFileBtn}</button></form></div>
+      </section>}
+
+      {['databases', 'backups', 'schedules', 'users', 'startup'].includes(tab) && <section class="game-panel-card game-tab-card" data-provider-list={tab}>
+        <div class="game-card-heading"><div><span class="game-panel-eyebrow">{tab === 'databases' ? g.tabDbEyebrow : tab === 'backups' ? g.tabBkEyebrow : tab === 'schedules' ? g.tabSchEyebrow : tab === 'users' ? g.tabUsrEyebrow : g.tabStEyebrow}</span><h2>{tab === 'databases' ? g.tabDatabases : tab === 'backups' ? g.tabBackups : tab === 'schedules' ? g.tabSchedules : tab === 'users' ? g.tabUsrTitle : g.tabStTitle}</h2><p>{tab === 'databases' ? g.tabDbDesc : tab === 'backups' ? g.tabBkDesc : tab === 'schedules' ? g.tabSchDesc : tab === 'users' ? g.tabUsrDesc : g.tabStDesc}</p></div><div class="game-list-actions">{tab === 'databases' && <form data-database-create><input name="database" minlength="3" maxlength="48" pattern="[A-Za-z0-9_-]{3,48}" placeholder={g.dbPlaceholder} aria-label={g.dbPlaceholder} required disabled={preview || !connected} /><button type="submit" class="game-power-button start" disabled={preview || !connected}><Icon name="database" /> {g.dbCreateBtn}</button></form>}{tab === 'backups' && <form data-backup-create><input name="name" maxlength="191" placeholder={g.bkPlaceholder} aria-label={g.bkAria} disabled={preview || !connected} /><button type="submit" class="game-power-button start" disabled={preview || !connected}><Icon name="backup" /> {g.bkCreateBtn}</button></form>}<button type="button" class="game-power-button" data-list-refresh disabled={preview || !connected}><Icon name="refresh" /> {g.refreshBtn}</button></div></div>
+        {tab === 'schedules' && <form class="game-schedule-form" data-schedule-create>
+          <div><strong>{g.schCreateTitle}</strong><p>{g.schCreateDesc}</p></div>
+          <label>{g.schNameLabel}<input name="name" minlength="2" maxlength="191" required placeholder={g.schNamePlaceholder} disabled={preview || !connected} /></label>
+          <label>{g.schFreqLabel}<select name="frequency" data-schedule-frequency disabled={preview || !connected}><option value="daily">{g.schDaily}</option><option value="weekly">{g.schWeekly}</option></select></label>
+          <label data-schedule-weekday-wrap hidden>{g.schDayLabel}<select name="weekday" disabled={preview || !connected}><option value="1">{g.schMon}</option><option value="2">{g.schTue}</option><option value="3">{g.schWed}</option><option value="4">{g.schThu}</option><option value="5">{g.schFri}</option><option value="6">{g.schSat}</option><option value="0">{g.schSun}</option></select></label>
+          <label>{g.schHourLabel}<input name="hour" type="number" min="0" max="23" value="3" required disabled={preview || !connected} /></label>
+          <label>{g.schMinuteLabel}<input name="minute" type="number" min="0" max="59" value="0" required disabled={preview || !connected} /></label>
+          <button type="submit" class="game-power-button start" disabled={preview || !connected}><Icon name="calendar" /> {g.schCreateBtn}</button>
+        </form>}
+        {tab === 'users' && <form class="game-user-form" data-user-create>
+          <div><strong>{g.usrAddTitle}</strong><p>{g.usrAddDesc}</p></div>
+          <label>{g.usrEmailLabel}<input name="email" type="email" maxlength="191" required placeholder="ten@example.com" disabled={preview || !connected} /></label>
+          <fieldset><legend>{g.usrPermLegend}</legend><div data-user-permissions>{preview ? (
+            <div class="game-preview-permissions" aria-label={g.usrDemoSelected}>
+              <p>{g.usrDemoSelected}</p>
+              <label class="game-permission-option"><input type="checkbox" checked disabled /><span><strong>{g.tabConsole}</strong><small>{g.usrDemoPermConsoleDesc}</small></span></label>
+              <label class="game-permission-option"><input type="checkbox" checked disabled /><span><strong>{g.tabFiles}</strong><small>{g.usrDemoPermFileDesc}</small></span></label>
+              <label class="game-permission-option"><input type="checkbox" checked disabled /><span><strong>{g.tabBackups}</strong><small>{g.usrDemoPermBackupDesc}</small></span></label>
+            </div>
+          ) : <p class="game-empty-cell">{connected ? g.usrPermLoading : g.usrPermNeedPtero}</p>}</div></fieldset>
+          <button type="submit" class="game-power-button start" data-user-submit disabled={preview || !connected}>{g.usrAddBtn}</button>
+        </form>}
+        {preview && <Notice tone="info" title={g.demoNoticeTitle}>
+          {tab === 'databases'
+            ? g.demoNoticeDb
+            : tab === 'backups'
+              ? g.demoNoticeBk
+              : tab === 'schedules'
+                ? g.demoNoticeSch
+                : tab === 'users'
+                  ? g.demoNoticeUsr
+                  : g.demoNoticeSt}
+        </Notice>}
+        <div class="game-provider-list" data-list-rows>
+          {preview ? (
+            tab === 'databases' ? (
+              <div class="game-provider-grid">
+                <article>
+                  <div class="game-demo-card-head"><strong>s1_survival_smp</strong></div>
+                  <div class="game-provider-field"><small>{g.demoHostLabel}</small><span>db.example.test:3306</span></div>
+                  <div class="game-provider-field"><small>{g.demoUserLabel}</small><span>u1_demo_ro</span></div>
+                  <div class="game-provider-field"><small>{g.demoMaxConnLabel}</small><span>5</span></div><div class="game-provider-actions"><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.dbChangePwBtn}</button><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.dbDeleteBtn}</button></div>
+                </article>
+              </div>
+            ) : tab === 'backups' ? (
+              <div class="game-provider-grid">
+                <article>
+                  <div class="game-demo-card-head"><strong>Pre-1.21.4-Upgrade.tar.gz</strong></div>
+                  <div class="game-provider-field"><small>{g.demoSizeLabel}</small><span>1.42 GB</span></div>
+                  <div class="game-provider-field"><small>{g.demoStatusLabel}</small><span>{g.demoStatusSuccess}</span></div>
+                  <div class="game-provider-field"><small>{g.demoNotesLabel}</small><span>{g.demoBkLockNote}</span></div><div class="game-provider-actions"><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.bkDownloadBtn}</button><button type="button" class="game-power-button" disabled title={g.bkNeedStopTip}>{g.bkRestoreBtn}</button><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.bkUnlockBtn}</button><button type="button" class="game-power-button" disabled title={g.bkNeedUnlockTip}>{g.bkDeleteBtn}</button></div>
+                </article>
+                <article>
+                  <div class="game-demo-card-head"><strong>Daily-Auto-03h00.tar.gz</strong></div>
+                  <div class="game-provider-field"><small>{g.demoSizeLabel}</small><span>1.38 GB</span></div>
+                  <div class="game-provider-field"><small>{g.demoStatusLabel}</small><span>{g.demoStatusSuccess}</span></div>
+                  <div class="game-provider-field"><small>{g.demoNotesLabel}</small><span>{g.demoBkAutoNote}</span></div><div class="game-provider-actions"><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.bkDownloadBtn}</button><button type="button" class="game-power-button" disabled title={g.bkNeedStopTip}>{g.bkRestoreBtn}</button><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.bkLockBtn}</button><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.bkDeleteBtn}</button></div>
+                </article>
+              </div>
+            ) : tab === 'schedules' ? (
+              <div class="game-provider-grid">
+                <article>
+                  <div class="game-demo-card-head"><strong>{g.schDemoBackupTitle}</strong></div>
+                  <div class="game-provider-field"><small>{g.schCronLabel}</small><span class="game-cron-expression"><code>0 3 * * *</code></span></div>
+                  <div class="game-provider-field"><small>{g.demoStatusLabel}</small><span>{g.schEnabled}</span></div>
+                  <div class="game-provider-field"><small>{g.schTasksLabel}</small><span>{g.schDemoBackupTask}</span></div><div class="game-provider-actions"><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.schDisableBtn}</button><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.schDeleteBtn}</button></div>
+                </article>
+                <article>
+                  <div class="game-demo-card-head"><strong>{g.schDemoRestartTitle}</strong></div>
+                  <div class="game-provider-field"><small>{g.schCronLabel}</small><span class="game-cron-expression"><code>30 4 * * 0</code></span></div>
+                  <div class="game-provider-field"><small>{g.demoStatusLabel}</small><span>{g.schEnabled}</span></div>
+                  <div class="game-provider-field"><small>{g.schTasksLabel}</small><span>{g.schDemoRestartTask}</span></div><div class="game-provider-actions"><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.schDisableBtn}</button><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.schDeleteBtn}</button></div>
+                </article>
+              </div>
+            ) : tab === 'users' ? (
+              <div class="game-provider-grid">
+                <article>
+                  <div class="game-demo-card-head"><strong>moderator@example.com</strong></div>
+                  <div class="game-provider-field"><small>{g.usrPermCountLabel}</small><span>{g.usrDemoPermCount}</span></div>
+                  <div class="game-provider-field"><small>{g.usrDetailLabel}</small><span>{g.usrDemoPermDetail}</span></div><div class="game-provider-actions"><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.usrRevokeBtn}</button></div>
+                </article>
+              </div>
+            ) : (
+              <div class="game-provider-variables">
+                <div class="game-provider-grid">
+                  <article>
+                    <div class="game-demo-card-head"><strong>{g.stCmdTitle}</strong></div>
+                    <small><code>java -Xms128M -Xmx&#123;&#123;SERVER_MEMORY&#125;&#125;M -jar &#123;&#123;SERVER_JARFILE&#125;&#125;</code></small>
+                  </article>
+                  <article>
+                    <div class="game-demo-card-head"><strong>{g.stDockerTitle}</strong></div>
+                    <small><code>ghcr.io/pterodactyl/yolks:java_21</code></small>
+                  </article>
+                </div>
+                <h3>{g.stEnvHeading}</h3>
+                <div class="game-provider-grid">
+                  <article>
+                    <strong>SERVER_JARFILE</strong>
+                    <form class="game-startup-form"><label>{g.stDemoSampleValue}<input name="value" value="server.jar" disabled title={g.demoPreviewTip} /></label><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.stSaveVarBtn}</button></form>
+                  </article>
+                  <article>
+                    <strong>BUILD_NUMBER</strong>
+                    <form class="game-startup-form"><label>{g.stDemoSampleValue}<input name="value" value="latest" disabled title={g.demoPreviewTip} /></label><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.stSaveVarBtn}</button></form>
+                  </article>
+                  <article>
+                    <strong>MINECRAFT_VERSION</strong>
+                    <form class="game-startup-form"><label>{g.stDemoSampleValue}<input name="value" value="1.21.4" disabled title={g.demoPreviewTip} /></label><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.stSaveVarBtn}</button></form>
+                  </article>
+                </div>
+              </div>
+            )
+          ) : (
+            <p class="game-empty-cell">{preview ? g.emptyListPreview : connected ? g.emptyListLoading : g.emptyListNeedPtero}</p>
+          )}
+        </div>
+      </section>}
+
+      {tab === 'sftp' && <div class="game-settings-grid">
+        <section class="game-panel-card game-tab-card">
+          <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.sftpEyebrow}</span><h2>{g.sftpTitle}</h2><p>{preview ? g.sftpDescPreview : g.sftpDescLive}</p></div></div>
+          <dl class="game-settings-dl">
+            <div><dt>{g.sftpHostLabel}</dt><dd><code>{serverAttrs.sftp_details?.ip || g.sftpUnsynced}</code></dd></div>
+            <div><dt>{g.sftpPortLabel}</dt><dd><code>{serverAttrs.sftp_details?.port ?? '—'}</code></dd></div>
+            <div><dt>{g.sftpUserLabel}</dt><dd><code>{`${g.sftpUserPrefix}.${serverAttrs.identifier || 'server-id'}`}</code></dd></div>
+            <div><dt>{g.sftpPwLabel}</dt><dd>{g.sftpPwNote}</dd></div>
+          </dl>
+        </section>
+        <section class="game-panel-card game-tab-card">
+          <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.sysEyebrow}</span><h2>{g.sysTitle}</h2><p>{preview ? g.sysDescPreview : connected ? g.sysDescConnected : g.sysDescDisconnected}</p></div></div>
+          <dl class="game-settings-dl">
+            <div><dt>{g.sysIdLabel}</dt><dd><code>{preview ? `${g.infoSamplePrefix} ${service?.pterodactyl_identifier || serverAttrs.identifier || 'a19c5e42'}` : service?.pterodactyl_identifier || g.rtUnlinked}</code></dd></div>
+            <div><dt>{g.infoPteroNode}</dt><dd>{preview ? g.infoSampleNode : connected ? (serverAttrs.node ?? serverAttrs.node_name ?? g.infoLinked) : g.infoDisconnected}</dd></div>
+            <div><dt>{g.sysAreaLabel}</dt><dd>{service?.location || g.infoSampleNode}</dd></div>
+            <div><dt>{g.sysModeLabel}</dt><dd>{preview ? g.sysModePreview : connected ? g.sysModeConnected : g.sysModeWaiting}</dd></div>
+          </dl>
+          {hasProviderUrl && <div class="game-settings-actions"><a class="game-power-button" href={externalPanelUrl} target="_blank" rel="noreferrer">{g.openExternalPanel} <Icon name="arrow-right" /></a></div>}
+        </section>
+      </div>}
+
+      <footer class="game-panel-footer"><a href={preview ? '/services/' : isAdmin ? '/admin/services/' : '/customer/services/'}>{g.footerServices}</a><span>·</span><a href={preview ? '/#faq' : isAdmin ? '/admin/support/' : '/customer/support/'}>{g.footerSupport}</a><span>·</span><span>Micahost Game Server</span></footer>
+    </div>
+  </div>
+</div>
+</PanelWorkspaceFrame>
+
+<ConfirmDialog />
+
+<script>
+  import '../lib/custom-select';
+  import { setUploadProgress } from '../lib/upload-progress';
+  import { getFileVisual } from '../lib/file-visuals';
+  import { formatGameFileModified, formatGameFileSize, getGameFileDemoContent, getGameFileDemoEntries } from '../lib/game-file-preview';
+  import { formatBytes as formatByteSize } from '../lib/ui';
+
+  const root = document.querySelector<HTMLElement>('[data-game-panel]');
+  if (root) {
+    const g: Record<string, string> = (() => {
+      try { return JSON.parse(root.dataset.gameI18n || '{}'); }
+      catch { return {}; }
+    })();
+    const gameNav = document.querySelector<HTMLElement>('.game-panel-nav');
+    const activeGameNavItem = gameNav?.querySelector<HTMLElement>('.game-panel-nav-item[aria-current="page"]');
+    const revealActiveGameNavItem = () => {
+      if (!gameNav || !activeGameNavItem || !window.matchMedia('(max-width: 760px)').matches) return;
+      const navRect = gameNav.getBoundingClientRect();
+      const itemRect = activeGameNavItem.getBoundingClientRect();
+      const leftEdge = navRect.left + 8;
+      const rightEdge = navRect.right - 28;
+      if (itemRect.left < leftEdge) gameNav.scrollLeft -= leftEdge - itemRect.left;
+      else if (itemRect.right > rightEdge) gameNav.scrollLeft += itemRect.right - rightEdge;
+    };
+    revealActiveGameNavItem();
+    window.addEventListener('resize', revealActiveGameNavItem, { passive: true });
+    const serviceId = root.dataset.serverId || '';
+    const preview = root.dataset.preview === 'true';
+    let connected = root.dataset.connected === 'true' && !preview;
+
+    root.querySelector<HTMLButtonElement>('[data-toggle-ip]')?.addEventListener('click', (event) => {
+      const btn = event.currentTarget as HTMLButtonElement;
+      const ipEl = root.querySelector<HTMLElement>('[data-ip-display]');
+      if (!ipEl) return;
+      const shown = btn.getAttribute('aria-pressed') === 'true';
+      const nextShown = !shown;
+      btn.setAttribute('aria-pressed', String(nextShown));
+      const eyeOpen = btn.querySelector<HTMLElement>('[data-eye-open]');
+      const eyeClosed = btn.querySelector<HTMLElement>('[data-eye-closed]');
+      if (eyeOpen) eyeOpen.hidden = nextShown;
+      if (eyeClosed) eyeClosed.hidden = !nextShown;
+      ipEl.textContent = nextShown ? (ipEl.dataset.ipValue || '—') : '••••••••••••••••';
+    });
+
+    root.querySelector<HTMLButtonElement>('[data-copy-address]')?.addEventListener('click', async (event) => {
+      const btn = event.currentTarget as HTMLButtonElement;
+      const value = btn.dataset.copyAddress || '';
+      const label = btn.querySelector<HTMLElement>('[data-copy-label]');
+      if (!value) return;
+      try {
+        await navigator.clipboard.writeText(value);
+        if (label) {
+          label.textContent = g.copiedBtn || 'Copied';
+          window.setTimeout(() => { label.textContent = g.copyBtn || 'Copy'; }, 1500);
+        }
+      } catch {
+        // Ignore if clipboard blocked
+      }
+    });
+    const active = root.dataset.active === 'true';
+    if (!active) {
+      const writeSelector = 'form button, form input, form select, form textarea, [data-power], [data-file-action], [data-file-new-folder], [data-file-upload-button], [data-file-upload], [data-database-action], [data-backup-action], [data-schedule-action], [data-user-action]';
+      const lockWrites = (element: Element) => {
+        const controls = [...(element.matches(writeSelector) ? [element] : []), ...element.querySelectorAll(writeSelector)];
+        for (const control of controls) {
+          if ('disabled' in control) (control as HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).disabled = true;
+        }
+      };
+      lockWrites(root);
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) if (node instanceof Element) lockWrites(node);
+        }
+      }).observe(root, { childList: true, subtree: true });
+    }
+    const tab = root.dataset.tab || 'overview';
+    let liveState = root.dataset.powerState || '';
+    let powerPending = false;
+    const powerButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-power]')];
+    const setPowerState = (state: string) => {
+      liveState = state;
+      root.dataset.powerState = state;
+      const dot = root.querySelector<HTMLElement>('[data-live-dot]');
+      const stateLabel = root.querySelector<HTMLElement>('[data-live-state]');
+      if (dot) dot.classList.toggle('online', !preview && state === 'running');
+      if (preview && stateLabel) {
+        stateLabel.textContent = state === 'running' ? g.kickerSampleRunning : g.kickerSampleStopped;
+      }
+      for (const item of powerButtons) {
+        const signal = item.dataset.power;
+        item.disabled = preview || !connected || !active || powerPending ||
+          signal === 'start' && state !== 'offline' ||
+          signal !== 'start' && state !== 'running';
+      }
+    };
+    setPowerState(liveState);
+    const endpoint = (action: string) => `/api/panel/game/${encodeURIComponent(serviceId)}/${action}`;
+    const feedback = root.querySelector<HTMLElement>('[data-feedback]');
+    const showFeedback = (message: string, failed = false) => {
+      if (!feedback) return;
+      feedback.textContent = message;
+      feedback.hidden = false;
+      feedback.classList.toggle('error', failed);
+    };
+    const getJson = async (url: string) => {
+      const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      let body: any;
+      try { body = await response.json(); } catch { throw new Error(g.jsFetchErr); }
+      if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : g.jsFetchErr);
+      return body;
+    };
+    if (root.dataset.installation !== 'ready') {
+      const initialState = root.dataset.installation;
+      let statusUnavailable = false;
+      const poll = window.setInterval(async () => {
+        try {
+          const state = await getJson(endpoint('status'));
+          statusUnavailable = false;
+          const currentState = state.installing ? 'installing' : state.failed ? 'failed' : 'ready';
+          if (currentState !== initialState) window.location.reload();
+        } catch {
+          if (!statusUnavailable) showFeedback(g.jsInstallSyncErr, true);
+          statusUnavailable = true;
+        }
+      }, 10000);
+      window.addEventListener('pagehide', () => window.clearInterval(poll), { once: true });
+    }
+    const postJson = async (url: string, body: unknown) => {
+      if (!active) throw new Error(root.dataset.writeBlocked || g.writeBlockedInactive);
+      const response = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      let result: any;
+      try { result = await response.json(); } catch { throw new Error(g.jsActionErr); }
+      if (!response.ok) throw new Error(typeof result?.error === 'string' ? result.error : g.jsActionErr);
+      return result;
+    };
+    root.querySelector<HTMLSelectElement>('[data-server-switch]')?.addEventListener('change', (event) => {
+      const value = (event.currentTarget as HTMLSelectElement).value;
+      if (value) location.assign(`/panel/${encodeURIComponent(value)}/`);
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-power]').forEach((button) => button.addEventListener('click', async () => {
+      if (preview || !connected || !active || powerPending) return;
+      const signal = button.dataset.power;
+      if (signal !== 'start' && signal !== 'stop' && signal !== 'restart') return;
+      if (signal !== 'start') {
+        const message = signal === 'stop' ? g.jsStopConfirm : g.jsRestartConfirm;
+        const title = signal === 'stop' ? g.jsStopTitle : g.jsRestartTitle;
+        const confirmLabel = signal === 'stop' ? g.jsStopConfirmBtn : g.powerRestart;
+        const confirmed = window.micaConfirm
+          ? await window.micaConfirm(message, { title, confirmLabel, danger: signal === 'stop' })
+          : window.confirm(message);
+        if (!confirmed) return;
+      }
+      powerPending = true;
+      setPowerState(liveState);
+      try {
+        await postJson(endpoint('power'), { signal });
+        showFeedback(g.jsPowerSent);
+        window.setTimeout(() => void refreshResources(), 1800);
+      } catch (error) {
+        powerPending = false;
+        setPowerState(liveState);
+        showFeedback(error instanceof Error ? error.message : g.jsPowerErr, true);
+      }
+    }));
+
+    let socket: WebSocket | null = null;
+    let consoleRetryTimer = 0;
+    let consoleRetryCount = 0;
+    let consoleStableTimer = 0;
+    let consoleConnecting = false;
+    let leavingPage = false;
+    let connectConsole: () => Promise<void> = async () => {};
+    const consoleOutputs = root.querySelectorAll<HTMLElement>('[data-console-output]');
+    const setConsolePlaceholder = (message: string) => {
+      for (const output of consoleOutputs) {
+        if (output.querySelector('.game-demo-log-tag')) continue;
+        let placeholder = output.querySelector<HTMLElement>('.game-console-placeholder');
+        if (!placeholder) {
+          placeholder = document.createElement('p');
+          placeholder.className = 'game-console-placeholder';
+          output.append(placeholder);
+        }
+        placeholder.textContent = message;
+      }
+    };
+    const scheduleConsoleRetry = (message: string) => {
+      setConsolePlaceholder(message);
+      if (leavingPage || !connected || consoleRetryTimer) return;
+      const delay = Math.min(1000 * 2 ** consoleRetryCount, 30000);
+      consoleRetryCount = Math.min(consoleRetryCount + 1, 5);
+      consoleRetryTimer = window.setTimeout(() => {
+        consoleRetryTimer = 0;
+        void connectConsole();
+      }, delay);
+    };
+    const appendConsole = (line: string) => {
+      for (const output of consoleOutputs) {
+        const placeholder = output.querySelector('.game-console-placeholder');
+        placeholder?.remove();
+        const row = document.createElement('div');
+        row.textContent = line;
+        output.append(row);
+        output.scrollTop = output.scrollHeight;
+        while (output.childElementCount > 600) output.firstElementChild?.remove();
+      }
+    };
+    connectConsole = async () => {
+      if (!connected || tab !== 'console' && tab !== 'overview' || consoleConnecting || socket && socket.readyState < WebSocket.CLOSING) return;
+      consoleConnecting = true;
+      setConsolePlaceholder(g.jsWsConnecting);
+      try {
+        const access = await getJson(endpoint('console'));
+        if (leavingPage) return;
+        const connection = new WebSocket(access.socket);
+        socket = connection;
+        connection.addEventListener('open', () => {
+          if (socket === connection) connection.send(JSON.stringify({ event: 'auth', args: [access.token] }));
+        });
+        connection.addEventListener('message', (event) => {
+          try {
+            const payload = JSON.parse(String(event.data));
+            if (payload.event === 'console output') appendConsole(String(payload.args?.[0] ?? ''));
+            if (payload.event === 'auth success') {
+              connection.send(JSON.stringify({ event: 'send logs', args: [null] }));
+              setConsolePlaceholder(g.jsWsConnected);
+              if (consoleStableTimer) window.clearTimeout(consoleStableTimer);
+              consoleStableTimer = window.setTimeout(() => {
+                consoleRetryCount = 0;
+                consoleStableTimer = 0;
+              }, 30000);
+            }
+            if (payload.event === 'token expiring') {
+              void getJson(endpoint('console'))
+                .then((next) => {
+                  if (connection.readyState === WebSocket.OPEN) connection.send(JSON.stringify({ event: 'auth', args: [next.token] }));
+                })
+                .catch((error) => showFeedback(error instanceof Error ? error.message : g.jsWsRenewErr, true));
+            }
+            if (payload.event === 'token expired') connection.close();
+          } catch {
+            appendConsole(String(event.data));
+          }
+        });
+        connection.addEventListener('error', () => {
+          if (socket !== connection) return;
+          showFeedback(g.jsWsErr, true);
+          connection.close();
+        });
+        connection.addEventListener('close', () => {
+          if (socket !== connection) return;
+          socket = null;
+          if (consoleStableTimer) {
+            window.clearTimeout(consoleStableTimer);
+            consoleStableTimer = 0;
+          }
+          scheduleConsoleRetry(g.jsWsLost);
+        });
+      } catch (error) {
+        if (leavingPage) return;
+        showFeedback(error instanceof Error ? error.message : g.jsWsOpenErr, true);
+        scheduleConsoleRetry(g.jsWsRetry);
+      } finally {
+        consoleConnecting = false;
+      }
+    };
+    if (tab === 'console' || tab === 'overview') void connectConsole();
+    root.querySelector<HTMLFormElement>('[data-console-command]')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!connected) return;
+      const form = event.currentTarget as HTMLFormElement;
+      const input = form.elements.namedItem('command') as HTMLInputElement;
+      const command = input.value.trim();
+      if (!command) return;
+      try {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ event: 'send command', args: [command] }));
+        else await postJson(endpoint('command'), { command });
+        input.value = '';
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsCmdErr, true); }
+    });
+
+    const fileRows = root.querySelector<HTMLElement>('[data-file-rows]');
+    const loadingTemplate = root.querySelector<HTMLTemplateElement>('[data-file-loading-template]');
+    const filePath = root.querySelector<HTMLElement>('[data-file-path]');
+    const fileSearch = root.querySelector<HTMLInputElement>('[data-file-search]');
+    const fileEditor = root.querySelector<HTMLFormElement>('[data-file-editor]');
+    const fileContent = root.querySelector<HTMLTextAreaElement>('[data-file-content]');
+    const fileNameForm = root.querySelector<HTMLFormElement>('[data-file-name-form]');
+    const fileNameInput = fileNameForm?.elements.namedItem('name') as HTMLInputElement | null;
+    const fileUpload = root.querySelector<HTMLInputElement>('[data-file-upload]');
+    const fileUploadButton = root.querySelector<HTMLButtonElement>('[data-file-upload-button]');
+    const uploadProgress = root.querySelector<HTMLElement>('[data-upload-progress]');
+    let uploadProgressTimer: number | undefined;
+    if (uploadProgress?.dataset.demo === 'true') {
+      setUploadProgress(uploadProgress, uploadProgress.dataset.fileName ?? '', Number(uploadProgress.dataset.percent ?? 0), uploadProgress.dataset.detail ?? g.rtPreview);
+    }
+    let directory = '/';
+    let fileQuery = '';
+    const fileLocale = document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN';
+    const sizeText = (value: unknown) => {
+      const size = value === null || value === '' ? Number.NaN : Number(value);
+      return formatByteSize(size, fileLocale) ?? '—';
+    };
+    const pathFor = (name: string) => `${directory === '/' ? '' : directory}/${name}`;
+    const showDemoFile = (name: string, path: string) => {
+      const contents = getGameFileDemoContent(path);
+      if (contents === null || !fileEditor || !fileContent) return;
+      fileEditor.hidden = false;
+      fileEditor.dataset.file = path;
+      fileEditor.classList.add('is-demo');
+      fileContent.readOnly = true;
+      fileContent.value = contents;
+      const label = fileEditor.querySelector<HTMLElement>('[data-file-name]');
+      if (label) label.textContent = name;
+      const note = fileEditor.querySelector<HTMLElement>('[data-demo-file-note]');
+      if (note) note.hidden = false;
+      const save = fileEditor.querySelector<HTMLButtonElement>('[data-file-save]');
+      if (save) { save.hidden = true; save.disabled = true; }
+    };
+    const renderDemoFiles = () => {
+      if (!fileRows) return;
+      if (filePath) filePath.textContent = directory;
+      const parent = root.querySelector<HTMLButtonElement>('[data-file-up]');
+      if (parent) parent.disabled = directory === '/';
+      const query = fileQuery.trim().toLowerCase();
+      const entries = getGameFileDemoEntries(directory)
+        .filter((entry) => !query || entry.name.toLowerCase().includes(query))
+        .sort((a, b) => Number(Boolean(b.directory)) - Number(Boolean(a.directory)) || a.name.localeCompare(b.name));
+      fileRows.replaceChildren();
+      fileRows.setAttribute('aria-busy', 'false');
+      if (!entries.length) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 3;
+        cell.className = 'game-empty-cell';
+        cell.textContent = query ? g.jsDemoSearchEmpty : g.jsDemoDirEmpty;
+        row.append(cell);
+        fileRows.append(row);
+        return;
+      }
+      for (const entry of entries) {
+        const name = entry.name;
+        const path = pathFor(name);
+        const isDirectory = Boolean(entry.directory);
+        const hasContent = getGameFileDemoContent(path) !== null;
+        const canOpen = isDirectory || hasContent;
+        const visual = getFileVisual(name, isDirectory, entry.mime);
+        const row = document.createElement('tr');
+        row.className = 'game-file-preview-row';
+        const nameCell = document.createElement('td');
+        const nameWrap = document.createElement('div');
+        nameWrap.className = 'game-file-name-cell';
+        const icon = document.createElement('span');
+        icon.className = 'game-file-icon';
+        icon.style.color = visual.color;
+        const iconTemplate = root.querySelector<HTMLTemplateElement>(`template[data-game-file-icon='${visual.icon}']`);
+        const glyph = iconTemplate?.content.querySelector('svg')?.cloneNode(true);
+        if (glyph) icon.append(glyph);
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'game-file-open';
+        open.dataset.demoInteractive = 'true';
+        open.dataset.demoOpen = 'true';
+        open.dataset.demoName = name;
+        open.dataset.demoDirectory = String(isDirectory);
+        open.setAttribute('aria-label', isDirectory ? `${g.jsDemoOpenFolderAria} ${name}` : canOpen ? `${g.jsDemoOpenFileAria} ${name}` : `${g.jsDemoNoPreviewAria} ${name}`);
+        open.textContent = name;
+        open.disabled = !canOpen;
+        open.title = canOpen ? `${isDirectory ? g.jsDemoOpenFolderTitle : g.jsDemoOpenFileTitle}: ${name}` : `${g.jsDemoNoPreviewAria} ${name}`;
+        nameWrap.append(icon, open);
+        const mobileMeta = document.createElement('span');
+        mobileMeta.className = 'game-file-mobile-meta';
+        const locale = document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN';
+        const modified = formatGameFileModified(entry.modified, locale);
+        const size = formatGameFileSize(entry.size, locale);
+        mobileMeta.textContent = isDirectory ? `${g.jsFolderWord} · ${modified}` : `${size} · ${modified}`;
+        nameWrap.append(mobileMeta);
+        nameCell.append(nameWrap);
+        const sizeCell = document.createElement('td');
+        sizeCell.textContent = size;
+        const modifiedCell = document.createElement('td');
+        modifiedCell.textContent = modified;
+        row.append(nameCell, sizeCell, modifiedCell);
+        fileRows.append(row);
+      }
+    };
+    const showFileNameForm = (mode: 'folder' | 'rename', from = '') => {
+      if (!connected || !fileNameForm || !fileNameInput) return;
+      fileNameForm.dataset.mode = mode;
+      fileNameForm.dataset.from = from;
+      fileNameInput.value = from;
+      root.querySelector<HTMLElement>('[data-file-name-label]')!.textContent = mode === 'folder' ? g.jsNewFolderLabel : g.jsRenameLabel;
+      root.querySelector<HTMLButtonElement>('[data-file-name-submit]')!.textContent = mode === 'folder' ? g.newFolderBtn : g.jsRenameBtn;
+      fileNameForm.hidden = false;
+      fileNameInput.focus();
+      fileNameInput.select();
+    };
+    const loadFiles = async () => {
+      if (!fileRows) return;
+      if (preview) { renderDemoFiles(); return; }
+      if (!connected) return;
+      if (filePath) filePath.textContent = directory;
+      const parent = root.querySelector<HTMLButtonElement>('[data-file-up]');
+      if (parent) parent.disabled = directory === '/';
+      fileRows.setAttribute('aria-busy', 'true');
+      if (loadingTemplate) fileRows.replaceChildren(loadingTemplate.content.cloneNode(true));
+      try {
+        const result = await getJson(`${endpoint('files')}?directory=${encodeURIComponent(directory)}`);
+        fileRows.replaceChildren();
+        const rawEntries = Array.isArray(result.data) ? result.data : [];
+        const q = fileQuery.trim().toLowerCase();
+        const entries = rawEntries
+          .filter((entry: any) => !q || String(entry.name ?? '').toLowerCase().includes(q))
+          .sort((a: any, b: any) => {
+            const aDir = a.is_file === false;
+            const bDir = b.is_file === false;
+            if (aDir !== bDir) return aDir ? -1 : 1;
+            return String(a.name ?? '').localeCompare(String(b.name ?? ''));
+          });
+        for (const entry of entries) {
+          const row = document.createElement('tr');
+          row.addEventListener('mousedown', (event) => {
+            if (event.detail > 1) event.preventDefault();
+          });
+          const nameCell = document.createElement('td');
+          const name = String(entry.name ?? '');
+          const isDirectory = entry.is_file === false;
+          const extension = name.split('.').pop()?.toLowerCase() ?? '';
+          const textFile = String(entry.mimetype ?? '').startsWith('text/') || /^(json|js|mjs|ts|tsx|jsx|yml|yaml|toml|ini|conf|cfg|txt|md|log|xml|html|css|scss|sql|sh|bash|env|properties|mcmeta|mcfunction)$/i.test(extension);
+          const editable = isDirectory || textFile && Number(entry.size) <= 1_000_000;
+          const visual = getFileVisual(name, isDirectory, String(entry.mimetype ?? ''));
+
+          const nameWrap = document.createElement('div');
+          nameWrap.className = 'game-file-name-cell';
+          const iconSpan = document.createElement('span');
+          iconSpan.className = 'game-file-icon';
+          iconSpan.style.color = visual.color;
+          const iconTemplate = root.querySelector<HTMLTemplateElement>(`template[data-game-file-icon="${visual.icon}"]`);
+          const glyph = iconTemplate?.content.querySelector('svg')?.cloneNode(true);
+          if (glyph) iconSpan.append(glyph);
+          const open = document.createElement('button');
+          open.type = 'button';
+          open.className = 'game-file-open';
+          open.textContent = name;
+          open.disabled = !editable;
+          if (!editable) open.title = g.jsTextLimitTip;
+
+          const openEntry = () => {
+            if (!editable) return;
+            const path = pathFor(name);
+            if (isDirectory) { directory = path || '/'; void loadFiles(); return; }
+            if (!connected) return;
+            void getJson(`${endpoint('file')}?file=${encodeURIComponent(path)}`).then((res) => {
+              if (fileEditor && fileContent) {
+                fileEditor.hidden = false;
+                fileEditor.classList.remove('is-demo');
+                fileEditor.dataset.file = path;
+                fileContent.readOnly = false;
+                fileContent.value = String(res.contents ?? '');
+                fileEditor.querySelector<HTMLElement>('[data-file-name]')!.textContent = name;
+                const note = fileEditor.querySelector<HTMLElement>('[data-demo-file-note]');
+                if (note) note.hidden = true;
+                const save = fileEditor.querySelector<HTMLButtonElement>('[data-file-save]');
+                if (save) save.hidden = false;
+              }
+            }).catch((error) => showFeedback(error instanceof Error ? error.message : g.jsFileReadErr, true));
+          };
+
+          open.addEventListener('click', (event) => {
+            event.stopPropagation();
+            openEntry();
+          });
+          row.addEventListener('click', (event) => {
+            if (event.target instanceof Element && event.target.closest('button, input, a')) return;
+            fileRows.querySelectorAll('tr').forEach((item) => item.classList.remove('is-selected'));
+            row.classList.add('is-selected');
+          });
+          row.addEventListener('dblclick', (event) => {
+            if (event.target instanceof Element && event.target.closest('button, input, a')) return;
+            openEntry();
+          });
+
+          nameWrap.append(iconSpan, open);
+          nameCell.append(nameWrap);
+          const sizeCell = document.createElement('td');
+          sizeCell.textContent = isDirectory ? '—' : sizeText(entry.size);
+          const timeCell = document.createElement('td');
+          const modified = new Date(String(entry.modified_at ?? ''));
+          timeCell.textContent = Number.isNaN(modified.getTime()) ? '—' : modified.toLocaleString(fileLocale, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+      const mobileMeta = document.createElement('span');
+      mobileMeta.className = 'game-file-mobile-meta';
+      mobileMeta.textContent = isDirectory ? `${g.jsFolderWord} · ${timeCell.textContent}` : `${sizeCell.textContent} · ${timeCell.textContent}`;
+      nameWrap.append(mobileMeta);
+          const actionCell = document.createElement('td');
+          actionCell.className = 'game-file-row-actions';
+          const action = (label: string, run: () => void | Promise<void>) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = label;
+            button.disabled = !connected;
+            button.addEventListener('click', async () => {
+              button.disabled = true;
+              try { await run(); }
+              finally { button.disabled = !connected; }
+            });
+            actionCell.append(button);
+          };
+          if (!isDirectory) action(g.bkDownloadBtn, async () => {
+            try {
+              const { url } = await getJson(`${endpoint('file-download')}?file=${encodeURIComponent(pathFor(name))}`);
+              window.location.assign(String(url));
+            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileDownloadErr, true); }
+          });
+          if (!isDirectory) action(g.jsCopyFileBtn, async () => {
+            try {
+              await postJson(endpoint('file-copy'), { file: pathFor(name) });
+              showFeedback(g.jsFileCopied);
+              await loadFiles();
+            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileCopyErr, true); }
+          });
+          action(g.jsCompressBtn, async () => {
+            showFeedback(`${g.jsCompressingPrefix} ${name} ${g.jsCompressingSuffix}`);
+            try {
+              const result = await postJson(endpoint('file-compress'), { directory, files: [name] });
+              const archive = result?.data?.attributes?.name;
+              showFeedback(archive ? `${g.jsArchiveCreatedPrefix} ${archive}.` : g.jsCompressDone);
+              await loadFiles();
+            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsCompressErr, true); }
+          });
+          if (!isDirectory && /\.(zip|tar|tar\.gz|tgz)$/i.test(name)) action(g.jsExtractBtn, async () => {
+            const message = g.jsExtractConfirm;
+            const confirmed = window.micaConfirm
+              ? await window.micaConfirm(message, { title: g.jsExtractTitle, confirmLabel: g.jsExtractBtn, danger: true })
+              : window.confirm(message);
+            if (!confirmed) return;
+            showFeedback(`${g.jsExtractingPrefix} ${name} ${g.jsCompressingSuffix}`);
+            try {
+              await postJson(endpoint('file-decompress'), { directory, file: name });
+              showFeedback(g.jsExtractDone);
+              await loadFiles();
+            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsExtractErr, true); }
+          });
+          action(g.jsRenameBtn, () => showFileNameForm('rename', name));
+          action(g.jsDeleteBtn, async () => {
+            const message = `${g.jsDeleteBtn} ${isDirectory ? g.jsDelFolderWord : g.jsDelFileWord} “${name}”? ${g.jsDelConfirmSuffix}`;
+            const confirmed = window.micaConfirm
+              ? await window.micaConfirm(message, { title: isDirectory ? g.jsDelFolderTitle : g.jsDelFileTitle, confirmLabel: g.jsDeleteBtn, danger: true })
+              : window.confirm(message);
+            if (!confirmed) return;
+            try {
+              await postJson(endpoint('file-delete'), { directory, files: [name] });
+              showFeedback(g.jsDelDone);
+              await loadFiles();
+            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsDelErr, true); }
+          });
+          row.append(nameCell, sizeCell, timeCell, actionCell);
+          fileRows.append(row);
+        }
+        if (!entries.length) {
+          const row = document.createElement('tr');
+          const cell = document.createElement('td');
+          cell.colSpan = 4;
+          cell.className = 'game-empty-cell';
+          cell.textContent = q ? g.jsSearchEmpty : g.jsDirEmpty;
+          row.append(cell);
+          fileRows.append(row);
+        }
+      } catch (error) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 4;
+        cell.className = 'game-empty-cell';
+        cell.textContent = g.jsFilesLoadErrRetry;
+        row.append(cell);
+        fileRows.replaceChildren(row);
+        showFeedback(error instanceof Error ? error.message : g.jsFilesLoadErr, true);
+      } finally {
+        fileRows.setAttribute('aria-busy', 'false');
+      }
+    };
+    fileRows?.addEventListener('click', (event) => {
+      if (!preview || !(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('[data-demo-open]');
+      if (!button || button.disabled) return;
+      const name = button.dataset.demoName ?? '';
+      if (!name) return;
+      if (button.dataset.demoDirectory === 'true') {
+        directory = pathFor(name);
+        if (fileEditor) { fileEditor.hidden = true; fileEditor.classList.remove('is-demo'); }
+        void loadFiles();
+        return;
+      }
+      showDemoFile(name, pathFor(name));
+    });
+    fileSearch?.addEventListener('input', () => {
+      fileQuery = fileSearch.value;
+      void loadFiles();
+    });
+    root.querySelector('[data-files-refresh]')?.addEventListener('click', () => void loadFiles());
+    root.querySelector('[data-file-new-folder]')?.addEventListener('click', () => showFileNameForm('folder'));
+    root.querySelector('[data-file-upload-button]')?.addEventListener('click', () => fileUpload?.click());
+    fileUpload?.addEventListener('change', async () => {
+      const files = Array.from(fileUpload.files ?? []);
+      if (!connected || !files.length) return;
+      if (fileUploadButton) fileUploadButton.disabled = true;
+      if (uploadProgressTimer) window.clearTimeout(uploadProgressTimer);
+      let uploadedCount = 0;
+
+      try {
+        for (const file of files) {
+          uploadProgress?.classList.remove('is-error', 'is-complete');
+          setUploadProgress(uploadProgress, file.name, 0, `0 B / ${sizeText(file.size)}`);
+
+          const { url } = await getJson(`${endpoint('file-upload')}?directory=${encodeURIComponent(directory)}`);
+          const target = new URL(String(url));
+          target.searchParams.set('directory', directory);
+          const form = new FormData();
+          form.append('files', file);
+
+          await new Promise<void>((resolve, reject) => {
+            const upload = new XMLHttpRequest();
+            upload.open('POST', target.toString());
+            upload.timeout = 300_000;
+            upload.upload.addEventListener('progress', (event) => {
+              const percent = event.lengthComputable ? event.loaded / event.total * 100 : 0;
+              const sent = sizeText(event.loaded);
+              const total = event.lengthComputable ? sizeText(event.total) : sizeText(file.size);
+              setUploadProgress(uploadProgress, file.name, percent, `${sent} / ${total}`);
+            });
+            upload.addEventListener('load', () => upload.status >= 200 && upload.status < 300 ? resolve() : reject(new Error(`${g.jsUploadRejectedPrefix} ${file.name}.`)));
+            upload.addEventListener('error', () => reject(new Error(`${g.jsUploadLostPrefix} ${file.name}.`)));
+            upload.addEventListener('timeout', () => reject(new Error(`${g.jsUploadTimeoutPrefix} ${file.name}.`)));
+            upload.send(form);
+          });
+
+          uploadedCount += 1;
+          setUploadProgress(uploadProgress, file.name, 100, `${sizeText(file.size)} · ${g.jsUploadCompleteSuffix}`);
+          uploadProgress?.classList.add('is-complete');
+        }
+
+        showFeedback(files.length === 1 ? g.jsUploadDoneOne : `${g.jsUploadDoneManyPrefix} ${files.length} ${g.jsUploadDoneManySuffix}`);
+        await loadFiles();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : g.jsUploadErr;
+        if (uploadedCount > 0) {
+          await loadFiles();
+          showFeedback(`${g.jsUploadPartialPrefix} ${uploadedCount}/${files.length} ${g.jsUploadPartialSuffix} ${message}`, true);
+        } else {
+          showFeedback(message, true);
+        }
+        uploadProgress?.classList.add('is-error');
+        if (uploadProgress) {
+          setUploadProgress(uploadProgress, uploadProgress.querySelector<HTMLElement>('[data-upload-file]')?.textContent ?? '', Number(uploadProgress.dataset.percent ?? 0), g.jsUploadFailed);
+        }
+      } finally {
+        fileUpload.value = '';
+        if (fileUploadButton) fileUploadButton.disabled = !connected;
+        uploadProgressTimer = window.setTimeout(() => {
+          if (uploadProgress) uploadProgress.hidden = true;
+        }, 2400);
+      }
+    });
+    root.querySelector('[data-file-up]')?.addEventListener('click', () => {
+      if ((!connected && !preview) || directory === '/') return;
+      const parts = directory.split('/').filter(Boolean);
+      parts.pop();
+      directory = parts.length ? `/${parts.join('/')}` : '/';
+      void loadFiles();
+    });
+    root.querySelector('[data-file-close]')?.addEventListener('click', () => { if (fileEditor) fileEditor.hidden = true; });
+    root.querySelector('[data-file-name-cancel]')?.addEventListener('click', () => { if (fileNameForm) fileNameForm.hidden = true; });
+    fileNameForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!connected || !fileNameInput) return;
+      const name = fileNameInput.value.trim();
+      const mode = fileNameForm.dataset.mode;
+      const submit = fileNameForm.querySelector<HTMLButtonElement>('[data-file-name-submit]');
+      if (!name || !mode) return;
+      if (submit) submit.disabled = true;
+      try {
+        if (mode === 'folder') await postJson(endpoint('file-folder'), { directory, name });
+        else await postJson(endpoint('file-rename'), { directory, from: fileNameForm.dataset.from, to: name });
+        fileNameForm.hidden = true;
+        showFeedback(mode === 'folder' ? g.jsFolderCreated : g.jsRenamed);
+        await loadFiles();
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : g.jsActionErr, true);
+      } finally { if (submit) submit.disabled = !connected; }
+    });
+    fileEditor?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (fileEditor.classList.contains('is-demo')) return;
+      const file = fileEditor.dataset.file;
+      if (!connected || !file || !fileContent) return;
+      try { await postJson(endpoint('file'), { file, contents: fileContent.value }); showFeedback(g.jsFileSaved); }
+      catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileSaveErr, true); }
+    });
+    if (tab === 'files') void loadFiles();
+
+    const listRoot = root.querySelector<HTMLElement>('[data-provider-list]');
+    const valueText = (value: unknown) => value === null || value === undefined || value === '' ? '—' : String(value);
+    const dateText = (value: unknown) => {
+      const date = new Date(String(value ?? ''));
+      return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString(fileLocale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+    };
+    const makeProviderCard = (title: unknown, fields: Array<[string, unknown, string?]>) => {
+      const card = document.createElement('article');
+      const heading = document.createElement('strong');
+      heading.textContent = valueText(title);
+      card.append(heading);
+      for (const [label, value, valueClass] of fields) {
+        const row = document.createElement('div');
+        row.className = 'game-provider-field';
+        const key = document.createElement('small');
+        const text = document.createElement('span');
+        if (valueClass) text.className = valueClass;
+        key.textContent = label;
+        text.textContent = valueText(value);
+        row.append(key, text);
+        card.append(row);
+      }
+      return card;
+    };
+    const renderUserPermissions = (payload: any) => {
+      const picker = root.querySelector<HTMLElement>('[data-user-permissions]');
+      const submit = root.querySelector<HTMLButtonElement>('[data-user-submit]');
+      if (!picker) return;
+      picker.replaceChildren();
+      const groups = payload?.attributes?.permissions;
+      if (!groups || typeof groups !== 'object') {
+        const error = document.createElement('p');
+        error.className = 'game-empty-cell';
+        error.textContent = g.jsPermLoadErr;
+        picker.append(error);
+        if (submit) submit.disabled = true;
+        return;
+      }
+      const labels: Record<string, string> = {
+        websocket: g.jsPermGrpWebsocket, control: g.jsPermGrpControl, user: g.jsPermGrpUser, file: g.jsPermGrpFile, backup: g.jsPermGrpBackup,
+        allocation: g.jsPermGrpAllocation, startup: g.jsPermGrpStartup, database: g.jsPermGrpDatabase, schedule: g.jsPermGrpSchedule, settings: g.jsPermGrpSettings, activity: g.jsPermGrpActivity,
+      };
+      for (const [groupName, groupValue] of Object.entries(groups)) {
+        const group = groupValue as { description?: string; keys?: Record<string, string> };
+        const details = document.createElement('details');
+        details.className = 'game-permission-group';
+        if (groupName === 'websocket' || groupName === 'control') details.open = true;
+        const summary = document.createElement('summary');
+        summary.textContent = labels[groupName] ?? groupName;
+        details.append(summary);
+        if (group.description) {
+          const description = document.createElement('p');
+          description.textContent = group.description;
+          details.append(description);
+        }
+        for (const [key, descriptionText] of Object.entries(group.keys ?? {})) {
+          const permission = `${groupName}.${key}`;
+          const label = document.createElement('label');
+          label.className = 'game-permission-option';
+          const input = document.createElement('input');
+          input.type = 'checkbox';
+          input.name = 'permissions';
+          input.value = permission;
+          input.checked = permission === 'websocket.connect';
+          const copy = document.createElement('span');
+          const title = document.createElement('strong');
+          const description = document.createElement('small');
+          title.textContent = key.replaceAll('-', ' ');
+          description.textContent = descriptionText;
+          copy.append(title, description);
+          label.append(input, copy);
+          details.append(label);
+        }
+        picker.append(details);
+      }
+      if (submit) submit.disabled = !connected;
+    };
+    const loadProviderList = async () => {
+      if (!connected || !listRoot) return;
+      const rows = listRoot.querySelector<HTMLElement>('[data-list-rows]');
+      if (!rows) return;
+      rows.textContent = g.emptyListLoading;
+      const action = listRoot.dataset.providerList;
+      try {
+        const result = await getJson(endpoint(action || ''));
+        const raw = result.data;
+        const records = Array.isArray(raw) ? raw : [];
+        if (action === 'users') {
+          try { renderUserPermissions(await getJson(endpoint('permissions'))); }
+          catch { renderUserPermissions(null); }
+        }
+        const section = document.createElement('div');
+        section.className = 'game-provider-grid';
+        const attrsOf = (item: any) => item?.attributes ?? item;
+        if (action === 'startup') {
+          const meta = result.meta ?? {};
+          const dockerImages = meta.docker_images && typeof meta.docker_images === 'object'
+            ? Object.values(meta.docker_images).filter((value: unknown) => typeof value === 'string').join(', ')
+            : '';
+          const startup = makeProviderCard(g.stCmdTitle, [
+            ['Docker image', dockerImages],
+            [g.stCmdTitle, meta.raw_startup_command],
+          ]);
+          const variables = document.createElement('div');
+          variables.className = 'game-provider-variables';
+          const heading = document.createElement('h3');
+          heading.textContent = g.jsStartupVarsHeading;
+          variables.append(heading);
+          for (const item of records) {
+            const variable = attrsOf(item) ?? {};
+            const key = String(variable.env_variable ?? variable.name ?? 'VARIABLE');
+            const rawValue = variable.server_value ?? variable.default_value;
+            const secret = /password|secret|token|key/i.test(key);
+            const card = makeProviderCard(key, [[g.jsStartupCurrentVal, secret && rawValue ? '••••••••' : rawValue], [g.jsStartupEditable, variable.is_editable ? g.jsYes : g.jsNo], [g.jsDescLabel, variable.description]]);
+            if (variable.is_editable) {
+              const form = document.createElement('form');
+              form.className = 'game-startup-form';
+              form.dataset.startupVariable = '';
+              form.dataset.key = key;
+              const label = document.createElement('label');
+              label.textContent = secret ? g.jsNewValLabel : g.jsValLabel;
+              const input = document.createElement('input');
+              input.name = 'value';
+              input.type = secret ? 'password' : 'text';
+              input.maxLength = 4096;
+              input.autocomplete = secret ? 'new-password' : 'off';
+              input.required = secret;
+              input.value = secret ? '' : String(rawValue ?? '');
+              input.placeholder = secret ? g.jsNewValPlaceholder : '';
+              const save = document.createElement('button');
+              save.type = 'submit';
+              save.className = 'game-power-button';
+              save.textContent = g.stSaveVarBtn;
+              const help = document.createElement('small');
+              help.textContent = g.jsStartupSaveHelp;
+              form.append(label, input, save, help);
+              card.append(form);
+            }
+            variables.append(card);
+          }
+          if (!records.length) {
+            const empty = document.createElement('p');
+            empty.className = 'game-empty-cell';
+            empty.textContent = g.jsStartupNoVars;
+            variables.append(empty);
+          }
+          startup.append(variables);
+          section.append(startup);
+        } else {
+          for (const item of records) {
+            const attrs = attrsOf(item) ?? {};
+            if (action === 'databases') {
+              const host = attrs.host ?? {};
+              const card = makeProviderCard(attrs.name, [[g.jsDbAccountLabel, attrs.username], [g.demoHostLabel, host.address ? `${host.address}:${host.port ?? ''}` : '—'], [g.jsDbConnFromLabel, attrs.connections_from]]);
+              if (attrs.id) {
+                const actions = document.createElement('div');
+                actions.className = 'game-provider-actions';
+                for (const [intent, label] of [['password', g.dbChangePwBtn], ['delete', g.dbDeleteBtn]] as const) {
+                  const button = document.createElement('button');
+                  button.type = 'button';
+                  button.className = 'game-power-button';
+                  button.dataset.databaseAction = intent;
+                  button.dataset.databaseId = String(attrs.id);
+                  button.textContent = label;
+                  actions.append(button);
+                }
+                card.append(actions);
+              }
+              section.append(card);
+            } else if (action === 'backups') {
+              const ready = attrs.is_successful === true && Boolean(attrs.completed_at);
+              const status = ready ? g.jsBkDone : attrs.completed_at && attrs.is_successful === false ? g.jsBkFailed : g.jsBkProcessing;
+              const card = makeProviderCard(attrs.name || attrs.uuid, [[g.jsBkCreatedAt, dateText(attrs.created_at)], [g.demoSizeLabel, sizeText(attrs.bytes)], [g.demoStatusLabel, status], [g.jsBkLockedLabel, attrs.is_locked ? g.jsYes : g.jsNo]]);
+              if (attrs.uuid) {
+                const actions = document.createElement('div');
+                actions.className = 'game-provider-actions';
+                const download = document.createElement('button');
+                download.type = 'button';
+                download.className = 'game-power-button';
+                download.dataset.backupAction = 'download';
+                download.dataset.backupId = String(attrs.uuid);
+                download.textContent = g.bkDownloadBtn;
+                download.disabled = !ready;
+                if (!ready) download.title = g.jsBkDownloadTip;
+                const restore = document.createElement('button');
+                restore.type = 'button';
+                restore.className = 'game-power-button';
+                restore.dataset.backupAction = 'restore';
+                restore.dataset.backupId = String(attrs.uuid);
+                restore.textContent = g.bkRestoreBtn;
+                restore.disabled = !ready || liveState !== 'offline';
+                if (!ready) restore.title = g.jsBkRestoreTip;
+                else if (liveState !== 'offline') restore.title = g.jsBkRestoreStopTip;
+                const lock = document.createElement('button');
+                lock.type = 'button';
+                lock.className = 'game-power-button';
+                lock.dataset.backupAction = 'lock';
+                lock.dataset.backupId = String(attrs.uuid);
+                lock.textContent = attrs.is_locked ? g.bkUnlockBtn : g.bkLockBtn;
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'game-power-button';
+                remove.dataset.backupAction = 'delete';
+                remove.dataset.backupId = String(attrs.uuid);
+                remove.textContent = g.bkDeleteBtn;
+                remove.disabled = Boolean(attrs.is_locked);
+                if (attrs.is_locked) remove.title = g.jsBkUnlockTip;
+                actions.append(download, restore, lock, remove);
+                card.append(actions);
+              }
+              section.append(card);
+            } else if (action === 'schedules') {
+              const cron = attrs.cron ?? {};
+              const expression = [cron.minute, cron.hour, cron.day_of_month ?? cron.day, cron.month, cron.day_of_week ?? cron.weekday].map(valueText).join(' ');
+              const tasks = attrs.relationships?.tasks?.data ?? attrs.tasks ?? [];
+              const taskLabels: Record<string, string> = { backup: g.jsTaskBackup, command: g.jsTaskCommand, power: g.jsTaskPower };
+              const powerLabels: Record<string, string> = { start: g.jsTaskPowerStart, stop: g.jsTaskPowerStop, restart: g.jsTaskPowerRestart };
+              const taskSummary = Array.isArray(tasks) ? tasks.map((task: any) => {
+                const taskAttrs = attrsOf(task);
+                const action = String(taskAttrs?.action ?? '');
+                if (action === 'power') return powerLabels[String(taskAttrs?.payload ?? '')] ?? taskLabels.power;
+                return taskLabels[action] ?? (action ? g.jsTaskOther : '');
+              }).filter(Boolean).join(', ') || g.jsTaskNone : '—';
+              const card = makeProviderCard(attrs.name, [
+                [g.schCronLabel, expression, 'game-cron-expression'],
+                [g.demoStatusLabel, attrs.is_active ? g.schEnabled : g.jsSchDisabled],
+                [g.jsSchOnlyOnline, attrs.only_when_online ? g.jsYes : g.jsNo],
+                [g.schTasksLabel, taskSummary],
+                [g.jsSchNextRun, dateText(attrs.next_run_at)],
+                [g.jsSchLastRun, dateText(attrs.last_run_at)],
+              ]);
+              const actions = document.createElement('div');
+              actions.className = 'game-provider-actions';
+              const toggle = document.createElement('button');
+              toggle.type = 'button';
+              toggle.className = 'game-power-button';
+              toggle.dataset.scheduleAction = 'toggle';
+              toggle.dataset.scheduleId = String(attrs.id ?? '');
+              toggle.dataset.scheduleName = String(attrs.name ?? '');
+              toggle.dataset.scheduleCron = JSON.stringify(cron);
+              toggle.dataset.scheduleOnline = String(Boolean(attrs.only_when_online));
+              toggle.dataset.scheduleActive = String(Boolean(attrs.is_active));
+              toggle.textContent = attrs.is_active ? g.schDisableBtn : g.jsSchEnableBtn;
+              const remove = document.createElement('button');
+              remove.type = 'button';
+              remove.className = 'game-power-button';
+              remove.dataset.scheduleAction = 'delete';
+              remove.dataset.scheduleId = String(attrs.id ?? '');
+              remove.textContent = g.schDeleteBtn;
+              if (attrs.is_processing) {
+                toggle.disabled = true;
+                remove.disabled = true;
+                toggle.title = g.jsSchRunningTip;
+                remove.title = g.jsSchRunningTip;
+              }
+              actions.append(toggle, remove);
+              card.append(actions);
+              section.append(card);
+            } else if (action === 'users') {
+              const permissions = Array.isArray(attrs.permissions) ? attrs.permissions : [];
+              const card = makeProviderCard(attrs.email || attrs.username, [[g.jsUsrAccountLabel, attrs.username], [g.jsUsrPermsLabel, permissions.length ? permissions.join(', ') : g.jsUsrNoPerms], [g.jsUsrUuidLabel, attrs.uuid]]);
+              if (attrs.identifier) {
+                const actions = document.createElement('div');
+                actions.className = 'game-provider-actions';
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'game-power-button';
+                remove.dataset.userAction = 'delete';
+                remove.dataset.userIdentifier = String(attrs.identifier);
+                remove.textContent = g.usrRevokeBtn;
+                actions.append(remove);
+                card.append(actions);
+              }
+              section.append(card);
+            }
+          }
+        }
+        rows.replaceChildren(section);
+        if (action !== 'startup' && !records.length) rows.textContent = action === 'schedules' ? g.jsEmptySchedules : action === 'users' ? g.jsEmptyUsers : g.jsEmptyGeneric;
+        if (action === 'startup' && !raw) rows.textContent = g.jsEmptyStartup;
+      } catch (error) { rows.textContent = error instanceof Error ? error.message : g.jsFetchErr; }
+    };
+    root.querySelector('[data-list-refresh]')?.addEventListener('click', () => void loadProviderList());
+    const userSubmit = root.querySelector<HTMLButtonElement>('[data-user-submit]');
+    if (tab === 'users' && userSubmit) userSubmit.disabled = true;
+    const scheduleForm = root.querySelector<HTMLFormElement>('[data-schedule-create]');
+    const frequency = root.querySelector<HTMLSelectElement>('[data-schedule-frequency]');
+    const weekdayWrap = root.querySelector<HTMLElement>('[data-schedule-weekday-wrap]');
+    frequency?.addEventListener('change', () => { if (weekdayWrap) weekdayWrap.hidden = frequency.value !== 'weekly'; });
+    scheduleForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!connected) return;
+      const form = event.currentTarget as HTMLFormElement;
+      const values = new FormData(form);
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (button) button.disabled = true;
+      try {
+        await postJson(endpoint('schedule-create'), {
+          name: String(values.get('name') ?? '').trim(),
+          frequency: String(values.get('frequency') ?? 'daily'),
+          weekday: Number(values.get('weekday')),
+          hour: Number(values.get('hour')),
+          minute: Number(values.get('minute')),
+        });
+        form.reset();
+        if (weekdayWrap) weekdayWrap.hidden = true;
+        showFeedback(g.jsSchCreated);
+        await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsSchCreateErr, true); }
+      finally { if (button) button.disabled = false; }
+    });
+    root.addEventListener('click', async (event) => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-schedule-action]') : null;
+      if (!button || !connected) return;
+      const intent = button.dataset.scheduleAction;
+      const scheduleId = button.dataset.scheduleId ?? '';
+      if (!scheduleId) return;
+      if (intent === 'delete') {
+        const ok = window.micaConfirm
+          ? await window.micaConfirm(g.jsSchDelConfirm, { title: g.jsSchDelTitle, confirmLabel: g.schDeleteBtn, danger: true })
+          : window.confirm(g.jsSchDelConfirm);
+        if (!ok) return;
+      }
+      button.disabled = true;
+      try {
+        if (intent === 'delete') {
+          await postJson(endpoint('schedule-delete'), { schedule_id: scheduleId });
+          showFeedback(g.jsSchDeleted);
+        } else if (intent === 'toggle') {
+          const cron = JSON.parse(button.dataset.scheduleCron ?? '{}');
+          const nextState = button.dataset.scheduleActive !== 'true';
+          await postJson(endpoint('schedule-toggle'), {
+            schedule_id: scheduleId,
+            name: button.dataset.scheduleName,
+            cron,
+            only_when_online: button.dataset.scheduleOnline === 'true',
+            is_active: nextState,
+          });
+          showFeedback(nextState ? g.jsSchEnabledMsg : g.jsSchDisabledMsg);
+        }
+        await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsSchUpdateErr, true); }
+      finally { button.disabled = false; }
+    });
+    root.querySelector<HTMLFormElement>('[data-user-create]')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!connected) return;
+      const form = event.currentTarget as HTMLFormElement;
+      const email = (form.elements.namedItem('email') as HTMLInputElement).value.trim();
+      const permissions = [...form.querySelectorAll<HTMLInputElement>('input[name="permissions"]:checked')].map((input) => input.value);
+      if (!permissions.length) { showFeedback(g.jsUsrNeedPerm, true); return; }
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (button) button.disabled = true;
+      try {
+        await postJson(endpoint('user-create'), { email, permissions });
+        form.reset();
+        showFeedback(`${g.jsUsrCreatedPrefix} ${email} ${g.jsUsrCreatedSuffix}`);
+        await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsUsrCreateErr, true); }
+      finally { if (button) button.disabled = false; }
+    });
+    root.addEventListener('click', async (event) => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-user-action="delete"]') : null;
+      if (!button || !connected) return;
+      const userIdentifier = button.dataset.userIdentifier ?? '';
+      if (!userIdentifier) return;
+      const ok = window.micaConfirm
+        ? await window.micaConfirm(g.jsUsrRevokeConfirm, { title: g.jsUsrRevokeTitle, confirmLabel: g.jsUsrRevokeBtn, danger: true })
+        : window.confirm(g.jsUsrRevokeConfirm);
+      if (!ok) return;
+      button.disabled = true;
+      try {
+        await postJson(endpoint('user-delete'), { user_identifier: userIdentifier });
+        showFeedback(g.jsUsrRevoked);
+        await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsUsrRevokeErr, true); }
+      finally { button.disabled = false; }
+    });
+    const passwordFrom = (payload: any) => {
+      const password = payload?.data?.relationships?.password?.attributes?.password
+        ?? payload?.data?.attributes?.relationships?.password?.attributes?.password
+        ?? payload?.relationships?.password?.attributes?.password
+        ?? payload?.attributes?.password;
+      if (typeof password === 'string' && password) return password;
+      const included = Array.isArray(payload?.included) ? payload.included : [];
+      const relation = included.find((item: any) => item?.object === 'database_password');
+      return typeof relation?.attributes?.password === 'string' ? relation.attributes.password : '';
+    };
+    root.querySelector<HTMLFormElement>('[data-database-create]')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!connected) return;
+      const form = event.currentTarget as HTMLFormElement;
+      const input = form.elements.namedItem('database') as HTMLInputElement;
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (button) button.disabled = true;
+      try {
+        const result = await postJson(endpoint('database-create'), { database: input.value.trim() });
+        const password = passwordFrom(result);
+        form.reset();
+        showFeedback(password
+          ? `${g.jsDbCreatedPwPrefix} ${password} ${g.jsDbCreatedPwSuffix}`
+          : g.jsDbCreatedNoPw);
+        await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsDbCreateErr, true); }
+      finally { if (button) button.disabled = false; }
+    });
+    root.addEventListener('click', async (event) => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-database-action]') : null;
+      if (!button || !connected) return;
+      const intent = button.dataset.databaseAction;
+      const databaseId = button.dataset.databaseId ?? '';
+      if (!databaseId) return;
+      if (intent === 'delete') {
+        const ok = window.micaConfirm
+          ? await window.micaConfirm(g.jsDbDelConfirm, { title: g.dbDeleteBtn, confirmLabel: g.dbDeleteBtn, danger: true })
+          : window.confirm(g.jsDbDelConfirm);
+        if (!ok) return;
+      }
+      if (intent === 'password') {
+        const ok = window.micaConfirm
+          ? await window.micaConfirm(g.jsDbPwConfirm, { title: g.dbChangePwBtn, confirmLabel: g.dbChangePwBtn, danger: true })
+          : window.confirm(g.jsDbPwConfirm);
+        if (!ok) return;
+      }
+      button.disabled = true;
+      try {
+        if (intent === 'delete') {
+          await postJson(endpoint('database-delete'), { database_id: databaseId });
+          showFeedback(g.jsDbDeleted);
+        } else if (intent === 'password') {
+          const result = await postJson(endpoint('database-password'), { database_id: databaseId });
+          const password = passwordFrom(result);
+          showFeedback(password
+            ? `${g.jsDbPwUpdatedPrefix} ${password} ${g.jsDbPwUpdatedSuffix}`
+            : g.jsDbPwUpdatedNoPw);
+        }
+        await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsDbUpdateErr, true); }
+      finally { button.disabled = false; }
+    });
+    root.addEventListener('click', async (event) => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-backup-action]') : null;
+      if (!button || !connected) return;
+      const intent = button.dataset.backupAction;
+      const backupId = button.dataset.backupId ?? '';
+      if (!backupId) return;
+      if (intent === 'delete') {
+        const message = g.jsBkDelConfirm;
+        const ok = window.micaConfirm
+          ? await window.micaConfirm(message, { title: g.jsBkDelTitle, confirmLabel: g.jsBkDelConfirmBtn, danger: true })
+          : window.confirm(message);
+        if (!ok) return;
+      }
+      if (intent === 'restore') {
+        const message = g.jsBkRestoreConfirm;
+        const ok = window.micaConfirm
+          ? await window.micaConfirm(message, { title: g.jsBkRestoreTitle, confirmLabel: g.bkRestoreBtn, danger: true })
+          : window.confirm(message);
+        if (!ok) return;
+      }
+      button.disabled = true;
+      let restoreStarted = false;
+      try {
+        if (intent === 'download') {
+          const { url } = await getJson(`${endpoint('backup-download')}?backup_id=${encodeURIComponent(backupId)}`);
+          window.location.assign(String(url));
+          return;
+        } else if (intent === 'restore') {
+          await postJson(endpoint('backup-restore'), { backup_id: backupId });
+          restoreStarted = true;
+          button.textContent = g.jsBkRestoringBtn;
+          showFeedback(g.jsBkRestoringMsg);
+          window.setTimeout(() => void refreshResources(), 1800);
+        } else if (intent === 'delete') {
+          await postJson(endpoint('backup-delete'), { backup_id: backupId });
+          showFeedback(g.jsBkDeleted);
+        } else if (intent === 'lock') {
+          await postJson(endpoint('backup-lock'), { backup_id: backupId });
+          showFeedback(g.jsBkLockUpdated);
+        }
+        if (intent !== 'restore') await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsBkUpdateErr, true); }
+      finally { if (!restoreStarted) button.disabled = false; }
+    });
+    root.addEventListener('submit', async (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || !form.matches('[data-startup-variable]')) return;
+      event.preventDefault();
+      if (!connected) return;
+      const input = form.elements.namedItem('value') as HTMLInputElement;
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (button) button.disabled = true;
+      try {
+        await postJson(endpoint('startup-variable'), { key: form.dataset.key, value: input.value });
+        showFeedback(g.jsVarSaved);
+        await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsVarSaveErr, true); }
+      finally { if (button) button.disabled = false; }
+    });
+    root.querySelector<HTMLFormElement>('[data-backup-create]')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!connected) return;
+      const form = event.currentTarget as HTMLFormElement;
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      const name = String(new FormData(form).get('name') ?? '').trim();
+      if (button) button.disabled = true;
+      try {
+        await postJson(endpoint('backup'), { name });
+        form.reset();
+        showFeedback(g.jsBkCreated);
+        await loadProviderList();
+      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsBkCreateErr, true); }
+      finally { if (button) button.disabled = false; }
+    });
+    if (['databases', 'backups', 'schedules', 'users', 'startup'].includes(tab)) void loadProviderList();
+
+    const refreshResources = async () => {
+      if (!connected) return;
+      try {
+        const result = await getJson(endpoint('resources'));
+        const attrs = result.data?.attributes ?? result.attributes ?? result.data ?? {};
+        const current = attrs.resources ?? {};
+        const cpu = Number(current.cpu_absolute);
+        const memory = Number(current.memory_bytes);
+        const memoryMax = Number(current.memory_limit_bytes);
+        const disk = Number(current.disk_bytes);
+        const diskMax = Number(root.dataset.diskMax);
+        const bytes = (value: number) => formatByteSize(value, fileLocale) ?? '—';
+        const usageText = (value: number, max: number) => max > 0 ? `${bytes(value)} / ${bytes(max)}` : bytes(value);
+        const setRow = (name: string, label: string, percentage: number) => {
+          const row = root.querySelector<HTMLElement>(`[data-usage-row="${name}"]`);
+          if (!row) return;
+          row.querySelector('strong')!.textContent = label;
+          row.querySelector<HTMLElement>('.game-usage-track span')!.style.setProperty('--usage', `${Math.max(0, Math.min(100, percentage))}%`);
+        };
+        setRow('cpu', Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—', Number.isFinite(cpu) ? cpu : 0);
+        setRow('memory', usageText(memory, memoryMax), memoryMax > 0 ? memory / memoryMax * 100 : 0);
+        setRow('disk', usageText(disk, diskMax), diskMax > 0 ? disk / diskMax * 100 : 0);
+        const setSlot = (slot: string, text: string) => {
+          const el = root.querySelector<HTMLElement>(`[data-metric-slot="${slot}"]`);
+          if (el) el.textContent = text;
+        };
+        setSlot('cpu', Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—');
+        setSlot('memory', usageText(memory, memoryMax));
+        setSlot('disk', usageText(disk, diskMax));
+        const state = String(attrs.current_state ?? 'unknown');
+        powerPending = false;
+        setPowerState(state);
+        const labels: Record<string, string> = { running: g.stateRunning, starting: g.stateStarting, stopping: g.stateStopping, offline: g.stateOffline };
+        const statusLabel = labels[state] ?? g.stateNoData;
+        const stateNode = root.querySelector<HTMLElement>('[data-live-state]');
+        if (stateNode) stateNode.textContent = statusLabel;
+        const dot = root.querySelector<HTMLElement>('[data-live-dot]');
+        dot?.classList.toggle('online', state === 'running');
+        setSlot('status', statusLabel);
+      } catch (error) {
+        connected = false;
+        root.dataset.connected = 'false';
+        const stateNode = root.querySelector<HTMLElement>('[data-live-state]');
+        if (stateNode) stateNode.textContent = g.rtUnsynced;
+        root.querySelector<HTMLElement>('[data-live-dot]')?.classList.remove('online');
+        const statusSlot = root.querySelector<HTMLElement>('[data-metric-slot="status"]');
+        if (statusSlot) statusSlot.textContent = g.rtUnsynced;
+        powerPending = false;
+        setPowerState(liveState);
+        showFeedback(error instanceof Error ? error.message : g.jsResUpdateErr, true);
+      }
+    };
+    if (tab === 'overview' && connected) {
+      const poll = window.setInterval(() => { if (!document.hidden) void refreshResources(); }, 15000);
+      window.addEventListener('pagehide', () => window.clearInterval(poll), { once: true });
+    }
+
+    window.addEventListener('pagehide', () => {
+      leavingPage = true;
+      if (consoleRetryTimer) {
+        window.clearTimeout(consoleRetryTimer);
+        consoleRetryTimer = 0;
+      }
+      if (consoleStableTimer) {
+        window.clearTimeout(consoleStableTimer);
+        consoleStableTimer = 0;
+      }
+      socket?.close();
+      socket = null;
+    });
+    window.addEventListener('pageshow', () => {
+      if (!connected || tab !== 'console' && tab !== 'overview') return;
+      leavingPage = false;
+      void connectConsole();
+    });
+  }
+</script>

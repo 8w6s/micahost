@@ -1,0 +1,49 @@
+---
+import type { ShopService } from '../../server/shop';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+interface Props {
+  service: ShopService;
+}
+
+const { service } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const pt = getMessages(lang).admin.pterodactyl;
+const cpuDefault = (value: string) => {
+  const match = value.match(/(\d+(?:[.,]\d+)?)/);
+  return match ? String(Math.round(Number(match[1].replace(',', '.')) * 100)) : '';
+};
+const memoryDefault = (value: string) => {
+  const match = value.match(/(\d+(?:[.,]\d+)?)\s*(kb|mb|gb|tb)\b/i);
+  if (!match) return '';
+  const size = Number(match[1].replace(',', '.'));
+  const unit = match[2].toLowerCase();
+  const factor = unit === 'tb' ? 1024 * 1024 : unit === 'gb' ? 1024 : unit === 'kb' ? 1 / 1024 : 1;
+  return String(Math.round(size * factor));
+};
+---
+
+<details class="admin-connection-edit" open>
+  <summary>{pt.summary}</summary>
+  <form class="admin-provision-form" action="/admin/services/" method="post">
+    <input type="hidden" name="service_id" value={service.id} />
+    <p>{pt.intro}</p>
+    <div class="admin-vps-fields">
+      <label>Nest ID<input name="nest_id" type="number" min="1" required /></label>
+      <label>Egg ID<input name="egg_id" type="number" min="1" required /></label>
+      <label>Allocation ID<input name="allocation_id" type="number" min="1" required /></label>
+      <label>CPU (%)<input name="cpu_percent" type="number" min="1" max="5000" value={cpuDefault(service.cpu)} required /></label>
+      <label>RAM (MB)<input name="memory_mb" type="number" min="128" max="1048576" value={memoryDefault(service.ram)} required /></label>
+      <label>{pt.diskLabel}<input name="disk_mb" type="number" min="128" max="4194304" value={memoryDefault(service.disk)} required /></label>
+    </div>
+    <div class="admin-provision-entitlements">
+      <strong>{pt.entitlementTitle}</strong>
+      <span>{service.ptero_databases ?? 0} {pt.dbUnit} · {service.ptero_allocations ?? 0} {pt.allocUnit} · {service.ptero_backups ?? 0} {pt.bkUnit}</span>
+      <small>{pt.entitlementHint}</small>
+    </div>
+    <label>{pt.envLabel}<textarea name="environment_json" rows="4" maxlength="12000">{'{}'}</textarea></label>
+    <label class="admin-provision-check"><input type="checkbox" name="start_on_completion" value="1" checked /> {pt.startOnCompletion}</label>
+    <button class="ws-primary" name="intent" value="pterodactyl-provision" type="submit">{pt.submitBtn}</button>
+    <small>{pt.helpNote}</small>
+  </form>
+</details>

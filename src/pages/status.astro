@@ -1,0 +1,256 @@
+---
+import '../styles/global.css';
+import Icon from '../components/Icon.astro';
+import LangToggle from '../components/LangToggle.astro';
+import Notice from '../components/ui/Notice.astro';
+import { proxmoxConfigured } from '../../server/proxmox';
+import { pterodactylProvisioningConfigured } from '../../server/pterodactyl';
+import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, listInfraNodes } from '../../server/shop';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+export const prerender = false;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang);
+const publishedCatalog = listCatalogProducts(true);
+const catalog = publishedCatalog.filter(isCatalogProductOrderable);
+const infraNodes = listInfraNodes();
+const catalogLocations = catalog.flatMap((product) => product.locations);
+const nodeLocations = infraNodes.map((node) => node.location).filter((location): location is string => Boolean(location));
+const locations = [...new Set([...catalogLocations, ...nodeLocations])].sort((a, b) => a.localeCompare(b, lang === 'en' ? 'en' : 'vi'));
+const checkoutReady = isCheckoutAvailable();
+const pveReady = proxmoxConfigured();
+const pteroReady = pterodactylProvisioningConfigured();
+
+const hasVpsPlans = catalog.some((p) => p.panel_type === 'vps');
+const hasHostingPlans = catalog.some((p) => p.panel_type === 'web');
+const hasGamePlans = catalog.some((p) => p.panel_type === 'game');
+const hasPublishedGamePlans = publishedCatalog.some((p) => p.panel_type === 'game');
+
+const services = [
+  {
+    name: 'Cloud VPS',
+    detail: hasVpsPlans
+      ? pveReady ? m.status.vpsReady : m.status.vpsNeedsProvider
+      : pveReady ? m.status.vpsNoPlans : m.status.vpsNotReady,
+    ok: hasVpsPlans && pveReady,
+    label: hasVpsPlans && pveReady
+      ? m.status.stateOk
+      : hasVpsPlans || pveReady ? m.status.stateNeedsSetup : m.status.stateUnavailable,
+  },
+  {
+    name: 'Server & Web Hosting',
+    detail: hasHostingPlans ? m.status.hostingReady : m.status.hostingNotReady,
+    ok: hasHostingPlans,
+    label: hasHostingPlans ? m.status.stateListed : m.status.stateUnavailable,
+  },
+  {
+    name: 'Game Server',
+    detail: pteroReady && hasGamePlans
+      ? m.status.gameReady
+      : pteroReady && !hasPublishedGamePlans ? m.status.gameNoPlans : hasPublishedGamePlans ? m.status.gameNeedsProvider : m.status.gameClosed,
+    ok: pteroReady && hasGamePlans,
+    label: pteroReady && hasGamePlans
+      ? m.status.stateOk
+      : pteroReady || hasPublishedGamePlans ? m.status.stateNeedsSetup : m.status.stateUnavailable,
+  },
+  {
+    name: m.status.portalTitle,
+    detail: m.status.portalDesc,
+    ok: true,
+    label: m.status.stateResponding,
+  },
+  {
+    name: m.status.billingTitle,
+    detail: checkoutReady ? m.status.billingReady : m.status.billingMaint,
+    ok: checkoutReady,
+    label: checkoutReady ? m.status.stateOk : m.status.stateNeedsSetup,
+  },
+];
+
+const nodesByLocation = new Map<string, { enabled: number; paused: number }>();
+for (const node of infraNodes) {
+  const loc = node.location || m.status.otherRegion;
+  const cur = nodesByLocation.get(loc) ?? { enabled: 0, paused: 0 };
+  if (node.enabled === 1) cur.enabled++;
+  else cur.paused++;
+  nodesByLocation.set(loc, cur);
+}
+
+const maintenanceNodes = infraNodes.filter((n) => n.enabled === 0);
+const missingRegionNodes = locations.some((loc) => !nodesByLocation.get(loc)?.enabled);
+const allCoreOk = services.every((service) => service.ok) && !missingRegionNodes && maintenanceNodes.length === 0;
+const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'Asia/Ho_Chi_Minh',
+}).format(new Date());
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content={m.status.metaDescription} />
+  <title>{m.status.title}</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">{m.common.skipToMain}</a>
+  <header class="product-header">
+    <div class="container product-header-inner">
+      <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+      <nav aria-label={m.landing.mainNavAria}>
+        <a href="/services/">{m.common.plans}</a>
+        <a href="/hosting/">Hosting</a>
+        <a href="/vps/">Cloud VPS</a>
+        <a href="/status/" aria-current="page">{m.common.status}</a>
+      </nav>
+      <div style="display:inline-flex;align-items:center;gap:10px;margin-left:auto;">
+        <LangToggle lang={lang} />
+        <a class="product-home" href="/customer/" style="margin-left:0;">{m.common.clientArea} <Icon name="arrow-right" /></a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="st-main">
+    <div class="container st-wrap">
+      <div class="st-top">
+        <div>
+          <h1>{m.status.heading}</h1>
+          <p class="st-meta">{m.status.updatedAt} {checkedAt} (GMT+7)</p>
+        </div>
+        <div class:list={['st-overall', allCoreOk ? 'is-ok' : 'is-warn']} role="status">
+          <span class="st-dot" aria-hidden="true"></span>
+          <span>{allCoreOk ? m.status.allOk : m.status.partialMaint}</span>
+        </div>
+      </div>
+
+      <Notice tone="info" title={m.status.scopeTitle}>{m.status.scopeNote}</Notice>
+
+      <section class="st-panel" aria-labelledby="st-services-heading">
+        <div class="st-panel-head">
+          <h2 id="st-services-heading">{m.status.servicesHeading}</h2>
+          <span>{services.filter((s) => s.ok).length}/{services.length} {m.status.operationalCountLabel}</span>
+        </div>
+        <ul class="st-list">
+          {services.map((item) => (
+            <li class="st-row">
+              <div class="st-row-main">
+                <strong>{item.name}</strong>
+                <span>{item.detail}</span>
+              </div>
+              <span class:list={['st-state', item.ok ? 'is-ok' : item.label === m.status.stateNeedsSetup ? 'is-warn' : 'is-muted']}>
+                <span class="st-dot" aria-hidden="true"></span>
+                {item.label}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section class="st-panel" aria-labelledby="st-loc-heading">
+        <div class="st-panel-head">
+          <h2 id="st-loc-heading">{m.status.regionsHeading}</h2>
+          <span>{locations.length} {m.status.regionsCountLabel}</span>
+        </div>
+        <ul class="st-loc-grid">
+          {locations.map((loc) => {
+            const stat = nodesByLocation.get(loc);
+            const hasEnabledNode = Boolean(stat?.enabled);
+            const hasPausedNodes = Boolean(stat?.paused);
+            const nodeSummary = stat
+              ? `${stat.enabled} ${m.status.enabledNodesSuffix}${stat.paused ? ` · ${stat.paused} ${m.status.pausedNodesSuffix}` : ''}`
+              : m.status.networkStable;
+            return (
+              <li class="st-loc-item">
+                <div>
+                  <strong>{loc}</strong>
+                  <small>{nodeSummary}</small>
+                </div>
+                <span class:list={['st-state', hasEnabledNode ? 'is-ok' : hasPausedNodes ? 'is-warn' : 'is-muted']}>
+                  <span class="st-dot" aria-hidden="true"></span>
+                  {hasEnabledNode ? m.status.stateShortOk : hasPausedNodes ? m.status.stateMaint : m.status.stateUnavailable}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <section class="st-panel" aria-labelledby="st-incidents-heading">
+        <div class="st-panel-head">
+          <h2 id="st-incidents-heading">{m.status.incidentsHeading}</h2>
+          <span>{m.status.current}</span>
+        </div>
+        {maintenanceNodes.length > 0 ? (
+          <ul class="st-list">
+            {maintenanceNodes.map((node) => (
+              <li class="st-row">
+                <div class="st-row-main">
+                  <strong>{m.status.nodeMaintTitle} {node.name}</strong>
+                  <span>{m.status.nodeMaintDescPrefix} {node.location || 'TBD'} {m.status.nodeMaintDescSuffix}</span>
+                </div>
+                <span class="st-state is-warn"><span class="st-dot" aria-hidden="true"></span>{m.status.stateMaint}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div class="st-empty">{m.status.noIncidents}</div>
+        )}
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{m.common.brandTagline}</p></div>
+      <div class="footer-links"><a href="/services/">{m.common.plans}</a><a href="/hosting/">Hosting</a><a href="/vps/">Cloud VPS</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div>
+      <p class="footer-note">© 2026 Micahost</p>
+    </div>
+  </footer>
+
+  <style>
+    .st-main { padding: 40px 0 64px; }
+    .st-wrap { max-width: 920px; display: grid; gap: 20px; }
+    .st-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; }
+    .st-top h1 { margin: 0 0 4px; font-size: clamp(24px, 3vw, 30px); letter-spacing: -0.02em; }
+    .st-meta { margin: 0; font-size: 13px; color: var(--dim); }
+    .st-overall { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--panel); }
+    .st-overall.is-ok { border-color: rgba(34, 197, 94, 0.35); color: #86efac; background: rgba(34, 197, 94, 0.08); }
+    .st-overall.is-warn { border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; background: rgba(245, 158, 11, 0.08); }
+    .st-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+    .st-panel { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden; }
+    .st-panel-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+    .st-panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .st-panel-head span { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+
+    .st-list { list-style: none; margin: 0; padding: 0; }
+    .st-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+    .st-row:last-child { border-bottom: 0; }
+    .st-row-main { display: grid; gap: 2px; min-width: 0; }
+    .st-row-main strong { font-size: 14px; font-weight: 600; }
+    .st-row-main span { font-size: 13px; color: var(--dim); }
+
+    .st-state { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+    .st-state.is-ok { color: #4ade80; }
+    .st-state.is-warn { color: #fbbf24; }
+    .st-state.is-muted { color: var(--dim); }
+
+    .st-loc-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+    .st-loc-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); }
+    .st-loc-item strong { display: block; font-size: 14px; font-weight: 600; }
+    .st-loc-item small { font-size: 12px; color: var(--dim); }
+    .st-empty { padding: 16px 18px; font-size: 13px; color: var(--dim); }
+
+    @media (max-width: 640px) {
+      .st-row { flex-direction: column; align-items: flex-start; gap: 8px; }
+    }
+  </style>
+</body>
+</html>

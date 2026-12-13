@@ -1,0 +1,26 @@
+---
+import '../styles/global.css';
+import SiteNotFound from '../components/SiteNotFound.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+
+export const prerender = false;
+Astro.response.status = 404;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang);
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/png" href="/micahost-logo.png" />
+    <meta name="description" content={m.notFound.metaDesc} />
+    <title>{m.notFound.pageTitle}</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">{m.notFound.skipToContent}</a>
+    <SiteNotFound lang={lang} />
+  </body>
+</html>

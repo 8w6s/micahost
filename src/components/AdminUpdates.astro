@@ -1,0 +1,209 @@
+---
+import Icon from './Icon.astro';
+import { resolveLang } from '../lib/i18n';
+import type { ModularUiConfig, SystemUpdateRow } from '../../server/updates';
+
+interface Props {
+  updates: SystemUpdateRow[];
+  uiConfig: ModularUiConfig;
+  flash?: string;
+  error?: string;
+  buildOutput?: string;
+}
+
+const { updates, uiConfig, flash = '', error = '', buildOutput = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const isEn = lang === 'en';
+const fmtTime = (ts: number) =>
+  new Date(ts).toLocaleString(isEn ? 'en-US' : 'vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+---
+<div class="ws-stack">
+  {flash && <p class="client-alert success" role="status">{flash}</p>}
+  {error && <p class="client-alert error" role="alert">{error}</p>}
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="cloud-sync" /> {isEn ? 'Install Update Package (.micaup)' : 'Cài đặt gói cập nhật (.micaup)'}</h2>
+        <p>
+          {isEn
+            ? 'Upload a signed .micaup bundle containing modular UI/UX config, components, routes, backend logic, or local fonts. The heavy package is staged, verified (SHA-256), backed up, applied, and automatically deleted right after installation.'
+            : 'Tải lên gói .micaup chứa cấu hình UI/UX modular, component, trang/vị trí, logic backend hoặc bộ font local. Gói tạm sẽ được kiểm tra SHA-256, sao lưu bản gốc, áp dụng và tự động xóa ngay sau khi cài xong.'}
+        </p>
+      </div>
+    </div>
+
+    <form class="admin-form-grid" method="post" action="/admin/updates/" enctype="multipart/form-data">
+      <input type="hidden" name="intent" value="upload-micaup" />
+      <label>
+        <span>{isEn ? 'Select .micaup file' : 'Chọn tệp .micaup'}</span>
+        <input type="file" name="package_file" accept=".micaup,application/gzip,application/json" required />
+      </label>
+      <div class="ws-inline-actions" style="margin-top: 8px;">
+        <button type="submit" class="ws-primary">
+          <Icon name="cloud-sync" /> {isEn ? 'Verify & Install Update' : 'Kiểm tra & Cài cập nhật'}
+        </button>
+      </div>
+    </form>
+
+    <div class="ws-inline-actions" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); justify-content: space-between;">
+      <small style="color: var(--muted);">
+        {isEn
+          ? 'UI/UX modular config applies immediately. For production builds after component/logic patches, run Rebuild.'
+          : 'Cấu hình UI/UX modular áp dụng ngay lập tức. Nếu gói có sửa component/logic ở bản production, bấm Build lại.'}
+      </small>
+      <form
+        method="post"
+        action="/admin/updates/"
+        data-confirm={isEn ? 'Run `bun run build` on the server now? This may take 15-30 seconds.' : 'Chạy `bun run build` trên máy chủ ngay bây giờ? Có thể mất 15-30 giây.'}
+        data-confirm-title={isEn ? 'Rebuild Web App' : 'Build lại hệ thống'}
+        data-confirm-label={isEn ? 'Start Build' : 'Bắt đầu Build'}
+      >
+        <input type="hidden" name="intent" value="rebuild-web" />
+        <button type="submit" class="ws-secondary">{isEn ? 'Rebuild Web (bun run build)' : 'Build lại web (bun run build)'}</button>
+      </form>
+    </div>
+
+    {buildOutput && (
+      <pre style="margin-top: 12px; padding: 12px; border-radius: 8px; background: #0b0e14; border: 1px solid var(--border); color: #c4cedc; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap;">{buildOutput}</pre>
+    )}
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="settings" /> {isEn ? 'Modular UI/UX & Local Font Config' : 'Cấu hình Modular UI/UX & Font local'}</h2>
+        <p>
+          {isEn
+            ? 'Live design tokens injected across the entire site. Leave fields blank to use default theme values.'
+            : 'Các token giao diện áp dụng tức thì cho toàn bộ web. Để trống nếu muốn dùng mặc định.'}
+        </p>
+      </div>
+    </div>
+
+    <form class="admin-form-grid" method="post" action="/admin/updates/">
+      <input type="hidden" name="intent" value="save-ui-config" />
+      <div class="admin-form-row">
+        <label>
+          <span>{isEn ? 'Brand Color (--brand)' : 'Màu chủ đạo (--brand)'}</span>
+          <input type="text" name="brandColor" value={uiConfig.brandColor} placeholder="#0266d6" maxlength="9" />
+        </label>
+        <label>
+          <span>{isEn ? 'Brand Hover (--brand-hover)' : 'Màu hover (--brand-hover)'}</span>
+          <input type="text" name="brandHover" value={uiConfig.brandHover} placeholder="#0378f5" maxlength="9" />
+        </label>
+        <label>
+          <span>{isEn ? 'Background (--bg)' : 'Màu nền (--bg)'}</span>
+          <input type="text" name="bgColor" value={uiConfig.bgColor} placeholder="#090b10" maxlength="9" />
+        </label>
+        <label>
+          <span>{isEn ? 'Surface (--surface)' : 'Màu thẻ (--surface)'}</span>
+          <input type="text" name="surfaceColor" value={uiConfig.surfaceColor} placeholder="#13161d" maxlength="9" />
+        </label>
+      </div>
+      <div class="admin-form-row">
+        <label>
+          <span>{isEn ? 'Border Radius (px)' : 'Bo góc (--radius, px)'}</span>
+          <input type="number" name="radiusPx" min="0" max="32" value={uiConfig.radiusPx || ''} placeholder="12" />
+        </label>
+        <label>
+          <span>{isEn ? 'Local Font Name (@font-face)' : 'Tên Font Local (@font-face)'}</span>
+          <input type="text" name="localFontName" value={uiConfig.localFontName} placeholder="MicaCustomSans" maxlength="80" />
+        </label>
+        <label>
+          <span>{isEn ? 'Local Font URL (/fonts/...)' : 'Đường dẫn Font Local (/fonts/...)'}</span>
+          <input type="text" name="localFontUrl" value={uiConfig.localFontUrl} placeholder="/fonts/custom.woff2" maxlength="160" />
+        </label>
+        <label>
+          <span>{isEn ? 'Font Family Override' : 'Font Family toàn trang'}</span>
+          <input type="text" name="fontFamily" value={uiConfig.fontFamily} placeholder="'MicaCustomSans', sans-serif" maxlength="120" />
+        </label>
+      </div>
+      <label>
+        <span>{isEn ? 'Global Site Notice Banner (optional)' : 'Thông báo toàn trang (tùy chọn)'}</span>
+        <input type="text" name="siteNotice" value={uiConfig.siteNotice} placeholder={isEn ? 'Leave blank to hide' : 'Để trống để ẩn'} maxlength="240" />
+      </label>
+      <div class="ws-inline-actions" style="margin-top: 8px;">
+        <button type="submit" class="ws-primary">{isEn ? 'Save UI/UX Config' : 'Lưu cấu hình UI/UX'}</button>
+        <button type="submit" name="reset_defaults" value="1" class="ws-secondary">{isEn ? 'Reset to Defaults' : 'Khôi phục mặc định'}</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="activity" /> {isEn ? 'Update History & Rollback' : 'Lịch sử cập nhật & Khôi phục'} <span class="ws-count">{updates.length}</span></h2>
+        <p>{isEn ? 'Every installed .micaup package saves an automatic snapshot for 1-click rollback.' : 'Mỗi gói .micaup đều tự động lưu bản sao lưu trước khi ghi đè để Rollback 1 chạm.'}</p>
+      </div>
+    </div>
+
+    {updates.length === 0 ? (
+      <p class="ws-empty-note">{isEn ? 'No .micaup updates installed yet.' : 'Chưa có gói cập nhật .micaup nào được cài đặt.'}</p>
+    ) : (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{isEn ? 'Package' : 'Gói cập nhật'}</th>
+              <th>{isEn ? 'Version' : 'Phiên bản'}</th>
+              <th>{isEn ? 'Contents' : 'Nội dung'}</th>
+              <th>{isEn ? 'Installed' : 'Thời gian'}</th>
+              <th>{isEn ? 'Status' : 'Trạng thái'}</th>
+              <th>{isEn ? 'Actions' : 'Thao tác'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {updates.map((row) => (
+              <tr>
+                <td>
+                  <strong>{row.name}</strong>
+                  {row.description && <small class="admin-subline">{row.description}</small>}
+                  <small class="admin-subline">{row.filename} · sha256:{row.checksum.slice(0, 10)}</small>
+                </td>
+                <td><code>v{row.version}</code></td>
+                <td>
+                  {row.file_count} {isEn ? 'file(s)' : 'tệp'}
+                  {row.has_ui_config === 1 && <small class="admin-subline">{isEn ? '+ UI/UX Config' : '+ Cấu hình UI/UX'}</small>}
+                </td>
+                <td>
+                  <small>{fmtTime(row.applied_at)}</small>
+                  <small class="admin-subline">{row.applied_by}</small>
+                </td>
+                <td>
+                  <span class:list={['ws-status', row.status === 'applied' ? 'is-ok' : 'is-warn']}>
+                    {row.status === 'applied' ? (isEn ? 'Applied' : 'Đã cài') : (isEn ? 'Rolled Back' : 'Đã hoàn tác')}
+                  </span>
+                </td>
+                <td>
+                  {row.status === 'applied' ? (
+                    <form
+                      method="post"
+                      action="/admin/updates/"
+                      data-confirm={isEn ? `Roll back "${row.name}" (v${row.version}) to the previous snapshot?` : `Hoàn tác bản cập nhật "${row.name}" (v${row.version}) về trạng thái trước đó?`}
+                      data-confirm-title={isEn ? 'Rollback Update' : 'Hoàn tác cập nhật'}
+                      data-confirm-label={isEn ? 'Rollback' : 'Hoàn tác'}
+                    >
+                      <input type="hidden" name="intent" value="rollback-update" />
+                      <input type="hidden" name="update_id" value={row.id} />
+                      <button type="submit" class="ws-btn is-sm is-danger">{isEn ? 'Rollback' : 'Hoàn tác'}</button>
+                    </form>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+</div>

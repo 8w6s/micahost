@@ -1,0 +1,152 @@
+---
+import Icon from './Icon.astro';
+import { getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
+import type { CatalogProduct } from '../../server/shop';
+
+interface Props {
+  plans: CatalogProduct[];
+  orderable?: boolean;
+  title?: string;
+}
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).compareMatrix;
+const { plans, orderable = true, title = t.defaultTitle } = Astro.props;
+const currency = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
+const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b) => a.localeCompare(b, lang));
+---
+{plans.length > 0 && (
+  <div class="catalog-matrix-block" data-catalog-matrix data-plan-unit={t.planUnit} data-plan-unit-singular={t.planUnitSingular}>
+    <div class="catalog-filter-bar" role="region" aria-label={t.filterAria}>
+      <label class="catalog-filter-input">
+        <Icon name="search" />
+        <input
+          type="search"
+          placeholder={t.searchPlaceholder}
+          data-catalog-search
+          aria-label={t.searchAria}
+        />
+      </label>
+      <label class="catalog-filter-select">
+        <span>{t.locationLabel}</span>
+        <select data-catalog-location aria-label={t.locationAria}>
+          <option value="all">{t.allLocations} ({allLocations.length})</option>
+          {allLocations.map((loc) => <option value={loc}>{loc}</option>)}
+        </select>
+      </label>
+      <label class="catalog-filter-select">
+        <span>{t.sortLabel}</span>
+        <select data-catalog-sort aria-label={t.sortAria}>
+          <option value="default">{t.sortDefault}</option>
+          <option value="price-asc">{t.sortPriceAsc}</option>
+          <option value="price-desc">{t.sortPriceDesc}</option>
+        </select>
+      </label>
+      <span class="catalog-filter-count" data-catalog-count>{plans.length}{' '}{t.planUnit}</span>
+    </div>
+
+    <div class="catalog-compare-panel">
+      <div class="catalog-compare-head">
+        <h3><Icon name="compare" /> {title}</h3>
+        <small>{t.subtitle}<span class="catalog-compare-swipe-hint">{t.swipeHint}</span></small>
+      </div>
+      <div class="catalog-compare-scroll" tabindex="0" role="region" aria-label={title}>
+        <table class="catalog-compare-table">
+          <thead>
+            <tr>
+              <th>{t.colPlan}</th>
+              <th>{t.colType}</th>
+              <th>{t.colCpu}</th>
+              <th>{t.colRam}</th>
+              <th>{t.colDisk}</th>
+              <th>{t.colRegion}</th>
+              <th>{t.colPrice}</th>
+              <th>{t.colOrder}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {plans.map((plan, index) => (
+              <tr
+                data-compare-row
+                data-index={String(index)}
+                data-plan-id={plan.id}
+                data-price={String(plan.monthly_price ?? 0)}
+                data-locations={JSON.stringify(plan.locations)}
+                data-search={`${plan.name} ${plan.cpu} ${plan.ram} ${plan.disk} ${plan.use_case} ${plan.locations.join(' ')}`.toLocaleLowerCase(lang)}
+              >
+                <td>
+                  <strong>{plan.name}</strong>
+                  <small>{localizeCatalogUseCase(plan.use_case, lang)}</small>
+                </td>
+                <td><span class="catalog-kind-pill">{plan.panel_type === 'game' ? 'Game Server' : plan.kind === 'vps' ? 'Cloud VPS' : 'Hosting'}</span></td>
+                <td><span class="catalog-compare-mobile-label">{t.colCpu}</span>{plan.cpu}</td>
+                <td><span class="catalog-compare-mobile-label">{t.colRam}</span>{plan.ram}</td>
+                <td><span class="catalog-compare-mobile-label">{t.colDisk}</span>{plan.disk}</td>
+                <td><span class="catalog-compare-mobile-label">{t.colRegion}</span><small>{plan.locations.join(', ')}</small></td>
+                <td><span class="catalog-compare-mobile-label">{t.colPrice}</span><strong>{plan.monthly_price ? currency(plan.monthly_price) : t.contactPrice}</strong></td>
+                <td>
+                  {orderable ? (
+                    <a class="catalog-compare-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.kind}&plan=${plan.id}`}>
+                      {t.orderNow} <Icon name="arrow-right" />
+                    </a>
+                  ) : (
+                    <span class="catalog-compare-disabled">{t.paused}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p class="catalog-filter-empty" data-catalog-empty hidden>{t.empty}</p>
+    </div>
+  </div>
+)}
+
+<script>
+  import '../lib/custom-select';
+  document.querySelectorAll<HTMLElement>('[data-catalog-matrix]').forEach((root) => {
+    const searchInput = root.querySelector<HTMLInputElement>('[data-catalog-search]');
+    const locationSelect = root.querySelector<HTMLSelectElement>('[data-catalog-location]');
+    const sortSelect = root.querySelector<HTMLSelectElement>('[data-catalog-sort]');
+    const countEl = root.querySelector<HTMLElement>('[data-catalog-count]');
+    const emptyEl = root.querySelector<HTMLElement>('[data-catalog-empty]');
+    const tbody = root.querySelector<HTMLTableSectionElement>('tbody');
+    const rows = Array.from(root.querySelectorAll<HTMLTableRowElement>('[data-compare-row]'));
+
+    const applyFilters = () => {
+      const q = (searchInput?.value ?? '').trim().toLocaleLowerCase('vi');
+      const loc = locationSelect?.value ?? 'all';
+      const sort = sortSelect?.value ?? 'default';
+
+      const ordered = [...rows].sort((a, b) => {
+        if (sort === 'price-asc') return Number(a.dataset.price ?? 0) - Number(b.dataset.price ?? 0);
+        if (sort === 'price-desc') return Number(b.dataset.price ?? 0) - Number(a.dataset.price ?? 0);
+        return Number(a.dataset.index ?? 0) - Number(b.dataset.index ?? 0);
+      });
+
+      let visibleCount = 0;
+      for (const row of ordered) {
+        const searchText = row.dataset.search ?? '';
+        let locs: string[] = [];
+        try { locs = JSON.parse(row.dataset.locations ?? '[]'); } catch {}
+        const matched = (!q || searchText.includes(q)) && (loc === 'all' || locs.includes(loc));
+        row.hidden = !matched;
+        if (matched) visibleCount++;
+        tbody?.appendChild(row);
+      }
+
+      if (countEl) {
+        const unit = visibleCount === 1
+          ? root.dataset.planUnitSingular || root.dataset.planUnit || 'gói'
+          : root.dataset.planUnit || 'gói';
+        countEl.textContent = `${visibleCount} ${unit}`;
+      }
+      if (emptyEl) emptyEl.hidden = visibleCount > 0;
+    };
+
+    searchInput?.addEventListener('input', applyFilters);
+    locationSelect?.addEventListener('change', applyFilters);
+    sortSelect?.addEventListener('change', applyFilters);
+  });
+</script>

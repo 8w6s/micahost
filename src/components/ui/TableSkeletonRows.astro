@@ -1,0 +1,28 @@
+---
+interface Props {
+  rows?: number;
+  columns?: number;
+  leadingIcon?: boolean;
+}
+
+const { rows = 3, columns = 4, leadingIcon = false } = Astro.props;
+const widths = [58, 42, 51, 36];
+const cells = Array.from({ length: Math.max(1, columns) }, (_, index) => index);
+---
+
+{Array.from({ length: Math.max(1, rows) }, (_, rowIndex) => (
+  <tr class="ui-table-skeleton-row" aria-hidden="true">
+    {cells.map((cellIndex) => (
+      <td>
+        {leadingIcon && cellIndex === 0 ? (
+          <div class="ui-table-skeleton-file">
+            <span class="ui-table-skeleton-icon"></span>
+            <span class="ui-table-skeleton-line" style={`--skeleton-width:${widths[rowIndex % widths.length]}%`}></span>
+          </div>
+        ) : (
+          <span class="ui-table-skeleton-line" style={`--skeleton-width:${widths[(rowIndex + cellIndex) % widths.length]}%`}></span>
+        )}
+      </td>
+    ))}
+  </tr>
+))}

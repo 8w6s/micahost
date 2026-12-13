@@ -1,0 +1,2204 @@
+---
+import '../styles/global.css';
+import '../styles/server-panel.css';
+import Icon from './Icon.astro';
+import PanelWorkspaceFrame from './PanelWorkspaceFrame.astro';
+import UiButton from './UiButton.astro';
+import UiSelect from './UiSelect.astro';
+import UiSkeleton from './UiSkeleton.astro';
+import CopyValue from './ui/CopyValue.astro';
+import Badge from './ui/Badge.astro';
+import EmptyState from './ui/EmptyState.astro';
+import Metric from './ui/Metric.astro';
+import Progress from './ui/Progress.astro';
+import Notice from './ui/Notice.astro';
+import TerminalDemo from './ui/TerminalDemo.astro';
+import Toast from './ui/Toast.astro';
+import ConfirmDialog from './ui/ConfirmDialog.astro';
+import SftpAccess from './ui/SftpAccess.astro';
+import type {
+  ProxmoxBackup,
+  ProxmoxRrdPoint,
+  ProxmoxRrdTimeframe,
+  ProxmoxSnapshot,
+  ProxmoxTask,
+  ProxmoxVmConfig,
+  ProxmoxVmStatus,
+} from '../../server/proxmox';
+import { VPS_OS_OPTIONS, formatServiceEventNote, getInfraNetworkConfig, resolveServiceConnectionView, type ServerSchedule, type ServiceEvent, type ShopService } from '../../server/shop';
+import { getMessages, resolveLang } from '../lib/i18n';
+import { formatBytes } from '../lib/ui';
+import { formatLocalizedServiceEventNote } from '../lib/service-events';
+
+type PanelTab =
+  | 'overview'
+  | 'console'
+  | 'analytics'
+  | 'files'
+  | 'file-manager'
+  | 'ssh'
+  | 'hardware'
+  | 'network'
+  | 'snapshots'
+  | 'backups'
+  | 'schedules'
+  | 'startup'
+  | 'settings'
+  | 'activity';
+
+interface Props {
+  service: ShopService;
+  servers?: ShopService[];
+  accountEmail?: string;
+  accountRole?: 'customer' | 'admin';
+  preview?: boolean;
+  isExpired?: boolean;
+  tab: string;
+  timeframe?: ProxmoxRrdTimeframe;
+  proxmoxReady?: boolean;
+  proxmoxReadError?: string;
+  proxmoxStatus?: ProxmoxVmStatus;
+  vmConfig?: ProxmoxVmConfig;
+  rrdPoints?: ProxmoxRrdPoint[];
+  snapshots?: ProxmoxSnapshot[];
+  backups?: ProxmoxBackup[];
+  backupStorages?: string[];
+  proxmoxTasks?: ProxmoxTask[];
+  serviceEvents?: ServiceEvent[];
+  schedules?: ServerSchedule[];
+  operationMessage?: string;
+  operationTone?: 'success' | 'error';
+}
+
+const {
+  service,
+  servers = [service],
+  accountEmail = '',
+  accountRole = 'customer',
+  preview = false,
+  isExpired = false,
+  tab,
+  timeframe = 'hour',
+  proxmoxReady = false,
+  proxmoxReadError = '',
+  proxmoxStatus,
+  vmConfig,
+  rrdPoints = [],
+  snapshots = [],
+  backups = [],
+  backupStorages = [],
+  proxmoxTasks = [],
+  serviceEvents = [],
+  schedules = [],
+  operationMessage,
+  operationTone = 'success',
+} = Astro.props;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const pv = getMessages(lang).panel.vps;
+const dateLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+
+const isAdmin = accountRole === 'admin';
+const hasDockerContainer = !preview && Boolean(service.docker_container_id && service.infra_node_id);
+const hasProxmoxVm = !preview && Boolean(service.proxmox_node && service.proxmox_vmid && proxmoxReady && !hasDockerContainer);
+const showProxmoxVmTabs = preview || hasProxmoxVm || !hasDockerContainer;
+
+const tabGroups: {
+  label: string;
+  items: {
+    id: PanelTab;
+    label: string;
+    icon: 'dashboard' | 'console' | 'hardware' | 'network' | 'snapshot' | 'backup' | 'activity' | 'chart' | 'folder' | 'calendar' | 'settings' | 'play' | 'key';
+  }[];
+}[] = [
+  {
+    label: pv.groupServer,
+    items: [
+      { id: 'overview', label: pv.tabOverview, icon: 'dashboard' },
+      { id: 'console', label: pv.tabConsole, icon: 'console' },
+      { id: 'analytics', label: pv.tabAnalytics, icon: 'chart' },
+    ],
+  },
+  {
+    label: pv.groupAccess,
+    items: [
+      { id: 'file-manager', label: lang === 'en' ? 'Files' : 'Quản lý File', icon: 'folder' },
+      { id: 'files', label: pv.tabFiles, icon: 'network' },
+      { id: 'ssh', label: pv.tabSsh, icon: 'key' },
+    ],
+  },
+  ...(showProxmoxVmTabs ? [{
+    label: pv.groupData,
+    items: [
+      { id: 'backups' as PanelTab, label: pv.tabBackups, icon: 'backup' as const },
+      { id: 'snapshots' as PanelTab, label: pv.tabSnapshots, icon: 'snapshot' as const },
+      { id: 'schedules' as PanelTab, label: pv.tabSchedules, icon: 'calendar' as const },
+    ],
+  }] : []),
+  {
+    label: pv.groupConfig,
+    items: [
+      { id: 'network', label: pv.tabNetwork, icon: 'network' },
+      { id: 'hardware', label: pv.tabHardware, icon: 'hardware' },
+      ...(showProxmoxVmTabs ? [{ id: 'startup' as PanelTab, label: pv.tabStartup, icon: 'play' as const }] : []),
+      { id: 'settings', label: pv.tabSettings, icon: 'settings' },
+    ],
+  },
+  {
+    label: pv.groupHistory,
+    items: [{ id: 'activity', label: pv.tabActivity, icon: 'activity' }],
+  },
+];
+const tabs = tabGroups.flatMap((group) => group.items);
+const selectedTab = (['backups', 'snapshots', 'schedules', 'startup'].includes(tab) || tabs.some((item) => item.id === tab)) ? (tab as PanelTab) : 'overview';
+
+
+
+const statusLabels: Record<ShopService['status'], string> = {
+  pending: pv.statusPending,
+  provisioning: pv.statusProvisioning,
+  active: pv.statusActive,
+  suspended: pv.statusSuspended,
+  terminated: pv.statusTerminated,
+  failed: pv.statusFailed,
+};
+const proxmoxStatusLabels: Record<string, string> = {
+  running: pv.pveRunning,
+  stopped: pv.pveStopped,
+  paused: pv.pvePaused,
+};
+const homeHref = preview ? '/panel/servers/demo/' : isAdmin ? '/admin/' : '/customer/';
+const servicesHref = preview ? '/services/' : isAdmin ? '/customer/services/' : '/customer/services/';
+const contractHref = preview ? '/vps/' : isAdmin ? '/admin/services/' : `/customer/services/${service.id}/`;
+const supportHref = preview ? '/#faq' : isAdmin ? '/admin/support/' : `/customer/support/new/?service=${service.id}`;
+const providerStatus = proxmoxStatus?.status?.trim();
+const powerStateKnown = ['running', 'stopped'].includes(providerStatus?.toLowerCase() ?? '');
+const currentStatusLabel = providerStatus
+  ? proxmoxStatusLabels[providerStatus.toLowerCase()] ?? providerStatus
+  : isExpired
+    ? pv.stateExpired
+    : service.status !== 'active'
+      ? statusLabels[service.status]
+      : proxmoxReadError
+        ? pv.stateUnreadable
+    : proxmoxReady
+      ? pv.stateSyncing
+      : pv.stateUnsynced;
+const statusLabel = preview ? pv.statePreview : currentStatusLabel;
+const statusKey = (
+  providerStatus ??
+  (isExpired
+    ? 'stopped'
+    : proxmoxReadError
+      ? 'error'
+    : proxmoxReady
+      ? 'unavailable'
+      : service.status === 'active'
+        ? 'unavailable'
+        : service.status)
+)
+  .toLowerCase()
+  .replace(/[^a-z0-9_-]/g, '-');
+const statusTone = preview ? 'neutral' : statusKey === 'running' || statusKey === 'active'
+  ? 'success'
+  : ['pending', 'provisioning', 'paused', 'suspended'].includes(statusKey)
+    ? 'warning'
+    : ['failed', 'terminated', 'error'].includes(statusKey)
+      ? 'danger'
+      : statusKey === 'stopped'
+        ? 'neutral'
+        : 'info';
+const isRunning = providerStatus?.toLowerCase() === 'running';
+const daysRemaining = Math.ceil((service.expires_at - Date.now()) / 86400000);
+const expiryBadgeLabel = preview ? pv.sampleBadge : isExpired ? `${pv.overduePrefix} ${Math.abs(daysRemaining)} ${pv.daysUnit}` : `${pv.remainingPrefix} ${Math.max(1, daysRemaining)} ${pv.daysUnit}`;
+
+const serverTitle = service.display_name || service.product_name;
+
+const formatPercent = (value?: number) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? new Intl.NumberFormat(dateLocale, { maximumFractionDigits: 1 }).format(value * 100) + '%'
+    : undefined;
+const formatUptime = (seconds?: number) => {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return undefined;
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return [days && days + 'd', hours && hours + 'h', minutes && minutes + 'm'].filter(Boolean).join(' ') || '1m';
+};
+
+const cpuPercent =
+  typeof proxmoxStatus?.cpu === 'number' && Number.isFinite(proxmoxStatus.cpu) && proxmoxStatus.cpu >= 0
+    ? Math.min(100, Math.max(0, Math.round(proxmoxStatus.cpu * 100)))
+    : undefined;
+const cpuUsage = formatPercent(proxmoxStatus?.cpu);
+const memoryUsed = formatBytes(proxmoxStatus?.mem, dateLocale);
+const memoryLimit = formatBytes(proxmoxStatus?.maxmem, dateLocale);
+const memoryUsage = memoryUsed ? (memoryLimit ? `${memoryUsed} / ${memoryLimit}` : memoryUsed) : undefined;
+const memoryPercent =
+  typeof proxmoxStatus?.mem === 'number' && typeof proxmoxStatus?.maxmem === 'number' && proxmoxStatus.maxmem > 0
+    ? Math.min(100, Math.max(0, Math.round((proxmoxStatus.mem / proxmoxStatus.maxmem) * 100)))
+    : undefined;
+const diskUsed = formatBytes(proxmoxStatus?.disk, dateLocale);
+const diskLimit = formatBytes(proxmoxStatus?.maxdisk, dateLocale);
+const diskUsage = diskUsed ? (diskLimit ? `${diskUsed} / ${diskLimit}` : diskUsed) : undefined;
+const diskPercent =
+  typeof proxmoxStatus?.disk === 'number' && typeof proxmoxStatus?.maxdisk === 'number' && proxmoxStatus.maxdisk > 0
+    ? Math.min(100, Math.max(0, Math.round((proxmoxStatus.disk / proxmoxStatus.maxdisk) * 100)))
+    : undefined;
+const uptimeLabel = formatUptime(proxmoxStatus?.uptime);
+const infraNetwork = getInfraNetworkConfig();
+const conn = resolveServiceConnectionView(service, infraNetwork);
+const vmLinked = Boolean((service.proxmox_node && service.proxmox_vmid) || hasDockerContainer || service.ip_address);
+const address = preview || !vmLinked ? undefined : (conn.connectHost || service.ip_address || service.hostname || undefined);
+const sshHost = address && address.includes(':') && !address.startsWith('[') ? `[${address}]` : address;
+const shortId = service.id.slice(0, 8).toUpperCase();
+const sshUser = service.ssh_username || vmConfig?.ciuser || '';
+const sshPortNum = conn.sshPort;
+const serviceAllowsAccess = !preview && (isAdmin || service.status === 'active' && !isExpired);
+const canUseSsh = serviceAllowsAccess && Boolean(sshUser) && Boolean(address);
+const sshAccessIssue = isExpired
+  ? pv.sshExpired
+  : !vmLinked || !address
+    ? pv.sshPendingInfra
+    : service.status === 'suspended'
+    ? pv.sshSuspended
+    : service.status === 'terminated'
+      ? pv.sshTerminated
+      : !sshUser ? pv.sshUsernameMissing : pv.sshUnprovisioned;
+const sshCommand = address && sshUser && canUseSsh
+  ? `ssh ${sshPortNum !== 22 ? '-p ' + sshPortNum + ' ' : ''}${sshUser}@${sshHost}`
+  : '';
+const winSshCommand = address && sshUser && canUseSsh
+  ? `ssh -i "$env:USERPROFILE\\.ssh\\id_ed25519" ${sshPortNum !== 22 ? '-p ' + sshPortNum + ' ' : ''}${sshUser}@${sshHost}`
+  : '';
+const sftpCommand = address && sshUser && canUseSsh
+  ? `sftp ${sshPortNum !== 22 ? '-P ' + sshPortNum + ' ' : ''}${sshUser}@${sshHost}`
+  : '';
+const sftpUri = address && sshUser && canUseSsh ? `sftp://${sshUser}@${sshHost}:${sshPortNum}` : '';
+const vmNetworkParts = (vmConfig?.net0 ?? '').split(',');
+const vmAdapter = vmNetworkParts[0]?.split('=')[0]?.toUpperCase();
+const vmFirewallEnabled = vmNetworkParts.includes('firewall=1');
+const ipConfig = new URLSearchParams((vmConfig?.ipconfig0 ?? '').replaceAll(',', '&'));
+const vmIp = ipConfig.get('ip');
+const vmGateway = ipConfig.get('gw');
+const panelUrl = (value: PanelTab, extra = '') =>
+  preview ? `/panel/servers/demo/?tab=${value}${extra}` : `/panel/${service.id}/?tab=${value}${extra}`;
+
+const date = (value: number) =>
+  new Date(value).toLocaleString(dateLocale, {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+const logStamp = (value: number) => {
+  const d = new Date(value + 7 * 60 * 60 * 1000);
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mi = String(d.getUTCMinutes()).padStart(2, '0');
+  const ss = String(d.getUTCSeconds()).padStart(2, '0');
+  return `${dd}.${mm} ${hh}:${mi}:${ss}`;
+};
+
+/* Dựng path SVG đường cong mượt (Catmull-Rom -> Cubic Bezier) cho biểu đồ RRD (640x160). */
+function buildSparkPath(values: number[], maxVal = 100): string {
+  if (!values.length) return '';
+  if (values.length === 1) {
+    const y = 148 - Math.min(1, Math.max(0, values[0] / maxVal)) * 130;
+    return `M0,${y.toFixed(1)} L640,${y.toFixed(1)}`;
+  }
+  const pts = values.map((val, idx) => ({
+    x: (idx / (values.length - 1)) * 640,
+    y: 148 - Math.min(1, Math.max(0, val / maxVal)) * 130,
+  }));
+  let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i === 0 ? i : i - 1];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[i + 2 < pts.length ? i + 2 : i + 1];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = Math.min(148, Math.max(18, p1.y + (p2.y - p0.y) / 6));
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = Math.min(148, Math.max(18, p2.y - (p3.y - p1.y) / 6));
+    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+const cpuSeries = rrdPoints.map((p) => (typeof p.cpu === 'number' ? p.cpu * 100 : 0));
+const memSeries = rrdPoints.map((p) => (typeof p.mem === 'number' && p.maxmem ? (p.mem / p.maxmem) * 100 : 0));
+const cpuLine = buildSparkPath(cpuSeries, 100);
+const memLine = buildSparkPath(memSeries, 100);
+const netInSeries = rrdPoints.map((point) => point.netin ?? 0);
+const netOutSeries = rrdPoints.map((point) => point.netout ?? 0);
+const diskReadSeries = rrdPoints.map((point) => point.diskread ?? 0);
+const diskWriteSeries = rrdPoints.map((point) => point.diskwrite ?? 0);
+const networkMax = Math.max(1, ...netInSeries, ...netOutSeries);
+const diskMax = Math.max(1, ...diskReadSeries, ...diskWriteSeries);
+const netInLine = buildSparkPath(netInSeries, networkMax);
+const netOutLine = buildSparkPath(netOutSeries, networkMax);
+const diskReadLine = buildSparkPath(diskReadSeries, diskMax);
+const diskWriteLine = buildSparkPath(diskWriteSeries, diskMax);
+const hasNetworkRrd = rrdPoints.some((point) => typeof point.netin === 'number' || typeof point.netout === 'number');
+const hasDiskRrd = rrdPoints.some((point) => typeof point.diskread === 'number' || typeof point.diskwrite === 'number');
+const latestRrd = rrdPoints[rrdPoints.length - 1];
+const netInLabel = formatBytes(latestRrd?.netin ?? proxmoxStatus?.netin, dateLocale);
+const netOutLabel = formatBytes(latestRrd?.netout ?? proxmoxStatus?.netout, dateLocale);
+
+const weekdayLabels = pv.weekdays;
+const scheduleNextRun = (schedule: ServerSchedule, now = Date.now()) => {
+  const offset = 7 * 60 * 60 * 1000;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const vnNow = new Date(now + offset);
+  const todayStart = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - offset;
+  const runAt = todayStart + (schedule.run_hour * 60 + schedule.run_minute) * 60 * 1000;
+
+  if (schedule.frequency === 'weekly') {
+    const daysAhead = ((schedule.weekday ?? vnNow.getUTCDay()) - vnNow.getUTCDay() + 7) % 7;
+    const next = todayStart + daysAhead * dayMs + (schedule.run_hour * 60 + schedule.run_minute) * 60 * 1000;
+    return next >= now ? next : next + 7 * dayMs;
+  }
+
+  return runAt >= now ? runAt : runAt + dayMs;
+};
+const serviceEventTag = (eventType: ServiceEvent['event_type']) => ({
+  created: pv.logEventCreated,
+  status: pv.logEventStatus,
+  renewal: pv.logEventRenewal,
+  renewal_invoice: pv.logEventRenewalInvoice,
+})[eventType];
+
+const formatPanelEventNote = (event: ServiceEvent) => formatLocalizedServiceEventNote(formatServiceEventNote(event.note), event.event_type, lang, pv, service.panel_type === 'vps' && service.status === 'active' && !vmLinked);
+const scheduleActionLabels: Record<string, string> = {
+  start: pv.schStart,
+  shutdown: pv.schShutdown,
+  reboot: pv.schReboot,
+  snapshot: pv.schSnapshot,
+  backup: pv.schBackup,
+};
+
+const combinedLogs = [
+  ...proxmoxTasks.slice(0, 6).map((task) => ({
+    ts: task.starttime * 1000,
+    level: task.status === 'OK' ? 'info' : 'warn',
+    tag: `${preview ? pv.logSampleTagPrefix : ''}${task.type.toUpperCase()}`,
+    text: `${preview ? pv.logSampleTextPrefix : ''}Proxmox task (${task.type}): ${task.status}${task.user ? ' · ' + task.user : ''}`,
+  })),
+  ...serviceEvents.slice(0, 8).map((ev) => ({
+    ts: ev.created_at,
+    level: 'info',
+    tag: serviceEventTag(ev.event_type),
+    text: formatPanelEventNote(ev),
+  })),
+];
+const overviewLogs = combinedLogs
+  .sort((a, b) => b.ts - a.ts)
+  .slice(0, 10);
+const activityItems = [
+  ...serviceEvents.map((event) => ({ ts: event.created_at, event })),
+  ...proxmoxTasks.map((task) => ({ ts: task.starttime * 1000, task })),
+].sort((a, b) => b.ts - a.ts);;
+---
+
+{service.kind !== 'vps' && !hasDockerContainer ? (
+  <section class="server-panel-unsupported">
+    <Icon name="info" />
+    <div>
+      <strong>{pv.unsupportedTitle}</strong>
+      <p>{pv.unsupportedDesc}</p>
+    </div>
+    <a href={servicesHref}>{pv.unsupportedBack}</a>
+  </section>
+) : (
+  <PanelWorkspaceFrame
+    accountEmail={accountEmail}
+    accountRole={accountRole}
+    preview={preview}
+    title={serverTitle}
+    breadcrumbLabel="Cloud VPS"
+    panelNav={tabGroups.flatMap((group) => group.items.map((item) => ({
+      label: item.label,
+      href: panelUrl(item.id),
+      icon: item.icon,
+      group: group.label,
+      active: selectedTab === item.id,
+    })))}
+    backHref={preview ? '/services/' : '/panel/'}
+    backLabel={preview ? pv.unsupportedBack : (lang === 'en' ? 'All Panel Servers' : 'Danh sách Panel')}
+    serverMeta={{
+      name: serverTitle,
+      ip: address,
+      subtitle: service.location,
+      badge: preview ? undefined : statusLabel,
+      tone: statusTone === 'success' ? 'ok' : statusTone === 'warning' ? 'warn' : statusTone === 'danger' ? 'err' : undefined,
+    }}
+  >
+  <div class="server-panel-shell" style="display:block;min-height:auto;background:transparent;" data-preview={String(preview)}>
+    <div class="server-panel-main" style="padding:0;" data-vps-i18n={JSON.stringify({ loadingPanel: pv.loadingPanel, processing: pv.jsProcessing, forceStopMsg: pv.jsForceStopMsg, forceStopTitle: pv.jsForceStopTitle, forceStopBtn: pv.jsForceStopBtn, confirmTitle: pv.jsConfirmTitle, confirmBtn: pv.jsConfirmBtn, copiedShort: pv.jsCopiedShort, copiedTitle: pv.jsCopiedTitle, noDockerLogs: pv.jsNoDockerLogs, dockerLogsError: pv.jsDockerLogsError, sampleUnit: pv.sampleUnit, vncConnecting: pv.jsVncConnecting, vncInitErr: pv.jsVncInitErr, vncConnected: pv.jsVncConnected, vncDisconnected: pv.jsVncDisconnected, vncLost: pv.jsVncLost, vncConnErr: pv.jsVncConnErr, vncFailed: pv.jsVncFailed })}>
+      <div class="server-panel-container" style="padding:0;max-width:none;">
+        <header class="server-panel-heading">
+          <div class="server-panel-identity">
+            <div class="server-panel-title-line">
+              <span class="server-panel-app-badge">
+                <Icon name="server" />
+              </span>
+              <h1>{serverTitle}</h1>
+            </div>
+            <div class="server-panel-pills">
+              <Badge tone={statusTone} dot class="server-panel-status">{statusLabel}</Badge>
+              <span class="server-panel-pill">
+                <Icon name="hardware" /> {service.cpu} · {service.ram} · {service.disk}
+              </span>
+              <span class="server-panel-pill">
+                <Icon name="network" /> {service.location}
+              </span>
+              {address && <span class="server-panel-pill">{address}</span>}
+              {!preview && service.proxmox_vmid && <span class="server-panel-pill">VM {service.proxmox_vmid}</span>}
+              {!preview && <span class:list={['server-panel-pill', { 'is-expiring': daysRemaining <= 7 || isExpired }]}>{expiryBadgeLabel}</span>}
+              {uptimeLabel && <span class="server-panel-pill">{`${preview ? pv.uptimePreviewPrefix : pv.uptimePrefix} ${uptimeLabel}`}</span>}
+            </div>
+          </div>
+
+          {proxmoxReady ? (
+            <div class="server-panel-power-column">
+              <div class="server-panel-power-actions" aria-label={pv.powerAria}>
+                <form method="post" action={'/panel/' + service.id + '/'}>
+                  <input type="hidden" name="return_tab" value={selectedTab} />
+                  <input type="hidden" name="power_action" value="start" />
+                <UiButton type="submit" variant="primary" class="btn-power btn-start" disabled={preview || !powerStateKnown || isRunning} title={preview ? pv.powerPreviewTitle : !powerStateKnown ? pv.powerUnknownTitle : isRunning ? pv.powerRunningTitle : undefined}>{pv.btnStart}</UiButton>
+                </form>
+                <form method="post" action={'/panel/' + service.id + '/'} data-confirm={pv.confirmRebootMsg} data-confirm-title={pv.confirmRebootTitle} data-confirm-label={pv.confirmRebootLabel} data-confirm-danger="false">
+                  <input type="hidden" name="return_tab" value={selectedTab} />
+                  <input type="hidden" name="power_action" value="reboot" />
+                  <UiButton type="submit" variant="secondary" class="btn-power btn-neutral" disabled={preview || !powerStateKnown || !isRunning} title={preview ? pv.powerPreviewTitle : !powerStateKnown ? pv.powerUnknownTitle : !isRunning ? pv.powerNeedRunningTitle : undefined}>{pv.btnReboot}</UiButton>
+                </form>
+                <form method="post" action={'/panel/' + service.id + '/'} data-confirm={pv.confirmShutdownMsg} data-confirm-title={pv.confirmShutdownTitle} data-confirm-label={pv.confirmShutdownLabel}>
+                  <input type="hidden" name="return_tab" value={selectedTab} />
+                  <input type="hidden" name="power_action" value="shutdown" />
+                  <UiButton type="submit" variant="danger" class="btn-power btn-danger" disabled={preview || !powerStateKnown || !isRunning} title={preview ? pv.powerPreviewTitle : !powerStateKnown ? pv.powerUnknownTitle : !isRunning ? pv.powerNeedRunningTitle : pv.shutdownTitle}>{pv.btnShutdown}</UiButton>
+                </form>
+                <form method="post" action={'/panel/' + service.id + '/'} data-power-confirm="stop">
+                  <input type="hidden" name="return_tab" value={selectedTab} />
+                  <input type="hidden" name="power_action" value="stop" />
+                  <UiButton type="submit" variant="danger" class="btn-power btn-kill" disabled={preview || !powerStateKnown || !isRunning} title={preview ? pv.powerPreviewTitle : !powerStateKnown ? pv.powerUnknownTitle : !isRunning ? pv.powerNeedRunningTitle : pv.forceStopTitle} aria-label={pv.forceStopAria}>
+                    <Icon name="terminate" /> {pv.btnForceStop}
+                  </UiButton>
+                </form>
+              </div>
+              <p class="server-panel-power-note">{pv.powerNote}</p>
+            </div>
+          ) : (
+            <div class="server-panel-power-actions" aria-label={pv.quickActionsAria}>
+              {isExpired ? (
+                <a class="btn-power btn-start" href={contractHref}>{isAdmin ? pv.manageService : pv.renewService}</a>
+              ) : !canUseSsh ? (
+                selectedTab === 'console' ? null : <a class="btn-power btn-neutral" href={supportHref}>{pv.contactSupport}</a>
+              ) : (
+                <>
+                  {sshCommand && (
+                    <button type="button" class="btn-power btn-start" data-copy-text={sshCommand}>{pv.copySsh}</button>
+                  )}
+                  <a class="btn-power btn-neutral" href={panelUrl('console')}>{pv.openConsole}</a>
+                  <a class="btn-power btn-neutral" href={supportHref}>{pv.contactSupport}</a>
+                </>
+              )}
+            </div>
+          )}
+        </header>
+
+        {preview && <Notice tone="info" title={pv.previewLockedTitle}>{pv.previewLockedDesc}</Notice>}
+
+        {!preview && <UiSkeleton variant="panel" />}
+        <p class="server-panel-loading-status" role="status" hidden>{pv.loadingPanel}</p>
+
+        <fieldset class="server-panel-view server-panel-preview-controls" disabled={preview}>
+          {preview && <legend class="visually-hidden">{pv.previewLegend}</legend>}
+          {isExpired && (
+            <Notice tone="warning" title={pv.expiredTitle}>
+              {isAdmin ? pv.expiredAdminDesc : pv.expiredClientDesc}{' '}
+              <a class="server-panel-action-link" href={contractHref}>{isAdmin ? pv.openServiceMgmt : pv.goToRenew}</a>
+            </Notice>
+          )}
+          {operationMessage && (
+            <div class:list={['server-panel-operation-message', operationTone === 'error' ? 'is-error' : 'is-success']} role="status">
+              <Icon name={operationTone === 'error' ? 'info' : 'check'} />
+              <span>{operationMessage}</span>
+            </div>
+          )}
+          {proxmoxReadError && (
+            <Notice tone="danger" title={hasDockerContainer ? pv.syncErrDocker : pv.syncErrProxmox}>
+              {proxmoxReadError}{' '}
+              <a class="server-panel-action-link" href={panelUrl(selectedTab, selectedTab === 'analytics' ? `&timeframe=${timeframe}` : '')}>{pv.reloadTab}</a>
+            </Notice>
+          )}
+
+          {selectedTab === 'overview' && (
+            <div class="discord-overview-grid">
+              <div class="discord-left-col">
+                <section class="server-panel-card discord-server-card">
+                  <div class="discord-card-head">
+                    <h3>{pv.ovInfoTitle}</h3>
+                    <span class="discord-badge-subtle">#{shortId}</span>
+                  </div>
+
+                  <div class="discord-instance-picker">
+                    <span class="instance-icon">
+                      <Icon name="server" />
+                    </span>
+                    {preview || servers.length < 2 ? (
+                      <span class="discord-instance-value">{service.display_name || service.product_name} ({service.location})</span>
+                    ) : (
+                      <div class="discord-instance-control">
+                        <label class="visually-hidden" for="panel-server-select">{pv.selectServerLabel}</label>
+                        <UiSelect
+                          id="panel-server-select"
+                          dataServerSelect
+                          value={`/panel/${service.id}/?tab=${selectedTab}`}
+                          options={servers.map((item) => ({
+                            value: `/panel/${item.id}/?tab=${selectedTab}`,
+                            label: `${item.display_name || item.product_name} (${item.location})`,
+                          }))}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <dl class="discord-meta-list">
+                    <div>
+                      <dt>{pv.ovDisplayName}</dt>
+                      <dd>
+                        <strong>{serverTitle}</strong>
+                        <a class="meta-icon-btn" href={panelUrl('settings')} title={pv.renameTitle} aria-label={pv.renameTitle}>
+                          <Icon name="settings" />
+                        </a>
+                      </dd>
+                    </div>
+                    {service.display_name && (
+                      <div>
+                        <dt>{pv.ovPlan}</dt>
+                        <dd><strong>{service.product_name}</strong></dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>{pv.ovSpecs}</dt>
+                      <dd>
+                        <strong>{service.cpu} · {service.ram} · {service.disk}</strong>
+                        <a class="meta-icon-btn" href={panelUrl('hardware')} title={pv.viewHardwareTitle} aria-label={pv.viewHardwareTitle}>
+                          <Icon name="hardware" />
+                        </a>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{pv.ovIp}</dt>
+                      <dd>
+                        <strong>{preview ? pv.noIpPreview : address ?? pv.unassigned}</strong>
+                        {address && (
+                          <button type="button" class="meta-icon-btn" data-copy-text={address} title={pv.copyAddrTitle} aria-label={pv.copyAddrTitle}>
+                            <Icon name="copy" />
+                          </button>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{pv.ovSsh}</dt>
+                      <dd>
+                        <strong>{preview ? pv.noSshPreview : address && sshUser ? `${sshUser}@${address}:${sshPortNum}` : !vmLinked ? pv.sshWaitingShort : pv.unconfigured}</strong>
+                        {sshCommand && (
+                          <button type="button" class="meta-icon-btn" data-copy-text={sshCommand} title={pv.copySshTitle} aria-label={pv.copySshTitle}>
+                            <Icon name="console" />
+                          </button>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{vmLinked ? pv.ovRegionNode : pv.ovRegion}</dt>
+                      <dd><strong>{service.location}{!preview && service.proxmox_node ? ` · ${service.proxmox_node}` : ''}</strong></dd>
+                    </div>
+                    <div>
+                      <dt>{pv.ovRenew}</dt>
+                      <dd class="server-panel-expiry">
+                        <strong>{date(service.expires_at)}</strong>
+                        <span class:list={['discord-inline-tag', { warn: daysRemaining <= 7 || isExpired }]}>{expiryBadgeLabel} · {service.auto_renew ? pv.autoInvoice : pv.manualInvoice}</span>
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div class="discord-quick-grid" aria-label={pv.quickGridAria}>
+                    <a href={panelUrl('console')}><Icon name="console" /> {pv.openConsole}</a>
+                    <a href={panelUrl('files')}><Icon name="folder" /> SFTP</a>
+                    <a href={panelUrl('ssh')}><Icon name="key" /> {pv.tabSsh}</a>
+                    <a href={panelUrl('network')}><Icon name="network" /> {pv.quickNetworkIp}</a>
+                  </div>
+
+                  <a
+                    class="discord-wide-btn"
+                    href={service.management_url ?? contractHref}
+                    target={service.management_url ? '_blank' : undefined}
+                    rel={service.management_url ? 'noreferrer' : undefined}
+                  >
+                    <Icon name="order" /> {preview ? pv.viewPlans : service.management_url ? pv.openExternalPanel : isAdmin ? pv.manageService : pv.manageContractRenew}
+                  </a>
+                </section>
+              </div>
+
+              <div class="discord-right-col">
+                <section class="server-panel-card discord-console-card">
+                  <div class="discord-console-head">
+                    <div class="console-head-left">
+                      <h3>{hasDockerContainer ? pv.ovLogsDocker : pv.ovLogsRecent}</h3>
+                    </div>
+                    <div class="console-head-right">
+                      {hasDockerContainer && <button type="button" class="console-full-link" data-refresh-docker-logs={service.id}>{pv.reloadLogs}</button>}
+                      <a class="console-full-link" href={panelUrl('activity')}>{pv.viewAll}</a>
+                    </div>
+                  </div>
+
+                  <div class="discord-log-stream" role="log" aria-label={pv.logsAria} data-docker-logs={hasDockerContainer ? service.id : undefined}>
+                  {hasDockerContainer ? (
+                      <div class="log-row"><span class="log-lvl info">[DOCKER]</span> {pv.dockerLoadingLogs}</div>
+                    ) : overviewLogs.length ? (
+                      overviewLogs.map((entry) => (
+                        <div class="log-row">
+                          <span class="log-ts">{logStamp(entry.ts)}</span>{' '}
+                          <span class:list={['log-lvl', entry.level]}>[{entry.tag}]</span><span class="log-message">{entry.text}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div class="log-row">
+                      <span class="log-lvl info">[INFO]</span> {pv.noLogsYet}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                <section class="server-panel-card panel-resource-card" aria-labelledby="panel-resource-heading">
+                  <div class="discord-card-head">
+                    <div>
+                      <h3 id="panel-resource-heading">{pv.ovResourceTitle}</h3>
+                      <p>{preview ? pv.resDescPreview : hasDockerContainer ? pv.resDescDocker : proxmoxStatus ? pv.resDescProxmox : pv.resDescPending}</p>
+                    </div>
+                    <a href={panelUrl('analytics')}>{pv.viewAnalytics}</a>
+                  </div>
+                  <div class="panel-resource-grid">
+                    <div class="panel-resource-item">
+                      {cpuPercent !== undefined ? (
+                        <Progress label="CPU" value={cpuPercent} max={100} displayValue={cpuUsage} />
+                      ) : (
+                        <div class="panel-resource-top"><span>CPU</span><strong>{service.cpu}</strong></div>
+                      )}
+                      {cpuPercent !== undefined && <small>{pv.limitPrefix}{' '}{service.cpu}</small>}
+                    </div>
+                    <div class="panel-resource-item">
+                      {memoryPercent !== undefined ? (
+                        <Progress
+                          label="RAM"
+                          value={proxmoxStatus?.mem ?? 0}
+                          max={proxmoxStatus?.maxmem ?? 1}
+                          displayValue={memoryUsed}
+                          displayMax={memoryLimit}
+                          />
+                      ) : (
+                        <div class="panel-resource-top"><span>RAM</span><strong>{service.ram}</strong></div>
+                      )}
+                    </div>
+                    <div class="panel-resource-item">
+                      {diskPercent !== undefined ? (
+                        <Progress
+                          label={pv.diskLabel}
+                          value={proxmoxStatus?.disk ?? 0}
+                          max={proxmoxStatus?.maxdisk ?? 1}
+                          displayValue={diskUsed}
+                          displayMax={diskLimit}
+                          />
+                      ) : (
+                        <div class="panel-resource-top"><span>{pv.diskLabel}</span><strong>{service.disk}</strong></div>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {selectedTab === 'console' && (
+            <div class="panel-tab-stack" style="display:grid;gap:16px;">
+              {hasDockerContainer && !hasProxmoxVm ? (
+                <section class="server-panel-card panel-tab-section" data-docker-shell-root data-service-id={service.id} style="padding:16px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <span class="server-panel-card-icon" style="width:28px;height:28px;"><Icon name="console" /></span>
+                      <h3 style="margin:0;font-size:15px;">{lang === 'en' ? 'Web Terminal' : 'Web Terminal'}</h3>
+                      <span class="ws-status is-ok" style="padding:2px 8px;font-size:11px;">{isRunning ? (lang === 'en' ? 'Running' : 'Đang chạy') : statusLabel}</span>
+                    </div>
+                    <button type="button" class="console-full-link" data-refresh-docker-logs={service.id}>{pv.reloadLogs}</button>
+                  </div>
+                  <p class="docker-shell-note">{lang === 'en' ? `Docker memory limit: ${memoryLimit ?? 'unlimited'}. free -h can show host RAM; check cgroups with cat /sys/fs/cgroup/memory.max (v2) or /sys/fs/cgroup/memory/memory.limit_in_bytes (v1).` : `Giới hạn RAM Docker: ${memoryLimit ?? 'không giới hạn'}. free -h có thể hiện RAM host; xem giới hạn bằng cat /sys/fs/cgroup/memory.max (v2) hoặc /sys/fs/cgroup/memory/memory.limit_in_bytes (v1).`}</p>
+                  <pre class="docker-shell-output" data-docker-shell-output style="margin:0 0 10px;padding:12px;border-radius:10px;background:#0a0d12;border:1px solid #232936;color:#dbe4f3;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.5;min-height:150px;max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-word;">{lang === 'en' ? 'Ready. Type a command below.' : 'Terminal sẵn sàng.'}</pre>
+                  <form data-docker-exec-form style="display:flex;gap:8px;align-items:center;">
+                    <input type="text" name="command" required maxlength="500" placeholder={lang === 'en' ? 'Enter command...' : 'Nhập lệnh shell (vd: cat /sys/fs/cgroup/memory.max)'} style="flex:1 1 auto;min-width:0;min-height:40px;padding:8px 12px;border-radius:8px;border:1px solid #2b3242;background:#0f131b;color:#eef3ff;font-family:ui-monospace,monospace;font-size:13px;" />
+                    <button type="submit" class="btn-power btn-start" style="min-height:40px;padding:0 16px;flex:none;">{lang === 'en' ? 'Run' : 'Chạy'}</button>
+                  </form>
+                </section>
+              ) : (
+              <section
+                class="server-panel-card panel-tab-section"
+                data-novnc-root
+                data-service-id={service.id}
+                data-novnc-enabled={String(hasProxmoxVm && serviceAllowsAccess)}
+              >
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="console" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{pv.novncEyebrow}</span>
+                    <h3>{lang === 'en' ? 'Web Console' : 'Màn hình điều khiển (Web Console)'}</h3>
+                  </div>
+                </div>
+                {!preview && <p class="novnc-intro">{pv.novncDesc}</p>}
+                {preview ? (
+                  <TerminalDemo
+                    readOnly
+                    title={lang === 'en' ? 'Web Console' : 'Console VPS'}
+                    modeLabel={lang === 'en' ? 'SAMPLE · READ ONLY' : 'MẪU · CHỈ XEM'}
+                    ariaLabel={lang === 'en' ? 'Read-only Web Console preview' : 'Bản xem trước Console chỉ xem'}
+                    text={lang === 'en'
+                      ? 'Ubuntu 24.04 LTS · lab-vps-01\nSystem startup completed\nNetwork interface ready\nroot@lab-vps-01:~#'
+                      : 'Ubuntu 24.04 LTS · lab-vps-01\nKhởi động hệ thống hoàn tất\nCard mạng đã sẵn sàng\nroot@lab-vps-01:~#'}
+                    disclaimer={lang === 'en' ? 'Read-only sample. Commands are not sent to a VPS.' : 'Bản mẫu chỉ xem, không gửi lệnh lên VPS.'}
+                  />
+                ) : !serviceAllowsAccess ? (
+                  <Notice tone="warning" title={pv.novncLockedTitle}>{sshAccessIssue}</Notice>
+                ) : !hasProxmoxVm ? (
+                  <Notice tone="warning" title={pv.novncNoPveTitle}>{pv.novncNoPveDesc}{' '}<a class="server-panel-action-link" href={supportHref}>{pv.contactSupport} <Icon name="arrow-right" /></a></Notice>
+                ) : (
+                  <>
+                    <div class="novnc-toolbar">
+                      <div class="novnc-toolbar-actions">
+                        <button type="button" class="btn-power btn-start" data-novnc-connect><Icon name="play" /> {pv.novncOpenBtn}</button>
+                        <button type="button" class="btn-power btn-neutral" data-novnc-disconnect disabled>{pv.novncDisconnect}</button>
+                        <button type="button" class="btn-power btn-neutral" data-novnc-cad disabled>Ctrl+Alt+Del</button>
+                        <button type="button" class="btn-power btn-neutral" data-novnc-fullscreen disabled>{pv.novncFullscreen}</button>
+                      </div>
+                      <span class="ws-status" data-novnc-status>{pv.novncDisconnected}</span>
+                    </div>
+                    <p class="novnc-feedback" data-novnc-error hidden></p>
+                    <div class="novnc-stage" data-novnc-stage hidden></div>
+                  </>
+                )}
+              </section>
+              )}
+
+              <section class="server-panel-card panel-tab-section">
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="key" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{conn.isNat ? pv.sshEyebrowNat : pv.sshEyebrowDirect}</span>
+                    <h3>{pv.connectSsh}</h3>
+                  </div>
+                </div>
+                {(preview || address && canUseSsh) && <Notice tone={canUseSsh ? 'info' : 'warning'} title={preview ? pv.statePreview : canUseSsh ? (address ? (conn.isNat ? pv.sshNoticeTitleNat : pv.sshNoticeTitleDirect) : pv.sshNoticeTitleWaiting) : pv.sshNoticeTitleLocked}>
+                  {preview
+                    ? pv.sshNoticePreview
+                    : !canUseSsh
+                    ? sshAccessIssue
+                    : address
+                    ? (conn.isNat
+                      ? `${pv.sshNoticeNatPrefix}${conn.hasSeparateNat ? ` (${pv.sshNoticeNatInternal} ${conn.internalIp})` : ''}. ${pv.sshNoticeNatMid} ${sshPortNum} ${pv.sshNoticeNatSuffix}`
+                      : pv.sshNoticeDirectDesc)
+                    : pv.sshNoticeWaitingDesc}
+                </Notice>}
+
+                {address && canUseSsh ? (
+                  <div class="panel-ssh-clients">
+                    <CopyValue
+                      label="OpenSSH (macOS / Linux / Terminal)"
+                      value={sshCommand}
+                      note={conn.isNat && infraNetwork.natPortNote ? infraNetwork.natPortNote : pv.sshDefaultNote}
+                    />
+                    <CopyValue
+                      label={pv.winPsLabel}
+                      value={winSshCommand}
+                      note={pv.winPsNote}
+                    />
+                  </div>
+                ) : (
+                  <EmptyState
+                    icon="network"
+                    title={preview ? pv.sshEmptyPreview : !vmLinked || !address ? pv.sshEmptyWaiting : !sshUser && service.status === 'active' && !isExpired ? pv.sshEmptyUsernameMissing : canUseSsh ? pv.sshEmptyWaiting : pv.sshEmptyUnavailable}
+                    description={preview ? pv.sshEmptyPreviewDesc : !vmLinked || !address ? `${pv.sshEmptyWaitingPrefix} ${service.location} ${pv.sshEmptyWaitingSuffix}` : canUseSsh ? `${pv.sshEmptyWaitingPrefix} ${service.location} ${pv.sshEmptyWaitingSuffix}` : sshAccessIssue}
+                    actionLabel={preview || (selectedTab === 'console' && !canUseSsh) ? undefined : pv.contactSupport}
+                    actionHref={preview || (selectedTab === 'console' && !canUseSsh) ? undefined : supportHref}
+                  />
+                )}
+
+                {(preview || serviceAllowsAccess) && (
+                  <div class="server-panel-command-help">
+                  <strong>{pv.whereToRunTitle}</strong>
+                  {preview ? (
+                    <>
+                      <p>{pv.whereToRunPreview1}</p>
+                  <p>{pv.whereToRunPreview2}{' '}<code>ssh user@IP</code>. {pv.whereToRunPreview3}</p>
+                    </>
+                  ) : (
+                    <p>{canUseSsh ? pv.whereToRunActive : pv.whereToRunWaiting}</p>
+                  )}
+                  <p>{pv.whereToRunSafeExPrefix}{' '}<code>whoami</code>{' '}{pv.whereToRunSafeExWhoami};{' '}<code>hostname</code>{' '}{pv.whereToRunSafeExHostname};{' '}<code>df -h</code>{' '}{pv.whereToRunSafeExDf}</p>
+                  <small>{pv.whereToRunFooter}</small>
+                  </div>
+                )}
+
+                <div class="panel-inline-links">
+                  <a class="server-panel-action-link" href={panelUrl('ssh')}>{pv.manageSshKeysLink} <Icon name="arrow-right" /></a>
+                  <a class="server-panel-action-link" href={panelUrl('files')}>{pv.sftpTransferLink} <Icon name="arrow-right" /></a>
+                  {!isAdmin && !preview && <a class="server-panel-action-link" href={supportHref}>{pv.requestNatPortLink} <Icon name="arrow-right" /></a>}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {selectedTab === 'analytics' && (
+            <section class="server-panel-card panel-tab-section">
+              <div class="discord-card-head">
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="chart" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{pv.rrdEyebrow}</span>
+                    <h3>{pv.rrdTitle}</h3>
+                  </div>
+                </div>
+                {(preview || proxmoxReady || hasDockerContainer) && <div class="panel-timeframe-tabs" role="group" aria-label={pv.timeframeAria}>
+                  <a class:list={{ active: timeframe === 'hour' }} aria-current={timeframe === 'hour' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=hour')}>{pv.tf1h}</a>
+                  <a class:list={{ active: timeframe === 'day' }} aria-current={timeframe === 'day' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=day')}>{pv.tf24h}</a>
+                  <a class:list={{ active: timeframe === 'week' }} aria-current={timeframe === 'week' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=week')}>{pv.tf7d}</a>
+                </div>}
+              </div>
+
+              {!preview && service.panel_type === 'vps' && !vmLinked && <p class="client-alert" role="status">{pv.metricVpsUnlinked}</p>}
+              <div class="server-panel-analytics-metrics">
+                <Metric label={pv.metricCpuNow} value={cpuUsage ?? '—'} detail={`${pv.metricAllocPrefix} ${service.cpu}`} icon="hardware" />
+                <Metric
+                  label={pv.metricRamUsed}
+                  value={memoryUsed ?? '—'}
+                  detail={memoryLimit ? `${pv.metricTotalPrefix} ${memoryLimit}` : `${pv.metricAllocPrefix} ${service.ram}`}
+                  icon="hardware"
+                  tone="green"
+                />
+                <Metric label={pv.metricRx} value={netInLabel ?? '—'} detail={preview ? pv.sampleBadge : hasDockerContainer ? pv.srcDocker : pv.srcProxmox} icon="network" />
+                <Metric
+                  label={pv.metricTx}
+                  value={netOutLabel ?? '—'}
+                  detail={preview ? pv.sampleBadge : uptimeLabel ? `Uptime ${uptimeLabel}` : pv.waitNetMetrics}
+                  icon="network"
+                />
+              </div>
+
+              {hasDockerContainer ? (
+                <div class="panel-charts-grid" data-docker-telemetry={service.id} data-init-cpu={cpuPercent ?? 0} data-init-mem={memoryPercent ?? 0}>
+                  <div class="panel-chart-card">
+                    <div class="panel-chart-head"><strong>{pv.chartCpuRealtime}</strong><small data-docker-cpu-samples>1 {pv.sampleUnit}</small></div>
+                    <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartCpuAria}>
+                      <line x1="0" y1="40" x2="640" y2="40" />
+                      <line x1="0" y1="80" x2="640" y2="80" />
+                      <line x1="0" y1="120" x2="640" y2="120" />
+                      <path data-docker-cpu-path fill="none" stroke="var(--brand-hover)" stroke-width="2.5" stroke-linecap="round" d="" />
+                    </svg>
+                  </div>
+                  <div class="panel-chart-card">
+                    <div class="panel-chart-head"><strong>{pv.chartRamRealtime}</strong><small data-docker-mem-samples>1 {pv.sampleUnit}</small></div>
+                    <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartRamAria}>
+                      <line x1="0" y1="40" x2="640" y2="40" />
+                      <line x1="0" y1="80" x2="640" y2="80" />
+                      <line x1="0" y1="120" x2="640" y2="120" />
+                      <path data-docker-mem-path fill="none" stroke="#4ade80" stroke-width="2.5" stroke-linecap="round" d="" />
+                    </svg>
+                  </div>
+                </div>
+              ) : proxmoxReady && rrdPoints.length > 1 ? (
+                <div class="panel-charts-grid">
+                  <div class="panel-chart-card">
+                    <div class="panel-chart-head"><strong>CPU (%)</strong><small>{rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label="CPU (%)">
+                      <line x1="0" y1="40" x2="640" y2="40" />
+                      <line x1="0" y1="80" x2="640" y2="80" />
+                      <line x1="0" y1="120" x2="640" y2="120" />
+                      <path fill="none" stroke="var(--brand-hover)" stroke-width="2.5" stroke-linecap="round" d={cpuLine} />
+                    </svg>
+                  </div>
+                  <div class="panel-chart-card">
+                    <div class="panel-chart-head"><strong>{pv.chartRamTitle}</strong><small>{rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartRamTitle}>
+                      <line x1="0" y1="40" x2="640" y2="40" />
+                      <line x1="0" y1="80" x2="640" y2="80" />
+                      <line x1="0" y1="120" x2="640" y2="120" />
+                      <path fill="none" stroke="#4ade80" stroke-width="2.5" stroke-linecap="round" d={memLine} />
+                    </svg>
+                  </div>
+                  {hasNetworkRrd && <div class="panel-chart-card">
+                    <div class="panel-chart-head"><strong>{pv.chartNetTitle}</strong><small>{rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <div class="panel-chart-legend"><span><i class="rx"></i>{pv.legendRx}</span><span><i class="tx"></i>{pv.legendTx}</span></div>
+                    <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartNetTitle}>
+                      <line x1="0" y1="40" x2="640" y2="40" />
+                      <line x1="0" y1="80" x2="640" y2="80" />
+                      <line x1="0" y1="120" x2="640" y2="120" />
+                      <path fill="none" stroke="#45d6df" stroke-width="2.5" stroke-linecap="round" d={netInLine} />
+                      <path fill="none" stroke="#718bff" stroke-width="2.5" stroke-linecap="round" d={netOutLine} />
+                    </svg>
+                  </div>}
+                  {hasDiskRrd && <div class="panel-chart-card">
+                    <div class="panel-chart-head"><strong>{pv.chartDiskTitle}</strong><small>{rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <div class="panel-chart-legend"><span><i class="disk-read"></i>{pv.legendRead}</span><span><i class="disk-write"></i>{pv.legendWrite}</span></div>
+                    <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartDiskTitle}>
+                      <line x1="0" y1="40" x2="640" y2="40" />
+                      <line x1="0" y1="80" x2="640" y2="80" />
+                      <line x1="0" y1="120" x2="640" y2="120" />
+                      <path fill="none" stroke="#f5b96d" stroke-width="2.5" stroke-linecap="round" d={diskReadLine} />
+                      <path fill="none" stroke="#d58cff" stroke-width="2.5" stroke-linecap="round" d={diskWriteLine} />
+                    </svg>
+                  </div>}
+                </div>
+              ) : (
+                <EmptyState
+                  icon="chart"
+                  title={proxmoxReadError.includes('Biểu đồ tài nguyên:') ? pv.rrdErrTitle : proxmoxReady ? pv.rrdEmptyTitle : pv.rrdNoTelemetryTitle}
+                  description={proxmoxReadError.includes('Biểu đồ tài nguyên:')
+                    ? proxmoxReadError
+                    : proxmoxReady
+                    ? pv.rrdEmptyDesc
+                    : isAdmin
+                      ? pv.rrdNoTelemetryAdmin
+                      : canUseSsh ? pv.rrdNoTelemetryClient : pv.rrdNoTelemetryNoSsh}
+                  actionLabel={proxmoxReadError.includes('Biểu đồ tài nguyên:') ? pv.reloadBtn : !proxmoxReady ? (isAdmin ? pv.openServiceMgmt : canUseSsh ? pv.viewSshGuide : pv.contactSupport) : undefined}
+                  actionHref={proxmoxReadError.includes('Biểu đồ tài nguyên:') ? panelUrl('analytics', `&timeframe=${timeframe}`) : !proxmoxReady ? (isAdmin ? '/admin/services/' : canUseSsh ? panelUrl('ssh') : supportHref) : undefined}
+                />
+              )}
+            </section>
+          )}
+
+          {selectedTab === 'file-manager' && (
+            <section class="server-panel-card panel-tab-section" data-docker-files-root data-service-id={service.id} data-default-path={service.panel_type === 'vps' ? '/root' : '/app'}>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="server-panel-card-icon" style="width:28px;height:28px;"><Icon name="folder" /></span>
+                  <h3 style="margin:0;font-size:15px;">{lang === 'en' ? 'File Manager' : 'Quản lý File'}</h3>
+                  <code data-fm-path style="padding:2px 8px;border-radius:6px;background:#131720;border:1px solid #262d3d;font-size:12px;color:#9ec5fe;">{service.panel_type === 'vps' ? '/root' : '/app'}</code>
+                </div>
+                {hasDockerContainer && (
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="console-full-link" data-fm-up>.. {lang === 'en' ? 'Up' : 'Lên'}</button>
+                    <button type="button" class="console-full-link" data-fm-refresh>{lang === 'en' ? 'Refresh' : 'Tải lại'}</button>
+                    <button type="button" class="console-full-link" data-fm-new-file>+ {lang === 'en' ? 'New File' : 'File mới'}</button>
+                    <button type="button" class="console-full-link" data-fm-new-dir>+ {lang === 'en' ? 'New Folder' : 'Thư mục'}</button>
+                  </div>
+                )}
+              </div>
+
+              {!hasDockerContainer ? (
+                <EmptyState
+                  icon="folder"
+                  title={lang === 'en' ? 'Web File Manager unavailable' : 'Trình quản lý file web chưa khả dụng'}
+                  description={lang === 'en' ? 'Use the SFTP tab to transfer files directly to your server.' : 'Vui lòng dùng mục SFTP để truyền tệp trực tiếp tới máy chủ của bạn.'}
+                  actionLabel={pv.tabFiles}
+                  actionHref={panelUrl('files')}
+                />
+              ) : (
+                <>
+                  <p data-fm-status role="status" hidden style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#162235;border:1px solid #29456b;font-size:13px;color:#cfe2ff;"></p>
+                  <div data-fm-list style="display:grid;gap:6px;">
+                    <div style="padding:12px;color:#80848e;font-size:13px;">{lang === 'en' ? 'Loading files...' : 'Đang tải danh sách file...'}</div>
+                  </div>
+                  <div data-fm-editor hidden style="margin-top:14px;padding-top:14px;border-top:1px solid #232936;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+                      <strong data-fm-editor-title style="font-size:13px;color:#eef3ff;"></strong>
+                      <div style="display:flex;gap:8px;">
+                        <button type="button" class="btn-power btn-start" style="min-height:34px;padding:0 12px;" data-fm-save>{lang === 'en' ? 'Save' : 'Lưu file'}</button>
+                        <button type="button" class="btn-power btn-neutral" style="min-height:34px;padding:0 12px;" data-fm-close>{lang === 'en' ? 'Close' : 'Đóng'}</button>
+                      </div>
+                    </div>
+                    <textarea data-fm-textarea rows="14" style="width:100%;padding:12px;border-radius:8px;border:1px solid #2b3242;background:#0a0d12;color:#dbe4f3;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.5;resize:vertical;"></textarea>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+
+          {selectedTab === 'files' && (
+            <SftpAccess
+              preview={preview}
+              canUseSsh={canUseSsh}
+              address={address}
+              sshUser={sshUser}
+              sshPort={sshPortNum}
+              sftpCommand={sftpCommand}
+              sftpUri={sftpUri}
+              sshKeySaved={Boolean(service.ssh_public_key)}
+              sshAccessIssue={sshAccessIssue}
+              sshTabHref={panelUrl('ssh')}
+              supportHref={supportHref}
+            />
+          )}
+
+          {selectedTab === 'ssh' && (
+            <section class="server-panel-card panel-tab-section">
+              <div class="server-panel-card-title">
+                <span class="server-panel-card-icon"><Icon name="key" /></span>
+                <div>
+                  <span class="server-panel-eyebrow">SSH PUBLIC KEY</span>
+                  <h3>{pv.sshTabTitle}</h3>
+                </div>
+              </div>
+              <p class="server-panel-note">{pv.sshTabIntro}</p>
+              {service.status === 'terminated' ? (
+                <Notice tone="warning" title={pv.sshTermTitle}>{pv.sshTermDesc}</Notice>
+              ) : service.status === 'pending' || (service.status === 'failed' && !service.proxmox_vmid) ? (
+                <Notice tone="info" title={service.status === 'pending' ? pv.sshPendTitle : pv.sshReprovTitle}>
+                  {service.status === 'pending' ? pv.sshPendDesc : pv.sshReprovDesc}
+                </Notice>
+              ) : (
+                <Notice tone="warning" title={pv.sshProfileOnlyTitle}>{pv.sshProfileOnlyDesc}</Notice>
+              )}
+              <form class="panel-form" method="post" action={`/panel/${service.id}/`}>
+                <input type="hidden" name="intent" value="ssh-key" />
+                <label for="panel-ssh-key">
+                  {pv.sshInputLabel}
+                  <textarea
+                    id="panel-ssh-key"
+                    name="ssh_public_key"
+                    rows="4"
+                    maxlength="16384"
+                    disabled={preview || service.status === 'terminated'}
+                    spellcheck="false"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    placeholder={pv.sshInputPlaceholder}
+                  >{service.ssh_public_key ?? ''}</textarea>
+                </label>
+                <small class="panel-form-hint">{pv.sshInputHint}</small>
+                <button class="btn-power btn-start panel-submit-btn" type="submit" disabled={preview || service.status === 'terminated'}>{pv.sshSaveBtn}</button>
+              </form>
+              {service.status !== 'pending' && !preview && (
+                <a class="server-panel-action-link panel-support-link" href={supportHref}>
+                  {pv.sshRequestChange} <Icon name="arrow-right" />
+                </a>
+              )}
+            </section>
+          )}
+
+          {selectedTab === 'snapshots' && (
+            <section class="server-panel-card panel-tab-section">
+              <div class="server-panel-card-title">
+                <span class="server-panel-card-icon"><Icon name="snapshot" /></span>
+                <div>
+                  <span class="server-panel-eyebrow">{pv.snapEyebrow}</span>
+                  <h3>{pv.snapTitle}</h3>
+                <p class="server-panel-note">{pv.snapNote}</p>
+                </div>
+              </div>
+
+              {hasProxmoxVm ? (
+                <>
+                  <form class="panel-inline-form" method="post" action={`/panel/${service.id}/`}>
+                    <input type="hidden" name="intent" value="snapshot-create" />
+                    <label>
+                      {pv.snapNameLabel}
+                      <input name="snapname" required pattern="[A-Za-z][A-Za-z0-9_-]{1,39}" maxlength="40" placeholder={pv.snapNamePlaceholder} disabled={preview} />
+                    </label>
+                    <label>
+                      {pv.snapDescLabel}
+                      <input name="description" maxlength="200" placeholder={pv.snapDescPlaceholder} disabled={preview} />
+                    </label>
+                    <button class="btn-power btn-start" type="submit" disabled={preview}>{pv.snapCreateBtn}</button>
+                  </form>
+
+                  {proxmoxReadError.includes('Snapshot:') ? (
+                    <div class="server-panel-feature-empty">
+                      <strong>{pv.snapErrTitle}</strong>
+                      <p>{proxmoxReadError}</p>
+                      <a class="server-panel-action-link" href={panelUrl('snapshots')}>{pv.tryReload}</a>
+                    </div>
+                  ) : snapshots.length ? (
+                    <div class="panel-list">
+                      {snapshots.map((snap) => (
+                        <article class="panel-list-item">
+                          <div>
+                            <strong>{snap.name}</strong>
+                            <small>{snap.description || pv.noDesc}{snap.snaptime ? ` · ${date(snap.snaptime * 1000)}` : ''}</small>
+                          </div>
+                          <div class="panel-list-actions">
+                            <form method="post" action={`/panel/${service.id}/`} data-confirm={`${pv.snapRollbackConfirmPrefix} "${snap.name}" ${pv.snapRollbackConfirmSuffix}`} data-confirm-title={pv.snapRollbackTitle} data-confirm-label={pv.snapRollbackBtn}>
+                              <input type="hidden" name="intent" value="snapshot-rollback" />
+                              <input type="hidden" name="snapname" value={snap.name} />
+                              <button class="btn-power btn-neutral" type="submit" disabled={preview}>{pv.snapRollbackBtn}</button>
+                            </form>
+                            <form method="post" action={`/panel/${service.id}/`} data-confirm={`${pv.snapDeleteConfirmPrefix} "${snap.name}"?`} data-confirm-title={pv.snapDeleteTitle} data-confirm-label={pv.snapDeleteTitle}>
+                              <input type="hidden" name="intent" value="snapshot-delete" />
+                              <input type="hidden" name="snapname" value={snap.name} />
+                              <button class="btn-power btn-danger" type="submit" disabled={preview}>{pv.deleteBtn}</button>
+                            </form>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div class="server-panel-feature-empty">
+                      <strong>{pv.snapEmptyTitle}</strong>
+                      <p>{pv.snapEmptyDesc}</p>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div class="server-panel-feature-empty">
+                  <strong>{isAdmin ? pv.noPveTitle : pv.snapSupportTitle}</strong>
+                  <p>{isAdmin ? pv.snapAdminDesc : pv.snapClientDesc}</p>
+                  <a class="server-panel-action-link" href={isAdmin ? '/admin/services/' : supportHref}>
+                    {isAdmin ? pv.attachNodeAdmin : pv.requestSnapshot}
+                  </a>
+                </div>
+              )}
+            </section>
+          )}
+
+          {selectedTab === 'backups' && (
+            <section class="server-panel-card panel-tab-section">
+              <div class="server-panel-card-title">
+                <span class="server-panel-card-icon"><Icon name="backup" /></span>
+                <div>
+                  <span class="server-panel-eyebrow">{pv.bkEyebrow}</span>
+                  <h3>{pv.bkTitle}</h3>
+                <p class="server-panel-note">{pv.bkNote}</p>
+                </div>
+              </div>
+
+              {hasProxmoxVm ? (
+                <>
+                  <form class="panel-inline-form" method="post" action={`/panel/${service.id}/`}>
+                    <input type="hidden" name="intent" value="backup-create" />
+                    <label>
+                      {pv.bkStorageLabel}
+                      {preview || backupStorages.length < 2 ? (
+                        <>
+                          <input type="hidden" name="storage" value={backupStorages[0] ?? ''} disabled={preview} />
+                          <span class="panel-static-value">{backupStorages[0] || pv.bkStorageDefault}</span>
+                        </>
+                      ) : (
+                        <select name="storage">
+                          {backupStorages.map((store) => <option value={store}>{store}</option>)}
+                        </select>
+                      )}
+                    </label>
+                    <label>
+                      {pv.bkNotesLabel}
+                      <input name="notes" maxlength="120" placeholder={pv.bkNotesPlaceholder} disabled={preview} />
+                    </label>
+                    <button class="btn-power btn-start" type="submit" disabled={preview}>{pv.bkCreateBtn}</button>
+                  </form>
+
+                  {proxmoxReadError.includes('Bản sao lưu:') ? (
+                    <div class="server-panel-feature-empty">
+                      <strong>{pv.bkErrTitle}</strong>
+                      <p>{proxmoxReadError}</p>
+                      <a class="server-panel-action-link" href={panelUrl('backups')}>{pv.tryReload}</a>
+                    </div>
+                  ) : backups.length ? (
+                    <div class="panel-list">
+                      {backups.map((bk) => (
+                        <article class="panel-list-item">
+                          <div>
+                            <strong>{bk.volid.split('/').pop() || bk.volid}</strong>
+                            <small>
+                              Storage: {bk.storage}
+                              {bk.size !== undefined ? ` · ${formatBytes(bk.size, dateLocale)}` : ''}
+                              {bk.ctime ? ` · ${date(bk.ctime * 1000)}` : ''}
+                            </small>
+                          </div>
+                          <div class="panel-list-actions">
+                            {preview ? (
+                              <button class="btn-power btn-neutral" type="button" disabled title={pv.powerPreviewTitle}>{pv.bkRestoreBtn}</button>
+                            ) : (
+                              <form
+                                method="post"
+                                action={`/panel/${service.id}/`}
+                                data-confirm={`${pv.bkRestoreConfirmPrefix} "${bk.volid}" ${pv.bkRestoreConfirmSuffix}`}
+                                data-confirm-title={pv.bkRestoreTitle}
+                                data-confirm-label={pv.bkRestoreBtn}
+                                data-confirm-danger="true"
+                              >
+                                <input type="hidden" name="intent" value="backup-restore" />
+                                <input type="hidden" name="volid" value={bk.volid} />
+                                <button
+                                  class="btn-power btn-neutral"
+                                  type="submit"
+                                  disabled={proxmoxStatus?.status !== 'stopped'}
+                                  title={proxmoxStatus?.status !== 'stopped' ? pv.bkNeedStoppedTitle : undefined}
+                                >
+                                  {pv.bkRestoreBtn}
+                                </button>
+                              </form>
+                            )}
+                            <form method="post" action={`/panel/${service.id}/`} data-confirm={`${pv.bkDeleteConfirmPrefix} "${bk.volid}" ${pv.bkDeleteConfirmSuffix}`} data-confirm-title={pv.bkDeleteTitle} data-confirm-label={pv.bkDeleteTitle}>
+                              <input type="hidden" name="intent" value="backup-delete" />
+                              <input type="hidden" name="storage" value={bk.storage} />
+                              <input type="hidden" name="volid" value={bk.volid} />
+                              <button class="btn-power btn-danger" type="submit" disabled={preview}>{pv.deleteBtn}</button>
+                            </form>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div class="server-panel-feature-empty">
+                      <strong>{pv.bkEmptyTitle}</strong>
+                      <p>{pv.bkEmptyDesc}</p>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div class="server-panel-feature-empty">
+                  <strong>{isAdmin ? pv.noPveTitle : sftpCommand ? pv.bkSupportTitle : pv.bkSftpUnavailableTitle}</strong>
+                  <p>{isAdmin ? pv.bkAdminDesc : sftpCommand ? pv.bkClientDesc : pv.bkSftpUnavailableDesc}</p>
+                  <a class="server-panel-action-link" href={isAdmin ? '/admin/services/' : sftpCommand ? `/panel/${service.id}/?tab=files` : `/customer/support/new/?service=${service.id}`}>
+                    {isAdmin ? pv.attachNodeAdmin : sftpCommand ? pv.openSftpGuide : pv.contactSupport}
+                  </a>
+                </div>
+              )}
+            </section>
+          )}
+
+          {selectedTab === 'schedules' && (
+            <section class="server-panel-card panel-tab-section">
+              <div class="server-panel-card-title">
+                <span class="server-panel-card-icon"><Icon name="calendar" /></span>
+                <div>
+                  <span class="server-panel-eyebrow">{pv.schEyebrow}</span>
+                  <h3>{pv.schTitle}</h3>
+                </div>
+              </div>
+              <p class="server-panel-note">{pv.schNote}</p>
+              {schedules.length > 0 && !hasProxmoxVm && (
+                <Notice tone="warning" title={pv.schPausedTitle}>{pv.schPausedDesc}</Notice>
+              )}
+
+              {hasProxmoxVm ? (
+                <form class="panel-schedule-form" method="post" action={`/panel/${service.id}/`}>
+                  <input type="hidden" name="intent" value="schedule-create" />
+                  <label>
+                    {pv.schNameLabel}
+                    <input name="schedule_name" required minlength="2" maxlength="60" placeholder={pv.schNamePlaceholder} disabled={preview} />
+                  </label>
+                  <label>
+                    {pv.schActionLabel}
+                    <select name="schedule_action" disabled={preview}>
+                      <option value="snapshot">{pv.schSnapshot}</option>
+                      <option value="backup">{pv.schBackup}</option>
+                      <option value="reboot">{pv.schReboot}</option>
+                      <option value="shutdown">{pv.schShutdown}</option>
+                      <option value="start">{pv.schStart}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {pv.schFreqLabel}
+                    <select name="schedule_frequency" id="schedule-frequency-select" disabled={preview}>
+                      <option value="daily">{pv.schDaily}</option>
+                      <option value="weekly">{pv.schWeekly}</option>
+                    </select>
+                  </label>
+                  <label id="schedule-weekday-wrap" style="display:none">
+                    {pv.schWeekdayLabel}
+                    <select name="schedule_weekday" disabled={preview}>
+                      {weekdayLabels.map((label, idx) => <option value={idx}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    {pv.schHourLabel}
+                    <input name="run_hour" type="number" min="0" max="23" value="3" required disabled={preview} />
+                  </label>
+                  <label>
+                    {pv.schMinuteLabel}
+                    <input name="run_minute" type="number" min="0" max="59" value="0" required disabled={preview} />
+                  </label>
+                  <button class="btn-power btn-start" type="submit" disabled={preview}>{pv.schAddBtn}</button>
+                </form>
+              ) : (
+                <div class="server-panel-feature-empty">
+                  <strong>{pv.schNoPveTitle}</strong>
+                  <p>{pv.schNoPveDesc}</p>
+                </div>
+              )}
+
+              {schedules.length ? (
+                <div class="panel-list">
+                  {schedules.map((sc) => (
+                    <article class="panel-list-item">
+                      <div>
+                        <strong>{sc.name}</strong>
+                        <small>
+                          {scheduleActionLabels[sc.action] ?? sc.action} ·{' '}
+                          {sc.frequency === 'weekly' && sc.weekday !== null ? `${pv.schWeekly} (${weekdayLabels[sc.weekday]})` : pv.schDaily}{' '}{pv.schAtTime}{' '}
+                          {String(sc.run_hour).padStart(2, '0')}:{String(sc.run_minute).padStart(2, '0')}
+                          {preview ? pv.schSampleNote : sc.enabled ? proxmoxReady ? `${pv.schNextPrefix} ${date(scheduleNextRun(sc))}` : pv.schPausedNote : pv.schDisabledNote}
+                          {sc.last_run_at ? `${pv.schLastPrefix} ${date(sc.last_run_at)} (${sc.last_status ?? pv.schUnknownStatus})` : pv.schNeverRun}
+                        </small>
+                      </div>
+                      <div class="panel-list-actions">
+                        <form method="post" action={`/panel/${service.id}/`}>
+                          <input type="hidden" name="intent" value="schedule-toggle" />
+                          <input type="hidden" name="schedule_id" value={sc.id} />
+                          <input type="hidden" name="enabled" value={sc.enabled ? '0' : '1'} />
+                          <button class="btn-power btn-neutral" type="submit" disabled={preview || (!proxmoxReady && !sc.enabled)} title={preview ? pv.powerPreviewTitle : !proxmoxReady && !sc.enabled ? pv.schNeedPveTip : undefined}>{sc.enabled ? pv.schDisableBtn : pv.schEnableBtn}</button>
+                        </form>
+                        <form method="post" action={`/panel/${service.id}/`} data-confirm={`${pv.schDelConfirmPrefix} "${sc.name}"? ${pv.schDelConfirmSuffix}`} data-confirm-title={pv.schDelTitle} data-confirm-label={pv.schDelLabel} data-confirm-danger="false">
+                          <input type="hidden" name="intent" value="schedule-delete" />
+                          <input type="hidden" name="schedule_id" value={sc.id} />
+                          <button class="btn-power btn-danger" type="submit" disabled={preview}>{pv.deleteBtn}</button>
+                        </form>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : hasProxmoxVm ? (
+                <div class="server-panel-feature-empty">
+                  <strong>{pv.schEmptyTitle}</strong>
+                  <p>{pv.schEmptyDesc}</p>
+                </div>
+              ) : null}
+            </section>
+          )}
+
+          {selectedTab === 'hardware' && (
+            <div class="server-panel-grid">
+              <section class="server-panel-card">
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="order" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{preview ? pv.hwSampleEyebrow : pv.hwContractEyebrow}</span>
+                    <h3>{preview ? pv.hwSampleTitle : pv.hwOrderedTitle}</h3>
+                  </div>
+                </div>
+                <dl class="server-panel-spec-list large">
+                  <div><dt>CPU</dt><dd>{service.cpu}</dd></div>
+                  <div><dt>RAM</dt><dd>{service.ram}</dd></div>
+                  <div><dt>{pv.hwStorage}</dt><dd>{service.disk}</dd></div>
+                  <div><dt>{pv.hwLocation}</dt><dd>{service.location}</dd></div>
+                </dl>
+                <p class="server-panel-note">{preview ? pv.hwSampleNote : pv.hwOrderedNote}</p>
+                {!isAdmin && (
+                  <div class="panel-inline-links">
+                    {!preview && <a class="server-panel-action-link" href={supportHref}>{pv.hwRequestUpgrade} <Icon name="arrow-right" /></a>}
+                    <a class="server-panel-action-link" href={contractHref}>{preview ? pv.hwPickVps : pv.hwManagePlan} <Icon name="arrow-right" /></a>
+                  </div>
+                )}
+              </section>
+              <section class="server-panel-card">
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="infrastructure" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{preview ? pv.hwVmSampleEyebrow : pv.hwVmLiveEyebrow}</span>
+                    <h3>{proxmoxStatus ? statusLabel : pv.hwVmDetails}</h3>
+                  </div>
+                </div>
+                {proxmoxStatus ? (
+                  <dl class="server-panel-spec-list large">
+                    <div><dt>{pv.hwCpuUsing}</dt><dd>{cpuUsage ?? '—'}</dd></div>
+                    <div><dt>{pv.hwRamUsing}</dt><dd>{memoryUsage ?? '—'}</dd></div>
+                    <div><dt>{pv.hwDiskAlloc}</dt><dd>{diskUsage ?? diskLimit ?? '—'}</dd></div>
+                    {vmConfig?.cores && <div><dt>vCPU / Sockets</dt><dd>{vmConfig.cores} core · {vmConfig.sockets ?? 1} socket</dd></div>}
+                    <div><dt>{preview ? pv.uptimePreviewPrefix : pv.uptimePrefix}</dt><dd>{uptimeLabel ?? '—'}</dd></div>
+                  </dl>
+                ) : (
+                  <EmptyState
+                    icon="hardware"
+                    title={proxmoxReady ? proxmoxReadError.includes('Cấu hình VM:') ? pv.hwNoCfgTitle : pv.hwNoStatsTitle : pv.hwUnlinkedTitle}
+                    description={proxmoxReady ? proxmoxReadError.includes('Cấu hình VM:') ? proxmoxReadError : pv.hwNoStatsDesc : pv.hwUnlinkedDesc}
+                  />
+                )}
+              </section>
+            </div>
+          )}
+
+          {selectedTab === 'network' && (
+            <div class="server-panel-grid">
+              <section class="server-panel-card">
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="network" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{pv.netEyebrow}</span>
+                    <h3>{pv.netTitle}</h3>
+                  </div>
+                </div>
+                <dl class="server-panel-spec-list">
+                  <div><dt>{pv.hwLocation}</dt><dd>{service.location}</dd></div>
+                  {address && <div><dt>{pv.netSshPort}</dt><dd>TCP / {sshPortNum}</dd></div>}
+                </dl>
+                {!preview && vmLinked && service.ip_address && <CopyValue label={pv.netIpv4Label} value={service.ip_address} />}
+                {!preview && vmLinked && service.hostname && <CopyValue label="Hostname" value={service.hostname} />}
+                {!address && (
+                  <EmptyState
+                    icon="network"
+                    title={preview ? pv.netNoIpPreview : pv.netNoIpTitle}
+                    description={preview ? pv.netNoIpPreviewDesc : pv.netNoIpDesc}
+                    actionLabel={preview ? undefined : pv.netAskSupport}
+                    actionHref={preview ? undefined : supportHref}
+                  />
+                )}
+                <div class="panel-inline-links">
+                  <a class="server-panel-action-link" href={panelUrl('ssh')}>{pv.netManageSsh} <Icon name="arrow-right" /></a>
+                </div>
+              </section>
+
+              <section class="server-panel-card">
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="infrastructure" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{pv.netIfaceEyebrow}</span>
+                    <h3>{pv.netIfaceTitle}</h3>
+                  </div>
+                </div>
+                {hasProxmoxVm && !vmConfig ? (
+                  <EmptyState
+                    icon="infrastructure"
+                    title={pv.netReadErrTitle}
+                    description={proxmoxReadError || pv.netReadErrDesc}
+                    actionLabel={pv.reloadBtn}
+                    actionHref={panelUrl('network')}
+                  />
+                ) : vmConfig?.net0 || vmConfig?.ipconfig0 ? (
+                  <dl class="server-panel-spec-list">
+                    {vmAdapter && <div><dt>{pv.netAdapter}</dt><dd>{vmAdapter}</dd></div>}
+                    {vmIp && <div><dt>{pv.netInternalIp}</dt><dd>{vmIp === 'dhcp' ? pv.netDhcp : vmIp}</dd></div>}
+                    {vmGateway && <div><dt>Gateway</dt><dd>{vmGateway}</dd></div>}
+                    <div><dt>{pv.netFirewall}</dt><dd>{vmFirewallEnabled ? pv.netOn : pv.netOff}</dd></div>
+                  </dl>
+                ) : hasDockerContainer ? (
+                  <dl class="server-panel-spec-list">
+                    <div><dt>{lang === 'en' ? 'Mode' : 'Chế độ mạng'}</dt><dd>{lang === 'en' ? 'Isolated Docker Bridge + NAT' : 'Docker Bridge + NAT'}</dd></div>
+                    {service.management_url && <div><dt>{lang === 'en' ? 'Web Endpoint' : 'Địa chỉ truy cập'}</dt><dd><a href={service.management_url} target="_blank" rel="noreferrer">{service.management_url}</a></dd></div>}
+                    {address && <div><dt>{lang === 'en' ? 'Host Node IP' : 'IP Node'}</dt><dd>{address}</dd></div>}
+                  </dl>
+                ) : (
+                  <p class="server-panel-note">{pv.netNoIpDesc}</p>
+                )}
+                {hasProxmoxVm && <p class="server-panel-note">{pv.netPortDisclaimer}</p>}
+                {!isAdmin && !preview && hasProxmoxVm && <div class="panel-inline-links"><a class="server-panel-action-link" href={supportHref}>{pv.netRequestRdns} <Icon name="arrow-right" /></a></div>}
+              </section>
+            </div>
+          )}
+
+          {selectedTab === 'startup' && (
+            <section class="server-panel-card panel-tab-section">
+              <div class="server-panel-card-title">
+                <span class="server-panel-card-icon"><Icon name="play" /></span>
+                <div>
+                  <span class="server-panel-eyebrow">{pv.bootEyebrow}</span>
+                  <h3>{pv.bootTitle}</h3>
+                </div>
+              </div>
+              <p class="server-panel-note">{pv.bootDesc}</p>
+
+              {hasProxmoxVm ? (
+                <form class="panel-boot-form" method="post" action={`/panel/${service.id}/`}>
+                  <input type="hidden" name="intent" value="boot-settings" />
+                  <label class:list={['panel-checkbox', { 'is-disabled': preview || !vmConfig }]}>
+                    <input type="checkbox" name="onboot" value="1" checked={Boolean(vmConfig?.onboot)} disabled={preview || !vmConfig} />
+                    <span>{pv.bootCheckbox}</span>
+                  </label>
+                  {!vmConfig && <small class="panel-form-hint">{pv.bootNoCfgHint}</small>}
+                  <button class="btn-power btn-start" type="submit" disabled={preview || !vmConfig}>{pv.bootSaveBtn}</button>
+                </form>
+              ) : (
+                <div class="server-panel-feature-empty">
+                  <strong>{isAdmin ? pv.noPveTitle : preview ? pv.bootPreviewTitle : service.proxmox_node && service.proxmox_vmid ? pv.bootUnreadableTitle : pv.bootUnlinkedTitle}</strong>
+                  <p>{isAdmin ? pv.bootAdminDesc : preview ? pv.bootPreviewDesc : service.proxmox_node && service.proxmox_vmid ? pv.bootClientDesc : pv.bootUnlinkedDesc}</p>
+                  {!preview && <a class="ws-secondary panel-boot-request-link" href={isAdmin ? '/admin/services/' : supportHref}>
+                    {isAdmin ? pv.attachNodeAdmin : pv.bootRequestChange} <Icon name="arrow-right" />
+                  </a>}
+                </div>
+              )}
+            </section>
+          )}
+
+          {selectedTab === 'settings' && (
+            <div class="server-panel-grid">
+              <section class="server-panel-card">
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="settings" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{pv.setIdentityEyebrow}</span>
+                    <h3>{pv.setDisplayTitle}</h3>
+                  </div>
+                </div>
+                {service.status === 'terminated' && <Notice tone="warning" title={pv.sshTermTitle}>{pv.setTermDesc}</Notice>}
+                <form class="panel-form" method="post" action={`/panel/${service.id}/`}>
+                  <input type="hidden" name="intent" value="display-name" />
+                  <label>
+                    {pv.setNameLabel}
+                    <input name="display_name" maxlength="60" value={service.display_name ?? ''} placeholder={service.product_name} disabled={preview || service.status === 'terminated'} />
+                  </label>
+                  <small class="panel-form-hint">{pv.setNameHint}</small>
+                  <button class="btn-power btn-start panel-submit-btn" type="submit" disabled={preview || service.status === 'terminated'}>{pv.setSaveNameBtn}</button>
+                </form>
+              </section>
+
+              <section class="server-panel-card">
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="order" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{preview ? pv.setSampleEyebrow : pv.setServiceEyebrow}</span>
+                    <h3>{preview ? pv.setSampleInfoTitle : isAdmin ? pv.setAdminProfileTitle : pv.setClientPlanTitle}</h3>
+                  </div>
+                </div>
+                <dl class="server-panel-spec-list">
+                  <div><dt>{pv.setServiceCode}</dt><dd>#{shortId}</dd></div>
+                  <div><dt>{pv.setActivatedAt}</dt><dd>{service.activated_at ? date(service.activated_at) : pv.setWaitActive}</dd></div>
+                  <div><dt>{pv.setExpiresAt}</dt><dd>{date(service.expires_at)}</dd></div>
+                </dl>
+                <a class="btn-power btn-neutral panel-submit-btn" href={contractHref}>{preview ? pv.setViewVpsPlans : isAdmin ? pv.openServiceMgmt : pv.manageContractRenew} <Icon name="arrow-right" /></a>
+              </section>
+
+              {service.panel_type === 'vps' && (
+                <>
+                  <section class="server-panel-card">
+                    <div class="server-panel-card-title">
+                      <span class="server-panel-card-icon"><Icon name="key" /></span>
+                      <div>
+                        <span class="server-panel-eyebrow">{lang === 'en' ? 'SYSTEM ACCESS' : 'MẬT KHẨU QUẢN TRỊ'}</span>
+                        <h3>{pv.setCiTitle}</h3>
+                      </div>
+                    </div>
+                    {!proxmoxReady && (
+                      <Notice tone="info" title={pv.noPveTitle}>
+                        {isAdmin ? pv.setCiAdminDesc : pv.setCiClientDesc}
+                      </Notice>
+                    )}
+                    {proxmoxReady && (
+                    <form class="panel-form" method="post" action={`/panel/${service.id}/`}>
+                      <input type="hidden" name="intent" value="panel-cloudinit-password" />
+                      <label>
+                        {pv.setCiUserLabel}
+                        <input name="ciuser" maxlength="32" value={sshUser} placeholder="root" disabled={preview || !proxmoxReady || service.status === 'terminated'} />
+                      </label>
+                      <label>
+                        {pv.setCiPassLabel}
+                        <input name="cipassword" type="password" minlength="6" maxlength="128" required placeholder={pv.setCiPassPlaceholder} disabled={preview || !proxmoxReady || service.status === 'terminated'} />
+                      </label>
+                      <label class="panel-checkbox">
+                        <input type="checkbox" name="reboot_after" value="1" disabled={preview || !proxmoxReady || service.status === 'terminated'} />
+                        <span>{pv.setCiRebootLabel}</span>
+                      </label>
+                      <small class="panel-form-hint">{pv.setCiHint}</small>
+                      <button class="btn-power btn-start panel-submit-btn" type="submit" disabled={preview || !proxmoxReady || service.status === 'terminated'}>{pv.setCiSaveBtn}</button>
+                    </form>
+                    )}
+                  </section>
+
+                  <section class="server-panel-card">
+                    <div class="server-panel-card-title">
+                      <span class="server-panel-card-icon"><Icon name="hardware" /></span>
+                      <div>
+                        <span class="server-panel-eyebrow">{pv.setOsEyebrow}</span>
+                        <h3>{pv.setOsTitle}</h3>
+                      </div>
+                    </div>
+                    <form
+                      class="panel-form"
+                      method="post"
+                      action={`/panel/${service.id}/`}
+                      data-confirm={isAdmin && proxmoxReady ? pv.setOsConfirm : undefined}
+                      data-confirm-title={isAdmin && proxmoxReady ? pv.setOsConfirmTitle : undefined}
+                      data-confirm-label={isAdmin && proxmoxReady ? pv.setOsConfirmLabel : undefined}
+                      data-confirm-danger="false"
+                    >
+                      <input type="hidden" name="intent" value="panel-reinstall-os" />
+                      <label>
+                        {pv.setOsLabel}
+                        <select name="selected_os" disabled={preview || service.status === 'terminated' || (!isAdmin && (service.status !== 'active' || isExpired))}>
+                          {VPS_OS_OPTIONS.map((os) => <option value={os} selected={service.selected_os === os}>{os}</option>)}
+                        </select>
+                      </label>
+                      {isAdmin && hasProxmoxVm && (
+                        <>
+                          <label>
+                            {pv.setOsTplLabel}
+                            <input name="template_vmid" type="number" min="100" max="999999999" placeholder={pv.setOsTplPlaceholder} disabled={preview || service.status === 'terminated'} />
+                          </label>
+                          <label>
+                            {pv.setOsTplPassLabel}
+                            <input name="cipassword" type="password" maxlength="128" placeholder={pv.setOsOptional} disabled={preview || service.status === 'terminated'} />
+                          </label>
+                        </>
+                      )}
+                      <small class="panel-form-hint">{isAdmin && hasProxmoxVm ? pv.setOsAdminHint : isAdmin ? pv.setOsUnlinkedAdminHint : pv.setOsClientHint}</small>
+                      {!isAdmin && <a class="server-panel-action-link" href={supportHref}>{pv.setOsRequestSupport} <Icon name="arrow-right" /></a>}
+                      <button class="btn-power btn-neutral panel-submit-btn" type="submit" disabled={preview || service.status === 'terminated' || (!isAdmin && (service.status !== 'active' || isExpired))}>{isAdmin && proxmoxReady ? pv.setOsSaveBtn : pv.setOsClientSaveBtn}</button>
+                    </form>
+                  </section>
+                </>
+              )}
+            </div>
+          )}
+
+          {selectedTab === 'activity' && (
+            <section class="server-panel-card server-panel-activity">
+              <div class="server-panel-card-title">
+                <span class="server-panel-card-icon"><Icon name="activity" /></span>
+                <div>
+                  <span class="server-panel-eyebrow">{preview ? pv.actSampleEyebrow : pv.actHistoryEyebrow}</span>
+                  <h3>{preview ? pv.actSampleTitle : pv.actTitle}</h3>
+                </div>
+              </div>
+              <ol>
+                {activityItems.map((item) => (
+                  <li>
+                    <span class:list={['server-panel-activity-dot', { done: 'event' in item ? item.event.to_status === 'active' : item.task.status === 'OK' }]}></span>
+                    <div>
+                      <strong>{'event' in item ? formatPanelEventNote(item.event) : preview ? `${pv.logSampleTextPrefix}${item.task.type === 'vzdump' ? pv.actSampleBackup : `${pv.actSampleTaskPrefix} ${item.task.type} · ${item.task.status}`}` : `Proxmox task: ${item.task.type} · ${item.task.status}`}</strong>
+                      <small>
+                        {'event' in item
+                          ? `${date(item.event.created_at)} · ${item.event.actor_role === 'admin' ? pv.actActorAdmin : item.event.actor_role === 'customer' ? pv.actActorClient : pv.actActorSystem}`
+                          : preview ? `${date(item.task.starttime * 1000)} · ${pv.actSampleRecord}` : `${date(item.task.starttime * 1000)} · ${item.task.upid.slice(0, 48)}`}
+                      </small>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              {!activityItems.length && <p>{pv.actEmpty}</p>}
+            </section>
+          )}
+        </fieldset>
+      </div>
+    </div>
+  </div>
+  </PanelWorkspaceFrame>
+)}
+
+<Toast />
+<ConfirmDialog />
+
+<script>
+  import '../lib/custom-select';
+  import { copyText } from '../lib/ui-client';
+
+  const panelMainEl = document.querySelector<HTMLElement>('.server-panel-main');
+  let vi18n: Record<string, string> = {};
+  try { vi18n = JSON.parse(panelMainEl?.dataset.vpsI18n ?? '{}'); } catch {}
+
+  const markPanelActionPending = () => {
+    const main = document.querySelector<HTMLElement>('.server-panel-main');
+    const status = document.querySelector<HTMLElement>('.server-panel-loading-status');
+    if (!main) return;
+    main.dataset.loadingTab = new URL(window.location.href).searchParams.get('tab') ?? 'overview';
+    main.classList.add('is-loading');
+    main.setAttribute('aria-busy', 'true');
+    if (status) {
+      status.textContent = vi18n.processing || 'Đang xử lý yêu cầu…';
+      status.hidden = false;
+    }
+  };
+
+  document.addEventListener('submit', async (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    const submitter = event.submitter instanceof HTMLElement ? event.submitter : null;
+    if (form.dataset.confirmedOnce === '1') {
+      delete form.dataset.confirmedOnce;
+      markPanelActionPending();
+      if (submitter instanceof HTMLButtonElement) submitter.disabled = true;
+      return;
+    }
+
+    const isForceStop = form.dataset.powerConfirm === 'stop';
+    const message = isForceStop
+      ? (vi18n.forceStopMsg || 'Dừng cưỡng bức sẽ tắt máy ngay và có thể làm mất dữ liệu chưa lưu. Bạn muốn tiếp tục?')
+      : form.dataset.confirm;
+    if (!message) {
+      if (form.method.toUpperCase() === 'POST') {
+        markPanelActionPending();
+        if (submitter instanceof HTMLButtonElement) submitter.disabled = true;
+      }
+      return;
+    }
+
+    event.preventDefault();
+    const confirmed = window.micaConfirm
+      ? await window.micaConfirm(message, {
+          title: isForceStop ? (vi18n.forceStopTitle || 'Dừng cưỡng bức máy chủ') : form.dataset.confirmTitle || (vi18n.confirmTitle || 'Xác nhận thao tác'),
+          confirmLabel: isForceStop ? (vi18n.forceStopBtn || 'Dừng máy chủ') : form.dataset.confirmLabel || (vi18n.confirmBtn || 'Xác nhận'),
+          danger: isForceStop || form.dataset.confirmDanger !== 'false',
+        })
+      : window.confirm(message);
+    if (!confirmed) return;
+
+    form.dataset.confirmedOnce = '1';
+    form.requestSubmit(submitter);
+  });
+
+  const freqSelect = document.querySelector<HTMLSelectElement>('#schedule-frequency-select');
+  const weekdayWrap = document.querySelector<HTMLElement>('#schedule-weekday-wrap');
+  const syncFrequency = () => {
+    if (!freqSelect || !weekdayWrap) return;
+    weekdayWrap.style.display = freqSelect.value === 'weekly' ? '' : 'none';
+  };
+  freqSelect?.addEventListener('change', syncFrequency);
+  syncFrequency();
+
+  const panelMain = document.querySelector<HTMLElement>('.server-panel-main');
+  const loadingStatus = document.querySelector<HTMLElement>('.server-panel-loading-status');
+  const panelNav = document.querySelector<HTMLElement>('.server-panel-sidenav');
+  const activeNavItem = panelNav?.querySelector<HTMLElement>('.server-panel-nav-item.active');
+  const revealActiveNavItem = () => {
+    if (!panelNav || !activeNavItem) return;
+    const navRect = panelNav.getBoundingClientRect();
+    const itemRect = activeNavItem.getBoundingClientRect();
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      panelNav.scrollLeft += itemRect.left - navRect.left - 12;
+      return;
+    }
+    const navCenter = navRect.top + panelNav.clientHeight / 2;
+    const itemCenter = itemRect.top + itemRect.height / 2;
+    panelNav.scrollTop += itemCenter - navCenter;
+  };
+  revealActiveNavItem();
+  window.addEventListener('resize', revealActiveNavItem, { passive: true });
+  const showPanelLoading = (href: string) => {
+    if (!panelMain) return;
+    panelMain.dataset.loadingTab = new URL(href, window.location.href).searchParams.get('tab') ?? 'overview';
+    panelMain.classList.add('is-loading');
+    panelMain.setAttribute('aria-busy', 'true');
+    if (loadingStatus) {
+      loadingStatus.textContent = vi18n.loadingPanel || 'Đang tải bảng điều khiển…';
+      loadingStatus.hidden = false;
+    }
+  };
+
+  document.querySelectorAll<HTMLAnchorElement>('.server-panel-shell a[href^="/panel/"]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.href === window.location.href) return;
+      event.preventDefault();
+      showPanelLoading(link.href);
+      requestAnimationFrame(() => requestAnimationFrame(() => { window.location.href = link.href; }));
+    });
+  });
+  window.addEventListener('pageshow', () => {
+    panelMain?.classList.remove('is-loading');
+    panelMain?.removeAttribute('aria-busy');
+    if (loadingStatus) loadingStatus.hidden = true;
+    revealActiveNavItem();
+  });
+
+  const serverSelect = document.querySelector<HTMLSelectElement>('[data-server-select]');
+  serverSelect?.addEventListener('change', () => {
+    if (serverSelect.value) {
+      showPanelLoading(serverSelect.value);
+      requestAnimationFrame(() => requestAnimationFrame(() => { window.location.href = serverSelect.value; }));
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-text]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const value = button.dataset.copyText;
+      if (!value) return;
+      const originalTitle = button.title;
+      const didCopy = await copyText(value);
+      if (!didCopy) return;
+      button.classList.add('copied');
+      if (button.textContent?.trim()) {
+        const prev = button.textContent;
+        button.textContent = vi18n.copiedShort || 'Đã chép!';
+        setTimeout(() => { button.textContent = prev; button.classList.remove('copied'); }, 1500);
+      } else {
+        button.title = vi18n.copiedTitle || 'Đã sao chép!';
+        setTimeout(() => { button.title = originalTitle; button.classList.remove('copied'); }, 1500);
+      }
+    });
+  });
+
+  const dockerLogsEl = document.querySelector<HTMLElement>('[data-docker-logs]');
+  if (dockerLogsEl) {
+    const id = dockerLogsEl.dataset.dockerLogs;
+    const loadLogs = async () => {
+      if (!id) return;
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(id)}/logs?tail=60`, { headers: { Accept: 'application/json' } });
+        let body: { logs?: string; error?: unknown } | null;
+        try { body = await res.json(); } catch { throw new Error(vi18n.dockerLogsError || 'Could not load container logs.'); }
+        if (!res.ok) throw new Error(typeof body?.error === 'string' ? body.error : vi18n.dockerLogsError || 'Could not load container logs.');
+        const lines = (body?.logs ?? '').split(/\r?\n/).filter(Boolean).slice(-60);
+        if (!lines.length) {
+          dockerLogsEl.innerHTML = `<div class="log-row"><span class="log-lvl info">[DOCKER]</span> ${vi18n.noDockerLogs || 'Chưa có dòng nhật ký nào từ container.'}</div>`;
+          return;
+        }
+        dockerLogsEl.replaceChildren(
+          ...lines.map((line) => {
+            const row = document.createElement('div');
+            row.className = 'log-row';
+            const tag = document.createElement('span');
+            tag.className = 'log-lvl info';
+            tag.textContent = '[CONTAINER]';
+            const msg = document.createElement('span');
+            msg.className = 'log-message';
+            msg.textContent = ' ' + line;
+            row.append(tag, msg);
+            return row;
+          })
+        );
+      } catch (error) {
+        const row = document.createElement('div');
+        row.className = 'log-row is-error';
+        row.setAttribute('role', 'status');
+        row.textContent = error instanceof Error ? error.message : vi18n.dockerLogsError || 'Could not load container logs.';
+        dockerLogsEl.replaceChildren(row);
+      }
+    };
+    void loadLogs();
+    document.querySelector<HTMLButtonElement>('[data-refresh-docker-logs]')?.addEventListener('click', () => { void loadLogs(); });
+  }
+
+  const dockerTelemetryEl = document.querySelector<HTMLElement>('[data-docker-telemetry]');
+  if (dockerTelemetryEl) {
+    const id = dockerTelemetryEl.dataset.dockerTelemetry;
+    const cpuPath = dockerTelemetryEl.querySelector<SVGPathElement>('[data-docker-cpu-path]');
+    const memPath = dockerTelemetryEl.querySelector<SVGPathElement>('[data-docker-mem-path]');
+    const cpuLabel = dockerTelemetryEl.querySelector<HTMLElement>('[data-docker-cpu-samples]');
+    const memLabel = dockerTelemetryEl.querySelector<HTMLElement>('[data-docker-mem-samples]');
+    const cpuSeries = [Number(dockerTelemetryEl.dataset.initCpu ?? 0)];
+    const memSeries = [Number(dockerTelemetryEl.dataset.initMem ?? 0)];
+
+    const buildLine = (values: number[]) => {
+      const pts = values.length > 1 ? values : [values[0] ?? 0, values[0] ?? 0];
+      return pts.map((v, i) => {
+        const x = (i / Math.max(1, pts.length - 1)) * 640;
+        const clamped = Math.max(0, Math.min(100, v));
+        const y = 148 - (clamped / 100) * 136;
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+    };
+    const renderSeries = () => {
+      if (cpuPath) cpuPath.setAttribute('d', buildLine(cpuSeries));
+      if (memPath) memPath.setAttribute('d', buildLine(memSeries));
+      if (cpuLabel) cpuLabel.textContent = `${cpuSeries.length} ${vi18n.sampleUnit || 'mẫu'}`;
+      if (memLabel) memLabel.textContent = `${memSeries.length} ${vi18n.sampleUnit || 'mẫu'}`;
+    };
+    renderSeries();
+
+    const pollDocker = async () => {
+      if (!id) return;
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(id)}/status`, { headers: { Accept: 'application/json' } });
+        if (!res.ok) return;
+        const st = (await res.json()) as { cpuPercent?: number; memoryUsedBytes?: number; memoryLimitBytes?: number };
+        if (typeof st.cpuPercent === 'number' && Number.isFinite(st.cpuPercent)) {
+          cpuSeries.push(Math.min(100, Math.max(0, st.cpuPercent)));
+          if (cpuSeries.length > 30) cpuSeries.shift();
+        }
+        if (typeof st.memoryUsedBytes === 'number' && typeof st.memoryLimitBytes === 'number' && st.memoryLimitBytes > 0) {
+          memSeries.push(Math.min(100, Math.max(0, (st.memoryUsedBytes / st.memoryLimitBytes) * 100)));
+          if (memSeries.length > 30) memSeries.shift();
+        }
+        renderSeries();
+      } catch {}
+    };
+    setInterval(() => { if (!document.hidden) void pollDocker(); }, 4500);
+  }
+
+  const dockerShellRoot = document.querySelector<HTMLElement>('[data-docker-shell-root]');
+  if (dockerShellRoot) {
+    const svcId = dockerShellRoot.dataset.serviceId ?? '';
+    const execForm = dockerShellRoot.querySelector<HTMLFormElement>('[data-docker-exec-form]');
+    const outputEl = dockerShellRoot.querySelector<HTMLElement>('[data-docker-shell-output]');
+    const refreshBtn = dockerShellRoot.querySelector<HTMLButtonElement>('[data-refresh-docker-logs]');
+    const fetchContainerLogs = async () => {
+      if (!svcId || !outputEl) return;
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/logs?tail=80`, { headers: { Accept: 'application/json' } });
+        const data = (await res.json()) as { logs?: string; error?: string };
+        if (!res.ok) throw new Error(data.error || 'Error');
+        if (data.logs && data.logs.trim()) outputEl.textContent = data.logs;
+      } catch (err) {
+        outputEl.textContent = err instanceof Error ? err.message : 'Unable to read logs.';
+      }
+    };
+    refreshBtn?.addEventListener('click', () => { void fetchContainerLogs(); });
+    execForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const input = execForm.querySelector<HTMLInputElement>('input[name="command"]');
+      const cmd = input?.value.trim() ?? '';
+      if (!cmd || !svcId || !outputEl) return;
+      const submitBtn = execForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      outputEl.textContent += `\n$ ${cmd}\n...`;
+      outputEl.scrollTop = outputEl.scrollHeight;
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/exec`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command: cmd }),
+        });
+        const data = (await res.json()) as { output?: string; error?: string };
+        if (!res.ok) throw new Error(data.error || 'Command failed');
+        outputEl.textContent = outputEl.textContent.replace(/\n\.\.\.$/, '\n') + (data.output || '(no output)\n');
+        if (input) input.value = '';
+      } catch (err) {
+        outputEl.textContent = outputEl.textContent.replace(/\n\.\.\.$/, '\n') + `[ERR] ${err instanceof Error ? err.message : 'Command failed'}\n`;
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+        outputEl.scrollTop = outputEl.scrollHeight;
+      }
+    });
+  }
+
+  const fmRoot = document.querySelector<HTMLElement>('[data-docker-files-root]');
+  if (fmRoot) {
+    const svcId = fmRoot.dataset.serviceId ?? '';
+    let currentPath = fmRoot.dataset.defaultPath || '/root';
+    let editingFile = '';
+    const pathEl = fmRoot.querySelector<HTMLElement>('[data-fm-path]');
+    const statusEl = fmRoot.querySelector<HTMLElement>('[data-fm-status]');
+    const listEl = fmRoot.querySelector<HTMLElement>('[data-fm-list]');
+    const editorEl = fmRoot.querySelector<HTMLElement>('[data-fm-editor]');
+    const editorTitleEl = fmRoot.querySelector<HTMLElement>('[data-fm-editor-title]');
+    const textareaEl = fmRoot.querySelector<HTMLTextAreaElement>('[data-fm-textarea]');
+
+    const showStatus = (msg: string) => {
+      if (!statusEl) return;
+      statusEl.textContent = msg;
+      statusEl.hidden = !msg;
+    };
+
+    const loadDir = async (dir: string) => {
+      if (!svcId || !listEl) return;
+      showStatus('');
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-list?path=${encodeURIComponent(dir)}`, { headers: { Accept: 'application/json' } });
+        const data = (await res.json()) as { path?: string; entries?: Array<{ name: string; isDir: boolean; size: string; perms: string }>; error?: string };
+        if (!res.ok) throw new Error(data.error || 'Failed to load directory');
+        currentPath = data.path || dir;
+        if (pathEl) pathEl.textContent = currentPath;
+        const entries = data.entries ?? [];
+        if (!entries.length) {
+          listEl.innerHTML = '<div style="padding:12px;color:#80848e;font-size:13px;">Thư mục trống.</div>';
+          return;
+        }
+        listEl.replaceChildren(
+          ...entries.map((entry) => {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;background:#131720;border:1px solid #222938;';
+            const left = document.createElement('button');
+            left.type = 'button';
+            left.style.cssText = 'appearance:none;background:none;border:0;color:#eef3ff;font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px;flex:1;min-width:0;word-break:break-all;';
+            left.textContent = `${entry.isDir ? '📁' : '📄'} ${entry.name}`;
+            left.addEventListener('click', () => {
+              const target = currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`;
+              if (entry.isDir) void loadDir(target);
+              else void openFile(target);
+            });
+            const right = document.createElement('div');
+            right.style.cssText = 'display:flex;align-items:center;gap:8px;flex:none;';
+            const size = document.createElement('span');
+            size.style.cssText = 'font-size:11px;color:#80848e;';
+            size.textContent = entry.isDir ? 'DIR' : entry.size;
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'console-full-link';
+            del.style.color = '#f87171';
+            del.textContent = 'Xóa';
+            del.addEventListener('click', async () => {
+              const target = currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`;
+              if (!window.confirm(`Xóa "${entry.name}"?`)) return;
+              try {
+                const r = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-delete`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ path: target }),
+                });
+                const d = (await r.json()) as { error?: string };
+                if (!r.ok) throw new Error(d.error || 'Delete failed');
+                await loadDir(currentPath);
+              } catch (e) {
+                showStatus(e instanceof Error ? e.message : 'Không xóa được.');
+              }
+            });
+            right.append(size, del);
+            row.append(left, right);
+            return row;
+          }),
+        );
+      } catch (err) {
+        showStatus(err instanceof Error ? err.message : 'Không tải được thư mục.');
+      }
+    };
+
+    const openFile = async (filePath: string) => {
+      if (!svcId || !editorEl || !textareaEl || !editorTitleEl) return;
+      showStatus('');
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-read?path=${encodeURIComponent(filePath)}`, { headers: { Accept: 'application/json' } });
+        const data = (await res.json()) as { path?: string; content?: string; error?: string };
+        if (!res.ok) throw new Error(data.error || 'Failed to read file');
+        editingFile = data.path || filePath;
+        editorTitleEl.textContent = editingFile;
+        textareaEl.value = data.content ?? '';
+        editorEl.hidden = false;
+      } catch (err) {
+        showStatus(err instanceof Error ? err.message : 'Không đọc được file.');
+      }
+    };
+
+    fmRoot.querySelector('[data-fm-up]')?.addEventListener('click', () => {
+      const parent = currentPath.slice(0, currentPath.lastIndexOf('/')) || '/';
+      void loadDir(parent);
+    });
+    fmRoot.querySelector('[data-fm-refresh]')?.addEventListener('click', () => { void loadDir(currentPath); });
+    fmRoot.querySelector('[data-fm-close]')?.addEventListener('click', () => { if (editorEl) editorEl.hidden = true; });
+    fmRoot.querySelector('[data-fm-save]')?.addEventListener('click', async () => {
+      if (!editingFile || !textareaEl) return;
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-write`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: editingFile, content: textareaEl.value }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Save failed');
+        showStatus(`Đã lưu ${editingFile}`);
+        await loadDir(currentPath);
+      } catch (err) {
+        showStatus(err instanceof Error ? err.message : 'Không lưu được file.');
+      }
+    });
+    fmRoot.querySelector('[data-fm-new-file]')?.addEventListener('click', async () => {
+      const name = window.prompt('Nhập tên file mới (vd: app.py, notes.txt):');
+      if (!name || !name.trim()) return;
+      const target = currentPath === '/' ? `/${name.trim()}` : `${currentPath}/${name.trim()}`;
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-write`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: target, content: '' }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Create failed');
+        await loadDir(currentPath);
+        await openFile(target);
+      } catch (err) {
+        showStatus(err instanceof Error ? err.message : 'Không tạo được file.');
+      }
+    });
+    fmRoot.querySelector('[data-fm-new-dir]')?.addEventListener('click', async () => {
+      const name = window.prompt('Nhập tên thư mục mới:');
+      if (!name || !name.trim()) return;
+      const target = currentPath === '/' ? `/${name.trim()}` : `${currentPath}/${name.trim()}`;
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-mkdir`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: target }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Create folder failed');
+        await loadDir(currentPath);
+      } catch (err) {
+        showStatus(err instanceof Error ? err.message : 'Không tạo được thư mục.');
+      }
+    });
+
+    if (listEl) void loadDir(currentPath);
+  }
+
+  const novncRoot = document.querySelector<HTMLElement>('[data-novnc-root]');
+  if (novncRoot && novncRoot.dataset.novncEnabled === 'true') {
+    const connectBtn = novncRoot.querySelector<HTMLButtonElement>('[data-novnc-connect]');
+    const disconnectBtn = novncRoot.querySelector<HTMLButtonElement>('[data-novnc-disconnect]');
+    const cadBtn = novncRoot.querySelector<HTMLButtonElement>('[data-novnc-cad]');
+    const fullscreenBtn = novncRoot.querySelector<HTMLButtonElement>('[data-novnc-fullscreen]');
+    const statusEl = novncRoot.querySelector<HTMLElement>('[data-novnc-status]');
+    const errorEl = novncRoot.querySelector<HTMLElement>('[data-novnc-error]');
+    const stageEl = novncRoot.querySelector<HTMLElement>('[data-novnc-stage]');
+    const serviceId = novncRoot.dataset.serviceId ?? '';
+    let rfbInstance: any = null;
+
+    const setNovncStatus = (text: string, ok = false) => {
+      if (!statusEl) return;
+      statusEl.textContent = text;
+      statusEl.classList.toggle('is-ok', ok);
+    };
+    const setNovncControls = (connected: boolean) => {
+      if (connectBtn) connectBtn.disabled = connected;
+      if (disconnectBtn) disconnectBtn.disabled = !connected;
+      if (cadBtn) cadBtn.disabled = !connected;
+      if (fullscreenBtn) fullscreenBtn.disabled = !connected;
+    };
+
+    connectBtn?.addEventListener('click', async () => {
+      if (!serviceId || !stageEl) return;
+      if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
+      setNovncStatus(vi18n.vncConnecting || 'Đang tạo phiên VNC...');
+      if (connectBtn) connectBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/panel/${encodeURIComponent(serviceId)}/vnc`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          token?: string;
+          vncTicket?: string;
+          wsPath?: string;
+          devWsPort?: number;
+          wsUrlOverride?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.ok || !data.token) {
+          throw new Error(data.error || vi18n.vncInitErr || 'Không thể khởi tạo phiên noVNC.');
+        }
+
+        const { default: RFB } = await import('@novnc/novnc');
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const isLocalDev = ['127.0.0.1', 'localhost'].includes(window.location.hostname);
+        const baseWs = data.wsUrlOverride
+          ? data.wsUrlOverride.replace(/\/+$/, '')
+          : isLocalDev
+            ? `${proto}//${window.location.hostname}:${data.devWsPort || 3001}${data.wsPath || '/ws/vnc'}`
+            : `${proto}//${window.location.host}${data.wsPath || '/ws/vnc'}`;
+        const wsUrl = `${baseWs}?token=${encodeURIComponent(data.token)}`;
+
+        stageEl.innerHTML = '';
+        stageEl.hidden = false;
+        rfbInstance = new RFB(stageEl, wsUrl, {
+          credentials: { password: data.vncTicket ?? '' },
+        });
+        rfbInstance.scaleViewport = true;
+        rfbInstance.resizeSession = true;
+        rfbInstance.addEventListener('connect', () => {
+          setNovncStatus(vi18n.vncConnected || 'Đã kết nối', true);
+          setNovncControls(true);
+        });
+        rfbInstance.addEventListener('disconnect', (ev: CustomEvent<{ clean?: boolean }>) => {
+          setNovncStatus(ev.detail?.clean ? (vi18n.vncDisconnected || 'Đã ngắt kết nối') : (vi18n.vncLost || 'Mất kết nối VNC'));
+          setNovncControls(false);
+          rfbInstance = null;
+        });
+      } catch (err) {
+        if (errorEl) {
+          errorEl.textContent = err instanceof Error ? err.message : (vi18n.vncConnErr || 'Lỗi kết nối noVNC.');
+          errorEl.hidden = false;
+        }
+        setNovncStatus(vi18n.vncFailed || 'Kết nối thất bại');
+        setNovncControls(false);
+      }
+    });
+
+    disconnectBtn?.addEventListener('click', () => {
+      try { rfbInstance?.disconnect(); } catch {}
+    });
+    cadBtn?.addEventListener('click', () => {
+      try { rfbInstance?.sendCtrlAltDel(); } catch {}
+    });
+    fullscreenBtn?.addEventListener('click', () => {
+      if (stageEl && stageEl.requestFullscreen) {
+        void stageEl.requestFullscreen();
+      }
+    });
+  }
+</script>

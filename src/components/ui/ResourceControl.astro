@@ -1,0 +1,29 @@
+---
+import '../../styles/ui-components.css';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Props {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  unit: string;
+  hint?: string;
+}
+
+const { id, label, value, min, max, unit, hint } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const rc = getMessages(lang).ui.resourceControl;
+---
+
+<div class="mica-ui-resource-control" data-ui-resource>
+  <div class="mica-ui-resource-top">
+    <div><label for={id + '-number'}>{label}</label>{hint && <small>{hint}</small>}</div>
+    <strong><output data-ui-output>{value}</output> {unit}</strong>
+  </div>
+  <div class="mica-ui-resource-inputs">
+    <input id={id + '-range'} type="range" min={min} max={max} step="1" value={value} data-ui-range aria-label={label} />
+    <div><input id={id + '-number'} type="number" min={min} max={max} step="1" value={value} data-ui-number aria-label={`${label} (${rc.numericSuffix})`} /><span>{unit}</span></div>
+  </div>
+</div>

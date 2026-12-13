@@ -1,0 +1,454 @@
+/*
+ * Progressive enhancement for native <select> elements.
+ * Keeping the real <select> in DOM preserves FormData submission, HTML5
+ * required validation, inline onchange attributes, and external change listeners
+ * while rendering an accessible dark-theme popup menu in the top layer.
+ */
+
+interface ActiveMenuState {
+  select: HTMLSelectElement;
+  trigger: HTMLButtonElement;
+  menu: HTMLDivElement;
+  cleanup: () => void;
+}
+
+const SEARCH_THRESHOLD = 8;
+let activeMenu: ActiveMenuState | null = null;
+let globalListenersBound = false;
+
+function foldText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function selectedLabel(select: HTMLSelectElement): string {
+  const chosen = select.selectedOptions[0] ?? select.options[select.selectedIndex];
+  return chosen ? chosen.textContent?.trim() || chosen.label || '' : '';
+}
+
+function chevronSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('mica-dd-chevron');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'm6 9 6 6 6-6');
+  svg.appendChild(path);
+  return svg;
+}
+
+function checkSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('mica-dd-check');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M3.5 8.5 6.5 11.5 13 4.5');
+  svg.appendChild(path);
+  return svg;
+}
+
+function searchSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const circle = document.createElementNS(ns, 'circle');
+  circle.setAttribute('cx', '11');
+  circle.setAttribute('cy', '11');
+  circle.setAttribute('r', '7');
+  const line = document.createElementNS(ns, 'path');
+  line.setAttribute('d', 'm20 20-3.5-3.5');
+  svg.append(circle, line);
+  return svg;
+}
+
+function closeActiveMenu(restoreFocus = false) {
+  if (!activeMenu) return;
+  const current = activeMenu;
+  activeMenu = null;
+  current.cleanup();
+  current.trigger.setAttribute('aria-expanded', 'false');
+  current.trigger.classList.remove('is-open');
+  current.menu.remove();
+  if (restoreFocus && current.trigger.isConnected) {
+    current.trigger.focus({ preventScroll: true });
+  }
+}
+
+function bindGlobalListeners() {
+  if (globalListenersBound) return;
+  globalListenersBound = true;
+
+  document.addEventListener('pointerdown', (event) => {
+    if (!activeMenu) return;
+    const target = event.target as Node | null;
+    if (!target) return;
+    if (activeMenu.menu.contains(target) || activeMenu.trigger.contains(target)) return;
+    closeActiveMenu(false);
+  }, true);
+
+  document.addEventListener('keydown', (event) => {
+    if (!activeMenu) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeActiveMenu(true);
+    }
+  }, true);
+
+  window.addEventListener('resize', () => closeActiveMenu(false), { passive: true });
+  window.addEventListener('scroll', (event) => {
+    if (!activeMenu) return;
+    const target = event.target as Node | null;
+    if (target && activeMenu.menu.contains(target)) return;
+    closeActiveMenu(false);
+  }, { capture: true, passive: true });
+}
+
+function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, list: HTMLDivElement) {
+  const rect = trigger.getBoundingClientRect();
+  const margin = 8;
+  const gap = 6;
+  const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+  const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+
+  const minWidth = Math.max(rect.width, 200);
+  const maxWidth = Math.max(200, viewportWidth - margin * 2);
+  menu.style.minWidth = `${Math.min(minWidth, maxWidth)}px`;
+  menu.style.maxWidth = `${Math.min(Math.max(rect.width + 80, 340), maxWidth)}px`;
+
+  const spaceBelow = Math.max(120, viewportHeight - rect.bottom - gap - margin);
+  const spaceAbove = Math.max(120, rect.top - gap - margin);
+  const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+  const availableHeight = openUpward ? spaceAbove : spaceBelow;
+  const searchHeight = menu.querySelector('.mica-dd-search') ? 48 : 0;
+  list.style.maxHeight = `${Math.max(110, Math.min(280, availableHeight - searchHeight - 12))}px`;
+
+  const menuRect = menu.getBoundingClientRect();
+  const clampedLeft = Math.max(margin, Math.min(rect.left, viewportWidth - menuRect.width - margin));
+  const top = openUpward
+    ? Math.max(margin, rect.top - gap - menuRect.height)
+    : Math.min(viewportHeight - margin - menuRect.height, rect.bottom + gap);
+
+  menu.style.left = `${Math.round(clampedLeft)}px`;
+  menu.style.top = `${Math.round(Math.max(margin, top))}px`;
+  menu.dataset.placement = openUpward ? 'top' : 'bottom';
+}
+
+function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
+  if (select.disabled) return;
+  if (activeMenu && activeMenu.select === select) {
+    closeActiveMenu(true);
+    return;
+  }
+  closeActiveMenu(false);
+  bindGlobalListeners();
+
+  const isEn = document.documentElement.lang === 'en';
+  const menu = document.createElement('div');
+  menu.className = 'mica-dd-menu';
+  menu.setAttribute('role', 'listbox');
+  const labelText = select.getAttribute('aria-label') || trigger.textContent || (isEn ? 'Options list' : 'Danh sách lựa chọn');
+  menu.setAttribute('aria-label', labelText);
+
+  const options = Array.from(select.options);
+  let searchInput: HTMLInputElement | null = null;
+  if (options.length >= SEARCH_THRESHOLD) {
+    const searchWrap = document.createElement('div');
+    searchWrap.className = 'mica-dd-search';
+    searchWrap.appendChild(searchSvg());
+    searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.placeholder = isEn ? 'Quick filter...' : 'Tìm nhanh...';
+    searchInput.setAttribute('aria-label', isEn ? 'Filter options' : 'Lọc lựa chọn');
+    searchInput.autocomplete = 'off';
+    searchInput.spellcheck = false;
+    searchWrap.appendChild(searchInput);
+    menu.appendChild(searchWrap);
+  }
+
+  const list = document.createElement('div');
+  list.className = 'mica-dd-list';
+
+  const optionButtons: { button: HTMLButtonElement; option: HTMLOptionElement; labelFold: string; groupEl: HTMLDivElement | null }[] = [];
+  const groups: HTMLDivElement[] = [];
+
+  const createOptionButton = (option: HTMLOptionElement, groupEl: HTMLDivElement | null) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mica-dd-option';
+    btn.setAttribute('role', 'option');
+    btn.disabled = option.disabled;
+    const text = document.createElement('span');
+    text.textContent = option.textContent?.trim() || option.label || option.value;
+    btn.appendChild(text);
+
+    const selected = option.index === select.selectedIndex;
+    btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+    if (selected) {
+      btn.classList.add('is-selected');
+      btn.appendChild(checkSvg());
+    }
+
+    btn.addEventListener('click', () => {
+      if (option.disabled) return;
+      const changed = select.selectedIndex !== option.index;
+      select.selectedIndex = option.index;
+      const labelEl = trigger.querySelector('.mica-dd-label');
+      if (labelEl) labelEl.textContent = selectedLabel(select);
+      closeActiveMenu(true);
+      if (changed) {
+        select.dispatchEvent(new Event('input', { bubbles: true }));
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+
+    optionButtons.push({
+      button: btn,
+      option,
+      labelFold: foldText(`${text.textContent ?? ''} ${option.value}`),
+      groupEl,
+    });
+    return btn;
+  };
+
+  for (const child of Array.from(select.children)) {
+    if (child instanceof HTMLOptGroupElement) {
+      const groupWrap = document.createElement('div');
+      groupWrap.className = 'mica-dd-group';
+      if (child.label) {
+        const heading = document.createElement('div');
+        heading.className = 'mica-dd-group-label';
+        heading.textContent = child.label;
+        groupWrap.appendChild(heading);
+      }
+      for (const opt of Array.from(child.children)) {
+        if (opt instanceof HTMLOptionElement) {
+          groupWrap.appendChild(createOptionButton(opt, groupWrap));
+        }
+      }
+      groups.push(groupWrap);
+      list.appendChild(groupWrap);
+    } else if (child instanceof HTMLOptionElement) {
+      list.appendChild(createOptionButton(child, null));
+    }
+  }
+
+  const emptyEl = document.createElement('div');
+  emptyEl.className = 'mica-dd-empty';
+  emptyEl.textContent = isEn ? 'No matching options' : 'Không tìm thấy mục phù hợp';
+  emptyEl.hidden = true;
+  list.appendChild(emptyEl);
+
+  menu.appendChild(list);
+
+  /* Render inside an open modal <dialog> so top-layer backdrop does not trap or cover the menu. */
+  const hostDialog = select.closest('dialog[open]');
+  (hostDialog ?? document.body).appendChild(menu);
+
+  trigger.setAttribute('aria-expanded', 'true');
+  trigger.classList.add('is-open');
+  positionMenu(trigger, menu, list);
+
+  const visibleEnabledButtons = () =>
+    optionButtons
+      .filter((item) => !item.button.hidden && !item.button.disabled)
+      .map((item) => item.button);
+
+  let highlightedIndex = -1;
+  const setHighlight = (index: number) => {
+    const visible = visibleEnabledButtons();
+    for (const item of optionButtons) item.button.classList.remove('is-active');
+    if (!visible.length) {
+      highlightedIndex = -1;
+      return;
+    }
+    const clamped = ((index % visible.length) + visible.length) % visible.length;
+    highlightedIndex = clamped;
+    const target = visible[clamped];
+    target.classList.add('is-active');
+    target.scrollIntoView({ block: 'nearest' });
+  };
+
+  const selectedVisibleIdx = visibleEnabledButtons().findIndex((btn) => btn.classList.contains('is-selected'));
+  if (selectedVisibleIdx >= 0) {
+    setHighlight(selectedVisibleIdx);
+  } else if (visibleEnabledButtons().length > 0) {
+    setHighlight(0);
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      const q = foldText(searchInput!.value);
+      let visibleCount = 0;
+      for (const item of optionButtons) {
+        const matched = !q || item.labelFold.includes(q);
+        item.button.hidden = !matched;
+        if (matched) visibleCount++;
+      }
+      for (const grp of groups) {
+        const hasVisible = optionButtons.some((item) => item.groupEl === grp && !item.button.hidden);
+        grp.hidden = !hasVisible;
+      }
+      emptyEl.hidden = visibleCount > 0;
+      setHighlight(0);
+    });
+    if (window.matchMedia('(pointer: fine)').matches) {
+      requestAnimationFrame(() => searchInput?.focus({ preventScroll: true }));
+    }
+  }
+
+  const onMenuKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setHighlight(highlightedIndex + 1);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setHighlight(highlightedIndex - 1);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setHighlight(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setHighlight(visibleEnabledButtons().length - 1);
+    } else if (event.key === 'Enter') {
+      const visible = visibleEnabledButtons();
+      const target = visible[highlightedIndex];
+      if (target) {
+        event.preventDefault();
+        target.click();
+      }
+    } else if (event.key === 'Tab') {
+      closeActiveMenu(false);
+    }
+  };
+  menu.addEventListener('keydown', onMenuKeyDown);
+
+  const onMouseMove = (event: MouseEvent) => {
+    const target = (event.target as Element | null)?.closest('.mica-dd-option');
+    if (!(target instanceof HTMLButtonElement) || target.disabled) return;
+    const idx = visibleEnabledButtons().indexOf(target);
+    if (idx >= 0 && idx !== highlightedIndex) {
+      for (const item of optionButtons) item.button.classList.remove('is-active');
+      highlightedIndex = idx;
+      target.classList.add('is-active');
+    }
+  };
+  list.addEventListener('mousemove', onMouseMove);
+
+  activeMenu = {
+    select,
+    trigger,
+    menu,
+    cleanup: () => {
+      menu.removeEventListener('keydown', onMenuKeyDown);
+      list.removeEventListener('mousemove', onMouseMove);
+    },
+  };
+}
+
+function enhanceSelect(select: HTMLSelectElement) {
+  if (select.dataset.micaEnhanced === '1') return;
+  if (select.multiple || select.size > 1 || select.hasAttribute('data-native-select')) return;
+  select.dataset.micaEnhanced = '1';
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'mica-dd';
+  if (select.classList.contains('ui-select')) wrapper.classList.add('is-ui-select');
+
+  const parent = select.parentNode;
+  if (!parent) return;
+  parent.insertBefore(wrapper, select);
+  wrapper.appendChild(select);
+  select.classList.add('mica-native-select');
+  select.tabIndex = -1;
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'mica-dd-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  const ariaLabel = select.getAttribute('aria-label');
+  if (ariaLabel) trigger.setAttribute('aria-label', ariaLabel);
+
+  const labelEl = document.createElement('span');
+  labelEl.className = 'mica-dd-label';
+  trigger.append(labelEl, chevronSvg());
+  wrapper.appendChild(trigger);
+
+  const sync = () => {
+    const label = selectedLabel(select);
+    labelEl.textContent = label || (document.documentElement.lang === 'en' ? 'Select an option' : 'Chọn một mục');
+    trigger.disabled = select.disabled;
+    wrapper.classList.toggle('is-disabled', select.disabled);
+  };
+  sync();
+
+  trigger.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenuFor(select, trigger);
+  });
+
+  trigger.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openMenuFor(select, trigger);
+    }
+  });
+
+  /* Forward label-for or native focus onto the visible trigger button. */
+  select.addEventListener('focus', () => {
+    trigger.focus({ preventScroll: true });
+  });
+
+  select.addEventListener('change', sync);
+  select.form?.addEventListener('reset', () => requestAnimationFrame(sync));
+
+  const observer = new MutationObserver(() => sync());
+  observer.observe(select, {
+    attributes: true,
+    attributeFilter: ['disabled'],
+    childList: true,
+    subtree: true,
+  });
+}
+
+export function initCustomSelects(root: ParentNode = document) {
+  root.querySelectorAll<HTMLSelectElement>('select').forEach(enhanceSelect);
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => initCustomSelects(), { once: true });
+  } else {
+    initCustomSelects();
+  }
+}

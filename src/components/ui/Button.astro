@@ -1,0 +1,36 @@
+---
+import { cx } from '../../lib/ui';
+
+interface Props {
+  variant?: 'primary' | 'secondary' | 'danger' | 'icon';
+  href?: string;
+  type?: 'button' | 'submit' | 'reset';
+  disabled?: boolean;
+  title?: string;
+  class?: string;
+  'aria-label'?: string;
+  attributes?: Record<string, string>;
+}
+
+const {
+  variant = 'secondary',
+  href,
+  type = 'button',
+  disabled = false,
+  title,
+  class: className,
+  'aria-label': ariaLabel,
+  attributes = {},
+} = Astro.props;
+const buttonClass = cx('ui-button', 'ui-button-' + variant, className);
+---
+
+{href ? (
+  <a {...attributes} href={disabled ? undefined : href} title={title} aria-label={ariaLabel} class:list={[buttonClass, disabled && 'is-disabled']} aria-disabled={disabled || undefined} tabindex={disabled ? -1 : undefined}>
+    <slot />
+  </a>
+) : (
+  <button {...attributes} type={type} disabled={disabled} title={title} aria-label={ariaLabel} class={buttonClass}>
+    <slot />
+  </button>
+)}

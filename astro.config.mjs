@@ -3,6 +3,11 @@ import node from '@astrojs/node';
 
 export default defineConfig({
   adapter: node({ mode: 'standalone' }),
+  server: { host: '127.0.0.1' },
+  devToolbar: { enabled: false },
   security: { checkOrigin: false },
-  vite: { ssr: { external: ['bun:sqlite'] } },
+  vite: {
+    server: { allowedHosts: ['.trycloudflare.com'] },
+    ssr: { external: ['bun:sqlite'] },
+  },
 });

@@ -1,34 +1,39 @@
 ---
 import Icon from './Icon.astro';
+import { getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
+import type { CatalogProduct } from '../../server/shop';
 
-interface Plan {
-  kind: string;
-  name: string;
-  cpu: string;
-  ram: string;
-  disk: string;
-  use: string;
-}
-interface Props { plan: Plan; }
-const { plan } = Astro.props;
+interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
+const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).planCard;
+const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
 ---
-<article class="plan-card" data-kind={plan.kind} hidden={plan.kind !== 'hosting'}>
+<article class="plan-card" data-kind={plan.panel_type === 'game' ? 'game' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.kind) !== defaultKind}>
   <div class="plan-card-head">
-    <span class="plan-category">{plan.kind === 'hosting' ? 'Hosting ứng dụng' : 'Máy chủ VPS'}</span>
-    <Icon name={plan.kind === 'hosting' ? 'box' : 'server'} class="plan-icon" />
+    <span class="plan-category">{plan.panel_type === 'game' ? t.gameServer : plan.kind === 'hosting' ? t.hosting : t.vps}</span>
+    <span class="plan-icon-box" aria-hidden="true"><Icon name={plan.panel_type === 'game' ? 'gamepad' : plan.kind === 'hosting' ? 'docker' : 'cloud'} class="plan-icon" size={18} /></span>
   </div>
   <h3>{plan.name}</h3>
-  <p class="plan-description">{plan.use}</p>
-  <div class="plan-price"><strong>Sắp cập nhật</strong></div>
-  <p class="plan-status">Giá chính thức sẽ được công bố sau</p>
+  <p class="plan-description">{localizeCatalogUseCase(plan.use_case, lang)}</p>
+  <div class="plan-price-wrap">
+    <div class="plan-price"><strong>{plan.monthly_price ? currency(plan.monthly_price) : t.notForSale}</strong>{plan.monthly_price && <span>{t.perMonth}</span>}</div>
+    <p class="plan-status"><Icon name="location" /> {plan.locations.join(' · ')}</p>
+  </div>
   <dl class="plan-specs">
-    <div><dt>CPU</dt><dd>{plan.cpu}</dd></div>
-    <div><dt>RAM</dt><dd>{plan.ram}</dd></div>
-    <div><dt>Lưu trữ</dt><dd>{plan.disk}</dd></div>
+    <div><dt><Icon name="cpu" /> CPU</dt><dd>{plan.cpu}</dd></div>
+    <div><dt><Icon name="ram" /> RAM</dt><dd>{plan.ram}</dd></div>
+    <div><dt><Icon name="disk" /> {t.disk}</dt><dd>{plan.disk}</dd></div>
+    {plan.provision_config?.os && <div><dt><Icon name="os-linux" /> {t.os}</dt><dd>{plan.provision_config.os}</dd></div>}
+    {plan.panel_type === 'game' && <>
+      <div><dt>{t.databases}</dt><dd>{plan.ptero_databases || t.off}</dd></div>
+      <div><dt>{t.allocations}</dt><dd>{plan.ptero_allocations || t.off}</dd></div>
+      <div><dt>{t.backups}</dt><dd>{plan.ptero_backups || t.off}</dd></div>
+    </>}
   </dl>
   <div class="plan-footer">
-    <button type="button" class="plan-detail" data-name={plan.name} data-cpu={plan.cpu} data-ram={plan.ram} data-disk={plan.disk} aria-label={`Xem chi tiết ${plan.name}`}>
-      Xem cấu hình <Icon name="arrow-right" />
-    </button>
+    {orderable ? <a class="plan-detail plan-detail-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.kind}&plan=${plan.id}`} aria-label={`${t.orderAriaPrefix} ${plan.name}`}>
+      {t.orderNow} <Icon name="arrow-right" />
+    </a> : <><span class="plan-detail plan-unavailable" aria-disabled="true">{t.ordersPaused}</span><small class="plan-order-note">{t.ordersPausedNote}</small></>}
   </div>
 </article>

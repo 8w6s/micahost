@@ -1,0 +1,1636 @@
+---
+import Workspace from '../../components/Workspace.astro';
+import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, listAccountSessions, listAccountsWithStats, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
+import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getCustomPlanPricing, getInfraNetworkConfig, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminPaymentAttempts, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setPterodactylServerIdentifier, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
+import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
+import { checkPterodactylConnection, clearPterodactylPanelSettings, createPterodactylServer, getPterodactylServer, pterodactylProvisioningConfigured, savePterodactylPanelSettings } from '../../../server/pterodactyl';
+import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
+import { currentSessionToken } from '../../lib/session';
+import { clearSmtpPanelSettings, emailCustomer, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmail, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
+import { checkProxmoxConnection, clearProxmoxPanelSettings, getNextProxmoxVmid, getProxmoxPanelSettings, listProxmoxNodeNetworks, listProxmoxNodes, listProxmoxNodeStorages, listProxmoxNodeTemplates, listProxmoxTasks, proxmoxConfigured, saveProxmoxPanelSettings } from '../../../server/proxmox';
+import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxPowerAction, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../../server/proxmox';
+import { createDirectAdminAccount, directAdminConfigured } from '../../../server/directadmin';
+import { applyMicaupBuffer, getModularUiConfig, listSystemUpdates, rollbackSystemUpdate, saveModularUiConfig, type ModularUiConfig, type SystemUpdateRow } from '../../../server/updates';
+import { deleteEnvEntry, readEnvEntries, upsertEnvEntry, type EnvEntry } from '../../../server/env-store';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+export const prerender = false;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const rm = getMessages(lang).admin.route;
+const account = Astro.locals.account;
+if (!account) return Astro.redirect('/login/', 303);
+if (account.role !== 'admin') return Astro.redirect(dashboard(account.role), 303);
+if ((Astro.params.section ?? '').replace(/\/+$/, '') === 'payment-settings') {
+  return Astro.redirect('/admin/settings/', 308);
+}
+const section = (() => {
+  const value = (Astro.params.section ?? '').replace(/\/+$/, '');
+  const [first, ...rest] = value.split('/');
+  const names = new Map([
+    ['products', 'goi-dich-vu'],
+    ['action-required', 'can-xu-ly'],
+    ['abuse', 'vi-pham'],
+    ['staff', 'nhan-su'],
+    ['domains', 'ten-mien-khach'],
+    ['pricing-sync', 'nguon-gia'],
+    ['coupons', 'ma-giam-gia'],
+    ['orders', 'don-hang'],
+    ['invoices', 'hoa-don'],
+    ['services', 'dich-vu'],
+    ['analytics', 'bao-cao'],
+    ['automation', 'tu-dong-hoa'],
+    ['audit', 'nhat-ky'],
+    ['support', 'ho-tro'],
+    ['customers', 'khach-hang'],
+    ['settings', 'cai-dat'],
+    ['updates', 'cap-nhat'],
+    ['env', 'env'],
+    ['infrastructure', 'ha-tang'],
+    ['account', 'tai-khoan'],
+  ]);
+  return [names.get(first) ?? first, ...rest].join('/');
+})();
+const sectionPermissionMap: Record<string, number> = {
+  'goi-dich-vu': 0,
+  'nguon-gia': 0,
+  'don-hang': 1,
+  'hoa-don': 1,
+  'dich-vu': 2,
+  'ha-tang': 2,
+  'tu-dong-hoa': 2,
+  'ten-mien-khach': 2,
+  'vi-pham': 3,
+  'khach-hang': 3,
+  'ho-tro': 4,
+  'ma-giam-gia': 5,
+  'bao-cao': 5,
+  'cai-dat': 6,
+  'cap-nhat': 6,
+  'nhat-ky': 6,
+  'nhan-su': 7,
+};
+const requiredPermBit = sectionPermissionMap[section.split('/')[0] ?? ''];
+if (requiredPermBit !== undefined && !hasStaffPermission(account.id, requiredPermBit)) {
+  return Astro.redirect(`/admin/?queue_error=${encodeURIComponent(rm.noPermission)}`, 303);
+}
+const connectionConfigured = proxmoxConfigured();
+let connectionTest: ProxmoxConnectionResult | undefined;
+if (Astro.request.method === 'POST' && section === 'ha-tang') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  if (intent === 'pterodactyl-check') {
+    const result = await checkPterodactylConnection();
+    return Astro.redirect(`/admin/infrastructure/?pterodactyl_client=${result.client.status}&pterodactyl_application=${result.application.status}`, 303);
+  } else if (intent === 'pterodactyl-save') {
+    try {
+      const saved = savePterodactylPanelSettings({
+        url: String(form.get('pterodactyl_url') ?? ''),
+        clientApiKey: String(form.get('pterodactyl_client_api_key') ?? ''),
+        applicationApiKey: String(form.get('pterodactyl_application_api_key') ?? ''),
+        ownerId: String(form.get('pterodactyl_owner_id') ?? ''),
+      });
+      recordAdminAudit(account.id, 'Lưu cấu hình Pterodactyl trong Panel', 'pterodactyl', 'panel', `${saved.url} (owner ${saved.ownerId || 'chưa đặt'})`, account.email);
+      return Astro.redirect('/admin/infrastructure/?pterodactyl_saved=1', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Không lưu được cấu hình Pterodactyl.';
+      return Astro.redirect(`/admin/infrastructure/?pterodactyl_error=${encodeURIComponent(msg)}`, 303);
+    }
+  } else if (intent === 'pterodactyl-clear') {
+    clearPterodactylPanelSettings();
+    recordAdminAudit(account.id, 'Xóa cấu hình Pterodactyl trong Panel', 'pterodactyl', 'panel', '', account.email);
+    return Astro.redirect('/admin/infrastructure/?pterodactyl_saved=cleared', 303);
+  } else if (intent === 'proxmox-check') {
+    connectionTest = await checkProxmoxConnection();
+  } else if (intent === 'proxmox-save') {
+    try {
+      const saved = saveProxmoxPanelSettings({
+        url: String(form.get('proxmox_url') ?? ''),
+        tokenId: String(form.get('proxmox_token_id') ?? ''),
+        tokenSecret: String(form.get('proxmox_token_secret') ?? ''),
+      });
+      recordAdminAudit(account.id, 'Lưu cấu hình Proxmox trong Panel', 'proxmox', 'panel', `${saved.url} (${saved.tokenId})`, account.email);
+      return Astro.redirect('/admin/infrastructure/?proxmox_saved=1', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.pveSaveErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}`, 303);
+    }
+  } else if (intent === 'proxmox-clear') {
+    clearProxmoxPanelSettings();
+    recordAdminAudit(account.id, 'Xóa cấu hình Proxmox Panel', 'proxmox', 'panel', '', account.email);
+    return Astro.redirect('/admin/infrastructure/?proxmox_saved=cleared', 303);
+  } else if (intent === 'add-ip-pool') {
+    try {
+      const cidrRaw = String(form.get('cidr_prefix') ?? '').trim();
+      const outcome = addIpPoolBatch(
+        {
+          ipInput: String(form.get('ip_input') ?? ''),
+          cidrPrefix: cidrRaw ? Number(cidrRaw) : 24,
+          gateway: String(form.get('gateway') ?? ''),
+          node: String(form.get('node') ?? ''),
+          location: String(form.get('location') ?? ''),
+          bridge: String(form.get('bridge') ?? 'vmbr0'),
+          status: form.get('status') === 'reserved' ? 'reserved' : 'available',
+          notes: String(form.get('notes') ?? ''),
+        },
+        account.id,
+      );
+      recordAdminAudit(
+        account.id,
+        'Thêm địa chỉ vào Kho IP',
+        'ip_pool',
+        String(form.get('location') ?? '') || 'all',
+        `Thêm ${outcome.added}/${outcome.totalRequested} IP (bỏ qua trùng ${outcome.skipped})`,
+        account.email,
+      );
+      return Astro.redirect(`/admin/infrastructure/?ip_saved=${outcome.added}#ip-pool`, 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.ipAddErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}#ip-pool`, 303);
+    }
+  } else if (intent === 'update-ip-pool') {
+    try {
+      const ipId = String(form.get('ip_id') ?? '');
+      const statusRaw = String(form.get('status') ?? 'available');
+      const status = statusRaw === 'reserved' ? 'reserved' : 'available';
+      const payload: Parameters<typeof updateIpPoolEntry>[1] = { status };
+      if (form.has('gateway')) payload.gateway = String(form.get('gateway') ?? '');
+      if (form.has('node')) payload.node = String(form.get('node') ?? '');
+      if (form.has('location')) payload.location = String(form.get('location') ?? '');
+      if (form.has('bridge')) payload.bridge = String(form.get('bridge') ?? '');
+      if (form.has('notes')) payload.notes = String(form.get('notes') ?? '');
+      updateIpPoolEntry(ipId, payload);
+      recordAdminAudit(account.id, 'Cập nhật trạng thái IP', 'ip_pool', ipId, `Trạng thái: ${status}`, account.email);
+      return Astro.redirect('/admin/infrastructure/?ip_saved=updated#ip-pool', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.ipUpdateErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}#ip-pool`, 303);
+    }
+  } else if (intent === 'delete-ip-pool') {
+    try {
+      const ipId = String(form.get('ip_id') ?? '');
+      deleteIpPoolEntry(ipId);
+      recordAdminAudit(account.id, 'Xóa IP khỏi Kho IP', 'ip_pool', ipId, '', account.email);
+      return Astro.redirect('/admin/infrastructure/?ip_saved=deleted#ip-pool', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.ipDeleteErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}#ip-pool`, 303);
+    }
+  } else if (intent === 'save-infra-network') {
+    try {
+      const saved = saveInfraNetworkConfig({
+        networkMode: String(form.get('network_mode') ?? 'nat'),
+        natPublicHost: String(form.get('nat_public_host') ?? ''),
+        natSshPortBase: String(form.get('nat_ssh_port_base') ?? '2200'),
+        natPortsPerVps: String(form.get('nat_ports_per_vps') ?? '20'),
+        natPortNote: String(form.get('nat_port_note') ?? ''),
+        serverPanelUrl: String(form.get('server_panel_url') ?? ''),
+      });
+      recordAdminAudit(
+        account.id,
+        'Cập nhật cấu hình mạng NAT & Panel Server',
+        'shop_settings',
+        'infra_network_config',
+        `${saved.networkMode.toUpperCase()} · NAT=${saved.natPublicHost || 'chưa đặt'} · Panel=${saved.serverPanelUrl || 'chưa đặt'}`,
+        account.email,
+      );
+      return Astro.redirect('/admin/infrastructure/?nat_saved=1#nat-panel-config', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.natSaveErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}#nat-panel-config`, 303);
+    }
+  } else if (intent === 'save-infra-node') {
+    try {
+      const savedNode = saveInfraNode({
+        id: String(form.get('node_id') ?? '').trim() || undefined,
+        name: String(form.get('name') ?? ''),
+        driver: String(form.get('driver') ?? 'proxmox'),
+        endpoint: String(form.get('endpoint') ?? ''),
+        authToken: String(form.get('auth_token') ?? ''),
+        defaultNode: String(form.get('default_node') ?? ''),
+        location: String(form.get('location') ?? ''),
+        cpuCores: Number(form.get('cpu_cores') ?? 16),
+        ramGb: Number(form.get('ram_gb') ?? 64),
+        diskGb: Number(form.get('disk_gb') ?? 1000),
+        natEnabled: form.get('nat_enabled') === '1',
+        natPublicHost: String(form.get('nat_public_host') ?? ''),
+        natPortStart: Number(form.get('nat_port_start') ?? 20000),
+        natPortEnd: Number(form.get('nat_port_end') ?? 29999),
+        natPortsPerVps: Number(form.get('nat_ports_per_vps') ?? 20),
+        natInternalCidr: String(form.get('nat_internal_cidr') ?? '10.10.0.0/24'),
+        enabled: form.has('enabled_present') ? form.get('enabled') === '1' : true,
+      });
+      recordAdminAudit(
+        account.id,
+        'Lưu Node Hạ tầng',
+        'infra_node',
+        savedNode.id,
+        `${savedNode.name} (${savedNode.driver}) · ${savedNode.endpoint}`,
+        account.email,
+      );
+      return Astro.redirect('/admin/infrastructure/?node_saved=1#infra-nodes', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.nodeSaveErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}#infra-nodes`, 303);
+    }
+  } else if (intent === 'toggle-infra-node') {
+    try {
+      const nodeId = String(form.get('node_id') ?? '');
+      const existing = listInfraNodes().find((item) => item.id === nodeId);
+      if (!existing) throw new Error(rm.nodeNotFound);
+      const nextEnabled = existing.enabled !== 1;
+      saveInfraNode({
+        id: existing.id,
+        name: existing.name,
+        driver: existing.driver,
+        endpoint: existing.endpoint,
+        defaultNode: existing.default_node,
+        location: existing.location,
+        cpuCores: existing.cpu_cores,
+        ramGb: existing.ram_gb,
+        diskGb: existing.disk_gb,
+        enabled: nextEnabled,
+      });
+      recordAdminAudit(
+        account.id,
+        nextEnabled ? 'Bật Node Hạ tầng' : 'Tắt Node Hạ tầng',
+        'infra_node',
+        existing.id,
+        existing.name,
+        account.email,
+      );
+      return Astro.redirect('/admin/infrastructure/?node_saved=1#infra-nodes', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.nodeToggleErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}#infra-nodes`, 303);
+    }
+  } else if (intent === 'assign-nat-node') {
+    try {
+      const serviceId = String(form.get('service_id') ?? '');
+      const nodeId = String(form.get('node_id') ?? '').trim() || undefined;
+      const assigned = adminAssignServiceNatNode(serviceId, nodeId, account.id);
+      recordAdminAudit(
+        account.id,
+        'Cấp phát Node NAT',
+        'service',
+        serviceId.slice(0, 8).toUpperCase(),
+        `${assigned.node.name} · ${assigned.internalIp} · SSH :${assigned.sshPort} · Ports ${assigned.natPortStart}-${assigned.natPortEnd}`,
+        account.email,
+      );
+      return Astro.redirect('/admin/infrastructure/?nat_saved=1#infra-nodes', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.natSaveErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}#infra-nodes`, 303);
+    }
+  } else if (intent === 'delete-infra-node') {
+    try {
+      const nodeId = String(form.get('node_id') ?? '');
+      deleteInfraNode(nodeId);
+      recordAdminAudit(account.id, 'Xóa Node Hạ tầng', 'infra_node', nodeId, '', account.email);
+      return Astro.redirect('/admin/infrastructure/?node_saved=deleted#infra-nodes', 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.nodeDeleteErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}#infra-nodes`, 303);
+    }
+  } else if (intent === 'proxmox-provision') {
+    const serviceId = String(form.get('service_id') ?? '').trim();
+    const node = String(form.get('node') ?? '').trim();
+    const templateVmid = Number(form.get('template_vmid') ?? 0);
+    const newVmid = Number(form.get('new_vmid') ?? 0);
+    const hostname = String(form.get('hostname') ?? '').trim();
+    const storage = String(form.get('storage') ?? '').trim() || undefined;
+    let bridge = String(form.get('bridge') ?? '').trim() || undefined;
+    const coresValue = String(form.get('cores') ?? '').trim();
+    const memoryValue = String(form.get('memory_mb') ?? '').trim();
+    const diskValue = String(form.get('disk_gb') ?? '').trim();
+    const coresRaw = coresValue ? Number(coresValue) : undefined;
+    const memoryRaw = memoryValue ? Number(memoryValue) : undefined;
+    const diskRaw = diskValue ? Number(diskValue) : undefined;
+    let ipCidr = String(form.get('ip_cidr') ?? '').trim() || undefined;
+    let gateway = String(form.get('gateway') ?? '').trim() || undefined;
+    const nameserver = String(form.get('nameserver') ?? '').trim() || undefined;
+    const ciPassword = String(form.get('cipassword') ?? '') || undefined;
+    const vlanValue = String(form.get('vlan_tag') ?? '').trim();
+    const rateValue = String(form.get('rate_limit_mb') ?? '').trim();
+    const vlanTag = vlanValue ? Number(vlanValue) : undefined;
+    const rateLimitMb = rateValue ? Number(rateValue) : undefined;
+    const ipPoolId = String(form.get('ip_pool_id') ?? '').trim();
+    if (!ipCidr && ipPoolId) {
+      const pickedIp = listIpPool({ status: 'available' }).find((entry) => entry.id === ipPoolId);
+      if (pickedIp) {
+        ipCidr = `${pickedIp.ip_address}/${pickedIp.cidr_prefix}`;
+        if (!gateway && pickedIp.gateway) gateway = pickedIp.gateway;
+        if (!bridge && pickedIp.bridge) bridge = pickedIp.bridge;
+      }
+    }
+    const sshUsername = String(form.get('ssh_username') ?? '').trim() || 'root';
+    const startAfterCreate = form.get('start_after_create') === '1';
+
+    if (!connectionConfigured) {
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(rm.pveNotConfigured)}`, 303);
+    }
+    if (!serviceId || !node || !Number.isInteger(templateVmid) || templateVmid <= 0 || !Number.isInteger(newVmid) || newVmid < 100 || !hostname) {
+      return Astro.redirect(`/admin/infrastructure/?node=${encodeURIComponent(node)}&infra_error=${encodeURIComponent(rm.pveMissingFields)}`, 303);
+    }
+    if (coresRaw !== undefined && (!Number.isInteger(coresRaw) || coresRaw < 1 || coresRaw > 128) || memoryRaw !== undefined && (!Number.isInteger(memoryRaw) || memoryRaw < 256 || memoryRaw > 524288)) {
+      return Astro.redirect(`/admin/infrastructure/?node=${encodeURIComponent(node)}&infra_error=${encodeURIComponent(rm.pveResourceRange)}`, 303);
+    }
+
+    const targetService = listAdminServices().find((item) => item.id === serviceId);
+    if (!targetService || targetService.is_demo) {
+      return Astro.redirect(`/admin/infrastructure/?node=${encodeURIComponent(node)}&infra_error=${encodeURIComponent(targetService ? rm.pveDemoBlocked : rm.pveServiceNotFound)}`, 303);
+    }
+
+    try {
+      await queueProxmoxProvision(serviceId, account.id, {
+        node,
+        templateVmid,
+        newVmid,
+        hostname,
+        storage,
+        bridge,
+        cores: coresRaw,
+        memoryMb: memoryRaw,
+        diskGb: diskRaw,
+        ipCidr,
+        gateway,
+        nameserver,
+        ciPassword,
+        vlanTag,
+        rateLimitMb,
+        sshUsername,
+        sshPublicKey: targetService.ssh_public_key || undefined,
+        startAfterCreate,
+      });
+      return Astro.redirect(`/admin/infrastructure/?node=${encodeURIComponent(node)}&provisioned=${encodeURIComponent(String(newVmid))}`, 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.pveCloneErr;
+      return Astro.redirect(`/admin/infrastructure/?node=${encodeURIComponent(node)}&infra_error=${encodeURIComponent(msg)}`, 303);
+    }
+  }
+}
+const detailMatch = /^ho-tro\/(\d+)$/.exec(section);
+const invoiceDetailMatch = /^hoa-don\/([^/]+)$/.exec(section);
+if (!['', 'can-xu-ly', 'vi-pham', 'nhan-su', 'ten-mien-khach', 'goi-dich-vu', 'nguon-gia', 'ma-giam-gia', 'don-hang', 'hoa-don', 'dich-vu', 'bao-cao', 'tu-dong-hoa', 'nhat-ky', 'khach-hang', 'ho-tro', 'cai-dat', 'cap-nhat', 'env', 'tai-khoan', 'ha-tang'].includes(section) && !detailMatch && !invoiceDetailMatch && !/^goi-dich-vu\/[a-z0-9-]+$/i.test(section)) return new Response(rm.pageNotFound, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+const productDetailMatch = /^goi-dich-vu\/([a-z0-9-]+)$/i.exec(section);
+
+let ovhConnectionTest: OvhConnectionResult | null = null;
+let ovhSyncReport: OvhSyncReport | null = null;
+let ovhCatalogResult: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; fetchedAt: number; warning?: string } | null = null;
+let ovhActionMessage = Astro.url.searchParams.get('ovh_saved') ?? '';
+let ovhActionError = Astro.url.searchParams.get('ovh_error') ?? '';
+
+if (Astro.request.method === 'POST' && section === 'nguon-gia') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'toggle-ovh-backup') {
+      const nextEnabled = form.get('enabled') === '1';
+      saveOvhCloudSettings({ enabled: nextEnabled });
+      recordAdminAudit(
+        account.id,
+        nextEnabled ? 'Bật nguồn dự phòng OVHcloud' : 'Tắt nguồn dự phòng OVHcloud',
+        'ovhcloud',
+        'backup_mode',
+        nextEnabled ? 'Kích hoạt nguồn giá dự phòng OVHcloud' : 'Tắt và ẩn nguồn giá dự phòng OVHcloud',
+        account.email,
+      );
+      return Astro.redirect(
+        `/admin/pricing-sync/?ovh_saved=${encodeURIComponent(nextEnabled ? rm.ovhBackupOn : rm.ovhBackupOff)}`,
+        303,
+      );
+    }
+    if (intent === 'save-ovh-settings') {
+      const saved = saveOvhCloudSettings({
+        enabled: form.get('enabled') === '1',
+        endpoint: String(form.get('endpoint') ?? 'ovh-eu') as OvhEndpointKey,
+        subsidiary: String(form.get('subsidiary') ?? 'SG') as OvhSubsidiary,
+        sourceCurrency: String(form.get('sourceCurrency') ?? 'USD') as OvhSourceCurrency,
+        exchangeRateVnd: Number(form.get('exchangeRateVnd')),
+        markupPercent: Number(form.get('markupPercent')),
+        fixedFeeVnd: Number(form.get('fixedFeeVnd')),
+        roundStepVnd: Number(form.get('roundStepVnd')),
+        appKey: String(form.get('appKey') ?? ''),
+        appSecret: String(form.get('appSecret') ?? ''),
+        consumerKey: String(form.get('consumerKey') ?? ''),
+      });
+      recordAdminAudit(
+        account.id,
+        'Cập nhật cấu hình OVHcloud',
+        'ovhcloud',
+        saved.subsidiary,
+        `Endpoint=${saved.endpoint} · ${saved.sourceCurrency}=${saved.exchangeRateVnd}đ · +${saved.markupPercent}% · Phí=${saved.fixedFeeVnd}đ`,
+      );
+      return Astro.redirect(`/admin/pricing-sync/?ovh_saved=${encodeURIComponent(rm.ovhSaved)}`, 303);
+    }
+    if (intent === 'test-ovh-connection') {
+      ovhConnectionTest = await checkOvhCloudConnection();
+    } else if (intent === 'fetch-ovh-catalog') {
+      ovhCatalogResult = await fetchOvhPublicVpsCatalog({ live: true });
+      ovhActionMessage =
+        ovhCatalogResult.source === 'live'
+          ? `${rm.ovhFetchedLivePre} ${ovhCatalogResult.plans.length} ${rm.ovhFetchedLivePost}`
+          : `${rm.ovhUsingSourcePre} ${ovhCatalogResult.source} (${ovhCatalogResult.plans.length} ${rm.ovhUsingSourceMid}`;
+    } else if (intent === 'sync-ovh-prices') {
+      const dryRun = String(form.get('dry_run') ?? '0') === '1';
+      ovhSyncReport = await syncCatalogPricesFromOvh(account.id, { dryRun, onlyAutoSync: true });
+      ovhActionMessage = dryRun
+        ? `${rm.ovhDryRunPre} ${ovhSyncReport.checkedCount} ${rm.ovhDryRunMid} ${ovhSyncReport.updatedCount} ${rm.ovhDryRunPost}`
+        : `${rm.ovhSyncedPre} ${ovhSyncReport.updatedCount}/${ovhSyncReport.checkedCount} ${rm.ovhSyncedPost}`;
+    } else if (intent === 'link-product-ovh') {
+      const productId = String(form.get('product_id') ?? '');
+      const ovhPlanCode = String(form.get('ovh_plan_code') ?? '');
+      const markupRaw = String(form.get('ovh_markup_override') ?? '').trim();
+      linkCatalogProductToOvh(account.id, productId, {
+        ovhPlanCode,
+        ovhAutoSync: form.get('ovh_auto_sync') === '1',
+        ovhMarkupOverride: markupRaw ? Number(markupRaw) : null,
+        applyCalculatedPriceNow: form.get('apply_price_now') === '1',
+      });
+      return Astro.redirect(
+        `/admin/pricing-sync/?ovh_saved=${encodeURIComponent(ovhPlanCode ? `${rm.ovhLinkedPre} ${ovhPlanCode}.` : rm.ovhUnlinked)}`,
+        303,
+      );
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : rm.ovhErr;
+    if (intent === 'test-ovh-connection' || intent === 'fetch-ovh-catalog' || intent === 'sync-ovh-prices') {
+      ovhActionError = msg;
+    } else {
+      return Astro.redirect(`/admin/pricing-sync/?ovh_error=${encodeURIComponent(msg)}`, 303);
+    }
+  }
+}
+
+if (Astro.request.method === 'POST' && section === 'tu-dong-hoa') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'save-automation-settings') {
+      const saved = saveAutomationSettings(account.id, {
+        renewalLeadDays: Number(form.get('renewalLeadDays')),
+        staleInvoiceCancelDays: Number(form.get('staleInvoiceCancelDays')),
+        suspendGraceHours: Number(form.get('suspendGraceHours')),
+        autoSyncOvhEnabled: form.get('autoSyncOvhEnabled') === '1',
+      });
+      recordAdminAudit(
+        account.id,
+        'Cập nhật cấu hình tự động hóa',
+        'settings',
+        'automation',
+        `Gia hạn=${saved.renewalLeadDays}d · Hủy=${saved.staleInvoiceCancelDays}d · Ân hạn=${saved.suspendGraceHours}h`,
+      );
+      return Astro.redirect(`/admin/automation/?auto_saved=${encodeURIComponent(rm.autoSaved)}`, 303);
+    }
+    if (intent === 'run-maintenance-sweep') {
+      const summary = runAdminMaintenanceTasks(account.id);
+      const msg = `${rm.autoMaintPre} ${summary.issuedInvoices} ${rm.autoMaintInvoices} ${summary.cancelledInvoices} ${rm.autoMaintCancelled} ${summary.suspendedServices} ${rm.autoMaintSuspended}`;
+      return Astro.redirect(`/admin/automation/?auto_saved=${encodeURIComponent(msg)}`, 303);
+    }
+    if (intent === 'toggle-schedule') {
+      const result = adminToggleServerSchedule(account.id, String(form.get('schedule_id') ?? ''));
+      return Astro.redirect(
+        `/admin/automation/?auto_saved=${encodeURIComponent(result.enabled ? rm.autoScheduleResumed : rm.autoSchedulePaused)}`,
+        303,
+      );
+    }
+    if (intent === 'delete-schedule') {
+      adminDeleteServerSchedule(account.id, String(form.get('schedule_id') ?? ''));
+      return Astro.redirect(`/admin/automation/?auto_saved=${encodeURIComponent(rm.autoScheduleDeleted)}`, 303);
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : rm.autoErr;
+    return Astro.redirect(`/admin/automation/?auto_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+const detailId = detailMatch ? Number(detailMatch[1]) : 0;
+const ticket = detailId ? getSupportTicket(detailId) : null;
+if (detailId && !ticket) return new Response(rm.ticketNotFound, { status: 404 });
+if (detailId && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  try {
+    if (form.get('intent') === 'status') {
+      const status = form.get('status');
+      if (status !== 'open' && status !== 'closed') throw new Error('invalid status');
+      if (!setSupportTicketStatus(detailId, status)) throw new Error('ticket not found');
+      if (ticket && ticket.status !== status) void sendShopEmail(
+        ticket.email,
+        `Trạng thái ticket #${detailId} đã thay đổi`,
+        `Yêu cầu hỗ trợ "${ticket.subject}" hiện ${status === 'closed' ? 'đã đóng' : 'đang mở'}.`,
+        `/customer/support/${detailId}/`,
+      );
+    } else {
+      replyToSupportTicket(detailId, account, String(form.get('body') ?? ''));
+      if (form.get('intent') === 'reply-close') {
+        setSupportTicketStatus(detailId, 'closed');
+      }
+      if (account.role === 'admin' && ticket) {
+        const closing = form.get('intent') === 'reply-close';
+        void sendShopEmail(
+          ticket.email,
+          closing ? `Micahost đã phản hồi và đóng ticket #${detailId}` : `Micahost đã phản hồi ticket #${detailId}`,
+          closing
+            ? `Đội ngũ Micahost đã phản hồi "${ticket.subject}" và đóng ticket. Xem nội dung mới trong tài khoản của bạn.`
+            : `Đội ngũ Micahost đã phản hồi "${ticket.subject}". Xem nội dung mới trong tài khoản của bạn.`,
+          `/customer/support/${detailId}/`,
+        );
+      }
+    }
+    return Astro.redirect(`/admin/support/${detailId}/?updated=1`, 303);
+  } catch {
+    return Astro.redirect(`/admin/support/${detailId}/?error=1`, 303);
+  }
+}
+if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(productDetailMatch))) {
+  const form = await Astro.request.formData();
+  try {
+    if (form.get('intent') === 'toggle-ovh-backup') {
+      const nextEnabled = form.get('enabled') === '1';
+      saveOvhCloudSettings({ enabled: nextEnabled });
+      recordAdminAudit(
+        account.id,
+        nextEnabled ? 'Bật nguồn dự phòng OVHcloud' : 'Tắt nguồn dự phòng OVHcloud',
+        'ovhcloud',
+        'backup_mode',
+        nextEnabled ? 'Bật từ Gói dịch vụ' : 'Tắt từ Gói dịch vụ',
+        account.email,
+      );
+      const goPricing = form.get('open_pricing') === '1' && nextEnabled;
+      return Astro.redirect(
+        goPricing
+          ? `/admin/pricing-sync/?ovh_saved=${encodeURIComponent('Đã bật nguồn dự phòng OVHcloud.')}`
+          : '/admin/products/?saved=ovh-backup',
+        303,
+      );
+    }
+    if (form.get('intent') === 'add-location') {
+      addLocation(String(form.get('location_name') ?? ''));
+      return Astro.redirect('/admin/products/?saved=1', 303);
+    }
+    if (form.get('intent') === 'save-custom-pricing') {
+      const kindRaw = String(form.get('custom_kind') ?? 'vps');
+      const kind: CustomPlanKind = kindRaw === 'hosting' || kindRaw === 'game' ? kindRaw : 'vps';
+      saveCustomPlanPricing(kind, {
+        enabled: form.get('enabled') === '1',
+        basePrice: Number(form.get('base_price') ?? 0),
+        cpuMin: Number(form.get('cpu_min') ?? 1),
+        cpuMax: Number(form.get('cpu_max') ?? 16),
+        cpuStep: Number(form.get('cpu_step') ?? 1),
+        cpuPrice: Number(form.get('cpu_price') ?? 0),
+        ramMin: Number(form.get('ram_min') ?? 1),
+        ramMax: Number(form.get('ram_max') ?? 64),
+        ramStep: Number(form.get('ram_step') ?? 1),
+        ramPrice: Number(form.get('ram_price') ?? 0),
+        diskMin: Number(form.get('disk_min') ?? 10),
+        diskMax: Number(form.get('disk_max') ?? 500),
+        diskStep: Number(form.get('disk_step') ?? 10),
+        diskPrice: Number(form.get('disk_price') ?? 0),
+        roundTo: Number(form.get('round_to') ?? 1000),
+      });
+      recordAdminAudit(account.id, `Cập nhật định giá slider ${kind}`, 'custom_pricing', kind, 'Admin Products', account.email);
+      return Astro.redirect('/admin/products/?saved=custom-pricing', 303);
+    }
+    const requestedOpen = form.get('enabled') === '1';
+    const requestedKind = String(form.get('kind') ?? '');
+    const rawPanelType = String(form.get('panel_type') ?? '');
+    const panelType = rawPanelType || (requestedKind === 'vps' ? 'vps' : 'web');
+    const productId = String(form.get('product_id') ?? '') || undefined;
+    const alreadyPublished = productId ? listCatalogProducts().some((item) => item.id === productId && item.panel_type === 'game' && item.enabled === 1) : false;
+    if (panelType === 'game' && requestedOpen && !pterodactylProvisioningConfigured() && !alreadyPublished) throw new Error('pterodactyl not ready');
+    const rawInfraNodeId = String(form.get('prov_infra_node_id') ?? '').trim();
+    const assignedNode = rawInfraNodeId ? getInfraNode(rawInfraNodeId) : null;
+    const rawPveNode = String(form.get('prov_pve_node') ?? '').trim();
+    const rawInfraNode = String(form.get('prov_infra_node') ?? '').trim();
+    const hasProvisionFields = form.has('prov_nest_id') || form.has('prov_pve_node') || form.has('prov_docker_image') || form.has('prov_infra_node_id');
+    const provisionConfig: ProductProvisionConfig | undefined = hasProvisionFields
+      ? {
+          nestId: Number(form.get('prov_nest_id') ?? 0) || undefined,
+          eggId: Number(form.get('prov_egg_id') ?? 0) || undefined,
+          nodeId: Number(form.get('prov_node_id') ?? 0) || undefined,
+          image: String(form.get('prov_image') ?? '').trim() || undefined,
+          startup: String(form.get('prov_startup') ?? '').trim() || undefined,
+          pveNode: rawPveNode || (panelType === 'vps' ? (assignedNode?.default_node || assignedNode?.name || undefined) : undefined),
+          templateVmid: Number(form.get('prov_template_vmid') ?? 0) || undefined,
+          storage: String(form.get('prov_storage') ?? '').trim() || undefined,
+          bridge: String(form.get('prov_bridge') ?? '').trim() || undefined,
+          os: String(form.get('prov_os') ?? '').trim() || undefined,
+          infraNodeId: assignedNode?.id,
+          infraNode: rawInfraNode || (panelType === 'web' ? (assignedNode?.name || undefined) : undefined),
+          dockerImage: String(form.get('prov_docker_image') ?? '').trim() || undefined,
+          port: Number(form.get('prov_port') ?? 0) || undefined,
+          env: String(form.get('prov_env') ?? '').trim() || undefined,
+        }
+      : undefined;
+    const selectedLocations = form.getAll('location').map(String);
+    const locationStock: Record<string, number> = {};
+    for (const loc of listLocations()) {
+      const rawStock = String(form.get(`stock::${loc}`) ?? '').trim();
+      if (rawStock !== '') {
+        const num = Number(rawStock);
+        if (Number.isInteger(num) && num >= 0 && num <= 100_000) locationStock[loc] = num;
+      }
+    }
+    const result = saveCatalogProduct({
+      id: productId,
+      kind: panelType === 'vps' ? 'vps' : 'hosting',
+      panelType,
+      name: String(form.get('name') ?? ''),
+      cpu: String(form.get('cpu') ?? ''),
+      ram: String(form.get('ram') ?? ''),
+      disk: String(form.get('disk') ?? ''),
+      useCase: String(form.get('use_case') ?? ''),
+      price: Number(form.get('price')),
+      setupFee: Number(form.get('setup_fee') ?? 0),
+      isPreorder: form.get('is_preorder') === '1',
+      preorderDays: Number(form.get('preorder_days') ?? 7),
+      cpuGroup: String(form.get('cpu_group') ?? ''),
+      networkSpec: String(form.get('network_spec') ?? ''),
+      ramType: String(form.get('ram_type') ?? ''),
+      storageSpec: String(form.get('storage_spec') ?? ''),
+      enabled: requestedOpen,
+      selectedLocations,
+      pteroDatabases: Number(form.get('ptero_databases') ?? 0),
+      pteroAllocations: Number(form.get('ptero_allocations') ?? 0),
+      pteroBackups: Number(form.get('ptero_backups') ?? 0),
+      provisionConfig,
+      locationStock,
+    });
+    recordAdminAudit(account.id, productId ? 'Cập nhật gói dịch vụ' : 'Tạo gói dịch vụ', 'product', productId ?? String(form.get('name') ?? ''), `${String(form.get('name') ?? '')} · ${result.published ? 'Đang mở bán' : 'Bản nháp'}`, account.email);
+    return Astro.redirect(`/admin/products/?saved=${result.published ? 'product' : 'draft'}`, 303);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : '';
+    const code = form.get('intent') === 'add-location'
+      ? 'location'
+      : reason === 'invalid product' ? 'product' : reason === 'pterodactyl not ready' ? 'pterodactyl-not-ready' : 'save';
+    return Astro.redirect(`/admin/products/?error=${code}`, 303);
+  }
+}
+if (Astro.request.method === 'POST' && section === 'tai-khoan') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? 'password');
+  if (intent === 'update-profile') {
+    try {
+      updateAccountSelfProfile(account.id, String(form.get('full_name') ?? ''));
+      return Astro.redirect('/admin/account/?saved=profile', 303);
+    } catch {
+      return Astro.redirect('/admin/account/?error=profile', 303);
+    }
+  }
+  if (intent === 'revoke-other-sessions') {
+    revokeOtherAccountSessions(account.id, currentSessionToken(Astro));
+    return Astro.redirect('/admin/account/?saved=sessions-revoked', 303);
+  }
+  if (intent === 'revoke-session') {
+    revokeSingleAccountSession(account.id, String(form.get('token_prefix') ?? ''), currentSessionToken(Astro));
+    return Astro.redirect('/admin/account/?saved=session-revoked', 303);
+  }
+  try {
+    const nextPassword = String(form.get('new_password') ?? '');
+    if (nextPassword !== String(form.get('confirm_password') ?? '')) throw new Error('password mismatch');
+    await changePassword(account.id, currentSessionToken(Astro), String(form.get('current_password') ?? ''), nextPassword);
+    return Astro.redirect('/admin/account/?saved=1', 303);
+  } catch {
+    return Astro.redirect('/admin/account/?error=password', 303);
+  }
+}
+if (Astro.request.method === 'POST' && section === 'env') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? 'upsert');
+  try {
+    if (intent === 'delete') {
+      deleteEnvEntry(String(form.get('key') ?? ''));
+    } else {
+      upsertEnvEntry(String(form.get('key') ?? ''), String(form.get('value') ?? ''));
+    }
+    return Astro.redirect('/admin/env/?saved=1', 303);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Lỗi lưu .env';
+    return Astro.redirect(`/admin/env/?env_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+const envEntries: EnvEntry[] = section === 'env' ? readEnvEntries() : [];
+const envError = Astro.url.searchParams.get('env_error') ?? '';
+
+if (Astro.request.method === 'POST' && section === 'cai-dat') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? 'bank');
+  try {
+    if (intent === 'toggle-ovh-backup') {
+      const nextEnabled = form.get('enabled') === '1';
+      saveOvhCloudSettings({ enabled: nextEnabled });
+      recordAdminAudit(
+        account.id,
+        nextEnabled ? 'Bật nguồn dự phòng OVHcloud' : 'Tắt nguồn dự phòng OVHcloud',
+        'ovhcloud',
+        'backup_mode',
+        nextEnabled ? 'Bật từ Cài đặt' : 'Tắt từ Cài đặt',
+        account.email,
+      );
+      return Astro.redirect('/admin/settings/?saved=ovh-backup#ovh-backup', 303);
+    }
+    if (intent === 'smtp-save') {
+      const saved = saveSmtpPanelSettings({
+        host: String(form.get('smtp_host') ?? ''),
+        port: String(form.get('smtp_port') ?? '587'),
+        secure: String(form.get('smtp_secure') ?? '0') === '1',
+        username: String(form.get('smtp_username') ?? ''),
+        password: String(form.get('smtp_password') ?? ''),
+        from: String(form.get('smtp_from') ?? ''),
+      });
+      recordAdminAudit(account.id, 'Cập nhật cấu hình SMTP', 'settings', 'smtp', `${saved.host}:${saved.port} (${saved.secure ? 'SSL/TLS' : 'STARTTLS'}) · From=${saved.from}`, account.email);
+      return Astro.redirect('/admin/settings/?tab=mail&saved=smtp&smtp_saved=1', 303);
+    }
+    if (intent === 'smtp-clear') {
+      clearSmtpPanelSettings();
+      recordAdminAudit(account.id, 'Xóa cấu hình SMTP Panel', 'settings', 'smtp', 'Quay về biến môi trường (nếu có)', account.email);
+      return Astro.redirect('/admin/settings/?tab=mail&saved=smtp&smtp_saved=cleared', 303);
+    }
+    if (intent === 'smtp-verify') {
+      const result = await verifySmtpConnection();
+      const params = new URLSearchParams({ tab: 'mail', smtp_verify: result.ok ? 'ok' : 'err' });
+      if (result.latencyMs !== undefined) params.set('smtp_ms', String(result.latencyMs));
+      if (result.error) params.set('smtp_err', result.error);
+      return Astro.redirect(`/admin/settings/?${params.toString()}`, 303);
+    }
+    if (intent === 'test-email') {
+      const targetEmail = String(form.get('test_email_to') ?? '').trim() || account.email;
+      const result = await sendTestShopEmail(targetEmail);
+      const params = new URLSearchParams({ tab: 'mail', email: result.ok ? 'sent' : 'error', email_to: targetEmail });
+      if (result.error) params.set('email_err', result.error);
+      return Astro.redirect(`/admin/settings/?${params.toString()}`, 303);
+    }
+    if (intent === 'admin-send-email') {
+      const recipientEmail = String(form.get('recipient_email') ?? '').trim();
+      const emailSubject = String(form.get('email_subject') ?? '').trim();
+      const emailBody = String(form.get('email_body') ?? '').trim();
+      if (!recipientEmail || !emailSubject || !emailBody) {
+        return Astro.redirect('/admin/settings/?tab=mail&direct_email=invalid', 303);
+      }
+      const result = await sendShopEmailDetailed(recipientEmail, emailSubject, emailBody);
+      recordAdminAudit(
+        account.id,
+        account.email,
+        'admin.send_email',
+        'email',
+        recipientEmail,
+        `${emailSubject.slice(0, 80)} (${result.ok ? 'sent' : 'failed'})`
+      );
+      const params = new URLSearchParams({
+        tab: 'mail',
+        direct_email: result.ok ? 'sent' : 'error',
+        direct_to: recipientEmail,
+      });
+      if (result.error) params.set('direct_err', result.error);
+      return Astro.redirect(`/admin/settings/?${params.toString()}`, 303);
+    }
+    if (intent === 'sepay') {
+      saveSepaySettings({
+        enabled: form.get('sepay_enabled') === '1',
+        bank_code: String(form.get('sepay_bank_code') ?? ''),
+        account_number: String(form.get('sepay_account_number') ?? ''),
+        account_name: String(form.get('sepay_account_name') ?? ''),
+        memo_prefix: String(form.get('sepay_memo_prefix') ?? 'MH'),
+        webhook_token: String(form.get('sepay_webhook_token') ?? ''),
+      });
+      recordAdminAudit(account.id, 'Cập nhật SePay', 'settings', 'sepay', `Bật=${form.get('sepay_enabled') === '1'} · STK=${String(form.get('sepay_account_number') ?? '')}`, account.email);
+      return Astro.redirect('/admin/settings/?saved=sepay#sepay', 303);
+    }
+    if (intent === 'test-sepay') {
+      const cfg = getSepaySettings();
+      const invNo = String(form.get('test_invoice_number') ?? '').trim();
+      const amount = Math.floor(Number(form.get('test_amount') ?? 0));
+      if (!invNo || !Number.isFinite(amount) || amount <= 0) throw new Error('invalid test sepay');
+      const code = sepayPaymentCode(invNo, cfg.memo_prefix || 'MH');
+      const outcome = processSepayWebhook({
+        id: `ADMIN-TEST-${Date.now()}`,
+        gateway: 'SePay Test',
+        accountNumber: cfg.account_number,
+        transferType: 'in',
+        transferAmount: amount,
+        code,
+        content: `TEST CHUYEN KHOAN ${code}`,
+        referenceCode: `TEST${Date.now()}`,
+      });
+      recordAdminAudit(account.id, 'Mô phỏng SePay Webhook', 'invoice', invNo, `Số tiền=${amount}₫`, account.email);
+      return Astro.redirect(`/admin/settings/?saved=sepay&sepay_test=${encodeURIComponent((outcome as { settled?: boolean; ignored?: string }).settled ? 'settled' : (outcome as { ignored?: string }).ignored ?? 'ignored')}#sepay`, 303);
+    }
+    if (intent === 'crypto') {
+      const coinUsdRates: Record<string, number> = {};
+      for (const coin of CRYPTO_COINS) {
+        const rawRate = form.get(`rate_${coin.symbol}`);
+        coinUsdRates[coin.symbol] = rawRate === null || String(rawRate).trim() === '' ? 0 : Number(rawRate);
+      }
+      const wallets = CRYPTO_COINS.map((coin) => ({
+        coinId: coin.id,
+        enabled: form.get(`wallet_enabled_${coin.id}`) === '1',
+        address: String(form.get(`wallet_addr_${coin.id}`) ?? ''),
+        memoTag: String(form.get(`wallet_memo_${coin.id}`) ?? ''),
+      }));
+      const rawMode = String(form.get('crypto_mode') ?? 'both');
+      const rawFiat = String(form.get('crypto_default_fiat') ?? 'USD').toUpperCase();
+      saveCryptoSettings({
+        enabled: form.get('crypto_enabled') === '1',
+        mode: rawMode === 'direct' || rawMode === 'nowpayments' || rawMode === 'both' ? rawMode : 'both',
+        default_fiat: SUPPORTED_FIATS.includes(rawFiat as FiatCode) ? (rawFiat as FiatCode) : 'USD',
+        markup_percent: Number(form.get('crypto_markup_percent') ?? 0),
+        nowpayments_api_key: String(form.get('nowpayments_api_key') ?? ''),
+        nowpayments_ipn_secret: String(form.get('nowpayments_ipn_secret') ?? ''),
+        coin_usd_rates: coinUsdRates,
+        wallets,
+      });
+      recordAdminAudit(account.id, 'Cập nhật Crypto Gateway', 'settings', 'crypto', `Bật=${form.get('crypto_enabled') === '1'} · Mode=${rawMode}`, account.email);
+      return Astro.redirect('/admin/settings/?saved=crypto#crypto', 303);
+    }
+    if (intent === 'paypal') {
+      const rawCurrency = String(form.get('paypal_currency') ?? 'USD').toUpperCase();
+      savePaypalSettings({
+        enabled: form.get('paypal_enabled') === '1',
+        mode: String(form.get('paypal_mode') ?? 'sandbox') === 'live' ? 'live' : 'sandbox',
+        client_id: String(form.get('paypal_client_id') ?? ''),
+        client_secret: String(form.get('paypal_client_secret') ?? ''),
+        webhook_id: String(form.get('paypal_webhook_id') ?? ''),
+        currency: PAYPAL_CURRENCIES.includes(rawCurrency as PaypalCurrency) ? (rawCurrency as PaypalCurrency) : 'USD',
+        fee_percent: Number(form.get('paypal_fee_percent') ?? 0),
+      });
+      recordAdminAudit(account.id, 'Cập nhật PayPal', 'settings', 'paypal', `Bật=${form.get('paypal_enabled') === '1'}`, account.email);
+      return Astro.redirect('/admin/settings/?saved=paypal#paypal', 303);
+    }
+    if (intent === 'fx') {
+      const nextRates: Partial<Record<FiatCode, number>> = {};
+      for (const fiat of SUPPORTED_FIATS) {
+        if (fiat === 'VND') continue;
+        const val = form.get(`fx_${fiat}`);
+        nextRates[fiat] = val === null || String(val).trim() === '' ? 0 : Number(val);
+      }
+      saveFxRates(nextRates);
+      recordAdminAudit(account.id, 'Cập nhật tỷ giá FX', 'settings', 'fx', `USD=${nextRates.USD ?? 0}`, account.email);
+      return Astro.redirect('/admin/settings/?saved=fx#fx', 303);
+    }
+    if (intent === 'save-security-settings') {
+      const requireOtp = form.get('require_customer_login_otp') === '1';
+      const ttl = Number(form.get('otp_ttl_minutes') ?? 10);
+      const bannerEnabled = form.get('login_banner_enabled') === '1';
+      const bannerText = String(form.get('login_banner_text') ?? '');
+      updateSecuritySettings({
+        requireCustomerLoginOtp: requireOtp,
+        otpTtlMinutes: ttl,
+        loginBannerEnabled: bannerEnabled,
+        loginBannerText: bannerText,
+      });
+      recordAdminAudit(account.id, 'Cập nhật bảo mật & OTP', 'settings', 'security', `OTP=${requireOtp}`, account.email);
+      return Astro.redirect('/admin/settings/?tab=security&saved=security', 303);
+    }
+    savePaymentSettings({ bank_name: String(form.get('bank_name') ?? ''), bank_bin: String(form.get('bank_bin') ?? ''), account_number: String(form.get('account_number') ?? ''), account_name: String(form.get('account_name') ?? ''), note: String(form.get('note') ?? '') });
+    recordAdminAudit(account.id, 'Cập nhật ngân hàng VietQR', 'settings', 'bank', `${String(form.get('bank_name') ?? '')} · ${String(form.get('account_number') ?? '')}`, account.email);
+    return Astro.redirect('/admin/settings/?saved=bank#bank', 303);
+  } catch (error) {
+    if (intent === 'smtp-save') {
+      const msg = error instanceof Error ? error.message : rm.smtpSaveErr;
+      return Astro.redirect(`/admin/settings/?tab=mail&error=smtp-save&smtp_err=${encodeURIComponent(msg)}`, 303);
+    }
+    return Astro.redirect(`/admin/settings/?error=${encodeURIComponent(intent)}`, 303);
+  }
+}
+if (Astro.request.method === 'POST' && section === 'don-hang') {
+  const form = await Astro.request.formData();
+  try {
+    const intent = String(form.get('intent') ?? '');
+    if (intent !== 'cancel-order') throw new Error('invalid intent');
+    const orderId = String(form.get('order_id') ?? '');
+    const cancelled = adminCancelUnpaidOrder(orderId);
+    recordAdminAudit(account.id, 'Hủy đơn hàng', 'order', orderId.slice(0, 8).toUpperCase(), cancelled.productName, account.email);
+    return Astro.redirect('/admin/orders/?saved=cancelled', 303);
+  } catch {
+    return Astro.redirect('/admin/orders/?error=cancel', 303);
+  }
+}
+if (Astro.request.method === 'POST' && (section === 'hoa-don' || Boolean(invoiceDetailMatch))) {
+  const form = await Astro.request.formData();
+  const redirectBase = invoiceDetailMatch ? `/admin/invoices/${invoiceDetailMatch[1]}/` : '/admin/invoices/';
+  try {
+    const intent = String(form.get('intent') ?? '');
+    if (intent === 'refund-to-wallet') {
+      const invoiceId = String(form.get('invoice_id') ?? '');
+      const note = String(form.get('refund_note') ?? '');
+      const suspendService = form.get('suspend_service') === '1';
+      adminRefundInvoiceToWallet(invoiceId, account.id, note, suspendService);
+      return Astro.redirect(`${redirectBase}?saved=refund`, 303);
+    }
+    const decision = form.get('decision');
+    if (decision !== 'confirm' && decision !== 'reject') throw new Error('invalid decision');
+    const invoiceId = String(form.get('invoice_id') ?? '');
+    const invoice = listAdminInvoices().find((item) => item.id === invoiceId);
+    const review = reviewPayment(invoiceId, account.id, decision === 'confirm', String(form.get('review_note') ?? ''));
+    recordAdminAudit(account.id, review.approved ? 'Duyệt thanh toán hóa đơn' : 'Từ chối giao dịch hóa đơn', 'invoice', review.invoiceNumber, `${review.amount} ₫`, account.email);
+    const amount = new Intl.NumberFormat('vi-VN').format(review.amount);
+    const body = review.approved
+      ? `Thanh toán ${amount} ₫ cho hóa đơn ${review.invoiceNumber} đã được xác nhận. Dịch vụ đang chờ cấp phát hoặc đã được gia hạn.`
+      : `Mã giao dịch cho hóa đơn ${review.invoiceNumber} chưa được xác nhận. Lý do: ${String(form.get('review_note') ?? '').trim()}`;
+    if (!invoice?.is_demo) void emailCustomer(review.accountId, review.approved ? `Đã xác nhận thanh toán ${review.invoiceNumber}` : `Cần kiểm tra lại thanh toán ${review.invoiceNumber}`, body, `/customer/invoices/${invoiceId}/`);
+    return Astro.redirect(`${redirectBase}?saved=1`, 303);
+  } catch {
+    return Astro.redirect(`${redirectBase}?error=1`, 303);
+  }
+}
+if (Astro.request.method === 'POST' && section === 'dich-vu') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    const id = String(form.get('service_id') ?? '');
+    if (intent === 'run-billing-ops') {
+      const ops = runAdminMaintenanceTasks(account.id);
+      return Astro.redirect(
+        `/admin/services/?saved=ops&ops_summary=${encodeURIComponent(`${ops.issuedInvoices}:${ops.cancelledInvoices}:${ops.suspendedServices}`)}`,
+        303,
+      );
+    }
+    if (intent === 'create-direct-service') {
+      adminCreateDirectService(
+        {
+          accountId: Number(form.get('account_id') ?? 0),
+          productId: String(form.get('product_id') ?? ''),
+          location: String(form.get('location') ?? ''),
+          termMonths: Number(form.get('term_months') ?? 1),
+          selectedOs: String(form.get('selected_os') ?? ''),
+          billingMode: String(form.get('billing_mode') ?? 'paid_free') === 'unpaid_invoice' ? 'unpaid_invoice' : 'paid_free',
+          provisionMode: String(form.get('provision_mode') ?? 'auto_pool') === 'pending' ? 'pending' : 'auto_pool',
+          ipPoolId: String(form.get('ip_pool_id') ?? ''),
+          customIp: String(form.get('custom_ip') ?? ''),
+          hostname: String(form.get('hostname') ?? ''),
+          note: String(form.get('note') ?? ''),
+        },
+        account.id,
+      );
+      return Astro.redirect('/admin/services/?saved=direct-created', 303);
+    }
+    const service = listAdminServices().find((item) => item.id === id);
+    if (intent === 'quick-pool-provision') {
+      await quickProvisionVpsFromPool(id, account.id, {
+        ipPoolId: String(form.get('ip_pool_id') ?? ''),
+        selectedOs: String(form.get('selected_os') ?? ''),
+        hostname: String(form.get('hostname') ?? ''),
+        sshUsername: String(form.get('ssh_username') ?? ''),
+        sshPort: Number(form.get('ssh_port') ?? 0) || undefined,
+        proxmoxNode: String(form.get('proxmox_node') ?? ''),
+        proxmoxVmid: Number(form.get('proxmox_vmid') ?? 0) || undefined,
+      });
+      return Astro.redirect('/admin/services/?saved=pool-provision', 303);
+    }
+    if (intent === 'extend-expiry') {
+      adminAdjustServiceExpiry(
+        id,
+        Number(form.get('delta_days') ?? 0),
+        String(form.get('expiry_note') ?? ''),
+        account.id,
+        form.get('unsuspend') === '1',
+      );
+      return Astro.redirect('/admin/services/?saved=expiry', 303);
+    }
+    if (intent === 'resize-specs') {
+      adminResizeServiceSpecs(
+        id,
+        {
+          cpu: String(form.get('cpu') ?? ''),
+          ram: String(form.get('ram') ?? ''),
+          disk: String(form.get('disk') ?? ''),
+          selectedOs: String(form.get('selected_os') ?? ''),
+        },
+        account.id,
+      );
+      return Astro.redirect('/admin/services/?saved=specs', 303);
+    }
+    if (intent === 'reassign-ip') {
+      const targetIp = String(form.get('custom_ip') ?? '').trim() || String(form.get('ip_pool_id') ?? '').trim() || String(form.get('new_ip') ?? '').trim();
+      adminReassignServiceIp(id, targetIp, account.id);
+      return Astro.redirect('/admin/services/?saved=ip-reassigned', 303);
+    }
+    if (intent === 'proxmox-service-provision') {
+      const nodeName = String(form.get('node') ?? '').trim();
+      if (!nodeName) throw new Error(rm.pveSelectNode);
+      const rawNewVmid = String(form.get('new_vmid') ?? '').trim();
+      const resolvedVmid = rawNewVmid ? Number(rawNewVmid) : await getNextProxmoxVmid(nodeName);
+      if (!resolvedVmid) throw new Error(rm.pveNextIdErr);
+
+      const ipPoolId = String(form.get('ip_pool_id') ?? '').trim();
+      const poolRow = ipPoolId ? getIpPoolEntry(ipPoolId) : null;
+      const ipCidr = String(form.get('ip_cidr') ?? '').trim() || (poolRow ? `${poolRow.ip_address}/${poolRow.cidr_prefix}` : 'dhcp');
+      const gateway = String(form.get('gateway') ?? '').trim() || poolRow?.gateway || undefined;
+      const bridge = String(form.get('bridge') ?? '').trim() || poolRow?.bridge || undefined;
+
+      const diskGbRaw = String(form.get('disk_gb') ?? '').trim();
+      const vlanTagRaw = String(form.get('vlan_tag') ?? '').trim();
+      const rateLimitRaw = String(form.get('rate_limit_mb') ?? '').trim();
+      const coresRaw = String(form.get('cores') ?? '').trim();
+      const memRaw = String(form.get('memory_mb') ?? '').trim();
+
+      await queueProxmoxProvision(id, account.id, {
+        node: nodeName,
+        templateVmid: String(form.get('template_vmid') ?? '').trim(),
+        newVmid: resolvedVmid,
+        hostname: String(form.get('hostname') ?? '').trim() || (service?.hostname ?? `vps-${id.slice(0, 8)}.micahost.vn`),
+        storage: String(form.get('storage') ?? '').trim() || undefined,
+        bridge,
+        cores: coresRaw ? Number(coresRaw) : undefined,
+        memoryMb: memRaw ? Number(memRaw) : undefined,
+        diskGb: diskGbRaw ? Number(diskGbRaw) : undefined,
+        ipCidr,
+        gateway,
+        nameserver: String(form.get('nameserver') ?? '').trim() || undefined,
+        vlanTag: vlanTagRaw ? Number(vlanTagRaw) : undefined,
+        rateLimitMb: rateLimitRaw ? Number(rateLimitRaw) : undefined,
+        sshUsername: String(form.get('ssh_username') ?? '').trim() || 'root',
+        ciPassword: String(form.get('cipassword') ?? '') || undefined,
+        sshPublicKey: String(form.get('ssh_public_key') ?? '').trim() || service?.ssh_public_key || undefined,
+        startAfterCreate: form.get('start_after_create') === '1',
+      });
+      return Astro.redirect('/admin/services/?saved=proxmox-queued', 303);
+    }
+    if (intent === 'proxmox-power') {
+      await adminProxmoxPowerAction(id, String(form.get('power_action') ?? '') as ProxmoxPowerAction, account.id);
+      return Astro.redirect('/admin/services/?saved=proxmox-power', 303);
+    }
+    if (intent === 'proxmox-cloudinit') {
+      const vlanTagRaw = String(form.get('vlan_tag') ?? '').trim();
+      const rateLimitRaw = String(form.get('rate_limit_mb') ?? '').trim();
+      await adminUpdateServiceProxmoxCloudInit(id, account.id, {
+        sshUsername: String(form.get('ssh_username') ?? '').trim() || undefined,
+        ciPassword: String(form.get('cipassword') ?? '') || undefined,
+        nameserver: String(form.get('nameserver') ?? '').trim() || undefined,
+        searchdomain: String(form.get('searchdomain') ?? '').trim() || undefined,
+        sshPublicKey: String(form.get('ssh_public_key') ?? '').trim() || undefined,
+        vlanTag: vlanTagRaw ? Number(vlanTagRaw) : undefined,
+        rateLimitMb: rateLimitRaw ? Number(rateLimitRaw) : undefined,
+        rebootAfter: form.get('reboot_after') === '1',
+      });
+      return Astro.redirect('/admin/services/?saved=proxmox-cloudinit', 303);
+    }
+    if (intent === 'proxmox-sync-ip') {
+      await adminSyncServiceAgentIp(id, account.id);
+      return Astro.redirect('/admin/services/?saved=proxmox-ip-synced', 303);
+    }
+    if (intent === 'reinstall-os') {
+      const tplRaw = String(form.get('template_vmid') ?? '').trim();
+      await adminReinstallServiceOs(id, account.id, {
+        selectedOs: String(form.get('selected_os') ?? ''),
+        templateVmid: tplRaw ? Number(tplRaw) : undefined,
+        ciPassword: String(form.get('cipassword') ?? '') || undefined,
+        sshPublicKey: String(form.get('ssh_public_key') ?? '').trim() || undefined,
+      });
+      return Astro.redirect('/admin/services/?saved=os-reinstalled', 303);
+    }
+    if (intent === 'retry-provision') {
+      await retryServiceProvision(id, account.id);
+    } else if (intent === 'pterodactyl-provision') {
+      if (!service || service.panel_type !== 'game' || service.is_demo || !service.email || !['pending', 'failed'].includes(service.status)) {
+        throw new Error('service unavailable');
+      }
+      if (!claimServiceProvision(id)) throw new Error('service unavailable');
+      try {
+        const server = await createPterodactylServer({
+          accountId: service.account_id,
+          customerEmail: service.email,
+          serviceId: service.id,
+          serviceName: service.product_name,
+          nestId: Number(form.get('nest_id')),
+          eggId: Number(form.get('egg_id')),
+          allocationId: Number(form.get('allocation_id')),
+          cpuPercent: Number(form.get('cpu_percent')),
+          memoryMb: Number(form.get('memory_mb')),
+          diskMb: Number(form.get('disk_mb')),
+          featureLimits: {
+            databases: service.ptero_databases ?? 0,
+            allocations: service.ptero_allocations ?? 0,
+            backups: service.ptero_backups ?? 0,
+          },
+          environmentJson: String(form.get('environment_json') ?? '{}'),
+          startOnCompletion: form.get('start_on_completion') === '1',
+        });
+        activateService(id, { hostname: '', ipAddress: '', managementUrl: '' }, account.id, server.identifier);
+      } catch (error) {
+        markServiceProvisionFailed(id, account.id, error instanceof Error ? error.message : 'Lỗi cấp phát Pterodactyl.');
+        throw error;
+      }
+      void emailCustomer(service.account_id, `Game Server ${service.product_name} đã sẵn sàng`, `Micahost đã tạo máy chủ Pterodactyl cho bạn. Mở mục Dịch vụ để vào console và xem địa chỉ kết nối. Nếu đây là lần đầu dùng Pterodactyl, hãy kiểm tra email đặt mật khẩu.`, `/customer/services/${id}/`);
+    } else if (intent === 'directadmin-provision') {
+      if (!service || service.panel_type !== 'web' || service.is_demo || !service.email || !['pending', 'failed'].includes(service.status)) {
+        throw new Error('service unavailable');
+      }
+      if (!claimServiceProvision(id)) throw new Error('service unavailable');
+      try {
+        const hosting = await createDirectAdminAccount({
+          serviceId: service.id,
+          customerEmail: service.email,
+          domain: String(form.get('domain') ?? ''),
+          packageName: String(form.get('package_name') ?? ''),
+        });
+        activateService(id, { hostname: hosting.domain, ipAddress: '', managementUrl: hosting.panelUrl }, account.id, '', hosting.username);
+        void emailCustomer(service.account_id, `Hosting ${hosting.domain} đã sẵn sàng`, `Micahost đã tạo hosting cho ${hosting.domain}. Tên đăng nhập DirectAdmin: ${hosting.username}. Mở panel tại ${hosting.panelUrl}. DirectAdmin gửi email riêng chứa mật khẩu ban đầu; hãy kiểm tra hộp thư của bạn.`, `/customer/services/${id}/`);
+      } catch (error) {
+        markServiceProvisionFailed(id, account.id, error instanceof Error ? error.message : 'Lỗi cấp phát DirectAdmin.');
+        throw error;
+      }
+    } else if (intent === 'pterodactyl-link') {
+      const identifier = String(form.get('pterodactyl_identifier') ?? '').trim();
+      if (identifier) await getPterodactylServer(identifier);
+      setPterodactylServerIdentifier(id, identifier, account.id);
+    } else if (intent === 'connection') {
+      updateServiceConnection(id, { hostname: String(form.get('hostname') ?? ''), ipAddress: String(form.get('ip_address') ?? ''), managementUrl: String(form.get('management_url') ?? ''), sshUsername: String(form.get('ssh_username') ?? ''), sshPort: String(form.get('ssh_port') ?? ''), proxmoxNode: String(form.get('proxmox_node') ?? ''), proxmoxVmid: String(form.get('proxmox_vmid') ?? '') }, account.id);
+      if (service) void emailCustomer(service.account_id, `Đã cập nhật thông tin VPS ${service.product_name}`, `Thông tin kết nối VPS của bạn đã được cập nhật trong tài khoản Micahost.`, `/customer/services/${id}/`);
+    } else if (intent === 'activate') {
+      const identifier = service?.panel_type === 'game' ? String(form.get('pterodactyl_identifier') ?? '').trim() : '';
+      if (identifier) await getPterodactylServer(identifier);
+      activateService(id, { hostname: String(form.get('hostname') ?? ''), ipAddress: String(form.get('ip_address') ?? ''), managementUrl: String(form.get('management_url') ?? ''), sshUsername: String(form.get('ssh_username') ?? ''), sshPort: String(form.get('ssh_port') ?? ''), proxmoxNode: String(form.get('proxmox_node') ?? ''), proxmoxVmid: String(form.get('proxmox_vmid') ?? '') }, account.id, identifier);
+      if (service) void emailCustomer(service.account_id, `Máy chủ ${service.product_name} đã sẵn sàng`, `Micahost đã hoàn tất bước cấp phát ${service.product_name}. Thông tin kết nối và trang quản lý đã có trong tài khoản của bạn.`, `/customer/services/${id}/`);
+    } else {
+      const status = form.get('status');
+      if (status !== 'active' && status !== 'suspended' && status !== 'terminated' && status !== 'failed' && status !== 'provisioning') throw new Error('invalid status');
+      const statusNote = String(form.get('status_note') ?? '').trim();
+      const changed = setServiceStatus(id, status, account.id, statusNote);
+      if (!changed) return Astro.redirect('/admin/services/', 303);
+      if (service) {
+        const label = status === 'provisioning' ? 'đang cấp phát' : status === 'failed' ? 'gặp lỗi khi cấp phát' : status === 'suspended' ? 'đã tạm ngưng' : status === 'terminated' ? 'đã chấm dứt' : 'đang hoạt động';
+        const note = statusNote ? ` Ghi chú từ Micahost: ${statusNote}` : '';
+        void emailCustomer(service.account_id, `Cập nhật dịch vụ ${service.product_name}`, `Dịch vụ ${service.product_name} của bạn ${label}.${note}`, `/customer/services/${id}/`);
+      }
+    }
+    return Astro.redirect('/admin/services/?saved=1', 303);
+  } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : '';
+    const addressError = ['missing address', 'invalid hostname', 'invalid IP'].includes(rawMsg);
+    const gameProvisionError = intent === 'pterodactyl-provision';
+    const hostingProvisionError = intent === 'directadmin-provision';
+    if ([
+      'quick-pool-provision',
+      'activate',
+      'create-direct-service',
+      'extend-expiry',
+      'resize-specs',
+      'reassign-ip',
+      'run-billing-ops',
+      'proxmox-service-provision',
+      'proxmox-power',
+      'proxmox-cloudinit',
+      'proxmox-sync-ip',
+      'reinstall-os',
+    ].includes(intent)) {
+      return Astro.redirect(`/admin/services/?error=service-op&service_error=${encodeURIComponent(rawMsg || rm.opFailedFallback)}`, 303);
+    }
+    return Astro.redirect(`/admin/services/?error=${addressError ? 'address' : gameProvisionError ? 'game-provision' : hostingProvisionError ? 'hosting-provision' : '1'}`, 303);
+  }
+}
+const ticketStatus = Astro.url.searchParams.get('status') ?? 'all';
+const ticketQuery = Astro.url.searchParams.get('q') ?? '';
+const tickets = section === 'ho-tro' ? listAllSupportTickets(ticketStatus, ticketQuery) : ['can-xu-ly', ''].includes(section) ? listAllSupportTickets('open') : [];
+const replies = ticket ? listSupportReplies(ticket.id) : [];
+const ticketError = Astro.url.searchParams.has('error') ? rm.ticketUpdateErr : '';
+const commerce = {
+  catalog: listCatalogProducts(),
+  orders: listAdminOrders(),
+  invoices: listAdminInvoices(),
+  paymentAttempts: listAdminPaymentAttempts(),
+  services: listAdminServices(),
+  paymentSettings: getPaymentSettings(),
+  sepaySettings: getSepaySettings(),
+  cryptoSettings: getCryptoSettings(),
+  paypalSettings: getPaypalSettings(),
+  fxRates: getFxRates(),
+  checkoutAvailable: isCheckoutAvailable(),
+  directAdminConfigured: directAdminConfigured(),
+  pterodactylProvisioningConfigured: pterodactylProvisioningConfigured(),
+};
+
+let infraCluster: {
+  nodes: ProxmoxNode[];
+  selectedNode: string;
+  templates: ProxmoxTemplate[];
+  storages: ProxmoxStorage[];
+  bridges: ProxmoxNetworkBridge[];
+  nextVmid?: number;
+  tasks: ProxmoxTask[];
+  error?: string;
+} | undefined;
+
+if (section === 'ha-tang' && connectionConfigured) {
+  try {
+    const nodes = await listProxmoxNodes();
+    const requestedNode = Astro.url.searchParams.get('node')?.trim() ?? '';
+    const selectedNode =
+      nodes.find((n) => n.node === requestedNode)?.node ??
+      nodes.find((n) => n.status === 'online')?.node ??
+      nodes[0]?.node ??
+      '';
+
+    const [templatesRes, storagesRes, bridgesRes, nextVmidRes, tasksRes] = await Promise.allSettled([
+      selectedNode ? listProxmoxNodeTemplates(selectedNode) : Promise.resolve([]),
+      selectedNode ? listProxmoxNodeStorages(selectedNode) : Promise.resolve([]),
+      selectedNode ? listProxmoxNodeNetworks(selectedNode) : Promise.resolve([]),
+      getNextProxmoxVmid(),
+      selectedNode ? listProxmoxTasks(selectedNode, undefined, 12) : Promise.resolve([]),
+    ]);
+
+    infraCluster = {
+      nodes,
+      selectedNode,
+      templates: templatesRes.status === 'fulfilled' ? templatesRes.value : [],
+      storages: storagesRes.status === 'fulfilled' ? storagesRes.value : [],
+      bridges: bridgesRes.status === 'fulfilled' ? bridgesRes.value : [],
+      nextVmid: nextVmidRes.status === 'fulfilled' ? nextVmidRes.value : undefined,
+      tasks: tasksRes.status === 'fulfilled' ? tasksRes.value : [],
+    };
+  } catch (error) {
+    infraCluster = {
+      nodes: [],
+      selectedNode: '',
+      templates: [],
+      storages: [],
+      bridges: [],
+      tasks: [],
+      error: error instanceof Error ? error.message : rm.pveClusterReadErr,
+    };
+  }
+}
+
+const infraProvisioned = Astro.url.searchParams.get('provisioned') ?? '';
+const infraError = Astro.url.searchParams.get('infra_error') ?? '';
+if (Astro.request.method === 'POST' && section === 'khach-hang') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  const targetId = Number(form.get('account_id'));
+  try {
+    if (!Number.isInteger(targetId) || targetId <= 0) throw new Error(rm.invalidAccount);
+    if (intent === 'customer-role') {
+      const role = String(form.get('role') ?? '');
+      if (role !== 'customer' && role !== 'admin') throw new Error(rm.invalidRole);
+      if (!updateAccountRole(targetId, role as Role, account.id)) throw new Error(rm.accountMissing);
+      return Astro.redirect('/admin/customers/?saved=1', 303);
+    }
+    if (intent === 'customer-revoke') {
+      revokeAccountSessions(targetId, account.id);
+      return Astro.redirect('/admin/customers/?saved=1', 303);
+    }
+    if (intent === 'customer-ban') {
+      const reason = String(form.get('ban_reason') ?? '');
+      const res = setAccountBanStatus(targetId, account.id, true, reason);
+      recordAdminAudit(
+        account.id,
+        'Khóa tài khoản khách hàng',
+        'account',
+        String(targetId),
+        `${res.email}${res.reason ? ` (${res.reason})` : ''} · thu hồi ${res.revokedSessions} phiên`,
+      );
+      return Astro.redirect('/admin/customers/?saved=1', 303);
+    }
+    if (intent === 'customer-unban') {
+      const res = setAccountBanStatus(targetId, account.id, false);
+      recordAdminAudit(
+        account.id,
+        'Mở khóa tài khoản khách hàng',
+        'account',
+        String(targetId),
+        res.email,
+      );
+      return Astro.redirect('/admin/customers/?saved=1', 303);
+    }
+    if (intent === 'edit-account') {
+      const updated = await adminUpdateCustomerAccount(targetId, account.id, {
+        email: String(form.get('email') ?? ''),
+        fullName: String(form.get('full_name') ?? ''),
+        newPassword: String(form.get('new_password') ?? ''),
+        actorSessionToken: currentSessionToken(Astro),
+      });
+      const changes: string[] = [];
+      if (updated.prevEmail !== updated.email) changes.push(`email: ${updated.prevEmail} -> ${updated.email}`);
+      if (updated.prevName !== updated.fullName) changes.push(`tên: "${updated.prevName || '—'}" -> "${updated.fullName || '—'}"`);
+      if (updated.passwordChanged) changes.push(`đổi mật khẩu (thu hồi ${updated.sessionsRevoked} phiên)`);
+      recordAdminAudit(
+        account.id,
+        'Cập nhật thông tin tài khoản',
+        'account',
+        String(targetId),
+        changes.length ? changes.join('; ') : `Cập nhật hồ sơ #${targetId} (${updated.email})`,
+        account.email,
+      );
+      return Astro.redirect('/admin/customers/?saved=1', 303);
+    }
+    if (intent === 'adjust-balance') {
+      const deltaAmount = Number(form.get('delta_amount') ?? 0);
+      const note = String(form.get('note') ?? '');
+      const res = adminAdjustAccountBalance(targetId, deltaAmount, note, account.id);
+      recordAdminAudit(
+        account.id,
+        res.delta >= 0 ? 'Cộng số dư Ví' : 'Trừ số dư Ví',
+        'account',
+        String(targetId),
+        `${res.email}: ${res.delta >= 0 ? '+' : ''}${res.delta} -> ${res.nextBalance} (${note.trim()})`,
+        account.email,
+      );
+      return Astro.redirect('/admin/customers/?saved=1', 303);
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : rm.accountUpdateErr;
+    return Astro.redirect(`/admin/customers/?customer_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'save-coupon') {
+      const expiresDaysRaw = Number(form.get('expires_days') ?? 0);
+      const expiresAt = Number.isFinite(expiresDaysRaw) && expiresDaysRaw > 0
+        ? Date.now() + Math.trunc(expiresDaysRaw) * 86_400_000
+        : null;
+      const savedCode = saveAdminCoupon({
+        code: String(form.get('code') ?? ''),
+        description: String(form.get('description') ?? ''),
+        discountType: String(form.get('discount_type') ?? 'percent') === 'fixed' ? 'fixed' : 'percent',
+        discountValue: Number(form.get('discount_value') ?? 0),
+        maxDiscount: Number(form.get('max_discount') ?? 0),
+        minAmount: Number(form.get('min_amount') ?? 0),
+        appliesTo: (String(form.get('applies_to') ?? 'all') as 'all' | 'hosting' | 'vps' | 'game'),
+        maxUses: Number(form.get('max_uses') ?? 0),
+        expiresAt,
+        enabled: form.get('enabled') === '1',
+      });
+      recordAdminAudit(account.id, 'Lưu mã giảm giá', 'coupon', savedCode, `${String(form.get('discount_type'))}=${String(form.get('discount_value'))}`, account.email);
+      return Astro.redirect('/admin/coupons/?saved=1', 303);
+    }
+    if (intent === 'toggle-coupon') {
+      const code = String(form.get('code') ?? '');
+      const enabled = form.get('enabled') === '1';
+      toggleAdminCoupon(code, enabled);
+      recordAdminAudit(account.id, enabled ? 'Bật mã giảm giá' : 'Tắt mã giảm giá', 'coupon', code, '', account.email);
+      return Astro.redirect('/admin/coupons/?saved=1', 303);
+    }
+    if (intent === 'delete-coupon') {
+      const code = String(form.get('code') ?? '');
+      deleteAdminCoupon(code);
+      recordAdminAudit(account.id, 'Xóa mã giảm giá', 'coupon', code, '', account.email);
+      return Astro.redirect('/admin/coupons/?saved=1', 303);
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : rm.couponSaveErr;
+    return Astro.redirect(`/admin/coupons/?coupon_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'approve-payment' || intent === 'reject-payment') {
+      const invoiceId = String(form.get('invoice_id') ?? '');
+      const approved = intent === 'approve-payment';
+      const review = reviewPayment(invoiceId, account.id, approved, approved ? 'Duyệt nhanh từ hàng đợi Cần xử lý' : 'Từ chối từ hàng đợi Cần xử lý');
+      recordAdminAudit(account.id, approved ? 'Duyệt nhanh thanh toán' : 'Từ chối nhanh thanh toán', 'invoice', review.invoiceNumber, `${review.amount} ₫`, account.email);
+      return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(approved ? `${rm.queueApprovedPre} ${review.invoiceNumber}` : `${rm.queueRejectedPre} ${review.invoiceNumber}`)}`, 303);
+    }
+    if (intent === 'retry-provision') {
+      const serviceId = String(form.get('service_id') ?? '');
+      await retryServiceProvision(serviceId, account.id);
+      recordAdminAudit(account.id, 'Thử cấp phát lại từ Cần xử lý', 'service', serviceId, '', account.email);
+      return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(rm.queueRetried)}`, 303);
+    }
+    if (intent === 'suspend-abuse') {
+      const reportId = String(form.get('report_id') ?? '');
+      actOnAbuseReport({ id: reportId, action: 'suspend', note: 'Tạm ngưng nhanh từ hàng đợi Cần xử lý', adminId: account.id, adminEmail: account.email });
+      return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(rm.queueAbuseSuspended)}`, 303);
+    }
+    throw new Error(rm.invalidAction);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : rm.queueErr;
+    return Astro.redirect(`/admin/action-required/?queue_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+
+if (Astro.request.method === 'POST' && section === 'vi-pham') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'create-abuse') {
+      createAbuseReport({
+        serviceId: String(form.get('service_id') ?? ''),
+        category: String(form.get('category') ?? 'other') as AbuseCategory,
+        severity: String(form.get('severity') ?? 'medium') as AbuseSeverity,
+        summary: String(form.get('summary') ?? ''),
+        suspendNow: form.get('suspend_now') === '1',
+        adminId: account.id,
+        adminEmail: account.email,
+      });
+      return Astro.redirect(`/admin/abuse/?queue_flash=${encodeURIComponent(rm.abuseCreated)}`, 303);
+    }
+    if (intent === 'suspend' || intent === 'resolve') {
+      actOnAbuseReport({
+        id: String(form.get('report_id') ?? ''),
+        action: intent,
+        note: String(form.get('note') ?? ''),
+        adminId: account.id,
+        adminEmail: account.email,
+      });
+      return Astro.redirect(`/admin/abuse/?queue_flash=${encodeURIComponent(intent === 'suspend' ? rm.queueAbuseSuspended : rm.abuseResolved)}`, 303);
+    }
+    throw new Error(rm.invalidAction);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : rm.abuseErr;
+    return Astro.redirect(`/admin/abuse/?queue_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+if (Astro.request.method === 'POST' && section === 'nhan-su') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'assign-staff') {
+      const roleId = String(form.get('staff_role_id') ?? '').trim() || null;
+      const res = assignStaffMember({
+        email: String(form.get('email') ?? ''),
+        staffRoleId: roleId,
+        actorAccountId: account.id,
+      });
+      recordAdminAudit(account.id, 'Phân quyền nhân sự', 'staff', res.email, `Vai trò: ${res.roleName}`, account.email);
+      return Astro.redirect(`/admin/staff/?queue_flash=${encodeURIComponent(`${rm.staffUpdatedPre} ${res.roleName} ${rm.staffUpdatedMid} ${res.email}.`)}`, 303);
+    }
+    if (intent === 'revoke-staff') {
+      const targetId = Number(form.get('account_id') ?? 0);
+      const res = revokeStaffMember({ targetAccountId: targetId, actorAccountId: account.id });
+      recordAdminAudit(account.id, 'Thu hồi quyền nhân sự', 'staff', res.email, '', account.email);
+      return Astro.redirect(`/admin/staff/?queue_flash=${encodeURIComponent(`${rm.staffRevokedPre} ${res.email}.`)}`, 303);
+    }
+    if (intent === 'save-role') {
+      const bits = form.getAll('perm_bit').map((v) => Number(v));
+      const saved = saveStaffRole({
+        id: String(form.get('id') ?? '').trim() || undefined,
+        name: String(form.get('name') ?? ''),
+        description: String(form.get('description') ?? ''),
+        bits,
+      });
+      recordAdminAudit(account.id, 'Lưu nhóm quyền nhân sự', 'staff_role', saved.id, `${saved.name} (mask ${saved.permissions_mask})`, account.email);
+      return Astro.redirect(`/admin/staff/?queue_flash=${encodeURIComponent(`${rm.staffRoleSavedPre} "${saved.name}".`)}`, 303);
+    }
+    if (intent === 'delete-role') {
+      const roleId = String(form.get('id') ?? '');
+      deleteStaffRole(roleId);
+      recordAdminAudit(account.id, 'Xóa nhóm quyền nhân sự', 'staff_role', roleId, '', account.email);
+      return Astro.redirect(`/admin/staff/?queue_flash=${encodeURIComponent(rm.staffRoleDeleted)}`, 303);
+    }
+    throw new Error(rm.staffInvalidAction);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : rm.staffErr;
+    return Astro.redirect(`/admin/staff/?queue_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+if (Astro.request.method === 'POST' && section === 'ten-mien-khach') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'update-domain-ssl') {
+      const rawSsl = String(form.get('ssl_status') ?? 'pending');
+      const sslStatus = rawSsl === 'active' || rawSsl === 'error' ? rawSsl : 'pending';
+      adminUpdateServiceDomainSsl({
+        id: String(form.get('id') ?? ''),
+        sslStatus,
+        adminId: account.id,
+        adminEmail: account.email,
+      });
+      return Astro.redirect(`/admin/domains/?queue_flash=${encodeURIComponent(rm.domainSslUpdated)}`, 303);
+    }
+    if (intent === 'delete-domain') {
+      deleteServiceDomain({
+        id: String(form.get('id') ?? ''),
+        accountId: account.id,
+        isAdmin: true,
+      });
+      return Astro.redirect(`/admin/domains/?queue_flash=${encodeURIComponent(rm.domainDeleted)}`, 303);
+    }
+    throw new Error(rm.domainInvalidAction);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : rm.domainErr;
+    return Astro.redirect(`/admin/domains/?queue_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+
+const adminAccounts: AdminAccountRow[] = (section === 'khach-hang' || section === 'dich-vu') ? listAccountsWithStats() : [];
+const ipPool: IpPoolRow[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listIpPool() : [];
+const infraNodes: InfraNode[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listInfraNodes() : [];
+const customerRole = Astro.url.searchParams.get('role') ?? 'all';
+const customerQuery = Astro.url.searchParams.get('q') ?? '';
+const customerError = Astro.url.searchParams.get('customer_error') ?? '';
+const coupons = section === 'ma-giam-gia' ? listAdminCoupons() : [];
+const couponError = Astro.url.searchParams.get('coupon_error') ?? '';
+const auditQuery = Astro.url.searchParams.get('q') ?? '';
+const auditLogs = section === 'nhat-ky' ? listAdminAuditLogs(150, auditQuery) : [];
+const analyticsSeries = section === '' ? getAdminAnalyticsSeries(14) : null;
+const ovhSettings = getOvhCloudSettings();
+const ovhCatalog = section === 'nguon-gia'
+  ? (ovhCatalogResult ?? (ovhSettings.enabled ? await fetchOvhPublicVpsCatalog({ live: false }) : { plans: [], source: 'curated' as const, fetchedAt: Date.now() }))
+  : null;
+const financialReport = section === 'bao-cao' ? getAdminFinancialReport() : null;
+const analytics30 = section === 'bao-cao' ? getAdminAnalyticsSeries(30) : null;
+const automationSettings = section === 'tu-dong-hoa' ? getAutomationSettings() : null;
+const adminSchedules = section === 'tu-dong-hoa' ? listAllAdminServerSchedules() : [];
+const systemHealth = section === 'tu-dong-hoa' ? getSystemHealthDiagnostics() : null;
+const automationMessage = Astro.url.searchParams.get('auto_saved') ?? '';
+const automationError = Astro.url.searchParams.get('auto_error') ?? '';
+const accountSessions = section === 'tai-khoan' ? listAccountSessions(account.id, currentSessionToken(Astro)) : [];
+const loginHistory: LoginHistoryRow[] = section === 'tai-khoan' ? listLoginHistory(account.id, currentSessionToken(Astro), 25) : [];
+const savedState = Astro.url.searchParams.get('saved') ?? '';
+const ipSaved = Astro.url.searchParams.get('ip_saved') ?? '';
+const nodeSaved = Astro.url.searchParams.get('node_saved') ?? '';
+const serviceErrorDetail = Astro.url.searchParams.get('service_error') ?? '';
+const opsSummary = Astro.url.searchParams.get('ops_summary') ?? '';
+const abuseStatus = Astro.url.searchParams.get('status') ?? 'all';
+const allAbuseReports = listAbuseReports();
+const abuseReports = section === 'vi-pham' && ['pending', 'actioned', 'resolved'].includes(abuseStatus)
+  ? allAbuseReports.filter((r) => r.status === abuseStatus)
+  : allAbuseReports;
+const queueFlash = Astro.url.searchParams.get('queue_flash') ?? '';
+const queueError = Astro.url.searchParams.get('queue_error') ?? '';
+const proxmoxPanelSettings: ProxmoxPanelSettings | undefined = section === 'ha-tang' ? getProxmoxPanelSettings() : undefined;
+const proxmoxSaved = Astro.url.searchParams.get('proxmox_saved') ?? '';
+const staffRoles: StaffRoleRow[] = section === 'nhan-su' ? listStaffRoles() : [];
+const staffMembers: StaffMemberRow[] = section === 'nhan-su' ? listStaffMembers() : [];
+const serviceDomains: ServiceDomainRow[] = section === 'ten-mien-khach' ? listServiceDomains() : [];
+const smtpSettings: SmtpPanelSettings | undefined = section === 'cai-dat' ? getSmtpPanelSettings() : undefined;
+const smtpSaved = Astro.url.searchParams.get('smtp_saved') ?? '';
+const smtpVerify = Astro.url.searchParams.get('smtp_verify') ?? '';
+const smtpLatency = Astro.url.searchParams.get('smtp_ms') ?? '';
+const smtpErr = Astro.url.searchParams.get('smtp_err') ?? '';
+const emailTo = Astro.url.searchParams.get('email_to') ?? '';
+let updateBuildOutput = '';
+let updateInlineFlash = '';
+let updateInlineError = '';
+if (Astro.request.method === 'POST' && section === 'cap-nhat') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'upload-micaup') {
+      const file = form.get('package_file');
+      if (!(file instanceof File) || file.size === 0) {
+        throw new Error(lang === 'en' ? 'Please select a valid .micaup file.' : 'Vui lòng chọn tệp .micaup hợp lệ.');
+      }
+      if (file.size > 50 * 1024 * 1024) {
+        throw new Error(lang === 'en' ? 'Package exceeds 50 MB limit.' : 'Gói cập nhật vượt quá giới hạn 50 MB.');
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const applied = applyMicaupBuffer(bytes, file.name, account.email);
+      recordAdminAudit(account.id, 'Cài đặt gói cập nhật .micaup', 'system', applied.package_id, `${applied.name} v${applied.version} (${applied.file_count} files)`, account.email);
+      const msg = lang === 'en'
+        ? `Installed "${applied.name}" (v${applied.version}) — ${applied.file_count} file(s) applied, staged package auto-deleted.`
+        : `Đã cài "${applied.name}" (v${applied.version}) — áp dụng ${applied.file_count} tệp, đã tự xóa gói tạm.`;
+      return Astro.redirect(`/admin/updates/?update_flash=${encodeURIComponent(msg)}`, 303);
+    }
+    if (intent === 'save-ui-config') {
+      const reset = form.get('reset_defaults') === '1';
+      saveModularUiConfig(reset ? {
+        brandColor: '',
+        brandHover: '',
+        bgColor: '',
+        surfaceColor: '',
+        radiusPx: 0,
+        fontFamily: '',
+        localFontName: '',
+        localFontUrl: '',
+        siteNotice: '',
+      } : {
+        brandColor: String(form.get('brandColor') ?? ''),
+        brandHover: String(form.get('brandHover') ?? ''),
+        bgColor: String(form.get('bgColor') ?? ''),
+        surfaceColor: String(form.get('surfaceColor') ?? ''),
+        radiusPx: Number(form.get('radiusPx') ?? 0),
+        fontFamily: String(form.get('fontFamily') ?? ''),
+        localFontName: String(form.get('localFontName') ?? ''),
+        localFontUrl: String(form.get('localFontUrl') ?? ''),
+        siteNotice: String(form.get('siteNotice') ?? ''),
+      });
+      recordAdminAudit(account.id, 'Cập nhật cấu hình Modular UI/UX', 'setting', 'modular_ui_config', reset ? 'Reset defaults' : 'Updated tokens/font', account.email);
+      const msg = lang === 'en' ? 'Modular UI/UX configuration saved.' : 'Đã lưu cấu hình Modular UI/UX.';
+      return Astro.redirect(`/admin/updates/?update_flash=${encodeURIComponent(msg)}`, 303);
+    }
+    if (intent === 'rollback-update') {
+      const updateId = String(form.get('update_id') ?? '');
+      const rolled = rollbackSystemUpdate(updateId);
+      recordAdminAudit(account.id, 'Hoàn tác gói cập nhật .micaup', 'system', updateId.slice(0, 8), `${rolled.name} v${rolled.version}`, account.email);
+      const msg = lang === 'en' ? `Rolled back "${rolled.name}" (v${rolled.version}).` : `Đã hoàn tác "${rolled.name}" (v${rolled.version}).`;
+      return Astro.redirect(`/admin/updates/?update_flash=${encodeURIComponent(msg)}`, 303);
+    }
+    if (intent === 'rebuild-web') {
+      const proc = Bun.spawnSync([process.execPath, 'run', 'build'], { cwd: process.cwd(), stdout: 'pipe', stderr: 'pipe' });
+      const out = `${new TextDecoder().decode(proc.stdout)}\n${new TextDecoder().decode(proc.stderr)}`.trim();
+      updateBuildOutput = out.slice(-4000);
+      if (proc.exitCode === 0) {
+        recordAdminAudit(account.id, 'Build lại web sau cập nhật', 'system', 'build', 'bun run build OK', account.email);
+        updateInlineFlash = lang === 'en' ? 'Rebuild completed successfully.' : 'Build lại web thành công.';
+      } else {
+        updateInlineError = lang === 'en' ? `Rebuild failed (exit ${proc.exitCode}).` : `Build thất bại (mã thoát ${proc.exitCode}).`;
+      }
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : (lang === 'en' ? 'Update failed.' : 'Cập nhật thất bại.');
+    return Astro.redirect(`/admin/updates/?update_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+
+const systemUpdates: SystemUpdateRow[] = section === 'cap-nhat' ? listSystemUpdates() : [];
+const modularUiConfig: ModularUiConfig = getModularUiConfig();
+const updateFlash = updateInlineFlash || (Astro.url.searchParams.get('update_flash') ?? '');
+const updateError = updateInlineError || (Astro.url.searchParams.get('update_error') ?? '');
+const emailErr = Astro.url.searchParams.get('email_err') ?? '';
+---
+<Workspace area="admin" section={section} account={account} adminTickets={tickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticket={ticket} replies={replies} replyError={ticketError} replySent={Astro.url.searchParams.has('updated')} commerce={commerce} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} accountSessions={accountSessions} loginHistory={loginHistory} actionError={Astro.url.searchParams.has('error')} emailStatus={Astro.url.searchParams.get('email') ?? ''} smtpSettings={smtpSettings} smtpSaved={smtpSaved} smtpVerify={smtpVerify} smtpLatency={smtpLatency} smtpErr={smtpErr} emailTo={emailTo} emailErr={emailErr} connectionConfigured={connectionConfigured} connectionTest={connectionTest} proxmoxPanelSettings={proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={infraCluster} infraProvisioned={infraProvisioned} infraError={infraError} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} adminAccounts={adminAccounts} customerRole={customerRole} customerQuery={customerQuery} customerError={customerError} coupons={coupons} couponError={couponError} auditLogs={auditLogs} auditQuery={auditQuery} analyticsSeries={analyticsSeries} ovhSettings={ovhSettings} ovhCatalog={ovhCatalog} ovhConnectionTest={ovhConnectionTest} ovhSyncReport={ovhSyncReport} ovhActionMessage={ovhActionMessage} ovhActionError={ovhActionError} financialReport={financialReport} analytics30={analytics30} automationSettings={automationSettings} adminSchedules={adminSchedules} systemHealth={systemHealth} automationMessage={automationMessage} automationError={automationError} abuseReports={abuseReports} abuseStatus={abuseStatus} queueFlash={queueFlash} queueError={queueError} staffRoles={staffRoles} staffMembers={staffMembers} serviceDomains={serviceDomains} systemUpdates={systemUpdates} modularUiConfig={modularUiConfig} updateFlash={updateFlash} updateError={updateError} updateBuildOutput={updateBuildOutput} envEntries={envEntries} envError={envError} />

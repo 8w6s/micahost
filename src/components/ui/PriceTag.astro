@@ -1,0 +1,16 @@
+---
+import '../../styles/ui-components.css';
+import { formatVnd } from '../../lib/ui';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Props {
+  amount: number;
+  period?: string;
+}
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const pt = getMessages(lang).ui.priceTag;
+const { amount, period = pt.defaultPeriod } = Astro.props;
+---
+
+<span class="mica-ui-price"><strong>{formatVnd(amount)}</strong><small>/{period}</small></span>

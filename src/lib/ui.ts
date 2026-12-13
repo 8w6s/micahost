@@ -1,0 +1,137 @@
+export type UiTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+
+export type IconName =
+  | 'arrow-right'
+  | 'arrow-left'
+  | 'close'
+  | 'plus'
+  | 'menu'
+  | 'box'
+  | 'server'
+  | 'console'
+  | 'dashboard'
+  | 'order'
+  | 'invoice'
+  | 'shop'
+  | 'support'
+  | 'catalog'
+  | 'settings'
+  | 'infrastructure'
+  | 'hardware'
+  | 'network'
+  | 'snapshot'
+  | 'backup'
+  | 'activity'
+  | 'play'
+  | 'refresh'
+  | 'pause'
+  | 'terminate'
+  | 'info'
+  | 'check'
+  | 'chart'
+  | 'user'
+  | 'folder'
+  | 'calendar'
+  | 'copy'
+  | 'key'
+  | 'database'
+  | 'code'
+  | 'image'
+  | 'file'
+  | 'text'
+  | 'archive-file'
+  | 'upload'
+  | 'search'
+  | 'download'
+  | 'shield'
+  | 'lock'
+  | 'unlock'
+  | 'cpu'
+  | 'ram'
+  | 'disk'
+  | 'globe'
+  | 'location'
+  | 'wallet'
+  | 'qr'
+  | 'bank'
+  | 'bell'
+  | 'mail'
+  | 'edit'
+  | 'trash'
+  | 'filter'
+  | 'eye'
+  | 'eye-off'
+  | 'external'
+  | 'gamepad'
+  | 'rocket'
+  | 'bot'
+  | 'warning'
+  | 'error'
+  | 'crypto'
+  | 'paypal'
+  | 'card'
+  | 'print'
+  | 'docker'
+  | 'cloud'
+  | 'bolt'
+  | 'clock'
+  | 'sliders'
+  | 'layers'
+  | 'power'
+  | 'restart'
+  | 'check-double'
+  | 'eye'
+  | 'eye-off'
+  | 'coupon'
+  | 'wallet-plus'
+  | 'trend-up'
+  | 'shield-check'
+  | 'terminal'
+  | 'os-linux'
+  | 'renew'
+  | 'coins'
+  | 'upgrade'
+  | 'refund'
+  | 'export'
+  | 'pulse'
+  | 'compare'
+  | 'devices'
+  | 'ban'
+  | 'user-ban'
+  | 'users'
+  | 'user-cog'
+  | 'cloud-sync'
+  | 'analytics'
+  | 'automation'
+  | 'audit'
+  | 'logout';
+
+export function cx(...classes: Array<string | false | null | undefined>) {
+  return classes.filter(Boolean).join(' ');
+}
+
+export function formatVnd(amount: number) {
+  if (!Number.isFinite(amount)) return '—';
+  return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(amount) + ' ₫';
+}
+
+export function formatCustomerId(id: number): string {
+  return `#MC${String(Math.max(0, Math.trunc(id))).padStart(6, '0')}`;
+}
+
+export function formatBytes(value?: number, locale = 'vi-VN') {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  const unit = value === 0 ? 0 : Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+  const amount = value / 1024 ** unit;
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: unit === 0 ? 0 : 1 }).format(amount) + ' ' + units[unit];
+}
+
+export function clampPercent(value: number, max = 100) {
+  if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0) return 0;
+  return Math.min(100, Math.max(0, (value / max) * 100));
+}
+
+export function formatPercent(value: number, max = 100) {
+  return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 }).format(clampPercent(value, max)) + '%';
+}

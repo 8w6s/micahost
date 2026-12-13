@@ -1,0 +1,29 @@
+---
+import Icon from './Icon.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+import type { SupportReply, SupportTicketRow } from '../../server/accounts';
+
+interface Props {
+  ticket: SupportTicketRow;
+  replies: SupportReply[];
+  admin?: boolean;
+  error?: string;
+}
+const { ticket, replies, admin = false, error = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).ticketThread;
+const path = admin ? `/admin/support/${ticket.id}/` : `/customer/support/${ticket.id}/`;
+const date = (stamp: number) => new Date(stamp).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+const deptEnMap: Record<string, string> = { 'Dịch vụ': 'Services', 'Thanh toán': 'Billing', 'Kỹ thuật': 'Technical', 'Khác': 'General' };
+const deptLabel = (dept: string) => (lang === 'en' ? (deptEnMap[dept] ?? dept) : dept);
+---
+<section class="ws-card ticket-thread">
+  <div class="ws-card-head"><div><a class="ticket-back" href={admin ? '/admin/support/' : '/customer/support/'}><Icon name="arrow-right" /> {admin ? t.backAdmin : t.backCustomer}</a><h2>#{ticket.id} · {ticket.subject}</h2><p>{deptLabel(ticket.department)} · {admin ? ticket.email : t.yourRequest} · {date(ticket.created_at)}</p>{ticket.service_id && <a class="ticket-service-link" href={admin ? `/admin/services/?q=${encodeURIComponent(ticket.service_name ?? '')}` : `/customer/services/${ticket.service_id}/`}>{t.servicePrefix} {ticket.service_name} · {ticket.service_location}{ticket.service_ip && ` · ${ticket.service_ip}`}</a>}</div><span class:list={['ws-status', { 'ticket-open': ticket.status === 'open' }]}>{ticket.status === 'open' ? t.open : t.closed}</span></div>
+  {error && <p class="client-alert error" role="alert">{error}</p>}
+  <div class="ticket-messages">
+    <article class="ticket-message customer-message"><div class="ticket-message-head"><strong>{ticket.email}</strong><time>{date(ticket.created_at)}</time></div><p>{ticket.body}</p></article>
+    {replies.map((reply) => <article class:list={['ticket-message', reply.author_role === 'admin' ? 'staff-message' : 'customer-message']}><div class="ticket-message-head"><strong>{reply.author_role === 'admin' ? t.staffName : reply.email}</strong><time>{date(reply.created_at)}</time></div><p>{reply.body}</p></article>)}
+  </div>
+  {ticket.status === 'closed' && !admin ? <div class="client-alert ticket-closed-notice"><span>{t.closedNotice}</span><a class="ws-secondary" href={ticket.service_id ? `/customer/support/new/?service=${encodeURIComponent(ticket.service_id)}` : '/customer/support/new/'}>{t.newTicket} <Icon name="arrow-right" /></a></div> : <form class="ticket-reply-form" action={path} method="post"><label for="ticket-reply">{admin ? t.replyCustomerLabel : t.replySelfLabel}</label><textarea id="ticket-reply" name="body" rows="5" minlength="10" maxlength="5000" required placeholder={t.replyPlaceholder}></textarea><div class="ticket-reply-actions"><button class="ws-primary" type="submit" name="intent" value="reply">{t.sendReply} <Icon name="arrow-right" /></button>{admin && ticket.status !== 'closed' && <button class="ws-secondary" type="submit" name="intent" value="reply-close">{t.sendAndClose}</button>}</div></form>}
+  {admin && <form class="ticket-status-form" action={path} method="post"><label for="ticket-status">{t.statusLabel}</label><select id="ticket-status" name="status"><option value="open" selected={ticket.status === 'open'}>{t.open}</option><option value="closed" selected={ticket.status === 'closed'}>{t.closed}</option></select><input type="hidden" name="intent" value="status" /><button class="ws-secondary" type="submit">{t.updateStatus}</button></form>}
+</section>

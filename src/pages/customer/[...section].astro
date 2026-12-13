@@ -1,0 +1,387 @@
+---
+import Workspace from '../../components/Workspace.astro';
+import { changePassword, createSupportTicket, dashboard, getSupportTicket, listAccountSessions, listLoginHistory, listSupportReplies, listSupportTickets, replyToSupportTicket, revokeOtherAccountSessions, revokeSingleAccountSession, updateAccountSelfProfile, type LoginHistoryRow } from '../../../server/accounts';
+import { addServiceDomain, cancelUnpaidOrder, createCustomOrder, createManualRenewalInvoice, createOrder, createPaymentQr, isCatalogProductOrderable, createPlanUpgradeInvoice, createWalletTopupInvoice, deleteCustomerSshKey, deleteServiceDomain, getCustomPlanPricing, getCustomerInvoice, getCustomerSpendingSeries, getPaymentSettings, listAccountWalletTransactions, listCatalogProducts, listCustomerInvoices, listCustomerOrders, listCustomerRecentActivity, listCustomerServices, listCustomerSshKeys, listEligibleUpgradePlans, listInvoicePaymentAttempts, listServiceDomains, payInvoiceWithBalance, paymentMemo, requestVpsOsReinstall, saveCustomerSshKey, setServiceAutoRenewal, submitGatewayPaymentReference, submitPaymentReference, type CustomPlanKind } from '../../../server/shop';
+import { CRYPTO_COINS, SUPPORTED_FIATS, buildCryptoQuote, computePaypalQuote, createSepayBankQr, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, sepayPaymentCode, type FiatCode } from '../../../server/payments';
+import { isCryptoDirectPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../../server/payment-readiness';
+import { currentSessionToken } from '../../lib/session';
+import { emailCustomer } from '../../../server/notifications';
+import { emailSupportTeam } from '../../../server/support-notifications';
+import { resolveLang } from '../../lib/i18n';
+
+export const prerender = false;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const isEn = lang === 'en';
+const account = Astro.locals.account;
+if (!account) return Astro.redirect('/login/', 303);
+if (!['customer', 'admin'].includes(account.role)) return Astro.redirect(dashboard(account.role), 303);
+const section = (() => {
+  const value = Astro.params.section ?? '';
+  if (value === 'support/new') return 'ho-tro-moi';
+  const [first, ...rest] = value.split('/');
+  const names = new Map([
+    ['services', 'dich-vu'],
+    ['domains', 'ten-mien'],
+    ['order', 'mua-server'],
+    ['orders', 'don-hang'],
+    ['invoices', 'hoa-don'],
+    ['wallet', 'vi-tien'],
+    ['support', 'ho-tro'],
+    ['account', 'tai-khoan'],
+  ]);
+  return [names.get(first) ?? first, ...rest].join('/');
+})();
+const serviceMatch = /^dich-vu\/([0-9a-f-]{36})$/i.exec(section);
+const detailMatch = /^ho-tro\/(\d+)$/.exec(section);
+const invoiceMatch = /^hoa-don\/([0-9a-f-]{36})$/i.exec(section);
+if (!['', 'dich-vu', 'ten-mien', 'mua-server', 'hoa-don', 'vi-tien', 'don-hang', 'ho-tro', 'ho-tro-moi', 'tai-khoan'].includes(section) && !serviceMatch && !detailMatch && !invoiceMatch) return new Response(isEn ? 'Page not found.' : 'Không tìm thấy trang.', { status: 404 });
+if (section === 'ten-mien' && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'add-domain') {
+      addServiceDomain({
+        accountId: account.id,
+        serviceId: String(form.get('service_id') ?? ''),
+        domain: String(form.get('domain') ?? ''),
+        targetPort: Number(form.get('target_port') ?? 80),
+      });
+      return Astro.redirect('/customer/domains/?saved=domain-added', 303);
+    }
+    if (intent === 'delete-domain') {
+      deleteServiceDomain({
+        id: String(form.get('id') ?? ''),
+        accountId: account.id,
+        isAdmin: false,
+      });
+      return Astro.redirect('/customer/domains/?saved=domain-deleted', 303);
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : (isEn ? 'Could not save domain.' : 'Không thể lưu tên miền.');
+    return Astro.redirect(`/customer/domains/?error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+const detailId = detailMatch ? Number(detailMatch[1]) : 0;
+const invoice = invoiceMatch ? getCustomerInvoice(invoiceMatch[1], account.id) : null;
+if (invoiceMatch && !invoice) return new Response(isEn ? 'Invoice not found.' : 'Không tìm thấy hóa đơn.', { status: 404 });
+if (serviceMatch && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'renew-now') {
+      const requestedMonths = Number(form.get('term_months') ?? 1);
+      const invoice = createManualRenewalInvoice(serviceMatch[1], account.id, Number.isFinite(requestedMonths) ? requestedMonths : 1);
+      if (invoice.created) void emailCustomer(account.id, `Đã tạo hóa đơn gia hạn ${invoice.number}`, `Hóa đơn gia hạn dịch vụ của bạn đã được tạo. Số tiền: ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫. Vui lòng thanh toán trước hạn hiển thị trong tài khoản.`, `/customer/invoices/${invoice.id}/`);
+      return Astro.redirect(`/customer/invoices/${invoice.id}/`, 303);
+    }
+    if (intent === 'upgrade-plan') {
+      const targetProductId = String(form.get('target_product_id') ?? '');
+      const upgradeInv = createPlanUpgradeInvoice(serviceMatch[1], account.id, targetProductId);
+      if (upgradeInv.created) {
+        void emailCustomer(
+          account.id,
+          `Hóa đơn nâng cấp gói ${upgradeInv.number}`,
+          `Hóa đơn nâng cấp cấu hình dịch vụ của bạn đã được tạo với số tiền chênh lệch ${new Intl.NumberFormat('vi-VN').format(upgradeInv.amount)} ₫.`,
+          `/customer/invoices/${upgradeInv.id}/`,
+        );
+      }
+      return Astro.redirect(`/customer/invoices/${upgradeInv.id}/`, 303);
+    }
+    if (intent === 'reinstall-os') {
+      const targetOs = String(form.get('target_os') ?? '');
+      const sshKey = String(form.get('ssh_public_key') ?? '');
+      await requestVpsOsReinstall(serviceMatch[1], account.id, targetOs, sshKey);
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?saved=reinstall`, 303);
+    }
+    setServiceAutoRenewal(serviceMatch[1], account.id, String(form.get('auto_renew')) === '1');
+    return Astro.redirect(`/customer/services/${serviceMatch[1]}/?renew=updated`, 303);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (intent === 'reinstall-os') {
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=reinstall&detail=${encodeURIComponent(message || (isEn ? 'Could not reinstall OS.' : 'Không thể cài lại hệ điều hành.'))}`, 303);
+    }
+    if (intent === 'upgrade-plan') {
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=upgrade&detail=${encodeURIComponent(message || (isEn ? 'Could not create upgrade invoice.' : 'Không thể tạo hóa đơn nâng cấp.'))}`, 303);
+    }
+    const reason = message === 'payment pending' ? 'renewal-payment-pending' : message === 'checkout unavailable' ? 'payment-unavailable' : 'renewal';
+    return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=${reason}`, 303);
+  }
+}
+if (section === 'vi-tien' && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  if (intent === 'topup') {
+    try {
+      const rawAmount = Number(form.get('amount') ?? 0);
+      const topup = createWalletTopupInvoice(account.id, rawAmount);
+      void emailCustomer(account.id, `Đã tạo hóa đơn nạp Ví ${topup.number}`, `Hóa đơn nạp ${new Intl.NumberFormat('vi-VN').format(topup.amount)} ₫ vào Ví Micahost đã được tạo.`, `/customer/invoices/${topup.invoiceId}/`);
+      return Astro.redirect(`/customer/invoices/${topup.invoiceId}/`, 303);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : (isEn ? 'Invalid top-up amount.' : 'Số tiền nạp chưa hợp lệ.');
+      return Astro.redirect(`/customer/wallet/?error=${encodeURIComponent(msg)}`, 303);
+    }
+  }
+}
+if (section === 'mua-server' && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const productId = String(form.get('product_id') ?? '');
+  const term = String(form.get('term_months') ?? '1');
+  const location = String(form.get('location') ?? '');
+  const sshPublicKey = String(form.get('ssh_public_key') ?? '');
+  const couponCode = String(form.get('coupon_code') ?? '');
+  const selectedOs = String(form.get('selected_os') ?? '');
+  const payWithWallet = String(form.get('pay_with_wallet') ?? '') === '1';
+  const isCustomPlan = String(form.get('custom_plan') ?? '') === '1';
+  const customKindRaw = String(form.get('custom_kind') ?? 'vps');
+  const customKind: CustomPlanKind = customKindRaw === 'hosting' || customKindRaw === 'game' ? customKindRaw : 'vps';
+  try {
+    const order = isCustomPlan
+      ? createCustomOrder(
+          account.id,
+          customKind,
+          Number(form.get('custom_cpu') ?? 1),
+          Number(form.get('custom_ram') ?? 1),
+          Number(form.get('custom_disk') ?? 20),
+          location,
+          Number(term),
+          String(form.get('idempotency_key') ?? ''),
+          sshPublicKey,
+          couponCode,
+          selectedOs,
+          payWithWallet
+        )
+      : createOrder(account.id, productId, location, Number(term), String(form.get('idempotency_key') ?? ''), sshPublicKey, couponCode, selectedOs, payWithWallet);
+    if (sshPublicKey.trim() && String(form.get('save_ssh_key') ?? '') === '1') {
+      try {
+        saveCustomerSshKey(account.id, String(form.get('ssh_key_label') ?? ''), sshPublicKey);
+      } catch {}
+    }
+    if (payWithWallet) {
+      try {
+        const walletPayment = payInvoiceWithBalance(order.invoiceId, account.id);
+        return Astro.redirect(`/customer/invoices/${order.invoiceId}/${walletPayment.alreadyPaid ? '' : '?paid_balance=1'}`, 303);
+      } catch (walletErr) {
+        const walletMsg = walletErr instanceof Error ? walletErr.message : '';
+        if (walletMsg === 'insufficient balance') {
+          return Astro.redirect(`/customer/invoices/${order.invoiceId}/?error=insufficient-balance`, 303);
+        }
+        if (walletMsg === 'payment pending') {
+          return Astro.redirect(`/customer/invoices/${order.invoiceId}/?error=payment-pending`, 303);
+        }
+        return Astro.redirect(`/customer/invoices/${order.invoiceId}/?error=payment`, 303);
+      }
+    }
+    if (order.created) void emailCustomer(account.id, `Đã tạo hóa đơn ${order.number}`, `Đơn hàng của bạn đã được tạo. Tổng tiền: ${new Intl.NumberFormat('vi-VN').format(order.amount)} ₫. Hóa đơn cần được thanh toán trước hạn hiển thị trên trang chi tiết.`, `/customer/invoices/${order.invoiceId}/`);
+    return Astro.redirect(`/customer/invoices/${order.invoiceId}/`, 303);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    const reason = message === 'checkout unavailable'
+      ? 'payment-unavailable'
+      : message === 'game provisioning unavailable'
+        ? 'game-unavailable'
+        : message === 'insufficient balance'
+        ? 'wallet-balance'
+        : message.startsWith('location out of stock')
+        ? 'out-of-stock'
+        : message === 'invalid SSH public key'
+        ? 'ssh-key'
+        : message === 'idempotency conflict'
+          ? 'checkout-conflict'
+          : message.startsWith('invalid coupon')
+            ? 'coupon'
+            : 'unavailable';
+    const params = new URLSearchParams({ type: String(form.get('kind') ?? ''), plan: productId, term, location, error: reason });
+    return Astro.redirect(`/customer/order/?${params}`, 303);
+  }
+}
+if (section === 'tai-khoan' && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? 'password');
+  if (intent === 'update-profile') {
+    try {
+      updateAccountSelfProfile(account.id, String(form.get('full_name') ?? ''));
+      return Astro.redirect('/customer/account/?saved=profile', 303);
+    } catch {
+      return Astro.redirect('/customer/account/?error=profile', 303);
+    }
+  }
+  if (intent === 'add-ssh-key') {
+    try {
+      saveCustomerSshKey(account.id, String(form.get('ssh_label') ?? ''), String(form.get('ssh_public_key') ?? ''));
+      return Astro.redirect('/customer/account/?saved=ssh-key', 303);
+    } catch {
+      return Astro.redirect('/customer/account/?error=ssh-key', 303);
+    }
+  }
+  if (intent === 'delete-ssh-key') {
+    deleteCustomerSshKey(account.id, String(form.get('key_id') ?? ''));
+    return Astro.redirect('/customer/account/?saved=ssh-removed', 303);
+  }
+  if (intent === 'revoke-other-sessions') {
+    revokeOtherAccountSessions(account.id, currentSessionToken(Astro));
+    return Astro.redirect('/customer/account/?saved=sessions-revoked', 303);
+  }
+  if (intent === 'revoke-session') {
+    revokeSingleAccountSession(account.id, String(form.get('token_prefix') ?? ''), currentSessionToken(Astro));
+    return Astro.redirect('/customer/account/?saved=session-revoked', 303);
+  }
+  try {
+    const nextPassword = String(form.get('new_password') ?? '');
+    if (nextPassword !== String(form.get('confirm_password') ?? '')) throw new Error('password mismatch');
+    await changePassword(account.id, currentSessionToken(Astro), String(form.get('current_password') ?? ''), nextPassword);
+    return Astro.redirect('/customer/account/?saved=1', 303);
+  } catch {
+    return Astro.redirect('/customer/account/?error=password', 303);
+  }
+}
+if (invoice && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'cancel') {
+      cancelUnpaidOrder(invoice.id, account.id);
+      return Astro.redirect(`/customer/invoices/${invoice.id}/?cancelled=1`, 303);
+    }
+    if (intent === 'pay-balance') {
+      const walletPayment = payInvoiceWithBalance(invoice.id, account.id);
+      return Astro.redirect(`/customer/invoices/${invoice.id}/${walletPayment.alreadyPaid ? '' : '?paid_balance=1'}`, 303);
+    }
+    if (intent === 'crypto-txid') {
+      submitGatewayPaymentReference(invoice.id, account.id, String(form.get('reference') ?? ''), 'crypto', {
+        coin: String(form.get('coin_label') ?? ''),
+        coinId: String(form.get('coin_id') ?? ''),
+        network: String(form.get('network') ?? ''),
+        coinAmount: String(form.get('coin_amount') ?? ''),
+        fiat: String(form.get('fiat') ?? ''),
+        fiatFormatted: String(form.get('fiat_formatted') ?? ''),
+      });
+      void emailCustomer(account.id, `Đã nhận TXID Crypto ${invoice.number}`, `Micahost đã nhận mã giao dịch Crypto cho hóa đơn ${invoice.number} và đang xác minh trên blockchain.`, `/customer/invoices/${invoice.id}/`);
+      return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=pending`, 303);
+    }
+    submitPaymentReference(invoice.id, account.id, String(form.get('reference') ?? ''));
+    void emailCustomer(account.id, `Đã nhận thông tin thanh toán ${invoice.number}`, `Micahost đã nhận mã giao dịch bạn gửi cho hóa đơn ${invoice.number}. Admin sẽ đối chiếu tiền về trước khi xác nhận dịch vụ.`, `/customer/invoices/${invoice.id}/`);
+    return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=pending`, 303);
+  } catch (caught) {
+    const msg = caught instanceof Error ? caught.message : '';
+    const error = intent === 'cancel'
+      ? 'cancel'
+      : intent === 'pay-balance'
+        ? (msg === 'insufficient balance' ? 'insufficient-balance' : msg === 'payment pending' ? 'payment-pending' : 'payment')
+        : msg === 'duplicate payment reference'
+          ? 'duplicate-reference'
+          : 'payment';
+    return Astro.redirect(`/customer/invoices/${invoice.id}/?error=${error}`, 303);
+  }
+}
+const ticket = detailId ? getSupportTicket(detailId, account.id) : null;
+if (detailId && !ticket) return new Response(isEn ? 'Ticket not found.' : 'Không tìm thấy ticket.', { status: 404 });
+if (detailId && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  try {
+    replyToSupportTicket(detailId, account, String(form.get('body') ?? ''));
+    if (ticket) void emailSupportTeam(
+      `Khách hàng đã phản hồi ticket #${detailId}`,
+      `${ticket.email} đã gửi thêm phản hồi cho yêu cầu "${ticket.subject}".`,
+      `/admin/support/${detailId}/`,
+    );
+    return Astro.redirect(`/customer/support/${detailId}/?reply=1`, 303);
+  } catch {
+    return Astro.redirect(`/customer/support/${detailId}/?error=1`, 303);
+  }
+}
+if (section === 'ho-tro-moi' && Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  try {
+    const created = createSupportTicket(account.id, String(form.get('subject') ?? ''), String(form.get('department') ?? ''), String(form.get('body') ?? ''), String(form.get('service_id') ?? ''));
+    void emailCustomer(account.id, `Đã nhận yêu cầu hỗ trợ #${created.id}`, `Micahost đã nhận ticket của bạn. Đội ngũ hỗ trợ sẽ phản hồi trong khu vực khách hàng.`, `/customer/support/${created.id}/`);
+    void emailSupportTeam(
+      `Ticket mới #${created.id}`,
+      `${account.email} đã gửi yêu cầu hỗ trợ: ${created.subject}.`,
+      `/admin/support/${created.id}/`,
+    );
+    return Astro.redirect('/customer/support/?created=1', 303);
+  } catch {
+    return Astro.redirect('/customer/support/new/?error=1', 303);
+  }
+}
+const tickets = section === 'ho-tro' || section === '' ? listSupportTickets(account.id) : [];
+const ticketStatus = Astro.url.searchParams.get('status') ?? 'all';
+const ticketQuery = (Astro.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase('vi');
+const filteredTickets = tickets.filter((ticket) => (ticketStatus === 'all' || ticket.status === ticketStatus) && (!ticketQuery || `${ticket.subject} ${ticket.department} ${ticket.id} ${ticket.service_name ?? ''} ${ticket.service_ip ?? ''}`.toLocaleLowerCase('vi').includes(ticketQuery)));
+const ticketCreated = Astro.url.searchParams.has('created');
+const ticketError = Astro.url.searchParams.has('error');
+const replies = ticket ? listSupportReplies(ticket.id) : [];
+const replyError = ticketError ? (isEn ? 'Unable to send reply. The ticket may be closed or the message is invalid.' : 'Phản hồi chưa được gửi. Ticket có thể đã đóng hoặc nội dung chưa đúng.') : '';
+const allProducts = listCatalogProducts(true);
+const products = allProducts.filter(isCatalogProductOrderable);
+const gameUnavailable = allProducts.some((item) => item.panel_type === 'game') && !products.some((item) => item.panel_type === 'game');
+const customerInvoices = listCustomerInvoices(account.id);
+const paymentAttempts = invoice ? listInvoicePaymentAttempts(invoice.id, account.id) : [];
+const customerOrders = listCustomerOrders(account.id);
+const customerServices = listCustomerServices(account.id);
+const service = serviceMatch ? customerServices.find((item) => item.id === serviceMatch[1]) ?? null : null;
+if (serviceMatch && !service) return new Response(isEn ? 'Service not found.' : 'Không tìm thấy dịch vụ.', { status: 404 });
+const ticketServiceId = section === 'ho-tro-moi' ? Astro.url.searchParams.get('service') ?? '' : '';
+const ticketService = ticketServiceId ? customerServices.find((item) => item.id === ticketServiceId) ?? null : null;
+const currentPaymentSettings = getPaymentSettings();
+const currentSepaySettings = getSepaySettings();
+const hasSepaySnapshot = invoice?.payment_sepay_snapshot_version === 1 && invoice.payment_sepay_enabled === 1;
+const sepaySettings = hasSepaySnapshot && invoice ? {
+  ...currentSepaySettings,
+  enabled: invoice.payment_sepay_enabled === 1,
+  bank_code: invoice.payment_sepay_bank_code ?? '',
+  bank_name: invoice.payment_sepay_bank_name ?? '',
+  account_number: invoice.payment_sepay_account_number ?? '',
+  account_name: invoice.payment_sepay_account_name ?? '',
+  memo_prefix: invoice.payment_sepay_memo_prefix || 'MH',
+} : currentSepaySettings;
+const sepayMethodReady = isSepayPaymentReady(sepaySettings);
+const paymentSettings = invoice ? {
+  bank_name: invoice.payment_bank_name ?? currentPaymentSettings.bank_name,
+  bank_bin: invoice.payment_bank_bin ?? currentPaymentSettings.bank_bin,
+  account_number: invoice.payment_account_number ?? currentPaymentSettings.account_number,
+  account_name: invoice.payment_account_name ?? currentPaymentSettings.account_name,
+  note: invoice.payment_note ?? currentPaymentSettings.note,
+} : currentPaymentSettings;
+const paymentQr = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && !sepayMethodReady ? await createPaymentQr(invoice, paymentSettings) : null;
+const invoicePaymentMemo = invoice ? paymentMemo(invoice.number) : '';
+const cryptoSettings = getCryptoSettings();
+const paypalSettings = getPaypalSettings();
+const fxRates = getFxRates();
+const availableFiats = SUPPORTED_FIATS.filter((fiat) => fiat === 'VND' ? fxRates.USD > 0 : fxRates[fiat] > 0);
+const requestedFiatRaw = (Astro.url.searchParams.get('fiat') ?? cryptoSettings.default_fiat).toUpperCase();
+const selectedFiat: FiatCode = availableFiats.includes(requestedFiatRaw as FiatCode)
+  ? (requestedFiatRaw as FiatCode)
+  : availableFiats.includes(cryptoSettings.default_fiat)
+    ? cryptoSettings.default_fiat
+    : availableFiats[0] ?? cryptoSettings.default_fiat;
+const activeWallets = cryptoSettings.wallets.filter((w) => {
+  const symbol = CRYPTO_COINS.find((coin) => coin.id === w.coinId)?.symbol;
+  return w.enabled && w.address && symbol && (cryptoSettings.coin_usd_rates[symbol] ?? 0) > 0;
+});
+const requestedCoin = Astro.url.searchParams.get('coin') ?? activeWallets[0]?.coinId ?? 'usdt-trc20';
+const selectedCoin = activeWallets.some((w) => w.coinId === requestedCoin) ? requestedCoin : (activeWallets[0]?.coinId ?? 'usdt-trc20');
+const sepayCode = invoice ? sepayPaymentCode(invoice.number, sepaySettings.memo_prefix) : '';
+const sepayQr = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && sepayMethodReady
+  ? await createSepayBankQr(invoice, sepaySettings)
+  : null;
+const cryptoQuote = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && isCryptoDirectPaymentReady({ ...cryptoSettings, fx_rates: fxRates })
+  ? await buildCryptoQuote(invoice.amount, selectedCoin, selectedFiat)
+  : null;
+const paypalQuote = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates })
+  ? computePaypalQuote(invoice.amount, paypalSettings)
+  : null;
+const customerSshKeys = listCustomerSshKeys(account.id);
+const walletTransactions = section === 'vi-tien' || section === '' ? listAccountWalletTransactions(account.id, 40) : [];
+const spendingSeries = section === '' ? getCustomerSpendingSeries(account.id, 14) : [];
+const recentActivity = section === '' ? listCustomerRecentActivity(account.id, 8) : [];
+const upgradeOptions = service ? listEligibleUpgradePlans(service.id, account.id) : [];
+const accountSessions = section === 'tai-khoan' ? listAccountSessions(account.id, currentSessionToken(Astro)) : [];
+const loginHistory: LoginHistoryRow[] = section === 'tai-khoan' ? listLoginHistory(account.id, currentSessionToken(Astro), 25) : [];
+const walletError = section === 'vi-tien' ? (Astro.url.searchParams.get('error') ?? '') : '';
+const paidBalance = Astro.url.searchParams.has('paid_balance');
+const serviceErrorDetail = Astro.url.searchParams.get('detail') ?? '';
+const savedState = Astro.url.searchParams.get('saved') ?? '';
+const serviceDomains = section === 'ten-mien' ? listServiceDomains(account.id) : [];
+---
+<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} />

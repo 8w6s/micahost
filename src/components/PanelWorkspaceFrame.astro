@@ -1,0 +1,262 @@
+---
+import '../styles/global.css';
+import '../styles/workspace.css';
+import Icon from './Icon.astro';
+import DemoBanner from './ui/DemoBanner.astro';
+import LangToggle from './LangToggle.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+import type { IconName } from '../lib/ui';
+
+interface PanelNavItem {
+  label: string;
+  href: string;
+  icon: IconName;
+  group: string;
+  active?: boolean;
+}
+
+interface Props {
+  accountEmail: string;
+  accountRole?: 'customer' | 'admin';
+  preview?: boolean;
+  title: string;
+  breadcrumbLabel?: string;
+  breadcrumbHref?: string;
+  panelNav?: PanelNavItem[];
+  backHref?: string;
+  backLabel?: string;
+  serverMeta?: {
+    name: string;
+    ip?: string;
+    subtitle?: string;
+    badge?: string;
+    tone?: 'ok' | 'warn' | 'err';
+  };
+}
+
+const pLang = resolveLang(Astro.cookies, Astro.url);
+const pMsg = getMessages(pLang);
+const pf = pMsg.panel.frame;
+
+const {
+  accountEmail,
+  accountRole = 'customer',
+  preview = false,
+  title,
+  breadcrumbLabel = pf.defaultBreadcrumb,
+  breadcrumbHref = '/panel/',
+  panelNav,
+  backHref,
+  backLabel,
+  serverMeta,
+} = Astro.props;
+
+const admin = accountRole === 'admin';
+const base = preview ? '/services/' : admin ? '/admin/' : '/customer/';
+const hasPanelSidebar = Boolean(panelNav && panelNav.length > 0);
+const nav: PanelNavItem[] = hasPanelSidebar
+  ? panelNav!
+  : admin
+    ? [
+        { label: pf.navOverview, href: '/admin/', icon: 'dashboard', group: pf.groupOverview },
+        { label: pf.navPanel, href: '/panel/', icon: 'console', group: pf.groupOverview, active: true },
+        { label: pf.navProducts, href: '/admin/products/', icon: 'catalog', group: pf.groupStore },
+        { label: pf.navOrders, href: '/admin/orders/', icon: 'order', group: pf.groupStore },
+        { label: pf.navServices, href: '/admin/services/', icon: 'server', group: pf.groupOps },
+        { label: pf.navInfra, href: '/admin/infrastructure/', icon: 'infrastructure', group: pf.groupOps },
+        { label: pf.navInvoices, href: '/admin/invoices/', icon: 'invoice', group: pf.groupOps },
+        { label: pf.navSupport, href: '/admin/support/', icon: 'support', group: pf.groupSystem },
+        { label: pf.navSettings, href: '/admin/settings/', icon: 'settings', group: pf.groupSystem },
+      ]
+    : [
+        { label: pf.navOverview, href: '/customer/', icon: 'dashboard', group: pf.groupManage },
+        { label: pf.navMyServices, href: '/customer/services/', icon: 'server', group: pf.groupManage },
+        { label: pf.navPanel, href: '/panel/', icon: 'console', group: pf.groupManage, active: true },
+        { label: pf.navInvoices, href: '/customer/invoices/', icon: 'invoice', group: pf.groupManage },
+        { label: pf.navWallet, href: '/customer/wallet/', icon: 'wallet', group: pf.groupManage },
+        { label: pf.navBuyServer, href: '/customer/order/', icon: 'shop', group: pf.groupBuy },
+        { label: pf.navBuyVps, href: '/customer/order/?type=vps', icon: 'cloud', group: pf.groupBuy },
+        { label: pf.navAccount, href: '/customer/account/', icon: 'key', group: pf.groupGeneral },
+        { label: pf.navSupport, href: '/customer/support/', icon: 'support', group: pf.groupGeneral },
+      ];
+
+const dateLocale = pLang === 'en' ? 'en-US' : 'vi-VN';
+const initialClockLabel = new Intl.DateTimeFormat(dateLocale, {
+  weekday: 'long',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+  timeZone: 'Asia/Ho_Chi_Minh',
+}).format(new Date());
+
+const maskedEmail = (() => {
+  const [local = '', domain = ''] = accountEmail.split('@');
+  if (!domain) return accountEmail;
+  if (local.length <= 2) return `${local[0] ?? '*'}***@${domain}`;
+  return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+})();
+---
+<div class="workspace-shell">
+  <header class="ws-mobile-header">
+    <a class="ws-brand" href={preview ? '/' : '/customer/'}><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong></a>
+    <button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label={pf.openMenu}><span class="ws-menu-bars"></span></button>
+  </header>
+  <button class="ws-backdrop" type="button" aria-label={pf.closeMenu} hidden></button>
+  <aside class:list={['ws-sidebar', { 'is-panel-sidebar': hasPanelSidebar }]} id="workspace-sidebar">
+    <div class="ws-sidebar-top">
+      <a class="ws-brand ws-sidebar-brand" href={preview ? '/' : '/customer/'}><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{hasPanelSidebar ? 'PANEL' : admin ? 'ADMIN' : 'CLIENT'}</span></a>
+      <button type="button" class="ws-collapse-btn" data-toggle-sidebar aria-label={pf.toggleSidebarAria} title={pf.toggleSidebarTitle}>«</button>
+    </div>
+    {hasPanelSidebar ? (
+      <>
+        <a class="ws-store-link" href={backHref || '/panel/'}>
+          <span class="ws-store-icon"><Icon name="server" /></span>
+          <span>{backLabel || (pLang === 'en' ? 'All Servers' : 'Danh sách máy chủ')}</span>
+          <Icon name="arrow-right" />
+        </a>
+        {serverMeta && (
+          <div class="ws-panel-server-card">
+            <div class="ws-panel-server-head">
+              <strong>{serverMeta.name}</strong>
+              {serverMeta.badge && (
+                <span class:list={['ws-panel-server-badge', serverMeta.tone ? `is-${serverMeta.tone}` : '']}>
+                  <span class="ws-panel-server-dot" aria-hidden="true"></span>
+                  {serverMeta.badge}
+                </span>
+              )}
+            </div>
+            {serverMeta.ip && (
+              <div class="ws-panel-ip-row">
+                <span class="ws-panel-ip-blur mono" data-panel-ip-value>{serverMeta.ip}</span>
+                <button
+                  type="button"
+                  class="ws-email-toggle"
+                  data-panel-ip-toggle
+                  aria-pressed="false"
+                  aria-label={pLang === 'en' ? 'Show or hide IP address' : 'Hiện hoặc ẩn địa chỉ IP'}
+                  title={pLang === 'en' ? 'Show or hide IP' : 'Hiện / ẩn IP'}
+                >
+                  <Icon name="eye" />
+                </button>
+              </div>
+            )}
+            {serverMeta.subtitle && <small>{serverMeta.subtitle}</small>}
+          </div>
+        )}
+      </>
+    ) : (
+      admin && <a class="ws-store-link" href="/services/"><span class="ws-store-icon"><Icon name="box" /></span><span>{pf.viewStore}</span><Icon name="arrow-right" /></a>
+    )}
+    <nav aria-label={admin ? pf.navAdminAria : pf.navClientAria}>
+      {[...new Set(nav.map((item) => item.group))].map((group) => (
+        <div class="ws-nav-group">
+          <p class="ws-nav-label">{group}</p>
+          {nav.filter((item) => item.group === group).map((item) => (
+            <a class:list={['ws-nav-item', { active: Boolean(item.active) }]} href={item.href} aria-current={item.active ? 'page' : undefined}>
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+            </a>
+          ))}
+        </div>
+      ))}
+    </nav>
+    <div class="ws-sidebar-foot">
+      <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo.png" alt="" width="28" height="28" /></span>
+      <div class="ws-account">
+        <div class="ws-foot-name-row">
+          <strong>{preview ? pMsg.panel.vps.sampleBadge : admin ? pf.roleAdmin : pf.roleCustomer}</strong>
+        </div>
+        {!preview && <div class="ws-email-row">
+          <small title={accountEmail}>{maskedEmail || accountEmail}</small>
+        </div>}
+      </div>
+    </div>
+    {!preview && <form class="ws-signout" action="/api/auth/logout" method="post">
+      <button class="ws-secondary" type="submit"><Icon name="logout" /> {pMsg.common.signOut}</button>
+    </form>}
+  </aside>
+  <main class="ws-main" id="workspace-main">
+    <div class="ws-topline">
+      <nav class="ws-breadcrumb" aria-label="Breadcrumb">
+        <a href={base}>{preview ? pf.viewStore : admin ? pMsg.common.adminArea : pMsg.common.clientArea}</a>
+        <span class="ws-top-separator" aria-hidden="true">/</span>
+        <a href={breadcrumbHref}>{breadcrumbLabel}</a>
+        {title && (
+          <>
+            <span class="ws-top-separator" aria-hidden="true">/</span>
+            <span class="ws-top-current" aria-current="page">{title}</span>
+          </>
+        )}
+      </nav>
+      <div class="ws-top-right">
+        <LangToggle lang={pLang} />
+        {!preview && <a class="ws-secondary ws-top-home-btn" href={base}>
+          <Icon name="dashboard" />
+          <span>{admin ? (pLang === 'en' ? 'Admin Panel' : 'Trang quản trị') : (pLang === 'en' ? 'Dashboard' : 'Bảng điều khiển')}</span>
+        </a>}
+        <span class="ws-top-clock-wrap"><Icon name="clock" /><time class="ws-top-clock" data-live-clock data-locale={dateLocale}>{initialClockLabel}</time></span>
+      </div>
+    </div>
+    <slot />
+  </main>
+</div>
+
+<script>
+  const shell = document.querySelector('.workspace-shell');
+  const collapseBtn = document.querySelector<HTMLButtonElement>('[data-toggle-sidebar]');
+  const mobileBtn = document.querySelector<HTMLButtonElement>('.ws-menu');
+  const backdrop = document.querySelector<HTMLButtonElement>('.ws-backdrop');
+  const clockEl = document.querySelector<HTMLElement>('[data-live-clock]');
+
+  collapseBtn?.addEventListener('click', () => {
+    shell?.classList.toggle('is-collapsed');
+  });
+  const sidebar = document.querySelector<HTMLElement>('#workspace-sidebar');
+  const openMenuLabel = mobileBtn?.getAttribute('aria-label') || 'Open menu';
+  const closeMenuLabel = backdrop?.getAttribute('aria-label') || 'Close menu';
+  const toggleMobile = (open: boolean) => {
+    sidebar?.classList.toggle('is-open', open);
+    mobileBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    mobileBtn?.setAttribute('aria-label', open ? closeMenuLabel : openMenuLabel);
+    if (backdrop) backdrop.hidden = !open;
+  };
+  mobileBtn?.addEventListener('click', () => toggleMobile(!sidebar?.classList.contains('is-open')));
+  backdrop?.addEventListener('click', () => toggleMobile(false));
+  window.matchMedia('(min-width: 801px)').addEventListener('change', (event) => {
+    if (event.matches && mobileBtn?.getAttribute('aria-expanded') === 'true') toggleMobile(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && mobileBtn?.getAttribute('aria-expanded') === 'true') {
+      toggleMobile(false);
+      mobileBtn?.focus();
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-panel-ip-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const valueEl = btn.closest('.ws-panel-ip-row')?.querySelector('[data-panel-ip-value]');
+      if (!valueEl) return;
+      const revealed = valueEl.classList.toggle('is-revealed');
+      btn.setAttribute('aria-pressed', revealed ? 'true' : 'false');
+    });
+  });
+
+  if (clockEl) {
+    const fmt = new Intl.DateTimeFormat(clockEl.dataset.locale || 'vi-VN', {
+      weekday: 'long',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      timeZone: 'Asia/Ho_Chi_Minh',
+    });
+    setInterval(() => { clockEl.textContent = fmt.format(new Date()); }, 1000);
+  }
+</script>

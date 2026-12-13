@@ -1,0 +1,47 @@
+---
+import Icon from '../Icon.astro';
+import { formatGameFileModified, formatGameFileSize, getGameFileDemoContent, getGameFileDemoEntries } from '../../lib/game-file-preview';
+import { getFileVisual } from '../../lib/file-visuals';
+import { getMessages, resolveLang, type Lang } from '../../lib/i18n';
+
+interface Props {
+  lang?: Lang;
+}
+
+const lang = Astro.props.lang ?? resolveLang(Astro.cookies, Astro.url);
+const g = getMessages(lang).panel.game;
+const files = [...getGameFileDemoEntries('/')].sort((a, b) => Number(Boolean(b.directory)) - Number(Boolean(a.directory)) || a.name.localeCompare(b.name));
+---
+
+{files.map((file) => {
+  const visual = getFileVisual(file.name, Boolean(file.directory), file.mime);
+  const path = `/${file.name}`;
+  const hasContent = getGameFileDemoContent(path) !== null;
+  const locale = lang === 'en' ? 'en-US' : 'vi-VN';
+  const modified = formatGameFileModified(file.modified, locale);
+  const size = formatGameFileSize(file.size, locale);
+  const canOpen = Boolean(file.directory) || hasContent;
+  const openAttrs = {
+    'data-demo-interactive': 'true',
+    'data-demo-open': 'true',
+    'data-demo-name': file.name,
+    'data-demo-directory': file.directory ? 'true' : 'false',
+    'aria-label': file.directory ? `${g.jsDemoOpenFolderAria} ${file.name}` : hasContent ? `${g.jsDemoOpenFileAria} ${file.name}` : `${g.jsDemoNoPreviewAria} ${file.name}`,
+  };
+
+  return (
+    <tr class="game-file-preview-row">
+      <td>
+        <div class="game-file-name-cell">
+          <span class="game-file-icon" data-kind={visual.icon} style={`color: ${visual.color}`}>
+            <Icon name={visual.icon} size={18} />
+          </span>
+          <button class="game-file-open" type="button" {...openAttrs} disabled={!canOpen} title={canOpen ? (file.directory ? g.jsDemoOpenFolderTitle : g.jsDemoOpenFileTitle) : `${g.jsDemoNoPreviewAria} ${file.name}`}>{file.name}</button>
+          <span class="game-file-mobile-meta">{file.directory ? `${g.jsFolderWord} · ${modified}` : `${size} · ${modified}`}</span>
+        </div>
+      </td>
+      <td>{size}</td>
+      <td><time>{modified}</time></td>
+    </tr>
+  );
+})}

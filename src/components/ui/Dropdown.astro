@@ -1,0 +1,34 @@
+---
+import '../../styles/ui-components.css';
+import Icon from '../Icon.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Item {
+  label: string;
+  href?: string;
+}
+
+interface Props {
+  label: string;
+  items: Item[];
+}
+
+const { label, items } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const d = getMessages(lang).ui.dropdown;
+---
+
+<details class="mica-ui-dropdown">
+  <summary>{label}<Icon name="arrow-right" /></summary>
+  <div class="mica-ui-dropdown-menu">
+    {items.map((item) => item.href
+      ? <a href={item.href}>{item.label}</a>
+      : <button type="button" data-ui-toast={`${d.demoActionPrefix} ${item.label}`}>{item.label}</button>)}
+  </div>
+</details>
+
+<script>
+  import { bindUiInteractions } from '../../lib/ui-client';
+
+  bindUiInteractions();
+</script>

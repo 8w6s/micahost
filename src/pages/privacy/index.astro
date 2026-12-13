@@ -1,0 +1,45 @@
+---
+import LegalPage, { type LegalSection } from '../../components/LegalPage.astro';
+import { resolveLang } from '../../lib/i18n';
+
+export const prerender = false;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const en = lang === 'en';
+
+const sections: LegalSection[] = en ? [
+  {
+    title: '1. Data We Collect',
+    paragraphs: ['We collect only the information needed to provision services, verify payments, and send billing or support notices: email address, display name, order/invoice records, and SSH public keys you upload.'],
+  },
+  {
+    title: '2. Security & Encryption',
+    paragraphs: ['Passwords are hashed securely, session cookies are HTTP-only, and infrastructure API keys remain strictly on the server.'],
+  },
+  {
+    title: '3. Third-Party Sharing',
+    paragraphs: ['Micahost does not sell customer data. Payment references and infrastructure identifiers are shared only with configured payment gateways (e.g., SePay) or hosting nodes strictly to fulfill your order.'],
+  },
+] : [
+  {
+    title: '1. Dữ liệu thu thập',
+    paragraphs: ['Micahost chỉ thu thập thông tin tối thiểu để cấp phát dịch vụ, đối soát thanh toán và hỗ trợ kỹ thuật: email, tên hiển thị, lịch sử hóa đơn/đơn hàng và khóa SSH công khai bạn tự tải lên.'],
+  },
+  {
+    title: '2. Bảo mật thông tin',
+    paragraphs: ['Mật khẩu được băm bảo mật một chiều, phiên đăng nhập sử dụng cookie HTTP-only và toàn bộ khóa kết nối hạ tầng được giữ kín trên máy chủ.'],
+  },
+  {
+    title: '3. Chia sẻ với bên thứ ba',
+    paragraphs: ['Micahost không bán dữ liệu khách hàng. Dữ liệu giao dịch chỉ được đối soát với cổng thanh toán đã cấu hình (như SePay) và node máy chủ nhằm hoàn tất đơn hàng của bạn.'],
+  },
+];
+---
+<LegalPage
+  title={en ? 'Privacy Policy — Micahost' : 'Chính sách bảo mật — Micahost'}
+  description={en ? 'How Micahost collects, stores, and protects customer data.' : 'Cách Micahost thu thập, lưu trữ và bảo vệ dữ liệu khách hàng.'}
+  eyebrow={en ? 'Privacy' : 'Quyền riêng tư'}
+  heading={en ? 'Privacy Policy' : 'Chính sách bảo mật'}
+  updated={en ? 'Last updated: December 2026' : 'Cập nhật gần nhất: Tháng 12/2026'}
+  lead={en ? 'We keep data collection minimal and protect billing and account records by default.' : 'Micahost thu thập tối thiểu dữ liệu cần thiết và bảo vệ thông tin tài khoản theo mặc định.'}
+  sections={sections}
+/>

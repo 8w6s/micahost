@@ -1,0 +1,32 @@
+---
+import '../../styles/ui-components.css';
+import Icon from '../Icon.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+
+interface Props {
+  label: string;
+  value: string;
+  note?: string;
+}
+
+const { label, value, note } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const c = getMessages(lang).ui.copyValue;
+---
+
+<div class="mica-ui-copy-value">
+  <div>
+    <span>{label}</span>
+    <code>{value}</code>
+    {note && <small>{note}</small>}
+  </div>
+  <button type="button" data-ui-copy={value} aria-label={`${c.copyPrefix} ${label}`} title={`${c.copyPrefix} ${label}`}>
+    <Icon name="copy" />
+  </button>
+</div>
+
+<script>
+  import { bindUiInteractions } from '../../lib/ui-client';
+
+  bindUiInteractions();
+</script>

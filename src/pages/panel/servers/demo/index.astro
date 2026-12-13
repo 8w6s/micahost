@@ -1,0 +1,127 @@
+---
+import ServerControlPanel from '../../../../components/ServerControlPanel.astro';
+import { getMessages, resolveLang } from '../../../../lib/i18n';
+import type { ProxmoxBackup, ProxmoxRrdPoint, ProxmoxSnapshot, ProxmoxTask, ProxmoxVmConfig, ProxmoxVmStatus } from '../../../../../server/proxmox';
+import type { ServerSchedule, ServiceEvent, ShopService } from '../../../../../server/shop';
+
+export const prerender = false;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const pDemo = getMessages(lang).panel.demo;
+
+const now = Date.now();
+const service: ShopService = {
+  id: 'demo',
+  order_id: 'demo-order',
+  account_id: 0,
+  product_name: pDemo.vpsProductName,
+  kind: 'vps',
+  panel_type: 'vps',
+  location: 'Tokyo, JP',
+  cpu: '4 vCPU',
+  ram: '8 GB RAM',
+  disk: '100 GB NVMe',
+  status: 'active',
+  hostname: null,
+  ip_address: null,
+  management_url: null,
+  ssh_username: 'root',
+  ssh_port: 22,
+  proxmox_node: 'demo-node',
+  proxmox_vmid: 108,
+  ssh_public_key: null,
+  display_name: 'lab-vps-01',
+  created_at: now - 18 * 86400000,
+  activated_at: now - 17 * 86400000,
+  expires_at: now + 13 * 86400000,
+  auto_renew: 0,
+  is_demo: 1,
+};
+
+const proxmoxStatus: ProxmoxVmStatus = {
+  status: 'running',
+  cpu: 0.18,
+  mem: 3_221_225_472,
+  maxmem: 8_589_934_592,
+  disk: 31_457_280_000,
+  maxdisk: 107_374_182_400,
+  uptime: 468_000,
+  netin: 842_002_944,
+  netout: 1_309_952_000,
+};
+
+const vmConfig: ProxmoxVmConfig = {
+  cores: 4,
+  sockets: 1,
+  memory: 8192,
+  boot: 'order=scsi0;ide2;net0',
+  onboot: true,
+  ostype: 'l26',
+  ciuser: 'root',
+  ipconfig0: 'ip=dhcp',
+  net0: 'virtio=02:00:00:00:00:01,bridge=vmbr0,firewall=1',
+};
+
+const rrdPoints: ProxmoxRrdPoint[] = Array.from({ length: 18 }, (_, index) => ({
+  time: Math.floor(now / 1000) - (17 - index) * 200,
+  cpu: 0.08 + ((index * 13) % 22) / 100,
+  mem: 2_800_000_000 + ((index * 97_000_000) % 800_000_000),
+  maxmem: 8_589_934_592,
+  netin: 12_000_000 + ((index * 3_100_000) % 30_000_000),
+  netout: 8_000_000 + ((index * 2_300_000) % 22_000_000),
+  diskread: 500_000 + ((index * 17_000) % 300_000),
+  diskwrite: 300_000 + ((index * 13_000) % 200_000),
+}));
+
+const snapshots: ProxmoxSnapshot[] = [
+  { name: 'before-update', description: pDemo.snapDesc, snaptime: Math.floor(now / 1000) - 86400 },
+];
+const backups: ProxmoxBackup[] = [
+  { volid: 'local:backup/vzdump-qemu-108-demo.vma.zst', storage: 'local', size: 1_610_612_736, ctime: Math.floor(now / 1000) - 43200, format: 'vma.zst', notes: pDemo.sampleData },
+];
+const proxmoxTasks: ProxmoxTask[] = [
+  { upid: 'UPID:demo-node:0:0:0:vzdump:108:demo@pve:', node: 'demo-node', type: 'vzdump', status: 'OK', user: 'demo@pve', starttime: Math.floor(now / 1000) - 43200 },
+];
+const serviceEvents: ServiceEvent[] = [
+  { id: 1, service_id: service.id, event_type: 'created', from_status: null, to_status: 'active', note: pDemo.eventCreatedNote, created_at: now - 17 * 86400000, actor_role: 'admin' },
+];
+const schedules: ServerSchedule[] = [
+  { id: 'demo-schedule', service_id: service.id, account_id: service.account_id, name: pDemo.nightlyBackupName, action: 'backup', frequency: 'daily', weekday: null, run_hour: 3, run_minute: 0, enabled: 1, last_run_at: now - 43200000, last_status: pDemo.sampleData, created_at: now - 7 * 86400000 },
+];
+const requestedTab = Astro.url.searchParams.get('tab') ?? 'overview';
+const timeframeParam = Astro.url.searchParams.get('timeframe');
+const timeframe = timeframeParam === 'day' || timeframeParam === 'week' ? timeframeParam : 'hour';
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/png" href="/micahost-logo.png" />
+    <title>{pDemo.vpsPageTitle}</title>
+  </head>
+  <body class="server-panel-body">
+    <ServerControlPanel
+      service={service}
+      servers={[service]}
+      accountEmail={pDemo.previewLabel}
+      accountRole="customer"
+      preview={true}
+      isExpired={false}
+      tab={requestedTab}
+      timeframe={timeframe}
+      proxmoxReady={true}
+      proxmoxStatus={proxmoxStatus}
+      vmConfig={vmConfig}
+      rrdPoints={rrdPoints}
+      snapshots={snapshots}
+      backups={backups}
+      backupStorages={['local']}
+      proxmoxTasks={proxmoxTasks}
+      serviceEvents={serviceEvents}
+      schedules={schedules}
+    />
+  </body>
+</html>
