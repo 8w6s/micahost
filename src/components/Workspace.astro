@@ -177,6 +177,7 @@ const adminServiceTone = (item: ShopService) => item.is_demo === 1 ? '' : item.s
 const adminInvoiceLabel = (item: InvoiceRow) => item.refunded_at ? aw.invRefunded : item.status === 'paid' ? aw.invPaid : item.status === 'cancelled' ? aw.invCancelled : item.payment_status === 'rejected' ? aw.invRejected : item.payment_status === 'pending' ? aw.invPending : item.due_at < Date.now() ? aw.invOverdue : aw.invUnpaid;
 const adminInvoiceTone = (item: InvoiceRow) => item.is_demo || item.refunded_at ? '' : item.status === 'paid' ? 'is-ok' : item.status === 'unpaid' && item.payment_status === 'rejected' ? 'is-err' : item.status === 'unpaid' ? 'is-warn' : '';
 const adminOrderTone = (status: string, isDemo = false) => isDemo ? '' : status === 'pending_payment' ? 'is-warn' : status === 'failed' ? 'is-err' : (status === 'active' || status === 'paid') ? 'is-ok' : '';
+const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' : 'default';
 ---
 <!doctype html>
 <html lang={wsLang}>
@@ -192,7 +193,7 @@ const adminOrderTone = (status: string, isDemo = false) => isDemo ? '' : status 
 </head>
 <body class="workspace-body" data-lang={wsLang} data-copied={wt.copied} data-copied-short={wt.copiedShort} data-copy-failed={wt.copyFailed} data-open-menu={wt.openMenu} data-close-menu={wt.closeMenu} data-email-hidden={wt.emailHiddenTitle} data-collapse-sidebar={wt.collapseSidebarTitle} data-expand-sidebar={wt.expandSidebarTitle} data-confirm-title={wt.confirmTitle} data-confirm-continue={wt.confirmContinue}>
   <a class="skip-link" href="#workspace-main">{wt.skipToContent}</a>
-  <div class="workspace-shell">
+  <div class="workspace-shell" data-ui-mode={uiMode}>
     <header class="ws-mobile-header"><a class="ws-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong></a><button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label={wt.openMenu}><span class="ws-menu-bars"></span></button></header>
     <button class="ws-backdrop" type="button" aria-label={wt.closeMenu} hidden></button>
     <aside class="ws-sidebar" id="workspace-sidebar" data-active-section={section} data-active-badge={String(nav.reduce((count, item) => item.section === section && 'badge' in item ? item.badge : count, 0))}>
@@ -204,32 +205,45 @@ const adminOrderTone = (status: string, isDemo = false) => isDemo ? '' : status 
       {admin && <a class="ws-store-link ws-store-link-sub" href="/customer/services/"><span class="ws-store-icon"><Icon name="server" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span><Icon name="arrow-right" /></a>}
       {!admin && account.role === 'admin' && <a class="ws-store-link" href="/admin/"><span class="ws-store-icon"><Icon name="dashboard" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wsLang === 'en' ? 'Admin Panel' : 'Trang quản trị'}</span><Icon name="arrow-right" /></a>}
       <nav aria-label={admin ? wt.adminNavAria : wt.customerNavAria}>
-        {[...new Set(nav.map((item) => item.group))].map((group) =>
-          <div class="ws-nav-group">
-            <p class="ws-nav-label">{group}</p>
-            {nav.filter((item) => item.group === group).map((item) => {
-              const reqSettingsTab = Astro.url.searchParams.get('tab');
-              const activeSettingsTab = reqSettingsTab === 'mail' || reqSettingsTab === 'security' || reqSettingsTab === 'payment'
-                ? reqSettingsTab
-                : (smtpSaved || smtpVerify || smtpErr || emailStatus || emailErr)
-                  ? 'mail'
-                  : Astro.url.searchParams.get('saved') === 'security'
-                    ? 'security'
-                    : 'payment';
-              const active =
-                item.section === 'mua-server-vps'
-                  ? false
-                  : item.section === 'mua-server'
-                    ? section === 'mua-server'
-                    : item.section === 'cai-dat-mail'
-                      ? section === 'cai-dat' && activeSettingsTab === 'mail'
-                      : item.section === 'cai-dat'
-                        ? section === 'cai-dat' && activeSettingsTab !== 'mail'
-                        : item.section === section || (item.section === 'ho-tro' && section.startsWith('ho-tro/')) || (item.section === 'hoa-don' && section.startsWith('hoa-don/')) || (!admin && item.section === 'dich-vu' && section.startsWith('dich-vu/'));
-              return <a class:list={['ws-nav-item', { active }]} href={`${base}${item.path}`} aria-current={active ? 'page' : undefined}><Icon name={item.icon} /><span>{item.label}</span>{admin && !active && 'badge' in item && Number(item.badge) > 0 && <span class="ws-nav-badge" data-nav-badge={item.section} data-badge-count={String(item.badge)}>{item.badge}</span>}</a>;
-            })}
-          </div>
-        )}
+        <span class="ws-nav-glider" aria-hidden="true"></span>
+        {[...new Set(nav.map((item) => item.group))].map((group) => {
+          const groupItems = nav.filter((item) => item.group === group);
+          const reqSettingsTab = Astro.url.searchParams.get('tab');
+          const activeSettingsTab = reqSettingsTab === 'mail' || reqSettingsTab === 'security' || reqSettingsTab === 'payment'
+            ? reqSettingsTab
+            : (smtpSaved || smtpVerify || smtpErr || emailStatus || emailErr)
+              ? 'mail'
+              : Astro.url.searchParams.get('saved') === 'security'
+                ? 'security'
+                : 'payment';
+          const isItemActive = (item: (typeof nav)[number]) =>
+            item.section === 'mua-server-vps'
+              ? false
+              : item.section === 'mua-server'
+                ? section === 'mua-server'
+                : item.section === 'cai-dat-mail'
+                  ? section === 'cai-dat' && activeSettingsTab === 'mail'
+                  : item.section === 'cai-dat'
+                    ? section === 'cai-dat' && activeSettingsTab !== 'mail'
+                    : item.section === section || (item.section === 'ho-tro' && section.startsWith('ho-tro/')) || (item.section === 'hoa-don' && section.startsWith('hoa-don/')) || (item.section === 'goi-dich-vu' && section.startsWith('goi-dich-vu/')) || (!admin && item.section === 'dich-vu' && section.startsWith('dich-vu/'));
+          const hasActive = groupItems.some(isItemActive);
+          return (
+            <div class:list={['ws-nav-group', { 'is-open': hasActive }]} data-nav-group={group} data-has-active={hasActive ? '1' : '0'}>
+              <p class="ws-nav-label">
+                <span>{group}</span>
+                <button type="button" class="ws-nav-group-toggle" data-nav-group-toggle aria-expanded={hasActive ? 'true' : 'false'} aria-label={group}>
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
+                </button>
+              </p>
+              <div class="ws-nav-group-items">
+                {groupItems.map((item) => {
+                  const active = isItemActive(item);
+                  return <a class:list={['ws-nav-item', { active }]} href={`${base}${item.path}`} aria-current={active ? 'page' : undefined}><Icon name={item.icon} /><span>{item.label}</span>{admin && !active && 'badge' in item && Number(item.badge) > 0 && <span class="ws-nav-badge" data-nav-badge={item.section} data-badge-count={String(item.badge)}>{item.badge}</span>}</a>;
+                })}
+              </div>
+            </div>
+          );
+        })}
       </nav>
       <div class="ws-sidebar-foot">
         <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo.png" alt="" width="28" height="28" /></span>
@@ -261,6 +275,18 @@ const adminOrderTone = (status: string, isDemo = false) => isDemo ? '' : status 
       <div class="ws-topline">
         <span>{admin ? wsMsg.common.adminArea.toUpperCase() : wsMsg.common.clientArea.toUpperCase()} <span class="ws-top-separator">/</span> {current.label}</span>
         <div class="ws-top-right">
+          {account.role === 'admin' && (
+            <button
+              type="button"
+              class:list={['ws-ui-mode-toggle', { 'is-beta': uiMode === 'beta' }]}
+              data-toggle-ui-mode
+              data-current-mode={uiMode}
+              title={uiMode === 'beta' ? (wsLang === 'en' ? 'Switch back to Default UI (Fallback)' : 'Quay về giao diện Mặc định (Fallback)') : (wsLang === 'en' ? 'Try Animate-UI Sidebar (Beta)' : 'Dùng thử giao diện Animate-UI (Beta)')}
+            >
+              <span class="ws-ui-dot" aria-hidden="true"></span>
+              <span>{uiMode === 'beta' ? 'UI: Beta' : (wsLang === 'en' ? 'UI: Default' : 'UI: Mặc định')}</span>
+            </button>
+          )}
           <LangToggle lang={wsLang} />
           {admin && <a class="ws-top-wallet ws-top-client-link" href="/customer/services/" title={wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}><Icon name="server" /><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span></a>}
           {!admin && account.role === 'admin' && <a class="ws-top-wallet ws-top-client-link" href="/admin/" title={wsLang === 'en' ? 'Admin Panel' : 'Trang quản trị'}><Icon name="dashboard" /><span>{wsLang === 'en' ? 'Admin Panel' : 'Quản trị'}</span></a>}
@@ -1012,6 +1038,222 @@ const adminOrderTone = (status: string, isDemo = false) => isDemo ? '' : status 
         if (e.key === 'Escape' && !userMenu.hidden) setUserMenu(false);
       });
     }
+
+    // Beta UI (Animate-UI style) toggle + fallback + gliding highlight + accordion + Ctrl+B
+    const initBetaUi = () => {
+      const uiModeBtn = document.querySelector<HTMLButtonElement>('[data-toggle-ui-mode]');
+      if (uiModeBtn && uiModeBtn.dataset.bound !== '1') {
+        uiModeBtn.dataset.bound = '1';
+        uiModeBtn.addEventListener('click', () => {
+          const current = uiModeBtn.getAttribute('data-current-mode') === 'beta' ? 'beta' : 'default';
+          const next = current === 'beta' ? 'default' : 'beta';
+          document.cookie = `micahost_ui_mode=${next}; path=/; max-age=31536000; SameSite=Lax`;
+          window.location.reload();
+        });
+      }
+
+      const shell = document.querySelector<HTMLElement>('.workspace-shell');
+      if (shell?.getAttribute('data-ui-mode') !== 'beta') return;
+
+      const navEl = shell.querySelector<HTMLElement>('.ws-sidebar nav');
+      const glider = navEl?.querySelector<HTMLElement>('.ws-nav-glider');
+      const moveGliderTo = (target: HTMLElement | null) => {
+        if (!navEl || !glider || !target || target.offsetParent === null) {
+          if (glider) glider.style.opacity = '0';
+          return;
+        }
+        const navRect = navEl.getBoundingClientRect();
+        const itemRect = target.getBoundingClientRect();
+        const top = itemRect.top - navRect.top + navEl.scrollTop;
+        const left = itemRect.left - navRect.left;
+        glider.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+        glider.style.width = `${Math.round(itemRect.width)}px`;
+        glider.style.height = `${Math.round(itemRect.height)}px`;
+        glider.style.opacity = '1';
+      };
+
+      const activeItem = navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null;
+      requestAnimationFrame(() => moveGliderTo(activeItem));
+
+      navEl?.querySelectorAll<HTMLElement>('.ws-nav-item').forEach((item) => {
+        if (item.dataset.gliderBound === '1') return;
+        item.dataset.gliderBound = '1';
+        item.addEventListener('mouseenter', () => moveGliderTo(item));
+      });
+      if (navEl && navEl.dataset.gliderLeaveBound !== '1') {
+        navEl.dataset.gliderLeaveBound = '1';
+        navEl.addEventListener('mouseleave', () => moveGliderTo(navEl.querySelector<HTMLElement>('.ws-nav-item.active')));
+      }
+
+      const storageKey = 'micahost_beta_groups';
+      let savedGroups: Record<string, boolean> = {};
+      try {
+        savedGroups = JSON.parse(localStorage.getItem(storageKey) || '{}') || {};
+      } catch {
+        savedGroups = {};
+      }
+      shell.querySelectorAll<HTMLElement>('[data-nav-group]').forEach((groupEl) => {
+        const name = groupEl.getAttribute('data-nav-group') || '';
+        const hasActive = groupEl.getAttribute('data-has-active') === '1';
+        const toggleBtn = groupEl.querySelector<HTMLButtonElement>('[data-nav-group-toggle]');
+        const isOpen = hasActive ? true : (typeof savedGroups[name] === 'boolean' ? savedGroups[name] : true);
+        groupEl.classList.toggle('is-open', isOpen);
+        toggleBtn?.setAttribute('aria-expanded', String(isOpen));
+
+        const labelEl = groupEl.querySelector<HTMLElement>('.ws-nav-label');
+        if (labelEl && labelEl.dataset.bound !== '1') {
+          labelEl.dataset.bound = '1';
+          labelEl.addEventListener('click', () => {
+            const next = !groupEl.classList.contains('is-open');
+            groupEl.classList.toggle('is-open', next);
+            toggleBtn?.setAttribute('aria-expanded', String(next));
+            savedGroups[name] = next;
+            try { localStorage.setItem(storageKey, JSON.stringify(savedGroups)); } catch {}
+            setTimeout(() => moveGliderTo(navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null), 240);
+          });
+        }
+      });
+    };
+
+    initBetaUi();
+    document.addEventListener('astro:page-load', initBetaUi);
+    if (!(window as unknown as { __micahostBetaShortcut?: boolean }).__micahostBetaShortcut) {
+      (window as unknown as { __micahostBetaShortcut?: boolean }).__micahostBetaShortcut = true;
+      document.addEventListener('keydown', (e) => {
+        const shell = document.querySelector<HTMLElement>('.workspace-shell');
+        if (shell?.getAttribute('data-ui-mode') === 'beta' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+          e.preventDefault();
+          document.querySelector<HTMLButtonElement>('[data-toggle-sidebar]')?.click();
+        }
+      });
+    }
   </script>
+  <style is:inline>
+    /* UI Mode toggle button (Admin) */
+    .ws-ui-mode-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: rgba(15, 23, 42, 0.55);
+      color: var(--muted, #94a3b8);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .ws-ui-mode-toggle:hover {
+      color: var(--text, #f8fafc);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    .ws-ui-mode-toggle .ws-ui-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #64748b;
+    }
+    .ws-ui-mode-toggle.is-beta {
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.4);
+    }
+    .ws-ui-mode-toggle.is-beta .ws-ui-dot {
+      background: #38bdf8;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
+    }
+
+    /* Default mode keeps group toggle hidden & flat layout intact */
+    .ws-nav-group-toggle {
+      display: none;
+    }
+
+    /* Beta Mode: Animate-UI Sidebar */
+    .workspace-shell[data-ui-mode="beta"] .ws-sidebar {
+      transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), padding 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-sidebar nav {
+      position: relative;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-glider {
+      display: block;
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      border-radius: 8px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      pointer-events: none;
+      opacity: 0;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), width 0.22s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
+      z-index: 0;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+      padding: 6px 10px;
+      border-radius: 7px;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-label:hover {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text, #f8fafc);
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-group-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: none;
+      border: 0;
+      color: inherit;
+      padding: 0;
+      cursor: pointer;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-group.is-open .ws-nav-group-toggle {
+      transform: rotate(90deg);
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-group-items {
+      display: grid;
+      gap: 2px;
+      margin-left: 14px;
+      padding-left: 10px;
+      border-left: 1px solid rgba(148, 163, 184, 0.16);
+      overflow: hidden;
+      max-height: 800px;
+      opacity: 1;
+      transition: max-height 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, margin-top 0.2s ease;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-group:not(.is-open) .ws-nav-group-items {
+      max-height: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-item {
+      position: relative;
+      z-index: 1;
+      background: transparent !important;
+      border-color: transparent !important;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-item.active {
+      color: #38bdf8;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-glider {
+      left: 6px;
+      right: 6px;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-group-items {
+      margin-left: 0;
+      padding-left: 0;
+      border-left: 0;
+    }
+  </style>
 </body>
 </html>
