@@ -2187,6 +2187,20 @@ html { scrollbar-gutter: stable; }
     flex: 1 1 auto;
     justify-content: center;
   }
+  .ws-item {
+    gap: 10px;
+  }
+  .ws-item-name {
+    min-width: 0;
+    flex: 1;
+  }
+  .ws-item-name strong,
+  .ws-item-name small {
+    overflow-wrap: anywhere;
+  }
+  .ws-item .ws-status {
+    flex-shrink: 0;
+  }
 }
 
 /* Mobile bottom thumb-zone navigation + Sticky header */
@@ -2305,12 +2319,34 @@ html { scrollbar-gutter: stable; }
     text-align: left;
     flex-shrink: 0;
   }
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Ngày đặt"],
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Order Date"],
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Thành tiền"],
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Total"] {
+    white-space: nowrap;
+  }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) td:last-child:not([data-label]) {
     padding-top: 8px;
     border-top: 1px solid var(--border);
   }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) td:last-child .ws-secondary,
   .ws-table:has(td[data-label]):not(.admin-ovh-table) td:last-child .ws-inline-actions {
+    width: 100%;
+    justify-content: center;
+  }
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td .ws-inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td .ws-inline-actions > a,
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td .ws-inline-actions > form {
+    flex: 1 1 auto;
+    display: flex;
+  }
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td .ws-inline-actions > a,
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td .ws-inline-actions button {
+    min-height: 38px !important;
     width: 100%;
     justify-content: center;
   }

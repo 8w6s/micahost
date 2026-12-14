@@ -565,6 +565,14 @@
   color: #b5bac1;
 }
 
+@media (max-width: 640px) {
+  .meta-icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+  }
+}
+
 .meta-icon-btn:hover,
 .meta-icon-btn.copied {
   background: #31343c;
