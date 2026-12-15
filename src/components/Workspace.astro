@@ -201,9 +201,26 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
         <a class="ws-brand ws-sidebar-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{admin ? 'ADMIN' : 'CLIENT'}</span></a>
         <button type="button" class="ws-collapse-btn" data-toggle-sidebar aria-label={wt.toggleSidebar} title={wt.collapseSidebarTitle}>«</button>
       </div>
-      {admin && <a class="ws-store-link" href="/services/"><span class="ws-store-icon"><Icon name="box" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wt.viewStore}</span><Icon name="arrow-right" /></a>}
-      {admin && <a class="ws-store-link ws-store-link-sub" href="/customer/services/"><span class="ws-store-icon"><Icon name="server" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span><Icon name="arrow-right" /></a>}
-      {!admin && account.role === 'admin' && <a class="ws-store-link" href="/admin/"><span class="ws-store-icon"><Icon name="dashboard" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wsLang === 'en' ? 'Admin Panel' : 'Trang quản trị'}</span><Icon name="arrow-right" /></a>}
+      {uiMode === 'beta' && (
+        <div class="ws-beta-switcher" data-ws-switcher>
+          <button type="button" class="ws-beta-switcher-btn" data-ws-switcher-btn aria-haspopup="menu" aria-expanded="false">
+            <span class="ws-beta-switcher-logo"><img src="/micahost-logo.png" alt="" width="20" height="20" /></span>
+            <span class="ws-beta-switcher-meta">
+              <strong>Micahost</strong>
+              <small>{admin ? (wsLang === 'en' ? 'Admin Workspace' : 'Quản trị hệ thống') : (wsLang === 'en' ? 'Client Portal' : 'Cổng khách hàng')}</small>
+            </span>
+            <svg class="ws-beta-chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3"/></svg>
+          </button>
+          <div class="ws-beta-switcher-menu" data-ws-switcher-menu role="menu" hidden>
+            {account.role === 'admin' && <a class:list={['ws-beta-switcher-item', { active: admin }]} href="/admin/" role="menuitem"><Icon name="dashboard" size={15} /><span>{wsLang === 'en' ? 'Admin Workspace' : 'Trang quản trị'}</span></a>}
+            <a class:list={['ws-beta-switcher-item', { active: !admin }]} href="/customer/services/" role="menuitem"><Icon name="server" size={15} /><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span></a>
+            <a class="ws-beta-switcher-item" href="/services/" role="menuitem"><Icon name="box" size={15} /><span>{wt.viewStore}</span></a>
+          </div>
+        </div>
+      )}
+      {uiMode !== 'beta' && admin && <a class="ws-store-link" href="/services/"><span class="ws-store-icon"><Icon name="box" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wt.viewStore}</span><Icon name="arrow-right" /></a>}
+      {uiMode !== 'beta' && admin && <a class="ws-store-link ws-store-link-sub" href="/customer/services/"><span class="ws-store-icon"><Icon name="server" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span><Icon name="arrow-right" /></a>}
+      {uiMode !== 'beta' && !admin && account.role === 'admin' && <a class="ws-store-link" href="/admin/"><span class="ws-store-icon"><Icon name="dashboard" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wsLang === 'en' ? 'Admin Panel' : 'Trang quản trị'}</span><Icon name="arrow-right" /></a>}
       <nav aria-label={admin ? wt.adminNavAria : wt.customerNavAria}>
         <span class="ws-nav-glider" aria-hidden="true"></span>
         {[...new Set(nav.map((item) => item.group))].map((group) => {
@@ -1084,6 +1101,25 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
       const shell = document.querySelector<HTMLElement>('.workspace-shell');
       if (shell?.getAttribute('data-ui-mode') !== 'beta') return;
 
+      const switcherBtn = shell.querySelector<HTMLButtonElement>('[data-ws-switcher-btn]');
+      const switcherMenu = shell.querySelector<HTMLElement>('[data-ws-switcher-menu]');
+      if (switcherBtn && switcherMenu && switcherBtn.dataset.bound !== '1') {
+        switcherBtn.dataset.bound = '1';
+        const setSwitcher = (open: boolean) => {
+          switcherMenu.hidden = !open;
+          switcherBtn.setAttribute('aria-expanded', String(open));
+        };
+        switcherBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          setSwitcher(switcherMenu.hidden);
+        });
+        document.addEventListener('click', (e) => {
+          if (!switcherMenu.hidden && !switcherMenu.contains(e.target as Node) && !switcherBtn.contains(e.target as Node)) {
+            setSwitcher(false);
+          }
+        });
+      }
+
       const navEl = shell.querySelector<HTMLElement>('.ws-sidebar nav');
       const glider = navEl?.querySelector<HTMLElement>('.ws-nav-glider');
       const moveGliderTo = (target: HTMLElement | null) => {
@@ -1231,6 +1267,110 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
     }
 
     /* Beta Mode: Animate-UI Sidebar */
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher {
+      position: relative;
+      margin: 4px 12px 10px;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(15, 23, 42, 0.55);
+      color: var(--text, #f8fafc);
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-btn:hover {
+      background: rgba(56, 189, 248, 0.08);
+      border-color: rgba(56, 189, 248, 0.3);
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #2563eb, #38bdf8);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-meta {
+      display: grid;
+      min-width: 0;
+      flex: 1;
+      line-height: 1.25;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-meta strong {
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-meta small {
+      font-size: 11px;
+      color: var(--muted, #94a3b8);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-chev {
+      color: var(--muted, #94a3b8);
+      flex-shrink: 0;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-menu {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 6px);
+      z-index: 30;
+      padding: 6px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: #0f172a;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      display: grid;
+      gap: 2px;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-menu[hidden] {
+      display: none;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted, #94a3b8);
+      text-decoration: none;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-item:hover,
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-item.active {
+      background: rgba(56, 189, 248, 0.12);
+      color: #38bdf8;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher {
+      margin: 4px 8px 10px;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher-btn {
+      padding: 6px;
+      justify-content: center;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher-meta,
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-chev,
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-label {
+      display: none;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-glider {
+      display: none;
+    }
     .workspace-shell[data-ui-mode="beta"] .ws-sidebar {
       transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), padding 0.24s cubic-bezier(0.22, 1, 0.36, 1);
     }
