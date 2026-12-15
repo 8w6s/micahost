@@ -104,6 +104,16 @@ const areaPath = points.length > 1
 const methodTotal = byPaymentMethod.reduce((acc, item) => acc + item.amount, 0) || 1;
 const kindTotal = byProductKind.reduce((acc, item) => acc + item.amount, 0) || 1;
 const gradId = `mica-chart-grad-${chartId.replace(/[^a-z0-9_-]/gi, '')}`;
+const humanizeMethod = (raw: string) => {
+  const key = raw.trim().toLowerCase();
+  if (key === 'admin_direct') return lang === 'en' ? 'Direct Admin Provision' : 'Admin cấp trực tiếp';
+  if (key === 'bank_transfer' || key === 'bank') return lang === 'en' ? 'Bank Transfer / VietQR' : 'Chuyển khoản ngân hàng';
+  if (key === 'sepay') return lang === 'en' ? 'SePay Auto' : 'SePay tự động';
+  if (key === 'wallet') return lang === 'en' ? 'Micahost Wallet' : 'Số dư Ví Micahost';
+  if (key === 'crypto') return 'Crypto';
+  if (key === 'paypal') return 'PayPal';
+  return raw;
+};
 ---
 <section class="ws-card analytics-card" aria-label={title}>
   <header class="analytics-head">
@@ -121,8 +131,8 @@ const gradId = `mica-chart-grad-${chartId.replace(/[^a-z0-9_-]/gi, '')}`;
     <svg viewBox={`0 0 ${width} ${height}`} class="analytics-svg" role="img" aria-label={`${title}: ${ac.totalPrefix} ${formatVnd(sumRevenue)}`}>
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#5865f2" stop-opacity="0.34" />
-          <stop offset="100%" stop-color="#5865f2" stop-opacity="0.02" />
+          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28" />
+          <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.01" />
         </linearGradient>
       </defs>
 
@@ -166,8 +176,8 @@ const gradId = `mica-chart-grad-${chartId.replace(/[^a-z0-9_-]/gi, '')}`;
         <path
           d={linePath}
           fill="none"
-          stroke="#6b7aff"
-          stroke-width="2.4"
+          stroke="#38bdf8"
+          stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
         />
@@ -220,7 +230,7 @@ const gradId = `mica-chart-grad-${chartId.replace(/[^a-z0-9_-]/gi, '')}`;
               return (
                 <li>
                   <div class="analytics-bar-meta">
-                    <span>{item.label}</span>
+                    <span>{humanizeMethod(item.label)}</span>
                     <strong>{formatVnd(item.amount)} <small>({item.count})</small></strong>
                   </div>
                   <div class="analytics-bar-track">
@@ -242,7 +252,7 @@ const gradId = `mica-chart-grad-${chartId.replace(/[^a-z0-9_-]/gi, '')}`;
               return (
                 <li>
                   <div class="analytics-bar-meta">
-                    <span>{item.label}</span>
+                    <span>{humanizeMethod(item.label)}</span>
                     <strong>{formatVnd(item.amount)} <small>({item.count})</small></strong>
                   </div>
                   <div class="analytics-bar-track">

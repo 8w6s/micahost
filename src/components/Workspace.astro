@@ -177,7 +177,7 @@ const adminServiceTone = (item: ShopService) => item.is_demo === 1 ? '' : item.s
 const adminInvoiceLabel = (item: InvoiceRow) => item.refunded_at ? aw.invRefunded : item.status === 'paid' ? aw.invPaid : item.status === 'cancelled' ? aw.invCancelled : item.payment_status === 'rejected' ? aw.invRejected : item.payment_status === 'pending' ? aw.invPending : item.due_at < Date.now() ? aw.invOverdue : aw.invUnpaid;
 const adminInvoiceTone = (item: InvoiceRow) => item.is_demo || item.refunded_at ? '' : item.status === 'paid' ? 'is-ok' : item.status === 'unpaid' && item.payment_status === 'rejected' ? 'is-err' : item.status === 'unpaid' ? 'is-warn' : '';
 const adminOrderTone = (status: string, isDemo = false) => isDemo ? '' : status === 'pending_payment' ? 'is-warn' : status === 'failed' ? 'is-err' : (status === 'active' || status === 'paid') ? 'is-ok' : '';
-const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' : 'default';
+const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'default' : 'beta';
 ---
 <!doctype html>
 <html lang={wsLang}>
@@ -304,10 +304,10 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
               class:list={['ws-ui-mode-toggle', { 'is-beta': uiMode === 'beta' }]}
               data-toggle-ui-mode
               data-current-mode={uiMode}
-              title={uiMode === 'beta' ? (wsLang === 'en' ? 'Switch back to Default UI (Fallback)' : 'Quay về giao diện Mặc định (Fallback)') : (wsLang === 'en' ? 'Try Animate-UI Sidebar (Beta)' : 'Dùng thử giao diện Animate-UI (Beta)')}
+              title={uiMode === 'beta' ? (wsLang === 'en' ? 'Switch to Classic UI (Fallback)' : 'Quay về giao diện Cũ (Fallback)') : (wsLang === 'en' ? 'Switch to New Animate-UI' : 'Dùng giao diện Mới (Animate-UI)')}
             >
               <span class="ws-ui-dot" aria-hidden="true"></span>
-              <span>{uiMode === 'beta' ? 'UI: Beta' : (wsLang === 'en' ? 'UI: Default' : 'UI: Mặc định')}</span>
+              <span>{uiMode === 'beta' ? (wsLang === 'en' ? 'UI: New' : 'UI: Mới') : (wsLang === 'en' ? 'UI: Classic' : 'UI: Cũ')}</span>
             </button>
           )}
           <LangToggle lang={wsLang} />
@@ -1090,7 +1090,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
         uiModeBtn.dataset.bound = '1';
         uiModeBtn.addEventListener('click', () => {
           const current = uiModeBtn.getAttribute('data-current-mode') === 'beta' ? 'beta' : 'default';
-          const next = current === 'beta' ? 'default' : 'beta';
+          const next = current === 'beta' ? 'classic' : 'beta';
           document.cookie = `micahost_ui_mode=${next}; path=/; max-age=31536000; SameSite=Lax`;
           window.location.reload();
         });

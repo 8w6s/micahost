@@ -755,9 +755,73 @@ html, body { overflow-x: clip; }
   .catalog-compare-table td:nth-child(8) { grid-column: 2; grid-row: 4; align-self: end; justify-items: end; }
   .catalog-compare-table td:nth-child(6) small { max-width: none; }
   .catalog-compare-mobile-label { display: block; color: var(--muted); font-size: 11px; }
-  .catalog-compare-cta { min-height: 42px; padding: 10px 16px; font-size: 13px; justify-content: center; }
-  .plans-bottom a { min-height: 42px; display: inline-flex; align-items: center; }
-  .product-hero a[href^="#"] { min-height: 38px; display: inline-flex; align-items: center; padding-inline: 12px; }
+  .catalog-compare-cta { min-height: 40px; padding: 8px 14px; font-size: 13px; justify-content: center; }
+  .plans-bottom a { min-height: 40px; display: inline-flex; align-items: center; }
+  .product-hero a[href^="#"] { min-height: 36px; display: inline-flex; align-items: center; padding-inline: 12px; }
+}
+
+/* Animate-UI inspired quiet micro-interactions across storefront */
+.service-list article,
+.plan-card,
+.choice-grid article {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, background-color 0.16s ease;
+}
+.service-list article:hover,
+.plan-card:hover {
+  transform: translateY(-2px);
+}
+.button:active,
+.header-link:active,
+.plain-link:active,
+.catalog-compare-cta:active {
+  transform: scale(0.985);
+}
+
+/* Mobile 384px proportion tuning for Storefront & Auth */
+@media (max-width: 480px) {
+  .container { width: calc(100% - 24px); }
+  .header-inner,
+  .product-header-inner { min-height: 52px; padding-block: 8px; }
+  .brand { font-size: 20px; gap: 7px; }
+  .brand-symbol { width: 30px; height: 30px; }
+  .menu-button,
+  .product-menu-button { min-height: 36px; padding: 6px 10px; font-size: 12.5px; }
+  .hero-inner { padding-block: 24px 24px; }
+  .hero .eyebrow { font-size: 12px; }
+  .hero h1 { font-size: 30px; line-height: 1.18; margin: 8px 0 12px; }
+  .hero-description { font-size: 14px; line-height: 1.55; }
+  .hero-actions { gap: 8px; margin-top: 16px; }
+  .hero-actions .button,
+  .hero-actions .plain-link { min-height: 40px; padding: 8px 14px; font-size: 13px; gap: 8px; }
+  .section { padding-block: 36px; }
+  .section-intro { margin-bottom: 16px; }
+  .section-intro h2,
+  .faq-layout h2 { font-size: 22px; margin-top: 4px; }
+  .section-intro > p { font-size: 13.5px; margin-top: 8px; }
+  .service-list { gap: 10px; }
+  .service-list article,
+  .service-list article + article { padding: 14px; gap: 12px; border-radius: 10px; }
+  .service-badge-svg { width: 36px; height: 36px; }
+  .service-list h3 { font-size: 16px; }
+  .service-list p { font-size: 13px; line-height: 1.5; }
+  .service-bottom { padding-top: 12px; }
+  .plan-card { padding: 14px; border-radius: 10px; }
+  .auth-page { padding: 20px 12px; }
+  .auth-card { padding: 18px 14px; border-radius: 12px; }
+  .auth-card h1 { font-size: 21px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .service-list article,
+  .plan-card,
+  .choice-grid article,
+  .button,
+  .header-link,
+  .plain-link,
+  .catalog-compare-cta {
+    transition: none !important;
+    transform: none !important;
+  }
 }
 
 astro-dev-toolbar { display: none !important; }

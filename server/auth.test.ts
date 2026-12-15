@@ -1675,7 +1675,7 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   expect(analyticsHtml).toContain('Doanh thu định kỳ (MRR)');
   expect(analyticsHtml).toContain('Doanh thu 6 tháng gần nhất');
   // Đường SVG của chart phải sử dụng Cubic Bezier (lệnh C)
-  expect(analyticsHtml).toMatch(/<path d="M[^"]* C [^"]*" fill="none" stroke="#6b7aff"/);
+  expect(analyticsHtml).toMatch(/<path d="M[^"]* C [^"]*" fill="none" stroke="#38bdf8"/);
 
   const automationGet = await get('/admin/automation/', adminCookie);
   expect(automationGet.status).toBe(200);
@@ -2165,17 +2165,17 @@ test('Full-page Product Editor, liên kết OVH, chế độ Beta UI và Device 
   const login = await post('login', { email: 'admin@example.test', password });
   const adminCookie = session(login);
 
-  // 1. Kiểm tra chế độ Mặc định và Beta UI qua cookie micahost_ui_mode
+  // 1. Kiểm tra chế độ Mặc định mới (Animate-UI) và Fallback Classic qua cookie micahost_ui_mode=classic
   const defaultAdminHtml = await (await get('/admin/products/', adminCookie)).text();
-  expect(defaultAdminHtml).toContain('data-ui-mode="default"');
-  expect(defaultAdminHtml).not.toContain('data-ws-switcher');
+  expect(defaultAdminHtml).toContain('data-ui-mode="beta"');
+  expect(defaultAdminHtml).toContain('data-ws-switcher');
+  expect(defaultAdminHtml).toContain('ws-mobile-bottom-nav');
   // Đảm bảo dead modal dialog cũ đã được dọn sạch
   expect(defaultAdminHtml).not.toContain('id="product-modal-');
 
-  const betaAdminHtml = await (await get('/admin/products/', `${adminCookie}; micahost_ui_mode=beta`)).text();
-  expect(betaAdminHtml).toContain('data-ui-mode="beta"');
-  expect(betaAdminHtml).toContain('data-ws-switcher');
-  expect(betaAdminHtml).toContain('ws-mobile-bottom-nav');
+  const classicAdminHtml = await (await get('/admin/products/', `${adminCookie}; micahost_ui_mode=classic`)).text();
+  expect(classicAdminHtml).toContain('data-ui-mode="default"');
+  expect(classicAdminHtml).not.toContain('data-ws-switcher');
 
   // 2. Mở Full-page Product Editor & lưu cấu hình kèm liên kết OVH
   const { listCatalogProducts } = await import('./shop');
