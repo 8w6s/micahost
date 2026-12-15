@@ -2536,3 +2536,45 @@ html { scrollbar-gutter: stable; }
     justify-content: center;
   }
 }
+
+@media (min-width: 801px) {
+  .admin-order-table {
+    width: 100%;
+    table-layout: fixed;
+  }
+  .admin-order-table th,
+  .admin-order-table td {
+    padding: 10px 8px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .admin-order-table th:first-child,
+  .admin-order-table td:first-child {
+    width: 86px;
+  }
+  .admin-order-table th:nth-child(4),
+  .admin-order-table td:nth-child(4) {
+    width: 72px;
+  }
+  .admin-order-table th:nth-child(5),
+  .admin-order-table td:nth-child(5) {
+    width: 94px;
+  }
+  .admin-order-table th:nth-child(6),
+  .admin-order-table td:nth-child(6) {
+    width: 96px;
+  }
+  .admin-order-table th:nth-child(7),
+  .admin-order-table td:nth-child(7) {
+    width: 108px;
+  }
+  .admin-order-table th:last-child,
+  .admin-order-table td:last-child {
+    width: 158px;
+  }
+  .admin-order-table .ws-inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+}

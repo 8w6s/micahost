@@ -1,0 +1,325 @@
+---
+export type NotificationTone = 'info' | 'success' | 'warning' | 'danger';
+
+interface Props {
+  /** Render global toast stack container + window.micaNotify() API */
+  stack?: boolean;
+  tone?: NotificationTone;
+  title?: string;
+  message?: string;
+  time?: string;
+  actionLabel?: string;
+  actionHref?: string;
+  dismissible?: boolean;
+  class?: string;
+}
+
+const {
+  stack = false,
+  tone = 'info',
+  title = '',
+  message = '',
+  time = '',
+  actionLabel = '',
+  actionHref = '',
+  dismissible = true,
+  class: className = '',
+} = Astro.props;
+---
+
+{stack ? (
+  <div class="mica-notify-stack" data-mica-notify-stack aria-live="polite" aria-relevant="additions removals"></div>
+) : (
+  <article class:list={['mica-notify-item', `is-${tone}`, className]} data-mica-notify-card role={tone === 'danger' ? 'alert' : 'status'}>
+    <span class="mica-notify-accent" aria-hidden="true"></span>
+    <span class="mica-notify-icon" aria-hidden="true">
+      {tone === 'success' ? (
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>
+      ) : tone === 'warning' ? (
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5l7 12.5H3L10 3.5Z"/><path d="M10 8.2v3.3M10 13.8h.01"/></svg>
+      ) : tone === 'danger' ? (
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M12.5 7.5l-5 5M7.5 7.5l5 5"/></svg>
+      ) : (
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5a5 5 0 0 0-5 5v2.6c0 .7-.2 1.4-.7 2l-.6.7c-.3.4 0 1 .5 1h11.6c.5 0 .8-.6.5-1l-.6-.7c-.5-.6-.7-1.3-.7-2V8.5a5 5 0 0 0-5-5Z"/><path d="M8.3 16.5a2 2 0 0 0 3.4 0"/></svg>
+      )}
+    </span>
+    <div class="mica-notify-body">
+      <div class="mica-notify-head">
+        {title && <strong>{title}</strong>}
+        {time && <time>{time}</time>}
+      </div>
+      {message ? <p>{message}</p> : <slot />}
+      {actionLabel && actionHref && (
+        <a class="mica-notify-action" href={actionHref}>{actionLabel}</a>
+      )}
+    </div>
+    {dismissible && (
+      <button type="button" class="mica-notify-close" data-mica-notify-close aria-label="Đóng thông báo">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    )}
+  </article>
+)}
+
+<style is:global>
+  .mica-notify-stack {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 80;
+    display: grid;
+    gap: 8px;
+    width: min(360px, calc(100vw - 24px));
+    pointer-events: none;
+  }
+  .mica-notify-item {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 12px 12px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    background: #13161d;
+    color: #eef0f5;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+    overflow: hidden;
+    pointer-events: auto;
+    animation: mica-notify-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .mica-notify-item.is-leaving {
+    animation: mica-notify-out 0.18s ease forwards;
+  }
+  .mica-notify-accent {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: #38bdf8;
+  }
+  .mica-notify-item.is-success .mica-notify-accent { background: #4cc38a; }
+  .mica-notify-item.is-warning .mica-notify-accent { background: #f59e0b; }
+  .mica-notify-item.is-danger .mica-notify-accent { background: #e5484d; }
+
+  .mica-notify-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    background: rgba(56, 189, 248, 0.12);
+    color: #38bdf8;
+  }
+  .mica-notify-item.is-success .mica-notify-icon { background: rgba(76, 195, 138, 0.12); color: #4cc38a; }
+  .mica-notify-item.is-warning .mica-notify-icon { background: rgba(245, 158, 11, 0.12); color: #fbbf24; }
+  .mica-notify-item.is-danger .mica-notify-icon { background: rgba(229, 72, 77, 0.14); color: #f87171; }
+
+  .mica-notify-body {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 3px;
+  }
+  .mica-notify-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .mica-notify-head strong {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: #eef0f5;
+  }
+  .mica-notify-head time {
+    font-size: 11px;
+    color: #7a8296;
+    white-space: nowrap;
+  }
+  .mica-notify-body p {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: #a3a9b8;
+    overflow-wrap: anywhere;
+  }
+  .mica-notify-action {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #38bdf8;
+    text-decoration: none;
+  }
+  .mica-notify-action:hover { text-decoration: underline; }
+
+  .mica-notify-close {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 0;
+    background: transparent;
+    color: #7a8296;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .mica-notify-close:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #eef0f5;
+  }
+  .mica-notify-close:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 1px;
+  }
+  .mica-notify-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: rgba(56, 189, 248, 0.5);
+    transform-origin: left center;
+    animation: mica-notify-timer linear forwards;
+  }
+  .mica-notify-item.is-success .mica-notify-progress { background: rgba(76, 195, 138, 0.55); }
+  .mica-notify-item.is-warning .mica-notify-progress { background: rgba(245, 158, 11, 0.55); }
+  .mica-notify-item.is-danger .mica-notify-progress { background: rgba(229, 72, 77, 0.6); }
+  .mica-notify-item:hover .mica-notify-progress {
+    animation-play-state: paused;
+  }
+
+  @keyframes mica-notify-in {
+    from { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.98); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+  @keyframes mica-notify-out {
+    from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    to { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.98); }
+  }
+  @keyframes mica-notify-timer {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+  }
+
+  @media (max-width: 480px) {
+    .mica-notify-stack {
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      width: auto;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mica-notify-item,
+    .mica-notify-item.is-leaving {
+      animation: none !important;
+    }
+  }
+</style>
+
+<script is:inline>
+  (() => {
+    const dismissCard = (el) => {
+      if (!el || el.classList.contains('is-leaving')) return;
+      el.classList.add('is-leaving');
+      setTimeout(() => el.remove(), 190);
+    };
+
+    document.addEventListener('click', (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('[data-mica-notify-close]') : null;
+      if (!btn) return;
+      dismissCard(btn.closest('[data-mica-notify-card]'));
+    });
+
+    const icons = {
+      success: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>',
+      warning: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5l7 12.5H3L10 3.5Z"/><path d="M10 8.2v3.3M10 13.8h.01"/></svg>',
+      danger: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M12.5 7.5l-5 5M7.5 7.5l5 5"/></svg>',
+      info: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5a5 5 0 0 0-5 5v2.6c0 .7-.2 1.4-.7 2l-.6.7c-.3.4 0 1 .5 1h11.6c.5 0 .8-.6.5-1l-.6-.7c-.5-.6-.7-1.3-.7-2V8.5a5 5 0 0 0-5-5Z"/><path d="M8.3 16.5a2 2 0 0 0 3.4 0"/></svg>',
+    };
+
+    window.micaNotify = (opts = {}) => {
+      let stack = document.querySelector('[data-mica-notify-stack]');
+      if (!stack) {
+        stack = document.createElement('div');
+        stack.className = 'mica-notify-stack';
+        stack.setAttribute('data-mica-notify-stack', '');
+        stack.setAttribute('aria-live', 'polite');
+        document.body.appendChild(stack);
+      }
+      const tone = ['info', 'success', 'warning', 'danger'].includes(opts.tone) ? opts.tone : 'info';
+      const duration = typeof opts.duration === 'number' ? opts.duration : 4200;
+      const card = document.createElement('article');
+      card.className = `mica-notify-item is-${tone}`;
+      card.setAttribute('data-mica-notify-card', '');
+      card.setAttribute('role', tone === 'danger' ? 'alert' : 'status');
+
+      const accent = document.createElement('span');
+      accent.className = 'mica-notify-accent';
+      const icon = document.createElement('span');
+      icon.className = 'mica-notify-icon';
+      icon.innerHTML = icons[tone];
+
+      const body = document.createElement('div');
+      body.className = 'mica-notify-body';
+      if (opts.title || opts.time) {
+        const head = document.createElement('div');
+        head.className = 'mica-notify-head';
+        if (opts.title) {
+          const st = document.createElement('strong');
+          st.textContent = String(opts.title);
+          head.appendChild(st);
+        }
+        if (opts.time) {
+          const tm = document.createElement('time');
+          tm.textContent = String(opts.time);
+          head.appendChild(tm);
+        }
+        body.appendChild(head);
+      }
+      if (opts.message) {
+        const p = document.createElement('p');
+        p.textContent = String(opts.message);
+        body.appendChild(p);
+      }
+      if (opts.actionLabel && opts.actionHref) {
+        const a = document.createElement('a');
+        a.className = 'mica-notify-action';
+        a.href = String(opts.actionHref);
+        a.textContent = String(opts.actionLabel);
+        body.appendChild(a);
+      }
+
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'mica-notify-close';
+      close.setAttribute('data-mica-notify-close', '');
+      close.setAttribute('aria-label', 'Đóng thông báo');
+      close.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+
+      card.append(accent, icon, body, close);
+
+      if (duration > 0) {
+        const bar = document.createElement('span');
+        bar.className = 'mica-notify-progress';
+        bar.style.animationDuration = `${duration}ms`;
+        card.appendChild(bar);
+        bar.addEventListener('animationend', () => dismissCard(card));
+      }
+
+      stack.prepend(card);
+      while (stack.children.length > 5) {
+        stack.lastElementChild?.remove();
+      }
+      return () => dismissCard(card);
+    };
+  })();
+</script>

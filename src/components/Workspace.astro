@@ -11,6 +11,7 @@ import PasswordInput from './ui/PasswordInput.astro';
 import UiSkeleton from './UiSkeleton.astro';
 import UiButton from './UiButton.astro';
 import ConfirmDialog from './ui/ConfirmDialog.astro';
+import Notification from './ui/Notification.astro';
 import CustomerWorkspace from './CustomerWorkspace.astro';
 import AdminSupport from './AdminSupport.astro';
 import AdminCommerce from './AdminCommerce.astro';
@@ -866,6 +867,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       <footer class="ws-footer">© 2026 Micahost</footer>
     </main>
   </div>
+  <Notification stack />
   <ConfirmDialog />
   <script>
     import '../lib/custom-select';
@@ -1002,7 +1004,9 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     if (shellEl && collapseBtn) {
       const applySidebarCollapsed = (collapsed: boolean) => {
         shellEl.classList.toggle('is-collapsed', collapsed);
-        collapseBtn.textContent = collapsed ? '»' : '«';
+        if (!collapseBtn.querySelector('svg')) {
+          collapseBtn.textContent = collapsed ? '»' : '«';
+        }
         collapseBtn.setAttribute('aria-pressed', String(collapsed));
         collapseBtn.title = collapsed ? (bodyDs.expandSidebar || 'Expand sidebar (>>)') : (bodyDs.collapseSidebar || 'Collapse sidebar (<<)');
       };
@@ -1210,6 +1214,17 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
 
     initBetaUi();
     document.addEventListener('astro:page-load', initBetaUi);
+
+    const flashParams = new URLSearchParams(window.location.search);
+    const flashOk = flashParams.get('auto_saved') || flashParams.get('flash') || flashParams.get('saved');
+    const flashErr = flashParams.get('auto_err') || flashParams.get('error');
+    if (typeof window.micaNotify === 'function') {
+      if (flashErr && flashErr.length > 2) {
+        window.micaNotify({ tone: 'error', message: flashErr, duration: 5000 });
+      } else if (flashOk && flashOk.length > 2 && flashOk !== '1' && flashOk !== 'true' && flashOk !== 'security') {
+        window.micaNotify({ tone: 'success', message: flashOk, duration: 4200 });
+      }
+    }
 
     const sendDeviceTelemetry = () => {
       const vw = Math.round(window.innerWidth || document.documentElement.clientWidth || 0);
@@ -1430,17 +1445,41 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       background: rgba(56, 189, 248, 0.12);
       color: #38bdf8;
     }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-sidebar {
+      overflow: visible;
+      z-index: 40;
+    }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-top {
       flex-direction: column;
+      align-items: center;
       gap: 8px;
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher {
-      width: 100%;
-      margin: 0;
+      width: 38px;
+      margin: 0 auto;
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher-btn {
-      padding: 6px;
+      width: 38px;
+      height: 38px;
+      padding: 0;
       justify-content: center;
+      border-radius: 10px;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-panel-btn {
+      width: 38px;
+      height: 38px;
+      margin: 0 auto;
+      border-radius: 10px;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher-menu {
+      left: calc(100% + 12px);
+      right: auto;
+      top: 0;
+      min-width: 210px;
+      z-index: 60;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher-item {
+      white-space: nowrap;
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher-meta,
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-chev,
@@ -1449,6 +1488,43 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-glider {
       display: none;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-item {
+      width: 38px;
+      height: 38px;
+      min-height: 38px;
+      margin: 2px auto;
+      padding: 0;
+      justify-content: center;
+      border-radius: 9px;
+      border: 1px solid transparent !important;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-item:hover {
+      background: rgba(255, 255, 255, 0.06) !important;
+      border-color: rgba(148, 163, 184, 0.16) !important;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-item.active {
+      background: rgba(56, 189, 248, 0.14) !important;
+      border-color: rgba(56, 189, 248, 0.3) !important;
+      color: #38bdf8;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-sidebar-foot {
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 0 0;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-user-menu-btn {
+      margin-left: 0;
+      width: 32px;
+      height: 32px;
+    }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-user-menu {
+      left: calc(100% + 12px);
+      right: auto;
+      bottom: 0;
+      z-index: 60;
     }
     @media (prefers-reduced-motion: reduce) {
       .workspace-shell[data-ui-mode="beta"] .ws-sidebar,
