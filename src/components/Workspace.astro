@@ -1153,8 +1153,9 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         const itemsBox = groupEl.querySelector<HTMLElement>('.ws-nav-group-items');
         if (itemsBox && itemsBox.dataset.gliderTransitionBound !== '1') {
           itemsBox.dataset.gliderTransitionBound = '1';
-          itemsBox.addEventListener('transitionend', () => {
-            moveGliderTo(navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null);
+          itemsBox.addEventListener('transitionend', (e) => {
+            if (e.target !== itemsBox || e.propertyName !== 'max-height') return;
+            syncGlider(false);
           });
         }
 
@@ -1167,23 +1168,25 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             toggleBtn?.setAttribute('aria-expanded', String(next));
             savedGroups[name] = next;
             try { localStorage.setItem(storageKey, JSON.stringify(savedGroups)); } catch {}
-            setTimeout(() => moveGliderTo(navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null), 280);
+            setTimeout(() => syncGlider(false), 280);
           });
         }
       });
 
-      const syncActiveGlider = (instant = false) => {
-        moveGliderTo(navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null, instant);
+      let hoveredItem: HTMLElement | null = null;
+      const syncGlider = (instant = false) => {
+        const target = hoveredItem ?? navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null;
+        moveGliderTo(target, instant);
       };
-      requestAnimationFrame(() => requestAnimationFrame(() => syncActiveGlider(true)));
+      requestAnimationFrame(() => requestAnimationFrame(() => syncGlider(true)));
       if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(() => syncActiveGlider(true));
+        document.fonts.ready.then(() => syncGlider(true));
       }
       if (navEl && navEl.dataset.gliderResizeBound !== '1') {
         navEl.dataset.gliderResizeBound = '1';
-        window.addEventListener('resize', () => syncActiveGlider(true));
+        window.addEventListener('resize', () => syncGlider(true));
         if (typeof ResizeObserver !== 'undefined') {
-          const ro = new ResizeObserver(() => syncActiveGlider(true));
+          const ro = new ResizeObserver(() => syncGlider(true));
           ro.observe(navEl);
         }
       }
@@ -1191,11 +1194,17 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       navEl?.querySelectorAll<HTMLElement>('.ws-nav-item').forEach((item) => {
         if (item.dataset.gliderBound === '1') return;
         item.dataset.gliderBound = '1';
-        item.addEventListener('mouseenter', () => moveGliderTo(item));
+        item.addEventListener('mouseenter', () => {
+          hoveredItem = item;
+          moveGliderTo(item);
+        });
       });
       if (navEl && navEl.dataset.gliderLeaveBound !== '1') {
         navEl.dataset.gliderLeaveBound = '1';
-        navEl.addEventListener('mouseleave', () => syncActiveGlider(false));
+        navEl.addEventListener('mouseleave', () => {
+          hoveredItem = null;
+          syncGlider(false);
+        });
       }
     };
 
