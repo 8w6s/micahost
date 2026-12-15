@@ -424,12 +424,12 @@ export const en = {
     confirmTitle: 'Confirm action',
     confirmContinue: 'Continue',
     groups: {
-      overview: 'OVERVIEW',
-      store: 'STOREFRONT',
-      ops: 'OPERATIONS',
-      account: 'ACCOUNT',
-      services: 'SERVICES',
-      billingSupport: 'BILLING & SUPPORT',
+      overview: 'Overview',
+      store: 'Storefront',
+      ops: 'Operations',
+      account: 'Account',
+      services: 'Services',
+      billingSupport: 'Billing & Support',
     },
     navCustomer: {
       overview: 'Overview',

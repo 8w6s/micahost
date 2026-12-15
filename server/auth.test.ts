@@ -2169,7 +2169,7 @@ test('Full-page Product Editor, liên kết OVH, chế độ Beta UI và Device 
   const defaultAdminHtml = await (await get('/admin/products/', adminCookie)).text();
   expect(defaultAdminHtml).toContain('data-ui-mode="beta"');
   expect(defaultAdminHtml).toContain('data-ws-switcher');
-  expect(defaultAdminHtml).toContain('ws-mobile-bottom-nav');
+  expect(defaultAdminHtml).not.toContain('ws-mobile-bottom-nav');
   // Đảm bảo dead modal dialog cũ đã được dọn sạch
   expect(defaultAdminHtml).not.toContain('id="product-modal-');
 

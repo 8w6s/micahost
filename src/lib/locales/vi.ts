@@ -424,12 +424,12 @@ export const vi = {
     confirmTitle: 'Xác nhận thao tác',
     confirmContinue: 'Tiếp tục',
     groups: {
-      overview: 'TỔNG QUAN',
-      store: 'CỬA HÀNG',
-      ops: 'VẬN HÀNH',
-      account: 'TÀI KHOẢN',
-      services: 'DỊCH VỤ',
-      billingSupport: 'THANH TOÁN & HỖ TRỢ',
+      overview: 'Tổng quan',
+      store: 'Cửa hàng',
+      ops: 'Vận hành',
+      account: 'Tài khoản',
+      services: 'Dịch vụ',
+      billingSupport: 'Thanh toán & Hỗ trợ',
     },
     navCustomer: {
       overview: 'Tổng quan',
