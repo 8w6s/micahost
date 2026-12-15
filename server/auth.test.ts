@@ -2161,3 +2161,95 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   expect(enStatusHtml).toContain('Service Readiness');
 }, 45000);
 
+test('Full-page Product Editor, liên kết OVH, chế độ Beta UI và Device Telemetry API', async () => {
+  const login = await post('login', { email: 'admin@example.test', password });
+  const adminCookie = session(login);
+
+  // 1. Kiểm tra chế độ Mặc định và Beta UI qua cookie micahost_ui_mode
+  const defaultAdminHtml = await (await get('/admin/products/', adminCookie)).text();
+  expect(defaultAdminHtml).toContain('data-ui-mode="default"');
+  expect(defaultAdminHtml).not.toContain('data-ws-switcher');
+  // Đảm bảo dead modal dialog cũ đã được dọn sạch
+  expect(defaultAdminHtml).not.toContain('id="product-modal-');
+
+  const betaAdminHtml = await (await get('/admin/products/', `${adminCookie}; micahost_ui_mode=beta`)).text();
+  expect(betaAdminHtml).toContain('data-ui-mode="beta"');
+  expect(betaAdminHtml).toContain('data-ws-switcher');
+  expect(betaAdminHtml).toContain('ws-mobile-bottom-nav');
+
+  // 2. Mở Full-page Product Editor & lưu cấu hình kèm liên kết OVH
+  const { listCatalogProducts } = await import('./shop');
+  const firstProduct = listCatalogProducts()[0];
+  expect(firstProduct).toBeTruthy();
+
+  const editorRes = await get(`/admin/products/${firstProduct.id}/`, adminCookie);
+  expect(editorRes.status).toBe(200);
+  const editorHtml = await editorRes.text();
+  expect(editorHtml).toContain('data-product-editor');
+  expect(editorHtml).toContain('data-ovh-calc-box');
+  expect(editorHtml).toContain(`name="use_case"`);
+  expect(editorHtml).toContain(`name="price"`);
+  expect(editorHtml).toContain(`name="ovh_plan_code"`);
+
+  const saveBody = new URLSearchParams({
+    product_id: firstProduct.id,
+    panel_type: firstProduct.panel_type,
+    name: firstProduct.name,
+    use_case: 'Tối ưu bot Discord & web app thực tế',
+    cpu: '2 vCPU',
+    ram: '4 GB',
+    disk: '40 GB NVMe',
+    network_spec: '1 Gbps',
+    price: '165000',
+    setup_fee: '0',
+    ovh_plan_code: 'vps-starter-1-2-20',
+    ovh_markup_override: '30',
+    ovh_auto_sync: '1',
+    enabled: '1',
+  });
+  for (const loc of firstProduct.locations.length ? firstProduct.locations : ['Singapore · SG-1']) {
+    saveBody.append('location', loc);
+  }
+  const saveRes = await fetch(origin + `/admin/products/${firstProduct.id}/`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { origin: publicOrigin, cookie: adminCookie },
+    body: saveBody,
+  });
+  expect(saveRes.status).toBe(303);
+  expect(saveRes.headers.get('location')).toContain(`/admin/products/${firstProduct.id}/?saved=`);
+
+  const updated = listCatalogProducts().find((p) => p.id === firstProduct.id);
+  expect(updated?.monthly_price).toBe(165000);
+  expect(updated?.use_case).toBe('Tối ưu bot Discord & web app thực tế');
+  expect(updated?.provision_config?.ovhPlanCode).toBe('vps-starter-1-2-20');
+  expect(updated?.provision_config?.ovhMarkupOverride).toBe(30);
+  expect(updated?.provision_config?.ovhAutoSync).toBe(true);
+
+  // 3. Kiểm tra Device Telemetry API (ghi nhận có origin hợp lệ & kiểm soát quyền admin)
+  const telPost = await fetch(origin + '/api/telemetry/device', {
+    method: 'POST',
+    headers: { origin: publicOrigin, 'content-type': 'application/json', 'user-agent': 'TestMobileAgent/1.0' },
+    body: JSON.stringify({
+      viewportW: 384,
+      viewportH: 781,
+      screenW: 360,
+      screenH: 800,
+      dpr: 2.8125,
+      maxTouch: 5,
+      orientation: 'portrait',
+      path: '/admin/services/',
+    }),
+  });
+  expect(telPost.status).toBe(204);
+
+  const telAnon = await get('/api/telemetry/device');
+  expect(telAnon.status).toBe(403);
+
+  const telAdminRes = await get('/api/telemetry/device?limit=5', adminCookie);
+  expect(telAdminRes.status).toBe(200);
+  const telAdminJson = (await telAdminRes.json()) as { count: number; devices: Array<{ viewport_w: number; viewport_h: number; user_agent: string }> };
+  expect(telAdminJson.count).toBeGreaterThanOrEqual(1);
+  expect(telAdminJson.devices.some((d) => d.viewport_w === 384 && d.viewport_h === 781 && d.user_agent === 'TestMobileAgent/1.0')).toBe(true);
+}, 30000);
+

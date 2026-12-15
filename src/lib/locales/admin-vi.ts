@@ -1413,7 +1413,7 @@ export const adminVi = {
     bankConfigured: 'Đã cấu hình',
     bankUnconfigured: 'Chưa thiết lập',
     selectBankLabel: 'Chọn ngân hàng',
-    selectBankHint: '(tự điền mã BIN cho QR)',
+    selectBankHint: ' (tự điền mã BIN cho QR)',
     noQrOption: 'Không tạo mã QR',
     displayBankNameLabel: 'Tên ngân hàng hiển thị',
     accountNumberLabel: 'Số tài khoản',

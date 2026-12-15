@@ -81,7 +81,7 @@ const questions = [
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow">HOSTING · CLOUD VPS · GAME SERVER</p>
+          <p class="eyebrow">{lang === 'en' ? 'App Hosting, Cloud VPS & Game Servers' : 'Hosting, Cloud VPS và Game Server'}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{m.landing.heroDesc}</p>
           <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>

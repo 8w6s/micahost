@@ -883,7 +883,7 @@ html { scrollbar-gutter: stable; }
   .client-overview { grid-template-columns: 1fr; }
   .client-stats.ws-stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .client-stats .ws-stat { padding: 14px; }
-  .client-welcome { border-color: #34445c; background: radial-gradient(ellipse at 100% 0, rgba(50, 111, 211, .16), transparent 58%), var(--surface); }
+  .client-welcome { border-color: #2d3442; background: var(--surface); }
   .client-welcome .ws-welcome-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .client-welcome .ws-welcome-actions > .ws-primary { grid-column: 1 / -1; }
   .ws-shortcuts { grid-template-columns: 1fr; gap: 10px; }
@@ -993,7 +993,7 @@ html { scrollbar-gutter: stable; }
   .zy-checkout-steps li:not(.is-active) strong { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .zy-kind-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
   .zy-kind-card { align-items: center; flex-direction: column; justify-content: center; gap: 7px; min-height: 88px; padding: 12px 5px; text-align: center; }
-  .zy-kind-card.active { background: linear-gradient(145deg, rgba(88, 101, 242, .18), var(--surface)); }
+  .zy-kind-card.active { border-color: var(--brand); background: #171c26; }
   .zy-kind-icon { width: 32px; height: 32px; flex-basis: 32px; }
   .zy-kind-copy strong { font-size: 11px; line-height: 1.25; }
   .zy-kind-copy small { display: none; }
@@ -2085,7 +2085,7 @@ html { scrollbar-gutter: stable; }
 @media (max-width: 480px) {
   .ws-main {
     padding: 12px 12px 24px;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
   .ws-top-right {
     width: 100%;
@@ -2179,13 +2179,41 @@ html { scrollbar-gutter: stable; }
     min-width: 0;
   }
   .admin-service-ops-bar {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.85fr);
     gap: 8px;
   }
-  .admin-service-ops-bar > * {
-    flex: 1 1 auto;
+  .admin-service-ops-bar > .ws-primary {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .admin-service-ops-bar > form {
+    display: flex;
+    width: 100%;
+  }
+  .admin-service-ops-bar > form > button,
+  .admin-service-ops-bar > a {
+    width: 100%;
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 1.25;
     justify-content: center;
+    text-align: center;
+    white-space: normal;
+  }
+  .ws-page-head {
+    margin-bottom: 10px;
+  }
+  .ws-card-head > div > p {
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+  .gateway-anchor-nav,
+  .client-filter-tabs,
+  [data-product-tabs] {
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+    padding-right: 22px !important;
   }
   .ws-item {
     gap: 10px;
@@ -2287,24 +2315,28 @@ html { scrollbar-gutter: stable; }
     gap: 10px;
   }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) tr {
-    display: grid;
-    gap: 8px;
-    padding: 12px;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 8px !important;
+    padding: 14px 12px !important;
     border: 1px solid var(--border);
     border-radius: 12px;
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--surface-raised);
   }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) th[scope="row"] {
-    padding: 0 0 8px;
+    grid-column: 1 / -1 !important;
+    padding: 0 0 8px !important;
     border-bottom: 1px solid var(--border);
-    font-size: 14px;
+    font-size: 15px;
   }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) td {
-    padding: 0;
-    border: 0;
+    grid-column: 1 / -1 !important;
+    grid-row: auto !important;
+    padding: 0 !important;
+    border: 0 !important;
   }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label] {
-    display: flex;
+    display: flex !important;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
@@ -2313,11 +2345,22 @@ html { scrollbar-gutter: stable; }
   }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label]::before {
     content: attr(data-label);
+    display: inline-block !important;
+    margin: 0 !important;
     color: var(--dim, #94a3b8);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
     text-align: left;
     flex-shrink: 0;
+  }
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Thao tác"],
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Actions"] {
+    padding-top: 8px !important;
+    border-top: 1px solid var(--border) !important;
+  }
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Thao tác"]::before,
+  .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Actions"]::before {
+    display: none !important;
   }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Ngày đặt"],
   .ws-table:has(td[data-label]):not(.admin-ovh-table) td[data-label="Order Date"],

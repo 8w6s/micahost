@@ -7,6 +7,7 @@ import AdminDirectAdminProvisionForm from './AdminDirectAdminProvisionForm.astro
 import { getCustomPlanPricing, isCatalogProductOrderable, VPS_OS_OPTIONS, listLocations, listPaymentBanks, type CatalogProduct, type InfraNode, type InvoiceRow, type IpPoolRow, type PaymentAttempt, type PaymentSettings, type ShopOrder, type ShopService } from '../../server/shop';
 import type { AdminAccountRow } from '../../server/accounts';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, maskSecret, type CryptoSettings, type FiatCode, type PaypalSettings, type SepaySettings } from '../../server/payments';
+import type { OvhCatalogPlan, OvhCloudSettings } from '../../server/ovhcloud';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
 import { getMessages, resolveLang } from '../lib/i18n';
 
@@ -32,6 +33,8 @@ interface Props {
   serviceErrorDetail?: string;
   opsSummary?: string;
   ovhEnabled?: boolean;
+  ovhCatalog?: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; fetchedAt: number; warning?: string } | null;
+  ovhSettings?: OvhCloudSettings;
 }
 const {
   section,
@@ -49,6 +52,8 @@ const {
   serviceErrorDetail = '',
   opsSummary = '',
   ovhEnabled = false,
+  ovhCatalog = null,
+  ovhSettings,
 } = Astro.props;
 const availableIps = ipPool.filter((row) => row.status === 'available');
 const enabledProxmoxNodes = infraNodes.filter((node) => node.driver === 'proxmox' && node.enabled === 1);
@@ -304,31 +309,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
   { key: 'web', title: 'Server', items: catalog.filter((item) => item.panel_type === 'web') },
   { key: 'vps', title: 'Cloud VPS', items: catalog.filter((item) => item.panel_type === 'vps') },
   { key: 'game', title: 'Game Server', items: catalog.filter((item) => item.panel_type === 'game') },
-].map((group) => group.items.length > 0 && <div class="admin-product-group"><h3 class="admin-group-title">{group.title} <span class="ws-count">{group.items.length}</span></h3><div class="ws-table-wrap admin-product-table-wrap"><table class="ws-table admin-product-table"><thead><tr><th>{m.colPlanName}</th><th>{m.colSpecs}</th><th>{m.colPriceMonth}</th><th>{m.colLocations}</th><th>{m.colStatus}</th><th>{m.colActions}</th></tr></thead><tbody>{group.items.map((item) => { const assignedNode = item.provision_config?.infraNodeId ? infraNodes.find((n) => n.id === item.provision_config?.infraNodeId) : undefined; const nodeHint = assignedNode ? `${assignedNode.name}${assignedNode.location ? ` · ${assignedNode.location}` : ''}` : (item.provision_config?.pveNode || item.provision_config?.infraNode || ''); return <tr><th scope="row"><strong>{item.name}</strong>{nodeHint && <small class="admin-subline">Node: {nodeHint}</small>}</th><td data-label={m.colSpecs}><small>{item.cpu} · {item.ram} · {item.disk}</small></td><td data-label={m.colPriceMonth}><strong>{item.monthly_price ? currency(item.monthly_price) : m.unconfiguredPrice}</strong></td><td data-label={m.colLocations}>{item.locations.length}{' '}{m.locationsUnit}</td><td data-label={m.colStatus}><span class:list={['ws-status', { 'is-ok': item.enabled === 1 && isCatalogProductOrderable(item) }]}>{item.enabled && !isCatalogProductOrderable(item) ? m.statusProviderPaused : item.enabled ? m.statusSelling : item.is_template === 1 ? m.statusTemplate : m.statusDraft}</span></td><td data-label={m.colActions}><a class="ws-secondary" href={`/admin/products/${item.id}/`}>{m.editBtn}</a></td></tr>; })}</tbody></table></div></div>)}{catalog.map((item) => <dialog id={`product-modal-${item.id}`} class="mica-ui-dialog admin-product-modal" aria-labelledby={`product-modal-title-${item.id}`}><div class="admin-product-modal-head"><h3 id={`product-modal-title-${item.id}`}>{m.editModalTitlePrefix}{' '}{item.name}</h3><button type="button" class="admin-product-modal-close" data-close-modal aria-label={m.closeAria}>✕</button></div><form class="admin-product-card" action="/admin/products/" method="post"><input type="hidden" name="product_id" value={item.id} /><input type="hidden" name="panel_type" value={item.panel_type} /><div class="admin-modal-tabs" role="tablist"><button type="button" role="tab" class="active" aria-selected="true" data-modal-tab="general">{m.tabGeneral}</button><button type="button" role="tab" aria-selected="false" data-modal-tab="pricing">{m.tabPricing}</button><button type="button" role="tab" aria-selected="false" data-modal-tab="visibility">{m.tabVisibility}</button><button type="button" role="tab" aria-selected="false" data-modal-tab="provisioning">{m.tabProvisioning}</button></div><div class="admin-modal-pane" data-modal-pane="general"><div class="admin-product-head"><div><span class="client-kicker">{item.panel_type === 'vps' ? 'CLOUD VPS' : item.panel_type === 'game' ? 'GAME SERVER' : 'SERVER / HOSTING'}</span><label>{m.planNameLabel}<input name="name" maxlength="80" required value={item.name} /></label><label>{m.descLabel}<input name="use_case" maxlength="240" required value={item.use_case} /></label></div><span class:list={['ws-status', { 'is-ok': item.enabled === 1 && isCatalogProductOrderable(item) }]}>{item.enabled && !isCatalogProductOrderable(item) ? m.statusProviderPaused : item.enabled ? m.statusSelling : item.is_template === 1 ? m.statusTemplate : m.statusDraft}</span></div></div><div class="admin-modal-pane" data-modal-pane="pricing" hidden><div class="admin-product-specs"><label>CPU<input name="cpu" maxlength="40" required value={item.cpu} /></label><label>RAM<input name="ram" maxlength="40" required value={item.ram} /></label><label>{m.diskLabel}<input name="disk" maxlength="60" required value={item.disk} /></label></div><div class="admin-product-specs"><label>{m.cpuGroupLabel}<input name="cpu_group" maxlength="60" value={item.cpu_group ?? ''} placeholder={m.cpuGroupPlaceholder} /></label><label>{m.ramTypeLabel}<input name="ram_type" maxlength="40" value={item.ram_type ?? ''} placeholder={m.ramTypePlaceholder} /></label><label>{m.storageSpecLabel}<input name="storage_spec" maxlength="60" value={item.storage_spec ?? ''} placeholder={m.storageSpecPlaceholder} /></label><label>{m.networkSpecLabel}<input name="network_spec" maxlength="60" value={item.network_spec ?? ''} placeholder={m.networkSpecPlaceholder} /></label></div>{item.panel_type === 'game' && <fieldset class="admin-ptero-quota"><legend>{m.pteroQuotaLegend}</legend><div class="admin-product-specs"><label>{m.pteroDbLabel}<input name="ptero_databases" type="number" min="0" max="100" step="1" value={item.ptero_databases} /></label><label>{m.pteroAllocLabel}<input name="ptero_allocations" type="number" min="0" max="100" step="1" value={item.ptero_allocations} /></label><label>{m.pteroBackupLabel}<input name="ptero_backups" type="number" min="0" max="100" step="1" value={item.ptero_backups} /></label></div><small>{m.pteroQuotaHint}</small></fieldset>}<div class="admin-product-specs"><label for={`price-${item.id}`}>{m.priceMonthlyLabel}<input id={`price-${item.id}`} name="price" type="number" min="0" max="100000000" step="1" value={item.monthly_price ?? ''} placeholder={m.unconfiguredPrice} /></label><label>{m.setupFeeLabel}<input name="setup_fee" type="number" min="0" max="100000000" step="1" value={item.setup_fee ?? 0} /></label><label>{m.preorderDaysLabel}<input name="preorder_days" type="number" min="1" max="90" step="1" value={item.preorder_days ?? 7} /></label></div><label class="admin-publish"><input type="checkbox" name="is_preorder" value="1" checked={item.is_preorder === 1} /> {m.isPreorderLabel}</label>{ovhEnabled && item.provision_config?.ovhPlanCode && (() => {
-  const srcPrice = Number(item.provision_config?.ovhSourcePrice ?? 0);
-  const srcCurr = (item.provision_config?.ovhCurrency ?? 'USD').toUpperCase();
-  const rate = srcCurr === 'EUR' ? 27500 : srcCurr === 'USD' ? 25500 : 1;
-  const costVnd = Math.round(srcPrice * rate);
-  const sellVnd = Number(item.monthly_price ?? 0);
-  const net = sellVnd - costVnd;
-  const margin = sellVnd > 0 ? ((net / sellVnd) * 100).toFixed(1) : '0.0';
-  return (
-    <div class="admin-ovh-link-badge" data-modal-ovh-cost={String(costVnd)} style="display:grid;gap:6px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span>{m.ovhSourceLabel} <strong>{item.provision_config.ovhPlanCode}</strong>{srcPrice ? ` (${srcPrice} ${srcCurr} ≈ ${new Intl.NumberFormat('vi-VN').format(costVnd)} ₫)` : ''}{item.provision_config.ovhAutoSync ? ` · ${m.ovhAutoSyncOn}` : ` · ${m.ovhAutoSyncOff}`}</span>
-        <a href="/admin/pricing-sync/">{m.ovhManageLink}</a>
-      </div>
-      {costVnd > 0 && (
-        <div style="font-size:12px;color:var(--muted);">
-          {lang === 'en' ? 'Est. Profit:' : 'Lãi dự kiến:'}{' '}
-          <strong data-modal-ovh-profit style={`color:${net >= 0 ? '#4ade80' : '#f87171'};`}>
-            {new Intl.NumberFormat('vi-VN').format(net)} ₫ ({margin}%)
-          </strong>
-        </div>
-      )}
-    </div>
-  );
-})()}</div><div class="admin-modal-pane" data-modal-pane="visibility" hidden><fieldset><legend>{m.availLocationsLegend}</legend>{locations.map((location) => <label class="admin-location"><input type="checkbox" name="location" value={location} checked={item.locations.includes(location)} />{location}</label>)}</fieldset><fieldset><legend>{m.stockLegend}</legend><div class="admin-stock-grid">{locations.map((location) => { const rem = item.location_remaining?.[location]; return <label class="admin-stock-item"><span>{location}{typeof rem === 'number' ? ` (${m.remainingPrefix} ${rem})` : ''}</span><input type="number" name={`stock::${location}`} min="0" max="100000" step="1" value={item.location_stock?.[location] ?? ''} placeholder="∞" /></label>; })}</div></fieldset><label class="admin-publish"><input type="checkbox" name="enabled" value="1" checked={item.enabled === 1} disabled={!pterodactylReady && item.panel_type === 'game' && item.enabled !== 1} /> {m.publishPlanLabel}</label><small class="admin-publish-note">{m.publishNote}</small></div><div class="admin-modal-pane" data-modal-pane="provisioning" hidden>{item.panel_type === 'game' ? <div class="admin-product-specs"><label>Nest ID<input name="prov_nest_id" type="number" min="1" value={item.provision_config?.nestId ?? ''} placeholder="1" /></label><label>Egg ID<input name="prov_egg_id" type="number" min="1" value={item.provision_config?.eggId ?? ''} placeholder="15" /></label><label>Node ID<input name="prov_node_id" type="number" min="1" value={item.provision_config?.nodeId ?? ''} placeholder="1" /></label><label>Docker Image<input name="prov_image" value={item.provision_config?.image ?? ''} placeholder="ghcr.io/pterodactyl/yolks:java_21" /></label><label>Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label></div> : item.panel_type === 'vps' ? <div class="admin-product-specs"><label>{m.provInfraNodeProxmox}<select name="prov_infra_node_id"><option value="">{m.provAutoCluster}</option>{infraNodes.filter((n) => n.driver === 'proxmox').map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name}{node.default_node ? ` (${node.default_node})` : ''}{node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label><label>{m.provPveNodeOverride}<input name="prov_pve_node" value={item.provision_config?.pveNode ?? ''} placeholder={m.provPveNodePlaceholder} /></label><label>Template VMID<input name="prov_template_vmid" type="number" min="100" value={item.provision_config?.templateVmid ?? ''} placeholder="9000" /></label><label>Storage<input name="prov_storage" value={item.provision_config?.storage ?? ''} placeholder="local-lvm" /></label><label>Network Bridge<input name="prov_bridge" value={item.provision_config?.bridge ?? ''} placeholder="vmbr0" /></label><label>{m.provDefaultOs}<input name="prov_os" value={item.provision_config?.os ?? ''} placeholder="Ubuntu 24.04 LTS" /></label></div> : <div class="admin-product-specs"><label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name} ({node.driver.toUpperCase()}){node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label><label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label><label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? ''} placeholder="node:22-alpine" /></label><label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="3000" /></label><label>{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label></div>}<small class="admin-publish-note">{m.provHintPrefix} <a href="/admin/infrastructure/">{m.provHintLink}</a>.</small></div><div class="admin-modal-footer"><button class="ws-secondary" type="button" data-close-modal>{m.cancelBtn}</button><button class="ws-primary" type="submit">{m.saveConfigBtn}</button></div></form></dialog>)}
+].map((group) => group.items.length > 0 && <div class="admin-product-group"><h3 class="admin-group-title">{group.title} <span class="ws-count">{group.items.length}</span></h3><div class="ws-table-wrap admin-product-table-wrap"><table class="ws-table admin-product-table"><thead><tr><th>{m.colPlanName}</th><th>{m.colSpecs}</th><th>{m.colPriceMonth}</th><th>{m.colLocations}</th><th>{m.colStatus}</th><th>{m.colActions}</th></tr></thead><tbody>{group.items.map((item) => { const assignedNode = item.provision_config?.infraNodeId ? infraNodes.find((n) => n.id === item.provision_config?.infraNodeId) : undefined; const nodeHint = assignedNode ? `${assignedNode.name}${assignedNode.location ? ` · ${assignedNode.location}` : ''}` : (item.provision_config?.pveNode || item.provision_config?.infraNode || ''); return <tr><th scope="row"><strong>{item.name}</strong>{nodeHint && <small class="admin-subline">Node: {nodeHint}</small>}</th><td data-label={m.colSpecs}><small>{item.cpu} · {item.ram} · {item.disk}</small></td><td data-label={m.colPriceMonth}><strong>{item.monthly_price ? currency(item.monthly_price) : m.unconfiguredPrice}</strong></td><td data-label={m.colLocations}>{item.locations.length}{' '}{m.locationsUnit}</td><td data-label={m.colStatus}><span class:list={['ws-status', { 'is-ok': item.enabled === 1 && isCatalogProductOrderable(item) }]}>{item.enabled && !isCatalogProductOrderable(item) ? m.statusProviderPaused : item.enabled ? m.statusSelling : item.is_template === 1 ? m.statusTemplate : m.statusDraft}</span></td><td data-label={m.colActions}><a class="ws-secondary" href={`/admin/products/${item.id}/`}>{m.editBtn}</a></td></tr>; })}</tbody></table></div></div>)}
 </section>}
 
 {section.startsWith('goi-dich-vu/') && (() => {
@@ -344,14 +325,63 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
       </section>
     );
   }
-  const srcPrice = item.provision_config?.ovhSourcePrice ?? 0;
-  const srcCurr = item.provision_config?.ovhSourceCurrency ?? 'USD';
-  const costVnd = srcPrice > 0 ? Math.round(srcPrice * (srcCurr === 'USD' ? (fxRates?.USD ?? 25500) : srcCurr === 'EUR' ? (fxRates?.EUR ?? 27500) : 1)) : 0;
-  const net = item.price_monthly - costVnd;
-  const margin = item.price_monthly > 0 ? Math.round((net / item.price_monthly) * 100) : 0;
+  const panelLabel = item.panel_type === 'vps' ? 'Cloud VPS' : item.panel_type === 'game' ? 'Game Server' : 'Server / Hosting';
+  const ovhPlans = ovhCatalog?.plans ?? [];
+  const defaultMarkup = Number(ovhSettings?.markupPercent ?? 25);
+  const rateUsd = Number(ovhSettings?.usdRateVnd ?? fxRates?.USD ?? 25500);
+  const rateEur = Number(ovhSettings?.eurRateVnd ?? fxRates?.EUR ?? 27500);
+  const rateSgd = Number(ovhSettings?.sgdRateVnd ?? 19000);
+  const roundTo = Number(ovhSettings?.roundToVnd ?? 5000);
+  const rateFor = (curr: string) => curr === 'EUR' ? rateEur : curr === 'SGD' ? rateSgd : curr === 'USD' ? rateUsd : 1;
+  const linkedOvhCode = item.provision_config?.ovhPlanCode ?? '';
+  const linkedOvhPlan = ovhPlans.find((p) => p.planCode === linkedOvhCode);
+  const initSrcPrice = Number(linkedOvhPlan?.sourcePrice ?? item.provision_config?.ovhSourcePrice ?? 0);
+  const initSrcCurr = String(linkedOvhPlan?.currency ?? item.provision_config?.ovhCurrency ?? 'USD').toUpperCase();
+  const initCostVnd = initSrcPrice > 0 ? Math.round(initSrcPrice * rateFor(initSrcCurr)) : 0;
+  const initSellVnd = Number(item.monthly_price ?? 0);
+  const initNet = initSellVnd - initCostVnd;
+  const initMargin = initSellVnd > 0 ? Math.round((initNet / initSellVnd) * 1000) / 10 : 0;
+  const tierForOvh = (p: OvhCatalogPlan) => {
+    const code = p.planCode.toLowerCase();
+    if (p.family === 'vps-starter' || code.includes('starter')) return 'starter';
+    if (p.family === 'vps-elite' || code.includes('elite')) return 'elite';
+    if (code.includes('model1') || code.includes('model2')) return 'value';
+    if (code.includes('model3') || code.includes('model4')) return 'essential';
+    return 'comfort';
+  };
+  const ovhPlansJson = JSON.stringify(ovhPlans.map((p) => ({
+    planCode: p.planCode,
+    modelName: p.modelName,
+    cpu: p.cpu,
+    ram: p.ram,
+    disk: p.disk,
+    bandwidth: p.bandwidth,
+    useCase: p.useCase,
+    sourcePrice: p.sourcePrice,
+    currency: p.currency,
+    costVnd: Math.round(p.sourcePrice * rateFor(p.currency)),
+    tier: tierForOvh(p),
+  })));
 
   return (
-    <section class="ws-card admin-product-full-editor" data-product-editor>
+    <section
+      class="ws-card admin-product-full-editor"
+      data-product-editor
+      data-ovh-plans={ovhPlansJson}
+      data-ovh-default-markup={String(defaultMarkup)}
+      data-ovh-round={String(roundTo)}
+    >
+      {saved && (
+        <Notice tone="success" title={lang === 'en' ? 'Plan configuration saved' : 'Đã lưu cấu hình gói dịch vụ'}>
+          {lang === 'en' ? 'Changes are live immediately.' : 'Mọi thay đổi về tài nguyên, giá bán và liên kết OVH đã được lưu.'}
+        </Notice>
+      )}
+      {error && (
+        <Notice tone="error" title={lang === 'en' ? 'Unable to save changes' : 'Không thể lưu cấu hình'}>
+          {lang === 'en' ? 'Please verify all required fields and try again.' : 'Kiểm tra lại thông tin tài nguyên, giá bán hoặc trạng thái kết nối hạ tầng.'}
+        </Notice>
+      )}
+
       <div class="ws-card-head" style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:20px;">
         <div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:6px;display:flex;align-items:center;gap:6px;">
@@ -360,55 +390,133 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
             <span>{item.name}</span>
           </div>
           <h2 style="margin:0;">{lang === 'en' ? 'Edit' : 'Chỉnh sửa'}{' '}{item.name}</h2>
-          <p style="margin:4px 0 0;">{item.category_label} · {item.panel_type.toUpperCase()}</p>
+          <p style="margin:4px 0 0;">{panelLabel} · ID: <code>{item.id}</code></p>
         </div>
-        <span class:list={['ws-status', item.enabled ? 'is-live' : 'is-pending']}>{item.enabled ? m.statusSelling : item.price_monthly > 0 ? m.statusDraft : m.statusSample}</span>
+        <span class:list={['ws-status', { 'is-ok': item.enabled === 1 && isCatalogProductOrderable(item) }]}>
+          {item.enabled && !isCatalogProductOrderable(item) ? m.statusProviderPaused : item.enabled ? m.statusSelling : item.is_template === 1 ? m.statusTemplate : m.statusDraft}
+        </span>
       </div>
 
       <form action={`/admin/products/${item.id}/`} method="post" style="display:grid;gap:20px;">
-        <input type="hidden" name="intent" value="save-product" />
         <input type="hidden" name="product_id" value={item.id} />
+        <input type="hidden" name="panel_type" value={item.panel_type} />
 
         <div class="admin-modal-tabs" role="tablist" data-product-tabs style="display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--border);padding-bottom:12px;">
           <button type="button" class="is-active" data-product-tab="basic">{lang === 'en' ? 'Basic' : 'Cơ bản'}</button>
-          <button type="button" data-product-tab="specs">{lang === 'en' ? 'Specs & Pricing' : 'Tài nguyên & Giá'}</button>
+          <button type="button" data-product-tab="specs">{lang === 'en' ? 'Specs, Pricing & OVH' : 'Tài nguyên, Giá & OVH'}</button>
           <button type="button" data-product-tab="visibility">{lang === 'en' ? 'Locations & Stock' : 'Vị trí & Mở bán'}</button>
           <button type="button" data-product-tab="provisioning">{lang === 'en' ? 'Provisioning' : 'Cấp phát'}</button>
         </div>
 
         <div class="admin-modal-pane is-active" data-product-pane="basic">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;">
-            <label>{lang === 'en' ? 'Plan Name' : 'Tên gói'}<input name="name" value={item.name} required /></label>
-            <label>{lang === 'en' ? 'Category Label' : 'Nhãn danh mục'}<input name="category_label" value={item.category_label} required /></label>
-            <label style="grid-column:1 / -1;">{lang === 'en' ? 'Description' : 'Mô tả ngắn'}<input name="description" value={item.description} required /></label>
+            <label>{m.planNameLabel}<input name="name" maxlength="80" value={item.name} required /></label>
+            <label>{lang === 'en' ? 'Service Type' : 'Phân loại'}<input value={panelLabel} disabled /></label>
+            <label style="grid-column:1 / -1;">{m.descLabel}<input name="use_case" maxlength="240" value={item.use_case} required /></label>
+            <label>{m.preorderDaysLabel}<input name="preorder_days" type="number" min="1" max="90" step="1" value={item.preorder_days ?? 7} /></label>
+            <div style="display:flex;align-items:flex-end;padding-bottom:8px;">
+              <label class="admin-publish"><input type="checkbox" name="is_preorder" value="1" checked={item.is_preorder === 1} /> {m.isPreorderLabel}</label>
+            </div>
           </div>
         </div>
 
         <div class="admin-modal-pane" data-product-pane="specs" hidden>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;">
-            <label>CPU<input name="cpu" value={item.cpu} required /></label>
-            <label>RAM<input name="ram" value={item.ram} required /></label>
-            <label>{lang === 'en' ? 'Storage' : 'Ổ cứng'}<input name="disk" value={item.disk} required /></label>
-            <label>{lang === 'en' ? 'Bandwidth' : 'Băng thông'}<input name="bandwidth" value={item.bandwidth} required /></label>
-            <label>{lang === 'en' ? 'Monthly Price (VND)' : 'Giá / tháng (VNĐ)'}<input name="price_monthly" type="number" min="0" step="1000" value={item.price_monthly} required /></label>
-          </div>
-
-          {item.provision_config?.ovhPlanCode && (
-            <div class="admin-ovh-link-badge" data-modal-ovh-cost={String(costVnd)} style="display:grid;gap:8px;margin-top:16px;padding:14px;border-radius:10px;background:rgba(56,189,248,0.06);border:1px solid rgba(56,189,248,0.2);">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span>{m.ovhSourceLabel} <strong>{item.provision_config.ovhPlanCode}</strong>{srcPrice ? ` (${srcPrice} ${srcCurr} ≈ ${new Intl.NumberFormat('vi-VN').format(costVnd)} ₫)` : ''}{item.provision_config.ovhAutoSync ? ` · ${m.ovhAutoSyncOn}` : ` · ${m.ovhAutoSyncOff}`}</span>
-                <a href="/admin/pricing-sync/">{m.ovhManageLink}</a>
-              </div>
-              {costVnd > 0 && (
-                <div style="font-size:13px;color:var(--muted);">
-                  {lang === 'en' ? 'Est. Profit:' : 'Lãi dự kiến:'}{' '}
-                  <strong data-modal-ovh-profit style={`color:${net >= 0 ? '#4ade80' : '#f87171'};`}>
-                    {new Intl.NumberFormat('vi-VN').format(net)} ₫ ({margin}%)
-                  </strong>
-                </div>
-              )}
+          <div style="display:grid;gap:18px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;">
+              <label>CPU<input name="cpu" maxlength="40" value={item.cpu} required /></label>
+              <label>RAM<input name="ram" maxlength="40" value={item.ram} required /></label>
+              <label>{m.diskLabel}<input name="disk" maxlength="60" value={item.disk} required /></label>
+              <label>{m.networkSpecLabel}<input name="network_spec" maxlength="60" value={item.network_spec ?? ''} placeholder={m.networkSpecPlaceholder} /></label>
+              <label>{m.cpuGroupLabel}<input name="cpu_group" maxlength="60" value={item.cpu_group ?? ''} placeholder={m.cpuGroupPlaceholder} /></label>
+              <label>{m.ramTypeLabel}<input name="ram_type" maxlength="40" value={item.ram_type ?? ''} placeholder={m.ramTypePlaceholder} /></label>
+              <label>{m.storageSpecLabel}<input name="storage_spec" maxlength="60" value={item.storage_spec ?? ''} placeholder={m.storageSpecPlaceholder} /></label>
             </div>
-          )}
+
+            {item.panel_type === 'game' && (
+              <fieldset>
+                <legend>{m.pteroQuotaLegend}</legend>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;">
+                  <label>{m.pteroDbLabel}<input name="ptero_databases" type="number" min="0" max="100" step="1" value={item.ptero_databases} /></label>
+                  <label>{m.pteroAllocLabel}<input name="ptero_allocations" type="number" min="0" max="100" step="1" value={item.ptero_allocations} /></label>
+                  <label>{m.pteroBackupLabel}<input name="ptero_backups" type="number" min="0" max="100" step="1" value={item.ptero_backups} /></label>
+                </div>
+                <small style="display:block;margin-top:8px;color:var(--muted);">{m.pteroQuotaHint}</small>
+              </fieldset>
+            )}
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;">
+              <label>{m.priceMonthlyLabel}<input name="price" type="number" min="0" max="100000000" step="1000" value={item.monthly_price ?? ''} placeholder={m.unconfiguredPrice} /></label>
+              <label>{m.setupFeeLabel}<input name="setup_fee" type="number" min="0" max="100000000" step="1000" value={item.setup_fee ?? 0} /></label>
+            </div>
+
+            <div class="admin-ovh-calc-box" data-ovh-calc-box>
+              <div class="admin-ovh-calc-head">
+                <div>
+                  <strong>{lang === 'en' ? 'OVHcloud Cost & Profit Calculator' : 'Tham chiếu giá vốn OVHcloud & Lãi dự kiến'}</strong>
+                  <small>{lang === 'en' ? 'Pick an OVH plan to compare cost, auto-fill specs, or link automatic sync.' : 'Chọn gói OVH để đối chiếu giá gốc, điền nhanh tài nguyên hoặc gắn đồng bộ giá.'}</small>
+                </div>
+                <a class="ws-secondary" style="min-height:34px;padding:6px 12px;font-size:12px;" href="/admin/pricing-sync/">{m.ovhManageLink}</a>
+              </div>
+
+              <div class="admin-ovh-tier-pills" role="group" aria-label={lang === 'en' ? 'Filter OVH tier' : 'Lọc theo nhu cầu OVH'}>
+                <button type="button" class="is-active" data-ovh-tier="all">{lang === 'en' ? 'All' : 'Tất cả'}</button>
+                <button type="button" data-ovh-tier="starter">Starter</button>
+                <button type="button" data-ovh-tier="value">Value</button>
+                <button type="button" data-ovh-tier="essential">Essential</button>
+                <button type="button" data-ovh-tier="comfort">Comfort</button>
+                <button type="button" data-ovh-tier="elite">Elite</button>
+              </div>
+
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;align-items:end;">
+                <label>
+                  {lang === 'en' ? 'OVHcloud Reference Plan' : 'Gói OVHcloud tham chiếu / liên kết'}
+                  <select name="ovh_plan_code" data-ovh-plan-select>
+                    <option value="">{lang === 'en' ? '-- Not linked to OVH --' : '-- Không liên kết OVH --'}</option>
+                    {ovhPlans.map((p) => (
+                      <option value={p.planCode} data-tier={tierForOvh(p)} selected={linkedOvhCode === p.planCode}>
+                        {p.modelName} ({p.cpu} · {p.ram} · {p.disk}) — {p.sourcePrice} {p.currency}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {lang === 'en' ? `Custom Markup % (default ${defaultMarkup}%)` : `Biên lợi nhuận riêng % (mặc định ${defaultMarkup}%)`}
+                  <input name="ovh_markup_override" type="number" min="0" max="500" step="1" value={item.provision_config?.ovhMarkupOverride ?? ''} placeholder={`${defaultMarkup}%`} data-ovh-markup-input />
+                </label>
+                <button type="button" class="ws-secondary" data-apply-ovh-specs style="min-height:40px;" disabled={!linkedOvhCode}>
+                  {lang === 'en' ? 'Apply OVH Specs & Suggested Price' : 'Áp dụng thông số & giá gợi ý OVH'}
+                </button>
+              </div>
+
+              <label class="admin-publish" style="font-size:13px;">
+                <input type="checkbox" name="ovh_auto_sync" value="1" checked={Boolean(item.provision_config?.ovhAutoSync)} />
+                {lang === 'en' ? 'Auto-update selling price when running OVH Price Sync' : 'Tự động cập nhật giá bán khi chạy đồng bộ OVH'}
+              </label>
+
+              <div class="admin-ovh-kpi-grid" data-ovh-kpi-grid hidden={!initCostVnd}>
+                <div class="admin-ovh-kpi">
+                  <span>{lang === 'en' ? 'OVH Base Cost' : 'Giá vốn OVH'}</span>
+                  <strong data-kpi-cost>{initSrcPrice > 0 ? `${new Intl.NumberFormat('vi-VN').format(initCostVnd)} ₫` : '—'}</strong>
+                  <small data-kpi-cost-orig>{initSrcPrice > 0 ? `${initSrcPrice} ${initSrcCurr}/tháng` : ''}</small>
+                </div>
+                <div class="admin-ovh-kpi">
+                  <span>{lang === 'en' ? 'Your Selling Price' : 'Giá bán hiện tại'}</span>
+                  <strong data-kpi-sell>{initSellVnd > 0 ? `${new Intl.NumberFormat('vi-VN').format(initSellVnd)} ₫` : '—'}</strong>
+                  <small data-kpi-suggested></small>
+                </div>
+                <div class="admin-ovh-kpi">
+                  <span>{lang === 'en' ? 'Est. Net Profit' : 'Lãi ròng dự kiến'}</span>
+                  <strong data-kpi-net style={`color:${initNet >= 0 ? '#4ade80' : '#f87171'};`}>{initCostVnd > 0 ? `${new Intl.NumberFormat('vi-VN').format(initNet)} ₫` : '—'}</strong>
+                  <small data-kpi-net-note>{initNet >= 0 ? (lang === 'en' ? 'Profitable' : 'Có lãi') : (lang === 'en' ? 'Below cost' : 'Thấp hơn giá vốn')}</small>
+                </div>
+                <div class="admin-ovh-kpi">
+                  <span>{lang === 'en' ? 'Profit Margin' : 'Tỷ suất lợi nhuận'}</span>
+                  <strong data-kpi-margin style={`color:${initNet >= 0 ? '#4ade80' : '#f87171'};`}>{initCostVnd > 0 ? `${initMargin}%` : '—'}</strong>
+                  <small data-kpi-specs>{linkedOvhPlan ? `${linkedOvhPlan.cpu} · ${linkedOvhPlan.ram} · ${linkedOvhPlan.disk}` : ''}</small>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="admin-modal-pane" data-product-pane="visibility" hidden>
@@ -502,7 +610,11 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           font-size: 13px;
           font-weight: 600;
           cursor: pointer;
-          transition: all 0.15s ease;
+          transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .admin-product-full-editor [data-product-tabs] button:focus-visible {
+          outline: 2px solid #38bdf8;
+          outline-offset: 2px;
         }
         .admin-product-full-editor [data-product-tabs] button:hover {
           color: var(--text, #f8fafc);
@@ -533,6 +645,84 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           cursor: pointer;
           color: var(--text, #f8fafc);
         }
+        .admin-ovh-calc-box {
+          display: grid;
+          gap: 14px;
+          padding: 16px;
+          border-radius: 12px;
+          border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+          background: var(--surface-raised, rgba(15, 23, 42, 0.45));
+        }
+        .admin-ovh-calc-head {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          gap: 12px;
+          flex-wrap: wrap;
+        }
+        .admin-ovh-calc-head strong {
+          display: block;
+          font-size: 14px;
+          color: var(--ink, #f8fafc);
+        }
+        .admin-ovh-calc-head small {
+          display: block;
+          margin-top: 2px;
+          font-size: 12px;
+          color: var(--muted, #94a3b8);
+        }
+        .admin-ovh-tier-pills {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        .admin-ovh-tier-pills button {
+          padding: 5px 12px;
+          border-radius: 7px;
+          border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+          background: transparent;
+          color: var(--muted, #94a3b8);
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+        }
+        .admin-ovh-tier-pills button.is-active {
+          color: #38bdf8;
+          background: rgba(56, 189, 248, 0.12);
+          border-color: rgba(56, 189, 248, 0.35);
+        }
+        .admin-ovh-kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+          gap: 10px;
+          padding-top: 6px;
+          border-top: 1px solid var(--border, rgba(148, 163, 184, 0.16));
+        }
+        .admin-ovh-kpi-grid[hidden] {
+          display: none;
+        }
+        .admin-ovh-kpi {
+          display: grid;
+          gap: 3px;
+          padding: 10px 12px;
+          border-radius: 9px;
+          border: 1px solid var(--border, rgba(148, 163, 184, 0.15));
+          background: rgba(9, 11, 16, 0.55);
+          font-variant-numeric: tabular-nums;
+        }
+        .admin-ovh-kpi span {
+          font-size: 11px;
+          color: var(--muted, #94a3b8);
+        }
+        .admin-ovh-kpi strong {
+          font-size: 16px;
+          color: var(--ink, #f8fafc);
+        }
+        .admin-ovh-kpi small {
+          font-size: 11px;
+          color: var(--dim, #80848e);
+        }
       </style>
       <script is:inline>
         (() => {
@@ -552,19 +742,102 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               });
             });
           });
-          const priceInput = root.querySelector('input[name="price_monthly"]');
-          const ovhBox = root.querySelector('[data-modal-ovh-cost]');
-          const profitEl = root.querySelector('[data-modal-ovh-profit]');
-          if (priceInput && ovhBox && profitEl) {
-            const cost = Number(ovhBox.getAttribute('data-modal-ovh-cost') || '0');
-            priceInput.addEventListener('input', () => {
-              const price = Number(priceInput.value || '0');
-              const net = price - cost;
-              const margin = price > 0 ? Math.round((net / price) * 100) : 0;
-              profitEl.textContent = `${new Intl.NumberFormat('vi-VN').format(net)} ₫ (${margin}%)`;
-              profitEl.style.color = net >= 0 ? '#4ade80' : '#f87171';
+
+          let plans = [];
+          try {
+            plans = JSON.parse(root.getAttribute('data-ovh-plans') || '[]');
+          } catch {}
+          const defaultMarkup = Number(root.getAttribute('data-ovh-default-markup') || '25');
+          const roundTo = Math.max(1000, Number(root.getAttribute('data-ovh-round') || '5000'));
+          const fmt = (n) => `${new Intl.NumberFormat('vi-VN').format(Math.round(n))} ₫`;
+
+          const planSelect = root.querySelector('[data-ovh-plan-select]');
+          const markupInput = root.querySelector('[data-ovh-markup-input]');
+          const applyBtn = root.querySelector('[data-apply-ovh-specs]');
+          const priceInput = root.querySelector('input[name="price"]');
+          const cpuInput = root.querySelector('input[name="cpu"]');
+          const ramInput = root.querySelector('input[name="ram"]');
+          const diskInput = root.querySelector('input[name="disk"]');
+          const netInput = root.querySelector('input[name="network_spec"]');
+          const kpiGrid = root.querySelector('[data-ovh-kpi-grid]');
+          const kpiCost = root.querySelector('[data-kpi-cost]');
+          const kpiCostOrig = root.querySelector('[data-kpi-cost-orig]');
+          const kpiSell = root.querySelector('[data-kpi-sell]');
+          const kpiSuggested = root.querySelector('[data-kpi-suggested]');
+          const kpiNet = root.querySelector('[data-kpi-net]');
+          const kpiNetNote = root.querySelector('[data-kpi-net-note]');
+          const kpiMargin = root.querySelector('[data-kpi-margin]');
+          const kpiSpecs = root.querySelector('[data-kpi-specs]');
+
+          const getSelectedPlan = () => {
+            const code = planSelect ? planSelect.value : '';
+            return plans.find((p) => p.planCode === code) || null;
+          };
+
+          const calcSuggested = (costVnd) => {
+            const mk = markupInput && markupInput.value !== '' ? Number(markupInput.value) : defaultMarkup;
+            const raw = costVnd * (1 + (Number.isFinite(mk) ? mk : defaultMarkup) / 100);
+            return Math.ceil(raw / roundTo) * roundTo;
+          };
+
+          const updateKpis = () => {
+            const plan = getSelectedPlan();
+            if (applyBtn) applyBtn.disabled = !plan;
+            if (!kpiGrid) return;
+            if (!plan) {
+              kpiGrid.setAttribute('hidden', '');
+              return;
+            }
+            kpiGrid.removeAttribute('hidden');
+            const cost = Number(plan.costVnd || 0);
+            const sell = Number(priceInput?.value || 0);
+            const suggested = calcSuggested(cost);
+            const net = sell - cost;
+            const margin = sell > 0 ? Math.round((net / sell) * 1000) / 10 : 0;
+            if (kpiCost) kpiCost.textContent = fmt(cost);
+            if (kpiCostOrig) kpiCostOrig.textContent = `${plan.sourcePrice} ${plan.currency}/tháng`;
+            if (kpiSell) kpiSell.textContent = sell > 0 ? fmt(sell) : '—';
+            if (kpiSuggested) kpiSuggested.textContent = `Gợi ý: ${fmt(suggested)}`;
+            if (kpiNet) {
+              kpiNet.textContent = sell > 0 ? fmt(net) : '—';
+              kpiNet.style.color = net >= 0 ? '#4ade80' : '#f87171';
+            }
+            if (kpiNetNote) kpiNetNote.textContent = sell > 0 ? (net >= 0 ? 'Có lãi' : 'Thấp hơn giá vốn') : '';
+            if (kpiMargin) {
+              kpiMargin.textContent = sell > 0 ? `${margin}%` : '—';
+              kpiMargin.style.color = net >= 0 ? '#4ade80' : '#f87171';
+            }
+            if (kpiSpecs) kpiSpecs.textContent = `${plan.cpu} · ${plan.ram} · ${plan.disk}`;
+          };
+
+          root.querySelectorAll('[data-ovh-tier]').forEach((pill) => {
+            pill.addEventListener('click', () => {
+              const tier = pill.getAttribute('data-ovh-tier') || 'all';
+              root.querySelectorAll('[data-ovh-tier]').forEach((b) => b.classList.toggle('is-active', b === pill));
+              if (!planSelect) return;
+              Array.from(planSelect.options).forEach((opt) => {
+                if (!opt.value) return;
+                const optTier = opt.getAttribute('data-tier') || '';
+                opt.hidden = tier !== 'all' && optTier !== tier;
+              });
             });
-          }
+          });
+
+          planSelect?.addEventListener('change', updateKpis);
+          priceInput?.addEventListener('input', updateKpis);
+          markupInput?.addEventListener('input', updateKpis);
+          applyBtn?.addEventListener('click', () => {
+            const plan = getSelectedPlan();
+            if (!plan) return;
+            if (cpuInput) cpuInput.value = plan.cpu;
+            if (ramInput) ramInput.value = plan.ram;
+            if (diskInput) diskInput.value = plan.disk;
+            if (netInput && plan.bandwidth) netInput.value = plan.bandwidth;
+            if (priceInput) priceInput.value = String(calcSuggested(plan.costVnd));
+            updateKpis();
+          });
+
+          updateKpis();
         })();
       </script>
     </section>

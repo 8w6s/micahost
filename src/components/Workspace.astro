@@ -197,25 +197,31 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
     <header class="ws-mobile-header"><a class="ws-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong></a><button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label={wt.openMenu}><span class="ws-menu-bars"></span></button></header>
     <button class="ws-backdrop" type="button" aria-label={wt.closeMenu} hidden></button>
     <aside class="ws-sidebar" id="workspace-sidebar" data-active-section={section} data-active-badge={String(nav.reduce((count, item) => item.section === section && 'badge' in item ? item.badge : count, 0))}>
-      <div class="ws-sidebar-top">
-        <a class="ws-brand ws-sidebar-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{admin ? 'ADMIN' : 'CLIENT'}</span></a>
-        <button type="button" class="ws-collapse-btn" data-toggle-sidebar aria-label={wt.toggleSidebar} title={wt.collapseSidebarTitle}>«</button>
-      </div>
-      {uiMode === 'beta' && (
-        <div class="ws-beta-switcher" data-ws-switcher>
-          <button type="button" class="ws-beta-switcher-btn" data-ws-switcher-btn aria-haspopup="menu" aria-expanded="false">
-            <span class="ws-beta-switcher-logo"><img src="/micahost-logo.png" alt="" width="20" height="20" /></span>
-            <span class="ws-beta-switcher-meta">
-              <strong>Micahost</strong>
-              <small>{admin ? (wsLang === 'en' ? 'Admin Workspace' : 'Quản trị hệ thống') : (wsLang === 'en' ? 'Client Portal' : 'Cổng khách hàng')}</small>
-            </span>
-            <svg class="ws-beta-chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3"/></svg>
-          </button>
-          <div class="ws-beta-switcher-menu" data-ws-switcher-menu role="menu" hidden>
-            {account.role === 'admin' && <a class:list={['ws-beta-switcher-item', { active: admin }]} href="/admin/" role="menuitem"><Icon name="dashboard" size={15} /><span>{wsLang === 'en' ? 'Admin Workspace' : 'Trang quản trị'}</span></a>}
-            <a class:list={['ws-beta-switcher-item', { active: !admin }]} href="/customer/services/" role="menuitem"><Icon name="server" size={15} /><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span></a>
-            <a class="ws-beta-switcher-item" href="/services/" role="menuitem"><Icon name="box" size={15} /><span>{wt.viewStore}</span></a>
+      {uiMode === 'beta' ? (
+        <div class="ws-sidebar-top ws-beta-top">
+          <div class="ws-beta-switcher" data-ws-switcher>
+            <button type="button" class="ws-beta-switcher-btn" data-ws-switcher-btn aria-haspopup="menu" aria-expanded="false">
+              <span class="ws-beta-switcher-logo"><img src="/micahost-logo.png" alt="" width="20" height="20" /></span>
+              <span class="ws-beta-switcher-meta">
+                <strong>Micahost</strong>
+                <small>{admin ? (wsLang === 'en' ? 'Admin Workspace' : 'Quản trị hệ thống') : (wsLang === 'en' ? 'Client Portal' : 'Cổng khách hàng')}</small>
+              </span>
+              <svg class="ws-beta-chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3"/></svg>
+            </button>
+            <div class="ws-beta-switcher-menu" data-ws-switcher-menu role="menu" hidden>
+              {account.role === 'admin' && <a class:list={['ws-beta-switcher-item', { active: admin }]} href="/admin/" role="menuitem"><Icon name="dashboard" size={15} /><span>{wsLang === 'en' ? 'Admin Workspace' : 'Trang quản trị'}</span></a>}
+              <a class:list={['ws-beta-switcher-item', { active: !admin }]} href="/customer/services/" role="menuitem"><Icon name="server" size={15} /><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span></a>
+              <a class="ws-beta-switcher-item" href="/services/" role="menuitem"><Icon name="box" size={15} /><span>{wt.viewStore}</span></a>
+            </div>
           </div>
+          <button type="button" class="ws-collapse-btn ws-beta-panel-btn" data-toggle-sidebar aria-label={wt.toggleSidebar} title={wt.collapseSidebarTitle}>
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/></svg>
+          </button>
+        </div>
+      ) : (
+        <div class="ws-sidebar-top">
+          <a class="ws-brand ws-sidebar-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{admin ? 'ADMIN' : 'CLIENT'}</span></a>
+          <button type="button" class="ws-collapse-btn" data-toggle-sidebar aria-label={wt.toggleSidebar} title={wt.collapseSidebarTitle}>«</button>
         </div>
       )}
       {uiMode !== 'beta' && admin && <a class="ws-store-link" href="/services/"><span class="ws-store-icon"><Icon name="box" class="ws-store-main-icon" /><Icon name="arrow-right" class="ws-store-arrow-hover" /></span><span>{wt.viewStore}</span><Icon name="arrow-right" /></a>}
@@ -538,7 +544,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
           </>
         );
       })()}
-      {admin && (['goi-dich-vu', 'don-hang', 'hoa-don', 'dich-vu'].includes(section) || section.startsWith('hoa-don/') || section.startsWith('goi-dich-vu/')) && <AdminCommerce section={section} {...commerce} saved={actionSaved} error={actionError} ipPool={ipPool} infraNodes={infraNodes} adminAccounts={adminAccounts} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} ovhEnabled={ovhEnabled} />}
+      {admin && (['goi-dich-vu', 'don-hang', 'hoa-don', 'dich-vu'].includes(section) || section.startsWith('hoa-don/') || section.startsWith('goi-dich-vu/')) && <AdminCommerce section={section} {...commerce} saved={actionSaved} error={actionError} ipPool={ipPool} infraNodes={infraNodes} adminAccounts={adminAccounts} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} ovhEnabled={ovhEnabled} ovhCatalog={ovhCatalog} ovhSettings={ovhSettings} />}
       {admin && section === 'ma-giam-gia' && <AdminCoupons coupons={coupons} saved={actionSaved} errorMessage={couponError} />}
       {admin && section === 'nhat-ky' && <AdminAuditLogs logs={auditLogs} query={auditQuery} />}
       {admin && section === 'ha-tang' && <AdminInfrastructure services={commerce.services} connectionConfigured={Astro.props.connectionConfigured ?? false} connectionTest={Astro.props.connectionTest} proxmoxPanelSettings={Astro.props.proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={Astro.props.infraCluster} infraProvisioned={Astro.props.infraProvisioned ?? ''} infraError={Astro.props.infraError ?? ''} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} />}
@@ -1122,33 +1128,30 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
 
       const navEl = shell.querySelector<HTMLElement>('.ws-sidebar nav');
       const glider = navEl?.querySelector<HTMLElement>('.ws-nav-glider');
-      const moveGliderTo = (target: HTMLElement | null) => {
-        if (!navEl || !glider || !target || target.offsetParent === null) {
+      const moveGliderTo = (target: HTMLElement | null, instant = false) => {
+        if (!navEl || !glider || !target || target.offsetParent === null || shell.classList.contains('is-collapsed')) {
           if (glider) glider.style.opacity = '0';
+          return;
+        }
+        const groupEl = target.closest<HTMLElement>('[data-nav-group]');
+        if (groupEl && !groupEl.classList.contains('is-open')) {
+          glider.style.opacity = '0';
           return;
         }
         const navRect = navEl.getBoundingClientRect();
         const itemRect = target.getBoundingClientRect();
         const top = itemRect.top - navRect.top + navEl.scrollTop;
-        const left = itemRect.left - navRect.left;
+        const left = itemRect.left - navRect.left + navEl.scrollLeft;
+        if (instant) glider.style.transition = 'none';
         glider.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
         glider.style.width = `${Math.round(itemRect.width)}px`;
         glider.style.height = `${Math.round(itemRect.height)}px`;
         glider.style.opacity = '1';
+        if (instant) {
+          glider.getBoundingClientRect();
+          glider.style.transition = '';
+        }
       };
-
-      const activeItem = navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null;
-      requestAnimationFrame(() => moveGliderTo(activeItem));
-
-      navEl?.querySelectorAll<HTMLElement>('.ws-nav-item').forEach((item) => {
-        if (item.dataset.gliderBound === '1') return;
-        item.dataset.gliderBound = '1';
-        item.addEventListener('mouseenter', () => moveGliderTo(item));
-      });
-      if (navEl && navEl.dataset.gliderLeaveBound !== '1') {
-        navEl.dataset.gliderLeaveBound = '1';
-        navEl.addEventListener('mouseleave', () => moveGliderTo(navEl.querySelector<HTMLElement>('.ws-nav-item.active')));
-      }
 
       const storageKey = 'micahost_beta_groups';
       let savedGroups: Record<string, boolean> = {};
@@ -1165,6 +1168,14 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
         groupEl.classList.toggle('is-open', isOpen);
         toggleBtn?.setAttribute('aria-expanded', String(isOpen));
 
+        const itemsBox = groupEl.querySelector<HTMLElement>('.ws-nav-group-items');
+        if (itemsBox && itemsBox.dataset.gliderTransitionBound !== '1') {
+          itemsBox.dataset.gliderTransitionBound = '1';
+          itemsBox.addEventListener('transitionend', () => {
+            moveGliderTo(navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null);
+          });
+        }
+
         const labelEl = groupEl.querySelector<HTMLElement>('.ws-nav-label');
         if (labelEl && labelEl.dataset.bound !== '1') {
           labelEl.dataset.bound = '1';
@@ -1174,10 +1185,36 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
             toggleBtn?.setAttribute('aria-expanded', String(next));
             savedGroups[name] = next;
             try { localStorage.setItem(storageKey, JSON.stringify(savedGroups)); } catch {}
-            setTimeout(() => moveGliderTo(navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null), 240);
+            setTimeout(() => moveGliderTo(navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null), 280);
           });
         }
       });
+
+      const syncActiveGlider = (instant = false) => {
+        moveGliderTo(navEl?.querySelector<HTMLElement>('.ws-nav-item.active') ?? null, instant);
+      };
+      requestAnimationFrame(() => requestAnimationFrame(() => syncActiveGlider(true)));
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => syncActiveGlider(true));
+      }
+      if (navEl && navEl.dataset.gliderResizeBound !== '1') {
+        navEl.dataset.gliderResizeBound = '1';
+        window.addEventListener('resize', () => syncActiveGlider(true));
+        if (typeof ResizeObserver !== 'undefined') {
+          const ro = new ResizeObserver(() => syncActiveGlider(true));
+          ro.observe(navEl);
+        }
+      }
+
+      navEl?.querySelectorAll<HTMLElement>('.ws-nav-item').forEach((item) => {
+        if (item.dataset.gliderBound === '1') return;
+        item.dataset.gliderBound = '1';
+        item.addEventListener('mouseenter', () => moveGliderTo(item));
+      });
+      if (navEl && navEl.dataset.gliderLeaveBound !== '1') {
+        navEl.dataset.gliderLeaveBound = '1';
+        navEl.addEventListener('mouseleave', () => syncActiveGlider(false));
+      }
     };
 
     initBetaUi();
@@ -1239,7 +1276,13 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      transition: all 0.16s ease;
+      transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
+    }
+    .ws-ui-mode-toggle:focus-visible,
+    .ws-beta-switcher-btn:focus-visible,
+    .ws-mbn-item:focus-visible {
+      outline: 2px solid #38bdf8;
+      outline-offset: 2px;
     }
     .ws-ui-mode-toggle:hover {
       color: var(--text, #f8fafc);
@@ -1258,7 +1301,6 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
     }
     .ws-ui-mode-toggle.is-beta .ws-ui-dot {
       background: #38bdf8;
-      box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
     }
 
     /* Default mode keeps group toggle hidden & flat layout intact */
@@ -1267,33 +1309,50 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
     }
 
     /* Beta Mode: Animate-UI Sidebar */
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding: 0;
+    }
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher {
       position: relative;
-      margin: 4px 12px 10px;
+      flex: 1;
+      min-width: 0;
+      margin: 0;
+    }
+    .workspace-shell[data-ui-mode="beta"] .ws-beta-panel-btn {
+      flex-shrink: 0;
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
     }
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-btn {
       width: 100%;
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid rgba(148, 163, 184, 0.16);
+      padding: 6px 8px;
+      border-radius: 9px;
+      border: 1px solid rgba(148, 163, 184, 0.14);
       background: rgba(15, 23, 42, 0.55);
       color: var(--text, #f8fafc);
       cursor: pointer;
       text-align: left;
-      transition: background 0.16s ease, border-color 0.16s ease;
+      transition: background-color 0.16s ease, border-color 0.16s ease;
     }
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-btn:hover {
       background: rgba(56, 189, 248, 0.08);
-      border-color: rgba(56, 189, 248, 0.3);
+      border-color: rgba(56, 189, 248, 0.28);
     }
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-logo {
-      width: 32px;
-      height: 32px;
+      width: 30px;
+      height: 30px;
       border-radius: 8px;
-      background: linear-gradient(135deg, #2563eb, #38bdf8);
+      background: #1d4ed8;
       display: grid;
       place-items: center;
       flex-shrink: 0;
@@ -1356,8 +1415,13 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
       background: rgba(56, 189, 248, 0.12);
       color: #38bdf8;
     }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-top {
+      flex-direction: column;
+      gap: 8px;
+    }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher {
-      margin: 4px 8px 10px;
+      width: 100%;
+      margin: 0;
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-beta-switcher-btn {
       padding: 6px;
@@ -1370,6 +1434,14 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'beta' ? 'beta' 
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-glider {
       display: none;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .workspace-shell[data-ui-mode="beta"] .ws-sidebar,
+      .workspace-shell[data-ui-mode="beta"] .ws-nav-glider,
+      .workspace-shell[data-ui-mode="beta"] .ws-nav-group-items,
+      .workspace-shell[data-ui-mode="beta"] .ws-nav-group-toggle {
+        transition: none !important;
+      }
     }
     .workspace-shell[data-ui-mode="beta"] .ws-sidebar {
       transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), padding 0.24s cubic-bezier(0.22, 1, 0.36, 1);

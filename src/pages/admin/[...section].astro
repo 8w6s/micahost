@@ -654,7 +654,20 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
       provisionConfig,
       locationStock,
     });
+    if (productId && form.has('ovh_plan_code')) {
+      const ovhPlanCode = String(form.get('ovh_plan_code') ?? '').trim();
+      const markupRaw = String(form.get('ovh_markup_override') ?? '').trim();
+      linkCatalogProductToOvh(account.id, productId, {
+        ovhPlanCode,
+        ovhAutoSync: form.get('ovh_auto_sync') === '1',
+        ovhMarkupOverride: markupRaw !== '' && Number.isFinite(Number(markupRaw)) ? Number(markupRaw) : null,
+        applyCalculatedPriceNow: false,
+      });
+    }
     recordAdminAudit(account.id, productId ? 'Cập nhật gói dịch vụ' : 'Tạo gói dịch vụ', 'product', productId ?? String(form.get('name') ?? ''), `${String(form.get('name') ?? '')} · ${result.published ? 'Đang mở bán' : 'Bản nháp'}`, account.email);
+    if (productDetailMatch && productId) {
+      return Astro.redirect(`/admin/products/${productId}/?saved=${result.published ? 'product' : 'draft'}`, 303);
+    }
     return Astro.redirect(`/admin/products/?saved=${result.published ? 'product' : 'draft'}`, 303);
   } catch (error) {
     const reason = error instanceof Error ? error.message : '';
@@ -1520,7 +1533,9 @@ const analyticsSeries = section === '' ? getAdminAnalyticsSeries(14) : null;
 const ovhSettings = getOvhCloudSettings();
 const ovhCatalog = section === 'nguon-gia'
   ? (ovhCatalogResult ?? (ovhSettings.enabled ? await fetchOvhPublicVpsCatalog({ live: false }) : { plans: [], source: 'curated' as const, fetchedAt: Date.now() }))
-  : null;
+  : productDetailMatch
+    ? await fetchOvhPublicVpsCatalog({ live: false })
+    : null;
 const financialReport = section === 'bao-cao' ? getAdminFinancialReport() : null;
 const analytics30 = section === 'bao-cao' ? getAdminAnalyticsSeries(30) : null;
 const automationSettings = section === 'tu-dong-hoa' ? getAutomationSettings() : null;
