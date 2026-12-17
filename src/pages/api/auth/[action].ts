@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { isIP } from 'node:net';
+import { readTextBody } from '../../../../server/http-body';
 import {
   authenticate,
   createAccount,
@@ -37,28 +38,16 @@ function allowAttempt(key: string, limit: number) {
 
 async function credentials(request: Request) {
   if (!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')) return null;
-  const reader = request.body?.getReader();
-  if (!reader) return null;
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  let body = '';
+  let body: string;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > 8192) {
-        await reader.cancel();
-        return null;
-      }
-      body += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
+    body = await readTextBody(request, 8192);
+  } catch {
+    return null;
   }
-  const params = new URLSearchParams(body + decoder.decode());
+  const params = new URLSearchParams(body);
   const rawIdentifier = (params.get('identifier') ?? params.get('email') ?? '').trim();
   return {
+    turnstileToken: params.get('cf-turnstile-response') ?? '',
     email: normalizeEmail(params.get('email') ?? ''),
     identifier: rawIdentifier,
     hasUsername: params.has('username'),
@@ -93,16 +82,15 @@ export const POST: APIRoute = async (context) => {
   const action = params.action;
   if (!['register', 'login', 'verify-otp', 'forgot-password', 'reset-password'].includes(action ?? '')) return new Response('Not found', { status: 404 });
   if (context.locals.account) return redirect(dashboard(context.locals.account.role), 303);
+  const input = await credentials(request);
   if (isTurnstileEnabled() && ['login', 'register', 'forgot-password'].includes(action ?? '')) {
-    const formClone = await request.clone().formData().catch(() => null);
-    const tsToken = String(formClone?.get('cf-turnstile-response') ?? '');
+    const tsToken = input?.turnstileToken ?? '';
     const clientIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? (request.headers.get('cf-connecting-ip') ?? undefined) : undefined;
     if (!(await verifyTurnstileToken(tsToken, clientIp))) {
       const errTarget = action === 'register' ? '/register/?error=captcha' : action === 'forgot-password' ? '/forgot-password/?error=captcha' : '/login/?error=captcha';
       return redirect(errTarget, 303);
     }
   }
-  const input = await credentials(request);
   if (action === 'verify-otp') {
     const next = safeCheckoutDestination(input?.next ?? '');
     const nextQuery = next ? `&next=${encodeURIComponent(next)}` : '';

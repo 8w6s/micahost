@@ -24,7 +24,12 @@ export const GET: APIRoute = async (context) => {
   }
 
   const origin = process.env.MICAHOST_ORIGIN ?? url.origin;
-  const profile = await exchangeOAuthCode(provider, code, origin);
+  let profile: Awaited<ReturnType<typeof exchangeOAuthCode>>;
+  try {
+    profile = await exchangeOAuthCode(provider, code, origin);
+  } catch {
+    return redirect('/login/?error=oauth-failed', 303);
+  }
   if (!profile) {
     return redirect('/login/?error=oauth-failed', 303);
   }

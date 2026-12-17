@@ -1,4 +1,5 @@
 import { Elysia } from 'elysia';
+import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler } from './shop';
 
@@ -17,7 +18,7 @@ const vncBridges = new Map<string, VncBridgeState>();
 
 const app = new Elysia()
   .get('/health', () => ({ status: 'ok' }))
-  .get('/api/catalog', () => ({ products: listCatalogProducts(true) }))
+  .get('/api/catalog', () => ({ products: listCatalogProducts(true).map(publicCatalogProduct) }))
   .ws('/ws/vnc', {
     open(ws) {
       const rawToken = typeof ws.data.query?.token === 'string' ? ws.data.query.token : '';

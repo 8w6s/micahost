@@ -1,5 +1,5 @@
 ---
-import type { SupportTicket } from '../../server/accounts';
+import type { SupportTicketRow } from '../../server/accounts';
 import type { AbuseReportRow, InvoiceRow, ShopService } from '../../server/shop';
 import Icon from './Icon.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
@@ -7,7 +7,7 @@ import { getMessages, resolveLang } from '../lib/i18n';
 interface Props {
   invoices: InvoiceRow[];
   services: ShopService[];
-  tickets: SupportTicket[];
+  tickets: SupportTicketRow[];
   abuseReports: AbuseReportRow[];
   flash?: string;
   error?: string;
@@ -88,7 +88,7 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
             {pendingPayments.map((inv) => (
               <tr>
                 <td><strong>{inv.number}</strong><small class="admin-subline">{fmtTime(inv.due_at)}</small></td>
-                <td>{inv.customer_email ?? `#${inv.account_id}`}</td>
+                <td>{inv.email ?? `#${inv.account_id}`}</td>
                 <td>{inv.product_name}</td>
                 <td><strong>{fmtVnd(inv.amount)}</strong></td>
                 <td><code>{inv.payment_reference || '—'}</code></td>
@@ -141,7 +141,7 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
             {problemServices.map((srv) => (
               <tr>
                 <td><strong>{srv.display_name || srv.hostname || srv.product_name}</strong><small class="admin-subline">#{srv.id.slice(0, 8)}</small></td>
-                <td>{srv.customer_email}</td>
+                <td>{srv.email}</td>
                 <td>{srv.panel_type.toUpperCase()} · {srv.location}</td>
                 <td><span class:list={['ws-status', srv.status === 'failed' ? 'is-err' : 'is-warn']}>{srv.status === 'failed' ? m.statusFailed : srv.status === 'provisioning' ? m.statusProvisioning : m.statusPending}</span></td>
                 <td><small>{srv.provision_error || m.noErrorInfo}</small></td>
@@ -223,7 +223,7 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
           <a class="ws-item" href={`/admin/support/${t.id}/`}>
             <div>
               <strong>{t.subject}</strong>
-              <small>{t.customer_email ?? `#${t.account_id}`} · {fmtTime(t.updated_at)}</small>
+              <small>{t.email || `#${t.id}`} · {fmtTime(t.updated_at)}</small>
             </div>
             <span class="ws-status is-warn">{m.ticketOpenBadge}</span>
           </a>

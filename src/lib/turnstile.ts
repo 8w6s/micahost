@@ -17,6 +17,7 @@ export async function verifyTurnstileToken(token: string | null | undefined, rem
     const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
       method: 'POST',
       body,
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return false;
     const data = (await res.json()) as { success?: boolean };

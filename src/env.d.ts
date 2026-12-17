@@ -14,3 +14,7 @@ declare module '@novnc/novnc' {
     addEventListener(type: 'disconnect', listener: (event: CustomEvent<{ clean?: boolean }>) => void): void;
   }
 }
+
+interface Window {
+  micaNotify?: (opts: { tone?: string; message: string; duration?: number }) => void;
+}

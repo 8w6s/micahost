@@ -56,8 +56,8 @@ const fmtTime = (ms: number | null | undefined) =>
       })
     : m.neverRun;
 
-const linkedProducts = products.filter((p) => Boolean(p.provision?.ovhPlanCode));
-const autoSyncProducts = linkedProducts.filter((p) => Boolean(p.provision?.ovhAutoSync));
+const linkedProducts = products.filter((p) => Boolean(p.provision_config?.ovhPlanCode));
+const autoSyncProducts = linkedProducts.filter((p) => Boolean(p.provision_config?.ovhAutoSync));
 
 const samplePlan = catalogPlans[0] ?? null;
 const sampleCalc = samplePlan ? calculateOvhRetailPriceVnd(samplePlan.sourcePrice, settings) : null;
@@ -181,11 +181,11 @@ const roundSteps = [1000, 5000, 10000];
       <div class="gateway-grid-3">
         <label>
           <span>{m.endpointLabel}</span>
-          <UiSelect name="endpoint" value={settings.endpoint} options={Object.entries(OVH_ENDPOINTS).map(([key, url]) => ({ value: key, label: `${key.toUpperCase()} (${url})` }))} />
+          <UiSelect id="ovh-endpoint" name="endpoint" value={settings.endpoint} options={Object.entries(OVH_ENDPOINTS).map(([key, url]) => ({ value: key, label: `${key.toUpperCase()} (${url})` }))} />
         </label>
         <label>
           <span>{m.subsidiaryLabel}</span>
-          <UiSelect name="subsidiary" value={settings.subsidiary} options={OVH_SUBSIDIARIES.map((sub) => ({ value: sub, label: sub }))} />
+          <UiSelect id="ovh-subsidiary" name="subsidiary" value={settings.subsidiary} options={OVH_SUBSIDIARIES.map((sub) => ({ value: sub, label: sub }))} />
         </label>
         <label>
           <span>{m.currencyLabel}</span>
@@ -330,7 +330,7 @@ const roundSteps = [1000, 5000, 10000];
           <select name="product_id" required>
             {products.map((prod) => (
               <option value={prod.id}>
-                {prod.name} ({prod.monthly_price !== null ? formatVnd(prod.monthly_price) : m.unpriced}){prod.provision?.ovhPlanCode ? ` · [${prod.provision.ovhPlanCode}]` : ''}
+                {prod.name} ({prod.monthly_price !== null ? formatVnd(prod.monthly_price) : m.unpriced}){prod.provision_config?.ovhPlanCode ? ` · [${prod.provision_config.ovhPlanCode}]` : ''}
               </option>
             ))}
           </select>
@@ -417,7 +417,7 @@ const roundSteps = [1000, 5000, 10000];
         <tbody>
           {catalogPlans.map((plan) => {
             const calc = calculateOvhRetailPriceVnd(plan.sourcePrice, settings);
-            const matched = products.filter((p) => p.provision?.ovhPlanCode === plan.planCode);
+            const matched = products.filter((p) => p.provision_config?.ovhPlanCode === plan.planCode);
             return (
               <tr>
                 <td>

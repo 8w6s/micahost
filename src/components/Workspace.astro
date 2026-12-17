@@ -1,15 +1,12 @@
 ---
-import { ClientRouter } from 'astro:transitions';
 import { formatCustomerId } from '../lib/ui';
 import '../styles/global.css';
 import '../styles/workspace.css';
 import Icon from './Icon.astro';
-import DemoBanner from './ui/DemoBanner.astro';
 import LangToggle from './LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import PasswordInput from './ui/PasswordInput.astro';
 import UiSkeleton from './UiSkeleton.astro';
-import UiButton from './UiButton.astro';
 import ConfirmDialog from './ui/ConfirmDialog.astro';
 import Notification from './ui/Notification.astro';
 import CustomerWorkspace from './CustomerWorkspace.astro';
@@ -28,12 +25,14 @@ import AdminActionQueue from './AdminActionQueue.astro';
 import AdminAbuse from './AdminAbuse.astro';
 import AdminStaff from './AdminStaff.astro';
 import AdminDomains from './AdminDomains.astro';
+import AdminEnvironment from './AdminEnvironment.astro';
+import type { EnvEntry } from '../../server/env-store';
 import AdminUpdates from './AdminUpdates.astro';
 import AdminServiceHistory from './AdminServiceHistory.astro';
 import { getModularUiConfig, renderModularUiCss, type ModularUiConfig, type SystemUpdateRow } from '../../server/updates';
 import ServiceHistory from './ServiceHistory.astro';
 import AnalyticsChart from './AnalyticsChart.astro';
-import { STAFF_PERMISSION_DEFS, type AccountSessionRow, type AdminAccountRow, type LoginHistoryRow, type StaffMemberRow, type StaffRoleRow, type SupportReply, type SupportTicketRow } from '../../server/accounts';
+import { STAFF_PERMISSION_DEFS, hasStaffPermission, isFullAdmin, type AccountSessionRow, type AdminAccountRow, type LoginHistoryRow, type StaffMemberRow, type StaffRoleRow, type SupportReply, type SupportTicketRow } from '../../server/accounts';
 import { formatClientIp, parseUserAgent } from '../lib/user-agent';
 import { isCatalogProductOrderable } from '../../server/shop';
 import type { AbuseReportRow, AdminAnalyticsSeries, AdminAuditLog, AdminFinancialReport, AdminServerScheduleRow, AutomationSettings, CatalogProduct, CustomerActivityItem, CustomerSshKey, DailyRevenuePoint, InfraNode, InvoiceRow, IpPoolRow, OvhSyncReport, PaymentAttempt, PaymentSettings, ServiceDomainRow, ShopCoupon, ShopOrder, ShopService, SystemHealthDiagnostics, UpgradePlanOption, WalletTransaction } from '../../server/shop';
@@ -62,8 +61,8 @@ interface PaypalQuoteSummary {
   feePercent: number;
 }
 
-interface Props { area: 'customer' | 'admin'; section: string; account: Account; tickets?: SupportTicket[]; adminTickets?: SupportTicketRow[]; ticketStatus?: string; ticketQuery?: string; ticketCreated?: boolean; ticketError?: boolean; ticket?: SupportTicketRow | null; replies?: SupportReply[]; replyError?: string; replySent?: boolean; catalog?: CatalogProduct[]; gameUnavailable?: boolean; customerInvoices?: InvoiceRow[]; customerOrders?: ShopOrder[]; customerServices?: ShopService[]; sshKeys?: CustomerSshKey[]; savedState?: string; service?: ShopService | null; ticketService?: SupportTicket | ShopService | null; invoice?: InvoiceRow | null; paymentAttempts?: PaymentAttempt[]; paymentSettings?: PaymentSettings; paymentQr?: string | null; paymentMemo?: string; shopError?: string; paymentPending?: boolean; sepaySettings?: SepaySettings; sepayCode?: string; sepayQr?: string | null; cryptoSettings?: CryptoSettings; cryptoQuote?: CryptoQuote | null; paypalSettings?: PaypalSettings; paypalQuote?: PaypalQuoteSummary | null; fxRates?: Record<FiatCode, number>; selectedFiat?: FiatCode; commerce?: { catalog: CatalogProduct[]; orders: ShopOrder[]; invoices: InvoiceRow[]; paymentAttempts: PaymentAttempt[]; services: ShopService[]; paymentSettings: PaymentSettings; sepaySettings?: SepaySettings; cryptoSettings?: CryptoSettings; paypalSettings?: PaypalSettings; fxRates?: Record<FiatCode, number>; checkoutAvailable: boolean }; actionSaved?: boolean; actionError?: boolean; emailStatus?: string; connectionConfigured?: boolean; connectionTest?: ProxmoxConnectionResult; infraCluster?: InfraClusterState; infraProvisioned?: string; infraError?: string; adminAccounts?: AdminAccountRow[]; customerRole?: string; customerQuery?: string; customerError?: string; coupons?: ShopCoupon[]; couponError?: string; auditLogs?: AdminAuditLog[]; auditQuery?: string; walletTransactions?: WalletTransaction[]; spendingSeries?: DailyRevenuePoint[]; walletError?: string; paidBalance?: boolean; serviceErrorDetail?: string; opsSummary?: string; ipPool?: IpPoolRow[]; infraNodes?: InfraNode[]; ipSaved?: string; nodeSaved?: string; analyticsSeries?: AdminAnalyticsSeries | null; recentActivity?: CustomerActivityItem[]; upgradeOptions?: UpgradePlanOption[]; accountSessions?: AccountSessionRow[]; loginHistory?: LoginHistoryRow[]; ovhSettings?: OvhCloudSettings | null; ovhCatalog?: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; warning?: string; fetchedAt?: number } | null; ovhConnectionTest?: OvhConnectionResult | null; ovhSyncReport?: OvhSyncReport | null; ovhActionMessage?: string; ovhActionError?: string; financialReport?: AdminFinancialReport | null; analytics30?: AdminAnalyticsSeries | null; automationSettings?: AutomationSettings | null; adminSchedules?: AdminServerScheduleRow[]; systemHealth?: SystemHealthDiagnostics | null; automationMessage?: string; automationError?: string; abuseReports?: AbuseReportRow[]; abuseStatus?: string; queueFlash?: string; queueError?: string; proxmoxPanelSettings?: ProxmoxPanelSettings; proxmoxSaved?: string; staffRoles?: StaffRoleRow[]; staffMembers?: StaffMemberRow[]; serviceDomains?: ServiceDomainRow[]; smtpSettings?: SmtpPanelSettings; smtpSaved?: string; smtpVerify?: string; smtpLatency?: string; smtpErr?: string; emailTo?: string; emailErr?: string; systemUpdates?: SystemUpdateRow[]; modularUiConfig?: ModularUiConfig; updateFlash?: string; updateError?: string; updateBuildOutput?: string; }
-const { area, section, account, tickets = [], adminTickets = [], ticketStatus = 'all', ticketQuery = '', ticketCreated = false, ticketError = false, ticket = null, replies = [], replyError = '', replySent = false, catalog = [], gameUnavailable = false, customerInvoices = [], customerOrders = [], customerServices = [], sshKeys = [], savedState = '', service = null, ticketService = null, invoice = null, paymentAttempts = [], paymentSettings = { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, paymentQr = null, paymentMemo = '', shopError = '', paymentPending = false, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, fxRates, selectedFiat = 'USD', commerce = { catalog: [], orders: [], invoices: [], paymentAttempts: [], services: [], paymentSettings: { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, checkoutAvailable: false }, actionSaved = false, actionError = false, emailStatus = '', smtpSettings, smtpSaved = '', smtpVerify = '', smtpLatency = '', smtpErr = '', emailTo = '', emailErr = '', connectionConfigured = false, adminAccounts = [], customerRole = 'all', customerQuery = '', customerError = '', coupons = [], couponError = '', auditLogs = [], auditQuery = '', walletTransactions = [], spendingSeries = [], walletError = '', paidBalance = false, serviceErrorDetail = '', opsSummary = '', ipPool = [], infraNodes = [], ipSaved = '', nodeSaved = '', analyticsSeries = null, recentActivity = [], upgradeOptions = [], accountSessions = [], loginHistory = [], ovhSettings = null, ovhCatalog = null, ovhConnectionTest = null, ovhSyncReport = null, ovhActionMessage = '', ovhActionError = '', financialReport = null, analytics30 = null, automationSettings = null, adminSchedules = [], systemHealth = null, automationMessage = '', automationError = '', abuseReports = [], abuseStatus = 'all', queueFlash = '', queueError = '', proxmoxSaved = '', staffRoles = [], staffMembers = [], serviceDomains = [], systemUpdates = [], modularUiConfig, updateFlash = '', updateError = '', updateBuildOutput = '' } = Astro.props;
+interface Props { area: 'customer' | 'admin'; section: string; account: Account; tickets?: SupportTicket[]; adminTickets?: SupportTicketRow[]; ticketStatus?: string; ticketQuery?: string; ticketCreated?: boolean; ticketError?: boolean; ticket?: SupportTicketRow | null; replies?: SupportReply[]; replyError?: string; replySent?: boolean; catalog?: CatalogProduct[]; gameUnavailable?: boolean; customerInvoices?: InvoiceRow[]; customerOrders?: ShopOrder[]; customerServices?: ShopService[]; sshKeys?: CustomerSshKey[]; savedState?: string; service?: ShopService | null; ticketService?: SupportTicket | ShopService | null; invoice?: InvoiceRow | null; paymentAttempts?: PaymentAttempt[]; paymentSettings?: PaymentSettings; paymentQr?: string | null; paymentMemo?: string; shopError?: string; paymentPending?: boolean; sepaySettings?: SepaySettings; sepayCode?: string; sepayQr?: string | null; cryptoSettings?: CryptoSettings; cryptoQuote?: CryptoQuote | null; paypalSettings?: PaypalSettings; paypalQuote?: PaypalQuoteSummary | null; fxRates?: Record<FiatCode, number>; selectedFiat?: FiatCode; commerce?: { catalog: CatalogProduct[]; orders: ShopOrder[]; invoices: InvoiceRow[]; paymentAttempts: PaymentAttempt[]; services: ShopService[]; paymentSettings: PaymentSettings; sepaySettings?: SepaySettings; cryptoSettings?: CryptoSettings; paypalSettings?: PaypalSettings; fxRates?: Record<FiatCode, number>; checkoutAvailable: boolean }; actionSaved?: boolean; actionError?: boolean; emailStatus?: string; connectionConfigured?: boolean; connectionTest?: ProxmoxConnectionResult; infraCluster?: InfraClusterState; infraProvisioned?: string; infraError?: string; adminAccounts?: AdminAccountRow[]; customerRole?: string; customerQuery?: string; customerError?: string; coupons?: ShopCoupon[]; couponError?: string; auditLogs?: AdminAuditLog[]; auditQuery?: string; walletTransactions?: WalletTransaction[]; spendingSeries?: DailyRevenuePoint[]; walletError?: string; paidBalance?: boolean; serviceErrorDetail?: string; opsSummary?: string; ipPool?: IpPoolRow[]; infraNodes?: InfraNode[]; ipSaved?: string; nodeSaved?: string; analyticsSeries?: AdminAnalyticsSeries | null; recentActivity?: CustomerActivityItem[]; upgradeOptions?: UpgradePlanOption[]; accountSessions?: AccountSessionRow[]; loginHistory?: LoginHistoryRow[]; ovhSettings?: OvhCloudSettings | null; ovhCatalog?: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; warning?: string; fetchedAt?: number } | null; ovhConnectionTest?: OvhConnectionResult | null; ovhSyncReport?: OvhSyncReport | null; ovhActionMessage?: string; ovhActionError?: string; financialReport?: AdminFinancialReport | null; analytics30?: AdminAnalyticsSeries | null; automationSettings?: AutomationSettings | null; adminSchedules?: AdminServerScheduleRow[]; systemHealth?: SystemHealthDiagnostics | null; automationMessage?: string; automationError?: string; abuseReports?: AbuseReportRow[]; abuseStatus?: string; queueFlash?: string; queueError?: string; proxmoxPanelSettings?: ProxmoxPanelSettings; proxmoxSaved?: string; staffRoles?: StaffRoleRow[]; staffMembers?: StaffMemberRow[]; serviceDomains?: ServiceDomainRow[]; smtpSettings?: SmtpPanelSettings; smtpSaved?: string; smtpVerify?: string; smtpLatency?: string; smtpErr?: string; emailTo?: string; emailErr?: string; systemUpdates?: SystemUpdateRow[]; modularUiConfig?: ModularUiConfig; updateFlash?: string; updateError?: string; updateBuildOutput?: string; envEntries?: Pick<EnvEntry, 'key' | 'masked'>[]; envError?: string; }
+const { area, section, account, tickets = [], adminTickets = [], ticketStatus = 'all', ticketQuery = '', ticketCreated = false, ticketError = false, ticket = null, replies = [], replyError = '', replySent = false, catalog = [], gameUnavailable = false, customerInvoices = [], customerOrders = [], customerServices = [], sshKeys = [], savedState = '', service = null, ticketService = null, invoice = null, paymentAttempts = [], paymentSettings = { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, paymentQr = null, paymentMemo = '', shopError = '', paymentPending = false, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, fxRates, selectedFiat = 'USD', commerce = { catalog: [], orders: [], invoices: [], paymentAttempts: [], services: [], paymentSettings: { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, checkoutAvailable: false }, actionSaved = false, actionError = false, emailStatus = '', smtpSettings, smtpSaved = '', smtpVerify = '', smtpLatency = '', smtpErr = '', emailTo = '', emailErr = '', connectionConfigured = false, adminAccounts = [], customerRole = 'all', customerQuery = '', customerError = '', coupons = [], couponError = '', auditLogs = [], auditQuery = '', walletTransactions = [], spendingSeries = [], walletError = '', paidBalance = false, serviceErrorDetail = '', opsSummary = '', ipPool = [], infraNodes = [], ipSaved = '', nodeSaved = '', analyticsSeries = null, recentActivity = [], upgradeOptions = [], accountSessions = [], loginHistory = [], ovhSettings = null, ovhCatalog = null, ovhConnectionTest = null, ovhSyncReport = null, ovhActionMessage = '', ovhActionError = '', financialReport = null, analytics30 = null, automationSettings = null, adminSchedules = [], systemHealth = null, automationMessage = '', automationError = '', abuseReports = [], abuseStatus = 'all', queueFlash = '', queueError = '', proxmoxSaved = '', staffRoles = [], staffMembers = [], serviceDomains = [], systemUpdates = [], modularUiConfig, updateFlash = '', updateError = '', updateBuildOutput = '', envEntries = [], envError = '' } = Astro.props;
 const activeModularUiConfig = modularUiConfig ?? getModularUiConfig();
 const modularUiCss = renderModularUiCss();
 const wsLang = resolveLang(Astro.cookies, Astro.url);
@@ -100,7 +99,9 @@ const sidebarActionBadge = nonDemoInvoicesPre.filter((item) => item.payment_stat
   + adminTickets.filter((item) => item.status === 'open').length
   + pendingAbuseCount;
 const domainsEnabled = process.env.MICAHOST_ENABLE_DOMAINS === '1';
-const nav = admin ? [
+const ownerAccess = admin && isFullAdmin(account.id);
+const navPermissionMap: Record<string, number> = { 'goi-dich-vu': 0, 'nguon-gia': 0, 'don-hang': 1, 'hoa-don': 1, 'dich-vu': 2, 'ha-tang': 2, 'tu-dong-hoa': 2, 'ten-mien-khach': 2, 'vi-pham': 3, 'khach-hang': 3, 'ho-tro': 4, 'ma-giam-gia': 5, 'bao-cao': 5, 'cai-dat': 6, 'cai-dat-mail': 6, 'nhat-ky': 6, 'nhan-su': 7 };
+const navAll = admin ? [
   { label: wt.navAdmin.overview, path: '', section: '', group: wt.groups.overview, icon: 'dashboard' as const, badge: 0 },
   { label: wt.navAdmin.actionQueue, path: 'action-required/', section: 'can-xu-ly', group: wt.groups.overview, icon: 'warning' as const, badge: sidebarActionBadge },
   { label: wt.navAdmin.products, path: 'products/', section: 'goi-dich-vu', group: wt.groups.store, icon: 'catalog' as const, badge: 0 },
@@ -123,6 +124,7 @@ const nav = admin ? [
   { label: wt.navAdmin.staff, path: 'staff/', section: 'nhan-su', group: wt.groups.account, icon: 'users' as const, badge: 0 },
   { label: wsLang === 'en' ? 'SMTP & Mail' : 'Quản lý Mail (SMTP)', path: 'settings/?tab=mail', section: 'cai-dat-mail', group: wt.groups.account, icon: 'mail' as const, badge: 0 },
   { label: wsLang === 'en' ? 'System Updates' : 'Cập nhật (.micaup)', path: 'updates/', section: 'cap-nhat', group: wt.groups.account, icon: 'cloud-sync' as const, badge: 0 },
+  { label: wsLang === 'en' ? 'Environment (.env)' : 'Biến môi trường (.env)', path: 'env/', section: 'env', group: wt.groups.account, icon: 'settings' as const, badge: 0 },
   { label: wt.navAdmin.settings, path: 'settings/', section: 'cai-dat', group: wt.groups.account, icon: 'settings' as const, badge: 0 },
   { label: wt.navAdmin.audit, path: 'audit/', section: 'nhat-ky', group: wt.groups.account, icon: 'audit' as const, badge: 0 },
   { label: wt.navAdmin.account, path: 'account/', section: 'tai-khoan', group: wt.groups.account, icon: 'user' as const, badge: 0 },
@@ -140,6 +142,12 @@ const nav = admin ? [
   { label: wt.navCustomer.support, path: 'support/', section: 'ho-tro', group: wt.groups.billingSupport, icon: 'support' as const },
   { label: wt.navCustomer.account, path: 'account/', section: 'tai-khoan', group: wt.groups.account, icon: 'user' as const },
 ];
+const nav = navAll.filter((item) => {
+  if (!admin) return true;
+  if (item.section === 'env' || item.section === 'cap-nhat') return ownerAccess;
+  const bit = navPermissionMap[item.section];
+  return bit === undefined || hasStaffPermission(account.id, bit);
+});
 const sectionLabels: Record<string, string> = { 'ho-tro-moi': wt.sectionLabels.newSupport, 'nguon-gia': wt.sectionLabels.ovhPricing };
 const current = nav.find((item) => item.section === section) ?? (sectionLabels[section] ? { label: sectionLabels[section], path: '', icon: 'support' as const } : section.startsWith('ho-tro/') ? { label: wt.sectionLabels.ticketDetail, path: '', icon: 'support' as const } : section.startsWith('hoa-don/') ? { label: wt.sectionLabels.invoiceDetail, path: '', icon: 'invoice' as const } : section.startsWith('dich-vu/') ? { label: wt.sectionLabels.serviceDetail, path: '', icon: 'server' as const } : section.startsWith('goi-dich-vu/') ? { label: wt.navAdmin.products, path: 'products/', icon: 'catalog' as const } : nav[0]);
 const catalogReady = commerce.catalog.some((item) => item.enabled === 1 && isCatalogProductOrderable(item) && item.monthly_price !== null && item.monthly_price > 0 && item.locations.length > 0);
@@ -189,7 +197,6 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
 
   <title>{current.label} · {admin ? wt.adminTitle : wt.customerTitle} — Micahost</title>
-  <ClientRouter />
   {modularUiCss && <style set:html={modularUiCss}></style>}
 </head>
 <body class="workspace-body" data-lang={wsLang} data-copied={wt.copied} data-copied-short={wt.copiedShort} data-copy-failed={wt.copyFailed} data-open-menu={wt.openMenu} data-close-menu={wt.closeMenu} data-email-hidden={wt.emailHiddenTitle} data-collapse-sidebar={wt.collapseSidebarTitle} data-expand-sidebar={wt.expandSidebarTitle} data-confirm-title={wt.confirmTitle} data-confirm-continue={wt.confirmContinue}>
@@ -329,7 +336,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       {!admin && <CustomerWorkspace section={section} tickets={tickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticket={ticket} replies={replies} account={account} replyError={replyError} replySent={replySent} catalog={catalog} gameUnavailable={gameUnavailable} invoices={customerInvoices} orders={customerOrders} services={customerServices} sshKeys={sshKeys} savedState={savedState} service={service} ticketService={ticketService as ShopService | null} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={paymentMemo} shopError={shopError} paymentPending={paymentPending} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} />}
       {!admin && service && section.startsWith('dich-vu/') && <ServiceHistory service={service} accountId={account.id} />}
       {admin && section.startsWith('ho-tro') && <AdminSupport tickets={adminTickets} ticket={ticket} replies={replies} status={ticketStatus} query={ticketQuery} error={replyError} updated={replySent} />}
-      {admin && section === 'khach-hang' && <AdminCustomers accounts={adminAccounts} currentAccountId={account.id} roleFilter={customerRole} query={customerQuery} saved={actionSaved} errorMessage={customerError} />}
+      {admin && section === 'khach-hang' && <AdminCustomers accounts={adminAccounts} currentAccountId={account.id} roleFilter={customerRole} query={customerQuery} saved={actionSaved} errorMessage={customerError} fullAdmin={ownerAccess} canAdjustWallet={hasStaffPermission(account.id, 1)} />}
       {section === 'tai-khoan' && <div class="account-stack">
         <div class="service-detail-grid">
           <section class="account-profile-card">
@@ -616,6 +623,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           error={queueError}
         />
       )}
+      {admin && section === 'env' && ownerAccess && <AdminEnvironment entries={envEntries} error={envError} saved={Astro.url.searchParams.get('saved') === '1'} />}
       {admin && section === 'cap-nhat' && (
         <AdminUpdates
           updates={systemUpdates}
@@ -1218,11 +1226,11 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     const flashParams = new URLSearchParams(window.location.search);
     const flashOk = flashParams.get('auto_saved') || flashParams.get('flash') || flashParams.get('saved');
     const flashErr = flashParams.get('auto_err') || flashParams.get('error');
-    if (typeof window.micaNotify === 'function') {
+    if (window.micaNotify) {
       if (flashErr && flashErr.length > 2) {
-        window.micaNotify({ tone: 'error', message: flashErr, duration: 5000 });
+        window.micaNotify?.({ tone: 'danger', message: flashErr, duration: 5000 });
       } else if (flashOk && flashOk.length > 2 && flashOk !== '1' && flashOk !== 'true' && flashOk !== 'security') {
-        window.micaNotify({ tone: 'success', message: flashOk, duration: 4200 });
+        window.micaNotify?.({ tone: 'success', message: flashOk, duration: 4200 });
       }
     }
 

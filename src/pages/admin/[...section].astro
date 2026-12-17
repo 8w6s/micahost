@@ -1,7 +1,7 @@
 ---
 import Workspace from '../../components/Workspace.astro';
-import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, listAccountSessions, listAccountsWithStats, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
-import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getCustomPlanPricing, getInfraNetworkConfig, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminPaymentAttempts, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setPterodactylServerIdentifier, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
+import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, isFullAdmin, listAccountSessions, listAccountsWithStats, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
+import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminPaymentAttempts, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setPterodactylServerIdentifier, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
 import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
 import { checkPterodactylConnection, clearPterodactylPanelSettings, createPterodactylServer, getPterodactylServer, pterodactylProvisioningConfigured, savePterodactylPanelSettings } from '../../../server/pterodactyl';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
@@ -65,11 +65,20 @@ const sectionPermissionMap: Record<string, number> = {
   'ma-giam-gia': 5,
   'bao-cao': 5,
   'cai-dat': 6,
-  'cap-nhat': 6,
   'nhat-ky': 6,
   'nhan-su': 7,
 };
-const requiredPermBit = sectionPermissionMap[section.split('/')[0] ?? ''];
+const fullAdmin = isFullAdmin(account.id);
+const sectionRoot = section.split('/')[0] ?? '';
+if ((sectionRoot === 'env' || sectionRoot === 'cap-nhat') && !fullAdmin) {
+  return new Response(rm.noPermission, { status: 403 });
+}
+if (sectionRoot === '' && !fullAdmin && !hasStaffPermission(account.id, 1) && !hasStaffPermission(account.id, 2) && !hasStaffPermission(account.id, 3)) {
+  const firstSections = ['goi-dich-vu', 'hoa-don', 'dich-vu', 'khach-hang', 'ho-tro', 'ma-giam-gia', 'cai-dat', 'nhan-su'];
+  const bit = firstSections.findIndex((_, index) => hasStaffPermission(account.id, index));
+  return Astro.redirect(bit >= 0 ? `/admin/${firstSections[bit]}/` : '/admin/tai-khoan/', 303);
+}
+const requiredPermBit = sectionPermissionMap[sectionRoot];
 if (requiredPermBit !== undefined && !hasStaffPermission(account.id, requiredPermBit)) {
   return Astro.redirect(`/admin/?queue_error=${encodeURIComponent(rm.noPermission)}`, 303);
 }
@@ -709,10 +718,13 @@ if (Astro.request.method === 'POST' && section === 'env') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? 'upsert');
   try {
+    const envKey = String(form.get('key') ?? '').trim();
     if (intent === 'delete') {
-      deleteEnvEntry(String(form.get('key') ?? ''));
+      deleteEnvEntry(envKey);
+      recordAdminAudit(account.id, 'env.delete', 'environment', envKey, '', account.email);
     } else {
-      upsertEnvEntry(String(form.get('key') ?? ''), String(form.get('value') ?? ''));
+      upsertEnvEntry(envKey, String(form.get('value') ?? ''));
+      recordAdminAudit(account.id, 'env.upsert', 'environment', envKey, '', account.email);
     }
     return Astro.redirect('/admin/env/?saved=1', 303);
   } catch (err) {
@@ -720,7 +732,7 @@ if (Astro.request.method === 'POST' && section === 'env') {
     return Astro.redirect(`/admin/env/?env_error=${encodeURIComponent(msg)}`, 303);
   }
 }
-const envEntries: EnvEntry[] = section === 'env' ? readEnvEntries() : [];
+const envEntries: Pick<EnvEntry, 'key' | 'masked'>[] = section === 'env' ? readEnvEntries().map(({ key, masked }) => ({ key, masked })) : [];
 const envError = Astro.url.searchParams.get('env_error') ?? '';
 
 if (Astro.request.method === 'POST' && section === 'cai-dat') {
@@ -1192,15 +1204,19 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
 }
 const ticketStatus = Astro.url.searchParams.get('status') ?? 'all';
 const ticketQuery = Astro.url.searchParams.get('q') ?? '';
-const tickets = section === 'ho-tro' ? listAllSupportTickets(ticketStatus, ticketQuery) : ['can-xu-ly', ''].includes(section) ? listAllSupportTickets('open') : [];
+const canTickets = hasStaffPermission(account.id, 4);
+const canBilling = hasStaffPermission(account.id, 1);
+const canServices = hasStaffPermission(account.id, 2);
+const canAbuse = hasStaffPermission(account.id, 3);
+const tickets = !canTickets ? [] : section === 'ho-tro' ? listAllSupportTickets(ticketStatus, ticketQuery) : ['can-xu-ly', ''].includes(section) ? listAllSupportTickets('open') : [];
 const replies = ticket ? listSupportReplies(ticket.id) : [];
 const ticketError = Astro.url.searchParams.has('error') ? rm.ticketUpdateErr : '';
 const commerce = {
   catalog: listCatalogProducts(),
-  orders: listAdminOrders(),
-  invoices: listAdminInvoices(),
+  orders: canBilling ? listAdminOrders() : [],
+  invoices: canBilling ? listAdminInvoices() : [],
   paymentAttempts: listAdminPaymentAttempts(),
-  services: listAdminServices(),
+  services: canServices ? listAdminServices() : [],
   paymentSettings: getPaymentSettings(),
   sepaySettings: getSepaySettings(),
   cryptoSettings: getCryptoSettings(),
@@ -1325,6 +1341,7 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
       return Astro.redirect('/admin/customers/?saved=1', 303);
     }
     if (intent === 'adjust-balance') {
+      if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
       const deltaAmount = Number(form.get('delta_amount') ?? 0);
       const note = String(form.get('note') ?? '');
       const res = adminAdjustAccountBalance(targetId, deltaAmount, note, account.id);
@@ -1390,6 +1407,7 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
   const intent = String(form.get('intent') ?? '');
   try {
     if (intent === 'approve-payment' || intent === 'reject-payment') {
+      if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
       const invoiceId = String(form.get('invoice_id') ?? '');
       const approved = intent === 'approve-payment';
       const review = reviewPayment(invoiceId, account.id, approved, approved ? 'Duyệt nhanh từ hàng đợi Cần xử lý' : 'Từ chối từ hàng đợi Cần xử lý');
@@ -1397,12 +1415,14 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(approved ? `${rm.queueApprovedPre} ${review.invoiceNumber}` : `${rm.queueRejectedPre} ${review.invoiceNumber}`)}`, 303);
     }
     if (intent === 'retry-provision') {
+      if (!hasStaffPermission(account.id, 2)) throw new Error(rm.noPermission);
       const serviceId = String(form.get('service_id') ?? '');
       await retryServiceProvision(serviceId, account.id);
       recordAdminAudit(account.id, 'Thử cấp phát lại từ Cần xử lý', 'service', serviceId, '', account.email);
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(rm.queueRetried)}`, 303);
     }
     if (intent === 'suspend-abuse') {
+      if (!hasStaffPermission(account.id, 3)) throw new Error(rm.noPermission);
       const reportId = String(form.get('report_id') ?? '');
       actOnAbuseReport({ id: reportId, action: 'suspend', note: 'Tạm ngưng nhanh từ hàng đợi Cần xử lý', adminId: account.id, adminEmail: account.email });
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(rm.queueAbuseSuspended)}`, 303);
@@ -1551,7 +1571,7 @@ const nodeSaved = Astro.url.searchParams.get('node_saved') ?? '';
 const serviceErrorDetail = Astro.url.searchParams.get('service_error') ?? '';
 const opsSummary = Astro.url.searchParams.get('ops_summary') ?? '';
 const abuseStatus = Astro.url.searchParams.get('status') ?? 'all';
-const allAbuseReports = listAbuseReports();
+const allAbuseReports = canAbuse ? listAbuseReports() : [];
 const abuseReports = section === 'vi-pham' && ['pending', 'actioned', 'resolved'].includes(abuseStatus)
   ? allAbuseReports.filter((r) => r.status === abuseStatus)
   : allAbuseReports;

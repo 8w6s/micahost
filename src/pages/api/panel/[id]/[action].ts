@@ -1,3 +1,4 @@
+import { hasStaffPermission } from '../../../../../server/accounts';
 import type { APIRoute } from 'astro';
 import { getCustomerService, getInfraNode, type ShopService } from '../../../../../server/shop';
 import {
@@ -167,7 +168,7 @@ function readableError(error: unknown, m: ApiMessages) {
 async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessages) {
   const account = context.locals.account;
   if (!account) return { response: json({ error: m.loginRequired }, 401) };
-  const service = getCustomerService(String(context.params.id ?? ''), account.id, account.role === 'admin');
+  const service = getCustomerService(String(context.params.id ?? ''), account.id, (account.role === 'admin' && hasStaffPermission(account.id, 2)));
   if (!service) return { response: json({ error: m.serverNotFound }, 404) };
   if (account.role !== 'admin' && (service.status !== 'active' || service.expires_at <= Date.now())) {
     return { response: json({ error: m.serviceInactive }, 423) };

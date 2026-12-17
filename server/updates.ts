@@ -162,7 +162,7 @@ let schemaReady = false;
 function ensureUpdatesSchema() {
   if (schemaReady) return;
   const db = database();
-  db.exec(`
+  db.run(`
     CREATE TABLE IF NOT EXISTS system_updates (
       id TEXT PRIMARY KEY,
       package_id TEXT NOT NULL,

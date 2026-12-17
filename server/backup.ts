@@ -20,7 +20,7 @@ if (!existsSync(source)) throw new Error('database file not found');
 if (existsSync(target)) throw new Error('backup destination already exists');
 
 mkdirSync(dirname(target), { recursive: true });
-writeFileSync(target, '', { flag: 'wx' });
+writeFileSync(target, '', { flag: 'wx', mode: 0o600 });
 
 let db: Database | undefined;
 try {

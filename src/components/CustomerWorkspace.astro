@@ -2143,6 +2143,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       event.preventDefault();
 
       const kind = target.dataset.tabKind;
+      if (!kind) return;
       const nextUrl = new URL(window.location.href);
       nextUrl.searchParams.set('type', kind);
       nextUrl.searchParams.delete('plan');

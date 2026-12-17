@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 export interface EnvEntry {
@@ -8,6 +9,56 @@ export interface EnvEntry {
 }
 
 const ENV_PATH = resolve(process.cwd(), '.env');
+
+function normalizedKey(rawKey: string): string {
+  const key = rawKey.trim().toUpperCase();
+  if (!/^[A-Z_][A-Z0-9_]{1,63}$/.test(key)) {
+    throw new Error('Tên biến môi trường phải bắt đầu bằng chữ hoặc dấu gạch dưới (2–64 ký tự).');
+  }
+  return key;
+}
+
+function writeEnvAtomic(content: string) {
+  const temporary = `${ENV_PATH}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
+  chmodSync(temporary, 0o600);
+  renameSync(temporary, ENV_PATH);
+}
+
+function serializeValue(value: string): string {
+  // Prefer single quotes or backticks first so Bun preserves backslashes (\n, \t, \\) literally.
+  // Only $ needs escaping as \$ across Bun's quoted .env delimiters; if double quotes are used, also escape \ and ".
+  const quote = ["'", '`', '"'].find((candidate) => !value.includes(candidate));
+  if (!quote) {
+    throw new Error('Giá trị không được chứa đồng thời cả ba kiểu dấu nháy. Hãy cấu hình trực tiếp trên máy chủ.');
+  }
+  if (quote === '"') {
+    const escaped = value
+      .replaceAll('\\', '\\\\')
+      .replaceAll('"', '\\"')
+      .replaceAll('$', '\\$');
+    return `"${escaped}"`;
+  }
+  return `${quote}${value.replaceAll('$', '\\$')}${quote}`;
+}
+
+function unserializeValue(raw: string): string {
+  for (const quote of ["'", '`', '"'] as const) {
+    if (raw.length >= 2 && raw.startsWith(quote) && raw.endsWith(quote)) {
+      const inner = raw.slice(1, -1);
+      if (quote === '"') {
+        return inner.replace(/\\([\\"$nrt])/g, (_, ch: string) => {
+          if (ch === 'n') return '\n';
+          if (ch === 'r') return '\r';
+          if (ch === 't') return '\t';
+          return ch;
+        });
+      }
+      return inner.replaceAll('\\$', '$');
+    }
+  }
+  return raw;
+}
 
 function maskValue(val: string): string {
   if (!val) return '';
@@ -24,22 +75,21 @@ export function readEnvEntries(): EnvEntry[] {
     const eqIdx = trimmed.indexOf('=');
     if (eqIdx <= 0) continue;
     const key = trimmed.slice(0, eqIdx).trim();
-    if (!/^[A-Z0-9_]+$/i.test(key)) continue;
-    let value = trimmed.slice(eqIdx + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
+    if (!/^[A-Z_][A-Z0-9_]*$/i.test(key)) continue;
+    const rawVal = trimmed.slice(eqIdx + 1).trim();
+    const value = unserializeValue(rawVal);
     entries.push({ key, value, masked: maskValue(value) });
   }
   return entries;
 }
 
 export function upsertEnvEntry(rawKey: string, rawValue: string) {
-  const key = rawKey.trim().toUpperCase();
-  if (!/^[A-Z0-9_]{2,64}$/.test(key)) {
-    throw new Error('Tên biến môi trường chỉ gồm chữ hoa, số và dấu gạch dưới.');
+  const key = normalizedKey(rawKey);
+  if (rawValue.length > 8192 || /[\r\n\0]/.test(rawValue)) {
+    throw new Error('Giá trị tối đa 8192 ký tự và không chứa xuống dòng hoặc ký tự NUL.');
   }
-  const value = rawValue.replace(/[\r\n]/g, '').trim();
+  const value = rawValue;
+  const serialized = serializeValue(value);
   const lines = existsSync(ENV_PATH) ? readFileSync(ENV_PATH, 'utf8').split(/\r?\n/) : [];
   let updated = false;
   const nextLines = lines.map((line) => {
@@ -50,21 +100,24 @@ export function upsertEnvEntry(rawKey: string, rawValue: string) {
     const lineKey = trimmed.slice(0, eqIdx).trim().toUpperCase();
     if (lineKey === key) {
       updated = true;
-      return `${key}=${value}`;
+      return `${key}=${serialized}`;
     }
     return line;
   });
   if (!updated) {
-    nextLines.push(`${key}=${value}`);
+    nextLines.push(`${key}=${serialized}`);
   }
   const finalContent = nextLines.filter((l, i, arr) => !(i === arr.length - 1 && l === '')).join('\n') + '\n';
-  writeFileSync(ENV_PATH, finalContent, 'utf8');
+  writeEnvAtomic(finalContent);
   process.env[key] = value;
 }
 
 export function deleteEnvEntry(rawKey: string) {
-  const key = rawKey.trim().toUpperCase();
-  if (!existsSync(ENV_PATH)) return;
+  const key = normalizedKey(rawKey);
+  if (!existsSync(ENV_PATH)) {
+    delete process.env[key];
+    return;
+  }
   const lines = readFileSync(ENV_PATH, 'utf8').split(/\r?\n/);
   const nextLines = lines.filter((line) => {
     const trimmed = line.trim();
@@ -73,6 +126,7 @@ export function deleteEnvEntry(rawKey: string) {
     if (eqIdx <= 0) return true;
     return trimmed.slice(0, eqIdx).trim().toUpperCase() !== key;
   });
-  writeFileSync(ENV_PATH, nextLines.join('\n').trimEnd() + '\n', 'utf8');
+  const trimmedBody = nextLines.join('\n').trimEnd();
+  writeEnvAtomic(trimmedBody ? `${trimmedBody}\n` : '');
   delete process.env[key];
 }

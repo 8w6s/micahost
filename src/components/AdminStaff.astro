@@ -208,7 +208,7 @@ const hasBit = (maskStr: string, bit: number) => {
             <form method="post" action="/admin/staff/" class="staff-role-delete">
               <input type="hidden" name="intent" value="delete-role" />
               <input type="hidden" name="id" value={r.id} />
-              <button type="submit" class="ws-btn is-sm is-danger">{m.deleteRoleBtn}</button>
+              <button type="submit" class="ws-btn is-sm is-danger" disabled={r.member_count > 0}>{m.deleteRoleBtn}</button>
             </form>
           </details>
         ))}

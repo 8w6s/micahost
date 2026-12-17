@@ -1,13 +1,13 @@
 import type { APIRoute } from 'astro';
 import { currentAccount } from '../../../lib/session';
-import { listAccountsWithStats } from '../../../../server/accounts';
+import { hasStaffPermission, listAccountsWithStats } from '../../../../server/accounts';
 import { listAdminAuditLogs, listAdminInvoices, listAdminOrders, listAdminServices, listIpPool, recordAdminAudit } from '../../../../server/shop';
 
 export const prerender = false;
 
 function csvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
-  const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  const safe = /^[\s\u0000-\u001f]*[=+\-@]/.test(raw) || /^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
@@ -25,6 +25,17 @@ export const GET: APIRoute = (context) => {
   }
 
   const type = context.url.searchParams.get('type') ?? 'invoices';
+  const permissionByType: Record<string, number> = {
+    invoices: 1,
+    orders: 1,
+    customers: 3,
+    services: 2,
+    'ip-pool': 2,
+    audit: 6,
+  };
+  const bit = permissionByType[type];
+  if (bit === undefined) return new Response('Unsupported export type', { status: 400 });
+  if (!hasStaffPermission(account.id, bit)) return new Response('Forbidden', { status: 403 });
   const query = (context.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase('vi');
   const statusFilter = context.url.searchParams.get('status') ?? 'all';
   const stamp = new Date().toISOString().slice(0, 10);
@@ -139,17 +150,15 @@ export const GET: APIRoute = (context) => {
       ['ID', 'Thoi gian', 'Admin', 'Hanh dong', 'Doi tuong', 'Target ID', 'Chi tiet'],
       rows.map((l) => [l.id, formatIso(l.created_at), l.actor_email, l.action, l.target_type, l.target_id, l.detail]),
     );
-  } else {
-    return new Response('Unsupported export type', { status: 400 });
   }
 
   recordAdminAudit(
     account.id,
-    account.email,
     'admin.export_csv',
     type,
     stamp,
     `Xuất báo cáo CSV (${type}${query ? `, q=${query}` : ''})`,
+    account.email,
   );
 
   return new Response(csvBody, {

@@ -50,7 +50,7 @@ export function recordAdminAudit(
 }
 
 export function listAdminAuditLogs(limit = 120, query = ''): AdminAuditLog[] {
-  const safeLimit = Math.max(1, Math.min(300, Math.trunc(limit)));
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(300, Math.trunc(limit))) : 120;
   const q = query.trim().toLowerCase();
   if (!q) {
     return database().query<AdminAuditLog, [number]>(
@@ -91,6 +91,9 @@ export function saveAdminCoupon(input: {
   const maxDiscount = Math.max(0, Math.trunc(input.maxDiscount ?? 0));
   const minAmount = Math.max(0, Math.trunc(input.minAmount ?? 0));
   const maxUses = Math.max(0, Math.trunc(input.maxUses ?? 0));
+  if (![maxDiscount, minAmount, maxUses].every(Number.isSafeInteger)) {
+    throw new Error('Giới hạn mã giảm giá phải là số nguyên hợp lệ.');
+  }
   const appliesTo = input.appliesTo === 'hosting' || input.appliesTo === 'vps' || input.appliesTo === 'game' ? input.appliesTo : 'all';
   const expiresAt = typeof input.expiresAt === 'number' && Number.isFinite(input.expiresAt) ? Math.trunc(input.expiresAt) : null;
   const enabled = input.enabled === false ? 0 : 1;

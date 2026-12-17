@@ -13,6 +13,8 @@ interface Props {
   query?: string;
   saved?: boolean;
   errorMessage?: string;
+  fullAdmin?: boolean;
+  canAdjustWallet?: boolean;
 }
 
 const {
@@ -22,6 +24,8 @@ const {
   query = '',
   saved = false,
   errorMessage = '',
+  fullAdmin = false,
+  canAdjustWallet = false,
 } = Astro.props;
 
 const q = query.trim().toLowerCase();
@@ -157,6 +161,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
                       data-account-id={row.id}
                       data-account-email={row.email}
                       data-account-name={row.full_name || ''}
+                      disabled={!fullAdmin}
                     >
                       <Icon name="edit" />
                       <span>{m.editBtn}</span>
@@ -168,6 +173,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
                       data-account-id={row.id}
                       data-account-email={row.email}
                       data-account-balance={row.balance ?? 0}
+                      disabled={!canAdjustWallet}
                     >
                       <Icon name="wallet-plus" />
                       <span>{m.walletBtn}</span>
@@ -183,7 +189,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
                       <input type="hidden" name="intent" value="customer-role" />
                       <input type="hidden" name="account_id" value={row.id} />
                       <input type="hidden" name="role" value={nextRole} />
-                      <button class="ws-secondary" type="submit" disabled={isSelf} title={isSelf ? m.selfRoleDisabled : undefined}>
+                      <button class="ws-secondary" type="submit" disabled={isSelf || !fullAdmin} title={isSelf ? m.selfRoleDisabled : undefined}>
                         <Icon name={row.role === 'admin' ? 'user' : 'shield-check'} />
                         <span>{row.role === 'admin' ? m.demoteBtn : m.promoteBtn}</span>
                       </button>
@@ -197,7 +203,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
                     >
                       <input type="hidden" name="intent" value="customer-revoke" />
                       <input type="hidden" name="account_id" value={row.id} />
-                      <button class="ws-secondary" type="submit" disabled={isSelf || row.active_sessions === 0} title={isSelf ? m.selfRevokeDisabled : m.revokeTitleHint}>
+                      <button class="ws-secondary" type="submit" disabled={isSelf || !fullAdmin || row.active_sessions === 0} title={isSelf ? m.selfRevokeDisabled : m.revokeTitleHint}>
                         <Icon name="logout" />
                         <span>{m.revokeLabel}</span>
                       </button>
@@ -212,7 +218,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
                       >
                         <input type="hidden" name="intent" value="customer-unban" />
                         <input type="hidden" name="account_id" value={row.id} />
-                        <button class="ws-secondary admin-btn-unlock" type="submit">
+                        <button class="ws-secondary admin-btn-unlock" type="submit" disabled={!fullAdmin}>
                           <Icon name="unlock" />
                           <span>{m.unbanLabel}</span>
                         </button>
@@ -224,7 +230,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
                         data-account-ban
                         data-account-id={row.id}
                         data-account-email={row.email}
-                        disabled={isSelf}
+                        disabled={isSelf || !fullAdmin}
                         title={isSelf ? m.selfBanDisabled : m.banTitleHint}
                       >
                         <Icon name="ban" />

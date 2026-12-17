@@ -1,0 +1,58 @@
+---
+import type { EnvEntry } from '../../server/env-store';
+import { resolveLang } from '../lib/i18n';
+
+interface Props {
+  entries: Pick<EnvEntry, 'key' | 'masked'>[];
+  error?: string;
+  saved?: boolean;
+}
+
+const { entries, error = '', saved = false } = Astro.props;
+const en = resolveLang(Astro.cookies, Astro.url) === 'en';
+---
+<div class="gateway-admin-stack">
+  {saved && <p class="client-alert success" role="status">{en ? 'Environment updated. Restart the service to apply changes.' : 'Đã cập nhật .env. Khởi động lại dịch vụ để áp dụng.'}</p>}
+  {error && <p class="client-alert error" role="alert">{error}</p>}
+
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <h2>{en ? 'Environment variables' : 'Biến môi trường (.env)'}</h2>
+      <p>{en ? 'Owner only. Values are never displayed; only masked previews are shown.' : 'Chỉ chủ sở hữu. Giá trị không bao giờ được hiển thị, chỉ hiện bản che.'}</p>
+    </div>
+    {entries.length === 0 ? (
+      <p>{en ? 'No variables found.' : 'Chưa có biến nào.'}</p>
+    ) : (
+      <table class="ws-table">
+        <thead><tr><th>{en ? 'Key' : 'Khóa'}</th><th>{en ? 'Value' : 'Giá trị'}</th><th></th></tr></thead>
+        <tbody>
+          {entries.map((entry) => (
+            <tr>
+              <td><code>{entry.key}</code></td>
+              <td><code>{entry.masked}</code></td>
+              <td>
+                <form method="post" action="/admin/env/">
+                  <input type="hidden" name="intent" value="delete" />
+                  <input type="hidden" name="key" value={entry.key} />
+                  <button type="submit" class="ws-button danger">{en ? 'Delete' : 'Xóa'}</button>
+                </form>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    )}
+  </section>
+
+  <section class="ws-card">
+    <div class="ws-card-head"><h2>{en ? 'Add or update' : 'Thêm hoặc cập nhật'}</h2></div>
+    <form method="post" action="/admin/env/" class="ws-form" autocomplete="off">
+      <input type="hidden" name="intent" value="upsert" />
+      <label for="env-key">{en ? 'Key' : 'Khóa'}</label>
+      <input id="env-key" name="key" required pattern="[A-Za-z_][A-Za-z0-9_]*" maxlength="128" />
+      <label for="env-value">{en ? 'Value' : 'Giá trị'}</label>
+      <input id="env-value" name="value" type="password" autocomplete="new-password" />
+      <button type="submit" class="ws-button primary">{en ? 'Save' : 'Lưu'}</button>
+    </form>
+  </section>
+</div>

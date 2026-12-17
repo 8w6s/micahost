@@ -33,8 +33,8 @@ interface Props {
   serviceErrorDetail?: string;
   opsSummary?: string;
   ovhEnabled?: boolean;
-  ovhCatalog?: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; fetchedAt: number; warning?: string } | null;
-  ovhSettings?: OvhCloudSettings;
+  ovhCatalog?: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; fetchedAt?: number; warning?: string } | null;
+  ovhSettings?: OvhCloudSettings | null;
 }
 const {
   section,
@@ -328,10 +328,12 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
   const panelLabel = item.panel_type === 'vps' ? 'Cloud VPS' : item.panel_type === 'game' ? 'Game Server' : 'Server / Hosting';
   const ovhPlans = ovhCatalog?.plans ?? [];
   const defaultMarkup = Number(ovhSettings?.markupPercent ?? 25);
-  const rateUsd = Number(ovhSettings?.usdRateVnd ?? fxRates?.USD ?? 25500);
-  const rateEur = Number(ovhSettings?.eurRateVnd ?? fxRates?.EUR ?? 27500);
-  const rateSgd = Number(ovhSettings?.sgdRateVnd ?? 19000);
-  const roundTo = Number(ovhSettings?.roundToVnd ?? 5000);
+  const ovhRate = ovhSettings?.exchangeRateVnd;
+  const ovhCurrency = ovhSettings?.sourceCurrency;
+  const rateUsd = Number((ovhCurrency === 'USD' ? ovhRate : undefined) ?? fxRates?.USD ?? 25500);
+  const rateEur = Number((ovhCurrency === 'EUR' ? ovhRate : undefined) ?? fxRates?.EUR ?? 27500);
+  const rateSgd = Number((ovhCurrency === 'SGD' ? ovhRate : undefined) ?? 19000);
+  const roundTo = Number(ovhSettings?.roundStepVnd ?? 5000);
   const rateFor = (curr: string) => curr === 'EUR' ? rateEur : curr === 'SGD' ? rateSgd : curr === 'USD' ? rateUsd : 1;
   const linkedOvhCode = item.provision_config?.ovhPlanCode ?? '';
   const linkedOvhPlan = ovhPlans.find((p) => p.planCode === linkedOvhCode);
@@ -377,7 +379,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         </Notice>
       )}
       {error && (
-        <Notice tone="error" title={lang === 'en' ? 'Unable to save changes' : 'Không thể lưu cấu hình'}>
+        <Notice tone="danger" title={lang === 'en' ? 'Unable to save changes' : 'Không thể lưu cấu hình'}>
           {lang === 'en' ? 'Please verify all required fields and try again.' : 'Kiểm tra lại thông tin tài nguyên, giá bán hoặc trạng thái kết nối hạ tầng.'}
         </Notice>
       )}

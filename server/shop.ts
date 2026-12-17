@@ -828,7 +828,7 @@ export function calculateTermCharge(monthlyPrice: number, months: number) {
   return { grossSubtotal, rate, termDiscount, finalSubtotal };
 }
 
-import { normalizeCouponCode, evaluateCoupon, recordAdminAudit } from './shop/coupons-audit';
+import { recordAdminAudit } from "./shop/coupons-audit";
 export * from './shop/coupons-audit';
 
 
@@ -5017,7 +5017,7 @@ const defaultCustomPlanPricing: CustomPlanPricingConfig = {
 };
 
 function ensureCustomPlanTable() {
-  database().exec(`
+  database().run(`
     CREATE TABLE IF NOT EXISTS custom_plan_pricing (
       kind TEXT PRIMARY KEY,
       config_json TEXT NOT NULL,

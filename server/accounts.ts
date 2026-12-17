@@ -26,7 +26,7 @@ export function database() {
   const path = process.env.MICAHOST_DB ?? resolve('data', 'micahost.sqlite');
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   db = new Database(path, { create: true, strict: true });
-  db.exec(`
+  db.run(`
     PRAGMA foreign_keys = ON;
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -399,7 +399,7 @@ export function database() {
   const addColumn = (table: MigratedTable, column: string, declaration: string) => {
     if (hasColumn(table, column)) return;
     try {
-      db!.exec(`ALTER TABLE ${table} ADD COLUMN ${declaration}`);
+      db!.run(`ALTER TABLE ${table} ADD COLUMN ${declaration}`);
     } catch (error) {
       if (!hasColumn(table, column)) throw error;
     }
@@ -427,9 +427,9 @@ export function database() {
   addColumn('services', 'panel_type', "panel_type TEXT NOT NULL DEFAULT 'web'");
   addColumn('services', 'pterodactyl_identifier', 'pterodactyl_identifier TEXT');
   addColumn('services', 'hosting_username', 'hosting_username TEXT');
-  db!.exec("UPDATE catalog_products SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
-  db!.exec("UPDATE orders SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
-  db!.exec("UPDATE services SET panel_type = COALESCE((SELECT panel_type FROM orders WHERE orders.id = services.order_id), CASE WHEN services.kind = 'vps' THEN 'vps' ELSE 'web' END) WHERE panel_type = 'web'");
+  db!.run("UPDATE catalog_products SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
+  db!.run("UPDATE orders SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
+  db!.run("UPDATE services SET panel_type = COALESCE((SELECT panel_type FROM orders WHERE orders.id = services.order_id), CASE WHEN services.kind = 'vps' THEN 'vps' ELSE 'web' END) WHERE panel_type = 'web'");
   addColumn('orders', 'billing_anchor_at', 'billing_anchor_at INTEGER');
   addColumn('orders', 'ssh_public_key', 'ssh_public_key TEXT');
   addColumn('services', 'ssh_username', 'ssh_username TEXT');
@@ -479,7 +479,7 @@ export function database() {
   addColumn('accounts', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
   addColumn('accounts', 'banned_at', 'banned_at INTEGER');
   addColumn('accounts', 'ban_reason', "ban_reason TEXT NOT NULL DEFAULT ''");
-  db!.exec(`
+  db!.run(`
     CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(LOWER(username)) WHERE username <> '';
     CREATE TABLE IF NOT EXISTS security_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -511,7 +511,7 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS email_logs_created ON email_logs(created_at DESC);
   `);
-  db!.exec(`
+  db!.run(`
     INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at)
     SELECT
       s.account_id,
@@ -549,7 +549,7 @@ export function database() {
   `);
   const abuseDdl = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'abuse_reports'").get()?.sql ?? '';
   if (abuseDdl && !abuseDdl.includes('phishing')) {
-    db.exec(`
+    db.run(`
       PRAGMA foreign_keys = OFF;
       CREATE TABLE abuse_reports_v2 (
         id TEXT PRIMARY KEY,
@@ -1044,6 +1044,7 @@ export async function adminUpdateCustomerAccount(
   if (!Number.isSafeInteger(targetAccountId) || targetAccountId < 1 || !Number.isSafeInteger(actorAccountId) || actorAccountId < 1) {
     throw new Error('Tài khoản không hợp lệ.');
   }
+  assertCanManageAccount(actorAccountId, targetAccountId);
   const cleanName = (input.fullName ?? '').replace(/[\r\n\0]/g, ' ').trim();
   if (cleanName.length > 80) throw new Error('Tên hiển thị tối đa 80 ký tự.');
 
@@ -1058,6 +1059,7 @@ export async function adminUpdateCustomerAccount(
 
   const db = database();
   const run = db.transaction(() => {
+    assertCanManageAccount(actorAccountId, targetAccountId);
     const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
     if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
 
@@ -1105,6 +1107,8 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
   if (!Number.isSafeInteger(targetAccountId) || targetAccountId < 1 || !Number.isSafeInteger(actorAccountId) || actorAccountId < 1) {
     throw new Error('Tài khoản không hợp lệ.');
   }
+  if (!hasStaffPermission(actorAccountId, 7)) throw new Error('Không có quyền phân quyền nhân sự.');
+  if (!isFullAdmin(actorAccountId)) throw new Error('Chỉ quản trị tối cao được thay đổi vai trò quản trị.');
   if (role !== 'customer' && role !== 'admin') throw new Error('Vai trò không hợp lệ.');
   if (targetAccountId === actorAccountId) {
     throw new Error('Không thể tự thay đổi vai trò của tài khoản đang đăng nhập.');
@@ -1112,8 +1116,7 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
 
   const db = database();
   const run = db.transaction(() => {
-    const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
-    if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
+    if (!isFullAdmin(actorAccountId)) throw new Error('Quyền quản trị đã thay đổi.');
 
     const target = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(targetAccountId);
     if (!target) return false;
@@ -1122,7 +1125,9 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
       if (adminCount <= 1) throw new Error('Không thể hạ quyền quản trị viên cuối cùng.');
     }
 
-    return db.query('UPDATE accounts SET role = ? WHERE id = ?').run(role, targetAccountId).changes > 0;
+    const changed = db.query('UPDATE accounts SET role = ?, staff_role_id = NULL WHERE id = ?').run(role, targetAccountId).changes > 0;
+    if (changed) db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId);
+    return changed;
   });
   return run.immediate();
 }
@@ -1131,12 +1136,14 @@ export function revokeAccountSessions(targetAccountId: number, actorAccountId: n
   if (!Number.isSafeInteger(targetAccountId) || targetAccountId < 1 || !Number.isSafeInteger(actorAccountId) || actorAccountId < 1) {
     throw new Error('Tài khoản không hợp lệ.');
   }
+  assertCanManageAccount(actorAccountId, targetAccountId);
   if (targetAccountId === actorAccountId) {
     throw new Error('Không thể thu hồi phiên của chính tài khoản đang thao tác.');
   }
 
   const db = database();
   const run = db.transaction(() => {
+    assertCanManageAccount(actorAccountId, targetAccountId);
     const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
     if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
     const target = db.query<{ id: number }, [number]>('SELECT id FROM accounts WHERE id = ?').get(targetAccountId);
@@ -1175,10 +1182,12 @@ export function setAccountBanStatus(
   if (banned && targetAccountId === actorAccountId) {
     throw new Error('Không thể khóa chính tài khoản đang thao tác.');
   }
+  assertCanManageAccount(actorAccountId, targetAccountId);
 
   const cleanReason = banned ? reason.trim().slice(0, 300) : '';
   const db = database();
   const run = db.transaction(() => {
+    assertCanManageAccount(actorAccountId, targetAccountId);
     const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
     if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
     const target = db.query<{ id: number; email: string }, [number]>('SELECT id, email FROM accounts WHERE id = ?').get(targetAccountId);
@@ -1264,7 +1273,10 @@ export function deleteStaffRole(roleId: string) {
   const id = roleId.trim();
   if (!id) throw new Error('Thiếu mã vai trò.');
   const db = database();
-  db.query('UPDATE accounts SET staff_role_id = NULL WHERE staff_role_id = ?').run(id);
+  const members = db.query<{ count: number }, [string]>('SELECT COUNT(*) AS count FROM accounts WHERE staff_role_id = ?').get(id)?.count ?? 0;
+  if (members > 0) {
+    throw new Error('Không thể xóa nhóm quyền đang có thành viên. Hãy chuyển hoặc thu hồi quyền thành viên trước.');
+  }
   db.query('DELETE FROM staff_roles WHERE id = ?').run(id);
 }
 
@@ -1279,6 +1291,7 @@ export function listStaffMembers(): StaffMemberRow[] {
 }
 
 export function assignStaffMember(input: { email: string; staffRoleId: string | null; actorAccountId: number }): { email: string; roleName: string } {
+  if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
   const email = normalizeEmail(input.email);
   if (!validEmail(email)) throw new Error('Email nhân sự không hợp lệ.');
   const db = database();
@@ -1289,6 +1302,9 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
   }
   let roleName = 'Quản trị tối cao (Full)';
   const cleanRoleId = (input.staffRoleId ?? '').trim() || null;
+  if ((!cleanRoleId || isFullAdmin(target.id)) && !isFullAdmin(input.actorAccountId)) {
+    throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
+  }
   if (cleanRoleId) {
     const roleRow = db.query<{ name: string }, [string]>('SELECT name FROM staff_roles WHERE id = ?').get(cleanRoleId);
     if (!roleRow) throw new Error('Vai trò không tồn tại.');
@@ -1299,6 +1315,10 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
 }
 
 export function revokeStaffMember(input: { targetAccountId: number; actorAccountId: number }): { email: string } {
+  if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
+  if (isFullAdmin(input.targetAccountId) && !isFullAdmin(input.actorAccountId)) {
+    throw new Error('Không được thu hồi quyền quản trị tối cao.');
+  }
   if (input.targetAccountId === input.actorAccountId) throw new Error('Không thể tự thu hồi quyền của chính mình.');
   const db = database();
   const target = db.query<{ id: number; email: string; role: Role }, [number]>('SELECT id, email, role FROM accounts WHERE id = ?').get(input.targetAccountId);
@@ -1306,6 +1326,21 @@ export function revokeStaffMember(input: { targetAccountId: number; actorAccount
   db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
   db.query('DELETE FROM sessions WHERE account_id = ?').run(target.id);
   return { email: target.email };
+}
+
+export function isFullAdmin(accountId: number): boolean {
+  const row = database().query<{ role: Role; staff_role_id: string | null }, [number]>(
+    'SELECT role, staff_role_id FROM accounts WHERE id = ?'
+  ).get(accountId);
+  return row?.role === 'admin' && !row.staff_role_id;
+}
+
+function assertCanManageAccount(actorId: number, targetId: number) {
+  if (!hasStaffPermission(actorId, 3)) throw new Error('Không có quyền quản lý khách hàng.');
+  const target = database().query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(targetId);
+  if (target?.role === 'admin' && !isFullAdmin(actorId)) {
+    throw new Error('Chỉ quản trị tối cao được thay đổi tài khoản quản trị.');
+  }
 }
 
 export function hasStaffPermission(accountId: number, bit: number): boolean {

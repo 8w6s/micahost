@@ -35,7 +35,7 @@ let initialized = false;
 function ensureTable() {
   const db = database();
   if (initialized) return db;
-  db.exec(`
+  db.run(`
     CREATE TABLE IF NOT EXISTS device_telemetry (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       account_id INTEGER,
@@ -50,9 +50,9 @@ function ensureTable() {
       user_agent TEXT NOT NULL DEFAULT '',
       ip TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_device_telemetry_created ON device_telemetry(created_at DESC);
+    )
   `);
+  db.run('CREATE INDEX IF NOT EXISTS idx_device_telemetry_created ON device_telemetry(created_at DESC)');
   initialized = true;
   return db;
 }
@@ -93,7 +93,7 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
 
 export function listDeviceTelemetry(limit = 50): DeviceTelemetryRow[] {
   const db = ensureTable();
-  const safeLimit = Math.max(1, Math.min(200, Math.round(limit)));
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.round(limit))) : 50;
   return db
     .query<DeviceTelemetryRow, [number]>(
       `SELECT * FROM device_telemetry ORDER BY created_at DESC LIMIT ?`,

@@ -7,7 +7,9 @@ export default defineConfig({
   devToolbar: { enabled: false },
   security: { checkOrigin: false },
   vite: {
-    server: { allowedHosts: ['.trycloudflare.com'] },
+    // Keep small scripts external so auth-page CSP can reject inline JavaScript.
+    build: { assetsInlineLimit: 0 },
+    server: { allowedHosts: ['.trycloudflare.com', '.e2b.app'] },
     ssr: { external: ['bun:sqlite'] },
   },
 });

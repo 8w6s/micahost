@@ -167,7 +167,6 @@ const proxmoxStatusLabels: Record<string, string> = {
   stopped: pv.pveStopped,
   paused: pv.pvePaused,
 };
-const homeHref = preview ? '/panel/servers/demo/' : isAdmin ? '/admin/' : '/customer/';
 const servicesHref = preview ? '/services/' : isAdmin ? '/customer/services/' : '/customer/services/';
 const contractHref = preview ? '/vps/' : isAdmin ? '/admin/services/' : `/customer/services/${service.id}/`;
 const supportHref = preview ? '/#faq' : isAdmin ? '/admin/support/' : `/customer/support/new/?service=${service.id}`;

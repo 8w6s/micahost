@@ -1,4 +1,5 @@
 ﻿---
+import { hasStaffPermission } from '../../../server/accounts';
 import GameServerPanel from '../../components/GameServerPanel.astro';
 import ServerControlPanel from '../../components/ServerControlPanel.astro';
 import { getMessages, resolveLang } from '../../lib/i18n';
@@ -104,7 +105,7 @@ const demoService: ShopService = {
 const service = preview
   ? demoService
   : account
-    ? getCustomerService(id, account.id, account.role === 'admin')
+    ? getCustomerService(id, account.id, (account.role === 'admin' && hasStaffPermission(account.id, 2)))
     : null;
 
 if (!service) return new Response(pId.notFound, { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
@@ -112,7 +113,7 @@ if (!service) return new Response(pId.notFound, { status: 404, headers: { 'conte
 const allAccessibleServices = preview
   ? [service]
   : account
-    ? (account.role === 'admin' ? listAdminServices() : listCustomerServices(account.id))
+    ? ((account.role === 'admin' && hasStaffPermission(account.id, 2)) ? listAdminServices() : listCustomerServices(account.id))
         .filter((item) => item.is_demo !== 1 && !item.product_name.startsWith('DEMO '))
     : [];
 
@@ -191,7 +192,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
       if (service.panel_type !== 'vps' && !service.docker_container_id) throw new Error(pId.errReinstallVpsOnly);
       const selectedOs = String(form.get('selected_os') ?? '');
       const tplRaw = String(form.get('template_vmid') ?? '').trim();
-      const tplVmid = account.role === 'admin' && tplRaw ? Number(tplRaw) : undefined;
+      const tplVmid = (account.role === 'admin' && hasStaffPermission(account.id, 2)) && tplRaw ? Number(tplRaw) : undefined;
       if (tplVmid && hasProxmox) {
         await adminReinstallServiceOs(service.id, account.id, {
           selectedOs,
@@ -200,7 +201,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
         });
         return redirectWith(`${pId.reinstallProxmoxPrefix} ${selectedOs} ${pId.reinstallProxmoxSuffix}`, 'success', 'settings');
       }
-      updateServiceSelectedOs(service.id, account.id, selectedOs, account.role === 'admin');
+      updateServiceSelectedOs(service.id, account.id, selectedOs, (account.role === 'admin' && hasStaffPermission(account.id, 2)));
       return redirectWith(`${pId.reinstallRecordedPrefix} ${selectedOs}.`, 'success', 'settings');
     }
 
@@ -411,7 +412,7 @@ if (!isGame) {
 
 const sameTypeServices = allAccessibleServices.filter((item) => item.panel_type === service.panel_type);
 const serviceEvents = !isGame && account
-  ? (account.role === 'admin' ? listAdminServiceEvents(service.id) : listCustomerServiceEvents(service.id, service.account_id))
+  ? ((account.role === 'admin' && hasStaffPermission(account.id, 2)) ? listAdminServiceEvents(service.id) : listCustomerServiceEvents(service.id, service.account_id))
   : [];
 const schedules = !isGame && service.panel_type === 'vps' ? listServerSchedules(service.id, service.account_id) : [];
 const operationMessage = Astro.url.searchParams.get('op_msg') ?? undefined;

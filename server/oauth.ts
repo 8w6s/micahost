@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { database, dashboard, type Role } from './accounts';
+import { database, dashboard, normalizeEmail, validEmail, type Role } from './accounts';
 
 export type OAuthProvider = 'google' | 'discord';
 
@@ -60,6 +60,7 @@ export async function exchangeOAuthCode(
     : 'https://discord.com/api/oauth2/token';
 
   const tokenRes = await fetch(tokenUrl, {
+    signal: AbortSignal.timeout(10_000),
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -78,6 +79,7 @@ export async function exchangeOAuthCode(
     ? 'https://openidconnect.googleapis.com/v1/userinfo'
     : 'https://discord.com/api/users/@me';
   const userRes = await fetch(userUrl, {
+    signal: AbortSignal.timeout(10_000),
     headers: { Authorization: `Bearer ${tokenData.access_token}` },
   });
   if (!userRes.ok) return null;
@@ -88,32 +90,38 @@ export async function exchangeOAuthCode(
     global_name?: string;
     username?: string;
     verified?: boolean;
+    email_verified?: boolean;
   };
-  const email = (profile.email ?? '').trim().toLowerCase();
-  if (!email) return null;
-  if (provider === 'discord' && profile.verified === false) return null;
-  const name = (profile.name || profile.global_name || profile.username || email.split('@')[0] || '').trim().slice(0, 80);
+  const email = normalizeEmail(profile.email ?? '');
+  if (!validEmail(email)) return null;
+  if (provider === 'google' ? profile.email_verified !== true : profile.verified !== true) return null;
+  const name = (profile.name || profile.global_name || profile.username || email.split('@')[0] || '')
+    .replace(/[\r\n\0]/g, ' ')
+    .trim()
+    .slice(0, 80);
   return { email, name };
 }
 
 export function findOrCreateOAuthAccount(email: string, fullName: string): { id: number; role: Role; home: string } {
   const db = database();
-  const normalized = email.trim().toLowerCase();
-  const existing = db.query<{ id: number; role: Role; status: string }, [string]>(
-    'SELECT id, role, status FROM accounts WHERE lower(email) = ?',
+  const normalized = normalizeEmail(email);
+  if (!validEmail(normalized)) throw new Error('invalid email');
+  const existing = db.query<{ id: number; role: Role; banned_at: number | null }, [string]>(
+    'SELECT id, role, banned_at FROM accounts WHERE lower(email) = ?',
   ).get(normalized);
 
   if (existing) {
-    if (existing.status === 'suspended') throw new Error('suspended');
+    if (existing.banned_at !== null) throw new Error('suspended');
     return { id: existing.id, role: existing.role, home: dashboard(existing.role) };
   }
 
   const randomSecret = randomBytes(24).toString('hex');
   const hash = Bun.password.hashSync(randomSecret);
   const now = Date.now();
+  const cleanName = fullName.replace(/[\r\n\0]/g, ' ').trim().slice(0, 80);
   const res = db.query(
     'INSERT INTO accounts (email, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?)',
-  ).run(normalized, hash, 'customer', fullName, now);
+  ).run(normalized, hash, 'customer', cleanName, now);
   const id = Number(res.lastInsertRowid);
   return { id, role: 'customer', home: dashboard('customer') };
 }

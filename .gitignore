@@ -5,3 +5,5 @@ dist/
 data/
 
 graphify-out/
+playwright-report/
+test-results/

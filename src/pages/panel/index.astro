@@ -1,4 +1,5 @@
 ---
+import { hasStaffPermission } from '../../../server/accounts';
 import PanelDashboard from '../../components/PanelDashboard.astro';
 import { getMessages, resolveLang } from '../../lib/i18n';
 import { getProxmoxVmStatus, proxmoxConfigured, type ProxmoxVmStatus } from '../../../server/proxmox';
@@ -12,7 +13,7 @@ if (!account) return Astro.redirect('/login/', 303);
 const lang = resolveLang(Astro.cookies, Astro.url);
 const pd = getMessages(lang).panel.dashboard;
 
-const vpsServices = account.role === 'admin' ? listAdminServices() : listCustomerServices(account.id);
+const vpsServices = (account.role === 'admin' && hasStaffPermission(account.id, 2)) ? listAdminServices() : listCustomerServices(account.id);
 const isProxmoxConfigured = proxmoxConfigured();
 const liveStatuses: Record<string, ProxmoxVmStatus> = {};
 

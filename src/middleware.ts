@@ -1,5 +1,5 @@
 import { defineMiddleware } from 'astro:middleware';
-import { dashboard } from '../server/accounts';
+import { dashboard, hasStaffPermission } from '../server/accounts';
 import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
 
@@ -115,6 +115,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
     response = context.redirect(next ? `/login/?next=${encodeURIComponent(next)}` : '/login/', 303);
   } else if (account && (authPage || (admin && account.role !== 'admin') || (customer && !['customer', 'admin'].includes(account.role)) || (panel && !['customer', 'admin'].includes(account.role)))) {
     response = context.redirect(dashboard(account.role), 303);
+  } else if (account?.role === 'admin' && (panel || panelApi) && !publicPanelPreview && !hasStaffPermission(account.id, 2)) {
+    response = new Response('Forbidden', { status: 403 });
   } else {
     response = await next();
   }
@@ -123,7 +125,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (authPage) {
-    response.headers.set('Content-Security-Policy', "default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'");
+    response.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'");
   }
   if (process.env.MICAHOST_ORIGIN?.startsWith('https://')) {
     response.headers.set('Strict-Transport-Security', 'max-age=86400');

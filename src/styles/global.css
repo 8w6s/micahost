@@ -1,9 +1,9 @@
-@import url('https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght,ROND@6..144,1..1000,0..100&display=swap');
+@import '@fontsource-variable/google-sans-flex/full.css';
 @import '@fontsource/varela-round/400.css';
 
 :root {
   color-scheme: dark;
-  font-family: 'Google Sans Flex', 'Varela Round', system-ui, -apple-system, sans-serif;
+  font-family: 'Google Sans Flex Variable', 'Varela Round', system-ui, sans-serif;
   font-variation-settings: 'ROND' 100;
   --bg: #050507;
   --surface: #0c0c10;

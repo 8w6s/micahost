@@ -65,7 +65,7 @@ const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-
           <option value="">{m.servicePlaceholder}</option>
           {nonDemoServices.map((srv) => (
             <option value={srv.id}>
-              {srv.display_name || srv.hostname || srv.product_name} ({srv.customer_email}{srv.ip_address ? ` · ${srv.ip_address}` : ''})
+              {srv.display_name || srv.hostname || srv.product_name} ({srv.email}{srv.ip_address ? ` · ${srv.ip_address}` : ''})
             </option>
           ))}
         </select>

@@ -50,7 +50,7 @@ if (container) {
       .atmosphereAltitude(0.16)
       .globeImageUrl(texture.toDataURL())
       .pointsData(nodes)
-      .pointColor((point) => point.text === 'Việt Nam' ? '#68adff' : '#e4e8ef')
+      .pointColor((point) => (point as { text?: string }).text === 'Việt Nam' ? '#68adff' : '#e4e8ef')
       .pointRadius(0.9)
       .pointAltitude(0.035)
       .arcsData(routes)
@@ -76,7 +76,7 @@ if (container) {
     const resize = () => globe.width(element.clientWidth).height(element.clientHeight);
     new ResizeObserver(resize).observe(element);
     resize();
-    if (container.parentElement) container.parentElement.dataset.globeReady = 'true';
+    if (element.parentElement) element.parentElement.dataset.globeReady = 'true';
     new IntersectionObserver(([entry]) => entry.isIntersecting ? globe.resumeAnimation() : globe.pauseAnimation()).observe(element);
     reducedMotion.addEventListener('change', () => {
       controls.autoRotate = !reducedMotion.matches;
