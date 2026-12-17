@@ -507,13 +507,17 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .plans-bottom a { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 6px; color: var(--brand-muted); font-size: 13px; font-weight: 700; transition: background .14s ease, color .14s ease; }
 .plans-bottom a:hover { background: #161b24; color: var(--ink); }
 .plans-bottom a .icon { margin-left: 6px; }
-.choice-grid { display: grid; grid-template-columns: 1fr 1fr .72fr; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
-.choice-grid article, .choice-tip { padding: 30px; }
+.choice-grid { display: grid; grid-template-columns: 1fr 1fr .72fr; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 18px; overflow: hidden; background: rgba(255, 255, 255, 0.025); }
+.choice-grid article, .choice-tip { padding: 28px; border-radius: 12px; background: var(--surface); transition: background-color .2s ease-out; }
 .choice-grid article { display: flex; flex-direction: column; align-items: flex-start; }
-.choice-grid article + article, .choice-tip { border-left: 1px solid var(--border); }
+.choice-grid article:hover { background: var(--surface-raised); }
+.choice-grid article + article, .choice-tip { border-left: none; }
 .choice-grid h3 { font-size: 21px; line-height: 1.3; margin: 24px 0 12px; }
 .choice-grid p { color: var(--muted); font-size: 14px; margin: 0; }
-.choice-grid a { display: inline-flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 24px; color: var(--brand-muted); font-size: 14px; font-weight: 700; }
+.choice-grid a { display: inline-flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 24px; color: var(--brand-muted); font-size: 14px; font-weight: 700; transition: color .2s ease-out; }
+.choice-grid a:hover { color: var(--ink); }
+.choice-grid a .icon { transition: transform .2s ease-out; }
+.choice-grid a:hover .icon { transform: translateX(3px); }
 .choice-tip { background: var(--surface-raised); }
 .choice-tip span { color: #A5A5A5; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
 .choice-tip p { margin-top: 24px; }
