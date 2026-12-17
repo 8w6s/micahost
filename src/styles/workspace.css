@@ -2550,7 +2550,7 @@ html { scrollbar-gutter: stable; }
   }
   .admin-order-table th:first-child,
   .admin-order-table td:first-child {
-    width: 86px;
+    width: 96px;
   }
   .admin-order-table th:nth-child(4),
   .admin-order-table td:nth-child(4) {
