@@ -509,10 +509,11 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .plans-bottom a .icon { margin-left: 6px; }
 .choice-grid { display: grid; grid-template-columns: 1fr 1fr .72fr; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .choice-grid article, .choice-tip { padding: 30px; }
+.choice-grid article { display: flex; flex-direction: column; align-items: flex-start; }
 .choice-grid article + article, .choice-tip { border-left: 1px solid var(--border); }
 .choice-grid h3 { font-size: 21px; line-height: 1.3; margin: 24px 0 12px; }
 .choice-grid p { color: var(--muted); font-size: 14px; margin: 0; }
-.choice-grid a { display: inline-flex; align-items: center; gap: 10px; margin-top: 24px; color: var(--brand-muted); font-size: 14px; font-weight: 700; }
+.choice-grid a { display: inline-flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 24px; color: var(--brand-muted); font-size: 14px; font-weight: 700; }
 .choice-tip { background: var(--surface-raised); }
 .choice-tip span { color: #A5A5A5; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
 .choice-tip p { margin-top: 24px; }
@@ -612,7 +613,7 @@ html, body { overflow-x: clip; }
 }
 @media (max-width: 800px) {
   .container { width: min(var(--content), calc(100% - 32px)); }
-  .hero-inner { position: relative; grid-template-columns: 1fr; padding-block: 36px 32px; }
+  .hero-inner { position: relative; grid-template-columns: 1fr; min-height: 0; padding-block: 36px 32px; }
   .hero .eyebrow { color: var(--muted); font-size: 13px; letter-spacing: .01em; font-weight: 500; }
   .hero h1 { font-size: clamp(32px, 8.5vw, 44px); }
   .hero h1 span { color: #7db4f5; }

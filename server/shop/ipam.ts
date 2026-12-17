@@ -1,0 +1,304 @@
+import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
+import { database } from '../accounts';
+import { listLocations } from '../shop';
+
+export interface IpPoolRow {
+  id: string;
+  ip_address: string;
+  cidr_prefix: number;
+  gateway: string;
+  node: string;
+  location: string;
+  bridge: string;
+  status: 'available' | 'assigned' | 'reserved';
+  service_id: string | null;
+  notes: string;
+  created_at: number;
+  updated_at: number;
+  service_name?: string | null;
+  service_email?: string | null;
+  service_hostname?: string | null;
+}
+
+export function listIpPool(filters?: { status?: string; location?: string; query?: string }): IpPoolRow[] {
+  const rows = database().query<IpPoolRow, []>(`
+    SELECT ip.*, s.product_name AS service_name, s.hostname AS service_hostname, a.email AS service_email
+    FROM ip_pool ip
+    LEFT JOIN services s ON s.id = ip.service_id
+    LEFT JOIN accounts a ON a.id = s.account_id
+    ORDER BY
+      CASE ip.status WHEN 'available' THEN 0 WHEN 'assigned' THEN 1 ELSE 2 END,
+      ip.location ASC,
+      ip.ip_address ASC
+  `).all();
+  const statusFilter = (filters?.status ?? '').trim();
+  const locFilter = (filters?.location ?? '').trim();
+  const query = (filters?.query ?? '').trim().toLocaleLowerCase('vi');
+  return rows.filter((row) => {
+    if (statusFilter && statusFilter !== 'all' && row.status !== statusFilter) return false;
+    if (locFilter && locFilter !== 'all' && row.location !== locFilter) return false;
+    if (query) {
+      const hay = `${row.ip_address} ${row.gateway} ${row.node} ${row.location} ${row.service_email ?? ''} ${row.service_hostname ?? ''} ${row.notes}`.toLocaleLowerCase('vi');
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+}
+
+export function getIpPoolEntry(id: string): IpPoolRow | null {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  return database().query<IpPoolRow, [string]>('SELECT * FROM ip_pool WHERE id = ?').get(id) ?? null;
+}
+
+function defaultGatewayForIp(ip: string): string {
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!parts) return '';
+  return `${parts[1]}.${parts[2]}.${parts[3]}.1`;
+}
+
+function parseIpRangeTokens(rawInput: string, fallbackPrefix = 24): Array<{ ip: string; prefix: number }> {
+  const tokens = rawInput
+    .split(/[\r\n,;]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (!tokens.length) throw new Error('Vui lòng nhập ít nhất một địa chỉ IP hoặc dải IPv4.');
+
+  const out: Array<{ ip: string; prefix: number }> = [];
+  const seen = new Set<string>();
+
+  for (const token of tokens) {
+    const rangeMatch = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\s*-\s*(?:(\d{1,3}\.\d{1,3}\.\d{1,3})\.)?(\d{1,3})$/.exec(token);
+    if (rangeMatch) {
+      const prefixA = rangeMatch[1];
+      const start = Number(rangeMatch[2]);
+      const prefixB = rangeMatch[3] || prefixA;
+      const end = Number(rangeMatch[4]);
+      if (prefixA !== prefixB) {
+        throw new Error(`Dải IP phải thuộc cùng subnet /24: ${token}`);
+      }
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > 254 || start > end) {
+        throw new Error(`Khoảng cuối dải IP không hợp lệ (1-254): ${token}`);
+      }
+      if (out.length + (end - start + 1) > 256) {
+        throw new Error('Chỉ nhập tối đa 256 địa chỉ IP mỗi lần.');
+      }
+      for (let last = start; last <= end; last++) {
+        const ip = `${prefixA}.${last}`;
+        if (isIP(ip) !== 4) throw new Error(`Địa chỉ IPv4 không hợp lệ: ${ip}`);
+        if (!seen.has(ip)) {
+          seen.add(ip);
+          out.push({ ip, prefix: Math.min(32, Math.max(8, fallbackPrefix)) });
+        }
+      }
+      continue;
+    }
+
+    const [addrPart, prefixPart] = token.split('/');
+    const addr = (addrPart ?? '').trim();
+    const version = isIP(addr);
+    if (version === 0) throw new Error(`Địa chỉ IP không hợp lệ: ${token}`);
+    const maxPrefix = version === 6 ? 128 : 32;
+    const prefix = prefixPart !== undefined
+      ? Number(prefixPart)
+      : (version === 6 && fallbackPrefix <= 32 ? 64 : fallbackPrefix);
+    if (!Number.isInteger(prefix) || prefix < 8 || prefix > maxPrefix) {
+      throw new Error(`CIDR prefix không hợp lệ: ${token}`);
+    }
+    if (out.length + 1 > 256) throw new Error('Chỉ nhập tối đa 256 địa chỉ IP mỗi lần.');
+    if (!seen.has(addr)) {
+      seen.add(addr);
+      out.push({ ip: addr, prefix });
+    }
+  }
+  return out;
+}
+
+export function addIpPoolBatch(
+  input: {
+    ipInput: string;
+    cidrPrefix?: number;
+    gateway?: string;
+    node?: string;
+    location?: string;
+    bridge?: string;
+    status?: 'available' | 'reserved';
+    notes?: string;
+  },
+  _adminId?: number | null,
+) {
+  const cidrRaw = input.cidrPrefix ? Math.trunc(Number(input.cidrPrefix)) : 24;
+  if (!Number.isInteger(cidrRaw) || cidrRaw < 8 || cidrRaw > 128) {
+    throw new Error('Prefix CIDR phải từ 8 đến 128.');
+  }
+  const gateway = (input.gateway ?? '').trim();
+  if (gateway && isIP(gateway) === 0) throw new Error('Địa chỉ Gateway không hợp lệ.');
+  const node = (input.node ?? '').trim().slice(0, 64);
+  if (/[\r\n<>]/.test(node)) throw new Error('Tên Node không hợp lệ.');
+  const location = (input.location ?? '').trim().slice(0, 60);
+  const db = database();
+  if (location && !listLocations().includes(location)) {
+    throw new Error('Vị trí máy chủ không tồn tại.');
+  }
+  const bridge = (input.bridge ?? '').trim().slice(0, 32) || 'vmbr0';
+  if (!/^[a-z0-9_.-]{1,32}$/i.test(bridge)) throw new Error('Tên Bridge mạng không hợp lệ.');
+  const status: 'available' | 'reserved' = input.status === 'reserved' ? 'reserved' : 'available';
+  const notes = (input.notes ?? '').trim().slice(0, 160);
+  if (/[\r\n<>]/.test(notes)) throw new Error('Ghi chú chứa ký tự không hợp lệ.');
+
+  const parsed = parseIpRangeTokens(input.ipInput, cidrRaw);
+  const now = Date.now();
+  const stmt = db.query(`
+    INSERT OR IGNORE INTO ip_pool
+      (id, ip_address, cidr_prefix, gateway, node, location, bridge, status, service_id, notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+  `);
+
+  let added = 0;
+  const run = db.transaction(() => {
+    for (const item of parsed) {
+      const itemGateway = gateway || (isIP(item.ip) === 4 ? defaultGatewayForIp(item.ip) : '');
+      const res = stmt.run(randomUUID(), item.ip, item.prefix, itemGateway, node, location, bridge, status, notes, now, now);
+      if (res.changes > 0) added++;
+    }
+  });
+  run.immediate();
+
+  return { added, skipped: parsed.length - added, totalRequested: parsed.length };
+}
+
+export function updateIpPoolEntry(
+  id: string,
+  input: {
+    status?: 'available' | 'reserved';
+    gateway?: string;
+    cidrPrefix?: number;
+    node?: string;
+    location?: string;
+    bridge?: string;
+    notes?: string;
+  },
+) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('IP không hợp lệ.');
+  const db = database();
+  const existing = db.query<IpPoolRow, [string]>('SELECT * FROM ip_pool WHERE id = ?').get(id);
+  if (!existing) throw new Error('Không tìm thấy địa chỉ IP.');
+
+  const nextGateway = input.gateway !== undefined ? input.gateway.trim() : existing.gateway;
+  if (nextGateway && isIP(nextGateway) === 0) throw new Error('Gateway không hợp lệ.');
+  const nextPrefix = input.cidrPrefix !== undefined ? Math.trunc(Number(input.cidrPrefix)) : existing.cidr_prefix;
+  if (!Number.isInteger(nextPrefix) || nextPrefix < 8 || nextPrefix > 128) throw new Error('Prefix CIDR không hợp lệ.');
+  const nextNode = input.node !== undefined ? input.node.trim().slice(0, 64) : existing.node;
+  const nextLoc = input.location !== undefined ? input.location.trim().slice(0, 60) : existing.location;
+  const nextBridge = input.bridge !== undefined ? (input.bridge.trim().slice(0, 32) || 'vmbr0') : existing.bridge;
+  const nextNotes = input.notes !== undefined ? input.notes.trim().slice(0, 160) : existing.notes;
+  const requestedStatus = input.status ?? (existing.status === 'assigned' ? 'available' : existing.status);
+
+  const run = db.transaction(() => {
+    if (existing.status === 'assigned' && requestedStatus !== 'available') {
+      throw new Error('Hãy thu hồi IP về Trống trước khi chuyển sang Giữ chỗ.');
+    }
+    const nextServiceId = requestedStatus === 'available' ? null : existing.service_id;
+    db.query(`
+      UPDATE ip_pool
+      SET status = ?, service_id = ?, gateway = ?, cidr_prefix = ?, node = ?, location = ?, bridge = ?, notes = ?, updated_at = ?
+      WHERE id = ?
+    `).run(requestedStatus, nextServiceId, nextGateway, nextPrefix, nextNode, nextLoc, nextBridge, nextNotes, Date.now(), id);
+  });
+  run.immediate();
+}
+
+export function deleteIpPoolEntry(id: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('IP không hợp lệ.');
+  const db = database();
+  const row = db.query<{ status: string; service_id: string | null; svc_status: string | null }, [string]>(`
+    SELECT ip.status, ip.service_id, s.status AS svc_status
+    FROM ip_pool ip LEFT JOIN services s ON s.id = ip.service_id
+    WHERE ip.id = ?
+  `).get(id);
+  if (!row) throw new Error('Không tìm thấy địa chỉ IP.');
+  if (row.status === 'assigned' && row.service_id && row.svc_status && row.svc_status !== 'terminated') {
+    throw new Error('Không thể xóa IP đang gắn với máy chủ hoạt động. Hãy đổi hoặc thu hồi IP trước.');
+  }
+  db.query('DELETE FROM ip_pool WHERE id = ?').run(id);
+}
+
+export function syncServiceIpAssignment(
+  db: ReturnType<typeof database>,
+  serviceId: string,
+  ipAddress: string | null,
+  meta?: { location?: string; node?: string | null; bridge?: string | null },
+) {
+  const cleanIp = (ipAddress ?? '').trim();
+  const now = Date.now();
+  if (cleanIp) {
+    db.query("UPDATE ip_pool SET status = 'available', service_id = NULL, updated_at = ? WHERE service_id = ? AND ip_address <> ?")
+      .run(now, serviceId, cleanIp);
+  } else {
+    db.query("UPDATE ip_pool SET status = 'available', service_id = NULL, updated_at = ? WHERE service_id = ?")
+      .run(now, serviceId);
+    return;
+  }
+
+  const version = isIP(cleanIp);
+  if (version === 0) return;
+  const existing = db.query<{ id: string }, [string]>('SELECT id FROM ip_pool WHERE ip_address = ?').get(cleanIp);
+  if (existing) {
+    db.query("UPDATE ip_pool SET status = 'assigned', service_id = ?, updated_at = ? WHERE id = ?")
+      .run(serviceId, now, existing.id);
+    return;
+  }
+  const prefix = version === 6 ? 64 : 24;
+  const gateway = version === 4 ? defaultGatewayForIp(cleanIp) : '';
+  db.query(`
+    INSERT OR IGNORE INTO ip_pool
+      (id, ip_address, cidr_prefix, gateway, node, location, bridge, status, service_id, notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'assigned', ?, 'Đồng bộ khi gán máy chủ', ?, ?)
+  `).run(randomUUID(), cleanIp, prefix, gateway, (meta?.node ?? '').trim(), (meta?.location ?? '').trim(), (meta?.bridge ?? 'vmbr0').trim() || 'vmbr0', serviceId, now, now);
+}
+
+export function pickAvailableIpFromPool(
+  db: ReturnType<typeof database>,
+  opts: { node?: string | null; location?: string | null; preferredIpId?: string | null; preferredIpAddress?: string | null },
+): IpPoolRow | null {
+  const prefId = (opts.preferredIpId ?? '').trim();
+  const prefIp = (opts.preferredIpAddress ?? '').trim();
+
+  if (prefId && /^[0-9a-f-]{36}$/i.test(prefId)) {
+    const picked = db.query<IpPoolRow, [string]>("SELECT * FROM ip_pool WHERE id = ? AND status = 'available'").get(prefId) ?? null;
+    if (!picked) throw new Error('IP đã chọn không còn trống hoặc không tồn tại trong Kho IP.');
+    return picked;
+  }
+  if (prefIp && isIP(prefIp) !== 0) {
+    return db.query<IpPoolRow, [string]>("SELECT * FROM ip_pool WHERE ip_address = ? AND status = 'available'").get(prefIp) ?? null;
+  }
+  const node = (opts.node ?? '').trim();
+  const loc = (opts.location ?? '').trim();
+  return db.query<IpPoolRow, [string, string, string, string, string, string]>(`
+    SELECT * FROM ip_pool
+    WHERE status = 'available'
+    ORDER BY
+      CASE
+        WHEN (? <> '' AND node = ? AND ? <> '' AND location = ?) THEN 0
+        WHEN (? <> '' AND location = ?) THEN 1
+        WHEN location = '' THEN 2
+        ELSE 3
+      END,
+      created_at ASC,
+      ip_address ASC
+    LIMIT 1
+  `).get(node, node, loc, loc, loc, loc) ?? null;
+}
+
+export function allocateIpFromPool(
+  db: ReturnType<typeof database>,
+  opts: { serviceId: string; node?: string | null; location?: string | null; preferredIpId?: string | null; preferredIpAddress?: string | null },
+): IpPoolRow | null {
+  const now = Date.now();
+  const picked = pickAvailableIpFromPool(db, opts);
+  if (!picked) return null;
+  const updated = db.query("UPDATE ip_pool SET status = 'assigned', service_id = ?, updated_at = ? WHERE id = ? AND status = 'available'")
+    .run(opts.serviceId, now, picked.id);
+  if (updated.changes !== 1) return null;
+  return { ...picked, status: 'assigned', service_id: opts.serviceId, updated_at: now };
+}
