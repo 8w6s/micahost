@@ -1,8 +1,9 @@
 @import url('https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght,ROND@6..144,1..1000,0..100&display=swap');
+@import '@fontsource/varela-round/400.css';
 
 :root {
   color-scheme: dark;
-  font-family: 'Google Sans Flex', system-ui, -apple-system, sans-serif;
+  font-family: 'Google Sans Flex', 'Varela Round', system-ui, -apple-system, sans-serif;
   font-variation-settings: 'ROND' 100;
   --bg: #050507;
   --surface: #0c0c10;
@@ -398,7 +399,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .header-auth { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 10px; }
 .header-login { display: inline-flex; align-items: center; justify-content: center; height: 42px; padding: 0 16px; border: 1px solid #3a4252; border-radius: 8px; color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; transition: border-color .14s ease, background .14s ease; }
 .header-login:hover { border-color: #4f5b70; background: #161b24; }
-.header-link { margin-left: auto; flex: none; height: 42px; padding: 0 18px; border: 1px solid transparent; border-radius: 8px; background: var(--brand); color: white; font-size: 14px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; transition: background .14s ease; }
+.header-link { margin-left: auto; flex: none; height: 42px; padding: 0 18px; border: 1px solid transparent; border-radius: 9999px; background: var(--brand); color: #09090b; font-size: 14px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; transition: background .14s ease; }
 .header-auth .header-link { margin-left: 0; }
 .header-link .icon { margin-left: 10px; flex: none; }
 .menu-button, .mobile-nav { display: none; }
@@ -412,7 +413,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .hero-description { color: var(--muted); font-size: 16px; line-height: 1.65; max-width: 500px; margin: 0; }
 .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 .button { min-height: 44px; display: inline-flex; justify-content: center; align-items: center; gap: 12px; padding: 10px 18px; border: 1px solid transparent; border-radius: 8px; font-weight: 700; font-size: 14px; }
-.button-primary { background: var(--brand); color: white; }
+.button-primary { background: var(--brand); color: #09090b; }
 .button-primary:hover, .header-link:hover { background: var(--brand-hover); }
 .button:disabled { opacity: .48; cursor: not-allowed; }
 .button-primary:disabled { background: var(--brand); }
@@ -452,7 +453,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .plan-toolbar > p span { display: inline-block; width: 7px; height: 7px; background: var(--brand-muted); border-radius: 50%; margin-right: 6px; }
 .filters { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; }
 .filters button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 8px 20px; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-weight: 700; font-size: 14px; white-space: nowrap; }
-.filters button[aria-pressed='true'] { color: white; background: var(--brand); }
+.filters button[aria-pressed='true'] { color: #09090b; background: var(--brand); }
 .filters .icon { margin-right: 7px; }
 .plan-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); justify-content: center; gap: 12px; }
 .plan-list .plan-card { width: 100%; max-width: 392px; justify-self: center; }
@@ -486,7 +487,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .plan-specs dd { margin: 0; font-size: 14px; font-weight: 700; text-align: right; }
 .plan-footer { margin-top: auto; padding-top: 22px; }
 .plan-detail { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px; border: 1px solid #3a3f4a; border-radius: 8px; background: var(--surface-raised); font-size: 14px; font-weight: 700; transition: background .14s ease, border-color .14s ease, color .14s ease; }
-.plan-detail-cta { border-color: var(--brand); background: var(--brand); color: #fff; }
+.plan-detail-cta { border-color: var(--brand); background: var(--brand); color: #09090b; }
 .plan-detail-cta:hover { background: #6b77f8; border-color: #6b77f8; color: #fff; }
 .plan-detail:hover { background: var(--brand); border-color: var(--brand); }
 .plan-detail .icon { margin-left: 10px; }
