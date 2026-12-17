@@ -1,0 +1,207 @@
+import { randomUUID } from 'node:crypto';
+import { database } from '../accounts';
+import { emailCustomer } from '../notifications';
+import {
+  applyInvoicePaidTransition,
+  autoProvisionService,
+  canStartInvoicePayment,
+  isCheckoutAvailable,
+  isLegacyDemoProduct,
+  snapshotInvoicePaymentDetails,
+} from '../shop';
+
+const WALLET_TOPUP_PRODUCT_ID = 'wallet-topup';
+
+export interface WalletTransaction {
+  id: string;
+  account_id: number;
+  type: 'topup' | 'payment' | 'refund' | 'admin_adjust';
+  amount: number;
+  balance_after: number;
+  reference_type: string;
+  reference_id: string;
+  note: string;
+  created_at: number;
+}
+
+function ensureWalletTopupCatalog(db: ReturnType<typeof database>, now: number) {
+  db.query(`
+    INSERT OR IGNORE INTO catalog_products
+      (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
+    VALUES (?, 'hosting', 'wallet', 'Nạp tiền vào Ví Micahost', '-', '-', '-', 'Nạp số dư ví trả trước', NULL, '[]', 0, 0, ?)
+  `).run(WALLET_TOPUP_PRODUCT_ID, now);
+}
+
+export function listAccountWalletTransactions(accountId: number, limit = 50): WalletTransaction[] {
+  const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+  return database().query<WalletTransaction, [number, number]>(
+    'SELECT * FROM wallet_transactions WHERE account_id = ? ORDER BY created_at DESC LIMIT ?'
+  ).all(accountId, safeLimit);
+}
+
+export function createWalletTopupInvoice(accountId: number, rawAmount: number) {
+  const amount = Math.round(Number(rawAmount));
+  if (!Number.isSafeInteger(amount) || amount < 10_000 || amount > 100_000_000) {
+    throw new Error('Số tiền nạp hợp lệ từ 10.000 ₫ đến 100.000.000 ₫.');
+  }
+  if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
+
+  const db = database();
+  const now = Date.now();
+  const orderId = randomUUID();
+  const invoiceId = randomUUID();
+  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+
+  const run = db.transaction(() => {
+    ensureWalletTopupCatalog(db, now);
+    db.query(`INSERT INTO orders
+      (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+      VALUES (?, ?, ?, 'Nạp tiền vào Ví Micahost', 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
+      .run(orderId, accountId, WALLET_TOPUP_PRODUCT_ID, amount, amount, now);
+    db.query(`INSERT INTO invoices
+      (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end)
+      VALUES (?, ?, ?, ?, ?, 'unpaid', 'topup', 1, ?, ?, ?)`)
+      .run(invoiceId, orderId, accountId, number, amount, now + 24 * 60 * 60 * 1000, now, now + 30 * 86_400_000);
+    snapshotInvoicePaymentDetails(db, invoiceId);
+    return { orderId, invoiceId, number, amount };
+  });
+
+  return run.immediate();
+}
+
+export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
+  if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('Hóa đơn không hợp lệ.');
+  const db = database();
+  const now = Date.now();
+
+  const run = db.transaction(() => {
+    const invoice = db.query<{
+      id: string;
+      order_id: string;
+      account_id: number;
+      number: string;
+      amount: number;
+      status: string;
+      invoice_type: string | null;
+      product_id: string;
+      panel_type: string;
+      product_name: string;
+      payment_pending: number;
+    }, [string, number]>(`
+      SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, o.product_id, o.product_name, o.panel_type,
+        EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending') AS payment_pending
+      FROM invoices i JOIN orders o ON o.id = i.order_id
+      WHERE i.id = ? AND i.account_id = ?
+    `).get(invoiceId, accountId);
+
+    if (!invoice) throw new Error('Không tìm thấy hóa đơn.');
+    if (isLegacyDemoProduct(invoice.product_id, invoice.product_name)) throw new Error('legacy demo invoice is read-only');
+    if (invoice.status === 'paid') {
+      const balanceAfter = db.query<{ balance: number }, [number]>('SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?')
+        .get(accountId)?.balance ?? 0;
+      return {
+        invoiceNumber: invoice.number,
+        amount: invoice.amount,
+        balanceAfter,
+        serviceId: undefined,
+        isRenewal: false,
+        isUpgrade: false,
+        alreadyPaid: true,
+      };
+    }
+    if (invoice.status !== 'unpaid') throw new Error('Hóa đơn không ở trạng thái chờ thanh toán.');
+    if (!canStartInvoicePayment(invoiceId, accountId)) throw new Error('invoice infrastructure unavailable');
+    if (invoice.invoice_type === 'topup' || invoice.product_id === WALLET_TOPUP_PRODUCT_ID || invoice.panel_type === 'wallet') {
+      throw new Error('Không thể dùng số dư ví để thanh toán hóa đơn nạp ví.');
+    }
+    if (invoice.payment_pending) {
+      throw new Error('payment pending');
+    }
+
+    const debited = db.query('UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?')
+      .run(invoice.amount, accountId, invoice.amount);
+    if (debited.changes !== 1) throw new Error('insufficient balance');
+
+    const balanceAfter = db.query<{ balance: number }, [number]>('SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?')
+      .get(accountId)?.balance ?? 0;
+    db.query(`INSERT INTO wallet_transactions
+      (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+      VALUES (?, ?, 'payment', ?, ?, 'invoice', ?, ?, ?)`)
+      .run(randomUUID(), accountId, -invoice.amount, balanceAfter, invoice.id, `Thanh toán hóa đơn ${invoice.number} bằng Ví`, now);
+
+    db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)
+      VALUES (?, ?, ?, ?, 'balance', 'confirmed', ?, ?)`)
+      .run(randomUUID(), invoice.id, accountId, `WALLET-${invoice.number}`, now, now);
+
+    const transition = applyInvoicePaidTransition(db, {
+      invoiceId: invoice.id,
+      orderId: invoice.order_id,
+      actorId: accountId,
+      now,
+      sourceLabel: 'Đã thanh toán tức thì bằng Số dư Ví; dịch vụ chờ cấp phát',
+    });
+
+    return {
+      invoiceNumber: invoice.number,
+      amount: invoice.amount,
+      balanceAfter,
+      serviceId: transition.serviceId,
+      isRenewal: transition.isRenewal,
+      isUpgrade: transition.isUpgrade,
+      alreadyPaid: false,
+    };
+  });
+
+  const outcome = run.immediate();
+  if (outcome.alreadyPaid) return outcome;
+  if (outcome.serviceId && !outcome.isRenewal) {
+    void autoProvisionService(outcome.serviceId, accountId, false);
+  }
+  void emailCustomer(
+    accountId,
+    `Đã thanh toán ${outcome.invoiceNumber} bằng Số dư Ví`,
+    `Số tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được trừ từ Ví Micahost. Số dư còn lại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
+    `/customer/invoices/${invoiceId}/`,
+  );
+  return outcome;
+}
+
+export function adminAdjustAccountBalance(targetAccountId: number, deltaAmount: number, noteInput: string, adminId: number) {
+  const delta = Math.round(Number(deltaAmount));
+  if (!Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 500_000_000) {
+    throw new Error('Số tiền điều chỉnh không hợp lệ (khác 0 và tối đa 500.000.000 ₫).');
+  }
+  const note = noteInput.trim().slice(0, 200);
+  if (note.length < 3 || /[<>\r\n]/.test(note)) {
+    throw new Error('Vui lòng nhập lý do điều chỉnh số dư (ít nhất 3 ký tự).');
+  }
+  const db = database();
+  const now = Date.now();
+
+  const run = db.transaction(() => {
+    const target = db.query<{ id: number; email: string; balance: number }, [number]>(
+      'SELECT id, email, COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
+    ).get(targetAccountId);
+    if (!target) throw new Error('Tài khoản không tồn tại.');
+    const nextBalance = target.balance + delta;
+    if (nextBalance < 0) throw new Error('Không thể trừ vượt quá số dư hiện có của khách hàng.');
+
+    db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(nextBalance, targetAccountId);
+
+    db.query(`INSERT INTO wallet_transactions
+      (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+      VALUES (?, ?, 'admin_adjust', ?, ?, 'admin', ?, ?, ?)`)
+      .run(randomUUID(), targetAccountId, delta, nextBalance, String(adminId), note, now);
+    return { email: target.email, nextBalance, delta };
+  });
+
+  const outcome = run.immediate();
+  const formattedDelta = `${outcome.delta > 0 ? '+' : ''}${new Intl.NumberFormat('vi-VN').format(outcome.delta)} ₫`;
+  void emailCustomer(
+    targetAccountId,
+    `Cập nhật số dư Ví Micahost (${formattedDelta})`,
+    `Quản trị viên đã điều chỉnh số dư Ví của bạn (${formattedDelta}). Lý do: ${note}. Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.nextBalance)} ₫.`,
+    '/customer/wallet/',
+  );
+  return outcome;
+}

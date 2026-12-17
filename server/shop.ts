@@ -66,7 +66,7 @@ import { plans } from '../src/data/plans';
 const demoProductId = 'micahost-demo-vps';
 const walletTopupProductId = '__wallet_topup__';
 const retiredDemoLocation = 'DEMO · Local';
-const isLegacyDemoProduct = (id: string, name: string) => id === demoProductId || /^DEMO\s/i.test(name);
+export const isLegacyDemoProduct = (id: string, name: string) => id === demoProductId || /^DEMO\s/i.test(name);
 
 export interface ProductProvisionConfig {
   nestId?: number;
@@ -355,7 +355,7 @@ export function getPaymentSettings(): PaymentSettings {
   };
 }
 
-function snapshotInvoicePaymentDetails(db: ReturnType<typeof database>, invoiceId: string) {
+export function snapshotInvoicePaymentDetails(db: ReturnType<typeof database>, invoiceId: string) {
   const settings = getPaymentSettings();
   const stored = db.query<{ value: string }, [string]>(
     'SELECT value FROM shop_settings WHERE key = ?'
@@ -998,6 +998,31 @@ export function isCatalogProductOrderable(item: CatalogProduct) {
   );
 }
 
+function findExistingOrderByIdempotencyKey(
+  db: ReturnType<typeof database>,
+  accountId: number,
+  idempotencyKey: string,
+  expected: { productId: string; location: string; months: number; sshPublicKey: string; normalizedCoupon: string; selectedOsClean: string }
+) {
+  if (!idempotencyKey) return null;
+  const prior = db.query<{ order_id: string; invoice_id: string; number: string; amount: number; product_id: string; location: string; term_months: number; ssh_public_key: string | null; coupon_code: string | null; selected_os: string | null }, [number, string]>(`
+    SELECT c.order_id, c.invoice_id, i.number, i.amount, o.product_id, o.location, o.term_months, o.ssh_public_key, o.coupon_code, o.selected_os FROM checkout_submissions c
+    JOIN invoices i ON i.id = c.invoice_id JOIN orders o ON o.id = c.order_id WHERE c.account_id = ? AND c.idempotency_key = ?
+  `).get(accountId, idempotencyKey);
+  if (!prior) return null;
+  if (
+    prior.product_id !== expected.productId ||
+    prior.location !== expected.location ||
+    prior.term_months !== expected.months ||
+    (prior.ssh_public_key ?? '') !== expected.sshPublicKey ||
+    (prior.coupon_code ?? '') !== expected.normalizedCoupon ||
+    (expected.selectedOsClean !== '' && (prior.selected_os ?? '') !== expected.selectedOsClean)
+  ) {
+    throw new Error('idempotency conflict');
+  }
+  return { orderId: prior.order_id, invoiceId: prior.invoice_id, number: prior.number, amount: prior.amount, created: false };
+}
+
 export function createOrder(
   accountId: number,
   productId: string,
@@ -1015,18 +1040,9 @@ export function createOrder(
   const sshPublicKey = normalizeSshPublicKey(sshPublicKeyInput);
   const normalizedCoupon = couponCodeInput.trim() ? normalizeCouponCode(couponCodeInput) : '';
   const selectedOsClean = selectedOsInput.trim().slice(0, 80);
-  if (idempotencyKey) {
-    const prior = db.query<{ order_id: string; invoice_id: string; number: string; amount: number; product_id: string; location: string; term_months: number; ssh_public_key: string | null; coupon_code: string | null; selected_os: string | null }, [number, string]>(`
-      SELECT c.order_id, c.invoice_id, i.number, i.amount, o.product_id, o.location, o.term_months, o.ssh_public_key, o.coupon_code, o.selected_os FROM checkout_submissions c
-      JOIN invoices i ON i.id = c.invoice_id JOIN orders o ON o.id = c.order_id WHERE c.account_id = ? AND c.idempotency_key = ?
-    `).get(accountId, idempotencyKey);
-    if (prior) {
-      if (prior.product_id !== productId || prior.location !== location || prior.term_months !== months || (prior.ssh_public_key ?? '') !== sshPublicKey || (prior.coupon_code ?? '') !== normalizedCoupon || (selectedOsClean !== '' && (prior.selected_os ?? '') !== selectedOsClean)) {
-        throw new Error('idempotency conflict');
-      }
-      return { orderId: prior.order_id, invoiceId: prior.invoice_id, number: prior.number, amount: prior.amount, created: false };
-    }
-  }
+  const expected = { productId, location, months, sshPublicKey, normalizedCoupon, selectedOsClean };
+  const existing = findExistingOrderByIdempotencyKey(db, accountId, idempotencyKey, expected);
+  if (existing) return existing;
   const record = db.query<CatalogRow, [string, string, string]>(
     "SELECT * FROM catalog_products WHERE id = ? AND id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0"
   ).get(productId, demoProductId, walletTopupProductId);
@@ -1044,18 +1060,8 @@ export function createOrder(
   if (!Number.isSafeInteger(subtotal)) throw new Error('invalid amount');
   const periodEnd = addBillingMonths(now, months);
   const run = db.transaction(() => {
-    if (idempotencyKey) {
-      const prior = db.query<{ order_id: string; invoice_id: string; number: string; amount: number; product_id: string; location: string; term_months: number; ssh_public_key: string | null; coupon_code: string | null; selected_os: string | null }, [number, string]>(`
-        SELECT c.order_id, c.invoice_id, i.number, i.amount, o.product_id, o.location, o.term_months, o.ssh_public_key, o.coupon_code, o.selected_os FROM checkout_submissions c
-        JOIN invoices i ON i.id = c.invoice_id JOIN orders o ON o.id = c.order_id WHERE c.account_id = ? AND c.idempotency_key = ?
-      `).get(accountId, idempotencyKey);
-      if (prior) {
-        if (prior.product_id !== productId || prior.location !== location || prior.term_months !== months || (prior.ssh_public_key ?? '') !== sshPublicKey || (prior.coupon_code ?? '') !== normalizedCoupon || (selectedOsClean !== '' && (prior.selected_os ?? '') !== selectedOsClean)) {
-          throw new Error('idempotency conflict');
-        }
-        return { orderId: prior.order_id, invoiceId: prior.invoice_id, number: prior.number, amount: prior.amount, created: false };
-      }
-    }
+    const existingInTx = findExistingOrderByIdempotencyKey(db, accountId, idempotencyKey, expected);
+    if (existingInTx) return existingInTx;
     const current = db.query<CatalogRow, [string, string, string]>(
       "SELECT * FROM catalog_products WHERE id = ? AND id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0"
     ).get(productId, demoProductId, walletTopupProductId);
@@ -1354,7 +1360,7 @@ function recordServiceEvent(
     .run(serviceId, actorId, eventType, fromStatus, toStatus, note, createdAt);
 }
 
-function applyInvoicePaidTransition(
+export function applyInvoicePaidTransition(
   db: ReturnType<typeof database>,
   input: { invoiceId: string; orderId: string; actorId: number | null; now: number; sourceLabel?: string },
 ) {
@@ -3158,199 +3164,9 @@ export async function retryServiceProvision(serviceId: string, adminId: number) 
   return result;
 }
 
-export interface WalletTransaction {
-  id: string;
-  account_id: number;
-  type: 'topup' | 'payment' | 'refund' | 'admin_adjust';
-  amount: number;
-  balance_after: number;
-  reference_type: string;
-  reference_id: string;
-  note: string;
-  created_at: number;
-}
+import type { WalletTransaction } from './shop/wallet';
+export * from './shop/wallet';
 
-function ensureWalletTopupCatalog(db: ReturnType<typeof database>, now: number) {
-  db.query(`
-    INSERT OR IGNORE INTO catalog_products
-      (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
-    VALUES (?, 'hosting', 'wallet', 'Nạp tiền vào Ví Micahost', '-', '-', '-', 'Nạp số dư ví trả trước', NULL, '[]', 0, 0, ?)
-  `).run(walletTopupProductId, now);
-}
-
-export function listAccountWalletTransactions(accountId: number, limit = 50): WalletTransaction[] {
-  const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
-  return database().query<WalletTransaction, [number, number]>(
-    'SELECT * FROM wallet_transactions WHERE account_id = ? ORDER BY created_at DESC LIMIT ?'
-  ).all(accountId, safeLimit);
-}
-
-export function createWalletTopupInvoice(accountId: number, rawAmount: number) {
-  const amount = Math.round(Number(rawAmount));
-  if (!Number.isSafeInteger(amount) || amount < 10_000 || amount > 100_000_000) {
-    throw new Error('Số tiền nạp hợp lệ từ 10.000 ₫ đến 100.000.000 ₫.');
-  }
-  if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
-
-  const db = database();
-  const now = Date.now();
-  const orderId = randomUUID();
-  const invoiceId = randomUUID();
-  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
-
-  const run = db.transaction(() => {
-    ensureWalletTopupCatalog(db, now);
-    db.query(`INSERT INTO orders
-      (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
-      VALUES (?, ?, ?, 'Nạp tiền vào Ví Micahost', 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
-      .run(orderId, accountId, walletTopupProductId, amount, amount, now);
-    db.query(`INSERT INTO invoices
-      (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end)
-      VALUES (?, ?, ?, ?, ?, 'unpaid', 'topup', 1, ?, ?, ?)`)
-      .run(invoiceId, orderId, accountId, number, amount, now + 24 * 60 * 60 * 1000, now, now + 30 * 86_400_000);
-    snapshotInvoicePaymentDetails(db, invoiceId);
-    return { orderId, invoiceId, number, amount };
-  });
-
-  return run.immediate();
-}
-
-export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('Hóa đơn không hợp lệ.');
-  const db = database();
-  const now = Date.now();
-
-  const run = db.transaction(() => {
-    const invoice = db.query<{
-      id: string;
-      order_id: string;
-      account_id: number;
-      number: string;
-      amount: number;
-      status: string;
-      invoice_type: string | null;
-      product_id: string;
-      panel_type: string;
-      product_name: string;
-      payment_pending: number;
-    }, [string, number]>(`
-      SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, o.product_id, o.product_name, o.panel_type,
-        EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending') AS payment_pending
-      FROM invoices i JOIN orders o ON o.id = i.order_id
-      WHERE i.id = ? AND i.account_id = ?
-    `).get(invoiceId, accountId);
-
-    if (!invoice) throw new Error('Không tìm thấy hóa đơn.');
-    if (isLegacyDemoProduct(invoice.product_id, invoice.product_name)) throw new Error('legacy demo invoice is read-only');
-    if (invoice.status === 'paid') {
-      const balanceAfter = db.query<{ balance: number }, [number]>('SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?')
-        .get(accountId)?.balance ?? 0;
-      return {
-        invoiceNumber: invoice.number,
-        amount: invoice.amount,
-        balanceAfter,
-        serviceId: undefined,
-        isRenewal: false,
-        isUpgrade: false,
-        alreadyPaid: true,
-      };
-    }
-    if (invoice.status !== 'unpaid') throw new Error('Hóa đơn không ở trạng thái chờ thanh toán.');
-    if (!canStartInvoicePayment(invoiceId, accountId)) throw new Error('invoice infrastructure unavailable');
-    if (invoice.invoice_type === 'topup' || invoice.product_id === walletTopupProductId || invoice.panel_type === 'wallet') {
-      throw new Error('Không thể dùng số dư ví để thanh toán hóa đơn nạp ví.');
-    }
-    if (invoice.payment_pending) {
-      throw new Error('payment pending');
-    }
-
-    const debited = db.query('UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?')
-      .run(invoice.amount, accountId, invoice.amount);
-    if (debited.changes !== 1) throw new Error('insufficient balance');
-
-    const balanceAfter = db.query<{ balance: number }, [number]>('SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?')
-      .get(accountId)?.balance ?? 0;
-    db.query(`INSERT INTO wallet_transactions
-      (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
-      VALUES (?, ?, 'payment', ?, ?, 'invoice', ?, ?, ?)`)
-      .run(randomUUID(), accountId, -invoice.amount, balanceAfter, invoice.id, `Thanh toán hóa đơn ${invoice.number} bằng Ví`, now);
-
-    db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)
-      VALUES (?, ?, ?, ?, 'balance', 'confirmed', ?, ?)`)
-      .run(randomUUID(), invoice.id, accountId, `WALLET-${invoice.number}`, now, now);
-
-    const transition = applyInvoicePaidTransition(db, {
-      invoiceId: invoice.id,
-      orderId: invoice.order_id,
-      actorId: accountId,
-      now,
-      sourceLabel: 'Đã thanh toán tức thì bằng Số dư Ví; dịch vụ chờ cấp phát',
-    });
-
-    return {
-      invoiceNumber: invoice.number,
-      amount: invoice.amount,
-      balanceAfter,
-      serviceId: transition.serviceId,
-      isRenewal: transition.isRenewal,
-      isUpgrade: transition.isUpgrade,
-      alreadyPaid: false,
-    };
-  });
-
-  const outcome = run.immediate();
-  if (outcome.alreadyPaid) return outcome;
-  if (outcome.serviceId && !outcome.isRenewal) {
-    void autoProvisionService(outcome.serviceId, accountId, false);
-  }
-  void emailCustomer(
-    accountId,
-    `Đã thanh toán ${outcome.invoiceNumber} bằng Số dư Ví`,
-    `Số tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được trừ từ Ví Micahost. Số dư còn lại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
-    `/customer/invoices/${invoiceId}/`,
-  );
-  return outcome;
-}
-
-export function adminAdjustAccountBalance(targetAccountId: number, deltaAmount: number, noteInput: string, adminId: number) {
-  const delta = Math.round(Number(deltaAmount));
-  if (!Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 500_000_000) {
-    throw new Error('Số tiền điều chỉnh không hợp lệ (khác 0 và tối đa 500.000.000 ₫).');
-  }
-  const note = noteInput.trim().slice(0, 200);
-  if (note.length < 3 || /[<>\r\n]/.test(note)) {
-    throw new Error('Vui lòng nhập lý do điều chỉnh số dư (ít nhất 3 ký tự).');
-  }
-  const db = database();
-  const now = Date.now();
-
-  const run = db.transaction(() => {
-    const target = db.query<{ id: number; email: string; balance: number }, [number]>(
-      'SELECT id, email, COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
-    ).get(targetAccountId);
-    if (!target) throw new Error('Tài khoản không tồn tại.');
-    const nextBalance = target.balance + delta;
-    if (nextBalance < 0) throw new Error('Không thể trừ vượt quá số dư hiện có của khách hàng.');
-
-    db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(nextBalance, targetAccountId);
-
-    db.query(`INSERT INTO wallet_transactions
-      (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
-      VALUES (?, ?, 'admin_adjust', ?, ?, 'admin', ?, ?, ?)`)
-      .run(randomUUID(), targetAccountId, delta, nextBalance, String(adminId), note, now);
-    return { email: target.email, nextBalance, delta };
-  });
-
-  const outcome = run.immediate();
-  const formattedDelta = `${outcome.delta > 0 ? '+' : ''}${new Intl.NumberFormat('vi-VN').format(outcome.delta)} ₫`;
-  void emailCustomer(
-    targetAccountId,
-    `Cập nhật số dư Ví Micahost (${formattedDelta})`,
-    `Quản trị viên đã điều chỉnh số dư Ví của bạn (${formattedDelta}). Lý do: ${note}. Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.nextBalance)} ₫.`,
-    '/customer/wallet/',
-  );
-  return outcome;
-}
 
 export function createManualRenewalInvoice(serviceId: string, accountId: number, requestedMonthsInput: number) {
   if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
@@ -3467,138 +3283,8 @@ export async function requestVpsOsReinstall(
   return { targetOs, appliedToProxmox };
 }
 
-export interface DailyRevenuePoint {
-  day: string;
-  label: string;
-  revenue: number;
-  orders: number;
-  paidCount: number;
-}
+export * from './shop/analytics';
 
-export interface AdminAnalyticsSeries {
-  days: DailyRevenuePoint[];
-  totalRevenue: number;
-  totalPaidInvoices: number;
-  averageOrderValue: number;
-  byPaymentMethod: Array<{ method: string; label: string; count: number; amount: number }>;
-  byProductKind: Array<{ kind: string; label: string; count: number; amount: number }>;
-}
-
-const vnDayKey = (ts: number) => new Date(ts + 7 * 3600_000).toISOString().slice(0, 10);
-
-export function getAdminAnalyticsSeries(daysCount = 14): AdminAnalyticsSeries {
-  const safeDays = Math.max(7, Math.min(30, Math.trunc(daysCount)));
-  const now = Date.now();
-  const map = new Map<string, DailyRevenuePoint>();
-  for (let i = safeDays - 1; i >= 0; i--) {
-    const ts = now - i * 86_400_000;
-    const key = vnDayKey(ts);
-    const [, mm, dd] = key.split('-');
-    map.set(key, { day: key, label: `${dd}/${mm}`, revenue: 0, orders: 0, paidCount: 0 });
-  }
-
-  const startBound = now - safeDays * 86_400_000;
-  const db = database();
-
-  const paidRows = db.query<{ amount: number; paid_at: number; panel_type: string }, [number, string]>(`
-    SELECT i.amount, COALESCE(i.paid_at, i.period_start) AS paid_at, o.panel_type
-    FROM invoices i JOIN orders o ON o.id = i.order_id
-    WHERE i.status = 'paid' AND i.refunded_at IS NULL AND COALESCE(i.paid_at, i.period_start) >= ?
-      AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
-  `).all(startBound, demoProductId);
-
-  const orderRows = db.query<{ created_at: number }, [number, string, string]>(`
-    SELECT created_at FROM orders
-    WHERE created_at >= ? AND product_id NOT IN (?, ?) AND product_name NOT LIKE 'DEMO %'
-  `).all(startBound, demoProductId, walletTopupProductId);
-
-  for (const row of paidRows) {
-    const slot = map.get(vnDayKey(row.paid_at));
-    if (slot) {
-      slot.revenue += row.amount;
-      slot.paidCount += 1;
-    }
-  }
-  for (const row of orderRows) {
-    const slot = map.get(vnDayKey(row.created_at));
-    if (slot) slot.orders += 1;
-  }
-
-  const allPaid = db.query<{ amount: number; panel_type: string; method: string | null }, [string]>(`
-    SELECT i.amount, o.panel_type,
-      (SELECT p.method FROM payments p WHERE p.invoice_id = i.id AND p.status = 'confirmed' ORDER BY p.reviewed_at DESC LIMIT 1) AS method
-    FROM invoices i JOIN orders o ON o.id = i.order_id
-    WHERE i.status = 'paid' AND i.refunded_at IS NULL AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
-  `).all(demoProductId);
-
-  const methodLabels: Record<string, string> = {
-    sepay: 'SePay QR tự động',
-    crypto: 'Crypto (USDT / BTC)',
-    paypal: 'PayPal Quốc tế',
-    balance: 'Số dư Ví Micahost',
-    bank_transfer: 'Chuyển khoản thủ công',
-  };
-  const kindLabels: Record<string, string> = {
-    vps: 'Cloud VPS',
-    game: 'Game Server',
-    web: 'Server / Container',
-    wallet: 'Nạp tiền Ví',
-  };
-
-  const methodMap = new Map<string, { method: string; label: string; count: number; amount: number }>();
-  const kindMap = new Map<string, { kind: string; label: string; count: number; amount: number }>();
-  let totalRevenue = 0;
-
-  for (const row of allPaid) {
-    totalRevenue += row.amount;
-    const mKey = row.method || 'bank_transfer';
-    const mItem = methodMap.get(mKey) ?? { method: mKey, label: methodLabels[mKey] ?? mKey, count: 0, amount: 0 };
-    mItem.count += 1;
-    mItem.amount += row.amount;
-    methodMap.set(mKey, mItem);
-
-    const kKey = row.panel_type || 'web';
-    const kItem = kindMap.get(kKey) ?? { kind: kKey, label: kindLabels[kKey] ?? kKey, count: 0, amount: 0 };
-    kItem.count += 1;
-    kItem.amount += row.amount;
-    kindMap.set(kKey, kItem);
-  }
-
-  const totalPaidInvoices = allPaid.length;
-  return {
-    days: Array.from(map.values()),
-    totalRevenue,
-    totalPaidInvoices,
-    averageOrderValue: totalPaidInvoices > 0 ? Math.round(totalRevenue / totalPaidInvoices) : 0,
-    byPaymentMethod: Array.from(methodMap.values()).sort((a, b) => b.amount - a.amount),
-    byProductKind: Array.from(kindMap.values()).sort((a, b) => b.amount - a.amount),
-  };
-}
-
-export function getCustomerSpendingSeries(accountId: number, daysCount = 14) {
-  const safeDays = Math.max(7, Math.min(30, Math.trunc(daysCount)));
-  const now = Date.now();
-  const map = new Map<string, DailyRevenuePoint>();
-  for (let i = safeDays - 1; i >= 0; i--) {
-    const ts = now - i * 86_400_000;
-    const key = vnDayKey(ts);
-    const [, mm, dd] = key.split('-');
-    map.set(key, { day: key, label: `${dd}/${mm}`, revenue: 0, orders: 0, paidCount: 0 });
-  }
-  const rows = database().query<{ amount: number; paid_at: number }, [number, number]>(`
-    SELECT amount, COALESCE(paid_at, period_start) AS paid_at
-    FROM invoices WHERE account_id = ? AND status = 'paid' AND refunded_at IS NULL AND COALESCE(paid_at, period_start) >= ?
-  `).all(accountId, now - safeDays * 86_400_000);
-  for (const row of rows) {
-    const slot = map.get(vnDayKey(row.paid_at));
-    if (slot) {
-      slot.revenue += row.amount;
-      slot.paidCount += 1;
-      slot.orders += 1;
-    }
-  }
-  return Array.from(map.values());
-}
 
 export interface UpgradePlanOption {
   productId: string;
@@ -3884,298 +3570,14 @@ export function listCustomerRecentActivity(accountId: number, limit = 10): Custo
   return items.sort((a, b) => b.createdAt - a.createdAt).slice(0, safeLimit);
 }
 
-export interface IpPoolRow {
-  id: string;
-  ip_address: string;
-  cidr_prefix: number;
-  gateway: string;
-  node: string;
-  location: string;
-  bridge: string;
-  status: 'available' | 'assigned' | 'reserved';
-  service_id: string | null;
-  notes: string;
-  created_at: number;
-  updated_at: number;
-  service_name?: string | null;
-  service_email?: string | null;
-  service_hostname?: string | null;
-}
+import {
+  syncServiceIpAssignment,
+  pickAvailableIpFromPool,
+  allocateIpFromPool,
+  type IpPoolRow,
+} from './shop/ipam';
+export * from './shop/ipam';
 
-export function listIpPool(filters?: { status?: string; location?: string; query?: string }): IpPoolRow[] {
-  const rows = database().query<IpPoolRow, []>(`
-    SELECT ip.*, s.product_name AS service_name, s.hostname AS service_hostname, a.email AS service_email
-    FROM ip_pool ip
-    LEFT JOIN services s ON s.id = ip.service_id
-    LEFT JOIN accounts a ON a.id = s.account_id
-    ORDER BY
-      CASE ip.status WHEN 'available' THEN 0 WHEN 'assigned' THEN 1 ELSE 2 END,
-      ip.location ASC,
-      ip.ip_address ASC
-  `).all();
-  const statusFilter = (filters?.status ?? '').trim();
-  const locFilter = (filters?.location ?? '').trim();
-  const query = (filters?.query ?? '').trim().toLocaleLowerCase('vi');
-  return rows.filter((row) => {
-    if (statusFilter && statusFilter !== 'all' && row.status !== statusFilter) return false;
-    if (locFilter && locFilter !== 'all' && row.location !== locFilter) return false;
-    if (query) {
-      const hay = `${row.ip_address} ${row.gateway} ${row.node} ${row.location} ${row.service_email ?? ''} ${row.service_hostname ?? ''} ${row.notes}`.toLocaleLowerCase('vi');
-      if (!hay.includes(query)) return false;
-    }
-    return true;
-  });
-}
-
-function defaultGatewayForIp(ip: string): string {
-  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
-  if (!parts) return '';
-  return `${parts[1]}.${parts[2]}.${parts[3]}.1`;
-}
-
-function parseIpRangeTokens(rawInput: string, fallbackPrefix = 24): Array<{ ip: string; prefix: number }> {
-  const tokens = rawInput
-    .split(/[\r\n,;]+/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-  if (!tokens.length) throw new Error('Vui lòng nhập ít nhất một địa chỉ IP hoặc dải IPv4.');
-
-  const out: Array<{ ip: string; prefix: number }> = [];
-  const seen = new Set<string>();
-
-  for (const token of tokens) {
-    const rangeMatch = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\s*-\s*(?:(\d{1,3}\.\d{1,3}\.\d{1,3})\.)?(\d{1,3})$/.exec(token);
-    if (rangeMatch) {
-      const prefixA = rangeMatch[1];
-      const start = Number(rangeMatch[2]);
-      const prefixB = rangeMatch[3] || prefixA;
-      const end = Number(rangeMatch[4]);
-      if (prefixA !== prefixB) {
-        throw new Error(`Dải IP phải thuộc cùng subnet /24: ${token}`);
-      }
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > 254 || start > end) {
-        throw new Error(`Khoảng cuối dải IP không hợp lệ (1-254): ${token}`);
-      }
-      if (out.length + (end - start + 1) > 256) {
-        throw new Error('Chỉ nhập tối đa 256 địa chỉ IP mỗi lần.');
-      }
-      for (let last = start; last <= end; last++) {
-        const ip = `${prefixA}.${last}`;
-        if (isIP(ip) !== 4) throw new Error(`Địa chỉ IPv4 không hợp lệ: ${ip}`);
-        if (!seen.has(ip)) {
-          seen.add(ip);
-          out.push({ ip, prefix: Math.min(32, Math.max(8, fallbackPrefix)) });
-        }
-      }
-      continue;
-    }
-
-    const [addrPart, prefixPart] = token.split('/');
-    const addr = (addrPart ?? '').trim();
-    const version = isIP(addr);
-    if (version === 0) throw new Error(`Địa chỉ IP không hợp lệ: ${token}`);
-    const maxPrefix = version === 6 ? 128 : 32;
-    const prefix = prefixPart !== undefined
-      ? Number(prefixPart)
-      : (version === 6 && fallbackPrefix <= 32 ? 64 : fallbackPrefix);
-    if (!Number.isInteger(prefix) || prefix < 8 || prefix > maxPrefix) {
-      throw new Error(`CIDR prefix không hợp lệ: ${token}`);
-    }
-    if (out.length + 1 > 256) throw new Error('Chỉ nhập tối đa 256 địa chỉ IP mỗi lần.');
-    if (!seen.has(addr)) {
-      seen.add(addr);
-      out.push({ ip: addr, prefix });
-    }
-  }
-  return out;
-}
-
-export function addIpPoolBatch(
-  input: {
-    ipInput: string;
-    cidrPrefix?: number;
-    gateway?: string;
-    node?: string;
-    location?: string;
-    bridge?: string;
-    status?: 'available' | 'reserved';
-    notes?: string;
-  },
-  _adminId?: number | null,
-) {
-  const cidrRaw = input.cidrPrefix ? Math.trunc(Number(input.cidrPrefix)) : 24;
-  if (!Number.isInteger(cidrRaw) || cidrRaw < 8 || cidrRaw > 128) {
-    throw new Error('Prefix CIDR phải từ 8 đến 128.');
-  }
-  const gateway = (input.gateway ?? '').trim();
-  if (gateway && isIP(gateway) === 0) throw new Error('Địa chỉ Gateway không hợp lệ.');
-  const node = (input.node ?? '').trim().slice(0, 64);
-  if (/[\r\n<>]/.test(node)) throw new Error('Tên Node không hợp lệ.');
-  const location = (input.location ?? '').trim().slice(0, 60);
-  if (location && !listLocations().includes(location)) throw new Error('Vị trí máy chủ không tồn tại.');
-  const bridge = (input.bridge ?? '').trim().slice(0, 32) || 'vmbr0';
-  if (!/^[a-z0-9_.-]{1,32}$/i.test(bridge)) throw new Error('Tên Bridge mạng không hợp lệ.');
-  const status: 'available' | 'reserved' = input.status === 'reserved' ? 'reserved' : 'available';
-  const notes = (input.notes ?? '').trim().slice(0, 160);
-  if (/[\r\n<>]/.test(notes)) throw new Error('Ghi chú chứa ký tự không hợp lệ.');
-
-  const parsed = parseIpRangeTokens(input.ipInput, cidrRaw);
-  const db = database();
-  const now = Date.now();
-  const stmt = db.query(`
-    INSERT OR IGNORE INTO ip_pool
-      (id, ip_address, cidr_prefix, gateway, node, location, bridge, status, service_id, notes, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
-  `);
-
-  let added = 0;
-  const run = db.transaction(() => {
-    for (const item of parsed) {
-      const itemGateway = gateway || (isIP(item.ip) === 4 ? defaultGatewayForIp(item.ip) : '');
-      const res = stmt.run(randomUUID(), item.ip, item.prefix, itemGateway, node, location, bridge, status, notes, now, now);
-      if (res.changes > 0) added++;
-    }
-  });
-  run.immediate();
-
-  return { added, skipped: parsed.length - added, totalRequested: parsed.length };
-}
-
-export function updateIpPoolEntry(
-  id: string,
-  input: {
-    status?: 'available' | 'reserved';
-    gateway?: string;
-    cidrPrefix?: number;
-    node?: string;
-    location?: string;
-    bridge?: string;
-    notes?: string;
-  },
-) {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('IP không hợp lệ.');
-  const db = database();
-  const existing = db.query<IpPoolRow, [string]>('SELECT * FROM ip_pool WHERE id = ?').get(id);
-  if (!existing) throw new Error('Không tìm thấy địa chỉ IP.');
-
-  const nextGateway = input.gateway !== undefined ? input.gateway.trim() : existing.gateway;
-  if (nextGateway && isIP(nextGateway) === 0) throw new Error('Gateway không hợp lệ.');
-  const nextPrefix = input.cidrPrefix !== undefined ? Math.trunc(Number(input.cidrPrefix)) : existing.cidr_prefix;
-  if (!Number.isInteger(nextPrefix) || nextPrefix < 8 || nextPrefix > 128) throw new Error('Prefix CIDR không hợp lệ.');
-  const nextNode = input.node !== undefined ? input.node.trim().slice(0, 64) : existing.node;
-  const nextLoc = input.location !== undefined ? input.location.trim().slice(0, 60) : existing.location;
-  const nextBridge = input.bridge !== undefined ? (input.bridge.trim().slice(0, 32) || 'vmbr0') : existing.bridge;
-  const nextNotes = input.notes !== undefined ? input.notes.trim().slice(0, 160) : existing.notes;
-  const requestedStatus = input.status ?? (existing.status === 'assigned' ? 'available' : existing.status);
-
-  const run = db.transaction(() => {
-    if (existing.status === 'assigned' && requestedStatus !== 'available') {
-      throw new Error('Hãy thu hồi IP về Trống trước khi chuyển sang Giữ chỗ.');
-    }
-    const nextServiceId = requestedStatus === 'available' ? null : existing.service_id;
-    db.query(`
-      UPDATE ip_pool
-      SET status = ?, service_id = ?, gateway = ?, cidr_prefix = ?, node = ?, location = ?, bridge = ?, notes = ?, updated_at = ?
-      WHERE id = ?
-    `).run(requestedStatus, nextServiceId, nextGateway, nextPrefix, nextNode, nextLoc, nextBridge, nextNotes, Date.now(), id);
-  });
-  run.immediate();
-}
-
-export function deleteIpPoolEntry(id: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('IP không hợp lệ.');
-  const db = database();
-  const row = db.query<{ status: string; service_id: string | null; svc_status: string | null }, [string]>(`
-    SELECT ip.status, ip.service_id, s.status AS svc_status
-    FROM ip_pool ip LEFT JOIN services s ON s.id = ip.service_id
-    WHERE ip.id = ?
-  `).get(id);
-  if (!row) throw new Error('Không tìm thấy địa chỉ IP.');
-  if (row.status === 'assigned' && row.service_id && row.svc_status && row.svc_status !== 'terminated') {
-    throw new Error('Không thể xóa IP đang gắn với máy chủ hoạt động. Hãy đổi hoặc thu hồi IP trước.');
-  }
-  db.query('DELETE FROM ip_pool WHERE id = ?').run(id);
-}
-
-function syncServiceIpAssignment(
-  db: ReturnType<typeof database>,
-  serviceId: string,
-  ipAddress: string | null,
-  meta?: { location?: string; node?: string | null; bridge?: string | null },
-) {
-  const cleanIp = (ipAddress ?? '').trim();
-  const now = Date.now();
-  if (cleanIp) {
-    db.query("UPDATE ip_pool SET status = 'available', service_id = NULL, updated_at = ? WHERE service_id = ? AND ip_address <> ?")
-      .run(now, serviceId, cleanIp);
-  } else {
-    db.query("UPDATE ip_pool SET status = 'available', service_id = NULL, updated_at = ? WHERE service_id = ?")
-      .run(now, serviceId);
-    return;
-  }
-
-  const version = isIP(cleanIp);
-  if (version === 0) return;
-  const existing = db.query<{ id: string }, [string]>('SELECT id FROM ip_pool WHERE ip_address = ?').get(cleanIp);
-  if (existing) {
-    db.query("UPDATE ip_pool SET status = 'assigned', service_id = ?, updated_at = ? WHERE id = ?")
-      .run(serviceId, now, existing.id);
-    return;
-  }
-  const prefix = version === 6 ? 64 : 24;
-  const gateway = version === 4 ? defaultGatewayForIp(cleanIp) : '';
-  db.query(`
-    INSERT OR IGNORE INTO ip_pool
-      (id, ip_address, cidr_prefix, gateway, node, location, bridge, status, service_id, notes, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'assigned', ?, 'Đồng bộ khi gán máy chủ', ?, ?)
-  `).run(randomUUID(), cleanIp, prefix, gateway, (meta?.node ?? '').trim(), (meta?.location ?? '').trim(), (meta?.bridge ?? 'vmbr0').trim() || 'vmbr0', serviceId, now, now);
-}
-
-function pickAvailableIpFromPool(
-  db: ReturnType<typeof database>,
-  opts: { node?: string | null; location?: string | null; preferredIpId?: string | null; preferredIpAddress?: string | null },
-): IpPoolRow | null {
-  const prefId = (opts.preferredIpId ?? '').trim();
-  const prefIp = (opts.preferredIpAddress ?? '').trim();
-
-  if (prefId && /^[0-9a-f-]{36}$/i.test(prefId)) {
-    const picked = db.query<IpPoolRow, [string]>("SELECT * FROM ip_pool WHERE id = ? AND status = 'available'").get(prefId) ?? null;
-    if (!picked) throw new Error('IP đã chọn không còn trống hoặc không tồn tại trong Kho IP.');
-    return picked;
-  }
-  if (prefIp && isIP(prefIp) !== 0) {
-    return db.query<IpPoolRow, [string]>("SELECT * FROM ip_pool WHERE ip_address = ? AND status = 'available'").get(prefIp) ?? null;
-  }
-  const node = (opts.node ?? '').trim();
-  const loc = (opts.location ?? '').trim();
-  return db.query<IpPoolRow, [string, string, string, string, string, string]>(`
-    SELECT * FROM ip_pool
-    WHERE status = 'available'
-    ORDER BY
-      CASE
-        WHEN (? <> '' AND node = ? AND ? <> '' AND location = ?) THEN 0
-        WHEN (? <> '' AND location = ?) THEN 1
-        WHEN location = '' THEN 2
-        ELSE 3
-      END,
-      created_at ASC,
-      ip_address ASC
-    LIMIT 1
-  `).get(node, node, loc, loc, loc, loc) ?? null;
-}
-
-function allocateIpFromPool(
-  db: ReturnType<typeof database>,
-  opts: { serviceId: string; node?: string | null; location?: string | null; preferredIpId?: string | null; preferredIpAddress?: string | null },
-): IpPoolRow | null {
-  const now = Date.now();
-  const picked = pickAvailableIpFromPool(db, opts);
-  if (!picked) return null;
-  const updated = db.query("UPDATE ip_pool SET status = 'assigned', service_id = ?, updated_at = ? WHERE id = ? AND status = 'available'")
-    .run(opts.serviceId, now, picked.id);
-  if (updated.changes !== 1) return null;
-  return { ...picked, status: 'assigned', service_id: opts.serviceId, updated_at: now };
-}
 
 export async function quickProvisionVpsFromPool(
   serviceId: string,
@@ -4822,10 +4224,7 @@ export function runAdminMaintenanceTasks(adminId: number) {
   return { issuedInvoices, cancelledInvoices, suspendedServices };
 }
 
-export function getIpPoolEntry(id: string): IpPoolRow | null {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  return database().query<IpPoolRow, [string]>('SELECT * FROM ip_pool WHERE id = ?').get(id) ?? null;
-}
+
 
 export async function adminProxmoxPowerAction(
   serviceId: string,
