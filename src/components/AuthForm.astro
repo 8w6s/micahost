@@ -37,6 +37,7 @@ const submitLabel = isOtpStep
       : title;
 const errors = {
   invalid: register ? t.errInvalidRegister : (isEn ? 'Incorrect email/username or password.' : 'Email/tên đăng nhập hoặc mật khẩu không đúng.'),
+  captcha: isEn ? 'Please complete the security check and try again.' : 'Vui lòng hoàn tất bước xác minh bảo mật rồi thử lại.',
   username: isEn ? 'Username must be 3–32 characters (letters, numbers, ., _, -).' : 'Tên đăng nhập gồm 3–32 ký tự (chữ, số, ., _, -).',
   otp: isEn ? 'Invalid or expired OTP code. Please try signing in again.' : 'Mã OTP không đúng hoặc đã hết hạn.',
   password: t.errPassword,
@@ -81,14 +82,14 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       {reset && <p class="auth-success" role="status">{t.resetSuccess}</p>}
       {message && <p class="auth-error" role="alert">{message}</p>}
       {isOtpStep ? (
-        <form action={action} method="post">
+        <form action={action} method="post" data-wait-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>
           {next && <input type="hidden" name="next" value={next} />}
           <input type="hidden" name="challenge_id" value={otpChallenge} />
           <label for="otp">{isEn ? '6-digit OTP code' : 'Mã OTP 6 chữ số'}</label>
           <input id="otp" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
-          <button class="button button-primary" type="submit">{submitLabel}</button>
+          <button class="button button-primary" type="submit" data-submit-label={submitLabel} data-loading-label={isEn ? 'Verifying…' : 'Đang xác thực…'}>{submitLabel}</button>
         </form>
-      ) : (mode !== 'reset' || token) && !(mode === 'forgot' && !emailDeliveryReady) && <form action={action} method="post">
+      ) : (mode !== 'reset' || token) && !(mode === 'forgot' && !emailDeliveryReady) && <form action={action} method="post" data-wait-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>
         {next && <input type="hidden" name="next" value={next} />}
         {mode === 'reset' && <input type="hidden" name="token" value={token} />}
         {register && (
@@ -107,7 +108,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
         {mode !== 'forgot' && <><label for="password">{mode === 'reset' ? t.newPasswordLabel : t.passwordLabel}</label><PasswordInput id="password" name="password" autocomplete={register || mode === 'reset' ? 'new-password' : 'current-password'} minLength={register || mode === 'reset' ? 5 : undefined} maxLength={20} required describedBy={register || mode === 'reset' ? 'password-hint' : undefined} />{(register || mode === 'reset') && <small class="auth-hint" id="password-hint">{t.passwordHint}</small>}</>}
         {(register || mode === 'reset') && <><label for="confirmation">{mode === 'reset' ? t.confirmNewPasswordLabel : t.confirmPasswordLabel}</label><PasswordInput id="confirmation" name="confirmation" autocomplete="new-password" minLength={5} maxLength={20} required describedBy="confirmation-hint" /><small class="auth-hint" id="confirmation-hint">{t.confirmHint}</small></>}
         {mode !== 'reset' && <TurnstileWidget />}
-        <button class="button button-primary" type="submit" disabled={mode === 'forgot' && !emailDeliveryReady}>{submitLabel}</button>
+        <button class="button button-primary" type="submit" disabled={mode === 'forgot' && !emailDeliveryReady} data-submit-label={submitLabel} data-loading-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>{submitLabel}</button>
       </form>}
       {showOAuth && (
         <div class="auth-oauth">
@@ -134,6 +135,18 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   </main>
 </body>
 </html>
+
+<script>
+  document.querySelectorAll<HTMLFormElement>('.auth-card form').forEach((form) => {
+    form.addEventListener('submit', () => {
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (!button || button.disabled) return;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = button.dataset.loadingLabel || form.dataset.waitLabel || 'Please wait…';
+    }, { once: true });
+  });
+</script>
 
 <style>
   .auth-page { width: min(100% - 40px, 420px); margin: 0 auto; padding: clamp(32px, 10vh, 96px) 0 40px; }

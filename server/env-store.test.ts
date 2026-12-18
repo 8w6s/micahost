@@ -23,7 +23,11 @@ afterAll(() => {
 test('writes .env with 0600 permissions', () => {
   writeFileSync(envPath, 'EXISTING=1\n', { mode: 0o644 });
   store.upsertEnvEntry('MICA_TEST_A', 'value');
-  expect(statSync(envPath).mode & 0o777).toBe(0o600);
+  // Windows does not expose POSIX mode bits through stat().
+  if (process.platform !== 'win32') {
+    expect(statSync(envPath).mode & 0o777).toBe(0o600);
+  }
+  expect(store.readEnvEntries().some((entry) => entry.key === 'MICA_TEST_A')).toBe(true);
 });
 
 test('rejects invalid keys and values with newlines', () => {

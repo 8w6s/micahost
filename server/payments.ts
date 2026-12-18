@@ -162,6 +162,7 @@ export function saveFxRates(input: Partial<Record<FiatCode, number>>) {
 }
 
 export function convertVndToFiat(amountVnd: number, fiat: FiatCode): number | null {
+  if (!Number.isFinite(amountVnd) || amountVnd < 0) return null;
   if (fiat === 'VND') return Math.max(1, Math.ceil(amountVnd));
   const unitVnd = getFxRates()[fiat];
   if (!Number.isFinite(unitVnd) || unitVnd <= 0) return null;

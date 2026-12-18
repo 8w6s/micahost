@@ -23,19 +23,19 @@ const gamePlans = plans.filter((plan) => plan.panel_type === 'game');
 const hasHostingPlans = hostingPlans.length > 0;
 const hasVpsPlans = vpsPlans.length > 0;
 const hasGamePlans = gamePlans.length > 0;
-const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' â‚«';
 const summarizeGroup = (group: typeof plans, fallback: string) => {
-  if (!group.length) return lang === 'en' ? 'Currently paused' : 'Chưa mở bán';
+  if (!group.length) return lang === 'en' ? 'Currently paused' : 'ChÆ°a má»Ÿ bÃ¡n';
   const prices = group.map((p) => p.monthly_price ?? 0).filter((p) => p > 0);
   const minP = prices.length ? Math.min(...prices) : 0;
   const locs = Array.from(new Set(group.flatMap((p) => p.locations))).filter(Boolean).join(', ');
-  const countText = lang === 'en' ? `${group.length} plans` : `${group.length} gói`;
-  const priceText = minP ? (lang === 'en' ? `from ${fmtVnd(minP)}/mo` : `từ ${fmtVnd(minP)}/tháng`) : fallback;
-  return [countText, priceText, locs].filter(Boolean).join(' · ');
+  const countText = lang === 'en' ? `${group.length} plans` : `${group.length} gÃ³i`;
+  const priceText = minP ? (lang === 'en' ? `from ${fmtVnd(minP)}/mo` : `tá»« ${fmtVnd(minP)}/thÃ¡ng`) : fallback;
+  return [countText, priceText, locs].filter(Boolean).join(' Â· ');
 };
 const defaultCategory: 'hosting' | 'vps' | 'game' = hasHostingPlans ? 'hosting' : hasVpsPlans ? 'vps' : 'game';
-const hostingPath = '/hosting/';
-const vpsPath = '/vps/';
+const hostingPath = '/hosting/#cau-hinh';
+const vpsPath = '/vps/#cau-hinh';
 const checkoutAvailable = isCheckoutAvailable();
 const paymentAvailability = getPaymentAvailability();
 
@@ -81,7 +81,7 @@ const questions = [
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow">{lang === 'en' ? 'App Hosting, Cloud VPS & Game Servers' : 'Hosting, Cloud VPS và Game Server'}</p>
+          <p class="eyebrow">{lang === 'en' ? 'App Hosting, Cloud VPS & Game Servers' : 'Hosting, Cloud VPS vÃ  Game Server'}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{m.landing.heroDesc}</p>
           <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
@@ -92,9 +92,9 @@ const questions = [
     <section class="services container section" id="services">
       <div class="section-intro"><div><p class="eyebrow">{m.landing.servicesEyebrow}</p><h2>{m.landing.servicesHeading}</h2></div><p>{m.landing.servicesSub}</p></div>
       <div class="service-list">
-        <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-docker.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.hostingTitle}</h3><p>{m.landing.hostingDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(hostingPlans, 'Bot · Website · API')}</span><a href={hostingPath} aria-label={m.landing.hostingCta}>{m.landing.hostingCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
+        <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-docker.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.hostingTitle}</h3><p>{m.landing.hostingDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(hostingPlans, 'Bot Â· Website Â· API')}</span><a href={hostingPath} aria-label={m.landing.hostingCta}>{m.landing.hostingCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
         <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-proxmox.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.vpsTitle}</h3><p>{m.landing.vpsDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(vpsPlans, m.landing.vpsTags)}</span><a href={vpsPath} aria-label={m.landing.vpsCta}>{m.landing.vpsCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
-        <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-pterodactyl.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.gameTitle}</h3><p>{gameUnavailable ? m.customer.order.gamePausedShort : m.landing.gameDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(gamePlans, m.landing.gameTags)}</span><a href="/game-server/" aria-label={m.landing.gameCta}>{m.landing.gameCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
+        <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-pterodactyl.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.gameTitle}</h3><p>{gameUnavailable ? m.customer.order.gamePausedShort : m.landing.gameDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(gamePlans, m.landing.gameTags)}</span><a href="/game-server/#cau-hinh" aria-label={m.landing.gameCta}>{m.landing.gameCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
       </div>
     </section>
     <section class="plans-section section" id="plans"><div class="container">
@@ -116,14 +116,14 @@ const questions = [
       <div class="footer-brand">
         <a class="brand" href="#top"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
         <p>{m.common.brandTagline}</p>
-        <p class="footer-note">© 2026 Micahost</p>
+        <p class="footer-note">Â© 2026 Micahost</p>
       </div>
       <div class="footer-cols">
         <div class="footer-col">
           <h4>{m.landing.footerServices}</h4>
-          <a href="/hosting/">{m.landing.hostingTitle}</a>
-          <a href="/vps/">{m.landing.vpsTitle}</a>
-          <a href="/game-server/">{m.landing.gameTitle}</a>
+          <a href="/hosting/#cau-hinh">{m.landing.hostingTitle}</a>
+          <a href="/vps/#cau-hinh">{m.landing.vpsTitle}</a>
+          <a href="/game-server/#cau-hinh">{m.landing.gameTitle}</a>
           <a href="/services/">{m.common.plans}</a>
           <a href="/status/">{m.landing.footerStatus}</a>
         </div>
@@ -144,11 +144,11 @@ const questions = [
         <div class="footer-col">
           <h4>{m.landing.footerSupport}</h4>
           <a href="/customer/support/new/">{m.landing.footerTicket}</a>
-          <a href="/terms/">{lang === 'en' ? 'Terms of Service' : 'Điều khoản dịch vụ'}</a>
-          <a href="/privacy/">{lang === 'en' ? 'Privacy Policy' : 'Chính sách bảo mật'}</a>
-          <a href="/refund/">{lang === 'en' ? 'Refund Policy' : 'Chính sách hoàn tiền'}</a>
+          <a href="/terms/">{lang === 'en' ? 'Terms of Service' : 'Äiá»u khoáº£n dá»‹ch vá»¥'}</a>
+          <a href="/privacy/">{lang === 'en' ? 'Privacy Policy' : 'ChÃ­nh sÃ¡ch báº£o máº­t'}</a>
+          <a href="/refund/">{lang === 'en' ? 'Refund Policy' : 'ChÃ­nh sÃ¡ch hoÃ n tiá»n'}</a>
           <a href="/sla/">SLA</a>
-          <a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a>
+          <a href="/contact/">{lang === 'en' ? 'Contact' : 'LiÃªn há»‡'}</a>
           <a href="#faq">{m.landing.footerFaq}</a>
           <a href="#guide">{m.landing.footerGuide}</a>
         </div>

@@ -104,16 +104,17 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
   <header class="product-header">
     <div class="container product-header-inner">
       <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
-      <nav aria-label={m.landing.mainNavAria}>
+      <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
+      <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}>
         <a href="/services/">{m.common.plans}</a>
         <a href="/hosting/">Hosting</a>
         <a href="/vps/">Cloud VPS</a>
         <a href="/status/" aria-current="page">{m.common.status}</a>
+        <div class="product-nav-actions">
+          <LangToggle lang={lang} />
+          <a class="product-home" href="/customer/" style="margin-left:0;">{m.common.clientArea} <Icon name="arrow-right" /></a>
+        </div>
       </nav>
-      <div style="display:inline-flex;align-items:center;gap:10px;margin-left:auto;">
-        <LangToggle lang={lang} />
-        <a class="product-home" href="/customer/" style="margin-left:0;">{m.common.clientArea} <Icon name="arrow-right" /></a>
-      </div>
     </div>
   </header>
 
@@ -235,7 +236,7 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
     .st-row:last-child { border-bottom: 0; }
     .st-row-main { display: grid; gap: 2px; min-width: 0; }
     .st-row-main strong { font-size: 14px; font-weight: 600; }
-    .st-row-main span { font-size: 13px; color: var(--dim); }
+    .st-row-main span { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
 
     .st-state { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; white-space: nowrap; }
     .st-state.is-ok { color: #4ade80; }
@@ -249,8 +250,34 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
     .st-empty { padding: 16px 18px; font-size: 13px; color: var(--dim); }
 
     @media (max-width: 640px) {
-      .st-row { flex-direction: column; align-items: flex-start; gap: 8px; }
+      .st-main { padding-top: 28px; }
+      .st-top { align-items: flex-start; flex-direction: column; gap: 12px; }
+      .st-row { align-items: flex-start; flex-direction: column; gap: 8px; }
+      .st-state { white-space: normal; }
+      .st-loc-grid { grid-template-columns: minmax(0, 1fr); }
+      .st-loc-item { min-width: 0; }
+      .st-loc-item > div { min-width: 0; }
+      .st-loc-item small { display: block; overflow-wrap: anywhere; }
+      .st-panel-head { gap: 12px; }
+      .st-panel-head span { text-align: right; }
     }
   </style>
+  <script>
+    const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
+    const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
+    const label = menuButton?.querySelector<HTMLElement>('[data-product-menu-label]');
+    const setMenuOpen = (open: boolean) => {
+      if (!menuButton || !menu) return;
+      menu.classList.toggle('is-open', open);
+      menuButton.setAttribute('aria-expanded', String(open));
+      const text = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
+      if (text) {
+        menuButton.setAttribute('aria-label', text);
+        if (label) label.textContent = text;
+      }
+    };
+    menuButton?.addEventListener('click', () => setMenuOpen(menuButton.getAttribute('aria-expanded') !== 'true'));
+    menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
+  </script>
 </body>
 </html>

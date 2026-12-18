@@ -396,7 +396,9 @@ function enhanceSelect(select: HTMLSelectElement) {
   trigger.setAttribute('aria-haspopup', 'listbox');
   trigger.setAttribute('aria-expanded', 'false');
   const ariaLabel = select.getAttribute('aria-label');
+  const labelText = select.labels?.[0]?.textContent?.trim();
   if (ariaLabel) trigger.setAttribute('aria-label', ariaLabel);
+  else if (labelText) trigger.setAttribute('aria-label', labelText);
 
   const labelEl = document.createElement('span');
   labelEl.className = 'mica-dd-label';

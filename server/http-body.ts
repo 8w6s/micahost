@@ -6,9 +6,12 @@ export class BodyTooLargeError extends Error {
 }
 
 export async function readTextBody(request: Request, maxBytes: number): Promise<string> {
-  const declaredLength = Number(request.headers.get('content-length'));
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    throw new BodyTooLargeError();
+  const contentLength = request.headers.get('content-length');
+  if (contentLength !== null) {
+    const declaredLength = Number(contentLength);
+    if (!Number.isSafeInteger(declaredLength) || declaredLength < 0 || declaredLength > maxBytes) {
+      throw new BodyTooLargeError();
+    }
   }
   const reader = request.body?.getReader();
   if (!reader) return '';
@@ -21,7 +24,7 @@ export async function readTextBody(request: Request, maxBytes: number): Promise<
       if (done) break;
       bytes += value.byteLength;
       if (bytes > maxBytes) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         throw new BodyTooLargeError();
       }
       text += decoder.decode(value, { stream: true });

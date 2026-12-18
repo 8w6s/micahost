@@ -18,7 +18,8 @@
     "check:api": "tsc --noEmit -p server/tsconfig.json",
     "check:web": "bun --bun astro check",
     "check": "bun run check:api && bun run check:web",
-    "test": "bun test"
+    "test": "bun test",
+    "overnight": "bun run scripts/overnight.ts"
   },
   "dependencies": {
     "@astrojs/node": "^11.2.1",

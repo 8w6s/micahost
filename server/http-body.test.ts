@@ -36,10 +36,36 @@ test('rejects declared Content-Length above the limit', async () => {
   expect(await rejection(readTextBody(request, 5))).toBeInstanceOf(BodyTooLargeError);
 });
 
+test('rejects invalid declared Content-Length values', async () => {
+  for (const contentLength of ['-1', '1.5', '9007199254740992', 'not-a-number']) {
+    const request = streamRequest([], { 'content-length': contentLength });
+    expect(await rejection(readTextBody(request, 8))).toBeInstanceOf(BodyTooLargeError);
+  }
+});
+
+test('reads a body when Content-Length is explicitly zero', async () => {
+  const request = streamRequest([new TextEncoder().encode('hello')], { 'content-length': '0' });
+  expect(await readTextBody(request, 8)).toBe('hello');
+});
+
 test('rejects chunked streams that exceed the limit without Content-Length', async () => {
   const encoder = new TextEncoder();
   const request = streamRequest([encoder.encode('abcd'), encoder.encode('efgh')]);
   expect(await rejection(readTextBody(request, 6))).toBeInstanceOf(BodyTooLargeError);
+});
+
+test('keeps the size error when cancelling an oversized stream fails', async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('too large'));
+    },
+    cancel() {
+      throw new Error('cancel failed');
+    },
+  });
+  const request = new Request('http://localhost/', { method: 'POST', body, duplex: 'half' } as RequestInit);
+
+  expect(await rejection(readTextBody(request, 4))).toBeInstanceOf(BodyTooLargeError);
 });
 
 test('accepts chunked stream exactly at the limit', async () => {

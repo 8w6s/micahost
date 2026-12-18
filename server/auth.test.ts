@@ -14,14 +14,15 @@ const publicOrigin = 'https://micahost.example.test';
 const env = { ...process.env, HOST: '127.0.0.1', PORT: port, MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0' };
 const password = 'test-only-pw-12345';
 let server: ReturnType<typeof Bun.spawn> | undefined;
-let fixtureDb: { close(): void } | undefined;
+let closeDatabase: typeof import('./accounts').closeDatabase | undefined;
 let checkoutLocation = '';
 
 beforeAll(async () => {
   process.env.MICAHOST_DB = env.MICAHOST_DB;
   const { database } = await import('./accounts');
+  ({ closeDatabase } = await import('./accounts'));
   const { listLocations, saveCatalogProduct, savePaymentSettings } = await import('./shop');
-  fixtureDb = database();
+  database();
   checkoutLocation = listLocations()[0];
   savePaymentSettings({ bank_name: 'Example Bank', bank_bin: '', account_number: '12345678', account_name: 'Example Account', note: '' });
   saveCatalogProduct({ id: 'vps-starter', kind: 'vps', name: 'VPS Starter', cpu: '2 vCPU', ram: '4 GB', disk: '40 GB', useCase: 'Test VPS package', price: 1200, enabled: true, selectedLocations: [checkoutLocation] });
@@ -40,7 +41,7 @@ beforeAll(async () => {
 afterAll(async () => {
   server?.kill();
   await server?.exited;
-  fixtureDb?.close();
+  closeDatabase?.();
   rmSync(dir, { recursive: true, force: true });
 });
 

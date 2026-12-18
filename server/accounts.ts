@@ -577,6 +577,11 @@ export function database() {
   return db;
 }
 
+export function closeDatabase() {
+  db?.close();
+  db = undefined;
+}
+
 export interface SupportTicket {
   id: number;
   subject: string;
