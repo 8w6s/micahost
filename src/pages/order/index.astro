@@ -11,7 +11,7 @@ export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
 const c = m.customer;
-const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' â‚«';
+const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
 
 const publishedCatalog = listCatalogProducts(true);
 const catalog = publishedCatalog.filter(isCatalogProductOrderable);
@@ -62,10 +62,10 @@ const canPayWallet = canDirectCheckout && walletBal >= initialTotal && initialTo
 const checkoutKey = randomUUID();
 
 const termChoices = [
-  { value: '1', label: lang === 'en' ? '1 mo' : '1 thÃ¡ng', badge: '' },
-  { value: '3', label: lang === 'en' ? '3 mo' : '3 thÃ¡ng', badge: '-5%' },
-  { value: '6', label: lang === 'en' ? '6 mo' : '6 thÃ¡ng', badge: '-10%' },
-  { value: '12', label: lang === 'en' ? '12 mo' : '12 thÃ¡ng', badge: '-15%' },
+  { value: '1', label: lang === 'en' ? '1 mo' : '1 tháng', badge: '' },
+  { value: '3', label: lang === 'en' ? '3 mo' : '3 tháng', badge: '-5%' },
+  { value: '6', label: lang === 'en' ? '6 mo' : '6 tháng', badge: '-10%' },
+  { value: '12', label: lang === 'en' ? '12 mo' : '12 tháng', badge: '-15%' },
 ];
 
 const buildNextHref = (type: string, planId: string, term: string, loc: string, os: string, coupon: string) => {
@@ -90,8 +90,8 @@ const initialContinueHref = currentPlan
   <meta charset="utf-8" />
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content={lang === 'en' ? 'Configure your Micahost hosting, Cloud VPS, or Game Server plan before checkout.' : 'TÃ¹y chá»‰nh cáº¥u hÃ¬nh Hosting, Cloud VPS hoáº·c Game Server Micahost vÃ  xem táº¡m tÃ­nh trÆ°á»›c khi thanh toÃ¡n.'} />
-  <title>{lang === 'en' ? 'Configure Order â€” Micahost' : 'Äáº·t dá»‹ch vá»¥ nhanh â€” Micahost'}</title>
+  <meta name="description" content={lang === 'en' ? 'Configure your Micahost hosting, Cloud VPS, or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting, Cloud VPS hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.'} />
+  <title>{lang === 'en' ? 'Configure Order — Micahost' : 'Đặt dịch vụ nhanh — Micahost'}</title>
 </head>
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
@@ -105,8 +105,8 @@ const initialContinueHref = currentPlan
     <section class="container public-order-wrap">
       <div class="public-order-head">
         <a href="/services/" class="breadcrumb">{m.common.services}</a>
-        <h1>{lang === 'en' ? 'Fast Order Setup' : 'Äáº·t dá»‹ch vá»¥ nhanh'}</h1>
-        <p>{lang === 'en' ? 'Pick your plan and cycle in seconds. Advanced options are tucked neatly below.' : 'Chá»n gÃ³i vÃ  chu ká»³ thanh toÃ¡n trong vÃ i giÃ¢y. TÃ¹y chá»n nÃ¢ng cao náº±m gá»n bÃªn dÆ°á»›i khi cáº§n.'}</p>
+        <h1>{lang === 'en' ? 'Fast Order Setup' : 'Đặt dịch vụ nhanh'}</h1>
+        <p>{lang === 'en' ? 'Pick your plan and cycle in seconds. Advanced options are tucked neatly below.' : 'Chọn gói và chu kỳ thanh toán trong vài giây. Tùy chọn nâng cao nằm gọn bên dưới khi cần.'}</p>
       </div>
 
       <nav class="public-kind-tabs" aria-label={c.order.kindAria}>
@@ -172,7 +172,7 @@ const initialContinueHref = currentPlan
                 </div>
 
                 <details class="public-power-box" open={Boolean(requestedOs || requestedCoupon)}>
-                  <summary>{lang === 'en' ? 'Advanced options (OS / Coupon)' : 'TÃ¹y chá»n nÃ¢ng cao (OS / Runtime, MÃ£ giáº£m giÃ¡)'}</summary>
+                  <summary>{lang === 'en' ? 'Advanced options (OS / Coupon)' : 'Tùy chọn nâng cao (OS / Runtime, Mã giảm giá)'}</summary>
                   <div class="public-power-inner">
                     {planType !== 'game' && (
                       <label>
@@ -204,7 +204,7 @@ const initialContinueHref = currentPlan
                 </div>
                 <div class="public-total-row" data-pub-coupon-row hidden>
                   <span data-pub-coupon-label>{c.order.couponLabel}</span>
-                  <strong class="is-green" data-pub-coupon-disc>-0 â‚«</strong>
+                  <strong class="is-green" data-pub-coupon-disc>-0 ₫</strong>
                 </div>
                 <div class="public-total-row" data-pub-setup-row hidden={initialSetupFee === 0}>
                   <span>{c.order.setupRowLabel}</span>
@@ -232,17 +232,17 @@ const initialContinueHref = currentPlan
                     <span>{c.order.payWithWalletLabel} ({currency(walletBal)})</span>
                   </label>
                   <button type="submit" class="button button-primary public-continue-btn">
-                    {lang === 'en' ? 'Pay & Activate Now' : 'Thanh toÃ¡n ngay'} <Icon name="arrow-right" />
+                    {lang === 'en' ? 'Pay & Activate Now' : 'Thanh toán ngay'} <Icon name="arrow-right" />
                   </button>
                 </form>
               ) : (
                 <a class="button button-primary public-continue-btn" href={initialContinueHref} data-pub-continue>
                   {account
-                    ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiáº¿p tá»¥c Ä‘áº·t hÃ ng')
-                    : (lang === 'en' ? 'Sign in & Pay' : 'ÄÄƒng nháº­p Ä‘á»ƒ thanh toÃ¡n')} <Icon name="arrow-right" />
+                    ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng')
+                    : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán')} <Icon name="arrow-right" />
                 </a>
               )}
-              <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates invoice immediately with VietQR ready.' : 'Táº¡o hÃ³a Ä‘Æ¡n vÃ  hiá»‡n mÃ£ VietQR ngay láº­p tá»©c.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cáº¥u hÃ¬nh báº¡n chá»n Ä‘Æ°á»£c giá»¯ nguyÃªn sau khi Ä‘Äƒng nháº­p.')}</small>
+              <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates invoice immediately with VietQR ready.' : 'Tạo hóa đơn và hiện mã VietQR ngay lập tức.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cấu hình bạn chọn được giữ nguyên sau khi đăng nhập.')}</small>
             </div>
           </aside>
         </div>
@@ -251,7 +251,7 @@ const initialContinueHref = currentPlan
           <span class="catalog-empty-icon" aria-hidden="true"><Icon name="server" /></span>
           <div>
             <h2>{m.servicesPage.emptyAllTitle}</h2>
-            <p>{lang === 'en' ? 'No plans currently available in this category.' : 'Hiá»‡n chÆ°a cÃ³ gÃ³i kháº£ dá»¥ng trong danh má»¥c nÃ y.'}</p>
+            <p>{lang === 'en' ? 'No plans currently available in this category.' : 'Hiện chưa có gói khả dụng trong danh mục này.'}</p>
           </div>
           <a href="/services/">{m.common.services} <Icon name="arrow-right" /></a>
         </div>
@@ -259,7 +259,7 @@ const initialContinueHref = currentPlan
     </section>
   </main>
 
-  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{m.common.brandTagline}</p></div><div class="footer-links"><a href="/#services">{m.common.services}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Äiá»u khoáº£n'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'HoÃ n tiá»n'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'LiÃªn há»‡'}</a></div><p class="footer-note">Â© 2026 Micahost</p></div></footer>
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{m.common.brandTagline}</p></div><div class="footer-links"><a href="/#services">{m.common.services}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
 
   <style>
     .public-order-main { padding: 36px 0 72px; min-height: 70vh; }
@@ -331,7 +331,7 @@ const initialContinueHref = currentPlan
     const root = document.querySelector<HTMLElement>('[data-public-order]');
     if (root) {
       const TERM_RATES: Record<number, number> = { 1: 0, 3: 0.05, 6: 0.10, 12: 0.15 };
-      const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.max(0, Math.round(n))) + ' â‚«';
+      const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.max(0, Math.round(n))) + ' ₫';
       const isSignedIn = root.dataset.isSignedIn === '1';
       const kind = root.dataset.kind || 'hosting';
       const walletBal = Number(root.dataset.walletBal || 0);
@@ -458,7 +458,7 @@ const initialContinueHref = currentPlan
           if (couponMsg && !silent) {
             couponMsg.hidden = false;
             couponMsg.className = 'public-coupon-msg is-err';
-            couponMsg.textContent = root.dataset.enterCoupon || 'Nháº­p mÃ£ giáº£m giÃ¡.';
+            couponMsg.textContent = root.dataset.enterCoupon || 'Nhập mã giảm giá.';
           }
           updateTotals();
           return;
@@ -485,7 +485,7 @@ const initialContinueHref = currentPlan
             if (couponMsg) {
               couponMsg.hidden = false;
               couponMsg.className = 'public-coupon-msg is-err';
-              couponMsg.textContent = data.error || root.dataset.invalidCoupon || 'MÃ£ khÃ´ng há»£p lá»‡.';
+              couponMsg.textContent = data.error || root.dataset.invalidCoupon || 'Mã không hợp lệ.';
             }
           }
         } catch {

@@ -66,7 +66,10 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
   const sh = Math.max(0, Math.min(16384, Math.round(Number(input.screenH) || vh)));
   const dpr = Math.max(0.5, Math.min(8, Number(input.dpr) || 1));
   const maxTouch = Math.max(0, Math.min(32, Math.round(Number(input.maxTouch) || 0)));
-  const orientation = String(input.orientation || (vw >= vh ? 'landscape' : 'portrait')).slice(0, 24);
+  const requestedOrientation = String(input.orientation || '').toLowerCase();
+  const orientation = requestedOrientation === 'landscape' || requestedOrientation === 'portrait'
+    ? requestedOrientation
+    : vw >= vh ? 'landscape' : 'portrait';
   const path = String(input.path || '/').slice(0, 240);
   const ua = String(input.userAgent || '').slice(0, 500);
   const ip = String(input.ip || '').slice(0, 80);

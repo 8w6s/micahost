@@ -141,8 +141,8 @@ export function getFxRates(): Record<FiatCode, number> {
   if (stored) {
     for (const code of SUPPORTED_FIATS) {
       if (code === 'VND') continue;
-      const val = Number(stored[code]);
-      if (val === 0 || isConfiguredFxRate(code, val)) rates[code] = val;
+      const raw = stored[code];
+      if (raw === 0 || isConfiguredFxRate(code, raw)) rates[code] = Number(raw);
     }
   }
   return rates;
@@ -152,7 +152,11 @@ export function saveFxRates(input: Partial<Record<FiatCode, number>>) {
   const next = getFxRates();
   for (const code of SUPPORTED_FIATS) {
     if (code === 'VND' || input[code] === undefined) continue;
-    const val = Number(input[code]);
+    const raw = input[code];
+    if (raw !== 0 && !isConfiguredFxRate(code, raw)) {
+      throw new Error(`invalid rate for ${code}`);
+    }
+    const val = Number(raw);
     if (!Number.isFinite(val) || val < 0 || val > 10_000_000) {
       throw new Error(`invalid rate for ${code}`);
     }
@@ -330,9 +334,8 @@ export function getCryptoSettings(): CryptoSettings {
   const stored = readSetting<Partial<CryptoSettings>>('crypto_settings');
   const rates: Record<string, number> = { ...DEFAULT_COIN_USD_RATES };
   if (stored?.coin_usd_rates) {
-    for (const [symbol, val] of Object.entries(stored.coin_usd_rates)) {
-      const n = Number(val);
-      if (n === 0 || isConfiguredCoinUsdRate(symbol, n)) rates[symbol] = n;
+    for (const [symbol, raw] of Object.entries(stored.coin_usd_rates)) {
+      if (raw === 0 || isConfiguredCoinUsdRate(symbol, raw)) rates[symbol] = Number(raw);
     }
   }
   const storedWallets = new Map((stored?.wallets ?? []).map((w) => [w.coinId, w]));
@@ -383,8 +386,9 @@ export function saveCryptoSettings(input: Partial<CryptoSettings>) {
 
   const nextRates = { ...current.coin_usd_rates };
   if (input.coin_usd_rates) {
-    for (const [sym, val] of Object.entries(input.coin_usd_rates)) {
-      const n = Number(val);
+    for (const [sym, raw] of Object.entries(input.coin_usd_rates)) {
+      if (raw !== 0 && !isConfiguredCoinUsdRate(sym, raw)) throw new Error(`invalid coin rate ${sym}`);
+      const n = Number(raw);
       if (!Number.isFinite(n) || n < 0 || n > 10_000_000) throw new Error(`invalid coin rate ${sym}`);
       nextRates[sym] = n;
     }

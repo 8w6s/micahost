@@ -50,3 +50,12 @@ test('rejects negative and non-finite amounts', () => {
 test('returns null when the fiat rate is missing', () => {
   expect(payments.convertVndToFiat(100_000, 'EUR')).toBeNull();
 });
+
+test('rejects non-numeric configured rates', () => {
+  expect(() => payments.saveFxRates({ USD: true as unknown as number })).toThrow();
+  expect(() => payments.saveFxRates({ JPY: '' as unknown as number })).toThrow();
+
+  payments.saveFxRates({ USD: 0, JPY: 0 });
+  expect(payments.convertVndToFiat(100_000, 'USD')).toBeNull();
+  expect(payments.convertVndToFiat(100_000, 'JPY')).toBeNull();
+});

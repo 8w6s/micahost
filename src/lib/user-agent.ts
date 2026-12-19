@@ -33,13 +33,15 @@ function detectOs(ua: string, lang: Lang): string {
   if (/Windows NT 6\.1/i.test(ua)) return 'Windows 7';
   if (/Windows/i.test(ua)) return 'Windows';
 
-  const iosMatch = /(?:iPhone|CPU iPhone) OS ([\d_]+)/i.exec(ua);
+  const iosMatch = /(?:iPhone|CPU iPhone) OS ([\d_]+)/i.exec(ua)
+    ?? /iPhone OS ([\d_]+)/i.exec(ua);
   if (iosMatch) return `iOS ${cleanVersion(iosMatch[1])} (iPhone)`;
 
   const ipadMatch = /(?:iPad; CPU OS|CPU OS) ([\d_]+)/i.exec(ua);
   if (/iPad/i.test(ua)) {
     return ipadMatch ? `iPadOS ${cleanVersion(ipadMatch[1])}` : 'iPadOS (iPad)';
   }
+  if (/Macintosh/i.test(ua) && /Mobile\//i.test(ua)) return 'iPadOS';
 
   const macMatch = /Mac OS X ([\d_]+)/i.exec(ua);
   if (macMatch) return `macOS ${cleanVersion(macMatch[1])}`;
@@ -61,7 +63,7 @@ function detectOs(ua: string, lang: Lang): string {
     return arch ? `Linux (${arch})` : 'Linux';
   }
 
-  if (/curl|Bun\/|node|undici|python-requests|PostmanRuntime/i.test(ua)) {
+  if (/curl|wget|httpie|Bun\/|node|undici|python-requests|PostmanRuntime/i.test(ua)) {
     return lang === 'en' ? 'CLI / API Runtime' : 'Môi trường dòng lệnh / API';
   }
 
@@ -79,13 +81,20 @@ function detectBrowser(ua: string, lang: Lang): string {
     [/Vivaldi\/([\d.]+)/i, 'Vivaldi'],
     [/SamsungBrowser\/([\d.]+)/i, 'Samsung Internet'],
     [/HeadlessChrome\/([\d.]+)/i, 'Headless Chrome'],
+    [/;\s*wv\).*Chrome\/([\d.]+)/i, 'Android WebView'],
     [/CriOS\/([\d.]+)/i, 'Google Chrome (iOS)'],
+    [/Brave\/([\d.]+)/i, 'Brave'],
     [/FxiOS\/([\d.]+)/i, 'Mozilla Firefox (iOS)'],
     [/Firefox\/([\d.]+)/i, 'Mozilla Firefox'],
     [/Chrome\/([\d.]+)/i, 'Google Chrome'],
     [/Version\/([\d.]+).*Safari\//i, 'Safari'],
     [/curl\/([\d.]+)/i, 'cURL'],
+    [/Wget\/([\d.]+)/i, 'Wget'],
+    [/HTTPie\/([\d.]+)/i, 'HTTPie'],
     [/Bun\/([\d.]+)/i, 'Bun Runtime'],
+    [/node(?:\.js)?\/([\d.]+)/i, 'Node.js Runtime'],
+    [/undici/i, 'Undici'],
+    [/python-requests\/([\d.]+)/i, 'Python Requests'],
     [/PostmanRuntime\/([\d.]+)/i, 'Postman'],
   ];
 
@@ -104,7 +113,8 @@ function detectBrowser(ua: string, lang: Lang): string {
 
 function detectDevice(ua: string, lang: Lang): ParsedUserAgent['device'] {
   if (!ua) return lang === 'en' ? 'Desktop' : 'Máy tính';
-  if (/curl|Bun\/|PostmanRuntime|python-requests|undici|node-fetch/i.test(ua)) return 'CLI / Script';
+  if (/curl|wget|httpie|Bun\/|PostmanRuntime|python-requests|undici|node-fetch/i.test(ua)) return 'CLI / Script';
+  if (/Macintosh/i.test(ua) && /Mobile\//i.test(ua)) return lang === 'en' ? 'Tablet' : 'Máy tính bảng';
   if (/iPad|Tablet|PlayBook|Silk/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) {
     return lang === 'en' ? 'Tablet' : 'Máy tính bảng';
   }
@@ -126,7 +136,10 @@ export function parseUserAgent(ua: string, lang: Lang = 'vi'): ParsedUserAgent {
 export function formatClientIp(ip: string, lang: Lang = 'vi'): string {
   const clean = ip.trim();
   if (!clean) return lang === 'en' ? 'Not recorded' : 'Không ghi nhận';
-  if (clean === '::1' || clean === '127.0.0.1' || clean === '::ffff:127.0.0.1') {
+  const normalized = clean.toLowerCase();
+  if (normalized === '::1' || normalized === '0:0:0:0:0:0:0:1' || normalized === '127.0.0.1'
+    || normalized === '::ffff:127.0.0.1' || normalized === '::ffff:7f00:1'
+    || normalized === '0:0:0:0:0:ffff:7f00:1') {
     return `${clean} (Localhost)`;
   }
   return clean;

@@ -22,6 +22,10 @@ async function rejection(promise: Promise<unknown>) {
   return null;
 }
 
+test('identifies body size errors by name', () => {
+  expect(new BodyTooLargeError().name).toBe('BodyTooLargeError');
+});
+
 test('reads a body within the limit', async () => {
   const request = new Request('http://localhost/', { method: 'POST', body: 'hello' });
   expect(await readTextBody(request, 16)).toBe('hello');
@@ -31,13 +35,20 @@ test('returns empty string without a body', async () => {
   expect(await readTextBody(new Request('http://localhost/'), 16)).toBe('');
 });
 
+test('rejects invalid body size limits', async () => {
+  const request = new Request('http://localhost/', { method: 'POST', body: 'hello' });
+  for (const maxBytes of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(await rejection(readTextBody(request.clone(), maxBytes))).toBeInstanceOf(RangeError);
+  }
+});
+
 test('rejects declared Content-Length above the limit', async () => {
   const request = new Request('http://localhost/', { method: 'POST', body: 'x'.repeat(10), headers: { 'content-length': '10' } });
   expect(await rejection(readTextBody(request, 5))).toBeInstanceOf(BodyTooLargeError);
 });
 
 test('rejects invalid declared Content-Length values', async () => {
-  for (const contentLength of ['-1', '1.5', '9007199254740992', 'not-a-number']) {
+  for (const contentLength of ['-1', '+1', '1.5', '1e1', '9007199254740992', 'not-a-number']) {
     const request = streamRequest([], { 'content-length': contentLength });
     expect(await rejection(readTextBody(request, 8))).toBeInstanceOf(BodyTooLargeError);
   }
@@ -52,6 +63,11 @@ test('rejects chunked streams that exceed the limit without Content-Length', asy
   const encoder = new TextEncoder();
   const request = streamRequest([encoder.encode('abcd'), encoder.encode('efgh')]);
   expect(await rejection(readTextBody(request, 6))).toBeInstanceOf(BodyTooLargeError);
+});
+
+test('counts UTF-8 bytes rather than JavaScript characters against the limit', async () => {
+  const request = streamRequest([new TextEncoder().encode('é')]);
+  expect(await rejection(readTextBody(request, 1))).toBeInstanceOf(BodyTooLargeError);
 });
 
 test('keeps the size error when cancelling an oversized stream fails', async () => {
@@ -77,6 +93,22 @@ test('decodes multi-byte UTF-8 split across chunks', async () => {
   const bytes = new TextEncoder().encode('Việt Nam ✓');
   const chunks = Array.from(bytes, (byte) => new Uint8Array([byte]));
   expect(await readTextBody(streamRequest(chunks), 64)).toBe('Việt Nam ✓');
+});
+
+test('rejects invalid UTF-8 instead of replacing bytes', async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([0xc3, 0x28]));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const request = new Request('http://localhost/', { method: 'POST', body, duplex: 'half' } as RequestInit);
+
+  expect(await rejection(readTextBody(request, 8))).toBeInstanceOf(TypeError);
+  expect(cancelled).toBe(true);
 });
 
 test('publicCatalogProduct strips provision_config and internal fields', () => {

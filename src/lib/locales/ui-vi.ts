@@ -59,6 +59,7 @@ export const uiVi = {
   },
   passwordInput: {
     showAria: 'Hiện mật khẩu',
+    hideAria: 'Ẩn mật khẩu',
   },
   copyValue: {
     copyPrefix: 'Sao chép',

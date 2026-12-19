@@ -71,6 +71,9 @@ function parseIpRangeTokens(rawInput: string, fallbackPrefix = 24): Array<{ ip: 
     const rangeMatch = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\s*-\s*(?:(\d{1,3}\.\d{1,3}\.\d{1,3})\.)?(\d{1,3})$/.exec(token);
     if (rangeMatch) {
       const prefixA = rangeMatch[1];
+      if (isIP(`${prefixA}.0`) !== 4) {
+        throw new Error(`Địa chỉ IPv4 không hợp lệ: ${prefixA}.0`);
+      }
       const start = Number(rangeMatch[2]);
       const prefixB = rangeMatch[3] || prefixA;
       const end = Number(rangeMatch[4]);

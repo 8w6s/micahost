@@ -11,8 +11,8 @@
 //   OVERNIGHT_AGENT_TIMEOUT_MS   max time for one Codex run (default 20 min)
 //   OVERNIGHT_COMMIT=0           do not create local git commits
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 const ROOT = process.cwd();
 const WEB = process.env.OVERNIGHT_WEB_URL ?? 'http://127.0.0.1:4328';
@@ -21,11 +21,15 @@ const LOG_PATH = resolve(ROOT, 'data/overnight.log');
 const AGENT_LOG_PATH = resolve(ROOT, 'data/overnight-agent.log');
 const STATUS_PATH = resolve(ROOT, 'data/overnight-status.json');
 const BACKLOG_PATH = resolve(ROOT, 'data/overnight-backlog.md');
+const FINDINGS_PATH = resolve(ROOT, 'data/overnight-findings.md');
 const CYCLE_MS = Number(process.env.OVERNIGHT_CYCLE_MS ?? 30_000);
 const CHECK_EVERY = Number(process.env.OVERNIGHT_CHECK_EVERY ?? 10);
 const AGENT_ENABLED = process.env.OVERNIGHT_AGENT !== '0';
 const AGENT_TIMEOUT_MS = Number(process.env.OVERNIGHT_AGENT_TIMEOUT_MS ?? 20 * 60_000);
 const COMMIT_ENABLED = process.env.OVERNIGHT_COMMIT !== '0';
+const AGENT_BACKOFF_MS = Number(process.env.OVERNIGHT_AGENT_BACKOFF_MS ?? 6 * 3600_000);
+let agentBackoffUntil = 0;
+let agentBackoffReason = '';
 
 const SEED_BACKLOG = `# Overnight backlog
 
@@ -185,7 +189,7 @@ function updateTaskLine(index: number, marker: 'x' | '!') {
   }
 }
 
-async function runCodex(prompt: string, label: string): Promise<{ ok: boolean; output: string; timedOut: boolean }> {
+async function runCodex(prompt: string, label: string): Promise<{ ok: boolean; output: string; timedOut: boolean; unavailable: boolean }> {
   const started = Date.now();
   appendFileSync(AGENT_LOG_PATH, `\n===== ${new Date().toISOString()} ${label} =====\n${prompt}\n--- output ---\n`, 'utf8');
   const child = Bun.spawn(['codex', 'exec', '--skip-git-repo-check', '--color', 'never', prompt], {
@@ -207,7 +211,9 @@ async function runCodex(prompt: string, label: string): Promise<{ ok: boolean; o
   const exitCode = await child.exited;
   const output = `${stdout}\n${stderr}`.trim();
   appendFileSync(AGENT_LOG_PATH, `${output}\n===== end (exit=${exitCode}, ${Math.round((Date.now() - started) / 1000)}s) =====\n`, 'utf8');
-  return { ok: exitCode === 0 && !timedOut, output, timedOut };
+  const ok = exitCode === 0 && !timedOut;
+  const unavailable = !ok && /usage limit|hit your .*limit|not logged in|authentication|unauthorized|invalid api key/i.test(output);
+  return { ok, output, timedOut, unavailable };
 }
 
 function buildPrompt(task: string | null, failureContext?: string): string {
@@ -247,12 +253,24 @@ async function developmentCycle(cycle: number, failureCounts: Map<string, number
   log(`cycle ${cycle}: dev start — ${taskLabel}`);
 
   let result = await runCodex(buildPrompt(task?.text ?? null), `cycle ${cycle} attempt 1`);
+  if (result.unavailable) {
+    agentBackoffUntil = Date.now() + AGENT_BACKOFF_MS;
+    agentBackoffReason = result.output.split(/\r?\n/).filter((line) => /limit|login|auth|key/i.test(line)).slice(-1)[0] ?? 'Codex không sẵn sàng';
+    log(`cycle ${cycle}: Codex không dùng được (${agentBackoffReason.slice(0, 160)}). Tạm nghỉ đến ${new Date(agentBackoffUntil).toISOString()} rồi thử lại.`);
+    return { task: taskLabel, ok: false, skipped: true, reason: 'agent_unavailable' };
+  }
   let checks = runChecks();
 
   if (!checks.ok) {
     const failureContext = `bun test: ${checks.tests.detail}\ncheck:api: ${checks.typecheck.detail}`;
     log(`cycle ${cycle}: checks failed after attempt 1 (${failureContext.slice(0, 200)}); asking Codex to fix`);
     result = await runCodex(buildPrompt(task?.text ?? null, failureContext), `cycle ${cycle} attempt 2`);
+    if (result.unavailable) {
+      agentBackoffUntil = Date.now() + AGENT_BACKOFF_MS;
+      agentBackoffReason = result.output.split(/\r?\n/).filter((line) => /limit|login|auth|key/i.test(line)).slice(-1)[0] ?? 'Codex không sẵn sàng';
+      log(`cycle ${cycle}: Codex không dùng được (${agentBackoffReason.slice(0, 160)}). Tạm nghỉ đến ${new Date(agentBackoffUntil).toISOString()} rồi thử lại.`);
+      return { task: taskLabel, ok: false, skipped: true, reason: 'agent_unavailable' };
+    }
     checks = runChecks();
   }
 
@@ -277,12 +295,127 @@ async function developmentCycle(cycle: number, failureCounts: Map<string, number
   return { task: taskLabel, ok: false, checks: 'fail', detail: failureContext.slice(0, 500), agentOk: result.ok };
 }
 
+// Local fallback development tasks that do not need an AI agent.
+const CP1252_BYTES: Record<number, number> = {
+  0x20ac: 0x80, 0x201a: 0x82, 0x0192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x02c6: 0x88,
+  0x2030: 0x89, 0x0160: 0x8a, 0x2039: 0x8b, 0x0152: 0x8c, 0x017d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93,
+  0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02dc: 0x98, 0x2122: 0x99, 0x0161: 0x9a, 0x203a: 0x9b,
+  0x0153: 0x9c, 0x017e: 0x9e, 0x0178: 0x9f,
+};
+const CP1252_CONT = '[\\u0080-\\u00bf\\u0152\\u0153\\u0160\\u0161\\u0178\\u017d\\u017e\\u0192\\u02c6\\u02dc\\u2013\\u2014\\u2018-\\u201e\\u2020-\\u2022\\u2026\\u2030\\u2039\\u203a\\u20ac\\u2122]';
+const MOJIBAKE_RE = new RegExp(`(?:Ã${CP1252_CONT}|Æ°|â‚«|Ä‘|á[º»]${CP1252_CONT}?|â€)`);
+const TEXT_EXT = /\.(?:astro|ts|tsx|js|mjs|cjs|css|json|md|html|txt|svg|yml|yaml)$/i;
+
+function decodeCp1252(text: string): string | null {
+  const bytes: number[] = [];
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!;
+    if (CP1252_BYTES[cp] !== undefined) bytes.push(CP1252_BYTES[cp]);
+    else if (cp <= 0xff) bytes.push(cp);
+    else return null;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes));
+  } catch {
+    return null;
+  }
+}
+
+function repairMojibake(text: string): string | null {
+  if (!MOJIBAKE_RE.test(text)) return null;
+  const lines = text.split('\n');
+  let changed = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!MOJIBAKE_RE.test(lines[i])) continue;
+    const fixed = decodeCp1252(lines[i]);
+    if (fixed === null || fixed === lines[i]) return null;
+    lines[i] = fixed;
+    changed = true;
+  }
+  return changed ? lines.join('\n') : null;
+}
+
+function walkTextFiles(dir: string, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out;
+  for (const name of readdirSync(dir)) {
+    if (name === 'node_modules' || name === '.git' || name === 'dist' || name === '.astro') continue;
+    const full = join(dir, name);
+    const info = statSync(full);
+    if (info.isDirectory()) walkTextFiles(full, out);
+    else if (info.isFile() && info.size < 2_000_000 && TEXT_EXT.test(name)) out.push(full);
+  }
+  return out;
+}
+
+function scanMojibake() {
+  const hits: Array<{ file: string; fixed: string | null }> = [];
+  for (const dir of ['src', 'server', 'public']) {
+    for (const file of walkTextFiles(resolve(ROOT, dir))) {
+      const text = readFileSync(file, 'utf8');
+      if (!MOJIBAKE_RE.test(text)) continue;
+      hits.push({ file, fixed: repairMojibake(text) });
+    }
+  }
+  return hits;
+}
+
+async function localeParityFindings(): Promise<string[]> {
+  const lines: string[] = [];
+  try {
+    const vi = (await import('../src/lib/locales/vi.ts')).vi as Record<string, unknown>;
+    const en = (await import('../src/lib/locales/en.ts')).en as Record<string, unknown>;
+    const flatten = (obj: unknown, prefix = ''): string[] => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return prefix ? [prefix] : [];
+      return Object.entries(obj as Record<string, unknown>).flatMap(([key, value]) => flatten(value, prefix ? `${prefix}.${key}` : key));
+    };
+    const viKeys = new Set(flatten(vi));
+    const enKeys = new Set(flatten(en));
+    const missingEn = [...viKeys].filter((key) => !enKeys.has(key));
+    const missingVi = [...enKeys].filter((key) => !viKeys.has(key));
+    if (missingEn.length) lines.push(`- Khóa có trong vi.ts nhưng thiếu trong en.ts (${missingEn.length}): ${missingEn.slice(0, 30).join(', ')}`);
+    if (missingVi.length) lines.push(`- Khóa có trong en.ts nhưng thiếu trong vi.ts (${missingVi.length}): ${missingVi.slice(0, 30).join(', ')}`);
+    if (!missingEn.length && !missingVi.length) lines.push('- Khóa dịch vi/en khớp nhau.');
+  } catch (error) {
+    lines.push(`- Không đọc được tệp ngôn ngữ: ${(error as Error).message}`);
+  }
+  return lines;
+}
+
+async function localCycle(cycle: number) {
+  const mojibake = scanMojibake();
+  const findings = [`# Kết quả rà soát tự động`, '', `Cập nhật: ${new Date().toISOString()}`, '', '## Mã hóa văn bản'];
+  if (!mojibake.length) findings.push('- Không thấy lỗi mã hóa.');
+  for (const hit of mojibake) {
+    findings.push(`- ${hit.fixed ? 'Sửa được' : 'Cần sửa tay'}: ${hit.file.replace(ROOT, '').replace(/\\/g, '/')}`);
+  }
+  findings.push('', '## Khóa dịch vi/en', ...(await localeParityFindings()), '');
+  writeFileSync(FINDINGS_PATH, findings.join('\n'), 'utf8');
+
+  const repairable = mojibake.filter((hit) => hit.fixed);
+  if (repairable.length) {
+    const backups = repairable.map((hit) => ({ file: hit.file, text: readFileSync(hit.file, 'utf8') }));
+    for (const hit of repairable) writeFileSync(hit.file, hit.fixed!, 'utf8');
+    const checks = runChecks();
+    if (checks.ok) {
+      const commit = commitChanges('sửa lỗi mã hóa văn bản');
+      log(`cycle ${cycle}: local DONE — sửa mã hóa ${repairable.length} tệp; checks PASS; ${commit.detail}`);
+      return { task: 'local: sửa lỗi mã hóa văn bản', ok: true, checks: 'pass', commit: commit.detail };
+    }
+    for (const backup of backups) writeFileSync(backup.file, backup.text, 'utf8');
+    log(`cycle ${cycle}: local FAILED — sửa mã hóa làm hỏng kiểm tra, đã khôi phục tệp`);
+    return { task: 'local: sửa lỗi mã hóa văn bản', ok: false, checks: 'fail' };
+  }
+  log(`cycle ${cycle}: local — không có lỗi mã hóa; đã ghi báo cáo rà soát vào data/overnight-findings.md`);
+  return { task: 'local: rà soát', ok: true, checks: 'skip' };
+}
+
 async function main() {
   log(`overnight loop started: web=${WEB} api=${API} cycle=${CYCLE_MS}ms agent=${AGENT_ENABLED ? 'codex' : 'off'} commit=${COMMIT_ENABLED}`);
   let cycle = 0;
   let totalSiteFailures = 0;
   let devDone = 0;
   let devFailed = 0;
+  let devSkipped = 0;
   const failureCounts = new Map<string, number>();
 
   while (true) {
@@ -307,8 +440,19 @@ async function main() {
     let dev: Record<string, unknown> | null = null;
     if (AGENT_ENABLED) {
       try {
-        dev = await developmentCycle(cycle, failureCounts);
-        if (dev.ok) devDone += 1; else devFailed += 1;
+        if (Date.now() < agentBackoffUntil) {
+          dev = await localCycle(cycle);
+          dev.agentBackoffUntil = new Date(agentBackoffUntil).toISOString();
+          dev.agentBackoffReason = agentBackoffReason;
+          if (dev.ok) devDone += 1; else devFailed += 1;
+        } else {
+          dev = await developmentCycle(cycle, failureCounts);
+          if (dev.skipped) {
+            devSkipped += 1;
+            const local = await localCycle(cycle);
+            dev = { ...dev, local };
+          } else if (dev.ok) devDone += 1; else devFailed += 1;
+        }
       } catch (error) {
         devFailed += 1;
         log(`cycle ${cycle}: dev error — ${(error as Error).message}`);
@@ -321,7 +465,14 @@ async function main() {
       cycle,
       siteChecks: { total: probes.length, failed: failed.length },
       totalSiteFailures,
-      dev: { done: devDone, failed: devFailed, last: dev },
+      dev: {
+        done: devDone,
+        failed: devFailed,
+        skipped: devSkipped,
+        agentBackoffUntil: agentBackoffUntil > Date.now() ? new Date(agentBackoffUntil).toISOString() : null,
+        agentBackoffReason: agentBackoffReason || null,
+        last: dev,
+      },
       lastFailures: failed,
       lastCycleMs: Date.now() - started,
     };

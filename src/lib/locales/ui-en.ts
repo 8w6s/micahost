@@ -59,6 +59,7 @@ export const uiEn = {
   },
   passwordInput: {
     showAria: 'Show password',
+    hideAria: 'Hide password',
   },
   copyValue: {
     copyPrefix: 'Copy',

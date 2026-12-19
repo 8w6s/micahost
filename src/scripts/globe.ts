@@ -1,23 +1,23 @@
-import landDots from '../assets/land-dots.json';
+﻿import landDots from '../assets/land-dots.json';
 
 const container = document.querySelector<HTMLElement>('#network-globe');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const nodes = [
+  { text: 'Việt Nam', lat: 10.82, lng: 106.63 },
+  { text: 'Tokyo', lat: 35.68, lng: 139.69 },
+  { text: 'Singapore', lat: 1.35, lng: 103.82 },
+  { text: 'London', lat: 51.51, lng: -0.13 },
+  { text: 'Virginia', lat: 39.04, lng: -77.49 },
+  { text: 'Oregon', lat: 45.52, lng: -122.68 },
+  { text: 'Sydney', lat: -33.87, lng: 151.21 },
+  { text: 'Mumbai', lat: 19.08, lng: 72.88 },
+  { text: 'Frankfurt', lat: 50.11, lng: 8.68 },
+  { text: 'Seoul', lat: 37.57, lng: 126.98 },
+  { text: 'Hong Kong', lat: 22.32, lng: 114.17 },
+];
 
 if (container) {
   const element = container;
-  const nodes = [
-    { text: 'Việt Nam', lat: 10.82, lng: 106.63 },
-    { text: 'Tokyo', lat: 35.68, lng: 139.69 },
-    { text: 'Singapore', lat: 1.35, lng: 103.82 },
-    { text: 'London', lat: 51.51, lng: -0.13 },
-    { text: 'Virginia', lat: 39.04, lng: -77.49 },
-    { text: 'Oregon', lat: 45.52, lng: -122.68 },
-    { text: 'Sydney', lat: -33.87, lng: 151.21 },
-    { text: 'Mumbai', lat: 19.08, lng: 72.88 },
-    { text: 'Frankfurt', lat: 50.11, lng: 8.68 },
-    { text: 'Seoul', lat: 37.57, lng: 126.98 },
-    { text: 'Hong Kong', lat: 22.32, lng: 114.17 },
-  ];
   const links = [[0, 1], [0, 2], [0, 10], [1, 9], [1, 5], [2, 6], [2, 7], [7, 8], [8, 3], [8, 4], [4, 5]];
   const routes = links.map(([from, to], index) => ({
     startLat: nodes[from].lat, startLng: nodes[from].lng,

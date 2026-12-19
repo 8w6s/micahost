@@ -545,7 +545,7 @@ html { scrollbar-gutter: stable; }
 .account-name-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .account-name-row input { flex: 1 1 200px; min-width: 0; min-height: 38px; padding: 7px 10px; border: 1px solid #3a414d; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; box-sizing: border-box; }
 .account-name-row button { flex: none; min-height: 38px; padding: 0 14px; }
-.account-ua-raw { max-width: 280px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; opacity: .82; }
+.account-ua-raw { max-width: 280px; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; opacity: .82; }
 .account-session-state { display: grid; justify-items: start; gap: 6px; }
 .account-revoke-btn { min-height: 28px !important; padding: 3px 10px !important; font-size: 11px !important; }
 .ssh-vault-card h2 { display: inline-flex; align-items: center; gap: 8px; }

@@ -558,7 +558,7 @@ export async function readPterodactylFile(identifier: string, file: string) {
     if (done) break;
     total += value.byteLength;
     if (total > limit) {
-      await reader.cancel();
+      await reader.cancel().catch(() => undefined);
       throw new PterodactylError('Chỉ mở được tệp văn bản nhỏ hơn 1 MB.', 413);
     }
     chunks.push(value);
