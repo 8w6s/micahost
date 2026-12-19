@@ -199,6 +199,8 @@ export function database() {
       enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
       last_run_at INTEGER,
       last_status TEXT,
+      last_attempt_at INTEGER,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS server_schedules_service ON server_schedules(service_id, created_at DESC);
@@ -394,7 +396,7 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS service_domains_owner_idx ON service_domains(account_id, created_at DESC);
   `);
-  type MigratedTable = 'accounts' | 'sessions' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes';
+  type MigratedTable = 'accounts' | 'sessions' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes' | 'server_schedules';
   const hasColumn = (table: MigratedTable, column: string) => db!.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((item) => item.name === column);
   const addColumn = (table: MigratedTable, column: string, declaration: string) => {
     if (hasColumn(table, column)) return;
@@ -437,6 +439,8 @@ export function database() {
   addColumn('services', 'proxmox_node', 'proxmox_node TEXT');
   addColumn('services', 'proxmox_vmid', 'proxmox_vmid INTEGER');
   addColumn('services', 'display_name', 'display_name TEXT');
+  addColumn('server_schedules', 'last_attempt_at', 'last_attempt_at INTEGER');
+  addColumn('server_schedules', 'attempt_count', 'attempt_count INTEGER NOT NULL DEFAULT 0');
   addColumn('services', 'infra_driver', 'infra_driver TEXT');
   addColumn('services', 'infra_node_id', 'infra_node_id TEXT');
   addColumn('services', 'nat_public_host', 'nat_public_host TEXT');

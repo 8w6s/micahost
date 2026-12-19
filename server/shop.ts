@@ -275,6 +275,8 @@ export interface ServerSchedule {
   enabled: number;
   last_run_at: number | null;
   last_status: string | null;
+  last_attempt_at: number | null;
+  attempt_count: number;
   created_at: number;
 }
 
@@ -2237,6 +2239,7 @@ export async function runDueServerSchedules(now = Date.now()) {
   const offset = 7 * 60 * 60 * 1000;
   const dayMs = 24 * 60 * 60 * 1000;
   const runWindow = 30 * 60 * 1000;
+  const maxScheduleAttempts = 3;
   const vnNow = new Date(now + offset);
   const currentDay = vnNow.getUTCDay();
   const vnTodayStart = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - offset;
@@ -2262,7 +2265,11 @@ export async function runDueServerSchedules(now = Date.now()) {
     if (now - scheduledAt > runWindow) continue;
     if (item.frequency === 'weekly' && item.weekday !== scheduledDay) continue;
     if (item.last_run_at !== null && item.last_run_at >= scheduledAt) continue;
+    /* Cho phép thử lại trong cửa sổ 30 phút nhưng giới hạn số lần để lỗi kéo dài không gọi Proxmox liên tục. */
+    const attempts = item.last_attempt_at !== null && item.last_attempt_at >= scheduledAt ? item.attempt_count : 0;
+    if (attempts >= maxScheduleAttempts) continue;
 
+    let sent = false;
     let statusText = 'Đã gửi task; chưa xác nhận kết quả';
     try {
       let task: ProxmoxPowerTask;
@@ -2275,13 +2282,20 @@ export async function runDueServerSchedules(now = Date.now()) {
       } else {
         task = await runProxmoxPowerAction(item.proxmox_node, item.proxmox_vmid, item.action);
       }
-      submitted++;
       statusText = `Đã gửi task ${task.taskId}`;
       recordServiceEvent(db, item.service_id, null, 'status', 'active', 'active', `Đã gửi lịch "${item.name}" (${item.action}) tới Proxmox · ${task.taskId}`, now);
+      sent = true;
     } catch (error) {
       statusText = error instanceof Error ? `Lỗi: ${error.message.slice(0, 120)}` : 'Lỗi gửi tác vụ';
     }
-    db.query('UPDATE server_schedules SET last_run_at = ?, last_status = ? WHERE id = ?').run(now, statusText, item.id);
+    if (sent) {
+      submitted++;
+      db.query('UPDATE server_schedules SET last_run_at = ?, last_attempt_at = ?, attempt_count = 0, last_status = ? WHERE id = ?')
+        .run(now, now, statusText, item.id);
+    } else {
+      db.query('UPDATE server_schedules SET last_attempt_at = ?, attempt_count = ?, last_status = ? WHERE id = ?')
+        .run(now, attempts + 1, statusText, item.id);
+    }
   }
   return submitted;
 }
