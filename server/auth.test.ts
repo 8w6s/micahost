@@ -11,7 +11,7 @@ listener.stop();
 listener.stop(true);
 const origin = `http://127.0.0.1:${port}`;
 const publicOrigin = 'https://micahost.example.test';
-const env = { ...process.env, HOST: '127.0.0.1', PORT: port, MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0' };
+const env = { ...process.env, HOST: '127.0.0.1', PORT: port, MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1' };
 const password = 'test-only-pw-12345';
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let closeDatabase: typeof import('./accounts').closeDatabase | undefined;
@@ -224,7 +224,7 @@ test('Thanh toán được đối soát rồi chuyển sang cấp phát máy ch�
   expect(customerDashHtml).toContain('Cloud VPS');
   expect(customerDashHtml).toContain('Panel server');
   expect(customerDashHtml).toContain('Đơn hàng gần đây');
-  expect(customerDashHtml).toContain('Hỗ trợ gần đây');
+  expect(customerDashHtml).toContain('Hóa đơn gần đây');
   expect(customerDashHtml).toContain(`/panel/${serviceId}/`);
 
   const panelHub = await get('/panel/', customerCookie);

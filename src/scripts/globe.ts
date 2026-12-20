@@ -1,7 +1,6 @@
-﻿import landDots from '../assets/land-dots.json';
+import landDots from '../assets/land-dots.json';
 
 const container = document.querySelector<HTMLElement>('#network-globe');
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const nodes = [
   { text: 'Việt Nam', lat: 10.82, lng: 106.63 },
   { text: 'Tokyo', lat: 35.68, lng: 139.69 },
@@ -60,30 +59,25 @@ if (container) {
       .arcDashLength(0.55)
       .arcDashGap(0.8)
       .arcDashInitialGap('phase')
-      .arcDashAnimateTime(() => reducedMotion.matches ? 0 : 2400)
-      .ringsData(reducedMotion.matches ? [] : nodes)
+      .arcDashAnimateTime(2400)
+      .ringsData(nodes)
       .ringColor(() => (t: number) => `rgba(104,173,255,${0.72 * (1 - t)})`)
       .ringMaxRadius(2.5)
       .ringPropagationSpeed(1.4)
-      .ringRepeatPeriod(reducedMotion.matches ? 0 : 1800);
+      .ringRepeatPeriod(1800);
 
     const controls = globe.controls();
     controls.enableZoom = false;
     controls.enablePan = false;
-    controls.autoRotate = !reducedMotion.matches;
-    controls.autoRotateSpeed = 0.12;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.6;
     globe.pointOfView({ lat: 23, lng: 106, altitude: 1.9 }, 0);
+    controls.update();
     const resize = () => globe.width(element.clientWidth).height(element.clientHeight);
     new ResizeObserver(resize).observe(element);
     resize();
+    globe.resumeAnimation();
     if (element.parentElement) element.parentElement.dataset.globeReady = 'true';
-    new IntersectionObserver(([entry]) => entry.isIntersecting ? globe.resumeAnimation() : globe.pauseAnimation()).observe(element);
-    reducedMotion.addEventListener('change', () => {
-      controls.autoRotate = !reducedMotion.matches;
-      globe.arcDashAnimateTime(() => reducedMotion.matches ? 0 : 2400);
-      globe.ringsData(reducedMotion.matches ? [] : nodes);
-      globe.ringRepeatPeriod(1800);
-    });
   }
 
   const observer = new IntersectionObserver(([entry]) => {

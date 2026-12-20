@@ -6,6 +6,7 @@ import PlanCard from '../components/PlanCard.astro';
 import CatalogCompareMatrix from '../components/CatalogCompareMatrix.astro';
 import LangToggle from '../components/LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
+import { isVpsEnabled } from '../lib/features';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../server/shop';
 
 export const prerender = false;
@@ -13,8 +14,10 @@ export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
 const t = m.serviceDetail;
+const vpsEnabled = isVpsEnabled();
 const checkoutAvailable = isCheckoutAvailable();
 const route = Astro.params.service ?? '';
+if (route === 'vps' && !vpsEnabled) return Astro.redirect('/hosting/', 302);
 const serviceRouteFound = ['hosting', 'vps', 'game-server'].includes(route);
 if (!serviceRouteFound) Astro.response.status = 404;
 const isVps = route === 'vps';
@@ -24,14 +27,14 @@ const title = isGameServer ? t.gameTitle : isVps ? t.vpsTitle : t.hostingTitle;
 const description = isGameServer ? t.gameDesc : isVps ? t.vpsDesc : t.hostingDesc;
 const uses = isGameServer ? t.gameUses : isVps ? t.vpsUses : t.hostingUses;
 const publishedPlans = listCatalogProducts(true);
-const availablePlans = publishedPlans.filter(isCatalogProductOrderable);
+const availablePlans = publishedPlans.filter((plan) => isCatalogProductOrderable(plan) && (vpsEnabled || plan.panel_type !== 'vps'));
 const gameUnavailable = isGameServer && publishedPlans.some((plan) => plan.panel_type === 'game') && !availablePlans.some((plan) => plan.panel_type === 'game');
 const productPlans = availablePlans.filter((plan) => plan.panel_type === panelType);
-const otherKind = isVps ? 'hosting' : 'vps';
-const otherTitle = isVps ? t.hostingTitle : t.vpsTitle;
+const otherKind = isVps ? 'hosting' : vpsEnabled ? 'vps' : isGameServer ? 'hosting' : 'game-server';
+const otherTitle = otherKind === 'hosting' ? t.hostingTitle : otherKind === 'game-server' ? t.gameTitle : t.vpsTitle;
 const otherPlansAvailable = isGameServer
-  ? availablePlans.some((plan) => plan.panel_type === 'web' || plan.panel_type === 'vps')
-  : availablePlans.some((plan) => plan.panel_type === (isVps ? 'web' : 'vps'));
+  ? availablePlans.some((plan) => plan.panel_type === 'web' || (vpsEnabled && plan.panel_type === 'vps'))
+  : availablePlans.some((plan) => plan.panel_type === (otherKind === 'hosting' ? 'web' : otherKind === 'game-server' ? 'game' : 'vps'));
 const prices = productPlans.map((plan) => plan.monthly_price ?? 0).filter((p) => p > 0);
 const lowestPrice = prices.length ? Math.min(...prices) : 0;
 const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ${t.perMonthSuffix}`;
@@ -53,7 +56,7 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
 <header class="product-header"><div class="container product-header-inner">
     <a class="brand" href="/" aria-label={m.notFound.brandAria}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
-    <nav class="product-nav" id="product-mobile-nav" aria-label={m.notFound.navAria}><a href="/hosting/" aria-current={!isVps && !isGameServer ? 'page' : undefined}>{t.hostingTitle}</a><a href="/vps/" aria-current={isVps ? 'page' : undefined}>{t.vpsTitle}</a><a href="/game-server/" aria-current={isGameServer ? 'page' : undefined}>{t.gameTitle}</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={Astro.locals.account?.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.notFound.navAria}><a href="/hosting/" aria-current={!isVps && !isGameServer ? 'page' : undefined}>{t.hostingTitle}</a>{vpsEnabled && <a href="/vps/" aria-current={isVps ? 'page' : undefined}>{t.vpsTitle}</a>}<a href="/game-server/" aria-current={isGameServer ? 'page' : undefined}>{t.gameTitle}</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={Astro.locals.account?.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
   </div></header>
   <main id="main">
     <section class="product-hero"><div class="container product-hero-grid">
@@ -87,9 +90,9 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
       <div class="use-grid">{uses.map((use, index) => <article><span>0{index + 1}</span><h3>{use.title}</h3><p>{use.text}</p></article>)}</div>
     </section>
 
-    <section class="product-next"><div class="container product-next-inner"><div><p class="eyebrow">{t.nextEyebrow}</p><h2>{isGameServer ? t.nextGameHeading : isVps ? t.nextVpsHeading : t.nextHostingHeading}</h2><p>{isGameServer ? t.nextGameDesc : isVps ? (otherPlansAvailable ? t.nextVpsDescHasOther : t.nextVpsDescNoOther) : (otherPlansAvailable ? t.nextHostingDescHasOther : t.nextHostingDescNoOther)}</p></div><a class="plain-link" href={isGameServer ? (otherPlansAvailable ? '/vps/#cau-hinh' : '/vps/') : otherPlansAvailable ? `/${otherKind}/#cau-hinh` : `/${otherKind}/`}>{isGameServer ? otherPlansAvailable ? `${t.viewPlansPrefix} ${t.vpsTitle}` : `${t.learnMorePrefix} ${t.vpsTitle}` : otherPlansAvailable ? `${t.viewPlansPrefix} ${otherTitle}` : `${t.learnMorePrefix} ${otherTitle}`} <Icon name="arrow-right" /></a></div></section>
+    <section class="product-next"><div class="container product-next-inner"><div><p class="eyebrow">{t.nextEyebrow}</p><h2>{isGameServer ? t.nextGameHeading : isVps ? t.nextVpsHeading : (vpsEnabled ? t.nextHostingHeading : (lang === 'en' ? 'Looking for Game Servers?' : 'Bạn cần Game Server?'))}</h2><p>{isGameServer ? t.nextGameDesc : isVps ? (otherPlansAvailable ? t.nextVpsDescHasOther : t.nextVpsDescNoOther) : (vpsEnabled ? (otherPlansAvailable ? t.nextHostingDescHasOther : t.nextHostingDescNoOther) : (lang === 'en' ? 'Explore dedicated game hosting plans or return to the full catalog.' : 'Xem thêm dịch vụ Game Server hoặc quay lại toàn bộ bảng giá Hosting.'))}</p></div><a class="plain-link" href={otherPlansAvailable ? `/${otherKind}/#cau-hinh` : `/${otherKind}/`}>{otherPlansAvailable ? `${t.viewPlansPrefix} ${otherTitle}` : `${t.learnMorePrefix} ${otherTitle}`} <Icon name="arrow-right" /></a></div></section>
   </main>
-  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{m.common.brandTagline}</p></div><div class="footer-links"><a href="/hosting/">{t.hostingTitle}</a><a href="/vps/">{t.vpsTitle}</a><a href="/game-server/">{t.gameTitle}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{vpsEnabled ? m.common.brandTagline : (lang === 'en' ? 'Hosting and Game Servers for your projects.' : 'Hosting và Game Server cho dự án của bạn.')}</p></div><div class="footer-links"><a href="/hosting/">{t.hostingTitle}</a>{vpsEnabled && <a href="/vps/">{t.vpsTitle}</a>}<a href="/game-server/">{t.gameTitle}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
   </> : <SiteNotFound lang={lang} />}
   <script>
     const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');

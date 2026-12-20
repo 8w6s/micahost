@@ -7,13 +7,15 @@ import { proxmoxConfigured } from '../../server/proxmox';
 import { pterodactylProvisioningConfigured } from '../../server/pterodactyl';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, listInfraNodes } from '../../server/shop';
 import { getMessages, resolveLang } from '../lib/i18n';
+import { isVpsEnabled } from '../lib/features';
 
 export const prerender = false;
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
+const vpsEnabled = isVpsEnabled();
 const publishedCatalog = listCatalogProducts(true);
-const catalog = publishedCatalog.filter(isCatalogProductOrderable);
+const catalog = publishedCatalog.filter((p) => isCatalogProductOrderable(p) && (vpsEnabled || p.panel_type !== 'vps'));
 const infraNodes = listInfraNodes();
 const catalogLocations = catalog.flatMap((product) => product.locations);
 const nodeLocations = infraNodes.map((node) => node.location).filter((location): location is string => Boolean(location));
@@ -28,7 +30,7 @@ const hasGamePlans = catalog.some((p) => p.panel_type === 'game');
 const hasPublishedGamePlans = publishedCatalog.some((p) => p.panel_type === 'game');
 
 const services = [
-  {
+  ...(vpsEnabled ? [{
     name: 'Cloud VPS',
     detail: hasVpsPlans
       ? pveReady ? m.status.vpsReady : m.status.vpsNeedsProvider
@@ -37,7 +39,7 @@ const services = [
     label: hasVpsPlans && pveReady
       ? m.status.stateOk
       : hasVpsPlans || pveReady ? m.status.stateNeedsSetup : m.status.stateUnavailable,
-  },
+  }] : []),
   {
     name: 'Server & Web Hosting',
     detail: hasHostingPlans ? m.status.hostingReady : m.status.hostingNotReady,
@@ -108,7 +110,7 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
       <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}>
         <a href="/services/">{m.common.plans}</a>
         <a href="/hosting/">Hosting</a>
-        <a href="/vps/">Cloud VPS</a>
+        {vpsEnabled && <a href="/vps/">Cloud VPS</a>}
         <a href="/status/" aria-current="page">{m.common.status}</a>
         <div class="product-nav-actions">
           <LangToggle lang={lang} />
@@ -209,8 +211,8 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
 
   <footer>
     <div class="container footer-inner">
-      <div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{m.common.brandTagline}</p></div>
-      <div class="footer-links"><a href="/services/">{m.common.plans}</a><a href="/hosting/">Hosting</a><a href="/vps/">Cloud VPS</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div>
+      <div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{vpsEnabled ? m.common.brandTagline : (lang === 'en' ? 'Hosting and Game Servers for your projects.' : 'Hosting và Game Server cho dự án của bạn.')}</p></div>
+      <div class="footer-links"><a href="/services/">{m.common.plans}</a><a href="/hosting/">Hosting</a>{vpsEnabled && <a href="/vps/">Cloud VPS</a>}<a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div>
       <p class="footer-note">© 2026 Micahost</p>
     </div>
   </footer>

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
 import {
   addBillingMonths,
+  applyInvoicePaidTransition,
+  autoProvisionService,
   calculateTermCharge,
   demoProductId,
   isCatalogProductOrderable,
@@ -138,6 +140,7 @@ export function createOrder(
         ? (selectedOsClean && allowedOs?.has(selectedOsClean) ? selectedOsClean : (latest.provision_config?.dockerImage ?? WEB_RUNTIME_OPTIONS[0]))
         : (latest.provision_config?.os ?? null);
 
+    const isFreeOrder = charge <= 0;
     db.query(`INSERT INTO orders
       (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, ssh_public_key, selected_os, coupon_code, discount_amount, ptero_databases, ptero_allocations, ptero_backups, term_months, monthly_price, setup_fee, amount, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?)`)
@@ -148,11 +151,36 @@ export function createOrder(
     snapshotInvoicePaymentDetails(db, invoiceId);
     if (idempotencyKey) db.query(`INSERT INTO checkout_submissions (account_id, idempotency_key, order_id, invoice_id, created_at)
       VALUES (?, ?, ?, ?, ?)`).run(accountId, idempotencyKey, orderId, invoiceId, now);
-    return { orderId, invoiceId, number, amount: charge, created: true };
+    let serviceId: string | undefined;
+    if (isFreeOrder) {
+      db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)
+        VALUES (?, ?, ?, ?, 'coupon_free', 'confirmed', ?, ?)`)
+        .run(randomUUID(), invoiceId, accountId, `FREE-${number}`, now, now);
+      const transition = applyInvoicePaidTransition(db, {
+        invoiceId,
+        orderId,
+        actorId: accountId,
+        now,
+        sourceLabel: appliedCoupon
+          ? `Miễn phí 100% bằng mã ${appliedCoupon}; dịch vụ chờ cấp phát`
+          : 'Đơn hàng 0 ₫ đã xác nhận; dịch vụ chờ cấp phát',
+      });
+      serviceId = transition.serviceId;
+    }
+    return { orderId, invoiceId, number, amount: charge, created: true, serviceId };
   });
   const result = run.immediate();
   if (!result) throw new Error('order not created');
-  return result;
+  if (result.created && result.amount <= 0 && 'serviceId' in result && result.serviceId) {
+    void autoProvisionService(result.serviceId, accountId, false);
+  }
+  return {
+    orderId: result.orderId,
+    invoiceId: result.invoiceId,
+    number: result.number,
+    amount: result.amount,
+    created: result.created,
+  };
 }
 
 export function listCustomerOrders(accountId: number) {

@@ -8,17 +8,19 @@ import OrderFlowDiagram from '../components/OrderFlowDiagram.astro';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../server/shop';
 import { getPaymentAvailability } from '../../server/payment-availability';
 import { getMessages, resolveLang } from '../lib/i18n';
+import { isVpsEnabled } from '../lib/features';
 
 export const prerender = false;
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
+const vpsEnabled = isVpsEnabled();
 const publishedPlans = listCatalogProducts(true);
-const plans = publishedPlans.filter(isCatalogProductOrderable);
+const plans = publishedPlans.filter((plan) => isCatalogProductOrderable(plan) && (vpsEnabled || plan.panel_type !== 'vps'));
 const gameUnavailable = publishedPlans.some((plan) => plan.panel_type === 'game') && !plans.some((plan) => plan.panel_type === 'game');
 const hasPublishedPlans = plans.length > 0;
 const hostingPlans = plans.filter((plan) => plan.panel_type === 'web');
-const vpsPlans = plans.filter((plan) => plan.panel_type === 'vps');
+const vpsPlans = vpsEnabled ? plans.filter((plan) => plan.panel_type === 'vps') : [];
 const gamePlans = plans.filter((plan) => plan.panel_type === 'game');
 const hasHostingPlans = hostingPlans.length > 0;
 const hasVpsPlans = vpsPlans.length > 0;
@@ -40,7 +42,11 @@ const checkoutAvailable = isCheckoutAvailable();
 const paymentAvailability = getPaymentAvailability();
 
 const questions = [
-  [m.landing.faq.q1, m.landing.faq.a1],
+  vpsEnabled
+    ? [m.landing.faq.q1, m.landing.faq.a1]
+    : lang === 'en'
+      ? ['How is App & Web Hosting managed?', 'Everything runs inside a dedicated hosting dashboard where you can attach domains, check expiry, renew, and track activity in one place.']
+      : ['Quản lý gói Hosting như thế nào?', 'Mọi gói Hosting đều đi kèm bảng điều khiển tập trung để gắn tên miền, theo dõi ngày hết hạn, gia hạn, nâng cấp và xem lịch sử hoạt động ngay trên web.'],
   [m.landing.faq.q2, !hasPublishedPlans ? m.landing.faq.a2Empty : checkoutAvailable ? m.landing.faq.a2Open : m.landing.faq.a2Paused],
   [m.landing.faq.q3, m.landing.faq.a3],
 ];
@@ -52,8 +58,8 @@ const questions = [
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content={m.landing.metaDescription} />
-  <title>{m.landing.title}</title>
+  <meta name="description" content={vpsEnabled ? m.landing.metaDescription : (lang === 'en' ? 'Hosting and Game Servers for websites, apps and bots.' : 'Dịch vụ Hosting và Game Server cho website, ứng dụng và bot.')} />
+  <title>{vpsEnabled ? m.landing.title : 'Micahost — Hosting & Game Server'}</title>
 </head>
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
@@ -81,48 +87,48 @@ const questions = [
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow">{lang === 'en' ? 'App Hosting, Cloud VPS & Game Servers' : 'Hosting, Cloud VPS và Game Server'}</p>
+          <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'App Hosting, Cloud VPS & Game Servers' : 'Hosting, Cloud VPS và Game Server') : (lang === 'en' ? 'App & Web Hosting' : 'Hosting & Web App')}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
-          <p class="hero-description">{m.landing.heroDesc}</p>
+          <p class="hero-description">{vpsEnabled ? m.landing.heroDesc : (lang === 'en' ? 'From Discord bots and websites to Game Servers — transparent specs, instant VietQR or Crypto checkout, and one clean dashboard.' : 'Từ bot Discord, website đến Game Server — chọn cấu hình minh bạch, thanh toán QR hoặc Crypto và quản lý tập trung.')}</p>
           <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
         </div>
         <div class="hero-art" aria-hidden="true"><div id="network-globe"></div><span class="globe-loading"><picture><source media="(prefers-reduced-motion: reduce)" srcset="/micahost-logo.png" /><img src="/assets/micahost_loading.svg" alt="" width="58" height="58" /></picture></span></div>
       </div>
     </section>
     <section class="services container section" id="services">
-      <div class="section-intro"><div><p class="eyebrow">{m.landing.servicesEyebrow}</p><h2>{m.landing.servicesHeading}</h2></div><p>{m.landing.servicesSub}</p></div>
+      <div class="section-intro"><div><p class="eyebrow">{m.landing.servicesEyebrow}</p><h2>{m.landing.servicesHeading}</h2></div><p>{vpsEnabled ? m.landing.servicesSub : (lang === 'en' ? 'Hosting and game servers tailored for your workloads.' : 'Hosting và máy chủ game tối ưu cho từng nhu cầu triển khai.')}</p></div>
       <div class="service-list">
         <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-docker.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.hostingTitle}</h3><p>{m.landing.hostingDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(hostingPlans, 'Bot · Website · API')}</span><a href={hostingPath} aria-label={m.landing.hostingCta}>{m.landing.hostingCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
-        <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-proxmox.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.vpsTitle}</h3><p>{m.landing.vpsDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(vpsPlans, m.landing.vpsTags)}</span><a href={vpsPath} aria-label={m.landing.vpsCta}>{m.landing.vpsCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
+        {vpsEnabled && <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-proxmox.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.vpsTitle}</h3><p>{m.landing.vpsDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(vpsPlans, m.landing.vpsTags)}</span><a href={vpsPath} aria-label={m.landing.vpsCta}>{m.landing.vpsCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>}
         <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-pterodactyl.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.gameTitle}</h3><p>{gameUnavailable ? m.customer.order.gamePausedShort : m.landing.gameDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(gamePlans, m.landing.gameTags)}</span><a href="/game-server/#cau-hinh" aria-label={m.landing.gameCta}>{m.landing.gameCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
       </div>
     </section>
     <section class="plans-section section" id="plans"><div class="container">
-      <div class="section-intro"><div><p class="eyebrow">{m.landing.plansEyebrow}</p><h2>{m.landing.plansHeading}</h2></div></div>
-      {hasPublishedPlans && <div class="plan-toolbar"><div class="filters" role="group" aria-label={m.landing.filterAria}><button type="button" data-filter="hosting" aria-pressed={defaultCategory === 'hosting' ? 'true' : 'false'}><Icon name="docker" /> {m.landing.filterHosting}</button><button type="button" data-filter="vps" aria-pressed={defaultCategory === 'vps' ? 'true' : 'false'}><Icon name="cloud" /> {m.landing.filterVps}</button>{hasGamePlans && <button type="button" data-filter="game" aria-pressed={defaultCategory === 'game' ? 'true' : 'false'}><Icon name="gamepad" /> {m.landing.filterGame}</button>}</div>{!checkoutAvailable && <p><span aria-hidden="true"></span> {m.landing.ordersPaused}</p>}</div>}
+      <div class="section-intro"><div><p class="eyebrow">{m.landing.plansEyebrow}</p><h2>{vpsEnabled ? m.landing.plansHeading : (lang === 'en' ? 'App Hosting & Game Servers' : 'Gói Hosting & máy chủ game')}</h2></div></div>
+      {hasPublishedPlans && <div class="plan-toolbar"><div class="filters" role="group" aria-label={m.landing.filterAria}><button type="button" data-filter="hosting" aria-pressed={defaultCategory === 'hosting' ? 'true' : 'false'}><Icon name="docker" /> {m.landing.filterHosting}</button>{vpsEnabled && <button type="button" data-filter="vps" aria-pressed={defaultCategory === 'vps' ? 'true' : 'false'}><Icon name="cloud" /> {m.landing.filterVps}</button>}{hasGamePlans && <button type="button" data-filter="game" aria-pressed={defaultCategory === 'game' ? 'true' : 'false'}><Icon name="gamepad" /> {m.landing.filterGame}</button>}</div>{!checkoutAvailable && <p><span aria-hidden="true"></span> {m.landing.ordersPaused}</p>}</div>}
       {plans.length ? <><div class="plan-list">{plans.map((plan) => <PlanCard plan={plan} defaultKind={defaultCategory} orderable={checkoutAvailable} />)}</div><div class="catalog-empty plans-empty plan-filter-empty" data-filter-empty role="status" hidden><span class="catalog-empty-icon" aria-hidden="true"><Icon name="server" /></span><div><h3>{m.landing.filterEmptyTitle}</h3><p>{m.landing.filterEmptyDesc}</p></div><a href="/services/">{m.landing.browseServices} <Icon name="arrow-right" /></a></div></> : <div class="catalog-empty plans-empty" role="status"><span class="catalog-empty-icon" aria-hidden="true"><Icon name="server" /></span><div><span class="catalog-empty-label">{m.landing.catalogUpdating}</span><h3>{m.landing.noPlansTitle}</h3><p>{m.landing.noPlansDesc}</p></div><a href="/services/">{m.landing.browseServices} <Icon name="arrow-right" /></a></div>}
-      <div class="plans-bottom">{hasPublishedPlans && <p class="plans-note">{m.landing.plansNote}</p>}<div><a href={hostingPath}>{m.landing.compareHosting} <Icon name="arrow-right" /></a><a href={vpsPath}>{m.landing.compareVps} <Icon name="arrow-right" /></a></div></div>
+      <div class="plans-bottom">{hasPublishedPlans && <p class="plans-note">{m.landing.plansNote}</p>}<div><a href={hostingPath}>{m.landing.compareHosting} <Icon name="arrow-right" /></a>{vpsEnabled && <a href={vpsPath}>{m.landing.compareVps} <Icon name="arrow-right" /></a>}</div></div>
     </div></section>
     <section class="payment-flow-section section" id="payment-flow"><div class="container">
       <div class="section-intro"><div><p class="eyebrow">{m.landing.paymentEyebrow}</p><h2>{m.landing.paymentHeading}</h2></div><p>{m.landing.paymentSub}</p></div>
       <PaymentMethodStrip copy={{ vietqrTitle: m.landing.payVietqrTitle, vietqrDesc: m.landing.payVietqrDesc, walletTitle: m.landing.payWalletTitle, walletDesc: m.landing.payWalletDesc, cryptoTitle: m.landing.payCryptoTitle, cryptoDesc: m.landing.payCryptoDesc, paypalTitle: m.landing.payPaypalTitle, paypalDesc: m.landing.payPaypalDesc }} available={paymentAvailability} />
       <OrderFlowDiagram plans={plans} paymentAvailability={paymentAvailability} lang={lang} />
     </div></section>
-    <section class="guide container section" id="guide"><div class="section-intro"><div><p class="eyebrow">{m.landing.guideEyebrow}</p><h2>{m.landing.guideHeading}</h2></div><p>{m.landing.guideSub}</p></div><div class="choice-grid"><article><span class="choice-label">{m.landing.choiceFastTag}</span><h3>{m.landing.choiceFastTitle}</h3><p>{m.landing.choiceFastDesc}</p><a href={hostingPath}>{m.landing.choiceFastCta} <Icon name="arrow-right" /></a></article><article><span class="choice-label">{m.landing.choiceVpsTag}</span><h3>{m.landing.choiceVpsTitle}</h3><p>{m.landing.choiceVpsDesc}</p><a href={vpsPath}>{m.landing.choiceVpsCta} <Icon name="arrow-right" /></a></article><div class="choice-tip"><span>{m.landing.choiceNoteLabel}</span><p>{m.landing.choiceNoteDesc}</p></div></div></section>
+    <section class="guide container section" id="guide"><div class="section-intro"><div><p class="eyebrow">{m.landing.guideEyebrow}</p><h2>{vpsEnabled ? m.landing.guideHeading : (lang === 'en' ? 'Start with Hosting' : 'Bắt đầu với Hosting')}</h2></div><p>{m.landing.guideSub}</p></div><div class="choice-grid"><article><span class="choice-label">{m.landing.choiceFastTag}</span><h3>{m.landing.choiceFastTitle}</h3><p>{m.landing.choiceFastDesc}</p><a href={hostingPath}>{m.landing.choiceFastCta} <Icon name="arrow-right" /></a></article>{vpsEnabled && <article><span class="choice-label">{m.landing.choiceVpsTag}</span><h3>{m.landing.choiceVpsTitle}</h3><p>{m.landing.choiceVpsDesc}</p><a href={vpsPath}>{m.landing.choiceVpsCta} <Icon name="arrow-right" /></a></article>}<div class="choice-tip"><span>{m.landing.choiceNoteLabel}</span><p>{m.landing.choiceNoteDesc}</p></div></div></section>
     <section class="faq-section section" id="faq"><div class="container faq-layout"><div><p class="eyebrow">{m.landing.faqEyebrow}</p><h2>{m.landing.faqHeading}</h2><p class="faq-intro">{m.landing.faqIntro}</p></div><div class="faq-list">{questions.map(([question, answer]) => <details><summary>{question}<Icon name="plus" class="faq-icon" /></summary><p>{answer}</p></details>)}</div></div></section>
   </main>
   <footer>
     <div class="container footer-grid">
       <div class="footer-brand">
         <a class="brand" href="#top"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
-        <p>{m.common.brandTagline}</p>
+        <p>{vpsEnabled ? m.common.brandTagline : (lang === 'en' ? 'Hosting and Game Servers for your projects.' : 'Hosting và Game Server cho dự án của bạn.')}</p>
         <p class="footer-note">© 2026 Micahost</p>
       </div>
       <div class="footer-cols">
         <div class="footer-col">
           <h4>{m.landing.footerServices}</h4>
           <a href="/hosting/#cau-hinh">{m.landing.hostingTitle}</a>
-          <a href="/vps/#cau-hinh">{m.landing.vpsTitle}</a>
+          {vpsEnabled && <a href="/vps/#cau-hinh">{m.landing.vpsTitle}</a>}
           <a href="/game-server/#cau-hinh">{m.landing.gameTitle}</a>
           <a href="/services/">{m.common.plans}</a>
           <a href="/status/">{m.landing.footerStatus}</a>

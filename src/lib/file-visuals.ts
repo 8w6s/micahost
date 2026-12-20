@@ -22,17 +22,17 @@ export function fileExt(name: string): string {
 }
 
 export function getFileVisual(name: string, isDir: boolean, mime?: string): FileVisual {
-  if (isDir) return { color: '#7c93ff', icon: 'folder' };
+  if (isDir) return { color: '#e4e7ec', icon: 'folder' };
 
   const ext = fileExt(name);
-  if (mime?.startsWith('image/') || IMAGE_EXTS.has(ext)) return { color: '#34d399', icon: 'image' };
-  if (ext === 'docker' || ext === 'dockerfile') return { color: '#38bdf8', icon: 'box' };
-  if (['sh', 'bash', 'zsh', 'ps1', 'bat'].includes(ext)) return { color: '#4ade80', icon: 'console' };
-  if (['sql', 'db', 'sqlite', 'sqlite3'].includes(ext)) return { color: '#a78bfa', icon: 'database' };
-  if (['zip', 'tar', 'gz', 'tgz', 'rar', '7z', 'jar'].includes(ext)) return { color: '#fb923c', icon: 'archive-file' };
-  if (TEXT_EXTS.has(ext)) return { color: '#94a3b8', icon: 'text' };
+  if (mime?.startsWith('image/') || IMAGE_EXTS.has(ext)) return { color: '#b4bccb', icon: 'image' };
+  if (ext === 'docker' || ext === 'dockerfile') return { color: '#c7d0df', icon: 'box' };
+  if (['sh', 'bash', 'zsh', 'ps1', 'bat'].includes(ext)) return { color: '#d5dce8', icon: 'console' };
+  if (['sql', 'db', 'sqlite', 'sqlite3'].includes(ext)) return { color: '#b8c1d1', icon: 'database' };
+  if (['zip', 'tar', 'gz', 'tgz', 'rar', '7z', 'jar'].includes(ext)) return { color: '#9aa3b2', icon: 'archive-file' };
+  if (TEXT_EXTS.has(ext)) return { color: '#8f98a8', icon: 'text' };
   if (CODE_EXTS.has(ext) || ['env', 'conf', 'ini', 'cfg', 'toml', 'properties', 'json', 'yml', 'yaml', 'xml', 'mcmeta'].includes(ext)) {
-    return { color: '#60a5fa', icon: 'code' };
+    return { color: '#c7d0df', icon: 'code' };
   }
-  return { color: '#94a3b8', icon: 'file' };
+  return { color: '#8792a1', icon: 'file' };
 }

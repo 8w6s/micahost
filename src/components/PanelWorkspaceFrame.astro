@@ -4,6 +4,7 @@ import '../styles/workspace.css';
 import Icon from './Icon.astro';
 import LangToggle from './LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
+import { isVpsEnabled } from '../lib/features';
 import type { IconName } from '../lib/ui';
 
 interface PanelNavItem {
@@ -22,6 +23,7 @@ interface Props {
   breadcrumbLabel?: string;
   breadcrumbHref?: string;
   panelNav?: PanelNavItem[];
+  serverList?: { id: string; name: string; href: string; active: boolean }[];
   backHref?: string;
   backLabel?: string;
   serverMeta?: {
@@ -45,12 +47,14 @@ const {
   breadcrumbLabel = pf.defaultBreadcrumb,
   breadcrumbHref = '/panel/',
   panelNav,
+  serverList = [],
   backHref,
   backLabel,
   serverMeta,
 } = Astro.props;
 
 const admin = accountRole === 'admin';
+const vpsEnabled = isVpsEnabled();
 const base = preview ? '/services/' : admin ? '/admin/' : '/customer/';
 const hasPanelSidebar = Boolean(panelNav && panelNav.length > 0);
 const nav: PanelNavItem[] = hasPanelSidebar
@@ -74,7 +78,7 @@ const nav: PanelNavItem[] = hasPanelSidebar
         { label: pf.navInvoices, href: '/customer/invoices/', icon: 'invoice', group: pf.groupManage },
         { label: pf.navWallet, href: '/customer/wallet/', icon: 'wallet', group: pf.groupManage },
         { label: pf.navBuyServer, href: '/customer/order/', icon: 'shop', group: pf.groupBuy },
-        { label: pf.navBuyVps, href: '/customer/order/?type=vps', icon: 'cloud', group: pf.groupBuy },
+        ...(vpsEnabled ? [{ label: pf.navBuyVps, href: '/customer/order/?type=vps', icon: 'cloud' as const, group: pf.groupBuy }] : []),
         { label: pf.navAccount, href: '/customer/account/', icon: 'key', group: pf.groupGeneral },
         { label: pf.navSupport, href: '/customer/support/', icon: 'support', group: pf.groupGeneral },
       ];
@@ -163,6 +167,19 @@ const maskedEmail = (() => {
         </div>
       ))}
     </nav>
+    {hasPanelSidebar && serverList.length > 1 && (
+      <div class="ws-panel-switcher">
+        <p class="ws-panel-switcher-label">{pLang === 'en' ? 'Your servers' : 'Dịch vụ của bạn'}</p>
+        <div class="ws-panel-switcher-list">
+          {serverList.map((srv) => (
+            <a class:list={['ws-panel-switcher-item', { active: srv.active }]} href={srv.href}>
+              <Icon name="server" />
+              <span>{srv.name}</span>
+            </a>
+          ))}
+        </div>
+      </div>
+    )}
     <div class="ws-sidebar-foot">
       <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo.png" alt="" width="28" height="28" /></span>
       <div class="ws-account">
@@ -174,7 +191,7 @@ const maskedEmail = (() => {
         </div>}
       </div>
     </div>
-    {!preview && <form class="ws-signout" action="/api/auth/logout" method="post">
+    {!preview && !hasPanelSidebar && <form class="ws-signout" action="/api/auth/logout" method="post">
       <button class="ws-secondary" type="submit"><Icon name="logout" /> {pMsg.common.signOut}</button>
     </form>}
   </aside>

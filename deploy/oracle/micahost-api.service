@@ -1,0 +1,27 @@
+[Unit]
+Description=Micahost API & Billing Scheduler (Elysia)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=micahost
+Group=micahost
+WorkingDirectory=/opt/micahost/app
+EnvironmentFile=/opt/micahost/app/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/local/bin/bun run server/index.ts
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/micahost/data /opt/micahost/backups
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=micahost-api
+
+[Install]
+WantedBy=multi-user.target

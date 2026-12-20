@@ -146,7 +146,7 @@ export function evaluateCoupon(
   let discount = row.discount_type === 'percent' ? Math.floor((subtotal * row.discount_value) / 100) : row.discount_value;
   if (row.max_discount > 0) discount = Math.min(discount, row.max_discount);
   /* Giữ tối thiểu 1.000 ₫ để đảm bảo mọi cổng VietQR/Crypto/PayPal đều nhận diện giao dịch hợp lệ. */
-  const maxAllowedDiscount = Math.max(0, subtotal - 1000);
+  const maxAllowedDiscount = Math.max(0, subtotal);
   discount = Math.min(discount, maxAllowedDiscount);
   const finalAmount = subtotal - discount;
   return {

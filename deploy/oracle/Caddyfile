@@ -1,0 +1,38 @@
+micahost.space, www.micahost.space {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+
+  # Redirect www -> apex canonical domain
+  @www host www.micahost.space
+  redir @www https://micahost.space{uri} permanent
+
+  # Elysia API & WebSocket bridge
+  handle /health {
+    reverse_proxy 127.0.0.1:3001
+  }
+  handle /api/catalog {
+    reverse_proxy 127.0.0.1:3001
+  }
+  handle /ws/vnc* {
+    reverse_proxy 127.0.0.1:3001
+  }
+
+  # Astro standalone SSR (UI, auth, checkout, webhooks, panel APIs)
+  handle {
+    reverse_proxy 127.0.0.1:4321
+  }
+
+  log {
+    output file /var/log/caddy/micahost.log {
+      roll_size 20mb
+      roll_keep 5
+    }
+  }
+}

@@ -117,7 +117,7 @@ const allAccessibleServices = preview
         .filter((item) => item.is_demo !== 1 && !item.product_name.startsWith('DEMO '))
     : [];
 
-const isGame = service.panel_type === 'game' && !(service.docker_container_id && service.infra_node_id);
+const isGame = ((service.panel_type === 'game' || service.panel_type === 'web') || Boolean(service.pterodactyl_identifier)) && !(service.docker_container_id && service.infra_node_id);
 const requestedTab = Astro.url.searchParams.get('tab') ?? 'overview';
 const tfParam = Astro.url.searchParams.get('timeframe');
 const timeframe: ProxmoxRrdTimeframe = tfParam === 'day' || tfParam === 'week' ? tfParam : 'hour';
@@ -300,9 +300,9 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
   }
 }
 
-/* Game Server (Pterodactyl) state */
-const validGameTabs = ['overview', 'console', 'files', 'databases', 'backups', 'schedules', 'users', 'startup', 'sftp', 'settings'];
-const gameTab = requestedTab === 'settings' ? 'sftp' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
+/* Pterodactyl Server Control Panel state (supports Hosting & Game eggs) */
+const validGameTabs = ['overview', 'console', 'files', 'databases', 'schedules', 'users', 'backups', 'network', 'startup', 'settings', 'activity', 'sftp'];
+const gameTab = requestedTab === 'sftp' ? 'settings' : requestedTab === 'console' ? 'overview' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
 const gameActive = preview || (service.status === 'active' && service.expires_at > Date.now());
 const hasPterodactylConfig = pterodactylConfigured();
 let gameConnected = false;

@@ -6,27 +6,39 @@ import {
   getPterodactylServer,
   getPterodactylResources,
   getPterodactylStartup,
+  createPterodactylAllocation,
   createPterodactylBackup,
   createPterodactylDatabase,
   createPterodactylBackupSchedule,
   createPterodactylSubuser,
+  deletePterodactylAllocation,
   deletePterodactylSchedule,
   deletePterodactylSubuser,
   deletePterodactylBackup,
   getPterodactylBackupDownloadUrl,
   restorePterodactylBackup,
   deletePterodactylDatabase,
+  listPterodactylActivity,
+  listPterodactylAllocations,
   listPterodactylBackups,
   listPterodactylDatabases,
   listPterodactylFiles,
   getPterodactylFileDownloadUrl,
   getPterodactylFileUploadUrl,
   createPterodactylFolder,
+  reinstallPterodactylServer,
+  renamePterodactylServer,
   renamePterodactylFile,
   deletePterodactylFiles,
   copyPterodactylFile,
   compressPterodactylFiles,
   decompressPterodactylFile,
+  chmodPterodactylFiles,
+  pullPterodactylFile,
+  executePterodactylSchedule,
+  createPterodactylScheduleTask,
+  deletePterodactylScheduleTask,
+  updatePterodactylSubuser,
   listPterodactylPermissions,
   listPterodactylSchedules,
   listPterodactylSubusers,
@@ -34,7 +46,10 @@ import {
   rotatePterodactylDatabasePassword,
   sendPterodactylCommand,
   sendPterodactylPowerAction,
+  setPterodactylAllocationNote,
+  setPterodactylPrimaryAllocation,
   togglePterodactylBackupLock,
+  updatePterodactylDockerImage,
   updatePterodactylSchedule,
   updatePterodactylStartupVariable,
   writePterodactylFile,
@@ -233,6 +248,8 @@ async function handleGameGet(service: ShopService, action: string | undefined, u
   if (action === 'users') return json(await listPterodactylSubusers(id));
   if (action === 'permissions') return json(await listPterodactylPermissions());
   if (action === 'startup') return json(await getPterodactylStartup(id));
+  if (action === 'network') return json(await listPterodactylAllocations(id));
+  if (action === 'activity') return json(await listPterodactylActivity(id));
   return json({ error: m.actionNotFound }, 404);
 }
 
@@ -245,11 +262,11 @@ async function handleGamePost(service: ShopService, action: string | undefined, 
   if (action === 'power') {
     const body = await payload(request);
     const signal = body?.signal;
-    if (signal !== 'start' && signal !== 'stop' && signal !== 'restart') return json({ error: m.powerInvalid }, 400);
+    if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return json({ error: m.powerInvalid }, 400);
     const current = (await getPterodactylResources(id)) as any;
     const state = current?.data?.attributes?.current_state ?? current?.attributes?.current_state;
     if (signal === 'start' && state !== 'offline') return json({ error: m.startOnlyOffline }, 409);
-    if (signal !== 'start' && state !== 'running') return json({ error: m.stopOnlyRunning }, 409);
+    if (signal !== 'start' && signal !== 'kill' && state !== 'running') return json({ error: m.stopOnlyRunning }, 409);
     await sendPterodactylPowerAction(id, signal);
     return json({ accepted: true });
   }
@@ -319,6 +336,29 @@ async function handleGamePost(service: ShopService, action: string | undefined, 
     const file = typeof body?.file === 'string' ? body.file : '';
     if (!directory || !file) return json({ error: m.decompressSelect }, 400);
     await decompressPterodactylFile(id, directory, file);
+    return json({ accepted: true });
+  }
+  if (action === 'file-chmod') {
+    const body = await payload(request);
+    const directory = typeof body?.directory === 'string' ? body.directory : '';
+    const files = Array.isArray(body?.files) ? body.files : [];
+    if (!directory || !files.length || files.length > 100) {
+      return json({ error: m.renameParams }, 400);
+    }
+    const normalized = files
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item) => ({ file: typeof item.file === 'string' ? item.file : '', mode: typeof item.mode === 'string' ? item.mode : '' }));
+    if (normalized.length !== files.length) return json({ error: m.renameParams }, 400);
+    await chmodPterodactylFiles(id, directory, normalized);
+    return json({ updated: true });
+  }
+  if (action === 'file-pull') {
+    const body = await payload(request);
+    const url = typeof body?.url === 'string' ? body.url.trim() : '';
+    const directory = typeof body?.directory === 'string' ? body.directory : '/';
+    const filename = typeof body?.filename === 'string' ? body.filename.trim() : '';
+    if (!url || url.length > 2048) return json({ error: m.renameParams }, 400);
+    await pullPterodactylFile(id, url, directory, filename);
     return json({ accepted: true });
   }
   if (action === 'backup') {
@@ -409,6 +449,40 @@ async function handleGamePost(service: ShopService, action: string | undefined, 
     await deletePterodactylSchedule(id, typeof body?.schedule_id === 'string' ? body.schedule_id : '');
     return json({ deleted: true });
   }
+  if (action === 'schedule-execute') {
+    const body = await payload(request);
+    await executePterodactylSchedule(id, typeof body?.schedule_id === 'string' ? body.schedule_id : '');
+    return json({ accepted: true });
+  }
+  if (action === 'schedule-task-create') {
+    const body = await payload(request);
+    const scheduleId = typeof body?.schedule_id === 'string' ? body.schedule_id : '';
+    const taskAction = String(body?.action ?? '');
+    const taskPayload = typeof body?.payload === 'string' ? body.payload.trim() : '';
+    const timeOffset = Number(body?.time_offset ?? 0);
+    if (!['command', 'power', 'backup'].includes(taskAction)) {
+      return json({ error: m.scheduleUpdateErr }, 400);
+    }
+    if (taskAction === 'power' && !['start', 'stop', 'restart', 'kill'].includes(taskPayload)) {
+      return json({ error: m.powerInvalid }, 400);
+    }
+    if (taskAction === 'command' && (!taskPayload || taskPayload.length > 500)) {
+      return json({ error: m.cmdLength }, 400);
+    }
+    return json(await createPterodactylScheduleTask(id, scheduleId, {
+      action: taskAction as 'command' | 'power' | 'backup',
+      payload: taskAction === 'backup' ? '' : taskPayload,
+      time_offset: Number.isInteger(timeOffset) ? timeOffset : 0,
+      continue_on_failure: Boolean(body?.continue_on_failure),
+    }));
+  }
+  if (action === 'schedule-task-delete') {
+    const body = await payload(request);
+    const scheduleId = typeof body?.schedule_id === 'string' ? body.schedule_id : '';
+    const taskId = typeof body?.task_id === 'string' ? body.task_id : '';
+    await deletePterodactylScheduleTask(id, scheduleId, taskId);
+    return json({ deleted: true });
+  }
   if (action === 'user-create') {
     const body = await payload(request);
     const email = typeof body?.email === 'string' ? body.email.trim() : '';
@@ -418,10 +492,60 @@ async function handleGamePost(service: ShopService, action: string | undefined, 
     }
     return json(await createPterodactylSubuser(id, email, [...new Set(rawPermissions as string[])]));
   }
+  if (action === 'user-update') {
+    const body = await payload(request);
+    const userIdentifier = typeof body?.user_identifier === 'string' ? body.user_identifier : '';
+    const rawPermissions = Array.isArray(body?.permissions) ? body.permissions : [];
+    if (!userIdentifier || rawPermissions.length < 1 || rawPermissions.length > 80 || rawPermissions.some((permission) => typeof permission !== 'string' || !/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/.test(permission))) {
+      return json({ error: m.subuserInvalid }, 400);
+    }
+    return json(await updatePterodactylSubuser(id, userIdentifier, [...new Set(rawPermissions as string[])]));
+  }
   if (action === 'user-delete') {
     const body = await payload(request);
     await deletePterodactylSubuser(id, typeof body?.user_identifier === 'string' ? body.user_identifier : '');
     return json({ deleted: true });
+  }
+  if (action === 'network-create') {
+    return json(await createPterodactylAllocation(id));
+  }
+  if (action === 'network-note') {
+    const body = await payload(request);
+    const allocationId = Number(body?.allocation_id);
+    const notes = typeof body?.notes === 'string' ? body.notes.slice(0, 255) : '';
+    return json(await setPterodactylAllocationNote(id, allocationId, notes));
+  }
+  if (action === 'network-primary') {
+    const body = await payload(request);
+    const allocationId = Number(body?.allocation_id);
+    return json(await setPterodactylPrimaryAllocation(id, allocationId));
+  }
+  if (action === 'network-delete') {
+    const body = await payload(request);
+    const allocationId = Number(body?.allocation_id);
+    await deletePterodactylAllocation(id, allocationId);
+    return json({ deleted: true });
+  }
+  if (action === 'settings-rename') {
+    const body = await payload(request);
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    const description = typeof body?.description === 'string' ? body.description.trim().slice(0, 1000) : '';
+    if (name.length < 2 || name.length > 191) return json({ error: 'Tên server cần từ 2 đến 191 ký tự.' }, 400);
+    await renamePterodactylServer(id, name, description);
+    return json({ saved: true });
+  }
+  if (action === 'settings-reinstall') {
+    await reinstallPterodactylServer(id);
+    return json({ accepted: true });
+  }
+  if (action === 'startup-image') {
+    const body = await payload(request);
+    const dockerImage = typeof body?.docker_image === 'string' ? body.docker_image.trim() : '';
+    if (!dockerImage || dockerImage.length > 191 || /\s/.test(dockerImage)) {
+      return json({ error: 'Docker image không hợp lệ.' }, 400);
+    }
+    await updatePterodactylDockerImage(id, dockerImage);
+    return json({ saved: true });
   }
   return json({ error: m.actionNotFound }, 404);
 }
@@ -604,7 +728,7 @@ export const GET: APIRoute = async (context) => {
   const action = context.params.action;
   try {
     if (service.docker_container_id && service.infra_node_id) return await handleDockerGet(service, action, url, m);
-    if (service.panel_type === 'game') return await handleGameGet(service, action, url, m);
+    if (service.pterodactyl_identifier || service.panel_type === 'game') return await handleGameGet(service, action, url, m);
     if (service.panel_type === 'vps') return await handleVpsGet(service, action, url, m);
     return await handleWebGet(service, action, url, m);
   } catch (error) {
@@ -631,7 +755,7 @@ export const POST: APIRoute = async (context) => {
   const action = context.params.action;
   try {
     if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
-    if (service.panel_type === 'game') return await handleGamePost(service, action, context.request, m);
+    if (service.pterodactyl_identifier || service.panel_type === 'game') return await handleGamePost(service, action, context.request, m);
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m);
     return await handleWebPost(service, action, context.request, m);
   } catch (error) {

@@ -2,6 +2,7 @@
 import { hasStaffPermission } from '../../../server/accounts';
 import PanelDashboard from '../../components/PanelDashboard.astro';
 import { getMessages, resolveLang } from '../../lib/i18n';
+import { isVpsEnabled } from '../../lib/features';
 import { getProxmoxVmStatus, proxmoxConfigured, type ProxmoxVmStatus } from '../../../server/proxmox';
 import { listAdminServices, listCustomerServices } from '../../../server/shop';
 
@@ -12,13 +13,15 @@ if (!account) return Astro.redirect('/login/', 303);
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const pd = getMessages(lang).panel.dashboard;
+const vpsEnabled = isVpsEnabled();
 
-const vpsServices = (account.role === 'admin' && hasStaffPermission(account.id, 2)) ? listAdminServices() : listCustomerServices(account.id);
-const isProxmoxConfigured = proxmoxConfigured();
+const rawServices = (account.role === 'admin' && hasStaffPermission(account.id, 2)) ? listAdminServices() : listCustomerServices(account.id);
+const panelServices = vpsEnabled ? rawServices : rawServices.filter((srv) => srv.panel_type !== 'vps');
+const isProxmoxConfigured = vpsEnabled && proxmoxConfigured();
 const liveStatuses: Record<string, ProxmoxVmStatus> = {};
 
 if (isProxmoxConfigured) {
-  const candidates = vpsServices.filter((srv) => srv.status === 'active' && srv.proxmox_node && srv.proxmox_vmid);
+  const candidates = panelServices.filter((srv) => srv.status === 'active' && srv.proxmox_node && srv.proxmox_vmid);
   const results = await Promise.allSettled(
     candidates.map(async (srv) => {
       const vmStatus = await getProxmoxVmStatus(srv.proxmox_node!, srv.proxmox_vmid!);
@@ -39,11 +42,11 @@ if (isProxmoxConfigured) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
-  <title>{pd.pageTitle}</title>
+  <title>{vpsEnabled ? pd.pageTitle : (lang === 'en' ? 'Hosting Panel — Micahost' : 'Quản lý Hosting — Micahost')}</title>
 </head>
 <body class="workspace-body">
   <PanelDashboard
-    services={vpsServices}
+    services={panelServices}
     accountEmail={account.email}
     accountRole={account.role}
     proxmoxConfigured={isProxmoxConfigured}

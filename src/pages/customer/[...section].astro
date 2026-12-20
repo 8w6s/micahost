@@ -1,13 +1,14 @@
 ---
 import Workspace from '../../components/Workspace.astro';
 import { changePassword, createSupportTicket, dashboard, getSupportTicket, listAccountSessions, listLoginHistory, listSupportReplies, listSupportTickets, replyToSupportTicket, revokeOtherAccountSessions, revokeSingleAccountSession, updateAccountSelfProfile, type LoginHistoryRow } from '../../../server/accounts';
-import { addServiceDomain, cancelUnpaidOrder, createCustomOrder, createManualRenewalInvoice, createOrder, createPaymentQr, isCatalogProductOrderable, createPlanUpgradeInvoice, createWalletTopupInvoice, deleteCustomerSshKey, deleteServiceDomain, getCustomerInvoice, getCustomerSpendingSeries, getPaymentSettings, listAccountWalletTransactions, listCatalogProducts, listCustomerInvoices, listCustomerOrders, listCustomerRecentActivity, listCustomerServices, listCustomerSshKeys, listEligibleUpgradePlans, listInvoicePaymentAttempts, listServiceDomains, payInvoiceWithBalance, paymentMemo, requestVpsOsReinstall, saveCustomerSshKey, setServiceAutoRenewal, submitGatewayPaymentReference, submitPaymentReference, type CustomPlanKind } from '../../../server/shop';
+import { addServiceDomain, cancelUnpaidOrder, createCustomOrder, createManualRenewalInvoice, createOrder, createPaymentQr, isCatalogProductOrderable, createPlanUpgradeInvoice, createWalletTopupInvoice, deleteCustomerSshKey, deleteServiceDomain, getCustomerInvoice, getCustomerSpendingSeries, getPaymentSettings, listAccountWalletTransactions, listCatalogProducts, listCustomerInvoices, listCustomerOrders, listCustomerRecentActivity, listCustomerServiceEvents, listCustomerServices, listCustomerSshKeys, listEligibleUpgradePlans, listInvoicePaymentAttempts, listServiceDomains, payInvoiceWithBalance, paymentMemo, requestVpsOsReinstall, saveCustomerSshKey, setServiceAutoRenewal, submitGatewayPaymentReference, submitPaymentReference, updateServiceDisplayName, type CustomPlanKind } from '../../../server/shop';
 import { CRYPTO_COINS, SUPPORTED_FIATS, buildCryptoQuote, computePaypalQuote, createSepayBankQr, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, sepayPaymentCode, type FiatCode } from '../../../server/payments';
 import { isCryptoDirectPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../../server/payment-readiness';
 import { currentSessionToken } from '../../lib/session';
 import { emailCustomer } from '../../../server/notifications';
 import { emailSupportTeam } from '../../../server/support-notifications';
 import { resolveLang } from '../../lib/i18n';
+import { isVpsEnabled } from '../../lib/features';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -31,10 +32,10 @@ const section = (() => {
   ]);
   return [names.get(first) ?? first, ...rest].join('/');
 })();
-const serviceMatch = /^dich-vu\/([0-9a-f-]{36})$/i.exec(section);
+const serviceMatch = /^dich-vu\/([a-z0-9-]+)$/i.exec(section);
 const detailMatch = /^ho-tro\/(\d+)$/.exec(section);
 const invoiceMatch = /^hoa-don\/([0-9a-f-]{36})$/i.exec(section);
-if (!['', 'dich-vu', 'ten-mien', 'mua-server', 'hoa-don', 'vi-tien', 'don-hang', 'ho-tro', 'ho-tro-moi', 'tai-khoan'].includes(section) && !serviceMatch && !detailMatch && !invoiceMatch) return new Response(isEn ? 'Page not found.' : 'Không tìm thấy trang.', { status: 404 });
+if (!['', 'dich-vu', 'ten-mien', 'mua-server', 'hoa-don', 'vi-tien', 'don-hang', 'ho-tro', 'ho-tro-moi', 'tai-khoan'].includes(section) && !serviceMatch && !detailMatch && !invoiceMatch) return new Response(isEn ? 'Page not found.' : 'Không tìm thấy trang.', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 if (section === 'ten-mien' && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? '');
@@ -93,10 +94,41 @@ if (serviceMatch && Astro.request.method === 'POST') {
       await requestVpsOsReinstall(serviceMatch[1], account.id, targetOs, sshKey);
       return Astro.redirect(`/customer/services/${serviceMatch[1]}/?saved=reinstall`, 303);
     }
+    if (intent === 'display-name') {
+      updateServiceDisplayName(serviceMatch[1], account.id, String(form.get('display_name') ?? ''));
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=settings&saved=display-name`, 303);
+    }
+    if (intent === 'add-domain') {
+      addServiceDomain({
+        accountId: account.id,
+        serviceId: serviceMatch[1],
+        domain: String(form.get('domain') ?? ''),
+        targetPort: Number(form.get('target_port') ?? 80),
+      });
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&saved=domain-added`, 303);
+    }
+    if (intent === 'delete-domain') {
+      deleteServiceDomain({
+        id: String(form.get('id') ?? ''),
+        accountId: account.id,
+        isAdmin: false,
+      });
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&saved=domain-deleted`, 303);
+    }
     setServiceAutoRenewal(serviceMatch[1], account.id, String(form.get('auto_renew')) === '1');
-    return Astro.redirect(`/customer/services/${serviceMatch[1]}/?renew=updated`, 303);
+    const targetReturnTab = String(form.get('return_tab') ?? '').trim();
+    const renewQs = targetReturnTab && ['overview', 'domains', 'billing', 'settings', 'activity'].includes(targetReturnTab)
+      ? `?tab=${targetReturnTab}&renew=updated`
+      : '?renew=updated';
+    return Astro.redirect(`/customer/services/${serviceMatch[1]}/${renewQs}`, 303);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
+    if (intent === 'display-name') {
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=settings&error=display-name&detail=${encodeURIComponent(message || (isEn ? 'Invalid display name.' : 'Tên hiển thị chưa hợp lệ.'))}`, 303);
+    }
+    if (intent === 'add-domain' || intent === 'delete-domain') {
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&error=domain&detail=${encodeURIComponent(message || (isEn ? 'Could not update domain.' : 'Không thể cập nhật tên miền.'))}`, 303);
+    }
     if (intent === 'reinstall-os') {
       return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=reinstall&detail=${encodeURIComponent(message || (isEn ? 'Could not reinstall OS.' : 'Không thể cài lại hệ điều hành.'))}`, 303);
     }
@@ -156,7 +188,7 @@ if (section === 'mua-server' && Astro.request.method === 'POST') {
         saveCustomerSshKey(account.id, String(form.get('ssh_key_label') ?? ''), sshPublicKey);
       } catch {}
     }
-    if (payWithWallet) {
+    if (payWithWallet && order.amount > 0) {
       try {
         const walletPayment = payInvoiceWithBalance(order.invoiceId, account.id);
         return Astro.redirect(`/customer/invoices/${order.invoiceId}/${walletPayment.alreadyPaid ? '' : '?paid_balance=1'}`, 303);
@@ -171,7 +203,13 @@ if (section === 'mua-server' && Astro.request.method === 'POST') {
         return Astro.redirect(`/customer/invoices/${order.invoiceId}/?error=payment`, 303);
       }
     }
-    if (order.created) void emailCustomer(account.id, `Đã tạo hóa đơn ${order.number}`, `Đơn hàng của bạn đã được tạo. Tổng tiền: ${new Intl.NumberFormat('vi-VN').format(order.amount)} ₫. Hóa đơn cần được thanh toán trước hạn hiển thị trên trang chi tiết.`, `/customer/invoices/${order.invoiceId}/`);
+    if (order.created) {
+      const subject = order.amount <= 0 ? `Đơn hàng miễn phí ${order.number} đã xác nhận` : `Đã tạo hóa đơn ${order.number}`;
+      const body = order.amount <= 0
+        ? `Đơn hàng ${order.number} (0 ₫) đã được xác nhận tự động và chuyển sang chờ cấp phát dịch vụ.`
+        : `Đơn hàng của bạn đã được tạo. Tổng tiền: ${new Intl.NumberFormat('vi-VN').format(order.amount)} ₫. Hóa đơn cần được thanh toán trước hạn hiển thị trên trang chi tiết.`;
+      void emailCustomer(account.id, subject, body, `/customer/invoices/${order.invoiceId}/`);
+    }
     return Astro.redirect(`/customer/invoices/${order.invoiceId}/`, 303);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
@@ -312,8 +350,9 @@ const ticketCreated = Astro.url.searchParams.has('created');
 const ticketError = Astro.url.searchParams.has('error');
 const replies = ticket ? listSupportReplies(ticket.id) : [];
 const replyError = ticketError ? (isEn ? 'Unable to send reply. The ticket may be closed or the message is invalid.' : 'Phản hồi chưa được gửi. Ticket có thể đã đóng hoặc nội dung chưa đúng.') : '';
+const vpsEnabled = isVpsEnabled();
 const allProducts = listCatalogProducts(true);
-const products = allProducts.filter(isCatalogProductOrderable);
+const products = allProducts.filter((item) => isCatalogProductOrderable(item) && (vpsEnabled || item.panel_type !== 'vps'));
 const gameUnavailable = allProducts.some((item) => item.panel_type === 'game') && !products.some((item) => item.panel_type === 'game');
 const customerInvoices = listCustomerInvoices(account.id);
 const paymentAttempts = invoice ? listInvoicePaymentAttempts(invoice.id, account.id) : [];
@@ -382,6 +421,7 @@ const walletError = section === 'vi-tien' ? (Astro.url.searchParams.get('error')
 const paidBalance = Astro.url.searchParams.has('paid_balance');
 const serviceErrorDetail = Astro.url.searchParams.get('detail') ?? '';
 const savedState = Astro.url.searchParams.get('saved') ?? '';
-const serviceDomains = section === 'ten-mien' ? listServiceDomains(account.id) : [];
+const serviceDomains = section === 'ten-mien' || (service && service.panel_type === 'web') ? listServiceDomains(account.id) : [];
+const serviceEvents = service && service.panel_type === 'web' ? listCustomerServiceEvents(service.id, account.id) : [];
 ---
-<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} />
+<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} serviceEvents={serviceEvents} />

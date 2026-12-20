@@ -58,7 +58,6 @@ const allocationAddress = Number.isInteger(allocationPort) && allocationPort > 0
   : formattedAllocationHost;
 const gameAddress = connectHost ? allocationAddress : service?.ip_address || service?.hostname || '';
 const limits = record(serverAttrs.limits);
-const percent = (value: number, max: number) => max > 0 ? Math.min(100, Math.round(value / max * 100)) : 0;
 const formatBytes = (value: unknown) => {
   const bytes = value === null || value === '' ? Number.NaN : Number(value);
   return formatByteSize(bytes, lang === 'en' ? 'en-US' : 'vi-VN') ?? '—';
@@ -79,17 +78,16 @@ const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connec
 
 const groups = [
   { label: g.grpManage, items: [
-    { id: 'overview', label: g.tabOverview, icon: 'dashboard' as const },
-    { id: 'console', label: g.tabConsole, icon: 'console' as const },
+    { id: 'overview', label: g.tabConsole, icon: 'console' as const },
     { id: 'files', label: g.tabFiles, icon: 'folder' as const },
     { id: 'databases', label: g.tabDatabases, icon: 'database' as const },
-    { id: 'backups', label: g.tabBackups, icon: 'backup' as const },
-  ] },
-  { label: g.grpConfig, items: [
     { id: 'schedules', label: g.tabSchedules, icon: 'calendar' as const },
     { id: 'users', label: g.tabUsers, icon: 'user' as const },
+    { id: 'backups', label: g.tabBackups, icon: 'backup' as const },
+    { id: 'network', label: lang === 'en' ? 'Network' : 'Mạng', icon: 'network' as const },
     { id: 'startup', label: g.tabStartup, icon: 'play' as const },
-    { id: 'sftp', label: g.tabSftp, icon: 'terminal' as const },
+    { id: 'settings', label: lang === 'en' ? 'Settings' : 'Cài đặt', icon: 'settings' as const },
+    { id: 'activity', label: lang === 'en' ? 'Activity' : 'Hoạt động', icon: 'activity' as const },
   ] },
 ];
 const tabHref = (value: string) => `${preview ? '/panel/demo/' : `/panel/${serverId}/`}${value === 'overview' ? '' : `?tab=${value}`}`;
@@ -123,30 +121,29 @@ const expiresLabel = expiresTimestamp > 0
     group: group.label,
     active: tab === item.id,
   })))}
+  serverList={services.map((item) => ({
+    id: item.id,
+    name: item.display_name || item.product_name,
+    href: preview ? '/panel/demo/' : `/panel/${item.id}/${tab === 'overview' ? '' : `?tab=${tab}`}`,
+    active: item.id === serverId,
+  }))}
   backHref={preview ? '/services/#game-server' : isAdmin ? '/admin/services/' : '/customer/services/'}
-  backLabel={g.footerServices}
+  backLabel={isAdmin ? g.footerServices : (lang === 'en' ? 'Billing & Settings' : 'Cài đặt & Hóa đơn')}
   serverMeta={{
     name: title,
     ip: service?.ip_address || undefined,
     subtitle: service?.location || g.bcGame,
-    badge: preview ? 'Demo' : active ? 'Active' : undefined,
-    tone: active ? 'ok' : 'warn',
+    badge: preview ? 'Demo' : connected ? (liveState === 'running' ? 'Online' : 'Offline') : undefined,
+    tone: connected && liveState === 'running' ? 'ok' : 'warn',
   }}
 >
-<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-write-blocked={serverInstalling ? g.writeBlockedInstalling : serverInstallFailed ? g.writeBlockedFailed : !active ? g.writeBlockedInactive : ''} data-installation={serverInstalling ? 'installing' : serverInstallFailed ? 'failed' : 'ready'} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-game-i18n={JSON.stringify(g)}>
+<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-write-blocked={serverInstalling ? g.writeBlockedInstalling : serverInstallFailed ? g.writeBlockedFailed : !active ? g.writeBlockedInactive : ''} data-installation={serverInstalling ? 'installing' : serverInstallFailed ? 'failed' : 'ready'} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-cpu-max={Number(limits.cpu) || 100} data-memory-max={Number(limits.memory) > 0 ? Number(limits.memory) * 1024 * 1024 : 0} data-docker-image={String(serverAttrs.docker_image ?? '')} data-game-i18n={JSON.stringify(g)}>
   <div class="game-panel-main" style="padding:0;">
     <div class="game-panel-wrap" style="padding:0;max-width:none;">
-      {!preview && services.length > 1 && (
-        <div style="display:flex;justify-content:flex-end;margin-bottom:12px;">
-          <select data-server-switch aria-label={g.switchAria} style="min-width:200px;">
-            {services.map((item) => <option value={item.id} selected={item.id === serverId}>{item.display_name || item.product_name}</option>)}
-          </select>
-        </div>
-      )}
       <header class="game-panel-header zy-panel-header">
         <div class="game-panel-title-row">
           <div class="zy-header-left">
-            <span class="zy-header-icon" aria-hidden="true"><Icon name="server" size={20} /></span>
+            <span class="zy-header-icon" aria-hidden="true"><Icon name="server" size={18} /></span>
             <div class="zy-header-title-wrap">
               <div class="zy-header-name-row">
                 <h1>{title}</h1>
@@ -158,12 +155,18 @@ const expiresLabel = expiresTimestamp > 0
               <p class="zy-header-sub">{service?.product_name || g.subtitleDefault} · {service?.location || 'Pterodactyl'}</p>
             </div>
           </div>
-          <div class="game-panel-power-actions">
-            <button class="game-power-button start" type="button" data-power="start" disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> {g.powerStart}</button>
-            <button class="game-power-button" type="button" data-power="restart" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> {g.powerRestart}</button>
-            <button class="game-power-button stop" type="button" data-power="stop" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> {g.powerStop}</button>
-          </div>
+          {(tab === 'overview' || tab === 'console') && (
+            <div class="game-panel-power-actions">
+              <button class="game-power-button start" type="button" data-power="start" disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> Start</button>
+              <button class="game-power-button" type="button" data-power="restart" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> Restart</button>
+              <button class="game-power-button stop" type="button" data-power="stop" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> Stop</button>
+              <button class="game-power-button stop gp-kill-btn" type="button" data-power="kill" title={lang === 'en' ? 'Force kill' : 'Ép dừng (Kill)'} aria-label="Kill" disabled={preview || !connected || !operable || (liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping')}>Kill</button>
+            </div>
+          )}
         </div>
+      </header>
+
+      <div class="gp-notice-stack">
         {!preview && service && !service.pterodactyl_identifier && <Notice tone="warning" title={g.noticeUnlinkedTitle}>{g.noticeUnlinkedDesc}</Notice>}
         {!preview && service?.pterodactyl_identifier && !hasConfig && <Notice tone="warning" title={g.noticeMissingCfgTitle}>{g.noticeMissingCfgDesc}</Notice>}
         {connectionError && <Notice tone="danger" title={g.noticeSyncErrTitle}>{connectionError}</Notice>}
@@ -171,115 +174,158 @@ const expiresLabel = expiresTimestamp > 0
         {serverInstallFailed && <Notice tone="danger" title={g.noticeInstallFailedTitle}>{g.noticeInstallFailedDesc}</Notice>}
         {!operable && !serverInstalling && !serverInstallFailed && service && <Notice tone="warning" title={service.status === 'active' ? g.noticeExpiredTitle : g.noticeNotOperableTitle}>{service.status === 'active' ? g.noticeExpiredDesc : `${g.noticeNotOperablePrefix} ${serviceLabel}.`}</Notice>}
         <p class="game-panel-feedback" role="status" data-feedback hidden></p>
-      </header>
+      </div>
 
       {tab === 'overview' && <>
-        <section class="game-panel-card zy-terminal-card">
-          <div class="game-console-screen zy-terminal-screen" data-console-output aria-live="polite">
-            {preview ? (
-              <>
-                <div class="game-demo-log-line"><span class="zy-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
-                <div class="game-demo-log-line"><span>[23:05:11 INFO]:</span> Starting server version 1.21.4 (Paper) · {service?.location || 'Singapore · SG-1'}</div>
-                <div class="game-demo-log-line"><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</div>
-              </>
-            ) : (
-              <p class="game-console-placeholder">{connected ? g.ovConsoleWait : g.ovConsoleNoApi}</p>
-            )}
-          </div>
-          <form class="zy-terminal-cmd" data-console-command>
-            <span class="zy-cmd-prefix" aria-hidden="true">&gt;</span>
-            <input id="game-command" name="command" maxlength="500" autocomplete="off" placeholder={lang === 'en' ? 'Type a command...' : 'Nhập một command...'} disabled={preview || !connected} aria-label={g.conSendBtn} />
-            <button class="zy-cmd-send" type="submit" disabled={preview || !connected} aria-label={g.conSendBtn}><Icon name="arrow-right" size={16} /></button>
-          </form>
-        </section>
+        <div class="gp-workspace-grid">
+          <section class="game-panel-card zy-terminal-card">
+            <div class="game-console-screen zy-terminal-screen" data-console-output aria-live="polite">
+              {preview ? (
+                <>
+                  <div class="game-demo-log-line"><span class="zy-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
+                  <div class="game-demo-log-line"><span>[23:05:11 INFO]:</span> Starting runtime · {service?.location || 'Singapore · SG-1'}</div>
+                  <div class="game-demo-log-line"><span>[23:05:14 INFO]:</span> Ready. Type &quot;help&quot; for commands.</div>
+                </>
+              ) : (
+                <p class="game-console-placeholder">{connected ? g.ovConsoleWait : g.ovConsoleNoApi}</p>
+              )}
+            </div>
+            <form class="zy-terminal-cmd" data-console-command>
+              <span class="zy-cmd-prefix" aria-hidden="true">&gt;</span>
+              <input id="game-command" name="command" maxlength="500" autocomplete="off" placeholder={lang === 'en' ? 'Type a command...' : 'Nhập một command...'} disabled={preview || !connected} aria-label={g.conSendBtn} />
+              <button class="zy-cmd-send" type="submit" disabled={preview || !connected} aria-label={g.conSendBtn}><Icon name="arrow-right" size={15} /></button>
+            </form>
+          </section>
 
-        <section class="zy-stat-grid" aria-label={g.metricsAria} data-live-metrics>
-          <article class="zy-stat-card">
-            <span class="zy-stat-icon is-blue" aria-hidden="true"><Icon name="globe" size={18} /></span>
-            <div class="zy-stat-body">
-              <div class="zy-stat-label-row">
-                <span>{g.infoAddress}</span>
-                {hasRevealableAddress && (
-                  <div class="zy-ip-actions">
-                    <button type="button" class="zy-mini-btn" data-toggle-ip aria-label={lang === 'en' ? 'Show or hide address' : 'Hiện hoặc ẩn địa chỉ'} aria-pressed="false" title={lang === 'en' ? 'Show/Hide' : 'Hiện/Ẩn'}>
-                      <span data-eye-open><Icon name="eye" size={14} /></span>
-                      <span data-eye-closed hidden><Icon name="eye-off" size={14} /></span>
-                    </button>
-                    <button type="button" class="zy-mini-btn" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy} title={g.copyBtn}>
-                      <Icon name="copy" size={14} />
-                      <span class="visually-hidden" data-copy-label>{g.copyBtn}</span>
-                    </button>
-                  </div>
-                )}
+          <aside class="zy-stat-stack" aria-label={g.metricsAria} data-live-metrics>
+            <article class="zy-stat-card">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
+              <div class="zy-stat-body">
+                <div class="zy-stat-label-row">
+                  <span>{g.infoAddress}</span>
+                  {hasRevealableAddress && (
+                    <div class="zy-ip-actions">
+                      <button type="button" class="zy-mini-btn" data-toggle-ip aria-label={lang === 'en' ? 'Show or hide address' : 'Hiện hoặc ẩn địa chỉ'} aria-pressed="false" title={lang === 'en' ? 'Show/Hide' : 'Hiện/Ẩn'}>
+                        <span data-eye-open><Icon name="eye" size={13} /></span>
+                        <span data-eye-closed hidden><Icon name="eye-off" size={13} /></span>
+                      </button>
+                      <button type="button" class="zy-mini-btn" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy} title={g.copyBtn}>
+                        <Icon name="copy" size={13} />
+                        <span class="visually-hidden" data-copy-label>{g.copyBtn}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <strong class="zy-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress ? '••••••••••••••' : g.infoUnassigned}</strong>
               </div>
-              <strong class="zy-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress ? '••••••••••••••••' : g.infoUnassigned}</strong>
+            </article>
+
+            <article class="zy-stat-card">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="calendar" size={16} /></span>
+              <div class="zy-stat-body">
+                <span class="zy-stat-label">{lang === 'en' ? 'Expires' : 'Hết hạn'}</span>
+                <strong class="zy-stat-val">{expiresLabel}</strong>
+              </div>
+            </article>
+
+            <article class="zy-stat-card">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
+              <div class="zy-stat-body">
+                <span class="zy-stat-label">Uptime</span>
+                <strong class="zy-stat-val" data-metric-slot="status">{runtimeLabel}</strong>
+              </div>
+            </article>
+
+            <article class="zy-stat-card">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="cpu" size={16} /></span>
+              <div class="zy-stat-body">
+                <span class="zy-stat-label">{g.metricCpu}</span>
+                <strong class="zy-stat-val" data-metric-slot="cpu">{connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : `— / ${service?.cpu || '1 vCPU'}`}</strong>
+              </div>
+            </article>
+
+            <article class="zy-stat-card">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="ram" size={16} /></span>
+              <div class="zy-stat-body">
+                <span class="zy-stat-label">{g.metricMemory}</span>
+                <strong class="zy-stat-val" data-metric-slot="memory">{connected ? bytesUsed(memory, memoryMax) : `— / ${service?.ram || '2 GB'}`}</strong>
+              </div>
+            </article>
+
+            <article class="zy-stat-card">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="disk" size={16} /></span>
+              <div class="zy-stat-body">
+                <span class="zy-stat-label">{g.metricDisk}</span>
+                <strong class="zy-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `0 Bytes / ${service?.disk || '20 GB'}`}</strong>
+              </div>
+            </article>
+
+            <article class="zy-stat-card">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="network" size={16} /></span>
+              <div class="zy-stat-body">
+                <span class="zy-stat-label">{lang === 'en' ? 'Network' : 'Mạng'}</span>
+                <strong class="zy-stat-val" data-metric-slot="network">{connected ? `${formatBytes(usage.network_rx_bytes)} / ${formatBytes(usage.network_tx_bytes)}` : '—'}</strong>
+              </div>
+            </article>
+          </aside>
+        </div>
+
+        <section class="gp-chart-grid" aria-label={lang === 'en' ? 'Resource charts' : 'Biểu đồ tài nguyên'}>
+          <article class="gp-chart-card">
+            <div class="gp-chart-head">
+              <span class="gp-chart-title"><Icon name="cpu" size={14} /> CPU</span>
+              <span class="gp-chart-meta" data-chart-meta="cpu">{preview ? 'Avg 28% · Peak 46%' : `Avg ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'} · Peak ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'}`}</span>
+            </div>
+            <strong class="gp-chart-val" data-chart-val="cpu">{preview ? '34%' : connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'} <span>/ {service?.cpu || '1 vCPU'}</span></strong>
+            <div class="gp-chart-plot" aria-hidden="true">
+              <span class="gp-chart-tick" data-chart-tick="cpu">{preview ? '100%' : service?.cpu || '100%'}</span>
+              <span class="gp-chart-line"></span>
+              <span class="gp-chart-line is-mid"></span>
+              <span class="gp-chart-line is-base"></span>
+              <svg class="gp-chart-svg" viewBox="0 0 240 48" preserveAspectRatio="none">
+                <path class="gp-chart-area-path" data-chart-area="cpu" d={preview ? 'M0,48 L0,36 L24,33 L48,38 L72,26 L96,29 L120,21 L144,24 L168,18 L192,27 L216,22 L240,29 L240,48 Z' : ''} />
+                <path class="gp-chart-line-path" data-chart-line="cpu" d={preview ? 'M0,36 L24,33 L48,38 L72,26 L96,29 L120,21 L144,24 L168,18 L192,27 L216,22 L240,29' : ''} />
+              </svg>
             </div>
           </article>
 
-          <article class="zy-stat-card">
-            <span class="zy-stat-icon is-slate" aria-hidden="true"><Icon name="calendar" size={18} /></span>
-            <div class="zy-stat-body">
-              <span class="zy-stat-label">{lang === 'en' ? 'Expires' : 'Hết hạn'}</span>
-              <strong class="zy-stat-val">{expiresLabel}</strong>
+          <article class="gp-chart-card">
+            <div class="gp-chart-head">
+              <span class="gp-chart-title"><Icon name="ram" size={14} /> RAM</span>
+              <span class="gp-chart-meta" data-chart-meta="ram">{preview ? 'Avg 1.4 GB · Peak 1.6 GB' : `Avg ${connected ? formatBytes(memory) : '0 MB'} · Peak ${connected ? formatBytes(memory) : '0 MB'}`}</span>
+            </div>
+            <strong class="gp-chart-val" data-chart-val="ram">{preview ? '1.48 GB' : connected ? formatBytes(memory) : '—'} <span>/ {service?.ram || '2 GB'}</span></strong>
+            <div class="gp-chart-plot" aria-hidden="true">
+              <span class="gp-chart-tick" data-chart-tick="ram">{service?.ram || '2 GB'}</span>
+              <span class="gp-chart-line"></span>
+              <span class="gp-chart-line is-mid"></span>
+              <span class="gp-chart-line is-base"></span>
+              <svg class="gp-chart-svg" viewBox="0 0 240 48" preserveAspectRatio="none">
+                <path class="gp-chart-area-path" data-chart-area="ram" d={preview ? 'M0,48 L0,20 L24,19 L48,20 L72,18 L96,17 L120,18 L144,16 L168,17 L192,16 L216,17 L240,16 L240,48 Z' : ''} />
+                <path class="gp-chart-line-path" data-chart-line="ram" d={preview ? 'M0,20 L24,19 L48,20 L72,18 L96,17 L120,18 L144,16 L168,17 L192,16 L216,17 L240,16' : ''} />
+              </svg>
             </div>
           </article>
 
-          <article class="zy-stat-card">
-            <span class="zy-stat-icon is-indigo" aria-hidden="true"><Icon name="clock" size={18} /></span>
-            <div class="zy-stat-body">
-              <span class="zy-stat-label">{g.metricStatus}</span>
-              <strong class="zy-stat-val" data-metric-slot="status">{runtimeLabel}</strong>
+          <article class="gp-chart-card">
+            <div class="gp-chart-head">
+              <span class="gp-chart-title"><Icon name="network" size={14} /> {lang === 'en' ? 'Network' : 'Mạng'}</span>
+              <span class="gp-chart-meta" data-chart-meta="net">{preview ? '↙ 18.4 KB/s · ↗ 9.2 KB/s' : `↙ ${connected ? formatBytes(usage.network_rx_bytes) : '0 B'} · ↗ ${connected ? formatBytes(usage.network_tx_bytes) : '0 B'}`}</span>
             </div>
-          </article>
-
-          <article class="zy-stat-card">
-            <span class="zy-stat-icon is-purple" aria-hidden="true"><Icon name="cpu" size={18} /></span>
-            <div class="zy-stat-body">
-              <span class="zy-stat-label">{g.metricCpu}</span>
-              <strong class="zy-stat-val" data-metric-slot="cpu">{connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : `— / ${service?.cpu || '2 vCPU'}`}</strong>
-            </div>
-          </article>
-
-          <article class="zy-stat-card">
-            <span class="zy-stat-icon is-violet" aria-hidden="true"><Icon name="ram" size={18} /></span>
-            <div class="zy-stat-body">
-              <span class="zy-stat-label">{g.metricMemory}</span>
-              <strong class="zy-stat-val" data-metric-slot="memory">{connected ? bytesUsed(memory, memoryMax) : `— / ${service?.ram || '2 GB'}`}</strong>
-            </div>
-          </article>
-
-          <article class="zy-stat-card">
-            <span class="zy-stat-icon is-emerald" aria-hidden="true"><Icon name="disk" size={18} /></span>
-            <div class="zy-stat-body">
-              <span class="zy-stat-label">{g.metricDisk}</span>
-              <strong class="zy-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `0 Bytes / ${service?.disk || '30 GB'}`}</strong>
+            <strong class="gp-chart-val" data-chart-val="net">{preview ? '27.6 KB/s' : connected ? `${formatBytes(usage.network_rx_bytes)} / ${formatBytes(usage.network_tx_bytes)}` : '—'}</strong>
+            <div class="gp-chart-plot" aria-hidden="true">
+              <span class="gp-chart-tick" data-chart-tick="net">{preview ? '40 KB/s' : '—'}</span>
+              <span class="gp-chart-line"></span>
+              <span class="gp-chart-line is-mid"></span>
+              <span class="gp-chart-line is-base"></span>
+              <svg class="gp-chart-svg" viewBox="0 0 240 48" preserveAspectRatio="none">
+                <path class="gp-chart-area-path" data-chart-area="net" d={preview ? 'M0,48 L0,39 L24,35 L48,37 L72,29 L96,34 L120,25 L144,32 L168,28 L192,35 L216,30 L240,33 L240,48 Z' : ''} />
+                <path class="gp-chart-line-path" data-chart-line="net" d={preview ? 'M0,39 L24,35 L48,37 L72,29 L96,34 L120,25 L144,32 L168,28 L192,35 L216,30 L240,33' : ''} />
+                <path class="gp-chart-line-tx" data-chart-line="net-tx" d={preview ? 'M0,44 L24,42 L48,43 L72,38 L96,40 L120,37 L144,39 L168,38 L192,41 L216,39 L240,40' : ''} />
+              </svg>
             </div>
           </article>
         </section>
-
-        <div class="game-overview-grid">
-          <div class="game-overview-col">
-            <section class="game-panel-card game-shortcuts">
-              <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.ovShortcutsEyebrow}</span><h2>{g.ovShortcutsTitle}</h2></div></div>
-              <a href={tabHref('files')}><span><Icon name="folder" /></span><strong>{g.scFilesTitle}</strong><small>{g.scFilesDesc}</small><Icon name="arrow-right" /></a>
-              <a href={tabHref('backups')}><span><Icon name="backup" /></span><strong>{g.scBackupsTitle}</strong><small>{g.scBackupsDesc}</small><Icon name="arrow-right" /></a>
-              <a href={tabHref('startup')}><span><Icon name="play" /></span><strong>{g.scStartupTitle}</strong><small>{g.scStartupDesc}</small><Icon name="arrow-right" /></a>
-            </section>
-          </div>
-          <div class="game-overview-col">
-            <section class="game-panel-card game-server-info">
-              <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.ovInfoEyebrow}</span><h2>{g.ovInfoTitle}</h2></div></div>
-              <dl><div><dt>{g.infoGame}</dt><dd>{service?.product_name || g.infoUnconfigured}</dd></div><div><dt>CPU</dt><dd>{service?.cpu || '—'}</dd></div><div><dt>RAM</dt><dd>{service?.ram || '—'}</dd></div><div><dt>{g.infoStorage}</dt><dd>{service?.disk || '—'}</dd></div><div><dt>{g.infoPteroNode}</dt><dd>{preview ? g.infoSampleNode : connected ? (serverAttrs.node ?? serverAttrs.node_name ?? g.infoLinked) : g.infoDisconnected}</dd></div></dl>
-              {hasProviderUrl && <a class="game-provider-link" href={externalPanelUrl} target="_blank" rel="noreferrer">{g.openExternalPanel} <Icon name="arrow-right" /></a>}
-            </section>
-            <section class="game-panel-card game-usage-breakdown" aria-label={g.ovUsageAria}>
-              <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.ovUsageEyebrow}</span><h2>{g.ovUsageTitle}</h2></div><small>{preview ? g.detailSample : connected ? g.ovUsageLivePtero : g.ovUsageNoLive}</small></div>
-              <div class="game-usage-row" data-usage-row="cpu"><div><span>CPU</span><strong>{connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'}</strong></div><div class="game-usage-track"><span style={`--usage:${connected && Number.isFinite(cpu) ? Math.min(100, cpu) : 0}%`}></span></div></div>
-              <div class="game-usage-row" data-usage-row="memory"><div><span>{g.metricMemory}</span><strong>{connected ? bytesUsed(memory, memoryMax) : '—'}</strong></div><div class="game-usage-track"><span style={`--usage:${connected ? percent(memory, memoryMax) : 0}%`}></span></div></div>
-              <div class="game-usage-row" data-usage-row="disk"><div><span>{g.metricDisk}</span><strong>{connected ? bytesUsed(disk, diskMax) : '—'}</strong></div><div class="game-usage-track"><span style={`--usage:${connected ? percent(disk, diskMax) : 0}%`}></span></div></div>
-            </section>
-          </div>
-        </div>
       </>}
 
       {tab === 'console' && <section class="game-panel-card game-tab-card">
@@ -315,11 +361,18 @@ const expiresLabel = expiresTimestamp > 0
             <input type="search" placeholder={g.fileSearchPlaceholder} aria-label={g.fileSearchPlaceholder} data-file-search data-demo-interactive="true" disabled={!preview && !connected} />
           </div>
           <div class="game-file-actions">
+            <button class="game-power-button" type="button" data-file-pull-toggle disabled={preview || !connected}>{lang === 'en' ? 'Pull URL' : 'Kéo URL'}</button>
             <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}>{g.newFolderBtn}</button>
             <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}>{g.uploadBtn}</button>
             <input type="file" data-file-upload multiple hidden disabled={preview || !connected} />
           </div>
         </div>
+        <form class="gp-pull-form" data-file-pull-form hidden>
+          <label>{lang === 'en' ? 'Source URL (HTTP/HTTPS)' : 'URL tệp nguồn (HTTP/HTTPS)'}<input name="url" type="url" maxlength="2048" placeholder="https://example.com/archive.tar.gz" required disabled={preview || !connected} /></label>
+          <label>{lang === 'en' ? 'File name (optional)' : 'Tên tệp (tùy chọn)'}<input name="filename" type="text" maxlength="255" placeholder="auto" disabled={preview || !connected} /></label>
+          <button class="game-power-button start" type="submit" disabled={preview || !connected}>{lang === 'en' ? 'Pull' : 'Tải vào thư mục'}</button>
+          <button class="game-power-button" type="button" data-file-pull-cancel disabled={preview || !connected}>{g.cancelBtn}</button>
+        </form>
         {preview ? <details class="game-upload-sample" open>
           <summary><span>{g.uploadSampleTitle}</span><span>{g.uploadSampleBadge}</span></summary>
           <FileUploadProgress preview={preview} fileName="world-backup-2026-11-12.zip" percent={60} detail={g.uploadSampleDetail} />
@@ -448,29 +501,143 @@ const expiresLabel = expiresTimestamp > 0
         </div>
       </section>}
 
-      {tab === 'sftp' && <div class="game-settings-grid">
-        <section class="game-panel-card game-tab-card">
-          <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.sftpEyebrow}</span><h2>{g.sftpTitle}</h2><p>{preview ? g.sftpDescPreview : g.sftpDescLive}</p></div></div>
-          <dl class="game-settings-dl">
-            <div><dt>{g.sftpHostLabel}</dt><dd><code>{serverAttrs.sftp_details?.ip || g.sftpUnsynced}</code></dd></div>
-            <div><dt>{g.sftpPortLabel}</dt><dd><code>{serverAttrs.sftp_details?.port ?? '—'}</code></dd></div>
-            <div><dt>{g.sftpUserLabel}</dt><dd><code>{`${g.sftpUserPrefix}.${serverAttrs.identifier || 'server-id'}`}</code></dd></div>
-            <div><dt>{g.sftpPwLabel}</dt><dd>{g.sftpPwNote}</dd></div>
-          </dl>
-        </section>
-        <section class="game-panel-card game-tab-card">
-          <div class="game-card-heading"><div><span class="game-panel-eyebrow">{g.sysEyebrow}</span><h2>{g.sysTitle}</h2><p>{preview ? g.sysDescPreview : connected ? g.sysDescConnected : g.sysDescDisconnected}</p></div></div>
-          <dl class="game-settings-dl">
-            <div><dt>{g.sysIdLabel}</dt><dd><code>{preview ? `${g.infoSamplePrefix} ${service?.pterodactyl_identifier || serverAttrs.identifier || 'a19c5e42'}` : service?.pterodactyl_identifier || g.rtUnlinked}</code></dd></div>
-            <div><dt>{g.infoPteroNode}</dt><dd>{preview ? g.infoSampleNode : connected ? (serverAttrs.node ?? serverAttrs.node_name ?? g.infoLinked) : g.infoDisconnected}</dd></div>
-            <div><dt>{g.sysAreaLabel}</dt><dd>{service?.location || g.infoSampleNode}</dd></div>
-            <div><dt>{g.sysModeLabel}</dt><dd>{preview ? g.sysModePreview : connected ? g.sysModeConnected : g.sysModeWaiting}</dd></div>
-          </dl>
-          {hasProviderUrl && <div class="game-settings-actions"><a class="game-power-button" href={externalPanelUrl} target="_blank" rel="noreferrer">{g.openExternalPanel} <Icon name="arrow-right" /></a></div>}
+      {tab === 'network' && <section class="game-panel-card game-tab-card" data-ptero-network>
+        <div class="game-card-heading">
+          <div>
+            <span class="game-panel-eyebrow">ALLOCATIONS</span>
+            <h2>{lang === 'en' ? 'Network & Allocations' : 'Mạng & Phân bổ cổng'}</h2>
+            <p>{lang === 'en' ? 'Manage IP/port allocations, notes, and primary address from Pterodactyl Client API.' : 'Quản lý các cặp IP/Port, ghi chú và cổng chính trực tiếp qua Pterodactyl Client API.'}</p>
+          </div>
+          <button class="game-power-button start" type="button" data-network-create disabled={preview || !connected || !operable}>
+            <Icon name="plus" /> {lang === 'en' ? 'Create allocation' : 'Tạo phân bổ mới'}
+          </button>
+        </div>
+        <div data-network-list>
+          {preview ? (
+            <div class="gp-net-table-wrap">
+              <table class="gp-net-table">
+                <thead><tr><th>IP / Alias</th><th>Port</th><th>{lang === 'en' ? 'Notes' : 'Ghi chú'}</th><th></th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">203.0.113.42 <span class="gp-badge-ok">{lang === 'en' ? 'Primary' : 'Chính'}</span></td>
+                    <td class="mono">25565</td>
+                    <td>{lang === 'en' ? 'Default allocation' : 'Cổng mặc định'}</td>
+                    <td></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          ) : connected ? (
+            <p class="game-empty-cell">{lang === 'en' ? 'Loading allocations...' : 'Đang tải danh sách phân bổ...'}</p>
+          ) : (
+            <p class="game-empty-cell">{g.emptyListNeedPtero}</p>
+          )}
+        </div>
+      </section>}
+
+      {tab === 'settings' && <div class="gp-settings-stack" data-ptero-settings>
+        <div class="game-settings-grid">
+          <section class="game-panel-card game-tab-card">
+            <div class="game-card-heading">
+              <div>
+                <span class="game-panel-eyebrow">SERVER</span>
+                <h2>{lang === 'en' ? 'Rename Server' : 'Thông tin server'}</h2>
+                <p>{lang === 'en' ? 'Update the server name and description on Pterodactyl.' : 'Đổi tên và mô tả server trực tiếp trên Pterodactyl.'}</p>
+              </div>
+            </div>
+            <form class="gp-settings-form" data-settings-rename>
+              <label>
+                <span>{lang === 'en' ? 'Server name' : 'Tên server'}</span>
+                <input name="name" type="text" maxlength="191" required value={String(serverAttrs.name ?? title)} disabled={preview || !connected || !operable} />
+              </label>
+              <label>
+                <span>{lang === 'en' ? 'Description' : 'Mô tả'}</span>
+                <textarea name="description" rows="3" maxlength="1000" disabled={preview || !connected || !operable}>{String(serverAttrs.description ?? '')}</textarea>
+              </label>
+              <div class="gp-form-right">
+                <button class="game-power-button start" type="submit" disabled={preview || !connected || !operable}>
+                  {lang === 'en' ? 'Save' : 'Lưu'}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <div class="gp-settings-side">
+            <section class="game-panel-card game-tab-card">
+              <div class="game-card-heading">
+                <div>
+                  <span class="game-panel-eyebrow">{g.sftpEyebrow}</span>
+                  <h2>{g.sftpTitle}</h2>
+                  <p>{preview ? g.sftpDescPreview : g.sftpDescLive}</p>
+                </div>
+                <Badge tone={connected || preview ? 'success' : 'neutral'}>{connected || preview ? (lang === 'en' ? 'Ready' : 'Sẵn sàng') : (lang === 'en' ? 'Unlinked' : 'Chưa liên kết')}</Badge>
+              </div>
+              <dl class="game-settings-dl">
+                <div><dt>{g.sftpHostLabel}</dt><dd class="gp-dd-copy"><code>{serverAttrs.sftp_details?.ip || g.sftpUnsynced}</code>{(preview || serverAttrs.sftp_details?.ip) && <button type="button" class="zy-mini-btn" data-copy-text={String(serverAttrs.sftp_details?.ip ? `${serverAttrs.sftp_details.ip}:${serverAttrs.sftp_details.port ?? 2022}` : 'sftp.example.test:2022')} aria-label={lang === 'en' ? 'Copy SFTP address' : 'Sao chép địa chỉ SFTP'} title={g.copyBtn}><Icon name="copy" size={13} /></button>}</dd></div>
+                <div><dt>{g.sftpPortLabel}</dt><dd><code>{serverAttrs.sftp_details?.port ?? '—'}</code></dd></div>
+                <div><dt>{g.sftpUserLabel}</dt><dd><code>{`${g.sftpUserPrefix}.${serverAttrs.identifier || 'server-id'}`}</code></dd></div>
+                <div><dt>{g.sftpPwLabel}</dt><dd>{g.sftpPwNote}</dd></div>
+              </dl>
+            </section>
+
+            <section class="game-panel-card game-tab-card">
+              <div class="game-card-heading">
+                <div>
+                  <span class="game-panel-eyebrow">{g.sysEyebrow}</span>
+                  <h2>{g.sysTitle}</h2>
+                  <p>{preview ? g.sysDescPreview : connected ? g.sysDescConnected : g.sysDescDisconnected}</p>
+                </div>
+              </div>
+              <dl class="game-settings-dl">
+                <div><dt>{g.sysIdLabel}</dt><dd class="gp-dd-copy"><code>{preview ? `${g.infoSamplePrefix} ${service?.pterodactyl_identifier || serverAttrs.identifier || 'a19c5e42'}` : service?.pterodactyl_identifier || g.rtUnlinked}</code><button type="button" class="zy-mini-btn" data-copy-text={String(preview ? (service?.pterodactyl_identifier || serverAttrs.identifier || 'a19c5e42') : (service?.pterodactyl_identifier || serverId))} aria-label={lang === 'en' ? 'Copy server ID' : 'Sao chép Server ID'} title={g.copyBtn}><Icon name="copy" size={13} /></button></dd></div>
+                <div><dt>{g.infoPteroNode}</dt><dd>{preview ? g.infoSampleNode : connected ? (serverAttrs.node ?? serverAttrs.node_name ?? g.infoLinked) : g.infoDisconnected}</dd></div>
+                <div><dt>{g.sysAreaLabel}</dt><dd>{service?.location || g.infoSampleNode}</dd></div>
+                <div><dt>{g.sysModeLabel}</dt><dd>{preview ? g.sysModePreview : connected ? g.sysModeConnected : g.sysModeWaiting}</dd></div>
+              </dl>
+              <div class="game-settings-actions gp-settings-action-row">
+                {!preview && !isAdmin && <a class="game-power-button" href={`/customer/services/${serverId}/?tab=billing`}>{lang === 'en' ? 'Change plan & billing' : 'Đổi gói & Thanh toán'} <Icon name="arrow-right" /></a>}
+                {hasProviderUrl && <a class="game-power-button" href={externalPanelUrl} target="_blank" rel="noreferrer">{g.openExternalPanel} <Icon name="arrow-right" /></a>}
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <section class="game-panel-card game-tab-card gp-danger-row">
+          <div>
+            <h2>{lang === 'en' ? 'Reinstall Server' : 'Cài lại server'}</h2>
+            <p>{lang === 'en' ? 'Stops the server and re-runs the egg installation script. Some files may be deleted or overwritten — create a backup first.' : 'Server sẽ dừng rồi chạy lại script cài đặt của egg. Một số tệp có thể bị xóa hoặc ghi đè, nên tạo bản sao lưu trước.'}</p>
+          </div>
+          <button type="button" class="game-power-button stop" data-settings-reinstall disabled={preview || !connected || !operable}>
+            <Icon name="refresh" /> {lang === 'en' ? 'Reinstall' : 'Cài lại'}
+          </button>
         </section>
       </div>}
 
-      <footer class="game-panel-footer"><a href={preview ? '/services/' : isAdmin ? '/admin/services/' : '/customer/services/'}>{g.footerServices}</a><span>·</span><a href={preview ? '/#faq' : isAdmin ? '/admin/support/' : '/customer/support/'}>{g.footerSupport}</a><span>·</span><span>Micahost Game Server</span></footer>
+      {tab === 'activity' && <section class="game-panel-card game-tab-card" data-ptero-activity>
+        <div class="game-card-heading">
+          <div>
+            <span class="game-panel-eyebrow">AUDIT</span>
+            <h2>{lang === 'en' ? 'Activity Log' : 'Nhật ký hoạt động'}</h2>
+            <p>{lang === 'en' ? 'Events recorded directly by Pterodactyl for this server.' : 'Các sự kiện được Pterodactyl ghi nhận trực tiếp cho server này.'}</p>
+          </div>
+          <button class="game-power-button" type="button" data-activity-refresh disabled={preview || !connected}>
+            <Icon name="refresh" /> {g.refreshBtn}
+          </button>
+        </div>
+        <div data-activity-list>
+          {preview ? (
+            <ul class="gp-act-list">
+              <li><span class="gp-act-event">server:power.start</span><div><span>{lang === 'en' ? 'Demo user started server' : 'Người dùng mẫu đã khởi động server'}</span><time>{formattedExpiresDate}</time></div></li>
+            </ul>
+          ) : connected ? (
+            <p class="game-empty-cell">{lang === 'en' ? 'Loading activity log...' : 'Đang tải nhật ký hoạt động...'}</p>
+          ) : (
+            <p class="game-empty-cell">{g.emptyListNeedPtero}</p>
+          )}
+        </div>
+      </section>}
+
+      <footer class="game-panel-footer"><a href={preview ? '/services/' : isAdmin ? '/admin/services/' : '/customer/services/'}>{g.footerServices}</a><span>·</span><a href={preview ? '/#faq' : isAdmin ? '/admin/support/' : '/customer/support/'}>{g.footerSupport}</a><span>·</span><span>Micahost Panel</span></footer>
     </div>
   </div>
 </div>
@@ -537,9 +704,21 @@ const expiresLabel = expiresTimestamp > 0
         // Ignore if clipboard blocked
       }
     });
+    root.querySelectorAll<HTMLButtonElement>('[data-copy-text]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const value = btn.dataset.copyText || '';
+        if (!value) return;
+        try {
+          await navigator.clipboard.writeText(value);
+          showFeedback(fileLocale === 'en-US' ? 'Copied to clipboard.' : 'Đã sao chép vào khay nhớ tạm.');
+        } catch {
+          showFeedback(fileLocale === 'en-US' ? 'Clipboard unavailable.' : 'Không sao chép được.', true);
+        }
+      });
+    });
     const active = root.dataset.active === 'true';
     if (!active) {
-      const writeSelector = 'form button, form input, form select, form textarea, [data-power], [data-file-action], [data-file-new-folder], [data-file-upload-button], [data-file-upload], [data-database-action], [data-backup-action], [data-schedule-action], [data-user-action]';
+      const writeSelector = 'form button, form input, form select, form textarea, [data-power], [data-file-action], [data-file-new-folder], [data-file-upload-button], [data-file-upload], [data-database-action], [data-backup-action], [data-schedule-action], [data-user-action], [data-network-create], [data-settings-reinstall]';
       const lockWrites = (element: Element) => {
         const controls = [...(element.matches(writeSelector) ? [element] : []), ...element.querySelectorAll(writeSelector)];
         for (const control of controls) {
@@ -568,9 +747,10 @@ const expiresLabel = expiresTimestamp > 0
       }
       for (const item of powerButtons) {
         const signal = item.dataset.power;
+        const canKill = state === 'running' || state === 'starting' || state === 'stopping';
         item.disabled = preview || !connected || !active || powerPending ||
-          signal === 'start' && state !== 'offline' ||
-          signal !== 'start' && state !== 'running';
+          (signal === 'start' && state !== 'offline') ||
+          (signal === 'kill' ? !canKill : (signal !== 'start' && state !== 'running'));
       }
     };
     setPowerState(liveState);
@@ -620,13 +800,20 @@ const expiresLabel = expiresTimestamp > 0
     root.querySelectorAll<HTMLButtonElement>('[data-power]').forEach((button) => button.addEventListener('click', async () => {
       if (preview || !connected || !active || powerPending) return;
       const signal = button.dataset.power;
-      if (signal !== 'start' && signal !== 'stop' && signal !== 'restart') return;
+      if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return;
       if (signal !== 'start') {
-        const message = signal === 'stop' ? g.jsStopConfirm : g.jsRestartConfirm;
-        const title = signal === 'stop' ? g.jsStopTitle : g.jsRestartTitle;
-        const confirmLabel = signal === 'stop' ? g.jsStopConfirmBtn : g.powerRestart;
+        const isEn = fileLocale === 'en-US';
+        const message = signal === 'kill'
+          ? (isEn ? 'Force kill terminates the server process immediately and may corrupt unsaved data. Continue?' : 'Ép dừng (Kill) sẽ tắt ngay tiến trình server và có thể làm hỏng dữ liệu chưa lưu. Tiếp tục?')
+          : signal === 'stop' ? g.jsStopConfirm : g.jsRestartConfirm;
+        const title = signal === 'kill'
+          ? (isEn ? 'Force kill server' : 'Ép dừng server')
+          : signal === 'stop' ? g.jsStopTitle : g.jsRestartTitle;
+        const confirmLabel = signal === 'kill'
+          ? 'Kill'
+          : signal === 'stop' ? g.jsStopConfirmBtn : g.powerRestart;
         const confirmed = window.micaConfirm
-          ? await window.micaConfirm(message, { title, confirmLabel, danger: signal === 'stop' })
+          ? await window.micaConfirm(message, { title, confirmLabel, danger: signal === 'stop' || signal === 'kill' })
           : window.confirm(message);
         if (!confirmed) return;
       }
@@ -700,6 +887,25 @@ const expiresLabel = expiresTimestamp > 0
           try {
             const payload = JSON.parse(String(event.data));
             if (payload.event === 'console output') appendConsole(String(payload.args?.[0] ?? ''));
+            if (payload.event === 'status' && typeof payload.args?.[0] === 'string') {
+              applyStateUi(payload.args[0]);
+            }
+            if (payload.event === 'stats' && typeof payload.args?.[0] === 'string') {
+              try {
+                const stats = JSON.parse(payload.args[0]);
+                const net = stats?.network && typeof stats.network === 'object' ? stats.network : {};
+                applyMetrics({
+                  state: typeof stats?.state === 'string' ? stats.state : liveState,
+                  cpu: Number(stats?.cpu_absolute),
+                  memory: Number(stats?.memory_bytes),
+                  memoryMax: Number(stats?.memory_limit_bytes) || Number(root.dataset.memoryMax) || 0,
+                  disk: Number(stats?.disk_bytes),
+                  netRx: Number(net.rx_bytes),
+                  netTx: Number(net.tx_bytes),
+                  uptime: Number(stats?.uptime),
+                });
+              } catch { /* ignore malformed stats payload */ }
+            }
             if (payload.event === 'auth success') {
               connection.send(JSON.stringify({ event: 'send logs', args: [null] }));
               setConsolePlaceholder(g.jsWsConnected);
@@ -863,13 +1069,14 @@ const expiresLabel = expiresTimestamp > 0
         fileRows.append(row);
       }
     };
-    const showFileNameForm = (mode: 'folder' | 'rename', from = '') => {
+    const showFileNameForm = (mode: 'folder' | 'rename' | 'chmod', from = '', initialValue = from) => {
       if (!connected || !fileNameForm || !fileNameInput) return;
       fileNameForm.dataset.mode = mode;
       fileNameForm.dataset.from = from;
-      fileNameInput.value = from;
-      root.querySelector<HTMLElement>('[data-file-name-label]')!.textContent = mode === 'folder' ? g.jsNewFolderLabel : g.jsRenameLabel;
-      root.querySelector<HTMLButtonElement>('[data-file-name-submit]')!.textContent = mode === 'folder' ? g.newFolderBtn : g.jsRenameBtn;
+      fileNameInput.value = initialValue;
+      fileNameInput.placeholder = mode === 'chmod' ? '644 / 755' : '';
+      root.querySelector<HTMLElement>('[data-file-name-label]')!.textContent = mode === 'folder' ? g.jsNewFolderLabel : mode === 'chmod' ? (fileLocale === 'en-US' ? `Permissions (octal) for “${from}”` : `Quyền octal (vd: 644, 755) cho “${from}”`) : g.jsRenameLabel;
+      root.querySelector<HTMLButtonElement>('[data-file-name-submit]')!.textContent = mode === 'folder' ? g.newFolderBtn : mode === 'chmod' ? 'Chmod' : g.jsRenameBtn;
       fileNameForm.hidden = false;
       fileNameInput.focus();
       fileNameInput.select();
@@ -1019,6 +1226,7 @@ const expiresLabel = expiresTimestamp > 0
               await loadFiles();
             } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsExtractErr, true); }
           });
+          action('Chmod', () => showFileNameForm('chmod', name, isDirectory ? '755' : '644'));
           action(g.jsRenameBtn, () => showFileNameForm('rename', name));
           action(g.jsDeleteBtn, async () => {
             const message = `${g.jsDeleteBtn} ${isDirectory ? g.jsDelFolderWord : g.jsDelFileWord} “${name}”? ${g.jsDelConfirmSuffix}`;
@@ -1158,9 +1366,10 @@ const expiresLabel = expiresTimestamp > 0
       if (submit) submit.disabled = true;
       try {
         if (mode === 'folder') await postJson(endpoint('file-folder'), { directory, name });
+        else if (mode === 'chmod') await postJson(endpoint('file-chmod'), { directory, files: [{ file: fileNameForm.dataset.from, mode: name }] });
         else await postJson(endpoint('file-rename'), { directory, from: fileNameForm.dataset.from, to: name });
         fileNameForm.hidden = true;
-        showFeedback(mode === 'folder' ? g.jsFolderCreated : g.jsRenamed);
+        showFeedback(mode === 'folder' ? g.jsFolderCreated : mode === 'chmod' ? (fileLocale === 'en-US' ? 'File permissions updated.' : 'Đã cập nhật quyền tệp.') : g.jsRenamed);
         await loadFiles();
       } catch (error) {
         showFeedback(error instanceof Error ? error.message : g.jsActionErr, true);
@@ -1200,6 +1409,7 @@ const expiresLabel = expiresTimestamp > 0
       }
       return card;
     };
+    let cachedPermissionGroups: Record<string, { description?: string; keys?: Record<string, string> }> = {};
     const renderUserPermissions = (payload: any) => {
       const picker = root.querySelector<HTMLElement>('[data-user-permissions]');
       const submit = root.querySelector<HTMLButtonElement>('[data-user-submit]');
@@ -1207,6 +1417,7 @@ const expiresLabel = expiresTimestamp > 0
       picker.replaceChildren();
       const groups = payload?.attributes?.permissions;
       if (!groups || typeof groups !== 'object') {
+        cachedPermissionGroups = {};
         const error = document.createElement('p');
         error.className = 'game-empty-cell';
         error.textContent = g.jsPermLoadErr;
@@ -1214,6 +1425,7 @@ const expiresLabel = expiresTimestamp > 0
         if (submit) submit.disabled = true;
         return;
       }
+      cachedPermissionGroups = groups as Record<string, { description?: string; keys?: Record<string, string> }>;
       const labels: Record<string, string> = {
         websocket: g.jsPermGrpWebsocket, control: g.jsPermGrpControl, user: g.jsPermGrpUser, file: g.jsPermGrpFile, backup: g.jsPermGrpBackup,
         allocation: g.jsPermGrpAllocation, startup: g.jsPermGrpStartup, database: g.jsPermGrpDatabase, schedule: g.jsPermGrpSchedule, settings: g.jsPermGrpSettings, activity: g.jsPermGrpActivity,
@@ -1272,13 +1484,40 @@ const expiresLabel = expiresTimestamp > 0
         const attrsOf = (item: any) => item?.attributes ?? item;
         if (action === 'startup') {
           const meta = result.meta ?? {};
-          const dockerImages = meta.docker_images && typeof meta.docker_images === 'object'
-            ? Object.values(meta.docker_images).filter((value: unknown) => typeof value === 'string').join(', ')
-            : '';
+          const imageEntries = meta.docker_images && typeof meta.docker_images === 'object'
+            ? Object.entries(meta.docker_images).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+            : [];
+          const dockerImages = imageEntries.map(([, value]) => value).join(', ');
           const startup = makeProviderCard(g.stCmdTitle, [
             ['Docker image', dockerImages],
             [g.stCmdTitle, meta.raw_startup_command],
           ]);
+          if (imageEntries.length > 0) {
+            const imgForm = document.createElement('form');
+            imgForm.className = 'game-startup-form';
+            imgForm.dataset.startupImage = '';
+            const imgLabel = document.createElement('label');
+            imgLabel.textContent = 'Docker image';
+            const imgSelect = document.createElement('select');
+            imgSelect.name = 'docker_image';
+            imgSelect.disabled = !active;
+            for (const [labelText, value] of imageEntries) {
+              const opt = document.createElement('option');
+              opt.value = value;
+              opt.textContent = labelText && labelText !== value ? `${labelText} (${value})` : value;
+              if (meta.current_docker_image && meta.current_docker_image === value) opt.selected = true;
+              else if ((root.dataset.dockerImage || '') === value) opt.selected = true;
+              imgSelect.append(opt);
+            }
+            const imgSave = document.createElement('button');
+            imgSave.type = 'submit';
+            imgSave.className = 'game-power-button';
+            imgSave.textContent = fileLocale === 'en-US' ? 'Save image' : 'Lưu image';
+            imgSave.disabled = !active;
+            imgLabel.append(imgSelect);
+            imgForm.append(imgLabel, imgSave);
+            startup.append(imgForm);
+          }
           const variables = document.createElement('div');
           variables.className = 'game-provider-variables';
           const heading = document.createElement('h3');
@@ -1409,6 +1648,12 @@ const expiresLabel = expiresTimestamp > 0
               ]);
               const actions = document.createElement('div');
               actions.className = 'game-provider-actions';
+              const runNow = document.createElement('button');
+              runNow.type = 'button';
+              runNow.className = 'game-power-button';
+              runNow.dataset.scheduleAction = 'execute';
+              runNow.dataset.scheduleId = String(attrs.id ?? '');
+              runNow.textContent = isEn ? 'Run now' : 'Chạy ngay';
               const toggle = document.createElement('button');
               toggle.type = 'button';
               toggle.className = 'game-power-button';
@@ -1421,18 +1666,80 @@ const expiresLabel = expiresTimestamp > 0
               toggle.textContent = attrs.is_active ? g.schDisableBtn : g.jsSchEnableBtn;
               const remove = document.createElement('button');
               remove.type = 'button';
-              remove.className = 'game-power-button';
+              remove.className = 'game-power-button stop';
               remove.dataset.scheduleAction = 'delete';
               remove.dataset.scheduleId = String(attrs.id ?? '');
               remove.textContent = g.schDeleteBtn;
               if (attrs.is_processing) {
+                runNow.disabled = true;
                 toggle.disabled = true;
                 remove.disabled = true;
+                runNow.title = g.jsSchRunningTip;
                 toggle.title = g.jsSchRunningTip;
                 remove.title = g.jsSchRunningTip;
               }
-              actions.append(toggle, remove);
+              actions.append(runNow, toggle, remove);
               card.append(actions);
+              const taskWrap = document.createElement('details');
+              taskWrap.className = 'gp-schedule-tasks';
+              const taskSum = document.createElement('summary');
+              const taskArr = Array.isArray(tasks) ? tasks : [];
+              taskSum.textContent = isEn ? `Tasks (${taskArr.length})` : `Tác vụ (${taskArr.length})`;
+              taskWrap.append(taskSum);
+              if (taskArr.length > 0) {
+                const tList = document.createElement('ul');
+                tList.className = 'gp-schedule-task-list';
+                for (const t of taskArr) {
+                  const ta = attrsOf(t) ?? {};
+                  const li = document.createElement('li');
+                  const span = document.createElement('span');
+                  const act = String(ta.action ?? '');
+                  const pLoad = String(ta.payload ?? '');
+                  span.textContent = `${act}${pLoad ? `: ${pLoad}` : ''} (+${Number(ta.time_offset ?? 0)}s)`;
+                  const delT = document.createElement('button');
+                  delT.type = 'button';
+                  delT.className = 'game-power-button stop';
+                  delT.dataset.scheduleAction = 'task-delete';
+                  delT.dataset.scheduleId = String(attrs.id ?? '');
+                  delT.dataset.taskId = String(ta.id ?? '');
+                  delT.textContent = isEn ? 'Remove' : 'Xóa';
+                  delT.disabled = Boolean(attrs.is_processing);
+                  li.append(span, delT);
+                  tList.append(li);
+                }
+                taskWrap.append(tList);
+              }
+              const tForm = document.createElement('form');
+              tForm.className = 'gp-schedule-task-form';
+              tForm.dataset.scheduleTaskCreate = String(attrs.id ?? '');
+              const tSel = document.createElement('select');
+              tSel.name = 'action';
+              for (const [val, lbl] of [['command', isEn ? 'Command' : 'Lệnh console'], ['power', isEn ? 'Power' : 'Nguồn'], ['backup', 'Backup']] as const) {
+                const opt = document.createElement('option');
+                opt.value = val;
+                opt.textContent = lbl;
+                tSel.append(opt);
+              }
+              const tOffset = document.createElement('input');
+              tOffset.name = 'time_offset';
+              tOffset.type = 'number';
+              tOffset.min = '0';
+              tOffset.max = '900';
+              tOffset.value = '0';
+              tOffset.placeholder = isEn ? 'Delay (s)' : 'Trễ (giây)';
+              const tPayload = document.createElement('input');
+              tPayload.name = 'payload';
+              tPayload.maxLength = 500;
+              tPayload.placeholder = isEn ? 'say Hello / restart' : 'say Xin chào / restart';
+              tPayload.style.gridColumn = '1 / -1';
+              const tSubmit = document.createElement('button');
+              tSubmit.type = 'submit';
+              tSubmit.className = 'game-power-button';
+              tSubmit.textContent = isEn ? 'Add task' : 'Thêm tác vụ';
+              tSubmit.disabled = !active || Boolean(attrs.is_processing);
+              tForm.append(tSel, tOffset, tPayload, tSubmit);
+              taskWrap.append(tForm);
+              card.append(taskWrap);
               section.append(card);
             } else if (action === 'users') {
               const permissions = Array.isArray(attrs.permissions) ? attrs.permissions : [];
@@ -1440,14 +1747,69 @@ const expiresLabel = expiresTimestamp > 0
               if (attrs.identifier) {
                 const actions = document.createElement('div');
                 actions.className = 'game-provider-actions';
+                const editBtn = document.createElement('button');
+                editBtn.type = 'button';
+                editBtn.className = 'game-power-button';
+                editBtn.textContent = isEn ? 'Edit permissions' : 'Sửa quyền';
                 const remove = document.createElement('button');
                 remove.type = 'button';
-                remove.className = 'game-power-button';
+                remove.className = 'game-power-button stop';
                 remove.dataset.userAction = 'delete';
                 remove.dataset.userIdentifier = String(attrs.identifier);
                 remove.textContent = g.usrRevokeBtn;
-                actions.append(remove);
+                actions.append(editBtn, remove);
                 card.append(actions);
+
+                const editForm = document.createElement('form');
+                editForm.className = 'gp-user-edit-form';
+                editForm.hidden = true;
+                editBtn.addEventListener('click', () => {
+                  editForm.hidden = !editForm.hidden;
+                  if (!editForm.hidden && !editForm.childElementCount) {
+                    const permSet = new Set<string>(permissions.map(String));
+                    const grid = document.createElement('div');
+                    grid.className = 'gp-user-edit-grid';
+                    const allKeys = Object.entries(cachedPermissionGroups).flatMap(([grp, val]) =>
+                      Object.keys(val?.keys ?? {}).map((k) => `${grp}.${k}`),
+                    );
+                    const keysToShow: string[] = allKeys.length ? allKeys : [...permSet];
+                    for (const perm of keysToShow) {
+                      const lbl = document.createElement('label');
+                      lbl.className = 'game-permission-option';
+                      const cb = document.createElement('input');
+                      cb.type = 'checkbox';
+                      cb.name = 'permissions';
+                      cb.value = perm;
+                      cb.checked = permSet.has(perm);
+                      const txt = document.createElement('span');
+                      txt.textContent = perm;
+                      lbl.append(cb, txt);
+                      grid.append(lbl);
+                    }
+                    const saveBtn = document.createElement('button');
+                    saveBtn.type = 'submit';
+                    saveBtn.className = 'game-power-button start';
+                    saveBtn.textContent = isEn ? 'Save permissions' : 'Lưu quyền';
+                    editForm.append(grid, saveBtn);
+                  }
+                });
+                editForm.addEventListener('submit', async (ev) => {
+                  ev.preventDefault();
+                  const nextPerms = [...editForm.querySelectorAll<HTMLInputElement>('input[name="permissions"]:checked')].map((i) => i.value);
+                  if (!nextPerms.length) { showFeedback(g.jsUsrNeedPerm, true); return; }
+                  const sb = editForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+                  if (sb) sb.disabled = true;
+                  try {
+                    await postJson(endpoint('user-update'), { user_identifier: String(attrs.identifier), permissions: nextPerms });
+                    showFeedback(isEn ? 'Subuser permissions updated.' : 'Đã cập nhật quyền người dùng phụ.');
+                    await loadProviderList();
+                  } catch (err) {
+                    showFeedback(err instanceof Error ? err.message : g.jsActionErr, true);
+                  } finally {
+                    if (sb) sb.disabled = false;
+                  }
+                });
+                card.append(editForm);
               }
               section.append(card);
             }
@@ -1504,6 +1866,14 @@ const expiresLabel = expiresTimestamp > 0
         if (intent === 'delete') {
           await postJson(endpoint('schedule-delete'), { schedule_id: scheduleId });
           showFeedback(g.jsSchDeleted);
+        } else if (intent === 'execute') {
+          await postJson(endpoint('schedule-execute'), { schedule_id: scheduleId });
+          showFeedback(isEn ? 'Schedule triggered.' : 'Đã kích hoạt lịch chạy ngay.');
+        } else if (intent === 'task-delete') {
+          const taskId = button.dataset.taskId ?? '';
+          if (!taskId) return;
+          await postJson(endpoint('schedule-task-delete'), { schedule_id: scheduleId, task_id: taskId });
+          showFeedback(isEn ? 'Task removed.' : 'Đã xóa tác vụ.');
         } else if (intent === 'toggle') {
           const cron = JSON.parse(button.dataset.scheduleCron ?? '{}');
           const nextState = button.dataset.scheduleActive !== 'true';
@@ -1662,6 +2032,25 @@ const expiresLabel = expiresTimestamp > 0
     });
     root.addEventListener('submit', async (event) => {
       const form = event.target;
+      if (!(form instanceof HTMLFormElement) || !form.matches('[data-startup-image]')) return;
+      event.preventDefault();
+      if (!connected) return;
+      const select = form.elements.namedItem('docker_image') as HTMLSelectElement | null;
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (!select?.value) return;
+      if (button) button.disabled = true;
+      try {
+        await postJson(endpoint('startup-image'), { docker_image: select.value });
+        showFeedback(fileLocale === 'en-US' ? 'Docker image updated.' : 'Đã cập nhật Docker image.');
+        await loadProviderList();
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : (fileLocale === 'en-US' ? 'Could not update Docker image.' : 'Không cập nhật được Docker image.'), true);
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+    root.addEventListener('submit', async (event) => {
+      const form = event.target;
       if (!(form instanceof HTMLFormElement) || !form.matches('[data-startup-variable]')) return;
       event.preventDefault();
       if (!connected) return;
@@ -1692,45 +2081,227 @@ const expiresLabel = expiresTimestamp > 0
     });
     if (['databases', 'backups', 'schedules', 'users', 'startup'].includes(tab)) void loadProviderList();
 
+    /* File pull from URL */
+    const pullToggle = root.querySelector<HTMLButtonElement>('[data-file-pull-toggle]');
+    const pullForm = root.querySelector<HTMLFormElement>('[data-file-pull-form]');
+    const pullCancel = root.querySelector<HTMLButtonElement>('[data-file-pull-cancel]');
+    pullToggle?.addEventListener('click', () => { if (pullForm) pullForm.hidden = !pullForm.hidden; });
+    pullCancel?.addEventListener('click', () => { if (pullForm) pullForm.hidden = true; });
+    pullForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!connected) return;
+      const values = new FormData(pullForm);
+      const url = String(values.get('url') ?? '').trim();
+      const filename = String(values.get('filename') ?? '').trim();
+      const btn = pullForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        await postJson(endpoint('file-pull'), { url, directory, filename });
+        pullForm.reset();
+        pullForm.hidden = true;
+        showFeedback(isEn ? 'Download queued on node.' : 'Đã gửi yêu cầu tải tệp vào thư mục.');
+        window.setTimeout(() => void loadFiles(), 2000);
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : (isEn ? 'Could not pull file.' : 'Không kéo được tệp từ URL.'), true);
+      } finally {
+        if (btn) btn.disabled = !connected || !active;
+      }
+    });
+
+    /* Schedule task create */
+    root.addEventListener('submit', async (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || !form.matches('[data-schedule-task-create]')) return;
+      event.preventDefault();
+      if (!connected) return;
+      const scheduleId = form.dataset.scheduleTaskCreate ?? '';
+      const values = new FormData(form);
+      const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        await postJson(endpoint('schedule-task-create'), {
+          schedule_id: scheduleId,
+          action: String(values.get('action') ?? 'command'),
+          payload: String(values.get('payload') ?? ''),
+          time_offset: Number(values.get('time_offset') ?? 0),
+        });
+        form.reset();
+        showFeedback(isEn ? 'Task added to schedule.' : 'Đã thêm tác vụ vào lịch chạy.');
+        await loadProviderList();
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : (isEn ? 'Could not add task.' : 'Không thêm được tác vụ.'), true);
+      } finally {
+        if (btn) btn.disabled = !active;
+      }
+    });
+
+    const CHART_POINTS = 30;
+    const cpuHistory: number[] = [];
+    const ramHistory: number[] = [];
+    const rxRateHistory: number[] = [];
+    const txRateHistory: number[] = [];
+    let lastNetSample: { rx: number; tx: number; at: number } | null = null;
+
+    const formatUptime = (ms: number) => {
+      if (!Number.isFinite(ms) || ms <= 0) return '';
+      const totalSec = Math.floor(ms / 1000);
+      const days = Math.floor(totalSec / 86400);
+      const hours = Math.floor((totalSec % 86400) / 3600);
+      const mins = Math.floor((totalSec % 3600) / 60);
+      if (days > 0) return `${days}d ${hours}h ${mins}m`;
+      if (hours > 0) return `${hours}h ${mins}m`;
+      return `${mins}m ${totalSec % 60}s`;
+    };
+
+    const pushSample = (arr: number[], value: number) => {
+      if (!Number.isFinite(value)) return;
+      arr.push(Math.max(0, value));
+      if (arr.length > CHART_POINTS) arr.shift();
+    };
+
+    const buildLinePath = (arr: number[], maxVal: number) => {
+      if (arr.length < 2) return '';
+      const safeMax = Math.max(maxVal, 1);
+      const step = 240 / (arr.length - 1);
+      return arr.map((v, i) => {
+        const x = (i * step).toFixed(1);
+        const y = (46 - Math.min(1, v / safeMax) * 44).toFixed(1);
+        return `${i === 0 ? 'M' : 'L'}${x},${y}`;
+      }).join(' ');
+    };
+
+    const updateChartSvg = (key: string, primary: number[], maxVal: number, secondary?: number[]) => {
+      const lineEl = root.querySelector<SVGPathElement>(`[data-chart-line="${key}"]`);
+      const areaEl = root.querySelector<SVGPathElement>(`[data-chart-area="${key}"]`);
+      const lineD = buildLinePath(primary, maxVal);
+      if (lineEl) lineEl.setAttribute('d', lineD);
+      if (areaEl) areaEl.setAttribute('d', lineD ? `${lineD} L240,48 L0,48 Z` : '');
+      if (secondary) {
+        const txEl = root.querySelector<SVGPathElement>(`[data-chart-line="${key}-tx"]`);
+        if (txEl) txEl.setAttribute('d', buildLinePath(secondary, maxVal));
+      }
+    };
+
+    const applyStateUi = (state: string) => {
+      powerPending = false;
+      setPowerState(state);
+      const labels: Record<string, string> = { running: g.stateRunning, starting: g.stateStarting, stopping: g.stateStopping, offline: g.stateOffline };
+      const statusLabel = labels[state] ?? g.stateNoData;
+      const stateNode = root.querySelector<HTMLElement>('[data-live-state]');
+      if (stateNode) stateNode.textContent = statusLabel;
+      root.querySelector<HTMLElement>('[data-live-dot]')?.classList.toggle('online', state === 'running');
+      const statusSlot = root.querySelector<HTMLElement>('[data-metric-slot="status"]');
+      if (statusSlot && !statusSlot.dataset.hasUptime) statusSlot.textContent = statusLabel;
+    };
+
+    const applyMetrics = (input: {
+      state: string;
+      cpu: number;
+      memory: number;
+      memoryMax: number;
+      disk: number;
+      netRx: number;
+      netTx: number;
+      uptime: number;
+    }) => {
+      const diskMax = Number(root.dataset.diskMax) || 0;
+      const cpuMax = Number(root.dataset.cpuMax) || 100;
+      const memMax = input.memoryMax > 0 ? input.memoryMax : (Number(root.dataset.memoryMax) || 0);
+      const bytes = (value: number) => formatByteSize(value, fileLocale) ?? '—';
+      const usageText = (value: number, max: number) => max > 0 ? `${bytes(value)} / ${bytes(max)}` : bytes(value);
+      const setSlot = (slot: string, text: string) => {
+        const el = root.querySelector<HTMLElement>(`[data-metric-slot="${slot}"]`);
+        if (el) el.textContent = text;
+      };
+      const setRow = (name: string, label: string, percentage: number) => {
+        const row = root.querySelector<HTMLElement>(`[data-usage-row="${name}"]`);
+        if (!row) return;
+        row.querySelector('strong')!.textContent = label;
+        row.querySelector<HTMLElement>('.game-usage-track span')!.style.setProperty('--usage', `${Math.max(0, Math.min(100, percentage))}%`);
+      };
+      setRow('cpu', Number.isFinite(input.cpu) ? `${Math.round(input.cpu)}%` : '—', Number.isFinite(input.cpu) ? input.cpu : 0);
+      setRow('memory', usageText(input.memory, memMax), memMax > 0 ? input.memory / memMax * 100 : 0);
+      setRow('disk', usageText(input.disk, diskMax), diskMax > 0 ? input.disk / diskMax * 100 : 0);
+      setSlot('cpu', Number.isFinite(input.cpu) ? `${Math.round(input.cpu)}%` : '—');
+      setSlot('memory', usageText(input.memory, memMax));
+      setSlot('disk', usageText(input.disk, diskMax));
+      setSlot('network', Number.isFinite(input.netRx) && Number.isFinite(input.netTx) ? `${bytes(input.netRx)} / ${bytes(input.netTx)}` : '—');
+
+      const uptimeStr = input.state === 'running' ? formatUptime(input.uptime) : '';
+      const statusSlot = root.querySelector<HTMLElement>('[data-metric-slot="status"]');
+      if (statusSlot) {
+        if (uptimeStr) {
+          statusSlot.dataset.hasUptime = '1';
+          statusSlot.textContent = uptimeStr;
+        } else {
+          delete statusSlot.dataset.hasUptime;
+        }
+      }
+      applyStateUi(input.state);
+
+      if (Number.isFinite(input.cpu)) {
+        pushSample(cpuHistory, input.cpu);
+        const avg = cpuHistory.reduce((s, n) => s + n, 0) / cpuHistory.length;
+        const peak = Math.max(...cpuHistory);
+        const cpuChartMeta = root.querySelector<HTMLElement>('[data-chart-meta="cpu"]');
+        const cpuChartVal = root.querySelector<HTMLElement>('[data-chart-val="cpu"]');
+        const cpuTick = root.querySelector<HTMLElement>('[data-chart-tick="cpu"]');
+        const cpuScale = Math.max(cpuMax, peak, 100);
+        if (cpuChartMeta) cpuChartMeta.textContent = `Avg ${Math.round(avg)}% · Peak ${Math.round(peak)}%`;
+        if (cpuChartVal) cpuChartVal.firstChild!.textContent = `${Math.round(input.cpu)}% `;
+        if (cpuTick) cpuTick.textContent = `${Math.round(cpuScale)}%`;
+        updateChartSvg('cpu', cpuHistory, cpuScale);
+      }
+      if (Number.isFinite(input.memory)) {
+        pushSample(ramHistory, input.memory);
+        const avg = ramHistory.reduce((s, n) => s + n, 0) / ramHistory.length;
+        const peak = Math.max(...ramHistory);
+        const ramScale = Math.max(memMax, peak, 1024 * 1024);
+        const ramChartMeta = root.querySelector<HTMLElement>('[data-chart-meta="ram"]');
+        const ramChartVal = root.querySelector<HTMLElement>('[data-chart-val="ram"]');
+        const ramTick = root.querySelector<HTMLElement>('[data-chart-tick="ram"]');
+        if (ramChartMeta) ramChartMeta.textContent = `Avg ${bytes(avg)} · Peak ${bytes(peak)}`;
+        if (ramChartVal) ramChartVal.firstChild!.textContent = `${bytes(input.memory)} `;
+        if (ramTick) ramTick.textContent = bytes(ramScale);
+        updateChartSvg('ram', ramHistory, ramScale);
+      }
+      if (Number.isFinite(input.netRx) && Number.isFinite(input.netTx)) {
+        const now = Date.now();
+        if (lastNetSample && now > lastNetSample.at) {
+          const dtSec = Math.max((now - lastNetSample.at) / 1000, 0.5);
+          const rxRate = Math.max(0, (input.netRx - lastNetSample.rx) / dtSec);
+          const txRate = Math.max(0, (input.netTx - lastNetSample.tx) / dtSec);
+          pushSample(rxRateHistory, rxRate);
+          pushSample(txRateHistory, txRate);
+          const netScale = Math.max(...rxRateHistory, ...txRateHistory, 1024);
+          const netChartMeta = root.querySelector<HTMLElement>('[data-chart-meta="net"]');
+          const netChartVal = root.querySelector<HTMLElement>('[data-chart-val="net"]');
+          const netTick = root.querySelector<HTMLElement>('[data-chart-tick="net"]');
+          if (netChartMeta) netChartMeta.textContent = `↙ ${bytes(rxRate)}/s · ↗ ${bytes(txRate)}/s`;
+          if (netChartVal) netChartVal.textContent = `${bytes(rxRate + txRate)}/s`;
+          if (netTick) netTick.textContent = `${bytes(netScale)}/s`;
+          updateChartSvg('net', rxRateHistory, netScale, txRateHistory);
+        }
+        lastNetSample = { rx: input.netRx, tx: input.netTx, at: now };
+      }
+    };
+
     const refreshResources = async () => {
       if (!connected) return;
       try {
         const result = await getJson(endpoint('resources'));
         const attrs = result.data?.attributes ?? result.attributes ?? result.data ?? {};
         const current = attrs.resources ?? {};
-        const cpu = Number(current.cpu_absolute);
-        const memory = Number(current.memory_bytes);
-        const memoryMax = Number(current.memory_limit_bytes);
-        const disk = Number(current.disk_bytes);
-        const diskMax = Number(root.dataset.diskMax);
-        const bytes = (value: number) => formatByteSize(value, fileLocale) ?? '—';
-        const usageText = (value: number, max: number) => max > 0 ? `${bytes(value)} / ${bytes(max)}` : bytes(value);
-        const setRow = (name: string, label: string, percentage: number) => {
-          const row = root.querySelector<HTMLElement>(`[data-usage-row="${name}"]`);
-          if (!row) return;
-          row.querySelector('strong')!.textContent = label;
-          row.querySelector<HTMLElement>('.game-usage-track span')!.style.setProperty('--usage', `${Math.max(0, Math.min(100, percentage))}%`);
-        };
-        setRow('cpu', Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—', Number.isFinite(cpu) ? cpu : 0);
-        setRow('memory', usageText(memory, memoryMax), memoryMax > 0 ? memory / memoryMax * 100 : 0);
-        setRow('disk', usageText(disk, diskMax), diskMax > 0 ? disk / diskMax * 100 : 0);
-        const setSlot = (slot: string, text: string) => {
-          const el = root.querySelector<HTMLElement>(`[data-metric-slot="${slot}"]`);
-          if (el) el.textContent = text;
-        };
-        setSlot('cpu', Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—');
-        setSlot('memory', usageText(memory, memoryMax));
-        setSlot('disk', usageText(disk, diskMax));
-        const state = String(attrs.current_state ?? 'unknown');
-        powerPending = false;
-        setPowerState(state);
-        const labels: Record<string, string> = { running: g.stateRunning, starting: g.stateStarting, stopping: g.stateStopping, offline: g.stateOffline };
-        const statusLabel = labels[state] ?? g.stateNoData;
-        const stateNode = root.querySelector<HTMLElement>('[data-live-state]');
-        if (stateNode) stateNode.textContent = statusLabel;
-        const dot = root.querySelector<HTMLElement>('[data-live-dot]');
-        dot?.classList.toggle('online', state === 'running');
-        setSlot('status', statusLabel);
+        applyMetrics({
+          state: String(attrs.current_state ?? 'unknown'),
+          cpu: Number(current.cpu_absolute),
+          memory: Number(current.memory_bytes),
+          memoryMax: Number(current.memory_limit_bytes),
+          disk: Number(current.disk_bytes),
+          netRx: Number(current.network_rx_bytes),
+          netTx: Number(current.network_tx_bytes),
+          uptime: Number(current.uptime),
+        });
       } catch (error) {
         connected = false;
         root.dataset.connected = 'false';
@@ -1738,7 +2309,10 @@ const expiresLabel = expiresTimestamp > 0
         if (stateNode) stateNode.textContent = g.rtUnsynced;
         root.querySelector<HTMLElement>('[data-live-dot]')?.classList.remove('online');
         const statusSlot = root.querySelector<HTMLElement>('[data-metric-slot="status"]');
-        if (statusSlot) statusSlot.textContent = g.rtUnsynced;
+        if (statusSlot) {
+          delete statusSlot.dataset.hasUptime;
+          statusSlot.textContent = g.rtUnsynced;
+        }
         powerPending = false;
         setPowerState(liveState);
         showFeedback(error instanceof Error ? error.message : g.jsResUpdateErr, true);
@@ -1748,6 +2322,219 @@ const expiresLabel = expiresTimestamp > 0
       const poll = window.setInterval(() => { if (!document.hidden) void refreshResources(); }, 15000);
       window.addEventListener('pagehide', () => window.clearInterval(poll), { once: true });
     }
+
+    /* Network allocations (Pterodactyl Client API) */
+    const isEn = fileLocale === 'en-US';
+    const renderEmptyMsg = (target: HTMLElement, message: string) => {
+      const p = document.createElement('p');
+      p.className = 'game-empty-cell';
+      p.textContent = message;
+      target.replaceChildren(p);
+    };
+    const netWrap = root.querySelector<HTMLElement>('[data-network-list]');
+    const loadNetwork = async () => {
+      if (!netWrap || preview || !connected) return;
+      try {
+        const data = await getJson(endpoint('network'));
+        const rows = Array.isArray(data?.data) ? data.data : [];
+        if (!rows.length) {
+          renderEmptyMsg(netWrap, isEn ? 'No allocations assigned.' : 'Chưa có phân bổ mạng nào.');
+          return;
+        }
+        const wrap = document.createElement('div');
+        wrap.className = 'gp-net-table-wrap';
+        const table = document.createElement('table');
+        table.className = 'gp-net-table';
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        for (const label of ['IP / Alias', 'Port', isEn ? 'Notes' : 'Ghi chú', '']) {
+          const th = document.createElement('th');
+          th.textContent = label;
+          headRow.append(th);
+        }
+        thead.append(headRow);
+        table.append(thead);
+        const tbody = document.createElement('tbody');
+        for (const item of rows) {
+          const a = item?.attributes ?? {};
+          const tr = document.createElement('tr');
+          const ipTd = document.createElement('td');
+          ipTd.className = 'mono';
+          ipTd.textContent = String(a.ip_alias || a.ip || '');
+          if (a.is_default) {
+            const badge = document.createElement('span');
+            badge.className = 'gp-badge-ok';
+            badge.textContent = isEn ? 'Primary' : 'Chính';
+            ipTd.append(' ', badge);
+          }
+          const portTd = document.createElement('td');
+          portTd.className = 'mono';
+          portTd.textContent = String(a.port ?? '');
+          const noteTd = document.createElement('td');
+          const noteForm = document.createElement('form');
+          noteForm.className = 'gp-inline-note-form';
+          const noteInput = document.createElement('input');
+          noteInput.value = String(a.notes ?? '');
+          noteInput.maxLength = 255;
+          noteInput.placeholder = isEn ? 'Notes...' : 'Ghi chú...';
+          noteInput.disabled = !active;
+          const noteBtn = document.createElement('button');
+          noteBtn.type = 'submit';
+          noteBtn.className = 'game-power-button';
+          noteBtn.textContent = isEn ? 'Save' : 'Lưu';
+          noteBtn.disabled = !active;
+          noteForm.append(noteInput, noteBtn);
+          noteForm.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            noteBtn.disabled = true;
+            try {
+              await postJson(endpoint('network-note'), { allocation_id: a.id, notes: noteInput.value });
+              showFeedback(isEn ? 'Allocation notes saved.' : 'Đã lưu ghi chú phân bổ.');
+            } catch (err) {
+              showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not save notes.' : 'Lỗi lưu ghi chú.'), true);
+            } finally {
+              noteBtn.disabled = !active;
+            }
+          });
+          noteTd.append(noteForm);
+          const actTd = document.createElement('td');
+          actTd.className = 'gp-net-actions';
+          if (!a.is_default) {
+            const priBtn = document.createElement('button');
+            priBtn.type = 'button';
+            priBtn.className = 'game-power-button';
+            priBtn.textContent = isEn ? 'Set primary' : 'Đặt chính';
+            priBtn.disabled = !active;
+            priBtn.addEventListener('click', async () => {
+              priBtn.disabled = true;
+              try {
+                await postJson(endpoint('network-primary'), { allocation_id: a.id });
+                showFeedback(isEn ? 'Primary allocation updated.' : 'Đã đổi phân bổ chính.');
+                void loadNetwork();
+              } catch (err) {
+                showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not change primary allocation.' : 'Không đổi được phân bổ chính.'), true);
+                priBtn.disabled = !active;
+              }
+            });
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'game-power-button stop';
+            delBtn.textContent = isEn ? 'Delete' : 'Xóa';
+            delBtn.disabled = !active;
+            delBtn.addEventListener('click', async () => {
+              const msg = isEn ? 'Delete this allocation?' : 'Xóa phân bổ mạng này?';
+              const ok = window.micaConfirm
+                ? await window.micaConfirm(msg, { title: isEn ? 'Delete allocation' : 'Xóa phân bổ', confirmLabel: isEn ? 'Delete' : 'Xóa', danger: true })
+                : window.confirm(msg);
+              if (!ok) return;
+              delBtn.disabled = true;
+              try {
+                await postJson(endpoint('network-delete'), { allocation_id: a.id });
+                showFeedback(isEn ? 'Allocation deleted.' : 'Đã xóa phân bổ.');
+                void loadNetwork();
+              } catch (err) {
+                showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not delete allocation.' : 'Không xóa được phân bổ.'), true);
+                delBtn.disabled = !active;
+              }
+            });
+            actTd.append(priBtn, delBtn);
+          }
+          tr.append(ipTd, portTd, noteTd, actTd);
+          tbody.append(tr);
+        }
+        table.append(tbody);
+        wrap.append(table);
+        netWrap.replaceChildren(wrap);
+      } catch (err) {
+        renderEmptyMsg(netWrap, err instanceof Error ? err.message : (isEn ? 'Could not load allocations.' : 'Lỗi tải danh sách phân bổ.'));
+      }
+    };
+    if (tab === 'network') void loadNetwork();
+    root.querySelector<HTMLButtonElement>('[data-network-create]')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget as HTMLButtonElement;
+      btn.disabled = true;
+      try {
+        await postJson(endpoint('network-create'), {});
+        showFeedback(isEn ? 'New allocation created.' : 'Đã tạo phân bổ mạng mới.');
+        void loadNetwork();
+      } catch (err) {
+        showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not create allocation.' : 'Lỗi tạo phân bổ.'), true);
+      } finally {
+        btn.disabled = preview || !connected || !active;
+      }
+    });
+
+    /* Settings rename & reinstall */
+    root.querySelector<HTMLFormElement>('[data-settings-rename]')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const form = ev.currentTarget as HTMLFormElement;
+      const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      const fd = new FormData(form);
+      if (btn) btn.disabled = true;
+      try {
+        await postJson(endpoint('settings-rename'), { name: String(fd.get('name') ?? ''), description: String(fd.get('description') ?? '') });
+        showFeedback(isEn ? 'Server name updated on Pterodactyl.' : 'Đã cập nhật tên server trên Pterodactyl.');
+      } catch (err) {
+        showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not rename server.' : 'Lỗi đổi tên server.'), true);
+      } finally {
+        if (btn) btn.disabled = preview || !connected || !active;
+      }
+    });
+    root.querySelector<HTMLButtonElement>('[data-settings-reinstall]')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget as HTMLButtonElement;
+      const msg = isEn
+        ? 'The server will stop and re-run the egg installation script. Some files may be overwritten. Continue?'
+        : 'Server sẽ dừng rồi chạy lại script cài đặt của egg. Một số tệp có thể bị ghi đè. Tiếp tục?';
+      const ok = window.micaConfirm
+        ? await window.micaConfirm(msg, { title: isEn ? 'Reinstall server' : 'Cài lại server', confirmLabel: isEn ? 'Reinstall' : 'Cài lại', danger: true })
+        : window.confirm(msg);
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await postJson(endpoint('settings-reinstall'), {});
+        showFeedback(isEn ? 'Reinstall request sent.' : 'Đã gửi lệnh cài lại server.');
+      } catch (err) {
+        showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not reinstall server.' : 'Lỗi cài lại server.'), true);
+      } finally {
+        btn.disabled = preview || !connected || !active;
+      }
+    });
+
+    /* Activity Log */
+    const actWrap = root.querySelector<HTMLElement>('[data-activity-list]');
+    const loadActivity = async () => {
+      if (!actWrap || preview || !connected) return;
+      try {
+        const d = await getJson(endpoint('activity'));
+        const rows = Array.isArray(d?.data) ? d.data : [];
+        if (!rows.length) {
+          renderEmptyMsg(actWrap, isEn ? 'No activity recorded yet.' : 'Chưa có sự kiện nào được ghi nhận.');
+          return;
+        }
+        const ul = document.createElement('ul');
+        ul.className = 'gp-act-list';
+        for (const item of rows) {
+          const a = item?.attributes ?? {};
+          const li = document.createElement('li');
+          const tag = document.createElement('span');
+          tag.className = 'gp-act-event';
+          tag.textContent = String(a.event ?? 'event');
+          const body = document.createElement('div');
+          const desc = document.createElement('span');
+          desc.textContent = a.properties ? JSON.stringify(a.properties) : String(a.description ?? '');
+          const tm = document.createElement('time');
+          tm.textContent = a.timestamp ? new Date(a.timestamp).toLocaleString(fileLocale) : '';
+          body.append(desc, tm);
+          li.append(tag, body);
+          ul.append(li);
+        }
+        actWrap.replaceChildren(ul);
+      } catch (err) {
+        renderEmptyMsg(actWrap, err instanceof Error ? err.message : (isEn ? 'Could not load activity log.' : 'Lỗi tải nhật ký.'));
+      }
+    };
+    if (tab === 'activity') void loadActivity();
+    root.querySelector<HTMLButtonElement>('[data-activity-refresh]')?.addEventListener('click', () => void loadActivity());
 
     window.addEventListener('pagehide', () => {
       leavingPage = true;

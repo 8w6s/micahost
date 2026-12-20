@@ -522,7 +522,39 @@ export async function createPterodactylServer(input: PterodactylProvisionInput) 
   return { identifier, reused };
 }
 
-export function sendPterodactylPowerAction(identifier: string, signal: 'start' | 'stop' | 'restart') {
+async function lookupPterodactylServerNumericId(externalId: string): Promise<number | null> {
+  try {
+    const existing = await applicationRequest<PterodactylResource>(`/servers/external/${encodeURIComponent(externalId)}`);
+    const id = Number(resourceAttributes(existing)?.id);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  } catch (error) {
+    if (error instanceof PterodactylError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function suspendPterodactylServerByExternalId(externalId: string): Promise<boolean> {
+  const id = await lookupPterodactylServerNumericId(externalId);
+  if (!id) return false;
+  await applicationRequest<null>(`/servers/${id}/suspend`, { method: 'POST' });
+  return true;
+}
+
+export async function unsuspendPterodactylServerByExternalId(externalId: string): Promise<boolean> {
+  const id = await lookupPterodactylServerNumericId(externalId);
+  if (!id) return false;
+  await applicationRequest<null>(`/servers/${id}/unsuspend`, { method: 'POST' });
+  return true;
+}
+
+export async function deletePterodactylServerByExternalId(externalId: string, force = false): Promise<boolean> {
+  const id = await lookupPterodactylServerNumericId(externalId);
+  if (!id) return false;
+  await applicationRequest<null>(`/servers/${id}${force ? '/force' : ''}`, { method: 'DELETE' });
+  return true;
+}
+
+export function sendPterodactylPowerAction(identifier: string, signal: 'start' | 'stop' | 'restart' | 'kill') {
   return request<null>(identifier, '/power', { method: 'POST', body: JSON.stringify({ signal }) });
 }
 
@@ -667,6 +699,53 @@ export function decompressPterodactylFile(identifier: string, directory: string,
   }, 300_000);
 }
 
+export function chmodPterodactylFiles(
+  identifier: string,
+  directory: string,
+  files: Array<{ file: string; mode: string }>,
+) {
+  if (!Array.isArray(files) || files.length < 1 || files.length > 100) {
+    throw new PterodactylError('Chọn từ 1 đến 100 tệp để đổi quyền.', 400);
+  }
+  const normalized = files.map((entry) => {
+    const mode = String(entry.mode ?? '').trim();
+    if (!/^[0-7]{3,4}$/.test(mode)) {
+      throw new PterodactylError('Quyền tệp phải là mã octal 3–4 chữ số (vd: 644, 755).', 400);
+    }
+    return { file: checkedFileName(entry.file), mode };
+  });
+  return request<null>(identifier, '/files/chmod', {
+    method: 'POST',
+    body: JSON.stringify({ root: checkedPath(directory), files: normalized }),
+  });
+}
+
+export function pullPterodactylFile(
+  identifier: string,
+  url: string,
+  directory: string,
+  filename = '',
+) {
+  let parsed: URL;
+  try { parsed = new URL(url.trim()); } catch { throw new PterodactylError('URL tải tệp không hợp lệ.', 400); }
+  if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new PterodactylError('Chỉ hỗ trợ URL HTTP/HTTPS không kèm thông tin đăng nhập.', 400);
+  }
+  const cleanName = filename.trim();
+  if (cleanName) checkedFileName(cleanName);
+  const body: Record<string, unknown> = {
+    url: parsed.toString(),
+    directory: checkedPath(directory),
+    use_header: true,
+    foreground: false,
+  };
+  if (cleanName) body.filename = cleanName;
+  return request<null>(identifier, '/files/pull', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }, 30_000);
+}
+
 export function listPterodactylDatabases(identifier: string) {
   return request<ApiEnvelope<unknown[]>>(identifier, '/databases');
 }
@@ -796,6 +875,48 @@ export function deletePterodactylSchedule(identifier: string, scheduleId: string
   return request<null>(identifier, `/schedules/${schedulePathId(scheduleId)}`, { method: 'DELETE' });
 }
 
+export function executePterodactylSchedule(identifier: string, scheduleId: string) {
+  return request<null>(identifier, `/schedules/${schedulePathId(scheduleId)}/execute`, { method: 'POST' });
+}
+
+function taskPathId(value: string) {
+  if (!/^\d{1,10}$/.test(value) || Number(value) < 1) throw new PterodactylError('Mã tác vụ không hợp lệ.', 400);
+  return value;
+}
+
+export function createPterodactylScheduleTask(
+  identifier: string,
+  scheduleId: string,
+  task: {
+    action: 'command' | 'power' | 'backup';
+    payload: string;
+    time_offset: number;
+    continue_on_failure?: boolean;
+  },
+) {
+  if (!['command', 'power', 'backup'].includes(task.action)) {
+    throw new PterodactylError('Loại tác vụ lịch chạy không hợp lệ.', 400);
+  }
+  if (!Number.isInteger(task.time_offset) || task.time_offset < 0 || task.time_offset > 900) {
+    throw new PterodactylError('Độ trễ tác vụ cần từ 0 đến 900 giây.', 400);
+  }
+  return request<ApiEnvelope<unknown>>(identifier, `/schedules/${schedulePathId(scheduleId)}/tasks`, {
+    method: 'POST',
+    body: JSON.stringify({
+      action: task.action,
+      payload: String(task.payload ?? '').slice(0, 500),
+      time_offset: task.time_offset,
+      continue_on_failure: Boolean(task.continue_on_failure),
+    }),
+  });
+}
+
+export function deletePterodactylScheduleTask(identifier: string, scheduleId: string, taskId: string) {
+  return request<null>(identifier, `/schedules/${schedulePathId(scheduleId)}/tasks/${taskPathId(taskId)}`, {
+    method: 'DELETE',
+  });
+}
+
 export function listPterodactylSubusers(identifier: string) {
   return request<ApiEnvelope<unknown[]>>(identifier, '/users');
 }
@@ -804,6 +925,13 @@ export function createPterodactylSubuser(identifier: string, email: string, perm
   return request<ApiEnvelope<unknown>>(identifier, '/users', {
     method: 'POST',
     body: JSON.stringify({ email, permissions }),
+  });
+}
+
+export function updatePterodactylSubuser(identifier: string, userIdentifier: string, permissions: string[]) {
+  return request<ApiEnvelope<unknown>>(identifier, `/users/${subuserPathId(userIdentifier)}`, {
+    method: 'POST',
+    body: JSON.stringify({ permissions }),
   });
 }
 
@@ -820,4 +948,58 @@ export function updatePterodactylStartupVariable(identifier: string, key: string
     method: 'PUT',
     body: JSON.stringify({ key, value }),
   });
+}
+
+function allocationPathId(allocationId: number) {
+  if (!Number.isInteger(allocationId) || allocationId < 1) {
+    throw new PterodactylError('ID allocation không hợp lệ.', 400);
+  }
+  return String(allocationId);
+}
+
+export function listPterodactylAllocations(identifier: string) {
+  return request<ApiEnvelope<unknown[]>>(identifier, '/network/allocations');
+}
+
+export function createPterodactylAllocation(identifier: string) {
+  return request<ApiEnvelope<unknown>>(identifier, '/network/allocations', { method: 'POST' });
+}
+
+export function setPterodactylAllocationNote(identifier: string, allocationId: number, notes: string) {
+  return request<ApiEnvelope<unknown>>(identifier, `/network/allocations/${allocationPathId(allocationId)}`, {
+    method: 'POST',
+    body: JSON.stringify({ notes }),
+  });
+}
+
+export function setPterodactylPrimaryAllocation(identifier: string, allocationId: number) {
+  return request<ApiEnvelope<unknown>>(identifier, `/network/allocations/${allocationPathId(allocationId)}/primary`, {
+    method: 'POST',
+  });
+}
+
+export function deletePterodactylAllocation(identifier: string, allocationId: number) {
+  return request<null>(identifier, `/network/allocations/${allocationPathId(allocationId)}`, { method: 'DELETE' });
+}
+
+export function renamePterodactylServer(identifier: string, name: string, description = '') {
+  return request<null>(identifier, '/settings/rename', {
+    method: 'POST',
+    body: JSON.stringify({ name, description }),
+  });
+}
+
+export function reinstallPterodactylServer(identifier: string) {
+  return request<null>(identifier, '/settings/reinstall', { method: 'POST' });
+}
+
+export function updatePterodactylDockerImage(identifier: string, dockerImage: string) {
+  return request<null>(identifier, '/settings/docker-image', {
+    method: 'PUT',
+    body: JSON.stringify({ docker_image: dockerImage }),
+  });
+}
+
+export function listPterodactylActivity(identifier: string) {
+  return request<ApiEnvelope<unknown[]>>(identifier, '/activity?include[]=actor');
 }

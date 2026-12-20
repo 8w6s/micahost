@@ -86,7 +86,7 @@ const serviceEvents: ServiceEvent[] = [
   { id: 1, service_id: service.id, event_type: 'created', from_status: null, to_status: 'active', note: pDemo.eventCreatedNote, created_at: now - 17 * 86400000, actor_role: 'admin' },
 ];
 const schedules: ServerSchedule[] = [
-  { id: 'demo-schedule', service_id: service.id, account_id: service.account_id, name: pDemo.nightlyBackupName, action: 'backup', frequency: 'daily', weekday: null, run_hour: 3, run_minute: 0, enabled: 1, last_run_at: now - 43200000, last_status: pDemo.sampleData, created_at: now - 7 * 86400000 },
+  { id: 'demo-schedule', service_id: service.id, account_id: service.account_id, name: pDemo.nightlyBackupName, action: 'backup', frequency: 'daily', weekday: null, run_hour: 3, run_minute: 0, enabled: 1, last_run_at: now - 43200000, last_attempt_at: now - 43200000, attempt_count: 1, last_status: pDemo.sampleData, created_at: now - 7 * 86400000 },
 ];
 const requestedTab = Astro.url.searchParams.get('tab') ?? 'overview';
 const timeframeParam = Astro.url.searchParams.get('timeframe');

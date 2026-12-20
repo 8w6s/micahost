@@ -135,7 +135,7 @@
   flex: none;
   border-radius: 50%;
   background: var(--brand);
-  color: #ffffff;
+  color: #09090b;
   font-size: 13px;
   font-weight: 800;
 }
@@ -190,7 +190,7 @@
   height: 32px;
   border-radius: 8px;
   background: var(--brand);
-  color: #ffffff;
+  color: #09090b;
 }
 
 .server-panel-app-badge .icon {

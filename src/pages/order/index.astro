@@ -5,16 +5,18 @@ import Icon from '../../components/Icon.astro';
 import LangToggle from '../../components/LangToggle.astro';
 import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, type CatalogProduct } from '../../../server/shop';
 import { getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
+import { isVpsEnabled } from '../../lib/features';
 
 export const prerender = false;
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
 const c = m.customer;
+const vpsEnabled = isVpsEnabled();
 const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
 
 const publishedCatalog = listCatalogProducts(true);
-const catalog = publishedCatalog.filter(isCatalogProductOrderable);
+const catalog = publishedCatalog.filter((p) => isCatalogProductOrderable(p) && (vpsEnabled || p.kind !== 'vps'));
 const checkoutAvailable = isCheckoutAvailable();
 const account = Astro.locals.account;
 const canDirectCheckout = Boolean(account && account.role !== 'admin');
@@ -25,11 +27,11 @@ const VPS_OS_OPTIONS = ['Ubuntu 24.04 LTS', 'Ubuntu 22.04 LTS', 'Debian 12', 'Ro
 
 const requestedType = Astro.url.searchParams.get('type') ?? '';
 const hostingPlans = catalog.filter((p) => p.kind === 'hosting' && p.panel_type !== 'game');
-const vpsPlans = catalog.filter((p) => p.kind === 'vps');
+const vpsPlans = vpsEnabled ? catalog.filter((p) => p.kind === 'vps') : [];
 const gamePlans = catalog.filter((p) => p.panel_type === 'game');
 
 const defaultType = hostingPlans.length ? 'hosting' : vpsPlans.length ? 'vps' : gamePlans.length ? 'game' : 'hosting';
-const planType: 'hosting' | 'vps' | 'game' = requestedType === 'hosting' || requestedType === 'vps' || requestedType === 'game' ? requestedType : defaultType;
+const planType: 'hosting' | 'vps' | 'game' = requestedType === 'hosting' || (vpsEnabled && requestedType === 'vps') || requestedType === 'game' ? requestedType : defaultType;
 const plansForType = planType === 'vps' ? vpsPlans : planType === 'game' ? gamePlans : hostingPlans;
 
 const requestedPlanId = Astro.url.searchParams.get('plan') ?? '';
@@ -90,7 +92,7 @@ const initialContinueHref = currentPlan
   <meta charset="utf-8" />
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content={lang === 'en' ? 'Configure your Micahost hosting, Cloud VPS, or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting, Cloud VPS hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.'} />
+  <meta name="description" content={vpsEnabled ? (lang === 'en' ? 'Configure your Micahost hosting, Cloud VPS, or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting, Cloud VPS hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.') : (lang === 'en' ? 'Configure your Micahost Hosting or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.')} />
   <title>{lang === 'en' ? 'Configure Order — Micahost' : 'Đặt dịch vụ nhanh — Micahost'}</title>
 </head>
 <body>
@@ -98,7 +100,7 @@ const initialContinueHref = currentPlan
   <header class="product-header"><div class="container product-header-inner">
     <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
-    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/#cau-hinh">Hosting</a><a href="/vps/#cau-hinh">Cloud VPS</a><a href="/game-server/#cau-hinh">Game Server</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={account?.role === 'admin' ? '/admin/' : '/customer/'}>{account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/#cau-hinh">Hosting</a>{vpsEnabled && <a href="/vps/#cau-hinh">Cloud VPS</a>}<a href="/game-server/#cau-hinh">Game Server</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={account?.role === 'admin' ? '/admin/' : '/customer/'}>{account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
   </div></header>
 
   <main id="main" class="public-order-main">
@@ -111,7 +113,7 @@ const initialContinueHref = currentPlan
 
       <nav class="public-kind-tabs" aria-label={c.order.kindAria}>
         <a class:list={['public-kind-tab', { active: planType === 'hosting' }]} href={`?type=hosting&term=${cycle}`}><Icon name="docker" /> {c.order.hostingCardTitle} ({hostingPlans.length})</a>
-        <a class:list={['public-kind-tab', { active: planType === 'vps' }]} href={`?type=vps&term=${cycle}`}><Icon name="cloud" /> Cloud VPS ({vpsPlans.length})</a>
+        {vpsEnabled && <a class:list={['public-kind-tab', { active: planType === 'vps' }]} href={`?type=vps&term=${cycle}`}><Icon name="cloud" /> Cloud VPS ({vpsPlans.length})</a>}
         <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> Game Server ({gamePlans.length})</a>
       </nav>
 
@@ -259,7 +261,7 @@ const initialContinueHref = currentPlan
     </section>
   </main>
 
-  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{m.common.brandTagline}</p></div><div class="footer-links"><a href="/#services">{m.common.services}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{vpsEnabled ? m.common.brandTagline : (lang === 'en' ? 'Hosting and Game Servers for your projects.' : 'Hosting và Game Server cho dự án của bạn.')}</p></div><div class="footer-links"><a href="/#services">{m.common.services}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
 
   <style>
     .public-order-main { padding: 36px 0 72px; min-height: 70vh; }
@@ -269,7 +271,7 @@ const initialContinueHref = currentPlan
     .public-kind-tabs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
     .public-kind-tab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); font-weight: 700; font-size: 14px; text-decoration: none; }
     .public-kind-tab:hover { color: var(--ink); border-color: #464c5a; }
-    .public-kind-tab.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .public-kind-tab.active { background: var(--brand); border-color: var(--brand); color: #09090b; }
     .public-order-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr); gap: 24px; align-items: start; }
     .public-order-plans { display: grid; gap: 12px; }
     .public-plan-item { display: grid; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; transition: border-color .15s; }

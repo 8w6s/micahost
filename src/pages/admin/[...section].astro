@@ -617,6 +617,7 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
           nodeId: Number(form.get('prov_node_id') ?? 0) || undefined,
           image: String(form.get('prov_image') ?? '').trim() || undefined,
           startup: String(form.get('prov_startup') ?? '').trim() || undefined,
+          environmentJson: String(form.get('prov_environment_json') ?? '').trim() || undefined,
           pveNode: rawPveNode || (panelType === 'vps' ? (assignedNode?.default_node || assignedNode?.name || undefined) : undefined),
           templateVmid: Number(form.get('prov_template_vmid') ?? 0) || undefined,
           storage: String(form.get('prov_storage') ?? '').trim() || undefined,

@@ -1,0 +1,1218 @@
+---
+import Icon from './Icon.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+import { formatLocalizedServiceEventNote } from '../lib/service-events';
+import type {
+  InvoiceRow,
+  ServiceDomainRow,
+  ServiceEvent,
+  ShopService,
+  UpgradePlanOption,
+} from '../../server/shop';
+
+interface Props {
+  service: ShopService;
+  domains: ServiceDomainRow[];
+  events: ServiceEvent[];
+  invoices: InvoiceRow[];
+  upgradeOptions: UpgradePlanOption[];
+  checkoutAvailable: boolean;
+  savedState?: string;
+  shopError?: string;
+  serviceErrorDetail?: string;
+  renewUpdated?: boolean;
+}
+
+const {
+  service,
+  domains = [],
+  events = [],
+  invoices = [],
+  upgradeOptions = [],
+  checkoutAvailable,
+  savedState = '',
+  shopError = '',
+  serviceErrorDetail = '',
+  renewUpdated = false,
+} = Astro.props;
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const en = lang === 'en';
+const c = getMessages(lang).customer;
+const panelMessages = getMessages(lang).panel.vps;
+const dateLocale = en ? 'en-US' : 'vi-VN';
+
+const validTabs = ['overview', 'domains', 'billing', 'settings', 'activity'] as const;
+type HostingTab = (typeof validTabs)[number];
+const rawTab = Astro.url.searchParams.get('tab') ?? 'overview';
+const tab: HostingTab = (validTabs as readonly string[]).includes(rawTab) ? (rawTab as HostingTab) : 'overview';
+
+const serviceDomains = domains.filter((d) => d.service_id === service.id);
+const unpaidInvoice = invoices.find((inv) => inv.status === 'unpaid') ?? null;
+
+const now = Date.now();
+const isExpired = service.status === 'active' && service.expires_at <= now;
+const daysRemaining = Math.max(0, Math.ceil((service.expires_at - now) / 86_400_000));
+const isExpiringSoon = service.status === 'active' && !isExpired && daysRemaining <= 7;
+
+const fmtDate = (ts: number) =>
+  new Date(ts).toLocaleDateString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+const fmtDateTime = (ts: number) =>
+  new Date(ts).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+const fmtVnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)} ₫`;
+const termDuration = (months: number) => `${months} ${months === 1 ? c.common.month : c.common.months}`;
+
+const statusMeta = (() => {
+  if (service.is_demo === 1) return { label: c.common.demoData, cls: 'is-muted' };
+  if (isExpired) return { label: c.common.expired, cls: 'is-err' };
+  if (service.status === 'active') return { label: c.common.active, cls: 'is-ok' };
+  if (service.status === 'pending') return { label: c.common.pending, cls: 'is-warn' };
+  if (service.status === 'provisioning') return { label: c.common.provisioning, cls: 'is-warn' };
+  if (service.status === 'suspended') return { label: c.common.suspended, cls: 'is-warn' };
+  if (service.status === 'failed') return { label: c.common.failed, cls: 'is-err' };
+  if (service.status === 'terminated') return { label: c.common.terminated, cls: 'is-muted' };
+  return { label: service.status, cls: 'is-muted' };
+})();
+
+const externalPanelUrl = (() => {
+  const raw = service.management_url?.trim() ?? '';
+  if (!raw || !/^https?:\/\//i.test(raw)) return '';
+  return raw;
+})();
+
+const connectHost = service.ip_address?.trim() || service.hostname?.trim() || '';
+const displayName = service.display_name?.trim() || service.product_name;
+const runtimeLabel = service.selected_os?.trim() || (en ? 'Web Hosting' : 'Web Hosting');
+const hasPterodactyl = Boolean(service.pterodactyl_identifier);
+const hasDocker = Boolean(service.docker_container_id && service.infra_node_id);
+const providerLabel = hasPterodactyl ? 'Pterodactyl' : hasDocker ? 'Container' : externalPanelUrl ? 'DirectAdmin' : 'Pterodactyl';
+const panelReady = hasPterodactyl || hasDocker || Boolean(externalPanelUrl);
+const panelHref = hasPterodactyl || hasDocker || !externalPanelUrl ? `/panel/${service.id}/` : externalPanelUrl;
+const panelIsExternal = !(hasPterodactyl || hasDocker) && Boolean(externalPanelUrl);
+const accountCode = service.pterodactyl_identifier || service.hosting_username || '';
+const accountLabel = hasPterodactyl
+  ? (en ? 'Pterodactyl Server ID' : 'Server ID (Pterodactyl)')
+  : (en ? 'Hosting Account' : 'Tài khoản Hosting');
+const accountNote = hasPterodactyl
+  ? (en ? 'Managed via Pterodactyl console' : 'Quản lý qua console Pterodactyl')
+  : service.hosting_username
+    ? (externalPanelUrl
+      ? (en ? 'External panel account' : 'Tài khoản DirectAdmin')
+      : (en ? 'Workspace / SSH user (not yet linked to Pterodactyl)' : 'User workspace / sandbox (chưa liên kết Pterodactyl)'))
+    : (en ? 'Assigned after provisioning' : 'Cấp sau khi hoàn tất khởi tạo');
+const baseUrl = `/customer/services/${service.id}/`;
+const tabHref = (id: HostingTab) => (id === 'overview' ? baseUrl : `${baseUrl}?tab=${id}`);
+
+const invoiceTone = (item: InvoiceRow) => {
+  if (item.is_demo || item.refunded_at) return '';
+  if (item.status === 'paid') return 'is-ok';
+  if (item.status === 'unpaid' && item.payment_status === 'rejected') return 'is-err';
+  if (item.status === 'unpaid') return 'is-warn';
+  return '';
+};
+const invoiceStatusLabel = (item: InvoiceRow) =>
+  item.is_demo ? c.common.demoInvoice
+    : item.refunded_at ? c.common.refundedToWallet
+    : item.status === 'paid' ? c.common.paid
+    : item.status === 'cancelled' ? c.common.cancelled
+    : item.payment_status === 'pending' ? c.common.verifying
+    : item.payment_status === 'rejected' ? c.common.rejected
+    : item.due_at < now ? c.common.overdue
+    : c.common.unpaid;
+
+const sslLabel = (s: ServiceDomainRow['ssl_status']) =>
+  s === 'active' ? (en ? 'SSL Active' : 'SSL hoạt động') : s === 'error' ? (en ? 'SSL Error' : 'Lỗi SSL') : (en ? 'Pending SSL' : 'Chờ SSL');
+const sslClass = (s: ServiceDomainRow['ssl_status']) =>
+  s === 'active' ? 'is-ok' : s === 'error' ? 'is-err' : 'is-warn';
+
+const eventTypeLabel = (ev: ServiceEvent) => {
+  if (ev.event_type === 'created') return en ? 'Created' : 'Khởi tạo';
+  if (ev.event_type === 'renewal') return en ? 'Renewed' : 'Gia hạn';
+  if (ev.event_type === 'renewal_invoice') return en ? 'Invoice' : 'Hóa đơn';
+  return en ? 'Status' : 'Hệ thống';
+};
+
+const eventText = (ev: ServiceEvent) =>
+  formatLocalizedServiceEventNote(ev.note, ev.event_type, lang, panelMessages, false);
+
+const deleteConfirmMsg = en
+  ? 'If you cancel or delete this hosting plan before expiry, your site stays accessible until the end of the current cycle, then it is removed automatically. Continue?'
+  : 'Cảnh báo: Nếu hủy gia hạn hoặc xóa gói khi chưa hết hạn, hosting vẫn truy cập bình thường đến hết chu kỳ, sau đó dữ liệu sẽ tự động ngừng. Bạn muốn tiếp tục?';
+---
+
+<section class="hp-shell" data-hosting-panel data-copied={en ? 'Copied' : 'Đã chép'}>
+  <a class="hp-back" href="/customer/services/">
+    <Icon name="arrow-right" /> {c.services.backToList}
+  </a>
+
+  <header class="hp-head">
+    <div class="hp-head-id">
+      <span class="hp-app-icon" aria-hidden="true"><Icon name="globe" /></span>
+      <div class="hp-head-copy">
+        <div class="hp-head-title-row">
+          <h1>{displayName}</h1>
+          <span class:list={['hp-pill', statusMeta.cls]}>
+            <span class="hp-pill-dot" aria-hidden="true"></span>
+            {statusMeta.label}
+          </span>
+        </div>
+        <p class="hp-head-meta">
+          <span>HOSTING</span>
+          <span aria-hidden="true">·</span>
+          <span>{runtimeLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span>{service.location}</span>
+          {service.display_name && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{service.product_name}</span>
+            </>
+          )}
+        </p>
+      </div>
+    </div>
+
+    <div class="hp-head-actions">
+      {service.status === 'active' && !isExpired && (
+        <a class="hp-btn hp-btn-primary" href={panelHref} target={panelIsExternal ? '_blank' : undefined} rel={panelIsExternal ? 'noreferrer' : undefined}>
+          <Icon name="console" /> {hasPterodactyl || hasDocker ? (en ? 'Open Console' : 'Mở Console') : (en ? `Open ${providerLabel} Panel` : `Mở Panel`)}
+        </a>
+      )}
+      {service.status === 'active' && (
+        <a class="hp-btn hp-btn-secondary" href={tabHref('billing')}>
+          <Icon name="renew" /> {en ? 'Renew' : 'Gia hạn'}
+        </a>
+      )}
+      <a class="hp-btn hp-btn-secondary" href={`/customer/support/new/?service=${service.id}`}>
+        <Icon name="support" /> {en ? 'Support' : 'Hỗ trợ'}
+      </a>
+    </div>
+  </header>
+
+  <nav class="hp-tabs" aria-label={en ? 'Hosting sections' : 'Danh mục quản lý Hosting'}>
+    <a class:list={['hp-tab', { active: tab === 'overview' }]} href={tabHref('overview')} aria-current={tab === 'overview' ? 'page' : undefined}>
+      <Icon name="dashboard" /> {en ? 'Overview' : 'Tổng quan'}
+    </a>
+    <a class:list={['hp-tab', { active: tab === 'domains' }]} href={tabHref('domains')} aria-current={tab === 'domains' ? 'page' : undefined}>
+      <Icon name="globe" /> {en ? 'Domains' : 'Tên miền'}
+      <span class="hp-tab-count">{serviceDomains.length}</span>
+    </a>
+    <a class:list={['hp-tab', { active: tab === 'billing' }]} href={tabHref('billing')} aria-current={tab === 'billing' ? 'page' : undefined}>
+      <Icon name="invoice" /> {en ? 'Billing' : 'Thanh toán'}
+      {unpaidInvoice && <span class="hp-tab-dot" aria-label={en ? 'Unpaid invoice' : 'Có hóa đơn chưa thanh toán'}></span>}
+    </a>
+    <a class:list={['hp-tab', { active: tab === 'settings' }]} href={tabHref('settings')} aria-current={tab === 'settings' ? 'page' : undefined}>
+      <Icon name="settings" /> {en ? 'Settings' : 'Cài đặt'}
+    </a>
+    <a class:list={['hp-tab', { active: tab === 'activity' }]} href={tabHref('activity')} aria-current={tab === 'activity' ? 'page' : undefined}>
+      <Icon name="activity" /> {en ? 'Activity' : 'Hoạt động'}
+      {events.length > 0 && <span class="hp-tab-count">{events.length}</span>}
+    </a>
+  </nav>
+
+  {savedState === 'display-name' && <p class="client-alert success" role="status">{en ? 'Display name saved.' : 'Đã lưu tên hiển thị mới.'}</p>}
+  {savedState === 'domain-added' && <p class="client-alert success" role="status">{en ? 'Domain attached. Point your DNS A record to the server host.' : 'Đã gắn tên miền. Vui lòng trỏ bản ghi DNS A về địa chỉ máy chủ.'}</p>}
+  {savedState === 'domain-deleted' && <p class="client-alert success" role="status">{en ? 'Domain removed from this hosting plan.' : 'Đã gỡ tên miền khỏi gói hosting.'}</p>}
+  {renewUpdated && <p class="client-alert success" role="status">{c.services.renewalUpdated}</p>}
+  {shopError === 'display-name' && <p class="client-alert error" role="alert">{serviceErrorDetail || (en ? 'Invalid display name.' : 'Tên hiển thị chưa hợp lệ.')}</p>}
+  {shopError === 'domain' && <p class="client-alert error" role="alert">{serviceErrorDetail || (en ? 'Could not update domain.' : 'Không thể cập nhật tên miền.')}</p>}
+  {shopError === 'payment-unavailable' && <p class="client-alert error" role="alert">{c.services.paymentUnavailable}</p>}
+  {shopError === 'renewal' && <p class="client-alert error" role="alert">{c.services.renewalErr}</p>}
+  {shopError === 'renewal-payment-pending' && <p class="client-alert error" role="alert">{c.services.renewalPendingErr}</p>}
+  {shopError === 'upgrade' && <p class="client-alert error" role="alert">{serviceErrorDetail || c.services.upgradeErrFallback}</p>}
+
+  {service.is_demo === 1 && <div class="client-alert">{c.services.demoNotice}</div>}
+  {service.is_demo !== 1 && isExpired && (
+    <div class="hp-banner is-err" role="alert">
+      <div><strong>{c.services.expiredTitle}</strong><p>{c.services.expiredDesc}</p></div>
+      <a class="hp-btn hp-btn-primary" href={tabHref('billing')}>{en ? 'Renew now' : 'Gia hạn ngay'}</a>
+    </div>
+  )}
+  {service.is_demo !== 1 && ['pending', 'provisioning'].includes(service.status) && (
+    <div class="hp-banner is-warn" role="status">
+      <div>
+        <strong>{service.status === 'pending' ? c.services.pendingTitle : c.services.provisioningTitle}</strong>
+        <p>{service.status === 'pending' ? c.services.pendingDesc : c.services.provisioningDesc}</p>
+        {service.status_note && <p>{service.status_note}</p>}
+      </div>
+    </div>
+  )}
+  {service.is_demo !== 1 && service.status === 'suspended' && (
+    <div class="hp-banner is-warn" role="status">
+      <div>
+        <strong>{c.services.suspendedTitle}</strong>
+        <p>{unpaidInvoice ? (unpaidInvoice.payment_status === 'pending' ? c.services.suspendedPendingPay : c.services.suspendedUnpaid) : c.services.suspendedOther}</p>
+      </div>
+      {unpaidInvoice && <a class="hp-btn hp-btn-secondary" href={`/customer/invoices/${unpaidInvoice.id}/`}>{c.common.openInvoice}</a>}
+    </div>
+  )}
+  {service.is_demo !== 1 && service.status === 'failed' && (
+    <div class="hp-banner is-err" role="alert">
+      <div>
+        <strong>{c.services.failedTitle}</strong>
+        <p>{service.status_note || c.services.failedDesc}</p>
+      </div>
+      <a class="hp-btn hp-btn-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.services.createSupportTicket}</a>
+    </div>
+  )}
+
+  {tab === 'overview' && (
+    <div class="hp-overview-grid">
+      <div class="hp-col-main">
+        <article class="hp-card">
+          <div class="hp-card-head">
+            <div>
+              <h2>{en ? 'Hosting Access & Runtime' : 'Thông tin truy cập & Runtime'}</h2>
+              <p>{en ? 'Everything needed to connect your domain and manage this web hosting service.' : 'Thông số kết nối, tài khoản quản trị và runtime đang chạy cho gói hosting này.'}</p>
+            </div>
+            <span class:list={['hp-pill', panelReady ? 'is-ok' : 'is-muted']}>
+              <span class="hp-pill-dot" aria-hidden="true"></span>
+              {panelReady ? (en ? 'Ready' : 'Sẵn sàng') : (en ? 'Not linked' : 'Chưa liên kết')}
+            </span>
+          </div>
+
+          <div class="hp-access-grid">
+            <div class="hp-kv-box">
+              <span class="hp-kv-label">{en ? 'Runtime' : 'Môi trường (Runtime)'}</span>
+              <strong>{runtimeLabel}</strong>
+              <small>{service.location}</small>
+            </div>
+            <div class="hp-kv-box">
+              <span class="hp-kv-label">{accountLabel}</span>
+              <div class="hp-inline-secret">
+                <strong class="mono">{accountCode || '—'}</strong>
+                {accountCode && (
+                  <button type="button" class="hp-icon-btn" data-hp-copy={accountCode} aria-label={en ? 'Copy account ID' : 'Sao chép tài khoản'} title={en ? 'Copy' : 'Sao chép'}>
+                    <Icon name="copy" />
+                  </button>
+                )}
+              </div>
+              <small>{accountNote}</small>
+            </div>
+            <div class="hp-kv-box">
+              <span class="hp-kv-label">{en ? 'Server Host / IP' : 'Địa chỉ máy chủ'}</span>
+              {connectHost ? (
+                <div class="hp-inline-secret">
+                  <strong class="mono" data-hp-mask-val data-raw={connectHost}>••••••••••••</strong>
+                  <button type="button" class="hp-icon-btn" data-hp-mask-toggle aria-pressed="false" aria-label={en ? 'Reveal host' : 'Hiện / ẩn địa chỉ'} title={en ? 'Reveal / hide' : 'Hiện / ẩn'}>
+                    <Icon name="eye" />
+                  </button>
+                  <button type="button" class="hp-icon-btn" data-hp-copy={connectHost} aria-label={en ? 'Copy host' : 'Sao chép địa chỉ'} title={en ? 'Copy' : 'Sao chép'}>
+                    <Icon name="copy" />
+                  </button>
+                </div>
+              ) : (
+                <strong>—</strong>
+              )}
+              <small>{connectHost ? (en ? 'Hidden by default for safe screen sharing' : 'Mặc định che để an toàn khi chia sẻ màn hình') : (en ? 'Pending host assignment' : 'Đang chờ gán máy chủ')}</small>
+            </div>
+            <div class="hp-kv-box">
+              <span class="hp-kv-label">{en ? 'Attached Domains' : 'Tên miền đã gắn'}</span>
+              {serviceDomains.length ? (
+                <div class="hp-domain-preview">
+                  {serviceDomains.slice(0, 2).map((d) => <span class="mono">{d.domain}</span>)}
+                  {serviceDomains.length > 2 && <small>+{serviceDomains.length - 2} {en ? 'more' : 'tên miền khác'}</small>}
+                </div>
+              ) : (
+                <strong>{en ? 'None yet' : 'Chưa gắn'}</strong>
+              )}
+              <small><a class="hp-link" href={tabHref('domains')}>{serviceDomains.length ? (en ? 'Manage domains →' : 'Quản lý tên miền →') : (en ? 'Add domain →' : 'Thêm tên miền →')}</a></small>
+            </div>
+          </div>
+
+          <div class="hp-quick-bar">
+            <a class="hp-quick-item" href={panelHref} target={panelIsExternal ? '_blank' : undefined} rel={panelIsExternal ? 'noreferrer' : undefined}><Icon name="console" /><span>{en ? 'Open Control Panel' : 'Mở bảng điều khiển'}</span></a>
+            <a class="hp-quick-item" href={tabHref('domains')}><Icon name="globe" /><span>{en ? 'Add / manage domains' : 'Gắn tên miền'}</span></a>
+            <a class="hp-quick-item" href={tabHref('billing')}><Icon name="renew" /><span>{en ? 'Renew / upgrade plan' : 'Gia hạn & nâng cấp'}</span></a>
+            <a class="hp-quick-item" href={tabHref('settings')}><Icon name="settings" /><span>{en ? 'Settings & info' : 'Cài đặt gói'}</span></a>
+          </div>
+        </article>
+
+        <article class="hp-card">
+          <div class="hp-card-head">
+            <div>
+              <h2>{en ? 'Recent Activity' : 'Hoạt động gần đây'}</h2>
+              <p>{en ? 'Provisioning, renewals, and status updates for this hosting plan.' : 'Lịch sử khởi tạo, gia hạn và thay đổi trạng thái của gói.'}</p>
+            </div>
+            <a class="hp-link" href={tabHref('activity')}>{en ? 'View all →' : 'Xem tất cả →'}</a>
+          </div>
+          {events.length ? (
+            <ul class="hp-log-list">
+              {events.slice(0, 8).map((ev) => (
+                <li>
+                  <span class="hp-log-tag">{eventTypeLabel(ev)}</span>
+                  <div class="hp-log-body">
+                    <span>{eventText(ev)}</span>
+                    <time>{fmtDateTime(ev.created_at)}</time>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="hp-muted-note">{en ? 'No activity recorded yet.' : 'Chưa ghi nhận hoạt động nào.'}</p>
+          )}
+        </article>
+      </div>
+
+      <aside class="hp-stat-stack" aria-label={en ? 'Hosting metrics' : 'Thông số gói Hosting'}>
+        <div class="hp-stat-card">
+          <span class="hp-stat-icon" aria-hidden="true"><Icon name="network" /></span>
+          <div class="hp-stat-body">
+            <span class="hp-stat-label">{en ? 'Address' : 'Địa chỉ'}</span>
+            {connectHost ? (
+              <div class="hp-inline-secret">
+                <strong class="mono" data-hp-mask-val data-raw={connectHost}>••••••••••••</strong>
+                <button type="button" class="hp-icon-btn" data-hp-mask-toggle aria-pressed="false" aria-label={en ? 'Reveal address' : 'Hiện / ẩn địa chỉ'} title={en ? 'Reveal / hide' : 'Hiện / ẩn'}>
+                  <Icon name="eye" />
+                </button>
+                <button type="button" class="hp-icon-btn" data-hp-copy={connectHost} aria-label={en ? 'Copy address' : 'Sao chép địa chỉ'} title={en ? 'Copy' : 'Sao chép'}>
+                  <Icon name="copy" />
+                </button>
+              </div>
+            ) : (
+              <strong>—</strong>
+            )}
+          </div>
+        </div>
+
+        <div class="hp-stat-card">
+          <span class:list={['hp-stat-icon', { 'is-warn': isExpiringSoon, 'is-err': isExpired }]} aria-hidden="true"><Icon name="calendar" /></span>
+          <div class="hp-stat-body">
+            <span class="hp-stat-label">{en ? 'Expires' : 'Hết hạn'}</span>
+            <strong>{fmtDate(service.expires_at)}</strong>
+            <small class:list={{ 'is-warn-text': isExpiringSoon, 'is-err-text': isExpired }}>
+              {isExpired ? (en ? 'Expired' : 'Đã hết hạn') : en ? `${daysRemaining} days left` : `còn ${daysRemaining} ngày`}
+              {service.auto_renew === 1 && !isExpired ? (en ? ' · auto-renew' : ' · tự gia hạn') : ''}
+            </small>
+          </div>
+        </div>
+
+        <div class="hp-stat-card">
+          <span class="hp-stat-icon" aria-hidden="true"><Icon name="cpu" /></span>
+          <div class="hp-stat-body">
+            <span class="hp-stat-label">CPU</span>
+            <strong>{service.cpu}</strong>
+          </div>
+        </div>
+
+        <div class="hp-stat-card">
+          <span class="hp-stat-icon" aria-hidden="true"><Icon name="ram" /></span>
+          <div class="hp-stat-body">
+            <span class="hp-stat-label">RAM</span>
+            <strong>{service.ram}</strong>
+          </div>
+        </div>
+
+        <div class="hp-stat-card">
+          <span class="hp-stat-icon" aria-hidden="true"><Icon name="disk" /></span>
+          <div class="hp-stat-body">
+            <span class="hp-stat-label">{en ? 'Storage' : 'Ổ đĩa'}</span>
+            <strong>{service.disk}</strong>
+          </div>
+        </div>
+
+        <div class="hp-stat-card">
+          <span class="hp-stat-icon" aria-hidden="true"><Icon name="globe" /></span>
+          <div class="hp-stat-body">
+            <span class="hp-stat-label">{en ? 'Domains' : 'Tên miền'}</span>
+            <strong>{serviceDomains.length} {en ? 'linked' : 'đã gắn'}</strong>
+          </div>
+        </div>
+
+        <div class="hp-stat-card">
+          <span class="hp-stat-icon" aria-hidden="true"><Icon name="console" /></span>
+          <div class="hp-stat-body">
+            <span class="hp-stat-label">{providerLabel}</span>
+            <strong>{panelReady ? (en ? 'Linked' : 'Đã liên kết') : (en ? 'Not linked' : 'Chưa liên kết')}</strong>
+          </div>
+        </div>
+      </aside>
+    </div>
+  )}
+
+  {tab === 'domains' && (
+    <div class="hp-stack">
+      <article class="hp-card">
+        <div class="hp-card-head">
+          <div>
+            <h2>{en ? 'Attach Domain' : 'Gắn tên miền mới'}</h2>
+            <p>{en ? 'Point your DNS A record to this hosting server host, then attach it below.' : 'Trỏ bản ghi DNS A về địa chỉ máy chủ hosting, sau đó thêm tên miền bên dưới.'}</p>
+          </div>
+        </div>
+        <form class="hp-domain-form" action={baseUrl} method="post">
+          <input type="hidden" name="intent" value="add-domain" />
+          <label>
+            <span>{en ? 'Domain name' : 'Tên miền'}</span>
+            <input name="domain" type="text" maxlength="253" required placeholder="app.example.com" />
+          </label>
+          <label>
+            <span>{en ? 'Target port' : 'Cổng đích (Port)'}</span>
+            <input name="target_port" type="number" min="1" max="65535" value="80" required />
+          </label>
+          <button class="hp-btn hp-btn-primary" type="submit">
+            <Icon name="plus" /> {en ? 'Add domain' : 'Thêm tên miền'}
+          </button>
+        </form>
+        {connectHost && (
+          <p class="hp-hint-row">
+            <span>{en ? 'DNS A target:' : 'Giá trị trỏ bản ghi A:'}</span>
+            <code class="mono" data-hp-mask-val data-raw={connectHost}>••••••••••••</code>
+            <button type="button" class="hp-icon-btn" data-hp-mask-toggle aria-pressed="false" aria-label={en ? 'Reveal host' : 'Hiện / ẩn địa chỉ'}>
+              <Icon name="eye" />
+            </button>
+            <button type="button" class="hp-icon-btn" data-hp-copy={connectHost} aria-label={en ? 'Copy host' : 'Sao chép địa chỉ'}>
+              <Icon name="copy" />
+            </button>
+          </p>
+        )}
+      </article>
+
+      <article class="hp-card">
+        <div class="hp-card-head">
+          <div>
+            <h2>{en ? 'Attached Domains' : 'Tên miền đang gắn'} <span class="hp-count">{serviceDomains.length}</span></h2>
+            <p>{en ? 'SSL status updates automatically once DNS verification completes.' : 'Trạng thái SSL sẽ cập nhật sau khi DNS được xác minh.'}</p>
+          </div>
+        </div>
+        {serviceDomains.length ? (
+          <div class="ws-table-wrap">
+            <table class="ws-table hp-table">
+              <thead>
+                <tr>
+                  <th>{en ? 'Domain' : 'Tên miền'}</th>
+                  <th>{en ? 'Port' : 'Port'}</th>
+                  <th>SSL</th>
+                  <th>{en ? 'Added' : 'Ngày thêm'}</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {serviceDomains.map((item) => (
+                  <tr>
+                    <td class="mono"><strong>{item.domain}</strong></td>
+                    <td class="tabular">{item.target_port}</td>
+                    <td><span class:list={['hp-pill', sslClass(item.ssl_status)]}><span class="hp-pill-dot" aria-hidden="true"></span>{sslLabel(item.ssl_status)}</span></td>
+                    <td>{fmtDate(item.created_at)}</td>
+                    <td style="text-align:right;">
+                      <form action={baseUrl} method="post" data-confirm={en ? `Remove ${item.domain}?` : `Gỡ tên miền ${item.domain}?`}>
+                        <input type="hidden" name="intent" value="delete-domain" />
+                        <input type="hidden" name="id" value={item.id} />
+                        <button type="submit" class="hp-btn hp-btn-danger-ghost">{en ? 'Remove' : 'Gỡ'}</button>
+                      </form>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div class="hp-empty">
+            <Icon name="globe" />
+            <strong>{en ? 'No domains attached yet' : 'Chưa có tên miền nào'}</strong>
+            <p>{en ? 'Add your first custom domain using the form above.' : 'Nhập tên miền của bạn ở biểu mẫu phía trên để bắt đầu.'}</p>
+          </div>
+        )}
+      </article>
+    </div>
+  )}
+
+  {tab === 'billing' && (
+    <div class="hp-stack">
+      {service.status === 'active' && service.is_demo !== 1 && (
+        <article class="hp-card" id="auto-renew">
+          <div class="hp-card-head">
+            <div>
+              <h2>{service.auto_renew === 0 ? c.services.autoRenewOff : c.services.autoRenewOn}</h2>
+              <p>{isExpired ? c.services.expiredRenewDesc : c.services.activeRenewDesc}</p>
+            </div>
+            <span class:list={['hp-pill', service.auto_renew === 1 ? 'is-ok' : 'is-muted']}>
+              <span class="hp-pill-dot" aria-hidden="true"></span>
+              {service.auto_renew === 1 ? (en ? 'Auto-renew ON' : 'Tự gia hạn BẬT') : (en ? 'Auto-renew OFF' : 'Tự gia hạn TẮT')}
+            </span>
+          </div>
+          <div class="hp-billing-actions">
+            <form class="hp-inline-form" action={baseUrl} method="post">
+              <input type="hidden" name="intent" value="renew-now" />
+              <label class="visually-hidden" for="hp-renew-months">{c.services.selectRenewTerm}</label>
+              <select id="hp-renew-months" name="term_months">
+                <option value="1" selected={service.term_months === 1}>{c.services.renewPlus}{termDuration(1)}</option>
+                <option value="3" selected={service.term_months === 3}>{c.services.renewPlus}{termDuration(3)}</option>
+                <option value="6" selected={service.term_months === 6}>{c.services.renewPlus}{termDuration(6)}</option>
+                <option value="12" selected={service.term_months === 12}>{c.services.renewPlus}{termDuration(12)}</option>
+              </select>
+              <button class="hp-btn hp-btn-primary" type="submit" disabled={!checkoutAvailable}>
+                <Icon name="renew" /> {checkoutAvailable ? c.services.createRenewInvoice : c.services.paymentNotConfigured}
+              </button>
+            </form>
+            <form action={baseUrl} method="post">
+              <input type="hidden" name="auto_renew" value={service.auto_renew === 0 ? '1' : '0'} />
+              <input type="hidden" name="return_tab" value="billing" />
+              <button class="hp-btn hp-btn-secondary" type="submit">
+                {service.auto_renew === 0 ? c.services.enableAutoRenew : c.services.disableAutoRenew}
+              </button>
+            </form>
+          </div>
+        </article>
+      )}
+
+      {!isExpired && upgradeOptions.length > 0 && service.is_demo !== 1 && (
+        <article class="hp-card" id="upgrade">
+          <div class="hp-card-head">
+            <div>
+              <h2>{c.services.upgradeTitle}</h2>
+              <p>{c.services.upgradeDescPrefix} ({fmtDate(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>
+            </div>
+          </div>
+          <form class="hp-upgrade-form" action={baseUrl} method="post">
+            <input type="hidden" name="intent" value="upgrade-plan" />
+            <label>
+              <span>{c.services.selectTargetPlan}</span>
+              <select name="target_product_id" required>
+                {upgradeOptions.map((opt) => (
+                  <option value={opt.productId}>
+                    {opt.name} ({opt.cpu} · {opt.ram} · {opt.disk}) — {c.services.prorateNow} {fmtVnd(opt.proratedAmount)} · {c.services.nextCycle} {fmtVnd(opt.monthlyPrice)}{c.common.perMonth}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button class="hp-btn hp-btn-primary" type="submit">
+              <Icon name="upgrade" /> {c.services.createUpgradeInvoice}
+            </button>
+          </form>
+        </article>
+      )}
+
+      <article class="hp-card">
+        <div class="hp-card-head">
+          <div>
+            <h2>{c.services.serviceInvoicesTitle} <span class="hp-count">{invoices.length}</span></h2>
+            <p>{c.services.serviceInvoicesSub}</p>
+          </div>
+          <a class="hp-link" href="/customer/invoices/">{c.services.allInvoices} →</a>
+        </div>
+        {invoices.length ? (
+          <div class="ws-table-wrap">
+            <table class="ws-table hp-table">
+              <thead>
+                <tr>
+                  <th>{c.services.colInvoice}</th>
+                  <th>{c.services.colTerm}</th>
+                  <th>{c.services.colDue}</th>
+                  <th>{c.services.colStatus}</th>
+                  <th style="text-align:right;">{c.services.colAmount}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoices.map((item) => (
+                  <tr>
+                    <td><a class="ticket-subject" href={`/customer/invoices/${item.id}/`}>{item.number}</a></td>
+                    <td>{termDuration(item.term_months)}</td>
+                    <td>{fmtDate(item.due_at)}</td>
+                    <td><span class:list={['ws-status', invoiceTone(item)]}>{invoiceStatusLabel(item)}</span></td>
+                    <td class="tabular" style="text-align:right;"><strong>{fmtVnd(item.amount)}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p class="hp-muted-note">{c.services.noServiceInvoices}</p>
+        )}
+      </article>
+    </div>
+  )}
+
+  {tab === 'settings' && (
+    <div class="hp-stack">
+      <div class="hp-settings-grid">
+        <article class="hp-card">
+          <div class="hp-card-head">
+            <div>
+              <h2>{en ? 'Hosting Info' : 'Thông tin Hosting'}</h2>
+              <p>{en ? 'Display name shown across your service list and dashboard.' : 'Tên hiển thị trong danh sách dịch vụ và bảng điều khiển.'}</p>
+            </div>
+          </div>
+          <form class="hp-settings-form" action={baseUrl} method="post" data-hp-name-form>
+            <input type="hidden" name="intent" value="display-name" />
+            <label>
+              <span>{en ? 'Display name' : 'Tên hiển thị'}</span>
+              <input name="display_name" type="text" maxlength="80" value={service.display_name ?? ''} placeholder={service.product_name} data-hp-name-input data-initial={service.display_name ?? ''} />
+            </label>
+            <dl class="hp-meta-dl">
+              <div><dt>{en ? 'Plan' : 'Gói gốc'}</dt><dd>{service.product_name}</dd></div>
+              <div><dt>{en ? 'Runtime' : 'Runtime'}</dt><dd>{runtimeLabel}</dd></div>
+              <div><dt>{en ? 'Location' : 'Khu vực'}</dt><dd>{service.location}</dd></div>
+            </dl>
+            <div class="hp-form-foot">
+              <button class="hp-btn hp-btn-primary" type="submit" disabled data-hp-name-save>{en ? 'Save changes' : 'Lưu'}</button>
+            </div>
+          </form>
+        </article>
+
+        <div class="hp-settings-side">
+          <article class="hp-card">
+            <div class="hp-card-head">
+              <div>
+                <h2>{en ? 'SFTP & Files' : 'SFTP / Tệp'}</h2>
+                <p>{en ? 'Upload files via FileZilla, WinSCP, or the web file manager.' : 'Tải tệp qua FileZilla, WinSCP hoặc trình quản lý tệp trên panel.'}</p>
+              </div>
+              <span class:list={['hp-pill', panelReady ? 'is-ok' : 'is-muted']}>
+                {panelReady ? (en ? 'Available' : 'Sẵn sàng') : (en ? 'Unavailable' : 'Chưa khả dụng')}
+              </span>
+            </div>
+            {panelHref ? (
+              <p class="hp-muted-note">
+                {en ? 'Manage files inside ' : 'Bạn có thể quản lý tệp trực tiếp tại '}
+                <a class="hp-link" href={panelHref} target={panelIsExternal ? '_blank' : undefined} rel={panelIsExternal ? 'noreferrer' : undefined}>{providerLabel} →</a>
+              </p>
+            ) : (
+              <p class="hp-muted-note">
+                {en ? 'SFTP and file management will appear once a Pterodactyl server is linked.' : 'Chưa liên kết máy chủ Pterodactyl. Sau khi gắn node Pterodactyl, SFTP và trình quản lý tệp sẽ hoạt động tại đây.'}
+              </p>
+            )}
+          </article>
+
+          <article class="hp-card">
+            <div class="hp-card-head">
+              <div>
+                <h2>{en ? 'Plan Type' : 'Gói dịch vụ'}</h2>
+                <p>{en ? 'Need more CPU, RAM, or NVMe storage?' : 'Cần thêm CPU, RAM hoặc dung lượng lưu trữ?'}</p>
+              </div>
+            </div>
+            <p class="hp-muted-note">
+              {upgradeOptions.length > 0 ? (
+                <>
+                  {en ? 'Upgrade anytime with prorated pricing at ' : 'Bạn có thể nâng cấp gói theo ngày còn lại tại '}
+                  <a class="hp-link" href={`${tabHref('billing')}#upgrade`}>{en ? 'Billing →' : 'mục Thanh toán →'}</a>
+                </>
+              ) : (
+                en ? 'You are on the highest available hosting tier for this region.' : 'Hiện chưa có gói Hosting cao hơn để nâng cấp trực tiếp.'
+              )}
+            </p>
+          </article>
+
+          <article class="hp-card">
+            <div class="hp-card-head">
+              <div>
+                <h2>{en ? 'Technical Details' : 'Thông tin kỹ thuật'}</h2>
+                <p>{en ? 'Include this ID when requesting support.' : 'Gửi kèm khi cần đội kỹ thuật hỗ trợ.'}</p>
+              </div>
+            </div>
+            <dl class="hp-tech-dl">
+              <div>
+                <dt>{en ? 'Service ID' : 'ID dịch vụ'}</dt>
+                <dd class="hp-inline-secret">
+                  <code class="mono">{service.id}</code>
+                  <button type="button" class="hp-icon-btn" data-hp-copy={service.id} aria-label={en ? 'Copy ID' : 'Sao chép ID'}>
+                    <Icon name="copy" />
+                  </button>
+                </dd>
+              </div>
+              <div>
+                <dt>{en ? 'Hosting User' : 'Tài khoản'}</dt>
+                <dd class="mono">{service.hosting_username || '—'}</dd>
+              </div>
+              <div>
+                <dt>{en ? 'Region' : 'Vị trí'}</dt>
+                <dd>{service.location}</dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+      </div>
+
+      <article class="hp-card hp-danger-card" id="delete">
+        <div>
+          <h2>{en ? 'Cancel Renewal / Delete Plan' : 'Hủy gia hạn / Xóa gói'}</h2>
+          <p>{en ? 'If you cancel or delete before expiry, your hosting remains accessible until the end of the current billing cycle, after which it stops automatically.' : 'Nếu hủy gia hạn hoặc xóa gói khi chưa hết hạn, dịch vụ vẫn hoạt động bình thường cho đến hết chu kỳ hiện tại — sau đó hosting sẽ tự động ngừng và thu hồi dữ liệu.'}</p>
+        </div>
+        <div class="hp-danger-actions">
+          {service.status === 'active' && service.is_demo !== 1 && (
+            <form action={baseUrl} method="post">
+              <input type="hidden" name="auto_renew" value={service.auto_renew === 0 ? '1' : '0'} />
+              <input type="hidden" name="return_tab" value="settings" />
+              <button class="hp-btn hp-btn-secondary" type="submit">
+                {service.auto_renew === 0 ? c.services.enableAutoRenew : c.services.disableAutoRenew}
+              </button>
+            </form>
+          )}
+          <a
+            class="hp-btn hp-btn-danger"
+            href={`/customer/support/new/?service=${service.id}&department=${encodeURIComponent(en ? 'Services' : 'Dịch vụ')}&subject=${encodeURIComponent(en ? `Request delete hosting ${service.id}` : `Yêu cầu xóa gói hosting ${service.id}`)}`}
+            data-confirm={deleteConfirmMsg}
+          >
+            {en ? 'Request deletion' : 'Yêu cầu xóa gói'}
+          </a>
+        </div>
+      </article>
+    </div>
+  )}
+
+  {tab === 'activity' && (
+    <article class="hp-card">
+      <div class="hp-card-head">
+        <div>
+          <h2>{en ? 'Activity Log' : 'Lịch sử hoạt động'} <span class="hp-count">{events.length}</span></h2>
+          <p>{en ? 'Chronological record of provisioning, renewals, and account changes.' : 'Nhật ký theo thời gian về cấp phát, gia hạn và thay đổi trạng thái.'}</p>
+        </div>
+      </div>
+      {events.length ? (
+        <ul class="hp-log-list is-full">
+          {events.map((ev) => (
+            <li>
+              <span class="hp-log-tag">{eventTypeLabel(ev)}</span>
+              <div class="hp-log-body">
+                <span>{eventText(ev)}</span>
+                <time>{fmtDateTime(ev.created_at)}</time>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div class="hp-empty">
+          <Icon name="activity" />
+          <strong>{en ? 'No events yet' : 'Chưa có nhật ký nào'}</strong>
+          <p>{en ? 'Actions taken on this hosting service will appear here.' : 'Mọi thay đổi của gói hosting sẽ được ghi lại tại đây.'}</p>
+        </div>
+      )}
+    </article>
+  )}
+</section>
+
+<style>
+  .hp-shell {
+    display: grid;
+    gap: 16px;
+  }
+  .hp-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    font-size: 13px;
+    font-weight: 600;
+    color: #9aa3b2;
+    text-decoration: none;
+  }
+  .hp-back:hover { color: #f4f5f7; }
+  .hp-back :global(.icon) { width: 14px; height: 14px; transform: rotate(180deg); }
+
+  .hp-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 20px;
+    border: 1px solid #20242d;
+    border-radius: 12px;
+    background: #111318;
+  }
+  .hp-head-id { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .hp-app-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    background: #181c24;
+    border: 1px solid #2a303c;
+    color: #f4f5f7;
+    flex: none;
+  }
+  .hp-app-icon :global(.icon) { width: 20px; height: 20px; }
+  .hp-head-copy { min-width: 0; display: grid; gap: 4px; }
+  .hp-head-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .hp-head-title-row h1 { margin: 0; font-size: clamp(19px, 2.2vw, 23px); font-weight: 700; color: #f4f5f7; letter-spacing: -0.02em; }
+  .hp-head-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: #8c95a6; }
+  .hp-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  .hp-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 1px solid #2a303c;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+  }
+  .hp-btn :global(.icon) { width: 15px; height: 15px; }
+  .hp-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .hp-btn-primary { background: #f4f5f7; border-color: #f4f5f7; color: #09090b; }
+  .hp-btn-primary:hover:not(:disabled) { background: #ffffff; border-color: #ffffff; }
+  .hp-btn-secondary { background: #161a22; border-color: #2b313e; color: #e4e7ec; }
+  .hp-btn-secondary:hover:not(:disabled) { background: #1e232e; border-color: #3d4555; color: #ffffff; }
+  .hp-btn-danger { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
+  .hp-btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.22); border-color: rgba(239, 68, 68, 0.6); color: #fee2e2; }
+  .hp-btn-danger-ghost { background: transparent; border-color: transparent; color: #f87171; min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+  .hp-btn-danger-ghost:hover { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.3); }
+
+  .hp-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid #2b313e;
+    background: #171b22;
+    color: #c2c9d6;
+    white-space: nowrap;
+  }
+  .hp-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .hp-pill.is-ok { color: #86efac; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.1); }
+  .hp-pill.is-warn { color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
+  .hp-pill.is-err { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
+  .hp-pill.is-muted { color: #9aa3b2; border-color: #2c3240; background: #171b22; }
+
+  .hp-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 5px;
+    border: 1px solid #20242d;
+    border-radius: 10px;
+    background: #0d0f14;
+  }
+  .hp-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 12px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #939cad;
+    text-decoration: none;
+    border: 1px solid transparent;
+    transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  }
+  .hp-tab :global(.icon) { width: 15px; height: 15px; }
+  .hp-tab:hover { color: #f4f5f7; background: rgba(255, 255, 255, 0.05); }
+  .hp-tab.active { background: #191d26; border-color: #353c4b; color: #ffffff; }
+  .hp-tab-count {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: #232834;
+    color: #c5ccd9;
+    font-variant-numeric: tabular-nums;
+  }
+  .hp-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+
+  .hp-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-radius: 10px;
+    border: 1px solid #2b313e;
+    background: #141820;
+  }
+  .hp-banner strong { display: block; font-size: 14px; margin-bottom: 2px; }
+  .hp-banner p { margin: 0; font-size: 13px; color: #b6bfce; }
+  .hp-banner.is-warn { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
+  .hp-banner.is-err { border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); }
+
+  .hp-overview-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(250px, 0.85fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .hp-col-main, .hp-stack, .hp-settings-side { display: grid; gap: 16px; min-width: 0; }
+  .hp-stat-stack { display: grid; gap: 10px; min-width: 0; }
+
+  .hp-card {
+    padding: 18px 20px;
+    border: 1px solid #20242d;
+    border-radius: 12px;
+    background: #111318;
+    min-width: 0;
+  }
+  .hp-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .hp-card-head h2 { margin: 0 0 3px; font-size: 15px; font-weight: 700; color: #f4f5f7; display: flex; align-items: center; gap: 8px; }
+  .hp-card-head p { margin: 0; font-size: 12.5px; color: #8b94a5; }
+  .hp-count { font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: #1e232e; color: #c4ccda; }
+  .hp-link { color: #e4e7ec; font-size: 12.5px; font-weight: 600; text-decoration: none; border-bottom: 1px solid #3c4353; }
+  .hp-link:hover { color: #ffffff; border-color: #ffffff; }
+  .hp-muted-note { margin: 0; font-size: 13px; color: #959eaf; line-height: 1.5; }
+
+  .hp-access-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .hp-kv-box {
+    padding: 13px 14px;
+    border: 1px solid #222732;
+    border-radius: 10px;
+    background: #0d1015;
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .hp-kv-label { font-size: 11.5px; font-weight: 600; color: #7e8798; text-transform: uppercase; letter-spacing: 0.03em; }
+  .hp-kv-box strong { font-size: 14px; color: #f4f5f7; overflow-wrap: anywhere; }
+  .hp-kv-box small { font-size: 12px; color: #7e8798; }
+
+  .hp-inline-secret { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .hp-inline-secret strong, .hp-inline-secret code { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f4f5f7; }
+  .hp-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid #282e3a;
+    background: #141820;
+    color: #9aa3b2;
+    cursor: pointer;
+    flex: none;
+    padding: 0;
+  }
+  .hp-icon-btn :global(.icon) { width: 14px; height: 14px; }
+  .hp-icon-btn:hover { background: #1e232e; border-color: #3d4555; color: #ffffff; }
+  .hp-icon-btn.is-copied { border-color: rgba(34, 197, 94, 0.5); color: #86efac; }
+
+  .hp-domain-preview { display: grid; gap: 2px; font-size: 13px; color: #f4f5f7; }
+  .hp-quick-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid #1e222b;
+  }
+  .hp-quick-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border: 1px solid #242934;
+    border-radius: 8px;
+    background: #0d1015;
+    color: #d6dce6;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .hp-quick-item :global(.icon) { width: 15px; height: 15px; color: #9aa3b2; }
+  .hp-quick-item:hover { background: #171b24; border-color: #394050; color: #ffffff; }
+
+  .hp-stat-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid #20242d;
+    border-radius: 10px;
+    background: #111318;
+    min-width: 0;
+  }
+  .hp-stat-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: #171b23;
+    border: 1px solid #262c38;
+    color: #c8d0de;
+    flex: none;
+  }
+  .hp-stat-icon :global(.icon) { width: 16px; height: 16px; }
+  .hp-stat-icon.is-warn { color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
+  .hp-stat-icon.is-err { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
+  .hp-stat-body { display: grid; gap: 1px; min-width: 0; flex: 1; }
+  .hp-stat-label { font-size: 11px; font-weight: 600; color: #7e8798; text-transform: uppercase; letter-spacing: 0.03em; }
+  .hp-stat-body strong { font-size: 13.5px; color: #f4f5f7; font-variant-numeric: tabular-nums; }
+  .hp-stat-body small { font-size: 11.5px; color: #8b94a5; }
+  .is-warn-text { color: #fcd34d; }
+  .is-err-text { color: #fca5a5; }
+
+  .hp-log-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+    max-height: 300px;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #2c313c transparent;
+  }
+  .hp-log-list.is-full { max-height: none; }
+  .hp-log-list li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid #1f242e;
+    border-radius: 8px;
+    background: #0d1015;
+  }
+  .hp-log-tag {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: #1a1f28;
+    border: 1px solid #2a3140;
+    color: #c5ccd9;
+    white-space: nowrap;
+  }
+  .hp-log-body { display: grid; gap: 2px; min-width: 0; }
+  .hp-log-body span { font-size: 13px; color: #e4e7ec; overflow-wrap: anywhere; }
+  .hp-log-body time { font-size: 11.5px; color: #7e8798; font-variant-numeric: tabular-nums; }
+
+  .hp-domain-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 130px auto;
+    gap: 10px;
+    align-items: end;
+  }
+  .hp-domain-form label, .hp-settings-form label, .hp-upgrade-form label {
+    display: grid;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #9aa3b2;
+  }
+  .hp-domain-form input, .hp-settings-form input, .hp-inline-form select, .hp-upgrade-form select {
+    min-height: 38px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid #2b313e;
+    background: #0b0d11;
+    color: #f4f5f7;
+    font: inherit;
+    font-size: 13px;
+  }
+  .hp-hint-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0 0;
+    font-size: 12.5px;
+    color: #8b94a5;
+  }
+  .hp-hint-row code { padding: 2px 7px; border-radius: 6px; background: #0b0d11; border: 1px solid #252b36; color: #e4e7ec; }
+
+  .hp-billing-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .hp-inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .hp-upgrade-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+
+  .hp-settings-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .hp-settings-form { display: grid; gap: 14px; }
+  .hp-meta-dl, .hp-tech-dl { margin: 0; display: grid; gap: 10px; }
+  .hp-meta-dl > div, .hp-tech-dl > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #1e222b;
+    font-size: 13px;
+  }
+  .hp-meta-dl dt, .hp-tech-dl dt { color: #8b94a5; font-size: 12.5px; }
+  .hp-meta-dl dd, .hp-tech-dl dd { margin: 0; color: #f4f5f7; font-weight: 600; min-width: 0; }
+  .hp-form-foot { display: flex; justify-content: flex-end; }
+
+  .hp-danger-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    border-color: rgba(239, 68, 68, 0.28);
+  }
+  .hp-danger-card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 700; color: #f4f5f7; }
+  .hp-danger-card p { margin: 0; font-size: 12.5px; color: #a7b0bf; max-width: 66ch; }
+  .hp-danger-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .hp-empty {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+    gap: 6px;
+    padding: 28px 16px;
+    color: #8b94a5;
+  }
+  .hp-empty :global(.icon) { width: 22px; height: 22px; color: #677183; }
+  .hp-empty strong { font-size: 14px; color: #e4e7ec; }
+  .hp-empty p { margin: 0; font-size: 12.5px; }
+  .hp-table th, .hp-table td { white-space: normal; overflow-wrap: anywhere; }
+
+  @media (max-width: 960px) {
+    .hp-overview-grid, .hp-settings-grid { grid-template-columns: 1fr; }
+    .hp-domain-form, .hp-upgrade-form { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .hp-access-grid, .hp-quick-bar { grid-template-columns: 1fr; }
+    .hp-head { padding: 14px; }
+    .hp-card { padding: 14px; }
+  }
+</style>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-hosting-panel]').forEach((root) => {
+    root.querySelectorAll<HTMLButtonElement>('[data-hp-mask-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const container = btn.parentElement;
+        const val = container?.querySelector<HTMLElement>('[data-hp-mask-val]');
+        if (!val) return;
+        const revealed = btn.getAttribute('aria-pressed') === 'true';
+        const next = !revealed;
+        btn.setAttribute('aria-pressed', String(next));
+        val.textContent = next ? (val.dataset.raw ?? '') : '••••••••••••';
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-hp-copy]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const text = btn.dataset.hpCopy ?? '';
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.classList.add('is-copied');
+          setTimeout(() => btn.classList.remove('is-copied'), 1400);
+        } catch {}
+      });
+    });
+
+    const nameInput = root.querySelector<HTMLInputElement>('[data-hp-name-input]');
+    const saveBtn = root.querySelector<HTMLButtonElement>('[data-hp-name-save]');
+    if (nameInput && saveBtn) {
+      const initial = nameInput.dataset.initial ?? '';
+      const sync = () => { saveBtn.disabled = nameInput.value.trim() === initial.trim(); };
+      nameInput.addEventListener('input', sync);
+      sync();
+    }
+  });
+</script>

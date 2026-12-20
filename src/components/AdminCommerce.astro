@@ -10,6 +10,7 @@ import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, ge
 import type { OvhCatalogPlan, OvhCloudSettings } from '../../server/ovhcloud';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
 import { getMessages, resolveLang } from '../lib/i18n';
+import { serviceNeedsInfrastructure as adminServiceNeedsInfrastructure } from '../lib/service-state';
 
 interface Props {
   section: string;
@@ -95,7 +96,6 @@ const date = (stamp: number) => new Date(stamp).toLocaleDateString(intlLocale, {
 const orderStatus: Record<string, string> = { pending_payment: m.orderStatusPending, paid: m.orderStatusPaid, provisioning: m.orderStatusProvisioning, active: m.orderStatusActive, failed: m.orderStatusFailed, cancelled: m.orderStatusCancelled };
 const adminOrderTone = (order: ShopOrder) => order.is_demo === 1 ? '' : order.status === 'pending_payment' ? 'is-warn' : order.status === 'failed' ? 'is-err' : (order.status === 'active' || order.status === 'paid') ? 'is-ok' : '';
 const adminInvoiceTone = (item: InvoiceRow) => item.is_demo || item.refunded_at ? '' : item.status === 'paid' ? 'is-ok' : item.status === 'unpaid' && item.payment_status === 'rejected' ? 'is-err' : item.status === 'unpaid' ? 'is-warn' : '';
-const adminServiceNeedsInfrastructure = (service: ShopService) => service.panel_type === 'vps' && service.status === 'active' && (!service.proxmox_node || !service.proxmox_vmid);
 const adminServiceTone = (service: ShopService) => service.is_demo === 1 ? '' : service.status === 'failed' ? 'is-err' : adminServiceNeedsInfrastructure(service) ? 'is-warn' : service.status === 'active' && service.expires_at > Date.now() ? 'is-ok' : '';
 const methodLabel = (method?: string | null) => method === 'sepay' ? 'SePay' : method === 'crypto' ? 'Crypto' : method === 'paypal' ? 'PayPal' : m.methodBank;
 const parseMeta = (raw?: string | null): Record<string, unknown> => {
@@ -551,6 +551,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               <label>Node ID<input name="prov_node_id" type="number" min="1" value={item.provision_config?.nodeId ?? ''} placeholder="1" /></label>
               <label>Docker Image<input name="prov_image" value={item.provision_config?.image ?? ''} placeholder="ghcr.io/pterodactyl/yolks:java_21" /></label>
               <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label>
+              <label style="grid-column:1 / -1;">Egg Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MINECRAFT_VERSION":"latest"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
             </div>
           ) : item.panel_type === 'vps' ? (
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
@@ -562,12 +563,25 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               <label>{m.provDefaultOs}<input name="prov_os" value={item.provision_config?.os ?? ''} placeholder="Ubuntu 24.04 LTS" /></label>
             </div>
           ) : (
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
-              <label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name} ({node.driver.toUpperCase()}){node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
-              <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
-              <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? ''} placeholder="node:22-alpine" /></label>
-              <label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="3000" /></label>
-              <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label>
+            <div style="display:grid;gap:16px;">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+                <label>Pterodactyl Nest ID<input name="prov_nest_id" type="number" min="1" value={item.provision_config?.nestId ?? ''} placeholder="1" /></label>
+                <label>Pterodactyl Egg ID<input name="prov_egg_id" type="number" min="1" value={item.provision_config?.eggId ?? ''} placeholder="15" /></label>
+                <label>Pterodactyl Node ID<input name="prov_node_id" type="number" min="1" value={item.provision_config?.nodeId ?? ''} placeholder="1" /></label>
+                <label>Docker Image (Egg)<input name="prov_image" value={item.provision_config?.image ?? ''} placeholder="ghcr.io/pterodactyl/yolks:nodejs_22" /></label>
+                <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="node index.js" /></label>
+                <label style="grid-column:1 / -1;">Egg Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MAIN_FILE":"index.js"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
+              </div>
+              <details>
+                <summary style="cursor:pointer;color:var(--muted);font-size:13px;">Dự phòng Docker Engine (chỉ dùng khi chưa gắn Nest/Egg/Node Pterodactyl)</summary>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:12px;">
+                  <label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name} ({node.driver.toUpperCase()}){node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
+                  <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
+                  <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? ''} placeholder="node:22-alpine" /></label>
+                  <label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="3000" /></label>
+                  <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label>
+                </div>
+              </details>
             </div>
           )}
           <small class="admin-publish-note" style="display:block;margin-top:12px;">{m.provHintPrefix}{' '}<a href="/admin/infrastructure/">{m.provHintLink}</a>.</small>

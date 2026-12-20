@@ -1,18 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" role="img" aria-labelledby="feat-pve-title">
   <title id="feat-pve-title">Cloud VPS KVM NVMe Cluster</title>
-  <defs>
-    <linearGradient id="fp-bg" x1="2" y1="2" x2="46" y2="46" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#181c26" />
-      <stop offset="1" stop-color="#0b0d13" />
-    </linearGradient>
-  </defs>
-  <rect x="1" y="1" width="46" height="46" rx="12" fill="url(#fp-bg)" stroke="#262b35" stroke-width="1.25" />
-  <rect x="10" y="11" width="28" height="7" rx="2" fill="#111520" stroke="#f2f3f5" stroke-width="1.5" />
-  <rect x="10" y="20.5" width="28" height="7" rx="2" fill="#111520" stroke="#54b2fc" stroke-width="1.5" />
-  <rect x="10" y="30" width="28" height="7" rx="2" fill="#111520" stroke="#9ca3af" stroke-width="1.5" />
-  <circle cx="14.5" cy="14.5" r="1.25" fill="#22c55e" />
-  <circle cx="14.5" cy="24" r="1.25" fill="#54b2fc" />
-  <circle cx="14.5" cy="33.5" r="1.25" fill="#22c55e" />
-  <path d="M19 14.5h14M19 24h10M19 33.5h14" stroke="#687285" stroke-width="1.5" stroke-linecap="round" />
-  <path d="M32 21.5 29.5 24h3l-1.5 2.5" stroke="#54b2fc" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="1" y="1" width="46" height="46" rx="12" fill="#111318" stroke="#262b35" stroke-width="1" />
+  <g stroke="#f2f3f5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="12" y="13" width="24" height="9" rx="2.5" />
+    <rect x="12" y="26" width="24" height="9" rx="2.5" />
+    <path d="M17 17.5h.01" />
+    <path d="M17 30.5h.01" />
+    <path d="M22 17.5h9" />
+    <path d="M22 30.5h9" />
+  </g>
 </svg>

@@ -8,6 +8,7 @@ import { database, getAccountBanStatus, purgeExpiredAuthTokens, setAccountBanSta
 export { getAccountBanStatus, setAccountBanStatus };
 import { emailCustomer } from './notifications';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
+import { isVpsProvisioned } from '../src/lib/service-state';
 import {
   configureProxmoxVmFromTemplate,
   createProxmoxBackup,
@@ -26,7 +27,15 @@ import {
   type ProxmoxPowerTask,
   type ProvisionProxmoxVmInput,
 } from './proxmox';
-import { createPterodactylServer, findFreePterodactylAllocation, pterodactylProvisioningConfigured } from './pterodactyl';
+import {
+  createPterodactylServer,
+  deletePterodactylServerByExternalId,
+  findFreePterodactylAllocation,
+  pterodactylApplicationConfigured,
+  pterodactylProvisioningConfigured,
+  suspendPterodactylServerByExternalId,
+  unsuspendPterodactylServerByExternalId,
+} from './pterodactyl';
 import { provisionDockerContainer } from './docker';
 import {
   CURATED_OVH_VPS_CATALOG,
@@ -74,6 +83,7 @@ export interface ProductProvisionConfig {
   nodeId?: number;
   image?: string;
   startup?: string;
+  environmentJson?: string;
   pveNode?: string;
   templateVmid?: number;
   storage?: string;
@@ -523,6 +533,15 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   const nodeId = posInt(src.nodeId); if (nodeId) out.nodeId = nodeId;
   const image = str(src.image, 240); if (image) out.image = image;
   const startup = str(src.startup, 500); if (startup) out.startup = startup;
+  const environmentJson = str(src.environmentJson, 12000);
+  if (environmentJson) {
+    try {
+      const parsedEnv = JSON.parse(environmentJson);
+      if (parsedEnv && typeof parsedEnv === 'object' && !Array.isArray(parsedEnv)) {
+        out.environmentJson = JSON.stringify(parsedEnv);
+      }
+    } catch { /* ignore invalid JSON env */ }
+  }
 
   const pveNode = str(src.pveNode, 64); if (pveNode) out.pveNode = pveNode;
   const templateVmid = posInt(src.templateVmid); if (templateVmid && templateVmid >= 100) out.templateVmid = templateVmid;
@@ -900,9 +919,7 @@ function invoiceNeedsProvisionedVps(invoice: { invoice_type: string | null; pane
   return invoice.invoice_type !== 'topup'
     && invoice.panel_type === 'vps'
     && invoice.service_status === 'active'
-    && (!invoice.proxmox_node || !invoice.proxmox_vmid)
-    && !(invoice.docker_container_id && invoice.infra_node_id)
-    && !invoice.ip_address;
+    && !isVpsProvisioned(invoice);
 }
 
 export function canStartInvoicePayment(invoiceId: string, accountId: number) {
@@ -1478,10 +1495,11 @@ export function startShopScheduler() {
     if (running) return;
     running = true;
     try {
+      const auto = getAutomationSettings();
       const authRecords = purgeExpiredAuthTokens();
-      const issued = issueRenewalInvoices();
-      const cancelled = cancelStaleInvoices();
-      const suspended = suspendExpiredServices();
+      const issued = issueRenewalInvoices(Date.now(), auto.renewalLeadDays);
+      const cancelled = cancelStaleInvoices(Date.now(), auto.staleInvoiceCancelDays);
+      const suspended = suspendExpiredServices(Date.now(), auto.suspendGraceHours);
       const schedules = await runDueServerSchedules();
       if (issued || cancelled || suspended || authRecords || schedules) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
     } catch (error) {
@@ -1503,20 +1521,25 @@ export function listCustomerServices(accountId: number) {
     WHERE s.account_id = ? ORDER BY s.created_at DESC`).all(accountId);
 }
 
+const SERVICE_ID_RE = /^[a-z0-9][a-z0-9-]{1,79}$/i;
+export function isValidServiceId(serviceId: string): boolean {
+  return SERVICE_ID_RE.test(serviceId);
+}
+
 export function getCustomerService(serviceId: string, accountId: number, isAdmin = false) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return null;
+  if (!isValidServiceId(serviceId)) return null;
   return database().query<ShopService, [string, number, number, string]>(`SELECT s.*, o.ssh_public_key FROM services s JOIN orders o ON o.id = s.order_id
     WHERE s.id = ? AND (? = 1 OR s.account_id = ?) AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'`).get(serviceId, isAdmin ? 1 : 0, accountId, demoProductId) ?? null;
 }
 
 export function getGameServerService(serviceId: string, accountId: number, isAdmin = false) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return null;
+  if (!isValidServiceId(serviceId)) return null;
   return database().query<ShopService, [string, number, number, string]>(`SELECT s.* FROM services s JOIN orders o ON o.id = s.order_id
     WHERE s.id = ? AND s.panel_type = 'game' AND (? = 1 OR s.account_id = ?) AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'`).get(serviceId, isAdmin ? 1 : 0, accountId, demoProductId) ?? null;
 }
 
 export function listCustomerServiceEvents(serviceId: string, accountId: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return [];
+  if (!isValidServiceId(serviceId)) return [];
   return database().query<ServiceEvent, [string, number]>(`
     SELECT e.*, a.role AS actor_role FROM service_events e
     JOIN services s ON s.id = e.service_id
@@ -1527,7 +1550,7 @@ export function listCustomerServiceEvents(serviceId: string, accountId: number) 
 }
 
 export function listAdminServiceEvents(serviceId: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return [];
+  if (!isValidServiceId(serviceId)) return [];
   return database().query<ServiceEvent, [string]>(`
     SELECT e.*, a.role AS actor_role FROM service_events e
     LEFT JOIN accounts a ON a.id = e.actor_account_id
@@ -1536,7 +1559,7 @@ export function listAdminServiceEvents(serviceId: string) {
 }
 
 export function createExpiredRenewalInvoice(serviceId: string, accountId: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
 
   const db = database();
@@ -1581,7 +1604,7 @@ export function createExpiredRenewalInvoice(serviceId: string, accountId: number
 }
 
 export function setServiceAutoRenewal(serviceId: string, accountId: number, enabled: boolean) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
   const run = db.transaction(() => {
     const service = db.query<{ order_id: string; status: string; expires_at: number; panel_type: string; proxmox_node: string | null; proxmox_vmid: number | null; docker_container_id: string | null; infra_node_id: string | null; ip_address: string | null; product_id: string; product_name: string }, [string, number]>(`
@@ -1706,7 +1729,7 @@ function serviceConnection(fields: ServiceConnectionInput, allowMissingAddress =
 }
 
 export function activateService(serviceId: string, fields: ServiceConnectionInput, adminId: number | null, pterodactylIdentifier = '', hostingUsername = '') {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const pterodactylId = pterodactylIdentifier.trim();
   const directAdminUsername = hostingUsername.trim().toLowerCase();
   if (pterodactylId && !/^[a-z0-9-]{8,64}$/i.test(pterodactylId)) throw new Error('invalid server identifier');
@@ -1762,7 +1785,7 @@ export function activateService(serviceId: string, fields: ServiceConnectionInpu
 }
 
 export function updateServiceConnection(serviceId: string, fields: ServiceConnectionInput, adminId: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const connection = serviceConnection(fields);
   const db = database();
   const run = db.transaction(() => {
@@ -1780,7 +1803,7 @@ export function updateServiceConnection(serviceId: string, fields: ServiceConnec
 }
 
 export function setPterodactylServerIdentifier(serviceId: string, identifier: string, adminId: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const value = identifier.trim();
   if (value && !/^[a-z0-9-]{8,64}$/i.test(value)) throw new Error('invalid server identifier');
   const db = database();
@@ -1793,7 +1816,7 @@ export function setPterodactylServerIdentifier(serviceId: string, identifier: st
 }
 
 export function setServiceStatus(serviceId: string, status: 'active' | 'suspended' | 'terminated' | 'failed' | 'provisioning', adminId: number, customerNote = '') {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
   const run = db.transaction(() => {
     const before = db.query<{ status: string; product_name: string; panel_type: string; proxmox_node: string | null; proxmox_vmid: number | null }, [string]>(
@@ -1832,11 +1855,30 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
     }
     return true;
   });
-  return run.immediate();
+  const beforeMeta = db.query<{ status: string; pterodactyl_identifier: string | null }, [string]>(
+    'SELECT status, pterodactyl_identifier FROM services WHERE id = ?',
+  ).get(serviceId);
+  const changed = run.immediate();
+  if (changed && beforeMeta?.pterodactyl_identifier && pterodactylApplicationConfigured()) {
+    if (status === 'suspended') {
+      void suspendPterodactylServerByExternalId(serviceId).catch((err) => {
+        console.warn(`pterodactyl: failed to suspend ${serviceId}`, err instanceof Error ? err.message : err);
+      });
+    } else if (status === 'active' && beforeMeta.status === 'suspended') {
+      void unsuspendPterodactylServerByExternalId(serviceId).catch((err) => {
+        console.warn(`pterodactyl: failed to unsuspend ${serviceId}`, err instanceof Error ? err.message : err);
+      });
+    } else if (status === 'terminated') {
+      void deletePterodactylServerByExternalId(serviceId).catch((err) => {
+        console.warn(`pterodactyl: failed to delete ${serviceId}`, err instanceof Error ? err.message : err);
+      });
+    }
+  }
+  return changed;
 }
 
 export function updateServiceDisplayName(serviceId: string, accountId: number, displayName: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const clean = displayName.trim().replace(/\s+/g, ' ');
   if (clean.length > 60 || /[<>\r\n]/.test(clean)) throw new Error('invalid display name');
   if (clean && clean.length < 2) throw new Error('invalid display name');
@@ -1863,7 +1905,7 @@ export function updateServiceDisplayName(serviceId: string, accountId: number, d
 }
 
 export function updateServiceSshPublicKey(serviceId: string, accountId: number, sshPublicKeyInput: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const normalized = normalizeSshPublicKey(sshPublicKeyInput);
   const db = database();
   const run = db.transaction(() => {
@@ -1887,7 +1929,7 @@ export function updateServiceSshPublicKey(serviceId: string, accountId: number, 
 }
 
 export function updateServiceSelectedOs(serviceId: string, accountId: number, selectedOsInput: string, isAdmin = false) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   const selectedOs = selectedOsInput.trim();
   if (!VPS_OS_OPTIONS.includes(selectedOs as (typeof VPS_OS_OPTIONS)[number])) {
     throw new Error('Hệ điều hành không thuộc danh sách hỗ trợ.');
@@ -1921,7 +1963,7 @@ export function updateServiceSelectedOs(serviceId: string, accountId: number, se
 }
 
 export function recordPanelOperation(serviceId: string, accountId: number, note: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return;
+  if (!isValidServiceId(serviceId)) return;
   const cleanNote = note.trim().slice(0, 240);
   if (!cleanNote) return;
   const db = database();
@@ -1940,7 +1982,7 @@ export async function queueProxmoxProvision(
   claimedProvision = false,
 ): Promise<ProxmoxPowerTask> {
   const safeInput = validateProxmoxProvisionInput(input);
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ cần cấp phát không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ cần cấp phát không hợp lệ.');
   const db = database();
   const jobId = randomUUID();
   const now = Date.now();
@@ -2111,7 +2153,7 @@ export function attachProxmoxProvisionedVm(
   fields: { proxmoxNode: string; proxmoxVmid: number; hostname: string; ipAddress?: string; sshUsername?: string; started?: boolean },
   provisionJobId?: string,
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
   const run = db.transaction(() => {
     const service = db.query<{ status: string; kind: string; order_id: string; product_name: string; activated_at: number | null }, [string]>(
@@ -2176,7 +2218,7 @@ export function attachProxmoxProvisionedVm(
 }
 
 export function listServerSchedules(serviceId: string, accountId: number): ServerSchedule[] {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return [];
+  if (!isValidServiceId(serviceId)) return [];
   return database().query<ServerSchedule, [string, number]>(
     'SELECT * FROM server_schedules WHERE service_id = ? AND account_id = ? ORDER BY run_hour, run_minute, created_at DESC'
   ).all(serviceId, accountId);
@@ -2187,7 +2229,7 @@ export function createServerSchedule(
   accountId: number,
   input: { name: string; action: string; frequency: string; weekday?: number | null; runHour: number; runMinute: number },
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const name = input.name.trim().replace(/\s+/g, ' ');
   const allowedActions: ServerScheduleAction[] = ['start', 'shutdown', 'reboot', 'snapshot', 'backup'];
   if (name.length < 2 || name.length > 60 || /[<>\r\n]/.test(name)) throw new Error('invalid schedule name');
@@ -2217,7 +2259,7 @@ export function createServerSchedule(
 }
 
 export function toggleServerSchedule(scheduleId: string, serviceId: string, accountId: number, enabled: boolean) {
-  if (!/^[0-9a-f-]{36}$/i.test(scheduleId) || !/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid schedule');
+  if (!/^[0-9a-f-]{36}$/i.test(scheduleId) || !isValidServiceId(serviceId)) throw new Error('invalid schedule');
   const result = database().query(
     'UPDATE server_schedules SET enabled = ? WHERE id = ? AND service_id = ? AND account_id = ?'
   ).run(enabled ? 1 : 0, scheduleId, serviceId, accountId);
@@ -2225,7 +2267,7 @@ export function toggleServerSchedule(scheduleId: string, serviceId: string, acco
 }
 
 export function deleteServerSchedule(scheduleId: string, serviceId: string, accountId: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(scheduleId) || !/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid schedule');
+  if (!/^[0-9a-f-]{36}$/i.test(scheduleId) || !isValidServiceId(serviceId)) throw new Error('invalid schedule');
   const result = database().query(
     'DELETE FROM server_schedules WHERE id = ? AND service_id = ? AND account_id = ?'
   ).run(scheduleId, serviceId, accountId);
@@ -2525,7 +2567,7 @@ export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: In
 }
 
 export function adminAssignServiceNatNode(serviceId: string, nodeId?: string, adminId = 0) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
   const run = db.transaction(() => {
     const srv = db.query<{ id: string; location: string; status: string }, [string]>(
@@ -2574,7 +2616,7 @@ export function attachDockerProvisionedContainer(
     workspaceRoot?: string;
   },
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const cleanContainer = fields.containerId.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(cleanContainer)) throw new Error('invalid container ID');
   const cleanHost = fields.hostname.trim().toLowerCase();
@@ -2660,7 +2702,7 @@ export function markServiceProvisionFailed(serviceId: string, actorId: number | 
 }
 
 export function claimServiceProvision(serviceId: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const result = database().query(
     "UPDATE services SET status = 'provisioning', status_note = NULL WHERE id = ? AND status IN ('pending', 'failed')"
   ).run(serviceId);
@@ -2672,7 +2714,7 @@ export async function autoProvisionService(
   actorId: number | null = null,
   force = false,
 ): Promise<{ triggered: boolean; status: string; message?: string }> {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
   const row = db.query<{
     id: string;
@@ -2739,14 +2781,15 @@ export async function autoProvisionService(
   const diskMb = parseSpecMb(row.disk, 10240);
 
   try {
+    const hasPteroTarget = Boolean(cfg.nestId && cfg.eggId && cfg.nodeId);
     const useDockerFallback =
-      (row.panel_type === 'web') ||
+      (row.panel_type === 'web' && !hasPteroTarget) ||
       (row.panel_type === 'vps' && !proxmoxConfigured(cfg.pveNode) && Boolean(cfg.dockerImage)) ||
-      (row.panel_type === 'game' && (!cfg.nestId || !cfg.eggId || !cfg.nodeId) && Boolean(cfg.dockerImage));
+      (row.panel_type === 'game' && !hasPteroTarget && Boolean(cfg.dockerImage));
 
-    if (row.panel_type === 'game' && !useDockerFallback) {
+    if ((row.panel_type === 'game' || row.panel_type === 'web') && !useDockerFallback) {
       if (!cfg.nestId || !cfg.eggId || !cfg.nodeId) {
-        throw new Error('Thiếu Nest ID, Egg ID hoặc Node ID trong cấu hình cấp phát gói Game Server.');
+        throw new Error('Thiếu Nest ID, Egg ID hoặc Node ID trong cấu hình cấp phát gói Pterodactyl.');
       }
       const allocationId = await findFreePterodactylAllocation(cfg.nodeId);
       const server = await createPterodactylServer({
@@ -2760,7 +2803,7 @@ export async function autoProvisionService(
         cpuPercent: cores * 100,
         memoryMb,
         diskMb,
-        environmentJson: '{}',
+        environmentJson: cfg.environmentJson || '{}',
         startOnCompletion: true,
         featureLimits: {
           databases: row.ptero_databases ?? 0,
@@ -2892,7 +2935,7 @@ export * from './shop/wallet';
 
 
 export function createManualRenewalInvoice(serviceId: string, accountId: number, requestedMonthsInput: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const requestedMonths = Math.trunc(Number(requestedMonthsInput));
   if (![1, 3, 6, 12].includes(requestedMonths)) throw new Error('invalid term');
   if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
@@ -2960,7 +3003,7 @@ export async function requestVpsOsReinstall(
   targetOsInput: string,
   sshPublicKeyInput = '',
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('invalid service');
+  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const targetOs = targetOsInput.trim();
   if (!VPS_OS_OPTIONS.includes(targetOs as (typeof VPS_OS_OPTIONS)[number])) {
     throw new Error('Hệ điều hành không được hỗ trợ.');
@@ -3022,7 +3065,7 @@ export interface UpgradePlanOption {
 }
 
 export function listEligibleUpgradePlans(serviceId: string, accountId: number): UpgradePlanOption[] {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return [];
+  if (!isValidServiceId(serviceId)) return [];
   const db = database();
   const now = Date.now();
   const service = db.query<ShopService & { product_id: string; monthly_price: number; term_months: number }, [string, number, string]>(`
@@ -3064,7 +3107,7 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
 }
 
 export function createPlanUpgradeInvoice(serviceId: string, accountId: number, targetProductId: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   const options = listEligibleUpgradePlans(serviceId, accountId);
   const selected = options.find((opt) => opt.productId === targetProductId);
   if (!selected) throw new Error('Gói đích không khả dụng để nâng cấp.');
@@ -3315,7 +3358,7 @@ export async function quickProvisionVpsFromPool(
     proxmoxVmid?: number;
   },
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   const db = database();
   const row = db.query<ShopService & { product_id: string; order_id: string }, [string]>(`
     SELECT s.*, o.product_id, o.id AS order_id
@@ -3581,7 +3624,7 @@ export function adminAdjustServiceExpiry(
   adminId: number,
   unsuspendIfActive = false,
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   const deltaDays = Math.trunc(Number(deltaDaysInput));
   if (!Number.isSafeInteger(deltaDays) || deltaDays === 0 || deltaDays < -365 || deltaDays > 3650) {
     throw new Error('Số ngày điều chỉnh phải khác 0 và trong khoảng -365 đến +3650.');
@@ -3693,7 +3736,7 @@ export function adminResizeServiceSpecs(
   },
   adminId: number,
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   const cpu = input.cpu.trim().replace(/\s+/g, ' ');
   const ram = input.ram.trim().replace(/\s+/g, ' ');
   const disk = input.disk.trim().replace(/\s+/g, ' ');
@@ -3779,7 +3822,7 @@ export function adminResizeServiceSpecs(
 }
 
 export function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAddress: string, adminId: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   const raw = newIpPoolIdOrAddress.trim();
   if (!raw) throw new Error('Vui lòng chọn hoặc nhập địa chỉ IP mới.');
 
@@ -3901,8 +3944,8 @@ export function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAddress: 
 export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
   const cutoff = now - Math.max(0, Math.min(720, graceHours)) * 3_600_000;
   const db = database();
-  const expiredRows = db.query<{ id: string; account_id: number; product_name: string }, [number, string]>(`
-    SELECT s.id, s.account_id, s.product_name
+  const expiredRows = db.query<{ id: string; account_id: number; product_name: string; pterodactyl_identifier: string | null }, [number, string]>(`
+    SELECT s.id, s.account_id, s.product_name, s.pterodactyl_identifier
     FROM services s
     JOIN orders o ON o.id = s.order_id
     WHERE s.status = 'active'
@@ -3922,7 +3965,13 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
   });
   run.immediate();
 
+  const canSuspendPtero = pterodactylApplicationConfigured();
   for (const svc of expiredRows) {
+    if (canSuspendPtero && svc.pterodactyl_identifier) {
+      void suspendPterodactylServerByExternalId(svc.id).catch((err) => {
+        console.warn(`pterodactyl: auto-suspend failed for ${svc.id}`, err instanceof Error ? err.message : err);
+      });
+    }
     void emailCustomer(
       svc.account_id,
       `Dịch vụ ${svc.product_name} đã bị tạm ngưng do quá hạn`,
@@ -3954,7 +4003,7 @@ export async function adminProxmoxPowerAction(
   action: ProxmoxPowerAction,
   adminId: number,
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   if (!['start', 'shutdown', 'reboot', 'stop', 'reset', 'suspend', 'resume'].includes(action)) {
     throw new Error('Thao tác nguồn Proxmox không hợp lệ.');
   }
@@ -4019,7 +4068,7 @@ export async function adminUpdateServiceProxmoxCloudInit(
     rebootAfter?: boolean;
   },
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
 
   const sshUsername = (input.sshUsername ?? '').trim();
   if (sshUsername && !/^[a-z_][a-z0-9_-]{0,31}$/.test(sshUsername)) {
@@ -4120,7 +4169,7 @@ export async function adminUpdateServiceProxmoxCloudInit(
 }
 
 export async function adminSyncServiceAgentIp(serviceId: string, adminId: number) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
 
   const db = database();
   const svc = db.query<{
@@ -4190,7 +4239,7 @@ export async function adminReinstallServiceOs(
     sshPublicKey?: string;
   },
 ) {
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   const selectedOs = input.selectedOs.trim();
   if (!VPS_OS_OPTIONS.includes(selectedOs as (typeof VPS_OS_OPTIONS)[number])) {
     throw new Error('Hệ điều hành không thuộc danh sách hỗ trợ.');

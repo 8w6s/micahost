@@ -16,8 +16,9 @@ type VncBridgeState = {
 
 const vncBridges = new Map<string, VncBridgeState>();
 
+const startedAt = Date.now();
 const app = new Elysia()
-  .get('/health', () => ({ status: 'ok' }))
+  .get('/health', () => ({ status: 'ok', uptimeSec: Math.floor((Date.now() - startedAt) / 1000) }))
   .get('/api/catalog', () => ({ products: listCatalogProducts(true).map(publicCatalogProduct) }))
   .ws('/ws/vnc', {
     open(ws) {
@@ -86,5 +87,33 @@ const app = new Elysia()
   .listen({ hostname: apiHost, port: apiPort });
 
 console.log(`API listening on http://${app.server?.hostname}:${app.server?.port}`);
+if (process.env.NODE_ENV === 'production') {
+  if (!process.env.MICAHOST_ORIGIN?.startsWith('https://')) {
+    console.warn('prod-check: MICAHOST_ORIGIN should be set to your exact https:// domain for Secure cookies and CSRF checks.');
+  }
+  if (!/^[a-f0-9]{64}$/i.test(process.env.MICAHOST_CONFIG_ENCRYPTION_KEY?.trim() ?? '')) {
+    console.warn('prod-check: MICAHOST_CONFIG_ENCRYPTION_KEY is missing or not a 64-char hex string.');
+  }
+  if (process.env.MICAHOST_DEMO_MODE === '1') {
+    console.warn('prod-check: MICAHOST_DEMO_MODE=1 is active in production mode.');
+  }
+}
 startShopScheduler();
 startProxmoxProvisionScheduler();
+
+let shuttingDown = false;
+const shutdown = (signal: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.info(`API received ${signal}, shutting down cleanly...`);
+  for (const state of vncBridges.values()) {
+    try {
+      if (state.upstream && state.upstream.readyState <= WebSocket.OPEN) state.upstream.close();
+    } catch { /* ignore */ }
+  }
+  vncBridges.clear();
+  try { void app.stop(); } catch { /* ignore */ }
+  process.exit(0);
+};
+process.once('SIGTERM', () => shutdown('SIGTERM'));
+process.once('SIGINT', () => shutdown('SIGINT'));
