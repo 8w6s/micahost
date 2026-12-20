@@ -1,4 +1,25 @@
-export type FileIcon = 'folder' | 'image' | 'box' | 'console' | 'code' | 'database' | 'archive-file' | 'text' | 'file';
+export type FileIcon =
+  | 'folder'
+  | 'image'
+  | 'box'
+  | 'console'
+  | 'code'
+  | 'database'
+  | 'archive-file'
+  | 'text'
+  | 'file'
+  | 'lang-ts'
+  | 'lang-js'
+  | 'lang-json'
+  | 'lang-py'
+  | 'lang-go'
+  | 'lang-rs'
+  | 'lang-html'
+  | 'lang-css'
+  | 'lang-md'
+  | 'lang-yml'
+  | 'lang-env'
+  | 'lang-log';
 
 export type FileVisual = {
   color: string;
@@ -22,17 +43,29 @@ export function fileExt(name: string): string {
 }
 
 export function getFileVisual(name: string, isDir: boolean, mime?: string): FileVisual {
-  if (isDir) return { color: '#e4e7ec', icon: 'folder' };
+  if (isDir) return { color: '#eab308', icon: 'folder' };
 
   const ext = fileExt(name);
-  if (mime?.startsWith('image/') || IMAGE_EXTS.has(ext)) return { color: '#b4bccb', icon: 'image' };
-  if (ext === 'docker' || ext === 'dockerfile') return { color: '#c7d0df', icon: 'box' };
-  if (['sh', 'bash', 'zsh', 'ps1', 'bat'].includes(ext)) return { color: '#d5dce8', icon: 'console' };
-  if (['sql', 'db', 'sqlite', 'sqlite3'].includes(ext)) return { color: '#b8c1d1', icon: 'database' };
-  if (['zip', 'tar', 'gz', 'tgz', 'rar', '7z', 'jar'].includes(ext)) return { color: '#9aa3b2', icon: 'archive-file' };
-  if (TEXT_EXTS.has(ext)) return { color: '#8f98a8', icon: 'text' };
-  if (CODE_EXTS.has(ext) || ['env', 'conf', 'ini', 'cfg', 'toml', 'properties', 'json', 'yml', 'yaml', 'xml', 'mcmeta'].includes(ext)) {
-    return { color: '#c7d0df', icon: 'code' };
+  if (mime?.startsWith('image/') || IMAGE_EXTS.has(ext)) return { color: '#a78bfa', icon: 'image' };
+  if (ext === 'docker' || ext === 'dockerfile') return { color: '#38bdf8', icon: 'box' };
+  if (['sh', 'bash', 'zsh', 'ps1', 'bat'].includes(ext)) return { color: '#34d399', icon: 'console' };
+  if (['sql', 'db', 'sqlite', 'sqlite3'].includes(ext)) return { color: '#60a5fa', icon: 'database' };
+  if (['zip', 'tar', 'gz', 'tgz', 'rar', '7z', 'jar'].includes(ext)) return { color: '#fb923c', icon: 'archive-file' };
+  if (ext === 'log') return { color: '#34d399', icon: 'lang-log' };
+  if (ext === 'md' || ext === 'markdown') return { color: '#94a3b8', icon: 'lang-md' };
+  if (TEXT_EXTS.has(ext)) return { color: '#94a3b8', icon: 'text' };
+  if (ext === 'ts' || ext === 'tsx') return { color: '#3178c6', icon: 'lang-ts' };
+  if (ext === 'js' || ext === 'jsx' || ext === 'mjs' || ext === 'cjs') return { color: '#f7df1e', icon: 'lang-js' };
+  if (ext === 'json' || ext === 'mcmeta') return { color: '#f59e0b', icon: 'lang-json' };
+  if (ext === 'py') return { color: '#3776ab', icon: 'lang-py' };
+  if (ext === 'go') return { color: '#00add8', icon: 'lang-go' };
+  if (ext === 'rs') return { color: '#dea584', icon: 'lang-rs' };
+  if (ext === 'html' || ext === 'htm' || ext === 'astro') return { color: '#e34f26', icon: 'lang-html' };
+  if (ext === 'css' || ext === 'scss') return { color: '#38bdf8', icon: 'lang-css' };
+  if (ext === 'yml' || ext === 'yaml') return { color: '#f43f5e', icon: 'lang-yml' };
+  if (ext === 'env') return { color: '#eab308', icon: 'lang-env' };
+  if (CODE_EXTS.has(ext) || ['conf', 'ini', 'cfg', 'toml', 'properties', 'xml'].includes(ext)) {
+    return { color: '#60a5fa', icon: 'code' };
   }
-  return { color: '#8792a1', icon: 'file' };
+  return { color: '#64748b', icon: 'file' };
 }

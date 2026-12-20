@@ -11,7 +11,7 @@ import FileUploadProgress from './ui/FileUploadProgress.astro';
 import GameFilePreviewRows from './ui/GameFilePreviewRows.astro';
 import TableSkeletonRows from './ui/TableSkeletonRows.astro';
 import { getInfraNetworkConfig } from '../../server/shop';
-import type { ShopService } from '../../server/shop';
+import type { ServiceEvent, ShopService } from '../../server/shop';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes as formatByteSize } from '../lib/ui';
 
@@ -28,9 +28,10 @@ interface Props {
   resources: unknown;
   serverInfo: unknown;
   connectionError: string;
+  serviceEvents?: ServiceEvent[];
 }
 
-const { service, services, accountEmail, accountRole, tab, preview, active, connected, hasConfig, resources, serverInfo, connectionError } = Astro.props;
+const { service, services, accountEmail, accountRole, tab, preview, active, connected, hasConfig, resources, serverInfo, connectionError, serviceEvents = [] } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const g = getMessages(lang).panel.game;
 const isAdmin = !preview && accountRole === 'admin';
@@ -81,11 +82,11 @@ const groups = [
     { id: 'overview', label: g.tabConsole, icon: 'console' as const },
     { id: 'files', label: g.tabFiles, icon: 'folder' as const },
     { id: 'databases', label: g.tabDatabases, icon: 'database' as const },
-    { id: 'schedules', label: g.tabSchedules, icon: 'calendar' as const },
-    { id: 'users', label: g.tabUsers, icon: 'user' as const },
+    { id: 'schedules', label: 'Cron', icon: 'calendar' as const },
+    { id: 'users', label: g.tabUsers, icon: 'users' as const },
     { id: 'backups', label: g.tabBackups, icon: 'backup' as const },
     { id: 'network', label: lang === 'en' ? 'Network' : 'Mạng', icon: 'network' as const },
-    { id: 'startup', label: g.tabStartup, icon: 'play' as const },
+    { id: 'startup', label: g.tabStartup, icon: 'rocket' as const },
     { id: 'settings', label: lang === 'en' ? 'Settings' : 'Cài đặt', icon: 'settings' as const },
     { id: 'activity', label: lang === 'en' ? 'Activity' : 'Hoạt động', icon: 'activity' as const },
   ] },
@@ -94,6 +95,15 @@ const tabHref = (value: string) => `${preview ? '/panel/demo/' : `/panel/${serve
 const infraNetwork = getInfraNetworkConfig();
 const externalPanelUrl = !preview ? (service?.management_url || infraNetwork.serverPanelUrl || '') : '';
 const hasProviderUrl = Boolean(externalPanelUrl);
+const candidateHost = (service?.hostname?.trim() || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+const liveAppUrl = (
+  !preview
+  && service?.status === 'active'
+  && service.expires_at > Date.now()
+  && candidateHost
+  && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(candidateHost)
+  && !/\.(internal|local)$/i.test(candidateHost)
+) ? `https://${candidateHost}` : '';
 const previewAddress = 'play.micahost.demo:25565';
 const effectiveAddress = preview ? previewAddress : (gameAddress || g.infoUnassigned);
 const hasRevealableAddress = preview || Boolean(gameAddress);
@@ -130,9 +140,8 @@ const expiresLabel = expiresTimestamp > 0
   backHref={preview ? '/services/#game-server' : isAdmin ? '/admin/services/' : '/customer/services/'}
   backLabel={isAdmin ? g.footerServices : (lang === 'en' ? 'Billing & Settings' : 'Cài đặt & Hóa đơn')}
   serverMeta={{
+    id: String(service?.pterodactyl_identifier || serverAttrs.identifier || '').trim() || undefined,
     name: title,
-    ip: service?.ip_address || undefined,
-    subtitle: service?.location || g.bcGame,
     badge: preview ? 'Demo' : connected ? (liveState === 'running' ? 'Online' : 'Offline') : undefined,
     tone: connected && liveState === 'running' ? 'ok' : 'warn',
   }}
@@ -140,35 +149,38 @@ const expiresLabel = expiresTimestamp > 0
 <div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-write-blocked={serverInstalling ? g.writeBlockedInstalling : serverInstallFailed ? g.writeBlockedFailed : !active ? g.writeBlockedInactive : ''} data-installation={serverInstalling ? 'installing' : serverInstallFailed ? 'failed' : 'ready'} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-cpu-max={Number(limits.cpu) || 100} data-memory-max={Number(limits.memory) > 0 ? Number(limits.memory) * 1024 * 1024 : 0} data-docker-image={String(serverAttrs.docker_image ?? '')} data-game-i18n={JSON.stringify(g)}>
   <div class="game-panel-main" style="padding:0;">
     <div class="game-panel-wrap" style="padding:0;max-width:none;">
-      <header class="game-panel-header zy-panel-header">
-        <div class="game-panel-title-row">
-          <div class="zy-header-left">
-            <span class="zy-header-icon" aria-hidden="true"><Icon name="server" size={18} /></span>
-            <div class="zy-header-title-wrap">
-              <div class="zy-header-name-row">
-                <h1>{title}</h1>
-                <span class="zy-header-status-pill">
-                  <span class:list={['game-panel-status-dot', { online: !preview && liveState === 'running' }]} data-live-dot></span>
-                  <span data-live-state>{preview ? (liveState === 'running' ? g.kickerSampleRunning : g.kickerSampleStopped) : service ? runtimeLabel : g.kickerSampleNode}</span>
-                </span>
+      {(tab === 'overview' || tab === 'console') && (
+        <header class="game-panel-header zy-panel-header">
+          <div class="game-panel-title-row">
+            <div class="zy-header-left">
+              <span class="zy-header-icon" aria-hidden="true"><Icon name="server" size={18} /></span>
+              <div class="zy-header-title-wrap">
+                <div class="zy-header-name-row">
+                  <h1>{title}</h1>
+                  <span class="zy-header-status-pill">
+                    <span class:list={['game-panel-status-dot', { online: !preview && liveState === 'running' }]} data-live-dot></span>
+                    <span data-live-state>{preview ? (liveState === 'running' ? g.kickerSampleRunning : g.kickerSampleStopped) : service ? runtimeLabel : g.kickerSampleNode}</span>
+                  </span>
+                </div>
+                <p class="zy-header-sub">{service?.product_name || g.subtitleDefault}</p>
               </div>
-              <p class="zy-header-sub">{service?.product_name || g.subtitleDefault} · {service?.location || 'Pterodactyl'}</p>
             </div>
-          </div>
-          {(tab === 'overview' || tab === 'console') && (
             <div class="game-panel-power-actions">
+              {liveAppUrl && !connected && (
+                <a class="game-power-button start" href={liveAppUrl} target="_blank" rel="noreferrer noopener"><Icon name="globe" /> {lang === 'en' ? 'Open App' : 'Mở ứng dụng'}</a>
+              )}
               <button class="game-power-button start" type="button" data-power="start" disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> Start</button>
               <button class="game-power-button" type="button" data-power="restart" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> Restart</button>
               <button class="game-power-button stop" type="button" data-power="stop" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> Stop</button>
               <button class="game-power-button stop gp-kill-btn" type="button" data-power="kill" title={lang === 'en' ? 'Force kill' : 'Ép dừng (Kill)'} aria-label="Kill" disabled={preview || !connected || !operable || (liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping')}>Kill</button>
             </div>
-          )}
-        </div>
-      </header>
+          </div>
+        </header>
+      )}
 
       <div class="gp-notice-stack">
-        {!preview && service && !service.pterodactyl_identifier && <Notice tone="warning" title={g.noticeUnlinkedTitle}>{g.noticeUnlinkedDesc}</Notice>}
-        {!preview && service?.pterodactyl_identifier && !hasConfig && <Notice tone="warning" title={g.noticeMissingCfgTitle}>{g.noticeMissingCfgDesc}</Notice>}
+        {!preview && !connected && service && !service.pterodactyl_identifier && <Notice tone="warning" title={g.noticeUnlinkedTitle}>{g.noticeUnlinkedDesc}</Notice>}
+        {!preview && !connected && service?.pterodactyl_identifier && !hasConfig && <Notice tone="warning" title={g.noticeMissingCfgTitle}>{g.noticeMissingCfgDesc}</Notice>}
         {connectionError && <Notice tone="danger" title={g.noticeSyncErrTitle}>{connectionError}</Notice>}
         {serverInstalling && <Notice tone="info" title={g.noticeInstallingTitle}>{g.noticeInstallingDesc}</Notice>}
         {serverInstallFailed && <Notice tone="danger" title={g.noticeInstallFailedTitle}>{g.noticeInstallFailedDesc}</Notice>}
@@ -183,8 +195,8 @@ const expiresLabel = expiresTimestamp > 0
               {preview ? (
                 <>
                   <div class="game-demo-log-line"><span class="zy-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
-                  <div class="game-demo-log-line"><span>[23:05:11 INFO]:</span> Starting runtime · {service?.location || 'Singapore · SG-1'}</div>
-                  <div class="game-demo-log-line"><span>[23:05:14 INFO]:</span> Ready. Type &quot;help&quot; for commands.</div>
+                  <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting runtime · MicaPanel</div>
+                  <div class="game-demo-log-line is-info"><span>[23:05:14 INFO]:</span> Ready. Type &quot;help&quot; for commands.</div>
                 </>
               ) : (
                 <p class="game-console-placeholder">{connected ? g.ovConsoleWait : g.ovConsoleNoApi}</p>
@@ -271,7 +283,7 @@ const expiresLabel = expiresTimestamp > 0
         </div>
 
         <section class="gp-chart-grid" aria-label={lang === 'en' ? 'Resource charts' : 'Biểu đồ tài nguyên'}>
-          <article class="gp-chart-card">
+          <article class="gp-chart-card is-cpu">
             <div class="gp-chart-head">
               <span class="gp-chart-title"><Icon name="cpu" size={14} /> CPU</span>
               <span class="gp-chart-meta" data-chart-meta="cpu">{preview ? 'Avg 28% · Peak 46%' : `Avg ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'} · Peak ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'}`}</span>
@@ -289,14 +301,14 @@ const expiresLabel = expiresTimestamp > 0
             </div>
           </article>
 
-          <article class="gp-chart-card">
+          <article class="gp-chart-card is-ram">
             <div class="gp-chart-head">
               <span class="gp-chart-title"><Icon name="ram" size={14} /> RAM</span>
               <span class="gp-chart-meta" data-chart-meta="ram">{preview ? 'Avg 1.4 GB · Peak 1.6 GB' : `Avg ${connected ? formatBytes(memory) : '0 MB'} · Peak ${connected ? formatBytes(memory) : '0 MB'}`}</span>
             </div>
-            <strong class="gp-chart-val" data-chart-val="ram">{preview ? '1.48 GB' : connected ? formatBytes(memory) : '—'} <span>/ {service?.ram || '2 GB'}</span></strong>
+            <strong class="gp-chart-val" data-chart-val="ram">{preview ? '1.48 GB' : connected ? formatBytes(memory) : '—'} <span data-chart-limit="ram">/ {memoryMax > 0 ? formatBytes(memoryMax) : (service?.ram || '—')}</span></strong>
             <div class="gp-chart-plot" aria-hidden="true">
-              <span class="gp-chart-tick" data-chart-tick="ram">{service?.ram || '2 GB'}</span>
+              <span class="gp-chart-tick" data-chart-tick="ram">{memoryMax > 0 ? formatBytes(memoryMax) : (service?.ram || '—')}</span>
               <span class="gp-chart-line"></span>
               <span class="gp-chart-line is-mid"></span>
               <span class="gp-chart-line is-base"></span>
@@ -307,10 +319,14 @@ const expiresLabel = expiresTimestamp > 0
             </div>
           </article>
 
-          <article class="gp-chart-card">
+          <article class="gp-chart-card is-net">
             <div class="gp-chart-head">
-              <span class="gp-chart-title"><Icon name="network" size={14} /> {lang === 'en' ? 'Network' : 'Mạng'}</span>
-              <span class="gp-chart-meta" data-chart-meta="net">{preview ? '↙ 18.4 KB/s · ↗ 9.2 KB/s' : `↙ ${connected ? formatBytes(usage.network_rx_bytes) : '0 B'} · ↗ ${connected ? formatBytes(usage.network_tx_bytes) : '0 B'}`}</span>
+              <span class="gp-chart-title"><svg class="icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg> {lang === 'en' ? 'Network' : 'Mạng'}</span>
+              <span class="gp-chart-meta gp-net-meta" data-chart-meta="net">
+                <span class="gp-net-dir is-rx"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg><span data-net-rx>{preview ? '18.4 KB/s' : connected ? formatBytes(usage.network_rx_bytes) : '0 B'}</span></span>
+                <span class="gp-net-sep" aria-hidden="true">·</span>
+                <span class="gp-net-dir is-tx"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg><span data-net-tx>{preview ? '9.2 KB/s' : connected ? formatBytes(usage.network_tx_bytes) : '0 B'}</span></span>
+              </span>
             </div>
             <strong class="gp-chart-val" data-chart-val="net">{preview ? '27.6 KB/s' : connected ? `${formatBytes(usage.network_rx_bytes)} / ${formatBytes(usage.network_tx_bytes)}` : '—'}</strong>
             <div class="gp-chart-plot" aria-hidden="true">
@@ -335,12 +351,12 @@ const expiresLabel = expiresTimestamp > 0
           {preview ? (
             <>
               <div class="game-demo-log-tag">{g.demoLogTagFull}</div>
-              <div class="game-demo-log-line"><span>[23:05:10 INFO]:</span> Booting Java 21 (ghcr.io/pterodactyl/yolks:java_21)</div>
-              <div class="game-demo-log-line"><span>[23:05:11 INFO]:</span> Starting minecraft server version 1.21.4 (Paper build #182)</div>
-              <div class="game-demo-log-line"><span>[23:05:12 INFO]:</span> Preparing level &quot;world&quot; · Spawn radius: 16</div>
-              <div class="game-demo-log-line"><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</div>
-              <div class="game-demo-log-line"><span>[23:06:01 INFO]:</span> [Spark] Profiler active · TPS 20.0 · MSPT 8.4ms</div>
-              <div class="game-demo-log-line"><span>[23:08:40 INFO]:</span> Player01[/198.51.100.24:51420] logged in at ([world]12.5, 64.0, -8.2)</div>
+              <div class="game-demo-log-line is-info"><span>[23:05:10 INFO]:</span> Booting Java 21 (ghcr.io/micahost/runtime:java_21)</div>
+              <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting minecraft server version 1.21.4 (Paper build #182)</div>
+              <div class="game-demo-log-line is-info"><span>[23:05:12 INFO]:</span> Preparing level &quot;world&quot; · Spawn radius: 16</div>
+              <div class="game-demo-log-line is-info"><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</div>
+              <div class="game-demo-log-line is-info"><span>[23:06:01 INFO]:</span> [Spark] Profiler active · TPS 20.0 · MSPT 8.4ms</div>
+              <div class="game-demo-log-line is-info"><span>[23:08:40 INFO]:</span> Player01[/198.51.100.24:51420] logged in at ([world]12.5, 64.0, -8.2)</div>
               <div class="game-demo-log-line warn"><span>[23:09:15 WARN]:</span> {g.conDemoWarn}</div>
             </>
           ) : (
@@ -350,24 +366,25 @@ const expiresLabel = expiresTimestamp > 0
         <form class="game-command-form" data-console-command><label for="game-command">{g.conLabelPrefix} <code>{g.conLabelExample}</code> {g.conLabelSuffix}</label><div><input id="game-command" name="command" maxlength="500" autocomplete="off" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} /><button class="game-power-button start" type="submit" disabled={preview || !connected}>{g.conSendBtn} <Icon name="arrow-right" /></button></div></form>
       </section>}
 
-      {tab === 'files' && <section class="game-panel-card game-tab-card" data-files>
-        <div class="game-card-heading"><div><h2>{g.filesTitle}</h2><p>{preview ? g.filesDescPreview : g.filesDescLive}</p></div><button class="game-power-button" type="button" data-files-refresh disabled={preview || !connected}><Icon name="refresh" /> {g.refreshBtn}</button></div>
-        <div class="game-file-toolbar">
-          <div class="game-file-nav">
-            <button type="button" data-file-up data-demo-interactive="true" disabled={!preview && !connected}><Icon name="arrow-right" /> {g.parentDirBtn}</button>
-            <code data-file-path>/</code>
+      {tab === 'files' && <section class="mp-files-shell" data-files>
+        <div class="mp-files-head">
+          <div class="game-file-nav mp-files-crumb">
+            <button type="button" class="ide-icon-btn" data-file-up data-demo-interactive="true" title={g.parentDirBtn} aria-label={g.parentDirBtn} disabled={!preview && !connected}><Icon name="arrow-right" size={14} /></button>
+            <code class="ide-path" data-file-path>/</code>
           </div>
-          <div class="game-file-search">
+          <div class="game-file-search mp-files-search">
             <input type="search" placeholder={g.fileSearchPlaceholder} aria-label={g.fileSearchPlaceholder} data-file-search data-demo-interactive="true" disabled={!preview && !connected} />
           </div>
           <div class="game-file-actions">
+            <button type="button" class="ide-icon-btn" data-files-refresh title={g.refreshBtn} aria-label={g.refreshBtn} disabled={preview || !connected}><Icon name="refresh" size={14} /></button>
             <button class="game-power-button" type="button" data-file-pull-toggle disabled={preview || !connected}>{lang === 'en' ? 'Pull URL' : 'Kéo URL'}</button>
-            <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}>{g.newFolderBtn}</button>
-            <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}>{g.uploadBtn}</button>
+            <button class="game-power-button" type="button" data-file-new-file disabled={preview || !connected}><Icon name="file" size={14} /> {lang === 'en' ? 'New file' : 'Tệp mới'}</button>
+            <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}><Icon name="folder" size={14} /> {lang === 'en' ? 'Folder' : 'Thư mục'}</button>
+            <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}>{lang === 'en' ? 'Upload' : 'Tải lên'}</button>
             <input type="file" data-file-upload multiple hidden disabled={preview || !connected} />
           </div>
         </div>
-        <form class="gp-pull-form" data-file-pull-form hidden>
+        <form class="gp-pull-form mp-files-inline-form" data-file-pull-form hidden>
           <label>{lang === 'en' ? 'Source URL (HTTP/HTTPS)' : 'URL tệp nguồn (HTTP/HTTPS)'}<input name="url" type="url" maxlength="2048" placeholder="https://example.com/archive.tar.gz" required disabled={preview || !connected} /></label>
           <label>{lang === 'en' ? 'File name (optional)' : 'Tên tệp (tùy chọn)'}<input name="filename" type="text" maxlength="255" placeholder="auto" disabled={preview || !connected} /></label>
           <button class="game-power-button start" type="submit" disabled={preview || !connected}>{lang === 'en' ? 'Pull' : 'Tải vào thư mục'}</button>
@@ -378,12 +395,35 @@ const expiresLabel = expiresTimestamp > 0
           <FileUploadProgress preview={preview} fileName="world-backup-2026-11-12.zip" percent={60} detail={g.uploadSampleDetail} />
         </details> : <FileUploadProgress preview={preview} />}
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
-        <form class="game-file-name-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
-        <div class="game-file-icon-templates" hidden aria-hidden="true"><template data-game-file-icon="folder"><Icon name="folder" size={18} /></template><template data-game-file-icon="image"><Icon name="image" size={18} /></template><template data-game-file-icon="box"><Icon name="box" size={18} /></template><template data-game-file-icon="console"><Icon name="console" size={18} /></template><template data-game-file-icon="code"><Icon name="code" size={18} /></template><template data-game-file-icon="database"><Icon name="database" size={18} /></template><template data-game-file-icon="archive-file"><Icon name="archive-file" size={18} /></template><template data-game-file-icon="text"><Icon name="text" size={18} /></template><template data-game-file-icon="file"><Icon name="file" size={18} /></template></div><div class="game-file-layout"><div class="game-file-list"><template data-file-loading-template><TableSkeletonRows rows={3} columns={4} leadingIcon /></template><table><thead><tr><th>{g.thName}</th><th>{g.thSize}</th><th>{g.thModified}</th>{!preview && <th>{g.thActions}</th>}</tr></thead><tbody data-file-rows aria-busy={!preview && connected ? 'true' : 'false'}>{preview ? <GameFilePreviewRows lang={lang} /> : connected ? <TableSkeletonRows rows={3} columns={4} leadingIcon /> : <tr><td colspan="4" class="game-empty-cell">{g.filesUnlinkedEmpty}</td></tr>}</tbody></table></div><form class="game-file-editor" data-file-editor hidden><div><strong data-file-name>{g.pickFileTitle}</strong><button type="button" class="game-power-button" data-file-close data-demo-interactive={preview ? 'true' : undefined}>{g.closeBtn}</button></div><p class="game-file-preview-note" data-demo-file-note hidden>{g.demoFileNote}</p><textarea data-file-content spellcheck="false" readonly={preview} data-demo-interactive={preview ? 'true' : undefined} disabled={!preview && !connected}></textarea><button class="game-power-button start" type="submit" data-file-save hidden={preview} disabled={!connected}>{g.saveFileBtn}</button></form></div>
+        <form class="game-file-name-form mp-files-inline-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
+        <div class="game-file-icon-templates" hidden aria-hidden="true">
+          <template data-game-file-icon="folder"><Icon name="folder" size={16} /></template>
+          <template data-game-file-icon="image"><Icon name="image" size={16} /></template>
+          <template data-game-file-icon="box"><Icon name="box" size={16} /></template>
+          <template data-game-file-icon="console"><Icon name="console" size={16} /></template>
+          <template data-game-file-icon="code"><Icon name="code" size={16} /></template>
+          <template data-game-file-icon="database"><Icon name="database" size={16} /></template>
+          <template data-game-file-icon="archive-file"><Icon name="archive-file" size={16} /></template>
+          <template data-game-file-icon="text"><Icon name="text" size={16} /></template>
+          <template data-game-file-icon="file"><Icon name="file" size={16} /></template>
+          <template data-game-file-icon="lang-ts"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2.2" y="18.2" fill="#60A5FA" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.6" font-weight="800" letter-spacing="-0.2">TS</text></svg></template>
+          <template data-game-file-icon="lang-js"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#CA8A04" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2.4" y="18.2" fill="#FACC15" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.6" font-weight="800" letter-spacing="-0.2">JS</text></svg></template>
+          <template data-game-file-icon="lang-json"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#D97706" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2" y="18.2" fill="#FBBF24" font-family="ui-monospace,Consolas,monospace" font-size="8.8" font-weight="800">&#123;&#125;</text></svg></template>
+          <template data-game-file-icon="lang-py"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2.2" y="18.2" fill="#FACC15" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.4" font-weight="800" letter-spacing="-0.2">PY</text></svg></template>
+          <template data-game-file-icon="lang-go"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#0891B2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="1.8" y="18.2" fill="#22D3EE" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.2" font-weight="800" letter-spacing="-0.3">GO</text></svg></template>
+          <template data-game-file-icon="lang-rs"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#C2410C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2.2" y="18.2" fill="#FB923C" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.4" font-weight="800" letter-spacing="-0.2">RS</text></svg></template>
+          <template data-game-file-icon="lang-html"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2" y="18.2" fill="#F87171" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.2" font-weight="800" letter-spacing="-0.3">HT</text></svg></template>
+          <template data-game-file-icon="lang-css"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#4F46E5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2.2" y="18.2" fill="#818CF8" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.2" font-weight="800" letter-spacing="-0.3">CS</text></svg></template>
+          <template data-game-file-icon="lang-md"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#64748B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="1.8" y="18.2" fill="#E2E8F0" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="7.8" font-weight="800" letter-spacing="-0.3">MD</text></svg></template>
+          <template data-game-file-icon="lang-yml"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#BE123C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="1.8" y="18.2" fill="#FB7185" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="7.8" font-weight="800" letter-spacing="-0.3">YM</text></svg></template>
+          <template data-game-file-icon="lang-env"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#A16207" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2" y="18.2" fill="#FDE047" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="7.8" font-weight="800" letter-spacing="-0.3">EN</text></svg></template>
+          <template data-game-file-icon="lang-log"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2.1" y="18.2" fill="#34D399" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.1" font-weight="800" letter-spacing="-0.3">LG</text></svg></template>
+        </div>
+        <div class="game-file-layout"><div class="game-file-list mp-file-list"><template data-file-loading-template><TableSkeletonRows rows={3} columns={4} leadingIcon /></template><table><thead><tr><th>{g.thName}</th><th>{g.thSize}</th><th>{g.thModified}</th>{!preview && <th></th>}</tr></thead><tbody data-file-rows aria-busy={!preview && connected ? 'true' : 'false'}>{preview ? <GameFilePreviewRows lang={lang} /> : connected ? <TableSkeletonRows rows={3} columns={4} leadingIcon /> : <tr><td colspan="4" class="game-empty-cell">{g.filesUnlinkedEmpty}</td></tr>}</tbody></table></div><form class="game-file-editor" data-file-editor hidden><div class="mp-editor-head"><strong data-file-name>{g.pickFileTitle}</strong><button type="button" class="game-power-button mp-editor-close" data-file-close aria-label={g.closeBtn} title={g.closeBtn} data-demo-interactive={preview ? 'true' : undefined}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><p class="game-file-preview-note" data-demo-file-note hidden>{g.demoFileNote}</p><div class="mp-monaco-host" data-monaco-host hidden></div><textarea data-file-content spellcheck="false" readonly={preview} data-demo-interactive={preview ? 'true' : undefined} disabled={!preview && !connected}></textarea><div class="mp-editor-foot"><div class="mp-editor-status"><span data-editor-cursor>Ln 1, Col 1</span><span data-editor-lines>1 dòng</span><span class="mp-editor-dirty is-saved" data-editor-dirty>Đã lưu</span><span class="mp-editor-hint">Ctrl+S</span></div><button class="game-power-button start" type="submit" data-file-save hidden={preview} disabled={!connected}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7"/></svg>{g.saveFileBtn}</button></div></form></div>
       </section>}
 
-      {['databases', 'backups', 'schedules', 'users', 'startup'].includes(tab) && <section class="game-panel-card game-tab-card" data-provider-list={tab}>
-        <div class="game-card-heading"><div><span class="game-panel-eyebrow">{tab === 'databases' ? g.tabDbEyebrow : tab === 'backups' ? g.tabBkEyebrow : tab === 'schedules' ? g.tabSchEyebrow : tab === 'users' ? g.tabUsrEyebrow : g.tabStEyebrow}</span><h2>{tab === 'databases' ? g.tabDatabases : tab === 'backups' ? g.tabBackups : tab === 'schedules' ? g.tabSchedules : tab === 'users' ? g.tabUsrTitle : g.tabStTitle}</h2><p>{tab === 'databases' ? g.tabDbDesc : tab === 'backups' ? g.tabBkDesc : tab === 'schedules' ? g.tabSchDesc : tab === 'users' ? g.tabUsrDesc : g.tabStDesc}</p></div><div class="game-list-actions">{tab === 'databases' && <form data-database-create><input name="database" minlength="3" maxlength="48" pattern="[A-Za-z0-9_-]{3,48}" placeholder={g.dbPlaceholder} aria-label={g.dbPlaceholder} required disabled={preview || !connected} /><button type="submit" class="game-power-button start" disabled={preview || !connected}><Icon name="database" /> {g.dbCreateBtn}</button></form>}{tab === 'backups' && <form data-backup-create><input name="name" maxlength="191" placeholder={g.bkPlaceholder} aria-label={g.bkAria} disabled={preview || !connected} /><button type="submit" class="game-power-button start" disabled={preview || !connected}><Icon name="backup" /> {g.bkCreateBtn}</button></form>}<button type="button" class="game-power-button" data-list-refresh disabled={preview || !connected}><Icon name="refresh" /> {g.refreshBtn}</button></div></div>
+      {['databases', 'backups', 'schedules', 'users', 'startup'].includes(tab) && <section class:list={['game-panel-card', 'game-tab-card', { 'pt-startup-shell': tab === 'startup' }]} data-provider-list={tab}>
+        <div class="game-card-heading"><div><h2>{tab === 'databases' ? g.tabDatabases : tab === 'backups' ? g.tabBackups : tab === 'schedules' ? g.tabSchedules : tab === 'users' ? g.tabUsrTitle : g.tabStTitle}</h2><p>{tab === 'databases' ? g.tabDbDesc : tab === 'backups' ? g.tabBkDesc : tab === 'schedules' ? g.tabSchDesc : tab === 'users' ? g.tabUsrDesc : (lang === 'en' ? 'Startup command, runtime environment, and variables.' : 'Lệnh khởi chạy, môi trường thực thi và biến cấu hình.')}</p></div><div class="game-list-actions">{tab === 'databases' && <form data-database-create><input name="database" minlength="3" maxlength="48" pattern="[A-Za-z0-9_-]{3,48}" placeholder={g.dbPlaceholder} aria-label={g.dbPlaceholder} required disabled={preview || !connected} /><button type="submit" class="game-power-button start" disabled={preview || !connected}><Icon name="database" /> {g.dbCreateBtn}</button></form>}{tab === 'backups' && <form data-backup-create><input name="name" maxlength="191" placeholder={g.bkPlaceholder} aria-label={g.bkAria} disabled={preview || !connected} /><button type="submit" class="game-power-button start" disabled={preview || !connected}><Icon name="backup" /> {g.bkCreateBtn}</button></form>}<button type="button" class="game-power-button" data-list-refresh disabled={preview || !connected}><Icon name="refresh" /> {g.refreshBtn}</button></div></div>
         {tab === 'schedules' && <form class="game-schedule-form" data-schedule-create>
           <div><strong>{g.schCreateTitle}</strong><p>{g.schCreateDesc}</p></div>
           <label>{g.schNameLabel}<input name="name" minlength="2" maxlength="191" required placeholder={g.schNamePlaceholder} disabled={preview || !connected} /></label>
@@ -467,31 +507,34 @@ const expiresLabel = expiresTimestamp > 0
                 </article>
               </div>
             ) : (
-              <div class="game-provider-variables">
-                <div class="game-provider-grid">
-                  <article>
-                    <div class="game-demo-card-head"><strong>{g.stCmdTitle}</strong></div>
-                    <small><code>java -Xms128M -Xmx&#123;&#123;SERVER_MEMORY&#125;&#125;M -jar &#123;&#123;SERVER_JARFILE&#125;&#125;</code></small>
-                  </article>
-                  <article>
-                    <div class="game-demo-card-head"><strong>{g.stDockerTitle}</strong></div>
-                    <small><code>ghcr.io/pterodactyl/yolks:java_21</code></small>
-                  </article>
+              <div class="pt-startup-layout">
+                <div class="pt-startup-top">
+                  <div class="pt-card">
+                    <div class="pt-card-label">{g.stCmdTitle}</div>
+                    <div class="pt-cmd-box"><code>java -Xms128M -Xmx&#123;&#123;SERVER_MEMORY&#125;&#125;M -jar &#123;&#123;SERVER_JARFILE&#125;&#125;</code></div>
+                  </div>
+                  <div class="pt-card">
+                    <div class="pt-card-label">{g.stDockerTitle}</div>
+                    <div class="pt-cmd-box"><code>ghcr.io/micahost/runtime:java_21</code></div>
+                  </div>
                 </div>
-                <h3>{g.stEnvHeading}</h3>
-                <div class="game-provider-grid">
-                  <article>
-                    <strong>SERVER_JARFILE</strong>
-                    <form class="game-startup-form"><label>{g.stDemoSampleValue}<input name="value" value="server.jar" disabled title={g.demoPreviewTip} /></label><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.stSaveVarBtn}</button></form>
-                  </article>
-                  <article>
-                    <strong>BUILD_NUMBER</strong>
-                    <form class="game-startup-form"><label>{g.stDemoSampleValue}<input name="value" value="latest" disabled title={g.demoPreviewTip} /></label><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.stSaveVarBtn}</button></form>
-                  </article>
-                  <article>
-                    <strong>MINECRAFT_VERSION</strong>
-                    <form class="game-startup-form"><label>{g.stDemoSampleValue}<input name="value" value="1.21.4" disabled title={g.demoPreviewTip} /></label><button type="button" class="game-power-button" disabled title={g.demoPreviewTip}>{g.stSaveVarBtn}</button></form>
-                  </article>
+                <h3 class="pt-section-title">{g.stEnvHeading}</h3>
+                <div class="pt-vars-grid">
+                  <div class="pt-var-card">
+                    <div class="pt-var-head"><strong>SERVER_JARFILE</strong><span class="pt-var-badge">{lang === 'en' ? 'Editable' : 'Sửa được'}</span></div>
+                    <input class="pt-var-input" value="server.jar" disabled title={g.demoPreviewTip} />
+                    <p class="pt-var-desc">{g.stDemoSampleValue}</p>
+                  </div>
+                  <div class="pt-var-card">
+                    <div class="pt-var-head"><strong>BUILD_NUMBER</strong><span class="pt-var-badge">{lang === 'en' ? 'Editable' : 'Sửa được'}</span></div>
+                    <input class="pt-var-input" value="latest" disabled title={g.demoPreviewTip} />
+                    <p class="pt-var-desc">{g.stDemoSampleValue}</p>
+                  </div>
+                  <div class="pt-var-card">
+                    <div class="pt-var-head"><strong>MINECRAFT_VERSION</strong><span class="pt-var-badge">{lang === 'en' ? 'Editable' : 'Sửa được'}</span></div>
+                    <input class="pt-var-input" value="1.21.4" disabled title={g.demoPreviewTip} />
+                    <p class="pt-var-desc">{g.stDemoSampleValue}</p>
+                  </div>
                 </div>
               </div>
             )
@@ -506,7 +549,7 @@ const expiresLabel = expiresTimestamp > 0
           <div>
             <span class="game-panel-eyebrow">ALLOCATIONS</span>
             <h2>{lang === 'en' ? 'Network & Allocations' : 'Mạng & Phân bổ cổng'}</h2>
-            <p>{lang === 'en' ? 'Manage IP/port allocations, notes, and primary address from Pterodactyl Client API.' : 'Quản lý các cặp IP/Port, ghi chú và cổng chính trực tiếp qua Pterodactyl Client API.'}</p>
+            <p>{lang === 'en' ? 'Manage IP/port allocations, notes, and primary address via MicaPanel API.' : 'Quản lý các cặp IP/Port, ghi chú và cổng chính trực tiếp qua MicaPanel API.'}</p>
           </div>
           <button class="game-power-button start" type="button" data-network-create disabled={preview || !connected || !operable}>
             <Icon name="plus" /> {lang === 'en' ? 'Create allocation' : 'Tạo phân bổ mới'}
@@ -537,12 +580,11 @@ const expiresLabel = expiresTimestamp > 0
 
       {tab === 'settings' && <div class="gp-settings-stack" data-ptero-settings>
         <div class="game-settings-grid">
-          <section class="game-panel-card game-tab-card">
-            <div class="game-card-heading">
+          <section class="game-panel-card game-tab-card gp-settings-card">
+            <div class="game-card-heading gp-card-head-compact">
               <div>
-                <span class="game-panel-eyebrow">SERVER</span>
-                <h2>{lang === 'en' ? 'Rename Server' : 'Thông tin server'}</h2>
-                <p>{lang === 'en' ? 'Update the server name and description on Pterodactyl.' : 'Đổi tên và mô tả server trực tiếp trên Pterodactyl.'}</p>
+                <h2>{lang === 'en' ? 'Server Information' : 'Thông tin server'}</h2>
+                <p>{lang === 'en' ? 'Display name and description shown in MicaPanel.' : 'Tên và mô tả hiển thị trong danh sách server.'}</p>
               </div>
             </div>
             <form class="gp-settings-form" data-settings-rename>
@@ -552,7 +594,7 @@ const expiresLabel = expiresTimestamp > 0
               </label>
               <label>
                 <span>{lang === 'en' ? 'Description' : 'Mô tả'}</span>
-                <textarea name="description" rows="3" maxlength="1000" disabled={preview || !connected || !operable}>{String(serverAttrs.description ?? '')}</textarea>
+                <textarea name="description" rows="4" maxlength="1000" disabled={preview || !connected || !operable}>{String(serverAttrs.description ?? '')}</textarea>
               </label>
               <div class="gp-form-right">
                 <button class="game-power-button start" type="submit" disabled={preview || !connected || !operable}>
@@ -563,46 +605,62 @@ const expiresLabel = expiresTimestamp > 0
           </section>
 
           <div class="gp-settings-side">
-            <section class="game-panel-card game-tab-card">
-              <div class="game-card-heading">
+            <section class="game-panel-card game-tab-card gp-settings-card">
+              <div class="game-card-heading gp-card-head-compact">
                 <div>
-                  <span class="game-panel-eyebrow">{g.sftpEyebrow}</span>
                   <h2>{g.sftpTitle}</h2>
-                  <p>{preview ? g.sftpDescPreview : g.sftpDescLive}</p>
+                  <p>{preview ? g.sftpDescPreview : (serverAttrs.sftp_details?.ip ? g.sftpDescLive : (lang === 'en' ? 'SFTP is not yet configured for this workspace. You can still manage files in the Files tab.' : 'SFTP chưa mở cho gói này. Bạn vẫn quản lý tệp trực tiếp ở trang Tệp.'))}</p>
                 </div>
-                <Badge tone={connected || preview ? 'success' : 'neutral'}>{connected || preview ? (lang === 'en' ? 'Ready' : 'Sẵn sàng') : (lang === 'en' ? 'Unlinked' : 'Chưa liên kết')}</Badge>
+                <Badge tone={(connected && serverAttrs.sftp_details?.ip) || preview ? 'success' : 'neutral'}>{(connected && serverAttrs.sftp_details?.ip) || preview ? (lang === 'en' ? 'Ready' : 'Sẵn sàng') : (lang === 'en' ? 'Unavailable' : 'Chưa khả dụng')}</Badge>
               </div>
-              <dl class="game-settings-dl">
-                <div><dt>{g.sftpHostLabel}</dt><dd class="gp-dd-copy"><code>{serverAttrs.sftp_details?.ip || g.sftpUnsynced}</code>{(preview || serverAttrs.sftp_details?.ip) && <button type="button" class="zy-mini-btn" data-copy-text={String(serverAttrs.sftp_details?.ip ? `${serverAttrs.sftp_details.ip}:${serverAttrs.sftp_details.port ?? 2022}` : 'sftp.example.test:2022')} aria-label={lang === 'en' ? 'Copy SFTP address' : 'Sao chép địa chỉ SFTP'} title={g.copyBtn}><Icon name="copy" size={13} /></button>}</dd></div>
-                <div><dt>{g.sftpPortLabel}</dt><dd><code>{serverAttrs.sftp_details?.port ?? '—'}</code></dd></div>
-                <div><dt>{g.sftpUserLabel}</dt><dd><code>{`${g.sftpUserPrefix}.${serverAttrs.identifier || 'server-id'}`}</code></dd></div>
-                <div><dt>{g.sftpPwLabel}</dt><dd>{g.sftpPwNote}</dd></div>
-              </dl>
+              {(preview || serverAttrs.sftp_details?.ip) && (
+                <dl class="game-settings-dl">
+                  <div><dt>{g.sftpHostLabel}</dt><dd class="gp-dd-copy"><code>{serverAttrs.sftp_details?.ip || g.sftpUnsynced}</code><button type="button" class="zy-mini-btn" data-copy-text={String(serverAttrs.sftp_details?.ip ? `${serverAttrs.sftp_details.ip}:${serverAttrs.sftp_details.port ?? 2022}` : 'sftp.example.test:2022')} aria-label={lang === 'en' ? 'Copy SFTP address' : 'Sao chép địa chỉ SFTP'} title={g.copyBtn}><Icon name="copy" size={13} /></button></dd></div>
+                  <div><dt>{g.sftpPortLabel}</dt><dd><code>{serverAttrs.sftp_details?.port ?? '—'}</code></dd></div>
+                  <div><dt>{g.sftpUserLabel}</dt><dd><code>{`${g.sftpUserPrefix}.${serverAttrs.identifier || 'server-id'}`}</code></dd></div>
+                  <div><dt>{g.sftpPwLabel}</dt><dd>{g.sftpPwNote}</dd></div>
+                </dl>
+              )}
             </section>
 
-            <section class="game-panel-card game-tab-card">
-              <div class="game-card-heading">
+            <section class="game-panel-card game-tab-card gp-settings-card">
+              <div class="game-card-heading gp-card-head-compact">
                 <div>
-                  <span class="game-panel-eyebrow">{g.sysEyebrow}</span>
-                  <h2>{g.sysTitle}</h2>
-                  <p>{preview ? g.sysDescPreview : connected ? g.sysDescConnected : g.sysDescDisconnected}</p>
+                  <h2>{lang === 'en' ? 'Plan & Billing' : 'Loại server'}</h2>
+                  <p class="gp-inline-note">
+                    {!preview && !isAdmin ? (
+                      <>{lang === 'en' ? 'To change plan or renew, open your service billing page ' : 'Để đổi gói hoặc gia hạn, vào trang dịch vụ '}
+                        <a class="gp-inline-link" href={`/customer/services/${serverId}/?tab=billing`}>{lang === 'en' ? 'here' : 'tại đây'}</a>.</>
+                    ) : (
+                      <>{lang === 'en' ? 'Plan upgrades and renewals are managed in the service billing page.' : 'Việc đổi gói và gia hạn được thực hiện tại trang quản lý dịch vụ.'}</>
+                    )}
+                  </p>
+                </div>
+              </div>
+              {hasProviderUrl && (
+                <div class="game-settings-actions gp-settings-action-row">
+                  <a class="game-power-button" href={externalPanelUrl} target="_blank" rel="noreferrer">{g.openExternalPanel} <Icon name="arrow-right" /></a>
+                </div>
+              )}
+            </section>
+
+            <section class="game-panel-card game-tab-card gp-settings-card">
+              <div class="game-card-heading gp-card-head-compact">
+                <div>
+                  <h2>{lang === 'en' ? 'Technical Details' : 'Thông tin kỹ thuật'}</h2>
+                  <p>{lang === 'en' ? 'Include these IDs when opening a support ticket.' : 'Gửi kèm khi cần hỗ trợ kỹ thuật.'}</p>
                 </div>
               </div>
               <dl class="game-settings-dl">
-                <div><dt>{g.sysIdLabel}</dt><dd class="gp-dd-copy"><code>{preview ? `${g.infoSamplePrefix} ${service?.pterodactyl_identifier || serverAttrs.identifier || 'a19c5e42'}` : service?.pterodactyl_identifier || g.rtUnlinked}</code><button type="button" class="zy-mini-btn" data-copy-text={String(preview ? (service?.pterodactyl_identifier || serverAttrs.identifier || 'a19c5e42') : (service?.pterodactyl_identifier || serverId))} aria-label={lang === 'en' ? 'Copy server ID' : 'Sao chép Server ID'} title={g.copyBtn}><Icon name="copy" size={13} /></button></dd></div>
+                <div><dt>{g.sysIdLabel}</dt><dd class="gp-dd-copy"><code>{preview ? `${g.infoSamplePrefix} ${service?.pterodactyl_identifier || serverAttrs.identifier || 'a19c5e42'}` : service?.pterodactyl_identifier || serverAttrs.identifier || g.rtUnlinked}</code><button type="button" class="zy-mini-btn" data-copy-text={String(preview ? (service?.pterodactyl_identifier || serverAttrs.identifier || 'a19c5e42') : (service?.pterodactyl_identifier || serverAttrs.identifier || serverId))} aria-label={lang === 'en' ? 'Copy server ID' : 'Sao chép Server ID'} title={g.copyBtn}><Icon name="copy" size={13} /></button></dd></div>
                 <div><dt>{g.infoPteroNode}</dt><dd>{preview ? g.infoSampleNode : connected ? (serverAttrs.node ?? serverAttrs.node_name ?? g.infoLinked) : g.infoDisconnected}</dd></div>
-                <div><dt>{g.sysAreaLabel}</dt><dd>{service?.location || g.infoSampleNode}</dd></div>
                 <div><dt>{g.sysModeLabel}</dt><dd>{preview ? g.sysModePreview : connected ? g.sysModeConnected : g.sysModeWaiting}</dd></div>
               </dl>
-              <div class="game-settings-actions gp-settings-action-row">
-                {!preview && !isAdmin && <a class="game-power-button" href={`/customer/services/${serverId}/?tab=billing`}>{lang === 'en' ? 'Change plan & billing' : 'Đổi gói & Thanh toán'} <Icon name="arrow-right" /></a>}
-                {hasProviderUrl && <a class="game-power-button" href={externalPanelUrl} target="_blank" rel="noreferrer">{g.openExternalPanel} <Icon name="arrow-right" /></a>}
-              </div>
             </section>
           </div>
         </div>
 
-        <section class="game-panel-card game-tab-card gp-danger-row">
+        <section class="game-panel-card gp-danger-row">
           <div>
             <h2>{lang === 'en' ? 'Reinstall Server' : 'Cài lại server'}</h2>
             <p>{lang === 'en' ? 'Stops the server and re-runs the egg installation script. Some files may be deleted or overwritten — create a backup first.' : 'Server sẽ dừng rồi chạy lại script cài đặt của egg. Một số tệp có thể bị xóa hoặc ghi đè, nên tạo bản sao lưu trước.'}</p>
@@ -618,7 +676,7 @@ const expiresLabel = expiresTimestamp > 0
           <div>
             <span class="game-panel-eyebrow">AUDIT</span>
             <h2>{lang === 'en' ? 'Activity Log' : 'Nhật ký hoạt động'}</h2>
-            <p>{lang === 'en' ? 'Events recorded directly by Pterodactyl for this server.' : 'Các sự kiện được Pterodactyl ghi nhận trực tiếp cho server này.'}</p>
+            <p>{lang === 'en' ? 'Events recorded directly by MicaPanel for this server.' : 'Các sự kiện được MicaPanel ghi nhận trực tiếp cho server này.'}</p>
           </div>
           <button class="game-power-button" type="button" data-activity-refresh disabled={preview || !connected}>
             <Icon name="refresh" /> {g.refreshBtn}
@@ -631,13 +689,23 @@ const expiresLabel = expiresTimestamp > 0
             </ul>
           ) : connected ? (
             <p class="game-empty-cell">{lang === 'en' ? 'Loading activity log...' : 'Đang tải nhật ký hoạt động...'}</p>
+          ) : serviceEvents.length > 0 ? (
+            <ul class="gp-act-list">
+              {serviceEvents.map((ev) => (
+                <li>
+                  <span class="gp-act-event">service:{ev.event_type}</span>
+                  <div>
+                    <span>{ev.note}</span>
+                    <time>{new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' }).format(ev.created_at)}</time>
+                  </div>
+                </li>
+              ))}
+            </ul>
           ) : (
             <p class="game-empty-cell">{g.emptyListNeedPtero}</p>
           )}
         </div>
       </section>}
-
-      <footer class="game-panel-footer"><a href={preview ? '/services/' : isAdmin ? '/admin/services/' : '/customer/services/'}>{g.footerServices}</a><span>·</span><a href={preview ? '/#faq' : isAdmin ? '/admin/support/' : '/customer/support/'}>{g.footerSupport}</a><span>·</span><span>Micahost Panel</span></footer>
     </div>
   </div>
 </div>
@@ -742,6 +810,18 @@ const expiresLabel = expiresTimestamp > 0
       const dot = root.querySelector<HTMLElement>('[data-live-dot]');
       const stateLabel = root.querySelector<HTMLElement>('[data-live-state]');
       if (dot) dot.classList.toggle('online', !preview && state === 'running');
+      const sidebarBadge = document.querySelector<HTMLElement>('#workspace-sidebar .ws-panel-server-badge');
+      if (sidebarBadge && !preview) {
+        const isOnline = state === 'running';
+        sidebarBadge.classList.toggle('is-ok', isOnline);
+        sidebarBadge.classList.toggle('is-warn', state === 'starting' || state === 'stopping');
+        sidebarBadge.classList.toggle('is-err', state === 'offline');
+        const labelText = isOnline ? 'Online' : state === 'starting' ? 'Starting' : state === 'stopping' ? 'Stopping' : 'Offline';
+        sidebarBadge.replaceChildren(
+          Object.assign(document.createElement('span'), { className: 'ws-panel-server-dot', ariaHidden: 'true' }),
+          document.createTextNode(labelText),
+        );
+      }
       if (preview && stateLabel) {
         stateLabel.textContent = state === 'running' ? g.kickerSampleRunning : g.kickerSampleStopped;
       }
@@ -821,7 +901,7 @@ const expiresLabel = expiresTimestamp > 0
       setPowerState(liveState);
       try {
         await postJson(endpoint('power'), { signal });
-        showFeedback(g.jsPowerSent);
+        // Live status badge & console reflect power transitions directly.
         window.setTimeout(() => void refreshResources(), 1800);
       } catch (error) {
         powerPending = false;
@@ -831,12 +911,16 @@ const expiresLabel = expiresTimestamp > 0
     }));
 
     let socket: WebSocket | null = null;
+    let agentLogTimer = 0;
+    let agentMode = false;
+    let lastAgentLogKey = '';
     let consoleRetryTimer = 0;
     let consoleRetryCount = 0;
     let consoleStableTimer = 0;
     let consoleConnecting = false;
     let leavingPage = false;
     let connectConsole: () => Promise<void> = async () => {};
+    let refreshAgentLogs: () => Promise<void> = async () => {};
     const consoleOutputs = root.querySelectorAll<HTMLElement>('[data-console-output]');
     const setConsolePlaceholder = (message: string) => {
       for (const output of consoleOutputs) {
@@ -860,15 +944,96 @@ const expiresLabel = expiresTimestamp > 0
         void connectConsole();
       }, delay);
     };
+    const createConsoleRow = (line: string) => {
+      const row = document.createElement('div');
+      row.className = 'gp-log-line';
+
+      const sysMatch = line.match(/^(\[(?:MicaPanel|Micahost)\])\s*(.*)$/i);
+      if (sysMatch) {
+        const isStop = /(?:exited with code [1-9]|SIGKILL|stopped|error|failed)/i.test(sysMatch[2]);
+        row.classList.add(isStop ? 'is-system-stop' : 'is-system');
+        const badge = document.createElement('span');
+        badge.className = isStop ? 'gp-log-tag is-error' : 'gp-log-brand';
+        badge.textContent = sysMatch[1];
+        row.append(badge, document.createTextNode(sysMatch[2] ? ` ${sysMatch[2]}` : ''));
+        return row;
+      }
+
+      const daemonMatch = line.match(/^(container@(?:micahost|micabox)[^\s]*)\s*(.*)$/i);
+      if (daemonMatch) {
+        const prompt = document.createElement('span');
+        prompt.className = 'zy-prompt';
+        prompt.textContent = daemonMatch[1];
+        row.append(prompt, document.createTextNode(daemonMatch[2] ? ` ${daemonMatch[2]}` : ''));
+        return row;
+      }
+
+      const stderrMatch = line.match(/^(\[stderr\])\s*(.*)$/i);
+      if (stderrMatch) {
+        row.classList.add('is-error');
+        const tag = document.createElement('span');
+        tag.className = 'gp-log-tag is-error';
+        tag.textContent = stderrMatch[1];
+        row.append(tag, document.createTextNode(stderrMatch[2] ? ` ${stderrMatch[2]}` : ''));
+        return row;
+      }
+
+      const levelMatch = line.match(/^(\[\d{2}:\d{2}:\d{2}\s+(INFO|WARN|WARNING|ERROR|FATAL|DEBUG)\]:?)\s*(.*)$/i);
+      if (levelMatch) {
+        const lvl = levelMatch[2].toUpperCase();
+        const tone = lvl === 'INFO' ? 'is-info' : (lvl === 'WARN' || lvl === 'WARNING') ? 'is-warn' : lvl === 'DEBUG' ? 'is-debug' : 'is-error';
+        if (tone === 'is-warn' || tone === 'is-error') row.classList.add(tone);
+        const tag = document.createElement('span');
+        tag.className = `gp-log-tag ${tone}`;
+        tag.textContent = levelMatch[1];
+        row.append(tag, document.createTextNode(levelMatch[3] ? ` ${levelMatch[3]}` : ''));
+        return row;
+      }
+
+      const cmdMatch = line.match(/^(>)\s*(.+)$/);
+      if (cmdMatch) {
+        row.classList.add('is-cmd');
+        const prompt = document.createElement('span');
+        prompt.className = 'gp-log-prompt';
+        prompt.textContent = cmdMatch[1];
+        row.append(prompt, document.createTextNode(` ${cmdMatch[2]}`));
+        return row;
+      }
+
+      row.textContent = line;
+      return row;
+    };
     const appendConsole = (line: string) => {
       for (const output of consoleOutputs) {
         const placeholder = output.querySelector('.game-console-placeholder');
         placeholder?.remove();
-        const row = document.createElement('div');
-        row.textContent = line;
-        output.append(row);
+        output.append(createConsoleRow(line));
         output.scrollTop = output.scrollHeight;
         while (output.childElementCount > 600) output.firstElementChild?.remove();
+      }
+    };
+    refreshAgentLogs = async () => {
+      if (leavingPage || !connected) return;
+      try {
+        const res = await getJson(endpoint('logs'));
+        const lines = (Array.isArray(res?.lines) ? res.lines.map((line: unknown) => String(line ?? '')) : [])
+          .filter((line: string) => !/^ALLOC_LISTENING=/i.test(line.trim()));
+        const key = `${lines.length}:${lines[lines.length - 1] ?? ''}`;
+        if (key === lastAgentLogKey) return;
+        lastAgentLogKey = key;
+        for (const output of consoleOutputs) {
+          output.replaceChildren();
+          if (!lines.length) {
+            setConsolePlaceholder(g.jsWsConnected);
+            continue;
+          }
+          for (const line of lines.slice(-600)) {
+            output.append(createConsoleRow(line));
+          }
+          output.scrollTop = output.scrollHeight;
+        }
+      } catch {
+        // Keep last rendered log lines during transient poll failures
       }
     };
     connectConsole = async () => {
@@ -878,6 +1043,29 @@ const expiresLabel = expiresTimestamp > 0
       try {
         const access = await getJson(endpoint('console'));
         if (leavingPage) return;
+        if (access?.mode === 'agent') {
+          agentMode = true;
+          await refreshAgentLogs();
+          if (agentLogTimer) window.clearInterval(agentLogTimer);
+          agentLogTimer = window.setInterval(() => {
+            if (!document.hidden && !leavingPage) void refreshAgentLogs();
+          }, 2500);
+          root.querySelectorAll<HTMLButtonElement>('[data-file-filter]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        root.querySelectorAll<HTMLButtonElement>('[data-file-filter]').forEach((c) => c.classList.remove('is-active'));
+        chip.classList.add('is-active');
+        void loadFiles();
+      });
+    });
+    document.addEventListener('click', () => {
+      root.querySelectorAll<HTMLElement>('.gp-file-more-menu').forEach((m) => { m.hidden = true; });
+      document.querySelectorAll('.gp-file-ctx-menu').forEach((el) => el.remove());
+    });
+    window.addEventListener('pagehide', () => {
+            if (agentLogTimer) window.clearInterval(agentLogTimer);
+          }, { once: true });
+          return;
+        }
         const connection = new WebSocket(access.socket);
         socket = connection;
         connection.addEventListener('open', () => {
@@ -959,7 +1147,10 @@ const expiresLabel = expiresTimestamp > 0
       if (!command) return;
       try {
         if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ event: 'send command', args: [command] }));
-        else await postJson(endpoint('command'), { command });
+        else {
+          await postJson(endpoint('command'), { command });
+          if (agentMode) window.setTimeout(() => void refreshAgentLogs(), 180);
+        }
         input.value = '';
       } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsCmdErr, true); }
     });
@@ -967,9 +1158,67 @@ const expiresLabel = expiresTimestamp > 0
     const fileRows = root.querySelector<HTMLElement>('[data-file-rows]');
     const loadingTemplate = root.querySelector<HTMLTemplateElement>('[data-file-loading-template]');
     const filePath = root.querySelector<HTMLElement>('[data-file-path]');
+    filePath?.setAttribute('role', 'button');
+    filePath?.setAttribute('tabindex', '0');
+    filePath?.addEventListener('click', () => {
+      if (directory === '/') return;
+      directory = '/';
+      void loadFiles();
+    });
     const fileSearch = root.querySelector<HTMLInputElement>('[data-file-search]');
     const fileEditor = root.querySelector<HTMLFormElement>('[data-file-editor]');
     const fileContent = root.querySelector<HTMLTextAreaElement>('[data-file-content]');
+    const monacoHost = root.querySelector<HTMLElement>('[data-monaco-host]');
+    const editorCursorEl = root.querySelector<HTMLElement>('[data-editor-cursor]');
+    const editorLinesEl = root.querySelector<HTMLElement>('[data-editor-lines]');
+    const editorDirtyEl = root.querySelector<HTMLElement>('[data-editor-dirty]');
+    const editorLangEl = root.querySelector<HTMLElement>('[data-editor-lang]');
+    const setEditorDirty = (dirty: boolean) => {
+      if (!editorDirtyEl) return;
+      editorDirtyEl.classList.toggle('is-dirty', dirty);
+      editorDirtyEl.classList.toggle('is-saved', !dirty);
+      editorDirtyEl.textContent = dirty ? 'Chưa lưu' : 'Đã lưu';
+    };
+    const setEditorLines = (count: number) => {
+      if (editorLinesEl) editorLinesEl.textContent = `${count} dòng`;
+    };
+    let monacoEditor: import('../lib/monaco-host').MonacoInstance | null = null;
+    const syncMonacoEditor = async (name: string, value: string, readOnly: boolean) => {
+      if (!monacoHost || !fileContent) return;
+      try {
+        const { detectMonacoLanguage, mountMonacoEditor } = await import('../lib/monaco-host');
+        if (editorLangEl) editorLangEl.textContent = detectMonacoLanguage(name);
+        setEditorLines(value ? value.split(/\r?\n/).length : 1);
+        setEditorDirty(false);
+        if (!monacoEditor) {
+          monacoHost.hidden = false;
+          fileContent.hidden = true;
+          monacoEditor = await mountMonacoEditor(monacoHost, value, name, {
+            readOnly,
+            onSave: () => { fileEditor?.requestSubmit(); },
+            onCursor: (line, col) => {
+              if (editorCursorEl) editorCursorEl.textContent = `Ln ${line}, Col ${col}`;
+            },
+            onChange: (lineCount) => {
+              setEditorLines(lineCount);
+              setEditorDirty(true);
+            },
+          });
+        } else {
+          monacoHost.hidden = false;
+          fileContent.hidden = true;
+          monacoEditor.setLanguage(name);
+          monacoEditor.setReadOnly(readOnly);
+          monacoEditor.setValue(value);
+          setEditorDirty(false);
+          monacoEditor.layout();
+        }
+        window.requestAnimationFrame(() => monacoEditor?.focus());
+      } catch {
+        monacoHost.hidden = true;
+        fileContent.hidden = false;
+      }
+    };
     const fileNameForm = root.querySelector<HTMLFormElement>('[data-file-name-form]');
     const fileNameInput = fileNameForm?.elements.namedItem('name') as HTMLInputElement | null;
     const fileUpload = root.querySelector<HTMLInputElement>('[data-file-upload]');
@@ -981,6 +1230,111 @@ const expiresLabel = expiresTimestamp > 0
     }
     let directory = '/';
     let fileQuery = '';
+    let lastSelectedFileIndex = -1;
+    const fileListEl = root.querySelector<HTMLElement>('.mp-file-list');
+    const fileTabCard = fileListEl?.closest<HTMLElement>('.game-tab-card') ?? fileListEl;
+    if (fileListEl && fileRows && fileTabCard) {
+      let marqueeBox: HTMLDivElement | null = null;
+      let dragStartX = 0;
+      let dragStartY = 0;
+      let dragging = false;
+      const clearSelectionIfEmpty = (ev: MouseEvent) => {
+        if (ev.target instanceof Element && ev.target.closest('tr, button, input, a, th, .mp-context-menu, [data-file-editor]')) return;
+        fileRows.querySelectorAll('tr').forEach((item) => item.classList.remove('is-selected'));
+        lastSelectedFileIndex = -1;
+      };
+      document.addEventListener('mousedown', (ev) => {
+        if (ev.button !== 0 || tab !== 'files') return;
+        if (ev.target instanceof Element && ev.target.closest('.workspace-sidebar, nav, header, button, input, a, th, .mp-context-menu, [data-file-editor], .game-file-toolbar')) return;
+        if (ev.target instanceof Element && ev.target.closest('tr[data-file-name]')) return;
+        if (fileEditor && !fileEditor.hidden) return;
+        dragStartX = ev.clientX;
+        dragStartY = ev.clientY;
+        dragging = false;
+        const preserve = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+        const initialSelected = preserve
+          ? new Set(Array.from(fileRows.querySelectorAll<HTMLTableRowElement>('tr.is-selected')))
+          : new Set<HTMLTableRowElement>();
+        const onMove = (moveEv: MouseEvent) => {
+          const dx = Math.abs(moveEv.clientX - dragStartX);
+          const dy = Math.abs(moveEv.clientY - dragStartY);
+          if (!dragging && dx + dy < 6) return;
+          if (!dragging) {
+            dragging = true;
+            marqueeBox = document.createElement('div');
+            marqueeBox.className = 'mp-selection-box';
+            document.body.append(marqueeBox);
+          }
+          const left = Math.min(dragStartX, moveEv.clientX);
+          const top = Math.min(dragStartY, moveEv.clientY);
+          const width = Math.abs(moveEv.clientX - dragStartX);
+          const height = Math.abs(moveEv.clientY - dragStartY);
+          if (marqueeBox) {
+            marqueeBox.style.left = `${left}px`;
+            marqueeBox.style.top = `${top}px`;
+            marqueeBox.style.width = `${width}px`;
+            marqueeBox.style.height = `${height}px`;
+          }
+          const right = left + width;
+          const bottom = top + height;
+          fileRows.querySelectorAll<HTMLTableRowElement>('tr').forEach((item) => {
+            const rect = item.getBoundingClientRect();
+            const hit = rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top;
+            item.classList.toggle('is-selected', hit || initialSelected.has(item));
+          });
+        };
+        const onUp = () => {
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+          if (marqueeBox) {
+            marqueeBox.remove();
+            marqueeBox = null;
+          }
+          if (!dragging) clearSelectionIfEmpty(ev);
+        };
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+      document.addEventListener('mousedown', (ev) => {
+        if (ev.target instanceof Element && ev.target.closest('.game-tab-card, .mp-context-menu, [data-file-editor]')) return;
+        if (!fileRows.querySelector('tr.is-selected')) return;
+        fileRows.querySelectorAll('tr.is-selected').forEach((item) => item.classList.remove('is-selected'));
+        lastSelectedFileIndex = -1;
+      });
+
+      const dropOverlay = document.createElement('div');
+      dropOverlay.className = 'mp-drop-overlay';
+      dropOverlay.innerHTML = `<div class="mp-drop-card"><svg viewBox="0 0 64 56" width="64" height="56" aria-hidden="true"><rect x="16" y="4" width="34" height="42" rx="5" fill="#1e293b" fill-opacity="0.55" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="2"/><rect x="10" y="9" width="34" height="42" rx="5" fill="#0f172a" fill-opacity="0.72" stroke="#38bdf8" stroke-opacity="0.72" stroke-width="2"/><path d="M27 36V22m0 0-6 6m6-6 6 6" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Thả tệp vào đây để tải lên</span><small>Hỗ trợ kéo thả nhiều tệp cùng lúc</small></div>`;
+      document.body.append(dropOverlay);
+      let dragDepth = 0;
+      const isFileDrag = (ev: DragEvent) => Boolean(ev.dataTransfer?.types && Array.from(ev.dataTransfer.types).includes('Files'));
+      fileTabCard.addEventListener('dragenter', (ev) => {
+        if (!isFileDrag(ev)) return;
+        ev.preventDefault();
+        dragDepth += 1;
+        dropOverlay.classList.add('is-active');
+      });
+      fileTabCard.addEventListener('dragover', (ev) => {
+        if (!isFileDrag(ev)) return;
+        ev.preventDefault();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+      });
+      fileTabCard.addEventListener('dragleave', (ev) => {
+        if (!isFileDrag(ev)) return;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dropOverlay.classList.remove('is-active');
+      });
+      fileTabCard.addEventListener('drop', (ev) => {
+        if (!isFileDrag(ev)) return;
+        ev.preventDefault();
+        dragDepth = 0;
+        dropOverlay.classList.remove('is-active');
+        if (fileUpload && ev.dataTransfer?.files?.length) {
+          fileUpload.files = ev.dataTransfer.files;
+          fileUpload.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+    }
     const fileLocale = document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN';
     const sizeText = (value: unknown) => {
       const size = value === null || value === '' ? Number.NaN : Number(value);
@@ -995,6 +1349,7 @@ const expiresLabel = expiresTimestamp > 0
       fileEditor.classList.add('is-demo');
       fileContent.readOnly = true;
       fileContent.value = contents;
+      void syncMonacoEditor(name, contents, true);
       const label = fileEditor.querySelector<HTMLElement>('[data-file-name]');
       if (label) label.textContent = name;
       const note = fileEditor.querySelector<HTMLElement>('[data-demo-file-note]');
@@ -1069,14 +1424,22 @@ const expiresLabel = expiresTimestamp > 0
         fileRows.append(row);
       }
     };
-    const showFileNameForm = (mode: 'folder' | 'rename' | 'chmod', from = '', initialValue = from) => {
+    const showFileNameForm = (mode: 'folder' | 'file' | 'rename' | 'chmod', from = '', initialValue = from) => {
       if (!connected || !fileNameForm || !fileNameInput) return;
       fileNameForm.dataset.mode = mode;
       fileNameForm.dataset.from = from;
-      fileNameInput.value = initialValue;
-      fileNameInput.placeholder = mode === 'chmod' ? '644 / 755' : '';
-      root.querySelector<HTMLElement>('[data-file-name-label]')!.textContent = mode === 'folder' ? g.jsNewFolderLabel : mode === 'chmod' ? (fileLocale === 'en-US' ? `Permissions (octal) for “${from}”` : `Quyền octal (vd: 644, 755) cho “${from}”`) : g.jsRenameLabel;
-      root.querySelector<HTMLButtonElement>('[data-file-name-submit]')!.textContent = mode === 'folder' ? g.newFolderBtn : mode === 'chmod' ? 'Chmod' : g.jsRenameBtn;
+      fileNameInput.value = mode === 'file' ? '' : initialValue;
+      fileNameInput.placeholder = mode === 'chmod' ? '644 / 755' : mode === 'file' ? 'index.js' : '';
+      root.querySelector<HTMLElement>('[data-file-name-label]')!.textContent =
+        mode === 'folder' ? g.jsNewFolderLabel
+          : mode === 'file' ? (fileLocale === 'en-US' ? 'New file name' : 'Tên tệp mới')
+            : mode === 'chmod' ? (fileLocale === 'en-US' ? `Permissions (octal) for “${from}”` : `Quyền octal (vd: 644, 755) cho “${from}”`)
+              : g.jsRenameLabel;
+      root.querySelector<HTMLButtonElement>('[data-file-name-submit]')!.textContent =
+        mode === 'folder' ? g.newFolderBtn
+          : mode === 'file' ? (fileLocale === 'en-US' ? 'Create file' : 'Tạo tệp')
+            : mode === 'chmod' ? 'Chmod'
+              : g.jsRenameBtn;
       fileNameForm.hidden = false;
       fileNameInput.focus();
       fileNameInput.select();
@@ -1093,7 +1456,73 @@ const expiresLabel = expiresTimestamp > 0
       try {
         const result = await getJson(`${endpoint('files')}?directory=${encodeURIComponent(directory)}`);
         fileRows.replaceChildren();
-        const rawEntries = Array.isArray(result.data) ? result.data : [];
+        if (directory !== '/') {
+          const parentParts = directory.split('/').filter(Boolean);
+          const currentFolder = parentParts.pop() ?? '';
+          const parentDir = parentParts.length ? `/${parentParts.join('/')}` : '/';
+          const upRow = document.createElement('tr');
+          upRow.className = 'mp-parent-row';
+          const upCell = document.createElement('td');
+          const upWrap = document.createElement('div');
+          upWrap.className = 'game-file-name-cell';
+          const upIcon = document.createElement('span');
+          upIcon.className = 'game-file-icon';
+          upIcon.style.color = '#eab308';
+          const upTpl = root.querySelector<HTMLTemplateElement>('template[data-game-file-icon="folder"]');
+          const upSvg = upTpl?.content.querySelector('svg')?.cloneNode(true);
+          if (upSvg) upIcon.append(upSvg);
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = 'game-file-open';
+          upBtn.textContent = '..';
+          const goUp = () => {
+            directory = parentDir;
+            void loadFiles();
+          };
+          upBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            goUp();
+          });
+          upRow.addEventListener('click', (ev) => {
+            if (ev.detail >= 2) goUp();
+          });
+          upRow.addEventListener('dragover', (ev) => {
+            if (!ev.dataTransfer?.types?.includes('application/x-micapanel-files')) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            ev.dataTransfer.dropEffect = 'move';
+            upRow.classList.add('is-drop-target');
+          });
+          upRow.addEventListener('dragleave', () => upRow.classList.remove('is-drop-target'));
+          upRow.addEventListener('drop', async (ev) => {
+            upRow.classList.remove('is-drop-target');
+            const raw = ev.dataTransfer?.getData('application/x-micapanel-files');
+            if (!raw || !currentFolder) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            let items: string[] = [];
+            try { items = JSON.parse(raw); } catch { return; }
+            try {
+              for (const item of items) {
+                await postJson(endpoint('file-rename'), { directory: parentDir, from: `${currentFolder}/${item}`, to: item });
+              }
+              showFeedback(items.length > 1 ? `Đã di chuyển ${items.length} mục lên “${parentDir}”.` : `Đã di chuyển “${items[0]}” lên “${parentDir}”.`);
+              await loadFiles();
+            } catch (error) {
+              showFeedback(error instanceof Error ? error.message : g.jsRenameErr, true);
+            }
+          });
+          upWrap.append(upIcon, upBtn);
+          upCell.append(upWrap);
+          const upEmpty1 = document.createElement('td');
+          upEmpty1.textContent = '';
+          const upEmpty2 = document.createElement('td');
+          upEmpty2.textContent = '';
+          const upEmpty3 = document.createElement('td');
+          upRow.append(upCell, upEmpty1, upEmpty2, upEmpty3);
+          fileRows.append(upRow);
+        }
+        const rawEntries = (Array.isArray(result.data) ? result.data : []).map((item: any) => item?.attributes ?? item);
         const q = fileQuery.trim().toLowerCase();
         const entries = rawEntries
           .filter((entry: any) => !q || String(entry.name ?? '').toLowerCase().includes(q))
@@ -1103,7 +1532,23 @@ const expiresLabel = expiresTimestamp > 0
             if (aDir !== bDir) return aDir ? -1 : 1;
             return String(a.name ?? '').localeCompare(String(b.name ?? ''));
           });
-        for (const entry of entries) {
+        let totalBytes = 0;
+        for (const item of entries) { if (item.is_file !== false) totalBytes += Number(item.size) || 0; }
+        const summaryEl = root.querySelector<HTMLElement>('[data-file-summary]');
+        if (summaryEl) {
+          summaryEl.textContent = `${entries.length} ${fileLocale === 'en-US' ? 'items' : 'mục'} · ${sizeText(totalBytes)}`;
+        }
+        const activeFilter = root.querySelector<HTMLButtonElement>('[data-file-filter].is-active')?.dataset.fileFilter || 'all';
+        const filteredByChip = entries.filter((item: any) => {
+          if (activeFilter === 'all') return true;
+          if (item.is_file === false) return true;
+          const nm = String(item.name ?? '').toLowerCase();
+          if (activeFilter === 'code') return /\.(ts|tsx|js|jsx|mjs|cjs|json|py|go|html|css|yml|yaml|toml|env|sh)$/.test(nm);
+          if (activeFilter === 'log') return /\.(log|txt|pid)$/.test(nm);
+          if (activeFilter === 'archive') return /\.(zip|tar|gz|tgz|rar|7z|jar)$/.test(nm);
+          return true;
+        });
+        for (const entry of filteredByChip) {
           const row = document.createElement('tr');
           row.addEventListener('mousedown', (event) => {
             if (event.detail > 1) event.preventDefault();
@@ -1143,6 +1588,7 @@ const expiresLabel = expiresTimestamp > 0
                 fileEditor.dataset.file = path;
                 fileContent.readOnly = false;
                 fileContent.value = String(res.contents ?? '');
+                void syncMonacoEditor(name, fileContent.value, !active);
                 fileEditor.querySelector<HTMLElement>('[data-file-name]')!.textContent = name;
                 const note = fileEditor.querySelector<HTMLElement>('[data-demo-file-note]');
                 if (note) note.hidden = true;
@@ -1158,18 +1604,106 @@ const expiresLabel = expiresTimestamp > 0
           });
           row.addEventListener('click', (event) => {
             if (event.target instanceof Element && event.target.closest('button, input, a')) return;
-            fileRows.querySelectorAll('tr').forEach((item) => item.classList.remove('is-selected'));
-            row.classList.add('is-selected');
+            if (event.detail >= 2) {
+              openEntry();
+              return;
+            }
+            const rows = Array.from(fileRows.querySelectorAll<HTMLTableRowElement>('tr'));
+            const currentIndex = rows.indexOf(row);
+            if (event.shiftKey && lastSelectedFileIndex >= 0 && currentIndex >= 0) {
+              const start = Math.min(lastSelectedFileIndex, currentIndex);
+              const end = Math.max(lastSelectedFileIndex, currentIndex);
+              if (!event.ctrlKey && !event.metaKey) rows.forEach((item) => item.classList.remove('is-selected'));
+              for (let i = start; i <= end; i += 1) rows[i]?.classList.add('is-selected');
+            } else if (event.ctrlKey || event.metaKey) {
+              row.classList.toggle('is-selected');
+              lastSelectedFileIndex = currentIndex;
+            } else {
+              if (row.classList.contains('is-selected')) {
+                row.classList.remove('is-selected');
+                lastSelectedFileIndex = -1;
+              } else {
+                rows.forEach((item) => item.classList.remove('is-selected'));
+                row.classList.add('is-selected');
+                lastSelectedFileIndex = currentIndex;
+              }
+            }
           });
+          row.draggable = true;
+          row.dataset.fileName = name;
+          row.dataset.fileDir = String(isDirectory);
+          row.addEventListener('dragstart', (ev) => {
+            if (!ev.dataTransfer) return;
+            const selectedNames = Array.from(fileRows.querySelectorAll<HTMLTableRowElement>('tr.is-selected'))
+              .map((tr) => tr.dataset.fileName ?? '')
+              .filter(Boolean);
+            const wasSelected = row.classList.contains('is-selected');
+            const moving = wasSelected && selectedNames.length ? selectedNames : [name];
+            if (!wasSelected) {
+              row.classList.add('is-selected');
+              row.addEventListener('dragend', () => row.classList.remove('is-selected'), { once: true });
+            }
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData('application/x-micapanel-files', JSON.stringify(moving));
+            const ghost = document.createElement('div');
+            ghost.className = 'mp-drag-ghost';
+            const movingDirs = moving.filter((itemName) =>
+              Array.from(fileRows.querySelectorAll<HTMLTableRowElement>('tr.is-selected')).some(
+                (tr) => tr.dataset.fileName === itemName && tr.dataset.fileDir === 'true',
+              ),
+            ).length;
+            const previewNames = moving.slice(0, 3).join(', ') + (moving.length > 3 ? ` +${moving.length - 3}` : '');
+            const summaryLabel = moving.length > 1
+              ? (movingDirs > 0 ? `${moving.length} mục (${movingDirs} thư mục)` : `${moving.length} mục`)
+              : name;
+            ghost.title = previewNames;
+            ghost.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">${movingDirs > 0 ? '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" fill="#1e293b" stroke="#eab308" stroke-width="1.6"/>' : '<path d="M9 3h6l4 4v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="#1e293b" stroke="#38bdf8" stroke-width="1.6"/>'}${moving.length > 1 ? '<path d="M5 7v12a2 2 0 0 0 2 2h9" fill="none" stroke="#38bdf8" stroke-opacity=".65" stroke-width="1.6" stroke-linecap="round"/>' : ''}</svg><span>${summaryLabel}</span>${moving.length > 1 ? `<span class="mp-drag-count">${moving.length}</span>` : ''}`;
+            document.body.append(ghost);
+            ev.dataTransfer.setDragImage(ghost, 18, 16);
+            window.setTimeout(() => ghost.remove(), 0);
+          });
+          if (isDirectory) {
+            row.addEventListener('dragover', (ev) => {
+              if (!ev.dataTransfer?.types?.includes('application/x-micapanel-files')) return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              ev.dataTransfer.dropEffect = 'move';
+              row.classList.add('is-drop-target');
+            });
+            row.addEventListener('dragleave', () => {
+              row.classList.remove('is-drop-target');
+            });
+            row.addEventListener('drop', async (ev) => {
+              row.classList.remove('is-drop-target');
+              const raw = ev.dataTransfer?.getData('application/x-micapanel-files');
+              if (!raw) return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              let items: string[] = [];
+              try { items = JSON.parse(raw); } catch { return; }
+              const targets = items.filter((item) => item && item !== name);
+              if (!targets.length) return;
+              try {
+                for (const item of targets) {
+                  await postJson(endpoint('file-rename'), { directory, from: item, to: `${name}/${item}` });
+                }
+                showFeedback(targets.length > 1 ? `Đã di chuyển ${targets.length} mục vào “${name}”.` : `Đã di chuyển “${targets[0]}” vào “${name}”.`);
+                await loadFiles();
+              } catch (error) {
+                showFeedback(error instanceof Error ? error.message : g.jsRenameErr, true);
+              }
+            });
+          }
+
           row.addEventListener('dblclick', (event) => {
             if (event.target instanceof Element && event.target.closest('button, input, a')) return;
-            openEntry();
+            event.preventDefault();
           });
 
           nameWrap.append(iconSpan, open);
           nameCell.append(nameWrap);
           const sizeCell = document.createElement('td');
-          sizeCell.textContent = isDirectory ? '—' : sizeText(entry.size);
+          sizeCell.textContent = isDirectory ? '' : sizeText(entry.size);
           const timeCell = document.createElement('td');
           const modified = new Date(String(entry.modified_at ?? ''));
           timeCell.textContent = Number.isNaN(modified.getTime()) ? '—' : modified.toLocaleString(fileLocale, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -1179,10 +1713,41 @@ const expiresLabel = expiresTimestamp > 0
       nameWrap.append(mobileMeta);
           const actionCell = document.createElement('td');
           actionCell.className = 'game-file-row-actions';
-          const action = (label: string, run: () => void | Promise<void>) => {
+          const iconPaths: Record<string, string> = {
+            download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+            rename: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+            trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+            more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+            copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+            archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+            extract: '<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M12 17v-6m0 0-3 3m3-3 3 3"/>',
+            lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+          };
+          const makeSvg = (kind: string, filled = false) => {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('width', '15');
+            svg.setAttribute('height', '15');
+            svg.setAttribute('aria-hidden', 'true');
+            if (filled) {
+              svg.setAttribute('fill', 'currentColor');
+            } else {
+              svg.setAttribute('fill', 'none');
+              svg.setAttribute('stroke', 'currentColor');
+              svg.setAttribute('stroke-width', '2');
+              svg.setAttribute('stroke-linecap', 'round');
+              svg.setAttribute('stroke-linejoin', 'round');
+            }
+            svg.innerHTML = iconPaths[kind] || '';
+            return svg;
+          };
+          const iconAction = (label: string, kind: string, run: () => void | Promise<void>, danger = false) => {
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = label;
+            button.className = danger ? 'gp-file-icon-btn is-danger' : 'gp-file-icon-btn';
+            button.title = label;
+            button.setAttribute('aria-label', label);
+            button.append(makeSvg(kind));
             button.disabled = !connected;
             button.addEventListener('click', async () => {
               button.disabled = true;
@@ -1191,20 +1756,61 @@ const expiresLabel = expiresTimestamp > 0
             });
             actionCell.append(button);
           };
-          if (!isDirectory) action(g.bkDownloadBtn, async () => {
+          const menuWrap = document.createElement('div');
+          menuWrap.className = 'gp-file-more-wrap';
+          const moreBtn = document.createElement('button');
+          moreBtn.type = 'button';
+          moreBtn.className = 'gp-file-icon-btn';
+          moreBtn.title = fileLocale === 'en-US' ? 'More actions' : 'Thao tác khác';
+          moreBtn.setAttribute('aria-label', moreBtn.title);
+          moreBtn.setAttribute('aria-haspopup', 'menu');
+          moreBtn.setAttribute('aria-expanded', 'false');
+          moreBtn.append(makeSvg('more', true));
+          const moreMenu = document.createElement('div');
+          moreMenu.className = 'gp-file-more-menu';
+          moreMenu.setAttribute('role', 'menu');
+          moreMenu.hidden = true;
+          const addMenuAction = (label: string, iconKey: string, run: () => void | Promise<void>) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.setAttribute('role', 'menuitem');
+            const labelEl = document.createElement('span');
+            labelEl.textContent = label;
+            button.append(makeSvg(iconKey), labelEl);
+            button.disabled = !connected;
+            button.addEventListener('click', async () => {
+              moreMenu.hidden = true;
+              moreBtn.setAttribute('aria-expanded', 'false');
+              button.disabled = true;
+              try { await run(); }
+              finally { button.disabled = !connected; }
+            });
+            moreMenu.append(button);
+          };
+          moreBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const willOpen = moreMenu.hidden;
+            root.querySelectorAll<HTMLElement>('.gp-file-more-menu').forEach((m) => { m.hidden = true; });
+            moreMenu.hidden = !willOpen;
+            moreBtn.setAttribute('aria-expanded', String(willOpen));
+          });
+          menuWrap.append(moreBtn, moreMenu);
+
+          if (!isDirectory) iconAction(g.bkDownloadBtn, 'download', async () => {
             try {
               const { url } = await getJson(`${endpoint('file-download')}?file=${encodeURIComponent(pathFor(name))}`);
               window.location.assign(String(url));
             } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileDownloadErr, true); }
           });
-          if (!isDirectory) action(g.jsCopyFileBtn, async () => {
+          iconAction(g.jsRenameBtn, 'rename', () => showFileNameForm('rename', name));
+          if (!isDirectory) addMenuAction(g.jsCopyFileBtn, 'copy', async () => {
             try {
               await postJson(endpoint('file-copy'), { file: pathFor(name) });
               showFeedback(g.jsFileCopied);
               await loadFiles();
             } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileCopyErr, true); }
           });
-          action(g.jsCompressBtn, async () => {
+          addMenuAction(g.jsCompressBtn, 'archive', async () => {
             showFeedback(`${g.jsCompressingPrefix} ${name} ${g.jsCompressingSuffix}`);
             try {
               const result = await postJson(endpoint('file-compress'), { directory, files: [name] });
@@ -1213,7 +1819,7 @@ const expiresLabel = expiresTimestamp > 0
               await loadFiles();
             } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsCompressErr, true); }
           });
-          if (!isDirectory && /\.(zip|tar|tar\.gz|tgz)$/i.test(name)) action(g.jsExtractBtn, async () => {
+          if (!isDirectory && /\.(zip|tar|tar\.gz|tgz)$/i.test(name)) addMenuAction(g.jsExtractBtn, 'extract', async () => {
             const message = g.jsExtractConfirm;
             const confirmed = window.micaConfirm
               ? await window.micaConfirm(message, { title: g.jsExtractTitle, confirmLabel: g.jsExtractBtn, danger: true })
@@ -1226,9 +1832,9 @@ const expiresLabel = expiresTimestamp > 0
               await loadFiles();
             } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsExtractErr, true); }
           });
-          action('Chmod', () => showFileNameForm('chmod', name, isDirectory ? '755' : '644'));
-          action(g.jsRenameBtn, () => showFileNameForm('rename', name));
-          action(g.jsDeleteBtn, async () => {
+          addMenuAction('Chmod', 'lock', () => showFileNameForm('chmod', name, isDirectory ? '755' : '644'));
+          actionCell.append(menuWrap);
+          iconAction(g.jsDeleteBtn, 'trash', async () => {
             const message = `${g.jsDeleteBtn} ${isDirectory ? g.jsDelFolderWord : g.jsDelFileWord} “${name}”? ${g.jsDelConfirmSuffix}`;
             const confirmed = window.micaConfirm
               ? await window.micaConfirm(message, { title: isDirectory ? g.jsDelFolderTitle : g.jsDelFileTitle, confirmLabel: g.jsDeleteBtn, danger: true })
@@ -1239,6 +1845,73 @@ const expiresLabel = expiresTimestamp > 0
               showFeedback(g.jsDelDone);
               await loadFiles();
             } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsDelErr, true); }
+          }, true);
+          const ctxMenu = document.createElement('div');
+          ctxMenu.className = 'gp-file-ctx-menu';
+          ctxMenu.setAttribute('role', 'menu');
+          ctxMenu.hidden = true;
+          const addCtxItem = (label: string, iconKey: string, run: () => void | Promise<void>, danger = false) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('role', 'menuitem');
+            if (danger) btn.className = 'is-danger';
+            const span = document.createElement('span');
+            span.textContent = label;
+            btn.append(makeSvg(iconKey), span);
+            btn.disabled = !connected;
+            btn.addEventListener('click', async () => {
+              ctxMenu.remove();
+              await run();
+            });
+            ctxMenu.append(btn);
+          };
+          row.addEventListener('contextmenu', (ev) => {
+            ev.preventDefault();
+            document.querySelectorAll('.gp-file-ctx-menu').forEach((el) => el.remove());
+            root.querySelectorAll<HTMLElement>('.gp-file-more-menu').forEach((m) => { m.hidden = true; });
+            ctxMenu.replaceChildren();
+            addCtxItem(g.jsRenameBtn, 'rename', () => showFileNameForm('rename', name));
+            addCtxItem(fileLocale === 'en-US' ? 'Permissions' : 'Phân quyền', 'lock', () => showFileNameForm('chmod', name, isDirectory ? '755' : '644'));
+            if (!isDirectory) addCtxItem(g.jsCopyFileBtn, 'copy', async () => {
+              try {
+                await postJson(endpoint('file-copy'), { file: pathFor(name) });
+                showFeedback(g.jsFileCopied);
+                await loadFiles();
+              } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileCopyErr, true); }
+            });
+            addCtxItem(g.jsCompressBtn, 'archive', async () => {
+              try {
+                const result = await postJson(endpoint('file-compress'), { directory, files: [name] });
+                const archive = result?.data?.attributes?.name;
+                showFeedback(archive ? `${g.jsArchiveCreatedPrefix} ${archive}.` : g.jsCompressDone);
+                await loadFiles();
+              } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsCompressErr, true); }
+            });
+            if (!isDirectory) addCtxItem(g.bkDownloadBtn, 'download', async () => {
+              try {
+                const { url } = await getJson(`${endpoint('file-download')}?file=${encodeURIComponent(pathFor(name))}`);
+                window.location.assign(String(url));
+              } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileDownloadErr, true); }
+            });
+            const sep = document.createElement('hr');
+            sep.className = 'gp-ctx-sep';
+            ctxMenu.append(sep);
+            addCtxItem(g.jsDeleteBtn, 'trash', async () => {
+              const message = `${g.jsDeleteBtn} ${isDirectory ? g.jsDelFolderWord : g.jsDelFileWord} “${name}”? ${g.jsDelConfirmSuffix}`;
+              const confirmed = window.micaConfirm
+                ? await window.micaConfirm(message, { title: isDirectory ? g.jsDelFolderTitle : g.jsDelFileTitle, confirmLabel: g.jsDeleteBtn, danger: true })
+                : window.confirm(message);
+              if (!confirmed) return;
+              try {
+                await postJson(endpoint('file-delete'), { directory, files: [name] });
+                showFeedback(g.jsDelDone);
+                await loadFiles();
+              } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsDelErr, true); }
+            }, true);
+            ctxMenu.style.left = `${Math.min(ev.clientX, window.innerWidth - 190)}px`;
+            ctxMenu.style.top = `${Math.min(ev.clientY, window.innerHeight - 260)}px`;
+            ctxMenu.hidden = false;
+            document.body.append(ctxMenu);
           });
           row.append(nameCell, sizeCell, timeCell, actionCell);
           fileRows.append(row);
@@ -1284,6 +1957,7 @@ const expiresLabel = expiresTimestamp > 0
       void loadFiles();
     });
     root.querySelector('[data-files-refresh]')?.addEventListener('click', () => void loadFiles());
+    root.querySelector('[data-file-new-file]')?.addEventListener('click', () => showFileNameForm('file'));
     root.querySelector('[data-file-new-folder]')?.addEventListener('click', () => showFileNameForm('folder'));
     root.querySelector('[data-file-upload-button]')?.addEventListener('click', () => fileUpload?.click());
     fileUpload?.addEventListener('change', async () => {
@@ -1366,10 +2040,16 @@ const expiresLabel = expiresTimestamp > 0
       if (submit) submit.disabled = true;
       try {
         if (mode === 'folder') await postJson(endpoint('file-folder'), { directory, name });
+        else if (mode === 'file') await postJson(endpoint('file'), { file: pathFor(name), contents: '' });
         else if (mode === 'chmod') await postJson(endpoint('file-chmod'), { directory, files: [{ file: fileNameForm.dataset.from, mode: name }] });
         else await postJson(endpoint('file-rename'), { directory, from: fileNameForm.dataset.from, to: name });
         fileNameForm.hidden = true;
-        showFeedback(mode === 'folder' ? g.jsFolderCreated : mode === 'chmod' ? (fileLocale === 'en-US' ? 'File permissions updated.' : 'Đã cập nhật quyền tệp.') : g.jsRenamed);
+        showFeedback(
+          mode === 'folder' ? g.jsFolderCreated
+            : mode === 'file' ? (fileLocale === 'en-US' ? `Created “${name}”.` : `Đã tạo tệp “${name}”.`)
+              : mode === 'chmod' ? (fileLocale === 'en-US' ? 'File permissions updated.' : 'Đã cập nhật quyền tệp.')
+                : g.jsRenamed,
+        );
         await loadFiles();
       } catch (error) {
         showFeedback(error instanceof Error ? error.message : g.jsActionErr, true);
@@ -1380,7 +2060,7 @@ const expiresLabel = expiresTimestamp > 0
       if (fileEditor.classList.contains('is-demo')) return;
       const file = fileEditor.dataset.file;
       if (!connected || !file || !fileContent) return;
-      try { await postJson(endpoint('file'), { file, contents: fileContent.value }); showFeedback(g.jsFileSaved); }
+      try { await postJson(endpoint('file'), { file, contents: monacoEditor ? monacoEditor.getValue() : fileContent.value }); setEditorDirty(false); showFeedback(g.jsFileSaved); }
       catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileSaveErr, true); }
     });
     if (tab === 'files') void loadFiles();
@@ -1484,85 +2164,155 @@ const expiresLabel = expiresTimestamp > 0
         const attrsOf = (item: any) => item?.attributes ?? item;
         if (action === 'startup') {
           const meta = result.meta ?? {};
+          const isProcessMode = meta.runtime_mode === 'process';
           const imageEntries = meta.docker_images && typeof meta.docker_images === 'object'
             ? Object.entries(meta.docker_images).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
             : [];
-          const dockerImages = imageEntries.map(([, value]) => value).join(', ');
-          const startup = makeProviderCard(g.stCmdTitle, [
-            ['Docker image', dockerImages],
-            [g.stCmdTitle, meta.raw_startup_command],
-          ]);
+
+          const layout = document.createElement('div');
+          layout.className = 'pt-startup-layout';
+
+          const topRow = document.createElement('div');
+          topRow.className = 'pt-startup-top';
+
+          // Left: Startup Command card (authentic Pterodactyl Panel layout)
+          const cmdCard = document.createElement('div');
+          cmdCard.className = 'pt-card';
+          const cmdLabel = document.createElement('div');
+          cmdLabel.className = 'pt-card-label';
+          cmdLabel.textContent = g.stCmdTitle;
+          const cmdBox = document.createElement('div');
+          cmdBox.className = 'pt-cmd-box';
+          const cmdCode = document.createElement('code');
+          cmdCode.textContent = String(meta.raw_startup_command || meta.startup_command || '—');
+          cmdBox.append(cmdCode);
+          cmdCard.append(cmdLabel, cmdBox);
+
+          // Right: Micahost Egg / Runtime / Docker Image card
+          const imgCard = document.createElement('div');
+          imgCard.className = 'pt-card';
+          const imgLabel = document.createElement('div');
+          imgLabel.className = 'pt-card-label';
+          imgLabel.textContent = isProcessMode
+            ? (fileLocale === 'en-US' ? 'Micahost Egg' : 'Egg MicaPanel')
+            : 'Docker Image';
+          imgCard.append(imgLabel);
+
           if (imageEntries.length > 0) {
             const imgForm = document.createElement('form');
-            imgForm.className = 'game-startup-form';
+            imgForm.className = 'pt-image-form';
             imgForm.dataset.startupImage = '';
-            const imgLabel = document.createElement('label');
-            imgLabel.textContent = 'Docker image';
             const imgSelect = document.createElement('select');
             imgSelect.name = 'docker_image';
             imgSelect.disabled = !active;
             for (const [labelText, value] of imageEntries) {
               const opt = document.createElement('option');
               opt.value = value;
-              opt.textContent = labelText && labelText !== value ? `${labelText} (${value})` : value;
+              opt.textContent = labelText && labelText !== value ? `${labelText}` : value;
               if (meta.current_docker_image && meta.current_docker_image === value) opt.selected = true;
               else if ((root.dataset.dockerImage || '') === value) opt.selected = true;
               imgSelect.append(opt);
             }
             const imgSave = document.createElement('button');
             imgSave.type = 'submit';
-            imgSave.className = 'game-power-button';
-            imgSave.textContent = fileLocale === 'en-US' ? 'Save image' : 'Lưu image';
+            imgSave.className = 'game-power-button pt-inline-save';
+            imgSave.textContent = fileLocale === 'en-US' ? 'Save' : 'Lưu';
             imgSave.disabled = !active;
-            imgLabel.append(imgSelect);
-            imgForm.append(imgLabel, imgSave);
-            startup.append(imgForm);
+            imgForm.append(imgSelect, imgSave);
+            imgCard.append(imgForm);
+            if (isProcessMode) {
+              const note = document.createElement('p');
+              note.className = 'pt-card-hint';
+              note.textContent = fileLocale === 'en-US'
+                ? 'Custom Node.js / Bun Egg running in sandboxed process mode.'
+                : 'Egg Node.js / Bun tùy chỉnh của Micahost (giới hạn an toàn trong workspace).';
+              imgCard.append(note);
+            }
+          } else {
+            const runtimeBox = document.createElement('div');
+            runtimeBox.className = 'pt-cmd-box';
+            const runtimeCode = document.createElement('code');
+            runtimeCode.textContent = String(meta.current_docker_image || '—');
+            runtimeBox.append(runtimeCode);
+            imgCard.append(runtimeBox);
           }
-          const variables = document.createElement('div');
-          variables.className = 'game-provider-variables';
-          const heading = document.createElement('h3');
-          heading.textContent = g.jsStartupVarsHeading;
-          variables.append(heading);
+
+          topRow.append(cmdCard, imgCard);
+          layout.append(topRow);
+
+          const varsHeading = document.createElement('h3');
+          varsHeading.className = 'pt-section-title';
+          varsHeading.textContent = g.jsStartupVarsHeading;
+          layout.append(varsHeading);
+
+          const varsGrid = document.createElement('div');
+          varsGrid.className = 'pt-vars-grid';
           for (const item of records) {
             const variable = attrsOf(item) ?? {};
             const key = String(variable.env_variable ?? variable.name ?? 'VARIABLE');
             const rawValue = variable.server_value ?? variable.default_value;
             const secret = /password|secret|token|key/i.test(key);
-            const card = makeProviderCard(key, [[g.jsStartupCurrentVal, secret && rawValue ? '••••••••' : rawValue], [g.jsStartupEditable, variable.is_editable ? g.jsYes : g.jsNo], [g.jsDescLabel, variable.description]]);
-            if (variable.is_editable) {
-              const form = document.createElement('form');
-              form.className = 'game-startup-form';
-              form.dataset.startupVariable = '';
-              form.dataset.key = key;
-              const label = document.createElement('label');
-              label.textContent = secret ? g.jsNewValLabel : g.jsValLabel;
-              const input = document.createElement('input');
-              input.name = 'value';
-              input.type = secret ? 'password' : 'text';
-              input.maxLength = 4096;
-              input.autocomplete = secret ? 'new-password' : 'off';
-              input.required = secret;
-              input.value = secret ? '' : String(rawValue ?? '');
-              input.placeholder = secret ? g.jsNewValPlaceholder : '';
-              const save = document.createElement('button');
-              save.type = 'submit';
-              save.className = 'game-power-button';
-              save.textContent = g.stSaveVarBtn;
-              const help = document.createElement('small');
-              help.textContent = g.jsStartupSaveHelp;
-              form.append(label, input, save, help);
-              card.append(form);
+            const editable = Boolean(variable.is_editable);
+
+            const card = document.createElement('form');
+            card.className = 'pt-var-card';
+            if (editable) {
+              card.dataset.startupVariable = '';
+              card.dataset.key = key;
             }
-            variables.append(card);
+
+            const head = document.createElement('div');
+            head.className = 'pt-var-head';
+            const title = document.createElement('strong');
+            title.textContent = key;
+            head.append(title);
+            const rightMeta = document.createElement('div');
+            rightMeta.className = 'pt-var-meta';
+            if (!editable) {
+              const ro = document.createElement('span');
+              ro.className = 'pt-var-badge';
+              ro.textContent = fileLocale === 'en-US' ? 'Read-only' : 'Chỉ đọc';
+              rightMeta.append(ro);
+            } else {
+              const saveBtn = document.createElement('button');
+              saveBtn.type = 'submit';
+              saveBtn.className = 'pt-var-save';
+              saveBtn.textContent = fileLocale === 'en-US' ? 'Save' : 'Lưu';
+              saveBtn.disabled = !active;
+              rightMeta.append(saveBtn);
+            }
+            head.append(rightMeta);
+
+            const input = document.createElement('input');
+            input.className = 'pt-var-input';
+            input.name = 'value';
+            input.type = secret ? 'password' : 'text';
+            input.maxLength = 4096;
+            input.autocomplete = secret ? 'new-password' : 'off';
+            input.required = secret;
+            input.disabled = !editable || !active;
+            input.value = secret ? '' : String(rawValue ?? '');
+            input.placeholder = secret ? (rawValue ? '••••••••' : g.jsNewValPlaceholder) : '';
+
+            card.append(head, input);
+            if (variable.description) {
+              const desc = document.createElement('p');
+              desc.className = 'pt-var-desc';
+              desc.textContent = String(variable.description);
+              card.append(desc);
+            }
+            varsGrid.append(card);
           }
           if (!records.length) {
             const empty = document.createElement('p');
             empty.className = 'game-empty-cell';
             empty.textContent = g.jsStartupNoVars;
-            variables.append(empty);
+            layout.append(empty);
+          } else {
+            layout.append(varsGrid);
           }
-          startup.append(variables);
-          section.append(startup);
+          rows.replaceChildren(layout);
+          return;
         } else {
           for (const item of records) {
             const attrs = attrsOf(item) ?? {};
@@ -2041,10 +2791,10 @@ const expiresLabel = expiresTimestamp > 0
       if (button) button.disabled = true;
       try {
         await postJson(endpoint('startup-image'), { docker_image: select.value });
-        showFeedback(fileLocale === 'en-US' ? 'Docker image updated.' : 'Đã cập nhật Docker image.');
+        showFeedback(fileLocale === 'en-US' ? 'MicaPanel Egg updated.' : 'Đã cập nhật Egg MicaPanel.');
         await loadProviderList();
       } catch (error) {
-        showFeedback(error instanceof Error ? error.message : (fileLocale === 'en-US' ? 'Could not update Docker image.' : 'Không cập nhật được Docker image.'), true);
+        showFeedback(error instanceof Error ? error.message : (fileLocale === 'en-US' ? 'Could not update MicaPanel Egg.' : 'Không cập nhật được Egg MicaPanel.'), true);
       } finally {
         if (button) button.disabled = false;
       }
@@ -2261,7 +3011,11 @@ const expiresLabel = expiresTimestamp > 0
         const ramChartVal = root.querySelector<HTMLElement>('[data-chart-val="ram"]');
         const ramTick = root.querySelector<HTMLElement>('[data-chart-tick="ram"]');
         if (ramChartMeta) ramChartMeta.textContent = `Avg ${bytes(avg)} · Peak ${bytes(peak)}`;
-        if (ramChartVal) ramChartVal.firstChild!.textContent = `${bytes(input.memory)} `;
+        if (ramChartVal) {
+          ramChartVal.firstChild!.textContent = `${bytes(input.memory)} `;
+          const limitSpan = ramChartVal.querySelector<HTMLElement>('[data-chart-limit="ram"]');
+          if (limitSpan && memMax > 0) limitSpan.textContent = `/ ${bytes(memMax)}`;
+        }
         if (ramTick) ramTick.textContent = bytes(ramScale);
         updateChartSvg('ram', ramHistory, ramScale);
       }
@@ -2274,10 +3028,12 @@ const expiresLabel = expiresTimestamp > 0
           pushSample(rxRateHistory, rxRate);
           pushSample(txRateHistory, txRate);
           const netScale = Math.max(...rxRateHistory, ...txRateHistory, 1024);
-          const netChartMeta = root.querySelector<HTMLElement>('[data-chart-meta="net"]');
+          const rxEl = root.querySelector<HTMLElement>('[data-net-rx]');
+          const txEl = root.querySelector<HTMLElement>('[data-net-tx]');
           const netChartVal = root.querySelector<HTMLElement>('[data-chart-val="net"]');
           const netTick = root.querySelector<HTMLElement>('[data-chart-tick="net"]');
-          if (netChartMeta) netChartMeta.textContent = `↙ ${bytes(rxRate)}/s · ↗ ${bytes(txRate)}/s`;
+          if (rxEl) rxEl.textContent = `${bytes(rxRate)}/s`;
+          if (txEl) txEl.textContent = `${bytes(txRate)}/s`;
           if (netChartVal) netChartVal.textContent = `${bytes(rxRate + txRate)}/s`;
           if (netTick) netTick.textContent = `${bytes(netScale)}/s`;
           updateChartSvg('net', rxRateHistory, netScale, txRateHistory);
@@ -2286,8 +3042,10 @@ const expiresLabel = expiresTimestamp > 0
       }
     };
 
+    let resourcesInFlight = false;
     const refreshResources = async () => {
-      if (!connected) return;
+      if (!connected || resourcesInFlight) return;
+      resourcesInFlight = true;
       try {
         const result = await getJson(endpoint('resources'));
         const attrs = result.data?.attributes ?? result.attributes ?? result.data ?? {};
@@ -2316,14 +3074,17 @@ const expiresLabel = expiresTimestamp > 0
         powerPending = false;
         setPowerState(liveState);
         showFeedback(error instanceof Error ? error.message : g.jsResUpdateErr, true);
+      } finally {
+        resourcesInFlight = false;
       }
     };
     if (tab === 'overview' && connected) {
-      const poll = window.setInterval(() => { if (!document.hidden) void refreshResources(); }, 15000);
+      void refreshResources();
+      const poll = window.setInterval(() => { if (!document.hidden) void refreshResources(); }, 1000);
       window.addEventListener('pagehide', () => window.clearInterval(poll), { once: true });
     }
 
-    /* Network allocations (Pterodactyl Client API) */
+    /* Network allocations (MicaPanel Client API) */
     const isEn = fileLocale === 'en-US';
     const renderEmptyMsg = (target: HTMLElement, message: string) => {
       const p = document.createElement('p');
@@ -2473,7 +3234,7 @@ const expiresLabel = expiresTimestamp > 0
       if (btn) btn.disabled = true;
       try {
         await postJson(endpoint('settings-rename'), { name: String(fd.get('name') ?? ''), description: String(fd.get('description') ?? '') });
-        showFeedback(isEn ? 'Server name updated on Pterodactyl.' : 'Đã cập nhật tên server trên Pterodactyl.');
+        showFeedback(isEn ? 'Server name updated on MicaPanel.' : 'Đã cập nhật tên server trên MicaPanel.');
       } catch (err) {
         showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not rename server.' : 'Lỗi đổi tên server.'), true);
       } finally {
@@ -2516,16 +3277,41 @@ const expiresLabel = expiresTimestamp > 0
         for (const item of rows) {
           const a = item?.attributes ?? {};
           const li = document.createElement('li');
+          const eventName = String(a.event ?? 'event');
+          const iconWrap = document.createElement('span');
+          iconWrap.className = 'gp-act-icon';
+          const evLower = eventName.toLowerCase();
+          if (evLower.includes('delete')) {
+            iconWrap.style.color = '#f87171';
+            iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
+          } else if (evLower.includes('create-directory') || evLower.includes('folder')) {
+            iconWrap.style.color = '#eab308';
+            iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>';
+          } else if (evLower.includes('rename') || evLower.includes('move')) {
+            iconWrap.style.color = '#38bdf8';
+            iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+          } else if (evLower.includes('update') || evLower.includes('write') || evLower.includes('save')) {
+            iconWrap.style.color = '#34d399';
+            iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M17 21v-7H7v7"/></svg>';
+          } else if (evLower.includes('console') || evLower.includes('command')) {
+            iconWrap.style.color = '#a78bfa';
+            iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>';
+          } else {
+            iconWrap.style.color = '#94a3b8';
+            iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>';
+          }
           const tag = document.createElement('span');
           tag.className = 'gp-act-event';
-          tag.textContent = String(a.event ?? 'event');
+          tag.textContent = eventName;
+          tag.title = eventName;
           const body = document.createElement('div');
           const desc = document.createElement('span');
           desc.textContent = a.properties ? JSON.stringify(a.properties) : String(a.description ?? '');
+          desc.title = desc.textContent;
           const tm = document.createElement('time');
           tm.textContent = a.timestamp ? new Date(a.timestamp).toLocaleString(fileLocale) : '';
           body.append(desc, tm);
-          li.append(tag, body);
+          li.append(iconWrap, tag, body);
           ul.append(li);
         }
         actWrap.replaceChildren(ul);
@@ -2536,6 +3322,17 @@ const expiresLabel = expiresTimestamp > 0
     if (tab === 'activity') void loadActivity();
     root.querySelector<HTMLButtonElement>('[data-activity-refresh]')?.addEventListener('click', () => void loadActivity());
 
+    root.querySelectorAll<HTMLButtonElement>('[data-file-filter]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        root.querySelectorAll<HTMLButtonElement>('[data-file-filter]').forEach((c) => c.classList.remove('is-active'));
+        chip.classList.add('is-active');
+        void loadFiles();
+      });
+    });
+    document.addEventListener('click', () => {
+      root.querySelectorAll<HTMLElement>('.gp-file-more-menu').forEach((m) => { m.hidden = true; });
+      document.querySelectorAll('.gp-file-ctx-menu').forEach((el) => el.remove());
+    });
     window.addEventListener('pagehide', () => {
       leavingPage = true;
       if (consoleRetryTimer) {

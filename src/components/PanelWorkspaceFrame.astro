@@ -27,6 +27,7 @@ interface Props {
   backHref?: string;
   backLabel?: string;
   serverMeta?: {
+    id?: string;
     name: string;
     ip?: string;
     subtitle?: string;
@@ -48,8 +49,6 @@ const {
   breadcrumbHref = '/panel/',
   panelNav,
   serverList = [],
-  backHref,
-  backLabel,
   serverMeta,
 } = Astro.props;
 
@@ -116,11 +115,6 @@ const maskedEmail = (() => {
     </div>
     {hasPanelSidebar ? (
       <>
-        <a class="ws-store-link" href={backHref || '/panel/'}>
-          <span class="ws-store-icon"><Icon name="server" /></span>
-          <span>{backLabel || (pLang === 'en' ? 'All Servers' : 'Danh sách máy chủ')}</span>
-          <Icon name="arrow-right" />
-        </a>
         {serverMeta && (
           <div class="ws-panel-server-card">
             <div class="ws-panel-server-head">
@@ -131,6 +125,18 @@ const maskedEmail = (() => {
                   {serverMeta.badge}
                 </span>
               )}
+            </div>
+            <div class="ws-panel-server-id">
+              <span>{serverMeta.id || Astro.url.pathname.split('/').filter(Boolean).pop() || ''}</span>
+              <button
+                type="button"
+                class="ws-panel-id-copy"
+                aria-label={pLang === 'en' ? 'Copy server ID' : 'Sao chép ID server'}
+                title={pLang === 'en' ? 'Copy server ID' : 'Sao chép ID server'}
+                onclick={`navigator.clipboard?.writeText('${serverMeta.id || Astro.url.pathname.split('/').filter(Boolean).pop() || ''}').then(()=>{this.classList.add('is-copied');setTimeout(()=>this.classList.remove('is-copied'),1200);})`}
+              >
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
             </div>
             {serverMeta.ip && (
               <div class="ws-panel-ip-row">
@@ -167,19 +173,47 @@ const maskedEmail = (() => {
         </div>
       ))}
     </nav>
-    {hasPanelSidebar && serverList.length > 1 && (
-      <div class="ws-panel-switcher">
-        <p class="ws-panel-switcher-label">{pLang === 'en' ? 'Your servers' : 'Dịch vụ của bạn'}</p>
-        <div class="ws-panel-switcher-list">
-          {serverList.map((srv) => (
-            <a class:list={['ws-panel-switcher-item', { active: srv.active }]} href={srv.href}>
-              <Icon name="server" />
-              <span>{srv.name}</span>
-            </a>
-          ))}
+    {hasPanelSidebar && serverList.length > 1 && (() => {
+      const currentSrv = serverList.find((srv) => srv.active) ?? serverList[0];
+      return (
+        <div class="ws-panel-switcher" data-server-dropdown>
+          <button
+            type="button"
+            class="ws-panel-switcher-trigger"
+            data-server-dropdown-trigger
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-label={pLang === 'en' ? 'Switch server' : 'Chuyển dịch vụ'}
+          >
+            <span class="ws-panel-switcher-copy">
+              <small>{pLang === 'en' ? 'Your servers' : 'Dịch vụ của bạn'}</small>
+              <strong>{currentSrv.name}</strong>
+            </span>
+            <svg class="ws-panel-switcher-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <div class="ws-panel-switcher-menu" role="menu" data-server-dropdown-menu aria-hidden="true">
+            {serverList.map((srv) => (
+              <a
+                role="menuitem"
+                class:list={['ws-panel-switcher-item', { active: srv.active }]}
+                href={srv.href}
+                aria-current={srv.active ? 'page' : undefined}
+              >
+                <Icon name="server" />
+                <span>{srv.name}</span>
+                {srv.active && (
+                  <svg class="ws-panel-switcher-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 12.5 9.5 17 19 7.5" />
+                  </svg>
+                )}
+              </a>
+            ))}
+          </div>
         </div>
-      </div>
-    )}
+      );
+    })()}
     <div class="ws-sidebar-foot">
       <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo.png" alt="" width="28" height="28" /></span>
       <div class="ws-account">
@@ -190,6 +224,41 @@ const maskedEmail = (() => {
           <small title={accountEmail}>{maskedEmail || accountEmail}</small>
         </div>}
       </div>
+      {!preview && (
+        <div class="ws-foot-menu-wrap" data-server-dropdown>
+          <button
+            type="button"
+            class="ws-foot-more-btn"
+            data-server-dropdown-trigger
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-label={pLang === 'en' ? 'Account menu' : 'Menu tài khoản'}
+            title={pLang === 'en' ? 'Account menu' : 'Menu tài khoản'}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <circle cx="12" cy="5" r="1.75" />
+              <circle cx="12" cy="12" r="1.75" />
+              <circle cx="12" cy="19" r="1.75" />
+            </svg>
+          </button>
+          <div class="ws-panel-switcher-menu ws-foot-popover" role="menu" data-server-dropdown-menu aria-hidden="true">
+            <a role="menuitem" class="ws-panel-switcher-item" href={admin ? '/admin/' : '/customer/'}>
+              <Icon name="dashboard" />
+              <span>{admin ? (pLang === 'en' ? 'Admin Panel' : 'Trang quản trị') : (pLang === 'en' ? 'Client Area' : 'Khu vực khách hàng')}</span>
+            </a>
+            <a role="menuitem" class="ws-panel-switcher-item" href={admin ? '/admin/settings/' : '/customer/account/'}>
+              <Icon name="user" />
+              <span>{pLang === 'en' ? 'Account' : 'Tài khoản'}</span>
+            </a>
+            <form class="ws-foot-logout-form" action="/api/auth/logout" method="post">
+              <button role="menuitem" class="ws-panel-switcher-item ws-foot-logout-btn" type="submit">
+                <Icon name="logout" />
+                <span>{pMsg.common.signOut}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
     {!preview && !hasPanelSidebar && <form class="ws-signout" action="/api/auth/logout" method="post">
       <button class="ws-secondary" type="submit"><Icon name="logout" /> {pMsg.common.signOut}</button>
@@ -258,6 +327,30 @@ const maskedEmail = (() => {
       if (!valueEl) return;
       const revealed = valueEl.classList.toggle('is-revealed');
       btn.setAttribute('aria-pressed', revealed ? 'true' : 'false');
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-server-dropdown]').forEach((dropdown) => {
+    const trigger = dropdown.querySelector<HTMLButtonElement>('[data-server-dropdown-trigger]');
+    const menu = dropdown.querySelector<HTMLElement>('[data-server-dropdown-menu]');
+    if (!trigger || !menu) return;
+    const setOpen = (open: boolean) => {
+      dropdown.classList.toggle('is-open', open);
+      trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+      menu.setAttribute('aria-hidden', open ? 'false' : 'true');
+    };
+    trigger.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setOpen(!dropdown.classList.contains('is-open'));
+    });
+    document.addEventListener('click', (event) => {
+      if (dropdown.classList.contains('is-open') && !dropdown.contains(event.target as Node)) setOpen(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && dropdown.classList.contains('is-open')) {
+        setOpen(false);
+        trigger.focus();
+      }
     });
   });
 

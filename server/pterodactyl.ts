@@ -1,4 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+
+export function generateShortServerId(): string {
+  return randomBytes(4).toString('hex');
+}
 import { database } from './accounts';
 
 export class PterodactylError extends Error {
@@ -661,12 +665,21 @@ export function createPterodactylFolder(identifier: string, directory: string, n
   });
 }
 
+function checkedRelativeTarget(target: string) {
+  if (!target || target.length > 512 || target.startsWith('/') || target.endsWith('/')) {
+    throw new PterodactylError('Tên tệp không hợp lệ.', 400);
+  }
+  const parts = target.split('/');
+  if (parts.some((part) => !part)) throw new PterodactylError('Tên tệp không hợp lệ.', 400);
+  return parts.map(checkedFileName).join('/');
+}
+
 export function renamePterodactylFile(identifier: string, directory: string, from: string, to: string) {
   return request<null>(identifier, '/files/rename', {
     method: 'PUT',
     body: JSON.stringify({
       root: checkedPath(directory),
-      files: [{ from: checkedFileName(from), to: checkedFileName(to) }],
+      files: [{ from: checkedFileName(from), to: checkedRelativeTarget(to) }],
     }),
   });
 }

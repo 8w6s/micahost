@@ -448,9 +448,21 @@ export function initCustomSelects(root: ParentNode = document) {
 }
 
 if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => initCustomSelects(), { once: true });
-  } else {
+  const startObserver = () => {
     initCustomSelects();
+    const domObserver = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node instanceof HTMLSelectElement) enhanceSelect(node);
+          else if (node instanceof Element && node.querySelector('select')) initCustomSelects(node);
+        }
+      }
+    });
+    if (document.body) domObserver.observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+  } else {
+    startObserver();
   }
 }

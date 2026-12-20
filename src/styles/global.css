@@ -102,8 +102,8 @@ select option, select optgroup { background-color: #141820; color: var(--ink); c
   background: var(--surface-raised);
   color: var(--ink);
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 700;
   line-height: 1.3;
   text-align: left;
   cursor: pointer;
@@ -175,7 +175,8 @@ select option, select optgroup { background-color: #141820; color: var(--ink); c
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   outline: none;
 }
 .mica-dd-search input::placeholder {
@@ -227,7 +228,8 @@ select option, select optgroup { background-color: #141820; color: var(--ink); c
   background: transparent;
   color: #d6dde9;
   font: inherit;
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 700;
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
