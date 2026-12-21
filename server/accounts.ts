@@ -731,7 +731,7 @@ export function validEmail(email: string) {
 }
 
 export function validNewPassword(password: string) {
-  return password.length >= 5 && password.length <= 20;
+  return password.length >= 5 && password.length <= 128;
 }
 
 export function createPasswordReset(email: string) {
@@ -1062,7 +1062,7 @@ export async function adminUpdateCustomerAccount(
 
   const nextPassword = input.newPassword ?? '';
   if (nextPassword && !validNewPassword(nextPassword)) {
-    throw new Error('Mật khẩu mới phải dài từ 5 đến 20 ký tự.');
+    throw new Error('Mật khẩu mới phải dài từ 5 đến 128 ký tự.');
   }
   const nextHash = nextPassword ? await Bun.password.hash(nextPassword, hashOptions) : null;
 

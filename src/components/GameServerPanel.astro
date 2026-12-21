@@ -834,7 +834,7 @@ const expiresLabel = expiresTimestamp > 0
       }
     };
     setPowerState(liveState);
-    const endpoint = (action: string) => `/api/panel/game/${encodeURIComponent(serviceId)}/${action}`;
+    const endpoint = (action: string) => `/api/panel/${encodeURIComponent(serviceId)}/${action}`;
     const feedback = root.querySelector<HTMLElement>('[data-feedback]');
     const showFeedback = (message: string, failed = false) => {
       if (!feedback) return;
