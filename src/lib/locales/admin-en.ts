@@ -1299,7 +1299,7 @@ export const adminEn = {
     adminVpsVmLinkHint: 'This service is active without a Proxmox VM. Open SSH & Proxmox Details below and link the correct Node and VMID.',
     freeIpsInPoolUnit: 'free IPs in pool',
     selectIpPoolLabel: 'Select IP from Pool',
-    autoPickIpLocPrefix: '-- Auto-select free IP by location (',
+    autoPickIpLocPrefix: '-- Auto-select free IP by location ',
     osLabel: 'Operating System',
     infraNodeLabel: 'Infra Node',
     quickPoolBtn: 'Assign IP & Activate Service',

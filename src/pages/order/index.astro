@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
 import LangToggle from '../../components/LangToggle.astro';
-import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, type CatalogProduct } from '../../../server/shop';
+import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, VPS_OS_OPTIONS, WEB_RUNTIME_OPTIONS, type CatalogProduct } from '../../../server/shop';
 import { getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
 import { isVpsEnabled } from '../../lib/features';
 
@@ -21,9 +21,6 @@ const checkoutAvailable = isCheckoutAvailable();
 const account = Astro.locals.account;
 const canDirectCheckout = Boolean(account && account.role !== 'admin');
 const walletBal = account?.balance ?? 0;
-
-const WEB_RUNTIME_OPTIONS = ['Node.js 22 LTS', 'Node.js 20 LTS', 'Python 3.12', 'Bun 1.x', 'Deno 2', 'Go 1.23', 'Static / Nginx'];
-const VPS_OS_OPTIONS = ['Ubuntu 24.04 LTS', 'Ubuntu 22.04 LTS', 'Debian 12', 'Rocky Linux 9', 'AlmaLinux 9'];
 
 const requestedType = Astro.url.searchParams.get('type') ?? '';
 const hostingPlans = catalog.filter((p) => p.kind === 'hosting' && p.panel_type !== 'game');

@@ -8,9 +8,8 @@ import {
   isCheckoutAvailable,
   isLegacyDemoProduct,
   snapshotInvoicePaymentDetails,
+  walletTopupProductId as WALLET_TOPUP_PRODUCT_ID,
 } from '../shop';
-
-const WALLET_TOPUP_PRODUCT_ID = 'wallet-topup';
 
 export interface WalletTransaction {
   id: string;

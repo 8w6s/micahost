@@ -45,14 +45,69 @@ const en = resolveLang(Astro.cookies, Astro.url) === 'en';
   </section>
 
   <section class="ws-card">
-    <div class="ws-card-head"><h2>{en ? 'Add or update' : 'Thêm hoặc cập nhật'}</h2></div>
-    <form method="post" action="/admin/env/" class="ws-form" autocomplete="off">
+    <div class="ws-card-head">
+      <h2>{en ? 'Add or update' : 'Thêm hoặc cập nhật'}</h2>
+      <p>{en ? 'Keys must start with a letter or underscore. Existing keys will be overwritten.' : 'Tên khóa bắt đầu bằng chữ cái hoặc gạch dưới. Khóa đã tồn tại sẽ được ghi đè.'}</p>
+    </div>
+    <form method="post" action="/admin/env/" class="env-upsert-form" autocomplete="off">
       <input type="hidden" name="intent" value="upsert" />
-      <label for="env-key">{en ? 'Key' : 'Khóa'}</label>
-      <input id="env-key" name="key" required pattern="[A-Za-z_][A-Za-z0-9_]*" maxlength="128" />
-      <label for="env-value">{en ? 'Value' : 'Giá trị'}</label>
-      <input id="env-value" name="value" type="password" autocomplete="new-password" />
-      <button type="submit" class="ws-button primary">{en ? 'Save' : 'Lưu'}</button>
+      <div class="env-field">
+        <label for="env-key">{en ? 'Key' : 'Khóa'}</label>
+        <input id="env-key" name="key" required pattern="[A-Za-z_][A-Za-z0-9_]*" maxlength="128" placeholder="MICAHOST_EXAMPLE_KEY" />
+      </div>
+      <div class="env-field">
+        <label for="env-value">{en ? 'Value' : 'Giá trị'}</label>
+        <input id="env-value" name="value" type="password" autocomplete="new-password" placeholder={en ? 'Enter value...' : 'Nhập giá trị...'} />
+      </div>
+      <button type="submit" class="ws-primary env-submit">{en ? 'Save' : 'Lưu'}</button>
     </form>
   </section>
 </div>
+
+<style>
+  .env-upsert-form {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.4fr) auto;
+    gap: 14px;
+    align-items: end;
+    margin-top: 12px;
+  }
+  .env-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .env-field label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted, #a5a5b1);
+  }
+  .env-field input {
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border, #262632);
+    background: var(--bg, #07070a);
+    color: var(--ink, #f5f5f7);
+    font-family: inherit;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+  .env-field input:focus {
+    border-color: var(--brand, #fff);
+  }
+  .env-submit {
+    min-height: 40px;
+    padding: 0 20px;
+    white-space: nowrap;
+  }
+  @media (max-width: 760px) {
+    .env-upsert-form {
+      grid-template-columns: 1fr;
+    }
+    .env-submit {
+      width: 100%;
+    }
+  }
+</style>

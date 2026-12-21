@@ -286,9 +286,9 @@ const expiresLabel = expiresTimestamp > 0
           <article class="gp-chart-card is-cpu">
             <div class="gp-chart-head">
               <span class="gp-chart-title"><Icon name="cpu" size={14} /> CPU</span>
-              <span class="gp-chart-meta" data-chart-meta="cpu">{preview ? 'Avg 28% · Peak 46%' : `Avg ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'} · Peak ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'}`}</span>
+              <span class="gp-chart-meta" data-chart-meta="cpu">{preview ? 'Avg 22% · Peak 34%' : `Avg ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'} · Peak ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'}`}</span>
             </div>
-            <strong class="gp-chart-val" data-chart-val="cpu">{preview ? '34%' : connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'} <span>/ {service?.cpu || '1 vCPU'}</span></strong>
+            <strong class="gp-chart-val" data-chart-val="cpu">{preview ? '25%' : connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'} <span>/ {service?.cpu || '1 vCPU'}</span></strong>
             <div class="gp-chart-plot" aria-hidden="true">
               <span class="gp-chart-tick" data-chart-tick="cpu">{preview ? '100%' : service?.cpu || '100%'}</span>
               <span class="gp-chart-line"></span>
@@ -304,9 +304,9 @@ const expiresLabel = expiresTimestamp > 0
           <article class="gp-chart-card is-ram">
             <div class="gp-chart-head">
               <span class="gp-chart-title"><Icon name="ram" size={14} /> RAM</span>
-              <span class="gp-chart-meta" data-chart-meta="ram">{preview ? 'Avg 1.4 GB · Peak 1.6 GB' : `Avg ${connected ? formatBytes(memory) : '0 MB'} · Peak ${connected ? formatBytes(memory) : '0 MB'}`}</span>
+              <span class="gp-chart-meta" data-chart-meta="ram">{preview ? 'Avg 3.1 GiB · Peak 3.6 GiB' : `Avg ${connected ? formatBytes(memory) : '0 MB'} · Peak ${connected ? formatBytes(memory) : '0 MB'}`}</span>
             </div>
-            <strong class="gp-chart-val" data-chart-val="ram">{preview ? '1.48 GB' : connected ? formatBytes(memory) : '—'} <span data-chart-limit="ram">/ {memoryMax > 0 ? formatBytes(memoryMax) : (service?.ram || '—')}</span></strong>
+            <strong class="gp-chart-val" data-chart-val="ram">{preview ? '3.4 GiB' : connected ? formatBytes(memory) : '—'} <span data-chart-limit="ram">/ {memoryMax > 0 ? formatBytes(memoryMax) : (service?.ram || '—')}</span></strong>
             <div class="gp-chart-plot" aria-hidden="true">
               <span class="gp-chart-tick" data-chart-tick="ram">{memoryMax > 0 ? formatBytes(memoryMax) : (service?.ram || '—')}</span>
               <span class="gp-chart-line"></span>

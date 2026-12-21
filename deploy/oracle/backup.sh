@@ -8,10 +8,17 @@ TARGET="$BACKUP_DIR/micahost-$STAMP.sqlite"
 
 mkdir -p "$BACKUP_DIR"
 cd "$APP_DIR"
-set -a
-# shellcheck disable=SC1091
-source "$APP_DIR/.env"
-set +a
+if [ -f "$APP_DIR/.env" ]; then
+  DB_LINE="$(grep -E '^MICAHOST_DB=' "$APP_DIR/.env" | tail -n 1 || true)"
+  if [ -n "$DB_LINE" ]; then
+    DB_VAL="${DB_LINE#MICAHOST_DB=}"
+    DB_VAL="${DB_VAL%\"}"
+    DB_VAL="${DB_VAL#\"}"
+    DB_VAL="${DB_VAL%\'}"
+    DB_VAL="${DB_VAL#\'}"
+    export MICAHOST_DB="$DB_VAL"
+  fi
+fi
 
 /usr/local/bin/bun run db:backup -- "$TARGET"
 chmod 600 "$TARGET"

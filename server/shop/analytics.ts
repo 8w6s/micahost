@@ -1,7 +1,5 @@
 import { database } from '../accounts';
-
-const DEMO_PRODUCT_ID = 'demo-game-server';
-const WALLET_TOPUP_PRODUCT_ID = 'wallet-topup';
+import { demoProductId as DEMO_PRODUCT_ID, walletTopupProductId as WALLET_TOPUP_PRODUCT_ID } from '../shop';
 
 export interface DailyRevenuePoint {
   day: string;

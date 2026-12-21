@@ -579,8 +579,9 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .faq-list { border-top: 1px solid var(--border); }
 .faq-list details { border-bottom: 1px solid var(--border); }
 .faq-list summary { min-height: 66px; display: flex; align-items: center; justify-content: space-between; gap: 24px; cursor: pointer; list-style: none; font-weight: 700; user-select: none; }
+.faq-list summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
 .faq-list summary::-webkit-details-marker { display: none; }
-.faq-list details p { color: var(--muted); font-size: 14px; margin: 0; padding: 0 40px 22px 0; }
+.faq-list details p { color: var(--muted); font-size: 14px; margin: 0; padding: 8px 40px 22px 0; }
 .faq-list details[open] p { animation: faq-open .18s ease; }
 @keyframes faq-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 .faq-list summary .faq-icon { color: var(--ink); font-size: 16px; transition: transform .18s ease, color .18s ease; }

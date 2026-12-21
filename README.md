@@ -71,7 +71,7 @@ Mã BIN ngân hàng 6 chữ số chỉ cần nếu muốn hiện QR VietQR. Mica
 
 ### Cấu hình SePay (VietQR tự động)
 
-1. Điền các biến `SEPAY_BANK_CODE=ICB`, `SEPAY_ACCOUNT_NUMBER=0985027640`, `SEPAY_ACCOUNT_NAME`, `SEPAY_WEBHOOK_TOKEN`, `SEPAY_MEMO_PREFIX=MH` trong `.env` (hoặc nhập trực tiếp trong trang quản trị **Cài đặt thanh toán**).
+1. Điền các biến `SEPAY_BANK_CODE=BANK_CODE`, `SEPAY_ACCOUNT_NUMBER=<so-tai-khoan>`, `SEPAY_ACCOUNT_NAME`, `SEPAY_WEBHOOK_TOKEN`, `SEPAY_MEMO_PREFIX=MH` trong `.env` (hoặc nhập trực tiếp trong trang quản trị **Cài đặt thanh toán**).
 2. Trên trang quản trị SePay (`my.sepay.vn`), tạo Webhook trỏ tới URL `https://<domain>/api/payments/sepay/webhook` với header xác thực `Authorization: Apikey <SEPAY_WEBHOOK_TOKEN>` và sự kiện "Có tiền vào".
 3. Khi khách quét VietQR hoặc chuyển khoản đúng số tiền + nội dung, hóa đơn tự động xác nhận sau vài giây mà không cần bấm nút thủ công.
 
@@ -79,7 +79,7 @@ Mã BIN ngân hàng 6 chữ số chỉ cần nếu muốn hiện QR VietQR. Mica
 
 | Tích hợp | Cần gì | Trạng thái trong Micahost |
 | --- | --- | --- |
-| Cấp VPS | HTTPS URL của Proxmox VE, API token ID và secret; cấu hình bằng `MICAHOST_PROXMOX_URL`, `MICAHOST_PROXMOX_TOKEN_ID`, `MICAHOST_PROXMOX_TOKEN_SECRET` | Admin có thể clone từ template, áp Cloud-Init, theo dõi task và chọn tự bật VM. Dịch vụ chỉ kích hoạt sau khi lưu IP thật. Panel đã nối trạng thái, power, RRD, cấu hình, snapshot, backup, lịch tác vụ và `onboot`; console chạy trong browser và truyền tệp qua browser chưa hỗ trợ |
+| Cấp VPS | HTTPS URL của Proxmox VE, API token ID và secret; cấu hình bằng `MICAHOST_PROXMOX_URL`, `MICAHOST_PROXMOX_TOKEN_ID`, `MICAHOST_PROXMOX_TOKEN_SECRET` | Admin có thể clone từ template, áp Cloud-Init, theo dõi task và chọn tự bật VM. Dịch vụ chỉ kích hoạt sau khi lưu IP thật. Panel đã nối trạng thái, power, RRD, cấu hình, snapshot, backup, lịch tác vụ, `onboot` và cầu nối WebSocket **noVNC** (`/ws/vnc`) |
 | Game server | `MICAHOST_PTERODACTYL_URL`, Client API key của tài khoản Micahost, `MICAHOST_PTERODACTYL_OWNER_ID` khớp key đó và Application API key | Admin có thể tạo server từ Nest, Egg, allocation trong **Dịch vụ**. Máy thuộc tài khoản Micahost để backend điều khiển được; khách được tạo/tìm theo email rồi thêm làm subuser. Application key cần User/Server read-write và Nest read. Demo panel chỉ xem giao diện, không gọi provider |
 | Cấp hosting tự động | HTTPS URL DirectAdmin, username và restricted Login Key qua `MICAHOST_DIRECTADMIN_URL`, `MICAHOST_DIRECTADMIN_USERNAME`, `MICAHOST_DIRECTADMIN_LOGIN_KEY`; admin nhập domain và package đúng tên trong DirectAdmin | Đã có backend tạo tài khoản, gửi email khởi tạo từ DirectAdmin và lưu thông tin panel vào dịch vụ. Chưa chạy live vì server chưa có cấu hình DirectAdmin |
 | Đối soát thanh toán tự động | Bật SePay bằng token webhook; NOWPayments cần API key và IPN secret; PayPal cần client ID và secret; webhook ID dùng để xác minh webhook. Cấu hình trong **Cài đặt thanh toán** | Đã có webhook cho SePay, NOWPayments và PayPal; shop kiểm tra giao dịch, số tiền và đơn vị tiền trước khi ghi nhận. Chuyển khoản thủ công và ví Crypto trực tiếp vẫn cần admin đối chiếu trước khi xác nhận |
@@ -88,3 +88,7 @@ Mã BIN ngân hàng 6 chữ số chỉ cần nếu muốn hiện QR VietQR. Mica
 Khi chạy sau reverse proxy HTTPS, đặt `MICAHOST_ORIGIN` thành origin public để bật cookie Secure và kiểm tra Origin. Chỉ đặt `MICAHOST_TRUST_CLOUDFLARE=1` nếu mọi lưu lượng public đều đi qua Cloudflare. Không lưu mật khẩu root VPS trong Micahost.
 
 Trang `/panel/game-servers/demo/` chỉ dựng UI với dữ liệu tĩnh; toàn bộ nút và form bị khóa, không gửi lệnh hay gọi API. Panel của dịch vụ thật gọi backend Micahost; backend kiểm tra tài khoản sở hữu dịch vụ và trạng thái thuê trước khi chuyển thao tác sang Pterodactyl. Client API key phải thuộc tài khoản có quyền trên từng server đã liên kết theo phân quyền của Pterodactyl.
+
+## Giấy phép
+
+Mã nguồn Micahost được phát hành theo giấy phép [MIT](LICENSE).

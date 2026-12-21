@@ -794,11 +794,11 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       const result = await sendShopEmailDetailed(recipientEmail, emailSubject, emailBody);
       recordAdminAudit(
         account.id,
-        account.email,
         'admin.send_email',
         'email',
         recipientEmail,
-        `${emailSubject.slice(0, 80)} (${result.ok ? 'sent' : 'failed'})`
+        `${emailSubject.slice(0, 80)} (${result.ok ? 'sent' : 'failed'})`,
+        account.email
       );
       const params = new URLSearchParams({
         tab: 'mail',

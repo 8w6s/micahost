@@ -93,12 +93,6 @@ export function createAbuseReport(input: {
 
   if (input.suspendNow && svc.status !== 'suspended' && svc.status !== 'terminated') {
     setServiceStatus(svc.id, 'suspended', input.adminId, `Vi phạm (${category.toUpperCase()}): ${summary}`);
-    db.query('INSERT INTO service_events (service_id, event_type, message, created_at) VALUES (?, ?, ?, ?)').run(
-      svc.id,
-      'abuse_suspend',
-      `Tạm ngưng do vi phạm (${category.toUpperCase()}): ${summary}`,
-      now,
-    );
   }
 
   recordAdminAudit(
@@ -136,12 +130,6 @@ export function actOnAbuseReport(input: {
     }
     db.query("UPDATE abuse_reports SET status = 'actioned', action_taken = 'Tạm ngưng dịch vụ', resolution_note = ?, updated_at = ? WHERE id = ?")
       .run(note || 'Tạm ngưng dịch vụ do vi phạm chính sách.', now, report.id);
-    db.query('INSERT INTO service_events (service_id, event_type, message, created_at) VALUES (?, ?, ?, ?)').run(
-      report.service_id,
-      'abuse_suspend',
-      `Admin tạm ngưng dịch vụ do vi phạm (${report.category.toUpperCase()})${note ? `: ${note}` : ''}`,
-      now,
-    );
     recordAdminAudit(input.adminId, 'Xử phạt vi phạm (Tạm ngưng)', 'service', report.service_id, note || `Report ${report.id}`, input.adminEmail);
     return;
   }
@@ -150,12 +138,6 @@ export function actOnAbuseReport(input: {
   const svc = db.query<{ status: string }, [string]>('SELECT status FROM services WHERE id = ?').get(report.service_id);
   if (svc && svc.status === 'suspended') {
     setServiceStatus(report.service_id, 'active', input.adminId, `Mở khóa sau xử lý vi phạm: ${note}`);
-    db.query('INSERT INTO service_events (service_id, event_type, message, created_at) VALUES (?, ?, ?, ?)').run(
-      report.service_id,
-      'abuse_resolve',
-      `Mở khóa dịch vụ sau xử lý vi phạm: ${note}`,
-      now,
-    );
   }
   db.query("UPDATE abuse_reports SET status = 'resolved', resolution_note = ?, resolved_by_admin_id = ?, resolved_at = ?, updated_at = ? WHERE id = ?")
     .run(note, input.adminId, now, now, report.id);

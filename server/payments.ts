@@ -167,7 +167,7 @@ export function saveFxRates(input: Partial<Record<FiatCode, number>>) {
 
 export function convertVndToFiat(amountVnd: number, fiat: FiatCode): number | null {
   if (!Number.isFinite(amountVnd) || amountVnd < 0) return null;
-  if (fiat === 'VND') return Math.max(1, Math.ceil(amountVnd));
+  if (fiat === 'VND') return amountVnd === 0 ? 0 : Math.max(1, Math.ceil(amountVnd));
   const unitVnd = getFxRates()[fiat];
   if (!Number.isFinite(unitVnd) || unitVnd <= 0) return null;
   const raw = amountVnd / unitVnd;
@@ -189,12 +189,12 @@ export function getSepaySettings(): SepaySettings {
   const stored = readSetting<Partial<SepaySettings>>('sepay_settings');
   const bank = getPaymentSettings();
   const banks = listPaymentBanks();
-  const preferredCode = (stored?.bank_code ?? process.env.SEPAY_BANK_CODE ?? 'ICB').trim().toUpperCase();
+  const preferredCode = (stored?.bank_code ?? process.env.SEPAY_BANK_CODE ?? '').trim().toUpperCase();
   const sepayBank = banks.find(
     (item) => item.code.toUpperCase() === preferredCode,
   ) ?? banks.find((item) => item.bin === bank.bank_bin);
   const webhookToken = (stored?.webhook_token ?? process.env.SEPAY_WEBHOOK_TOKEN ?? '').trim();
-  const accountNumber = (stored?.account_number ?? bank.account_number ?? process.env.SEPAY_ACCOUNT_NUMBER ?? '0985027640').trim();
+  const accountNumber = (stored?.account_number ?? bank.account_number ?? process.env.SEPAY_ACCOUNT_NUMBER ?? '').trim();
   const accountName = (stored?.account_name ?? bank.account_name ?? process.env.SEPAY_ACCOUNT_NAME ?? '').trim();
   const defaultPrefix = sepayBank?.code.toUpperCase() === 'ICB' ? 'SEVQR' : 'MH';
   return {
