@@ -76,7 +76,7 @@ html { scrollbar-gutter: stable; }
 .ws-email-toggle .icon { width: 13px; height: 13px; font-size: 13px; }
 .ws-signout { display: flex; width: max-content; align-self: center; justify-content: center; margin-top: 8px; }
 .ws-signout button { flex: 0 0 auto; width: max-content; min-width: 96px; padding-inline: 20px; }
-.ws-main { position: relative; flex: 1; min-width: 0; max-width: 1320px; padding: 24px 28px 32px; }
+.ws-main { position: relative; flex: 1; min-width: 0; width: 100%; max-width: none; padding: 24px 28px 32px; }
 .ws-skeleton { display: none; position: absolute; z-index: 2; top: 24px; left: 32px; right: 32px; }
 .ws-main.is-loading > :not(.ws-skeleton):not(.ws-loading-status) { visibility: hidden; }
 .ws-main.is-loading .ws-skeleton { display: grid; }
