@@ -7,3 +7,6 @@ data/
 graphify-out/
 playwright-report/
 test-results/
+
+# symlink form (worktrees) — dir form above does not match symlinks
+node_modules
