@@ -1725,3 +1725,45 @@
   .mp-editor-hint { display: none; }
   .mp-editor-status { gap: 8px; font-size: 11.5px; }
 }
+
+/* Auto-sleep / pay-by-play-hours card */
+.gp-sleep-card { padding: 16px 18px; margin-top: 16px; display: grid; gap: 14px; min-width: 0; }
+.gp-settings-stack .gp-sleep-card { margin-top: 0; }
+.gp-sleep-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.gp-sleep-title { display: flex; gap: 12px; align-items: flex-start; min-width: 0; flex: 1 1 280px; }
+.gp-sleep-title h2 { margin: 0; font-size: 15px; font-weight: 600; color: #f4f5f7; }
+.gp-sleep-title p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; color: #8c96a6; max-width: 62ch; }
+.gp-sleep-pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 99px; border: 1px solid #262b36; background: #14171e; color: #c7d0df; font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gp-sleep-dot { width: 8px; height: 8px; border-radius: 50%; background: #71717a; flex: none; }
+.gp-sleep-pill[data-state="awake"] { border-color: rgba(74, 222, 128, .4); background: rgba(34, 197, 94, .1); color: #86efac; }
+.gp-sleep-pill[data-state="awake"] .gp-sleep-dot { background: #4ade80; }
+.gp-sleep-pill[data-state="idle_warning"] { border-color: rgba(251, 191, 36, .45); background: rgba(245, 158, 11, .1); color: #fcd34d; }
+.gp-sleep-pill[data-state="idle_warning"] .gp-sleep-dot { background: #fbbf24; animation: gp-sleep-pulse 1.2s ease-in-out infinite; }
+.gp-sleep-pill[data-state="sleeping"] { border-color: rgba(147, 197, 253, .4); background: rgba(59, 130, 246, .1); color: #93c5fd; }
+.gp-sleep-pill[data-state="sleeping"] .gp-sleep-dot { background: #93c5fd; }
+@keyframes gp-sleep-pulse { 50% { opacity: .35; } }
+.gp-sleep-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.gp-sleep-stat { display: grid; gap: 3px; padding: 10px 12px; border: 1px solid #1f1f1f; border-radius: 8px; background: #0a0a0a; min-width: 0; }
+.gp-sleep-stat span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #7e8798; }
+.gp-sleep-stat strong { font-size: 13.5px; font-weight: 600; color: #eef2f8; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.gp-sleep-note { margin: 0; padding: 9px 12px; border: 1px solid rgba(251, 191, 36, .35); border-radius: 8px; background: rgba(245, 158, 11, .08); color: #fde68a; font-size: 12.5px; line-height: 1.5; }
+.gp-sleep-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.gp-sleep-spacer { flex: 1 1 auto; }
+.gp-sleep-toggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; font-size: 13px; font-weight: 600; color: #dce3ed; user-select: none; }
+.gp-sleep-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.gp-sleep-switch { position: relative; width: 40px; height: 22px; border-radius: 99px; border: 1px solid #2c3342; background: #171a21; transition: background-color .16s ease, border-color .16s ease; flex: none; }
+.gp-sleep-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #8c96a6; transition: transform .16s ease, background-color .16s ease; }
+.gp-sleep-toggle:hover .gp-sleep-switch { border-color: #3d4454; }
+.gp-sleep-toggle input:checked + .gp-sleep-switch { background: #f4f5f7; border-color: #f4f5f7; }
+.gp-sleep-toggle input:checked + .gp-sleep-switch::after { transform: translateX(18px); background: #09090b; }
+.gp-sleep-toggle input:focus-visible + .gp-sleep-switch { outline: 2px solid #93c5fd; outline-offset: 2px; }
+.gp-sleep-toggle input:disabled ~ * { opacity: .55; cursor: not-allowed; }
+.gp-sleep-idle { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: #9aa3b2; }
+.gp-sleep-idle select { height: 34px; padding: 0 9px; border: 1px solid #262626; border-radius: 8px; background: #0a0a0a; color: #eef2f8; font: inherit; font-size: 12.5px; cursor: pointer; transition: border-color .15s ease; }
+.gp-sleep-idle select:hover:not(:disabled) { border-color: #3d4454; }
+.gp-sleep-idle select:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 760px) {
+  .gp-sleep-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gp-sleep-actions .game-power-button { flex: 1 1 130px; }
+  .gp-sleep-spacer { display: none; }
+}

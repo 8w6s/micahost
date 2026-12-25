@@ -303,6 +303,61 @@ const expiresLabel = expiresTimestamp > 0
             </div>
           </article>
         </section>
+
+        <section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
+          <div class="gp-sleep-head">
+            <div class="gp-sleep-title">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
+              <div>
+                <h2>{lang === 'en' ? 'Auto-sleep · Pay by play hours' : 'Tự ngủ · Trả theo giờ chơi'}</h2>
+                <p data-sleep-desc>{preview
+                  ? (lang === 'en' ? 'Sample: sleeps after 15 idle minutes, billed per started 15-minute block.' : 'Mẫu: ngủ sau 15 phút không người chơi, tính tiền theo block 15 phút đã bắt đầu.')
+                  : (lang === 'en' ? 'Sleeps when nobody is playing; you only pay for awake time from your wallet.' : 'Server tự ngủ khi không còn người chơi; bạn chỉ trả tiền thời gian server thức từ ví.')}</p>
+              </div>
+            </div>
+            <span class="gp-sleep-pill" data-sleep-pill data-state={preview ? 'idle_warning' : 'off'}>
+              <span class="gp-sleep-dot" aria-hidden="true"></span>
+              <span data-sleep-state-label>{preview ? (lang === 'en' ? 'Sleeping in 04:32' : 'Sắp ngủ sau 04:32') : (lang === 'en' ? 'Loading…' : 'Đang tải…')}</span>
+            </span>
+          </div>
+          <div class="gp-sleep-grid">
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Rate' : 'Đơn giá'}</span><strong data-sleep-rate>{preview ? '100 ₫/giờ · 25 ₫/15 phút' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'This session' : 'Buổi này'}</span><strong data-sleep-session>{preview ? '1 giờ 12 phút · 125 ₫' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Last 30 days' : '30 ngày qua'}</span><strong data-sleep-usage>{preview ? '18 giờ 30 phút · 1.850 ₫' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Wallet' : 'Số dư ví'}</span><strong data-sleep-balance>{preview ? '50.000 ₫' : '—'}</strong></div>
+          </div>
+          <p class="gp-sleep-note" data-sleep-note hidden></p>
+          <div class="gp-sleep-actions">
+            <label class="gp-sleep-toggle">
+              <input type="checkbox" data-sleep-toggle disabled={preview} />
+              <span class="gp-sleep-switch" aria-hidden="true"></span>
+              <span>{lang === 'en' ? 'Enable auto-sleep' : 'Bật tự ngủ'}</span>
+            </label>
+            <label class="gp-sleep-idle">
+              <span>{lang === 'en' ? 'Sleep after' : 'Ngủ sau'}</span>
+              <select data-sleep-idle disabled={preview}>
+                <option value="5">5 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+                <option value="10">10 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+                <option value="15" selected>15 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+                <option value="30">30 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+                <option value="60">60 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+              </select>
+            </label>
+            <label class="gp-sleep-idle">
+              <span>{lang === 'en' ? '30-day cap' : 'Trần 30 ngày'}</span>
+              <select data-sleep-cap disabled={preview}>
+                <option value="default" selected>{lang === 'en' ? 'Monthly price' : 'Bằng giá tháng'}</option>
+                <option value="50000">50.000 ₫</option>
+                <option value="100000">100.000 ₫</option>
+                <option value="200000">200.000 ₫</option>
+                <option value="0">{lang === 'en' ? 'Unlimited' : 'Không giới hạn'}</option>
+              </select>
+            </label>
+            <span class="gp-sleep-spacer"></span>
+            <button type="button" class="game-power-button" data-sleep-now disabled={preview}><Icon name="pause" /> {lang === 'en' ? 'Sleep now' : 'Ngủ ngay'}</button>
+            <button type="button" class="game-power-button start" data-sleep-wake disabled={preview}><Icon name="play" /> {lang === 'en' ? 'Wake server' : 'Đánh thức'}</button>
+          </div>
+        </section>
       </>}
 
       {tab === 'console' && <section class="game-panel-card game-tab-card">
@@ -446,6 +501,61 @@ const expiresLabel = expiresTimestamp > 0
             </section>
           </div>
         </div>
+
+<section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
+          <div class="gp-sleep-head">
+            <div class="gp-sleep-title">
+              <span class="zy-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
+              <div>
+                <h2>{lang === 'en' ? 'Auto-sleep · Pay by play hours' : 'Tự ngủ · Trả theo giờ chơi'}</h2>
+                <p data-sleep-desc>{preview
+                  ? (lang === 'en' ? 'Sample: sleeps after 15 idle minutes, billed per started 15-minute block.' : 'Mẫu: ngủ sau 15 phút không người chơi, tính tiền theo block 15 phút đã bắt đầu.')
+                  : (lang === 'en' ? 'Sleeps when nobody is playing; you only pay for awake time from your wallet.' : 'Server tự ngủ khi không còn người chơi; bạn chỉ trả tiền thời gian server thức từ ví.')}</p>
+              </div>
+            </div>
+            <span class="gp-sleep-pill" data-sleep-pill data-state={preview ? 'idle_warning' : 'off'}>
+              <span class="gp-sleep-dot" aria-hidden="true"></span>
+              <span data-sleep-state-label>{preview ? (lang === 'en' ? 'Sleeping in 04:32' : 'Sắp ngủ sau 04:32') : (lang === 'en' ? 'Loading…' : 'Đang tải…')}</span>
+            </span>
+          </div>
+          <div class="gp-sleep-grid">
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Rate' : 'Đơn giá'}</span><strong data-sleep-rate>{preview ? '100 ₫/giờ · 25 ₫/15 phút' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'This session' : 'Buổi này'}</span><strong data-sleep-session>{preview ? '1 giờ 12 phút · 125 ₫' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Last 30 days' : '30 ngày qua'}</span><strong data-sleep-usage>{preview ? '18 giờ 30 phút · 1.850 ₫' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Wallet' : 'Số dư ví'}</span><strong data-sleep-balance>{preview ? '50.000 ₫' : '—'}</strong></div>
+          </div>
+          <p class="gp-sleep-note" data-sleep-note hidden></p>
+          <div class="gp-sleep-actions">
+            <label class="gp-sleep-toggle">
+              <input type="checkbox" data-sleep-toggle disabled={preview} />
+              <span class="gp-sleep-switch" aria-hidden="true"></span>
+              <span>{lang === 'en' ? 'Enable auto-sleep' : 'Bật tự ngủ'}</span>
+            </label>
+            <label class="gp-sleep-idle">
+              <span>{lang === 'en' ? 'Sleep after' : 'Ngủ sau'}</span>
+              <select data-sleep-idle disabled={preview}>
+                <option value="5">5 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+                <option value="10">10 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+                <option value="15" selected>15 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+                <option value="30">30 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+                <option value="60">60 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
+              </select>
+            </label>
+            <label class="gp-sleep-idle">
+              <span>{lang === 'en' ? '30-day cap' : 'Trần 30 ngày'}</span>
+              <select data-sleep-cap disabled={preview}>
+                <option value="default" selected>{lang === 'en' ? 'Monthly price' : 'Bằng giá tháng'}</option>
+                <option value="50000">50.000 ₫</option>
+                <option value="100000">100.000 ₫</option>
+                <option value="200000">200.000 ₫</option>
+                <option value="0">{lang === 'en' ? 'Unlimited' : 'Không giới hạn'}</option>
+              </select>
+            </label>
+            <span class="gp-sleep-spacer"></span>
+            <button type="button" class="game-power-button" data-sleep-now disabled={preview}><Icon name="pause" /> {lang === 'en' ? 'Sleep now' : 'Ngủ ngay'}</button>
+            <button type="button" class="game-power-button start" data-sleep-wake disabled={preview}><Icon name="play" /> {lang === 'en' ? 'Wake server' : 'Đánh thức'}</button>
+          </div>
+        </section>
 
         <section class="game-panel-card gp-danger-row">
           <div>
@@ -2104,6 +2214,132 @@ const expiresLabel = expiresTimestamp > 0
     }
 
     const isEn = fileLocale === 'en-US';
+
+
+    /* Auto-sleep / pay-by-play-hours card (overview + settings share state) */
+    const sleepCards = [...root.querySelectorAll<HTMLElement>('[data-sleep-card]')];
+    if (sleepCards.length && !preview) {
+      const fmtVnd = (n: number) => `${new Intl.NumberFormat(isEn ? 'en-US' : 'vi-VN').format(Math.round(n))} \u20ab`;
+      const fmtDur = (sec: number) => {
+        const h = Math.floor(sec / 3600); const m = Math.floor((sec % 3600) / 60);
+        return isEn ? `${h}h ${m}m` : `${h} gi\u1edd ${m} ph\u00fat`;
+      };
+      const fmtCountdown = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      let sleepState: any = null;
+      let sleepBusy = false;
+      const sleepPost = async (action: string, body: unknown) => {
+        const response = await fetch(endpoint(action), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        let result: any;
+        try { result = await response.json(); } catch { throw new Error(isEn ? 'Request failed.' : 'Y\u00eau c\u1ea7u th\u1ea5t b\u1ea1i.'); }
+        if (!response.ok) throw new Error(typeof result?.error === 'string' ? result.error : (isEn ? 'Request failed.' : 'Y\u00eau c\u1ea7u th\u1ea5t b\u1ea1i.'));
+        return result.sleep;
+      };
+      const renderSleep = () => {
+        const st = sleepState;
+        if (!st) return;
+        for (const card of sleepCards) {
+          const pill = card.querySelector<HTMLElement>('[data-sleep-pill]');
+          const label = card.querySelector<HTMLElement>('[data-sleep-state-label]');
+          const note = card.querySelector<HTMLElement>('[data-sleep-note]');
+          const toggle = card.querySelector<HTMLInputElement>('[data-sleep-toggle]');
+          const idle = card.querySelector<HTMLSelectElement>('[data-sleep-idle]');
+          const wakeBtn = card.querySelector<HTMLButtonElement>('[data-sleep-wake]');
+          const nowBtn = card.querySelector<HTMLButtonElement>('[data-sleep-now]');
+          const setText = (sel: string, text: string) => { const el = card.querySelector(sel); if (el) el.textContent = text; };
+          let pillState = 'off';
+          let pillText = isEn ? 'Off' : 'Ch\u01b0a b\u1eadt';
+          if (!st.supported) { pillText = isEn ? 'Unavailable' : 'Ch\u01b0a h\u1ed7 tr\u1ee3'; }
+          else if (st.enabled && st.state === 'sleeping') { pillState = 'sleeping'; pillText = isEn ? 'Sleeping' : '\u0110ang ng\u1ee7'; }
+          else if (st.enabled && st.state === 'idle_warning') { pillState = 'idle_warning'; pillText = `${isEn ? 'Sleeping in' : 'S\u1eafp ng\u1ee7 sau'} ${fmtCountdown(st.countdownSeconds ?? 0)}`; }
+          else if (st.enabled && (st.state === 'waking' || st.state === 'stopping')) { pillState = st.state === 'waking' ? 'awake' : 'idle_warning'; pillText = st.state === 'waking' ? (isEn ? 'Waking\u2026' : '\u0110ang \u0111\u00e1nh th\u1ee9c\u2026') : (isEn ? 'Going to sleep\u2026' : '\u0110ang \u0111i ng\u1ee7\u2026'); }
+          else if (st.enabled) { pillState = 'awake'; pillText = st.players !== null && st.players > 0 ? `${isEn ? 'Awake' : '\u0110ang th\u1ee9c'} \u00b7 ${st.players} ${isEn ? 'playing' : 'ng\u01b0\u1eddi ch\u01a1i'}` : (isEn ? 'Awake' : '\u0110ang th\u1ee9c'); }
+          if (pill) pill.dataset.state = pillState;
+          if (label) label.textContent = pillText;
+          setText('[data-sleep-rate]', `${fmtVnd(st.hourlyPriceVnd)}/${isEn ? 'hour' : 'gi\u1edd'} \u00b7 ${fmtVnd(st.blockPriceVnd)}/${st.blockMinutes} ${isEn ? 'min' : 'ph\u00fat'}`);
+          setText('[data-sleep-session]', st.enabled && st.awakeSinceAt ? `${fmtDur(st.sessionSeconds)} \u00b7 ${fmtVnd(st.sessionCostVnd)}` : '\u2014');
+          setText('[data-sleep-usage]', `${fmtDur(st.usage30dSeconds)} \u00b7 ${fmtVnd(st.usage30dCostVnd)}`);
+          setText('[data-sleep-balance]', fmtVnd(st.balanceVnd));
+          if (toggle) { toggle.checked = Boolean(st.enabled); toggle.disabled = sleepBusy || !st.supported; }
+          if (idle) { idle.value = String(st.idleMinutes); idle.disabled = sleepBusy || !st.enabled; }
+          const capSel = card.querySelector<HTMLSelectElement>('[data-sleep-cap]');
+          if (capSel) {
+            capSel.value = st.spendingCapSetting === null ? 'default' : String(st.spendingCapSetting);
+            if (![...capSel.options].some((o) => o.value === capSel.value)) capSel.value = 'default';
+            capSel.disabled = sleepBusy || !st.enabled;
+          }
+          if (wakeBtn) wakeBtn.disabled = sleepBusy || !st.canWake;
+          if (nowBtn) nowBtn.disabled = sleepBusy || !st.enabled || st.state === 'sleeping';
+          if (note) {
+            const messages: string[] = [];
+            if (!st.supported) messages.push(isEn ? 'This server is not on the Docker core yet, so auto-sleep is unavailable.' : 'Server ch\u01b0a g\u1eafn Docker core n\u00ean ch\u01b0a d\u00f9ng \u0111\u01b0\u1ee3c t\u1ef1 ng\u1ee7.');
+            else if (st.enabled && st.state === 'sleeping' && st.wakeBlockedReason && !st.canWake) messages.push(st.wakeBlockedReason);
+            else if (st.enabled && st.balanceVnd < st.blockPriceVnd * 2 && st.state !== 'sleeping') messages.push(isEn ? 'Wallet is almost out of play-time credit. Top up so the server does not sleep mid-session.' : 'V\u00ed s\u1eafp h\u1ebft ti\u1ec1n gi\u1edd ch\u01a1i. N\u1ea1p th\u00eam \u0111\u1ec3 server kh\u00f4ng ng\u1ee7 gi\u1eefa bu\u1ed5i.');
+            note.hidden = messages.length === 0;
+            note.textContent = messages.join(' ');
+          }
+        }
+      };
+      const refreshSleep = async () => {
+        try {
+          const result = await getJson(endpoint('sleep'));
+          sleepState = result.sleep;
+          renderSleep();
+        } catch { /* keep last render; panel feedback covers hard failures */ }
+      };
+      const runSleepAction = async (action: string, body: unknown, okText: string) => {
+        if (sleepBusy) return;
+        sleepBusy = true; renderSleep();
+        try {
+          sleepState = await sleepPost(action, body);
+          showFeedback(okText);
+        } catch (err) {
+          showFeedback(err instanceof Error ? err.message : (isEn ? 'Auto-sleep action failed.' : 'Thao t\u00e1c t\u1ef1 ng\u1ee7 th\u1ea5t b\u1ea1i.'), true);
+          await refreshSleep();
+        } finally {
+          sleepBusy = false; renderSleep();
+        }
+      };
+      for (const card of sleepCards) {
+        card.querySelector<HTMLInputElement>('[data-sleep-toggle]')?.addEventListener('change', (ev) => {
+          const input = ev.currentTarget as HTMLInputElement;
+          const idleSel = card.querySelector<HTMLSelectElement>('[data-sleep-idle]');
+          void runSleepAction('sleep-toggle',
+            { enabled: input.checked, idleMinutes: Number(idleSel?.value ?? 15) },
+            input.checked ? (isEn ? 'Auto-sleep enabled. Billing starts now per awake block.' : '\u0110\u00e3 b\u1eadt t\u1ef1 ng\u1ee7. T\u00ednh ti\u1ec1n theo block th\u1ee9c t\u1eeb b\u00e2y gi\u1edd.')
+              : (isEn ? 'Auto-sleep disabled.' : '\u0110\u00e3 t\u1eaft t\u1ef1 ng\u1ee7.'));
+        });
+        card.querySelector<HTMLSelectElement>('[data-sleep-idle]')?.addEventListener('change', (ev) => {
+          const idleSel = ev.currentTarget as HTMLSelectElement;
+          void runSleepAction('sleep-toggle', { enabled: true, idleMinutes: Number(idleSel.value) },
+            isEn ? 'Idle threshold updated.' : '\u0110\u00e3 c\u1eadp nh\u1eadt th\u1eddi gian ch\u1edd ng\u1ee7.');
+        });
+        card.querySelector<HTMLSelectElement>('[data-sleep-cap]')?.addEventListener('change', (ev) => {
+          const capSel = ev.currentTarget as HTMLSelectElement;
+          void runSleepAction('sleep-toggle',
+            { enabled: true, spendingCapVnd: capSel.value === 'default' ? null : Number(capSel.value) },
+            isEn ? 'Spending cap updated.' : '\u0110\u00e3 c\u1eadp nh\u1eadt tr\u1ea7n chi ti\u00eau 30 ng\u00e0y.');
+        });
+        card.querySelector<HTMLButtonElement>('[data-sleep-wake]')?.addEventListener('click', () => {
+          void runSleepAction('sleep-wake', {}, isEn ? 'Waking the server\u2026 give it a few seconds, then join.' : '\u0110ang \u0111\u00e1nh th\u1ee9c server\u2026 ch\u1edd v\u00e0i gi\u00e2y r\u1ed3i v\u00e0o game.');
+        });
+        card.querySelector<HTMLButtonElement>('[data-sleep-now]')?.addEventListener('click', async () => {
+          const msg = isEn ? 'Sleep now? Anyone online will be disconnected; world data is kept.' : 'Ng\u1ee7 ngay? Ng\u01b0\u1eddi \u0111ang online s\u1ebd b\u1ecb ng\u1eaft k\u1ebft n\u1ed1i; d\u1eef li\u1ec7u world \u0111\u01b0\u1ee3c gi\u1eef nguy\u00ean.';
+          const ok = window.micaConfirm
+            ? await window.micaConfirm(msg, { title: isEn ? 'Sleep server' : 'Cho server ng\u1ee7', confirmLabel: isEn ? 'Sleep now' : 'Ng\u1ee7 ngay', danger: true })
+            : window.confirm(msg);
+          if (ok) void runSleepAction('sleep-now', {}, isEn ? 'Server is sleeping. Wake it any time from here.' : 'Server \u0111\u00e3 ng\u1ee7. \u0110\u00e1nh th\u1ee9c l\u1ea1i b\u1ea5t c\u1ee9 l\u00fac n\u00e0o t\u1ea1i \u0111\u00e2y.');
+        });
+      }
+      void refreshSleep();
+      const sleepPoll = window.setInterval(() => { if (!document.hidden) void refreshSleep(); }, 15000);
+      const sleepCountdown = window.setInterval(() => {
+        if (sleepState?.state === 'idle_warning' && sleepState.countdownSeconds > 0) {
+          sleepState = { ...sleepState, countdownSeconds: sleepState.countdownSeconds - 1, sessionSeconds: sleepState.sessionSeconds + 1 };
+          renderSleep();
+        }
+      }, 1000);
+      window.addEventListener('pagehide', () => { window.clearInterval(sleepPoll); window.clearInterval(sleepCountdown); }, { once: true });
+    }
 
     /* Settings rename & reinstall */
     root.querySelector<HTMLFormElement>('[data-settings-rename]')?.addEventListener('submit', async (ev) => {

@@ -1,6 +1,6 @@
 import { hasStaffPermission } from '../../../../../server/accounts';
 import type { APIRoute } from 'astro';
-import { getCustomerService, getInfraNode, type ShopService } from '../../../../../server/shop';
+import { getCustomerService, getInfraNode, getSleepStatus, noteExternalPower, setSleepSettings, sleepServiceNow, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -100,10 +100,12 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   if (!account) return { response: json({ error: m.loginRequired }, 401) };
   const service = getCustomerService(String(context.params.id ?? ''), account.id, (account.role === 'admin' && hasStaffPermission(account.id, 2)));
   if (!service) return { response: json({ error: m.serverNotFound }, 404) };
-  if (account.role !== 'admin' && (service.status !== 'active' || service.expires_at <= Date.now())) {
+  const action = String(context.params.action ?? '');
+  const sleepReadable = action === 'sleep' || action === 'sleep-toggle';
+  if (!sleepReadable && account.role !== 'admin' && (service.status !== 'active' || service.expires_at <= Date.now())) {
     return { response: json({ error: m.serviceInactive }, 423) };
   }
-  return { service };
+  return { service, account };
 }
 
 async function payload(request: Request) {
@@ -185,6 +187,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const signal = body?.signal;
     if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return json({ error: m.powerInvalid }, 400);
     await runDockerContainerPower(node, containerId, signal);
+    noteExternalPower(service.id, signal);
     return json({ accepted: true });
   }
   if (action === 'command') {
@@ -355,6 +358,7 @@ async function handleDockerPost(service: ShopService, action: string | undefined
       return json({ error: m.powerInvalid }, 400);
     }
     await runDockerContainerPower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
+    noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
     return json({ accepted: true });
   }
   if (action === 'exec') {
@@ -405,6 +409,30 @@ async function handleWebPost(service: ShopService, action: string | undefined, r
   return handleDockerPost(service, action, request, m);
 }
 
+async function handleSleepGet(service: ShopService) {
+  const status = getSleepStatus(service.id);
+  if (!status) return json({ error: 'Không tìm thấy máy chủ.' }, 404);
+  return json({ sleep: status });
+}
+
+async function handleSleepPost(service: ShopService, accountId: number, action: string | undefined, request: Request) {
+  const body = await payload(request);
+  try {
+    if (action === 'sleep-toggle') {
+      const enabled = body?.enabled === true;
+      const idleMinutes = typeof body?.idleMinutes === 'number' ? body.idleMinutes : undefined;
+      const spendingCapVnd = body?.spendingCapVnd === null || typeof body?.spendingCapVnd === 'number'
+        ? body.spendingCapVnd as number | null : undefined;
+      return json({ sleep: await setSleepSettings(service.id, accountId, { enabled, idleMinutes, spendingCapVnd }) });
+    }
+    if (action === 'sleep-wake') return json({ sleep: await wakeService(service.id, accountId) });
+    if (action === 'sleep-now') return json({ sleep: await sleepServiceNow(service.id, accountId) });
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : 'Thao tác tự ngủ thất bại.' }, 409);
+  }
+  return json({ error: 'Không tìm thấy thao tác.' }, 404);
+}
+
 export const GET: APIRoute = async (context) => {
   const url = new URL(context.request.url);
   const m = apiMsg(resolveLang(context.cookies, url) === 'en');
@@ -413,6 +441,7 @@ export const GET: APIRoute = async (context) => {
   const { service } = result;
   const action = context.params.action;
   try {
+    if (action === 'sleep') return await handleSleepGet(service);
     if (service.panel_type === 'game' && service.docker_container_id && service.infra_node_id) return await handleGameDockerGet(service, action, url, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerGet(service, action, url, m);
     if (service.panel_type === 'game' && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
@@ -453,6 +482,9 @@ export const POST: APIRoute = async (context) => {
   const { service } = result;
   const action = context.params.action;
   try {
+    if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now') {
+      return await handleSleepPost(service, service.account_id, action, context.request);
+    }
     if (service.panel_type === 'game' && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
     if (service.panel_type === 'game' && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);

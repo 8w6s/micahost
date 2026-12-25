@@ -1,7 +1,7 @@
 import { Elysia } from 'elysia';
 import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
-import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler } from './shop';
+import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler } from './shop';
 
 const apiHost = process.env.MICAHOST_API_HOST || '127.0.0.1';
 const apiPort = Number(process.env.MICAHOST_API_PORT ?? 3001);
@@ -100,6 +100,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 startShopScheduler();
 startProxmoxProvisionScheduler();
+startSleepScheduler();
 
 let shuttingDown = false;
 const shutdown = (signal: string) => {
