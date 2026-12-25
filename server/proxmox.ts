@@ -503,8 +503,12 @@ export async function runProxmoxPowerAction(
   const safeVmid = validateVmid(vmid);
   if (!powerActions.includes(action)) throw new Error('Thao tác nguồn VM không hợp lệ.');
 
-  const data = await request('POST', `nodes/${safeNode}/qemu/${safeVmid}/status/${action}`, undefined, node);
-  return { taskId: assertUpid(data) };
+  // M7: power and backup-restore share a per-VM lock so a start cannot
+  // slip between restore's stopped-check and its submit.
+  return withProxmoxCreateLock(`vm:${node}:${safeVmid}`, async () => {
+    const data = await request('POST', `nodes/${safeNode}/qemu/${safeVmid}/status/${action}`, undefined, node);
+    return { taskId: assertUpid(data) };
+  });
 }
 
 export async function getProxmoxVmConfig(node: string, vmid: number | string): Promise<ProxmoxVmConfig> {
@@ -630,8 +634,24 @@ const proxmoxCreateLocks = new Map<string, Promise<unknown>>();
 function withProxmoxCreateLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const previous = proxmoxCreateLocks.get(key) ?? Promise.resolve();
   const run = previous.catch(() => {}).then(fn);
-  proxmoxCreateLocks.set(key, run.catch(() => {}));
+  const tracked = run.catch(() => {});
+  proxmoxCreateLocks.set(key, tracked);
+  // L6: settled locks are dropped instead of keeping a key per VM forever.
+  void tracked.finally(() => {
+    if (proxmoxCreateLocks.get(key) === tracked) proxmoxCreateLocks.delete(key);
+  });
   return run;
+}
+
+function noteProxmoxCreate(key: string): void {
+  noteProxmoxCreate(key);
+  // L6: cooldown entries older than the maximum cooldown are pruned.
+  if (lastProxmoxCreateAt.size > 1000) {
+    const cutoff = Date.now() - 86_400_000;
+    for (const [k, at] of lastProxmoxCreateAt) {
+      if (at < cutoff) lastProxmoxCreateAt.delete(k);
+    }
+  }
 }
 
 function assertCreateCooldown(key: string, cooldownMs: number, label: string): void {
@@ -702,7 +722,7 @@ export async function createProxmoxSnapshot(
     const params = new URLSearchParams({ snapname: safeName });
     if (cleanDesc) params.set('description', cleanDesc);
     const data = await request('POST', `nodes/${safeNode}/qemu/${safeVmid}/snapshot`, params, node);
-    lastProxmoxCreateAt.set(key, Date.now());
+    noteProxmoxCreate(key);
     return { taskId: assertUpid(data) };
   });
 }
@@ -780,6 +800,26 @@ export async function listProxmoxBackups(node: string, vmid: number | string): P
   return results.sort((a, b) => (b.ctime ?? 0) - (a.ctime ?? 0));
 }
 
+/** Scheduled backups carry a marker in their notes (scheduler writes
+ *  `micahost-auto-<service>`; the legacy form was `micahost-<8 hex>`).
+ *  M7: retention pruning may only ever delete marked backups, never a
+ *  customer's manual backup. NOTE for the parallel scheduled-backup
+ *  work: keep this marker when creating scheduled game-file backups. */
+export function isScheduledProxmoxBackup(notes: string | undefined): boolean {
+  const clean = (notes ?? '').trim();
+  return clean.startsWith('micahost-auto-') || /^micahost-[0-9a-f]{8}$/.test(clean);
+}
+
+export function selectPrunableScheduledBackup(
+  backups: ProxmoxBackup[],
+  cap: number,
+): ProxmoxBackup | undefined {
+  if (backups.length < cap) return undefined;
+  return backups
+    .filter((backup) => isScheduledProxmoxBackup(backup.notes))
+    .sort((a, b) => (a.ctime ?? 0) - (b.ctime ?? 0))[0];
+}
+
 export async function createProxmoxBackup(
   node: string,
   vmid: number | string,
@@ -808,10 +848,19 @@ export async function createProxmoxBackup(
     }
     const cap = planBackupQuota(node, safeVmid) ?? proxmoxBackupCap();
     const existing = await listProxmoxBackups(node, safeVmid);
-    if (existing.length >= cap && !options.pruneOldest) {
-      throw new Error(
-        `Đã đạt giới hạn ${cap} bản sao lưu cho VPS này. Hãy xóa bản sao lưu cũ trước khi tạo mới.`,
-      );
+    if (existing.length >= cap) {
+      // M7: scheduled retention prunes only the oldest SCHEDULED backup
+      // (mirrors snapshot auto_* pruning). The old native
+      // `prune-backups keep-last=<cap>` deleted manual backups too.
+      const prunable = options.pruneOldest
+        ? selectPrunableScheduledBackup(existing, cap)
+        : undefined;
+      if (!prunable) {
+        throw new Error(
+          `Đã đạt giới hạn ${cap} bản sao lưu cho VPS này. Hãy xóa bản sao lưu cũ trước khi tạo mới.`,
+        );
+      }
+      await deleteProxmoxBackup(node, safeVmid, prunable.storage, prunable.volid);
     }
     const params = new URLSearchParams({
       vmid: safeVmid,
@@ -820,13 +869,10 @@ export async function createProxmoxBackup(
     });
     if (safeStorage) params.set('storage', safeStorage);
     if (notes?.trim()) params.set('notes-template', notes.trim().slice(0, 120));
-    if (options.pruneOldest) {
-      // Native vzdump retention: Proxmox prunes to the newest `cap`
-      // backups for this VM after the new one completes.
-      params.set('prune-backups', `keep-last=${cap}`);
-    }
+    // Deliberately no native prune-backups: it prunes ALL backups for
+    // the VM, including manual ones (M7).
     const data = await request('POST', `nodes/${safeNode}/vzdump`, params, node);
-    lastProxmoxCreateAt.set(key, Date.now());
+    noteProxmoxCreate(key);
     return { taskId: assertUpid(data) };
   });
 }
@@ -859,17 +905,20 @@ export async function restoreProxmoxBackup(
   const safeVmid = validateVmid(vmid);
   if (!volid || volid.length > 260 || /[\r\n\0]/.test(volid)) throw new Error('VolID backup không hợp lệ.');
 
-  const status = await getProxmoxVmStatus(node, vmid);
-  if (status.status !== 'stopped') throw new Error('Tắt VPS trước khi khôi phục bản sao lưu.');
+  // M7: hold the per-VM lock across check + submit, and re-check the
+  // stopped state immediately before submitting the force-restore.
+  return withProxmoxCreateLock(`vm:${node}:${safeVmid}`, async () => {
+    const backups = await listProxmoxBackups(node, vmid);
+    if (!backups.some((backup) => backup.volid === volid)) {
+      throw new Error('Không tìm thấy bản sao lưu của VPS này.');
+    }
+    const status = await getProxmoxVmStatus(node, vmid);
+    if (status.status !== 'stopped') throw new Error('Tắt VPS trước khi khôi phục bản sao lưu.');
 
-  const backups = await listProxmoxBackups(node, vmid);
-  if (!backups.some((backup) => backup.volid === volid)) {
-    throw new Error('Không tìm thấy bản sao lưu của VPS này.');
-  }
-
-  const params = new URLSearchParams({ archive: volid, vmid: safeVmid, force: '1', start: '0' });
-  const data = await request('POST', `nodes/${safeNode}/qemu`, params, node);
-  return { taskId: assertUpid(data) };
+    const params = new URLSearchParams({ archive: volid, vmid: safeVmid, force: '1', start: '0' });
+    const data = await request('POST', `nodes/${safeNode}/qemu`, params, node);
+    return { taskId: assertUpid(data) };
+  });
 }
 
 export async function listProxmoxTasks(node: string, vmid?: number | string, limit = 25): Promise<ProxmoxTask[]> {

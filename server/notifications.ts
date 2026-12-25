@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { RateLimiter } from './rate-limit';
 import { database, recordEmailLog } from './accounts';
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
+import { isNonPublicIpAddress } from './ip-ranges';
 
 export interface SmtpPanelSettings {
   host: string;
@@ -43,10 +44,22 @@ const SMTP_TIMEOUT_MS = 10_000;
 
 let transport: Transporter | undefined;
 let transportSignature = '';
+let transportResolvedAt = 0;
+/** M9: the vetted IP is re-resolved periodically instead of cached
+ *  forever, so DNS rotation does not break mail until config changes. */
+export const SMTP_TRANSPORT_TTL_MS = 5 * 60_000;
 
 function resetMailTransport() {
   transport = undefined;
   transportSignature = '';
+  transportResolvedAt = 0;
+}
+
+/** M9: plaintext SMTP with credentials must upgrade via STARTTLS —
+ *  without requireTLS nodemailer sends AUTH in cleartext when the
+ *  server does not advertise STARTTLS. */
+export function smtpRequireTls(secure: boolean, hasAuth: boolean): boolean {
+  return !secure && hasAuth;
 }
 
 export function maskSmtpPassword(secret: string): string {
@@ -65,25 +78,9 @@ export function allowPrivateSmtp(): boolean {
 }
 
 export function isPrivateIpAddress(ip: string): boolean {
-  const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  if (clean.startsWith('::ffff:')) return isPrivateIpAddress(clean.slice(7));
-  if (isIP(clean) === 4) {
-    const [a, b] = clean.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127
-      || (a === 169 && b === 254)
-      || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168)
-      || (a === 192 && b === 0)
-      || (a === 198 && (b === 18 || b === 19))
-      || a >= 240;
-  }
-  if (isIP(clean) === 6) {
-    return clean === '::' || clean === '::1'
-      || clean.startsWith('fe8') || clean.startsWith('fe9')
-      || clean.startsWith('fea') || clean.startsWith('feb')
-      || clean.startsWith('fc') || clean.startsWith('fd');
-  }
-  return false;
+  // M9: full non-public range check (CGNAT, multicast, documentation,
+  // expanded/hex-mapped IPv6) lives in server/ip-ranges.ts.
+  return isNonPublicIpAddress(ip);
 }
 
 /** Synchronous check for IP literals and obviously-internal names. */
@@ -108,7 +105,8 @@ async function resolveSmtpHost(host: string): Promise<string> {
   if (!answers.length || answers.some((answer) => isPrivateIpAddress(answer.address))) {
     throw new Error('Máy chủ SMTP phân giải tới địa chỉ mạng nội bộ/riêng tư nên bị chặn.');
   }
-  return answers[0].address;
+  // M9: prefer IPv4 — an IPv6-first answer breaks mail on IPv4-only hosts.
+  return (answers.find((answer) => answer.family === 4) ?? answers[0]).address;
 }
 
 const adminMailLimiter = new RateLimiter();
@@ -311,24 +309,27 @@ async function mailTransport(): Promise<{ sender: Transporter; from: string; con
     ? `panel:${config.host}:${config.port}:${config.secure}:${config.username}:${config.password}:${config.from}`
     : `env:${config.smtpUrl}:${config.from}`;
 
-  if (!transport || transportSignature !== sig) {
+  if (!transport || transportSignature !== sig || Date.now() - transportResolvedAt > SMTP_TRANSPORT_TTL_MS) {
     // Resolve + vet the host, then connect to that exact IP so a rebinding
     // DNS answer cannot swap in an internal address between check and dial.
     const connectHost = await resolveSmtpHost(config.host);
     const password = config.source === 'panel'
       ? config.password
       : (() => { try { return decodeURIComponent(new URL(config.smtpUrl).password || ''); } catch { return ''; } })();
+    const hasAuth = Boolean(config.username || password);
     transport = createTransport({
       host: connectHost,
       port: config.port,
       secure: config.secure,
-      auth: config.username || password ? { user: config.username, pass: password } : undefined,
+      requireTLS: smtpRequireTls(config.secure, hasAuth),
+      auth: hasAuth ? { user: config.username, pass: password } : undefined,
       connectionTimeout: SMTP_TIMEOUT_MS,
       greetingTimeout: SMTP_TIMEOUT_MS,
       socketTimeout: 15_000,
       tls: isIP(config.host.replace(/^\[|\]$/g, '')) ? undefined : { servername: config.host },
     });
     transportSignature = sig;
+    transportResolvedAt = Date.now();
   }
 
   return { sender: transport, from: config.from, config };
@@ -402,6 +403,7 @@ export async function sendShopEmailDetailed(to: string, subject: string, body: s
     recordEmailLog(cleanTo, subject, 'sent');
     return { ok: true };
   } catch (error) {
+    resetMailTransport();
     console.warn('shop: email delivery failed', error instanceof Error ? error.name : 'unknown error');
     const err = error instanceof Error ? error.message.slice(0, 220) : 'Gửi email thất bại.';
     recordEmailLog(cleanTo, subject, 'failed', err);

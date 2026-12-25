@@ -1,5 +1,6 @@
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
+import { createHash } from 'node:crypto';
 import type { InfraNode } from './shop';
 
 /** Hard caps so a hostile/buggy container can never OOM the panel (C2). */
@@ -48,6 +49,55 @@ async function drainResponse(response: Response): Promise<void> {
     const { done } = await reader.read();
     if (done) break;
   }
+}
+
+/** Scan a Docker pull progress stream for in-stream errors without
+ *  buffering it (M5): the daemon reports pull failures with HTTP 200. */
+export async function scanDockerPullStream(
+  body: ReadableStream<Uint8Array> | null,
+): Promise<string | null> {
+  if (!body) return null;
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  const checkLine = (line: string): string | null => {
+    if (!line.includes('"error"')) return null;
+    try {
+      const parsed = JSON.parse(line) as { error?: string; errorDetail?: { message?: string } };
+      const message = parsed.error ?? parsed.errorDetail?.message;
+      return message ? String(message).slice(0, 300) : null;
+    } catch {
+      return null;
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    pending += decoder.decode(value, { stream: true });
+    let nl = pending.indexOf('\n');
+    while (nl !== -1) {
+      const found = checkLine(pending.slice(0, nl));
+      if (found) {
+        await reader.cancel().catch(() => {});
+        return found;
+      }
+      pending = pending.slice(nl + 1);
+      nl = pending.indexOf('\n');
+    }
+    if (pending.length > 1024 * 1024) pending = pending.slice(-4096);
+  }
+  pending += decoder.decode();
+  return checkLine(pending);
+}
+
+/** Per-container bridge name (M5): long names get a hash suffix instead
+ *  of plain truncation, so two services sharing a 59-char prefix cannot
+ *  collide onto one bridge and lose network isolation. */
+export function dockerNetworkName(containerName: string): string {
+  const full = `mica-${containerName}`;
+  if (full.length <= 64) return full;
+  const hash = createHash('sha256').update(containerName).digest('hex').slice(0, 16);
+  return `${full.slice(0, 47)}-${hash}`;
 }
 
 export class DockerEngineError extends Error {
@@ -200,19 +250,29 @@ export async function provisionDockerContainer(
   const image = input.image.trim();
   if (!image) throw new DockerEngineError('Thiếu tên Docker image.', 400);
 
-  /* Kéo image trước khi tạo container để tránh lỗi 404 No such image trên daemon mới. */
+  /* Kéo image trước khi tạo container để tránh lỗi 404 No such image trên daemon mới.
+     M5: large game images on a fresh node need minutes (match the agent's
+     pull timeout), and in-stream pull errors must not silently provision
+     a stale cached image. */
+  const pullTimeoutMs = Math.max(
+    45_000,
+    Math.min(3_600_000, Number(process.env.MICAHOST_DOCKER_PULL_TIMEOUT_MS) || 600_000),
+  );
   const pullRes = await dockerFetch(
     node,
     `/images/create?fromImage=${encodeURIComponent(image)}`,
     { method: 'POST' },
-    45_000,
+    pullTimeoutMs,
   );
   if (!pullRes.ok) {
     const { bytes } = await readResponseCapped(pullRes, 8192);
     const errText = new TextDecoder().decode(bytes);
     throw new DockerEngineError(`Không pull được image ${image}: ${errText.slice(0, 140)}`, 502);
   }
-  await drainResponse(pullRes);
+  const pullError = await scanDockerPullStream(pullRes.body);
+  if (pullError) {
+    throw new DockerEngineError(`Không pull được image ${image}: ${pullError.slice(0, 200)}`, 502);
+  }
 
   const defaultCmd = input.cmd ?? (
     /^(ubuntu|debian|alpine|almalinux|rockylinux|python|node|oven\/bun)/i.test(image)
@@ -243,7 +303,8 @@ export async function provisionDockerContainer(
      created it — reuse it. Any other failure aborts provisioning: silently
      falling back to the shared default bridge would drop per-customer
      network isolation without anyone noticing. */
-  const networkName = `mica-${input.name}`.slice(0, 64);
+  const networkName = dockerNetworkName(input.name);
+  let networkCreated = false;
   try {
     await dockerJson<{ Id: string }>(node, '/networks/create', {
       method: 'POST',
@@ -253,6 +314,7 @@ export async function provisionDockerContainer(
         Labels: { 'mica.managed': 'true' },
       }),
     }, 10_000);
+    networkCreated = true;
   } catch (error) {
     if (!(error instanceof DockerEngineError) || error.status !== 409) throw error;
   }
@@ -327,7 +389,14 @@ export async function provisionDockerContainer(
        from a previous partial attempt. Remove that container (only when
        it carries our managed label, or is a legacy unlabeled container
        with exactly our deterministic name) and create fresh. */
-    if (!(error instanceof DockerEngineError) || error.status !== 409) throw error;
+    if (!(error instanceof DockerEngineError) || error.status !== 409) {
+      // M5: do not leak the bridge when provisioning fails before create.
+      if (networkCreated) {
+        await dockerJson(node, `/networks/${encodeURIComponent(networkName)}`, { method: 'DELETE' }, 10_000)
+          .catch(() => {});
+      }
+      throw error;
+    }
     const existing = await dockerJson<Record<string, any>>(
       node, `/containers/${encodeURIComponent(input.name)}/json`, {}, 10_000,
     ).catch(() => null);
@@ -356,6 +425,10 @@ export async function provisionDockerContainer(
        on a name conflict. */
     await dockerJson(node, `/containers/${encodeURIComponent(created.Id)}?force=1&v=0`, { method: 'DELETE' }, 30_000)
       .catch(() => {});
+    if (networkCreated) {
+      await dockerJson(node, `/networks/${encodeURIComponent(networkName)}`, { method: 'DELETE' }, 10_000)
+        .catch(() => {});
+    }
     throw error;
   }
 }
@@ -511,11 +584,29 @@ function decodeDockerStream(buffer: Uint8Array): string {
 }
 
 export async function removeDockerContainer(node: InfraNode, containerId: string): Promise<void> {
+  // M5: capture the per-container bridge(s) before removal and delete
+  // them afterwards, or every deleted service leaks a bridge/subnet
+  // until Docker's address pools exhaust. A network still attached to
+  // another container refuses deletion (409) and is left alone.
+  let networks: string[] = [];
+  try {
+    const info = await dockerJson<Record<string, any>>(
+      node, `/containers/${encodeURIComponent(containerId)}/json`, {}, 10_000,
+    );
+    const attached = info?.NetworkSettings?.Networks;
+    if (attached && typeof attached === 'object') {
+      networks = Object.keys(attached).filter((name) => name.startsWith('mica-'));
+    }
+  } catch { /* container may already be gone; removal below decides */ }
   try {
     await dockerJson(node, `/containers/${encodeURIComponent(containerId)}?force=true&v=true`, { method: 'DELETE' }, 45_000);
   } catch (error) {
     if (error instanceof DockerEngineError && error.status === 404) return;
     throw error;
+  }
+  for (const network of networks) {
+    await dockerJson(node, `/networks/${encodeURIComponent(network)}`, { method: 'DELETE' }, 10_000)
+      .catch(() => {});
   }
 }
 
@@ -843,31 +934,56 @@ export async function listDockerFiles(
   return { path: cleanDir, entries };
 }
 
-/** Minimal ustar archive with a single file, for the Docker archive API. */
+/** Minimal ustar archive with a single file, for the Docker archive API.
+ *  L3: the 100-byte name field is measured in UTF-8 BYTES; longer names
+ *  (e.g. Vietnamese) ride a GNU longname ('L') entry instead of
+ *  overflowing into the mode/uid/size header fields. */
 export function buildTarArchive(fileName: string, content: Uint8Array): Uint8Array {
-  if (!fileName || fileName.includes('/') || fileName.length > 100) {
+  const encoder = new TextEncoder();
+  const nameBytes = encoder.encode(fileName);
+  if (!fileName || fileName.includes('/') || nameBytes.length > 255
+    || /[\u0000-\u001f\u007f]/.test(fileName)) {
     throw new DockerEngineError('Tên tệp không hợp lệ.', 400);
   }
-  const header = new Uint8Array(512);
-  const encoder = new TextEncoder();
-  const put = (offset: number, value: string) => header.set(encoder.encode(value), offset);
-  put(0, fileName);
-  put(100, '0000644\0');
-  put(108, '0000000\0');
-  put(116, '0000000\0');
-  put(124, content.length.toString(8).padStart(11, '0') + '\0');
-  put(136, Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0');
-  header.fill(0x20, 148, 156); // checksum field = spaces while summing
-  header[156] = '0'.charCodeAt(0);
-  put(257, 'ustar\0');
-  put(263, '00');
-  let checksum = 0;
-  for (const byte of header) checksum += byte;
-  put(148, checksum.toString(8).padStart(6, '0') + '\0 ');
-  const padded = Math.ceil(content.length / 512) * 512;
-  const archive = new Uint8Array(512 + padded + 1024);
-  archive.set(header, 0);
-  archive.set(content, 512);
+  const headerFor = (name: Uint8Array, size: number, type: string) => {
+    const header = new Uint8Array(512);
+    const put = (offset: number, value: string) => header.set(encoder.encode(value), offset);
+    header.set(name.subarray(0, 100), 0);
+    put(100, '0000644\0');
+    put(108, '0000000\0');
+    put(116, '0000000\0');
+    put(124, size.toString(8).padStart(11, '0') + '\0');
+    put(136, Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0');
+    header.fill(0x20, 148, 156); // checksum field = spaces while summing
+    header[156] = type.charCodeAt(0);
+    put(257, 'ustar\0');
+    put(263, '00');
+    let checksum = 0;
+    for (const byte of header) checksum += byte;
+    put(148, checksum.toString(8).padStart(6, '0') + '\0 ');
+    return header;
+  };
+  const padded = (bytes: Uint8Array) => {
+    const out = new Uint8Array(Math.ceil(bytes.length / 512) * 512);
+    out.set(bytes);
+    return out;
+  };
+  const parts: Uint8Array[] = [];
+  if (nameBytes.length > 100) {
+    const longName = new Uint8Array(nameBytes.length + 1);
+    longName.set(nameBytes);
+    parts.push(headerFor(encoder.encode('././@LongLink'), longName.length, 'L'));
+    parts.push(padded(longName));
+  }
+  parts.push(headerFor(nameBytes, content.length, '0'));
+  parts.push(padded(content));
+  parts.push(new Uint8Array(1024));
+  const archive = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    archive.set(part, offset);
+    offset += part.length;
+  }
   return archive;
 }
 
@@ -881,6 +997,11 @@ export function parseTarFirstFile(archive: Uint8Array): Uint8Array | null {
     const size = Number.parseInt(sizeText, 8);
     if (!Number.isFinite(size) || size < 0) return null;
     const type = String.fromCharCode(header[156] || 48);
+    // GNU longname / pax headers precede the real file entry.
+    if (type === 'L' || type === 'x' || type === 'g') {
+      offset += 512 + Math.ceil(size / 512) * 512;
+      continue;
+    }
     if (type === '0' || type === '\0') {
       return archive.subarray(offset + 512, offset + 512 + size);
     }
@@ -993,7 +1114,19 @@ export async function renameDockerPath(node: InfraNode, containerId: string, fro
   /* Moving a symlink itself is fine; moving through a symlinked parent is not. */
   await assertConfinedNoSymlink(node, containerId, from, opts, false);
   await assertConfinedNoSymlink(node, containerId, to, opts, false);
-  await execDockerArgv(node, containerId, ['mv', '--', from, to]);
+  // L3: plain `mv` silently clobbers an existing destination (the agent
+  // rename 409s); refuse instead.
+  const { output } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c',
+    'if [ -e "$2" ] || [ -L "$2" ]; then echo __EXISTS__; exit 0; fi; mv -- "$1" "$2" && echo __OK__',
+    'sh', from, to,
+  ]);
+  if (output.includes('__EXISTS__')) {
+    throw new DockerEngineError('Tệp đích đã tồn tại.', 409);
+  }
+  if (!output.includes('__OK__')) {
+    throw new DockerEngineError('Không đổi tên được tệp trong container.', 502);
+  }
   return { renamed: true };
 }
 

@@ -255,17 +255,24 @@ setInterval(() => {
 startShopScheduler();
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
    Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */
+let rentalSweepRunning = false;
 const rentalSweep = () => {
+  // M6: a sweep lasting >60s must not overlap the next tick.
+  if (rentalSweepRunning) return;
+  rentalSweepRunning = true;
   recordHeartbeat('rental-sweep', 60 * 1000);
   /* Gồm: đồng bộ QR thành viên/khách/gia hạn, hoàn ví hết hạn gom tiền,
      cảnh báo 15 phút (email + thông báo), dừng container khi hết buổi. */
   try {
     syncSessionSharePayments();
-    void sweepRentalSessionsAsync().catch((error) => {
-      recordHeartbeatError('rental-sweep', 60 * 1000);
-      console.error('rental-session sweep failed', error);
-    });
+    void sweepRentalSessionsAsync()
+      .catch((error) => {
+        recordHeartbeatError('rental-sweep', 60 * 1000);
+        console.error('rental-session sweep failed', error);
+      })
+      .finally(() => { rentalSweepRunning = false; });
   } catch (error) {
+    rentalSweepRunning = false;
     recordHeartbeatError('rental-sweep', 60 * 1000);
     console.error('rental-session sweep failed', error);
   }
