@@ -4,9 +4,9 @@ import { assertProductionEnv, validateProductionEnv } from './env-validation';
 const validProd = {
   NODE_ENV: 'production',
   MICAHOST_ORIGIN: 'https://micahost.space',
-  MICAHOST_CONFIG_ENCRYPTION_KEY: 'a'.repeat(64),
+  MICAHOST_CONFIG_ENCRYPTION_KEY: '9f2c41a8b7e03d5f1a6c8e2b4d7093f5a1c6e8b2d4f7093a5c1e6b8d2f4a7093',
   MICAHOST_DB: '/opt/micahost/data/micahost.sqlite',
-  MICAHOST_SESSION_SECRET: 's'.repeat(48),
+  MICAHOST_SESSION_SECRET: 'xK9mQ2vLp7Rt4Zw8Nb3Hs6Yd1Fj5Gc0AeuV',
   SEPAY_BANK_CODE: 'ICB',
   SEPAY_ACCOUNT_NUMBER: '123456789',
   SEPAY_WEBHOOK_TOKEN: 't'.repeat(32),
@@ -104,7 +104,7 @@ test('OVH order unlock warns loudly; bad plan-codes JSON errors', () => {
 test('error messages never contain secret values', () => {
   const result = validateProductionEnv({
     ...validProd,
-    MICAHOST_SESSION_SECRET: 'super-secret-value',
+    MICAHOST_SESSION_SECRET: 'xK9mQ2vLp7Rt4Zw8Nb3Hs6Yd1Fj5Gc0AeuV',
     SEPAY_WEBHOOK_TOKEN: 'another-secret',
   });
   const text = [...result.errors, ...result.warnings].join('\n');

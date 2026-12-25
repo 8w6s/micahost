@@ -308,6 +308,17 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   if (!Number.isFinite(amount) || amount <= 0) {
     return { ok: true, status: 200, ignored: 'invalid_amount' };
   }
+  // H3: redelivery of an already-recorded transaction is a duplicate,
+  // not new unmatched money needing a reconciliation hold.
+  const incomingExternalId = String(payload.id ?? payload.referenceCode ?? '').trim();
+  if (incomingExternalId) {
+    try {
+      const seen = database().query<{ id: string }, [string]>(
+        "SELECT id FROM gateway_payment_ledger WHERE provider = 'sepay' AND external_id = ?",
+      ).get(incomingExternalId);
+      if (seen) return { ok: true, status: 200, ignored: 'duplicate' };
+    } catch { /* ledger table not created yet */ }
+  }
   const incomingAcc = String(payload.accountNumber ?? '').replace(/\D/g, '');
   const candidateText = normalizeMatchText(
     [payload.code ?? '', payload.content ?? '', payload.description ?? ''].join(' '),

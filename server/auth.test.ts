@@ -507,7 +507,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   const dupRes = (await dupSepay.json()) as { ok: boolean; settled?: boolean; ignored?: string };
   expect(dupRes.ok).toBe(true);
   expect(dupRes.settled).not.toBe(true);
-  expect(dupRes.ignored).toBe('invoice_not_found');
+  expect(dupRes.ignored).toBe('duplicate');
 
   const inv1PaidHtml = await (await get(inv1Path, buyerCookie)).text();
   expect(inv1PaidHtml).toContain('Đã thanh toán');
