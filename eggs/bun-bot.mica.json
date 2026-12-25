@@ -5,13 +5,13 @@
   "author": "Micahost",
   "description": "Bot Discord/Telegram chạy bằng Bun, khởi động nhanh, RAM nhẹ.",
   "dockerImages": {
-    "Bun 1": "oven/bun:1"
+    "Bun 1": "oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8"
   },
   "startup": "bun run {{MAIN_FILE}}",
   "stopCommand": "^C",
   "configFiles": {},
   "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f package.json ]; then\n  timeout 300 bun install --production || timeout 300 bun install\nfi\ndu -sh . || true",
-  "installContainer": "oven/bun:1",
+  "installContainer": "oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
   "installEntrypoint": "bash",
   "variables": [
     {

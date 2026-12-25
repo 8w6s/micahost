@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "Bedrock Dedicated Server chính thức của Mojang cho điện thoại/Windows/console. Từ BDS 26.60 dùng NetherNet: mở cả TCP+UDP 19132, transport=nethernet.",
   "dockerImages": {
-    "Ubuntu 24.04": "ubuntu:24.04"
+    "Ubuntu 24.04": "ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
   },
   "startup": "LD_LIBRARY_PATH=. ./bedrock_server",
   "stopCommand": "stop",
@@ -19,7 +19,7 @@
     }
   },
   "installScript": "#!/bin/bash\n# Tải Bedrock Dedicated Server (Ubuntu) từ trang chính thức minecraft.net/download/server/bedrock\n# sau khi chấp nhận EULA; URL zip đổi theo phiên bản nên admin điền BEDROCK_DOWNLOAD_URL.\ncd /mnt/server\nif [ -n \"${BEDROCK_DOWNLOAD_URL}\" ]; then curl -fsSL -o bedrock.zip \"${BEDROCK_DOWNLOAD_URL}\" && unzip -o bedrock.zip && rm bedrock.zip; fi\nmkdir -p worlds",
-  "installContainer": "debian:bookworm-slim",
+  "installContainer": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
   "installEntrypoint": "bash",
   "variables": [
     {

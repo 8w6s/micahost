@@ -5,13 +5,13 @@
   "author": "Micahost",
   "description": "FXServer + txAdmin tích hợp. Bắt buộc license key Cfx.re Portal (free tới 48 slot OneSync theo nguồn 2026; trên nữa cần Element Club). txAdmin 40120 không mở public. Framework RP thường cần MariaDB riêng.",
   "dockerImages": {
-    "Debian 12": "debian:bookworm-slim"
+    "Debian 12": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c"
   },
   "startup": "./run.sh +exec server.cfg",
   "stopCommand": "quit",
   "configFiles": {},
   "installScript": "#!/bin/bash\n# Tải FXServer artifact bản \"recommended\" từ Cfx.re (không lấy bản mới nhất tuỳ tiện).\n# URL artifact đổi theo build: admin điền FXSERVER_DOWNLOAD_URL từ docs.fivem.net.\ncd /mnt/server\nif [ -n \"${FXSERVER_DOWNLOAD_URL}\" ]; then curl -fsSL -o fx.tar.xz \"${FXSERVER_DOWNLOAD_URL}\" && tar -xf fx.tar.xz && rm fx.tar.xz; fi\nmkdir -p resources txData",
-  "installContainer": "debian:bookworm-slim",
+  "installContainer": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
   "installEntrypoint": "bash",
   "variables": [
     {

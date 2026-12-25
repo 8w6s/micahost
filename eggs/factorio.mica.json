@@ -5,13 +5,13 @@
   "author": "Micahost",
   "description": "Factorio headless tải trực tiếp từ factorio.com (không SteamCMD). Nhẹ RAM, nặng đơn nhân CPU (60 UPS). Người vào sau tải toàn bộ map từ server nên upload quan trọng.",
   "dockerImages": {
-    "Debian 12": "debian:bookworm-slim"
+    "Debian 12": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c"
   },
   "startup": "./bin/x64/factorio --start-server-load-latest --server-settings data/server-settings.json --port {{SERVER_PORT}} --rcon-port {{RCON_PORT}} --rcon-password {{RCON_PASSWORD}}",
   "stopCommand": "^C",
   "configFiles": {},
   "installScript": "#!/bin/bash\ncd /mnt/server\ncurl -fsSL -o factorio.tar.xz https://factorio.com/get-download/stable/headless/linux64\ntar -xJf factorio.tar.xz --strip-components=1 && rm factorio.tar.xz\nmkdir -p saves mods\n[ -f saves/world.zip ] || ./bin/x64/factorio --create saves/world.zip\n[ -f data/server-settings.json ] || cp data/server-settings.example.json data/server-settings.json",
-  "installContainer": "debian:bookworm-slim",
+  "installContainer": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
   "installEntrypoint": "bash",
   "variables": [
     {

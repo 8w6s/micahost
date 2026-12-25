@@ -11,7 +11,7 @@
   "stopCommand": "exit",
   "configFiles": {},
   "installScript": "#!/bin/bash\n# MODE=vanilla -> app 105600; MODE=tmodloader -> app 1281930.\ncd /mnt/server\nmkdir -p steamcmd Worlds Mods\nif [ ! -x steamcmd/steamcmd.sh ]; then curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd; fi\nAPP=105600; [ \"${MODE}\" = \"tmodloader\" ] && APP=1281930\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update $APP validate +quit",
-  "installContainer": "debian:bookworm-slim",
+  "installContainer": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
   "installEntrypoint": "bash",
   "variables": [
     {

@@ -5,14 +5,14 @@
   "author": "Micahost",
   "description": "Bot Telegram chạy Node.js/Bun (grammY, long polling), chỉ kết nối ra ngoài.",
   "dockerImages": {
-    "Node 22": "node:22-slim",
-    "Bun 1": "oven/bun:1"
+    "Node 22": "node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e",
+    "Bun 1": "oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8"
   },
   "startup": "node {{MAIN_FILE}}",
   "stopCommand": "^C",
   "configFiles": {},
   "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\n# Cài package có giới hạn: tối đa 5 phút, không script cài đặt của package lạ chạy quyền root\nif [ -f package.json ]; then\n  timeout 300 npm install --omit=dev --ignore-scripts --no-audit --no-fund || timeout 300 npm install --omit=dev --no-audit --no-fund\nfi\nnpm cache clean --force >/dev/null 2>&1 || true\ndu -sh . || true",
-  "installContainer": "node:22-slim",
+  "installContainer": "node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e",
   "installEntrypoint": "bash",
   "variables": [
     {

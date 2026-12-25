@@ -5,14 +5,14 @@
   "author": "Micahost",
   "description": "Chạy tool theo lịch (cron expression): cào dữ liệu nhẹ, gửi thông báo, đồng bộ. Giữa các lần chạy container ngủ để tiết kiệm.",
   "dockerImages": {
-    "Bun 1": "oven/bun:1",
-    "Node 22": "node:22-slim"
+    "Bun 1": "oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
+    "Node 22": "node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"
   },
   "startup": "bun run mica-cron.mjs",
   "stopCommand": "^C",
   "configFiles": {},
   "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f package.json ]; then\n  timeout 300 bun install --production || timeout 300 bun install\nfi\nrm -rf ~/.bun/install/cache 2>/dev/null || true\ndu -sh . || true",
-  "installContainer": "oven/bun:1",
+  "installContainer": "oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
   "installEntrypoint": "bash",
   "variables": [
     {
