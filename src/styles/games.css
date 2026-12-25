@@ -93,7 +93,8 @@ code.game-code { background: var(--surface-raised); border: 1px solid var(--bord
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
   }
   .product-header nav::-webkit-scrollbar { display: none; }
-  .product-header .header-auth { margin-left: auto; }
+  .product-header .header-auth { display: inline-flex; margin-left: auto; order: 2; gap: 6px; }
+  .product-header .header-login, .product-header .header-link { height: 32px; padding: 0 10px; font-size: 12px; }
   .product-header .lang-toggle { height: 32px; padding: 0 8px; font-size: 11px; }
   .games-grid { grid-template-columns: 1fr; }
   .games-toolbar input[type='search'] { min-width: 0; flex: 1; }

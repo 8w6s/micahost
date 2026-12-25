@@ -146,7 +146,8 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
      a sensible min-width instead of crushing cells; env var names in the
      intro copy wrap instead of overflowing. */
   .ovh-table { min-width: 720px; }
-  .ovh-table td, .ovh-table th { overflow-wrap: anywhere; }
+  .ovh-table td:first-child { min-width: 190px; }
+  .ovh-table td small { overflow-wrap: anywhere; }
   .ws-card p { overflow-wrap: anywhere; }
   @media (max-width: 720px) {
     .ovh-table { min-width: 640px; }
