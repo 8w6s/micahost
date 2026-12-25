@@ -742,6 +742,8 @@ export const panelVi = {
     conDemoWarn: 'Ví dụ lệnh: "say Bảo trì sau 5 phút" hoặc "whitelist add Player02"',
     conWaitWs: 'Đang kết nối WebSocket…',
     conNoConn: 'Chưa có kết nối console.',
+    conEmptyHint: 'Log máy chủ sẽ chảy tại đây. Gõ lệnh không cần dấu / — thử một lệnh nhanh bên dưới, hoặc bấm Bật nếu máy chủ đang tắt.',
+    conQuickLabel: 'Lệnh nhanh:',
     conLabelPrefix: 'Ví dụ:',
     conLabelExample: 'say Máy chủ sẽ bảo trì sau 5 phút',
     conLabelSuffix: '· nhấn Enter hoặc bấm Gửi',

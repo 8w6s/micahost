@@ -72,6 +72,7 @@ const liveStateLabel = liveState === 'running' ? g.stateRunning : liveState === 
 const bytesUsed = (bytes: number, max: number) => max > 0 ? `${formatBytes(bytes)} / ${formatBytes(max)}` : formatBytes(bytes);
 const serviceLabel = service?.status === 'active' ? g.svcActive : service?.status === 'pending' ? g.svcPending : service?.status === 'provisioning' ? g.svcProvisioning : service?.status === 'suspended' ? g.svcSuspended : service?.status === 'failed' ? g.svcFailed : service?.status === 'terminated' ? g.svcTerminated : g.svcNotReady;
 const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() ? g.rtExpired : service.status !== 'active' ? serviceLabel : g.rtUnlinked;
+const quickCommands = ['help', 'list', 'tps', 'say Xin chào mọi người!'];
 
 const groups = [
   { label: g.grpManage, items: [
@@ -181,12 +182,25 @@ const expiresLabel = expiresTimestamp > 0
               {preview ? (
                 <>
                   <div class="game-demo-log-line"><span class="zy-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
-                  <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting runtime · MicaPanel</div>
-                  <div class="game-demo-log-line is-info"><span>[23:05:14 INFO]:</span> Ready. Type &quot;help&quot; for commands.</div>
+                  <div class="game-demo-log-line is-info"><span>[23:05:10 INFO]:</span> Booting Java 21 (ghcr.io/micahost/runtime:java_21)</div>
+                  <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting minecraft server version 1.21.4 (Paper build #182)</div>
+                  <div class="game-demo-log-line is-info"><span>[23:05:12 INFO]:</span> Preparing level &quot;world&quot; · Spawn radius: 16</div>
+                  <div class="game-demo-log-line is-info"><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</div>
+                  <div class="game-demo-log-line is-info"><span>[23:06:01 INFO]:</span> [Spark] Profiler active · TPS 20.0 · MSPT 8.4ms</div>
+                  <div class="game-demo-log-line is-info"><span>[23:08:40 INFO]:</span> Player01 joined the game</div>
+                  <div class="game-demo-log-line is-info"><span>[23:09:15 INFO]:</span> [mica] Backup saved · auto-sleep armed</div>
                 </>
               ) : (
-                <p class="game-console-placeholder">{connected ? g.ovConsoleWait : g.ovConsoleNoApi}</p>
+                <div class="game-console-empty">
+                  <span class="game-console-empty-icon" aria-hidden="true"><Icon name="mica-console" size={22} /></span>
+                  <p class="game-console-placeholder" data-console-empty-msg>{connected ? g.ovConsoleWait : g.ovConsoleNoApi}</p>
+                  <p class="game-console-empty-hint">{g.conEmptyHint}</p>
+                </div>
               )}
+            </div>
+            <div class="game-quick-commands">
+              <span>{g.conQuickLabel}</span>
+              {quickCommands.map((cmd) => <button type="button" data-quick-command={cmd} disabled={preview || !connected}>{cmd}</button>)}
             </div>
             <form class="zy-terminal-cmd" data-console-command>
               <span class="zy-cmd-prefix" aria-hidden="true">&gt;</span>
@@ -376,8 +390,16 @@ const expiresLabel = expiresTimestamp > 0
               <div class="game-demo-log-line warn"><span>[23:09:15 WARN]:</span> {g.conDemoWarn}</div>
             </>
           ) : (
-            <p class="game-console-placeholder">{connected ? g.conWaitWs : g.conNoConn}</p>
+            <div class="game-console-empty">
+              <span class="game-console-empty-icon" aria-hidden="true"><Icon name="mica-console" size={22} /></span>
+              <p class="game-console-placeholder" data-console-empty-msg>{connected ? g.conWaitWs : g.conNoConn}</p>
+              <p class="game-console-empty-hint">{g.conEmptyHint}</p>
+            </div>
           )}
+        </div>
+        <div class="game-quick-commands">
+          <span>{g.conQuickLabel}</span>
+          {quickCommands.map((cmd) => <button type="button" data-quick-command={cmd} disabled={preview || !connected}>{cmd}</button>)}
         </div>
         <form class="game-command-form" data-console-command><label for="game-command">{g.conLabelPrefix} <code>{g.conLabelExample}</code> {g.conLabelSuffix}</label><div><input id="game-command" name="command" maxlength="500" autocomplete="off" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} /><button class="game-power-button start" type="submit" disabled={preview || !connected}>{g.conSendBtn} <Icon name="arrow-right" /></button></div></form>
       </section>}
@@ -772,15 +794,34 @@ const expiresLabel = expiresTimestamp > 0
     const setConsolePlaceholder = (message: string) => {
       for (const output of consoleOutputs) {
         if (output.querySelector('.game-demo-log-tag')) continue;
-        let placeholder = output.querySelector<HTMLElement>('.game-console-placeholder');
-        if (!placeholder) {
-          placeholder = document.createElement('p');
-          placeholder.className = 'game-console-placeholder';
-          output.append(placeholder);
+        // Keep the rich empty state (icon + hint) and just swap its status
+        // line; rebuild it if a log refresh wiped the output.
+        let emptyMsg = output.querySelector<HTMLElement>('[data-console-empty-msg]');
+        if (!emptyMsg) {
+          const empty = document.createElement('div');
+          empty.className = 'game-console-empty';
+          emptyMsg = document.createElement('p');
+          emptyMsg.className = 'game-console-placeholder';
+          emptyMsg.dataset.consoleEmptyMsg = '';
+          const hint = document.createElement('p');
+          hint.className = 'game-console-empty-hint';
+          hint.textContent = g.conEmptyHint;
+          empty.append(emptyMsg, hint);
+          output.append(empty);
         }
-        placeholder.textContent = message;
+        emptyMsg.textContent = message;
       }
     };
+    // Quick commands fill the input (never auto-send) so the user can edit
+    // before pressing Enter.
+    root.querySelectorAll<HTMLButtonElement>('[data-quick-command]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const input = root.querySelector<HTMLInputElement>('[data-console-command] input[name="command"]');
+        if (!input || input.disabled) return;
+        input.value = chip.dataset.quickCommand ?? '';
+        input.focus();
+      });
+    });
     const scheduleConsoleRetry = (message: string) => {
       setConsolePlaceholder(message);
       if (leavingPage || !connected || consoleRetryTimer) return;
@@ -1072,6 +1113,15 @@ const expiresLabel = expiresTimestamp > 0
       if (editorLinesEl) {
         editorLinesEl.textContent = editorIsEn() ? `${count} lines` : `${count} dòng`;
       }
+      fitEditorHeight(count);
+    };
+    // Size the editor modal to the file: short configs get a compact
+    // dialog instead of a near-fullscreen sheet of empty black, long
+    // files cap out and scroll inside Monaco/textarea.
+    const fitEditorHeight = (lineCount: number) => {
+      if (!fileEditor) return;
+      const px = Math.round(Math.min(560, Math.max(220, lineCount * 21.5 + 36)));
+      fileEditor.style.setProperty('--mp-editor-h', `${px}px`);
     };
     const syncDocumentTitle = () => {
       const record = activeRecord();

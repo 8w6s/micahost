@@ -83,20 +83,19 @@ const ticks = [
   label: formatCompact(tick.val),
 }));
 
-/* Dùng đường cong Cubic Bezier nối qua midX để biểu đồ mượt liên tục và luôn giữ đỉnh/đáy nằm trong khung plot */
-const buildSmoothPath = (pts: Array<{ x: number; y: number }>) => {
+/* Honest step-after rendering: each day's revenue holds flat until the
+   next day, so zero days stay at zero. A smoothed curve invents peaks
+   and valleys between days that never happened. */
+const buildStepPath = (pts: Array<{ x: number; y: number }>) => {
   if (pts.length === 0) return '';
   if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
   let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i];
-    const p1 = pts[i + 1];
-    const midX = ((p0.x + p1.x) / 2).toFixed(1);
-    d += ` C ${midX} ${p0.y.toFixed(1)}, ${midX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  for (let i = 1; i < pts.length; i++) {
+    d += ` H ${pts[i].x.toFixed(1)} V ${pts[i].y.toFixed(1)}`;
   }
   return d;
 };
-const linePath = buildSmoothPath(points);
+const linePath = buildStepPath(points);
 const areaPath = points.length > 1
   ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baselineY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baselineY.toFixed(1)} Z`
   : '';

@@ -62,6 +62,7 @@ export const adminEn = {
     statSupTitle: 'Support & Shop',
     statSupOpenSuffix: 'open tickets',
     statSupPkgSuffix: 'active plans',
+    statSupPkgDraftSuffix: 'unpublished drafts',
     statSupPveOk: 'Proxmox OK',
     statSupPveNo: 'Proxmox unlinked',
     shortcutsAria: 'Admin shortcuts',
