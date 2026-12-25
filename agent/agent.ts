@@ -6,9 +6,14 @@
  * No arbitrary shell exec endpoint exists by design: the only command ever
  * run inside a container is the egg startup command, fixed at create time.
  *
- * Standalone on purpose (single file, no imports from ../server) so a node
- * only needs this file + Bun. Egg validation here is a minimal mirror of
- * server/mica-egg.ts validateMicaEgg().
+ * Standalone on purpose (no imports from ../server) so a node only needs
+ * this file + wake-proxy.ts + Bun. Egg validation here is a minimal mirror
+ * of server/mica-egg.ts validateMicaEgg().
+ *
+ * Wake-on-join (opt-in MICA_AGENT_WAKE_PROXY=1): the agent also runs the
+ * Minecraft wake proxy beside the containers (agent/wake-proxy.ts). The
+ * panel pushes sleep-state/port config and stays the only wake authority
+ * via a signed callback; the agent never wakes a container on its own.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -17,8 +22,16 @@ import { createGunzip, createGzip } from 'node:zlib';
 import { Readable } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  WakeConfigError,
+  WakeProxyManager,
+  createPanelWakeRequester,
+  normalizeWakeConfig,
+  type WakeConfig,
+  type WakeProxyStatus,
+} from './wake-proxy';
 
-export const AGENT_VERSION = 'mica-agent/0.3';
+export const AGENT_VERSION = 'mica-agent/0.4';
 export const MAX_LOG_BYTES = 256 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
 /** Panel file-upload cap (PUT .../files/content?upload=1). Editor writes
@@ -45,6 +58,12 @@ const config = {
   // the enforcement fallback while shaping is off/unavailable.
   egressShaping: process.env.MICA_AGENT_EGRESS_SHAPING === '1',
   pullTimeoutMs: Number(process.env.MICA_AGENT_PULL_TIMEOUT_MS ?? 600_000),
+  // Wake-on-join proxy on the node. Default OFF: opening a public
+  // Minecraft listener + firewall/DNS changes are a deliberate operator
+  // decision per node. Panel mode MICAHOST_WAKE_MODE=node pushes config;
+  // without this flag config pushes are refused (409) and nothing binds.
+  wakeProxy: process.env.MICA_AGENT_WAKE_PROXY === '1',
+  wakeHost: process.env.MICA_AGENT_WAKE_HOST ?? '0.0.0.0',
 };
 
 export class AgentError extends Error {
@@ -3418,6 +3437,90 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
 }
 
 /* ------------------------------------------------------------------ */
+/* Wake-on-join proxy (node-side; panel remains wake authority)        */
+/* ------------------------------------------------------------------ */
+
+const wakeConfigPath = () => path.join(config.dataDir, '.wake-config.json');
+
+let wakeManager: WakeProxyManager | null = null;
+function getWakeManager(): WakeProxyManager {
+  if (!wakeManager) {
+    wakeManager = new WakeProxyManager({
+      listenHost: config.wakeHost,
+      requestWake: createPanelWakeRequester({
+        agentToken: config.token,
+        getConfig: () => wakeManager?.currentConfig() ?? null,
+      }),
+      log: (message) => console.log(`mica-agent ${message}`),
+    });
+  }
+  return wakeManager;
+}
+
+/** Persist the last panel snapshot so MOTD + fail-closed kicks survive an
+ *  agent restart during a panel outage. Contains no secret (the signing
+ *  key is the agent token from env). Atomic tmp+rename like server meta. */
+function persistWakeConfig(wakeConfig: WakeConfig): void {
+  try {
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    const file = wakeConfigPath();
+    const tmp = `${file}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+    fs.writeFileSync(tmp, JSON.stringify(wakeConfig), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    console.warn('mica-agent wake config persist failed:', error);
+  }
+}
+
+export function loadPersistedWakeConfig(file: string): WakeConfig | null {
+  try {
+    return normalizeWakeConfig(JSON.parse(fs.readFileSync(file, 'utf8')));
+  } catch {
+    return null; // torn/foreign file = no config, panel re-pushes within a tick
+  }
+}
+
+async function applyWakeConfigPush(raw: unknown): Promise<Response> {
+  if (!config.wakeProxy) {
+    return json({
+      error: 'wake proxy disabled on this node (set MICA_AGENT_WAKE_PROXY=1)',
+      wake: { enabled: false },
+    }, 409);
+  }
+  let wakeConfig: WakeConfig;
+  try {
+    wakeConfig = normalizeWakeConfig(raw);
+  } catch (error) {
+    if (error instanceof WakeConfigError) throw new AgentError(400, error.message);
+    throw error;
+  }
+  const result = await getWakeManager().applyConfig(wakeConfig);
+  if (result.applied) persistWakeConfig(wakeConfig);
+  return json({ ok: result.applied, reason: result.reason ?? null, wake: result.status });
+}
+
+function wakeStatus(): WakeProxyStatus | { enabled: false } {
+  if (!config.wakeProxy) return { enabled: false };
+  return getWakeManager().status();
+}
+
+/** Boot: restore the persisted snapshot (listeners + MOTD) before the
+ *  panel's next config push arrives. Wake still needs the panel. */
+async function restoreWakeProxy(): Promise<void> {
+  if (!config.wakeProxy) return;
+  const persisted = loadPersistedWakeConfig(wakeConfigPath());
+  if (persisted) {
+    const result = await getWakeManager().applyConfig(persisted);
+    console.log(
+      `mica-agent wake proxy restored config v${persisted.version} `
+      + `(${persisted.services.length} services, applied=${result.applied})`,
+    );
+  } else {
+    console.log('mica-agent wake proxy enabled, waiting for panel config push');
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* HTTP plumbing                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -3480,8 +3583,20 @@ async function route(req: Request): Promise<Response> {
       ok: ping, agent: AGENT_VERSION, diskQuotaEnforced: config.diskQuota,
       egressShaping: config.egressShaping,
       egressCapability: capability ? { available: capability.available, reason: capability.reason, tc: capability.tc, nft: capability.nft } : null,
+      wake: wakeStatus(),
       maxUploadBytes: MAX_UPLOAD_BYTES, ...(await hostStats()),
     });
+  }
+
+  // Panel pushes the full wake snapshot (sleep state + ports + MOTD);
+  // the agent reports listener/wake stats back. Bearer auth above is the
+  // same per-node token; wake decisions still go through the signed
+  // agent->panel callback, never local authority.
+  if (pathname === '/v1/wake/config' && req.method === 'POST') {
+    return applyWakeConfigPush(await readJsonBody(req));
+  }
+  if (pathname === '/v1/wake/status' && req.method === 'GET') {
+    return json({ wake: wakeStatus() });
   }
 
   if (pathname === '/v1/servers' && req.method === 'POST') {
@@ -3637,6 +3752,7 @@ if (import.meta.main) {
     },
   });
   console.log(`mica-agent listening on ${config.host}:${server.port}, data dir ${config.dataDir}`);
+  void restoreWakeProxy().catch((error) => console.warn('mica-agent wake proxy restore failed:', error));
   // Egress: reconcile shaping for already-running code containers, then
   // sample counters every 30s so accounting survives panel outages and
   // a crash-restart's unshaped window (M3) / shed counter delta (L9)
