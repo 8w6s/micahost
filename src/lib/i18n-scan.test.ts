@@ -47,6 +47,7 @@ const ALLOWLIST: Array<[string, string, string]> = [
   ['coupons/validate.ts', '.includes(', 'matches VI coupon error to render EN'],
   ['coupons/validate.ts', 'coupon invalid', 'VI message kept for compat, code added'],
   ['code/[id]/env.ts', '.includes(', 'matches VI server throw to assign error code'],
+  ['code/[id]/usage.ts', '.includes(', 'matches VI server throw to assign error code'],
   ['code/[id]/env.ts', 'biến môi trường', 'stored panel-operation note'],
   ['code/[id]/env.ts', 'note_code', 'VI note kept for compat, note_code added'],
   ['panel/[id]/[action].ts', 'recordPanelOperation', 'stored panel-operation note'],

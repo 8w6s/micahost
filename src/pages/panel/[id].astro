@@ -52,6 +52,7 @@ import {
 } from '../../../server/proxmox';
 import { execDockerContainerCommand, syncDockerSshAuthorizedKey } from '../../../server/docker';
 import { inspectContainerCore, runContainerCorePower } from '../../../server/mica-agent';
+import { getCodeEgressUsage, type CodeEgressUsage } from '../../../server/code-abuse';
 
 export const prerender = false;
 
@@ -459,6 +460,16 @@ const serviceEvents = !isGame && account
   ? ((account.role === 'admin' && hasStaffPermission(account.id, 2)) ? listAdminServiceEvents(service.id) : listCustomerServiceEvents(service.id, service.account_id))
   : [];
 const schedules = !isGame && service.panel_type === 'vps' ? listServerSchedules(service.id, service.account_id) : [];
+/* Code/tool monthly egress usage vs quota for the overview card. */
+let codeUsage: CodeEgressUsage | null = null;
+if (!preview && account && service.panel_type === 'code') {
+  try {
+    codeUsage = getCodeEgressUsage(
+      service.id, account.id,
+      account.role === 'admin' && hasStaffPermission(account.id, 2),
+    );
+  } catch { codeUsage = null; }
+}
 const operationMessage = Astro.url.searchParams.get('op_msg') ?? undefined;
 const operationTone = Astro.url.searchParams.get('op_tone') === 'error' ? 'error' : 'success';
 const pageTitle = service.display_name || service.product_name;
@@ -487,6 +498,7 @@ const pageTitle = service.display_name || service.product_name;
         resources={gameResources}
         serverInfo={gameServerInfo}
         connectionError={gameConnectionError}
+        codeUsage={codeUsage}
       />
     ) : (
       <ServerControlPanel

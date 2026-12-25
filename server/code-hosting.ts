@@ -266,10 +266,24 @@ export interface AgentContainerLimits {
   nofileSoft: number;
   egressMbps: number;
   egressQuotaGbPerMonth: number;
+  egressCycleAnchorDay: number;
   labels: Record<string, string>;
 }
 
-export function toAgentContainerLimits(limits: CodeContainerLimits, tier: CodeTier): AgentContainerLimits {
+/** Monthly egress period resets on the service cycle day (activation
+ *  day in Asia/Ho_Chi_Minh, clamped to 28 so every month has it). */
+export function egressCycleAnchorDayFor(timestamp: number): number {
+  const day = Number(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit',
+  }).format(new Date(timestamp)));
+  return Math.min(28, Math.max(1, day || 1));
+}
+
+export function toAgentContainerLimits(
+  limits: CodeContainerLimits,
+  tier: CodeTier,
+  cycleAnchorDay = 1,
+): AgentContainerLimits {
   return {
     user: limits.user,
     readonlyRootfs: true,
@@ -280,6 +294,7 @@ export function toAgentContainerLimits(limits: CodeContainerLimits, tier: CodeTi
     nofileSoft: tier.nofileSoft,
     egressMbps: limits.egress.rateMbps,
     egressQuotaGbPerMonth: limits.egress.quotaGbPerMonth,
+    egressCycleAnchorDay: Math.min(28, Math.max(1, Math.floor(cycleAnchorDay) || 1)),
     labels: { ...limits.labels },
   };
 }
