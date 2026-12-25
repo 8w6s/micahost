@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -79,7 +80,7 @@ beforeAll(() => {
   });
   insertProduct('bh3-game-4g', '4 GB', 100_000);
   insertProduct('bh3-game-2g', '2 GB', 60_000);
-});
+}, 60_000); // seeds full game+code catalogs; slow under CPU load
 
 afterAll(() => {
   accounts.closeDatabase();

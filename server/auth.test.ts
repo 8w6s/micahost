@@ -1,15 +1,23 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import { createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'micahost-auth-'));
-const listener = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
-const port = String(listener.port);
-listener.stop();
-listener.stop(true);
-const origin = `http://127.0.0.1:${port}`;
+// Port is probed-then-released, so another process can win the race before
+// Astro binds; startServer() retries on a fresh port with --strictPort
+// (without it Astro silently picks a different port and the readiness poll
+// would hit whoever took ours). origin/port are therefore mutable.
+function freePort() {
+  const listener = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const probed = String(listener.port);
+  listener.stop(true);
+  return probed;
+}
+let port = freePort();
+let origin = `http://127.0.0.1:${port}`;
 const publicOrigin = 'https://micahost.example.test';
 // VPS and infrastructure are hidden by default (MICAHOST_ENABLE_VPS /
 // MICAHOST_ENABLE_INFRA); this E2E server opts in so the legacy VPS/IPAM/
@@ -37,7 +45,7 @@ const ambientEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) =>
     !EXTERNAL_ENV_KEYS.has(key) && !EXTERNAL_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))),
 );
-const env = { ...ambientEnv, HOST: '127.0.0.1', PORT: port, MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1' };
+const env = { ...ambientEnv, HOST: '127.0.0.1', MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1' };
 const password = 'test-only-pw-12345';
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let closeDatabase: typeof import('./accounts').closeDatabase | undefined;
@@ -53,23 +61,83 @@ beforeAll(async () => {
   savePaymentSettings({ bank_name: 'Example Bank', bank_bin: '', account_number: '12345678', account_name: 'Example Account', note: '' });
   saveCatalogProduct({ id: 'vps-starter', kind: 'vps', name: 'VPS Starter', cpu: '2 vCPU', ram: '4 GB', disk: '40 GB', useCase: 'Test VPS package', price: 1200, enabled: true, selectedLocations: [checkoutLocation] });
   const seeded = Bun.spawnSync([process.execPath, 'server/create-admin.ts', 'admin@example.test'], {
-    env: { ...env, MICAHOST_ADMIN_PASSWORD: password }, stdout: 'ignore', stderr: 'inherit',
+    env: { ...env, PORT: port, MICAHOST_ADMIN_PASSWORD: password }, stdout: 'ignore', stderr: 'inherit',
   });
   expect(seeded.exitCode).toBe(0);
-  server = Bun.spawn([process.execPath, '--bun', 'astro', 'dev', '--host', '127.0.0.1', '--port', port], { env, stdout: 'inherit', stderr: 'inherit' });
-  for (let i = 0; i < 400; i++) {
-    try { if ((await get('/login/')).ok) return; } catch {}
-    await Bun.sleep(50);
+  await startServer();
+}, 120_000); // Astro dev boot + first-route compile; very slow under CPU load
+
+// Keep only the tail of Astro's output: enough to diagnose a failed boot
+// without flooding the test log with per-request JSON lines. Draining also
+// prevents the child blocking on a full pipe.
+let serverOutput = '';
+function drain(stream: ReadableStream<Uint8Array> | undefined) {
+  if (!stream) return;
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of stream) {
+      serverOutput = (serverOutput + decoder.decode(chunk, { stream: true })).slice(-8192);
+    }
+  })().catch(() => {});
+}
+
+async function stopServer() {
+  if (!server) return;
+  const proc = server;
+  server = undefined;
+  proc.kill();
+  const exited = await Promise.race([
+    proc.exited.then(() => true),
+    Bun.sleep(10_000).then(() => false),
+  ]);
+  if (!exited) {
+    proc.kill(9);
+    await Promise.race([proc.exited, Bun.sleep(5_000)]);
   }
-  throw new Error('Máy chủ test chưa sẵn sàng');
-}, 25000);
+}
+
+async function startServer() {
+  let lastError = '';
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) {
+      port = freePort();
+      origin = `http://127.0.0.1:${port}`;
+    }
+    serverOutput = '';
+    server = Bun.spawn(
+      [process.execPath, '--bun', 'astro', 'dev', '--host', '127.0.0.1', '--port', port, '--strictPort'],
+      { env: { ...env, PORT: port }, stdout: 'pipe', stderr: 'pipe' },
+    );
+    drain(server.stdout as ReadableStream<Uint8Array>);
+    drain(server.stderr as ReadableStream<Uint8Array>);
+    let exitCode: number | null = null;
+    void server.exited.then((code) => { exitCode = code; });
+    // Deadline-based poll; each probe is time-boxed so a half-open server
+    // (accepts the socket, never replies) cannot stall the hook.
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline && exitCode === null) {
+      try {
+        const res = await fetch(`${origin}/login/`, { redirect: 'manual', signal: AbortSignal.timeout(3_000) });
+        if (res.ok) return;
+      } catch {}
+      await Bun.sleep(100);
+    }
+    lastError = exitCode !== null
+      ? `astro exited with code ${exitCode} on attempt ${attempt}`
+      : `astro not ready within 60s on attempt ${attempt}`;
+    await stopServer();
+    // A live-but-unready server is a real failure, not a port race: only
+    // retry when the process died (e.g. lost the probed port).
+    if (exitCode === null) break;
+  }
+  throw new Error(`Máy chủ test chưa sẵn sàng: ${lastError}\n--- astro output (tail) ---\n${serverOutput}`);
+}
 
 afterAll(async () => {
-  server?.kill();
-  await server?.exited;
+  await stopServer();
   closeDatabase?.();
   rmSync(dir, { recursive: true, force: true });
-});
+}, 30_000);
 
 function get(path: string, cookie = '') {
   return fetch(origin + path, { redirect: 'manual', headers: { cookie } });
