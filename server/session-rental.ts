@@ -65,6 +65,9 @@ export const SESSION_WARN_BEFORE_MS = 15 * 60 * 1000;
 /* Hết buổi vẫn gia hạn/đánh thức được trong 24h (world + container giữ nguyên). */
 export const SESSION_WAKE_GRACE_MS = 24 * 60 * 60 * 1000;
 export const SESSION_MAX_ACTIVE_BUNDLES = 10;
+/* H6: session clock pauses until provisioning succeeds; if the service is
+   not provisioned within this window every share is auto-refunded. */
+export const SESSION_PROVISION_WINDOW_MS = 30 * 60 * 1000;
 export const SESSION_MIN_PRICE_VND = 20_000;
 /* Giá buổi prototype: giá tháng chia cho 240 giờ chơi/tháng (8h/ngày),
    làm tròn lên nghìn đồng, tối thiểu 20.000 ₫/buổi để phần chia mỗi người
@@ -102,6 +105,8 @@ export interface RentalSession {
   warned_15m_at: number | null;
   power_synced_at: number | null;
   power_attempts: number;
+  provisioned_at: number | null;
+  provision_deadline_at: number | null;
 }
 
 export type SessionBundleStatus = 'active' | 'exhausted' | 'expired' | 'refunded';
@@ -366,6 +371,8 @@ export function ensureSessionRentalTables() {
   addColumn('warned_15m_at', 'warned_15m_at INTEGER');
   addColumn('power_synced_at', 'power_synced_at INTEGER');
   addColumn('power_attempts', 'power_attempts INTEGER NOT NULL DEFAULT 0');
+  addColumn('provisioned_at', 'provisioned_at INTEGER');
+  addColumn('provision_deadline_at', 'provision_deadline_at INTEGER');
   tablesReadyFor = db;
 }
 
@@ -539,11 +546,11 @@ function activateSession(db: ReturnType<typeof database>, session: RentalSession
     .run(orderId, session.host_account_id, session.product_id,
       `${session.product_name} · Buổi ${session.duration_hours}h`,
       product?.kind ?? 'hosting', session.location || 'Buổi chơi', session.cpu, session.ram, session.disk,
-      session.monthly_price, session.total_amount, now, now);
+      session.monthly_price, paidAmount, now, now);
   db.query(`INSERT INTO invoices
     (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, paid_at, period_start, period_end)
-    VALUES (?, ?, ?, ?, ?, 'paid', 'service', 1, ?, ?, ?, ?)`)
-    .run(invoiceId, orderId, session.host_account_id, number, session.total_amount, startsAt, now, startsAt, endsAt);
+    VALUES (?, ?, ?, ?, ?, 'paid', 'session', 1, ?, ?, ?, ?)`)
+    .run(invoiceId, orderId, session.host_account_id, number, paidAmount, startsAt, now, startsAt, endsAt);
   db.query(`INSERT INTO services
     (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, display_name, created_at, expires_at)
     VALUES (?, ?, ?, ?, ?, 'game', ?, ?, ?, ?, 'pending', ?, ?, ?)`)
@@ -556,9 +563,10 @@ function activateSession(db: ReturnType<typeof database>, session: RentalSession
     .run(serviceId, session.host_account_id,
       `Buổi chơi chia tiền ${session.invite_code}: chủ buổi đã trả, server bật với ${paidAmount}/${session.total_amount} ₫ đã gom`, now);
   db.query(`UPDATE rental_sessions
-    SET status = 'active', service_id = ?, order_id = ?, starts_at = ?, ends_at = ?, updated_at = ?
+    SET status = 'active', service_id = ?, order_id = ?, starts_at = ?, ends_at = ?,
+        provisioned_at = NULL, provision_deadline_at = ?, updated_at = ?
     WHERE id = ?`)
-    .run(serviceId, orderId, startsAt, endsAt, now, session.id);
+    .run(serviceId, orderId, startsAt, endsAt, now + SESSION_PROVISION_WINDOW_MS, now, session.id);
   return serviceId;
 }
 
@@ -592,16 +600,92 @@ function afterSharePayment(
         warned_15m_at = CASE WHEN ? = 1 THEN NULL ELSE warned_15m_at END WHERE id = ?`)
         .run(newEndsAt, now, clearWarn ? 1 : 0, fresh.id);
       db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(newEndsAt, fresh.service_id);
+      if (fresh.order_id) db.query('UPDATE orders SET amount = amount + ? WHERE id = ?').run(amountJustPaid, fresh.order_id);
     }
   }
   return null;
 }
 
+/**
+ * H6: reconcile a session whose provisioning just finished (or was done
+ * manually by an admin). Success shifts the whole clock by the provision
+ * delay so paid play time is never burned while pending; failure refunds
+ * every share (and restores a bundle credit) instead of stranding money.
+ */
+export function settleSessionProvisioning(serviceId: string, now = Date.now()): 'provisioned' | 'refunded' | 'pending' | 'none' {
+  ensureSessionRentalTables();
+  const db = database();
+  const run = db.transaction((): 'provisioned' | 'refunded' | 'pending' | 'none' => {
+    const session = db.query<RentalSession, [string]>(
+      'SELECT * FROM rental_sessions WHERE service_id = ?',
+    ).get(serviceId);
+    if (!session || session.status !== 'active' || session.provisioned_at) return 'none';
+    const svc = db.query<{ status: string }, [string]>(
+      'SELECT status FROM services WHERE id = ?',
+    ).get(serviceId);
+    if (!svc) return 'none';
+    if (svc.status === 'active') {
+      const delay = Math.max(0, now - (session.starts_at ?? now));
+      if (delay > 0 && session.ends_at) {
+        const newEndsAt = session.ends_at + delay;
+        db.query('UPDATE rental_sessions SET starts_at = ?, ends_at = ?, provisioned_at = ?, updated_at = ? WHERE id = ?')
+          .run(now, newEndsAt, now, now, session.id);
+        db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(newEndsAt, serviceId);
+      } else {
+        db.query('UPDATE rental_sessions SET provisioned_at = ?, updated_at = ? WHERE id = ?')
+          .run(now, now, session.id);
+      }
+      return 'provisioned';
+    }
+    if (svc.status === 'failed' || svc.status === 'terminated') {
+      refundUnprovisionedSession(db, session, now, 'cấp phát thất bại');
+      return 'refunded';
+    }
+    return 'pending';
+  });
+  return run.immediate();
+}
+
+function refundUnprovisionedSession(
+  db: ReturnType<typeof database>,
+  session: RentalSession,
+  now: number,
+  reason: string,
+) {
+  if (session.bundle_id) {
+    // Give the bundle credit back: the session never ran.
+    db.query(`UPDATE session_bundles
+      SET sessions_used = MAX(0, sessions_used - 1),
+          status = CASE WHEN status = 'exhausted' AND expires_at > ? THEN 'active' ELSE status END,
+          updated_at = ?
+      WHERE id = ?`).run(now, now, session.bundle_id);
+    // Bundle host member "paid" with a credit, not wallet money: refunding
+    // it to the wallet would mint money. Mark refunded without credit.
+    db.query(`UPDATE rental_session_members SET status = 'refunded'
+      WHERE session_id = ? AND is_host = 1 AND status = 'paid'`).run(session.id);
+  }
+  refundAndClose(db, session, 'cancelled', now);
+  if (session.service_id) {
+    db.query(`UPDATE services SET status = 'suspended',
+      status_note = 'Buổi chơi đã hoàn tiền do không cấp phát được'
+      WHERE id = ? AND status IN ('pending', 'provisioning', 'active', 'failed')`)
+      .run(session.service_id);
+    try {
+      db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
+        VALUES (?, NULL, 'status', 'pending', 'suspended', ?, ?)`)
+        .run(session.service_id, `Buổi chơi hoàn tiền toàn bộ: ${reason}, đồng hồ chơi chưa từng chạy`, now);
+    } catch { /* best-effort */ }
+  }
+}
+
 function provisionInBackground(serviceId: string | null, hostAccountId: number) {
   if (!serviceId) return;
-  /* Không có cấu hình cấp phát/node: service giữ pending (admin xử lý tay),
-     buổi vẫn tính giờ — prototype degrade gracefully thay vì chặn kích hoạt. */
-  void autoProvisionService(serviceId, hostAccountId, false).catch(() => undefined);
+  void (async () => {
+    try {
+      await autoProvisionService(serviceId, hostAccountId, false);
+    } catch { /* settle below reads the resulting service status */ }
+    try { settleSessionProvisioning(serviceId); } catch { /* sweep retries */ }
+  })();
 }
 
 export interface SessionProductOption {
@@ -1102,7 +1186,7 @@ export function extendRentalSession(
     const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, paid_at, period_start, period_end)
-      VALUES (?, ?, ?, ?, ?, 'paid', 'service', 1, ?, ?, ?, ?)`)
+      VALUES (?, ?, ?, ?, ?, 'paid', 'session', 1, ?, ?, ?, ?)`)
       .run(invoiceId, session.order_id, accountId, number, price, now, now,
         applied.woke ? now : session.ends_at, applied.endsAt);
     return { price, endsAt: applied.endsAt, woke: applied.woke, serviceId: applied.serviceId };
@@ -1243,8 +1327,30 @@ export function sweepRentalSessions(now = Date.now()): {
     });
     if (run.immediate()) expired += 1;
   }
+  /* H6: clock is paused while unprovisioned. Settle manual provisions
+     (shift clock), refund sessions past the provision deadline, and never
+     "end" a session that never got a server. */
+  const unprovisioned = db.query<RentalSession & { service_status: string | null }, []>(`
+    SELECT s.*, sv.status AS service_status FROM rental_sessions s
+    LEFT JOIN services sv ON sv.id = s.service_id
+    WHERE s.status = 'active' AND s.provisioned_at IS NULL AND s.service_id IS NOT NULL
+  `).all();
+  for (const session of unprovisioned) {
+    if (session.service_status === 'active' || session.service_status === 'failed'
+      || session.service_status === 'terminated') {
+      try { settleSessionProvisioning(session.service_id!, now); } catch { /* retry next sweep */ }
+    } else if (session.provision_deadline_at && session.provision_deadline_at <= now) {
+      const run = db.transaction(() => {
+        const fresh = getSessionRow(db, session.id);
+        if (!fresh || fresh.status !== 'active' || fresh.provisioned_at) return false;
+        refundUnprovisionedSession(db, fresh, now, 'quá 30 phút chưa cấp phát được server');
+        return true;
+      });
+      run.immediate();
+    }
+  }
   const finished = db.query<RentalSession, [number]>(
-    "SELECT * FROM rental_sessions WHERE status = 'active' AND ends_at IS NOT NULL AND ends_at <= ?",
+    "SELECT * FROM rental_sessions WHERE status = 'active' AND provisioned_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at <= ?",
   ).all(now);
   let ended = 0;
   for (const session of finished) {
