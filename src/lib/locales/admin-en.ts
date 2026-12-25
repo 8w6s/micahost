@@ -1667,5 +1667,7 @@ export const adminEn = {
     fullAdminOnly: 'Only the full admin can resolve cards or change gateway settings.',
     rate: 'Wallet credit rate: {rate}% of face value (edit in Coupons & pricing).',
     actual: 'actual',
+    overrideRequired: 'Credit amount ₫ (required — actual face unknown)',
+    defaultCredit: 'default',
   },
 } as const;

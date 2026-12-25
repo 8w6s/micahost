@@ -15,6 +15,7 @@ import { createLogger, enterRequestId, resolveRequestId } from './logger';
 import { metricsTokenMatches, normalizeRoute, recordHttpRequest, recordSchedulerRun } from './metrics';
 import { renderMetrics } from './observability';
 import { startAgentHealthScheduler } from './agent-health';
+import { startCardTopupScheduler } from './card-topup';
 
 const log = createLogger({ component: 'api' });
 
@@ -358,6 +359,7 @@ startSleepScheduler();
 startCodeAbuseScheduler();
 startBackupScheduler();
 startAgentHealthScheduler();
+startCardTopupScheduler();
 /* Wake-on-join proxy: opt-in qua MICAHOST_WAKE_PROXY_PORT (chạy trên node). */
 startWakeProxyFromEnv();
 
