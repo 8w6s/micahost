@@ -286,6 +286,14 @@ export function buildAgentEggProvision(input: {
       ...fullEgg,
       dockerImages,
       startup: input.startupOverride?.trim() ? input.startupOverride : fullEgg.startup,
+      // 'required' is enforced by the shop code-env layer, not at first
+      // provision: a bot service is created before the customer pastes
+      // its token, and the agent rejecting the create would strand it in
+      // provisioning_failed. Defaults/rules otherwise pass through.
+      variables: fullEgg.variables.map((variable) => ({
+        ...variable,
+        rules: variable.rules.split('|').filter((rule) => rule !== 'required').join('|'),
+      })),
     } as unknown as Record<string, unknown>,
     env,
     ports,

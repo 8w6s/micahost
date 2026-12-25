@@ -644,7 +644,7 @@ function withProxmoxCreateLock<T>(key: string, fn: () => Promise<T>): Promise<T>
 }
 
 function noteProxmoxCreate(key: string): void {
-  noteProxmoxCreate(key);
+  lastProxmoxCreateAt.set(key, Date.now());
   // L6: cooldown entries older than the maximum cooldown are pruned.
   if (lastProxmoxCreateAt.size > 1000) {
     const cutoff = Date.now() - 86_400_000;

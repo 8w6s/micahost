@@ -30,7 +30,7 @@ accounts.database();
 
 const originalFetch = globalThis.fetch;
 let snapshots: Array<{ name: string; snaptime: number }> = [];
-let backups: Array<{ volid: string; ctime: number }> = [];
+let backups: Array<{ volid: string; ctime: number; notes?: string }> = [];
 const calls: Array<{ method: string; path: string; body: string }> = [];
 
 beforeAll(() => {
@@ -55,6 +55,11 @@ beforeAll(() => {
       ]);
     }
     if (url.pathname.includes('/storage/local/content') && method === 'GET') return json(backups);
+    if (url.pathname.includes('/storage/local/content/') && method === 'DELETE') {
+      const volid = decodeURIComponent(url.pathname.split('/storage/local/content/')[1]);
+      backups = backups.filter((backup) => backup.volid !== volid);
+      return json(null);
+    }
     if (url.pathname.endsWith('/vzdump') && method === 'POST') {
       return json('UPID:pve1:00000003:00000003:00000003:vzdump:101:micahost@pve:');
     }
@@ -100,8 +105,10 @@ test('backup cap, storage restriction, and scheduled retention', async () => {
   process.env.MICAHOST_PROXMOX_MAX_BACKUPS = '2';
   process.env.MICAHOST_PROXMOX_BACKUP_COOLDOWN_MS = '0';
   backups = [
-    { volid: 'local:backup/vzdump-qemu-103-2026_12_20.vma.zst', ctime: 100 },
-    { volid: 'local:backup/vzdump-qemu-103-2026_12_21.vma.zst', ctime: 200 },
+    // M7: only marker-noted scheduled backups may be pruned; the manual
+    // one (newer here) must survive scheduled retention.
+    { volid: 'local:backup/vzdump-qemu-103-2026_12_20.vma.zst', ctime: 100, notes: 'micahost-auto-abcdef123456' },
+    { volid: 'local:backup/vzdump-qemu-103-2026_12_21.vma.zst', ctime: 200, notes: 'manual cua khach' },
   ];
   await expect(proxmox.createProxmoxBackup('pve1', 103, 'local'))
     .rejects.toThrow(/giới hạn 2 bản sao lưu/);
@@ -109,9 +116,14 @@ test('backup cap, storage restriction, and scheduled retention', async () => {
     .rejects.toThrow(/Storage sao lưu không hợp lệ/);
 
   const task = await proxmox.createProxmoxBackup(
-    'pve1', 103, undefined, 'micahost-test', { pruneOldest: true },
+    'pve1', 103, undefined, 'micahost-auto-abcdef123456', { pruneOldest: true },
   );
   expect(task.taskId).toStartWith('UPID:');
+  // Oldest scheduled backup pruned explicitly; manual backup untouched;
+  // native prune-backups (which deleted manual backups too) is gone.
+  expect(backups.map((backup) => backup.volid))
+    .toEqual(['local:backup/vzdump-qemu-103-2026_12_21.vma.zst']);
   const vzdump = calls.filter((c) => c.path.endsWith('/vzdump')).at(-1);
-  expect(decodeURIComponent(vzdump?.body ?? '')).toContain('prune-backups=keep-last=2');
+  expect(decodeURIComponent(vzdump?.body ?? '')).not.toContain('prune-backups');
+  expect(decodeURIComponent(vzdump?.body ?? '')).toContain('notes-template=micahost-auto-abcdef123456');
 });

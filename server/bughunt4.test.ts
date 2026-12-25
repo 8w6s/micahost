@@ -180,6 +180,19 @@ test('H3: full egg passes install/variables/denylist/stop and publishable ports'
   });
   expect(botProvision.ports).toEqual([]);
   expect(botProvision.env.MAIN_FILE).toBe('index.js');
+  // First provision happens before the customer pastes a token: the
+  // agent must accept the create with an empty required secret.
+  const tokenless = buildAgentEggProvision({
+    fullEgg: bot,
+    fallback: { id: 'x', name: 'x', image: 'node:22', startup: '' },
+    image: Object.values(bot.dockerImages)[0],
+    env: {},
+    allowInbound: false,
+  });
+  expect(() => agent.normalizeCreateInput({
+    egg: tokenless.egg, name: 'bot-1', env: tokenless.env,
+    resources: { cpu: 100, ramMb: 512, diskMb: 1024 }, ports: [],
+  })).not.toThrow();
   expect(String(botProvision.egg.installScript).length).toBeGreaterThan(0);
 
   // *_PORT env override remaps the published port.
