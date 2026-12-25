@@ -294,7 +294,7 @@ test('L7: card provider env URL must be https; fetch refuses redirects, caps bod
 
   const huge = new card.HttpCardProvider(
     { kind: 'http', baseUrl: 'https://gw.example.test', partnerId: 'p', apiKey: 'k', callbackSecret: '' },
-    (async () => new Response('x'.repeat(200_000))) as typeof fetch,
+    (async () => new Response('x'.repeat(200_000))) as unknown as typeof fetch,
   );
   await expect(huge.check({ requestId: 'r1', providerRef: '' })).rejects.toThrow();
 });
