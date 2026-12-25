@@ -71,6 +71,13 @@ export {
   type OvhSubsidiary,
 };
 import { plans } from '../src/data/plans';
+import {
+  PROMO_COUPON_CODE_MINI,
+  PROMO_COUPON_FIRST_MONTH,
+  getPricingConfig,
+  topupBonusVnd,
+} from './pricing';
+export * from './pricing';
 import { gameDraftProducts } from './games-catalog';
 import {
   buildCodeContainerLimits,
@@ -125,6 +132,9 @@ export interface ProductProvisionConfig {
   diskFeeMonthlyVnd?: number;
   hourlyPriceVnd?: number;
   meteringMinutes?: 1 | 15;
+  /* Session pricing overrides (mặc định theo RAM, server/pricing.ts). */
+  session3hPriceVnd?: number;
+  sessionExtendHourlyVnd?: number;
 }
 
 export interface CatalogProduct {
@@ -542,13 +552,40 @@ export function seedCatalog() {
   seedGameDraftProducts();
   /* Code/tool draft products (egg x tier, disabled until admin publishes). */
   seedCodeCatalogDrafts(db);
+  seedPromoCoupons(db);
   seeded = true;
 }
 
 /**
- * Seed sản phẩm game dạng nháp (is_template=1, enabled=0, chưa giá, chưa
- * location) theo preset của từng Mica Egg. INSERT OR IGNORE: chạy lại
- * không ghi đè giá/trạng thái admin đã duyệt. Trả về số dòng đã xét.
+ * Coupon promo theo nghiên cứu giá (mục 5): tháng đầu game -25% trong
+ * quota slot tháng, Code Mini tháng đầu còn 9.000 ₫. INSERT OR IGNORE:
+ * admin tắt/sửa mã thì seed không bật lại. Guard một-lần/tài khoản nằm ở
+ * evaluateCoupon (server/shop/coupons-audit.ts).
+ */
+export function seedPromoCoupons(db = database()) {
+  const cfg = getPricingConfig();
+  const insert = db.query(`INSERT OR IGNORE INTO coupons
+    (code, description, discount_type, discount_value, max_discount, min_amount, applies_to, max_uses, used_count, expires_at, enabled, created_at)
+    VALUES (?, ?, ?, ?, 0, 0, ?, 0, 0, NULL, 1, ?)`);
+  insert.run(
+    PROMO_COUPON_FIRST_MONTH,
+    `Tháng đầu gói game giảm ${cfg.promo.firstMonthDiscountPercent}% (một lần/tài khoản, trong quota slot tháng; gia hạn giá đầy đủ)`,
+    'percent', cfg.promo.firstMonthDiscountPercent, 'game', Date.now(),
+  );
+  insert.run(
+    PROMO_COUPON_CODE_MINI,
+    `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
+    'fixed', Math.max(1, 19_000 - cfg.promo.codeMiniFirstMonthVnd), 'all', Date.now(),
+  );
+}
+
+/**
+ * Seed sản phẩm game dạng nháp (is_template=1, enabled=0, chưa location)
+ * theo preset của từng Mica Egg, kèm giá tháng premium GỢI Ý theo RAM
+ * (pricing-2026-12-26 mục 4.1; preset 32GB giá NULL = không xuất bản
+ * tháng). INSERT OR IGNORE + chỉ điền giá khi monthly_price còn NULL và
+ * draft vẫn chưa mở bán: không bao giờ ghi đè giá/trạng thái admin đã đặt.
+ * Trả về số dòng đã xét.
  */
 export function seedGameDraftProducts() {
   const db = database();
@@ -556,12 +593,20 @@ export function seedGameDraftProducts() {
     INSERT OR IGNORE INTO catalog_products
       (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations,
        ptero_databases, ptero_allocations, ptero_backups, enabled, is_template, provision_config, updated_at)
-    VALUES (?, 'hosting', 'game', ?, ?, ?, ?, ?, NULL, '[]', ?, ?, 3, 0, 1, ?, ?)
+    VALUES (?, 'hosting', 'game', ?, ?, ?, ?, ?, ?, '[]', ?, ?, 3, 0, 1, ?, ?)
+  `);
+  const fillSuggested = db.query(`
+    UPDATE catalog_products SET monthly_price = ?
+    WHERE id = ? AND monthly_price IS NULL AND enabled = 0 AND is_template = 1
   `);
   const drafts = gameDraftProducts();
   for (const draft of drafts) {
     insert.run(draft.id, draft.name, draft.cpu, draft.ram, draft.disk, draft.useCase,
+      draft.suggestedMonthlyPriceVnd,
       draft.databases, draft.allocations, JSON.stringify(draft.provisionConfig), Date.now());
+    if (draft.suggestedMonthlyPriceVnd) {
+      fillSuggested.run(draft.suggestedMonthlyPriceVnd, draft.id);
+    }
   }
   return drafts.length;
 }
@@ -612,6 +657,10 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   const hourlyPrice = posInt(src.hourlyPriceVnd);
   if (hourlyPrice && hourlyPrice <= 100_000_000) out.hourlyPriceVnd = hourlyPrice;
   if (src.meteringMinutes === 1 || src.meteringMinutes === 15) out.meteringMinutes = src.meteringMinutes;
+  const session3h = posInt(src.session3hPriceVnd);
+  if (session3h && session3h <= 100_000_000) out.session3hPriceVnd = session3h;
+  const sessionExtend = posInt(src.sessionExtendHourlyVnd);
+  if (sessionExtend && sessionExtend <= 100_000_000) out.sessionExtendHourlyVnd = sessionExtend;
 
   const codeEggId = str(src.codeEggId, 64);
   if (codeEggId && /^[a-z0-9-]{2,64}$/.test(codeEggId)) out.codeEggId = codeEggId;
@@ -1489,7 +1538,12 @@ export async function applyServiceCoreResources(
 
 export function applyInvoicePaidTransition(
   db: ReturnType<typeof database>,
-  input: { invoiceId: string; orderId: string; actorId: number | null; now: number; sourceLabel?: string },
+  input: {
+    invoiceId: string; orderId: string; actorId: number | null; now: number;
+    sourceLabel?: string;
+    /** 'vietqr' = SePay/chuyển khoản ngân hàng (được tặng bonus nạp ví). */
+    paymentChannel?: 'vietqr' | 'other';
+  },
 ) {
   const { invoiceId, orderId, actorId, now, sourceLabel = 'Đã xác nhận thanh toán; dịch vụ chờ cấp phát' } = input;
   db.query("UPDATE invoices SET status = 'paid', paid_at = ? WHERE id = ?").run(now, invoiceId);
@@ -1520,13 +1574,29 @@ export function applyInvoicePaidTransition(
     const currentBal = db.query<{ balance: number }, [number]>(
       'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
     ).get(order.account_id)?.balance ?? 0;
-    const nextBalance = currentBal + invoiceMeta.amount;
-    db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(nextBalance, order.account_id);
+    /* Bonus nạp VietQR (+2% từ 100k mặc định, pricing mục 5): chỉ hoá đơn
+       nạp ví thật qua kênh ngân hàng — không áp phần chia buổi chơi
+       (invoice topup của session), crypto/PayPal hay thẻ cào sau này. */
+    const isWalletTopup = order.product_id === walletTopupProductId || order.panel_type === 'wallet';
+    const bonus = isWalletTopup && input.paymentChannel === 'vietqr'
+      ? topupBonusVnd(invoiceMeta.amount, 'vietqr')
+      : 0;
+    let nextBalance = currentBal + invoiceMeta.amount;
+    db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(nextBalance + bonus, order.account_id);
     db.query(`INSERT INTO wallet_transactions
       (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
       VALUES (?, ?, 'topup', ?, ?, 'invoice', ?, ?, ?)`)
       .run(randomUUID(), order.account_id, invoiceMeta.amount, nextBalance, invoiceId, `Nạp ví qua hóa đơn ${invoiceMeta.number}`, now);
-    return { serviceId: undefined as string | undefined, isRenewal: false, isUpgrade: false, isTopup: true, isSessionShare: false, creditedAmount: invoiceMeta.amount };
+    if (bonus > 0) {
+      nextBalance += bonus;
+      const cfg = getPricingConfig();
+      db.query(`INSERT INTO wallet_transactions
+        (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+        VALUES (?, ?, 'topup', ?, ?, 'invoice', ?, ?, ?)`)
+        .run(randomUUID(), order.account_id, bonus, nextBalance, invoiceId,
+          `Tặng thêm ${cfg.topupBonusBps / 100}% nạp ví VietQR từ ${new Intl.NumberFormat('vi-VN').format(cfg.topupBonusMinVnd)} ₫ (hóa đơn ${invoiceMeta.number})`, now);
+    }
+    return { serviceId: undefined as string | undefined, isRenewal: false, isUpgrade: false, isTopup: true, isSessionShare: false, creditedAmount: invoiceMeta.amount + bonus, bonusAmount: bonus };
   }
 
   db.query("UPDATE orders SET status = 'paid' WHERE id = ? AND status = 'pending_payment'").run(orderId);
@@ -1655,8 +1725,8 @@ export function reviewPayment(
   if (!approve && (reviewNote.length < 4 || reviewNote.length > 240 || /[<>\r\n]/.test(reviewNote))) throw new Error('invalid review note');
   const db = database();
   const run = db.transaction(() => {
-    const payment = db.query<{ id: string; account_id: number; order_id: string; amount: number; number: string; status: string; reference: string; product_id: string; product_name: string }, [string]>(`
-      SELECT p.id, p.account_id, i.order_id, i.amount, i.number, p.status, p.reference, o.product_id, o.product_name
+    const payment = db.query<{ id: string; account_id: number; order_id: string; amount: number; number: string; status: string; reference: string; method: string; product_id: string; product_name: string }, [string]>(`
+      SELECT p.id, p.account_id, i.order_id, i.amount, i.number, p.status, p.reference, p.method, o.product_id, o.product_name
       FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN orders o ON o.id = i.order_id
       WHERE p.invoice_id = ? ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
     `).get(invoiceId);
@@ -1687,7 +1757,10 @@ export function reviewPayment(
     }
     const invoice = db.query<{ status: string }, [string]>('SELECT status FROM invoices WHERE id = ?').get(invoiceId);
     if (!invoice || invoice.status !== 'unpaid') throw new Error('invoice already settled');
-    const transition = applyInvoicePaidTransition(db, { invoiceId, orderId: payment.order_id, actorId: adminId, now });
+    const transition = applyInvoicePaidTransition(db, {
+      invoiceId, orderId: payment.order_id, actorId: adminId, now,
+      paymentChannel: ['bank_transfer', 'bank', 'sepay', 'vietqr'].includes(payment.method) ? 'vietqr' : 'other',
+    });
     if (partialPaidAmount > 0 && options.partialDisposition) {
       if (options.partialDisposition === 'credited_wallet') {
         creditWalletAmount(
@@ -1982,6 +2055,7 @@ export function settleInvoiceAutomatically(input: {
       actorId: null,
       now,
       sourceLabel: `Tự động xác nhận qua ${providerLabel}; dịch vụ chờ cấp phát`,
+      paymentChannel: input.provider === 'sepay' ? 'vietqr' : 'other',
     });
     return { settled: true, accountId: invoice.account_id, invoiceNumber: invoice.number, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, isSessionShare: transition.isSessionShare, creditedAmount: transition.creditedAmount, overpaidAmount };
   });

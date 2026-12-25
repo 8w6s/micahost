@@ -8,8 +8,8 @@ const en = lang === 'en';
 
 const sections: LegalSection[] = en ? [
   {
-    title: '1. Eligible Refund Cases (Within 7 Days)',
-    paragraphs: ['Customers are eligible for a full refund or wallet credit within 7 days of purchase if the issue originates from Micahost:'],
+    title: '1. First-order 72-hour refund + service faults (7 days)',
+    paragraphs: ['First order: full refund to the Micahost Wallet within 72 hours of payment, no questions asked (played sessions and partially used session bundles are refunded only for the unused part at the per-session price paid). After that, customers are eligible for a full refund or wallet credit within 7 days of purchase if the issue originates from Micahost:'],
     bullets: [
       'Service cannot be provisioned or delivered within the promised window.',
       'Delivered specifications do not match the ordered plan and cannot be resolved.',
@@ -26,8 +26,8 @@ const sections: LegalSection[] = en ? [
   },
 ] : [
   {
-    title: '1. Trường hợp được hoàn tiền (trong vòng 7 ngày)',
-    paragraphs: ['Khách hàng được hoàn tiền 100% về Ví Micahost hoặc tài khoản ngân hàng trong vòng 7 ngày kể từ khi thanh toán nếu lỗi thuộc về hệ thống:'],
+    title: '1. Hoàn tiền 72 giờ đơn đầu + lỗi hệ thống (7 ngày)',
+    paragraphs: ['Đơn đầu tiên: hoàn 100% về Ví Micahost trong vòng 72 giờ kể từ khi thanh toán, không cần lý do (buổi đã chơi không hoàn; gói buổi đã dùng một phần chỉ hoàn phần chưa dùng theo giá/buổi đã trả). Sau mốc đó, khách hàng được hoàn tiền 100% về Ví Micahost hoặc tài khoản ngân hàng trong vòng 7 ngày kể từ khi thanh toán nếu lỗi thuộc về hệ thống:'],
     bullets: [
       'Không thể khởi tạo hoặc bàn giao máy chủ đúng thời gian cam kết.',
       'Cấu hình bàn giao sai lệch so với gói đã đặt và không khắc phục được.',
@@ -46,10 +46,10 @@ const sections: LegalSection[] = en ? [
 ---
 <LegalPage
   title={en ? 'Refund Policy — Micahost' : 'Chính sách hoàn tiền — Micahost'}
-  description={en ? 'Micahost 7-day refund policy for service faults and duplicate transfers.' : 'Chính sách hoàn tiền trong 7 ngày đối với lỗi hệ thống hoặc chuyển khoản dư tại Micahost.'}
+  description={en ? 'Micahost 72-hour first-order refund and 7-day service-fault refund policy.' : 'Hoàn tiền 72 giờ cho đơn đầu và 7 ngày đối với lỗi hệ thống tại Micahost.'}
   eyebrow={en ? 'Billing Policy' : 'Thanh toán & Hoàn tiền'}
   heading={en ? 'Refund Policy' : 'Chính sách hoàn tiền'}
   updated={en ? 'Last updated: December 2026' : 'Cập nhật gần nhất: Tháng 12/2026'}
-  lead={en ? 'Transparent 7-day refund protection when infrastructure or provisioning falls short.' : 'Minh bạch quyền lợi hoàn tiền trong 7 ngày khi phát sinh lỗi cấp phát hoặc sai cấu hình.'}
+  lead={en ? '72-hour no-questions refund on your first order, plus 7-day protection when infrastructure or provisioning falls short.' : 'Đơn đầu hoàn tiền trong 72 giờ không cần lý do, cộng bảo vệ 7 ngày khi phát sinh lỗi cấp phát hoặc sai cấu hình.'}
   sections={sections}
 />

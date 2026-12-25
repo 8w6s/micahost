@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { database } from './accounts';
 import { validateMicaEgg, type MicaEgg, type MicaEggVariable } from './mica-egg';
-import { blockPriceVnd, deriveHourlyPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
+import { blockPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
 
 /**
  * Code/tool hosting line ("chạy thuê code/tool có giới hạn").
@@ -37,6 +37,9 @@ export interface CodeTier {
   egressQuotaGbPerMonth: number;
   /** Draft monthly price (VND); admin publishes by enabling the product. */
   monthlyPriceVnd: number;
+  /** Pay-by-run cho cron/tool ngủ được (pricing mục 4.2): tường minh theo
+   *  tier, trần 30 ngày = giá tháng. Bot gateway 24/7 trả tháng. */
+  hourlyPriceVnd: number;
   restartMaxRetry: number;
   tmpfsMb: number;
   blurb: string;
@@ -46,19 +49,19 @@ export const CODE_TIERS: CodeTier[] = [
   {
     id: 'mini', name: 'Mini', cpuPercent: 25, ramMb: 256, diskMb: 1024,
     pidsLimit: 64, nofileSoft: 512, egressMbps: 5, egressQuotaGbPerMonth: 50,
-    monthlyPriceVnd: 19_000, restartMaxRetry: 5, tmpfsMb: 64,
+    monthlyPriceVnd: 19_000, hourlyPriceVnd: 50, restartMaxRetry: 5, tmpfsMb: 64,
     blurb: 'Bot nhỏ, tool chạy theo lịch, ít người dùng.',
   },
   {
     id: 'standard', name: 'Standard', cpuPercent: 50, ramMb: 512, diskMb: 2048,
     pidsLimit: 128, nofileSoft: 1024, egressMbps: 10, egressQuotaGbPerMonth: 100,
-    monthlyPriceVnd: 39_000, restartMaxRetry: 5, tmpfsMb: 128,
+    monthlyPriceVnd: 39_000, hourlyPriceVnd: 100, restartMaxRetry: 5, tmpfsMb: 128,
     blurb: 'Bot cộng đồng, API/webhook nhỏ, worker nền.',
   },
   {
     id: 'pro', name: 'Pro', cpuPercent: 100, ramMb: 1024, diskMb: 5120,
     pidsLimit: 256, nofileSoft: 2048, egressMbps: 25, egressQuotaGbPerMonth: 300,
-    monthlyPriceVnd: 79_000, restartMaxRetry: 10, tmpfsMb: 256,
+    monthlyPriceVnd: 69_000, hourlyPriceVnd: 200, restartMaxRetry: 10, tmpfsMb: 256,
     blurb: 'Bot lớn, nhiều guild/server, app cần CPU thật.',
   },
 ];
@@ -378,7 +381,7 @@ export const CODE_TOS_RULES_VI: Array<{ title: string; body: string }> = [
 /* ------------------------------------------------------------------ */
 
 export function codeBillingOptions(tier: CodeTier) {
-  const hourly = deriveHourlyPriceVnd(tier.monthlyPriceVnd);
+  const hourly = tier.hourlyPriceVnd;
   return {
     monthlyPriceVnd: tier.monthlyPriceVnd,
     hourlyPriceVnd: hourly,

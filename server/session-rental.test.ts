@@ -53,13 +53,27 @@ afterAll(() => {
   else process.env.MICAHOST_DB = originalDbPath;
 });
 
-test('session price derives from monthly price, rounds up to 1000, has a floor', () => {
-  expect(rental.sessionPriceVnd(240_000, 3)).toBe(20_000); // 240k*3/240 = 3000 < sàn 20.000
-  expect(rental.sessionPriceVnd(100_000, 3)).toBe(20_000); // floor
-  expect(rental.sessionPriceVnd(2_400_000, 3)).toBe(30_000); // trên sàn: 2.4tr*3/240
-  expect(() => rental.sessionPriceVnd(240_000, 0)).toThrow();
-  expect(() => rental.sessionPriceVnd(240_000, 13)).toThrow();
-  expect(() => rental.sessionPriceVnd(0, 3)).toThrow();
+test('session price by RAM tiers: 3h floor 20k, 5h = 1.5x, extend per-hour', () => {
+  expect(rental.sessionPriceVnd('4 GB', 3)).toBe(20_000); // sàn tier ≤4GB
+  expect(rental.sessionPriceVnd('2 GB', 3)).toBe(20_000);
+  expect(rental.sessionPriceVnd('6 GB', 3)).toBe(25_000);
+  expect(rental.sessionPriceVnd('8 GB', 3)).toBe(25_000);
+  expect(rental.sessionPriceVnd('12 GB', 3)).toBe(35_000);
+  expect(rental.sessionPriceVnd('16 GB', 3)).toBe(45_000);
+  expect(rental.sessionPriceVnd('4 GB', 5)).toBe(30_000); // 5h = 1,5×
+  expect(rental.sessionPriceVnd('8 GB', 5)).toBe(38_000);
+  expect(rental.sessionPriceVnd('12 GB', 5)).toBe(53_000);
+  expect(rental.sessionPriceVnd('16 GB', 5)).toBe(68_000);
+  // Override admin theo sản phẩm thắng mặc định.
+  expect(rental.sessionPriceVnd('4 GB', 3, 15_000)).toBe(15_000);
+  // Gia hạn +1h theo RAM, KHÔNG chạm sàn buổi 20.000.
+  expect(rental.sessionExtendVnd('4 GB', 1)).toBe(5_000);
+  expect(rental.sessionExtendVnd('8 GB', 2)).toBe(14_000);
+  expect(rental.sessionExtendVnd('12 GB', 1)).toBe(10_000);
+  expect(rental.sessionExtendVnd('16 GB', 1)).toBe(13_000);
+  expect(() => rental.sessionPriceVnd('4 GB', 0)).toThrow();
+  expect(() => rental.sessionPriceVnd('4 GB', 13)).toThrow();
+  expect(() => rental.sessionPriceVnd('không rõ', 3)).toThrow();
 });
 
 test('split math: friends pay floor share, host absorbs rounding remainder', () => {
@@ -83,12 +97,12 @@ test('create + join + wallet pay activates session with a real pending service',
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 3,
     title: 'Tối nay leo rank',
   });
-  expect(session.total_amount).toBe(20_000); // sàn giá buổi
+  expect(session.total_amount).toBe(30_000); // buổi 5h gói 4GB = 1,5× sàn 20.000
   expect(session.status).toBe('collecting');
   expect(session.invite_code).toHaveLength(8);
 
   const preview = rental.getInvitePreview(session.invite_code.toLowerCase(), friendId);
-  expect(preview?.friend_share).toBe(6_666);
+  expect(preview?.friend_share).toBe(10_000);
   expect(preview?.member_count).toBe(1);
 
   rental.joinRentalSession(session.invite_code, friendId);
@@ -101,8 +115,8 @@ test('create + join + wallet pay activates session with a real pending service',
   rental.payShareWithWallet(session.id, friend2Id);
   let view = rental.getRentalSessionView(session.id, hostId)!;
   expect(view.session.status).toBe('collecting');
-  expect(view.paid_total).toBe(13_332);
-  expect(view.remaining_amount).toBe(6_668);
+  expect(view.paid_total).toBe(20_000);
+  expect(view.remaining_amount).toBe(10_000);
 
   const outcome = rental.payShareWithWallet(session.id, hostId);
   expect(outcome.activatedServiceId).toBeTruthy();
@@ -112,12 +126,12 @@ test('create + join + wallet pay activates session with a real pending service',
   expect(view.session.ends_at! - view.session.starts_at!).toBe(5 * 3_600_000);
   // Chưa có node/cấu hình cấp phát -> service pending, không lỗi.
   expect(view.service_status).toBe('pending');
-  expect(balanceOf(hostId)).toBe(50_000 - 6_668);
-  expect(balanceOf(friendId)).toBe(50_000 - 6_666);
+  expect(balanceOf(hostId)).toBe(50_000 - 10_000);
+  expect(balanceOf(friendId)).toBe(50_000 - 10_000);
 
   // Trả lại không trừ tiền lần hai (idempotent kể cả khi buổi đang chạy).
   expect(rental.payShareWithWallet(session.id, friendId).alreadyPaid).toBe(true);
-  expect(balanceOf(friendId)).toBe(50_000 - 6_666);
+  expect(balanceOf(friendId)).toBe(50_000 - 10_000);
 
   // Ledger ghi đủ 3 khoản payment.
   const ledger = database().query<{ n: number }, [string]>(
@@ -149,9 +163,9 @@ test('VietQR share: exact-amount topup invoice, sync debits wallet once paid', (
   });
   rental.joinRentalSession(session.invite_code, friendId);
   const qr = rental.createShareQrInvoice(session.id, friendId);
-  // QR nạp tối thiểu 10.000 ₫ dù phần chia chỉ 5.000 ₫; dư ở lại ví.
+  // QR nạp tối thiểu 10.000 ₫ dù phần chia chỉ 7.500 ₫; dư ở lại ví.
   expect(qr.amount).toBe(10_000);
-  expect(qr.shareAmount).toBe(5_000);
+  expect(qr.shareAmount).toBe(7_500);
   // Tạo lại dùng lại hoá đơn cũ, không sinh hoá đơn trùng.
   expect(rental.createShareQrInvoice(session.id, friendId).invoiceId).toBe(qr.invoiceId);
   const invoice = database().query<{ invoice_type: string; status: string }, [string]>(
@@ -165,14 +179,14 @@ test('VietQR share: exact-amount topup invoice, sync debits wallet once paid', (
   db.query('UPDATE accounts SET balance = COALESCE(balance, 0) + ? WHERE id = ?').run(qr.amount, friendId);
 
   expect(rental.syncSessionSharePayments(session.id)).toBe(1);
-  expect(balanceOf(friendId)).toBe(5_000);
+  expect(balanceOf(friendId)).toBe(2_500);
   const view = rental.getRentalSessionView(session.id, friendId)!;
   expect(view.my_member?.status).toBe('paid');
   // Sync lại không trừ lần hai.
   expect(rental.syncSessionSharePayments(session.id)).toBe(0);
-  expect(balanceOf(friendId)).toBe(5_000);
+  expect(balanceOf(friendId)).toBe(2_500);
   rental.cancelRentalSession(session.id, hostId);
-  // Huỷ buổi hoàn phần đã trả về ví bạn (5.000 dư nạp + 5.000 hoàn).
+  // Huỷ buổi hoàn phần đã trả về ví bạn (2.500 dư nạp + 7.500 hoàn).
   expect(balanceOf(friendId)).toBe(10_000);
 });
 
@@ -184,7 +198,7 @@ test('cancel refunds paid members to wallet and closes the session', () => {
   });
   rental.joinRentalSession(session.invite_code, friendId);
   rental.payShareWithWallet(session.id, friendId);
-  expect(balanceOf(friendId)).toBe(10_000);
+  expect(balanceOf(friendId)).toBe(5_000); // phần chia 15.000 (buổi 5h 30.000/2)
   rental.cancelRentalSession(session.id, hostId);
   expect(balanceOf(friendId)).toBe(20_000);
   const view = rental.getRentalSessionView(session.id, hostId)!;
@@ -202,7 +216,7 @@ test('collect deadline expiry refunds paid shares; late QR money stays in wallet
   // Tham gia/trả trước hạn chót (dùng now giả lập trong cửa sổ gom tiền).
   rental.joinRentalSession(session.invite_code, friendId, past + 1000);
   rental.payShareWithWallet(session.id, friendId, past + 2000);
-  expect(balanceOf(friendId)).toBe(10_000);
+  expect(balanceOf(friendId)).toBe(5_000);
   const swept = rental.sweepRentalSessions(Date.now());
   expect(swept.expired).toBeGreaterThanOrEqual(1);
   expect(balanceOf(friendId)).toBe(20_000);
@@ -218,9 +232,9 @@ test('host covers remaining when friends are short, session activates', () => {
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 4,
   });
   const outcome = rental.coverRemainingWithWallet(session.id, hostId);
-  expect(outcome.covered).toBe(20_000);
+  expect(outcome.covered).toBe(30_000);
   expect(outcome.activatedServiceId).toBeTruthy();
-  expect(balanceOf(hostId)).toBe(30_000);
+  expect(balanceOf(hostId)).toBe(20_000);
   expect(rental.getRentalSessionView(session.id, hostId)?.session.status).toBe('active');
 });
 
@@ -236,7 +250,7 @@ test('extend active session charges host wallet and pushes service expiry; end s
   expect(view.session.status).toBe('active');
   const endsBefore = view.session.ends_at!;
   const extended = rental.extendRentalSession(session.id, hostId, 2);
-  expect(extended.price).toBe(20_000); // floor
+  expect(extended.price).toBe(10_000); // gia hạn 2h × 5.000 (4GB), không chạm sàn buổi
   expect(extended.endsAt).toBe(endsBefore + 2 * 3_600_000);
   const service = database().query<{ expires_at: number; status: string }, [string]>(
     'SELECT expires_at, status FROM services WHERE id = ?',

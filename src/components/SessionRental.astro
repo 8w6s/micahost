@@ -8,15 +8,16 @@ import {
   listMyRentalSessions,
   listSessionNotices,
   listSessionProducts,
-  sessionPriceVnd,
+  sessionBundlePacks,
+  sessionExtendVnd,
   splitShares,
-  SESSION_BUNDLE_PACKS,
   SESSION_MAX_HOURS,
   SESSION_MAX_SPLIT,
   SESSION_GUEST_MIN_VND,
   SESSION_WAKE_GRACE_MS,
   SESSION_MIN_PRICE_VND,
 } from '../../server/session-rental';
+import { getPricingConfig } from '../../server/pricing';
 
 interface Props {
   account: Account;
@@ -54,6 +55,8 @@ const memberLabel: Record<string, string> = {
   unpaid: 'Chưa trả', paid: 'Đã trả', refunded: 'Đã hoàn ví', left: 'Đã rời',
 };
 const hourOptions = [1, 2, 3, 4, 5, 6, 8, 10, 12];
+const pricingCfg = getPricingConfig();
+const bundlePacks = sessionBundlePacks();
 // Link mời phải dùng origin công khai đã cấu hình (MICAHOST_ORIGIN), không
 // lộ origin dev/nội bộ mà host đang mở trang.
 const publicOrigin = (process.env.MICAHOST_ORIGIN || Astro.url.origin).replace(/\/+$/, '');
@@ -82,7 +85,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       <div class="ws-card-head">
         <div>
           <h2><Icon name="layers" /> Gói buổi chơi — mua trước, chơi dần</h2>
-          <p>Mua gói 5/10/20 buổi bằng ví để được giảm 10–30%. Mỗi lần đổi 1 buổi từ gói, server bật ngay và bạn bè vào miễn phí theo số ghế — khỏi gom tiền từng buổi. Phần chưa dùng hoàn về ví bất cứ lúc nào trước hạn gói; quá hạn gói phần còn lại mất giá trị.</p>
+          <p>Mua gói 5/10/20 buổi bằng ví để được giảm 5–15% (giá buổi theo RAM: 3h từ 20.000 ₫ cho gói ≤4GB, 5h = 1,5×). Mỗi lần đổi 1 buổi từ gói, server bật ngay và bạn bè vào miễn phí theo số ghế — khỏi gom tiền từng buổi. Phần chưa dùng hoàn về ví bất cứ lúc nào trước hạn gói; quá hạn gói phần còn lại mất giá trị.</p>
         </div>
       </div>
       {products.length > 0 && (
@@ -90,7 +93,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>Gói game
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
-                <option value={product.id} data-monthly={product.monthly_price}>
+                <option value={product.id} data-session-3h={product.session_3h_vnd}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
@@ -103,7 +106,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           </label>
           <label>Số buổi trong gói
             <select name="sessions" data-sr-bundle-sessions>
-              {SESSION_BUNDLE_PACKS.map((pack) => (
+              {bundlePacks.map((pack) => (
                 <option value={pack.sessions} selected={pack.sessions === 10}>
                   {pack.sessions} buổi · giảm {pack.discountBps / 100}% · hạn {pack.validDays} ngày
                 </option>
@@ -117,7 +120,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
           <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> Mua gói bằng ví ({vnd(account.balance ?? 0)})</button>
-          <small class="sr-note">Số dư ví không đủ? <a href="/customer/wallet/">Nạp ví bằng VietQR</a> trước nhé. Giá gói chốt cố định lúc mua, đổi buổi không bị ảnh hưởng khi giá gói game thay đổi.</small>
+          <small class="sr-note">Số dư ví không đủ? <a href="/customer/wallet/">Nạp ví bằng VietQR</a> trước nhé — nạp từ {vnd(pricingCfg.splitBillTopupPushVnd)} một lần dùng cho nhiều buổi, đỡ quét QR nhỏ lẻ; nạp từ {vnd(pricingCfg.topupBonusMinVnd)} còn được tặng thêm {pricingCfg.topupBonusBps / 100}% số dư. Giá gói chốt cố định lúc mua, đổi buổi không bị ảnh hưởng khi giá gói game thay đổi.</small>
         </form>
       )}
       {myBundles.length > 0 && (
@@ -164,7 +167,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       <div class="ws-card-head">
         <div>
           <h2><Icon name="users" /> Tạo buổi chơi mới</h2>
-          <p>Chọn gói game, số giờ và số người chia. Bạn trả phần của mình là server bật ngay; mỗi bạn trả thêm sẽ cộng thêm giờ chơi. Gửi link để bạn bè quét VietQR phần của họ.</p>
+          <p>Chọn gói game, số giờ và số người chia. Giá buổi theo RAM (3h: ≤4GB {vnd(pricingCfg.session3hVnd.le4Gb)} · 6–8GB {vnd(pricingCfg.session3hVnd.gb6To8)} · 12GB {vnd(pricingCfg.session3hVnd.gb12)} · 16GB {vnd(pricingCfg.session3hVnd.gb16)}; buổi 5h = 1,5×). Buổi đầu tiên ≤4GB/3h chỉ {vnd(pricingCfg.promo.firstSessionVnd)} cho tài khoản mới. Bạn trả phần của mình là server bật ngay; mỗi bạn trả thêm sẽ cộng thêm giờ chơi. Gửi link để bạn bè quét VietQR phần của họ — hoặc nạp ví từ {vnd(pricingCfg.splitBillTopupPushVnd)} một lần rồi trả phần chia bằng ví cho gọn.</p>
         </div>
       </div>
       {products.length === 0 ? (
@@ -174,7 +177,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>Gói game
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
-                <option value={product.id} data-monthly={product.monthly_price}>
+                <option value={product.id} data-session-3h={product.session_3h_vnd}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
@@ -335,7 +338,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           {view.is_host && (
             <form class="sr-extend" data-sr-extend>
               <label>Gia hạn thêm
-                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{h} giờ · {vnd(sessionPriceVnd(view.session.monthly_price, h))}</option>)}</select>
+                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{h} giờ · {vnd(sessionExtendVnd(view.session.ram, h))}</option>)}</select>
               </label>
               <button class="ws-secondary" type="submit">Gia hạn bằng ví</button>
               <small>Số dư ví: {vnd(account.balance ?? 0)} · <a href="/customer/wallet/">Nạp ví bằng VietQR</a></small>
@@ -344,10 +347,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           {view.is_host && (
             <div class="sr-extend-qr">
               <button class="ws-primary" type="button" data-sr-extend-qr="1">
-                <Icon name="qr" /> Gia hạn +1 giờ quét VietQR ({vnd(sessionPriceVnd(view.session.monthly_price, 1))})
+                <Icon name="qr" /> Gia hạn +1 giờ quét VietQR ({vnd(sessionExtendVnd(view.session.ram, 1))})
               </button>
               <button class="ws-secondary" type="button" data-sr-extend-qr="3">
-                +3 giờ ({vnd(sessionPriceVnd(view.session.monthly_price, 3))})
+                +3 giờ ({vnd(sessionExtendVnd(view.session.ram, 3))})
               </button>
               <div class="sr-qr" data-sr-extend-qr-box hidden>
                 <img data-sr-extend-qr-img alt="Mã VietQR gia hạn buổi chơi" width="220" height="220" />
@@ -376,11 +379,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           {view.is_host && canWake && (
             <div class="sr-extend-qr">
               <button class="ws-primary" type="button" data-sr-extend-qr="1">
-                <Icon name="qr" /> Đánh thức +1 giờ quét VietQR ({vnd(sessionPriceVnd(view.session.monthly_price, 1))})
+                <Icon name="qr" /> Đánh thức +1 giờ quét VietQR ({vnd(sessionExtendVnd(view.session.ram, 1))})
               </button>
               <form class="sr-extend" data-sr-extend>
                 <label>Hoặc gia hạn bằng ví
-                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{h} giờ · {vnd(sessionPriceVnd(view.session.monthly_price, h))}</option>)}</select>
+                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{h} giờ · {vnd(sessionExtendVnd(view.session.ram, h))}</option>)}</select>
                 </label>
                 <button class="ws-secondary" type="submit">Đánh thức bằng ví ({vnd(account.balance ?? 0)})</button>
               </form>
@@ -665,10 +668,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     const hours = createForm.querySelector<HTMLSelectElement>('[data-sr-hours]')!;
     const split = createForm.querySelector<HTMLSelectElement>('[data-sr-split]')!;
     const update = () => {
-      const monthly = Number(product.selectedOptions[0]?.dataset.monthly || 0);
+      const base3h = Number(product.selectedOptions[0]?.dataset.session3h || 20000);
       const h = Number(hours.value); const count = Number(split.value);
-      const minPrice = Number(createForm.dataset.srMinPrice || 20000);
-      const total = Math.max(minPrice, Math.ceil((monthly * h) / 240 / 1000) * 1000);
+      const total = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? 1.5 : h / 3)) / 1000) * 1000;
       const friend = Math.floor(total / count);
       createForm.querySelector('[data-sr-total]')!.textContent = vnd(total);
       createForm.querySelector('[data-sr-host]')!.textContent = vnd(total - friend * (count - 1));
@@ -700,12 +702,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     const product = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-product]')!;
     const hours = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-hours]')!;
     const sessions = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-sessions]')!;
-    const packs: Record<number, number> = { 5: 1000, 10: 2000, 20: 3000 };
+    const packs: Record<number, number> = { 5: 500, 10: 1000, 20: 1500 };
     const updateBundle = () => {
-      const monthly = Number(product.selectedOptions[0]?.dataset.monthly || 0);
+      const base3h = Number(product.selectedOptions[0]?.dataset.session3h || 20000);
       const h = Number(hours.value); const count = Number(sessions.value);
-      const minPrice = Number(bundleForm.dataset.srMinPrice || 20000);
-      const list = Math.max(minPrice, Math.ceil((monthly * h) / 240 / 1000) * 1000);
+      const list = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? 1.5 : h / 3)) / 1000) * 1000;
       const per = Math.max(100, Math.floor((list * (10000 - (packs[count] ?? 0))) / 10000 / 100) * 100);
       bundleForm.querySelector('[data-sr-bundle-total]')!.textContent = vnd(per * count);
       bundleForm.querySelector('[data-sr-bundle-per]')!.textContent = `${vnd(per)} (giá lẻ ${vnd(list)})`;

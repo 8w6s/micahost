@@ -882,7 +882,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   expect(sepayTopupJson.settled).toBe(true);
 
   const walletAfterTopupHtml = await (await get('/customer/wallet/', buyerCookie)).text();
-  expect(walletAfterTopupHtml).toContain('450.000 ₫');
+  expect(walletAfterTopupHtml).toContain('456.000 ₫'); // 150k + nạp 300k + bonus VietQR 2% (6k)
   expect(walletAfterTopupHtml).toContain('Nạp Ví');
 
   const payByBalanceRes = await fetch(origin + couponInvLoc, {
@@ -897,7 +897,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   const couponInvPaidHtml = await (await get(couponInvLoc, buyerCookie)).text();
   expect(couponInvPaidHtml).toContain('Đã thanh toán');
   const walletAfterSpendHtml = await (await get('/customer/wallet/', buyerCookie)).text();
-  expect(walletAfterSpendHtml).toContain('170.000 ₫');
+  expect(walletAfterSpendHtml).toContain('176.000 ₫');
   expect(walletAfterSpendHtml).toContain('Thanh toán hóa đơn');
 
   const buyerSvcMatch = /\/customer\/services\/([0-9a-f-]{36})\//i.exec(couponInvPaidHtml);
@@ -963,7 +963,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   const buyerOverviewHtml = await (await get('/customer/', buyerCookie)).text();
   expect(buyerOverviewHtml).toContain('Biểu đồ chi tiêu 14 ngày gần nhất');
   expect(buyerOverviewHtml).toContain('ws-top-wallet');
-  expect(buyerOverviewHtml).toContain('170.000 ₫');
+  expect(buyerOverviewHtml).toContain('176.000 ₫'); // gồm bonus nạp VietQR 6.000
 
   // --- Public /status/, Catalog Comparison Matrix, Plan Upgrade Proration, Admin Refund, CSV Export & Session Revoke ---
   const statusPageRes = await get('/status/');
@@ -1037,7 +1037,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   expect(svcUpgradedHtml).toContain('Đã nâng cấp gói từ VPS Auto Test lên VPS Pro Upgrade');
 
   const walletBeforeRefundHtml = await (await get('/customer/wallet/', buyerCookie)).text();
-  expect(walletBeforeRefundHtml).toContain('20.000 ₫');
+  expect(walletBeforeRefundHtml).toContain('26.000 ₫');
 
   const refundRes = await fetch(origin + '/admin/invoices/', {
     method: 'POST',
@@ -1053,7 +1053,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   expect(refundRes.headers.get('location')).toBe('/admin/invoices/?saved=refund');
 
   const walletAfterRefundHtml = await (await get('/customer/wallet/', buyerCookie)).text();
-  expect(walletAfterRefundHtml).toContain('170.000 ₫');
+  expect(walletAfterRefundHtml).toContain('176.000 ₫');
   expect(walletAfterRefundHtml).toContain('Hoan tien kiem thu E2E');
 
   const adminInvRefundedHtml = await (await get('/admin/invoices/', adminCookie)).text();

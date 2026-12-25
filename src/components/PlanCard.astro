@@ -10,9 +10,9 @@ const t = getMessages(lang).planCard;
 const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
 const payByPlay = plan.provision_config?.billingType === 'pay_by_play';
 const hourlyPrice = plan.provision_config?.hourlyPriceVnd
-  ?? (plan.monthly_price ? deriveHourlyPriceVnd(plan.monthly_price) : 0);
+  ?? deriveHourlyPriceVnd(plan.ram);
 const diskDaily = diskDailyVnd(plan.provision_config?.diskFeeMonthlyVnd
-  ?? deriveDiskFeeMonthlyVnd(plan.monthly_price ?? 0));
+  ?? deriveDiskFeeMonthlyVnd(plan.ram));
 ---
 <article class="plan-card" data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
   <div class="plan-card-head">

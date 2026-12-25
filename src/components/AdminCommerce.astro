@@ -551,13 +551,15 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                 <option value="monthly" selected={item.provision_config?.billingType !== 'pay_by_play'}>Gói tháng (phí tháng cố định)</option>
                 <option value="pay_by_play" selected={item.provision_config?.billingType === 'pay_by_play'}>Trả theo giờ chơi (tự ngủ, không phí tháng)</option>
               </select></label>
-              <label>Phí đĩa khi ngủ (VNĐ/tháng, trống = 10% giá tháng)<input name="prov_disk_fee" type="number" min="0" step="1000" value={item.provision_config?.diskFeeMonthlyVnd ?? ''} placeholder="8000" /></label>
-              <label>Đơn giá giờ chơi (VNĐ/giờ, trống = giá tháng/720)<input name="prov_hourly_price" type="number" min="0" step="100" value={item.provision_config?.hourlyPriceVnd ?? ''} placeholder="100" /></label>
+              <label>Phí đĩa khi ngủ (VNĐ/tháng, trống = 1.000 + 1.000/GB RAM, miễn khi thức ≥30h/tháng)<input name="prov_disk_fee" type="number" min="0" step="1000" value={item.provision_config?.diskFeeMonthlyVnd ?? ''} placeholder="5000" /></label>
+              <label>Đơn giá giờ chơi (VNĐ/giờ, trống = 200/GB-giờ theo RAM)<input name="prov_hourly_price" type="number" min="0" step="100" value={item.provision_config?.hourlyPriceVnd ?? ''} placeholder="800" /></label>
+              <label>Giá buổi 3h riêng (VNĐ, trống = theo RAM 20–45k)<input name="prov_session_3h" type="number" min="0" step="1000" value={item.provision_config?.session3hPriceVnd ?? ''} placeholder="20000" /></label>
+              <label>Gia hạn buổi (VNĐ/giờ, trống = theo RAM 5–13k)<input name="prov_session_extend" type="number" min="0" step="1000" value={item.provision_config?.sessionExtendHourlyVnd ?? ''} placeholder="5000" /></label>
               <label>Đơn vị tính tiền mặc định<select name="prov_metering">
                 <option value="15" selected={item.provision_config?.meteringMinutes !== 1}>Block 15 phút</option>
                 <option value="1" selected={item.provision_config?.meteringMinutes === 1}>Từng phút</option>
               </select></label>
-              <small style="grid-column:1 / -1;" class="admin-publish-note">Gói trả theo giờ chơi: khách không bị thu phí tháng/gia hạn, chỉ trả giờ chơi khi server thức + phí đĩa theo ngày khi ngủ. Giá tháng ở trên là mốc tham chiếu để suy đơn giá và trần chi tiêu 30 ngày.</small>
+              <small style="grid-column:1 / -1;" class="admin-publish-note">Gói trả theo giờ chơi: khách không bị thu phí tháng/gia hạn, chỉ trả giờ chơi khi server thức + phí đĩa theo ngày khi ngủ. Giá tháng ở trên là trần chi tiêu 30 ngày mặc định; đơn giá giờ/phí đĩa suy theo RAM (200 ₫/GB-giờ, đĩa 1k + 1k/GB) trừ khi đặt override. Gói tháng là dòng phụ giá premium: giữ tổng RAM tháng ≤30% node, hết slot thì waitlist + gợi ý buổi/pay-by-play; preset 32GB không xuất bản gói tháng trên node 32GB.</small>
               <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="SERVER_MEMORY=2048" /></label>
               <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label>
               <label style="grid-column:1 / -1;">Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MINECRAFT_VERSION":"latest"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>

@@ -28,7 +28,8 @@ và backup path không chứa `.env`.
 
 | | Mini | Standard | Pro |
 |---|---|---|---|
-| Giá dự kiến/tháng | 19.000 ₫ | 39.000 ₫ | 79.000 ₫ |
+| Giá dự kiến/tháng | 19.000 ₫ | 39.000 ₫ | 69.000 ₫ |
+| Pay-by-run (cron ngủ được) | 50 ₫/giờ | 100 ₫/giờ | 200 ₫/giờ |
 | CPU | 0.25 vCPU | 0.5 vCPU | 1 vCPU |
 | RAM (không swap) | 256 MB | 512 MB | 1 GB |
 | Disk | 1 GB | 2 GB | 5 GB |

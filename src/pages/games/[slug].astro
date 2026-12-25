@@ -4,6 +4,7 @@ import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameBySlug } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
+import { diskFeeMonthlyForRamVnd, getPricingConfig, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 
 export const prerender = false;
 
@@ -15,6 +16,7 @@ const productForPreset = (presetName: string) =>
 const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
 const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
 const fmtCpu = (cpu: number) => `${(cpu / 100).toString().replace(/\.0$/, '')} vCPU`;
+const pricingCfg = getPricingConfig();
 const features = game?.egg.mica.features;
 const featureLabels = features ? [
   features.plugins && 'Plugin',
@@ -60,7 +62,11 @@ const featureLabels = features ? [
                   <td class="num">{fmtCpu(preset.cpu)}</td>
                   <td class="num">{fmtGb(preset.ramMb)}</td>
                   <td class="num">{fmtGb(preset.diskMb)} NVMe</td>
-                  <td>{open ? <><strong>{fmtVnd(product.monthly_price ?? 0)}</strong>/tháng</> : <span class="game-badge">Sắp mở bán</span>}</td>
+                  <td>{open
+                    ? <><strong>{fmtVnd(product.monthly_price ?? 0)}</strong>/tháng</>
+                    : suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id)
+                      ? <><strong>{fmtVnd(suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id) ?? 0)}</strong>/tháng dự kiến</>
+                      : <span class="game-badge">Chỉ thuê buổi/giờ</span>}</td>
                   <td>{open
                     ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>Đặt ngay <Icon name="arrow-right" /></a>
                     : <span class="game-badge">Đang duyệt giá</span>}</td>
@@ -97,8 +103,8 @@ const featureLabels = features ? [
       <div class="game-panel">
         <h2>Trả theo cách chơi</h2>
         <ul class="game-facts">
-          <li><Icon name="moon" /><span><strong>Tự ngủ:</strong> {game.sleepLabel}. Server trống người sẽ ngủ để không đốt tiền giờ chơi.</span></li>
-          <li><Icon name="users" /><span><strong>{game.sessionLabel}.</strong> Thuê một buổi, gửi link chia tiền VietQR cho cả nhóm.</span></li>
+          <li><Icon name="moon" /><span><strong>Tự ngủ / trả theo giờ:</strong> {game.sleepLabel}. {fmtVnd(pricingCfg.payByPlayPerGbHourVnd)}/GB-giờ thức (gói gợi ý {fmtVnd(payByPlayHourlyVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg))}/giờ), phí giữ world {fmtVnd(diskFeeMonthlyForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg))}/tháng khi ngủ — miễn nếu thức ≥{pricingCfg.diskWaiverAwakeHoursMonthly}h/tháng.</span></li>
+          <li><Icon name="users" /><span><strong>{game.sessionLabel}.</strong> Buổi 3h gói gợi ý {fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg))}, gửi link chia tiền VietQR cho cả nhóm. Buổi đầu ≤4GB chỉ {fmtVnd(pricingCfg.promo.firstSessionVnd)}.</span></li>
           <li><Icon name="gauge" /><span><strong>Runtime:</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
           {game.licenseLabel && <li><Icon name="key" /><span><strong>Lưu ý:</strong> {game.licenseLabel}.</span></li>}
           <li><Icon name="backup" /><span><strong>Backup</strong> theo đường dẫn save của game, khôi phục ngay trong panel.</span></li>

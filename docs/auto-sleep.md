@@ -59,9 +59,9 @@ chờ để vào game.
 - Đơn vị: **block 15 phút đã bắt đầu**, VND nguyên, trừ ví. Block hoàn
   thành được tick trừ; block dở cuối buổi trừ khi ngủ/tắt. Tối thiểu 1
   block mỗi lần thức (chống bật/tắt lạm dụng như roadmap yêu cầu).
-- Đơn giá giờ suy từ giá tháng: `giá tháng / 720`, làm tròn lên bội 100 ₫,
-  tối thiểu 100 ₫/giờ (vd gói 72.000 ₫/tháng → 100 ₫/giờ → 25 ₫/block).
-  Có cột override `hourly_price_vnd` cho admin chỉnh sau.
+- Đơn giá giờ tường minh theo RAM: **200 ₫/GB-giờ** (4GB → 800 ₫/giờ →
+  200 ₫/block; nghiên cứu giá 2026-12-26, `docs/pricing.md`). Có cột
+  override `hourly_price_vnd` + override theo sản phẩm cho admin chỉnh.
 - **Chống trừ trùng**: mỗi block có khóa duy nhất
   `sleep:<service>:<awakeSince>:<blockIndex>`; trừ ví + dòng ledger + con
   trỏ `charged_blocks` commit cùng transaction. Restart tính lại block đến
@@ -134,9 +134,9 @@ Mỗi dịch vụ thuộc một trong hai loại (`service_sleep_settings.billin
 - **`pay_by_play`** — không phí tháng, không hóa đơn gia hạn, không tạm ngưng
   vì hết hạn tháng (scheduler gia hạn/tạm ngưng bỏ qua hẳn). Chỉ trả:
   1. **Giờ chơi** khi server thức (block 15 phút hoặc từng phút, xem dưới).
-  2. **Phí đĩa khi ngủ**: mặc định 10% giá tháng tham chiếu/tháng, làm tròn
-     lên bội 1.000 ₫, tối thiểu 1.000 ₫ (gói 72.000 ₫ → 8.000 ₫/tháng →
-     267 ₫/ngày). Admin chỉnh được theo gói. Tính theo ngày đã bắt đầu,
+  2. **Phí đĩa khi ngủ**: mặc định 1.000 ₫ nền + 1.000 ₫/GB-tháng
+     (4GB → 5.000 ₫/tháng → 167 ₫/ngày), **miễn khi thức ≥30h trong
+     30 ngày lăn**. Admin chỉnh được theo gói. Tính theo ngày đã bắt đầu,
      ngày lẻ cuối ≤ 1 giờ được miễn (ngủ ngắn không mất phí đĩa); mỗi ngày
      là một dòng ledger `kind='disk'` + giao dịch ví gộp. Ví không đủ thì
      phí ngày đó được miễn (ledger 0 ₫) + email cảnh báo, dữ liệu không bị

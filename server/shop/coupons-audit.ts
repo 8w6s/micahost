@@ -1,4 +1,5 @@
 import { database } from '../accounts';
+import { PROMO_COUPON_CODE_MINI, PROMO_COUPON_FIRST_MONTH } from '../pricing';
 
 export interface ShopCoupon {
   code: string;
@@ -128,7 +129,8 @@ export function deleteAdminCoupon(codeInput: string) {
 export function evaluateCoupon(
   codeInput: string,
   subtotal: number,
-  panelType: 'web' | 'game' | 'vps' | 'code'
+  panelType: 'web' | 'game' | 'vps' | 'code',
+  options: { accountId?: number | null; termMonths?: number; productId?: string } = {},
 ): { valid: true; code: string; discountAmount: number; finalAmount: number; description: string } | { valid: false; error: string } {
   const code = normalizeCouponCode(codeInput);
   if (!code) return { valid: false, error: 'Chưa nhập mã giảm giá.' };
@@ -143,7 +145,43 @@ export function evaluateCoupon(
   if (row.applies_to !== 'all' && row.applies_to !== normalizedTarget) {
     return { valid: false, error: 'Mã giảm giá này không áp dụng cho dòng dịch vụ đang chọn.' };
   }
-  let discount = row.discount_type === 'percent' ? Math.floor((subtotal * row.discount_value) / 100) : row.discount_value;
+  /* Promo nghiên cứu giá (mục 5): một lần/tài khoản, chỉ giảm tháng đầu.
+     Coupon thường không có guard này nên promo phải kiểm tra riêng:
+     đã dùng mã này, hoặc đã có đơn dịch vụ trả tiền trước đó -> từ chối. */
+  const isPromo = code === PROMO_COUPON_FIRST_MONTH || code === PROMO_COUPON_CODE_MINI;
+  if (isPromo) {
+    if (code === PROMO_COUPON_FIRST_MONTH && panelType !== 'game') {
+      return { valid: false, error: 'Mã này chỉ áp dụng cho gói game tháng đầu.' };
+    }
+    if (code === PROMO_COUPON_CODE_MINI
+      && (panelType !== 'code' || (options.productId && !options.productId.endsWith('-mini')))) {
+      return { valid: false, error: 'Mã này chỉ áp dụng cho gói Code Mini tháng đầu.' };
+    }
+    if (!options.accountId) {
+      return { valid: false, error: 'Đăng nhập để dùng mã ưu đãi tháng đầu.' };
+    }
+    const db = database();
+    const usedBefore = db.query<{ n: number }, [number, string]>(
+      "SELECT COUNT(*) AS n FROM orders WHERE account_id = ? AND coupon_code = ? AND status <> 'cancelled'",
+    ).get(options.accountId, code)?.n ?? 0;
+    if (usedBefore > 0) {
+      return { valid: false, error: 'Mã ưu đãi tháng đầu chỉ dùng một lần cho mỗi tài khoản.' };
+    }
+    const priorPaid = db.query<{ n: number }, [number]>(
+      `SELECT COUNT(*) AS n FROM orders
+       WHERE account_id = ? AND panel_type IN ('game', 'code')
+         AND status IN ('paid', 'provisioning', 'active')`,
+    ).get(options.accountId)?.n ?? 0;
+    if (priorPaid > 0) {
+      return { valid: false, error: 'Mã ưu đãi chỉ dành cho đơn game/code đầu tiên của tài khoản.' };
+    }
+  }
+  const termMonths = Math.max(1, Math.trunc(options.termMonths ?? 1));
+  /* Promo % chỉ giảm tháng đầu: chia subtotal theo kỳ hạn trước khi tính. */
+  const discountBase = isPromo && row.discount_type === 'percent'
+    ? Math.floor(subtotal / termMonths)
+    : subtotal;
+  let discount = row.discount_type === 'percent' ? Math.floor((discountBase * row.discount_value) / 100) : row.discount_value;
   if (row.max_discount > 0) discount = Math.min(discount, row.max_discount);
   /* Giữ tối thiểu 1.000 ₫ để đảm bảo mọi cổng VietQR/Crypto/PayPal đều nhận diện giao dịch hợp lệ. */
   const maxAllowedDiscount = Math.max(0, subtotal);

@@ -11,6 +11,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { validateMicaEgg, type MicaEgg } from './mica-egg';
+import {
+  getPricingConfig,
+  monthlyPublishWarning,
+  suggestedMonthlyPriceVnd,
+} from './pricing';
 
 export interface GameCatalogEntry {
   egg: MicaEgg;
@@ -176,6 +181,12 @@ export interface GameDraftProduct {
   useCase: string;
   allocations: number;
   databases: number;
+  /** Giá tháng premium gợi ý (pricing-2026-12-26 mục 4.1); null = preset
+   *  >16GB không xuất bản gói tháng trên node 32GB. Draft vẫn enabled=0,
+   *  admin duyệt/sửa trước khi mở bán. */
+  suggestedMonthlyPriceVnd: number | null;
+  /** Cảnh báo quota/node cho admin (32GB preset, 16GB chiếm nửa node). */
+  publishWarning: string | null;
   provisionConfig: { eggId: string; dockerImage: string; startup: string; port?: number };
 }
 
@@ -187,11 +198,13 @@ const fmtCpu = (cpuPercent: number) => `${(cpuPercent / 100).toString().replace(
 const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
 
 /**
- * Sản phẩm nháp (draft) cho từng preset của từng egg: admin duyệt, đặt giá
- * và mở bán sau. Seed bằng INSERT OR IGNORE nên không bao giờ ghi đè giá/
- * trạng thái admin đã sửa.
+ * Sản phẩm nháp (draft) cho từng preset của từng egg: kèm giá tháng gợi ý
+ * theo thang premium (CS2 + phụ phí disk 50k), admin duyệt/sửa và mở bán
+ * sau. Seed INSERT OR IGNORE + chỉ điền giá khi còn NULL nên không bao giờ
+ * ghi đè giá/trạng thái admin đã sửa.
  */
 export function gameDraftProducts(): GameDraftProduct[] {
+  const cfg = getPricingConfig();
   return gameCatalog().flatMap(({ egg, title }) =>
     egg.mica.resourcePresets.map((preset) => {
       const primary = egg.mica.ports.find((port) => port.primary);
@@ -205,6 +218,8 @@ export function gameDraftProducts(): GameDraftProduct[] {
         useCase: egg.description.slice(0, 240),
         allocations: egg.mica.ports.length,
         databases: egg.mica.features.databases ? 2 : 0,
+        suggestedMonthlyPriceVnd: suggestedMonthlyPriceVnd(preset.ramMb / 1024, cfg, egg.id),
+        publishWarning: monthlyPublishWarning(preset.ramMb / 1024, cfg),
         provisionConfig: {
           eggId: egg.id,
           dockerImage: Object.values(egg.dockerImages)[0] ?? '',

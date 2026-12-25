@@ -1,0 +1,65 @@
+# Định giá mặc định (áp từ nghiên cứu 2026-12-26)
+
+Nguồn: `micahost-review/pricing-2026-12-26.md` (thị trường VN + margin node
+OVH Rise-Game-1 Singapore). Code: `server/pricing.ts` (mặc định + config
+admin sửa ở **Admin > Mã giảm giá & giá**, lưu `shop_settings.pricing_config_v1`;
+override từng gói trong `provision_config` thắng mặc định). Tiền: số nguyên VND.
+
+## Kinh tế node (vì sao giá như vậy)
+
+Node 32GB ~2.067.000 ₫/tháng, RAM bán được 28GB → chi phí 73,8k/GB-tháng
+khi đầy 100%, trong khi thị trường VN bán gói tháng 7,5–28k/GB. Gói tháng
+24/7 là **loss-maker** trên node này ở mọi giá bán được → dòng phụ premium
++ quota. **Session gánh node** (hòa vốn ~49% slot-đêm ở 20k/buổi).
+Pay-by-play giữ chân/lấp giờ thấp điểm; code là filler lấp RAM lúc game ngủ.
+
+## Session (buổi + chia tiền)
+
+| RAM | Buổi 3h | Buổi 5h (1,5×) | Gia hạn +1h |
+|---|---:|---:|---:|
+| ≤4GB | 20.000 ₫ (sàn) | 30.000 ₫ | 5.000 ₫ |
+| 6–8GB | 25.000 ₫ | 38.000 ₫ | 7.000 ₫ |
+| 12GB | 35.000 ₫ | 53.000 ₫ | 10.000 ₫ |
+| 16GB | 45.000 ₫ | 68.000 ₫ | 13.000 ₫ |
+
+- Giá theo RAM, không suy từ giá tháng/240 nữa. Gia hạn không chạm sàn buổi.
+- Gói buổi (bundle) 5/10/20 buổi giảm **5/10/15%**, hạn 90/180/365 ngày.
+- Buổi đầu ≤4GB/3h: **9.000 ₫**, một lần/tài khoản chưa từng trả tiền buổi.
+- UI chia tiền gợi ý nạp ví từ 50.000 ₫ một lần thay vì nhiều QR nhỏ.
+
+## Pay-by-play (tự ngủ)
+
+- Giờ thức: **200 ₫/GB-giờ** (4GB = 800 ₫/giờ), block 15 phút, tối thiểu
+  15 phút/lần thức, trần chi tiêu 30 ngày mặc định = giá tháng.
+- Phí giữ đĩa/world khi ngủ: **1.000 + 1.000/GB mỗi tháng**
+  (2GB 3k · 4GB 5k · 6GB 7k · 8GB 9k · 12GB 13k · 16GB 17k), tính theo
+  ngày, **miễn khi thức ≥30h trong 30 ngày lăn** (đánh giá lúc tính phí;
+  ngày đã tính trước khi đạt mốc không hoàn lại).
+
+## Gói tháng game (draft gợi ý, admin duyệt)
+
+Thang premium theo RAM, seed vào draft `enabled=0` (chỉ điền khi giá còn
+NULL, không ghi đè giá admin đã đặt):
+
+2GB 79k · 3GB 115k · 4GB 149k · 6GB 219k · 8GB 289k · 10GB 359k ·
+12GB 429k · 16GB 569k. CS2 cộng phụ phí disk **+50k/tháng**.
+Preset 32GB: không giá/không xuất bản tháng trên node 32GB (chỉ buổi/
+pay-by-play có kiểm soát slot). Quota: tổng RAM tháng ≤30% node
+(≈8GB/32GB, ≈18GB/64GB), hết slot → waitlist + gợi ý buổi/pay-by-play.
+
+## Code/bot (filler)
+
+Mini 19.000 ₫ · Standard 39.000 ₫ · Pro **69.000 ₫**/tháng.
+Pay-by-run cho cron/tool ngủ được: 50/100/200 ₫/giờ, trần 30 ngày = giá
+tháng. Mini tháng đầu 9.000 ₫ (mã `CODEMINI9K`) hoặc trial 7 ngày khi mở bán.
+
+## Thanh toán + promo
+
+- Nạp ví VietQR từ 100.000 ₫: **tặng thêm 2%** số dư (chỉ kênh ngân hàng/
+  SePay, không áp phần chia buổi, crypto/PayPal).
+- Thẻ cào chưa mở; khi mở ghi nhận **82% mệnh giá** vào ví, hiển thị số
+  thực nhận trước khi nạp (thẻ 20k → 16.400 ₫).
+- Tháng đầu gói game **−25%** mã `THANGDAU25` (chỉ tháng đầu, một lần/
+  tài khoản, trong quota slot tháng; gia hạn giá đầy đủ).
+- Hoàn tiền **72 giờ đơn đầu** về ví (buổi đã chơi không hoàn; bundle chỉ
+  hoàn phần chưa dùng theo giá/buổi đã trả) — xem `/refund/`.
