@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,6 +44,14 @@ beforeAll(async () => {
   db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES
     ('bank_name', 'Test Bank', 0), ('bank_bin', '970422', 0),
     ('account_number', '1234567890', 0), ('account_name', 'Test Account', 0)`).run();
+});
+
+beforeEach(() => {
+  // M9 active-session cap: don't let earlier tests' sessions accumulate.
+  try {
+    database().query("UPDATE rental_sessions SET status = 'ended', ends_at = ? WHERE status = 'active'")
+      .run(Date.now() - 3_600_000);
+  } catch { /* tables not created yet */ }
 });
 
 afterAll(() => {
@@ -342,4 +350,14 @@ test('host paying starts the session immediately; friend shares add time', () =>
     'SELECT expires_at FROM services WHERE id = ?',
   ).get(view.session.service_id!);
   expect(service?.expires_at).toBe(view.session.ends_at!);
+});
+
+test('M4: invite preview hidden for non-members after session ends', () => {
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 3, splitCount: 2,
+  });
+  expect(rental.getInvitePreview(session.invite_code, outsiderId)).not.toBeNull();
+  rental.cancelRentalSession(session.id, hostId);
+  expect(rental.getInvitePreview(session.invite_code, outsiderId)).toBeNull();
+  expect(rental.getInvitePreview(session.invite_code, hostId)).not.toBeNull();
 });

@@ -157,11 +157,11 @@ const DEFAULT_UI_CONFIG: ModularUiConfig = {
   updatedAt: 0,
 };
 
-let schemaReady = false;
+let schemaReadyFor: ReturnType<typeof database> | null = null;
 
 function ensureUpdatesSchema() {
-  if (schemaReady) return;
   const db = database();
+  if (schemaReadyFor === db) return;
   db.run(`
     CREATE TABLE IF NOT EXISTS system_updates (
       id TEXT PRIMARY KEY,
@@ -185,7 +185,7 @@ function ensureUpdatesSchema() {
       updated_at INTEGER NOT NULL
     );
   `);
-  schemaReady = true;
+  schemaReadyFor = db;
 }
 
 function canonicalStringify(value: unknown): string {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,6 +69,14 @@ beforeAll(async () => {
     sentEmails.push({ accountId, subject });
     return true;
   });
+});
+
+beforeEach(() => {
+  // M9 active-session cap: don't let earlier tests' sessions accumulate.
+  try {
+    database().query("UPDATE rental_sessions SET status = 'ended', ends_at = ? WHERE status = 'active'")
+      .run(Date.now() - 3_600_000);
+  } catch { /* tables not created yet */ }
 });
 
 afterAll(() => {
@@ -206,6 +214,11 @@ test('guest link: signed token, tamper/revoke rejected, view leaks no private fi
     { total_amount: 5_000, split_count: 4 } as unknown as Parameters<typeof rental.guestShareAmountVnd>[0], 0,
   )).toBe(2_000);
   expect(view.payers).toHaveLength(1);
+  // L5: no per-payer amount; L1: tiny remainder still charges the 2.000 minimum.
+  expect(view.payers[0]).not.toHaveProperty('amount');
+  expect(rental.guestShareAmountVnd(
+    { total_amount: 20_000, split_count: 4 } as unknown as Parameters<typeof rental.guestShareAmountVnd>[0], 19_500,
+  )).toBe(2_000);
   const serialized = JSON.stringify(view);
   expect(serialized).not.toContain('host2@example.test');
   expect(serialized).not.toContain(session.invite_code);
@@ -291,11 +304,11 @@ test('guest VietQR: fixed amount, idempotent key, credit adds time like member p
 
   // Trang khách thấy khách đã trả trong danh sách ai đã trả.
   const guestView = rental.getGuestSessionView(token)!;
-  expect(guestView.payers.some((p) => p.is_guest && p.display_name === 'Minh Anh' && p.paid)).toBe(true);
+  expect(guestView.payers.some((p) => p.is_guest && p.display_name === 'Minh' && p.paid)).toBe(true);
   expect(guestView.paid_total).toBe(15_000);
 });
 
-test('guest pays while collecting; host activation counts guest money; cancel holds guest refund in host wallet', () => {
+test('guest pays while collecting; host activation counts guest money; cancel escrows guest refund (M2)', () => {
   setBalance(hostId, 50_000);
   const session = rental.createRentalSession({
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
@@ -317,7 +330,7 @@ test('guest pays while collecting; host activation counts guest money; cancel ho
   expect(view.session.status).toBe('active');
   expect(view.session.ends_at! - view.session.starts_at!).toBe(5 * 3_600_000);
 
-  // Huỷ buổi đang gom: khoản khách đã ghi nhận vào ví host để hoàn lại.
+  // Huỷ buổi đang gom: khoản khách vào escrow hold, KHÔNG vào ví host.
   const session2 = rental.createRentalSession({
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
   });
@@ -329,7 +342,12 @@ test('guest pays while collecting; host activation counts guest money; cancel ho
   rental.syncSessionPayments(session2.id);
   const before = balanceOf(hostId);
   rental.cancelRentalSession(session2.id, hostId);
-  expect(balanceOf(hostId)).toBe(before + payment2.amount);
+  expect(balanceOf(hostId)).toBe(before);
+  const holds = rental.listGuestRefundHolds('pending_refund')
+    .filter((h) => h.session_id === session2.id);
+  expect(holds).toHaveLength(1);
+  expect(holds[0].amount).toBe(payment2.amount);
+  expect(holds[0].display_name).toBe('Khách Bị Huỷ');
   const row = database().query<{ status: string }, [string]>(
     'SELECT status FROM rental_session_payments WHERE id = ?',
   ).get(payment2.paymentId);
@@ -555,4 +573,124 @@ test('H6: unprovisioned session auto-refunds shares after deadline; clock shifts
   const after = rental.getRentalSessionView(s2.id, hostId)!.session;
   expect(after.starts_at).toBe(provisionedAt);
   expect(after.ends_at! - after.starts_at!).toBe(duration);
+});
+
+
+test('M2: revoke guest link cancels pending QR; late money held, not host wallet', () => {
+  setBalance(hostId, 50_000);
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
+  });
+  const { token } = rental.createGuestLink(session.id, hostId);
+  const payment = rental.createGuestQrPayment(token, {
+    displayName: 'Khách Thu Hồi', guestKey: 'guest-key-revoke-1',
+  });
+  rental.revokeGuestLink(session.id, hostId);
+  const invoice = database().query<{ status: string }, [string]>(
+    'SELECT status FROM invoices WHERE id = ?',
+  ).get(payment.invoiceId!);
+  expect(invoice?.status).toBe('cancelled');
+  const before = balanceOf(hostId);
+  const outcome = settleInvoice(payment.invoiceId!, payment.amount, 'sepay-guest-revoked-late');
+  expect(outcome.reason).toBe('guest_refund_hold');
+  expect(balanceOf(hostId)).toBe(before);
+  const holds = rental.listGuestRefundHolds('pending_refund')
+    .filter((h) => h.session_id === session.id);
+  expect(holds.some((h) => h.amount === payment.amount)).toBe(true);
+  rental.cancelRentalSession(session.id, hostId);
+});
+
+test('M2: guest overpay goes to refund hold, not host wallet', () => {
+  setBalance(hostId, 50_000);
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
+  });
+  const { token } = rental.createGuestLink(session.id, hostId);
+  const payment = rental.createGuestQrPayment(token, {
+    displayName: 'Khách Trả Thừa', guestKey: 'guest-key-overpay-1',
+  });
+  const before = balanceOf(hostId);
+  const outcome = settleInvoice(payment.invoiceId!, payment.amount + 7_000, 'sepay-guest-overpay');
+  expect(outcome.settled).toBe(true);
+  expect(outcome.overpaidAmount).toBe(7_000);
+  expect(balanceOf(hostId)).toBe(before);
+  const holds = rental.listGuestRefundHolds('pending_refund')
+    .filter((h) => h.session_id === session.id && h.reason === 'guest_overpay');
+  expect(holds).toHaveLength(1);
+  expect(holds[0].amount).toBe(7_000);
+  rental.syncSessionPayments(session.id);
+  rental.cancelRentalSession(session.id, hostId);
+});
+
+test('M8/M9: idempotent money actions, active cap, retention termination', async () => {
+  const host = Number(database().query(
+    "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('m8host@example.test', 'test', 'customer', 'M8 Host')",
+  ).run().lastInsertRowid);
+  setBalance(host, 1_000_000);
+  // Bundle buy duplicate key debits once; different fingerprint conflicts.
+  const bundle = rental.buySessionBundle({
+    accountId: host, productId: PRODUCT_ID, sessionHours: 3, sessions: 5,
+    idempotencyKey: 'm8-bundle-buy-1',
+  });
+  const afterBuy = balanceOf(host);
+  const bundleAgain = rental.buySessionBundle({
+    accountId: host, productId: PRODUCT_ID, sessionHours: 3, sessions: 5,
+    idempotencyKey: 'm8-bundle-buy-1',
+  });
+  expect(bundleAgain.id).toBe(bundle.id);
+  expect(balanceOf(host)).toBe(afterBuy);
+  expect(() => rental.buySessionBundle({
+    accountId: host, productId: PRODUCT_ID, sessionHours: 3, sessions: 10,
+    idempotencyKey: 'm8-bundle-buy-1',
+  })).toThrow('idempotency conflict');
+  // Redeem duplicate key consumes one credit.
+  const redeemed = rental.redeemSessionBundle({
+    bundleId: bundle.id, accountId: host, splitCount: 2, idempotencyKey: 'm8-redeem-1',
+  });
+  const redeemedAgain = rental.redeemSessionBundle({
+    bundleId: bundle.id, accountId: host, splitCount: 2, idempotencyKey: 'm8-redeem-1',
+  });
+  expect(redeemedAgain.id).toBe(redeemed.id);
+  // Extend duplicate key charges once.
+  const beforeExtend = balanceOf(host);
+  const ext = rental.extendRentalSession(redeemed.id, host, 1, Date.now(), 'm8-extend-1');
+  const extAgain = rental.extendRentalSession(redeemed.id, host, 1, Date.now(), 'm8-extend-1');
+  expect(extAgain.endsAt).toBe(ext.endsAt);
+  expect(balanceOf(host)).toBe(beforeExtend - ext.price);
+
+  // Active cap: redeemed is 1 active; add 4 more, 6th activation refused.
+  for (let i = 0; i < rental.SESSION_MAX_ACTIVE_PER_HOST - 1; i += 1) {
+    const s = rental.createRentalSession({
+      hostAccountId: host, productId: PRODUCT_ID, durationHours: 3, splitCount: 1,
+    });
+    rental.coverRemainingWithWallet(s.id, host);
+  }
+  const sixth = rental.createRentalSession({
+    hostAccountId: host, productId: PRODUCT_ID, durationHours: 3, splitCount: 1,
+  });
+  const beforeSixth = balanceOf(host);
+  expect(() => rental.coverRemainingWithWallet(sixth.id, host)).toThrow('too many active sessions');
+  expect(balanceOf(host)).toBe(beforeSixth);
+  rental.cancelRentalSession(sixth.id, host);
+
+  // Retention: end the redeemed session long ago, sweep terminates + deletes.
+  const serviceId = rental.getRentalSessionView(redeemed.id, host)!.session.service_id!;
+  const longAgo = Date.now() - rental.SESSION_WAKE_GRACE_MS - rental.SESSION_RETENTION_MS - 86_400_000;
+  const deleted: string[] = [];
+  rental.setSessionDeleteForTests(async (id) => { deleted.push(id); });
+  database().query("UPDATE rental_sessions SET status = 'ended', ends_at = ? WHERE id = ?")
+    .run(longAgo, redeemed.id);
+  database().query("UPDATE services SET status = 'suspended' WHERE id = ?").run(serviceId);
+  try {
+    const terminated = await rental.terminateRetainedSessions(Date.now());
+    expect(terminated).toBeGreaterThanOrEqual(1);
+  } finally {
+    rental.setSessionDeleteForTests(null);
+  }
+  expect(deleted).toContain(serviceId);
+  const svc = database().query<{ status: string; docker_container_id: string | null }, [string]>(
+    'SELECT status, docker_container_id FROM services WHERE id = ?',
+  ).get(serviceId);
+  expect(svc?.status).toBe('terminated');
+  expect(svc?.docker_container_id).toBeNull();
 });

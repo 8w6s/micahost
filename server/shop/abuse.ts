@@ -21,12 +21,12 @@ export type AbuseCategory = (typeof ABUSE_CATEGORIES)[number];
 export type AbuseSeverity = 'low' | 'medium' | 'high';
 export type AbuseStatus = 'pending' | 'actioned' | 'resolved';
 
-let abuseColumnsReady = false;
+let abuseColumnsReadyFor: ReturnType<typeof database> | null = null;
 /** Ownership tracking: whether THIS report suspended the service, so
  *  resolving it only reactivates services it actually suspended. */
 function ensureAbuseColumns() {
   const db = database();
-  if (abuseColumnsReady) return db;
+  if (abuseColumnsReadyFor === db) return db;
   const columns = db.query<{ name: string }, []>('PRAGMA table_info(abuse_reports)').all()
     .map((row) => row.name);
   if (!columns.includes('suspended_service')) {
@@ -35,7 +35,7 @@ function ensureAbuseColumns() {
   if (!columns.includes('prev_service_status')) {
     db.run("ALTER TABLE abuse_reports ADD COLUMN prev_service_status TEXT NOT NULL DEFAULT ''");
   }
-  abuseColumnsReady = true;
+  abuseColumnsReadyFor = db;
   return db;
 }
 

@@ -9,7 +9,7 @@ import LangToggle from '../../components/LangToggle.astro';
 export const prerender = false;
 
 const token = String(Astro.params.token ?? '');
-const verified = verifyWakeToken(token, wakeLinkSecret());
+const verified = verifyWakeToken(token, wakeLinkSecret(), Date.now(), database());
 let productName: string | null = null;
 let state: string | null = null;
 if (verified) {

@@ -389,6 +389,8 @@ const expiresLabel = expiresTimestamp > 0
             <span class="gp-sleep-link-label"><Icon name="mica-link" size={14} /> {lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'}</span>
             <input type="text" readonly data-sleep-link value="" aria-label={lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'} />
             <button type="button" class="game-power-button" data-sleep-link-copy>{lang === 'en' ? 'Copy' : 'Sao chép'}</button>
+            <button type="button" class="game-power-button" data-sleep-link-rotate>{lang === 'en' ? 'New link' : 'Link mới'}</button>
+            <button type="button" class="game-power-button" data-sleep-link-revoke>{lang === 'en' ? 'Revoke' : 'Thu hồi'}</button>
           </div>
         </section>
       </>}
@@ -614,6 +616,8 @@ const expiresLabel = expiresTimestamp > 0
             <span class="gp-sleep-link-label"><Icon name="mica-link" size={14} /> {lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'}</span>
             <input type="text" readonly data-sleep-link value="" aria-label={lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'} />
             <button type="button" class="game-power-button" data-sleep-link-copy>{lang === 'en' ? 'Copy' : 'Sao chép'}</button>
+            <button type="button" class="game-power-button" data-sleep-link-rotate>{lang === 'en' ? 'New link' : 'Link mới'}</button>
+            <button type="button" class="game-power-button" data-sleep-link-revoke>{lang === 'en' ? 'Revoke' : 'Thu hồi'}</button>
           </div>
         </section>
 
@@ -1490,6 +1494,12 @@ const expiresLabel = expiresTimestamp > 0
         activateEditorTab(path);
         return;
       }
+      if (tabsState.tabs.length >= editorTabs.MAX_EDITOR_TABS) {
+        showFeedback(editorIsEn()
+          ? `Editor tab limit reached (${editorTabs.MAX_EDITOR_TABS}). Close a tab before opening another file.`
+          : `Đã đạt giới hạn ${editorTabs.MAX_EDITOR_TABS} tab soạn thảo. Đóng bớt tab rồi mở tệp khác.`, true);
+        return;
+      }
       tabRecords.set(path, {
         path,
         name: options.name,
@@ -2124,6 +2134,12 @@ const expiresLabel = expiresTimestamp > 0
               activateEditorTab(path);
               return;
             }
+            if (tabsState.tabs.length >= editorTabs.MAX_EDITOR_TABS) {
+              showFeedback(editorIsEn()
+                ? `Editor tab limit reached (${editorTabs.MAX_EDITOR_TABS}). Close a tab before opening another file.`
+                : `Đã đạt giới hạn ${editorTabs.MAX_EDITOR_TABS} tab soạn thảo. Đóng bớt tab rồi mở tệp khác.`, true);
+              return;
+            }
             if (openingPaths.has(path)) return;
             openingPaths.add(path);
             void getJson(`${endpoint('file')}?file=${encodeURIComponent(path)}`).then((res) => {
@@ -2662,10 +2678,22 @@ const expiresLabel = expiresTimestamp > 0
       if (!connected) return;
       const contents = monacoEditor ? monacoEditor.getValue(record.path) : record.content;
       record.content = contents;
+      // L2: capture path at submit; a rename during the save must not mark
+      // the renamed file as saved (server wrote the old path).
+      const savePath = record.path;
       editorSaving = true;
       updateEditorHeader();
       try {
-        await postJson(endpoint('file'), { file: record.path, contents });
+        await postJson(endpoint('file'), { file: savePath, contents });
+        if (record.path !== savePath) {
+          tabsState = editorTabs.setTabDirty(tabsState, record.path, true);
+          const message = editorIsEn()
+            ? 'File was renamed while saving; save again to write the new path.'
+            : 'Tệp đã được đổi tên trong lúc lưu; hãy lưu lại để ghi vào đường dẫn mới.';
+          tabsState = editorTabs.setTabError(tabsState, record.path, message);
+          showFeedback(`${record.path}: ${message}`, true);
+          return;
+        }
         record.savedContent = contents;
         // The user may have typed while the save was in flight.
         tabsState = editorTabs.setTabDirty(
@@ -2932,10 +2960,21 @@ const expiresLabel = expiresTimestamp > 0
         if (!response.ok) throw new Error(typeof result?.error === 'string' ? result.error : (isEn ? 'Request failed.' : 'Y\u00eau c\u1ea7u th\u1ea5t b\u1ea1i.'));
         return result.sleep;
       };
+      const confirmMinimumSessionCharge = async () => {
+        if (!sleepState?.enabled || !sleepState.awakeSinceAt || sleepState.sessionSeconds >= 15 * 60) return true;
+        const cost = sleepState.minSessionCostVnd ?? sleepState.sessionCostVnd ?? 0;
+        const msg = isEn
+          ? `This awake session is under the 15-minute minimum. Continuing will finalize it now and charge the full minimum (${fmtVnd(cost)}), even though only ${fmtDur(sleepState.sessionSeconds)} has elapsed. Continue?`
+          : `Phi\u00ean th\u1ee9c n\u00e0y ch\u01b0a \u0111\u1ee7 t\u1ed1i thi\u1ec3u 15 ph\u00fat. Ti\u1ebfp t\u1ee5c s\u1ebd ch\u1ed1t phi\u00ean ngay v\u00e0 t\u00ednh \u0111\u1ee7 m\u1ee9c t\u1ed1i thi\u1ec3u (${fmtVnd(cost)}), d\u00f9 m\u1edbi th\u1ee9c ${fmtDur(sleepState.sessionSeconds)}. Ti\u1ebfp t\u1ee5c?`;
+        return window.micaConfirm
+          ? window.micaConfirm(msg, { title: isEn ? 'Minimum session charge' : 'Ph\u00ed t\u1ed1i thi\u1ec3u m\u1ed7i phi\u00ean', confirmLabel: isEn ? 'Continue' : 'Ti\u1ebfp t\u1ee5c', danger: true })
+          : window.confirm(msg);
+      };
       const renderSleep = () => {
         const st = sleepState;
         if (!st) return;
-        for (const card of sleepCards) {
+  
+      for (const card of sleepCards) {
           const pill = card.querySelector<HTMLElement>('[data-sleep-pill]');
           const label = card.querySelector<HTMLElement>('[data-sleep-state-label]');
           const note = card.querySelector<HTMLElement>('[data-sleep-note]');
@@ -3044,8 +3083,9 @@ const expiresLabel = expiresTimestamp > 0
         }
       };
       for (const card of sleepCards) {
-        card.querySelector<HTMLInputElement>('[data-sleep-toggle]')?.addEventListener('change', (ev) => {
+        card.querySelector<HTMLInputElement>('[data-sleep-toggle]')?.addEventListener('change', async (ev) => {
           const input = ev.currentTarget as HTMLInputElement;
+          if (!input.checked && !(await confirmMinimumSessionCharge())) { renderSleep(); return; }
           const idleSel = card.querySelector<HTMLSelectElement>('[data-sleep-idle]');
           void runSleepAction('sleep-toggle',
             { enabled: input.checked, idleMinutes: Number(idleSel?.value ?? 15) },
@@ -3065,9 +3105,10 @@ const expiresLabel = expiresTimestamp > 0
             { enabled: true, spendingCapVnd: capSel.value === 'default' ? null : Number(capSel.value) },
             isEn ? 'Spending cap updated.' : '\u0110\u00e3 c\u1eadp nh\u1eadt tr\u1ea7n chi ti\u00eau 30 ng\u00e0y.');
         });
-        card.querySelector<HTMLSelectElement>('[data-sleep-metering]')?.addEventListener('change', (ev) => {
+        card.querySelector<HTMLSelectElement>('[data-sleep-metering]')?.addEventListener('change', async (ev) => {
           const sel = ev.currentTarget as HTMLSelectElement;
           if (sleepState && Number(sel.value) === (sleepState.meteringMinutes ?? 15)) return;
+          if (!(await confirmMinimumSessionCharge())) { renderSleep(); return; }
           void runSleepAction('sleep-toggle', { enabled: true, meteringMinutes: Number(sel.value) },
             sel.value === '1'
               ? (isEn ? 'Metering per minute now (minimum 15 minutes per wake).' : '\u0110\u00e3 chuy\u1ec3n t\u00ednh ti\u1ec1n theo t\u1eebng ph\u00fat (t\u1ed1i thi\u1ec3u 15 ph\u00fat m\u1ed7i l\u1ea7n th\u1ee9c).')
@@ -3094,6 +3135,16 @@ const expiresLabel = expiresTimestamp > 0
             linkInput.select();
             showFeedback(isEn ? 'Copy the highlighted link manually.' : 'H\u00e3y sao ch\u00e9p link \u0111ang \u0111\u01b0\u1ee3c ch\u1ecdn th\u1ee7 c\u00f4ng.');
           }
+        });
+        card.querySelector<HTMLButtonElement>('[data-sleep-link-rotate]')?.addEventListener('click', async () => {
+          const msg = isEn ? 'Create a new wake link? The old link stops working immediately.' : 'T\u1ea1o link \u0111\u00e1nh th\u1ee9c m\u1edbi? Link c\u0169 s\u1ebd ng\u1eebng ho\u1ea1t \u0111\u1ed9ng ngay.';
+          const ok = window.micaConfirm ? await window.micaConfirm(msg, { title: isEn ? 'New wake link' : 'Link \u0111\u00e1nh th\u1ee9c m\u1edbi', confirmLabel: isEn ? 'Create new link' : 'T\u1ea1o link m\u1edbi' }) : window.confirm(msg);
+          if (ok) void runSleepAction('sleep-link-rotate', {}, isEn ? 'New wake link created. The old link no longer works.' : '\u0110\u00e3 t\u1ea1o link m\u1edbi. Link c\u0169 kh\u00f4ng c\u00f2n d\u00f9ng \u0111\u01b0\u1ee3c.');
+        });
+        card.querySelector<HTMLButtonElement>('[data-sleep-link-revoke]')?.addEventListener('click', async () => {
+          const msg = isEn ? 'Revoke the wake link? Friends will no longer be able to wake this server from the shared link.' : 'Thu h\u1ed3i link \u0111\u00e1nh th\u1ee9c? B\u1ea1n b\u00e8 s\u1ebd kh\u00f4ng \u0111\u00e1nh th\u1ee9c \u0111\u01b0\u1ee3c server qua link \u0111\u00e3 chia s\u1ebb n\u1eefa.';
+          const ok = window.micaConfirm ? await window.micaConfirm(msg, { title: isEn ? 'Revoke wake link' : 'Thu h\u1ed3i link', confirmLabel: isEn ? 'Revoke' : 'Thu h\u1ed3i', danger: true }) : window.confirm(msg);
+          if (ok) void runSleepAction('sleep-link-revoke', {}, isEn ? 'Wake link revoked.' : '\u0110\u00e3 thu h\u1ed3i link \u0111\u00e1nh th\u1ee9c.');
         });
         card.querySelector<HTMLButtonElement>('[data-sleep-wake]')?.addEventListener('click', () => {
           void runSleepAction('sleep-wake', {}, isEn ? 'Waking the server\u2026 give it a few seconds, then join.' : '\u0110ang \u0111\u00e1nh th\u1ee9c server\u2026 ch\u1edd v\u00e0i gi\u00e2y r\u1ed3i v\u00e0o game.');

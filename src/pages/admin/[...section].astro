@@ -16,6 +16,8 @@ import { isInfraEnabled } from '../../lib/features';
 import { MockOvhClient, createOvhClient, createProvisioning, getProvisioning, retryProvisioning, runProvisioning, saveOvhPricingConfig, type OvhRegion } from '../../../server/ovh';
 import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
 import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listPublishCandidates, listWaitlistQueue, notifyWaitlistIfSlotFree, quotaState, savePublishConfig } from '../../../server/publish';
+import { listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/guest-refund-holds';
+import { listPaymentReconciliationHolds, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -1177,6 +1179,17 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
       });
       return Astro.redirect('/admin/services/?saved=os-reinstalled', 303);
     }
+    if (intent === 'resolve-guest-hold' || intent === 'resolve-reconciliation-hold') {
+      if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
+      const holdId = String(form.get('hold_id') ?? '');
+      const note = String(form.get('note') ?? '').slice(0, 200);
+      const resolved = intent === 'resolve-guest-hold'
+        ? resolveGuestRefundHold(holdId, account.id, note)
+        : resolvePaymentReconciliationHold(holdId, account.id, note);
+      if (!resolved) throw new Error(rm.invalidAction);
+      recordAdminAudit(account.id, intent === 'resolve-guest-hold' ? 'Đã hoàn tiền khách thuê (hold)' : 'Đã đối soát khoản giữ cổng thanh toán', 'payment-hold', holdId, note, account.email);
+      return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? 'Hold marked resolved.' : 'Đã đánh dấu khoản giữ là đã xử lý.')}`, 303);
+    }
     if (intent === 'retry-provision') {
       await retryServiceProvision(id, account.id);
     } else if (intent === 'directadmin-provision') {
@@ -1708,6 +1721,8 @@ const abuseReports = section === 'vi-pham' && ['pending', 'actioned', 'resolved'
   ? allAbuseReports.filter((r) => r.status === abuseStatus)
   : allAbuseReports;
 const queueFlash = Astro.url.searchParams.get('queue_flash') ?? '';
+const guestRefundHolds = section === 'can-xu-ly' ? listGuestRefundHolds() : [];
+const reconciliationHolds = section === 'can-xu-ly' ? listPaymentReconciliationHolds() : [];
 const queueError = Astro.url.searchParams.get('queue_error') ?? '';
 const proxmoxPanelSettings: ProxmoxPanelSettings | undefined = section === 'ha-tang' ? getProxmoxPanelSettings() : undefined;
 const proxmoxSaved = Astro.url.searchParams.get('proxmox_saved') ?? '';
@@ -1800,4 +1815,4 @@ const updateFlash = updateInlineFlash || (Astro.url.searchParams.get('update_fla
 const updateError = updateInlineError || (Astro.url.searchParams.get('update_error') ?? '');
 const emailErr = Astro.url.searchParams.get('email_err') ?? '';
 ---
-<Workspace area="admin" section={section} account={account} adminTickets={tickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticket={ticket} replies={replies} replyError={ticketError} replySent={Astro.url.searchParams.has('updated')} commerce={commerce} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} accountSessions={accountSessions} loginHistory={loginHistory} actionError={Astro.url.searchParams.has('error')} emailStatus={Astro.url.searchParams.get('email') ?? ''} smtpSettings={smtpSettings} smtpSaved={smtpSaved} smtpVerify={smtpVerify} smtpLatency={smtpLatency} smtpErr={smtpErr} emailTo={emailTo} emailErr={emailErr} connectionConfigured={connectionConfigured} connectionTest={connectionTest} proxmoxPanelSettings={proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={infraCluster} infraProvisioned={infraProvisioned} infraError={infraError} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} adminAccounts={adminAccounts} customerRole={customerRole} customerQuery={customerQuery} customerError={customerError} coupons={coupons} couponError={couponError} auditLogs={auditLogs} auditQuery={auditQuery} analyticsSeries={analyticsSeries} ovhSettings={ovhSettings} ovhCatalog={ovhCatalog} ovhConnectionTest={ovhConnectionTest} ovhSyncReport={ovhSyncReport} ovhActionMessage={ovhActionMessage} ovhActionError={ovhActionError} financialReport={financialReport} analytics30={analytics30} automationSettings={automationSettings} adminSchedules={adminSchedules} systemHealth={systemHealth} automationMessage={automationMessage} automationError={automationError} abuseReports={abuseReports} abuseStatus={abuseStatus} queueFlash={queueFlash} queueError={queueError} staffRoles={staffRoles} staffMembers={staffMembers} serviceDomains={serviceDomains} systemUpdates={systemUpdates} modularUiConfig={modularUiConfig} updateFlash={updateFlash} updateError={updateError} updateBuildOutput={updateBuildOutput} envEntries={envEntries} envError={envError} publishData={publishData} />
+<Workspace area="admin" section={section} account={account} adminTickets={tickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticket={ticket} replies={replies} replyError={ticketError} replySent={Astro.url.searchParams.has('updated')} commerce={commerce} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} accountSessions={accountSessions} loginHistory={loginHistory} actionError={Astro.url.searchParams.has('error')} emailStatus={Astro.url.searchParams.get('email') ?? ''} smtpSettings={smtpSettings} smtpSaved={smtpSaved} smtpVerify={smtpVerify} smtpLatency={smtpLatency} smtpErr={smtpErr} emailTo={emailTo} emailErr={emailErr} connectionConfigured={connectionConfigured} connectionTest={connectionTest} proxmoxPanelSettings={proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={infraCluster} infraProvisioned={infraProvisioned} infraError={infraError} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} adminAccounts={adminAccounts} customerRole={customerRole} customerQuery={customerQuery} customerError={customerError} coupons={coupons} couponError={couponError} auditLogs={auditLogs} auditQuery={auditQuery} analyticsSeries={analyticsSeries} ovhSettings={ovhSettings} ovhCatalog={ovhCatalog} ovhConnectionTest={ovhConnectionTest} ovhSyncReport={ovhSyncReport} ovhActionMessage={ovhActionMessage} ovhActionError={ovhActionError} financialReport={financialReport} analytics30={analytics30} automationSettings={automationSettings} adminSchedules={adminSchedules} systemHealth={systemHealth} automationMessage={automationMessage} automationError={automationError} abuseReports={abuseReports} abuseStatus={abuseStatus} guestRefundHolds={guestRefundHolds} reconciliationHolds={reconciliationHolds} queueFlash={queueFlash} queueError={queueError} staffRoles={staffRoles} staffMembers={staffMembers} serviceDomains={serviceDomains} systemUpdates={systemUpdates} modularUiConfig={modularUiConfig} updateFlash={updateFlash} updateError={updateError} updateBuildOutput={updateBuildOutput} envEntries={envEntries} envError={envError} publishData={publishData} />

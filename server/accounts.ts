@@ -417,7 +417,7 @@ export function database() {
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-      domain TEXT NOT NULL UNIQUE,
+      domain TEXT NOT NULL,
       target_port INTEGER NOT NULL DEFAULT 3000 CHECK (target_port BETWEEN 1 AND 65535),
       ssl_status TEXT NOT NULL DEFAULT 'pending' CHECK (ssl_status IN ('pending', 'active', 'error')),
       created_at INTEGER NOT NULL,
@@ -472,6 +472,7 @@ export function database() {
   addColumn('services', 'infra_driver', 'infra_driver TEXT');
   addColumn('services', 'infra_node_id', 'infra_node_id TEXT');
   addColumn('services', 'nat_public_host', 'nat_public_host TEXT');
+  addColumn('services', 'published_host_port', 'published_host_port INTEGER');
   addColumn('services', 'nat_port_start', 'nat_port_start INTEGER');
   addColumn('services', 'nat_port_end', 'nat_port_end INTEGER');
   addColumn('infra_nodes', 'nat_enabled', 'nat_enabled INTEGER NOT NULL DEFAULT 0');

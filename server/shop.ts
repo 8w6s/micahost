@@ -7,6 +7,7 @@ import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
 import { emailCustomer } from './notifications';
+import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
 import { isVpsProvisioned } from '../src/lib/service-state';
@@ -78,7 +79,7 @@ import {
   topupBonusVnd,
 } from './pricing';
 export * from './pricing';
-import { gameDraftProducts } from './games-catalog';
+import { gameDraftProducts, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
 import {
   buildCodeContainerLimits,
   codeEggById,
@@ -625,7 +626,7 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   };
   /* Field thừa trong config cũ bị bỏ qua khi parse. */
   const image = str(src.image, 240); if (image) out.image = image;
-  const startup = str(src.startup, 500); if (startup) out.startup = startup;
+  const startup = str(src.startup, PROVISION_STARTUP_MAX_LENGTH); if (startup) out.startup = startup;
   const environmentJson = str(src.environmentJson, 12000);
   if (environmentJson) {
     try {
@@ -832,6 +833,20 @@ export function saveCatalogProduct(input: {
         const clean = sanitizeProvisionConfig(input.provisionConfig);
         return clean ? JSON.stringify(clean) : null;
       })();
+  // L3: publishing (enabled + priced + located) a game/code product with a
+  // floating Docker image lets the runtime change under paying customers.
+  // Drafts may keep floating images; opening for sale requires a pin.
+  if (visible && (panelType === 'game' || panelType === 'code')) {
+    let cfg: ProductProvisionConfig | null = null;
+    try { cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null; } catch { cfg = null; }
+    const image = cfg?.dockerImage || cfg?.image || '';
+    if (image && !isPinnedDockerImage(image)) {
+      throw new Error(`unpinned Docker image: ${image} — pin a digest (@sha256:…) or specific version tag before publishing`);
+    }
+    if (cfg?.startup && cfg.startup.length > PROVISION_STARTUP_MAX_LENGTH) {
+      throw new Error('startup command too long');
+    }
+  }
   const locationStockJson = input.locationStock === undefined
     ? (current?.location_stock ?? '{}')
     : JSON.stringify(parseLocationStock(input.locationStock));
@@ -1009,16 +1024,39 @@ export function listCustomerInvoices(accountId: number) {
     WHERE i.account_id = ? ORDER BY i.due_at DESC`).all(accountId);
 }
 
-export function listAdminInvoices() {
-  ensureGatewayLedger(database());
-  return database().query<InvoiceRow, []>(`${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id
+const adminInvoiceFrom = `
     FROM invoices i JOIN orders o ON o.id = i.order_id JOIN accounts a ON a.id = i.account_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
     LEFT JOIN services s ON s.order_id = o.id
     LEFT JOIN payments p ON p.id = (SELECT id FROM payments WHERE invoice_id = i.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
     LEFT JOIN payment_review_notes pr ON pr.payment_id = p.id
-    LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id
+    LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id`;
+const adminInvoiceSelect = `${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id`;
+
+export function listAdminInvoices() {
+  ensureGatewayLedger(database());
+  return database().query<InvoiceRow, []>(`${adminInvoiceSelect} ${adminInvoiceFrom}
     ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at`).all();
+}
+
+/** L7: targeted lookup for payment webhooks — never scan every invoice. */
+export function getAdminInvoiceById(invoiceId: string): InvoiceRow | null {
+  if (!invoiceId) return null;
+  ensureGatewayLedger(database());
+  return database().query<InvoiceRow, [string]>(
+    `${adminInvoiceSelect} ${adminInvoiceFrom} WHERE i.id = ? LIMIT 1`,
+  ).get(invoiceId) ?? null;
+}
+
+/** L7: targeted lookup by exact invoice numbers extracted from a memo. */
+export function findAdminInvoicesByNumbers(numbers: string[]): InvoiceRow[] {
+  const unique = [...new Set(numbers.map((n) => n.trim().toUpperCase()).filter(Boolean))].slice(0, 20);
+  if (!unique.length) return [];
+  ensureGatewayLedger(database());
+  const placeholders = unique.map(() => '?').join(', ');
+  return database().query<InvoiceRow, string[]>(
+    `${adminInvoiceSelect} ${adminInvoiceFrom} WHERE UPPER(i.number) IN (${placeholders})`,
+  ).all(...unique);
 }
 
 export function getCustomerInvoice(invoiceId: string, accountId: number) {
@@ -1904,6 +1942,17 @@ export function settleInvoiceAutomatically(input: {
       'SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, o.product_id, o.product_name FROM invoices i JOIN orders o ON o.id = i.order_id WHERE i.id = ?'
     ).get(input.invoiceId);
     if (!invoice) return { settled: false, reason: 'not_found' };
+    // M2: guest-share invoices belong to a no-account guest; stray/overpaid
+    // money for them goes to a refund hold, never the host wallet.
+    const hasGuestPayments = Boolean(db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_session_payments'",
+    ).get());
+    const guestPayment = hasGuestPayments
+      ? db.query<{ id: string; session_id: string; display_name: string }, [string]>(
+        `SELECT id, session_id, display_name FROM rental_session_payments
+         WHERE invoice_id = ? AND kind = 'guest_share' ORDER BY created_at DESC LIMIT 1`,
+      ).get(invoice.id) ?? null
+      : null;
     if (isLegacyDemoProduct(invoice.product_id, invoice.product_name) || /^DEMO-/i.test(input.reference)) {
       return { settled: false, reason: 'legacy_demo', accountId: invoice.account_id, invoiceNumber: invoice.number };
     }
@@ -1957,8 +2006,32 @@ export function settleInvoiceAutomatically(input: {
        (kèm các khoản trả thiếu trước đó) thay vì lờ đi. */
     if (invoice.status !== 'unpaid') {
       recordGatewayTx();
-      recordLedger('credited_wallet');
       const credited = input.amountVnd + priorPartial;
+      if (guestPayment) {
+        recordLedger('guest_refund_hold');
+        recordGuestRefundHold(db, {
+          sessionId: guestPayment.session_id, paymentId: guestPayment.id, invoiceId: invoice.id,
+          hostAccountId: invoice.account_id, displayName: guestPayment.display_name,
+          amount: credited, reason: `invoice_${invoice.status}`, now,
+        });
+        if (priorPartial > 0) {
+          db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND disposition = 'partial'")
+            .run(invoice.id);
+        }
+        db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, metadata, status, created_at, reviewed_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)`)
+          .run(randomUUID(), invoice.id, invoice.account_id, input.reference.slice(0, 120), input.provider,
+            input.metadata ? JSON.stringify(input.metadata) : null, now, now);
+        return {
+          settled: false,
+          reason: 'guest_refund_hold',
+          accountId: invoice.account_id,
+          invoiceNumber: invoice.number,
+          creditedAmount: credited,
+          isSessionShare: true,
+        };
+      }
+      recordLedger('credited_wallet');
       creditWalletAmount(
         db, invoice.account_id, credited,
         `Cộng ví khoản chuyển cho hóa đơn ${invoice.number} (${invoice.status === 'paid' ? 'đã thanh toán trước đó' : 'đã hủy'})`,
@@ -2004,7 +2077,13 @@ export function settleInvoiceAutomatically(input: {
     }
     /* Trả thừa: phần dư cộng vào ví, không mất im lặng. */
     const overpaidAmount = receivedTotal - invoice.amount;
-    if (overpaidAmount > 0) {
+    if (overpaidAmount > 0 && guestPayment) {
+      recordGuestRefundHold(db, {
+        sessionId: guestPayment.session_id, paymentId: guestPayment.id, invoiceId: invoice.id,
+        hostAccountId: invoice.account_id, displayName: guestPayment.display_name,
+        amount: overpaidAmount, reason: 'guest_overpay', now,
+      });
+    } else if (overpaidAmount > 0) {
       creditWalletAmount(
         db, invoice.account_id, overpaidAmount,
         `Cộng ví phần chuyển thừa cho hóa đơn ${invoice.number}`,
@@ -2086,7 +2165,7 @@ export function settleInvoiceAutomatically(input: {
       void emailCustomer(
         outcome.accountId,
         `Đã nhận khoản buổi chơi (${outcome.invoiceNumber})`,
-        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho buổi chơi của bạn và ghi nhận vào buổi (cộng giờ chơi/gia hạn).${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ đã được cộng vào Ví.` : ''}`,
+        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho buổi chơi của bạn và ghi nhận vào buổi (cộng giờ chơi/gia hạn).${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ được giữ để hoàn lại cho người chuyển.` : ''}`,
         '/customer/sessions/',
       );
     } else if (outcome.isUpgrade && outcome.serviceId) {
@@ -3997,6 +4076,13 @@ export async function autoProvisionService(
       workspaceRoot: targetNode.driver === 'mica-agent' ? '/home/container' : '/app',
       driver: targetNode.driver === 'mica-agent' ? 'mica-agent' : 'docker',
     });
+    if (created.hostPort) {
+      // M13: persist published host port so the wake proxy never guesses.
+      try {
+        db.query('UPDATE services SET published_host_port = ? WHERE id = ?')
+          .run(created.hostPort, row.id);
+      } catch { /* column added by migration; best-effort */ }
+    }
     if (row.panel_type === 'vps') {
       db.query('UPDATE services SET ssh_username = ?, ssh_port = ? WHERE id = ?')
         .run('root', created.hostPort ?? 22, row.id);

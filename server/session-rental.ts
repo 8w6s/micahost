@@ -1,5 +1,9 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { database } from './accounts';
+import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refund-holds';
+import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
+import { deleteContainerCore } from './mica-agent';
+export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { emailCustomer } from './notifications';
 import {
   getPricingConfig,
@@ -9,6 +13,7 @@ import {
 } from './pricing';
 import {
   autoProvisionService,
+  getInfraNode,
   isCheckoutAvailable,
   snapshotInvoicePaymentDetails,
   syncServiceCorePower,
@@ -73,6 +78,10 @@ export const SESSION_WARN_BEFORE_MS = 15 * 60 * 1000;
 /* Hết buổi vẫn gia hạn/đánh thức được trong 24h (world + container giữ nguyên). */
 export const SESSION_WAKE_GRACE_MS = 24 * 60 * 60 * 1000;
 export const SESSION_MAX_ACTIVE_BUNDLES = 10;
+/** M9: concurrent active (running) sessions per host. */
+export const SESSION_MAX_ACTIVE_PER_HOST = 10;
+/** M9: ended-session world/container retention after the 24h wake grace. */
+export const SESSION_RETENTION_MS = 7 * 86_400_000;
 /* H6: session clock pauses until provisioning succeeds; if the service is
    not provisioned within this window every share is auto-refunded. */
 export const SESSION_PROVISION_WINDOW_MS = 30 * 60 * 1000;
@@ -433,13 +442,24 @@ export function ensureSessionRentalTables() {
   addColumn('power_attempts', 'power_attempts INTEGER NOT NULL DEFAULT 0');
   addColumn('provisioned_at', 'provisioned_at INTEGER');
   addColumn('provision_deadline_at', 'provision_deadline_at INTEGER');
+  ensureGuestRefundHoldSchema(db);
   tablesReadyFor = db;
 }
 
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 function newInviteCode(): string {
-  const bytes = randomBytes(8);
-  return [...bytes].map((byte) => INVITE_ALPHABET[byte % INVITE_ALPHABET.length]).join('');
+  // M4: rejection sampling — 248 = 8*31 is the largest multiple of the
+  // alphabet size in a byte, so accepted bytes map uniformly (no modulo bias).
+  const limit = 256 - (256 % INVITE_ALPHABET.length);
+  let code = '';
+  while (code.length < 8) {
+    for (const byte of randomBytes(16)) {
+      if (byte >= limit) continue;
+      code += INVITE_ALPHABET[byte % INVITE_ALPHABET.length];
+      if (code.length === 8) break;
+    }
+  }
+  return code;
 }
 
 export function normalizeInviteCode(value: string): string {
@@ -499,6 +519,21 @@ export function setSessionPowerSyncForTests(fn: PowerSyncFn | null) {
 export function setSessionMailerForTests(fn: SessionMailerFn | null) {
   sessionMailerImpl = fn ?? emailCustomer;
 }
+type SessionDeleteFn = (serviceId: string) => Promise<void>;
+let sessionDeleteImpl: SessionDeleteFn | null = null;
+export function setSessionDeleteForTests(fn: SessionDeleteFn | null) {
+  sessionDeleteImpl = fn;
+}
+async function deleteSessionContainer(serviceId: string): Promise<void> {
+  if (sessionDeleteImpl) return sessionDeleteImpl(serviceId);
+  const svc = database().query<{ docker_container_id: string | null; infra_node_id: string | null }, [string]>(
+    'SELECT docker_container_id, infra_node_id FROM services WHERE id = ?',
+  ).get(serviceId);
+  if (!svc?.docker_container_id || !svc.infra_node_id) return;
+  const node = getInfraNode(svc.infra_node_id);
+  if (!node) throw new Error('infra node missing');
+  await deleteContainerCore(node, svc.docker_container_id);
+}
 
 function walletLedger(
   db: ReturnType<typeof database>,
@@ -533,6 +568,44 @@ function creditWallet(db: ReturnType<typeof database>, accountId: number, amount
 }
 
 /**
+ * M2: cancel pending guest QRs (revoke/rotate/close) so a revoked link's
+ * QR can no longer be paid into the session; any partial amount already
+ * received for such an invoice goes to a refund hold, never the host wallet.
+ */
+function cancelPendingGuestPayments(
+  db: ReturnType<typeof database>,
+  session: RentalSession,
+  now: number,
+  reason: string,
+): void {
+  const pending = listSessionPayments(db, session.id)
+    .filter((payment) => payment.kind === 'guest_share' && payment.status === 'pending');
+  for (const payment of pending) {
+    if (payment.invoice_id) {
+      const partial = db.query<{ total: number }, [string]>(
+        `SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger
+         WHERE invoice_id = ? AND disposition = 'partial'`,
+      ).get(payment.invoice_id)?.total ?? 0;
+      if (partial > 0) {
+        recordGuestRefundHold(db, {
+          sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+          hostAccountId: session.host_account_id, displayName: payment.display_name,
+          amount: partial, reason: `${reason}:partial`, now,
+        });
+        db.query(`UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold'
+          WHERE invoice_id = ? AND disposition = 'partial'`).run(payment.invoice_id);
+      }
+      db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'")
+        .run(payment.invoice_id);
+      db.query("UPDATE payments SET status = 'rejected', reviewed_at = ? WHERE invoice_id = ? AND status = 'pending'")
+        .run(now, payment.invoice_id);
+    }
+    db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ? AND status = 'pending'")
+      .run(payment.id);
+  }
+}
+
+/**
  * Hoàn tiền các phần đã trả về ví và đóng buổi. Dùng cho huỷ/hết hạn chờ.
  * Chạy trong transaction của caller.
  */
@@ -555,21 +628,21 @@ function refundAndClose(
     }
   }
   /*
-   * Khách mời không có tài khoản/ví để hoàn tự động: khoản khách đã ghi nhận
-   * được cộng vào ví chủ buổi kèm ghi chú rõ ràng trong sổ ví, chủ buổi hoàn
-   * lại cho bạn mình ngoài hệ thống (giới hạn đã ghi ở trang khách mời).
-   * QR khách/gia hạn chưa trả bị huỷ để tiền về muộn không ghi nhận nhầm;
-   * nếu tiền vẫn về sau khi hoá đơn huỷ, settleInvoiceAutomatically cộng
-   * vào ví chủ hoá đơn (chủ buổi) như mọi hoá đơn đã huỷ khác.
+   * M2: guest money goes to an escrow refund hold (admin/manual refund),
+   * NEVER the host's spendable wallet. Pending guest QRs are cancelled so
+   * late money cannot credit a closed session (settle path also holds it).
    */
+  cancelPendingGuestPayments(db, session, now, `session_${status}`);
   const guestPayments = listSessionPayments(db, session.id);
   for (const payment of guestPayments) {
     if (payment.kind === 'guest_share' && payment.status === 'credited') {
-      const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
-      walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
-        `Giữ hộ khoản khách mời ${payment.display_name || 'khách mời'} buổi ${session.invite_code} để hoàn lại (buổi ${status === 'expired' ? 'hết hạn chờ' : 'đã huỷ'})`, now);
+      recordGuestRefundHold(db, {
+        sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+        hostAccountId: session.host_account_id, displayName: payment.display_name,
+        amount: payment.amount, reason: `session_${status}`, now,
+      });
       db.query("UPDATE rental_session_payments SET status = 'refunded' WHERE id = ?").run(payment.id);
-    } else if (payment.status === 'pending') {
+    } else if (payment.kind === 'extend' && payment.status === 'pending') {
       if (payment.invoice_id) {
         db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(payment.invoice_id);
       }
@@ -587,6 +660,12 @@ function refundAndClose(
  * autoProvisionService sau khi commit.
  */
 function activateSession(db: ReturnType<typeof database>, session: RentalSession, now: number, paidAmount: number): string {
+  // M9: cap concurrent active sessions per host (rolls back the payment
+  // transaction that triggered activation when exceeded).
+  const activeCount = db.query<{ n: number }, [number, string]>(
+    "SELECT COUNT(*) AS n FROM rental_sessions WHERE host_account_id = ? AND status = 'active' AND id <> ?",
+  ).get(session.host_account_id, session.id)?.n ?? 0;
+  if (activeCount >= SESSION_MAX_ACTIVE_PER_HOST) throw new Error('too many active sessions');
   const startsAt = now;
   /* Giờ chơi tỉ lệ tiền đã gom: host trả trước thì chơi trước phần giờ đó,
      bạn bè trả thêm sẽ cộng giờ (xem afterSharePayment). Khách mời trả hơn
@@ -891,6 +970,12 @@ export function getInvitePreview(code: string, accountId: number): InvitePreview
   ).get(normalizeInviteCode(code)) ?? null;
   if (!session) return null;
   const members = listMembers(db, session.id);
+  // M4: preview is an oracle for ended sessions — only joinable sessions
+  // (collecting before deadline, or active) and existing members may preview.
+  const alreadyMember = members.some((m) => m.account_id === accountId);
+  const joinable = session.status === 'active'
+    || (session.status === 'collecting' && Date.now() <= session.collect_deadline_at);
+  if (!alreadyMember && !joinable) return null;
   const host = members.find((m) => m.is_host === 1);
   return {
     session,
@@ -898,7 +983,7 @@ export function getInvitePreview(code: string, accountId: number): InvitePreview
     member_count: members.length,
     friend_share: splitShares(session.total_amount, session.split_count).friendShare,
     paid_total: paidTotal(members),
-    already_member: members.some((m) => m.account_id === accountId),
+    already_member: alreadyMember,
   };
 }
 
@@ -1004,7 +1089,11 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
 }
 
 /** Trả phần của mình bằng số dư ví. Kích hoạt buổi nếu đủ tiền. */
-export function payShareWithWallet(sessionId: string, accountId: number, now = Date.now()) {
+export function payShareWithWallet(sessionId: string, accountId: number, now = Date.now(), idempotencyKey?: string): { alreadyPaid: boolean; activatedServiceId: string | null } {
+  if (idempotencyKey) return runIdempotentSync(
+    { accountId, action: 'session-pay-wallet', key: idempotencyKey, fingerprint: idempotencyFingerprint([sessionId]) },
+    () => payShareWithWallet(sessionId, accountId, now),
+  );
   ensureSessionRentalTables();
   sweepRentalSessions(now);
   const db = database();
@@ -1126,7 +1215,11 @@ export function syncSessionSharePayments(sessionId?: string, now = Date.now()): 
 }
 
 /** Host trả nốt phần còn thiếu (vd bạn bè chưa đủ người) bằng ví. */
-export function coverRemainingWithWallet(sessionId: string, accountId: number, now = Date.now()) {
+export function coverRemainingWithWallet(sessionId: string, accountId: number, now = Date.now(), idempotencyKey?: string): { covered: number; activatedServiceId: string | null } {
+  if (idempotencyKey) return runIdempotentSync(
+    { accountId, action: 'session-cover', key: idempotencyKey, fingerprint: idempotencyFingerprint([sessionId]) },
+    () => coverRemainingWithWallet(sessionId, accountId, now),
+  );
   ensureSessionRentalTables();
   sweepRentalSessions(now);
   syncSessionSharePayments(sessionId, now);
@@ -1216,6 +1309,12 @@ function applyExtension(
   }
   const woke = session.status === 'ended';
   if (woke && now - session.ends_at > SESSION_WAKE_GRACE_MS) throw new Error('session not active');
+  if (woke) {
+    const activeCount = db.query<{ n: number }, [number, string]>(
+      "SELECT COUNT(*) AS n FROM rental_sessions WHERE host_account_id = ? AND status = 'active' AND id <> ?",
+    ).get(session.host_account_id, session.id)?.n ?? 0;
+    if (activeCount >= SESSION_MAX_ACTIVE_PER_HOST) throw new Error('too many active sessions');
+  }
   if (!woke && session.status !== 'active') throw new Error('session not active');
   const periodStart = woke ? now : session.ends_at;
   const newEndsAt = periodStart + extraHours * 3_600_000;
@@ -1255,7 +1354,12 @@ export function extendRentalSession(
   accountId: number,
   extraHours: number,
   now = Date.now(),
-) {
+  idempotencyKey?: string,
+): { price: number; endsAt: number; woke: boolean; serviceId: string } {
+  if (idempotencyKey) return runIdempotentSync(
+    { accountId, action: 'session-extend', key: idempotencyKey, fingerprint: idempotencyFingerprint([sessionId, extraHours]) },
+    () => extendRentalSession(sessionId, accountId, extraHours, now),
+  );
   ensureSessionRentalTables();
   sweepRentalSessions(now);
   const db = database();
@@ -1396,6 +1500,65 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
 }
 
 /**
+ * M9 retention: ended sessions keep world/container through the 24h wake
+ * grace plus SESSION_RETENTION_MS, then the container/files are deleted,
+ * allocations released and the service terminated. Idempotent; a delete
+ * failure leaves the service suspended for the next sweep to retry.
+ */
+export async function terminateRetainedSessions(now = Date.now()): Promise<number> {
+  ensureSessionRentalTables();
+  const db = database();
+  const cutoff = now - SESSION_WAKE_GRACE_MS - SESSION_RETENTION_MS;
+  const rows = db.query<RentalSession, [number]>(`
+    SELECT s.* FROM rental_sessions s
+    JOIN services sv ON sv.id = s.service_id
+    WHERE s.status = 'ended' AND s.ends_at IS NOT NULL AND s.ends_at <= ?
+      AND sv.status <> 'terminated'
+    LIMIT 50
+  `).all(cutoff);
+  let terminated = 0;
+  for (const session of rows) {
+    if (!session.service_id) continue;
+    try {
+      await deleteSessionContainer(session.service_id);
+    } catch {
+      continue; // retry next sweep; never mark terminated while files remain
+    }
+    const run = db.transaction(() => {
+      const fresh = getSessionRow(db, session.id);
+      if (!fresh || fresh.status !== 'ended' || !fresh.service_id) return false;
+      const svc = db.query<{ status: string; order_id: string }, [string]>(
+        'SELECT status, order_id FROM services WHERE id = ?',
+      ).get(fresh.service_id);
+      if (!svc || svc.status === 'terminated') return false;
+      const columns = new Set(
+        db.query<{ name: string }, []>('PRAGMA table_info(services)').all().map((r) => r.name),
+      );
+      const clears = ['docker_container_id = NULL', 'infra_node_id = NULL'];
+      for (const col of ['ip_address', 'ssh_port', 'nat_port_start', 'nat_port_end', 'hostname']) {
+        if (columns.has(col)) clears.push(`${col} = NULL`);
+      }
+      db.query(`UPDATE services SET status = 'terminated',
+        status_note = 'Buổi chơi đã kết thúc và hết thời gian lưu giữ world',
+        ${clears.join(', ')} WHERE id = ?`).run(fresh.service_id);
+      db.query("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(svc.order_id);
+      db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
+        VALUES (?, NULL, 'status', ?, 'terminated', 'Hết thời gian lưu giữ sau buổi chơi: đã xoá container/world và giải phóng tài nguyên', ?)`)
+        .run(fresh.service_id, svc.status, now);
+      db.query(`INSERT INTO rental_session_notices (id, account_id, session_id, kind, title, body, created_at)
+        VALUES (?, ?, ?, 'retention', ?, ?, ?)`)
+        .run(randomUUID(), fresh.host_account_id, fresh.id,
+          'World buổi chơi đã được dọn',
+          `Buổi "${fresh.title || fresh.product_name}" đã hết thời gian lưu giữ (24 giờ đánh thức + 7 ngày) nên world/container đã bị xoá để giải phóng tài nguyên.`,
+          now);
+      return true;
+    });
+    if (run.immediate()) terminated += 1;
+  }
+  return terminated;
+}
+
+/**
  * Dọn trạng thái theo thời gian: hết hạn chờ gom tiền -> hoàn ví + expired;
  * hết giờ chơi -> ended, tạm ngưng service và DỪNG container thật (giữ
  * world); sắp hết giờ -> cảnh báo 15 phút; gói buổi hết hạn; QR khách/gia
@@ -1405,7 +1568,7 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
  */
 export function sweepRentalSessions(now = Date.now()): {
   expired: number; ended: number; warned: number; bundlesExpired: number;
-  _followUp?: Promise<{ emailsSent: number; containersStopped: number }>;
+  _followUp?: Promise<{ emailsSent: number; containersStopped: number; sessionsTerminated: number }>;
 } {
   ensureSessionRentalTables();
   const db = database();
@@ -1493,7 +1656,8 @@ export function sweepRentalSessions(now = Date.now()): {
   const followUp = (async () => {
     const emailsSent = await sendWarningEmails(warningJobs);
     const containersStopped = await stopEndedSessionContainers(now);
-    return { emailsSent, containersStopped };
+    const sessionsTerminated = await terminateRetainedSessions(now);
+    return { emailsSent, containersStopped, sessionsTerminated };
   })();
   void followUp.catch(() => undefined);
   return {
@@ -1509,7 +1673,7 @@ export function sweepRentalSessions(now = Date.now()): {
 export async function sweepRentalSessionsAsync(now = Date.now()) {
   const result = sweepRentalSessions(now);
   const followUp = await result._followUp;
-  return { ...result, emailsSent: followUp?.emailsSent ?? 0, containersStopped: followUp?.containersStopped ?? 0 };
+  return { ...result, emailsSent: followUp?.emailsSent ?? 0, containersStopped: followUp?.containersStopped ?? 0, sessionsTerminated: followUp?.sessionsTerminated ?? 0 };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1531,7 +1695,13 @@ export function buySessionBundle(input: {
   sessions: number;
   location?: string;
   now?: number;
+  idempotencyKey?: string;
 }): SessionBundle {
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.accountId, action: 'bundle-buy', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([input.productId, input.sessionHours, input.sessions, input.location ?? '']) },
+    () => buySessionBundle({ ...input, idempotencyKey: undefined }),
+  );
   ensureSessionRentalTables();
   const now = input.now ?? Date.now();
   sweepRentalSessions(now);
@@ -1599,7 +1769,13 @@ export function redeemSessionBundle(input: {
   splitCount?: number;
   title?: string;
   now?: number;
+  idempotencyKey?: string;
 }): RentalSession {
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.accountId, action: 'bundle-redeem', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([input.bundleId, input.splitCount ?? 4, input.title ?? '']) },
+    () => redeemSessionBundle({ ...input, idempotencyKey: undefined }),
+  );
   ensureSessionRentalTables();
   const now = input.now ?? Date.now();
   sweepRentalSessions(now);
@@ -1656,7 +1832,11 @@ export function redeemSessionBundle(input: {
  * Hoàn phần gói chưa dùng về ví theo đúng giá/buổi đã trả. Chỉ trước hạn
  * gói; quá hạn credit mất giá trị (sweep đánh expired, không hoàn nữa).
  */
-export function refundSessionBundle(bundleId: string, accountId: number, now = Date.now()) {
+export function refundSessionBundle(bundleId: string, accountId: number, now = Date.now(), idempotencyKey?: string): { refundedSessions: number; refundAmount: number; balanceAfter: number } {
+  if (idempotencyKey) return runIdempotentSync(
+    { accountId, action: 'bundle-refund', key: idempotencyKey, fingerprint: idempotencyFingerprint([bundleId]) },
+    () => refundSessionBundle(bundleId, accountId, now),
+  );
   ensureSessionRentalTables();
   sweepRentalSessions(now);
   const db = database();
@@ -1758,6 +1938,8 @@ export function createGuestLink(sessionId: string, accountId: number, now = Date
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (session.bundle_id) throw new Error('bundle session covered');
+    // M2: rotating the link cancels QRs issued under the old link.
+    cancelPendingGuestPayments(db, session, now, 'guest_link_rotated');
     db.query('UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL')
       .run(now, session.id);
     const jti = randomBytes(16).toString('hex');
@@ -1776,6 +1958,8 @@ export function revokeGuestLink(sessionId: string, accountId: number, now = Date
   const run = db.transaction(() => {
     const { session } = requireMemberSession(db, sessionId, accountId);
     if (session.host_account_id !== accountId) throw new Error('host only');
+    // M2: revoking also cancels pending guest QR invoices.
+    cancelPendingGuestPayments(db, session, now, 'guest_link_revoked');
     db.query('UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL')
       .run(now, session.id);
     return { revoked: true };
@@ -1805,8 +1989,9 @@ export function guestShareAmountVnd(session: RentalSession, paidTotalAmount: num
   const remaining = session.total_amount - paidTotalAmount;
   if (remaining <= 0) return 0;
   const { friendShare } = splitShares(session.total_amount, session.split_count);
-  if (remaining < friendShare) return remaining;
-  return Math.max(friendShare, Math.min(SESSION_GUEST_MIN_VND, remaining));
+  // L1: never issue a sub-minimum QR; overpay past `remaining` converts to
+  // extra play time in the crediting path.
+  return Math.max(SESSION_GUEST_MIN_VND, Math.min(friendShare, remaining));
 }
 
 export interface GuestSessionView {
@@ -1822,7 +2007,12 @@ export interface GuestSessionView {
   collect_deadline_at: number;
   ends_at: number | null;
   host_display_name: string;
-  payers: Array<{ display_name: string; is_host: boolean; is_guest: boolean; paid: boolean; amount: number }>;
+  payers: Array<{ display_name: string; is_host: boolean; is_guest: boolean; paid: boolean }>;
+}
+
+function shortDisplayName(name: string): string {
+  const first = name.trim().split(/\s+/)[0] ?? '';
+  return first.length > 20 ? `${first.slice(0, 20)}…` : first || 'Khách mời';
 }
 
 export function getGuestSessionView(token: string, now = Date.now()): GuestSessionView | null {
@@ -1850,20 +2040,20 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
     collect_deadline_at: session.collect_deadline_at,
     ends_at: session.ends_at,
     host_display_name: host?.display_name ?? 'Chủ buổi',
+    // L5: no per-payer amounts on the public guest view; non-host names
+    // shortened to first word.
     payers: [
       ...members.map((m) => ({
-        display_name: m.display_name,
+        display_name: m.is_host === 1 ? m.display_name : shortDisplayName(m.display_name),
         is_host: m.is_host === 1,
         is_guest: false,
         paid: m.status === 'paid',
-        amount: m.status === 'paid' ? m.paid_amount : m.share_amount,
       })),
       ...guestPayments.map((p) => ({
-        display_name: p.display_name || 'Khách mời',
+        display_name: shortDisplayName(p.display_name || 'Khách mời'),
         is_host: false,
         is_guest: true,
         paid: true,
-        amount: p.amount,
       })),
     ],
   };
@@ -2091,8 +2281,17 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
       };
       if (payment.kind === 'guest_share') {
         if (!['collecting', 'active'].includes(session.status)) {
-          return creditToHostWallet(
-            `Giữ hộ khoản khách mời ${payment.display_name || 'khách mời'} buổi ${session.invite_code} để hoàn lại (buổi đã đóng trước khi ghi nhận)`);
+          // M2: escrow hold, not host wallet.
+          const claimed = db.query(
+            "UPDATE rental_session_payments SET status = 'refunded', credited_at = ? WHERE id = ? AND status = 'pending'",
+          ).run(now, payment.id);
+          if (claimed.changes !== 1) return null;
+          recordGuestRefundHold(db, {
+            sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+            hostAccountId: session.host_account_id, displayName: payment.display_name,
+            amount: payment.amount, reason: 'session_closed_before_credit', now,
+          });
+          return { serviceId: null as string | null, wokeServiceId: null as string | null };
         }
         const claimed = db.query(
           "UPDATE rental_session_payments SET status = 'credited', credited_at = ? WHERE id = ? AND status = 'pending'",

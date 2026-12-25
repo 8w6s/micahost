@@ -11,11 +11,12 @@ const dbPath = join(tmpdir(), `micahost-ovh-${crypto.randomUUID()}.sqlite`);
 const originalDbPath = process.env.MICAHOST_DB;
 let prov: typeof import('./provisioning');
 let closeDatabase: typeof import('../accounts').closeDatabase;
+let database: typeof import('../accounts').database;
 
 beforeAll(async () => {
   process.env.MICAHOST_DB = dbPath;
   prov = await import('./provisioning');
-  ({ closeDatabase } = await import('../accounts'));
+  ({ closeDatabase, database } = await import('../accounts'));
   closeDatabase();
 });
 
@@ -220,4 +221,45 @@ test('H9: HTTP getOrder resolves serviceName from order details; install task po
   const done = await prov.runProvisioning(p.id, { client: mock });
   expect(done.state).toBe('ready');
   expect(installCalls).toBe(1);
+});
+
+
+test('L4: unverified/VPS/wrong-region plans rejected; token encrypted; mock node disabled', async () => {
+  expect(() => prov.createProvisioning({ planId: 'sys-game-1', region: 'sgp', nodeName: 'l4-sys', mock: true }))
+    .toThrow('chưa kiểm chứng');
+  expect(() => prov.createProvisioning({ planId: 'vps-1', region: 'sgp', nodeName: 'l4-vps', mock: true }))
+    .toThrow('VPS');
+  expect(() => prov.createProvisioning({
+    planId: 'rise-game-1', region: 'xxx' as never, nodeName: 'l4-region', mock: true,
+  })).toThrow('chưa xác nhận bán ở region');
+
+  const p = prov.createProvisioning({ planId: 'rise-game-1', region: 'sgp', nodeName: 'l4-node', mock: true });
+  const stored = database().query<{ agent_token: string }, [string]>(
+    'SELECT agent_token FROM ovh_provisioning WHERE id = ?',
+  ).get(p.id)!;
+  expect(stored.agent_token.startsWith('enc:v1:')).toBe(true);
+  expect(stored.agent_token).not.toContain(p.agentToken);
+  expect(prov.getProvisioning(p.id)!.agentToken).toBe(p.agentToken);
+
+  const done = await prov.runProvisioning(p.id, { client: new MockOvhClient() });
+  expect(done.state).toBe('ready');
+  const node = database().query<{ name: string; endpoint: string; enabled: number }, [string]>(
+    'SELECT name, endpoint, enabled FROM infra_nodes WHERE id = ?',
+  ).get(done.infraNodeId)!;
+  expect(node.enabled).toBe(0);
+  expect(node.name).toContain('(mock)');
+  expect(node.endpoint).toBe('https://l4-node');
+});
+
+test('L4: bootstrap script loopback, quoted heredoc, pinned Bun, sourced health check', () => {
+  const p = prov.createProvisioning({ planId: 'rise-game-1', region: 'syd', nodeName: 'l4-boot', mock: true });
+  const script = prov.buildBootstrapScript(p);
+  expect(script).toContain('MICA_AGENT_HOST=127.0.0.1');
+  expect(script).toContain("<<'ENV'");
+  expect(script).toContain("<<'UNIT'");
+  expect(script).not.toContain('| bash');
+  expect(script).toContain(`bash /tmp/bun-install.sh "bun-v${prov.BOOTSTRAP_BUN_VERSION}"`);
+  expect(script).toContain('set -a; . /etc/mica-agent.env; set +a');
+  expect(script).toContain('chmod 600 /etc/mica-agent.env');
+  expect(script).not.toContain('|| true');
 });

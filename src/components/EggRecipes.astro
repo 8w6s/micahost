@@ -569,8 +569,24 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       body: JSON.stringify(body ?? {}),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) throw new Error(erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error'));
+    if (!res.ok) {
+      const error = new Error(erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error')) as Error & { httpStatus?: number };
+      error.httpStatus = res.status;
+      throw error;
+    }
     return data;
+  }
+  const intentKeys = new Map<string, string>();
+  async function sendMoney(intent: string, url: string, body?: Record<string, unknown>): Promise<Record<string, any>> {
+    if (!intentKeys.has(intent)) intentKeys.set(intent, crypto.randomUUID());
+    try {
+      const result = await sendJson(url, 'POST', { ...(body ?? {}), idempotency_key: intentKeys.get(intent) });
+      intentKeys.delete(intent);
+      return result;
+    } catch (error) {
+      if ((error as { httpStatus?: number }).httpStatus) intentKeys.delete(intent);
+      throw error;
+    }
   }
   const errText = (error: unknown) => (error instanceof Error ? error.message : erCopy.genericError || 'Error');
   const copyText = async (text: string, button: HTMLElement) => {
@@ -598,7 +614,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     detailRoot.querySelector('[data-er-fork]')?.addEventListener('click', async () => {
       showError(detailRoot, '[data-er-action-error]', '');
       try {
-        await sendJson(`/api/recipes/${recipeId}/fork/`, 'POST', { version });
+        await sendMoney(`recipe-fork:${recipeId}:${version ?? ''}`, `/api/recipes/${recipeId}/fork/`, { version });
         location.href = '/customer/recipes/';
       } catch (error) { showError(detailRoot, '[data-er-action-error]', errText(error)); }
     });
@@ -620,7 +636,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       showError(useForm, '[data-er-error]', '');
       const productId = String(new FormData(useForm).get('product_id') ?? '');
       try {
-        const result = await sendJson(`/api/recipes/${recipeId}/use/`, 'POST', { product_id: productId, version });
+        const result = await sendMoney(`recipe-use:${recipeId}:${productId}:${version ?? ''}`, `/api/recipes/${recipeId}/use/`, { product_id: productId, version });
         location.href = result.service_id ? `/panel/game-servers/${result.service_id}/` : '/customer/services/';
       } catch (error) { showError(useForm, '[data-er-error]', errText(error)); }
     });

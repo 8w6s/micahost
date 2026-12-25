@@ -7,12 +7,16 @@ import {
   encodeVarInt,
   parseHandshake,
   parsePacket,
+  resolveWakeTargetByHostname,
   startWakeProxy,
   type WakeTarget,
 } from './wake-proxy';
+import { Database } from 'bun:sqlite';
 import {
   createWakeToken,
   discordWakeWebhookUrl,
+  revokeWakeLinks,
+  rotateWakeLink,
   sendDiscordWakeWebhook,
   verifyWakeToken,
   wakeLinkPath,
@@ -228,8 +232,24 @@ test('signed wake token: valid, expired, tampered, wrong secret', () => {
   const swapped = token.replace(serviceId, crypto.randomUUID());
   expect(verifyWakeToken(swapped, secret, now)).toBeNull();
   expect(wakeLinkPath(serviceId, {}, now)).toBeNull(); // no secret configured
-  expect(wakeLinkPath(serviceId, { MICAHOST_WAKE_LINK_SECRET: secret }, now))
-    .toStartWith('/wake/v1.');
+  // M3: DB-backed link is stable across views; rotate/revoke kill old tokens.
+  const db = new Database(':memory:');
+  const env = { MICAHOST_WAKE_LINK_SECRET: secret };
+  const path1 = wakeLinkPath(serviceId, env, now, db)!;
+  expect(path1).toStartWith('/wake/v2.');
+  expect(wakeLinkPath(serviceId, env, now + 1000, db)).toBe(path1);
+  const token1 = path1.slice('/wake/'.length, -1);
+  expect(verifyWakeToken(token1, secret, now + 1000, db)?.serviceId).toBe(serviceId);
+  const path2 = rotateWakeLink(serviceId, env, now + 2000, db)!;
+  expect(path2).not.toBe(path1);
+  expect(verifyWakeToken(token1, secret, now + 3000, db)).toBeNull();
+  const token2 = path2.slice('/wake/'.length, -1);
+  expect(verifyWakeToken(token2, secret, now + 3000, db)?.serviceId).toBe(serviceId);
+  revokeWakeLinks(serviceId, now + 4000, db);
+  expect(verifyWakeToken(token2, secret, now + 5000, db)).toBeNull();
+  // Legacy v1 stateless tokens are rejected.
+  expect(verifyWakeToken(`v1.${serviceId}.${now + 60_000}.x`, secret, now, db)).toBeNull();
+  db.close();
 });
 
 test('discord webhook: env-gated, validated URL, mocked fetch only', async () => {
@@ -318,4 +338,77 @@ test('H12: per-IP connection cap enforced', async () => {
   });
   expect(await cClosed).toBe(true);
   a.destroy(); b.destroy(); c.destroy();
+});
+
+
+test('M13: unknown backend port never connects to a guessed port', async () => {
+  let resolves = 0;
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => {
+      resolves += 1;
+      return { serviceId: 'svc-unknown', productName: 'SMP', backendHost: '127.0.0.1', backendPort: null };
+    },
+    getState: () => 'sleeping',
+    wake: async () => ({ accepted: true, reason: null }),
+    holdTimeoutMs: 700,
+    pollMs: 100,
+  });
+  closers.push(proxy.close);
+  const client = await clientSocket(proxy.port);
+  client.write(handshakePacket('smp.example.vn', 2));
+  const buf = await readUntil(client, (b) => b.length > 0, 3000);
+  // Login disconnect ("đang thức dậy"), not a splice to 25565.
+  expect(buf.toString('utf8')).toContain('thức dậy');
+  expect(resolves).toBeGreaterThan(1);
+  client.destroy();
+});
+
+test('M13: resolver fails closed on duplicate hostname, uses persisted port', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'micahost-wake-'));
+  const originalDb = process.env.MICAHOST_DB;
+  process.env.MICAHOST_DB = join(dir, 'test.sqlite');
+  const { database, closeDatabase } = await import('../accounts');
+  try {
+    const db = database();
+    const accountId = Number(db.query(
+      "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('wake@example.test', 'test', 'customer', 'Wake')",
+    ).run().lastInsertRowid);
+    const nodeId = crypto.randomUUID();
+    db.query(`INSERT INTO infra_nodes (id, name, driver, endpoint, created_at, updated_at)
+      VALUES (?, 'test-node', 'docker', 'http://127.0.0.1:1', 0, 0)`).run(nodeId);
+    db.query(`INSERT OR IGNORE INTO catalog_products
+      (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
+      VALUES ('p1', 'hosting', 'game', 'Minecraft', '1', '2 GB', '10 GB', 'Chơi', 49000, '[]', 1, 0, 0)`).run();
+    const insertService = (hostname: string, publishedPort: number | null) => {
+      const orderId = crypto.randomUUID();
+      const serviceId = crypto.randomUUID();
+      db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+        VALUES (?, ?, 'p1', 'Minecraft', 'hosting', 'game', 'SG', '1', '2 GB', '10 GB', 1, 49000, 49000, 'active', 0)`)
+        .run(orderId, accountId);
+      db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, hostname, docker_container_id, infra_node_id, published_host_port)
+        VALUES (?, ?, ?, 'Minecraft', 'hosting', 'game', 'SG', '1', '2 GB', '10 GB', 'active', 0, 9999999999999, ?, 'container-1', ?, ?)`)
+        .run(serviceId, orderId, accountId, hostname, nodeId, publishedPort);
+      return serviceId;
+    };
+    const single = insertService('single.example.vn', 25599);
+    insertService('dup.example.vn', 25600);
+    insertService('dup.example.vn', 25601);
+    const resolved = await resolveWakeTargetByHostname('single.example.vn');
+    expect(resolved?.serviceId).toBe(single);
+    expect(resolved?.backendPort).toBe(25599);
+    expect(await resolveWakeTargetByHostname('dup.example.vn')).toBeNull();
+    const unknown = insertService('unknown.example.vn', null);
+    const resolvedUnknown = await resolveWakeTargetByHostname('unknown.example.vn');
+    expect(resolvedUnknown?.serviceId).toBe(unknown);
+    expect(resolvedUnknown?.backendPort).toBeNull();
+  } finally {
+    closeDatabase();
+    rmSync(dir, { recursive: true, force: true });
+    if (originalDb === undefined) delete process.env.MICAHOST_DB;
+    else process.env.MICAHOST_DB = originalDb;
+  }
 });

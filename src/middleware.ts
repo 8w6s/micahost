@@ -55,6 +55,16 @@ function remapPath(path: string, aliases: Array<[string, string]>) {
   return match ? `${match[1]}${path.slice(match[0].length)}` : '';
 }
 
+const TOKEN_PATH = /^\/(?:wake\/|sessions\/guest\/|api\/wake\/|api\/sessions\/guest\/|customer\/sessions\/join\/)/;
+function applyTokenHeaders(pathname: string, response: Response): Response {
+  // L5: token-bearing URLs must not leak via Referer or sit in caches.
+  if (TOKEN_PATH.test(pathname)) {
+    response.headers.set('Referrer-Policy', 'no-referrer');
+    response.headers.set('Cache-Control', 'no-store');
+  }
+  return response;
+}
+
 export const onRequest = defineMiddleware(async (context, next) => {
   /* Body-size caps before any formData()/json() parsing buffers the
      request: ordinary forms are small, the panel file upload and the
@@ -133,14 +143,14 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const authPage = ['/login', '/register', '/forgot-password', '/reset-password'].includes(path);
   const needsAccount = admin || customer || panel || panelApi || customerApi || authPage || path.startsWith('/api/auth/') || path.startsWith('/api/telemetry/');
   const publicPage = !path.startsWith('/api/') && !/\.[a-z0-9]+$/i.test(path);
-  if (!needsAccount && !publicPage) return next();
+  if (!needsAccount && !publicPage) return applyTokenHeaders(context.url.pathname, await next());
 
   const account = currentAccount(context);
   if (account) context.locals.account = account;
   if (!needsAccount) {
     const response = await next();
     if (account) response.headers.set('Cache-Control', 'private, no-store');
-    return response;
+    return applyTokenHeaders(context.url.pathname, response);
   }
 
   let response: Response;
@@ -166,5 +176,5 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (process.env.MICAHOST_ORIGIN?.startsWith('https://')) {
     response.headers.set('Strict-Transport-Security', 'max-age=86400');
   }
-  return response;
+  return applyTokenHeaders(context.url.pathname, response);
 });

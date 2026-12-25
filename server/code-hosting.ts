@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { database } from './accounts';
 import { validateMicaEgg, type MicaEgg, type MicaEggVariable } from './mica-egg';
 import { blockPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
+import { decryptSecret, encryptSecret } from './secret-box';
 
 /**
  * Code/tool hosting line ("chạy thuê code/tool có giới hạn").
@@ -421,6 +422,7 @@ export interface CodeEnvEntry {
   updatedAt: number;
 }
 
+const codeEnvMigratedFor = new WeakSet<object>();
 export function ensureCodeEnvSchema(db = database()) {
   db.run(`CREATE TABLE IF NOT EXISTS service_code_env (
     service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
@@ -430,7 +432,21 @@ export function ensureCodeEnvSchema(db = database()) {
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (service_id, key)
   )`);
+  /* M12 migration: encrypt legacy plaintext secret rows in place, once
+     per DB instance. AAD binds each ciphertext to its service+key. */
+  if (!codeEnvMigratedFor.has(db)) {
+    codeEnvMigratedFor.add(db);
+    const legacy = db.query<{ service_id: string; key: string; value: string }, []>(
+      "SELECT service_id, key, value FROM service_code_env WHERE is_secret = 1 AND value NOT LIKE 'enc:v1:%'",
+    ).all();
+    for (const row of legacy) {
+      db.query('UPDATE service_code_env SET value = ? WHERE service_id = ? AND key = ?')
+        .run(encryptSecret(row.value, codeEnvAad(row.service_id, row.key)), row.service_id, row.key);
+    }
+  }
 }
+
+const codeEnvAad = (serviceId: string, key: string) => `code-env:${serviceId}:${key}`;
 
 /** Authz check usable before any egg lookup (no oracle for non-owners). */
 export function assertCodeServiceAccess(serviceId: string, accountId: number, isAdmin: boolean) {
@@ -468,6 +484,12 @@ export function setCodeEnv(input: {
 }): CodeEnvEntry[] {
   ensureCodeEnvSchema();
   assertServiceAccess(input.serviceId, input.accountId, input.isAdmin ?? false);
+  /* M12: never trust a caller-supplied egg object — it must be the egg
+     actually attached to this service via its product config. */
+  const attachedEgg = eggForCodeService(input.serviceId);
+  if (!attachedEgg || attachedEgg.id !== input.egg.id) {
+    throw new Error('Egg không khớp dịch vụ này.');
+  }
   const key = input.key.trim().toUpperCase();
   const variable = input.egg.variables.find((v) => v.envVariable === key);
   if (!variable) throw new Error(`Biến ${key} không thuộc egg ${input.egg.name}.`);
@@ -481,15 +503,23 @@ export function setCodeEnv(input: {
   database().query(`INSERT INTO service_code_env (service_id, key, value, is_secret, updated_at)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(service_id, key) DO UPDATE SET value = excluded.value, is_secret = excluded.is_secret, updated_at = excluded.updated_at`)
-    .run(input.serviceId, key, value, secret ? 1 : 0, Date.now());
+    .run(input.serviceId, key, secret && value ? encryptSecret(value, codeEnvAad(input.serviceId, key)) : value, secret ? 1 : 0, Date.now());
   return listCodeEnv(input.serviceId, input.accountId, input.isAdmin ?? false);
 }
 
 export function deleteCodeEnv(serviceId: string, accountId: number, key: string, isAdmin = false): CodeEnvEntry[] {
   ensureCodeEnvSchema();
   assertServiceAccess(serviceId, accountId, isAdmin);
+  const cleanKey = key.trim().toUpperCase();
+  /* M12: required variables (bot tokens) cannot be deleted out from
+     under a running service — set a new value instead. */
+  const egg = eggForCodeService(serviceId);
+  const variable = egg?.variables.find((v) => v.envVariable === cleanKey);
+  if (variable && variable.rules.split('|').includes('required')) {
+    throw new Error(`Biến ${cleanKey} là bắt buộc, không thể xoá. Hãy đặt giá trị mới.`);
+  }
   database().query('DELETE FROM service_code_env WHERE service_id = ? AND key = ?')
-    .run(serviceId, key.trim().toUpperCase());
+    .run(serviceId, cleanKey);
   return listCodeEnv(serviceId, accountId, isAdmin);
 }
 
@@ -499,7 +529,7 @@ export function codeEnvForProvision(serviceId: string): Record<string, string> {
   const rows = database().query<{ key: string; value: string }, [string]>(
     'SELECT key, value FROM service_code_env WHERE service_id = ?',
   ).all(serviceId);
-  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  return Object.fromEntries(rows.map((r) => [r.key, decryptSecret(r.value, codeEnvAad(serviceId, r.key))]));
 }
 
 /* ------------------------------------------------------------------ */

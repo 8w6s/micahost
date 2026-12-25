@@ -30,6 +30,9 @@ const ERROR_MESSAGES: Record<string, [number, string]> = {
   'invalid reason': [400, 'Lý do báo cáo không hợp lệ.'],
   'product unavailable': [400, 'Gói game này chưa mở bán.'],
   'insufficient balance': [402, 'Số dư ví không đủ cho tháng đầu. Nạp thêm vào ví rồi thử lại.'],
+  'idempotency conflict': [409, 'Yêu cầu trùng mã nhưng khác nội dung. Tải lại trang rồi thử lại.'],
+  'idempotency in progress': [409, 'Yêu cầu trước đang được xử lý, chờ một chút rồi tải lại trang.'],
+  'invalid idempotency key': [400, 'Dữ liệu không hợp lệ, tải lại trang rồi thử lại.'],
 };
 
 export function recipeErrorResponse(error: unknown): Response {

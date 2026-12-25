@@ -10,6 +10,7 @@ import {
   emptyEditorTabs,
   hasDirtyTabs,
   joinEditorPath,
+  MAX_EDITOR_TABS,
   moveTab,
   normalizeEditorPath,
   openTab,
@@ -181,4 +182,18 @@ describe('rename / move / delete of open files', () => {
     expect(next.activePath).toBe('/keep.yml');
     expect(removeTabPath(state, '/unopened').state).toBe(state);
   });
+});
+
+test('L2: tab cap blocks new tabs but existing tab still focuses', () => {
+  let state = emptyEditorTabs;
+  for (let i = 0; i < MAX_EDITOR_TABS; i += 1) {
+    state = openTab(state, `/file-${i}.txt`).state;
+  }
+  expect(state.tabs).toHaveLength(MAX_EDITOR_TABS);
+  const capped = openTab(state, '/one-too-many.txt');
+  expect(capped.capped).toBe(true);
+  expect(capped.state.tabs).toHaveLength(MAX_EDITOR_TABS);
+  const focus = openTab(state, '/file-0.txt');
+  expect(focus.capped).toBe(false);
+  expect(focus.state.activePath).toBe('/file-0.txt');
 });

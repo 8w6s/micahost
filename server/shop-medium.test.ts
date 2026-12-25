@@ -414,6 +414,24 @@ test('#31 sepay memo naming two invoices is held, not settled to the first', () 
     'SELECT status FROM invoices WHERE id = ?',).get(id)?.status;
   expect(statusOf(invoiceA)).toBe('unpaid');
   expect(statusOf(invoiceB)).toBe('unpaid');
+  // L7: durable reconciliation hold for the admin queue, idempotent on
+  // webhook redelivery, resolvable by admin.
+  const holds = database().query<{ id: string; amount: number; invoice_numbers: string; status: string }, []>(
+    "SELECT id, amount, invoice_numbers, status FROM payment_reconciliation_holds WHERE external_id = 'sepay-multi-1'",
+  ).all();
+  expect(holds).toHaveLength(1);
+  expect(holds[0].amount).toBe(98_000);
+  expect(JSON.parse(holds[0].invoice_numbers)).toEqual(
+    expect.arrayContaining(['MICA-20261226-AAAA11', 'MICA-20261226-BBBB22']));
+  const again = payments.processSepayWebhook({
+    id: 'sepay-multi-1', transferType: 'in', transferAmount: 98_000,
+    accountNumber: '1234567890',
+    content: 'MICA-20261226-AAAA11 MICA-20261226-BBBB22',
+  });
+  expect(again.ignored).toBe('multiple_invoices');
+  expect(database().query<{ n: number }, []>(
+    "SELECT COUNT(*) AS n FROM payment_reconciliation_holds WHERE external_id = 'sepay-multi-1'",
+  ).get()!.n).toBe(1);
 });
 
 test('#26 crypto reservation reuses provider invoice and blocks other pending', () => {
@@ -441,4 +459,52 @@ test('#34 concurrent same-username registration returns null, not a 500', async 
     createAccount('race-b@example.test', 'Correct-Horse-42!', 'customer', 'Race B', 'RaceUser'),
   ]);
   expect([a, b].filter(Boolean)).toHaveLength(1);
+});
+
+test('M10 domains: competing pending claims, first verified wins, sensitive ports, routable list', async () => {
+  const now = Date.now();
+  const otherId = Number(database().query(
+    "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('domain-other@example.test', 'test', 'customer', 'Other')",
+  ).run().lastInsertRowid);
+  const mine = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY });
+  const theirs = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY, accountId: otherId });
+  // Sensitive / system ports rejected.
+  for (const targetPort of [22, 2375, 3306, 9710, 8006, 53]) {
+    expect(() => shop.addServiceDomain({
+      accountId: customerId, serviceId: mine.serviceId, domain: `port${targetPort}.myserver.gg`, targetPort,
+    })).toThrow(/không được phép/);
+  }
+  // Both can hold pending claims for the same domain.
+  const claimA = shop.addServiceDomain({
+    accountId: customerId, serviceId: mine.serviceId, domain: 'race.myserver.gg', targetPort: 8080,
+  });
+  const claimB = shop.addServiceDomain({
+    accountId: otherId, serviceId: theirs.serviceId, domain: 'race.myserver.gg', targetPort: 8080,
+  });
+  expect(claimA.verification_status).toBe('pending');
+  expect(claimB.verification_status).toBe('pending');
+  expect(shop.listRoutableServiceDomains().some((d) => d.domain === 'race.myserver.gg')).toBe(false);
+  // First verified wins; the competing pending claim is removed.
+  const verified = await shop.verifyServiceDomain(
+    { id: claimB.id, accountId: otherId },
+    async () => [[claimB.verification_token!]],
+  );
+  expect(verified.verification_status).toBe('verified');
+  expect(shop.listServiceDomains(customerId).some((d) => d.id === claimA.id)).toBe(false);
+  expect(shop.listRoutableServiceDomains().some((d) => d.id === claimB.id)).toBe(true);
+  expect(() => shop.addServiceDomain({
+    accountId: customerId, serviceId: mine.serviceId, domain: 'race.myserver.gg', targetPort: 8080,
+  })).toThrow(/đã được xác minh/);
+  // Verify rate limit: 20/hour per account+domain.
+  const limited = shop.addServiceDomain({
+    accountId: customerId, serviceId: mine.serviceId, domain: 'limited.myserver.gg', targetPort: 80,
+  });
+  for (let i = 0; i < 20; i += 1) {
+    await expect(shop.verifyServiceDomain(
+      { id: limited.id, accountId: customerId }, async () => [['wrong']],
+    )).rejects.toThrow();
+  }
+  await expect(shop.verifyServiceDomain(
+    { id: limited.id, accountId: customerId }, async () => [[limited.verification_token!]],
+  )).rejects.toThrow(/quá nhiều lần/);
 });

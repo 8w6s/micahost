@@ -1,0 +1,106 @@
+import { randomUUID } from 'node:crypto';
+import type { Database } from 'bun:sqlite';
+import { database } from './accounts';
+
+/**
+ * L7: gateway money that cannot be safely auto-settled (e.g. a SePay memo
+ * naming two invoices) is recorded here for the admin action queue instead
+ * of only a console.warn nobody sees.
+ */
+
+export interface PaymentReconciliationHold {
+  id: string;
+  provider: string;
+  external_id: string;
+  amount: number;
+  invoice_numbers: string;
+  reason: string;
+  payload: string;
+  status: 'pending' | 'resolved';
+  created_at: number;
+  resolved_at: number | null;
+  resolved_by: number | null;
+  resolution_note: string;
+}
+
+const schemaReadyFor = new WeakSet<object>();
+export function ensurePaymentReconciliationSchema(db: Database): void {
+  if (schemaReadyFor.has(db)) return;
+  db.run(`CREATE TABLE IF NOT EXISTS payment_reconciliation_holds (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    invoice_numbers TEXT NOT NULL DEFAULT '[]',
+    reason TEXT NOT NULL,
+    payload TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending', 'resolved')),
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    resolved_by INTEGER,
+    resolution_note TEXT NOT NULL DEFAULT '',
+    UNIQUE(provider, external_id)
+  )`);
+  db.run(`CREATE INDEX IF NOT EXISTS payment_reconciliation_holds_status
+    ON payment_reconciliation_holds(status, created_at DESC)`);
+  schemaReadyFor.add(db);
+}
+
+export function recordPaymentReconciliationHold(input: {
+  provider: string;
+  externalId: string;
+  amount: number;
+  invoiceNumbers: string[];
+  reason: string;
+  payload?: string;
+  now?: number;
+}): string | null {
+  if (!input.externalId || !Number.isSafeInteger(input.amount) || input.amount <= 0) return null;
+  const db = database();
+  ensurePaymentReconciliationSchema(db);
+  const id = randomUUID();
+  const result = db.query(`INSERT OR IGNORE INTO payment_reconciliation_holds
+    (id, provider, external_id, amount, invoice_numbers, reason, payload, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, input.provider.slice(0, 40), input.externalId.slice(0, 200), input.amount,
+      JSON.stringify(input.invoiceNumbers.slice(0, 20)), input.reason.slice(0, 200),
+      (input.payload ?? '').slice(0, 8000), input.now ?? Date.now());
+  if (result.changes === 1) return id;
+  const existing = db.query<{ id: string }, [string, string]>(
+    'SELECT id FROM payment_reconciliation_holds WHERE provider = ? AND external_id = ?',
+  ).get(input.provider.slice(0, 40), input.externalId.slice(0, 200));
+  return existing?.id ?? null;
+}
+
+export function listPaymentReconciliationHolds(
+  status: 'pending' | 'resolved' | 'all' = 'pending',
+  limit = 100,
+): PaymentReconciliationHold[] {
+  const db = database();
+  ensurePaymentReconciliationSchema(db);
+  const capped = Math.max(1, Math.min(500, limit));
+  if (status === 'all') {
+    return db.query<PaymentReconciliationHold, [number]>(
+      'SELECT * FROM payment_reconciliation_holds ORDER BY created_at DESC LIMIT ?',
+    ).all(capped);
+  }
+  return db.query<PaymentReconciliationHold, [string, number]>(
+    'SELECT * FROM payment_reconciliation_holds WHERE status = ? ORDER BY created_at DESC LIMIT ?',
+  ).all(status, capped);
+}
+
+export function resolvePaymentReconciliationHold(
+  id: string,
+  adminAccountId: number,
+  note = '',
+  now = Date.now(),
+): boolean {
+  const db = database();
+  ensurePaymentReconciliationSchema(db);
+  const result = db.query(`UPDATE payment_reconciliation_holds
+    SET status = 'resolved', resolved_at = ?, resolved_by = ?, resolution_note = ?
+    WHERE id = ? AND status = 'pending'`)
+    .run(now, adminAccountId, note.slice(0, 500), id);
+  return result.changes === 1;
+}

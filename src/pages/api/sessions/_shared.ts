@@ -9,6 +9,7 @@ export function sessionRateLimited(accountId: number, action: string): boolean {
   const limits: Record<string, [number, number]> = {
     create: [10, 60 * 60 * 1000],
     join: [30, 60 * 60 * 1000],
+    preview: [30, 60 * 60 * 1000],
     action: [60, 60 * 60 * 1000],
     bundle: [20, 60 * 60 * 1000],
   };
@@ -33,6 +34,10 @@ const ERROR_MESSAGES: Record<string, [number, string]> = {
   'checkout unavailable': [503, 'Thanh toán VietQR chưa sẵn sàng, hãy trả bằng số dư ví.'],
   'product unavailable': [400, 'Gói game này chưa mở thuê theo buổi.'],
   'too many collecting sessions': [429, 'Bạn đang có quá nhiều buổi chờ gom tiền. Huỷ bớt rồi tạo lại.'],
+  'too many active sessions': [429, 'Bạn đang có quá nhiều buổi đang chạy cùng lúc. Chờ buổi hiện tại kết thúc rồi thử lại.'],
+  'idempotency conflict': [409, 'Yêu cầu trùng mã nhưng khác nội dung. Tải lại trang rồi thử lại.'],
+  'idempotency in progress': [409, 'Yêu cầu trước đang được xử lý, chờ một chút rồi tải lại trang.'],
+  'invalid idempotency key': [400, 'Dữ liệu không hợp lệ, tải lại trang rồi thử lại.'],
   'invalid duration': [400, 'Số giờ chơi phải từ 1 đến 12.'],
   'invalid split count': [400, 'Số người chia phải từ 1 đến 10.'],
   'invalid title': [400, 'Tên buổi chơi không hợp lệ.'],

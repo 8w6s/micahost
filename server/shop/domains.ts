@@ -2,22 +2,23 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { resolveTxt } from 'node:dns/promises';
 import { database } from '../accounts';
 import { recordAdminAudit } from './coupons-audit';
+import { RateLimiter } from '../rate-limit';
 
 export const MAX_DOMAINS_PER_ACCOUNT = 20;
 export const MAX_DOMAINS_PER_SERVICE = 10;
 /** Unverified claims expire so squatting a domain you do not own cannot
  *  block its owner forever. */
-export const DOMAIN_CLAIM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const DOMAIN_CLAIM_TTL_MS = 48 * 60 * 60 * 1000;
 
 const RESERVED_DOMAIN_SUFFIXES = [
   'micahost.vn', 'micahost.local', 'localhost', 'example.com', 'example.net',
   'example.org', 'invalid', 'test', 'internal', 'local',
 ];
 
-let domainColumnsReady = false;
+let domainColumnsReadyFor: ReturnType<typeof database> | null = null;
 function ensureDomainColumns() {
   const db = database();
-  if (domainColumnsReady) return db;
+  if (domainColumnsReadyFor === db) return db;
   const columns = db.query<{ name: string }, []>('PRAGMA table_info(service_domains)').all()
     .map((row) => row.name);
   if (!columns.includes('verification_status')) {
@@ -31,7 +32,43 @@ function ensureDomainColumns() {
   if (!columns.includes('verified_at')) {
     db.run('ALTER TABLE service_domains ADD COLUMN verified_at INTEGER');
   }
-  domainColumnsReady = true;
+  /* M10: multiple pending claims per domain; first verified wins. Rebuild
+     legacy tables that still carry UNIQUE(domain). */
+  const tableSql = db.query<{ sql: string }, []>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'service_domains'",
+  ).get()?.sql ?? '';
+  if (/domain\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(tableSql)) {
+    const cols = db.query<{ name: string }, []>('PRAGMA table_info(service_domains)').all().map((r) => r.name);
+    const rebuild = db.transaction(() => {
+      db.run('ALTER TABLE service_domains RENAME TO service_domains_legacy_m10');
+      db.run(`CREATE TABLE service_domains (
+        id TEXT PRIMARY KEY,
+        service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        domain TEXT NOT NULL,
+        target_port INTEGER NOT NULL DEFAULT 3000 CHECK (target_port BETWEEN 1 AND 65535),
+        ssl_status TEXT NOT NULL DEFAULT 'pending' CHECK (ssl_status IN ('pending', 'active', 'error')),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        verification_status TEXT NOT NULL DEFAULT 'verified',
+        verification_token TEXT NOT NULL DEFAULT '',
+        verified_at INTEGER
+      )`);
+      const shared = cols.filter((c) => [
+        'id', 'service_id', 'account_id', 'domain', 'target_port', 'ssl_status',
+        'created_at', 'updated_at', 'verification_status', 'verification_token', 'verified_at',
+      ].includes(c));
+      db.run(`INSERT INTO service_domains (${shared.join(', ')})
+        SELECT ${shared.join(', ')} FROM service_domains_legacy_m10`);
+      db.run('DROP TABLE service_domains_legacy_m10');
+    });
+    rebuild.immediate();
+  }
+  db.run('CREATE INDEX IF NOT EXISTS service_domains_owner_idx ON service_domains(account_id, created_at DESC)');
+  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS service_domains_verified_domain
+    ON service_domains(domain) WHERE verification_status = 'verified'`);
+  db.run('CREATE INDEX IF NOT EXISTS service_domains_domain_idx ON service_domains(domain, verification_status)');
+  domainColumnsReadyFor = db;
   return db;
 }
 
@@ -42,6 +79,12 @@ function sweepExpiredDomainClaims(db: ReturnType<typeof database>, now = Date.no
   ).run(now - DOMAIN_CLAIM_TTL_MS);
   return result.changes;
 }
+
+/** M10: ports a custom domain must never route to (SSH/Docker/DB/panel/agent…). */
+export const BLOCKED_DOMAIN_TARGET_PORTS = new Set([
+  22, 23, 25, 53, 111, 135, 139, 445, 2375, 2376, 2379, 2380, 3306, 5432,
+  5601, 6379, 6443, 8006, 8200, 8500, 9000, 9200, 9710, 10250, 11211, 27017,
+]);
 
 export interface ServiceDomainRow {
   id: string;
@@ -78,23 +121,33 @@ export function listServiceDomains(accountId?: number): ServiceDomainRow[] {
   return db.query<ServiceDomainRow, []>(`${baseSql} ORDER BY d.created_at DESC`).all();
 }
 
+/** Only verified domains may be routed; pending claims are never routable. */
+export function listRoutableServiceDomains(): ServiceDomainRow[] {
+  return listServiceDomains().filter((d) => d.verification_status === 'verified');
+}
+
 export function addServiceDomain(input: { accountId: number; serviceId: string; domain: string; targetPort: number }): ServiceDomainRow {
   const domain = input.domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   if (!/^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
     throw new Error('Tên miền không hợp lệ (ví dụ: app.example.com).');
   }
   const port = Math.trunc(Number(input.targetPort) || 0);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('Cổng đích (port) phải nằm trong khoảng 1–65535.');
+  if (!Number.isInteger(port) || port < 1 || port > 65535
+    || BLOCKED_DOMAIN_TARGET_PORTS.has(port)
+    || (port < 1024 && port !== 80 && port !== 443)) {
+    throw new Error('Cổng đích (port) không được phép. Hãy dùng cổng ứng dụng như 80, 443, 3000, 8080 hoặc cổng game của dịch vụ.');
   }
   if (RESERVED_DOMAIN_SUFFIXES.some((suffix) => domain === suffix || domain.endsWith(`.${suffix}`))) {
     throw new Error('Tên miền này thuộc danh sách dành riêng của hệ thống.');
   }
   const db = ensureDomainColumns();
   sweepExpiredDomainClaims(db);
-  const svc = db.query<{ id: string; account_id: number; status: string }, [string]>(
-    'SELECT id, account_id, status FROM services WHERE id = ?'
+  const svc = db.query<{ id: string; account_id: number; status: string; ssh_port: number | null }, [string]>(
+    'SELECT id, account_id, status, ssh_port FROM services WHERE id = ?'
   ).get(input.serviceId.trim());
+  if (svc?.ssh_port && svc.ssh_port === port) {
+    throw new Error('Cổng đích trùng cổng SSH của dịch vụ, không được phép.');
+  }
   if (!svc || svc.account_id !== input.accountId || !['active', 'suspended'].includes(svc.status)) {
     throw new Error('Dịch vụ không hợp lệ hoặc chưa hoạt động.');
   }
@@ -110,8 +163,15 @@ export function addServiceDomain(input: { accountId: number; serviceId: string; 
   if (serviceCount >= MAX_DOMAINS_PER_SERVICE) {
     throw new Error(`Mỗi dịch vụ gắn tối đa ${MAX_DOMAINS_PER_SERVICE} tên miền.`);
   }
-  const dup = db.query<{ id: string }, [string]>('SELECT id FROM service_domains WHERE domain = ?').get(domain);
-  if (dup) throw new Error('Tên miền này đã được gắn trên hệ thống.');
+  // M10: pending claims by others do not block; a verified claim does.
+  const verifiedDup = db.query<{ id: string }, [string]>(
+    "SELECT id FROM service_domains WHERE domain = ? AND verification_status = 'verified'",
+  ).get(domain);
+  if (verifiedDup) throw new Error('Tên miền này đã được xác minh và gắn trên hệ thống.');
+  const ownDup = db.query<{ id: string }, [string, number]>(
+    'SELECT id FROM service_domains WHERE domain = ? AND account_id = ?',
+  ).get(domain, input.accountId);
+  if (ownDup) throw new Error('Bạn đã gắn tên miền này rồi.');
 
   const id = randomUUID();
   const now = Date.now();
@@ -149,6 +209,8 @@ export function adminUpdateServiceDomainSsl(input: { id: string; sslStatus: 'pen
 }
 
 
+const verifyLimiter = new RateLimiter();
+
 /** Verify domain ownership via a DNS TXT record:
  *  `_micahost-verify.<domain>` must contain the claim token. The resolver
  *  is injectable for tests. */
@@ -162,6 +224,9 @@ export async function verifyServiceDomain(
     'SELECT id, account_id, domain, verification_status, verification_token FROM service_domains WHERE id = ?',
   ).get(input.id.trim());
   if (!row || row.account_id !== input.accountId) throw new Error('Không tìm thấy tên miền.');
+  if (!verifyLimiter.allow(`domain-verify:${input.accountId}:${row.domain}`, 20, 3_600_000)) {
+    throw new Error('Xác minh quá nhiều lần, chờ một lúc rồi thử lại.');
+  }
   if (row.verification_status === 'verified') {
     return listServiceDomains(input.accountId).find((d) => d.id === row.id)!;
   }
@@ -176,8 +241,19 @@ export async function verifyServiceDomain(
     throw new Error(`Bản ghi TXT _micahost-verify.${row.domain} chưa chứa mã xác minh đúng.`);
   }
   const now = Date.now();
-  db.query(
-    "UPDATE service_domains SET verification_status = 'verified', verified_at = ?, updated_at = ? WHERE id = ?",
-  ).run(now, now, row.id);
+  const claim = db.transaction(() => {
+    const otherVerified = db.query<{ id: string }, [string, string]>(
+      "SELECT id FROM service_domains WHERE domain = ? AND verification_status = 'verified' AND id <> ?",
+    ).get(row.domain, row.id);
+    if (otherVerified) throw new Error('Tên miền này đã được tài khoản khác xác minh trước.');
+    db.query(
+      "UPDATE service_domains SET verification_status = 'verified', verified_at = ?, updated_at = ? WHERE id = ?",
+    ).run(now, now, row.id);
+    // First verified wins: competing pending claims are removed.
+    db.query(
+      "DELETE FROM service_domains WHERE domain = ? AND verification_status = 'pending' AND id <> ?",
+    ).run(row.domain, row.id);
+  });
+  claim.immediate();
   return listServiceDomains(input.accountId).find((d) => d.id === row.id)!;
 }

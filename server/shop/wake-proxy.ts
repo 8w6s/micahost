@@ -1,6 +1,6 @@
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { database } from '../accounts';
-import { inspectDockerContainer } from '../docker';
+import { inspectContainerCore } from '../mica-agent';
 import { getInfraNode } from '../shop';
 import { getSleepStatus, requestWakeOnJoin, sleepingMotd } from './sleep';
 
@@ -36,7 +36,8 @@ export interface WakeTarget {
   serviceId: string;
   productName: string;
   backendHost: string;
-  backendPort: number;
+  /** Null = unknown; never guessed (M13). */
+  backendPort: number | null;
 }
 
 export interface WakeProxyOptions {
@@ -242,7 +243,7 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
   if (hs.nextState === 1) {
     // Status ping: awake servers answer themselves (real player count);
     // sleeping ones are answered locally so pings never wake/bill.
-    if (state !== 'sleeping') {
+    if (state !== 'sleeping' && target.backendPort) {
       const backend = await tryConnect(target.backendHost, target.backendPort, 3_000);
       if (backend) { splice(client, backend, buffer); return; }
     }
@@ -310,7 +311,9 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
   if (state === 'unavailable') {
     // H12: sleep-disabled (or unknown) service whose backend is up must
     // be proxied, not disconnected.
-    const backend = await tryConnect(target.backendHost, target.backendPort, 3_000);
+    const backend = target.backendPort
+      ? await tryConnect(target.backendHost, target.backendPort, 3_000)
+      : null;
     client.off('data', onHoldData);
     if (backend && !client.destroyed) { splice(client, backend, buffer); return; }
     if (!client.destroyed) {
@@ -334,14 +337,22 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
   const deadline = Date.now() + opts.holdTimeoutMs;
   let backend: Socket | null = null;
   while (!client.destroyed && Date.now() < deadline) {
-    backend = await tryConnect(target.backendHost, target.backendPort, 2_000);
-    if (backend) break;
-    // Re-resolve: the published host port is only known once the
-    // container is running (initial resolve may default to 25565).
-    try {
-      const fresh = await opts.resolve(hs.address, hs.port);
-      if (fresh) target = fresh;
-    } catch { /* keep previous target */ }
+    // M13: never connect to a guessed port (another tenant may own it).
+    // Re-resolve until the published host port is known.
+    if (!target.backendPort) {
+      try {
+        const fresh = await opts.resolve(hs.address, hs.port);
+        if (fresh) target = fresh;
+      } catch { /* retry */ }
+    }
+    if (target.backendPort) {
+      backend = await tryConnect(target.backendHost, target.backendPort, 2_000);
+      if (backend) break;
+      try {
+        const fresh = await opts.resolve(hs.address, hs.port);
+        if (fresh) target = fresh;
+      } catch { /* keep previous target */ }
+    }
     await new Promise((r) => setTimeout(r, opts.pollMs));
   }
   client.off('data', onHoldData);
@@ -406,28 +417,74 @@ export function startWakeProxy(options: WakeProxyOptions): Promise<{ server: Ser
 /* Default DB-backed resolver + env opt-in                             */
 /* ------------------------------------------------------------------ */
 
+const PLAIN_HOST_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
+function plainBackendHost(value: string | null | undefined): string | null {
+  const host = (value ?? '').trim().replace(/\.$/, '');
+  if (!host || host.includes('..') || !PLAIN_HOST_RE.test(host)) return null;
+  return host;
+}
+
+let hostnameIndexReadyFor: ReturnType<typeof database> | null = null;
+function ensureHostnameIndex(db: ReturnType<typeof database>): void {
+  if (hostnameIndexReadyFor === db) return;
+  hostnameIndexReadyFor = db;
+  // Best-effort uniqueness for live services; existing duplicates keep the
+  // resolver fail-closed (below) until an admin resolves them.
+  try {
+    db.run(`CREATE UNIQUE INDEX IF NOT EXISTS services_hostname_live_unique
+      ON services(lower(hostname))
+      WHERE hostname IS NOT NULL AND hostname <> '' AND status <> 'terminated'`);
+  } catch { /* duplicates exist */ }
+  try {
+    const columns = db.query<{ name: string }, []>('PRAGMA table_info(services)').all().map((r) => r.name);
+    if (!columns.includes('published_host_port')) {
+      db.run('ALTER TABLE services ADD COLUMN published_host_port INTEGER');
+    }
+  } catch { /* migration in accounts.ts also adds it */ }
+}
+
 /** Resolve a handshake hostname to a service + its container host port. */
 export async function resolveWakeTargetByHostname(address: string): Promise<WakeTarget | null> {
   const hostname = address.trim().toLowerCase().replace(/\.$/, '');
   if (!hostname) return null;
   const db = database();
-  const row = db.query<{
+  ensureHostnameIndex(db);
+  const rows = db.query<{
     id: string; product_name: string; docker_container_id: string | null;
     infra_node_id: string | null; ip_address: string | null; nat_public_host: string | null;
+    published_host_port: number | null;
   }, [string]>(`
-    SELECT id, product_name, docker_container_id, infra_node_id, ip_address, nat_public_host
-    FROM services WHERE lower(hostname) = ? AND docker_container_id IS NOT NULL
-    LIMIT 1`).get(hostname);
-  if (!row || !row.docker_container_id || !row.infra_node_id) return null;
+    SELECT id, product_name, docker_container_id, infra_node_id, ip_address,
+      nat_public_host, published_host_port
+    FROM services
+    WHERE lower(hostname) = ? AND docker_container_id IS NOT NULL
+      AND status <> 'terminated'
+    LIMIT 2`).all(hostname);
+  // M13: duplicate hostname across tenants fails closed, never LIMIT 1 guess.
+  if (rows.length !== 1) return null;
+  const row = rows[0];
+  if (!row.docker_container_id || !row.infra_node_id) return null;
   const node = getInfraNode(row.infra_node_id);
   if (!node) return null;
-  let backendPort = 25565;
+  let backendPort: number | null =
+    row.published_host_port && row.published_host_port >= 1 && row.published_host_port <= 65_535
+      ? row.published_host_port
+      : null;
   try {
-    const inspect = await inspectDockerContainer(node, row.docker_container_id);
-    if (inspect.hostPort) backendPort = inspect.hostPort;
-  } catch { /* container stopped: published port unknown until it starts;
-               wake() still runs and the hold loop retries the default. */ }
-  const backendHost = (row.nat_public_host || row.ip_address || '127.0.0.1').trim();
+    // inspectContainerCore routes Docker vs Mica Agent by node driver.
+    const inspect = await inspectContainerCore(node, row.docker_container_id);
+    if (inspect.hostPort) {
+      backendPort = inspect.hostPort;
+      try {
+        db.query('UPDATE services SET published_host_port = ? WHERE id = ?')
+          .run(inspect.hostPort, row.id);
+      } catch { /* best-effort */ }
+    }
+  } catch { /* stopped container: keep persisted port, or null if unknown */ }
+  const backendHost = plainBackendHost(node.nat_public_host)
+    ?? plainBackendHost(row.nat_public_host)
+    ?? plainBackendHost(row.ip_address)
+    ?? '127.0.0.1';
   return { serviceId: row.id, productName: row.product_name, backendHost, backendPort };
 }
 

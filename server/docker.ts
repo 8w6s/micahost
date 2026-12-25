@@ -510,6 +510,15 @@ function decodeDockerStream(buffer: Uint8Array): string {
   return stripped ? chunks.join('') : decoder.decode(buffer);
 }
 
+export async function removeDockerContainer(node: InfraNode, containerId: string): Promise<void> {
+  try {
+    await dockerJson(node, `/containers/${encodeURIComponent(containerId)}?force=true&v=true`, { method: 'DELETE' }, 45_000);
+  } catch (error) {
+    if (error instanceof DockerEngineError && error.status === 404) return;
+    throw error;
+  }
+}
+
 export async function getDockerContainerLogs(node: InfraNode, containerId: string, tail = 120): Promise<string> {
   const safeTail = Math.max(10, Math.min(500, Math.floor(tail)));
   const response = await dockerFetch(

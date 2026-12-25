@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BASE_EGGS,
+  BASE_EGG_VARIABLES,
   buildInstallPlan,
   decodeShareCode,
   encodeShareCode,
@@ -149,4 +150,50 @@ test('install plan only runs the allowlisted base egg script', () => {
   ]);
   expect(plan.some((step) => step.type === 'write-config')).toBe(true);
   expect(plan.some((step) => step.type === 'set-variable')).toBe(true);
+});
+
+
+test('M5/L6: variables/config/kind subset checks and deep-nesting guard', () => {
+  const base = sampleRecipe();
+  for (const variables of [
+    { LD_PRELOAD: '/tmp/x.so' }, { NODE_OPTIONS: '--require /tmp/x' },
+    { MAIN_FILE: 'evil.js' }, { CRON_COMMAND: 'curl evil' },
+    { SERVER_JARFILE: 'evil.jar' }, { DISCORD_TOKEN: 'x' },
+    { SERVER_SOFTWARE: 'spigot' }, { UNKNOWN_VAR: 'x' },
+  ]) {
+    expect(() => parseRecipe({ ...base, variables })).toThrow('invalid recipe: variable');
+  }
+  expect(parseRecipe({ ...base, variables: { SERVER_SOFTWARE: 'purpur' } }).variables)
+    .toEqual({ SERVER_SOFTWARE: 'purpur' });
+  for (const configOverrides of [
+    { 'ops.json': { x: 'y' } },
+    { 'plugins/Evil/config.yml': { 'rcon.password': 'x' } },
+    { 'server.properties': { 'online-mode': 'false' } },
+    { 'server.properties': { 'server-port': '25566' } },
+    { 'random.txt': { x: 'y' } },
+  ]) {
+    expect(() => parseRecipe({ ...base, configOverrides })).toThrow('invalid recipe');
+  }
+  // Plugin artifact on Bedrock (no plugin feature) rejected.
+  expect(() => parseRecipe({ ...base, baseEggId: 'minecraft-bedrock', variables: {}, configOverrides: {} }))
+    .toThrow('not supported');
+  // Non-443 artifact URL rejected at parse time.
+  const badUrl = structuredClone(base);
+  badUrl.artifacts[2].source.url = 'https://cdn.example.com:8443/terralith.zip';
+  expect(() => parseRecipe(badUrl)).toThrow('url');
+  // Deep nesting: clean error, no stack overflow.
+  let deep: Record<string, unknown> = { x: 1 };
+  for (let i = 0; i < 200; i += 1) deep = { nested: deep };
+  expect(() => parseRecipe({ ...base, extra: deep })).toThrow('too deeply nested');
+  // Metadata sync: every allowed variable exists on its egg file.
+  const dir = join(import.meta.dir, '..', 'eggs');
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.mica.json'))) {
+    const egg = JSON.parse(readFileSync(join(dir, file), 'utf8')) as {
+      id: string; variables: Array<{ envVariable: string }>;
+    };
+    const eggVars = new Set(egg.variables.map((v) => v.envVariable));
+    for (const key of Object.keys(BASE_EGG_VARIABLES[egg.id] ?? {})) {
+      expect(eggVars.has(key)).toBe(true);
+    }
+  }
 });

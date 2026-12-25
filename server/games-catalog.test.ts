@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exportPterodactylEgg, importPterodactylEgg, validateMicaEgg, type MicaEgg } from './mica-egg';
-import { gameBySlug, gameCatalog, gameDraftProducts, loadGameEggs } from './games-catalog';
+import { gameBySlug, gameCatalog, gameDraftProducts, isPinnedDockerImage, loadGameEggs, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
 
 const eggsDir = join(import.meta.dir, '..', 'eggs');
 const allEggs: MicaEgg[] = readdirSync(eggsDir)
@@ -153,4 +153,52 @@ test('seed draft game idempotent và không ghi đè giá admin đã đặt', ()
     .query<{ monthly_price: number }, [string]>('SELECT monthly_price FROM catalog_products WHERE id = ?')
     .get(draft.id)!;
   expect(after.monthly_price).toBe(99000);
+});
+
+
+test('L3: image pin classifier rejects floating tags', () => {
+  for (const floating of [
+    'jammsen/sons-of-the-forest-dedicated-server:latest',
+    'ghcr.io/pterodactyl/yolks:java_25',
+    'ghcr.io/parkervcp/yolks:debian',
+    'oven/bun:1',
+    'node:22-slim',
+    'debian:bookworm-slim',
+    'itzg/minecraft-server',
+    '',
+  ]) expect(isPinnedDockerImage(floating), floating).toBe(false);
+  for (const pinned of [
+    'ubuntu:24.04',
+    'python:3.12-slim',
+    `example/app@sha256:${'b'.repeat(64)}`,
+    'example/app:v1.2.3-alpine',
+  ]) expect(isPinnedDockerImage(pinned), pinned).toBe(true);
+});
+
+test('L3: drafts carry full startup and unpinned-image warning', () => {
+  const drafts = gameDraftProducts();
+  for (const draft of drafts) {
+    const egg = gameEggs.find((item) => item.id === draft.provisionConfig.eggId)!;
+    expect(draft.provisionConfig.startup).toBe(egg.startup.slice(0, PROVISION_STARTUP_MAX_LENGTH));
+    if (!isPinnedDockerImage(draft.provisionConfig.dockerImage)) {
+      expect(draft.publishWarning).toContain('chưa pin');
+    }
+  }
+  expect(PROVISION_STARTUP_MAX_LENGTH).toBeGreaterThan(500);
+});
+
+test('L3: publishing game product with floating image is refused, draft allowed', () => {
+  const location = shop.listLocations()[0];
+  const base = {
+    id: 'l3-pin-test', kind: 'hosting', panelType: 'game', name: 'L3 Pin Test',
+    cpu: '1 vCPU', ram: '2 GB', disk: '10 GB', useCase: 'Pin test server',
+    price: 49_000, selectedLocations: [location],
+    provisionConfig: { dockerImage: 'example/game:latest', startup: 'run.sh', port: 25565 },
+  };
+  expect(() => shop.saveCatalogProduct({ ...base, enabled: false })).not.toThrow();
+  expect(() => shop.saveCatalogProduct({ ...base, enabled: true })).toThrow('unpinned Docker image');
+  expect(() => shop.saveCatalogProduct({
+    ...base, enabled: true,
+    provisionConfig: { ...base.provisionConfig, dockerImage: `example/game@sha256:${'c'.repeat(64)}` },
+  })).not.toThrow();
 });

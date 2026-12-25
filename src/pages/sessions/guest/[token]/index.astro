@@ -80,7 +80,7 @@ const statusLabel: Record<string, string> = {
               </span>
               <span class="guest-payer-main">
                 <strong>{payer.display_name}</strong>
-                <small>{payer.is_host ? t.hostLabel : payer.is_guest ? t.guestLabel : t.friendLabel} · {vnd(payer.amount)}</small>
+                <small>{payer.is_host ? t.hostLabel : payer.is_guest ? t.guestLabel : t.friendLabel} · {payer.paid ? t.paid : t.unpaid}</small>
               </span>
               <span class:list={['guest-status', payer.paid ? 'is-ok' : 'is-warn']}>
                 {payer.paid ? t.paid : t.unpaid}
@@ -209,11 +209,15 @@ const statusLabel: Record<string, string> = {
       const errorEl = document.querySelector<HTMLElement>('[data-guest-error]')!;
       const showError = (message: string) => { errorEl.textContent = message; errorEl.hidden = !message; };
       // guest_key ngẫu nhiên giữ trong tab: bấm lại/tải lại không sinh QR trùng.
-      let guestKey = sessionStorage.getItem(`mica-guest-key:${token.slice(0, 24)}`) ?? '';
+      // L5: storage key is a hash of the token, never a token prefix.
+      let hash = 5381;
+      for (let i = 0; i < token.length; i += 1) hash = ((hash << 5) + hash + token.charCodeAt(i)) >>> 0;
+      const tokenHash = hash.toString(16);
+      let guestKey = sessionStorage.getItem(`mica-guest-key:${tokenHash}`) ?? '';
       if (!guestKey) {
         guestKey = Array.from(crypto.getRandomValues(new Uint8Array(18)))
           .map((byte) => byte.toString(36).padStart(2, '0')).join('').slice(0, 36);
-        sessionStorage.setItem(`mica-guest-key:${token.slice(0, 24)}`, guestKey);
+        sessionStorage.setItem(`mica-guest-key:${tokenHash}`, guestKey);
       }
       let paymentId = '';
       let pollTimer: ReturnType<typeof setInterval> | undefined;
