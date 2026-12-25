@@ -4,6 +4,7 @@ import { saveInfraNode } from '../shop';
 import { findOvhPlan, type OvhRegion } from './catalog';
 import { OvhApiError, type OvhClient } from './client';
 import { normalizeOvhPricing, type OvhPricingConfig } from './pricing';
+import { decryptSecret, encryptSecret, isEncryptedSecret } from '../secret-box';
 
 export type ProvisionState =
   | 'selected' | 'cart_created' | 'ordered' | 'awaiting_delivery'
@@ -71,7 +72,23 @@ function ensureTable(): void {
   addColumn('install_task_id', 'install_task_id INTEGER');
   addColumn('checkout_attempted_at', 'checkout_attempted_at INTEGER');
   addColumn('known_servers', "known_servers TEXT NOT NULL DEFAULT '[]'");
+  // L4: encrypt legacy plaintext agent tokens in place (once per DB).
+  const db = database();
+  if (!tokenSweepDoneFor.has(db)) {
+    tokenSweepDoneFor.add(db);
+    const rows = db.query<{ id: string; agent_token: string }, []>(
+      "SELECT id, agent_token FROM ovh_provisioning WHERE agent_token <> ''",
+    ).all();
+    for (const row of rows) {
+      if (!isEncryptedSecret(row.agent_token)) {
+        db.query('UPDATE ovh_provisioning SET agent_token = ? WHERE id = ?')
+          .run(encryptSecret(row.agent_token, `ovh-provisioning:${row.id}`), row.id);
+      }
+    }
+  }
 }
+
+const tokenSweepDoneFor = new WeakSet<object>();
 
 interface Row {
   id: string; plan_id: string; region: string; node_name: string; state: string;
@@ -87,7 +104,9 @@ const toProvisioning = (r: Row): OvhProvisioning => ({
   state: r.state as ProvisionState, failedFrom: r.failed_from as ProvisionState | null,
   error: r.error, attempts: r.attempts, idempotencyKey: r.idempotency_key,
   cartId: r.cart_id, orderId: r.order_id, serviceName: r.service_name, ip: r.ip,
-  infraNodeId: r.infra_node_id, agentToken: r.agent_token, mock: r.mock === 1,
+  infraNodeId: r.infra_node_id,
+  agentToken: r.agent_token ? decryptSecret(r.agent_token, `ovh-provisioning:${r.id}`) : '',
+  mock: r.mock === 1,
   installTaskId: r.install_task_id ?? null,
   checkoutAttemptedAt: r.checkout_attempted_at ?? null,
   createdAt: r.created_at, updatedAt: r.updated_at,
@@ -99,15 +118,30 @@ export function createProvisioning(input: {
   ensureTable();
   const plan = findOvhPlan(input.planId);
   if (!plan) throw new Error(`Không có gói OVH ${input.planId}.`);
+  // L4: form tampering must not order unverified SYS or VPS plans through
+  // the dedicated-node provisioning path, nor a region the plan isn't
+  // verified to sell in.
+  if (plan.family === 'vps') {
+    throw new Error(`Gói ${plan.name} là VPS, không dùng cho provisioning node game dedicated.`);
+  }
+  if (!plan.verified) {
+    throw new Error(`Gói ${plan.name} chưa kiểm chứng, không đặt qua provisioning tự động.`);
+  }
+  if (!plan.apacRegions.includes(input.region)) {
+    throw new Error(`Gói ${plan.name} chưa xác nhận bán ở region ${input.region}.`);
+  }
   const nodeName = input.nodeName.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 48);
   if (!nodeName) throw new Error('Tên node không hợp lệ.');
   const now = Date.now();
+  const provisioningId = crypto.randomUUID();
   const row: Row = {
-    id: crypto.randomUUID(), plan_id: plan.id, region: input.region, node_name: nodeName,
+    id: provisioningId, plan_id: plan.id, region: input.region, node_name: nodeName,
     state: 'selected', failed_from: null, error: '', attempts: 0,
     idempotency_key: `mica-ovh-${crypto.randomUUID()}`,
     cart_id: '', order_id: null, service_name: '', ip: '', infra_node_id: '',
-    agent_token: randomBytes(32).toString('hex'), mock: input.mock ? 1 : 0,
+    // L4: encrypted at rest; toProvisioning decrypts for bootstrap/register.
+    agent_token: encryptSecret(randomBytes(32).toString('hex'), `ovh-provisioning:${provisioningId}`),
+    mock: input.mock ? 1 : 0,
     created_at: now, updated_at: now,
   };
   database().query(`INSERT INTO ovh_provisioning
@@ -140,7 +174,14 @@ function patch(id: string, fields: Partial<Row>): void {
 }
 
 /** Script bootstrap chạy trên node sau khi cài OS: Docker + Mica Agent + systemd. */
-export function buildBootstrapScript(p: OvhProvisioning, agentSourceUrl = ''): string {
+export const BOOTSTRAP_BUN_VERSION = '1.4.5';
+
+export function buildBootstrapScript(
+  p: OvhProvisioning,
+  agentSourceUrl = '',
+  bunVersion: string = BOOTSTRAP_BUN_VERSION,
+): string {
+  if (!/^\d+\.\d+\.\d+$/.test(bunVersion)) throw new Error('invalid Bun version pin');
   return [
     '#!/usr/bin/env bash',
     `# Bootstrap Mica Agent cho node ${p.nodeName} (OVH ${p.planId} @ ${p.region})`,
@@ -148,19 +189,23 @@ export function buildBootstrapScript(p: OvhProvisioning, agentSourceUrl = ''): s
     'export DEBIAN_FRONTEND=noninteractive',
     'apt-get update && apt-get install -y docker.io curl unzip ca-certificates',
     'systemctl enable --now docker',
-    '# Bun runtime cho agent (một file agent.ts)',
-    'curl -fsSL https://bun.sh/install | bash',
+    '# Bun runtime cho agent: installer tải về file rồi chạy bản pin, không pipe-to-bash latest.',
+    'curl -fsSL https://bun.sh/install -o /tmp/bun-install.sh',
+    `bash /tmp/bun-install.sh "bun-v${bunVersion}"`,
+    'rm -f /tmp/bun-install.sh',
     'install -d -m 750 /opt/mica-agent /var/lib/mica-agent/servers',
     agentSourceUrl
       ? `curl -fsSL ${JSON.stringify(agentSourceUrl)} -o /opt/mica-agent/agent.ts`
       : '# TODO: copy agent/agent.ts từ repo micahost vào /opt/mica-agent/agent.ts',
-    'cat > /etc/mica-agent.env <<ENV',
+    "cat > /etc/mica-agent.env <<'ENV'",
     `MICA_AGENT_TOKEN=${p.agentToken}`,
+    '# L4: agent chỉ nghe loopback; Caddy HTTPS (443) là cửa duy nhất từ panel.',
+    'MICA_AGENT_HOST=127.0.0.1',
     'MICA_AGENT_PORT=9710',
     'MICA_AGENT_DATA_DIR=/var/lib/mica-agent/servers',
     'ENV',
     'chmod 600 /etc/mica-agent.env',
-    'cat > /etc/systemd/system/mica-agent.service <<UNIT',
+    "cat > /etc/systemd/system/mica-agent.service <<'UNIT'",
     '[Unit]',
     'Description=Mica Agent',
     'After=docker.service network-online.target',
@@ -173,8 +218,11 @@ export function buildBootstrapScript(p: OvhProvisioning, agentSourceUrl = ''): s
     'WantedBy=multi-user.target',
     'UNIT',
     'systemctl daemon-reload && systemctl enable --now mica-agent',
-    '# TODO production: đặt HTTPS reverse proxy (Caddy) trước cổng 9710, không mở HTTP trần.',
-    'curl -fsS -H "Authorization: Bearer $MICA_AGENT_TOKEN" http://127.0.0.1:9710/v1/health || true',
+    '# Bắt buộc trước khi bật node: Caddy HTTPS trên 443 reverse_proxy 127.0.0.1:9710',
+    '# (hostname thật + chứng chỉ), rồi sửa endpoint node trong panel thành https://<hostname>.',
+    '# Không mở 9710 ra ngoài; node đăng ký ở trạng thái tắt cho tới khi admin bật.',
+    'set -a; . /etc/mica-agent.env; set +a',
+    'curl -fsS -H "Authorization: Bearer $MICA_AGENT_TOKEN" http://127.0.0.1:9710/v1/health',
   ].join('\n');
 }
 
@@ -319,12 +367,17 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
         patch(id, { state: 'registering_node' });
         break;
       case 'registering_node': {
+        // L4: always register DISABLED. Mock nodes (TEST-NET IP) must never
+        // be picked by placement; real nodes stay off until admin puts
+        // Caddy HTTPS on 443 with a real hostname and enables the node.
         const node = saveInfraNode({
-          name: p.nodeName, driver: 'mica-agent',
-          endpoint: `https://${p.ip || p.nodeName}:9710`,
+          name: p.mock ? `${p.nodeName} (mock)` : p.nodeName,
+          driver: 'mica-agent',
+          endpoint: `https://${p.nodeName}`,
           authToken: p.agentToken,
           location: `OVH ${p.region.toUpperCase()}`,
           cpuCores: plan.cores, ramGb: plan.ramGb, diskGb: plan.diskGb,
+          enabled: false,
         });
         patch(id, { infra_node_id: node.id, state: 'health_check' });
         break;
