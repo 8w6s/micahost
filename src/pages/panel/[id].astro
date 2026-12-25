@@ -48,7 +48,7 @@ import {
   type ProxmoxVmConfig,
   type ProxmoxVmStatus,
 } from '../../../server/proxmox';
-import { execDockerContainerCommand } from '../../../server/docker';
+import { execDockerContainerCommand, syncDockerSshAuthorizedKey } from '../../../server/docker';
 import { inspectContainerCore, runContainerCorePower } from '../../../server/mica-agent';
 
 export const prerender = false;
@@ -176,16 +176,21 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
     }
     if (intent === 'ssh-key') {
       const rawKey = String(form.get('ssh_public_key') ?? '');
+      const previousKey = service.ssh_public_key ?? '';
       updateServiceSshPublicKey(service.id, service.account_id, rawKey);
-      if (rawKey.trim() && service.docker_container_id && service.infra_node_id) {
+      if (service.docker_container_id && service.infra_node_id) {
         const node = getInfraNode(service.infra_node_id);
         if (node && node.driver === 'docker') {
-          const safeB64 = Buffer.from(rawKey.trim(), 'utf8').toString('base64');
-          await execDockerContainerCommand(
+          /* Managed-block replace: rotating or clearing the key revokes
+             the old one in the container instead of appending forever.
+             Sync failures surface instead of silently leaving a revoked
+             key working. */
+          await syncDockerSshAuthorizedKey(
             node,
             service.docker_container_id,
-            `mkdir -p /root/.ssh && chmod 700 /root/.ssh && printf '%s\\n' "$(echo '${safeB64}' | base64 -d)" >> /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys`,
-          ).catch(() => {});
+            rawKey.trim(),
+            previousKey,
+          );
         }
       }
       return redirectWith(pId.savedSshKey, 'success', 'ssh');

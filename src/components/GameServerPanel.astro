@@ -2157,7 +2157,46 @@ const expiresLabel = expiresTimestamp > 0
               ? (movingDirs > 0 ? `${moving.length} mục (${movingDirs} thư mục)` : `${moving.length} mục`)
               : name;
             ghost.title = previewNames;
-            ghost.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">${movingDirs > 0 ? '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" fill="#1e293b" stroke="#eab308" stroke-width="1.6"/>' : '<path d="M9 3h6l4 4v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="#1e293b" stroke="#38bdf8" stroke-width="1.6"/>'}${moving.length > 1 ? '<path d="M5 7v12a2 2 0 0 0 2 2h9" fill="none" stroke="#38bdf8" stroke-opacity=".65" stroke-width="1.6" stroke-linecap="round"/>' : ''}</svg><span>${summaryLabel}</span>${moving.length > 1 ? `<span class="mp-drag-count">${moving.length}</span>` : ''}`;
+            /* File names are customer-controlled: build the ghost with
+               DOM nodes + textContent, never innerHTML interpolation
+               (a file named like markup would XSS staff dragging it). */
+            const ghostIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            ghostIcon.setAttribute('viewBox', '0 0 24 24');
+            ghostIcon.setAttribute('width', '18');
+            ghostIcon.setAttribute('height', '18');
+            ghostIcon.setAttribute('aria-hidden', 'true');
+            const ghostPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            if (movingDirs > 0) {
+              ghostPath.setAttribute('d', 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z');
+              ghostPath.setAttribute('fill', '#1e293b');
+              ghostPath.setAttribute('stroke', '#eab308');
+            } else {
+              ghostPath.setAttribute('d', 'M9 3h6l4 4v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z');
+              ghostPath.setAttribute('fill', '#1e293b');
+              ghostPath.setAttribute('stroke', '#38bdf8');
+            }
+            ghostPath.setAttribute('stroke-width', '1.6');
+            ghostPath.setAttribute('stroke-linejoin', 'round');
+            ghostIcon.append(ghostPath);
+            if (moving.length > 1) {
+              const stackPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+              stackPath.setAttribute('d', 'M5 7v12a2 2 0 0 0 2 2h9');
+              stackPath.setAttribute('fill', 'none');
+              stackPath.setAttribute('stroke', '#38bdf8');
+              stackPath.setAttribute('stroke-opacity', '.65');
+              stackPath.setAttribute('stroke-width', '1.6');
+              stackPath.setAttribute('stroke-linecap', 'round');
+              ghostIcon.append(stackPath);
+            }
+            const ghostLabel = document.createElement('span');
+            ghostLabel.textContent = summaryLabel;
+            ghost.append(ghostIcon, ghostLabel);
+            if (moving.length > 1) {
+              const ghostCount = document.createElement('span');
+              ghostCount.className = 'mp-drag-count';
+              ghostCount.textContent = String(moving.length);
+              ghost.append(ghostCount);
+            }
             document.body.append(ghost);
             ev.dataTransfer.setDragImage(ghost, 18, 16);
             window.setTimeout(() => ghost.remove(), 0);

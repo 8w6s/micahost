@@ -20,7 +20,9 @@ import {
   runProxmoxPowerAction,
 } from '../../../../../server/proxmox';
 import {
+  DOCKER_UPLOAD_CAP_BYTES,
   DockerEngineError,
+  chmodDockerPath,
   deleteDockerPath,
   execDockerContainerCommand,
   getDockerContainerLogs,
@@ -30,8 +32,10 @@ import {
   renameDockerPath,
   sendDockerConsoleCommand,
   writeDockerFile,
+  writeDockerFileBytes,
 } from '../../../../../server/docker';
 import {
+  chmodAgentPath,
   deleteAgentPath,
   getAgentLogs,
   inspectContainerCore,
@@ -42,7 +46,10 @@ import {
   runContainerCorePower,
   sendAgentConsoleCommand,
   writeAgentFile,
+  writeAgentFileBytes,
 } from '../../../../../server/mica-agent';
+import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
+import { RateLimiter } from '../../../../../server/rate-limit';
 import type { InfraNode } from '../../../../../server/shop';
 import { resolveLang } from '../../../../lib/i18n';
 
@@ -75,6 +82,10 @@ const apiMsg = (isEn: boolean) => isEn ? {
   dockerUnsupported: 'This service does not support this action yet.',
   dockerUnlinked: 'This service is still initializing and not ready yet.',
   invalidOrigin: 'Invalid request.',
+  rateLimited: 'Too many requests. Please wait a moment and try again.',
+  uploadTooLarge: 'File exceeds the 64 MB upload limit.',
+  uploadInvalid: 'Invalid upload file name.',
+  chmodInvalid: 'Permissions must be octal, e.g. 644 or 755.',
 } : {
   infraConnFailed: 'Không thể kết nối tới máy chủ hạ tầng. Kiểm tra cấu hình và thử lại.',
   loginRequired: 'Vui lòng đăng nhập lại.',
@@ -96,14 +107,53 @@ const apiMsg = (isEn: boolean) => isEn ? {
   dockerUnsupported: 'Gói dịch vụ này chưa hỗ trợ thao tác này.',
   dockerUnlinked: 'Dịch vụ đang khởi tạo hoặc chưa sẵn sàng.',
   invalidOrigin: 'Yêu cầu không hợp lệ.',
+  rateLimited: 'Thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.',
+  uploadTooLarge: 'Tệp vượt quá giới hạn tải lên 64 MB.',
+  uploadInvalid: 'Tên tệp tải lên không hợp lệ.',
+  chmodInvalid: 'Quyền tệp cần dạng bát phân như 644 hoặc 755.',
 };
 
 type ApiMessages = ReturnType<typeof apiMsg>;
 
 function readableError(error: unknown, m: ApiMessages) {
-  if (error instanceof DockerEngineError) return { status: error.status, message: error.message };
-  if (error instanceof Error) return { status: 502, message: error.message };
+  /* Intentional client errors (4xx from our own validation) keep their
+     message; infrastructure failures (Docker/Proxmox/agent 5xx) can leak
+     node names, endpoints, VMIDs and internal paths, so they are logged
+     server-side and replaced with a generic message. */
+  if (error instanceof DockerEngineError && error.status < 500) {
+    return { status: error.status, message: error.message };
+  }
+  console.error('panel api error:', error instanceof Error ? error.message : error);
   return { status: 502, message: m.infraConnFailed };
+}
+
+/* Per-account+service+action rate limits: power/backup/snapshot/exec are
+   expensive on the node, file/log reads are cheaper but still bounded. */
+const panelLimiter = new RateLimiter();
+const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
+  power: { limit: 10, windowMs: 60_000 },
+  command: { limit: 60, windowMs: 60_000 },
+  exec: { limit: 30, windowMs: 60_000 },
+  vnc: { limit: 10, windowMs: 60_000 },
+  'snapshot-create': { limit: 5, windowMs: 10 * 60_000 },
+  'snapshot-rollback': { limit: 5, windowMs: 10 * 60_000 },
+  'snapshot-delete': { limit: 10, windowMs: 10 * 60_000 },
+  'backup-create': { limit: 3, windowMs: 30 * 60_000 },
+  'backup-restore': { limit: 3, windowMs: 30 * 60_000 },
+  'backup-delete': { limit: 10, windowMs: 10 * 60_000 },
+  'file-upload': { limit: 30, windowMs: 10 * 60_000 },
+  'sleep-wake': { limit: 10, windowMs: 60_000 },
+  'sleep-now': { limit: 10, windowMs: 60_000 },
+};
+const PANEL_DEFAULT_RATE = { limit: 240, windowMs: 60_000 };
+
+function panelRateLimited(accountId: number, serviceId: string, action: string): boolean {
+  const rule = PANEL_RATE_LIMITS[action] ?? PANEL_DEFAULT_RATE;
+  return !panelLimiter.allow(
+    `panel:${accountId}:${serviceId}:${action}`,
+    rule.limit,
+    rule.windowMs,
+  );
 }
 
 async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessages) {
@@ -119,10 +169,20 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   return { service, account };
 }
 
+/* JSON bodies are capped before parsing (editor file writes are the
+   largest legitimate payload at 1MB of content). */
+const PANEL_JSON_CAP_BYTES = 2 * 1024 * 1024;
+
 async function payload(request: Request) {
   try {
-    return (await request.json()) as Record<string, unknown>;
-  } catch {
+    const raw = await readTextBody(request, PANEL_JSON_CAP_BYTES);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) throw error;
     return null;
   }
 }
@@ -134,6 +194,8 @@ async function payload(request: Request) {
  * Mica Agent API here.
  */
 const gameRoot = '/app';
+/* Game file ops are confined to /app with symlink components refused. */
+const gameFileOpts = { confineRoot: gameRoot };
 const toContainerPath = (raw: string) => {
   const clean = `/${String(raw || '/').replace(/\\/g, '/').split('/').filter((part) => part && part !== '.' && part !== '..').join('/')}`;
   return clean === '/' ? gameRoot : `${gameRoot}${clean}`;
@@ -206,7 +268,7 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
         })),
       });
     }
-    const { entries } = await listDockerFiles(node, containerId, toContainerPath(directory));
+    const { entries } = await listDockerFiles(node, containerId, toContainerPath(directory), gameFileOpts);
     return json({
       data: entries.map((entry) => ({
         attributes: {
@@ -220,11 +282,19 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
       })),
     });
   }
+  if (action === 'file-upload') {
+    /* Upload handshake: the client POSTs multipart form data (field
+       "files") to this same endpoint with ?directory=<dir>. */
+    return json({
+      url: `/api/panel/${encodeURIComponent(service.id)}/file-upload`,
+      maxBytes: DOCKER_UPLOAD_CAP_BYTES,
+    });
+  }
   if (action === 'file') {
     const file = url.searchParams.get('file') ?? '';
     const { content } = isAgentNode(node)
       ? await readAgentFile(node, containerId, toAgentGameRel(file))
-      : await readDockerFile(node, containerId, toContainerPath(file));
+      : await readDockerFile(node, containerId, toContainerPath(file), gameFileOpts);
     return json({ contents: content });
   }
   return json({ error: m.dockerUnsupported }, 409);
@@ -234,6 +304,41 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return json({ error: m.dockerNodeMissing }, 404);
   const containerId = service.docker_container_id!;
+  if (action === 'file-upload') {
+    const url = new URL(request.url);
+    const directory = url.searchParams.get('directory') ?? '/';
+    const declared = Number(request.headers.get('content-length') ?? 0);
+    if (declared > DOCKER_UPLOAD_CAP_BYTES + 1024 * 1024) {
+      return json({ error: m.uploadTooLarge }, 413);
+    }
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      return json({ error: m.uploadInvalid }, 400);
+    }
+    const uploaded = form.getAll('files').filter((entry): entry is File => entry instanceof File);
+    if (!uploaded.length || uploaded.length > 20) return json({ error: m.uploadInvalid }, 400);
+    const saved: string[] = [];
+    for (const file of uploaded) {
+      const name = file.name.split(/[\\/]/).pop()?.trim() ?? '';
+      if (!name || name === '.' || name === '..' || name.length > 255 || /[\0<>]/.test(name)) {
+        return json({ error: m.uploadInvalid }, 400);
+      }
+      if (file.size > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (isAgentNode(node)) {
+        await writeAgentFileBytes(node, containerId, toAgentGameRel(`${directory}/${name}`), bytes);
+      } else {
+        await writeDockerFileBytes(
+          node, containerId, toContainerPath(`${directory}/${name}`), bytes,
+          { ...gameFileOpts, maxBytes: DOCKER_UPLOAD_CAP_BYTES },
+        );
+      }
+      saved.push(name);
+    }
+    return json({ uploaded: saved });
+  }
   const body = await payload(request);
   if (action === 'power') {
     const signal = body?.signal;
@@ -259,7 +364,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const contents = typeof body?.contents === 'string' ? body.contents : null;
     if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return json({ error: m.fileLimit }, 413);
     if (isAgentNode(node)) await writeAgentFile(node, containerId, toAgentGameRel(file), contents);
-    else await writeDockerFile(node, containerId, toContainerPath(file), contents);
+    else await writeDockerFile(node, containerId, toContainerPath(file), contents, gameFileOpts);
     return json({ saved: true });
   }
   if (action === 'file-folder') {
@@ -267,7 +372,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     if (!directory || !name) return json({ error: m.folderParams }, 400);
     if (isAgentNode(node)) await mkdirAgentPath(node, containerId, toAgentGameRel(`${directory}/${name}`));
-    else await mkdirDockerPath(node, containerId, toContainerPath(`${directory}/${name}`));
+    else await mkdirDockerPath(node, containerId, toContainerPath(`${directory}/${name}`), gameFileOpts);
     return json({ created: true });
   }
   if (action === 'file-rename') {
@@ -280,7 +385,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     } else {
       const src = toContainerPath(`${directory}/${from}`);
       const dst = toContainerPath(`${directory}/${to}`);
-      await renameDockerPath(node, containerId, src, dst);
+      await renameDockerPath(node, containerId, src, dst, gameFileOpts);
     }
     return json({ renamed: true });
   }
@@ -292,9 +397,28 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     }
     for (const file of files as string[]) {
       if (isAgentNode(node)) await deleteAgentPath(node, containerId, toAgentGameRel(`${directory}/${file}`));
-      else await deleteDockerPath(node, containerId, toContainerPath(`${directory}/${file}`));
+      else await deleteDockerPath(node, containerId, toContainerPath(`${directory}/${file}`), gameFileOpts);
     }
     return json({ deleted: true });
+  }
+  if (action === 'file-chmod') {
+    const directory = typeof body?.directory === 'string' ? body.directory : '';
+    const files = Array.isArray(body?.files) ? body.files : [];
+    if (!directory || !files.length || files.length > 100) {
+      return json({ error: m.chmodInvalid }, 400);
+    }
+    for (const entry of files) {
+      const record = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {};
+      const file = typeof record.file === 'string' ? record.file.trim() : '';
+      const mode = typeof record.mode === 'string' ? record.mode.trim() : '';
+      if (!file || !/^[0-7]{3,4}$/.test(mode)) return json({ error: m.chmodInvalid }, 400);
+      if (isAgentNode(node)) {
+        await chmodAgentPath(node, containerId, toAgentGameRel(`${directory}/${file}`), mode);
+      } else {
+        await chmodDockerPath(node, containerId, toContainerPath(`${directory}/${file}`), mode, gameFileOpts);
+      }
+    }
+    return json({ chmodded: true });
   }
   return json({ error: m.dockerUnsupported }, 409);
 }
@@ -340,6 +464,7 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
     const vnc = await createProxmoxVncProxy(node, vmid);
     const token = createVncWsToken({
       serviceId: service.id,
+      accountId: service.account_id,
       node,
       vmid: Number(vmid),
       port: vnc.port,
@@ -535,8 +660,11 @@ export const GET: APIRoute = async (context) => {
   const m = apiMsg(resolveLang(context.cookies, url) === 'en');
   const result = await serviceForRequest(context, m);
   if (result.response) return result.response;
-  const { service } = result;
+  const { service, account } = result;
   const action = context.params.action;
+  if (panelRateLimited(account.id, service.id, String(action ?? ''))) {
+    return json({ error: m.rateLimited }, 429);
+  }
   try {
     if (action === 'sleep') return await handleSleepGet(service);
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerGet(service, action, url, m);
@@ -546,6 +674,7 @@ export const GET: APIRoute = async (context) => {
     if (service.panel_type === 'vps') return await handleVpsGet(service, action, url, m);
     return await handleWebGet(service, action, url, m);
   } catch (error) {
+    if (error instanceof BodyTooLargeError) return json({ error: m.fileLimit }, 413);
     const err = readableError(error, m);
     return json({ error: err.message }, err.status);
   }
@@ -576,8 +705,11 @@ export const POST: APIRoute = async (context) => {
   if (!origin || (origin !== url.origin && origin !== process.env.MICAHOST_ORIGIN && !sameLoopbackOrigin && !isTryCloudflareDev && !sameSiteNull)) return json({ error: m.invalidOrigin }, 403);
   const result = await serviceForRequest(context, m);
   if (result.response) return result.response;
-  const { service } = result;
+  const { service, account } = result;
   const action = context.params.action;
+  if (panelRateLimited(account.id, service.id, String(action ?? ''))) {
+    return json({ error: m.rateLimited }, 429);
+  }
   try {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now') {
       return await handleSleepPost(service, service.account_id, action, context.request);
@@ -589,6 +721,7 @@ export const POST: APIRoute = async (context) => {
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m);
     return await handleWebPost(service, action, context.request, m);
   } catch (error) {
+    if (error instanceof BodyTooLargeError) return json({ error: m.fileLimit }, 413);
     const err = readableError(error, m);
     return json({ error: err.message }, err.status);
   }

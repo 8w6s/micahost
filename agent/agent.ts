@@ -18,6 +18,9 @@ import path from 'node:path';
 export const AGENT_VERSION = 'mica-agent/0.2';
 export const MAX_LOG_BYTES = 256 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
+/** Panel file-upload cap (PUT .../files/content?upload=1). Editor writes
+ *  stay at MAX_FILE_BYTES; uploads may be larger (worlds/plugins). */
+export const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
 const MAX_BODY_BYTES = 256 * 1024; // create-server payload (egg JSON)
 const MAX_LIST_ENTRIES = 1000;
 const CONTAINER_HOME = '/home/container'; // Pterodactyl convention
@@ -81,6 +84,9 @@ export interface NormalizedCreate {
   ports: PortSpec[];
   fileDenylist: string[];
   templates: Record<string, string>;
+  stopCommand: string;
+  install: { script: string; container: string; entrypoint: string } | null;
+  configFiles: Record<string, { find: Record<string, string> }>;
   start: boolean;
   limits: ContainerLimits | null;
 }
@@ -258,6 +264,40 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   const fileDenylist = (Array.isArray(egg.fileDenylist) ? egg.fileDenylist : [])
     .filter((f): f is string => typeof f === 'string' && !!f)
     .slice(0, 64);
+  if (variables.length > 64) throw new AgentError(400, 'egg has too many variables (max 64)');
+  if (Object.keys(dockerImages).length > 16) throw new AgentError(400, 'egg has too many dockerImages (max 16)');
+  for (const imageValue of imageValues) {
+    if (imageValue.length > 256 || /[\s\0]/.test(imageValue)) {
+      throw new AgentError(400, 'egg docker image name is invalid');
+    }
+  }
+  if (str(egg.startup).length > 4096) throw new AgentError(400, 'egg.startup too long (max 4096)');
+  const stopCommand = str(egg.stopCommand).trim();
+  if (stopCommand.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(stopCommand)) {
+    throw new AgentError(400, 'egg.stopCommand must be a single console line (max 500)');
+  }
+  const installScript = str(egg.installScript);
+  let install: NormalizedCreate['install'] = null;
+  if (installScript.trim()) {
+    if (installScript.length > 256 * 1024) throw new AgentError(400, 'egg.installScript too long (max 256KB)');
+    const installContainer = str(egg.installContainer, 'alpine:3.19').trim();
+    const installEntrypoint = str(egg.installEntrypoint, 'ash').trim();
+    if (!installContainer || installContainer.length > 256 || /[\s\0]/.test(installContainer)) {
+      throw new AgentError(400, 'egg.installContainer is invalid');
+    }
+    if (!/^[a-zA-Z0-9_./-]{1,64}$/.test(installEntrypoint)) {
+      throw new AgentError(400, 'egg.installEntrypoint is invalid');
+    }
+    install = { script: installScript, container: installContainer, entrypoint: installEntrypoint };
+  }
+  const configFiles: NormalizedCreate['configFiles'] = {};
+  for (const [cfgPath, rawCfg] of Object.entries(record(egg.configFiles)).slice(0, 32)) {
+    const find: Record<string, string> = {};
+    for (const [key, value] of Object.entries(record(record(rawCfg).find)).slice(0, 64)) {
+      if (typeof value === 'string' && key.length <= 128 && value.length <= 1024) find[key] = value;
+    }
+    if (Object.keys(find).length) configFiles[cfgPath] = { find };
+  }
 
   return {
     name,
@@ -269,6 +309,9 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
     ports,
     fileDenylist,
     templates,
+    stopCommand,
+    install,
+    configFiles,
     start: input.start !== false,
     limits: normalizeLimits(input.limits),
   };
@@ -450,6 +493,7 @@ interface ServerMeta {
   resources: NormalizedCreate['resources'];
   ports: PortSpec[];
   fileDenylist: string[];
+  stopCommand?: string;
   createdAt: number;
 }
 
@@ -626,6 +670,108 @@ export function demuxDockerLogs(buf: Uint8Array): Uint8Array {
 /* Handlers                                                            */
 /* ------------------------------------------------------------------ */
 
+/** Substitute {{env.X}} / {{server.build.default.port}} in egg config
+ *  values; unknown placeholders are left untouched. */
+export function substituteConfigValue(value: string, env: Record<string, string>, primaryPort?: number): string {
+  return value.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (whole, rawKey: string) => {
+    const key = rawKey.trim();
+    if (key === 'server.build.default.port') return primaryPort ? String(primaryPort) : whole;
+    if (key === 'server.build.default.ip') return '0.0.0.0';
+    if (key.startsWith('env.') && env[key.slice(4)] !== undefined) return env[key.slice(4)];
+    if (env[key] !== undefined) return env[key];
+    return whole;
+  });
+}
+
+/** Apply egg configFiles `find` replacements to existing files in the
+ *  server dir (properties-style `key=value` and yaml-style `key: value`
+ *  lines). Missing files are skipped — the install script / first boot
+ *  creates them; full PTDL parsers (json/xml) are not emulated. */
+export function applyConfigFiles(n: NormalizedCreate, dir: string): void {
+  const primaryPort = (n.ports.find((port) => port.protocol === 'tcp') ?? n.ports[0])?.containerPort;
+  for (const [cfgPath, cfg] of Object.entries(n.configFiles)) {
+    let existing: { content: Buffer };
+    try {
+      existing = readFileWithin(dir, cfgPath, { containWithin: path.dirname(dir) });
+    } catch {
+      continue;
+    }
+    let text = existing.content.toString('utf8');
+    let changed = false;
+    for (const [key, rawValue] of Object.entries(cfg.find)) {
+      const value = substituteConfigValue(rawValue, n.env, primaryPort);
+      const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const lineRe = new RegExp(`^(${escaped}\s*[:=]\s*).*$`, 'm');
+      if (lineRe.test(text)) {
+        text = text.replace(lineRe, `$1${value}`);
+        changed = true;
+      }
+    }
+    if (changed) {
+      try {
+        writeFileWithin(dir, cfgPath, new TextEncoder().encode(text), { containWithin: path.dirname(dir) });
+      } catch { /* config apply must not fail provisioning */ }
+    }
+  }
+}
+
+/** Run the egg install script in a throwaway container (server dir bound
+ *  at /mnt/server, Pterodactyl convention). Non-zero exit = provisioning
+ *  failure with the tail of the installer log. */
+async function runInstallScript(n: NormalizedCreate, dir: string, network: string): Promise<void> {
+  const install = n.install!;
+  await pullImage(install.container);
+  const created = await dockerJson<{ Id: string }>(
+    `/containers/create?name=${encodeURIComponent(`mica-${n.name}-install`)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        Image: install.container,
+        Entrypoint: [install.entrypoint, '-c'],
+        Cmd: [install.script],
+        Env: Object.entries(n.env).map(([k, v]) => `${k}=${v}`),
+        WorkingDir: '/mnt/server',
+        Labels: { 'mica.managed': 'true', 'mica.server': n.name, 'mica.installer': 'true' },
+        HostConfig: {
+          Memory: Math.max(256, n.resources.ramMb) * 1024 * 1024,
+          MemorySwap: Math.max(256, n.resources.ramMb) * 1024 * 1024,
+          NanoCpus: Math.round((n.resources.cpu / 100) * 1e9),
+          PidsLimit: 512,
+          CapDrop: ['ALL'],
+          CapAdd: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER'],
+          SecurityOpt: ['no-new-privileges:true'],
+          Privileged: false,
+          Binds: [`${dir}:/mnt/server`],
+          NetworkMode: network,
+          LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '1' } },
+        },
+      }),
+    },
+  );
+  if (!created?.Id) throw new AgentError(502, 'Docker daemon did not return an installer container id');
+  try {
+    await dockerJson(`/containers/${encodeURIComponent(created.Id)}/start`, { method: 'POST' });
+    const waited = await dockerJson<{ StatusCode?: number }>(
+      `/containers/${encodeURIComponent(created.Id)}/wait`,
+      { method: 'POST' },
+      config.pullTimeoutMs,
+    );
+    if (waited?.StatusCode !== 0) {
+      const logRes = await docker(`/containers/${encodeURIComponent(created.Id)}/logs?stdout=1&stderr=1&tail=50`)
+        .catch(() => null);
+      let tail = '';
+      if (logRes) {
+        const { bytes } = await readCapped(logRes, 8192);
+        tail = new TextDecoder().decode(demuxDockerLogs(bytes)).trim().slice(-500);
+      }
+      throw new AgentError(502, `egg install script failed (exit ${waited?.StatusCode ?? 'unknown'})${tail ? `: ${tail}` : ''}`);
+    }
+  } finally {
+    await dockerJson(`/containers/${encodeURIComponent(created.Id)}?force=1&v=0`, { method: 'DELETE' }, 30_000)
+      .catch(() => {});
+  }
+}
+
 async function createServer(raw: unknown): Promise<Response> {
   const n = normalizeCreateInput(raw);
   await pullImage(n.image);
@@ -659,32 +805,58 @@ async function createServer(raw: unknown): Promise<Response> {
     resources: n.resources,
     ports: n.ports,
     fileDenylist: n.fileDenylist,
+    stopCommand: n.stopCommand,
     createdAt: existingMeta?.createdAt ?? Date.now(),
   });
 
   // Dedicated bridge per server so customers cannot see each other.
-  // Best-effort: daemons without the networks API fall back to the
-  // default bridge, reported in the response.
+  // 409 = reuse the existing network; any other failure aborts instead of
+  // silently falling back to the shared default bridge (isolation loss).
   const networkName = `mica-${n.name}`;
-  let network: string | null = null;
   let networkCreated = false;
   try {
     await dockerJson('/networks/create', {
       method: 'POST',
       body: JSON.stringify({ Name: networkName, Driver: 'bridge', Labels: { 'mica.managed': 'true', 'mica.server': n.name } }),
     }, 10_000);
-    network = networkName;
     networkCreated = true;
   } catch (error) {
-    if (error instanceof AgentError && error.status === 409) network = networkName; // reuse
+    if (!(error instanceof AgentError) || error.status !== 409) throw error;
   }
+  const network = networkName;
+
+  // Egg install script: run once (marker file) in a throwaway installer
+  // container with the server dir at /mnt/server, before the main
+  // container exists. A failed install fails provisioning loudly.
+  if (n.install && !fs.existsSync(path.join(dir, '.mica-installed'))) {
+    await runInstallScript(n, dir, network);
+    try {
+      writeFileWithin(dir, '.mica-installed', new TextEncoder().encode(new Date().toISOString()), {
+        containWithin: config.dataDir,
+      });
+    } catch { /* marker is best-effort; install already succeeded */ }
+  }
+  applyConfigFiles(n, dir);
 
   let containerId: string;
+  const createContainer = () => dockerJson<{ Id: string }>(
+    `/containers/create?name=${encodeURIComponent(`mica-${n.name}`)}`,
+    { method: 'POST', body: JSON.stringify(buildContainerSpec(n, { serverDir: dir, networkName: network, diskQuota: config.diskQuota })) },
+  );
   try {
-    const created = await dockerJson<{ Id: string }>(
-      `/containers/create?name=${encodeURIComponent(`mica-${n.name}`)}`,
-      { method: 'POST', body: JSON.stringify(buildContainerSpec(n, { serverDir: dir, networkName: network, diskQuota: config.diskQuota })) },
-    );
+    let created: { Id: string };
+    try {
+      created = await createContainer();
+    } catch (error) {
+      // Orphan from a previous partial attempt: only remove it when it is
+      // one of ours (managed label for this server), then create fresh.
+      if (!(error instanceof AgentError) || error.status !== 409) throw error;
+      const orphan = await resolveManaged(n.name).catch(() => null);
+      if (!orphan) throw error;
+      await docker(`/containers/${encodeURIComponent(orphan.id)}/stop?t=5`, { method: 'POST' }, 20_000).catch(() => {});
+      await dockerJson(`/containers/${encodeURIComponent(orphan.id)}?force=1&v=0`, { method: 'DELETE' }, 30_000);
+      created = await createContainer();
+    }
     if (!created?.Id) throw new AgentError(502, 'Docker daemon did not return a container id');
     containerId = created.Id;
   } catch (error) {
@@ -717,7 +889,7 @@ async function createServer(raw: unknown): Promise<Response> {
     egg: n.eggId,
     image: n.image,
     running,
-    network: network ?? 'bridge',
+    network,
     resources: n.resources,
     diskQuotaEnforced: config.diskQuota && n.resources.diskMb > 0,
     ports: parseInspectPorts(inspect),
@@ -748,6 +920,34 @@ async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Respo
     fs.rmSync(metaPath(name), { force: true });
   }
   return json({ ok: true, name, filesKept: keepFiles });
+}
+
+/** Power a managed server. Stop/restart first sends the egg stopCommand
+ *  to the console stdin (graceful world save) and waits up to 10s for the
+ *  process to exit before falling back to Docker stop (SIGTERM). */
+async function powerServer(server: ManagedServer, action: string): Promise<Response> {
+  if (!['start', 'stop', 'restart', 'kill'].includes(action)) {
+    throw new AgentError(400, 'action must be start|stop|restart|kill');
+  }
+  const stopCommand = server.meta?.stopCommand?.trim();
+  if ((action === 'stop' || action === 'restart') && stopCommand
+    && record(server.inspect.State).Running === true) {
+    try {
+      await sendCommand(server, stopCommand);
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const inspect = await dockerJson<Record<string, any>>(
+          `/containers/${encodeURIComponent(server.id)}/json`, undefined, 5_000,
+        ).catch(() => null);
+        if (!inspect || record(inspect.State).Running !== true) break;
+      }
+    } catch { /* fall through to Docker stop */ }
+  }
+  if (action === 'restart') {
+    await powerContainer(server.id, 'stop').catch(() => {});
+    return powerContainer(server.id, 'start');
+  }
+  return powerContainer(server.id, action);
 }
 
 async function powerContainer(id: string, action: string): Promise<Response> {
@@ -1114,9 +1314,10 @@ export function writeFileWithin(
   base: string,
   rel: string,
   body: Uint8Array,
-  opts: FileOpOptions & { exclusive?: boolean } = {},
+  opts: FileOpOptions & { exclusive?: boolean; maxBytes?: number } = {},
 ) {
-  if (body.length > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
+  const maxBytes = opts.maxBytes ?? MAX_FILE_BYTES;
+  if (body.length > maxBytes) throw new AgentError(413, `file exceeds ${maxBytes} bytes`);
   const segments = fileSegments(rel);
   assertNotDenied(opts.denylist, segments);
   const parent = anchorSegments(base, segments.slice(0, -1), {
@@ -1234,6 +1435,59 @@ export function deleteWithin(base: string, rel: string, opts: FileOpOptions = {}
   }
 }
 
+export function chmodWithin(
+  base: string,
+  rel: string,
+  mode: string,
+  opts: FileOpOptions = {},
+) {
+  if (!/^[0-7]{3,4}$/.test(mode)) throw new AgentError(400, 'mode must be octal like 644 or 755');
+  const segments = fileSegments(rel);
+  assertNotDenied(opts.denylist, segments);
+  const parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
+  try {
+    const target = `${parent.path}/${segments[segments.length - 1]}`;
+    let lst: fs.Stats;
+    try {
+      lst = fs.lstatSync(target);
+    } catch {
+      throw new AgentError(404, 'file not found');
+    }
+    if (lst.isSymbolicLink()) throw new AgentError(400, 'refusing to chmod through a symlink');
+    fs.chmodSync(target, Number.parseInt(mode, 8));
+    return { path: segments.join('/'), mode };
+  } finally {
+    parent.close();
+  }
+}
+
+/** Total bytes under a server dir (bounded walk), for disk-usage quota
+ *  enforcement when StorageOpt quotas are unavailable. */
+export function directoryUsageBytes(base: string, maxEntries = 100_000): number {
+  let total = 0;
+  let seen = 0;
+  const stack = [base];
+  while (stack.length && seen < maxEntries) {
+    const dir = stack.pop()!;
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (++seen >= maxEntries) break;
+      const child = `${dir}/${name}`;
+      try {
+        const lst = fs.lstatSync(child);
+        if (lst.isDirectory() && !lst.isSymbolicLink()) stack.push(child);
+        else if (lst.isFile()) total += lst.size;
+      } catch { /* vanished mid-walk */ }
+    }
+  }
+  return total;
+}
+
 function fileOpts(server: ManagedServer): FileOpOptions {
   return { denylist: server.meta?.fileDenylist ?? [], containWithin: config.dataDir };
 }
@@ -1253,14 +1507,25 @@ function readFile(server: ManagedServer, rel: string): Response {
   });
 }
 
-async function writeFile(server: ManagedServer, rel: string, req: Request): Promise<Response> {
+async function writeFile(server: ManagedServer, rel: string, req: Request, upload = false): Promise<Response> {
+  const maxBytes = upload ? MAX_UPLOAD_BYTES : MAX_FILE_BYTES;
   const declared = Number(req.headers.get('content-length') ?? 0);
-  if (declared > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
+  if (declared > maxBytes) throw new AgentError(413, `file exceeds ${maxBytes} bytes`);
   // Read (and cap) the body BEFORE touching the filesystem, so a slow
   // upload cannot widen a check-then-write race window.
-  const { bytes, truncated } = await readCapped(req, MAX_FILE_BYTES);
-  if (truncated) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
-  const result = writeFileWithin(server.dir, rel, bytes, fileOpts(server));
+  const { bytes, truncated } = await readCapped(req, maxBytes);
+  if (truncated) throw new AgentError(413, `file exceeds ${maxBytes} bytes`);
+  /* Disk quota: StorageOpt only covers the container layer on
+     overlay2+xfs(pquota); the bind-mounted server dir needs its own
+     check or a customer can fill the node disk through uploads. */
+  const diskMb = server.meta?.resources.diskMb ?? 0;
+  if (diskMb > 0) {
+    const used = directoryUsageBytes(server.dir);
+    if (used + bytes.length > diskMb * 1024 * 1024) {
+      throw new AgentError(413, `disk quota exceeded (${diskMb}MB plan)`);
+    }
+  }
+  const result = writeFileWithin(server.dir, rel, bytes, { ...fileOpts(server), maxBytes });
   return json({ ok: true, path: result.path, size: result.size });
 }
 
@@ -1321,7 +1586,7 @@ async function route(req: Request): Promise<Response> {
 
   if (pathname === '/v1/health' && req.method === 'GET') {
     const ping = await docker('/_ping').then((r) => r.ok).catch(() => false);
-    return json({ ok: ping, agent: AGENT_VERSION, ...(await hostStats()) });
+    return json({ ok: ping, agent: AGENT_VERSION, diskQuotaEnforced: config.diskQuota, maxUploadBytes: MAX_UPLOAD_BYTES, ...(await hostStats()) });
   }
 
   if (pathname === '/v1/servers' && req.method === 'POST') {
@@ -1352,7 +1617,7 @@ async function route(req: Request): Promise<Response> {
     if (rest === '/power' && req.method === 'POST') {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return powerContainer(server.id, str(body.action));
+      return powerServer(server, str(body.action));
     }
     if (rest === '/logs' && req.method === 'GET') {
       const server = await resolveManaged(id);
@@ -1368,7 +1633,17 @@ async function route(req: Request): Promise<Response> {
       return readFile(await resolveManaged(id), url.searchParams.get('path') ?? '');
     }
     if (rest === '/files/content' && req.method === 'PUT') {
-      return writeFile(await resolveManaged(id), url.searchParams.get('path') ?? '', req);
+      return writeFile(
+        await resolveManaged(id),
+        url.searchParams.get('path') ?? '',
+        req,
+        url.searchParams.get('upload') === '1',
+      );
+    }
+    if (rest === '/files/chmod' && req.method === 'POST') {
+      const server = await resolveManaged(id);
+      const body = record(await readJsonBody(req));
+      return json({ ok: true, ...chmodWithin(server.dir, str(body.path), str(body.mode), fileOpts(server)) });
     }
     if (rest === '/command' && req.method === 'POST') {
       const server = await resolveManaged(id);
@@ -1397,19 +1672,31 @@ async function route(req: Request): Promise<Response> {
     return json({ error: 'not found' }, 404);
   }
 
-  // Legacy container routes (pre-egg agent). Kept for compatibility; new
-  // panel code should use /v1/servers/*, which only exposes managed servers.
+  // Legacy container routes (pre-egg agent). Kept for compatibility, but
+  // scoped to managed servers only: an unmanaged container on the node is
+  // invisible here, so a compromised panel/token cannot power/log/inspect
+  // arbitrary host containers.
   const power = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)\/(start|stop|restart|kill)$/.exec(pathname);
-  if (power && req.method === 'POST') return powerContainer(power[1], power[2]);
+  if (power && req.method === 'POST') {
+    return powerServer(await resolveManaged(power[1]), power[2]);
+  }
 
   const logs = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)\/logs$/.exec(pathname);
-  if (logs && req.method === 'GET') return containerLogs(logs[1], url.searchParams.get('tail'));
+  if (logs && req.method === 'GET') {
+    const server = await resolveManaged(logs[1]);
+    return containerLogs(server.id, url.searchParams.get('tail'));
+  }
 
   const inspect = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)$/.exec(pathname);
   if (inspect && req.method === 'GET') {
-    const data = await dockerJson<Record<string, any>>(`/containers/${encodeURIComponent(inspect[1])}/json`);
-    const state = record(data.State);
-    return json({ id: data.Id, name: data.Name, running: state.Running === true, status: state.Status });
+    const server = await resolveManaged(inspect[1]);
+    const state = record(server.inspect.State);
+    return json({
+      id: server.id,
+      name: str(server.inspect.Name),
+      running: state.Running === true,
+      status: str(state.Status),
+    });
   }
 
   return json({ error: 'not found' }, 404);

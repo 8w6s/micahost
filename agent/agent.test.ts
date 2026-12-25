@@ -4,8 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   AgentError,
+  applyConfigFiles,
   buildContainerSpec,
   canonicalSegments,
+  chmodWithin,
+  directoryUsageBytes,
   computeStats,
   deleteWithin,
   demuxDockerLogs,
@@ -15,6 +18,7 @@ import {
   readFileWithin,
   renameWithin,
   resolveWithin,
+  substituteConfigValue,
   substituteStartup,
   writeFileWithin,
 } from './agent';
@@ -296,5 +300,74 @@ describe('code/tool container limits', () => {
     expect(spec.HostConfig.PidsLimit).toBe(512);
     expect(spec.HostConfig.CapAdd).toContain('NET_BIND_SERVICE');
     expect(spec.HostConfig.RestartPolicy).toEqual({ Name: 'unless-stopped' });
+  });
+});
+
+
+describe('medium bug-hunt fixes (agent)', () => {
+  test('normalize keeps stopCommand/install/configFiles and caps egg sizes', () => {
+    const egg = {
+      ...paperEgg,
+      stopCommand: 'stop',
+      installScript: 'echo installing',
+      installContainer: 'alpine:3.19',
+      installEntrypoint: 'ash',
+      configFiles: { 'server.properties': { find: { 'server-port': '{{server.build.default.port}}' } } },
+    };
+    const n = normalizeCreateInput({
+      egg, name: 'smp2', resources: { cpu: 100, ramMb: 1024, diskMb: 1024 },
+      ports: [{ containerPort: 25565 }],
+    });
+    expect(n.stopCommand).toBe('stop');
+    expect(n.install?.script).toContain('installing');
+    expect(n.configFiles['server.properties'].find['server-port']).toContain('default.port');
+    expect(() => normalizeCreateInput({
+      egg: { ...egg, stopCommand: 'stop\nkill' }, name: 'smp3',
+      resources: { cpu: 100, ramMb: 1024, diskMb: 1 },
+    })).toThrow(AgentError);
+    expect(() => normalizeCreateInput({
+      egg: { ...egg, variables: Array.from({ length: 65 }, (_, i) => ({ envVariable: `V${i}` })) },
+      name: 'smp4', resources: { cpu: 100, ramMb: 1024, diskMb: 1 },
+    })).toThrow(AgentError);
+  });
+
+  test('applyConfigFiles rewrites properties lines with substituted values', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mica-agent-cfg-'));
+    try {
+      fs.writeFileSync(path.join(root, 'server.properties'), 'server-port=25565\nmotd=hi\n');
+      const n = normalizeCreateInput({
+        egg: {
+          ...paperEgg,
+          configFiles: { 'server.properties': { find: { 'server-port': '{{server.build.default.port}}', motd: '{{env.MOTD}}' } } },
+        },
+        name: 'cfg1', resources: { cpu: 100, ramMb: 1024, diskMb: 1 },
+        ports: [{ containerPort: 25566 }], env: { MOTD: 'hello' },
+      });
+      applyConfigFiles(n, root);
+      const text = fs.readFileSync(path.join(root, 'server.properties'), 'utf8');
+      expect(text).toContain('server-port=25566');
+      expect(text).toContain('motd=hello');
+      expect(substituteConfigValue('{{unknown}}', {})).toBe('{{unknown}}');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('chmodWithin validates octal, refuses symlink; upload cap via maxBytes; usage walk', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mica-agent-chmod-'));
+    try {
+      writeFileWithin(root, 'run.sh', new TextEncoder().encode('#!/bin/sh\n'));
+      chmodWithin(root, 'run.sh', '755');
+      expect(fs.statSync(path.join(root, 'run.sh')).mode & 0o777).toBe(0o755);
+      expect(() => chmodWithin(root, 'run.sh', '999')).toThrow(AgentError);
+      fs.symlinkSync(path.join(root, 'run.sh'), path.join(root, 'link.sh'));
+      expect(() => chmodWithin(root, 'link.sh', '777')).toThrow(/symlink/);
+      const big = new Uint8Array(2 * 1024 * 1024).fill(65);
+      expect(() => writeFileWithin(root, 'big.bin', big)).toThrow(/exceeds/);
+      writeFileWithin(root, 'big.bin', big, { maxBytes: 64 * 1024 * 1024 });
+      expect(directoryUsageBytes(root)).toBeGreaterThanOrEqual(big.length);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
