@@ -69,7 +69,7 @@ describe('egress command building + validation', () => {
     expect(limit[limit.length - 1]).toBe('drop');
     const jump = cmds[cmds.length - 1];
     expect(jump).toContain('172.18.0.2');
-    expect(jump.join(' ')).toMatch(/comment "mica-egress:[0-9a-f]{8}"/);
+    expect(jump.join(' ')).toMatch(/comment "mica-egress:[0-9a-f]{11}"/);
     const remove = buildNftRemoveCommands({ name: 'bot-1', jumpHandle: 42 });
     expect(remove[0]).toEqual(['nft', 'delete', 'rule', 'inet', 'mica_egress', 'forward', 'handle', '42']);
     expect(() => buildNftRemoveCommands({ name: 'bot-1', jumpHandle: -1 })).toThrow();

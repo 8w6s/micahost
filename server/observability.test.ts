@@ -166,17 +166,19 @@ test('agent probe: up -> degraded -> down transitions, backoff, recovery', async
   expect(summary).toMatchObject({ probed: 1, degraded: 1 });
   expect(listAgentHealth(db, t0).get('node-1')!.status).toBe('degraded');
 
+  // L11: degraded accumulated a failure + backoff (next due t0+180s).
+  expect(listAgentHealth(db, t0).get('node-1')!.consecutiveFailures).toBe(1);
   behavior = 'down';
-  summary = await probeDueAgentNodes({ db, now: t0 + 120_000, intervalMs: 60_000, probe });
+  summary = await probeDueAgentNodes({ db, now: t0 + 180_000, intervalMs: 60_000, probe });
   expect(summary).toMatchObject({ probed: 1, down: 1 });
   row = listAgentHealth(db, t0).get('node-1')!;
   expect(row.status).toBe('down');
-  expect(row.consecutiveFailures).toBe(1);
+  expect(row.consecutiveFailures).toBe(2);
   expect(row.lastSeenAt).toBe(t0 + 60_000); // last successful sighting kept
-  expect(row.nextProbeAt).toBe(t0 + 120_000 + agentProbeBackoffMs(1, 60_000));
+  expect(row.nextProbeAt).toBe(t0 + 180_000 + agentProbeBackoffMs(2, 60_000));
 
   // Backoff: not due yet -> skipped, no probe, no crash.
-  summary = await probeDueAgentNodes({ db, now: t0 + 150_000, intervalMs: 60_000, probe });
+  summary = await probeDueAgentNodes({ db, now: t0 + 210_000, intervalMs: 60_000, probe });
   expect(summary).toMatchObject({ probed: 0, skippedBackoff: 1 });
 
   // Recovery after backoff resets failures.

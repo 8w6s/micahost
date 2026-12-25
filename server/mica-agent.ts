@@ -72,6 +72,8 @@ async function agentFetch(
     return await fetch(`${endpoint}${path}`, {
       ...init,
       headers,
+      // M7: never follow a redirect with the agent bearer token.
+      redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -145,7 +147,7 @@ export async function probeAgentHealth(
   );
   return {
     ok: body?.ok === true,
-    version: typeof body?.agent === 'string' ? body.agent.slice(0, 64) : null,
+    version: typeof body?.agent === 'string' ? body.agent.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64) || null : null,
     latencyMs: Math.max(0, Math.round(performance.now() - started)),
   };
 }
