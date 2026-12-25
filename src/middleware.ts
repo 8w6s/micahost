@@ -149,6 +149,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const customer = /^\/customer(?:\/|$)/.test(path);
   const panel = /^\/panel(?:\/|$)/.test(path);
   const publicPanelPreview = ['/panel/servers/demo', '/panel/demo', '/panel/game-servers/demo'].includes(path);
+  // M5: link mời buổi chơi hiện ngữ cảnh cho khách chưa đăng nhập trước
+  // khi yêu cầu đăng nhập (trang tự xử lý anon; preview chỉ cho buổi còn
+  // tham gia được).
+  const publicJoinPreview = /^\/customer\/sessions\/join\/[^/]+$/.test(path);
   const panelApi = path.startsWith('/api/panel/');
   const authPage = ['/login', '/register', '/forgot-password', '/reset-password'].includes(path);
   // H2: every API route may read locals.account (recipes/code/coupons
@@ -166,7 +170,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
 
   let response: Response;
-  if ((admin || customer || panel) && !publicPanelPreview && !account) {
+  if ((admin || customer || panel) && !publicPanelPreview && !publicJoinPreview && !account) {
     const next = customer && path === '/customer/order'
       ? safeCheckoutDestination(`${context.url.pathname}${context.url.search}`)
       : '';
