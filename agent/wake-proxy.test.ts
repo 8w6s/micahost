@@ -184,7 +184,7 @@ describe('signed callback', () => {
       fetchImpl: (async (url: string, init: RequestInit) => {
         seen.push({ url, headers: init.headers as Record<string, string>, body: String(init.body) });
         return Response.json({ accepted: false, reason: 'Ví không đủ.' }, { status: 409 });
-      }) as typeof fetch,
+      }) as unknown as typeof fetch,
     });
     const decision = await requester(cfg.services[0], { playerIp: '1.2.3.4', hostname: 'smp.example.test' });
     expect(decision).toEqual({ accepted: false, reason: 'Ví không đủ.' });
@@ -198,7 +198,7 @@ describe('signed callback', () => {
     const down = createPanelWakeRequester({
       agentToken: 'a'.repeat(40),
       getConfig: () => cfg,
-      fetchImpl: (async () => { throw new Error('ECONNREFUSED'); }) as typeof fetch,
+      fetchImpl: (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch,
     });
     await expect(down(cfg.services[0], { playerIp: '1.2.3.4', hostname: 'smp.example.test' }))
       .rejects.toThrow('ECONNREFUSED');
