@@ -11,12 +11,18 @@ import { startBackupScheduler } from './service-backups';
 import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealthReport } from './health';
 import { RateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
+import { createLogger, enterRequestId, resolveRequestId } from './logger';
+import { metricsTokenMatches, normalizeRoute, recordHttpRequest, recordSchedulerRun } from './metrics';
+import { renderMetrics } from './observability';
+import { startAgentHealthScheduler } from './agent-health';
+
+const log = createLogger({ component: 'api' });
 
 /* Fail fast on broken production config (missing origin/keys, demo flags,
    half-configured payment groups) instead of booting insecure. The web
    unit gets the same check via systemd ExecStartPre (bun run env:check). */
 for (const warning of assertProductionEnv()) {
-  console.warn(`env-check warning: ${warning}`);
+  log.warn('env-check.warning', { warning });
 }
 
 
@@ -84,7 +90,48 @@ const clientIp = (request: Request, server: { requestIP?: (req: Request) => { ad
     return 'unknown';
   }
 };
+const requestStartedAt = new WeakMap<Request, number>();
 const app = new Elysia()
+  .onRequest(({ request, set }) => {
+    const requestId = resolveRequestId(request.headers.get('x-request-id'));
+    enterRequestId(requestId);
+    requestStartedAt.set(request, performance.now());
+    set.headers['x-request-id'] = requestId;
+  })
+  .onAfterResponse(({ request, set }) => {
+    const started = requestStartedAt.get(request);
+    if (started === undefined) return;
+    requestStartedAt.delete(request);
+    const pathname = new URL(request.url).pathname;
+    const status = typeof set.status === 'number' ? set.status : 200;
+    const durationMs = performance.now() - started;
+    recordHttpRequest('api', pathname, request.method, status, durationMs / 1000);
+    const fields = {
+      method: request.method, route: normalizeRoute(pathname), status,
+      durationMs: Math.round(durationMs),
+    };
+    if (status >= 500) log.error('http.request', fields);
+    else if (status >= 400) log.warn('http.request', fields);
+    else if (pathname === '/health' || pathname === '/metrics') log.debug('http.request', fields);
+    else log.info('http.request', fields);
+  })
+  .get('/metrics', ({ set, headers, request, server }) => {
+    // Never public: Prometheus token or a signed-in admin session.
+    const presented = headers.authorization ?? headers['x-metrics-token'];
+    const account = sessionAccount(sessionCookieValue(headers.cookie ?? null));
+    if (account?.role !== 'admin' && !metricsTokenMatches(presented)) {
+      set.status = 401;
+      set.headers['www-authenticate'] = 'Bearer';
+      return 'unauthorized\n';
+    }
+    if (!apiLimiter.allow(`metrics:${clientIp(request, server)}`, 60, 60_000)) {
+      set.status = 429;
+      return 'rate limited\n';
+    }
+    set.headers['content-type'] = 'text/plain; version=0.0.4; charset=utf-8';
+    set.headers['cache-control'] = 'no-store';
+    return renderMetrics('api', startedAt);
+  })
   .get('/health', ({ set, headers, request, server }) => {
     if (!apiLimiter.allow(`health:${clientIp(request, server)}`, 60, 60_000)) {
       set.status = 429;
@@ -263,7 +310,7 @@ const app = new Elysia()
   })
   .listen({ hostname: apiHost, port: apiPort });
 
-console.log(`API listening on http://${app.server?.hostname}:${app.server?.port}`);
+log.info('api.listening', { host: app.server?.hostname, port: app.server?.port });
 // L8: idle VNC bridges are torn down instead of living forever.
 setInterval(() => {
   const cutoff = Date.now() - VNC_IDLE_TIMEOUT_MS;
@@ -283,20 +330,24 @@ const rentalSweep = () => {
   if (rentalSweepRunning) return;
   rentalSweepRunning = true;
   recordHeartbeat('rental-sweep', 60 * 1000);
+  const sweepStarted = performance.now();
   /* Gồm: đồng bộ QR thành viên/khách/gia hạn, hoàn ví hết hạn gom tiền,
      cảnh báo 15 phút (email + thông báo), dừng container khi hết buổi. */
   try {
     syncSessionSharePayments();
     void sweepRentalSessionsAsync()
+      .then(() => recordSchedulerRun('rental-sweep', 'ok', (performance.now() - sweepStarted) / 1000))
       .catch((error) => {
         recordHeartbeatError('rental-sweep', 60 * 1000);
-        console.error('rental-session sweep failed', error);
+        recordSchedulerRun('rental-sweep', 'error', (performance.now() - sweepStarted) / 1000);
+        log.error('rental-sweep.failed', { err: error });
       })
       .finally(() => { rentalSweepRunning = false; });
   } catch (error) {
     rentalSweepRunning = false;
     recordHeartbeatError('rental-sweep', 60 * 1000);
-    console.error('rental-session sweep failed', error);
+    recordSchedulerRun('rental-sweep', 'error', (performance.now() - sweepStarted) / 1000);
+    log.error('rental-sweep.failed', { err: error });
   }
 };
 rentalSweep();
@@ -305,6 +356,7 @@ startProxmoxProvisionScheduler();
 startSleepScheduler();
 startCodeAbuseScheduler();
 startBackupScheduler();
+startAgentHealthScheduler();
 /* Wake-on-join proxy: opt-in qua MICAHOST_WAKE_PROXY_PORT (chạy trên node). */
 startWakeProxyFromEnv();
 
@@ -312,7 +364,7 @@ let shuttingDown = false;
 const shutdown = (signal: string) => {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.info(`API received ${signal}, shutting down cleanly...`);
+  log.info('api.shutdown', { signal });
   for (const state of vncBridges.values()) {
     try {
       if (state.upstream && state.upstream.readyState <= WebSocket.OPEN) state.upstream.close();

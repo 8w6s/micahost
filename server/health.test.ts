@@ -40,7 +40,7 @@ test('healthy report: db, disk, nodes summary, fresh schedulers', () => {
   expect(report.uptimeSec).toBe(90);
   expect(report.checks.db.ok).toBe(true);
   expect(report.checks.disk.freePercent).toBe(50);
-  expect(report.checks.nodes).toEqual({ total: 3, enabled: 2, byDriver: { 'mica-agent': 2, docker: 1 } });
+  expect(report.checks.nodes).toEqual({ total: 3, enabled: 2, byDriver: { 'mica-agent': 2, docker: 1 }, agents: null });
   expect(report.checks.schedulers?.[0]).toMatchObject({ name: 'billing', ok: true, ageSec: 60 });
 });
 

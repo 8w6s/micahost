@@ -9,6 +9,11 @@ import {
 } from './code-hosting';
 import { inspectContainerCore, runContainerCorePower } from './mica-agent';
 import type { InfraNode } from './shop';
+import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
+import { createLogger } from './logger';
+import { recordSchedulerRun } from './metrics';
+
+const log = createLogger({ component: 'code-abuse' });
 
 /**
  * H2: wire the code-hosting evaluators into a real sampler/enforcer.
@@ -299,7 +304,7 @@ export async function runCodeAbuseSweep(
         );
     } catch (error) {
       summary.errors++;
-      console.warn(`code-abuse: sweep failed for ${svc.id}: ${error instanceof Error ? error.message : String(error)}`);
+      log.warn('code-abuse.sweep_failed', { serviceId: svc.id, err: error });
     }
   }
   return summary;
@@ -313,18 +318,23 @@ export function startCodeAbuseScheduler() {
   const run = async () => {
     if (running) return;
     running = true;
+    recordHeartbeat('code-abuse', 60_000);
+    const abuseStarted = performance.now();
     try {
       const s = await runCodeAbuseSweep();
+      recordSchedulerRun('code-abuse', s.errors > 0 ? 'error' : 'ok', (performance.now() - abuseStarted) / 1000);
       if (s.egressStopped || s.rateStopped || s.crashHeld || s.miningFlagged || s.egressWarned) {
-        console.info(`code-abuse: sampled=${s.sampled} warn=${s.egressWarned} egressStop=${s.egressStopped} rateStop=${s.rateStopped} crashHold=${s.crashHeld} mining=${s.miningFlagged}`);
+        log.info('code-abuse.sweep', { sampled: s.sampled, egressWarned: s.egressWarned, egressStopped: s.egressStopped, rateStopped: s.rateStopped, crashHeld: s.crashHeld, miningFlagged: s.miningFlagged });
       }
     } catch (error) {
-      console.error('code-abuse: scheduler run failed', error);
+      recordHeartbeatError('code-abuse', 60_000);
+      recordSchedulerRun('code-abuse', 'error', (performance.now() - abuseStarted) / 1000);
+      log.error('code-abuse.scheduler_failed', { err: error });
     } finally {
       running = false;
     }
   };
   void run();
   codeAbuseScheduler = setInterval(() => void run(), 60_000);
-  console.info('code-abuse: code/tool abuse sampler started');
+  log.info('code-abuse.scheduler_started');
 }

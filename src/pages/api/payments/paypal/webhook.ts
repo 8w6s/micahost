@@ -1,6 +1,15 @@
 import type { APIRoute } from 'astro';
 import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
 import { processPaypalWebhook, verifyPaypalWebhookSignature } from '../../../../../server/payments';
+import { createLogger } from '../../../../../server/logger';
+import { recordPaymentWebhook } from '../../../../../server/metrics';
+
+const log = createLogger({ component: 'payments' });
+const done = (outcome: string, response: Response) => {
+  recordPaymentWebhook('paypal', outcome);
+  log.info('payment.webhook', { provider: 'paypal', outcome, status: response.status });
+  return response;
+};
 
 export const prerender = false;
 
@@ -9,21 +18,21 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     rawBody = await readTextBody(request, 262144);
   } catch (error) {
-    return Response.json({ ok: false, reason: 'invalid_body' }, { status: error instanceof BodyTooLargeError ? 413 : 400 });
+    return done('invalid_body', Response.json({ ok: false, reason: 'invalid_body' }, { status: error instanceof BodyTooLargeError ? 413 : 400 }));
   }
   const valid = await verifyPaypalWebhookSignature(request.headers, rawBody);
   if (!valid) {
-    return Response.json({ ok: false, reason: 'invalid_signature' }, { status: 401 });
+    return done('invalid_signature', Response.json({ ok: false, reason: 'invalid_signature' }, { status: 401 }));
   }
   let payload: unknown;
   try {
     payload = JSON.parse(rawBody);
   } catch {
-    return Response.json({ ok: false, reason: 'invalid_json' }, { status: 400 });
+    return done('invalid_json', Response.json({ ok: false, reason: 'invalid_json' }, { status: 400 }));
   }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    return Response.json({ ok: false, reason: 'invalid_payload' }, { status: 400 });
+    return done('invalid_payload', Response.json({ ok: false, reason: 'invalid_payload' }, { status: 400 }));
   }
   const result = processPaypalWebhook(payload as Record<string, unknown>);
-  return Response.json(result, { status: result.status });
+  return done(result.ok ? 'ok' : 'rejected', Response.json(result, { status: result.status }));
 };

@@ -14,6 +14,10 @@ import {
   sendAgentConsoleCommand,
 } from './mica-agent';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
+import { createLogger } from './logger';
+import { recordBackupOutcome, recordSchedulerRun } from './metrics';
+
+const log = createLogger({ component: 'service-backups' });
 
 /**
  * Per-service game/code file backups (ops gap from docs/deploy.md §9).
@@ -366,7 +370,7 @@ async function runOffsiteHook(backup: ServiceBackup, cfg: BackupConfig, deps: Ba
     db.query("UPDATE service_backups SET offsite_status = 'ok', offsite_error = NULL WHERE id = ?").run(backup.id);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(`service-backups: offsite hook failed for ${backup.id}: ${message}`);
+    log.error('backup.offsite_failed', { backupId: backup.id, serviceId: backup.service_id, message });
     db.query("UPDATE service_backups SET offsite_status = 'failed', offsite_error = ? WHERE id = ?")
       .run(message.slice(0, 500), backup.id);
   }
@@ -374,7 +378,7 @@ async function runOffsiteHook(backup: ServiceBackup, cfg: BackupConfig, deps: Ba
 
 function kickOffsite(backup: ServiceBackup, cfg: BackupConfig, deps: BackupDeps) {
   const promise = runOffsiteHook(backup, cfg, deps).catch((error) => {
-    console.error('service-backups: offsite hook error', error);
+    log.error('backup.offsite_error', { err: error });
   });
   offsiteInFlight.set(backup.id, promise);
   void promise.finally(() => {
@@ -587,6 +591,8 @@ export async function createServiceBackup(
       `Đã tạo bản sao lưu ${kind === 'scheduled' ? 'tự động' : kind === 'manual' ? 'thủ công' : 'trước khôi phục'} (${size} bytes, sha256 ${sha256.slice(0, 12)}…)`,
       completedAt);
     const backup = getBackupRow(db, backupId)!;
+    recordBackupOutcome(kind, 'ready');
+    log.info('backup.created', { backupId, serviceId, kind, sizeBytes: size });
     pruneBackups(serviceId, cfg);
     kickOffsite(backup, cfg, deps);
     return backup;
@@ -597,7 +603,8 @@ export async function createServiceBackup(
     db.query(`UPDATE service_backups SET status = 'failed', error = ?, completed_at = ? WHERE id = ?`)
       .run(message.slice(0, 500), options.now ?? Date.now(), backupId);
     recordBackupEvent(db, ctx, `Sao lưu ${kind} thất bại: ${message.slice(0, 200)}`, options.now ?? Date.now());
-    console.error(`service-backups: create ${kind} for ${serviceId} failed: ${message}`);
+    recordBackupOutcome(kind, 'failed');
+    log.error('backup.create_failed', { backupId, serviceId, kind, message });
     if (error instanceof BackupError) throw error;
     throw new BackupError('failed', `Tạo bản sao lưu thất bại: ${message.slice(0, 200)}`, 502);
   } finally {
@@ -901,8 +908,7 @@ export async function runBackupSchedulerTick(
         succeeded += 1;
       } catch (error) {
         failed += 1;
-        console.error(`service-backups: scheduled backup for ${next.serviceId} failed:`,
-          error instanceof Error ? error.message : error);
+        log.error('backup.scheduled_failed', { serviceId: next.serviceId, err: error });
       }
     }
   });
@@ -916,10 +922,14 @@ export function startBackupScheduler(intervalMs = 15 * 60_000) {
   schedulerStarted = true;
   const tick = () => {
     recordHeartbeat('service-backup', intervalMs);
-    void runBackupSchedulerTick().catch((error) => {
-      recordHeartbeatError('service-backup', intervalMs);
-      console.error('service-backups: scheduler tick failed', error);
-    });
+    const backupStarted = performance.now();
+    void runBackupSchedulerTick()
+      .then((result) => recordSchedulerRun('service-backup', result.failed > 0 ? 'error' : 'ok', (performance.now() - backupStarted) / 1000))
+      .catch((error) => {
+        recordHeartbeatError('service-backup', intervalMs);
+        recordSchedulerRun('service-backup', 'error', (performance.now() - backupStarted) / 1000);
+        log.error('backup.scheduler_failed', { err: error });
+      });
   };
   tick();
   setInterval(tick, intervalMs).unref?.();

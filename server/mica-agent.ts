@@ -124,6 +124,32 @@ async function agentJson<T>(
 const serverPath = (containerId: string, rest = '') =>
   `/v1/servers/${encodeURIComponent(containerId)}${rest}`;
 
+export interface AgentHealthProbe {
+  /** Agent answered and its Docker ping succeeded. */
+  ok: boolean;
+  version: string | null;
+  latencyMs: number;
+}
+
+/** Live liveness probe for the agent-health scheduler: GET /v1/health
+ *  with a short timeout. Throws (DockerEngineError) when unreachable /
+ *  unauthorized; `ok:false` means the agent answered but Docker is down
+ *  on the node (degraded, not dead). */
+export async function probeAgentHealth(
+  node: InfraNode,
+  timeoutMs = 5_000,
+): Promise<AgentHealthProbe> {
+  const started = performance.now();
+  const body = await agentJson<{ ok?: unknown; agent?: unknown }>(
+    node, '/v1/health', {}, timeoutMs,
+  );
+  return {
+    ok: body?.ok === true,
+    version: typeof body?.agent === 'string' ? body.agent.slice(0, 64) : null,
+    latencyMs: Math.max(0, Math.round(performance.now() - started)),
+  };
+}
+
 
 /* ------------------------------------------------------------------ */
 /* Egg provisioning payload (bughunt4 H3)                              */

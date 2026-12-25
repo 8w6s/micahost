@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { getInfraNetworkConfig, getInfraNodeNatStats, listLocations, type InfraNode, type IpPoolRow, type ShopService } from '../../server/shop';
+import { listAgentHealth } from '../../server/agent-health';
 import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../server/proxmox';
 import { getMessages, resolveLang } from '../lib/i18n';
 import '../styles/admin-infrastructure.css';
@@ -118,6 +119,19 @@ const formatUptime = (sec?: number) => {
   const days = Math.floor(sec / 86400);
   const hours = Math.floor((sec % 86400) / 3600);
   return days > 0 ? `${days}d ${hours}h` : `${hours}h ${Math.floor((sec % 3600) / 60)}m`;
+};
+/* Live agent health recorded by the probe scheduler (agent-health.ts). */
+const agentHealth = listAgentHealth();
+const healthNow = Date.now();
+const agoLabel = (at: number | null) => {
+  if (!at) return m.nodeHealthNever;
+  const sec = Math.max(0, Math.floor((healthNow - at) / 1000));
+  if (sec < 90) return `${sec} ${m.nodeHealthAgoSec}`;
+  const min = Math.floor(sec / 60);
+  if (min < 90) return `${min} ${m.nodeHealthAgoMin}`;
+  const hour = Math.floor(min / 60);
+  if (hour < 48) return `${hour} ${m.nodeHealthAgoHour}`;
+  return `${Math.floor(hour / 24)} ${m.nodeHealthAgoDay}`;
 };
 const connectionResult = !connectionConfigured
   ? 'unconfigured'
@@ -783,6 +797,31 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
                 <div><span>Default Node</span><strong>{node.default_node || node.name}</strong></div>
                 <div><span>{m.nodeRawRes}</span><strong>{node.cpu_cores} vCPU · {node.ram_gb} GB RAM · {node.disk_gb} GB</strong></div>
                 <div><span>{m.nodeAllocated}</span><strong>{nodeServices.length} VPS · {usedCores}/{node.cpu_cores} vCPU · {usedRamGb}/{node.ram_gb} GB RAM</strong></div>
+                {node.driver === 'mica-agent' && (() => {
+                  const health = agentHealth.get(node.id);
+                  const status = health?.status ?? 'unknown';
+                  const label = status === 'up' ? m.nodeHealthUp
+                    : status === 'degraded' ? m.nodeHealthDegraded
+                    : status === 'down' ? m.nodeHealthDown : m.nodeHealthUnknown;
+                  return (
+                    <>
+                      <div>
+                        <span>{m.nodeHealthTitle}</span>
+                        <strong>
+                          <span class:list={['ws-status', status === 'up' ? 'is-ok' : status === 'down' ? 'is-err' : status === 'degraded' ? 'is-warn' : '']}>{label}</span>
+                          {health?.version ? ` · v${health.version}` : ''}
+                        </strong>
+                      </div>
+                      <div><span>{m.nodeHealthLastSeen}</span><strong>{agoLabel(health?.lastSeenAt ?? null)}{health?.latencyMs != null ? ` · ${m.nodeHealthLatency} ${health.latencyMs}ms` : ''}{health && health.consecutiveFailures > 0 ? ` · ${m.nodeHealthFailures}: ${health.consecutiveFailures}` : ''}</strong></div>
+                      {health?.stale && (
+                        <div class="infra-banner err" role="alert"><Icon name="info" /><span>{m.nodeHealthStale}</span></div>
+                      )}
+                      {health?.lastError && status !== 'up' && (
+                        <div><span>{m.nodeHealthError}</span><strong>{health.lastError}</strong></div>
+                      )}
+                    </>
+                  );
+                })()}
                 {node.nat_enabled === 1 && (
                   <>
                     <div><span>NAT Public</span><strong>{node.nat_public_host || infraNetwork.natPublicHost || '—'} · Ports {node.nat_port_start}-{node.nat_port_end}</strong></div>

@@ -528,6 +528,17 @@ export function database() {
       throw error;
     }
   }
+  // Live Mica Agent health (server/agent-health.ts scheduler probes):
+  // last probe outcome per node so admin UI + /health show real liveness
+  // instead of just counting registered nodes.
+  addColumn('infra_nodes', 'agent_status', "agent_status TEXT NOT NULL DEFAULT 'unknown'");
+  addColumn('infra_nodes', 'agent_last_seen_at', 'agent_last_seen_at INTEGER');
+  addColumn('infra_nodes', 'agent_last_probe_at', 'agent_last_probe_at INTEGER');
+  addColumn('infra_nodes', 'agent_latency_ms', 'agent_latency_ms INTEGER');
+  addColumn('infra_nodes', 'agent_consecutive_failures', 'agent_consecutive_failures INTEGER NOT NULL DEFAULT 0');
+  addColumn('infra_nodes', 'agent_last_error', 'agent_last_error TEXT');
+  addColumn('infra_nodes', 'agent_version', 'agent_version TEXT');
+  addColumn('infra_nodes', 'agent_next_probe_at', 'agent_next_probe_at INTEGER');
   addColumn('services', 'docker_container_id', 'docker_container_id TEXT');
   addColumn('services', 'docker_image', 'docker_image TEXT');
   addColumn('services', 'workspace_root', 'workspace_root TEXT');

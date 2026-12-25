@@ -5,6 +5,7 @@ import type { Database } from 'bun:sqlite';
 import { database } from './accounts';
 import { isProductionEnv } from './env-validation';
 import { getHeartbeats, type Heartbeat } from './heartbeat';
+import { summarizeAgentHealth, type AgentHealthSummary } from './agent-health';
 
 /**
  * Deep health for uptime monitoring (API `/health`, web `/api/health`).
@@ -41,7 +42,7 @@ export interface HealthReport {
     db: { ok: boolean; latencyMs: number | null; sizeBytes: number | null; journalMode: string | null };
     disk: { ok: boolean; freeBytes: number | null; totalBytes: number | null; freePercent: number | null };
     schedulers: Array<{ name: string; ok: boolean; ageSec: number; intervalSec: number; lastErrorAgeSec: number | null }> | null;
-    nodes: { total: number; enabled: number; byDriver: Record<string, number> } | null;
+    nodes: { total: number; enabled: number; byDriver: Record<string, number>; agents: AgentHealthSummary | null } | null;
   };
 }
 
@@ -91,12 +92,18 @@ export function collectHealth(deps: HealthDeps = {}): HealthReport {
       const rows = db.query<{ driver: string; enabled: number; n: number }, []>(
         'SELECT driver, enabled, COUNT(*) AS n FROM infra_nodes GROUP BY driver, enabled',
       ).all();
-      nodes = { total: 0, enabled: 0, byDriver: {} };
+      nodes = { total: 0, enabled: 0, byDriver: {}, agents: summarizeAgentHealth(db, now) };
       for (const row of rows) {
         nodes.total += row.n;
         if (row.enabled) nodes.enabled += row.n;
         nodes.byDriver[row.driver] = (nodes.byDriver[row.driver] ?? 0) + row.n;
       }
+      // Live agent liveness: a down/degraded/stale enabled agent node
+      // degrades health (shop still serves; game servers on that node
+      // do not). `unknown` alone does not: the probe scheduler runs on
+      // boot, so unknown is the brief pre-first-probe state.
+      const agents = nodes.agents;
+      if (agents && (agents.down > 0 || agents.degraded > 0 || agents.stale > 0)) degrade();
     } catch { /* infra_nodes missing on a very old DB: report null */ }
   } catch {
     status = 'error';
@@ -170,7 +177,15 @@ export function publicHealthReport(report: HealthReport) {
       schedulers: report.checks.schedulers
         ? { ok: report.checks.schedulers.every((entry) => entry.ok) }
         : null,
-      nodes: report.checks.nodes ? { ok: true } : null,
+      // Counts only publicly: how many agent nodes are live, never
+      // which ones (names/endpoints stay in the gated report / admin).
+      nodes: report.checks.nodes
+        ? {
+            ok: !report.checks.nodes.agents
+              || (report.checks.nodes.agents.down === 0 && report.checks.nodes.agents.degraded === 0),
+            agents: report.checks.nodes.agents,
+          }
+        : null,
     },
   };
 }

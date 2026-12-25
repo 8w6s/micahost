@@ -45,6 +45,7 @@ bun -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 | Cờ sản phẩm | `MICAHOST_ENABLE_VPS/INFRA/DOMAINS` (mặc định 0) | Chỉ bật khi dùng |
 | OVH | `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY/ENDPOINT/SUBSIDIARY/PLAN_CODES`; `MICAHOST_OVH_ALLOW_ORDER=0` trừ lúc mua đã duyệt | Chỉ khi `ENABLE_INFRA=1` |
 | Khác | `MICAHOST_PROXMOX_*`, `MICAHOST_DIRECTADMIN_*`, `MICAHOST_UPDATE_PUBLIC_KEY` (private key **không** để trên panel) | Tùy tính năng |
+| Observability | `MICAHOST_LOG_FORMAT` (`json`/`text`), `MICAHOST_LOG_LEVEL`, `MICAHOST_HEALTH_TOKEN`, `MICAHOST_METRICS_TOKEN`, `MICAHOST_AGENT_PROBE_INTERVAL_MS/TIMEOUT_MS` | Nên đặt token monitor (mục 6) |
 | Node | `MICA_AGENT_TOKEN` (32+, riêng từng node), `MICA_AGENT_PORT/HOST/DATA_DIR/DISK_QUOTA` trong `/etc/mica-agent.env` trên node | **Có** trên node |
 
 `.env` trên server: `chmod 600`, thuộc user `micahost`, không commit git.
@@ -291,29 +292,117 @@ bun run smoke -- https://micahost.space
 Không có `--force` thì restore từ chối ghi đè DB đang có. Backup hỏng/
 không phải DB Micahost bị từ chối trước khi chạm vào DB thật.
 
-## 6. Health, log, cảnh báo
+## 6. Health, log, metrics, cảnh báo
+
+### Health + live agent nodes
 
 - `GET /health` (API, qua Caddy): deep check — DB (latency, dung lượng,
   journal mode), đĩa chứa DB (free bytes/%), heartbeat scheduler
   (billing 15', auto-sleep 1', rental sweep 1', proxmox provision,
-  service-backup 15'),
-  tổng số node theo driver/enabled. Không lộ endpoint/token/tên node/đường dẫn.
-- `GET /api/health` (web): DB + đĩa + node summary (scheduler nằm ở API).
-- Trạng thái: `ok` 200 · `degraded` 200 (đĩa thấp <10%/<2GB hoặc
-  scheduler trễ >3 chu kỳ) · `error` 503 (DB chết hoặc đĩa <3%/<512MB).
+  service-backup 15', code-abuse 1', agent-health 1'),
+  tổng số node theo driver/enabled **kèm liveness thật của node
+  Mica Agent** (`checks.nodes.agents`: total/up/degraded/down/unknown/stale).
+  Scheduler `agent-health` probe `GET /v1/health` của từng node
+  `mica-agent` đang bật mỗi `MICAHOST_AGENT_PROBE_INTERVAL_MS`
+  (mặc định 60s, timeout `MICAHOST_AGENT_PROBE_TIMEOUT_MS` 5s), ghi
+  `agent_status/last_seen/latency/consecutive_failures` vào DB, backoff
+  lũy thừa tối đa 15' cho node đang down. `degraded` = agent trả lời
+  nhưng Docker trên node chết; `stale` = quá 3 chu kỳ không probe được.
+  Admin → Hạ tầng hiện trạng thái live + cảnh báo stale trên từng node.
+  Public chỉ thấy **số đếm** (không tên/endpoint/token/đường dẫn);
+  report đầy đủ cần header `x-health-token: $MICAHOST_HEALTH_TOKEN`.
+- `GET /api/health` (web): DB + đĩa + node/agent summary (scheduler nằm ở API).
+- Trạng thái: `ok` 200 · `degraded` 200 (đĩa thấp <10%/<2GB, scheduler
+  trễ >3 chu kỳ, hoặc có agent node down/degraded/stale) · `error` 503
+  (DB chết hoặc đĩa <3%/<512MB).
 
 Uptime monitor (UptimeRobot/Better Stack/…): check `https://micahost.space/health`
 mỗi 1–5', alert khi non-200 **hoặc** body chứa `"status":"degraded"`;
 check riêng trang chủ. Alert về Telegram/Discord của chủ shop; thử
 alert mỗi tháng.
 
-Log: systemd journal (`journalctl -u micahost-api -f`,
-`-u micahost-web`, `-u mica-agent` trên node), Caddy log
-`/var/log/caddy/micahost.log` (đã rotate 20MB×5 trong Caddyfile).
-Log ứng dụng hiện là text có tiền tố module (`shop:`, `sleep:`,
-`env-check warning:`…) — grep theo tiền tố; chưa phải JSON structured
-(mục 8). Không log secret/token; khi chia sẻ log để debug, rà soát
-email/IP khách trước.
+### Log structured (JSON)
+
+Cả hai process (web + API) ghi **một JSON object mỗi dòng** ra
+stdout/stderr → journald: `{ts, level, msg, component, requestId, …}`.
+`msg` là khóa ổn định (`http.request`, `billing.run`,
+`agent-health.transition`, `backup.create_failed`,
+`payment.webhook`, `sleep.transition`…) để grep/alert không vỡ khi
+đổi câu chữ. Mọi request API có `requestId` (header `x-request-id`
+vào/ra; client gửi id hợp lệ thì giữ nguyên) — lọc một request xuyên
+web/API bằng id đó. Secret-looking key/value (token, password, PIN,
+authorization, cookie…) bị redact `[REDACTED]` trước khi ghi.
+Cấu hình: `MICAHOST_LOG_LEVEL=debug|info|warn|error` (mặc định info;
+health/metrics poll ghi ở debug), `MICAHOST_LOG_FORMAT=text` cho dev
+đọc bằng mắt. Xem log: `journalctl -u micahost-api -f`,
+`-u micahost-web`, `-u mica-agent` trên node; Caddy log
+`/var/log/caddy/micahost.log` (rotate 20MB×5).
+
+Truy vấn mẫu (journald + jq):
+
+```sh
+# Lỗi 1 giờ qua, gom theo msg
+journalctl -u micahost-api -u micahost-web --since -1h -o cat \
+  | jq -r 'select(.level=="error") | .msg' | sort | uniq -c | sort -rn
+# Toàn bộ log của một request
+journalctl -u micahost-api -u micahost-web --since today -o cat \
+  | jq -c 'select(.requestId=="<id>")'
+# Node agent chuyển trạng thái / webhook thanh toán bị từ chối
+journalctl -u micahost-api --since today -o cat \
+  | jq -c 'select(.msg=="agent-health.transition")'
+journalctl -u micahost-web --since today -o cat \
+  | jq -c 'select(.msg=="payment.webhook" and .outcome!="ok")'
+```
+
+Khi chia sẻ log để debug vẫn rà soát email/IP khách trước.
+
+### Metrics (Prometheus)
+
+`GET /metrics` (API process) và `GET /api/metrics` (web process) —
+**không bao giờ public**: cần `Authorization: Bearer
+$MICAHOST_METRICS_TOKEN` (fallback `MICAHOST_HEALTH_TOKEN`) hoặc phiên
+admin. Mỗi process giữ counter riêng (nhãn `process="api"|"web"`,
+reset khi restart — `rate()` của Prometheus xử lý được), scrape cả hai:
+
+```yaml
+scrape_configs:
+  - job_name: micahost-api
+    scheme: https
+    authorization: { credentials: "<MICAHOST_METRICS_TOKEN>" }
+    static_configs: [{ targets: ["micahost.space"] }]  # /metrics qua Caddy
+  - job_name: micahost-web
+    scheme: https
+    metrics_path: /api/metrics
+    authorization: { credentials: "<MICAHOST_METRICS_TOKEN>" }
+    static_configs: [{ targets: ["micahost.space"] }]
+```
+
+Series chính: `micahost_http_requests_total{process,route,method,status_class}`
++ `micahost_http_request_duration_seconds` (histogram),
+`micahost_scheduler_runs_total{job,outcome}` +
+`micahost_scheduler_run_duration_seconds`,
+`micahost_scheduler_heartbeat_age_seconds{job}`,
+`micahost_backups_total{kind,outcome}`,
+`micahost_payment_webhooks_total{provider,outcome}`,
+`micahost_sleep_transitions_total{transition,reason}`,
+`micahost_agent_probes_total{outcome}`,
+`micahost_agent_nodes{status}` (gauge: up/degraded/down/unknown/stale),
+`micahost_process_uptime_seconds{process}`.
+
+Alert gợi ý (PromQL):
+
+```promql
+# Node agent down > 5 phút
+max_over_time(micahost_agent_nodes{status="down"}[5m]) > 0
+# Scheduler không chạy (heartbeat già hơn 3 chu kỳ của job chậm nhất)
+micahost_scheduler_heartbeat_age_seconds > 2700
+# Tỷ lệ lỗi HTTP 5xx > 5% trong 10 phút
+sum(rate(micahost_http_requests_total{status_class="5xx"}[10m]))
+  / sum(rate(micahost_http_requests_total[10m])) > 0.05
+# Backup / webhook thất bại trong 1 giờ
+increase(micahost_backups_total{outcome="failed"}[1h]) > 0
+increase(micahost_payment_webhooks_total{outcome=~"unauthorized|invalid_signature"}[1h]) > 5
+```
 
 ## 7. Cập nhật & rollback
 
@@ -374,11 +463,9 @@ ngân hàng/SePay.
   cũ chưa có cơ chế archive); offsite cần operator đặt
   `MICAHOST_BACKUP_OFFSITE_CMD` (rclone/restic) lúc setup — chưa đặt thì
   artifact chỉ nằm trên đĩa panel (env-check cảnh báo).
-- `/health` không ping live từng agent node (chỉ đếm node trong DB);
-  node chết được phát hiện khi thao tác server hoặc monitor riêng.
 - Wake proxy phải chạy cùng host với DB panel (traffic game qua panel).
 - Cổng admin/RCON trong egg bị publish như cổng game (mục 4).
-- Log chưa structured JSON; chưa có metrics/tracing.
+- Chưa có distributed tracing (request-id correlation trong log là mức hiện tại).
 - `MICAHOST_CONFIG_ENCRYPTION_KEY` hiện được kiểm tra lúc boot nhưng
   code mã hóa settings dùng nó là legacy — vẫn giữ ổn định như secret.
 - Một panel host + một DB SQLite: chưa HA; RTO phụ thuộc restore backup.
