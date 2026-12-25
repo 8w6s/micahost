@@ -163,7 +163,7 @@ export function revokeWakeLinks(serviceId: string, now = Date.now(), db?: Databa
 export interface DiscordWakeInfo {
   serviceId: string;
   productName: string;
-  source: 'proxy' | 'public_page' | 'api' | 'panel';
+  source: 'proxy' | 'agent_proxy' | 'public_page' | 'api' | 'panel';
   state: string;
 }
 
@@ -195,7 +195,7 @@ export async function sendDiscordWakeWebhook(
 ): Promise<boolean> {
   const url = discordWakeWebhookUrl(env);
   if (!url) return false;
-  const sourceLabel = info.source === 'proxy'
+  const sourceLabel = info.source === 'proxy' || info.source === 'agent_proxy'
     ? 'bạn bè vào game (wake-on-join)'
     : info.source === 'public_page'
       ? 'link đánh thức công khai'

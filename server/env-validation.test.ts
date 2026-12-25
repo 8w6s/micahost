@@ -111,3 +111,15 @@ test('error messages never contain secret values', () => {
   expect(text).not.toContain('super-secret-value');
   expect(text).not.toContain('another-secret');
 });
+
+test('wake mode validation: node needs https origin, panel needs port, typo is error', () => {
+  expect(validateProductionEnv({ ...validProd, MICAHOST_WAKE_MODE: 'node' }).errors).toEqual([]);
+  expect(validateProductionEnv({ ...validProd, MICAHOST_WAKE_MODE: 'panel', MICAHOST_WAKE_PROXY_PORT: '25565' }).errors).toEqual([]);
+  expect(validateProductionEnv({ ...validProd, MICAHOST_WAKE_MODE: 'off' }).errors).toEqual([]);
+  const panelNoPort = validateProductionEnv({ ...validProd, MICAHOST_WAKE_MODE: 'panel' });
+  expect(panelNoPort.errors.some((e) => e.includes('MICAHOST_WAKE_PROXY_PORT'))).toBe(true);
+  const typo = validateProductionEnv({ ...validProd, MICAHOST_WAKE_MODE: 'nodes' });
+  expect(typo.errors.some((e) => e.includes('MICAHOST_WAKE_MODE'))).toBe(true);
+  const badNodePort = validateProductionEnv({ ...validProd, MICAHOST_WAKE_MODE: 'node', MICAHOST_WAKE_NODE_PORT: '99999' });
+  expect(badNodePort.errors.some((e) => e.includes('MICAHOST_WAKE_NODE_PORT'))).toBe(true);
+});

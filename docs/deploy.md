@@ -9,7 +9,7 @@ Template sẵn có: `deploy/oracle/` (Caddy, systemd, deploy/backup/rollback).
 Khách ──HTTPS──> Caddy (panel host) ──> Astro web   127.0.0.1:4321
                                   └──> Elysia API  127.0.0.1:3001  (/health, /api/catalog, /ws/vnc, schedulers)
 Panel ──HTTPS + token từng node──> Caddy (node) ──> Mica Agent 127.0.0.1:9710 ──> Docker (unix socket)
-Người chơi ──TCP/UDP──> cổng game đã publish trên node (wake proxy đứng trước cổng Minecraft nếu bật auto-sleep)
+Người chơi ──TCP/UDP──> cổng game đã publish trên node; Minecraft auto-sleep: SRV hostname ──> wake proxy trong Mica Agent trên node (mode node, khuyến nghị) hoặc trên panel host (mode panel, fallback)
 ```
 
 Nguyên tắc: web/API/agent chỉ nghe loopback hoặc sau reverse proxy TLS;
@@ -37,7 +37,7 @@ bun -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 |---|---|---|
 | Core | `NODE_ENV=production`, `MICAHOST_ORIGIN` (https, không `/` cuối), `MICAHOST_CONFIG_ENCRYPTION_KEY` (64 hex) | **Có** — thiếu là không boot |
 | Core | `MICAHOST_DB` (đường dẫn tuyệt đối, đĩa bền), `HOST/PORT`, `MICAHOST_API_HOST/PORT` | Có (template đã điền) |
-| Core | `MICAHOST_SESSION_SECRET` (32+), `MICAHOST_WAKE_LINK_SECRET`, `MICAHOST_WAKE_PROXY_PORT`, `MICAHOST_DISCORD_WAKE_WEBHOOK_URL` | Nên có / tùy tính năng |
+| Core | `MICAHOST_SESSION_SECRET` (32+), `MICAHOST_WAKE_LINK_SECRET`, `MICAHOST_WAKE_MODE` (`node`/`panel`/`off`) + `MICAHOST_WAKE_NODE_PORT`/`MICAHOST_WAKE_PROXY_PORT`, `MICAHOST_DISCORD_WAKE_WEBHOOK_URL` | Nên có / tùy tính năng |
 | Cấm ở prod | `MICAHOST_DEMO_MODE`, `TEST_MODE`, `MICAHOST_ALLOW_SEPAY_TEST` phải tắt; `MICAHOST_ADMIN_PASSWORD` xóa sau khi tạo admin | env:check chặn |
 | Thanh toán | `SEPAY_*` (bank/account/token 16+), `PAYPAL_*`, `NOWPAYMENTS_*` | Tùy kênh; mỗi nhóm đủ-hoặc-không |
 | Auth | `TURNSTILE_*`, `GOOGLE_*`, `DISCORD_*` (từng cặp) | Nên có Turnstile |
@@ -46,7 +46,7 @@ bun -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 | OVH | `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY/ENDPOINT/SUBSIDIARY/PLAN_CODES`; `MICAHOST_OVH_ALLOW_ORDER=0` trừ lúc mua đã duyệt | Chỉ khi `ENABLE_INFRA=1` |
 | Khác | `MICAHOST_PROXMOX_*`, `MICAHOST_DIRECTADMIN_*`, `MICAHOST_UPDATE_PUBLIC_KEY` (private key **không** để trên panel) | Tùy tính năng |
 | Observability | `MICAHOST_LOG_FORMAT` (`json`/`text`), `MICAHOST_LOG_LEVEL`, `MICAHOST_HEALTH_TOKEN`, `MICAHOST_METRICS_TOKEN`, `MICAHOST_AGENT_PROBE_INTERVAL_MS/TIMEOUT_MS` | Nên đặt token monitor (mục 6) |
-| Node | `MICA_AGENT_TOKEN` (32+, riêng từng node), `MICA_AGENT_PORT/HOST/DATA_DIR/DISK_QUOTA` trong `/etc/mica-agent.env` trên node | **Có** trên node |
+| Node | `MICA_AGENT_TOKEN` (32+, riêng từng node), `MICA_AGENT_PORT/HOST/DATA_DIR/DISK_QUOTA` trong `/etc/mica-agent.env` trên node; `MICA_AGENT_WAKE_PROXY=1` (+ `MICA_AGENT_WAKE_HOST`) khi bật wake mode node | **Có** trên node |
 
 `.env` trên server: `chmod 600`, thuộc user `micahost`, không commit git.
 Lưu ý: unit systemd dùng `ProtectSystem=strict` nên trình sửa `.env`
@@ -114,7 +114,7 @@ sudo apt-get update && sudo apt-get install -y docker.io caddy curl unzip ca-cer
 sudo systemctl enable --now docker
 curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local sudo bash
 sudo install -d -m 750 /opt/mica-agent /var/lib/mica-agent/servers
-# copy agent/agent.ts từ repo vào /opt/mica-agent/agent.ts
+# copy agent/agent.ts + agent/wake-proxy.ts từ repo vào /opt/mica-agent/ (cùng thư mục)
 
 sudo tee /etc/mica-agent.env >/dev/null <<EOF
 MICA_AGENT_TOKEN=<token 32+ ký tự, riêng node này>
@@ -163,7 +163,8 @@ VN→SGP thực tế trước khi hứa SLA.
 | Panel | 22/tcp | IP quản trị (hoặc Tailscale) | SSH khóa, tắt mật khẩu |
 | Panel | 80, 443/tcp | Internet (tốt hơn: chỉ dải Cloudflare) | Caddy; 80 để cấp/renew cert + redirect |
 | Panel | 4321, 3001/tcp | **Loopback only** | Web/API sau Caddy, không mở public |
-| Panel | `MICAHOST_WAKE_PROXY_PORT`/tcp (vd 25565) | Internet | Chỉ khi bật wake proxy; trỏ SRV/hostname Minecraft về đây |
+| Panel | `MICAHOST_WAKE_PROXY_PORT`/tcp (vd 25565) | Internet | Chỉ khi `MICAHOST_WAKE_MODE=panel`; trỏ SRV/hostname Minecraft về đây |
+| Node | `MICAHOST_WAKE_NODE_PORT`/tcp (mặc định 25565) | Internet | Chỉ khi wake mode `node` + `MICA_AGENT_WAKE_PROXY=1` trên node; SRV hostname Minecraft trỏ về node. Agent cần gọi ra `https://<panel>/api/agent/wake` (443 outbound) |
 | Node | 22/tcp | IP quản trị | Như panel |
 | Node | 443/tcp | **Chỉ IP panel host** | Caddy → agent; agent 9710 loopback only |
 | Node | 32768–60999/tcp+udp | Internet | Cổng game Docker publish (ephemeral). Gồm game + query UDP (vd Minecraft 25565/udp, Rust query, ARK 27015/udp…) tùy egg |
@@ -179,12 +180,29 @@ Lưu ý rủi ro: cổng "chỉ admin" trong egg (RCON, telnet, txAdmin) hiện
 cũng được publish ra ephemeral port — coi như public, đặt mật khẩu mạnh
 cho RCON và theo dõi; chưa có cơ chế giữ riêng các cổng này (mục 8).
 
-Wake proxy chạy trên panel host (unit riêng hoặc trong API process):
-nó đọc DB panel để route theo hostname và kết nối tới cổng game đã
-publish trên node. Hệ quả: traffic Minecraft đi qua panel host; nếu
-panel là Oracle free tier băng thông thấp, cân nhắc tắt auto-sleep cho
-server đông người hoặc chuyển proxy xuống node khi có cơ chế đồng bộ
-DB/agent (chưa có — mục 8).
+Wake-on-join có hai mode (`MICAHOST_WAKE_MODE`, chi tiết
+`docs/auto-sleep.md` vòng 3):
+
+- **`node` (khuyến nghị):** proxy chạy trong Mica Agent trên node.
+  Panel đẩy snapshot config (hostname/trạng thái ngủ/MOTD/cổng backend)
+  mỗi 60s qua `POST /v1/wake/config`; login vào server đang ngủ khiến
+  agent gọi callback ký HMAC `POST /api/agent/wake` để panel quyết định
+  đánh thức (mọi guard tiền bạc ở panel; agent không tự start container,
+  panel down thì kick fail-closed, MOTD vẫn trả từ config gần nhất).
+  Bật trên node: `MICA_AGENT_WAKE_PROXY=1` trong `/etc/mica-agent.env`,
+  mở `MICAHOST_WAKE_NODE_PORT`/tcp (mặc định 25565), SRV từng hostname
+  Minecraft trỏ về node, đồng hồ node/panel đồng bộ NTP (chữ ký callback
+  có cửa sổ ±120s). Kiểm chứng: `GET /v1/health` của agent có trường
+  `wake` (listener/service/tuổi config/thống kê), log panel
+  `wake_node.push_failed` nếu node chưa opt-in (409) hoặc không tới được.
+- **`panel` (fallback):** proxy trên panel host (unit riêng hoặc trong
+  API process, `MICAHOST_WAKE_PROXY_PORT`), đọc DB panel trực tiếp.
+  Traffic Minecraft đi qua panel host — panel Oracle free tier băng
+  thông thấp sẽ nghẽn với server đông người.
+- **`off`:** không proxy; chỉ nút Đánh thức + link wake công khai.
+
+Không đặt `MICAHOST_WAKE_MODE` = hành vi cũ (panel nếu có
+`MICAHOST_WAKE_PROXY_PORT`). Chỉ một mode chạy; đổi mode kèm đổi DNS SRV.
 
 ## 5. Backup & restore
 
@@ -418,7 +436,7 @@ bun run smoke -- https://micahost.space
 Rollback chỉ khôi phục **code**, không tự rollback DB (mất đơn/thanh
 toán phát sinh sau deploy; schema migration của code mới thường tương
 thích ngược vì chỉ thêm bảng/cột). Chỉ restore DB khi chắc chắn, theo
-mục 5. Cập nhật agent trên node: copy `agent/agent.ts` mới, restart
+mục 5. Cập nhật agent trên node: copy `agent/agent.ts` + `agent/wake-proxy.ts` mới, restart
 `mica-agent`, kiểm tra `/v1/health` + một server test start/stop.
 
 ## 8. Sự cố thường gặp
@@ -463,7 +481,7 @@ ngân hàng/SePay.
   cũ chưa có cơ chế archive); offsite cần operator đặt
   `MICAHOST_BACKUP_OFFSITE_CMD` (rclone/restic) lúc setup — chưa đặt thì
   artifact chỉ nằm trên đĩa panel (env-check cảnh báo).
-- Wake proxy phải chạy cùng host với DB panel (traffic game qua panel).
+- Wake proxy mode `node` đã có (proxy trong Mica Agent, panel giữ quyền đánh thức qua callback ký); mode `panel` vẫn hairpin traffic qua panel host. Cổng game ephemeral vẫn public khi server thức (vào thẳng không đánh thức/bypass tiền được, nhưng bỏ qua proxy) — bind backend loopback-only là việc vòng sau.
 - Cổng admin/RCON trong egg bị publish như cổng game (mục 4).
 - Chưa có distributed tracing (request-id correlation trong log là mức hiện tại).
 - `MICAHOST_CONFIG_ENCRYPTION_KEY` hiện được kiểm tra lúc boot nhưng
