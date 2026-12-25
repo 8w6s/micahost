@@ -20,6 +20,7 @@ const containers = new Map<string, { state: string; startedAt: string; net: numb
 const powerCalls: string[] = [];
 const sentCommands: string[] = [];
 const notifications: string[] = [];
+const discordWakes: string[] = [];
 let fakeLogs = '';
 let fakePlayers: number | null = null;
 
@@ -45,10 +46,11 @@ function fakeDeps(): import('./sleep').SleepDeps {
     queryPlayers: async () => fakePlayers,
     sendCommand: async (_node, _id, command) => { sentCommands.push(command); },
     notify: (_accountId, subject) => { notifications.push(subject); },
+    discordWake: (info) => { discordWakes.push(`${info.source}:${info.productName}`); },
   };
 }
 
-function insertService(opts: { balance?: number; monthly?: number; status?: string; expiresAt?: number; running?: boolean } = {}) {
+function insertService(opts: { balance?: number; monthly?: number; status?: string; expiresAt?: number; running?: boolean; productId?: string } = {}) {
   const db = database();
   // Isolate tests: the tick scans every enabled service on the shared account.
   try { db.query('UPDATE service_sleep_settings SET enabled = 0').run(); } catch {}
@@ -59,6 +61,7 @@ function insertService(opts: { balance?: number; monthly?: number; status?: stri
   db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
     VALUES (?, ?, 'sleep-test', 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', 1, ?, ?, 'active', ?)`)
     .run(orderId, accountId, opts.monthly ?? 72_000, opts.monthly ?? 72_000, T0);
+  if (opts.productId) database().query('UPDATE orders SET product_id = ? WHERE id = ?').run(opts.productId, orderId);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
     VALUES (?, ?, ?, 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, '127.0.0.1')`)
     .run(serviceId, orderId, accountId, opts.status ?? 'active', T0, opts.expiresAt ?? T0 + 30 * 86_400_000, containerId, nodeId);
@@ -66,7 +69,7 @@ function insertService(opts: { balance?: number; monthly?: number; status?: stri
     state: opts.running === false ? 'exited' : 'running',
     startedAt: new Date(T0).toISOString(), net: 0,
   });
-  return { serviceId, containerId };
+  return { serviceId, containerId, orderId };
 }
 
 const balance = () => database().query<{ balance: number }, [number]>(
@@ -350,4 +353,194 @@ test('wake-on-join hook: wakes sleeping, no-ops awake, never wakes suspended', a
   expect(blocked.accepted).toBe(false);
   expect(powerCalls.some((c) => c === `${suspended.containerId}:start`)).toBe(false);
   expect(sleep.sleepingMotd('SMP', 'en')).toContain('is sleeping');
+});
+
+/* ------------------------------------------------------------------ */
+/* Round 2: pay-by-play plan type, disk fee, per-minute metering       */
+/* ------------------------------------------------------------------ */
+
+const DAY = 86_400_000;
+
+test('conversion credit math + disk fee derivation (pure)', () => {
+  // 72.000/month, 15 of 30 days left -> half back.
+  expect(sleep.conversionCreditVnd(72_000, T0 + 15 * DAY, T0)).toBe(36_000);
+  expect(sleep.conversionCreditVnd(72_000, T0 + 30 * DAY, T0)).toBe(72_000);
+  expect(sleep.conversionCreditVnd(72_000, T0 - DAY, T0)).toBe(0); // expired: nothing left
+  expect(sleep.conversionCreditVnd(72_000, T0 + 400 * DAY, T0)).toBe(72_000 * 12); // cap 12 months
+  expect(sleep.deriveDiskFeeMonthlyVnd(72_000)).toBe(8_000); // 10% = 7.200 -> ceil to 8.000
+  expect(sleep.deriveDiskFeeMonthlyVnd(49_000)).toBe(5_000);
+  expect(sleep.deriveDiskFeeMonthlyVnd(0)).toBe(1_000);
+  expect(sleep.diskDailyVnd(8_000)).toBe(267); // ceil(8000/30)
+  expect(sleep.diskDaysDue(T0, T0 + 30 * MIN, true)).toBe(0); // grace hour
+  expect(sleep.diskDaysDue(T0, T0 + 2 * 60 * MIN, true)).toBe(1); // partial day > 1h
+  expect(sleep.diskDaysDue(T0, T0 + 2 * DAY + 30 * MIN, false)).toBe(2);
+  expect(sleep.diskDaysDue(T0, T0 + 2 * DAY + 2 * 60 * MIN, true)).toBe(3);
+});
+
+test('convert to pay-by-play: credit, no renewal invoice, no double credit, expiry no longer blocks', async () => {
+  fakePlayers = 1; fakeLogs = '';
+  const deps = fakeDeps();
+  const shop = await import('../shop');
+  // 15 days left of a 72.000 month, wallet 10.000.
+  const { serviceId, orderId } = insertService({ balance: 10_000, expiresAt: T0 + 15 * DAY, running: false });
+  const before = sleep.getSleepStatus(serviceId, T0)!;
+  expect(before.billingType).toBe('monthly');
+  expect(before.conversionCreditVnd).toBe(36_000);
+  expect(before.doubleBillingWarning).toBe(false); // not enabled yet
+
+  // An unpaid renewal invoice exists for the next period.
+  const invoiceId = crypto.randomUUID();
+  database().query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, due_at, period_start, period_end)
+    VALUES (?, ?, ?, 'MICA-TEST-1', 72000, 'unpaid', ?, ?, ?)`)
+    .run(invoiceId, orderId, accountId, T0 + 15 * DAY, T0 + 15 * DAY, T0 + 45 * DAY);
+
+  const { status, creditVnd } = await sleep.convertToPayByPlay(serviceId, accountId, T0, deps);
+  expect(creditVnd).toBe(36_000);
+  expect(balance()).toBe(46_000);
+  expect(status.billingType).toBe('pay_by_play');
+  expect(status.enabled).toBe(true);
+  expect(status.doubleBillingWarning).toBe(false);
+  expect(status.diskFeeMonthlyVnd).toBe(8_000);
+  expect(status.diskDailyVnd).toBe(267);
+  // Renewal invoice cancelled: monthly fee can never be billed again.
+  const invoice = database().query<{ status: string }, [string]>(
+    'SELECT status FROM invoices WHERE id = ?').get(invoiceId)!;
+  expect(invoice.status).toBe('cancelled');
+
+  // Double conversion throws and does not credit again.
+  await expect(sleep.convertToPayByPlay(serviceId, accountId, T0, deps)).rejects.toThrow('đã ở gói');
+  expect(balance()).toBe(46_000);
+
+  // Renewal scheduler + expiry suspension skip pay-by-play entirely, even
+  // long past the old monthly expiry: no double-billing, no suspension.
+  shop.issueRenewalInvoices(T0 + 60 * DAY, 7);
+  const orderInvoices = database().query<{ status: string }, [string]>(
+    'SELECT status FROM invoices WHERE order_id = ?').all(orderId);
+  expect(orderInvoices).toEqual([{ status: 'cancelled' }]); // no new renewal invoice
+  shop.suspendExpiredServices(T0 + 60 * DAY, 0);
+  const svc = database().query<{ status: string }, [string]>(
+    'SELECT status FROM services WHERE id = ?').get(serviceId)!;
+  expect(svc.status).toBe('active');
+
+  // Wake still works after the old expiry (wallet governs now).
+  const woke = await sleep.wakeService(serviceId, accountId, T0 + 60 * DAY, deps);
+  expect(woke.state).toBe('awake');
+
+  // Pay-by-play cannot disable auto-sleep back into a free monthly server.
+  await expect(sleep.setSleepSettings(serviceId, accountId, { enabled: false }, T0 + 60 * DAY, deps))
+    .rejects.toThrow('luôn bật tự ngủ');
+});
+
+test('monthly service with auto-sleep on warns about double-billing', async () => {
+  const deps = fakeDeps();
+  const { serviceId } = insertService({ balance: 50_000 });
+  const on = await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  expect(on.billingType).toBe('monthly');
+  expect(on.doubleBillingWarning).toBe(true);
+  expect(on.conversionCreditVnd).toBeGreaterThan(0);
+});
+
+test('disk fee accrues while asleep, settles on wake, short naps free, suspended pays nothing', async () => {
+  fakePlayers = 0; fakeLogs = '';
+  const deps = fakeDeps();
+  const { serviceId } = insertService({ balance: 100_000, expiresAt: T0 + 15 * DAY, running: false });
+  await sleep.convertToPayByPlay(serviceId, accountId, T0, deps);
+  const afterConvert = balance(); // 100_000 + 36_000 credit
+  expect(afterConvert).toBe(136_000);
+
+  // Sleep stretch starts at T0 (enabled while stopped). Tick at +2 days:
+  // two completed disk days at 267 = 534.
+  await sleep.runSleepTick(T0 + 2 * DAY, deps);
+  expect(balance()).toBe(afterConvert - 534);
+  // Repeated tick is idempotent (cursor + ledger keys).
+  await sleep.runSleepTick(T0 + 2 * DAY, deps);
+  expect(balance()).toBe(afterConvert - 534);
+
+  // Wake at +2 days 2 hours: partial day beyond grace adds one more day.
+  await sleep.wakeService(serviceId, accountId, T0 + 2 * DAY + 2 * 60 * MIN, deps);
+  expect(balance()).toBe(afterConvert - 3 * 267);
+  const diskRows = database().query<{ amount_vnd: number }, [string]>(
+    "SELECT amount_vnd FROM service_usage_ledger WHERE service_id = ? AND kind = 'disk' ORDER BY period_start",
+  ).all(serviceId);
+  expect(diskRows.map((r) => r.amount_vnd)).toEqual([267, 267, 267]);
+  expect(sleep.getSleepStatus(serviceId, T0 + 2 * DAY)!.disk30dCostVnd).toBe(801);
+
+  // Short nap (30 min) inside the grace hour: no disk fee.
+  await sleep.sleepServiceNow(serviceId, accountId, T0 + 2 * DAY + 3 * 60 * MIN, deps);
+  const beforeNapWake = balance();
+  await sleep.wakeService(serviceId, accountId, T0 + 2 * DAY + 3 * 60 * MIN + 31 * MIN, deps);
+  expect(balance()).toBe(beforeNapWake);
+
+  // Suspended pay-by-play: no disk accrual, never wakes.
+  await sleep.sleepServiceNow(serviceId, accountId, T0 + 3 * DAY, deps);
+  database().query("UPDATE services SET status = 'suspended' WHERE id = ?").run(serviceId);
+  const beforeSuspended = balance();
+  await sleep.runSleepTick(T0 + 6 * DAY, deps);
+  expect(balance()).toBe(beforeSuspended);
+  const blocked = await sleep.requestWakeOnJoin(serviceId, 'proxy', T0 + 6 * DAY, deps);
+  expect(blocked.accepted).toBe(false);
+});
+
+test('product flagged pay-by-play auto-converts on enable with credit', async () => {
+  const deps = fakeDeps();
+  database().query(`INSERT OR REPLACE INTO catalog_products
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES ('pbp-test', 'hosting', 'game', 'Minecraft Theo Giờ', '-', '-', '-', '-', 72000, '[]', 1, 0, ?, 0)`)
+    .run(JSON.stringify({ billingType: 'pay_by_play', diskFeeMonthlyVnd: 6000, meteringMinutes: 1 }));
+  const { serviceId } = insertService({ balance: 0, expiresAt: T0 + 30 * DAY, running: false, productId: 'pbp-test' });
+  const status = await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  expect(status.billingType).toBe('pay_by_play');
+  expect(status.productBillingType).toBe('pay_by_play');
+  expect(status.diskFeeMonthlyVnd).toBe(6_000); // product override wins
+  expect(status.meteringMinutes).toBe(1); // product default unit
+  expect(balance()).toBe(72_000); // full month credited back
+});
+
+test('per-minute metering: derived rate, 15-minute minimum, itemized units', async () => {
+  fakePlayers = 1; fakeLogs = '';
+  const deps = fakeDeps();
+  expect(sleep.unitPriceVnd(100, 1)).toBe(2); // ceil(100/60), disclosed as 120/h effective
+  expect(sleep.unitPriceVnd(300, 1)).toBe(5);
+  expect(sleep.finalBlocks(T0, T0 + 3 * MIN, 1)).toBe(15); // minimum session
+  expect(sleep.finalBlocks(T0, T0 + 40 * MIN, 1)).toBe(40);
+  expect(sleep.completedBlocks(T0, T0 + 40 * MIN, 1)).toBe(40);
+
+  const { serviceId } = insertService({ balance: 10_000, running: false });
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true, meteringMinutes: 1 }, T0, deps);
+  const st = sleep.getSleepStatus(serviceId, T0)!;
+  expect(st.meteringMinutes).toBe(1);
+  expect(st.unitPriceVnd).toBe(2);
+  expect(st.minSessionCostVnd).toBe(30);
+
+  await sleep.wakeService(serviceId, accountId, T0, deps);
+  await sleep.runSleepTick(T0 + 40 * MIN, deps); // 40 completed minutes
+  expect(balance()).toBe(10_000 - 80);
+  // Itemized: one ledger row per minute, one aggregated wallet transaction.
+  const rows = ledger(serviceId);
+  expect(rows.length).toBe(40);
+  expect(rows.every((r) => r.amount_vnd === 2)).toBe(true);
+  const walletRows = database().query<{ amount: number }, [string]>(
+    "SELECT amount FROM wallet_transactions WHERE reference_id = ? AND reference_type = 'sleep_usage'",
+  ).all(serviceId);
+  expect(walletRows.map((r) => r.amount)).toEqual([-80]);
+
+  // Switching back to 15-minute blocks settles the session at the old unit.
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true, meteringMinutes: 15 }, T0 + 42 * MIN, deps);
+  expect(balance()).toBe(10_000 - 84); // +2 minutes settled
+  expect(sleep.getSleepStatus(serviceId, T0 + 42 * MIN)!.meteringMinutes).toBe(15);
+  await expect(sleep.setSleepSettings(serviceId, accountId, { enabled: true, meteringMinutes: 5 }, T0, deps))
+    .rejects.toThrow('1 phút hoặc 15 phút');
+});
+
+test('wake-on-join fires the Discord hook only on a real wake', async () => {
+  const deps = fakeDeps();
+  discordWakes.length = 0;
+  const { serviceId } = insertService({ balance: 50_000, running: false });
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  const joined = await sleep.requestWakeOnJoin(serviceId, 'public_page', T0 + MIN, deps);
+  expect(joined.accepted).toBe(true);
+  expect(discordWakes).toEqual(['public_page:Minecraft Test']);
+  // Already awake: no duplicate notification.
+  await sleep.requestWakeOnJoin(serviceId, 'public_page', T0 + 2 * MIN, deps);
+  expect(discordWakes.length).toBe(1);
 });

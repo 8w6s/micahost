@@ -113,6 +113,14 @@ export interface ProductProvisionConfig {
   /* Code/tool line: egg + limit tier (server/code-hosting.ts). */
   codeEggId?: string;
   codeTier?: string;
+  /* Pay-by-play plan type (auto-sleep round 2, server/shop/sleep.ts):
+     billingType 'pay_by_play' = no monthly fee; play hours + disk fee
+     while asleep. monthly_price stays the reference for deriving rates
+     and the default 30-day spending cap. */
+  billingType?: 'monthly' | 'pay_by_play';
+  diskFeeMonthlyVnd?: number;
+  hourlyPriceVnd?: number;
+  meteringMinutes?: 1 | 15;
 }
 
 export interface CatalogProduct {
@@ -592,6 +600,14 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   const eggId = str(src.eggId, 64); if (eggId && /^[a-z0-9-]+$/.test(eggId)) out.eggId = eggId;
   const port = posInt(src.port); if (port && port <= 65535) out.port = port;
   const env = str(src.env, 1000); if (env) out.env = env;
+
+  if (src.billingType === 'pay_by_play') out.billingType = 'pay_by_play';
+  else if (src.billingType === 'monthly') out.billingType = 'monthly';
+  const diskFee = posInt(src.diskFeeMonthlyVnd);
+  if (diskFee && diskFee <= 100_000_000) out.diskFeeMonthlyVnd = diskFee;
+  const hourlyPrice = posInt(src.hourlyPriceVnd);
+  if (hourlyPrice && hourlyPrice <= 100_000_000) out.hourlyPriceVnd = hourlyPrice;
+  if (src.meteringMinutes === 1 || src.meteringMinutes === 15) out.meteringMinutes = src.meteringMinutes;
 
   const codeEggId = str(src.codeEggId, 64);
   if (codeEggId && /^[a-z0-9-]{2,64}$/.test(codeEggId)) out.codeEggId = codeEggId;
@@ -1831,6 +1847,25 @@ export function settleInvoiceAutomatically(input: {
   return outcome;
 }
 
+/**
+ * SQL fragment excluding pay-by-play services (converted, or product flagged
+ * pay_by_play) from monthly billing: they must never get renewal invoices
+ * or expiry suspensions — play hours + disk fee are their only charges.
+ * The sleep settings table may not exist before the first sleep call.
+ */
+function payByPlayExclusion(serviceAlias: string): string {
+  const db = database();
+  const hasSleepTable = Boolean(db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_sleep_settings'",
+  ).get());
+  const converted = hasSleepTable
+    ? `AND NOT EXISTS (SELECT 1 FROM service_sleep_settings ss WHERE ss.service_id = ${serviceAlias}.id AND ss.billing_type = 'pay_by_play')`
+    : '';
+  return `${converted}
+      AND NOT EXISTS (SELECT 1 FROM catalog_products cp WHERE cp.id = o.product_id
+        AND json_extract(cp.provision_config, '$.billingType') = 'pay_by_play')`;
+}
+
 export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
   const lead = Math.max(0, Math.min(30, leadDays)) * 24 * 60 * 60 * 1000;
   const db = database();
@@ -1839,6 +1874,7 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     WHERE s.status = 'active' AND COALESCE(pref.auto_renew, 1) = 1 AND s.expires_at <= ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
       AND (s.panel_type <> 'vps' OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL) OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL) OR s.ip_address IS NOT NULL)
+      ${payByPlayExclusion('s')}
   `).all(now + lead, demoProductId);
   let issued = 0;
   const notifications: { accountId: number; invoiceId: string; number: string; amount: number }[] = [];
@@ -3583,6 +3619,8 @@ export async function retryServiceProvision(serviceId: string, adminId: number) 
 import type { WalletTransaction } from './shop/wallet';
 export * from './shop/wallet';
 export * from './shop/sleep';
+export * from './shop/wake-link';
+export * from './shop/wake-proxy';
 
 
 export function createManualRenewalInvoice(serviceId: string, accountId: number, requestedMonthsInput: number) {
@@ -4636,6 +4674,7 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND s.expires_at <= ?
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
+      ${payByPlayExclusion('s')}
   `).all(cutoff, demoProductId);
 
   if (expiredRows.length) {

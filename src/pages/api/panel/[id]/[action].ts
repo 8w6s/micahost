@@ -1,6 +1,6 @@
 import { hasStaffPermission } from '../../../../../server/accounts';
 import type { APIRoute } from 'astro';
-import { getCustomerService, getInfraNode, getSleepStatus, noteExternalPower, setSleepSettings, sleepServiceNow, wakeService, type ShopService } from '../../../../../server/shop';
+import { convertToPayByPlay, getCustomerService, getInfraNode, getSleepStatus, noteExternalPower, setSleepSettings, sleepServiceNow, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -112,8 +112,10 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   const service = getCustomerService(String(context.params.id ?? ''), account.id, (account.role === 'admin' && hasStaffPermission(account.id, 2)));
   if (!service) return { response: json({ error: m.serverNotFound }, 404) };
   const action = String(context.params.action ?? '');
-  const sleepReadable = action === 'sleep' || action === 'sleep-toggle';
-  if (!sleepReadable && account.role !== 'admin' && (service.status !== 'active' || service.expires_at <= Date.now())) {
+  // Sleep actions carry their own guards (suspended/expired/wallet/cap) and
+  // pay-by-play services have no monthly expiry, so they skip this gate.
+  const sleepAction = action === 'sleep' || action.startsWith('sleep-');
+  if (!sleepAction && account.role !== 'admin' && (service.status !== 'active' || service.expires_at <= Date.now())) {
     return { response: json({ error: m.serviceInactive }, 423) };
   }
   return { service, account };
@@ -520,7 +522,12 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
       const idleMinutes = typeof body?.idleMinutes === 'number' ? body.idleMinutes : undefined;
       const spendingCapVnd = body?.spendingCapVnd === null || typeof body?.spendingCapVnd === 'number'
         ? body.spendingCapVnd as number | null : undefined;
-      return json({ sleep: await setSleepSettings(service.id, accountId, { enabled, idleMinutes, spendingCapVnd }) });
+      const meteringMinutes = typeof body?.meteringMinutes === 'number' ? body.meteringMinutes : undefined;
+      return json({ sleep: await setSleepSettings(service.id, accountId, { enabled, idleMinutes, spendingCapVnd, meteringMinutes }) });
+    }
+    if (action === 'sleep-convert') {
+      const result = await convertToPayByPlay(service.id, accountId);
+      return json({ sleep: result.status, creditVnd: result.creditVnd });
     }
     if (action === 'sleep-wake') return json({ sleep: await wakeService(service.id, accountId) });
     if (action === 'sleep-now') return json({ sleep: await sleepServiceNow(service.id, accountId) });
@@ -579,7 +586,7 @@ export const POST: APIRoute = async (context) => {
   const { service } = result;
   const action = context.params.action;
   try {
-    if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now') {
+    if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert') {
       return await handleSleepPost(service, service.account_id, action, context.request);
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m);

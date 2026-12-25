@@ -329,6 +329,7 @@ const expiresLabel = expiresTimestamp > 0
                   : (lang === 'en' ? 'Sleeps when nobody is playing; you only pay for awake time from your wallet.' : 'Server tự ngủ khi không còn người chơi; bạn chỉ trả tiền thời gian server thức từ ví.')}</p>
               </div>
             </div>
+            <span class="gp-sleep-billing" data-sleep-billing hidden></span>
             <span class="gp-sleep-pill" data-sleep-pill data-state={preview ? 'idle_warning' : 'off'}>
               <span class="gp-sleep-dot" aria-hidden="true"></span>
               <span data-sleep-state-label>{preview ? (lang === 'en' ? 'Sleeping in 04:32' : 'Sắp ngủ sau 04:32') : (lang === 'en' ? 'Loading…' : 'Đang tải…')}</span>
@@ -339,6 +340,12 @@ const expiresLabel = expiresTimestamp > 0
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'This session' : 'Buổi này'}</span><strong data-sleep-session>{preview ? '1 giờ 12 phút · 125 ₫' : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Last 30 days' : '30 ngày qua'}</span><strong data-sleep-usage>{preview ? '18 giờ 30 phút · 1.850 ₫' : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Wallet' : 'Số dư ví'}</span><strong data-sleep-balance>{preview ? '50.000 ₫' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Disk fee while asleep' : 'Phí đĩa khi ngủ'}</span><strong data-sleep-disk>{preview ? '267 ₫/ngày · tối đa 8.000 ₫/tháng' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Disk, last 30 days' : 'Phí đĩa 30 ngày qua'}</span><strong data-sleep-disk30>{preview ? '3.204 ₫' : '—'}</strong></div>
+          </div>
+          <div class="gp-sleep-convert" data-sleep-convert-wrap hidden>
+            <p data-sleep-convert-text></p>
+            <button type="button" class="game-power-button start" data-sleep-convert><Icon name="mica-wallet" /> {lang === 'en' ? 'Switch to pay-by-play' : 'Chuyển sang trả theo giờ chơi'}</button>
           </div>
           <p class="gp-sleep-note" data-sleep-note hidden></p>
           <div class="gp-sleep-actions">
@@ -367,9 +374,21 @@ const expiresLabel = expiresTimestamp > 0
                 <option value="0">{lang === 'en' ? 'Unlimited' : 'Không giới hạn'}</option>
               </select>
             </label>
+            <label class="gp-sleep-idle">
+              <span>{lang === 'en' ? 'Metering' : 'Tính tiền theo'}</span>
+              <select data-sleep-metering disabled={preview}>
+                <option value="15">15 {lang === 'en' ? 'min blocks' : 'phút/block'}</option>
+                <option value="1">1 {lang === 'en' ? 'minute' : 'phút'}</option>
+              </select>
+            </label>
             <span class="gp-sleep-spacer"></span>
             <button type="button" class="game-power-button" data-sleep-now disabled={preview}><Icon name="pause" /> {lang === 'en' ? 'Sleep now' : 'Ngủ ngay'}</button>
             <button type="button" class="game-power-button start" data-sleep-wake disabled={preview}><Icon name="play" /> {lang === 'en' ? 'Wake server' : 'Đánh thức'}</button>
+          </div>
+          <div class="gp-sleep-link" data-sleep-link-wrap hidden>
+            <span class="gp-sleep-link-label"><Icon name="mica-link" size={14} /> {lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'}</span>
+            <input type="text" readonly data-sleep-link value="" aria-label={lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'} />
+            <button type="button" class="game-power-button" data-sleep-link-copy>{lang === 'en' ? 'Copy' : 'Sao chép'}</button>
           </div>
         </section>
       </>}
@@ -535,6 +554,7 @@ const expiresLabel = expiresTimestamp > 0
                   : (lang === 'en' ? 'Sleeps when nobody is playing; you only pay for awake time from your wallet.' : 'Server tự ngủ khi không còn người chơi; bạn chỉ trả tiền thời gian server thức từ ví.')}</p>
               </div>
             </div>
+            <span class="gp-sleep-billing" data-sleep-billing hidden></span>
             <span class="gp-sleep-pill" data-sleep-pill data-state={preview ? 'idle_warning' : 'off'}>
               <span class="gp-sleep-dot" aria-hidden="true"></span>
               <span data-sleep-state-label>{preview ? (lang === 'en' ? 'Sleeping in 04:32' : 'Sắp ngủ sau 04:32') : (lang === 'en' ? 'Loading…' : 'Đang tải…')}</span>
@@ -545,6 +565,12 @@ const expiresLabel = expiresTimestamp > 0
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'This session' : 'Buổi này'}</span><strong data-sleep-session>{preview ? '1 giờ 12 phút · 125 ₫' : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Last 30 days' : '30 ngày qua'}</span><strong data-sleep-usage>{preview ? '18 giờ 30 phút · 1.850 ₫' : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Wallet' : 'Số dư ví'}</span><strong data-sleep-balance>{preview ? '50.000 ₫' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Disk fee while asleep' : 'Phí đĩa khi ngủ'}</span><strong data-sleep-disk>{preview ? '267 ₫/ngày · tối đa 8.000 ₫/tháng' : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Disk, last 30 days' : 'Phí đĩa 30 ngày qua'}</span><strong data-sleep-disk30>{preview ? '3.204 ₫' : '—'}</strong></div>
+          </div>
+          <div class="gp-sleep-convert" data-sleep-convert-wrap hidden>
+            <p data-sleep-convert-text></p>
+            <button type="button" class="game-power-button start" data-sleep-convert><Icon name="mica-wallet" /> {lang === 'en' ? 'Switch to pay-by-play' : 'Chuyển sang trả theo giờ chơi'}</button>
           </div>
           <p class="gp-sleep-note" data-sleep-note hidden></p>
           <div class="gp-sleep-actions">
@@ -573,9 +599,21 @@ const expiresLabel = expiresTimestamp > 0
                 <option value="0">{lang === 'en' ? 'Unlimited' : 'Không giới hạn'}</option>
               </select>
             </label>
+            <label class="gp-sleep-idle">
+              <span>{lang === 'en' ? 'Metering' : 'Tính tiền theo'}</span>
+              <select data-sleep-metering disabled={preview}>
+                <option value="15">15 {lang === 'en' ? 'min blocks' : 'phút/block'}</option>
+                <option value="1">1 {lang === 'en' ? 'minute' : 'phút'}</option>
+              </select>
+            </label>
             <span class="gp-sleep-spacer"></span>
             <button type="button" class="game-power-button" data-sleep-now disabled={preview}><Icon name="pause" /> {lang === 'en' ? 'Sleep now' : 'Ngủ ngay'}</button>
             <button type="button" class="game-power-button start" data-sleep-wake disabled={preview}><Icon name="play" /> {lang === 'en' ? 'Wake server' : 'Đánh thức'}</button>
+          </div>
+          <div class="gp-sleep-link" data-sleep-link-wrap hidden>
+            <span class="gp-sleep-link-label"><Icon name="mica-link" size={14} /> {lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'}</span>
+            <input type="text" readonly data-sleep-link value="" aria-label={lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'} />
+            <button type="button" class="game-power-button" data-sleep-link-copy>{lang === 'en' ? 'Copy' : 'Sao chép'}</button>
           </div>
         </section>
 
@@ -2874,16 +2912,62 @@ const expiresLabel = expiresTimestamp > 0
           else if (st.enabled) { pillState = 'awake'; pillText = st.players !== null && st.players > 0 ? `${isEn ? 'Awake' : '\u0110ang th\u1ee9c'} \u00b7 ${st.players} ${isEn ? 'playing' : 'ng\u01b0\u1eddi ch\u01a1i'}` : (isEn ? 'Awake' : '\u0110ang th\u1ee9c'); }
           if (pill) pill.dataset.state = pillState;
           if (label) label.textContent = pillText;
-          setText('[data-sleep-rate]', `${fmtVnd(st.hourlyPriceVnd)}/${isEn ? 'hour' : 'gi\u1edd'} \u00b7 ${fmtVnd(st.blockPriceVnd)}/${st.blockMinutes} ${isEn ? 'min' : 'ph\u00fat'}`);
+          const unitMin = st.meteringMinutes ?? st.blockMinutes ?? 15;
+          const unitPrice = st.unitPriceVnd ?? st.blockPriceVnd;
+          setText('[data-sleep-rate]', unitMin === 1
+            ? `${fmtVnd(unitPrice)}/${isEn ? 'min' : 'ph\u00fat'} \u00b7 ${fmtVnd(unitPrice * 60)}/${isEn ? 'hour effective' : 'gi\u1edd th\u1ef1c t\u1ebf'}`
+            : `${fmtVnd(st.hourlyPriceVnd)}/${isEn ? 'hour' : 'gi\u1edd'} \u00b7 ${fmtVnd(unitPrice)}/15 ${isEn ? 'min' : 'ph\u00fat'}`);
           setText('[data-sleep-session]', st.enabled && st.awakeSinceAt ? `${fmtDur(st.sessionSeconds)} \u00b7 ${fmtVnd(st.sessionCostVnd)}` : '\u2014');
           setText('[data-sleep-usage]', `${fmtDur(st.usage30dSeconds)} \u00b7 ${fmtVnd(st.usage30dCostVnd)}`);
           setText('[data-sleep-balance]', fmtVnd(st.balanceVnd));
-          if (toggle) { toggle.checked = Boolean(st.enabled); toggle.disabled = sleepBusy || !st.supported; }
-          if (idle) { idle.value = String(st.idleMinutes); idle.disabled = sleepBusy || !st.enabled; }
+          setText('[data-sleep-disk]', st.billingType === 'pay_by_play'
+            ? `${fmtVnd(st.diskDailyVnd)}/${isEn ? 'day' : 'ng\u00e0y'} \u00b7 ${isEn ? 'max' : 't\u1ed1i \u0111a'} ${fmtVnd(st.diskFeeMonthlyVnd)}/${isEn ? 'month' : 'th\u00e1ng'}`
+            : (isEn ? 'Only on pay-by-play' : 'Ch\u1ec9 \u1edf g\u00f3i tr\u1ea3 theo gi\u1edd ch\u01a1i'));
+          setText('[data-sleep-disk30]', fmtVnd(st.disk30dCostVnd ?? 0));
+          const billingBadge = card.querySelector<HTMLElement>('[data-sleep-billing]');
+          if (billingBadge) {
+            billingBadge.hidden = false;
+            billingBadge.dataset.billing = st.billingType;
+            billingBadge.textContent = st.billingType === 'pay_by_play'
+              ? (isEn ? 'Pay-by-play plan \u00b7 no monthly fee' : 'G\u00f3i tr\u1ea3 theo gi\u1edd ch\u01a1i \u00b7 kh\u00f4ng ph\u00ed th\u00e1ng')
+              : (isEn ? `Monthly plan \u00b7 ${fmtVnd(st.monthlyPriceVnd)}/month` : `G\u00f3i th\u00e1ng \u00b7 ${fmtVnd(st.monthlyPriceVnd)}/th\u00e1ng`);
+          }
+          const convertWrap = card.querySelector<HTMLElement>('[data-sleep-convert-wrap]');
+          if (convertWrap) {
+            const showConvert = st.billingType === 'monthly' && st.supported;
+            convertWrap.hidden = !showConvert;
+            if (showConvert) {
+              const text = card.querySelector('[data-sleep-convert-text]');
+              if (text) text.textContent = st.doubleBillingWarning
+                ? (isEn
+                  ? `Warning: this is still a monthly plan, so play-hour charges stack on top of the ${fmtVnd(st.monthlyPriceVnd)}/month fee. Switch to pay-by-play to drop the monthly fee: the unused remainder (about ${fmtVnd(st.conversionCreditVnd)}) is credited back to your wallet, then you only pay play time plus a ${fmtVnd(st.diskDailyVnd)}/day disk fee while asleep.`
+                  : `C\u1ea3nh b\u00e1o tr\u00f9ng ti\u1ec1n: server v\u1eabn \u1edf g\u00f3i th\u00e1ng n\u00ean ti\u1ec1n gi\u1edd ch\u01a1i \u0111ang c\u1ed9ng th\u00eam tr\u00ean ph\u00ed ${fmtVnd(st.monthlyPriceVnd)}/th\u00e1ng. Chuy\u1ec3n sang tr\u1ea3 theo gi\u1edd ch\u01a1i \u0111\u1ec3 b\u1ecf ph\u00ed th\u00e1ng: ph\u1ea7n th\u00e1ng c\u00f2n l\u1ea1i (kho\u1ea3ng ${fmtVnd(st.conversionCreditVnd)}) \u0111\u01b0\u1ee3c ho\u00e0n v\u00e0o v\u00ed, sau \u0111\u00f3 ch\u1ec9 tr\u1ea3 gi\u1edd ch\u01a1i + ph\u00ed \u0111\u0129a ${fmtVnd(st.diskDailyVnd)}/ng\u00e0y khi ng\u1ee7.`)
+                : (isEn
+                  ? `Still on the monthly plan (${fmtVnd(st.monthlyPriceVnd)}/month). Enabling auto-sleep alone would stack play charges on top; switch to pay-by-play instead and get about ${fmtVnd(st.conversionCreditVnd)} of unused monthly fee back into your wallet.`
+                  : `Server \u0111ang \u1edf g\u00f3i th\u00e1ng (${fmtVnd(st.monthlyPriceVnd)}/th\u00e1ng). Ch\u1ec9 b\u1eadt t\u1ef1 ng\u1ee7 s\u1ebd b\u1ecb c\u1ed9ng th\u00eam ti\u1ec1n gi\u1edd ch\u01a1i; h\u00e3y chuy\u1ec3n sang tr\u1ea3 theo gi\u1edd ch\u01a1i \u0111\u1ec3 \u0111\u01b0\u1ee3c ho\u00e0n kho\u1ea3ng ${fmtVnd(st.conversionCreditVnd)} ph\u00ed th\u00e1ng c\u00f2n l\u1ea1i v\u00e0o v\u00ed.`);
+              const convertBtn = card.querySelector<HTMLButtonElement>('[data-sleep-convert]');
+              if (convertBtn) convertBtn.disabled = sleepBusy;
+            }
+          }
+          const meteringSel = card.querySelector<HTMLSelectElement>('[data-sleep-metering]');
+          if (meteringSel) { meteringSel.selectedIndex = unitMin === 1 ? 1 : 0; meteringSel.disabled = sleepBusy || !st.enabled; meteringSel.dispatchEvent(new Event('change')); }
+          const linkWrap = card.querySelector<HTMLElement>('[data-sleep-link-wrap]');
+          if (linkWrap) {
+            linkWrap.hidden = !st.wakeLinkPath;
+            const linkInput = card.querySelector<HTMLInputElement>('[data-sleep-link]');
+            if (linkInput && st.wakeLinkPath) linkInput.value = `${window.location.origin}${st.wakeLinkPath}`;
+          }
+          if (toggle) {
+            toggle.checked = Boolean(st.enabled);
+            // Pay-by-play always keeps auto-sleep on (no monthly fee to fall back to).
+            toggle.disabled = sleepBusy || !st.supported || st.billingType === 'pay_by_play';
+          }
+          if (idle) { idle.value = String(st.idleMinutes); idle.disabled = sleepBusy || !st.enabled; idle.dispatchEvent(new Event('change')); }
           const capSel = card.querySelector<HTMLSelectElement>('[data-sleep-cap]');
           if (capSel) {
             capSel.value = st.spendingCapSetting === null ? 'default' : String(st.spendingCapSetting);
             if (![...capSel.options].some((o) => o.value === capSel.value)) capSel.value = 'default';
+            capSel.dispatchEvent(new Event('change'));
             capSel.disabled = sleepBusy || !st.enabled;
           }
           if (wakeBtn) wakeBtn.disabled = sleepBusy || !st.canWake;
@@ -2929,14 +3013,46 @@ const expiresLabel = expiresTimestamp > 0
         });
         card.querySelector<HTMLSelectElement>('[data-sleep-idle]')?.addEventListener('change', (ev) => {
           const idleSel = ev.currentTarget as HTMLSelectElement;
+          if (sleepState && Number(idleSel.value) === sleepState.idleMinutes) return;
           void runSleepAction('sleep-toggle', { enabled: true, idleMinutes: Number(idleSel.value) },
             isEn ? 'Idle threshold updated.' : '\u0110\u00e3 c\u1eadp nh\u1eadt th\u1eddi gian ch\u1edd ng\u1ee7.');
         });
         card.querySelector<HTMLSelectElement>('[data-sleep-cap]')?.addEventListener('change', (ev) => {
           const capSel = ev.currentTarget as HTMLSelectElement;
+          if (sleepState && (capSel.value === 'default' ? null : Number(capSel.value)) === sleepState.spendingCapSetting) return;
           void runSleepAction('sleep-toggle',
             { enabled: true, spendingCapVnd: capSel.value === 'default' ? null : Number(capSel.value) },
             isEn ? 'Spending cap updated.' : '\u0110\u00e3 c\u1eadp nh\u1eadt tr\u1ea7n chi ti\u00eau 30 ng\u00e0y.');
+        });
+        card.querySelector<HTMLSelectElement>('[data-sleep-metering]')?.addEventListener('change', (ev) => {
+          const sel = ev.currentTarget as HTMLSelectElement;
+          if (sleepState && Number(sel.value) === (sleepState.meteringMinutes ?? 15)) return;
+          void runSleepAction('sleep-toggle', { enabled: true, meteringMinutes: Number(sel.value) },
+            sel.value === '1'
+              ? (isEn ? 'Metering per minute now (minimum 15 minutes per wake).' : '\u0110\u00e3 chuy\u1ec3n t\u00ednh ti\u1ec1n theo t\u1eebng ph\u00fat (t\u1ed1i thi\u1ec3u 15 ph\u00fat m\u1ed7i l\u1ea7n th\u1ee9c).')
+              : (isEn ? 'Metering per 15-minute block now.' : '\u0110\u00e3 chuy\u1ec3n t\u00ednh ti\u1ec1n theo block 15 ph\u00fat.'));
+        });
+        card.querySelector<HTMLButtonElement>('[data-sleep-convert]')?.addEventListener('click', async () => {
+          const credit = sleepState?.conversionCreditVnd ?? 0;
+          const msg = isEn
+            ? `Switch to pay-by-play? The monthly fee stops, about ${fmtVnd(credit)} of unused time is credited to your wallet, and from now on you pay play time plus the disk fee while asleep. This cannot be undone from the panel.`
+            : `Chuy\u1ec3n sang tr\u1ea3 theo gi\u1edd ch\u01a1i? Ph\u00ed th\u00e1ng s\u1ebd d\u1eebng, kho\u1ea3ng ${fmtVnd(credit)} th\u1eddi gian ch\u01b0a d\u00f9ng \u0111\u01b0\u1ee3c ho\u00e0n v\u00e0o v\u00ed, t\u1eeb nay ch\u1ec9 tr\u1ea3 gi\u1edd ch\u01a1i + ph\u00ed \u0111\u0129a khi ng\u1ee7. Kh\u00f4ng t\u1ef1 quay l\u1ea1i g\u00f3i th\u00e1ng trong panel \u0111\u01b0\u1ee3c.`;
+          const ok = window.micaConfirm
+            ? await window.micaConfirm(msg, { title: isEn ? 'Switch plan type' : 'Chuy\u1ec3n lo\u1ea1i g\u00f3i', confirmLabel: isEn ? 'Switch now' : 'Chuy\u1ec3n ngay' })
+            : window.confirm(msg);
+          if (ok) void runSleepAction('sleep-convert', {},
+            isEn ? 'Switched to pay-by-play. Unused monthly fee credited to your wallet.' : '\u0110\u00e3 chuy\u1ec3n sang tr\u1ea3 theo gi\u1edd ch\u01a1i. Ph\u00ed th\u00e1ng c\u00f2n l\u1ea1i \u0111\u00e3 ho\u00e0n v\u00e0o v\u00ed.');
+        });
+        card.querySelector<HTMLButtonElement>('[data-sleep-link-copy]')?.addEventListener('click', async () => {
+          const linkInput = card.querySelector<HTMLInputElement>('[data-sleep-link]');
+          if (!linkInput?.value) return;
+          try {
+            await navigator.clipboard.writeText(linkInput.value);
+            showFeedback(isEn ? 'Wake link copied. Share it with friends so they can wake the server.' : '\u0110\u00e3 sao ch\u00e9p link \u0111\u00e1nh th\u1ee9c. G\u1eedi cho b\u1ea1n b\u00e8 \u0111\u1ec3 h\u1ecd t\u1ef1 \u0111\u00e1nh th\u1ee9c server.');
+          } catch {
+            linkInput.select();
+            showFeedback(isEn ? 'Copy the highlighted link manually.' : 'H\u00e3y sao ch\u00e9p link \u0111ang \u0111\u01b0\u1ee3c ch\u1ecdn th\u1ee7 c\u00f4ng.');
+          }
         });
         card.querySelector<HTMLButtonElement>('[data-sleep-wake]')?.addEventListener('click', () => {
           void runSleepAction('sleep-wake', {}, isEn ? 'Waking the server\u2026 give it a few seconds, then join.' : '\u0110ang \u0111\u00e1nh th\u1ee9c server\u2026 ch\u1edd v\u00e0i gi\u00e2y r\u1ed3i v\u00e0o game.');

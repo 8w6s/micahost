@@ -125,7 +125,8 @@ export type IconName =
   | 'message'
   | 'history'
   | 'signal'
-  | 'moon';
+  | 'moon'
+  | 'link';
 
 export function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ');

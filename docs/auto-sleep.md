@@ -120,3 +120,80 @@ phải lý do giữ server khách chạy không người.
 - Scheduler chạy trong API process (như shop scheduler); panel actions chạy
   ở Astro process, dùng chung SQLite WAL.
 - Chưa có phí đĩa khi ngủ, chưa có loại gói trả-theo-giờ riêng (xem trên).
+
+---
+
+# Vòng 2 (2026-12-26): gói trả theo giờ chơi, wake-on-join proxy, tính theo phút
+
+## Loại gói riêng "trả theo giờ chơi" (không trùng tiền tháng)
+
+Mỗi dịch vụ thuộc một trong hai loại (`service_sleep_settings.billing_type`):
+
+- **`monthly`** — gói tháng cổ điển. Bật tự ngủ vẫn cộng thêm tiền giờ chơi
+  như prototype; panel hiện **cảnh báo trùng tiền** rõ ràng kèm nút chuyển đổi.
+- **`pay_by_play`** — không phí tháng, không hóa đơn gia hạn, không tạm ngưng
+  vì hết hạn tháng (scheduler gia hạn/tạm ngưng bỏ qua hẳn). Chỉ trả:
+  1. **Giờ chơi** khi server thức (block 15 phút hoặc từng phút, xem dưới).
+  2. **Phí đĩa khi ngủ**: mặc định 10% giá tháng tham chiếu/tháng, làm tròn
+     lên bội 1.000 ₫, tối thiểu 1.000 ₫ (gói 72.000 ₫ → 8.000 ₫/tháng →
+     267 ₫/ngày). Admin chỉnh được theo gói. Tính theo ngày đã bắt đầu,
+     ngày lẻ cuối ≤ 1 giờ được miễn (ngủ ngắn không mất phí đĩa); mỗi ngày
+     là một dòng ledger `kind='disk'` + giao dịch ví gộp. Ví không đủ thì
+     phí ngày đó được miễn (ledger 0 ₫) + email cảnh báo, dữ liệu không bị
+     xóa; dịch vụ bị tạm ngưng (suspended) không tích phí đĩa và không
+     đánh thức được.
+
+**Chuyển đổi** (`convertToPayByPlay`, nút trong panel): hoàn phần phí tháng
+chưa dùng vào ví theo ngày (`giá tháng × thời gian còn lại / 30 ngày`, làm
+tròn xuống, trần 12 tháng), hủy hóa đơn gia hạn chưa thanh toán, bật tự ngủ
+luôn. Chuyển hai lần bị chặn (không hoàn trùng). Gói trả theo giờ chơi không
+tắt tự ngủ được trong panel (tránh thành server miễn phí); quay lại gói tháng
+là thao tác hỗ trợ thủ công. Trần chi tiêu 30 ngày mặc định vẫn bằng giá
+tháng tham chiếu và chỉ áp cho giờ chơi, không áp phí đĩa.
+
+**Cờ theo sản phẩm**: admin đặt trong form gói game (provision_config):
+`billingType: 'pay_by_play'`, `diskFeeMonthlyVnd`, `hourlyPriceVnd`,
+`meteringMinutes`. Card gói trên web hiện giá/giờ chơi + phí đĩa + trần thay
+vì giá/tháng. Khách mua gói này vẫn thanh toán kỳ đầu như thường; khi bật tự
+ngủ lần đầu hệ thống tự chuyển đổi và hoàn phần còn lại vào ví (số tiền đầu
+kỳ thành số dư chơi). Chưa làm: checkout 0 ₫/nạp ví trực tiếp cho gói này.
+
+## Wake-on-join proxy + link đánh thức + Discord
+
+`server/shop/wake-proxy.ts` — proxy TCP Minecraft (Java edition) kiểu lazymc,
+định tuyến theo hostname trong handshake:
+
+- **Ping server-list khi ngủ**: proxy tự trả MOTD "đang ngủ, vào game để
+  đánh thức", 0 người chơi; container không khởi động, ping không tính tiền.
+- **Login khi ngủ**: giữ kết nối tối đa ~25 giây, gọi `requestWakeOnJoin`
+  (dùng chung mọi guard: suspended/hết hạn gói tháng/ví rỗng/chạm trần đều
+  không thức), container nhận TCP được thì phát lại bytes handshake+login đã
+  đệm rồi splice hai chiều — người chơi vào thẳng không cần kết nối lại.
+- **Bị từ chối**: gửi gói login-disconnect kèm lý do tiếng Việt.
+- Bật bằng `MICAHOST_WAKE_PROXY_PORT` (mặc định tắt; production nên chạy
+  trên node cạnh Mica Agent). Resolver mặc định map `services.hostname` →
+  cổng host của container Docker. Giới hạn: Bedrock (UDP) chưa hỗ trợ;
+  cổng backend khi container đang dừng lấy từ inspect, không có thì mặc
+  định 25565 — cần node thật + client Minecraft thật để kiểm chứng đầu-cuối
+  (đặc biệt modpack/Forge handshake và thời gian khởi động > 25 giây).
+
+**Link đánh thức công khai** `/wake/<token>`: token ký HMAC-SHA256
+(`v1.<serviceId>.<exp>.<sig>`, hạn 30 ngày, secret
+`MICAHOST_WAKE_LINK_SECRET` ≥ 16 ký tự; không có secret thì tính năng tắt,
+fail-closed). Panel hiện link để sao chép gửi bạn bè; trang công khai chỉ
+hiện tên server + nút đánh thức, không lộ số dư/tài khoản; API có rate-limit
+10 lần/phút/token và vẫn qua mọi guard tiền bạc.
+
+**Discord webhook**: `MICAHOST_DISCORD_WAKE_WEBHOOK_URL` (chỉ chấp nhận
+https discord.com/api/webhooks/…) — gửi thông báo khi server thức qua
+wake-on-join (proxy hoặc link công khai). Không cấu hình thì không gửi gì.
+
+## Tính tiền theo phút
+
+Đơn vị tính tiền chọn theo server: **15 phút/block (mặc định)** hoặc
+**1 phút**. Đơn giá phút = làm tròn lên `đơn giá giờ / 60` theo VNĐ nguyên
+(100 ₫/giờ → 2 ₫/phút, panel ghi rõ "120 ₫/giờ thực tế" để không giấu
+chênh lệch). Tối thiểu mỗi lần thức vẫn là 15 phút. Ledger vẫn chi tiết từng
+đơn vị (từng phút là một dòng), giao dịch ví gộp theo đợt trừ để lịch sử ví
+không bị spam. Đổi đơn vị giữa buổi: buổi hiện tại quyết toán theo đơn vị cũ
+rồi bắt đầu buổi mới theo đơn vị mới.

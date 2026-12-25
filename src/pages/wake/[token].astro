@@ -1,0 +1,105 @@
+---
+import '../../styles/global.css';
+import Icon from '../../components/Icon.astro';
+import { database } from '../../../server/accounts';
+import { getSleepStatus, verifyWakeToken, wakeLinkSecret } from '../../../server/shop';
+
+export const prerender = false;
+
+const token = String(Astro.params.token ?? '');
+const verified = verifyWakeToken(token, wakeLinkSecret());
+let productName: string | null = null;
+let state: string | null = null;
+if (verified) {
+  const row = database().query<{ product_name: string }, [string]>(
+    'SELECT product_name FROM services WHERE id = ?',
+  ).get(verified.serviceId);
+  if (row) {
+    productName = row.product_name;
+    state = getSleepStatus(verified.serviceId)?.state ?? 'sleeping';
+  }
+}
+if (!productName) Astro.response.status = 404;
+const awake = state === 'awake' || state === 'idle_warning';
+---
+
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/png" href="/micahost-logo.png" />
+    <title>{productName ? `Đánh thức ${productName} · Micahost` : 'Link đánh thức · Micahost'}</title>
+  </head>
+  <body>
+    <main class="wake-page">
+      <section class="wake-card" aria-label="Đánh thức server">
+        <span class="wake-icon" aria-hidden="true"><Icon name="mica-moon" size={30} /></span>
+        {productName ? (
+          <>
+            <h1>{productName}</h1>
+            <p class="wake-state" data-wake-state>
+              {awake
+                ? 'Server đang thức, vào game thôi!'
+                : 'Server đang ngủ để tiết kiệm tiền giờ chơi. Bấm nút dưới để đánh thức, chờ vài giây rồi vào game.'}
+            </p>
+            <button type="button" class="wake-button" data-wake-button disabled={awake}>
+              <Icon name="mica-play" size={16} /> Đánh thức server
+            </button>
+            <p class="wake-note">Link này chỉ đánh thức được server này. Tiền giờ chơi tính vào ví của chủ server theo trần họ đã đặt.</p>
+          </>
+        ) : (
+          <>
+            <h1>Link không còn dùng được</h1>
+            <p class="wake-state">Link đánh thức không hợp lệ hoặc đã hết hạn. Nhờ chủ server gửi link mới trong panel Micahost nhé.</p>
+          </>
+        )}
+      </section>
+    </main>
+    <style>
+      .wake-page { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+      .wake-card {
+        max-width: 430px; width: 100%; text-align: center; display: grid; gap: 14px;
+        justify-items: center; padding: 36px 28px; border-radius: 20px;
+        border: 1px solid var(--border, rgba(148, 163, 184, .25));
+        background: var(--surface, rgba(15, 23, 42, .6));
+      }
+      .wake-icon {
+        display: grid; place-items: center; width: 64px; height: 64px; border-radius: 18px;
+        background: color-mix(in srgb, var(--accent, #7c5cff) 18%, transparent);
+        color: var(--accent, #7c5cff);
+      }
+      .wake-card h1 { margin: 0; font-size: 24px; }
+      .wake-state { margin: 0; color: var(--muted, #94a3b8); line-height: 1.55; }
+      .wake-button {
+        display: inline-flex; align-items: center; gap: 8px; border: 0; cursor: pointer;
+        padding: 13px 22px; border-radius: 12px; font-weight: 700; font-size: 15px;
+        background: var(--accent, #7c5cff); color: #fff;
+      }
+      .wake-button:disabled { opacity: .55; cursor: default; }
+      .wake-note { margin: 0; font-size: 12.5px; color: var(--muted, #94a3b8); line-height: 1.5; }
+    </style>
+    <script define:vars={{ token }}>
+      const button = document.querySelector('[data-wake-button]');
+      const stateEl = document.querySelector('[data-wake-state]');
+      button?.addEventListener('click', async () => {
+        button.disabled = true;
+        if (stateEl) stateEl.textContent = 'Đang đánh thức server… chờ vài giây nhé.';
+        try {
+          const response = await fetch(`/api/wake/${token}/`, { method: 'POST' });
+          const result = await response.json();
+          if (result.accepted) {
+            if (stateEl) stateEl.textContent = 'Server đang thức dậy! Chờ khoảng 10–25 giây rồi vào game.';
+          } else {
+            if (stateEl) stateEl.textContent = result.reason || result.error || 'Chưa đánh thức được, thử lại sau ít phút.';
+            button.disabled = false;
+          }
+        } catch {
+          if (stateEl) stateEl.textContent = 'Mất kết nối, thử lại nhé.';
+          button.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

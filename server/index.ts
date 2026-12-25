@@ -1,7 +1,7 @@
 import { Elysia } from 'elysia';
 import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
-import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler } from './shop';
+import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessions, syncSessionSharePayments } from './session-rental';
 
 const apiHost = process.env.MICAHOST_API_HOST || '127.0.0.1';
@@ -114,6 +114,8 @@ rentalSweep();
 setInterval(rentalSweep, 60 * 1000);
 startProxmoxProvisionScheduler();
 startSleepScheduler();
+/* Wake-on-join proxy: opt-in qua MICAHOST_WAKE_PROXY_PORT (chạy trên node). */
+startWakeProxyFromEnv();
 
 let shuttingDown = false;
 const shutdown = (signal: string) => {
