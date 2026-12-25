@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync,
+  createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, statfsSync,
 } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -102,6 +102,8 @@ export interface BackupConfig {
   manualCooldownMs: number;
   quotaDiskFactor: number;
   concurrency: number;
+  /** Global panel-disk cap across all services (0 = off). */
+  globalMaxBytes: number;
   offsiteCmd: string;
   offsiteTimeoutMs: number;
 }
@@ -120,6 +122,7 @@ export function backupConfig(): BackupConfig {
     manualCooldownMs: envInt('MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES', 10, 0, 24 * 60) * 60_000,
     quotaDiskFactor: envInt('MICAHOST_BACKUP_QUOTA_DISK_FACTOR', 4, 1, 50),
     concurrency: envInt('MICAHOST_BACKUP_CONCURRENCY', 2, 1, 8),
+    globalMaxBytes: envInt('MICAHOST_BACKUP_GLOBAL_MAX_GIB', 0, 0, 100_000) * 1024 ** 3,
     offsiteCmd: process.env.MICAHOST_BACKUP_OFFSITE_CMD?.trim() ?? '',
     offsiteTimeoutMs: envInt('MICAHOST_BACKUP_OFFSITE_TIMEOUT_MINUTES', 30, 1, 24 * 60) * 60_000,
   };
@@ -543,6 +546,30 @@ export async function createServiceBackup(
   if (usedBytes >= quota && kind !== 'pre-restore') {
     throw new BackupError('quota',
       'Đã đạt hạn mức dung lượng sao lưu của gói. Hãy xóa bản cũ trước khi tạo mới.', 409);
+  }
+  // L6: global panel-disk guard — per-service quotas alone let many
+  // services fill the panel disk together. Pre-restore safety copies
+  // are exempt (refusing one would break the restore guarantee).
+  if (kind !== 'pre-restore') {
+    if (cfg.globalMaxBytes > 0) {
+      const globalUsed = db.query<{ total: number }, []>(
+        "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_backups WHERE status = 'ready'",
+      ).get()?.total ?? 0;
+      if (globalUsed >= cfg.globalMaxBytes) {
+        throw new BackupError('quota',
+          'Kho sao lưu của hệ thống đã đạt giới hạn dung lượng. Vui lòng liên hệ hỗ trợ.', 409);
+      }
+    }
+    try {
+      const fsStat = statfsSync(existsSync(cfg.dir) ? cfg.dir : dirname(cfg.dir));
+      if (fsStat.bavail * fsStat.bsize < 1024 ** 3) {
+        throw new BackupError('quota',
+          'Đĩa máy chủ panel sắp đầy, tạm thời không tạo thêm bản sao lưu. Vui lòng liên hệ hỗ trợ.', 409);
+      }
+    } catch (error) {
+      if (error instanceof BackupError) throw error;
+      /* statfs unavailable: per-service quota still applies */
+    }
   }
 
   const backupId = randomUUID();

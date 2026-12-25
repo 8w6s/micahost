@@ -51,9 +51,10 @@ const selection = resolveOrderSelection({
 const planType = selection.planType;
 const plansForType = planType === 'vps' ? vpsPlans : planType === 'game' ? gamePlans : planType === 'code' ? codePlans : hostingPlans;
 const currentPlan: CatalogProduct | undefined = plansForType.find((p) => p.id === selection.planId) ?? plansForType[0];
-// Tên/giá gói được yêu cầu (kể cả nháp) để giải thích khi không đặt được.
+// L8: only PUBLISHED plans may be named/priced in the notice — a draft
+// plan id supplied by an anon visitor must not leak its name/price.
 const requestedPlan = selection.notice === 'plan-unavailable'
-  ? listCatalogProducts(false).find((p) => p.id === requestedPlanId)
+  ? publishedCatalog.find((p) => p.id === requestedPlanId)
   : undefined;
 
 const requestedTerm = Astro.url.searchParams.get('term') ?? '1';

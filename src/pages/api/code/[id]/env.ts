@@ -21,7 +21,8 @@ function envError(error: unknown, status: number): Response {
     : raw.includes('không có quyền') ? 'service forbidden'
     : raw.includes('không phải gói code/tool') ? 'not code service'
     : raw ? 'env invalid' : 'unknown';
-  return apiError(code, status, {}, raw || undefined);
+  if (raw) console.error('[code env]', raw);
+  return apiError(code, status);
 }
 
 const noStore = { headers: { 'Cache-Control': 'no-store' } };

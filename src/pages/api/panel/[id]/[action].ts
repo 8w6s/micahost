@@ -373,7 +373,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const signal = body?.signal;
     if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return errJson(m, 'powerInvalid', 400);
     const guard = panelPowerGuard(service.id, signal);
-    if (!guard.allowed) return json({ error: guard.reason, message: guard.reason, code: 'panel.guardBlocked' }, 409);
+    if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
     await runContainerCorePower(node, containerId, signal);
     noteExternalPower(service.id, signal);
     return json({ accepted: true });
@@ -619,7 +619,7 @@ async function handleDockerPost(service: ShopService, action: string | undefined
       return errJson(m, 'powerInvalid', 400);
     }
     const guard = panelPowerGuard(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    if (!guard.allowed) return json({ error: guard.reason, message: guard.reason, code: 'panel.guardBlocked' }, 409);
+    if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
     await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
     noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
     return json({ accepted: true });
@@ -742,7 +742,7 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
     return json({
       // `error` localized by lang; raw VI detail kept in `message` only.
       error: m.sleepFailed === errorsVi['panel.sleepFailed'] ? (knownMsg ?? m.sleepFailed) : m.sleepFailed,
-      message: knownMsg ?? m.sleepFailed,
+      message: m.sleepFailed === errorsVi['panel.sleepFailed'] ? (knownMsg ?? m.sleepFailed) : m.sleepFailed,
       code: 'panel.sleepFailed',
     }, 409);
   }
@@ -766,7 +766,7 @@ function backupErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
     const dict = isEn ? errorsEn : errorsVi;
     const code = `backup.${error.code}`;
     const text = (dict as Record<string, string>)[code] ?? (isEn ? m.backupFailed : error.message);
-    return json({ error: text, message: error.message, code }, error.status);
+    return json({ error: text, message: text, code }, error.status);
   }
   console.error('panel backup api error:', error instanceof Error ? error.message : error);
   return errJson(m, 'backupFailed', 502);

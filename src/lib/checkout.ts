@@ -10,9 +10,15 @@ export function safeCheckoutDestination(value: string) {
     return '';
   }
 
-  /* Link mời buổi chơi: chỉ đúng dạng /customer/sessions/join/<MÃ>/, không query/hash. */
-  if (/^\/customer\/sessions\/join\/[A-Z0-9]{8}\/?$/.test(target.pathname) && !target.search && !target.hash) {
-    return `${target.pathname.replace(/\/?$/, '/')}`;
+  /* Link mời buổi chơi: chỉ đúng dạng /customer/sessions/join/<MÃ>/, không query/hash.
+     L5: preview normalizes case/dashes, so accept those spellings here
+     too and canonicalize to the uppercase code instead of dropping
+     `next` after login. */
+  const joinMatch = /^\/customer\/sessions\/join\/([A-Za-z0-9-]{8,12})\/?$/.exec(target.pathname);
+  if (joinMatch && !target.search && !target.hash) {
+    const code = joinMatch[1].replace(/-/g, '').toUpperCase();
+    if (/^[A-Z0-9]{8}$/.test(code)) return `/customer/sessions/join/${code}/`;
+    return '';
   }
   const checkoutPaths = ['/customer/order', '/customer/order/', '/khach-hang/mua-server', '/khach-hang/mua-server/'];
   if (target.origin !== checkoutOrigin || !checkoutPaths.includes(target.pathname) || target.hash) return '';
