@@ -1,0 +1,404 @@
+import { createServer, connect, type Server, type Socket } from 'node:net';
+import { database } from '../accounts';
+import { inspectDockerContainer } from '../docker';
+import { getInfraNode } from '../shop';
+import { getSleepStatus, requestWakeOnJoin, sleepingMotd } from './sleep';
+
+/**
+ * Wake-on-join TCP proxy (lazymc pattern, auto-sleep round 2).
+ *
+ * Sits on the public Minecraft port in front of sleeping containers:
+ *   - Status ping (server list) while sleeping: answered locally with a
+ *     "đang ngủ, vào game để đánh thức" MOTD, 0 players — the container
+ *     stays stopped and no play time is billed for pings.
+ *   - Login while sleeping: the connection is held (default up to 25s,
+ *     inside the client's connect timeout) while requestWakeOnJoin starts
+ *     the container; once the backend accepts TCP, the buffered handshake +
+ *     login bytes are replayed and the sockets are spliced. The player
+ *     joins without reconnecting.
+ *   - Already awake: handshake is parsed only to route, then spliced.
+ *   - Suspended/expired/empty-wallet/cap: requestWakeOnJoin refuses and the
+ *     player gets a login disconnect packet with the reason — the proxy
+ *     never bypasses billing guards.
+ *
+ * Routing is by the handshake server-address (hostname), resolved through
+ * an injectable resolver. The default resolver maps services.hostname to
+ * the Docker container's published host port. The proxy is opt-in via
+ * MICAHOST_WAKE_PROXY_PORT (see startWakeProxyFromEnv) because in
+ * production it belongs on the node next to Mica Agent, one public port
+ * per service or hostname-routed behind SRV records.
+ *
+ * Protocol scope: Java edition handshake/status/login framing (VarInt
+ * packets, protocol >= 1.7). Bedrock (UDP/RakNet) is out of scope.
+ */
+
+export interface WakeTarget {
+  serviceId: string;
+  productName: string;
+  backendHost: string;
+  backendPort: number;
+}
+
+export interface WakeProxyOptions {
+  port: number;
+  host?: string;
+  resolve: (address: string, port: number) => Promise<WakeTarget | null> | WakeTarget | null;
+  /** 'awake' splices immediately; anything else goes through wake(). */
+  getState: (serviceId: string) => Promise<'awake' | 'sleeping' | 'unavailable'> | 'awake' | 'sleeping' | 'unavailable';
+  wake: (serviceId: string) => Promise<{ accepted: boolean; reason: string | null }>;
+  motd?: (target: WakeTarget) => string;
+  maxPlayers?: number;
+  versionName?: string;
+  holdTimeoutMs?: number;
+  pollMs?: number;
+  handshakeTimeoutMs?: number;
+}
+
+export const WAKE_PROXY_DEFAULT_HOLD_MS = 25_000;
+
+/* ------------------------------------------------------------------ */
+/* Minecraft VarInt packet framing                                     */
+/* ------------------------------------------------------------------ */
+
+export function encodeVarInt(value: number): Buffer {
+  const bytes: number[] = [];
+  let v = value >>> 0;
+  do {
+    let byte = v & 0x7f;
+    v >>>= 7;
+    if (v) byte |= 0x80;
+    bytes.push(byte);
+  } while (v);
+  return Buffer.from(bytes);
+}
+
+/** Returns { value, bytes } or null when the buffer is incomplete. */
+export function decodeVarInt(buf: Buffer, offset = 0): { value: number; bytes: number } | null {
+  let value = 0;
+  for (let i = 0; i < 5; i++) {
+    if (offset + i >= buf.length) return null;
+    const byte = buf[offset + i];
+    value |= (byte & 0x7f) << (7 * i);
+    if (!(byte & 0x80)) return { value, bytes: i + 1 };
+  }
+  throw new Error('VarInt too long');
+}
+
+export function encodePacket(id: number, payload: Buffer = Buffer.alloc(0)): Buffer {
+  const body = Buffer.concat([encodeVarInt(id), payload]);
+  return Buffer.concat([encodeVarInt(body.length), body]);
+}
+
+export function encodeMcString(text: string): Buffer {
+  const utf8 = Buffer.from(text, 'utf8');
+  return Buffer.concat([encodeVarInt(utf8.length), utf8]);
+}
+
+export interface Handshake {
+  protocolVersion: number;
+  address: string;
+  port: number;
+  nextState: number; // 1 = status, 2 = login
+  /** Bytes of the handshake packet inside the buffer. */
+  packetBytes: number;
+}
+
+/** Parse the first packet as a handshake. Null = need more bytes. */
+export function parseHandshake(buf: Buffer): Handshake | null {
+  const len = decodeVarInt(buf, 0);
+  if (!len) return null;
+  if (len.value < 1 || len.value > 65_535) throw new Error('invalid handshake length');
+  if (buf.length < len.bytes + len.value) return null;
+  let offset = len.bytes;
+  const id = decodeVarInt(buf, offset);
+  if (!id || id.value !== 0x00) throw new Error('first packet is not a handshake');
+  offset += id.bytes;
+  const protocol = decodeVarInt(buf, offset);
+  if (!protocol) throw new Error('truncated handshake');
+  offset += protocol.bytes;
+  const addrLen = decodeVarInt(buf, offset);
+  if (!addrLen || addrLen.value < 0 || addrLen.value > 1024) throw new Error('invalid address');
+  offset += addrLen.bytes;
+  if (offset + addrLen.value + 2 > len.bytes + len.value) throw new Error('truncated handshake');
+  // Forge clients append "\0FML\0..." markers to the address; strip them.
+  const address = buf.subarray(offset, offset + addrLen.value).toString('utf8').split('\0')[0];
+  offset += addrLen.value;
+  const port = buf.readUInt16BE(offset);
+  offset += 2;
+  const nextState = decodeVarInt(buf, offset);
+  if (!nextState) throw new Error('truncated handshake');
+  return {
+    protocolVersion: protocol.value,
+    address,
+    port,
+    nextState: nextState.value,
+    packetBytes: len.bytes + len.value,
+  };
+}
+
+/** Parse one framed packet from the front of buf. Null = incomplete. */
+export function parsePacket(buf: Buffer): { id: number; payload: Buffer; packetBytes: number } | null {
+  const len = decodeVarInt(buf, 0);
+  if (!len) return null;
+  if (len.value < 1 || len.value > 2_097_151) throw new Error('invalid packet length');
+  if (buf.length < len.bytes + len.value) return null;
+  const id = decodeVarInt(buf, len.bytes);
+  if (!id) throw new Error('truncated packet');
+  return {
+    id: id.value,
+    payload: buf.subarray(len.bytes + id.bytes, len.bytes + len.value),
+    packetBytes: len.bytes + len.value,
+  };
+}
+
+export function buildStatusResponsePacket(opts: {
+  motd: string;
+  protocolVersion: number;
+  versionName?: string;
+  maxPlayers?: number;
+}): Buffer {
+  const json = JSON.stringify({
+    version: { name: opts.versionName ?? 'Micahost · tự ngủ', protocol: opts.protocolVersion },
+    players: { max: opts.maxPlayers ?? 20, online: 0, sample: [] },
+    description: { text: opts.motd },
+  });
+  return encodePacket(0x00, encodeMcString(json));
+}
+
+export function buildPongPacket(payload: Buffer): Buffer {
+  return encodePacket(0x01, payload.subarray(0, 8));
+}
+
+export function buildLoginDisconnectPacket(reason: string): Buffer {
+  return encodePacket(0x00, encodeMcString(JSON.stringify({ text: reason })));
+}
+
+/* ------------------------------------------------------------------ */
+/* Proxy server                                                        */
+/* ------------------------------------------------------------------ */
+
+function splice(client: Socket, backend: Socket, initial: Buffer) {
+  if (initial.length) backend.write(initial);
+  client.pipe(backend);
+  backend.pipe(client);
+  const destroyBoth = () => { client.destroy(); backend.destroy(); };
+  client.on('error', destroyBoth);
+  backend.on('error', destroyBoth);
+  client.on('close', () => backend.destroy());
+  backend.on('close', () => client.destroy());
+}
+
+function tryConnect(host: string, port: number, timeoutMs: number): Promise<Socket | null> {
+  return new Promise((resolve) => {
+    const socket = connect(port, host);
+    const timer = setTimeout(() => { socket.destroy(); resolve(null); }, timeoutMs);
+    socket.once('connect', () => { clearTimeout(timer); resolve(socket); });
+    socket.once('error', () => { clearTimeout(timer); resolve(null); });
+  });
+}
+
+async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOptions, 'host' | 'motd'>> & Pick<WakeProxyOptions, 'motd'>) {
+  client.setNoDelay(true);
+  let buffer = Buffer.alloc(0);
+  let handshake: Handshake | null = null;
+
+  const readHandshake = (): Promise<Handshake | null> => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), opts.handshakeTimeoutMs);
+    const onData = (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (buffer.length > 65_536) { cleanup(); resolve(null); return; }
+      try {
+        handshake = parseHandshake(buffer);
+      } catch { cleanup(); resolve(null); return; }
+      if (handshake) { cleanup(); resolve(handshake); }
+    };
+    const onClose = () => { cleanup(); resolve(null); };
+    const cleanup = () => {
+      clearTimeout(timer);
+      client.off('data', onData);
+      client.off('close', onClose);
+      client.off('error', onClose);
+    };
+    client.on('data', onData);
+    client.on('close', onClose);
+    client.on('error', onClose);
+  });
+
+  const hs = await readHandshake();
+  if (!hs || client.destroyed) { client.destroy(); return; }
+
+  let target: WakeTarget | null = null;
+  try { target = await opts.resolve(hs.address, hs.port); } catch { target = null; }
+  if (!target) { client.destroy(); return; }
+
+  const state = await Promise.resolve(opts.getState(target.serviceId)).catch(() => 'unavailable' as const);
+
+  if (hs.nextState === 1) {
+    // Status ping: awake servers answer themselves (real player count);
+    // sleeping ones are answered locally so pings never wake/bill.
+    if (state === 'awake') {
+      const backend = await tryConnect(target.backendHost, target.backendPort, 3_000);
+      if (backend) { splice(client, backend, buffer); return; }
+    }
+    const motd = opts.motd ? opts.motd(target) : sleepingMotd(target.productName);
+    let rest = buffer.subarray(hs.packetBytes);
+    const deadline = Date.now() + opts.handshakeTimeoutMs;
+    const waitPacket = (): Promise<{ id: number; payload: Buffer; packetBytes: number } | null> =>
+      new Promise((resolve) => {
+        const check = () => {
+          try {
+            const packet = parsePacket(rest);
+            if (packet) { rest = rest.subarray(packet.packetBytes); resolve(packet); return true; }
+          } catch { resolve(null); return true; }
+          return false;
+        };
+        if (check()) return;
+        const timer = setTimeout(() => { cleanup(); resolve(null); }, Math.max(0, deadline - Date.now()));
+        const onData = (chunk: Buffer) => { rest = Buffer.concat([rest, chunk]); if (check()) cleanup(); };
+        const onClose = () => { cleanup(); resolve(null); };
+        const cleanup = () => {
+          clearTimeout(timer);
+          client.off('data', onData);
+          client.off('close', onClose);
+          client.off('error', onClose);
+        };
+        client.on('data', onData);
+        client.on('close', onClose);
+        client.on('error', onClose);
+      });
+    const request = await waitPacket();
+    if (!request || request.id !== 0x00 || client.destroyed) { client.destroy(); return; }
+    client.write(buildStatusResponsePacket({
+      motd, protocolVersion: hs.protocolVersion,
+      versionName: opts.versionName, maxPlayers: opts.maxPlayers,
+    }));
+    const ping = await waitPacket();
+    if (ping && ping.id === 0x01 && !client.destroyed) client.write(buildPongPacket(ping.payload));
+    client.end();
+    return;
+  }
+
+  if (hs.nextState !== 2) { client.destroy(); return; }
+
+  // Login: hold the connection while the container wakes, buffering any
+  // further login bytes the client sends meanwhile.
+  const onHoldData = (chunk: Buffer) => { buffer = Buffer.concat([buffer, chunk]); };
+  client.on('data', onHoldData);
+
+  if (state !== 'awake') {
+    const result = await opts.wake(target.serviceId).catch(() => ({ accepted: false, reason: null }));
+    if (!result.accepted) {
+      client.off('data', onHoldData);
+      if (!client.destroyed) {
+        client.end(buildLoginDisconnectPacket(
+          result.reason ?? 'Server đang ngủ và chưa đánh thức được. Thử lại sau ít phút hoặc liên hệ chủ server.'));
+      }
+      return;
+    }
+  }
+
+  const deadline = Date.now() + opts.holdTimeoutMs;
+  let backend: Socket | null = null;
+  while (!client.destroyed && Date.now() < deadline) {
+    backend = await tryConnect(target.backendHost, target.backendPort, 2_000);
+    if (backend) break;
+    await new Promise((r) => setTimeout(r, opts.pollMs));
+  }
+  client.off('data', onHoldData);
+  if (!backend) {
+    if (!client.destroyed) {
+      client.end(buildLoginDisconnectPacket(
+        'Server đang thức dậy, chờ vài giây rồi vào lại nhé.'));
+    }
+    return;
+  }
+  splice(client, backend, buffer);
+}
+
+export function startWakeProxy(options: WakeProxyOptions): Promise<{ server: Server; port: number; close: () => Promise<void> }> {
+  const opts = {
+    maxPlayers: 20,
+    versionName: 'Micahost · tự ngủ',
+    holdTimeoutMs: WAKE_PROXY_DEFAULT_HOLD_MS,
+    pollMs: 500,
+    handshakeTimeoutMs: 10_000,
+    ...options,
+  };
+  const server = createServer((client) => {
+    void handleConnection(client, opts).catch(() => client.destroy());
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port, options.host ?? '0.0.0.0', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : options.port;
+      resolve({
+        server,
+        port,
+        close: () => new Promise<void>((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Default DB-backed resolver + env opt-in                             */
+/* ------------------------------------------------------------------ */
+
+/** Resolve a handshake hostname to a service + its container host port. */
+export async function resolveWakeTargetByHostname(address: string): Promise<WakeTarget | null> {
+  const hostname = address.trim().toLowerCase().replace(/\.$/, '');
+  if (!hostname) return null;
+  const db = database();
+  const row = db.query<{
+    id: string; product_name: string; docker_container_id: string | null;
+    infra_node_id: string | null; ip_address: string | null; nat_public_host: string | null;
+  }, [string]>(`
+    SELECT id, product_name, docker_container_id, infra_node_id, ip_address, nat_public_host
+    FROM services WHERE lower(hostname) = ? AND docker_container_id IS NOT NULL
+    LIMIT 1`).get(hostname);
+  if (!row || !row.docker_container_id || !row.infra_node_id) return null;
+  const node = getInfraNode(row.infra_node_id);
+  if (!node) return null;
+  let backendPort = 25565;
+  try {
+    const inspect = await inspectDockerContainer(node, row.docker_container_id);
+    if (inspect.hostPort) backendPort = inspect.hostPort;
+  } catch { /* container stopped: published port unknown until it starts;
+               wake() still runs and the hold loop retries the default. */ }
+  const backendHost = (row.nat_public_host || row.ip_address || '127.0.0.1').trim();
+  return { serviceId: row.id, productName: row.product_name, backendHost, backendPort };
+}
+
+let envProxy: { close: () => Promise<void> } | null = null;
+
+/**
+ * Start the proxy when MICAHOST_WAKE_PROXY_PORT is set. Off by default:
+ * production runs it on the node (public port + hostname routing), not
+ * necessarily inside the API process.
+ */
+export function startWakeProxyFromEnv(): boolean {
+  const raw = process.env.MICAHOST_WAKE_PROXY_PORT?.trim();
+  if (!raw || envProxy) return false;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return false;
+  void startWakeProxy({
+    port,
+    resolve: (address) => resolveWakeTargetByHostname(address),
+    getState: (serviceId) => {
+      const status = getSleepStatus(serviceId);
+      if (!status || !status.enabled) return 'unavailable';
+      return status.state === 'awake' || status.state === 'idle_warning' ? 'awake' : 'sleeping';
+    },
+    wake: async (serviceId) => {
+      const result = await requestWakeOnJoin(serviceId, 'proxy');
+      return { accepted: result.accepted, reason: result.reason };
+    },
+  }).then((proxy) => {
+    envProxy = proxy;
+    console.info(`sleep: wake-on-join proxy listening on :${proxy.port}`);
+  }).catch((error) => {
+    console.error('sleep: wake-on-join proxy failed to start', error);
+  });
+  return true;
+}

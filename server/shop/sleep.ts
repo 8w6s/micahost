@@ -10,6 +10,7 @@ import {
   type DockerContainerStatus,
 } from '../docker';
 import { getInfraNode, isLegacyDemoProduct, isValidServiceId, type InfraNode } from '../shop';
+import { discordWakeWebhookUrl, sendDiscordWakeWebhook, wakeLinkPath, type DiscordWakeInfo } from './wake-link';
 
 /**
  * Auto-sleep + pay-by-play-hours (unique-roadmap #2).
@@ -48,6 +49,26 @@ import { getInfraNode, isLegacyDemoProduct, isValidServiceId, type InfraNode } f
  *      traffic never overrides a known zero-player count).
  * CPU is deliberately not an idle signal: an empty Minecraft server still
  * burns CPU on chunk ticking.
+ *
+ * Round 2 — distinct pay-by-play plan type. A service is either:
+ *   - 'monthly': classic monthly fee; enabling auto-sleep adds play-hour
+ *     charges on top (double-billing warning in the panel, conversion offer).
+ *   - 'pay_by_play': NO monthly fee and no renewal invoices. The owner pays
+ *     play time while awake plus a disk-only fee for each day asleep
+ *     (derived as 10% of the monthly reference price per month, min
+ *     1.000 VND, unless the product/admin overrides it). Converting a
+ *     monthly service credits the unused remainder of the paid period to
+ *     the wallet pro-rata by day and cancels unpaid renewal invoices, so
+ *     the same time is never billed twice. Pay-by-play services do not
+ *     expire on the monthly clock (wallet + disk fee govern); suspension
+ *     still blocks waking and stops disk accrual.
+ * Products can be flagged pay-by-play in provision_config
+ * (billingType/diskFeeMonthlyVnd/hourlyPriceVnd/meteringMinutes); enabling
+ * auto-sleep on such a product converts automatically with the same credit.
+ *
+ * Metering unit is per-service: 15-minute blocks (default) or 1-minute
+ * units where integer VND allows (unit price = ceil(hourly/60), disclosed
+ * in the panel; minimum charge per wake stays 15 minutes' worth).
  */
 
 export const SLEEP_DEFAULT_IDLE_MINUTES = 15;
@@ -58,8 +79,13 @@ export const SLEEP_BLOCK_MINUTES = 15;
 export const SLEEP_WAKE_COOLDOWN_MS = 30_000;
 export const SLEEP_MAX_CATCHUP_BLOCKS = 96; // 24h of blocks per tick
 export const SLEEP_NET_ACTIVITY_BYTES = 64 * 1024;
+export const SLEEP_METERING_OPTIONS = [15, 1] as const;
+export const SLEEP_MIN_SESSION_MINUTES = 15; // minimum charge per wake
+export const SLEEP_DISK_GRACE_MS = 60 * 60_000; // partial sleep day <= 1h is free
 const CLAIM_STALE_MS = 5 * 60_000;
-const BLOCK_MS = SLEEP_BLOCK_MINUTES * 60_000;
+const DAY_MS = 86_400_000;
+
+export type SleepBillingType = 'monthly' | 'pay_by_play';
 
 export type SleepState = 'awake' | 'idle_warning' | 'stopping' | 'sleeping' | 'waking';
 
@@ -70,6 +96,8 @@ export interface SleepDeps {
   queryPlayers: (host: string, port: number) => Promise<number | null>;
   sendCommand: (node: InfraNode, containerId: string, command: string) => Promise<void>;
   notify: (accountId: number, subject: string, body: string, path: string) => void;
+  /** Discord webhook hook fired on wake-on-join (env-configured, no-op unset). */
+  discordWake?: (info: DiscordWakeInfo) => void;
 }
 
 const defaultDeps: SleepDeps = {
@@ -79,6 +107,7 @@ const defaultDeps: SleepDeps = {
   queryPlayers: probeMinecraftPlayers,
   sendCommand: sendDockerConsoleCommand,
   notify: (accountId, subject, body, path) => { void emailCustomer(accountId, subject, body, path); },
+  discordWake: (info) => { void sendDiscordWakeWebhook(info); },
 };
 
 /* ------------------------------------------------------------------ */
@@ -91,19 +120,64 @@ export function deriveHourlyPriceVnd(monthlyPriceVnd: number): number {
 }
 
 export function blockPriceVnd(hourlyPriceVnd: number): number {
-  return Math.max(1, Math.ceil(hourlyPriceVnd / (60 / SLEEP_BLOCK_MINUTES)));
+  return unitPriceVnd(hourlyPriceVnd, SLEEP_BLOCK_MINUTES);
 }
 
-/** Blocks fully elapsed while awake (charged by the tick). */
-export function completedBlocks(awakeSince: number, now: number): number {
+/** Integer-VND price of one metering unit. Per-minute units round up
+ *  (100 VND/hour -> 2 VND/minute = 120 VND/hour effective); the panel
+ *  discloses the effective rate so there is no hidden markup. */
+export function unitPriceVnd(hourlyPriceVnd: number, unitMinutes: number): number {
+  const unit = unitMinutes === 1 ? 1 : SLEEP_BLOCK_MINUTES;
+  return Math.max(1, Math.ceil((hourlyPriceVnd * unit) / 60));
+}
+
+/** Minimum units charged per wake (15 minutes' worth, anti toggle-abuse). */
+export function minSessionUnits(unitMinutes: number): number {
+  return Math.ceil(SLEEP_MIN_SESSION_MINUTES / (unitMinutes === 1 ? 1 : SLEEP_BLOCK_MINUTES));
+}
+
+/** Units fully elapsed while awake (charged by the tick). */
+export function completedBlocks(awakeSince: number, now: number, unitMinutes: number = SLEEP_BLOCK_MINUTES): number {
   if (now <= awakeSince) return 0;
-  return Math.floor((now - awakeSince) / BLOCK_MS);
+  return Math.floor((now - awakeSince) / ((unitMinutes === 1 ? 1 : SLEEP_BLOCK_MINUTES) * 60_000));
 }
 
-/** Blocks owed when a session ends: started blocks, minimum one. */
-export function finalBlocks(awakeSince: number, end: number): number {
-  if (end <= awakeSince) return 1;
-  return Math.max(1, Math.ceil((end - awakeSince) / BLOCK_MS));
+/** Units owed when a session ends: started units, minimum 15 minutes. */
+export function finalBlocks(awakeSince: number, end: number, unitMinutes: number = SLEEP_BLOCK_MINUTES): number {
+  const unit = unitMinutes === 1 ? 1 : SLEEP_BLOCK_MINUTES;
+  if (end <= awakeSince) return minSessionUnits(unit);
+  return Math.max(minSessionUnits(unit), Math.ceil((end - awakeSince) / (unit * 60_000)));
+}
+
+/** Disk-only fee while asleep, per month: 10% of the monthly reference
+ *  price rounded up to the nearest 1.000 VND, minimum 1.000 VND. */
+export function deriveDiskFeeMonthlyVnd(monthlyPriceVnd: number): number {
+  if (!Number.isFinite(monthlyPriceVnd) || monthlyPriceVnd <= 0) return 1000;
+  return Math.max(1000, Math.ceil((monthlyPriceVnd * 0.1) / 1000) * 1000);
+}
+
+export function diskDailyVnd(diskFeeMonthlyVnd: number): number {
+  return Math.max(1, Math.ceil(diskFeeMonthlyVnd / 30));
+}
+
+/** Disk days owed for a sleep stretch. Completed days accrue during the
+ *  stretch; on wake (final) a partial day longer than the 1-hour grace
+ *  counts as one more started day. Short naps are free. */
+export function diskDaysDue(sleepSince: number, end: number, final: boolean): number {
+  if (end <= sleepSince) return 0;
+  const elapsed = end - sleepSince;
+  const full = Math.floor(elapsed / DAY_MS);
+  if (final && elapsed - full * DAY_MS > SLEEP_DISK_GRACE_MS) return full + 1;
+  return full;
+}
+
+/** Wallet credit for the unused remainder of a prepaid monthly period when
+ *  converting to pay-by-play: pro-rata by day over a 30-day month, floored
+ *  to integer VND, capped at 12 months of fees. */
+export function conversionCreditVnd(monthlyPriceVnd: number, expiresAt: number, now: number): number {
+  if (!Number.isFinite(monthlyPriceVnd) || monthlyPriceVnd <= 0 || expiresAt <= now) return 0;
+  const credit = Math.floor((monthlyPriceVnd * (expiresAt - now)) / (30 * DAY_MS));
+  return Math.min(credit, monthlyPriceVnd * 12);
 }
 
 export function warningWindowMs(idleMinutes: number): number {
@@ -215,6 +289,11 @@ interface SleepRow {
   idle_minutes: number;
   hourly_price_vnd: number | null;
   spending_cap_vnd: number | null;
+  billing_type: SleepBillingType;
+  disk_fee_monthly_vnd: number | null;
+  metering_minutes: number;
+  disk_charged_days: number;
+  converted_at: number | null;
   state: SleepState;
   last_activity_at: number | null;
   awake_since_at: number | null;
@@ -244,6 +323,8 @@ interface ServiceCtx extends SleepRow {
   ip_address: string | null;
   nat_public_host: string | null;
   balance: number;
+  order_id: string;
+  provision_config: string | null;
 }
 
 let schemaReady = false;
@@ -256,6 +337,11 @@ export function ensureSleepSchema(db: ReturnType<typeof database>) {
       idle_minutes INTEGER NOT NULL DEFAULT ${SLEEP_DEFAULT_IDLE_MINUTES},
       hourly_price_vnd INTEGER,
       spending_cap_vnd INTEGER,
+      billing_type TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_type IN ('monthly', 'pay_by_play')),
+      disk_fee_monthly_vnd INTEGER,
+      metering_minutes INTEGER NOT NULL DEFAULT ${SLEEP_BLOCK_MINUTES} CHECK (metering_minutes IN (1, 15)),
+      disk_charged_days INTEGER NOT NULL DEFAULT 0,
+      converted_at INTEGER,
       state TEXT NOT NULL DEFAULT 'awake' CHECK (state IN ('awake', 'idle_warning', 'stopping', 'sleeping', 'waking')),
       last_activity_at INTEGER,
       awake_since_at INTEGER,
@@ -277,6 +363,7 @@ export function ensureSleepSchema(db: ReturnType<typeof database>) {
       period_start INTEGER NOT NULL,
       period_end INTEGER NOT NULL,
       awake_seconds INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'play' CHECK (kind IN ('play', 'disk')),
       amount_vnd INTEGER NOT NULL CHECK (amount_vnd >= 0),
       idempotency_key TEXT NOT NULL UNIQUE,
       wallet_tx_id TEXT,
@@ -286,8 +373,18 @@ export function ensureSleepSchema(db: ReturnType<typeof database>) {
     CREATE INDEX IF NOT EXISTS service_usage_ledger_service ON service_usage_ledger(service_id, created_at DESC);
   `);
   const cols = db.query<{ name: string }, []>('PRAGMA table_info(service_sleep_settings)').all();
-  if (!cols.some((c) => c.name === 'spending_cap_vnd')) {
-    db.run('ALTER TABLE service_sleep_settings ADD COLUMN spending_cap_vnd INTEGER');
+  const addCol = (name: string, ddl: string) => {
+    if (!cols.some((c) => c.name === name)) db.run(`ALTER TABLE service_sleep_settings ADD COLUMN ${ddl}`);
+  };
+  addCol('spending_cap_vnd', 'spending_cap_vnd INTEGER');
+  addCol('billing_type', "billing_type TEXT NOT NULL DEFAULT 'monthly'");
+  addCol('disk_fee_monthly_vnd', 'disk_fee_monthly_vnd INTEGER');
+  addCol('metering_minutes', `metering_minutes INTEGER NOT NULL DEFAULT ${SLEEP_BLOCK_MINUTES}`);
+  addCol('disk_charged_days', 'disk_charged_days INTEGER NOT NULL DEFAULT 0');
+  addCol('converted_at', 'converted_at INTEGER');
+  const ledgerCols = db.query<{ name: string }, []>('PRAGMA table_info(service_usage_ledger)').all();
+  if (!ledgerCols.some((c) => c.name === 'kind')) {
+    db.run("ALTER TABLE service_usage_ledger ADD COLUMN kind TEXT NOT NULL DEFAULT 'play'");
   }
   schemaReady = true;
 }
@@ -295,11 +392,59 @@ export function ensureSleepSchema(db: ReturnType<typeof database>) {
 const CTX_SELECT = `
   SELECT ss.*, s.account_id, s.status, s.expires_at, s.panel_type, s.product_name,
     s.docker_container_id, s.infra_node_id, s.hostname, s.ip_address, s.nat_public_host,
-    o.product_id, o.monthly_price, COALESCE(a.balance, 0) AS balance
+    o.id AS order_id, o.product_id, o.monthly_price, COALESCE(a.balance, 0) AS balance,
+    cp.provision_config
   FROM service_sleep_settings ss
   JOIN services s ON s.id = ss.service_id
   JOIN orders o ON o.id = s.order_id
-  JOIN accounts a ON a.id = s.account_id`;
+  JOIN accounts a ON a.id = s.account_id
+  LEFT JOIN catalog_products cp ON cp.id = o.product_id`;
+
+interface ProductBilling {
+  billingType: SleepBillingType;
+  diskFeeMonthlyVnd: number | null;
+  hourlyPriceVnd: number | null;
+  meteringMinutes: number | null;
+}
+
+/** Pay-by-play flags an admin set on the product (provision_config JSON).
+ *  Parsed defensively here; shop.ts sanitizes on save. */
+export function parseProductBilling(provisionConfig: string | null | undefined): ProductBilling {
+  const out: ProductBilling = { billingType: 'monthly', diskFeeMonthlyVnd: null, hourlyPriceVnd: null, meteringMinutes: null };
+  if (!provisionConfig) return out;
+  try {
+    const raw = JSON.parse(provisionConfig) as Record<string, unknown>;
+    if (raw.billingType === 'pay_by_play') out.billingType = 'pay_by_play';
+    const pos = (v: unknown) => {
+      const n = Number(v);
+      return Number.isSafeInteger(n) && n > 0 && n <= 100_000_000 ? n : null;
+    };
+    out.diskFeeMonthlyVnd = pos(raw.diskFeeMonthlyVnd);
+    out.hourlyPriceVnd = pos(raw.hourlyPriceVnd);
+    if (raw.meteringMinutes === 1 || raw.meteringMinutes === 15) out.meteringMinutes = raw.meteringMinutes;
+  } catch { /* malformed config = monthly defaults */ }
+  return out;
+}
+
+function productBilling(ctx: ServiceCtx): ProductBilling {
+  return parseProductBilling(ctx.provision_config);
+}
+
+/** Effective billing: converted service OR product flagged pay-by-play. */
+function billingType(ctx: ServiceCtx): SleepBillingType {
+  return ctx.billing_type === 'pay_by_play' || productBilling(ctx).billingType === 'pay_by_play'
+    ? 'pay_by_play' : 'monthly';
+}
+
+function diskFeeMonthly(ctx: ServiceCtx): number {
+  return ctx.disk_fee_monthly_vnd && ctx.disk_fee_monthly_vnd > 0
+    ? ctx.disk_fee_monthly_vnd
+    : productBilling(ctx).diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.monthly_price);
+}
+
+function meteringMinutes(ctx: ServiceCtx): number {
+  return ctx.metering_minutes === 1 ? 1 : SLEEP_BLOCK_MINUTES;
+}
 
 function getCtx(db: ReturnType<typeof database>, serviceId: string): ServiceCtx | null {
   ensureSleepSchema(db);
@@ -312,9 +457,8 @@ function ensureRow(db: ReturnType<typeof database>, serviceId: string, now: numb
 }
 
 function hourlyPrice(ctx: ServiceCtx): number {
-  return ctx.hourly_price_vnd && ctx.hourly_price_vnd > 0
-    ? ctx.hourly_price_vnd
-    : deriveHourlyPriceVnd(ctx.monthly_price);
+  if (ctx.hourly_price_vnd && ctx.hourly_price_vnd > 0) return ctx.hourly_price_vnd;
+  return productBilling(ctx).hourlyPriceVnd ?? deriveHourlyPriceVnd(ctx.monthly_price);
 }
 
 /** Rolling-30-day spending cap. NULL setting = default cap at the monthly
@@ -330,13 +474,16 @@ export function effectiveSpendingCapVnd(ctx: { spending_cap_vnd: number | null; 
 
 function usage30dCost(db: ReturnType<typeof database>, serviceId: string, now: number): number {
   return db.query<{ total: number }, [string, number]>(
-    'SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM service_usage_ledger WHERE service_id = ? AND created_at >= ?',
+    "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM service_usage_ledger WHERE service_id = ? AND kind = 'play' AND created_at >= ?",
   ).get(serviceId, now - 30 * 86_400_000)?.total ?? 0;
 }
 
 function isOperable(ctx: ServiceCtx, now: number): boolean {
-  return ctx.status === 'active' && ctx.expires_at > now
-    && !isLegacyDemoProduct(ctx.product_id, ctx.product_name);
+  if (ctx.status !== 'active' || isLegacyDemoProduct(ctx.product_id, ctx.product_name)) return false;
+  // Pay-by-play has no monthly clock: wallet balance + disk fee govern.
+  // Suspended/terminated still never operate (status check above).
+  if (billingType(ctx) === 'pay_by_play') return true;
+  return ctx.expires_at > now;
 }
 
 function recordSleepEvent(db: ReturnType<typeof database>, ctx: ServiceCtx, note: string, now: number) {
@@ -363,7 +510,9 @@ interface ChargeResult { chargedBlocks: number; amountVnd: number; forgivenBlock
 function chargeUpTo(
   db: ReturnType<typeof database>, ctx: ServiceCtx, targetBlocks: number, sessionEnd: number, now: number, note: string,
 ): ChargeResult {
-  const price = blockPriceVnd(hourlyPrice(ctx));
+  const unit = meteringMinutes(ctx);
+  const unitMs = unit * 60_000;
+  const price = unitPriceVnd(hourlyPrice(ctx), unit);
   const awakeSince = ctx.awake_since_at ?? now;
   let balance = db.query<{ balance: number }, [number]>(
     'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
@@ -374,43 +523,40 @@ function chargeUpTo(
   let capForgiven = 0;
   const cap = effectiveSpendingCapVnd(ctx);
   let capUsed = cap > 0 ? usage30dCost(db, ctx.service_id, now) : 0;
+  // One aggregated wallet transaction per charge batch (per-minute metering
+  // would otherwise spam the wallet history); the per-unit detail lives in
+  // service_usage_ledger, each row pointing at this transaction.
+  const walletTxId = randomUUID();
   for (let i = ctx.charged_blocks; i < targetBlocks; i++) {
-    const periodStart = awakeSince + i * BLOCK_MS;
-    const periodEnd = Math.min(periodStart + BLOCK_MS, Math.max(sessionEnd, periodStart + 1));
+    const periodStart = awakeSince + i * unitMs;
+    const periodEnd = Math.min(periodStart + unitMs, Math.max(sessionEnd, periodStart + 1));
     const capBlocked = cap > 0 && capUsed + price > cap;
     const affordable = balance >= price && !capBlocked;
     const blockAmount = affordable ? price : 0;
-    let walletTxId: string | null = null;
-    if (affordable) {
-      const debited = db.query(
-        'UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?',
-      ).run(price, ctx.account_id, price);
-      if (debited.changes !== 1) throw new Error('sleep charge debit failed');
-      balance -= price;
-      walletTxId = randomUUID();
-      db.query(`INSERT INTO wallet_transactions
-        (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
-        VALUES (?, ?, 'payment', ?, ?, 'sleep_usage', ?, ?, ?)`)
-        .run(walletTxId, ctx.account_id, -price, balance, ctx.service_id,
-          `Giờ chơi ${ctx.product_name}: block 15 phút (${fmtVnd(price)})`, now);
-    }
     const inserted = db.query(`INSERT OR IGNORE INTO service_usage_ledger
-      (id, service_id, account_id, period_start, period_end, awake_seconds, amount_vnd, idempotency_key, wallet_tx_id, note, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (id, service_id, account_id, period_start, period_end, awake_seconds, kind, amount_vnd, idempotency_key, wallet_tx_id, note, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'play', ?, ?, ?, ?, ?)`)
       .run(randomUUID(), ctx.service_id, ctx.account_id, periodStart, periodEnd,
         Math.max(0, Math.round((periodEnd - periodStart) / 1000)), blockAmount,
-        `sleep:${ctx.service_id}:${awakeSince}:${i}`, walletTxId,
+        `sleep:${ctx.service_id}:${awakeSince}:${unit}:${i}`, affordable ? walletTxId : null,
         affordable ? note : capBlocked ? `${note} · miễn phí do chạm trần chi tiêu 30 ngày` : `${note} · miễn phí do ví không đủ số dư`, now);
     if (inserted.changes === 1) {
-      if (affordable) { charged++; amount += price; capUsed += price; }
+      if (affordable) { charged++; amount += price; capUsed += price; balance -= price; }
       else { forgiven++; if (capBlocked) capForgiven++; }
-    } else if (affordable) {
-      // Ledger row already existed (should not happen: cursor + debit commit
-      // together). Refund the debit we just made to stay idempotent.
-      db.query('UPDATE accounts SET balance = COALESCE(balance, 0) + ? WHERE id = ?').run(price, ctx.account_id);
-      db.query('DELETE FROM wallet_transactions WHERE id = ?').run(walletTxId);
-      balance += price;
     }
+    // Ledger row already existed (should not happen: cursor commits with the
+    // debit): skip charging it again to stay idempotent.
+  }
+  if (amount > 0) {
+    const debited = db.query(
+      'UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?',
+    ).run(amount, ctx.account_id, amount);
+    if (debited.changes !== 1) throw new Error('sleep charge debit failed');
+    db.query(`INSERT INTO wallet_transactions
+      (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+      VALUES (?, ?, 'payment', ?, ?, 'sleep_usage', ?, ?, ?)`)
+      .run(walletTxId, ctx.account_id, -amount, balance, ctx.service_id,
+        `Giờ chơi ${ctx.product_name}: ${charged} × ${unit} phút (${fmtVnd(price)}/${unit} phút)`, now);
   }
   if (targetBlocks > ctx.charged_blocks) {
     db.query('UPDATE service_sleep_settings SET charged_blocks = ?, updated_at = ? WHERE service_id = ?')
@@ -421,16 +567,18 @@ function chargeUpTo(
   return { chargedBlocks: charged, amountVnd: amount, forgivenBlocks: forgiven, capForgivenBlocks: capForgiven, balanceAfter: balance };
 }
 
-/** Charge completed blocks while awake. Returns low-balance flag. */
+/** Charge completed units while awake. Returns low-balance flag. */
 function meterAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, now: number): { lowBalance: boolean; result: ChargeResult | null } {
   if (!ctx.awake_since_at) return { lowBalance: false, result: null };
-  const due = completedBlocks(ctx.awake_since_at, now);
-  const price = blockPriceVnd(hourlyPrice(ctx));
+  const unit = meteringMinutes(ctx);
+  const due = completedBlocks(ctx.awake_since_at, now, unit);
+  const price = unitPriceVnd(hourlyPrice(ctx), unit);
   if (due <= ctx.charged_blocks) {
     return { lowBalance: ctx.balance < price && due >= 1, result: null };
   }
-  const cappedTarget = Math.min(due, ctx.charged_blocks + SLEEP_MAX_CATCHUP_BLOCKS);
-  const run = db.transaction(() => chargeUpTo(db, ctx, cappedTarget, now, now, 'Giờ chơi (block hoàn thành)'));
+  const catchupUnits = SLEEP_MAX_CATCHUP_BLOCKS * (SLEEP_BLOCK_MINUTES / unit);
+  const cappedTarget = Math.min(due, ctx.charged_blocks + catchupUnits);
+  const run = db.transaction(() => chargeUpTo(db, ctx, cappedTarget, now, now, `Giờ chơi (${unit} phút hoàn thành)`));
   const result = run.immediate();
   if (cappedTarget < due) {
     // Forgive the backlog beyond the catch-up cap: advance the cursor so
@@ -438,7 +586,7 @@ function meterAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numbe
     db.query('UPDATE service_sleep_settings SET charged_blocks = ?, updated_at = ? WHERE service_id = ?')
       .run(due, now, ctx.service_id);
     ctx.charged_blocks = due;
-    recordSleepEvent(db, ctx, `Giờ chơi: bỏ qua ${due - cappedTarget} block truy thu vượt giới hạn sau thời gian hệ thống gián đoạn`, now);
+    recordSleepEvent(db, ctx, `Giờ chơi: bỏ qua ${due - cappedTarget} đơn vị truy thu vượt giới hạn sau thời gian hệ thống gián đoạn`, now);
   }
   return { lowBalance: result.forgivenBlocks > 0 || result.balanceAfter < price, result };
 }
@@ -446,25 +594,94 @@ function meterAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numbe
 /** Final charge for a session ending at `end` (sleep/stop/disable/expire). */
 function finalizeSession(db: ReturnType<typeof database>, ctx: ServiceCtx, end: number, now: number, note: string): ChargeResult | null {
   if (!ctx.awake_since_at) return null;
-  const target = finalBlocks(ctx.awake_since_at, end);
+  const target = finalBlocks(ctx.awake_since_at, end, meteringMinutes(ctx));
   if (target <= ctx.charged_blocks) return null;
   const run = db.transaction(() => chargeUpTo(db, ctx, target, end, now, note));
   return run.immediate();
 }
 
+/**
+ * Disk-only fee while asleep (pay-by-play only). Completed days accrue from
+ * the tick; the final partial day is settled on wake (1-hour grace). Each
+ * day is an itemized ledger row (kind='disk'); unaffordable days are
+ * forgiven like play blocks so the wallet never goes negative — the server
+ * simply cannot wake until topped up, and data is never deleted here.
+ * Suspended/terminated services do not accrue disk fees.
+ */
+function chargeDiskDays(
+  db: ReturnType<typeof database>, ctx: ServiceCtx, end: number, now: number, final: boolean,
+): { chargedDays: number; amountVnd: number; forgivenDays: number } {
+  const none = { chargedDays: 0, amountVnd: 0, forgivenDays: 0 };
+  if (billingType(ctx) !== 'pay_by_play' || ctx.status !== 'active' || !ctx.last_sleep_at) return none;
+  const sleepSince = ctx.last_sleep_at;
+  const due = Math.min(diskDaysDue(sleepSince, end, final), ctx.disk_charged_days + 62); // catch-up cap ~2 months
+  if (due <= ctx.disk_charged_days) return none;
+  const daily = diskDailyVnd(diskFeeMonthly(ctx));
+  const run = db.transaction(() => {
+    let balance = db.query<{ balance: number }, [number]>(
+      'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+    ).get(ctx.account_id)?.balance ?? 0;
+    let chargedDays = 0;
+    let amountVnd = 0;
+    let forgivenDays = 0;
+    const walletTxId = randomUUID();
+    for (let i = ctx.disk_charged_days; i < due; i++) {
+      const periodStart = sleepSince + i * DAY_MS;
+      const periodEnd = Math.min(periodStart + DAY_MS, Math.max(end, periodStart + 1));
+      const affordable = balance >= daily;
+      const inserted = db.query(`INSERT OR IGNORE INTO service_usage_ledger
+        (id, service_id, account_id, period_start, period_end, awake_seconds, kind, amount_vnd, idempotency_key, wallet_tx_id, note, created_at)
+        VALUES (?, ?, ?, ?, ?, 0, 'disk', ?, ?, ?, ?, ?)`)
+        .run(randomUUID(), ctx.service_id, ctx.account_id, periodStart, periodEnd,
+          affordable ? daily : 0, `disk:${ctx.service_id}:${sleepSince}:${i}`,
+          affordable ? walletTxId : null,
+          affordable
+            ? `Phí đĩa khi ngủ ${ctx.product_name} (${fmtVnd(daily)}/ngày)`
+            : `Phí đĩa khi ngủ ${ctx.product_name} · miễn phí do ví không đủ số dư`,
+          now);
+      if (inserted.changes === 1) {
+        if (affordable) { chargedDays++; amountVnd += daily; balance -= daily; }
+        else forgivenDays++;
+      }
+    }
+    if (amountVnd > 0) {
+      const debited = db.query(
+        'UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?',
+      ).run(amountVnd, ctx.account_id, amountVnd);
+      if (debited.changes !== 1) throw new Error('disk charge debit failed');
+      db.query(`INSERT INTO wallet_transactions
+        (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+        VALUES (?, ?, 'payment', ?, ?, 'sleep_disk', ?, ?, ?)`)
+        .run(walletTxId, ctx.account_id, -amountVnd, balance, ctx.service_id,
+          `Phí đĩa khi ngủ ${ctx.product_name}: ${chargedDays} ngày × ${fmtVnd(daily)}`, now);
+    }
+    db.query('UPDATE service_sleep_settings SET disk_charged_days = ?, updated_at = ? WHERE service_id = ?')
+      .run(due, now, ctx.service_id);
+    ctx.disk_charged_days = due;
+    ctx.balance = balance;
+    return { chargedDays, amountVnd, forgivenDays };
+  });
+  return run.immediate();
+}
+
 function markSleeping(db: ReturnType<typeof database>, ctx: ServiceCtx, now: number, reason: string) {
   db.query(`UPDATE service_sleep_settings SET state = 'sleeping', awake_since_at = NULL, charged_blocks = 0,
+    disk_charged_days = 0,
     last_players = NULL, last_net_bytes = NULL, warning_sent_at = NULL, low_balance_warned_at = NULL,
     last_sleep_at = ?, sleep_reason = ?, updated_at = ? WHERE service_id = ?`)
     .run(now, reason, now, ctx.service_id);
   ctx.state = 'sleeping';
   ctx.awake_since_at = null;
   ctx.charged_blocks = 0;
+  ctx.disk_charged_days = 0;
   ctx.last_sleep_at = now;
   ctx.sleep_reason = reason;
 }
 
 function markAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, awakeSince: number, now: number) {
+  // Settle the disk fee for the sleep stretch that just ended (no-op for
+  // monthly services / short naps inside the grace hour).
+  if (ctx.state === 'sleeping' && ctx.last_sleep_at) chargeDiskDays(db, ctx, now, now, true);
   db.query(`UPDATE service_sleep_settings SET state = 'awake', awake_since_at = ?, charged_blocks = 0,
     last_activity_at = ?, last_players = NULL, last_net_bytes = NULL, warning_sent_at = NULL,
     low_balance_warned_at = NULL, last_wake_at = ?, sleep_reason = NULL, updated_at = ? WHERE service_id = ?`)
@@ -507,6 +724,23 @@ export interface SleepStatusView {
   sleepReason: string | null;
   serviceStatus: string;
   expiresAt: number;
+  /* Round 2: pay-by-play plan type, disk fee, metering unit, wake link. */
+  billingType: SleepBillingType;
+  productBillingType: SleepBillingType;
+  monthlyPriceVnd: number;
+  /** Monthly service with auto-sleep on: play charges stack on the monthly fee. */
+  doubleBillingWarning: boolean;
+  /** Wallet credit if the owner converts to pay-by-play right now. */
+  conversionCreditVnd: number;
+  diskFeeMonthlyVnd: number;
+  diskDailyVnd: number;
+  disk30dCostVnd: number;
+  sleepingSinceAt: number | null;
+  meteringMinutes: number;
+  unitPriceVnd: number;
+  minSessionCostVnd: number;
+  wakeLinkPath: string | null;
+  discordWebhookConfigured: boolean;
 }
 
 function loadServiceBasics(db: ReturnType<typeof database>, serviceId: string) {
@@ -528,26 +762,30 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
   ensureRow(db, serviceId, now);
   const ctx = getCtx(db, serviceId)!;
   const hourly = hourlyPrice(ctx);
-  const price = blockPriceVnd(hourly);
+  const unit = meteringMinutes(ctx);
+  const price = unitPriceVnd(hourly, unit);
+  const minSessionCost = minSessionUnits(unit) * price;
+  const billing = billingType(ctx);
   const supported = Boolean(ctx.docker_container_id && ctx.infra_node_id)
     && !isLegacyDemoProduct(ctx.product_id, ctx.product_name);
-  const usageRow = db.query<{ sec30: number; cost30: number; total: number }, [number, number, string]>(`
-    SELECT COALESCE(SUM(CASE WHEN created_at >= ? THEN awake_seconds ELSE 0 END), 0) AS sec30,
-      COALESCE(SUM(CASE WHEN created_at >= ? THEN amount_vnd ELSE 0 END), 0) AS cost30,
+  const usageRow = db.query<{ sec30: number; cost30: number; disk30: number; total: number }, [number, number, number, string]>(`
+    SELECT COALESCE(SUM(CASE WHEN created_at >= ? AND kind = 'play' THEN awake_seconds ELSE 0 END), 0) AS sec30,
+      COALESCE(SUM(CASE WHEN created_at >= ? AND kind = 'play' THEN amount_vnd ELSE 0 END), 0) AS cost30,
+      COALESCE(SUM(CASE WHEN created_at >= ? AND kind = 'disk' THEN amount_vnd ELSE 0 END), 0) AS disk30,
       COALESCE(SUM(amount_vnd), 0) AS total
-    FROM service_usage_ledger WHERE service_id = ?`).get(now - 30 * 86_400_000, now - 30 * 86_400_000, serviceId);
+    FROM service_usage_ledger WHERE service_id = ?`).get(now - 30 * 86_400_000, now - 30 * 86_400_000, now - 30 * 86_400_000, serviceId);
   const awake = (ctx.state === 'awake' || ctx.state === 'idle_warning') && ctx.awake_since_at;
   const sessionSeconds = awake ? Math.max(0, Math.floor((now - ctx.awake_since_at!) / 1000)) : 0;
-  const sessionBlocks = awake ? finalBlocks(ctx.awake_since_at!, now) : 0;
+  const sessionBlocks = awake ? finalBlocks(ctx.awake_since_at!, now, unit) : 0;
   const sleepAt = ctx.enabled && awake && ctx.last_activity_at
     ? ctx.last_activity_at + ctx.idle_minutes * 60_000 : null;
   let wakeBlockedReason: string | null = null;
   if (!supported) wakeBlockedReason = 'Server chưa gắn Docker core nên chưa dùng được tự ngủ.';
   else if (!ctx.enabled) wakeBlockedReason = 'Chưa bật chế độ tự ngủ / trả theo giờ chơi.';
   else if (ctx.status !== 'active') wakeBlockedReason = 'Dịch vụ đang tạm ngưng hoặc đã chấm dứt nên không thể đánh thức.';
-  else if (ctx.expires_at <= now) wakeBlockedReason = 'Dịch vụ đã hết hạn, cần gia hạn trước khi đánh thức.';
-  else if (ctx.balance < price) wakeBlockedReason = `Ví cần tối thiểu ${fmtVnd(price)} (1 block 15 phút) để đánh thức.`;
-  else if (effectiveSpendingCapVnd(ctx) > 0 && (usageRow?.cost30 ?? 0) + price > effectiveSpendingCapVnd(ctx)) {
+  else if (billing === 'monthly' && ctx.expires_at <= now) wakeBlockedReason = 'Dịch vụ đã hết hạn, cần gia hạn (hoặc chuyển sang trả theo giờ chơi) trước khi đánh thức.';
+  else if (ctx.balance < minSessionCost) wakeBlockedReason = `Ví cần tối thiểu ${fmtVnd(minSessionCost)} (15 phút chơi) để đánh thức.`;
+  else if (effectiveSpendingCapVnd(ctx) > 0 && (usageRow?.cost30 ?? 0) + minSessionCost > effectiveSpendingCapVnd(ctx)) {
     wakeBlockedReason = `Đã chạm trần chi tiêu giờ chơi 30 ngày (${fmtVnd(effectiveSpendingCapVnd(ctx))}). Nâng trần trong cài đặt tự ngủ để chơi tiếp.`;
   }
   else if (ctx.state !== 'sleeping') wakeBlockedReason = 'Server đang thức.';
@@ -557,7 +795,7 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
     state: ctx.state,
     idleMinutes: ctx.idle_minutes,
     hourlyPriceVnd: hourly,
-    blockMinutes: SLEEP_BLOCK_MINUTES,
+    blockMinutes: unit,
     blockPriceVnd: price,
     balanceVnd: ctx.balance,
     players: ctx.last_players,
@@ -579,13 +817,105 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
     sleepReason: ctx.sleep_reason,
     serviceStatus: ctx.status,
     expiresAt: ctx.expires_at,
+    billingType: billing,
+    productBillingType: productBilling(ctx).billingType,
+    monthlyPriceVnd: ctx.monthly_price,
+    doubleBillingWarning: billing === 'monthly' && ctx.enabled === 1,
+    conversionCreditVnd: billing === 'monthly'
+      ? conversionCreditVnd(ctx.monthly_price, ctx.expires_at, now) : 0,
+    diskFeeMonthlyVnd: diskFeeMonthly(ctx),
+    diskDailyVnd: diskDailyVnd(diskFeeMonthly(ctx)),
+    disk30dCostVnd: usageRow?.disk30 ?? 0,
+    sleepingSinceAt: ctx.state === 'sleeping' ? ctx.last_sleep_at : null,
+    meteringMinutes: unit,
+    unitPriceVnd: price,
+    minSessionCostVnd: minSessionCost,
+    wakeLinkPath: ctx.enabled === 1 ? wakeLinkPath(serviceId) : null,
+    discordWebhookConfigured: discordWakeWebhookUrl() !== null,
   };
+}
+
+/**
+ * Convert a monthly service to the pay-by-play plan type (round 2).
+ * Credits the unused prepaid remainder to the wallet, cancels unpaid
+ * renewal invoices, and flips billing_type so the renewal/suspend
+ * schedulers skip the service from now on — no monthly fee ever again,
+ * only play time + disk fee while asleep. Idempotent against double
+ * credit: converting an already pay-by-play service throws.
+ * Runs inside the caller's flow; enable/state sync happens after.
+ */
+function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: number): number {
+  if (ctx.billing_type === 'pay_by_play') {
+    throw new Error('Dịch vụ đã ở gói trả theo giờ chơi rồi.');
+  }
+  const credit = conversionCreditVnd(ctx.monthly_price, ctx.expires_at, now);
+  const product = productBilling(ctx);
+  const run = db.transaction(() => {
+    // Claim the conversion first so a concurrent double-submit cannot
+    // credit twice.
+    const claimed = db.query(
+      "UPDATE service_sleep_settings SET billing_type = 'pay_by_play', converted_at = ?, disk_fee_monthly_vnd = COALESCE(disk_fee_monthly_vnd, ?), metering_minutes = ?, updated_at = ? WHERE service_id = ? AND billing_type = 'monthly'",
+    ).run(now, product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.monthly_price),
+      product.meteringMinutes ?? meteringMinutes(ctx), now, ctx.service_id);
+    if (claimed.changes !== 1) throw new Error('Dịch vụ đã ở gói trả theo giờ chơi rồi.');
+    if (credit > 0) {
+      db.query('UPDATE accounts SET balance = COALESCE(balance, 0) + ? WHERE id = ?').run(credit, ctx.account_id);
+      const balanceAfter = db.query<{ balance: number }, [number]>(
+        'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+      ).get(ctx.account_id)?.balance ?? credit;
+      db.query(`INSERT INTO wallet_transactions
+        (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+        VALUES (?, ?, 'refund', ?, ?, 'sleep_conversion', ?, ?, ?)`)
+        .run(randomUUID(), ctx.account_id, credit, balanceAfter, ctx.service_id,
+          `Hoàn phần phí tháng còn lại khi chuyển ${ctx.product_name} sang trả theo giờ chơi`, now);
+      ctx.balance = balanceAfter;
+    }
+    // Cancel unpaid future renewal invoices so the monthly fee cannot be
+    // billed again after conversion (no double-billing).
+    db.query(`UPDATE invoices SET status = 'cancelled'
+      WHERE order_id = ? AND status = 'unpaid' AND period_start > ?
+        AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.invoice_id = invoices.id AND payments.status = 'pending')`)
+      .run(ctx.order_id, now);
+  });
+  run.immediate();
+  ctx.billing_type = 'pay_by_play';
+  ctx.converted_at = now;
+  if (!ctx.disk_fee_monthly_vnd) ctx.disk_fee_monthly_vnd = product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.monthly_price);
+  if (product.meteringMinutes) ctx.metering_minutes = product.meteringMinutes;
+  recordSleepEvent(db, ctx,
+    `Đã chuyển sang gói trả theo giờ chơi: hoàn ${fmtVnd(credit)} phí tháng còn lại vào ví, từ nay chỉ tính giờ chơi + phí đĩa khi ngủ (${fmtVnd(diskDailyVnd(diskFeeMonthly(ctx)))}/ngày)`,
+    now);
+  return credit;
+}
+
+export interface ConvertResult { status: SleepStatusView; creditVnd: number }
+
+export async function convertToPayByPlay(
+  serviceId: string,
+  accountId: number,
+  now = Date.now(),
+  deps: SleepDeps = defaultDeps,
+): Promise<ConvertResult> {
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  const db = database();
+  const basics = loadServiceBasics(db, serviceId);
+  if (!basics || basics.account_id !== accountId) throw new Error('Không tìm thấy máy chủ.');
+  ensureRow(db, serviceId, now);
+  const ctx = getCtx(db, serviceId)!;
+  if (!ctx.docker_container_id || !ctx.infra_node_id) throw new Error('Server chưa gắn Docker core nên chưa chuyển được sang trả theo giờ chơi.');
+  if (ctx.status !== 'active' || isLegacyDemoProduct(ctx.product_id, ctx.product_name)) {
+    throw new Error('Dịch vụ đang tạm ngưng hoặc đã chấm dứt nên chưa chuyển được gói.');
+  }
+  const creditVnd = convertCore(db, ctx, now);
+  // Pay-by-play always runs with auto-sleep on.
+  const status = await setSleepSettings(serviceId, accountId, { enabled: true }, now, deps);
+  return { status, creditVnd };
 }
 
 export async function setSleepSettings(
   serviceId: string,
   accountId: number,
-  input: { enabled: boolean; idleMinutes?: number; spendingCapVnd?: number | null },
+  input: { enabled: boolean; idleMinutes?: number; spendingCapVnd?: number | null; meteringMinutes?: number },
   now = Date.now(),
   deps: SleepDeps = defaultDeps,
 ): Promise<SleepStatusView> {
@@ -610,8 +940,34 @@ export async function setSleepSettings(
       .run(cap, now, serviceId);
     ctx.spending_cap_vnd = cap;
   }
+  if (input.meteringMinutes !== undefined) {
+    if (input.meteringMinutes !== 1 && input.meteringMinutes !== 15) {
+      throw new Error('Đơn vị tính tiền chỉ hỗ trợ 1 phút hoặc 15 phút.');
+    }
+    if (input.meteringMinutes !== meteringMinutes(ctx)) {
+      // Settle the current session at the old unit, then restart metering
+      // at the new unit so a session never mixes two unit sizes.
+      if (ctx.enabled && ctx.awake_since_at) {
+        finalizeSession(db, ctx, now, now, 'Giờ chơi (đổi đơn vị tính tiền)');
+        db.query('UPDATE service_sleep_settings SET metering_minutes = ?, awake_since_at = ?, charged_blocks = 0, updated_at = ? WHERE service_id = ?')
+          .run(input.meteringMinutes, now, now, serviceId);
+        ctx.awake_since_at = now;
+        ctx.charged_blocks = 0;
+      } else {
+        db.query('UPDATE service_sleep_settings SET metering_minutes = ?, updated_at = ? WHERE service_id = ?')
+          .run(input.meteringMinutes, now, serviceId);
+      }
+      ctx.metering_minutes = input.meteringMinutes;
+    }
+  }
   if (input.enabled) {
     if (!ctx.docker_container_id || !ctx.infra_node_id) throw new Error('Server chưa gắn Docker core nên chưa bật được tự ngủ.');
+    // Product flagged pay-by-play: enabling auto-sleep converts billing
+    // (credit for the prepaid remainder, no monthly fee afterwards).
+    if (ctx.billing_type !== 'pay_by_play' && productBilling(ctx).billingType === 'pay_by_play'
+      && ctx.status === 'active') {
+      convertCore(db, ctx, now);
+    }
     if (!isOperable(ctx, now)) throw new Error('Dịch vụ chưa hoạt động hoặc đã hết hạn nên chưa bật được tự ngủ.');
     // Metering starts at enable time (never retroactive). If the container
     // is already running the session is awake from now; if stopped it is
@@ -633,6 +989,9 @@ export async function setSleepSettings(
     }
     recordSleepEvent(db, ctx, `Đã bật tự ngủ / trả theo giờ chơi (ngủ sau ${idleMinutes} phút không người, ${fmtVnd(hourlyPrice(ctx))}/giờ)`, now);
   } else {
+    if (billingType(ctx) === 'pay_by_play') {
+      throw new Error('Gói trả theo giờ chơi luôn bật tự ngủ (không có phí tháng). Liên hệ hỗ trợ nếu muốn chuyển về gói tháng.');
+    }
     if (ctx.awake_since_at) finalizeSession(db, ctx, now, now, 'Giờ chơi (tắt chế độ tự ngủ)');
     db.query(`UPDATE service_sleep_settings SET enabled = 0, idle_minutes = ?, state = 'awake',
       awake_since_at = NULL, charged_blocks = 0, warning_sent_at = NULL, updated_at = ? WHERE service_id = ?`)
@@ -717,13 +1076,15 @@ export interface WakeOnJoinResult {
 }
 
 /**
- * Internal hook for a future wake proxy / public start page. The proxy
- * holds the Minecraft login (lazymc pattern, <=25s), calls this, then
- * forwards to the container once awake. Callers MUST authenticate the
- * request first (signed per-service start link for the public page; the
- * proxy runs on the node with the agent token) — this hook deliberately
- * has no account check but reuses every wake guard: suspended/expired,
- * empty wallet and spending-cap services are never woken.
+ * Internal hook for the wake proxy (server/shop/wake-proxy.ts) and the
+ * signed public start page (/wake/<token>). The proxy holds the Minecraft
+ * login (lazymc pattern, <=25s), calls this, then splices to the container
+ * once awake. Callers MUST authenticate first (signed per-service link for
+ * the public page; the proxy routes by server hostname on the node) — this
+ * hook deliberately has no account check but reuses every wake guard:
+ * suspended/expired (monthly), empty wallet and spending-cap services are
+ * never woken. A successful wake fires the Discord webhook hook when
+ * MICAHOST_DISCORD_WAKE_WEBHOOK_URL is configured.
  */
 export async function requestWakeOnJoin(
   serviceId: string,
@@ -747,6 +1108,9 @@ export async function requestWakeOnJoin(
   try {
     await wakeInternal(db, ctx, now, deps);
     recordSleepEvent(db, ctx, `Đánh thức qua wake-on-join (${source})`, now);
+    try {
+      deps.discordWake?.({ serviceId, productName: basics.product_name, source, state: 'awake' });
+    } catch { /* notification must never break waking */ }
     return { accepted: true, state: 'awake', etaSeconds: 25, motd, reason: null };
   } catch (error) {
     return {
@@ -779,7 +1143,7 @@ async function performSleep(
   const labels: Record<string, string> = {
     idle: 'không còn người chơi',
     manual: 'chủ server bấm ngủ ngay',
-    low_balance: 'ví không đủ số dư cho block tiếp theo',
+    low_balance: 'ví không đủ số dư cho giờ chơi tiếp theo',
     expired: 'dịch vụ hết hạn',
     suspended: 'dịch vụ bị tạm ngưng',
     external_stop: 'server được tắt từ panel',
@@ -851,6 +1215,21 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
   }
   if (ctx.state === 'waking' || ctx.state === 'stopping') return;
 
+  // Disk-only fee accrues while a pay-by-play server sleeps, independent of
+  // node/container reachability (the data occupies disk either way).
+  if (ctx.state === 'sleeping' && billingType(ctx) === 'pay_by_play') {
+    const disk = chargeDiskDays(db, ctx, now, now, false);
+    if (disk.amountVnd) summary.chargedVnd += disk.amountVnd;
+    if (disk.forgivenDays > 0 && !ctx.low_balance_warned_at) {
+      db.query('UPDATE service_sleep_settings SET low_balance_warned_at = ?, updated_at = ? WHERE service_id = ?')
+        .run(now, now, ctx.service_id);
+      ctx.low_balance_warned_at = now;
+      deps.notify(ctx.account_id, `Ví không đủ phí đĩa cho ${ctx.product_name}`,
+        `Server đang ngủ và ví không đủ phí đĩa ${fmtVnd(diskDailyVnd(diskFeeMonthly(ctx)))}/ngày nên phí được miễn tạm thời. Nạp ví để đánh thức và giữ dữ liệu lâu dài.`,
+        '/customer/wallet/');
+    }
+  }
+
   const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
   if (!node || !ctx.docker_container_id) return;
 
@@ -896,9 +1275,10 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
   // Meter completed blocks; sleep if the wallet cannot cover the next one.
   const metered = meterAwake(db, ctx, now);
   if (metered.result) summary.chargedVnd += metered.result.amountVnd;
-  const price = blockPriceVnd(hourlyPrice(ctx));
+  const unit = meteringMinutes(ctx);
+  const price = unitPriceVnd(hourlyPrice(ctx), unit);
   if (metered.lowBalance && (ctx.balance < price || (metered.result?.capForgivenBlocks ?? 0) > 0)) {
-    const due = ctx.awake_since_at ? completedBlocks(ctx.awake_since_at, now) : 0;
+    const due = ctx.awake_since_at ? completedBlocks(ctx.awake_since_at, now, unit) : 0;
     if (due >= 1 && (metered.result?.forgivenBlocks ?? 0) > 0) {
       const capHit = (metered.result?.capForgivenBlocks ?? 0) > 0;
       if (await performSleep(db, ctx, now, capHit ? 'spending_cap' : 'low_balance', deps)) {
@@ -909,7 +1289,7 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
             `/panel/${ctx.service_id}/`);
         } else {
           deps.notify(ctx.account_id, `Server ${ctx.product_name} đã ngủ do ví hết số dư`,
-            `Ví Micahost không đủ ${fmtVnd(price)} cho block giờ chơi tiếp theo nên server đã ngủ (dữ liệu giữ nguyên). Nạp ví rồi bấm Đánh thức trong panel để chơi tiếp.`,
+            `Ví Micahost không đủ ${fmtVnd(price)} cho ${unit} phút chơi tiếp theo nên server đã ngủ (dữ liệu giữ nguyên). Nạp ví rồi bấm Đánh thức trong panel để chơi tiếp.`,
             `/panel/${ctx.service_id}/`);
         }
       }
@@ -920,7 +1300,7 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
         .run(now, now, ctx.service_id);
       ctx.low_balance_warned_at = now;
       deps.notify(ctx.account_id, `Ví sắp hết tiền giờ chơi cho ${ctx.product_name}`,
-        `Số dư ví (${fmtVnd(ctx.balance)}) không đủ cho block 15 phút tiếp theo (${fmtVnd(price)}). Nạp thêm để server không bị ngủ giữa buổi chơi.`,
+        `Số dư ví (${fmtVnd(ctx.balance)}) không đủ cho ${unit} phút chơi tiếp theo (${fmtVnd(price)}). Nạp thêm để server không bị ngủ giữa buổi chơi.`,
         '/customer/wallet/');
     }
   }

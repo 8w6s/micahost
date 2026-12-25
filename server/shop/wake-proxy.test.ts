@@ -1,0 +1,264 @@
+import { afterAll, expect, test } from 'bun:test';
+import { createServer, connect, type Server, type Socket } from 'node:net';
+import {
+  buildLoginDisconnectPacket,
+  encodeMcString,
+  encodePacket,
+  encodeVarInt,
+  parseHandshake,
+  parsePacket,
+  startWakeProxy,
+  type WakeTarget,
+} from './wake-proxy';
+import {
+  createWakeToken,
+  discordWakeWebhookUrl,
+  sendDiscordWakeWebhook,
+  verifyWakeToken,
+  wakeLinkPath,
+} from './wake-link';
+
+const closers: Array<() => Promise<void>> = [];
+afterAll(async () => { for (const close of closers) await close(); });
+
+function handshakePacket(address: string, nextState: number, protocol = 767): Buffer {
+  const port = Buffer.alloc(2);
+  port.writeUInt16BE(25565);
+  return encodePacket(0x00, Buffer.concat([
+    encodeVarInt(protocol), encodeMcString(address), port, encodeVarInt(nextState),
+  ]));
+}
+
+function clientSocket(port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.once('connect', () => resolve(socket));
+    socket.once('error', reject);
+  });
+}
+
+function readUntil(socket: Socket, predicate: (buf: Buffer) => boolean, timeoutMs = 5000): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let buf = Buffer.alloc(0);
+    const timer = setTimeout(() => { cleanup(); reject(new Error(`timeout, got ${buf.length} bytes`)); }, timeoutMs);
+    const onData = (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (predicate(buf)) { cleanup(); resolve(buf); }
+    };
+    const onClose = () => { cleanup(); resolve(buf); };
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off('data', onData);
+      socket.off('close', onClose);
+    };
+    socket.on('data', onData);
+    socket.on('close', onClose);
+  });
+}
+
+/** Mock Minecraft backend: echoes everything it receives. */
+async function mockBackend(port = 0): Promise<{ server: Server; port: number; received: Buffer[] }> {
+  const received: Buffer[] = [];
+  const server = createServer((socket) => {
+    socket.on('data', (chunk: Buffer) => { received.push(chunk); socket.write(chunk); });
+    socket.on('error', () => {});
+  });
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  const address = server.address();
+  const actualPort = typeof address === 'object' && address ? address.port : port;
+  closers.push(() => new Promise<void>((done) => server.close(() => done())));
+  return { server, port: actualPort, received };
+}
+
+const target = (backendPort: number): WakeTarget => ({
+  serviceId: 'svc-1', productName: 'SMP Bạn Bè', backendHost: '127.0.0.1', backendPort,
+});
+
+test('handshake framing round-trips and strips Forge markers', () => {
+  const packet = handshakePacket('smp.example.vn\0FML\0', 2);
+  const parsed = parseHandshake(packet);
+  expect(parsed?.address).toBe('smp.example.vn');
+  expect(parsed?.nextState).toBe(2);
+  expect(parsed?.protocolVersion).toBe(767);
+  expect(parsed?.packetBytes).toBe(packet.length);
+  expect(parseHandshake(packet.subarray(0, 3))).toBeNull(); // incomplete
+});
+
+test('status ping while sleeping: sleeping MOTD + pong, backend never touched', async () => {
+  const backend = await mockBackend();
+  let wakeCalls = 0;
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => target(backend.port),
+    getState: () => 'sleeping',
+    wake: async () => { wakeCalls++; return { accepted: true, reason: null }; },
+  });
+  closers.push(proxy.close);
+
+  const client = await clientSocket(proxy.port);
+  client.write(Buffer.concat([handshakePacket('smp.example.vn', 1), encodePacket(0x00)]));
+  const statusBuf = await readUntil(client, (buf) => parsePacket(buf) !== null);
+  const status = parsePacket(statusBuf)!;
+  expect(status.id).toBe(0x00);
+  const jsonText = status.payload.subarray(1).toString('utf8');
+  const json = JSON.parse(jsonText.slice(jsonText.indexOf('{')));
+  expect(json.description.text).toContain('đang ngủ');
+  expect(json.description.text).toContain('SMP Bạn Bè');
+  expect(json.players.online).toBe(0);
+
+  const pingPayload = Buffer.from([0, 0, 0, 0, 0x12, 0x34, 0x56, 0x78]);
+  client.write(encodePacket(0x01, pingPayload));
+  const pongBuf = await readUntil(client, (buf) => parsePacket(buf) !== null);
+  const pong = parsePacket(pongBuf)!;
+  expect(pong.id).toBe(0x01);
+  expect(pong.payload.equals(pingPayload)).toBe(true);
+  client.destroy();
+
+  expect(wakeCalls).toBe(0); // pings never wake (and never bill)
+  expect(backend.received.length).toBe(0);
+});
+
+test('login while sleeping: held, wakes, then splices with replayed bytes', async () => {
+  // Backend starts "down": reserve a port, close it, bring it up on wake.
+  const probe = await mockBackend();
+  const backendPort = probe.port;
+  await new Promise<void>((done) => probe.server.close(() => done()));
+
+  let state: 'awake' | 'sleeping' = 'sleeping';
+  let backend: Awaited<ReturnType<typeof mockBackend>> | null = null;
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => target(backendPort),
+    getState: () => state,
+    wake: async () => {
+      // Container takes ~300ms to start accepting connections.
+      setTimeout(async () => {
+        backend = await mockBackend(backendPort);
+        state = 'awake';
+      }, 300);
+      return { accepted: true, reason: null };
+    },
+    holdTimeoutMs: 5000,
+    pollMs: 50,
+  });
+  closers.push(proxy.close);
+
+  const client = await clientSocket(proxy.port);
+  const loginStart = encodePacket(0x00, encodeMcString('Steve'));
+  const sent = Buffer.concat([handshakePacket('smp.example.vn', 2), loginStart]);
+  const startedAt = Date.now();
+  client.write(sent);
+  // Mock backend echoes: receiving our exact bytes back proves the splice
+  // replayed the buffered handshake + login start after the hold.
+  const echoed = await readUntil(client, (buf) => buf.length >= sent.length);
+  expect(Date.now() - startedAt).toBeGreaterThanOrEqual(250); // was held
+  expect(echoed.subarray(0, sent.length).equals(sent)).toBe(true);
+  expect(backend).not.toBeNull();
+  client.destroy();
+});
+
+test('login guard: refused wake returns disconnect reason, never splices', async () => {
+  const backend = await mockBackend();
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => target(backend.port),
+    getState: () => 'sleeping',
+    wake: async () => ({ accepted: false, reason: 'Dịch vụ đang tạm ngưng nên không thể đánh thức.' }),
+  });
+  closers.push(proxy.close);
+
+  const client = await clientSocket(proxy.port);
+  client.write(handshakePacket('smp.example.vn', 2));
+  const buf = await readUntil(client, (b) => parsePacket(b) !== null);
+  const packet = parsePacket(buf)!;
+  expect(packet.id).toBe(0x00); // login disconnect
+  expect(packet.payload.toString('utf8')).toContain('tạm ngưng');
+  expect(backend.received.length).toBe(0);
+  client.destroy();
+});
+
+test('login while awake splices immediately without calling wake', async () => {
+  const backend = await mockBackend();
+  let wakeCalls = 0;
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => target(backend.port),
+    getState: () => 'awake',
+    wake: async () => { wakeCalls++; return { accepted: true, reason: null }; },
+  });
+  closers.push(proxy.close);
+
+  const client = await clientSocket(proxy.port);
+  const sent = handshakePacket('smp.example.vn', 2);
+  client.write(sent);
+  const echoed = await readUntil(client, (buf) => buf.length >= sent.length);
+  expect(echoed.subarray(0, sent.length).equals(sent)).toBe(true);
+  expect(wakeCalls).toBe(0);
+  client.destroy();
+});
+
+test('unknown hostname is dropped', async () => {
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => null,
+    getState: () => 'sleeping',
+    wake: async () => ({ accepted: true, reason: null }),
+  });
+  closers.push(proxy.close);
+  const client = await clientSocket(proxy.port);
+  client.write(handshakePacket('unknown.example.vn', 1));
+  const buf = await readUntil(client, () => false, 2000).catch(() => Buffer.alloc(0));
+  expect(buf.length).toBe(0);
+  client.destroy();
+});
+
+test('signed wake token: valid, expired, tampered, wrong secret', () => {
+  const secret = 'test-secret-at-least-16-chars';
+  const serviceId = crypto.randomUUID();
+  const now = Date.UTC(2026, 11, 26);
+  const token = createWakeToken(serviceId, secret, now, 60_000);
+  expect(verifyWakeToken(token, secret, now + 1000)?.serviceId).toBe(serviceId);
+  expect(verifyWakeToken(token, secret, now + 61_000)).toBeNull(); // expired
+  const tampered = token.slice(0, -2) + (token.endsWith('aa') ? 'bb' : 'aa');
+  expect(verifyWakeToken(tampered, secret, now)).toBeNull();
+  expect(verifyWakeToken(token, 'another-secret-16-chars!!', now)).toBeNull();
+  expect(verifyWakeToken(token, null, now)).toBeNull(); // fail closed
+  expect(verifyWakeToken('garbage', secret, now)).toBeNull();
+  // Swapping the service id breaks the signature.
+  const swapped = token.replace(serviceId, crypto.randomUUID());
+  expect(verifyWakeToken(swapped, secret, now)).toBeNull();
+  expect(wakeLinkPath(serviceId, {}, now)).toBeNull(); // no secret configured
+  expect(wakeLinkPath(serviceId, { MICAHOST_WAKE_LINK_SECRET: secret }, now))
+    .toStartWith('/wake/v1.');
+});
+
+test('discord webhook: env-gated, validated URL, mocked fetch only', async () => {
+  const info = { serviceId: 'svc-1', productName: 'SMP Bạn Bè', source: 'proxy' as const, state: 'awake' };
+  let calls: Array<{ url: string; body: string }> = [];
+  const fakeFetch = (async (url: string, init: { body: string }) => {
+    calls.push({ url: String(url), body: init.body });
+    return { ok: true };
+  }) as unknown as typeof fetch;
+
+  // Unset env: no-op, nothing sent.
+  expect(await sendDiscordWakeWebhook(info, {}, fakeFetch)).toBe(false);
+  expect(calls.length).toBe(0);
+  // Non-Discord / non-https URLs are rejected.
+  expect(discordWakeWebhookUrl({ MICAHOST_DISCORD_WAKE_WEBHOOK_URL: 'https://evil.example/api/webhooks/1/x' })).toBeNull();
+  expect(discordWakeWebhookUrl({ MICAHOST_DISCORD_WAKE_WEBHOOK_URL: 'http://discord.com/api/webhooks/1/x' })).toBeNull();
+
+  const env = { MICAHOST_DISCORD_WAKE_WEBHOOK_URL: 'https://discord.com/api/webhooks/123/abc' };
+  expect(await sendDiscordWakeWebhook(info, env, fakeFetch)).toBe(true);
+  expect(calls.length).toBe(1);
+  expect(calls[0].url).toBe(env.MICAHOST_DISCORD_WAKE_WEBHOOK_URL);
+  expect(calls[0].body).toContain('SMP Bạn Bè');
+  expect(calls[0].body).toContain('wake-on-join');
+  calls = [];
+});
+
+test('login disconnect packet framing', () => {
+  const packet = buildLoginDisconnectPacket('Server đang ngủ');
+  const parsed = parsePacket(packet)!;
+  expect(parsed.id).toBe(0x00);
+  expect(parsed.payload.toString('utf8')).toContain('đang ngủ');
+});

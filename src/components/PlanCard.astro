@@ -1,23 +1,37 @@
 ---
 import Icon from './Icon.astro';
 import { getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
-import type { CatalogProduct } from '../../server/shop';
+import { deriveDiskFeeMonthlyVnd, deriveHourlyPriceVnd, diskDailyVnd, type CatalogProduct } from '../../server/shop';
 
 interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).planCard;
 const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
+const payByPlay = plan.provision_config?.billingType === 'pay_by_play';
+const hourlyPrice = plan.provision_config?.hourlyPriceVnd
+  ?? (plan.monthly_price ? deriveHourlyPriceVnd(plan.monthly_price) : 0);
+const diskDaily = diskDailyVnd(plan.provision_config?.diskFeeMonthlyVnd
+  ?? deriveDiskFeeMonthlyVnd(plan.monthly_price ?? 0));
 ---
 <article class="plan-card" data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
   <div class="plan-card-head">
-    <span class="plan-category">{plan.panel_type === 'game' ? t.gameServer : plan.panel_type === 'code' ? 'Code / Bot' : plan.kind === 'hosting' ? t.hosting : t.vps}</span>
+    <span class="plan-category">{plan.panel_type === 'game' ? t.gameServer : plan.panel_type === 'code' ? 'Code / Bot' : plan.kind === 'hosting' ? t.hosting : t.vps}{payByPlay && <> · <span class="plan-paybyplay-badge"><Icon name="mica-moon" size={12} /> {lang === 'en' ? 'Pay by play hours' : 'Trả theo giờ chơi'}</span></>}</span>
     <span class="plan-icon-box" aria-hidden="true"><Icon name={plan.panel_type === 'game' ? 'gamepad' : plan.panel_type === 'code' ? 'mica-code' : plan.kind === 'hosting' ? 'docker' : 'cloud'} class="plan-icon" size={18} /></span>
   </div>
   <h3>{plan.name}</h3>
   <p class="plan-description">{localizeCatalogUseCase(plan.use_case, lang)}</p>
   <div class="plan-price-wrap">
-    <div class="plan-price"><strong>{plan.monthly_price ? currency(plan.monthly_price) : t.notForSale}</strong>{plan.monthly_price && <span>{t.perMonth}</span>}</div>
+    {payByPlay && plan.monthly_price ? (
+      <>
+        <div class="plan-price"><strong>{currency(hourlyPrice)}</strong><span>{lang === 'en' ? '/play hour' : '/giờ chơi'}</span></div>
+        <p class="plan-status">{lang === 'en'
+          ? `No monthly fee · auto-sleeps when empty · disk ${currency(diskDaily)}/day asleep · 30-day cap ${currency(plan.monthly_price)}`
+          : `Không phí tháng · tự ngủ khi trống người · phí đĩa ${currency(diskDaily)}/ngày khi ngủ · trần 30 ngày ${currency(plan.monthly_price)}`}</p>
+      </>
+    ) : (
+      <div class="plan-price"><strong>{plan.monthly_price ? currency(plan.monthly_price) : t.notForSale}</strong>{plan.monthly_price && <span>{t.perMonth}</span>}</div>
+    )}
     <p class="plan-status"><Icon name="location" /> {plan.locations.join(' · ')}</p>
   </div>
   <dl class="plan-specs">

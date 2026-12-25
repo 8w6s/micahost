@@ -610,6 +610,10 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
           dockerImage: String(form.get('prov_docker_image') ?? '').trim() || String(form.get('prov_image') ?? '').trim() || undefined,
           port: Number(form.get('prov_port') ?? 0) || undefined,
           env: String(form.get('prov_env') ?? '').trim() || undefined,
+          billingType: form.get('prov_billing_type') === 'pay_by_play' ? 'pay_by_play' : form.has('prov_billing_type') ? 'monthly' : undefined,
+          diskFeeMonthlyVnd: Number(form.get('prov_disk_fee') ?? 0) || undefined,
+          hourlyPriceVnd: Number(form.get('prov_hourly_price') ?? 0) || undefined,
+          meteringMinutes: form.get('prov_metering') === '1' ? 1 : form.has('prov_metering') ? 15 : undefined,
         }
       : undefined;
     const selectedLocations = form.getAll('location').map(String);
