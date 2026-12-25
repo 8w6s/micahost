@@ -298,7 +298,7 @@ export function listPublishCandidates(): PublishCandidate[] {
     FROM catalog_products
     WHERE panel_type IN ('game', 'code')
       AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %'
-    ORDER BY panel_type, name
+    ORDER BY CASE panel_type WHEN 'game' THEN 0 ELSE 1 END, name
   `).all();
   const waitlist = new Map(db.query<{ product_id: string; cnt: number }, []>(
     `SELECT product_id, COUNT(*) AS cnt FROM plan_waitlist
@@ -312,7 +312,7 @@ export function listPublishCandidates(): PublishCandidate[] {
     GROUP BY o.product_id
   `).all(Date.now()).map((r) => [r.product_id, r.cnt]));
 
-  return rows.map((row) => {
+  const candidates = rows.map((row) => {
     let prov: Record<string, unknown> = {};
     try { prov = JSON.parse(row.provision_config ?? '{}') ?? {}; } catch { prov = {}; }
     const eggId = String(prov.eggId ?? prov.codeEggId ?? '');
@@ -347,6 +347,11 @@ export function listPublishCandidates(): PublishCandidate[] {
       soldCount: sold.get(row.id) ?? 0,
     };
   });
+  return candidates.sort((a, b) =>
+    (a.line === b.line ? 0 : a.line === 'game' ? -1 : 1)
+    || a.group.localeCompare(b.group)
+    || (a.ramGb ?? 999) - (b.ramGb ?? 999)
+    || a.name.localeCompare(b.name));
 }
 
 /* ------------------------------------------------------------------ */
