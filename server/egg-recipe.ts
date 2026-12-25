@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { hasShellMetacharacters } from './startup-quote';
 
 /**
  * Egg lai / công thức cộng đồng (docs/unique-roadmap.md mục 3, docs/egg-recipes.md).
@@ -300,6 +301,13 @@ function validateVariableValue(key: string, value: string, rules: string): void 
     const max = parts.find((r) => r.startsWith('max:'));
     if (max && value.length > Number(max.slice(4))) {
       throw new Error(`invalid recipe: variable ${key} too long`);
+    }
+    // H1: string variables land in the victim's startup command. Reject
+    // shell metacharacters at publish/import/use time (the quoting layer
+    // in substituteStartup is the second line of defense). Spaces,
+    // unicode and apostrophes stay legal for server names.
+    if (hasShellMetacharacters(value)) {
+      throw new Error(`invalid recipe: variable ${key} contains shell metacharacters`);
     }
   }
 }

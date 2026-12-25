@@ -33,6 +33,7 @@ import {
 } from './proxmox';
 import { provisionDockerContainer, updateDockerContainerLimits } from './docker';
 import {
+  buildAgentEggProvision,
   inspectContainerCore,
   provisionAgentServer,
   runContainerCorePower,
@@ -80,7 +81,8 @@ import {
   topupBonusVnd,
 } from './pricing';
 export * from './pricing';
-import { gameDraftProducts, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
+import { gameDraftProducts, gameEggById, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
+import { hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
 import {
   buildCodeContainerLimits,
   codeEggById,
@@ -4158,7 +4160,10 @@ export async function autoProvisionService(
           'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
         ).all(row.id);
         for (const { key, value } of overrides) {
-          if (!/^[A-Z][A-Z0-9_]*$/.test(key) || key === 'STARTUP' || isBlockedCodeEnvKey(key)) continue;
+          // H1 defense in depth: a legacy/malicious override carrying
+          // shell metacharacters never reaches the container env.
+          if (!/^[A-Z][A-Z0-9_]*$/.test(key) || key === 'STARTUP' || isBlockedCodeEnvKey(key)
+            || hasShellMetacharacters(value)) continue;
           const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
           if (idx >= 0) envList[idx] = `${key}=${value}`;
           else envList.push(`${key}=${value}`);
@@ -4170,10 +4175,12 @@ export async function autoProvisionService(
        an admin left a port in the product config. */
     let codeHardening;
     let codeAgentLimits: AgentContainerLimits | undefined;
+    let codeEgg = null as ReturnType<typeof codeEggById>;
     let exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
     if (row.panel_type === 'code') {
       const egg = codeEggById(cfg.codeEggId);
       if (!egg) throw new Error('Gói code/tool chưa gắn egg hợp lệ trong cấu hình cấp phát.');
+      codeEgg = egg;
       const tier = codeTier(cfg.codeTier);
       const limits = buildCodeContainerLimits(egg, tier, cfg.port);
       codeHardening = limits;
@@ -4189,13 +4196,26 @@ export async function autoProvisionService(
         envList.push('MICA_OUTBOUND_ONLY=1');
       }
     }
+    /* H3: full egg for agent provisioning (install/variables/ports/
+       denylist/stop); Docker-direct seeds the same variable defaults. */
+    const fullEgg = row.panel_type === 'code' ? codeEgg : gameEggById(cfg.eggId);
+    if (fullEgg) {
+      const existingKeys = new Set(envList.map((entry) => entry.split('=')[0]));
+      for (const variable of fullEgg.variables) {
+        if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable) && !existingKeys.has(variable.envVariable)) {
+          envList.push(`${variable.envVariable}=${variable.defaultValue}`);
+        }
+      }
+    }
     let created: { containerId: string; ipAddress: string; hostPort?: number };
     if (targetNode.driver === 'mica-agent') {
-      /* Synthesize a minimal Mica Egg from the product provision config:
-         the agent only runs images named by the egg, substitutes
-         {{VAR}} in the startup command from env, and bind-mounts the
-         server directory at /home/container. Without a startup command
-         the image default entrypoint runs (web/VPS-style images). */
+      /* Full Mica Egg from the product's eggId/codeEggId (H3): the agent
+         runs the install script, substitutes {{VAR}} in the startup
+         command from env (shell-quoted, H1), applies the file denylist
+         and stop command, and bind-mounts the server directory at
+         /home/container. Products without an egg keep the synthesized
+         minimal egg; without a startup command the image default
+         entrypoint runs (web/VPS-style images). */
       const envRecord: Record<string, string> = {};
       for (const entry of envList) {
         const eq = entry.indexOf('=');
@@ -4206,21 +4226,27 @@ export async function autoProvisionService(
         if (key === 'STARTUP' || !/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
         envRecord[key] = entry.slice(eq + 1);
       }
-      const agentCreated = await provisionAgentServer(targetNode, {
-        name: `srv-${row.id.slice(0, 12)}`,
-        egg: {
-          schema: 'mica-egg/1',
+      const provision = buildAgentEggProvision({
+        fullEgg,
+        fallback: {
           id: `micahost-${row.panel_type}`,
           name: row.product_name,
-          dockerImages: { default: dockerImage },
+          image: dockerImage,
           startup: cfg.startup ?? '',
-          variables: [],
-          fileDenylist: [],
         },
         image: dockerImage,
+        startupOverride: cfg.startup,
         env: envRecord,
+        exposedPort,
+        allowInbound: row.panel_type !== 'code' || (fullEgg ? eggAllowsInbound(fullEgg) : false),
+      });
+      const agentCreated = await provisionAgentServer(targetNode, {
+        name: `srv-${row.id.slice(0, 12)}`,
+        egg: provision.egg,
+        image: dockerImage,
+        env: provision.env,
         resources: { cpu: Math.round(cores * 100), ramMb: memoryMb, diskMb },
-        ports: exposedPort ? [{ containerPort: exposedPort }] : [],
+        ports: provision.ports,
         // H1: without limits the agent uses game defaults (root + caps +
         // writable rootfs). Code services must never provision that way;
         // agent rejects invalid limits and provisioning fails closed.
@@ -4228,6 +4254,20 @@ export async function autoProvisionService(
       });
       created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort };
     } else {
+      /* H1 Docker-direct: pre-substitute STARTUP with shell-quoted values
+         so the image entrypoint's eval can never turn a recipe/env value
+         into shell syntax. Unknown placeholders stay for the entrypoint. */
+      const startupIndex = envList.findIndex((entry) => entry.startsWith('STARTUP='));
+      if (startupIndex >= 0) {
+        const envMap: Record<string, string> = {};
+        for (const entry of envList) {
+          const eq = entry.indexOf('=');
+          if (eq > 0) envMap[entry.slice(0, eq)] = entry.slice(eq + 1);
+        }
+        envList[startupIndex] = `STARTUP=${substituteStartupCommand(
+          envList[startupIndex].slice('STARTUP='.length), envMap, { primaryPort: exposedPort },
+        )}`;
+      }
       created = await provisionDockerContainer(targetNode, {
         name: `mica-${row.id.slice(0, 12)}`,
         image: dockerImage,

@@ -2,6 +2,7 @@ import { defineMiddleware } from 'astro:middleware';
 import { dashboard, hasStaffPermission } from '../server/accounts';
 import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
+import { pathNeedsAccount } from './lib/middleware-account';
 import { bodyCapForPath, withBodyCap } from '../server/http-body';
 import { assertProductionEnv } from '../server/env-validation';
 
@@ -149,9 +150,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const panel = /^\/panel(?:\/|$)/.test(path);
   const publicPanelPreview = ['/panel/servers/demo', '/panel/demo', '/panel/game-servers/demo'].includes(path);
   const panelApi = path.startsWith('/api/panel/');
-  const customerApi = path.startsWith('/api/sessions/') || path === '/api/sessions' || path.startsWith('/api/invoices/') || (path.startsWith('/api/payments/') && !isPaymentWebhook);
   const authPage = ['/login', '/register', '/forgot-password', '/reset-password'].includes(path);
-  const needsAccount = admin || customer || panel || panelApi || customerApi || authPage || path.startsWith('/api/auth/') || path.startsWith('/api/telemetry/');
+  // H2: every API route may read locals.account (recipes/code/coupons
+  // were dead because they were missing from this list).
+  const needsAccount = pathNeedsAccount(path, isPaymentWebhook);
   const publicPage = !path.startsWith('/api/') && !/\.[a-z0-9]+$/i.test(path);
   if (!needsAccount && !publicPage) return applyTokenHeaders(context.url.pathname, await next());
 

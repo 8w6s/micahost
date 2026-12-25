@@ -8,6 +8,7 @@ import {
 } from './docker';
 import type { InfraNode } from './shop';
 import type { AgentContainerLimits } from './code-hosting';
+import type { MicaEgg } from './mica-egg';
 export type { AgentContainerLimits };
 
 /**
@@ -122,6 +123,174 @@ async function agentJson<T>(
 
 const serverPath = (containerId: string, rest = '') =>
   `/v1/servers/${encodeURIComponent(containerId)}${rest}`;
+
+
+/* ------------------------------------------------------------------ */
+/* Egg provisioning payload (bughunt4 H3)                              */
+/* ------------------------------------------------------------------ */
+
+export interface AgentPortSpec {
+  containerPort: number;
+  protocol: 'tcp' | 'udp';
+}
+
+/** Admin-only ports (RCON/telnet/txAdmin/REST/web dashboard) are never
+ *  published: several eggs ship placeholder admin passwords, and Docker
+ *  port bindings listen on all interfaces. */
+const ADMIN_ONLY_PORT = /rcon|telnet|txadmin|rest api|web dashboard/i;
+const ADMIN_ONLY_DESCRIPTION = /chỉ admin|hạn chế ip/i;
+
+/** Container ports declared by an egg's named ports. Numbers live in the
+ *  port description ("Mặc định 28015/udp", ranges "26901–26903/udp");
+ *  code/worker eggs declare none and fall back to their PORT variable. */
+export function eggPortSpecs(egg: MicaEgg): AgentPortSpec[] {
+  const specs: Array<AgentPortSpec & { primary: boolean }> = [];
+  for (const port of egg.mica.ports) {
+    if (ADMIN_ONLY_PORT.test(port.name) || ADMIN_ONLY_DESCRIPTION.test(port.description ?? '')) {
+      continue;
+    }
+    const description = port.description ?? '';
+    const numbers: number[] = [];
+    const range = description.match(/(\d{2,5})\s*[–-]\s*(\d{2,5})/);
+    if (range) {
+      const [from, to] = [Number(range[1]), Number(range[2])];
+      if (to >= from && to - from <= 8) {
+        for (let n = from; n <= to; n++) numbers.push(n);
+      }
+      // Additional singles after the range ("2303–2304, 2306/udp").
+      const rest = description.slice((range.index ?? 0) + range[0].length);
+      for (const m of rest.matchAll(/(\d{2,5})\s*\/(?:tcp|udp)/g)) numbers.push(Number(m[1]));
+    } else {
+      const single = description.match(/(\d{2,5})\s*\/(?:tcp|udp)/);
+      if (single) numbers.push(Number(single[1]));
+    }
+    const protocols: Array<'tcp' | 'udp'> = port.protocol === 'both' ? ['tcp', 'udp'] : [port.protocol];
+    for (const containerPort of numbers) {
+      if (containerPort < 1 || containerPort > 65535) continue;
+      for (const protocol of protocols) {
+        specs.push({ containerPort, protocol, primary: Boolean(port.primary) });
+      }
+    }
+  }
+  if (!specs.length) {
+    const declared = Number(egg.variables.find((v) => v.envVariable === 'PORT')?.defaultValue);
+    if (Number.isInteger(declared) && declared >= 1 && declared <= 65535) {
+      specs.push({ containerPort: declared, protocol: 'tcp', primary: true });
+    }
+  }
+  // Primary first (hostPort selection + {{server.build.default.port}}),
+  // then declaration order; dedupe identical bindings.
+  const seen = new Set<string>();
+  return specs
+    .sort((a, b) => Number(b.primary) - Number(a.primary))
+    .filter((spec) => {
+      const key = `${spec.containerPort}/${spec.protocol}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map(({ containerPort, protocol }) => ({ containerPort, protocol }))
+    .slice(0, 16);
+}
+
+export interface AgentEggProvision {
+  egg: Record<string, unknown>;
+  env: Record<string, string>;
+  ports: AgentPortSpec[];
+}
+
+/**
+ * Build the agent create payload from the FULL egg (install script,
+ * variables, config files, templates, denylist, stop command) instead of
+ * a synthesized stub (H3). Admin image/startup overrides from the product
+ * config win; env is seeded from variable defaults, then caller env;
+ * every publishable egg port is bound, remapped when *_PORT env overrides
+ * move the listen port.
+ */
+export function buildAgentEggProvision(input: {
+  fullEgg: MicaEgg | null;
+  fallback: { id: string; name: string; image: string; startup: string };
+  image: string;
+  startupOverride?: string;
+  env: Record<string, string>;
+  exposedPort?: number;
+  allowInbound?: boolean;
+}): AgentEggProvision {
+  const { fullEgg } = input;
+  if (!fullEgg) {
+    return {
+      egg: {
+        schema: 'mica-egg/1',
+        id: input.fallback.id,
+        name: input.fallback.name,
+        dockerImages: { default: input.image },
+        startup: input.startupOverride ?? input.fallback.startup,
+        variables: [],
+        fileDenylist: [],
+      },
+      env: { ...input.env },
+      ports: input.exposedPort && input.allowInbound !== false
+        ? [{ containerPort: input.exposedPort, protocol: 'tcp' }]
+        : [],
+    };
+  }
+  const dockerImages = { ...fullEgg.dockerImages };
+  if (!Object.values(dockerImages).includes(input.image)) {
+    dockerImages.admin = input.image;
+  }
+  const env: Record<string, string> = {};
+  for (const variable of fullEgg.variables) {
+    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)) {
+      env[variable.envVariable] = variable.defaultValue;
+    }
+  }
+  Object.assign(env, input.env);
+
+  let ports = input.allowInbound === false ? [] : eggPortSpecs(fullEgg);
+  // *_PORT env overrides move the listen port; publish where it listens.
+  for (const variable of fullEgg.variables) {
+    if (!variable.envVariable.endsWith('_PORT') && variable.envVariable !== 'PORT') continue;
+    const declared = Number(variable.defaultValue);
+    const effective = Number(env[variable.envVariable]);
+    if (!Number.isInteger(declared) || !Number.isInteger(effective)
+      || effective < 1 || effective > 65535 || declared === effective) continue;
+    ports = ports.map((spec) => spec.containerPort === declared
+      ? { ...spec, containerPort: effective }
+      : spec);
+  }
+  // Admin-chosen primary container port (product config) wins when the
+  // env does not already pin SERVER_PORT/PORT.
+  if (input.exposedPort && ports.length
+    && !input.env.SERVER_PORT && !input.env.PORT
+    && ports[0].containerPort !== input.exposedPort) {
+    const oldPrimary = ports[0].containerPort;
+    ports = ports.map((spec) => spec.containerPort === oldPrimary
+      ? { ...spec, containerPort: input.exposedPort! }
+      : spec);
+    if (fullEgg.variables.some((v) => v.envVariable === 'SERVER_PORT')) {
+      env.SERVER_PORT = String(input.exposedPort);
+    } else if (fullEgg.variables.some((v) => v.envVariable === 'PORT')) {
+      env.PORT = String(input.exposedPort);
+    }
+  }
+  const seen = new Set<string>();
+  ports = ports.filter((spec) => {
+    const key = `${spec.containerPort}/${spec.protocol}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 16);
+
+  return {
+    egg: {
+      ...fullEgg,
+      dockerImages,
+      startup: input.startupOverride?.trim() ? input.startupOverride : fullEgg.startup,
+    } as unknown as Record<string, unknown>,
+    env,
+    ports,
+  };
+}
 
 export async function provisionAgentServer(
   node: InfraNode,

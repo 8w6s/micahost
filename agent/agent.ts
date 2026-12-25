@@ -138,21 +138,59 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
 }
 
 /** Substitute {{VAR}} placeholders from env. Unknown variables are an error
- *  (fail loudly at provisioning instead of starting a broken server). */
+ *  (fail loudly at provisioning instead of starting a broken server).
+ *
+ *  H1: values may come from a community recipe, so they are always data,
+ *  never shell syntax. Shell-safe word values pass raw; anything else is
+ *  single-quoted, breaking out of a surrounding quote context first so
+ *  `"{{SERVER_NAME}}"` and `SessionName={{SERVER_NAME}}?Port=…` both yield
+ *  exactly one word with the literal value. Standalone copy of
+ *  server/startup-quote.ts — keep in sync. */
+const SHELL_SAFE_VALUE = /^[A-Za-z0-9_@%+=:,./-]+$/;
 export function substituteStartup(
   startup: string,
   env: Record<string, string>,
   primaryPort?: number,
 ): string {
+  const quote = (value: string, context: 'none' | 'single' | 'double'): string => {
+    if (SHELL_SAFE_VALUE.test(value)) return value;
+    const escaped = value.replace(/'/g, `'\\''`);
+    if (context === 'single') return escaped;
+    if (context === 'double') return `"'${escaped}'"`;
+    return `'${escaped}'`;
+  };
   const missing: string[] = [];
-  const out = startup.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_m, rawKey: string) => {
-    const key = rawKey.trim();
-    if (key === 'server.build.default.port') return primaryPort ? String(primaryPort) : '';
-    if (key === 'server.build.default.ip') return '0.0.0.0';
-    if (Object.prototype.hasOwnProperty.call(env, key)) return env[key];
-    missing.push(key);
-    return '';
-  });
+  let out = '';
+  let context: 'none' | 'single' | 'double' = 'none';
+  let i = 0;
+  while (i < startup.length) {
+    if (startup.startsWith('{{', i)) {
+      const end = startup.indexOf('}}', i + 2);
+      if (end !== -1) {
+        const key = startup.slice(i + 2, end).trim();
+        if (/^[^{}]+$/.test(key)) {
+          let value: string | undefined;
+          if (key === 'server.build.default.port') value = primaryPort ? String(primaryPort) : '';
+          else if (key === 'server.build.default.ip') value = '0.0.0.0';
+          else if (Object.prototype.hasOwnProperty.call(env, key)) value = env[key];
+          if (value === undefined) missing.push(key);
+          else out += quote(value, context);
+          i = end + 2;
+          continue;
+        }
+      }
+    }
+    const ch = startup[i];
+    out += ch;
+    if (ch === '\\' && context !== 'single' && i + 1 < startup.length) {
+      out += startup[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === "'" && context !== 'double') context = context === 'single' ? 'none' : 'single';
+    else if (ch === '"' && context !== 'single') context = context === 'double' ? 'none' : 'double';
+    i += 1;
+  }
   if (missing.length) {
     throw new AgentError(400, `startup references unknown variable(s): ${[...new Set(missing)].join(', ')}`);
   }
@@ -242,7 +280,7 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
       throw new AgentError(400, `env ${key} must be a string`);
     }
     const text = String(value);
-    if (text.length > 4096 || text.includes('\0')) throw new AgentError(400, `env ${key} too long or contains NUL`);
+    if (text.length > 4096 || /[\0\r\n]/.test(text)) throw new AgentError(400, `env ${key} too long or contains NUL/newline`);
     env[key] = text;
   }
   for (const item of variables) {
@@ -471,27 +509,60 @@ async function dockerJson<T>(pathname: string, init?: RequestInit, timeoutMs = 3
   return (text ? JSON.parse(text) : null) as T;
 }
 
+/** Scan a Docker pull progress stream for in-stream errors without
+ *  buffering it (progress for a large image exceeds any sane cap, and
+ *  cancelling the reader can abort the pull itself). */
+export async function scanPullStream(body: ReadableStream<Uint8Array> | null): Promise<string | null> {
+  if (!body) return null;
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  const checkLine = (line: string): string | null => {
+    if (!line.includes('"error"')) return null;
+    try {
+      const parsed = JSON.parse(line) as { error?: string; errorDetail?: { message?: string } };
+      const message = parsed.error ?? parsed.errorDetail?.message;
+      return message ? String(message).slice(0, 300) : null;
+    } catch {
+      return null;
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    pending += decoder.decode(value, { stream: true });
+    let nl = pending.indexOf('\n');
+    while (nl !== -1) {
+      const found = checkLine(pending.slice(0, nl));
+      if (found) {
+        await reader.cancel().catch(() => {});
+        return found;
+      }
+      pending = pending.slice(nl + 1);
+      nl = pending.indexOf('\n');
+    }
+    // A single progress line is small; bound the buffer against a daemon
+    // streaming one endless line.
+    if (pending.length > 1024 * 1024) pending = pending.slice(-4096);
+  }
+  pending += decoder.decode();
+  return checkLine(pending);
+}
+
 /** Pull image; daemon reports pull failures inside the JSON stream with
- *  HTTP 200, so scan the (capped) stream for an error line. */
+ *  HTTP 200, so scan the stream for an error line. */
 async function pullImage(image: string): Promise<void> {
   const res = await docker(
     `/images/create?fromImage=${encodeURIComponent(image)}`,
     { method: 'POST' },
     config.pullTimeoutMs,
   );
-  const { bytes } = await readCapped(res, 1024 * 1024);
-  const text = new TextDecoder().decode(bytes);
-  if (!res.ok) throw new AgentError(502, `image pull failed (${res.status}): ${text.slice(0, 200)}`);
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const parsed = JSON.parse(line) as { error?: string };
-      if (parsed.error) throw new AgentError(502, `image pull failed: ${parsed.error.slice(0, 300)}`);
-    } catch (error) {
-      if (error instanceof AgentError) throw error;
-      /* non-JSON progress line: ignore */
-    }
+  if (!res.ok) {
+    const { bytes } = await readCapped(res, 8192);
+    throw new AgentError(502, `image pull failed (${res.status}): ${new TextDecoder().decode(bytes).slice(0, 200)}`);
   }
+  const error = await scanPullStream(res.body);
+  if (error) throw new AgentError(502, `image pull failed: ${error}`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -512,17 +583,50 @@ interface ServerMeta {
 const serverDir = (name: string) => path.join(config.dataDir, name);
 const metaPath = (name: string) => path.join(config.dataDir, '.meta', `${name}.json`);
 
-function readMeta(name: string): ServerMeta | null {
+export function readMetaFile(file: string): ServerMeta | null {
   try {
-    return JSON.parse(fs.readFileSync(metaPath(name), 'utf8')) as ServerMeta;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<ServerMeta>;
+    // M11: a torn/foreign meta must read as missing (fail closed in
+    // fileOpts), never as an empty denylist / zero quota.
+    if (!parsed || typeof parsed.name !== 'string' || !NAME_RE.test(parsed.name)
+      || !Array.isArray(parsed.fileDenylist)
+      || !parsed.resources || typeof parsed.resources.diskMb !== 'number') return null;
+    return parsed as ServerMeta;
   } catch {
     return null;
   }
 }
 
+function readMeta(name: string): ServerMeta | null {
+  return readMetaFile(metaPath(name));
+}
+
+/** Atomic meta write: tmp file in the same directory + fsync + rename, so
+ *  a crash or concurrent update can never tear the JSON (M11). */
+export function writeMetaFile(file: string, meta: ServerMeta): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+  try {
+    const fd = fs.openSync(tmp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(meta, null, 2));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+    try {
+      const dirFd = fs.openSync(path.dirname(file), 'r');
+      try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+    } catch { /* directory fsync is best-effort (non-Linux dev) */ }
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
 function writeMeta(meta: ServerMeta): void {
-  fs.mkdirSync(path.dirname(metaPath(meta.name)), { recursive: true });
-  fs.writeFileSync(metaPath(meta.name), JSON.stringify(meta, null, 2));
+  writeMetaFile(metaPath(meta.name), meta);
 }
 
 /** Canonicalize `rel` to path segments inside a server directory;
@@ -533,8 +637,11 @@ export function canonicalSegments(rel: string): string[] {
   if (rel.startsWith('/') || rel.startsWith('\\') || /^[a-zA-Z]:/.test(rel)) {
     throw new AgentError(400, 'path must be relative');
   }
+  if (rel.length > 1024) throw new AgentError(400, 'path too long');
   const segments: string[] = [];
   for (const segment of rel.split('/')) {
+    // M12: bound depth/segment size so mkdir/delete walks stay finite.
+    if (segment.length > 255) throw new AgentError(400, 'path segment too long');
     if (!segment || segment === '.') continue;
     if (segment === '..') {
       if (!segments.length) throw new AgentError(400, 'path escapes server directory');
@@ -542,6 +649,7 @@ export function canonicalSegments(rel: string): string[] {
       continue;
     }
     segments.push(segment);
+    if (segments.length > 32) throw new AgentError(400, 'path too deep (max 32 segments)');
   }
   return segments;
 }
@@ -580,7 +688,7 @@ async function resolveManaged(idOrName: string): Promise<ManagedServer> {
   }
   const labels = record(record(inspect?.Config).Labels);
   const name = str(labels['mica.server']);
-  if (!inspect || labels['mica.managed'] !== 'true' || !NAME_RE.test(name)) {
+  if (!inspect || labels['mica.managed'] !== 'true' || labels['mica.installer'] === 'true' || !NAME_RE.test(name)) {
     throw new AgentError(404, 'server not found');
   }
   return { id: str(inspect.Id), name, dir: serverDir(name), meta: readMeta(name), inspect };
@@ -712,10 +820,13 @@ export function applyConfigFiles(n: NormalizedCreate, dir: string): void {
     let changed = false;
     for (const [key, rawValue] of Object.entries(cfg.find)) {
       const value = substituteConfigValue(rawValue, n.env, primaryPort);
+      // L4: a value with a newline would inject extra config lines.
+      if (/[\r\n]/.test(value)) continue;
       const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const lineRe = new RegExp(`^(${escaped}\s*[:=]\s*).*$`, 'm');
       if (lineRe.test(text)) {
-        text = text.replace(lineRe, `$1${value}`);
+        // L4: function replacer — $&, $', $$ in values stay literal.
+        text = text.replace(lineRe, (_m, prefix: string) => `${prefix}${value}`);
         changed = true;
       }
     }
@@ -782,6 +893,24 @@ async function runInstallScript(n: NormalizedCreate, dir: string, network: strin
     await dockerJson(`/containers/${encodeURIComponent(created.Id)}?force=1&v=0`, { method: 'DELETE' }, 30_000)
       .catch(() => {});
   }
+}
+
+/* M3/M4: per-server async mutex. Create/delete/power/resource changes and
+   file mutations for one server serialize, so a provisioning retry cannot
+   race the original create (orphan cleanup deleting the winner), delete
+   cannot rm -rf under a running install, and parallel uploads cannot each
+   pass the disk-quota check against the same baseline. */
+const serverLocks = new Map<string, Promise<unknown>>();
+export function withServerLock<T>(name: string, fn: () => Promise<T> | T): Promise<T> {
+  const key = name.slice(0, 64);
+  const previous = serverLocks.get(key) ?? Promise.resolve();
+  const run = previous.catch(() => {}).then(fn);
+  const tracked = run.catch(() => {});
+  serverLocks.set(key, tracked);
+  void tracked.finally(() => {
+    if (serverLocks.get(key) === tracked) serverLocks.delete(key);
+  });
+  return run;
 }
 
 async function createServer(raw: unknown): Promise<Response> {
@@ -904,7 +1033,16 @@ async function createServer(raw: unknown): Promise<Response> {
     network,
     resources: n.resources,
     diskQuotaEnforced: config.diskQuota && n.resources.diskMb > 0,
-    ports: parseInspectPorts(inspect),
+    // Requested order (primary first), not numeric: the panel picks the
+    // first published host port as the service's main port.
+    ports: (() => {
+      const inspected = parseInspectPorts(inspect);
+      const ordered = n.ports.flatMap((spec) => {
+        const found = inspected.find((port) => port.containerPort === spec.containerPort && port.protocol === spec.protocol);
+        return found ? [found] : [];
+      });
+      return ordered.length ? ordered : inspected;
+    })(),
   }, 201);
 }
 
@@ -1096,6 +1234,9 @@ async function updateResources(server: ManagedServer, raw: unknown): Promise<Res
   if (diskMb !== undefined && (!Number.isFinite(diskMb) || diskMb < 0 || diskMb > 10 * 1024 * 1024)) {
     throw new AgentError(400, 'diskMb out of range');
   }
+  if (!server.meta) {
+    throw new AgentError(503, 'server metadata is missing or corrupt; recreate the server');
+  }
   const memoryBytes = Math.round(ramMb) * 1024 * 1024;
   await dockerJson(`/containers/${encodeURIComponent(server.id)}/update`, {
     method: 'POST',
@@ -1107,12 +1248,10 @@ async function updateResources(server: ManagedServer, raw: unknown): Promise<Res
   });
   const previousDiskMb = server.meta?.resources.diskMb ?? 0;
   const diskPending = diskMb !== undefined && Math.round(diskMb) !== previousDiskMb;
-  if (server.meta) {
-    writeMeta({
-      ...server.meta,
-      resources: { cpu, ramMb: Math.round(ramMb), diskMb: previousDiskMb },
-    });
-  }
+  writeMeta({
+    ...server.meta,
+    resources: { cpu, ramMb: Math.round(ramMb), diskMb: previousDiskMb },
+  });
   return json({
     ok: true,
     resources: { cpu, ramMb: Math.round(ramMb), diskMb: previousDiskMb },
@@ -1236,7 +1375,11 @@ export interface FileOpOptions {
   containWithin?: string;
 }
 
-function assertNotDenied(denylist: string[] | undefined, segments: string[]): void {
+function assertNotDenied(
+  denylist: string[] | undefined,
+  segments: string[],
+  opts: { protectAncestors?: boolean } = {},
+): void {
   if (!denylist?.length) return;
   const normalized = segments.join('/');
   for (const entry of denylist) {
@@ -1246,7 +1389,12 @@ function assertNotDenied(denylist: string[] | undefined, segments: string[]): vo
     } catch {
       continue;
     }
-    if (denied && (normalized === denied || normalized.startsWith(`${denied}/`))) {
+    if (!denied) continue;
+    // M2: destructive ops on a PARENT of a denylisted entry destroy/move
+    // the protected file too, so ancestors are denied for those ops.
+    // Listing a parent stays allowed (the entry itself is hidden).
+    if (normalized === denied || normalized.startsWith(`${denied}/`)
+      || (opts.protectAncestors && denied.startsWith(`${normalized}/`))) {
       throw new AgentError(403, 'path is denylisted by the egg');
     }
   }
@@ -1263,7 +1411,22 @@ export function listFilesWithin(base: string, rel: string, opts: FileOpOptions =
   assertNotDenied(opts.denylist, segments);
   const dir = anchorSegments(base, segments, { containWithin: opts.containWithin });
   try {
-    const names = fs.readdirSync(dir.path).sort((a, b) => a.localeCompare(b));
+    // M12: stop reading a huge directory after a bounded sample instead
+    // of materializing/sorting every name on the event loop.
+    const names: string[] = [];
+    let truncated = false;
+    const handle = fs.opendirSync(dir.path);
+    try {
+      for (;;) {
+        const entry = handle.readSync();
+        if (!entry) break;
+        if (names.length >= MAX_LIST_ENTRIES * 5) { truncated = true; break; }
+        names.push(entry.name);
+      }
+    } finally {
+      handle.closeSync();
+    }
+    names.sort((a, b) => a.localeCompare(b));
     const entries = [];
     for (const entryName of names.slice(0, MAX_LIST_ENTRIES)) {
       if (opts.denylist?.length) {
@@ -1284,7 +1447,7 @@ export function listFilesWithin(base: string, rel: string, opts: FileOpOptions =
       } catch { /* entry vanished mid-list */ }
     }
     entries.sort((a, b) => (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) || a.name.localeCompare(b.name));
-    return { path: segments.join('/') || '.', entries, truncated: names.length > MAX_LIST_ENTRIES };
+    return { path: segments.join('/') || '.', entries, truncated: truncated || names.length > MAX_LIST_ENTRIES };
   } finally {
     dir.close();
   }
@@ -1378,8 +1541,8 @@ export function mkdirWithin(base: string, rel: string, opts: FileOpOptions = {})
 export function renameWithin(base: string, fromRel: string, toRel: string, opts: FileOpOptions = {}) {
   const from = fileSegments(fromRel);
   const to = fileSegments(toRel);
-  assertNotDenied(opts.denylist, from);
-  assertNotDenied(opts.denylist, to);
+  assertNotDenied(opts.denylist, from, { protectAncestors: true });
+  assertNotDenied(opts.denylist, to, { protectAncestors: true });
   const fromParent = anchorSegments(base, from.slice(0, -1), { containWithin: opts.containWithin });
   try {
     const toParent = anchorSegments(base, to.slice(0, -1), {
@@ -1411,26 +1574,76 @@ export function renameWithin(base: string, fromRel: string, toRel: string, opts:
   }
 }
 
+const MAX_DELETE_ENTRIES = 200_000;
+const MAX_DELETE_DEPTH = 64;
+
+/** Iterative, entry-budgeted recursive delete (M12): deep/wide customer
+ *  trees cannot stack-overflow or stall the agent unboundedly. A counting
+ *  pass refuses over-budget trees before anything is deleted; the delete
+ *  pass is post-order through fd-anchored directories (symlinks are
+ *  unlinked, never followed), holding one fd per depth level. */
 function deleteAnchored(parent: AnchoredDir, name: string): void {
   const target = `${parent.path}/${name}`;
   const lst = fs.lstatSync(target);
-  if (lst.isDirectory() && !lst.isSymbolicLink()) {
-    const dir = openDirAnchored(target);
-    try {
-      for (const entry of fs.readdirSync(dir.path)) deleteAnchored(dir, entry);
-    } finally {
-      dir.close();
-    }
-    fs.rmdirSync(target);
+  if (!lst.isDirectory() || lst.isSymbolicLink()) {
+    fs.unlinkSync(target);
     return;
   }
-  // Files and symlinks (never followed) are unlinked in place.
-  fs.unlinkSync(target);
+  interface Frame {
+    dir: AnchoredDir;
+    parentDir: AnchoredDir;
+    name: string;
+    names: string[];
+    index: number;
+    depth: number;
+  }
+  const walk = (deleteEntries: boolean): void => {
+    let seen = 0;
+    const rootDir = openDirAnchored(target);
+    const stack: Frame[] = [{
+      dir: rootDir, parentDir: parent, name,
+      names: fs.readdirSync(rootDir.path), index: 0, depth: 1,
+    }];
+    try {
+      while (stack.length) {
+        const frame = stack[stack.length - 1];
+        if (frame.index >= frame.names.length) {
+          frame.dir.close();
+          stack.pop();
+          if (deleteEntries) fs.rmdirSync(`${frame.parentDir.path}/${frame.name}`);
+          continue;
+        }
+        const entryName = frame.names[frame.index++];
+        if (++seen > MAX_DELETE_ENTRIES) {
+          throw new AgentError(413, `directory has too many entries to delete at once (max ${MAX_DELETE_ENTRIES})`);
+        }
+        const childPath = `${frame.dir.path}/${entryName}`;
+        const child = fs.lstatSync(childPath);
+        if (child.isDirectory() && !child.isSymbolicLink()) {
+          if (frame.depth >= MAX_DELETE_DEPTH) {
+            throw new AgentError(413, `directory tree too deep to delete (max ${MAX_DELETE_DEPTH} levels)`);
+          }
+          const childDir = openDirAnchored(childPath);
+          stack.push({
+            dir: childDir, parentDir: frame.dir, name: entryName,
+            names: fs.readdirSync(childDir.path), index: 0, depth: frame.depth + 1,
+          });
+        } else if (deleteEntries) {
+          fs.unlinkSync(childPath);
+        }
+      }
+    } catch (error) {
+      for (const frame of stack) frame.dir.close();
+      throw error;
+    }
+  };
+  walk(false);
+  walk(true);
 }
 
 export function deleteWithin(base: string, rel: string, opts: FileOpOptions = {}) {
   const segments = fileSegments(rel);
-  assertNotDenied(opts.denylist, segments);
+  assertNotDenied(opts.denylist, segments, { protectAncestors: true });
   const parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
   try {
     try {
@@ -1455,7 +1668,7 @@ export function chmodWithin(
 ) {
   if (!/^[0-7]{3,4}$/.test(mode)) throw new AgentError(400, 'mode must be octal like 644 or 755');
   const segments = fileSegments(rel);
-  assertNotDenied(opts.denylist, segments);
+  assertNotDenied(opts.denylist, segments, { protectAncestors: true });
   const parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
   try {
     const target = `${parent.path}/${segments[segments.length - 1]}`;
@@ -1474,12 +1687,16 @@ export function chmodWithin(
 }
 
 /** Total bytes under a server dir (bounded walk), for disk-usage quota
- *  enforcement when StorageOpt quotas are unavailable. */
+ *  enforcement when StorageOpt quotas are unavailable. Returns Infinity
+ *  when the entry cap is exceeded (M4): an under-count would silently
+ *  disable the quota exactly for the trees that abuse it. Hardlinks are
+ *  counted once; sparse files count allocated blocks. */
 export function directoryUsageBytes(base: string, maxEntries = 100_000): number {
   let total = 0;
   let seen = 0;
+  const hardlinks = new Set<string>();
   const stack = [base];
-  while (stack.length && seen < maxEntries) {
+  while (stack.length) {
     const dir = stack.pop()!;
     let names: string[];
     try {
@@ -1488,20 +1705,59 @@ export function directoryUsageBytes(base: string, maxEntries = 100_000): number 
       continue;
     }
     for (const name of names) {
-      if (++seen >= maxEntries) break;
+      if (++seen > maxEntries) return Number.POSITIVE_INFINITY;
       const child = `${dir}/${name}`;
       try {
         const lst = fs.lstatSync(child);
         if (lst.isDirectory() && !lst.isSymbolicLink()) stack.push(child);
-        else if (lst.isFile()) total += lst.size;
+        else if (lst.isFile()) {
+          if (lst.nlink > 1) {
+            const key = `${lst.dev}:${lst.ino}`;
+            if (hardlinks.has(key)) continue;
+            hardlinks.add(key);
+          }
+          const allocated = typeof lst.blocks === 'number' && lst.blocks > 0
+            ? lst.blocks * 512
+            : lst.size;
+          total += Math.min(lst.size, allocated);
+        }
       } catch { /* vanished mid-walk */ }
     }
   }
   return total;
 }
 
+/** Size of an existing file inside the server dir (0 when absent), for
+ *  quota accounting that subtracts the file being replaced (M4). */
+export function fileSizeWithin(base: string, rel: string, opts: FileOpOptions = {}): number {
+  const segments = fileSegments(rel);
+  assertNotDenied(opts.denylist, segments);
+  const parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
+  try {
+    try {
+      const lst = fs.lstatSync(`${parent.path}/${segments[segments.length - 1]}`);
+      if (lst.isSymbolicLink() || !lst.isFile()) {
+        throw new AgentError(400, 'path exists and is not a regular file');
+      }
+      return lst.size;
+    } catch (error) {
+      if (error instanceof AgentError) throw error;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+      throw error;
+    }
+  } finally {
+    parent.close();
+  }
+}
+
 function fileOpts(server: ManagedServer): FileOpOptions {
-  return { denylist: server.meta?.fileDenylist ?? [], containWithin: config.dataDir };
+  // M11 fail closed: without readable meta the denylist/quota are unknown,
+  // so file operations refuse instead of running unprotected. Recreate the
+  // server (or restore its meta) to recover.
+  if (!server.meta) {
+    throw new AgentError(503, 'server metadata is missing or corrupt; file operations are disabled until the server is recreated');
+  }
+  return { denylist: server.meta.fileDenylist, containWithin: config.dataDir };
 }
 
 function listFiles(server: ManagedServer, rel: string): Response {
@@ -1527,18 +1783,26 @@ async function writeFile(server: ManagedServer, rel: string, req: Request, uploa
   // upload cannot widen a check-then-write race window.
   const { bytes, truncated } = await readCapped(req, maxBytes);
   if (truncated) throw new AgentError(413, `file exceeds ${maxBytes} bytes`);
-  /* Disk quota: StorageOpt only covers the container layer on
-     overlay2+xfs(pquota); the bind-mounted server dir needs its own
-     check or a customer can fill the node disk through uploads. */
-  const diskMb = server.meta?.resources.diskMb ?? 0;
-  if (diskMb > 0) {
-    const used = directoryUsageBytes(server.dir);
-    if (used + bytes.length > diskMb * 1024 * 1024) {
-      throw new AgentError(413, `disk quota exceeded (${diskMb}MB plan)`);
+  const opts = fileOpts(server);
+  // M4: quota check + write serialize per server; replacing a file
+  // subtracts its current size instead of double-counting it.
+  return withServerLock(server.name, () => {
+    const diskMb = server.meta?.resources.diskMb ?? 0;
+    if (diskMb > 0) {
+      let replacedBytes = 0;
+      try {
+        replacedBytes = fileSizeWithin(server.dir, rel, opts);
+      } catch (error) {
+        if (!(error instanceof AgentError) || error.status !== 404) throw error;
+      }
+      const used = directoryUsageBytes(server.dir);
+      if (used - replacedBytes + bytes.length > diskMb * 1024 * 1024) {
+        throw new AgentError(413, `disk quota exceeded (${diskMb}MB plan)`);
+      }
     }
-  }
-  const result = writeFileWithin(server.dir, rel, bytes, { ...fileOpts(server), maxBytes });
-  return json({ ok: true, path: result.path, size: result.size });
+    const result = writeFileWithin(server.dir, rel, bytes, { ...opts, maxBytes });
+    return json({ ok: true, path: result.path, size: result.size });
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1559,8 +1823,9 @@ function authorized(req: Request): boolean {
 async function readJsonBody(req: Request): Promise<unknown> {
   const declared = Number(req.headers.get('content-length') ?? 0);
   if (declared > MAX_BODY_BYTES) throw new AgentError(413, 'request body too large');
-  const buf = new Uint8Array(await req.arrayBuffer());
-  if (buf.length > MAX_BODY_BYTES) throw new AgentError(413, 'request body too large');
+  // L5: chunked bodies are capped while streaming, never buffered whole.
+  const { bytes: buf, truncated } = await readCapped(req, MAX_BODY_BYTES);
+  if (truncated) throw new AgentError(413, 'request body too large');
   try {
     return JSON.parse(new TextDecoder().decode(buf));
   } catch {
@@ -1602,7 +1867,8 @@ async function route(req: Request): Promise<Response> {
   }
 
   if (pathname === '/v1/servers' && req.method === 'POST') {
-    return createServer(await readJsonBody(req));
+    const body = await readJsonBody(req);
+    return withServerLock(str(record(body).name), () => createServer(body));
   }
 
   const serverRoute = /^\/v1\/servers\/([a-zA-Z0-9_.-]+)(\/.*)?$/.exec(pathname);
@@ -1625,12 +1891,14 @@ async function route(req: Request): Promise<Response> {
     }
     if (rest === '' && req.method === 'DELETE') {
       const keepFiles = ['1', 'true'].includes((url.searchParams.get('keepFiles') ?? '').toLowerCase());
-      return deleteServer(id, keepFiles);
+      const known = await resolveManaged(id).catch(() => null);
+      return withServerLock(known?.name ?? id, () => deleteServer(id, keepFiles));
     }
     if (rest === '/power' && req.method === 'POST') {
-      const server = await resolveManaged(id);
+      const known = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return powerServer(server, str(body.action));
+      // Re-resolve inside the lock: state may have changed while queued.
+      return withServerLock(known.name, async () => powerServer(await resolveManaged(id), str(body.action)));
     }
     if (rest === '/logs' && req.method === 'GET') {
       const server = await resolveManaged(id);
@@ -1656,7 +1924,7 @@ async function route(req: Request): Promise<Response> {
     if (rest === '/files/chmod' && req.method === 'POST') {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return json({ ok: true, ...chmodWithin(server.dir, str(body.path), str(body.mode), fileOpts(server)) });
+      return withServerLock(server.name, () => json({ ok: true, ...chmodWithin(server.dir, str(body.path), str(body.mode), fileOpts(server)) }));
     }
     if (rest === '/command' && req.method === 'POST') {
       const server = await resolveManaged(id);
@@ -1664,23 +1932,24 @@ async function route(req: Request): Promise<Response> {
       return sendCommand(server, str(body.command));
     }
     if (rest === '/resources' && req.method === 'POST') {
-      const server = await resolveManaged(id);
-      return updateResources(server, await readJsonBody(req));
+      const known = await resolveManaged(id);
+      const body = await readJsonBody(req);
+      return withServerLock(known.name, async () => updateResources(await resolveManaged(id), body));
     }
     if (rest === '/files/mkdir' && req.method === 'POST') {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return json({ ok: true, ...mkdirWithin(server.dir, str(body.path), fileOpts(server)) });
+      return withServerLock(server.name, () => json({ ok: true, ...mkdirWithin(server.dir, str(body.path), fileOpts(server)) }));
     }
     if (rest === '/files/rename' && req.method === 'POST') {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return json({ ok: true, ...renameWithin(server.dir, str(body.from), str(body.to), fileOpts(server)) });
+      return withServerLock(server.name, () => json({ ok: true, ...renameWithin(server.dir, str(body.from), str(body.to), fileOpts(server)) }));
     }
     if (rest === '/files/delete' && req.method === 'POST') {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return json({ ok: true, ...deleteWithin(server.dir, str(body.path), fileOpts(server)) });
+      return withServerLock(server.name, () => json({ ok: true, ...deleteWithin(server.dir, str(body.path), fileOpts(server)) }));
     }
     return json({ error: 'not found' }, 404);
   }
@@ -1691,7 +1960,8 @@ async function route(req: Request): Promise<Response> {
   // arbitrary host containers.
   const power = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)\/(start|stop|restart|kill)$/.exec(pathname);
   if (power && req.method === 'POST') {
-    return powerServer(await resolveManaged(power[1]), power[2]);
+    const known = await resolveManaged(power[1]);
+    return withServerLock(known.name, async () => powerServer(await resolveManaged(power[1]), power[2]));
   }
 
   const logs = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)\/logs$/.exec(pathname);
