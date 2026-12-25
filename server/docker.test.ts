@@ -5,9 +5,12 @@ import {
   readResponseCapped,
   validateConsoleCommand,
   dockerStorageOptSupported,
+  parseStorageOptMb,
   resolveDiskQuotaMb,
+  updateDockerContainerLimits,
   DockerEngineError,
 } from './docker';
+import type { InfraNode } from './shop';
 
 describe('tar archive for Docker archive API (H1)', () => {
   test('round-trips a file larger than the old ~360 byte limit', () => {
@@ -83,5 +86,53 @@ describe('disk quota (StorageOpt)', () => {
     expect(resolveDiskQuotaMb(10240, { MICAHOST_DOCKER_DISK_MB: '2048' }).diskMb).toBe(2048);
     expect(resolveDiskQuotaMb(10240, { MICAHOST_DOCKER_DISK_QUOTA: 'off' }).diskMb).toBe(0);
     expect(resolveDiskQuotaMb(10240, { MICAHOST_DOCKER_DISK_QUOTA: 'force' })).toEqual({ diskMb: 10240, force: true });
+  });
+});
+
+describe('container limit update (paid upgrade)', () => {
+  test('parseStorageOptMb handles docker size strings', () => {
+    expect(parseStorageOptMb('10240m')).toBe(10240);
+    expect(parseStorageOptMb('10g')).toBe(10240);
+    expect(parseStorageOptMb('10737418240')).toBe(10240);
+    expect(parseStorageOptMb(undefined)).toBeNull();
+    expect(parseStorageOptMb('bogus')).toBeNull();
+  });
+
+  test('update applies Memory/NanoCpus and reports disk quota mismatch', async () => {
+    const calls: Array<{ method: string; path: string; body: any }> = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const body = req.method === 'POST' ? await req.json().catch(() => null) : null;
+        calls.push({ method: req.method, path: url.pathname, body });
+        if (url.pathname.endsWith('/json')) {
+          return Response.json({ Id: 'c1', HostConfig: { StorageOpt: { size: '10240m' } } });
+        }
+        return Response.json({ Warnings: [] });
+      },
+    });
+    try {
+      const node = {
+        id: 'n1', name: 'test', driver: 'docker',
+        endpoint: `http://127.0.0.1:${server.port}`, auth_token: '',
+      } as unknown as InfraNode;
+      const same = await updateDockerContainerLimits(node, 'c1', {
+        memoryMb: 4096, nanoCpus: 2_000_000_000, diskMb: 10240,
+      });
+      expect(same.diskPending).toBe(false);
+      const update = calls.find((c) => c.path.endsWith('/update'));
+      expect(update?.body.Memory).toBe(4096 * 1024 * 1024);
+      expect(update?.body.MemorySwap).toBe(4096 * 1024 * 1024);
+      expect(update?.body.NanoCpus).toBe(2_000_000_000);
+
+      const grown = await updateDockerContainerLimits(node, 'c1', {
+        memoryMb: 4096, nanoCpus: 2_000_000_000, diskMb: 20480,
+      });
+      expect(grown.diskPending).toBe(true);
+      expect(grown.currentDiskMb).toBe(10240);
+    } finally {
+      server.stop(true);
+    }
   });
 });

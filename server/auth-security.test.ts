@@ -46,6 +46,43 @@ test('staff bit 7 cannot grant bits they lack or edit own role', () => {
   expect(ok.permissions_mask).toBe('128');
 });
 
+test('staff bit 7 cannot assign/revoke/edit broader roles (privilege escalation)', async () => {
+  // Existing all-permissions role created by the full admin.
+  const allBits = accounts.saveStaffRole({
+    name: 'All permissions', bits: [0, 1, 2, 3, 4, 5, 6, 7], actorAccountId: fullAdmin,
+  });
+  const puppet = await accounts.createAccount('puppet@test.local', 'password-12345', 'customer');
+  // Assigning the broad role to an account they control must be refused...
+  expect(() => accounts.assignStaffMember({
+    email: 'puppet@test.local', staffRoleId: allBits.id, actorAccountId: staff7,
+  })).toThrow();
+  expect(accounts.staffPermissionMask(puppet!.id)).toBe(0n);
+  // ...while assigning a subset role still works.
+  const subset = accounts.saveStaffRole({ name: 'Staff subset 2', bits: [7], actorAccountId: staff7 });
+  const assigned = accounts.assignStaffMember({
+    email: 'puppet@test.local', staffRoleId: subset.id, actorAccountId: staff7,
+  });
+  expect(assigned.roleName).toBe('Staff subset 2');
+  // A broader-permission colleague cannot be demoted or revoked by staff7.
+  const broad = await accounts.createAccount('broad@test.local', 'password-12345', 'admin');
+  db.query('UPDATE accounts SET staff_role_id = ? WHERE id = ?').run(allBits.id, broad!.id);
+  expect(() => accounts.assignStaffMember({
+    email: 'broad@test.local', staffRoleId: subset.id, actorAccountId: staff7,
+  })).toThrow();
+  expect(() => accounts.revokeStaffMember({ targetAccountId: broad!.id, actorAccountId: staff7 })).toThrow();
+  // Nor can staff7 edit or delete the broader role itself.
+  expect(() => accounts.saveStaffRole({
+    id: allBits.id, name: 'All permissions', bits: [7], actorAccountId: staff7,
+  })).toThrow();
+  const emptyBroad = accounts.saveStaffRole({
+    name: 'Broad empty', bits: [0, 7], actorAccountId: fullAdmin,
+  });
+  expect(() => accounts.deleteStaffRole(emptyBroad.id, staff7)).toThrow();
+  // Full admin can still do all of it.
+  accounts.revokeStaffMember({ targetAccountId: broad!.id, actorAccountId: fullAdmin });
+  accounts.deleteStaffRole(emptyBroad.id, fullAdmin);
+});
+
 test('oauth link to unverified password account invalidates the password', async () => {
   const victim = await accounts.createAccount('victim@test.local', 'attacker-pass-1', 'customer');
   expect(victim).not.toBeNull();

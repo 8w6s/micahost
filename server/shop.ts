@@ -12,6 +12,7 @@ import { isVpsProvisioned } from '../src/lib/service-state';
 import {
   configureProxmoxVmFromTemplate,
   createProxmoxBackup,
+  deleteProxmoxVm,
   createProxmoxSnapshot,
   getNextProxmoxVmid,
   getProxmoxTaskStatus,
@@ -28,7 +29,13 @@ import {
   type ProxmoxPowerTask,
   type ProvisionProxmoxVmInput,
 } from './proxmox';
-import { inspectDockerContainer, provisionDockerContainer, runDockerContainerPower } from './docker';
+import { provisionDockerContainer, updateDockerContainerLimits } from './docker';
+import {
+  inspectContainerCore,
+  provisionAgentServer,
+  runContainerCorePower,
+  updateAgentResources,
+} from './mica-agent';
 import {
   CURATED_OVH_VPS_CATALOG,
   OVH_ENDPOINTS,
@@ -197,6 +204,8 @@ export interface InvoiceRow {
   email?: string;
   account_name?: string | null;
   service_id?: string | null;
+  /** Gateway money already received toward this invoice (underpayments). */
+  partial_paid_amount?: number;
 }
 
 export interface PaymentAttempt {
@@ -235,7 +244,7 @@ export interface ShopService {
   ssh_port?: number | null;
   proxmox_node?: string | null;
   proxmox_vmid?: number | null;
-  infra_driver?: 'proxmox' | 'docker' | 'manual' | null;
+  infra_driver?: 'proxmox' | 'docker' | 'mica-agent' | 'manual' | null;
   infra_node_id?: string | null;
   nat_public_host?: string | null;
   nat_port_start?: number | null;
@@ -646,7 +655,9 @@ export function listCatalogProducts(availableOnly = false) {
   seedCatalog();
   const rows = availableOnly
     ? database().query<CatalogRow, [string, string]>(
-        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0 ORDER BY kind, monthly_price ASC, name ASC"
+        // Generated custom-* products are checkout artifacts, not plans:
+        // keep them out of the storefront/upgrade catalog.
+        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0 ORDER BY kind, monthly_price ASC, name ASC"
       ).all(demoProductId, walletTopupProductId)
     : database().query<CatalogRow, [string, string]>(
         "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' ORDER BY kind, CASE WHEN monthly_price > 0 THEN 0 ELSE 1 END, monthly_price ASC, name ASC"
@@ -863,9 +874,12 @@ const invoiceSelect = `SELECT i.*, COALESCE(i.invoice_type, 'service') AS invoic
   pd.sepay_snapshot_version AS payment_sepay_snapshot_version, pd.sepay_enabled AS payment_sepay_enabled,
   pd.sepay_bank_code AS payment_sepay_bank_code, pd.sepay_bank_name AS payment_sepay_bank_name,
   pd.sepay_account_number AS payment_sepay_account_number, pd.sepay_account_name AS payment_sepay_account_name,
-  pd.sepay_memo_prefix AS payment_sepay_memo_prefix`;
+  pd.sepay_memo_prefix AS payment_sepay_memo_prefix,
+  COALESCE((SELECT SUM(amount_vnd) FROM gateway_payment_ledger
+            WHERE invoice_id = i.id AND disposition = 'partial'), 0) AS partial_paid_amount`;
 
 export function listCustomerInvoices(accountId: number) {
+  ensureGatewayLedger(database());
   return database().query<InvoiceRow, [number]>(`${invoiceSelect}
     FROM invoices i JOIN orders o ON o.id = i.order_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
@@ -877,6 +891,7 @@ export function listCustomerInvoices(accountId: number) {
 }
 
 export function listAdminInvoices() {
+  ensureGatewayLedger(database());
   return database().query<InvoiceRow, []>(`${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id
     FROM invoices i JOIN orders o ON o.id = i.order_id JOIN accounts a ON a.id = i.account_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
@@ -889,6 +904,7 @@ export function listAdminInvoices() {
 
 export function getCustomerInvoice(invoiceId: string, accountId: number) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) return null;
+  ensureGatewayLedger(database());
   return database().query<InvoiceRow, [string, number]>(`${invoiceSelect}
     FROM invoices i JOIN orders o ON o.id = i.order_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
@@ -1125,14 +1141,14 @@ export async function syncServiceCorePower(
     }
   }
   if (svc.docker_container_id && svc.infra_node_id) {
-    await attempt('docker', async () => {
-      const node = getInfraNode(svc.infra_node_id!);
+    const node = getInfraNode(svc.infra_node_id);
+    await attempt(node?.driver === 'mica-agent' ? 'mica-agent' : 'docker', async () => {
       if (!node) throw new Error('infra node không tồn tại');
-      const status = await inspectDockerContainer(node, svc.docker_container_id!);
+      const status = await inspectContainerCore(node, svc.docker_container_id!);
       if (mode === 'suspend' && status.state === 'running') {
-        await runDockerContainerPower(node, svc.docker_container_id!, 'stop');
+        await runContainerCorePower(node, svc.docker_container_id!, 'stop');
       } else if (mode === 'restore' && status.state !== 'running') {
-        await runDockerContainerPower(node, svc.docker_container_id!, 'start');
+        await runContainerCorePower(node, svc.docker_container_id!, 'start');
       }
     });
   }
@@ -1167,10 +1183,11 @@ function scheduleCorePowerSync(serviceId: string, mode: 'suspend' | 'restore') {
 
 /**
  * Áp cấu hình gói (CPU/RAM/disk trong DB) xuống core thật sau nâng cấp.
- * Proxmox có API update resources; Docker Engine chưa có hàm update limits
- * export từ docker.ts nên ghi sự kiện "cần áp dụng thủ công" thay vì báo
- * đã áp dụng. Service game không gắn core nào (core cũ đã gỡ) cũng ghi
- * sự kiện để admin chuyển sang Docker core.
+ * Proxmox: update resources. Docker/Mica Agent: update API áp CPU/RAM
+ * ngay cho container đang chạy; quota đĩa (StorageOpt) chỉ đặt được lúc
+ * tạo container nên nếu lệch với gói mới sẽ báo pendingManual để admin
+ * tạo lại container thay vì âm thầm giữ giới hạn cũ. Service game không
+ * gắn core nào (core cũ đã gỡ) ghi sự kiện để admin chuyển core.
  */
 export async function applyServiceCoreResources(
   serviceId: string,
@@ -1207,7 +1224,33 @@ export async function applyServiceCoreResources(
       failures.push(`proxmox: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  if (svc.docker_container_id && svc.infra_node_id) pendingManual.push('docker');
+  if (svc.docker_container_id && svc.infra_node_id) {
+    const node = getInfraNode(svc.infra_node_id);
+    const core = node?.driver === 'mica-agent' ? 'mica-agent' : 'docker';
+    try {
+      if (!node) throw new Error('infra node không tồn tại');
+      const cores = parseSpecCores(svc.cpu);
+      const memoryMb = parseSpecMb(svc.ram, 1024);
+      const diskMb = parseSpecMb(svc.disk, 10240);
+      const result = node.driver === 'mica-agent'
+        ? await updateAgentResources(node, svc.docker_container_id, {
+            cpu: cores * 100,
+            ramMb: memoryMb,
+            diskMb,
+          })
+        : await updateDockerContainerLimits(node, svc.docker_container_id, {
+            memoryMb,
+            nanoCpus: cores * 1_000_000_000,
+            diskMb,
+          });
+      applied.push(core);
+      if (result.diskPending) {
+        pendingManual.push(`${core}-disk (quota đĩa chỉ đổi được khi tạo lại container)`);
+      }
+    } catch (error) {
+      failures.push(`${core}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   if (svc.panel_type === 'game' && !(svc.docker_container_id && svc.infra_node_id) && !(svc.proxmox_node && svc.proxmox_vmid)) {
     pendingManual.push('legacy-core (chưa gắn Docker core, core cũ không còn được hỗ trợ)');
   }
@@ -1357,7 +1400,15 @@ export function applyInvoicePaidTransition(
   return { serviceId, isRenewal: false, isUpgrade: false, isTopup: false, creditedAmount: 0 };
 }
 
-export function reviewPayment(invoiceId: string, adminId: number, approve: boolean, reviewNote = '') {
+export type PartialPaymentDisposition = 'settled' | 'credited_wallet';
+
+export function reviewPayment(
+  invoiceId: string,
+  adminId: number,
+  approve: boolean,
+  reviewNote = '',
+  options: { partialDisposition?: PartialPaymentDisposition } = {},
+) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('invalid invoice');
   reviewNote = reviewNote.trim();
   if (!approve && (reviewNote.length < 4 || reviewNote.length > 240 || /[<>\r\n]/.test(reviewNote))) throw new Error('invalid review note');
@@ -1370,18 +1421,44 @@ export function reviewPayment(invoiceId: string, adminId: number, approve: boole
     `).get(invoiceId);
     if (!payment || payment.status !== 'pending') throw new Error('payment not pending');
     if (isLegacyDemoProduct(payment.product_id, payment.product_name) || payment.reference.startsWith('DEMO-')) throw new Error('legacy demo payment is read-only');
+    /* Gateway underpayments already received for this invoice. Approving
+       a manual reference without deciding what happens to that money let
+       the stranded-partial sweep credit it to the wallet afterwards —
+       double-crediting when the manual transfer was only the remainder.
+       The admin must state explicitly: 'settled' (manual transfer was
+       the remainder; partial counts toward the invoice) or
+       'credited_wallet' (manual transfer was the full amount; partial
+       goes back to the wallet). */
+    ensureGatewayLedger(db);
+    const partialPaidAmount = db.query<{ total: number }, [string]>(
+      "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+    ).get(invoiceId)?.total ?? 0;
+    if (approve && partialPaidAmount > 0 && !options.partialDisposition) {
+      throw new Error('partial payment disposition required');
+    }
     const now = Date.now();
     db.query('UPDATE payments SET status = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ? AND status = \'pending\'')
       .run(approve ? 'confirmed' : 'rejected', now, adminId, payment.id);
     if (!approve) {
       db.query('INSERT INTO payment_review_notes (payment_id, note, created_at) VALUES (?, ?, ?)')
         .run(payment.id, reviewNote, now);
-      return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: false, serviceId: undefined as string | undefined, isRenewal: false };
+      return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: false, serviceId: undefined as string | undefined, isRenewal: false, partialPaidAmount };
     }
     const invoice = db.query<{ status: string }, [string]>('SELECT status FROM invoices WHERE id = ?').get(invoiceId);
     if (!invoice || invoice.status !== 'unpaid') throw new Error('invoice already settled');
     const transition = applyInvoicePaidTransition(db, { invoiceId, orderId: payment.order_id, actorId: adminId, now });
-    return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: true, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup };
+    if (partialPaidAmount > 0 && options.partialDisposition) {
+      if (options.partialDisposition === 'credited_wallet') {
+        creditWalletAmount(
+          db, payment.account_id, partialPaidAmount,
+          `Cộng ví khoản đã chuyển trước cho hóa đơn ${payment.number} (duyệt thủ công đủ số tiền)`,
+          invoiceId, now,
+        );
+      }
+      db.query('UPDATE gateway_payment_ledger SET disposition = ? WHERE invoice_id = ? AND disposition = \'partial\'')
+        .run(options.partialDisposition, invoiceId);
+    }
+    return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: true, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, partialPaidAmount, partialDisposition: options.partialDisposition };
   });
   const outcome = run.immediate();
   if (outcome.approved && outcome.serviceId && !outcome.isRenewal) {
@@ -2259,6 +2336,79 @@ export function recordPanelOperation(serviceId: string, accountId: number, note:
   recordServiceEvent(db, serviceId, accountId, 'status', existing.status, existing.status, cleanNote, Date.now());
 }
 
+
+/**
+ * Transactional rebuild context, stored in the provision job's input_json.
+ * A rebuild clones a NEW VMID while the old VM keeps running with the
+ * service IP/hostname. The old VM is stopped only just before the new VM
+ * starts (no IP conflict window), deleted only after the new VM is up,
+ * and restored (status + VM + power) if anything fails — previously the
+ * old VM was orphaned running and a failed clone marked a working
+ * service 'failed'.
+ */
+interface ProxmoxRebuildContext {
+  prevStatus: string;
+  prevOrderStatus: string;
+  prevNode: string;
+  prevVmid: number;
+  prevHostname: string | null;
+  prevIp: string | null;
+  oldStopped?: boolean;
+  createdNewVm?: boolean;
+}
+
+function parseRebuildContext(inputJson: string): ProxmoxRebuildContext | null {
+  try {
+    const parsed = JSON.parse(inputJson) as { __rebuild?: ProxmoxRebuildContext };
+    const ctx = parsed.__rebuild;
+    if (!ctx || typeof ctx.prevVmid !== 'number' || typeof ctx.prevNode !== 'string') return null;
+    return ctx;
+  } catch {
+    return null;
+  }
+}
+
+function patchRebuildContext(jobId: string, patch: Partial<ProxmoxRebuildContext>) {
+  const db = database();
+  const row = db.query<{ input_json: string }, [string]>(
+    'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',
+  ).get(jobId);
+  if (!row) return;
+  try {
+    const parsed = JSON.parse(row.input_json) as Record<string, unknown>;
+    parsed.__rebuild = { ...(parsed.__rebuild as object ?? {}), ...patch };
+    db.query('UPDATE proxmox_provision_jobs SET input_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(parsed), Date.now(), jobId);
+  } catch { /* context patch is best-effort */ }
+}
+
+async function waitForProxmoxTask(node: string, taskId: string, timeoutMs = 120_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const task = await getProxmoxTaskStatus(node, taskId);
+    if (task.status === 'stopped') {
+      if (task.exitstatus !== 'OK') {
+        throw new Error(`Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`);
+      }
+      return;
+    }
+    if (Date.now() > deadline) throw new Error('Task Proxmox quá thời gian chờ.');
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+}
+
+/** Stop (if running) and destroy a VM we own, waiting for each task. */
+async function destroyProxmoxVm(node: string, vmid: number): Promise<void> {
+  const status = await getProxmoxVmStatus(node, vmid).catch(() => null);
+  if (!status) return; // already gone
+  if (status.status === 'running') {
+    const stop = await runProxmoxPowerAction(node, vmid, 'stop');
+    await waitForProxmoxTask(node, stop.taskId);
+  }
+  const destroy = await deleteProxmoxVm(node, vmid);
+  await waitForProxmoxTask(node, destroy.taskId);
+}
+
 export async function queueProxmoxProvision(
   serviceId: string,
   adminId: number,
@@ -2275,9 +2425,15 @@ export async function queueProxmoxProvision(
     ? ['pending', 'failed', 'active', 'suspended']
     : claimedProvision ? ['provisioning'] : ['pending', 'failed'];
   const reserve = db.transaction(() => {
-    const service = db.query<{ status: ShopService['status']; kind: string; order_id: string; account_id: number }, [string]>(
-      'SELECT status, kind, order_id, account_id FROM services WHERE id = ?'
-    ).get(serviceId);
+    const service = db.query<{
+      status: ShopService['status']; kind: string; order_id: string; account_id: number;
+      hostname: string | null; ip_address: string | null;
+      proxmox_node: string | null; proxmox_vmid: number | null; order_status: string;
+    }, [string]>(`
+      SELECT s.status, s.kind, s.order_id, s.account_id, s.hostname, s.ip_address,
+             s.proxmox_node, s.proxmox_vmid, o.status AS order_status
+      FROM services s JOIN orders o ON o.id = s.order_id WHERE s.id = ?
+    `).get(serviceId);
     if (!service || service.kind !== 'vps' || !allowedStatuses.includes(service.status)) {
       throw new Error('Dịch vụ không còn chờ cấp phát.');
     }
@@ -2286,13 +2442,33 @@ export async function queueProxmoxProvision(
     ).get(serviceId);
     if (current) throw new Error('Dịch vụ này đã có task Proxmox đang xử lý.');
 
+    /* Rebuild of a service that already has a VM: keep the old VM as the
+       service identity until the new one is up (see ProxmoxRebuildContext). */
+    const rebuild: ProxmoxRebuildContext | null = allowRebuild
+      && service.proxmox_node && service.proxmox_vmid
+      && service.proxmox_vmid !== Number(safeInput.newVmid)
+      ? {
+          prevStatus: service.status,
+          prevOrderStatus: service.order_status,
+          prevNode: service.proxmox_node,
+          prevVmid: service.proxmox_vmid,
+          prevHostname: service.hostname,
+          prevIp: service.ip_address,
+        }
+      : null;
+
     db.query(`INSERT INTO proxmox_provision_jobs
       (id, service_id, actor_account_id, node, vmid, phase, task_id, input_json, status, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, 'clone', NULL, ?, 'starting', ?, ?)`)
-      .run(jobId, serviceId, adminId, safeInput.node, safeInput.newVmid, JSON.stringify(safeInput), now, now);
-    db.query(`UPDATE services SET status = 'provisioning', hostname = ?, ip_address = CASE WHEN ? = 1 THEN ip_address ELSE NULL END,
-      ssh_username = ?, ssh_port = COALESCE(ssh_port, 22), proxmox_node = ?, proxmox_vmid = ? WHERE id = ?`)
-      .run(safeInput.hostname, allowRebuild ? 1 : 0, safeInput.sshUsername ?? null, safeInput.node, safeInput.newVmid, serviceId);
+      .run(jobId, serviceId, adminId, safeInput.node, safeInput.newVmid,
+        JSON.stringify(rebuild ? { ...safeInput, __rebuild: rebuild } : safeInput), now, now);
+    if (rebuild) {
+      db.query("UPDATE services SET status = 'provisioning' WHERE id = ?").run(serviceId);
+    } else {
+      db.query(`UPDATE services SET status = 'provisioning', hostname = ?, ip_address = CASE WHEN ? = 1 THEN ip_address ELSE NULL END,
+        ssh_username = ?, ssh_port = COALESCE(ssh_port, 22), proxmox_node = ?, proxmox_vmid = ? WHERE id = ?`)
+        .run(safeInput.hostname, allowRebuild ? 1 : 0, safeInput.sshUsername ?? null, safeInput.node, safeInput.newVmid, serviceId);
+    }
     db.query("UPDATE orders SET status = 'provisioning' WHERE id = ?").run(service.order_id);
     recordServiceEvent(
       db,
@@ -2301,7 +2477,9 @@ export async function queueProxmoxProvision(
       'status',
       service.status,
       'provisioning',
-      `Đã gửi yêu cầu clone VM Proxmox ${safeInput.node} · VMID ${safeInput.newVmid}`,
+      rebuild
+        ? `Đã gửi yêu cầu rebuild VM Proxmox ${safeInput.node} · VMID mới ${safeInput.newVmid} (VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid} giữ nguyên tới khi VM mới sẵn sàng)`
+        : `Đã gửi yêu cầu clone VM Proxmox ${safeInput.node} · VMID ${safeInput.newVmid}`,
       now,
     );
   });
@@ -2332,6 +2510,28 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
       'SELECT status, order_id FROM services WHERE id = ?'
     ).get(job.service_id);
     if (!service || service.status !== 'provisioning') return;
+    const rebuild = parseRebuildContext(job.input_json);
+    if (rebuild && ['active', 'suspended', 'pending', 'failed'].includes(rebuild.prevStatus)) {
+      /* Failed rebuild of a working service: restore the previous state
+         and VM identity instead of marking the service failed. */
+      db.query(`UPDATE services SET status = ?, hostname = ?, ip_address = ?,
+          proxmox_node = ?, proxmox_vmid = ? WHERE id = ?`)
+        .run(rebuild.prevStatus, rebuild.prevHostname, rebuild.prevIp,
+          rebuild.prevNode, rebuild.prevVmid, job.service_id);
+      db.query('UPDATE orders SET status = ? WHERE id = ?')
+        .run(rebuild.prevOrderStatus, service.order_id);
+      recordServiceEvent(
+        db,
+        job.service_id,
+        job.actor_account_id,
+        'status',
+        'provisioning',
+        rebuild.prevStatus,
+        `Rebuild Proxmox thất bại · ${note} · đã khôi phục VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid}`,
+        Date.now(),
+      );
+      return;
+    }
     db.query("UPDATE services SET status = 'failed' WHERE id = ?").run(job.service_id);
     db.query("UPDATE orders SET status = 'failed' WHERE id = ?").run(service.order_id);
     recordServiceEvent(
@@ -2346,6 +2546,27 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
     );
   });
   run.immediate();
+}
+
+/** Best-effort rebuild cleanup on failure: destroy the half-built new VM
+ *  (only if we know the clone created it) and restart the old VM if we
+ *  stopped it, then fail the job (which restores DB state). */
+async function failProxmoxJobWithCleanup(job: ProxmoxProvisionJob, reason: string) {
+  /* Re-read input_json: createdNewVm/oldStopped flags are patched into
+     the DB row during processing, the in-memory job may be stale. */
+  const fresh = database().query<{ input_json: string }, [string]>(
+    'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',
+  ).get(job.id);
+  const rebuild = parseRebuildContext(fresh?.input_json ?? job.input_json);
+  if (rebuild) {
+    if (rebuild.createdNewVm) {
+      await destroyProxmoxVm(job.node, job.vmid).catch(() => {});
+    }
+    if (rebuild.oldStopped) {
+      await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'start').catch(() => {});
+    }
+  }
+  failProxmoxProvisionJob(job.id, reason);
 }
 
 async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
@@ -2374,15 +2595,27 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
     .run(Date.now(), job.id);
   if (task.status === 'running') return;
   if (task.exitstatus !== 'OK') {
-    failProxmoxProvisionJob(job.id, `Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`);
+    await failProxmoxJobWithCleanup(job, `Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`);
     return;
   }
 
   try {
     const input = validateProxmoxProvisionInput(JSON.parse(job.input_json) as ProvisionProxmoxVmInput);
+    const rebuild = parseRebuildContext(job.input_json);
     if (job.phase === 'clone') {
+      if (rebuild) patchRebuildContext(job.id, { createdNewVm: true });
       await configureProxmoxVmFromTemplate(input);
       if (input.startAfterCreate) {
+        if (rebuild) {
+          /* Quarantine the old VM only now: stop it before the new VM
+             starts with the same IP/hostname, delete it after success. */
+          const oldStatus = await getProxmoxVmStatus(rebuild.prevNode, rebuild.prevVmid).catch(() => null);
+          if (oldStatus?.status === 'running') {
+            const stop = await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'stop');
+            patchRebuildContext(job.id, { oldStopped: true });
+            await waitForProxmoxTask(rebuild.prevNode, stop.taskId);
+          }
+        }
         database().query("UPDATE proxmox_provision_jobs SET phase = 'start', task_id = NULL, status = 'starting', updated_at = ? WHERE id = ? AND status = 'running'")
           .run(Date.now(), job.id);
         const startTask = await runProxmoxPowerAction(job.node, job.vmid, 'start');
@@ -2404,28 +2637,56 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
       sshUsername: input.sshUsername,
       started: input.startAfterCreate,
     }, job.id);
+    if (rebuild && input.startAfterCreate) {
+      /* New VM is up and attached: only now destroy the old VM so it
+         cannot keep running with the same IP/hostname. */
+      try {
+        await destroyProxmoxVm(rebuild.prevNode, rebuild.prevVmid);
+        recordServiceEvent(
+          database(), job.service_id, job.actor_account_id, 'status', 'active', 'active',
+          `Rebuild hoàn tất: đã xóa VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid}`,
+          Date.now(),
+        );
+      } catch (error) {
+        recordServiceEvent(
+          database(), job.service_id, job.actor_account_id, 'status', 'active', 'active',
+          `Rebuild hoàn tất nhưng chưa xóa được VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid} (đang tắt, cần admin xóa thủ công): ${error instanceof Error ? error.message.slice(0, 160) : 'lỗi không rõ'}`,
+          Date.now(),
+        );
+      }
+    }
   } catch (error) {
-    failProxmoxProvisionJob(job.id, error instanceof Error ? error.message : 'Không hoàn tất được cấu hình Proxmox.');
+    await failProxmoxJobWithCleanup(
+      job,
+      error instanceof Error ? error.message : 'Không hoàn tất được cấu hình Proxmox.',
+    );
   }
 }
 
 let proxmoxProvisionTimer: ReturnType<typeof setInterval> | undefined;
 let processingProxmoxJobs = false;
 
+/** Process pending Proxmox provision jobs once (scheduler + tests). */
+export async function processProxmoxProvisionJobsOnce(): Promise<void> {
+  if (processingProxmoxJobs || !proxmoxConfigured()) return;
+  processingProxmoxJobs = true;
+  try {
+    const jobs = database().query<ProxmoxProvisionJob, []>(
+      "SELECT * FROM proxmox_provision_jobs WHERE status IN ('starting', 'running') ORDER BY created_at LIMIT 20"
+    ).all();
+    for (const job of jobs) await processProxmoxProvisionJob(job);
+  } finally {
+    processingProxmoxJobs = false;
+  }
+}
+
 export function startProxmoxProvisionScheduler() {
   if (proxmoxProvisionTimer) return;
   const run = async () => {
-    if (processingProxmoxJobs || !proxmoxConfigured()) return;
-    processingProxmoxJobs = true;
     try {
-      const jobs = database().query<ProxmoxProvisionJob, []>(
-        "SELECT * FROM proxmox_provision_jobs WHERE status IN ('starting', 'running') ORDER BY created_at LIMIT 20"
-      ).all();
-      for (const job of jobs) await processProxmoxProvisionJob(job);
+      await processProxmoxProvisionJobsOnce();
     } catch (error) {
       console.error('proxmox: provisioning queue failed', error);
-    } finally {
-      processingProxmoxJobs = false;
     }
   };
   void run();
@@ -2603,9 +2864,9 @@ export async function runDueServerSchedules(now = Date.now()) {
       if (item.action === 'snapshot') {
         const localRunDate = new Date(scheduledAt + offset).toISOString().slice(0, 10).replaceAll('-', '');
         const snapName = `auto_${localRunDate}_${String(item.run_hour).padStart(2, '0')}${String(item.run_minute).padStart(2, '0')}`;
-        task = await createProxmoxSnapshot(item.proxmox_node, item.proxmox_vmid, snapName, `Lịch: ${item.name}`);
+        task = await createProxmoxSnapshot(item.proxmox_node, item.proxmox_vmid, snapName, `Lịch: ${item.name}`, { pruneOldest: true });
       } else if (item.action === 'backup') {
-        task = await createProxmoxBackup(item.proxmox_node, item.proxmox_vmid, undefined, `micahost-${item.service_id.slice(0, 8)}`);
+        task = await createProxmoxBackup(item.proxmox_node, item.proxmox_vmid, undefined, `micahost-${item.service_id.slice(0, 8)}`, { pruneOldest: true });
       } else {
         task = await runProxmoxPowerAction(item.proxmox_node, item.proxmox_vmid, item.action);
       }
@@ -2907,6 +3168,7 @@ export function attachDockerProvisionedContainer(
     hostname: string;
     ipAddress?: string;
     workspaceRoot?: string;
+    driver?: 'docker' | 'mica-agent';
   },
 ) {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
@@ -2939,9 +3201,9 @@ export function attachDockerProvisionedContainer(
     }
 
     db.query(`UPDATE services SET status = 'active', status_note = NULL, hostname = ?, ip_address = ?,
-      infra_driver = 'docker', infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ?,
+      infra_driver = ?, infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ?,
       activated_at = COALESCE(activated_at, ?) WHERE id = ?`)
-      .run(cleanHost || null, cleanIp || null, fields.infraNodeId ?? null, cleanContainer, fields.image.trim(), cleanRoot, now, serviceId);
+      .run(cleanHost || null, cleanIp || null, fields.driver ?? 'docker', fields.infraNodeId ?? null, cleanContainer, fields.image.trim(), cleanRoot, now, serviceId);
     if (cleanIp) {
       const loc = db.query<{ location: string }, [string]>('SELECT location FROM services WHERE id = ?').get(serviceId)?.location ?? '';
       syncServiceIpAssignment(db, serviceId, cleanIp, { location: loc });
@@ -2954,7 +3216,7 @@ export function attachDockerProvisionedContainer(
       'status',
       service.status,
       'active',
-      `Đã tạo và gắn Docker container ${cleanContainer.slice(0, 16)} (${fields.image.trim()})`,
+      `Đã tạo và gắn container ${cleanContainer.slice(0, 16)} (${fields.image.trim()}) qua ${fields.driver === 'mica-agent' ? 'Mica Agent' : 'Docker'}`,
       now,
     );
   });
@@ -3125,17 +3387,22 @@ export async function autoProvisionService(
       return { triggered: true, status: 'provisioning', message: `Đang clone VM ${newVmid} trên ${targetPveNode}` };
     }
 
-    /* Docker Container provisioning (Web / Python / VPS Linux / Game Container) */
-    const nodes = listInfraNodes().filter((n) => n.driver === 'docker' && n.enabled === 1);
+    /* Container provisioning (Web / Python / VPS Linux / Game) on a
+       Docker node directly or, preferably, a Mica Agent node (Docker
+       stays on the node's unix socket; panel ops route via the agent). */
+    const nodes = listInfraNodes().filter(
+      (n) => (n.driver === 'docker' || n.driver === 'mica-agent') && n.enabled === 1,
+    );
     const targetNode = (cfg.infraNodeId
       ? nodes.find((n) => n.id === cfg.infraNodeId)
       : undefined)
       ?? (cfg.infraNode
         ? nodes.find((n) => n.id === cfg.infraNode || n.name === cfg.infraNode)
         : undefined)
+      ?? nodes.find((n) => n.driver === 'mica-agent')
       ?? nodes[0];
     if (!targetNode || !dockerImage) {
-      throw new Error('Thiếu Docker Infra Node đang bật hoặc Docker Image trong cấu hình cấp phát.');
+      throw new Error('Thiếu node Docker/Mica Agent đang bật hoặc Docker Image trong cấu hình cấp phát.');
     }
     const envList = cfg.env
       ? cfg.env.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)
@@ -3159,15 +3426,51 @@ export async function autoProvisionService(
       envList.push(`STARTUP=${cfg.startup}`);
     }
     const exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
-    const created = await provisionDockerContainer(targetNode, {
-      name: `mica-${row.id.slice(0, 12)}`,
-      image: dockerImage,
-      memoryMb,
-      diskMb,
-      nanoCpus: cores * 1_000_000_000,
-      port: exposedPort,
-      env: envList,
-    });
+    let created: { containerId: string; ipAddress: string; hostPort?: number };
+    if (targetNode.driver === 'mica-agent') {
+      /* Synthesize a minimal Mica Egg from the product provision config:
+         the agent only runs images named by the egg, substitutes
+         {{VAR}} in the startup command from env, and bind-mounts the
+         server directory at /home/container. Without a startup command
+         the image default entrypoint runs (web/VPS-style images). */
+      const envRecord: Record<string, string> = {};
+      for (const entry of envList) {
+        const eq = entry.indexOf('=');
+        if (eq <= 0) continue;
+        const key = entry.slice(0, eq);
+        // The agent only accepts UPPER_SNAKE env names; STARTUP is set by
+        // the agent itself from the egg startup command.
+        if (key === 'STARTUP' || !/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
+        envRecord[key] = entry.slice(eq + 1);
+      }
+      const agentCreated = await provisionAgentServer(targetNode, {
+        name: `srv-${row.id.slice(0, 12)}`,
+        egg: {
+          schema: 'mica-egg/1',
+          id: `micahost-${row.panel_type}`,
+          name: row.product_name,
+          dockerImages: { default: dockerImage },
+          startup: cfg.startup ?? '',
+          variables: [],
+          fileDenylist: [],
+        },
+        image: dockerImage,
+        env: envRecord,
+        resources: { cpu: cores * 100, ramMb: memoryMb, diskMb },
+        ports: exposedPort ? [{ containerPort: exposedPort }] : [],
+      });
+      created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort };
+    } else {
+      created = await provisionDockerContainer(targetNode, {
+        name: `mica-${row.id.slice(0, 12)}`,
+        image: dockerImage,
+        memoryMb,
+        diskMb,
+        nanoCpus: cores * 1_000_000_000,
+        port: exposedPort,
+        env: envList,
+      });
+    }
     const publicHost = (targetNode.nat_public_host || '').trim() || created.ipAddress || '';
     attachDockerProvisionedContainer(row.id, actorId, {
       infraNodeId: targetNode.id,
@@ -3175,7 +3478,8 @@ export async function autoProvisionService(
       image: dockerImage,
       hostname: `srv-${row.id.slice(0, 8)}.micahost.local`,
       ipAddress: publicHost || undefined,
-      workspaceRoot: '/app',
+      workspaceRoot: targetNode.driver === 'mica-agent' ? '/home/container' : '/app',
+      driver: targetNode.driver === 'mica-agent' ? 'mica-agent' : 'docker',
     });
     if (row.panel_type === 'vps') {
       db.query('UPDATE services SET ssh_username = ?, ssh_port = ? WHERE id = ?')
@@ -3323,7 +3627,8 @@ export async function requestVpsOsReinstall(
     recordServiceEvent(db, serviceId, accountId, 'status', service.status, service.status, noteParts.join(' · '), now);
   });
   run.immediate();
-  return { targetOs, appliedToProxmox };
+  /* Preferred-OS profile update only; this does not reinstall the VM. */
+  return { targetOs, appliedToProxmox, reinstalled: false };
 }
 
 export * from './shop/analytics';
@@ -4114,15 +4419,18 @@ export function adminResizeServiceSpecs(
     serviceId,
     `${outcome.nextName}: ${outcome.cpu} · ${outcome.ram} · ${outcome.disk}${outcome.nextOs ? ` · ${outcome.nextOs}` : ''}`,
   );
-  if (input.syncProxmox !== false && outcome.proxmoxNode && outcome.proxmoxVmid && proxmoxConfigured(outcome.proxmoxNode)) {
-    const parsed = parseServiceSpecNumbers(outcome.cpu, outcome.ram, outcome.disk);
-    void updateProxmoxVmResources(outcome.proxmoxNode, outcome.proxmoxVmid, {
-      cores: parsed.cores,
-      memoryMb: parsed.memoryMb,
-      diskGb: parsed.diskGb,
-      vlanTag: input.vlanTag,
-      rateLimitMb: input.rateLimitMb,
-    }).catch(() => {});
+  if (input.syncProxmox !== false) {
+    /* Apply the new specs to whichever core the service runs on
+       (Proxmox/Docker/Mica Agent); failures land in the service event
+       log via applyServiceCoreResources instead of vanishing. */
+    setTimeout(() => { void applyServiceCoreResources(serviceId); }, 0);
+    if (outcome.proxmoxNode && outcome.proxmoxVmid && proxmoxConfigured(outcome.proxmoxNode)
+      && ((input.vlanTag && input.vlanTag > 0) || (input.rateLimitMb && input.rateLimitMb > 0))) {
+      void updateProxmoxVmResources(outcome.proxmoxNode, outcome.proxmoxVmid, {
+        vlanTag: input.vlanTag,
+        rateLimitMb: input.rateLimitMb,
+      }).catch(() => {});
+    }
   }
   return outcome;
 }
@@ -4570,6 +4878,12 @@ export async function adminReinstallServiceOs(
   if (input.sshPublicKey?.trim() && !normalizedSshKey) {
     throw new Error('SSH public key không hợp lệ.');
   }
+  const tplVmid = input.templateVmid === undefined || input.templateVmid === null
+    ? undefined
+    : Math.trunc(Number(input.templateVmid));
+  if (tplVmid !== undefined && (!Number.isSafeInteger(tplVmid) || tplVmid < 100)) {
+    throw new Error('Template VMID không hợp lệ.');
+  }
 
   const db = database();
   const svc = db.query<{
@@ -4587,12 +4901,13 @@ export async function adminReinstallServiceOs(
     ip_address: string | null;
     ssh_username: string | null;
     proxmox_node: string | null;
+    proxmox_vmid: number | null;
     ssh_public_key: string | null;
     product_id: string;
   }, [string]>(`
     SELECT s.id, s.order_id, s.account_id, s.product_name, s.kind, s.status, s.location,
            s.cpu, s.ram, s.disk, s.hostname, s.ip_address, s.ssh_username, s.proxmox_node,
-           o.ssh_public_key, o.product_id
+           s.proxmox_vmid, o.ssh_public_key, o.product_id
     FROM services s JOIN orders o ON o.id = s.order_id
     WHERE s.id = ?
   `).get(serviceId);
@@ -4600,41 +4915,21 @@ export async function adminReinstallServiceOs(
     throw new Error('Dịch vụ không thể cài lại hệ điều hành.');
   }
 
-  const now = Date.now();
-  const updateTx = db.transaction(() => {
-    db.query('UPDATE services SET selected_os = ? WHERE id = ?').run(selectedOs, serviceId);
-    db.query('UPDATE orders SET selected_os = ?, ssh_public_key = COALESCE(?, ssh_public_key) WHERE id = ?')
-      .run(selectedOs, normalizedSshKey ?? null, svc.order_id);
-    recordServiceEvent(
-      db,
-      serviceId,
-      adminId,
-      'status',
-      svc.status,
-      svc.status,
-      `Cài lại hệ điều hành: ${selectedOs}`,
-      now,
-    );
-  });
-  updateTx.immediate();
-
-  recordAdminAudit(
-    adminId,
-    'Cài lại OS / Rebuild VPS',
-    'service',
-    serviceId,
-    `${svc.product_name} -> ${selectedOs}${input.templateVmid ? ` (Template ${input.templateVmid})` : ''}`,
-  );
-
+  /* Validate the rebuild target and queue the clone BEFORE recording the
+     new OS, so a validation/queue failure changes nothing. The queue
+     itself is transactional: the old VM is kept until the new VM is up
+     and restored on failure (see ProxmoxRebuildContext). */
   let taskId: string | undefined;
-  const tplVmid = input.templateVmid ? Math.trunc(Number(input.templateVmid)) : undefined;
-  if (tplVmid && tplVmid >= 100) {
+  if (tplVmid !== undefined) {
     if (!svc.proxmox_node) throw new Error('Cần gắn Proxmox Node cho VPS trước khi clone lại từ Template.');
     if (!proxmoxConfigured(svc.proxmox_node)) {
       throw new Error(`Chưa cấu hình kết nối Proxmox API cho node ${svc.proxmox_node}.`);
     }
     const nextVmid = await getNextProxmoxVmid(svc.proxmox_node);
     if (!nextVmid) throw new Error('Không lấy được VMID trống tiếp theo từ Proxmox.');
+    if (nextVmid === svc.proxmox_vmid || nextVmid === tplVmid) {
+      throw new Error('VMID trống tiếp theo trùng với VM hiện tại hoặc template.');
+    }
 
     const ipRow = svc.ip_address
       ? db.query<{ cidr_prefix: number; gateway: string; bridge: string }, [string]>(
@@ -4669,7 +4964,35 @@ export async function adminReinstallServiceOs(
     taskId = task.taskId;
   }
 
-  return { selectedOs, taskId };
+  const now = Date.now();
+  const updateTx = db.transaction(() => {
+    db.query('UPDATE services SET selected_os = ? WHERE id = ?').run(selectedOs, serviceId);
+    db.query('UPDATE orders SET selected_os = ?, ssh_public_key = COALESCE(?, ssh_public_key) WHERE id = ?')
+      .run(selectedOs, normalizedSshKey ?? null, svc.order_id);
+    recordServiceEvent(
+      db,
+      serviceId,
+      adminId,
+      'status',
+      svc.status,
+      taskId ? 'provisioning' : svc.status,
+      taskId
+        ? `Cài lại hệ điều hành: ${selectedOs} (đã gửi task rebuild ${taskId})`
+        : `Đã lưu OS ưu tiên ${selectedOs} (chưa cài lại; cần Template VMID để rebuild)`,
+      now,
+    );
+  });
+  updateTx.immediate();
+
+  recordAdminAudit(
+    adminId,
+    taskId ? 'Cài lại OS / Rebuild VPS' : 'Lưu OS ưu tiên VPS',
+    'service',
+    serviceId,
+    `${svc.product_name} -> ${selectedOs}${tplVmid ? ` (Template ${tplVmid})` : ''}`,
+  );
+
+  return { selectedOs, taskId, reinstalled: Boolean(taskId) };
 }
 
 export interface OvhSyncItemResult {
@@ -5491,6 +5814,98 @@ export function calculateCustomPlanMonthlyPrice(kind: CustomPlanKind, cpuInput: 
   return { cfg, cpu, ram, disk, monthlyPrice };
 }
 
+const CUSTOM_WEB_RUNTIME_IMAGES: Record<string, string> = {
+  'Node.js 22 LTS': 'node:22-alpine',
+  'Node.js 20 LTS': 'node:20-alpine',
+  'Python 3.12': 'python:3.12-alpine',
+  'Bun 1.x': 'oven/bun:1',
+  'Go 1.23': 'golang:1.23-alpine',
+};
+
+/**
+ * Provision config for a generated custom product. Custom checkout used
+ * to create the catalog product with no provision config, so game orders
+ * were always rejected by isCatalogProductOrderable and web/VPS orders
+ * stuck pending. Resolution order: admin-configured config on the custom
+ * product itself, then inherit from an existing enabled plan of the same
+ * panel type (the image/template the admin already configured), then
+ * env defaults, then a runtime image for web. Returns null when nothing
+ * can provision this kind yet.
+ */
+function resolveCustomProvisionConfig(
+  kind: CustomPlanKind,
+  panelType: 'web' | 'game' | 'vps',
+  productId: string,
+  selectedOsInput: string,
+): ProductProvisionConfig | null {
+  const db = database();
+  const own = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(productId);
+  if (own?.provision_config) {
+    try {
+      const parsed = sanitizeProvisionConfig(JSON.parse(own.provision_config));
+      if (parsed && (panelType === 'vps'
+        ? Boolean(parsed.templateVmid || parsed.dockerImage || parsed.image)
+        : Boolean(parsed.dockerImage || parsed.image))) {
+        return parsed;
+      }
+    } catch { /* fall through to template inheritance */ }
+  }
+
+  const templates = db.query<CatalogRow, [string]>(
+    `SELECT * FROM catalog_products
+     WHERE panel_type = ? AND is_template = 0 AND enabled = 1
+       AND id NOT LIKE 'custom-%' AND provision_config IS NOT NULL
+     ORDER BY monthly_price ASC, name ASC`,
+  ).all(panelType);
+  for (const row of templates) {
+    const cfg = product(row).provision_config;
+    if (!cfg) continue;
+    if (panelType === 'vps') {
+      if (cfg.templateVmid || cfg.dockerImage || cfg.image) {
+        const { ovhPlanCode, ovhSourcePrice, ovhCurrency, ovhMarkupOverride, ovhAutoSync, ovhLastSyncAt, ...rest } = cfg;
+        return rest;
+      }
+    } else if (cfg.dockerImage || cfg.image) {
+      const { ovhPlanCode, ovhSourcePrice, ovhCurrency, ovhMarkupOverride, ovhAutoSync, ovhLastSyncAt, ...rest } = cfg;
+      return rest;
+    }
+  }
+
+  const envImage = (kind === 'game'
+    ? process.env.MICAHOST_CUSTOM_GAME_IMAGE
+    : kind === 'hosting'
+      ? process.env.MICAHOST_CUSTOM_WEB_IMAGE
+      : process.env.MICAHOST_CUSTOM_VPS_IMAGE)?.trim();
+  if (envImage) {
+    return {
+      dockerImage: envImage,
+      ...(kind === 'game' && process.env.MICAHOST_CUSTOM_GAME_STARTUP?.trim()
+        ? { startup: process.env.MICAHOST_CUSTOM_GAME_STARTUP.trim() }
+        : {}),
+      ...(kind === 'game' ? { port: 25565 } : kind === 'hosting' ? { port: 80 } : {}),
+    };
+  }
+  if (kind === 'vps') {
+    const templateVmid = Math.trunc(Number(process.env.MICAHOST_CUSTOM_VPS_TEMPLATE_VMID));
+    if (Number.isSafeInteger(templateVmid) && templateVmid >= 100) {
+      return {
+        templateVmid,
+        ...(process.env.MICAHOST_CUSTOM_VPS_PVE_NODE?.trim()
+          ? { pveNode: process.env.MICAHOST_CUSTOM_VPS_PVE_NODE.trim() }
+          : {}),
+      };
+    }
+    return null;
+  }
+  if (kind === 'hosting') {
+    const runtime = selectedOsInput.trim();
+    return { dockerImage: CUSTOM_WEB_RUNTIME_IMAGES[runtime] ?? 'node:22-alpine', port: 80 };
+  }
+  return null;
+}
+
 export function createCustomOrder(
   accountId: number,
   kind: CustomPlanKind,
@@ -5512,6 +5927,24 @@ export function createCustomOrder(
   const kindLabel = kind === 'vps' ? 'Cloud VPS' : kind === 'game' ? 'Game Server' : 'Hosting';
   const panelType = kind === 'vps' ? 'vps' : kind === 'game' ? 'game' : 'web';
 
+  /* Validate everything createOrder would reject BEFORE mutating the
+     catalog, so a failed custom checkout leaves no catalog artifact. */
+  if (![1, 3, 6, 12].includes(months) || !listLocations().includes(location)) {
+    throw new Error('invalid order');
+  }
+  if (!isCheckoutAvailable() && !allowWalletCheckout) throw new Error('checkout unavailable');
+  const provisionConfig = resolveCustomProvisionConfig(kind, panelType, productId, selectedOsInput);
+  if (kind === 'game' && !provisionConfig) {
+    // No image/template configured anywhere: block the sale with a clear
+    // error instead of taking payment for a server that cannot provision.
+    throw new Error('game provisioning unavailable');
+  }
+
+  const db = database();
+  const priorProduct = db.query<CatalogRow & { updated_at: number }, [string]>(
+    'SELECT * FROM catalog_products WHERE id = ?',
+  ).get(productId) ?? null;
+
   saveCatalogProduct({
     id: productId,
     kind: kind === 'vps' ? 'vps' : 'hosting',
@@ -5524,12 +5957,42 @@ export function createCustomOrder(
     price: monthlyPrice,
     enabled: true,
     selectedLocations: listLocations(),
+    // VPS without a template stays orderable for manual pool fulfilment;
+    // undefined preserves any admin-set config on the custom product.
+    provisionConfig: provisionConfig ?? undefined,
   });
 
-  return createOrder(accountId, productId, location, months, idempotencyKey, sshPublicKeyInput, couponCodeInput, selectedOsInput, allowWalletCheckout);
+  try {
+    return createOrder(accountId, productId, location, months, idempotencyKey, sshPublicKeyInput, couponCodeInput, selectedOsInput, allowWalletCheckout);
+  } catch (error) {
+    /* Roll the catalog back: a failed order must not create/overwrite a
+       product (unless an order already references it). */
+    try {
+      const referenced = db.query<{ n: number }, [string]>(
+        'SELECT COUNT(*) AS n FROM orders WHERE product_id = ?',
+      ).get(productId)?.n ?? 0;
+      if (referenced === 0) {
+        if (!priorProduct) {
+          db.query('DELETE FROM catalog_products WHERE id = ?').run(productId);
+        } else {
+          db.query(`UPDATE catalog_products SET kind = ?, panel_type = ?, name = ?, cpu = ?, ram = ?, disk = ?,
+              use_case = ?, monthly_price = ?, locations = ?, ptero_databases = ?, ptero_allocations = ?,
+              ptero_backups = ?, enabled = ?, is_template = ?, provision_config = ?, location_stock = ?,
+              setup_fee = ?, is_preorder = ?, preorder_days = ?, updated_at = ?
+            WHERE id = ?`)
+            .run(
+              priorProduct.kind, priorProduct.panel_type, priorProduct.name, priorProduct.cpu,
+              priorProduct.ram, priorProduct.disk, priorProduct.use_case, priorProduct.monthly_price,
+              priorProduct.locations, priorProduct.ptero_databases, priorProduct.ptero_allocations,
+              priorProduct.ptero_backups, priorProduct.enabled, priorProduct.is_template,
+              priorProduct.provision_config ?? null, priorProduct.location_stock ?? null,
+              priorProduct.setup_fee ?? 0, priorProduct.is_preorder ?? 0,
+              priorProduct.preorder_days ?? 7, priorProduct.updated_at, productId,
+            );
+        }
+      }
+    } catch { /* rollback is best-effort; surface the original error */ }
+    throw error;
+  }
 }
-
-
-
-
 

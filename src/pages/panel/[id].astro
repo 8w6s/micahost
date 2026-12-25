@@ -48,7 +48,8 @@ import {
   type ProxmoxVmConfig,
   type ProxmoxVmStatus,
 } from '../../../server/proxmox';
-import { execDockerContainerCommand, inspectDockerContainer, runDockerContainerPower } from '../../../server/docker';
+import { execDockerContainerCommand } from '../../../server/docker';
+import { inspectContainerCore, runContainerCorePower } from '../../../server/mica-agent';
 
 export const prerender = false;
 
@@ -162,7 +163,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
         const node = getInfraNode(service.infra_node_id);
         if (!node) throw new Error(pId.errNoDockerNode);
         const mapped = powerAction === 'shutdown' ? 'stop' : powerAction === 'reboot' ? 'restart' : powerAction === 'stop' ? 'kill' : 'start';
-        await runDockerContainerPower(node, service.docker_container_id, mapped);
+        await runContainerCorePower(node, service.docker_container_id, mapped);
         recordPanelOperation(service.id, account.id, `${pId.opDockerPowerPrefix} ${mapped}`);
         return redirectWith(`${pId.sentPowerPrefix} "${mapped}" ${pId.sentPowerDockerSuffix}`);
       }
@@ -178,7 +179,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
       updateServiceSshPublicKey(service.id, service.account_id, rawKey);
       if (rawKey.trim() && service.docker_container_id && service.infra_node_id) {
         const node = getInfraNode(service.infra_node_id);
-        if (node) {
+        if (node && node.driver === 'docker') {
           const safeB64 = Buffer.from(rawKey.trim(), 'utf8').toString('base64');
           await execDockerContainerCommand(
             node,
@@ -225,6 +226,9 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
       if (service.docker_container_id && service.infra_node_id) {
         const node = getInfraNode(service.infra_node_id);
         if (!node) throw new Error(pId.errNoDockerNode);
+        /* Mica Agent has no shell exec by design; password changes on
+           agent nodes go through the game console / support instead. */
+        if (node.driver === 'mica-agent') throw new Error(pId.errRequiresProxmox);
         const pwB64 = Buffer.from(`${ciUser}:${ciPassword}`, 'utf8').toString('base64');
         await execDockerContainerCommand(
           node,
@@ -232,7 +236,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
           `echo '${pwB64}' | base64 -d | chpasswd`,
         );
         if (form.get('reboot_after') === '1') {
-          await runDockerContainerPower(node, service.docker_container_id, 'restart');
+          await runContainerCorePower(node, service.docker_container_id, 'restart');
         }
         recordPanelOperation(service.id, account.id, `Cập nhật mật khẩu hệ thống (${ciUser})`);
         return redirectWith(lang === 'en' ? 'Password updated directly on the server.' : 'Đã cập nhật mật khẩu trực tiếp trên máy chủ.', 'success', 'settings');
@@ -344,7 +348,7 @@ if (isGame) {
     try {
       const node = getInfraNode(service.infra_node_id);
       if (node) {
-        const status = await inspectDockerContainer(node, service.docker_container_id);
+        const status = await inspectContainerCore(node, service.docker_container_id);
         const host = service.ip_address || node.nat_public_host || status.ipAddress;
         gameServerInfo = {
           attributes: {
@@ -423,7 +427,7 @@ if (!isGame) {
     const node = getInfraNode(service.infra_node_id);
     if (node) {
       try {
-        const cStatus = await inspectDockerContainer(node, service.docker_container_id);
+        const cStatus = await inspectContainerCore(node, service.docker_container_id);
         dockerReady = true;
         proxmoxStatus = {
           status: cStatus.state === 'running' ? 'running' : 'stopped',

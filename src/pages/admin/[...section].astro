@@ -941,7 +941,11 @@ if (Astro.request.method === 'POST' && (section === 'hoa-don' || Boolean(invoice
     if (decision !== 'confirm' && decision !== 'reject') throw new Error('invalid decision');
     const invoiceId = String(form.get('invoice_id') ?? '');
     const invoice = listAdminInvoices().find((item) => item.id === invoiceId);
-    const review = reviewPayment(invoiceId, account.id, decision === 'confirm', String(form.get('review_note') ?? ''));
+    const partialDisposition = String(form.get('partial_disposition') ?? '');
+    const review = reviewPayment(invoiceId, account.id, decision === 'confirm', String(form.get('review_note') ?? ''),
+      partialDisposition === 'settled' || partialDisposition === 'credited_wallet'
+        ? { partialDisposition }
+        : {});
     recordAdminAudit(account.id, review.approved ? 'Duyệt thanh toán hóa đơn' : 'Từ chối giao dịch hóa đơn', 'invoice', review.invoiceNumber, `${review.amount} ₫`, account.email);
     const amount = new Intl.NumberFormat('vi-VN').format(review.amount);
     const body = review.approved
@@ -1372,7 +1376,11 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
       const invoiceId = String(form.get('invoice_id') ?? '');
       const approved = intent === 'approve-payment';
-      const review = reviewPayment(invoiceId, account.id, approved, approved ? 'Duyệt nhanh từ hàng đợi Cần xử lý' : 'Từ chối từ hàng đợi Cần xử lý');
+      const partialDisposition = String(form.get('partial_disposition') ?? '');
+      const review = reviewPayment(invoiceId, account.id, approved, approved ? 'Duyệt nhanh từ hàng đợi Cần xử lý' : 'Từ chối từ hàng đợi Cần xử lý',
+        partialDisposition === 'settled' || partialDisposition === 'credited_wallet'
+          ? { partialDisposition }
+          : {});
       recordAdminAudit(account.id, approved ? 'Duyệt nhanh thanh toán' : 'Từ chối nhanh thanh toán', 'invoice', review.invoiceNumber, `${review.amount} ₫`, account.email);
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(approved ? `${rm.queueApprovedPre} ${review.invoiceNumber}` : `${rm.queueRejectedPre} ${review.invoiceNumber}`)}`, 303);
     }

@@ -1464,7 +1464,7 @@ test('Admin IPAM, Infra Nodes, Direct VPS Provision, Lifecycle & CSV Export', as
   expect(quickUpdatedHtml).toContain('devops@103.150.20.12:2222');
 
   const panelActivityHtml = await (await get(`/panel/${quickSvcId}/?tab=activity`, adminCookie)).text();
-  expect(panelActivityHtml).toContain('Cài lại hệ điều hành: Debian 12 Bookworm');
+  expect(panelActivityHtml).toContain('Đã lưu OS ưu tiên Debian 12 Bookworm (chưa cài lại');
   expect(panelActivityHtml).toContain('user=devops');
 
   const { runProxmoxPowerAction, updateProxmoxVmBootSettings } = await import('./proxmox');

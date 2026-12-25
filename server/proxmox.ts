@@ -572,6 +572,71 @@ export async function getProxmoxVmRrdData(
     .slice(-36);
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Snapshot/backup quotas                                              */
+/*                                                                     */
+/* Panel snapshot/backup creation was unbounded: a customer could fill */
+/* node/backup storage and DoS every tenant. Creation now enforces a   */
+/* per-VM count cap (the plan's ptero_backups quota when set, else a   */
+/* default), a creation cooldown, and — for scheduled jobs — retention */
+/* pruning of the oldest auto snapshot/backup. An in-process lock      */
+/* serializes check+create per VM so concurrent calls cannot both      */
+/* pass the count check.                                               */
+/* ------------------------------------------------------------------ */
+
+export interface ProxmoxCreateOptions {
+  /** Scheduled retention: delete the oldest auto snapshot/backup when at
+   *  cap instead of refusing creation. */
+  pruneOldest?: boolean;
+}
+
+function envInt(name: string, fallback: number, min: number, max: number): number {
+  const value = Math.trunc(Number(process.env[name]));
+  return Number.isFinite(value) && value >= min ? Math.min(max, value) : fallback;
+}
+
+export function proxmoxSnapshotCap(): number {
+  return envInt('MICAHOST_PROXMOX_MAX_SNAPSHOTS', 5, 1, 100);
+}
+
+export function proxmoxBackupCap(): number {
+  return envInt('MICAHOST_PROXMOX_MAX_BACKUPS', 5, 1, 100);
+}
+
+function planBackupQuota(node: string, vmid: string): number | null {
+  try {
+    const row = database().query<{ ptero_backups: number }, [string, number]>(`
+      SELECT o.ptero_backups FROM services s JOIN orders o ON o.id = s.order_id
+      WHERE s.proxmox_node = ? AND s.proxmox_vmid = ? AND s.status <> 'terminated'
+      ORDER BY s.created_at DESC LIMIT 1
+    `).get(node, Number(vmid));
+    return row && row.ptero_backups > 0 ? Math.min(100, row.ptero_backups) : null;
+  } catch {
+    return null;
+  }
+}
+
+const lastProxmoxCreateAt = new Map<string, number>();
+const proxmoxCreateLocks = new Map<string, Promise<unknown>>();
+
+function withProxmoxCreateLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const previous = proxmoxCreateLocks.get(key) ?? Promise.resolve();
+  const run = previous.catch(() => {}).then(fn);
+  proxmoxCreateLocks.set(key, run.catch(() => {}));
+  return run;
+}
+
+function assertCreateCooldown(key: string, cooldownMs: number, label: string): void {
+  const last = lastProxmoxCreateAt.get(key) ?? 0;
+  const waitMs = last + cooldownMs - Date.now();
+  if (waitMs > 0) {
+    throw new Error(
+      `Vui lòng chờ ${Math.ceil(waitMs / 1000)} giây nữa trước khi tạo ${label} tiếp theo.`,
+    );
+  }
+}
+
 export async function listProxmoxSnapshots(node: string, vmid: number | string): Promise<ProxmoxSnapshot[]> {
   const safeNode = validateNode(node);
   const safeVmid = validateVmid(vmid);
@@ -595,15 +660,44 @@ export async function createProxmoxSnapshot(
   vmid: number | string,
   snapname: string,
   description = '',
+  options: ProxmoxCreateOptions = {},
 ): Promise<ProxmoxPowerTask> {
   const safeNode = validateNode(node);
   const safeVmid = validateVmid(vmid);
   const safeName = validateSnapName(snapname);
   const cleanDesc = description.trim().slice(0, 200);
-  const params = new URLSearchParams({ snapname: safeName });
-  if (cleanDesc) params.set('description', cleanDesc);
-  const data = await request('POST', `nodes/${safeNode}/qemu/${safeVmid}/snapshot`, params, node);
-  return { taskId: assertUpid(data) };
+  const key = `snapshot:${node}:${safeVmid}`;
+  return withProxmoxCreateLock(key, async () => {
+    assertCreateCooldown(
+      key,
+      envInt('MICAHOST_PROXMOX_SNAPSHOT_COOLDOWN_MS', 5 * 60_000, 0, 86_400_000),
+      'snapshot',
+    );
+    const cap = planBackupQuota(node, safeVmid) ?? proxmoxSnapshotCap();
+    const existing = await listProxmoxSnapshots(node, safeVmid);
+    if (existing.some((snap) => snap.name === safeName)) {
+      throw new Error(`Snapshot ${safeName} đã tồn tại.`);
+    }
+    if (existing.length >= cap) {
+      // Retention pruning only ever removes scheduled (auto_*) snapshots,
+      // never a customer's manual snapshot.
+      const prunable = options.pruneOldest
+        ? existing.filter((snap) => snap.name.startsWith('auto_'))
+            .sort((a, b) => (a.snaptime ?? 0) - (b.snaptime ?? 0))[0]
+        : undefined;
+      if (!prunable) {
+        throw new Error(
+          `Đã đạt giới hạn ${cap} snapshot cho VPS này. Hãy xóa snapshot cũ trước khi tạo mới.`,
+        );
+      }
+      await deleteProxmoxSnapshot(node, safeVmid, prunable.name);
+    }
+    const params = new URLSearchParams({ snapname: safeName });
+    if (cleanDesc) params.set('description', cleanDesc);
+    const data = await request('POST', `nodes/${safeNode}/qemu/${safeVmid}/snapshot`, params, node);
+    lastProxmoxCreateAt.set(key, Date.now());
+    return { taskId: assertUpid(data) };
+  });
 }
 
 export async function rollbackProxmoxSnapshot(
@@ -684,18 +778,50 @@ export async function createProxmoxBackup(
   vmid: number | string,
   storage?: string,
   notes?: string,
+  options: ProxmoxCreateOptions = {},
 ): Promise<ProxmoxPowerTask> {
   const safeNode = validateNode(node);
   const safeVmid = validateVmid(vmid);
-  const params = new URLSearchParams({
-    vmid: safeVmid,
-    mode: 'snapshot',
-    compress: 'zstd',
+  const safeStorage = storage?.trim() ? validateSafeId(storage.trim(), 'Storage') : undefined;
+  const key = `backup:${node}:${safeVmid}`;
+  return withProxmoxCreateLock(key, async () => {
+    assertCreateCooldown(
+      key,
+      envInt('MICAHOST_PROXMOX_BACKUP_COOLDOWN_MS', 15 * 60_000, 0, 86_400_000),
+      'bản sao lưu',
+    );
+    if (safeStorage) {
+      // Only backup-capable, active storages may be targeted; a customer
+      // must not aim vzdump at arbitrary node storage.
+      const storages = await listProxmoxNodeStorages(node);
+      const allowed = storages.some(
+        (store) => store.storage === safeStorage && store.active && store.content.includes('backup'),
+      );
+      if (!allowed) throw new Error('Storage sao lưu không hợp lệ hoặc không hỗ trợ backup.');
+    }
+    const cap = planBackupQuota(node, safeVmid) ?? proxmoxBackupCap();
+    const existing = await listProxmoxBackups(node, safeVmid);
+    if (existing.length >= cap && !options.pruneOldest) {
+      throw new Error(
+        `Đã đạt giới hạn ${cap} bản sao lưu cho VPS này. Hãy xóa bản sao lưu cũ trước khi tạo mới.`,
+      );
+    }
+    const params = new URLSearchParams({
+      vmid: safeVmid,
+      mode: 'snapshot',
+      compress: 'zstd',
+    });
+    if (safeStorage) params.set('storage', safeStorage);
+    if (notes?.trim()) params.set('notes-template', notes.trim().slice(0, 120));
+    if (options.pruneOldest) {
+      // Native vzdump retention: Proxmox prunes to the newest `cap`
+      // backups for this VM after the new one completes.
+      params.set('prune-backups', `keep-last=${cap}`);
+    }
+    const data = await request('POST', `nodes/${safeNode}/vzdump`, params, node);
+    lastProxmoxCreateAt.set(key, Date.now());
+    return { taskId: assertUpid(data) };
   });
-  if (storage?.trim()) params.set('storage', validateSafeId(storage.trim(), 'Storage'));
-  if (notes?.trim()) params.set('notes-template', notes.trim().slice(0, 120));
-  const data = await request('POST', `nodes/${safeNode}/vzdump`, params, node);
-  return { taskId: assertUpid(data) };
 }
 
 export async function deleteProxmoxBackup(
@@ -1231,6 +1357,23 @@ export async function getProxmoxVmAgentIp(node: string, vmid: number | string): 
   } catch {
     return undefined;
   }
+}
+
+/** Destroy a VM and its unreferenced disks. Callers must stop the VM
+ *  first and only call this for VMs they own (rebuild cleanup). */
+export async function deleteProxmoxVm(
+  node: string,
+  vmid: number | string,
+): Promise<ProxmoxPowerTask> {
+  const safeNode = validateNode(node);
+  const safeVmid = validateVmid(vmid);
+  const data = await request(
+    'DELETE',
+    `nodes/${safeNode}/qemu/${safeVmid}?purge=1&destroy-unreferenced-disks=1`,
+    undefined,
+    node,
+  );
+  return { taskId: assertUpid(data) };
 }
 
 export async function getProxmoxTaskStatus(node: string, upid: string): Promise<{ status: 'running' | 'stopped'; exitstatus?: string }> {

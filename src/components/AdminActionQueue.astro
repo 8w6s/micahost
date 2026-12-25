@@ -90,13 +90,20 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
                 <td><strong>{inv.number}</strong><small class="admin-subline">{fmtTime(inv.due_at)}</small></td>
                 <td>{inv.email ?? `#${inv.account_id}`}</td>
                 <td>{inv.product_name}</td>
-                <td><strong>{fmtVnd(inv.amount)}</strong></td>
+                <td><strong>{fmtVnd(inv.amount)}</strong>{(inv.partial_paid_amount ?? 0) > 0 && <small class="admin-subline">{m.partialPaidWarnPre} {fmtVnd(inv.partial_paid_amount ?? 0)} · {m.partialRemainingPre} {fmtVnd(Math.max(0, inv.amount - (inv.partial_paid_amount ?? 0)))}</small>}</td>
                 <td><code>{inv.payment_reference || '—'}</code></td>
                 <td>
                   <div class="ws-inline-actions">
                     <form method="post" action="/admin/action-required/">
                       <input type="hidden" name="intent" value="approve-payment" />
                       <input type="hidden" name="invoice_id" value={inv.id} />
+                      {(inv.partial_paid_amount ?? 0) > 0 && (
+                        <select name="partial_disposition" required aria-label={m.partialDispositionAria}>
+                          <option value="">{m.partialDispositionPlaceholder}</option>
+                          <option value="settled">{m.partialSettledOpt}</option>
+                          <option value="credited_wallet">{m.partialCreditedOpt}</option>
+                        </select>
+                      )}
                       <button class="ws-primary" type="submit">{m.approveBtn}</button>
                     </form>
                     <form method="post" action="/admin/action-required/">
