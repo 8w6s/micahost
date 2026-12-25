@@ -2,7 +2,7 @@ import { createSocket } from 'node:dgram';
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
 import { recordHeartbeat, recordHeartbeatError } from '../heartbeat';
-import { emailCustomer } from '../notifications';
+import { bilingualEmail, emailCustomer } from '../notifications';
 import {
   getDockerContainerLogs,
   inspectDockerContainer,
@@ -1365,9 +1365,12 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
       db.query('UPDATE service_sleep_settings SET low_balance_warned_at = ?, updated_at = ? WHERE service_id = ?')
         .run(now, now, ctx.service_id);
       ctx.low_balance_warned_at = now;
-      deps.notify(ctx.account_id, `Ví không đủ phí đĩa cho ${ctx.product_name}`,
+      const mail = bilingualEmail(
+        `Ví không đủ phí đĩa cho ${ctx.product_name}`,
+        `Wallet cannot cover the disk fee for ${ctx.product_name}`,
         `Server đang ngủ và ví không đủ phí đĩa ${fmtVnd(diskDailyVnd(diskFeeMonthly(ctx)))}/ngày nên phí được miễn tạm thời. Nạp ví để đánh thức và giữ dữ liệu lâu dài.`,
-        '/customer/wallet/');
+        `Your server is sleeping and your wallet cannot cover the ${fmtVnd(diskDailyVnd(diskFeeMonthly(ctx)))}/day disk fee, so it is temporarily waived. Top up your wallet to wake the server and keep your data long-term.`);
+      deps.notify(ctx.account_id, mail.subject, mail.body, '/customer/wallet/');
     }
   }
 
@@ -1439,13 +1442,19 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
       if (await performSleep(db, ctx, now, capHit ? 'spending_cap' : 'low_balance', deps)) {
         summary.slept++;
         if (capHit) {
-          deps.notify(ctx.account_id, `Server ${ctx.product_name} đã ngủ do chạm trần chi tiêu`,
+          const mail = bilingualEmail(
+            `Server ${ctx.product_name} đã ngủ do chạm trần chi tiêu`,
+            `Server ${ctx.product_name} slept after hitting the spending cap`,
             `Giờ chơi 30 ngày qua đã chạm trần ${fmtVnd(effectiveSpendingCapVnd(ctx))} nên server đã ngủ (dữ liệu giữ nguyên). Nâng trần trong panel nếu muốn chơi tiếp.`,
-            `/panel/${ctx.service_id}/`);
+            `Play time over the last 30 days hit the ${fmtVnd(effectiveSpendingCapVnd(ctx))} cap, so the server went to sleep (data preserved). Raise the cap in the panel to keep playing.`);
+          deps.notify(ctx.account_id, mail.subject, mail.body, `/panel/${ctx.service_id}/`);
         } else {
-          deps.notify(ctx.account_id, `Server ${ctx.product_name} đã ngủ do ví hết số dư`,
+          const mail = bilingualEmail(
+            `Server ${ctx.product_name} đã ngủ do ví hết số dư`,
+            `Server ${ctx.product_name} slept because the wallet ran out`,
             `Ví Micahost không đủ ${fmtVnd(price)} cho ${unit} phút chơi tiếp theo nên server đã ngủ (dữ liệu giữ nguyên). Nạp ví rồi bấm Đánh thức trong panel để chơi tiếp.`,
-            `/panel/${ctx.service_id}/`);
+            `Your Micahost wallet does not have ${fmtVnd(price)} for the next ${unit} minutes of play, so the server went to sleep (data preserved). Top up and press Wake in the panel to keep playing.`);
+          deps.notify(ctx.account_id, mail.subject, mail.body, `/panel/${ctx.service_id}/`);
         }
       }
       return;
@@ -1454,9 +1463,12 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
       db.query('UPDATE service_sleep_settings SET low_balance_warned_at = ?, updated_at = ? WHERE service_id = ?')
         .run(now, now, ctx.service_id);
       ctx.low_balance_warned_at = now;
-      deps.notify(ctx.account_id, `Ví sắp hết tiền giờ chơi cho ${ctx.product_name}`,
+      const mail = bilingualEmail(
+        `Ví sắp hết tiền giờ chơi cho ${ctx.product_name}`,
+        `Wallet running low on play time for ${ctx.product_name}`,
         `Số dư ví (${fmtVnd(ctx.balance)}) không đủ cho ${unit} phút chơi tiếp theo (${fmtVnd(price)}). Nạp thêm để server không bị ngủ giữa buổi chơi.`,
-        '/customer/wallet/');
+        `Your wallet balance (${fmtVnd(ctx.balance)}) does not cover the next ${unit} minutes of play (${fmtVnd(price)}). Top up so the server does not sleep mid-session.`);
+      deps.notify(ctx.account_id, mail.subject, mail.body, '/customer/wallet/');
     }
   }
 

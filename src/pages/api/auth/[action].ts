@@ -16,7 +16,7 @@ import {
   validUsername,
   verifyLoginOtpChallenge,
 } from '../../../../server/accounts';
-import { emailDeliveryReady, sendShopEmail } from '../../../../server/notifications';
+import { emailDeliveryReady, sendShopEmailBilingual } from '../../../../server/notifications';
 import { RateLimiter } from '../../../../server/rate-limit';
 import { safeCheckoutDestination } from '../../../lib/checkout';
 import { isTurnstileEnabled, verifyTurnstileToken } from '../../../lib/turnstile';
@@ -135,7 +135,7 @@ export const POST: APIRoute = async (context) => {
       const reset = createPasswordReset(input.email);
       if (reset) {
         const path = `/reset-password/?token=${encodeURIComponent(reset.token)}${nextQuery}`;
-        await sendShopEmail(input.email, 'Đặt lại mật khẩu', 'Liên kết đặt lại mật khẩu có hiệu lực trong 30 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.', path);
+        await sendShopEmailBilingual(input.email, 'Đặt lại mật khẩu', 'Reset your password', 'Liên kết đặt lại mật khẩu có hiệu lực trong 30 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.', 'The password reset link is valid for 30 minutes. If you did not request this, ignore this email.', path);
       }
     }
     return redirect(forgotRedirect, 303);
@@ -194,10 +194,11 @@ export const POST: APIRoute = async (context) => {
       // code cannot be delivered, login does not proceed without it.
       if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
       const challenge = createLoginOtpChallenge(account.id, next);
-      const sent = await sendShopEmail(
+      const sent = await sendShopEmailBilingual(
         account.email,
-        'Mã xác thực đăng nhập (OTP)',
+        'Mã xác thực đăng nhập (OTP)', 'Login verification code (OTP)',
         `Mã OTP đăng nhập của bạn là: ${challenge.code}. Mã có hiệu lực trong ${challenge.ttlMinutes} phút.`,
+        `Your login OTP code is: ${challenge.code}. It is valid for ${challenge.ttlMinutes} minutes.`,
         '/login/'
       );
       if (!sent) return fail('otp-unavailable', input.next);

@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
-import { emailCustomer } from './notifications';
+import { emailCustomerBilingual } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -1977,9 +1977,9 @@ export function reviewPayment(
   if (outcome.approved && outcome.serviceId && !outcome.isRenewal) {
     void autoProvisionService(outcome.serviceId, adminId, false);
   } else if (outcome.approved && outcome.isTopup) {
-    void emailCustomer(outcome.accountId, `Đã nạp ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ vào Ví`, `Hóa đơn ${outcome.invoiceNumber} đã được xác nhận và cộng tiền vào Ví Micahost của bạn.`, '/customer/wallet/');
+    void emailCustomerBilingual(outcome.accountId, `Đã nạp ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ vào Ví`, `Wallet topped up by ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND`, `Hóa đơn ${outcome.invoiceNumber} đã được xác nhận và cộng tiền vào Ví Micahost của bạn.`, `Invoice ${outcome.invoiceNumber} has been confirmed and credited to your Micahost wallet.`, '/customer/wallet/');
   } else if (outcome.approved && outcome.isUpgrade && outcome.serviceId) {
-    void emailCustomer(outcome.accountId, `Đã nâng cấp dịch vụ qua ${outcome.invoiceNumber}`, `Hóa đơn nâng cấp ${outcome.invoiceNumber} đã được xác nhận. Cấu hình mới đang được áp dụng cho dịch vụ của bạn.`, `/customer/services/${outcome.serviceId}/`);
+    void emailCustomerBilingual(outcome.accountId, `Đã nâng cấp dịch vụ qua ${outcome.invoiceNumber}`, `Service upgraded via ${outcome.invoiceNumber}`, `Hóa đơn nâng cấp ${outcome.invoiceNumber} đã được xác nhận. Cấu hình mới đang được áp dụng cho dịch vụ của bạn.`, `Upgrade invoice ${outcome.invoiceNumber} has been confirmed. The new configuration is being applied to your service.`, `/customer/services/${outcome.serviceId}/`);
   }
   return outcome;
 }
@@ -2314,48 +2314,60 @@ export function settleInvoiceAutomatically(input: {
     void autoProvisionService(outcome.serviceId, null, false);
   }
   if (outcome.reason === 'credited_to_wallet' && outcome.accountId && outcome.invoiceNumber) {
-    void emailCustomer(
+    void emailCustomerBilingual(
       outcome.accountId,
       `Đã cộng ${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫ vào Ví`,
+      `Credited ${new Intl.NumberFormat('en-US').format(outcome.creditedAmount ?? input.amountVnd)} VND to your wallet`,
       `Hệ thống nhận được khoản chuyển cho hóa đơn ${outcome.invoiceNumber} không còn chờ thanh toán nên đã cộng toàn bộ vào Ví Micahost của bạn để dùng cho lần thanh toán sau.`,
+      `We received a transfer for invoice ${outcome.invoiceNumber}, which is no longer awaiting payment, so the full amount was credited to your Micahost wallet for your next payment.`,
       '/customer/wallet/',
     );
   }
   if (outcome.settled && outcome.accountId && outcome.invoiceNumber) {
     const providerLabel = input.provider === 'sepay' ? 'SePay' : input.provider === 'paypal' ? 'PayPal' : 'Crypto';
     if (outcome.quotaBlocked) {
-      void emailCustomer(
+      void emailCustomerBilingual(
         outcome.accountId,
         `Đã cộng ví ${outcome.invoiceNumber} (quota gói tháng đã đầy)`,
+        `Wallet credited for ${outcome.invoiceNumber} (monthly quota full)`,
         `Hệ thống đã nhận thanh toán cho hóa đơn ${outcome.invoiceNumber}, nhưng quota gói tháng vừa đầy nên toàn bộ số tiền đã được cộng vào Ví Micahost và bạn đã vào danh sách chờ. Có slot trống, Micahost sẽ báo để bạn đặt lại bằng số dư ví.`,
+        `We received payment for invoice ${outcome.invoiceNumber}, but the monthly-plan quota just filled up, so the full amount was credited to your Micahost wallet and you joined the waitlist. When a slot opens we will let you know so you can order again with your wallet balance.`,
         '/customer/wallet/',
       );
     } else if (outcome.isTopup) {
-      void emailCustomer(
+      void emailCustomerBilingual(
         outcome.accountId,
         `Nạp ví thành công +${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫`,
+        `Wallet top-up successful +${new Intl.NumberFormat('en-US').format(outcome.creditedAmount ?? input.amountVnd)} VND`,
         `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber} và cộng tiền trực tiếp vào Ví Micahost.`,
+        `We received ${input.amountDisplay} via ${providerLabel} for invoice ${outcome.invoiceNumber} and credited it directly to your Micahost wallet.`,
         '/customer/wallet/',
       );
     } else if (outcome.isSessionShare) {
-      void emailCustomer(
+      void emailCustomerBilingual(
         outcome.accountId,
         `Đã nhận khoản buổi chơi (${outcome.invoiceNumber})`,
+        `Session payment received (${outcome.invoiceNumber})`,
         `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho buổi chơi của bạn và ghi nhận vào buổi (cộng giờ chơi/gia hạn).${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ được giữ để hoàn lại cho người chuyển.` : ''}`,
+        `We received ${input.amountDisplay} via ${providerLabel} for your play session and applied it to the session (added play time / extension).${outcome.overpaidAmount ? ` The overpaid ${new Intl.NumberFormat('en-US').format(outcome.overpaidAmount)} VND is held for refund to the sender.` : ''}`,
         '/customer/sessions/',
       );
     } else if (outcome.isUpgrade && outcome.serviceId) {
-      void emailCustomer(
+      void emailCustomerBilingual(
         outcome.accountId,
         `Nâng cấp dịch vụ thành công (${outcome.invoiceNumber})`,
+        `Service upgrade successful (${outcome.invoiceNumber})`,
         `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel}. Cấu hình gói mới đang được áp dụng cho dịch vụ của bạn.`,
+        `We received ${input.amountDisplay} via ${providerLabel}. The new plan configuration is being applied to your service.`,
         `/customer/services/${outcome.serviceId}/`,
       );
     } else {
-      void emailCustomer(
+      void emailCustomerBilingual(
         outcome.accountId,
         `Đã xác nhận thanh toán ${outcome.invoiceNumber}`,
+        `Payment confirmed ${outcome.invoiceNumber}`,
         `Hệ thống đã ghi nhận thanh toán (${input.amountDisplay}) qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber}. Dịch vụ đang được chuyển sang hàng đợi cấp phát.${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ đã được cộng vào Ví.` : ''}`,
+        `We recorded your payment (${input.amountDisplay}) via ${providerLabel} for invoice ${outcome.invoiceNumber}. Your service is moving to the provisioning queue.${outcome.overpaidAmount ? ` The overpaid ${new Intl.NumberFormat('en-US').format(outcome.overpaidAmount)} VND was credited to your wallet.` : ''}`,
         `/customer/invoices/${input.invoiceId}/`,
       );
     }
@@ -2448,7 +2460,7 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
   });
   run.immediate();
   for (const item of notifications) {
-    void emailCustomer(item.accountId, `Hóa đơn gia hạn ${item.number}`, `Hóa đơn gia hạn dịch vụ của bạn đã được tạo. Số tiền: ${new Intl.NumberFormat('vi-VN').format(item.amount)} ₫. Vui lòng thanh toán trước ngày đến hạn hiển thị trong tài khoản.`, `/customer/invoices/${item.invoiceId}/`);
+    void emailCustomerBilingual(item.accountId, `Hóa đơn gia hạn ${item.number}`, `Renewal invoice ${item.number}`, `Hóa đơn gia hạn dịch vụ của bạn đã được tạo. Số tiền: ${new Intl.NumberFormat('vi-VN').format(item.amount)} ₫. Vui lòng thanh toán trước ngày đến hạn hiển thị trong tài khoản.`, `A renewal invoice for your service has been created. Amount: ${new Intl.NumberFormat('en-US').format(item.amount)} VND. Please pay before the due date shown in your account.`, `/customer/invoices/${item.invoiceId}/`);
   }
   return issued;
 }
@@ -2491,7 +2503,10 @@ export function cancelStaleInvoices(now = Date.now(), graceDays = 3) {
     const next = invoice.serviceId
       ? 'Mở dịch vụ trong tài khoản nếu bạn muốn tạo hóa đơn gia hạn mới.'
       : 'Mở cửa hàng trong tài khoản nếu bạn vẫn muốn đặt gói dịch vụ.';
-    void emailCustomer(invoice.account_id, `Hóa đơn ${invoice.number} đã quá hạn`, `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn và không có giao dịch đang đối soát. ${next}`, path);
+    const nextEn = invoice.serviceId
+      ? 'Open the service in your account if you want to create a new renewal invoice.'
+      : 'Open the store in your account if you still want to order a plan.';
+    void emailCustomerBilingual(invoice.account_id, `Hóa đơn ${invoice.number} đã quá hạn`, `Invoice ${invoice.number} has expired`, `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn và không có giao dịch đang đối soát. ${next}`, `Invoice ${invoice.number} was cancelled because it expired with no payment being reconciled. ${nextEn}`, path);
   }
   return cancelled.length;
 }
@@ -4348,10 +4363,11 @@ export async function autoProvisionService(
       db.query('UPDATE services SET management_url = ? WHERE id = ?')
         .run(`http://${publicHost}:${created.hostPort}/`, row.id);
     }
-    void emailCustomer(
+    void emailCustomerBilingual(
       row.account_id,
-      `${row.product_name} đã sẵn sàng`,
+      `${row.product_name} đã sẵn sàng`, `${row.product_name} is ready`,
       `Hệ thống đã khởi tạo xong ${row.product_name} và đang chạy. Mở bảng điều khiển tại Micahost để thao tác ngay.`,
+      `Your ${row.product_name} has been set up and is running. Open the Micahost panel to start using it.`,
       `/panel/${row.id}/`,
     );
     return { triggered: true, status: 'active', message: `Đã tạo container ${created.containerId.slice(0, 12)}` };
@@ -4766,10 +4782,12 @@ export function adminRefundInvoiceToWallet(
 
   const outcome = run.immediate();
   if (outcome.suspendedServiceId) scheduleCorePowerSync(outcome.suspendedServiceId, 'suspend');
-  void emailCustomer(
+  void emailCustomerBilingual(
     outcome.accountId,
     `Hoàn tiền hóa đơn ${outcome.invoiceNumber} (+${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫)`,
+    `Refund for invoice ${outcome.invoiceNumber} (+${new Intl.NumberFormat('en-US').format(outcome.amount)} VND)`,
     `Khoản hoàn tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ cho hóa đơn ${outcome.invoiceNumber} đã được cộng vào Ví Micahost (${note}). Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
+    `The ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND refund for invoice ${outcome.invoiceNumber} was credited to your Micahost wallet (${note}). New balance: ${new Intl.NumberFormat('en-US').format(outcome.balanceAfter)} VND.`,
     '/customer/wallet/',
   );
   return outcome;
@@ -4925,10 +4943,11 @@ export async function quickProvisionVpsFromPool(
     serviceId,
     `${row.product_name} · ${allocated.ip_address} (${cleanHost}) · ${cleanNode} VM ${cleanVmid}`,
   );
-  void emailCustomer(
+  void emailCustomerBilingual(
     row.account_id,
-    `Máy chủ ${row.product_name} đã sẵn sàng`,
+    `Máy chủ ${row.product_name} đã sẵn sàng`, `Server ${row.product_name} is ready`,
     `Micahost đã cấp phát xong ${row.product_name} với địa chỉ IP ${allocated.ip_address}. Truy cập khu vực Dịch vụ để xem thông tin kết nối.`,
+    `Micahost has provisioned ${row.product_name} with IP address ${allocated.ip_address}. Open the Services area to see connection details.`,
     `/customer/services/${serviceId}/`,
   );
   return { serviceId, ipAddress: allocated.ip_address, hostname: cleanHost, node: cleanNode, vmid: cleanVmid };
@@ -5114,19 +5133,25 @@ export function adminCreateDirectService(
     `${customer.email} · ${pkg.name} (${location}, ${months}T, ${billingMode}/${provisionMode}${outcome.ipAddress ? `, IP ${outcome.ipAddress}` : ''})`,
   );
   if (outcome.serviceId) {
-    void emailCustomer(
+    void emailCustomerBilingual(
       customer.id,
       outcome.status === 'active' ? `Dịch vụ ${pkg.name} đã được kích hoạt` : `Đã khởi tạo dịch vụ ${pkg.name}`,
+      outcome.status === 'active' ? `Service ${pkg.name} has been activated` : `Service ${pkg.name} has been created`,
       outcome.status === 'active'
         ? `Quản trị viên đã kích hoạt dịch vụ ${pkg.name} cho bạn${outcome.ipAddress ? ` với IP ${outcome.ipAddress}` : ''}.`
         : `Dịch vụ ${pkg.name} đã được khởi tạo và đang chờ cấp phát máy chủ.`,
+      outcome.status === 'active'
+        ? `An admin activated the ${pkg.name} service for you${outcome.ipAddress ? ` with IP ${outcome.ipAddress}` : ''}.`
+        : `The ${pkg.name} service has been created and is waiting for server provisioning.`,
       `/customer/services/${outcome.serviceId}/`,
     );
   } else {
-    void emailCustomer(
+    void emailCustomerBilingual(
       customer.id,
       `Hóa đơn mới ${outcome.invoiceNumber} từ Micahost`,
+      `New invoice ${outcome.invoiceNumber} from Micahost`,
       `Quản trị viên đã tạo đơn dịch vụ ${pkg.name} (${months} tháng). Vui lòng hoàn tất thanh toán hóa đơn ${outcome.invoiceNumber}.`,
+      `An admin created a ${pkg.name} service order (${months} months). Please complete payment for invoice ${outcome.invoiceNumber}.`,
       `/customer/invoices/${outcome.invoiceId}/`,
     );
   }
@@ -5472,10 +5497,12 @@ export async function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAdd
       throw new Error(`Đã lưu IP mới nhưng chưa đồng bộ được cloud-init xuống VM: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  void emailCustomer(
+  void emailCustomerBilingual(
     outcome.accountId,
     `Cập nhật địa chỉ IP cho ${outcome.productName}`,
+    `IP address updated for ${outcome.productName}`,
     `Địa chỉ IP của máy chủ ${outcome.productName} đã được đổi từ ${outcome.oldIp} sang ${outcome.newIp}.`,
+    `The IP address of server ${outcome.productName} changed from ${outcome.oldIp} to ${outcome.newIp}.`,
     `/customer/services/${serviceId}/`,
   );
   return outcome;
@@ -5586,10 +5613,12 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
   }
 
   for (const svc of expiredRows) {
-    void emailCustomer(
+    void emailCustomerBilingual(
       svc.account_id,
       `Dịch vụ ${svc.product_name} đã bị tạm ngưng do quá hạn`,
+      `Service ${svc.product_name} suspended for non-payment`,
       `Dịch vụ ${svc.product_name} đã hết hạn thanh toán và vừa được chuyển sang trạng thái tạm ngưng. Vui lòng gia hạn để khôi phục hoạt động.`,
+      `Service ${svc.product_name} passed its payment deadline and has been suspended. Please renew to restore it.`,
       `/customer/services/${svc.id}/`,
     );
   }

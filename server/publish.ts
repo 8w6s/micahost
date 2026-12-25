@@ -7,7 +7,7 @@ import {
   suggestedMonthlyPriceVnd,
 } from './pricing';
 import { recordAdminAudit } from './shop/coupons-audit';
-import { emailCustomer } from './notifications';
+import { emailCustomerBilingual } from './notifications';
 
 /**
  * Xuất bản gói tháng + quota node + waitlist (docs/pricing.md).
@@ -935,12 +935,16 @@ export async function notifyWaitlistIfSlotFree(options: {
     if (options.notifier) {
       channel = (await options.notifier(entry).catch(() => false)) ? 'email' : 'mock';
     } else if (config.waitlistNotifyMode === 'auto') {
-      const sent = await emailCustomer(
+      const sent = await emailCustomerBilingual(
         entry.account_id,
         `Đã có slot gói tháng ${entry.product_name}`,
+        `A monthly-plan slot opened for ${entry.product_name}`,
         `Quota gói tháng đã có chỗ trống cho ${entry.product_name} (${entry.ram_gb}GB). ` +
         `Micahost giữ slot cho bạn ${config.waitlistHoldHours} giờ — đặt mua trong thời gian này để chắc chắn có máy. ` +
         'Nếu chưa cần, bạn vẫn chơi theo buổi hoặc pay-by-play như thường.',
+        `The monthly-plan quota has a free slot for ${entry.product_name} (${entry.ram_gb}GB). ` +
+        `Micahost holds the slot for you for ${config.waitlistHoldHours} hours - order within that window to secure your server. ` +
+        'If you do not need it yet, session rental and pay-by-play still work as usual.',
         `/order/?type=game&plan=${encodeURIComponent(entry.product_id)}`,
       ).catch(() => false);
       // SMTP chưa sẵn sàng: kênh 'mock' ghi rõ chưa gửi email; khách vẫn

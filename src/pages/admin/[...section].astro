@@ -5,7 +5,7 @@ import { actOnAbuseReport, activateService, claimServiceProvision, markServicePr
 import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
 import { currentSessionToken } from '../../lib/session';
-import { allowAdminMailAction, clearSmtpPanelSettings, emailCustomer, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmail, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
+import { allowAdminMailAction, clearSmtpPanelSettings, emailCustomerBilingual, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmailBilingual, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
 import { checkProxmoxConnection, clearProxmoxPanelSettings, getNextProxmoxVmid, getProxmoxPanelSettings, listProxmoxNodeNetworks, listProxmoxNodes, listProxmoxNodeStorages, listProxmoxNodeTemplates, listProxmoxTasks, proxmoxConfigured, saveProxmoxPanelSettings } from '../../../server/proxmox';
 import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxPowerAction, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../../server/proxmox';
 import { createDirectAdminAccount, directAdminConfigured } from '../../../server/directadmin';
@@ -514,10 +514,12 @@ if (detailId && Astro.request.method === 'POST') {
       const status = form.get('status');
       if (status !== 'open' && status !== 'closed') throw new Error('invalid status');
       if (!setSupportTicketStatus(detailId, status)) throw new Error('ticket not found');
-      if (ticket && ticket.status !== status) void sendShopEmail(
+      if (ticket && ticket.status !== status) void sendShopEmailBilingual(
         ticket.email,
         `Trạng thái ticket #${detailId} đã thay đổi`,
+        `Ticket #${detailId} status changed`,
         `Yêu cầu hỗ trợ "${ticket.subject}" hiện ${status === 'closed' ? 'đã đóng' : 'đang mở'}.`,
+        `Support request "${ticket.subject}" is now ${status === 'closed' ? 'closed' : 'open'}.`,
         `/customer/support/${detailId}/`,
       );
     } else {
@@ -527,12 +529,16 @@ if (detailId && Astro.request.method === 'POST') {
       }
       if (account.role === 'admin' && ticket) {
         const closing = form.get('intent') === 'reply-close';
-        void sendShopEmail(
+        void sendShopEmailBilingual(
           ticket.email,
           closing ? `Micahost đã phản hồi và đóng ticket #${detailId}` : `Micahost đã phản hồi ticket #${detailId}`,
+          closing ? `Micahost replied to and closed ticket #${detailId}` : `Micahost replied to ticket #${detailId}`,
           closing
             ? `Đội ngũ Micahost đã phản hồi "${ticket.subject}" và đóng ticket. Xem nội dung mới trong tài khoản của bạn.`
             : `Đội ngũ Micahost đã phản hồi "${ticket.subject}". Xem nội dung mới trong tài khoản của bạn.`,
+          closing
+            ? `The Micahost team replied to "${ticket.subject}" and closed the ticket. See the update in your account.`
+            : `The Micahost team replied to "${ticket.subject}". See the update in your account.`,
           `/customer/support/${detailId}/`,
         );
       }
@@ -1027,7 +1033,10 @@ if (Astro.request.method === 'POST' && (section === 'hoa-don' || Boolean(invoice
     const body = review.approved
       ? `Thanh toán ${amount} ₫ cho hóa đơn ${review.invoiceNumber} đã được xác nhận. Dịch vụ đang chờ cấp phát hoặc đã được gia hạn.`
       : `Mã giao dịch cho hóa đơn ${review.invoiceNumber} chưa được xác nhận. Lý do: ${String(form.get('review_note') ?? '').trim()}`;
-    if (!invoice?.is_demo) void emailCustomer(review.accountId, review.approved ? `Đã xác nhận thanh toán ${review.invoiceNumber}` : `Cần kiểm tra lại thanh toán ${review.invoiceNumber}`, body, `/customer/invoices/${invoiceId}/`);
+    const bodyEn = review.approved
+      ? `Payment of ${new Intl.NumberFormat('en-US').format(review.amount)} VND for invoice ${review.invoiceNumber} has been confirmed. Your service is awaiting provisioning or has been renewed.`
+      : `The transaction reference for invoice ${review.invoiceNumber} was not confirmed. Reason: ${String(form.get('review_note') ?? '').trim()}`;
+    if (!invoice?.is_demo) void emailCustomerBilingual(review.accountId, review.approved ? `Đã xác nhận thanh toán ${review.invoiceNumber}` : `Cần kiểm tra lại thanh toán ${review.invoiceNumber}`, review.approved ? `Payment confirmed ${review.invoiceNumber}` : `Payment needs review ${review.invoiceNumber}`, body, bodyEn, `/customer/invoices/${invoiceId}/`);
     return Astro.redirect(`${redirectBase}?saved=1`, 303);
   } catch {
     return Astro.redirect(`${redirectBase}?error=1`, 303);
@@ -1194,17 +1203,17 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
           packageName: String(form.get('package_name') ?? ''),
         });
         activateService(id, { hostname: hosting.domain, ipAddress: '', managementUrl: hosting.panelUrl }, account.id, hosting.username);
-        void emailCustomer(service.account_id, `Hosting ${hosting.domain} đã sẵn sàng`, `Micahost đã tạo hosting cho ${hosting.domain}. Tên đăng nhập DirectAdmin: ${hosting.username}. Mở panel tại ${hosting.panelUrl}. DirectAdmin gửi email riêng chứa mật khẩu ban đầu; hãy kiểm tra hộp thư của bạn.`, `/customer/services/${id}/`);
+        void emailCustomerBilingual(service.account_id, `Hosting ${hosting.domain} đã sẵn sàng`, `Hosting ${hosting.domain} is ready`, `Micahost đã tạo hosting cho ${hosting.domain}. Tên đăng nhập DirectAdmin: ${hosting.username}. Mở panel tại ${hosting.panelUrl}. DirectAdmin gửi email riêng chứa mật khẩu ban đầu; hãy kiểm tra hộp thư của bạn.`, `Micahost created hosting for ${hosting.domain}. DirectAdmin username: ${hosting.username}. Open the panel at ${hosting.panelUrl}. DirectAdmin sends a separate email with the initial password; check your inbox.`, `/customer/services/${id}/`);
       } catch (error) {
         markServiceProvisionFailed(id, account.id, error instanceof Error ? error.message : 'Lỗi cấp phát DirectAdmin.');
         throw error;
       }
     } else if (intent === 'connection') {
       updateServiceConnection(id, { hostname: String(form.get('hostname') ?? ''), ipAddress: String(form.get('ip_address') ?? ''), managementUrl: String(form.get('management_url') ?? ''), sshUsername: String(form.get('ssh_username') ?? ''), sshPort: String(form.get('ssh_port') ?? ''), proxmoxNode: String(form.get('proxmox_node') ?? ''), proxmoxVmid: String(form.get('proxmox_vmid') ?? '') }, account.id);
-      if (service) void emailCustomer(service.account_id, `Đã cập nhật thông tin VPS ${service.product_name}`, `Thông tin kết nối VPS của bạn đã được cập nhật trong tài khoản Micahost.`, `/customer/services/${id}/`);
+      if (service) void emailCustomerBilingual(service.account_id, `Đã cập nhật thông tin VPS ${service.product_name}`, `VPS details updated for ${service.product_name}`, `Thông tin kết nối VPS của bạn đã được cập nhật trong tài khoản Micahost.`, `Your VPS connection details were updated in your Micahost account.`, `/customer/services/${id}/`);
     } else if (intent === 'activate') {
       activateService(id, { hostname: String(form.get('hostname') ?? ''), ipAddress: String(form.get('ip_address') ?? ''), managementUrl: String(form.get('management_url') ?? ''), sshUsername: String(form.get('ssh_username') ?? ''), sshPort: String(form.get('ssh_port') ?? ''), proxmoxNode: String(form.get('proxmox_node') ?? ''), proxmoxVmid: String(form.get('proxmox_vmid') ?? '') }, account.id);
-      if (service) void emailCustomer(service.account_id, `Máy chủ ${service.product_name} đã sẵn sàng`, `Micahost đã hoàn tất bước cấp phát ${service.product_name}. Thông tin kết nối và trang quản lý đã có trong tài khoản của bạn.`, `/customer/services/${id}/`);
+      if (service) void emailCustomerBilingual(service.account_id, `Máy chủ ${service.product_name} đã sẵn sàng`, `Server ${service.product_name} is ready`, `Micahost đã hoàn tất bước cấp phát ${service.product_name}. Thông tin kết nối và trang quản lý đã có trong tài khoản của bạn.`, `Micahost finished provisioning ${service.product_name}. Connection details and the management page are in your account.`, `/customer/services/${id}/`);
     } else {
       const status = form.get('status');
       if (status !== 'active' && status !== 'suspended' && status !== 'terminated' && status !== 'failed' && status !== 'provisioning') throw new Error('invalid status');
@@ -1213,8 +1222,10 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
       if (!changed) return Astro.redirect('/admin/services/', 303);
       if (service) {
         const label = status === 'provisioning' ? 'đang cấp phát' : status === 'failed' ? 'gặp lỗi khi cấp phát' : status === 'suspended' ? 'đã tạm ngưng' : status === 'terminated' ? 'đã chấm dứt' : 'đang hoạt động';
+        const labelEn = status === 'provisioning' ? 'is being provisioned' : status === 'failed' ? 'hit a provisioning error' : status === 'suspended' ? 'has been suspended' : status === 'terminated' ? 'has been terminated' : 'is active';
         const note = statusNote ? ` Ghi chú từ Micahost: ${statusNote}` : '';
-        void emailCustomer(service.account_id, `Cập nhật dịch vụ ${service.product_name}`, `Dịch vụ ${service.product_name} của bạn ${label}.${note}`, `/customer/services/${id}/`);
+        const noteEn = statusNote ? ` Note from Micahost: ${statusNote}` : '';
+        void emailCustomerBilingual(service.account_id, `Cập nhật dịch vụ ${service.product_name}`, `Service update: ${service.product_name}`, `Dịch vụ ${service.product_name} của bạn ${label}.${note}`, `Your ${service.product_name} service ${labelEn}.${noteEn}`, `/customer/services/${id}/`);
       }
     }
     return Astro.redirect('/admin/services/?saved=1', 303);
@@ -1369,8 +1380,9 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
       if (updated.prevName !== updated.fullName) changes.push(`tên: "${updated.prevName || '—'}" -> "${updated.fullName || '—'}"`);
       if (updated.passwordChanged) changes.push(`đổi mật khẩu (thu hồi ${updated.sessionsRevoked} phiên)`);
       if (updated.prevEmail !== updated.email || updated.passwordChanged) {
-        await sendShopEmail(updated.prevEmail, 'Thông tin đăng nhập đã thay đổi',
-          `Quản trị viên vừa ${updated.prevEmail !== updated.email ? `đổi email đăng nhập của bạn thành ${updated.email}` : 'đặt lại mật khẩu tài khoản của bạn'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' và đặt lại mật khẩu' : ''}. Nếu bạn không yêu cầu thay đổi này, hãy liên hệ hỗ trợ ngay.`, '/login/');
+        await sendShopEmailBilingual(updated.prevEmail, 'Thông tin đăng nhập đã thay đổi', 'Your sign-in details changed',
+          `Quản trị viên vừa ${updated.prevEmail !== updated.email ? `đổi email đăng nhập của bạn thành ${updated.email}` : 'đặt lại mật khẩu tài khoản của bạn'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' và đặt lại mật khẩu' : ''}. Nếu bạn không yêu cầu thay đổi này, hãy liên hệ hỗ trợ ngay.`,
+          `An admin just ${updated.prevEmail !== updated.email ? `changed your sign-in email to ${updated.email}` : 'reset your account password'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' and reset your password' : ''}. If you did not request this change, contact support immediately.`, '/login/');
       }
       recordAdminAudit(
         account.id,
