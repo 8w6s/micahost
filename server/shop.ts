@@ -77,6 +77,7 @@ import {
   codeEnvForProvision,
   codeTier,
   eggAllowsInbound,
+  isBlockedCodeEnvKey,
   seedCodeCatalogDrafts,
   toAgentContainerLimits,
   type AgentContainerLimits,
@@ -3798,6 +3799,24 @@ export async function autoProvisionService(
     if (cfg.startup && !envList.some((entry) => entry.startsWith('STARTUP='))) {
       envList.push(`STARTUP=${cfg.startup}`);
     }
+    /* Recipe variables (H7): per-service env overrides written by
+       egg-recipes before provisioning; blocked/loader keys never pass. */
+    try {
+      const hasOverrides = db.query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_env_overrides'",
+      ).get();
+      if (hasOverrides) {
+        const overrides = db.query<{ key: string; value: string }, [string]>(
+          'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
+        ).all(row.id);
+        for (const { key, value } of overrides) {
+          if (!/^[A-Z][A-Z0-9_]*$/.test(key) || key === 'STARTUP' || isBlockedCodeEnvKey(key)) continue;
+          const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
+          if (idx >= 0) envList[idx] = `${key}=${value}`;
+          else envList.push(`${key}=${value}`);
+        }
+      }
+    } catch { /* overrides are best-effort if table absent */ }
     /* Code/tool line: hard limits from egg+tier, customer env/token from the
        masked env store, and no published port for outbound-only eggs even if
        an admin left a port in the product config. */

@@ -40,7 +40,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         return Response.json({ reported: true, hidden: result.hidden });
       }
       case 'use': {
-        const result = useRecipe({
+        const result = await useRecipe({
           recipeId,
           accountId: account.id,
           productId: String(body.product_id ?? ''),

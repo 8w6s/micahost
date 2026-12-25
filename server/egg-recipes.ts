@@ -1,15 +1,36 @@
 import { randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { database } from './accounts';
+import { isBlockedCodeEnvKey } from './code-hosting';
 import {
+  mkdirDockerPath,
+  readDockerFile,
+  writeDockerFile,
+  writeDockerFileBytes,
+} from './docker';
+import {
+  ARTIFACT_TARGET_DIRS,
+  buildInstallPlan,
   decodeShareCode,
   encodeShareCode,
   exportRecipeJson,
   normalizeTag,
   parseRecipe,
   recipeContentHash,
+  verifyArtifactBytes,
+  type InstallPlanStep,
   type MicaRecipe,
+  type RecipeArtifact,
 } from './egg-recipe';
-import { autoProvisionService } from './shop';
+import {
+  mkdirAgentPath,
+  readAgentFile,
+  runContainerCorePower,
+  writeAgentFile,
+  writeAgentFileBytes,
+} from './mica-agent';
+import { autoProvisionService, getInfraNode } from './shop';
 
 /**
  * Thư viện công thức egg cộng đồng (docs/unique-roadmap.md mục 3).
@@ -21,11 +42,10 @@ import { autoProvisionService } from './shop';
  *   admin ẩn, hoặc tự ẩn khi đủ REPORT_AUTO_HIDE báo cáo từ người khác nhau).
  *   Công thức hidden/private không cài được bởi người ngoài.
  * - Fork/remix giữ ghi nguồn (attribution snapshot tên + tác giả + version).
- * - "Dùng công thức này": chọn gói game, trả bằng ví -> tạo order/invoice/
- *   service thật + gọi autoProvisionService; chưa có node/cấu hình cấp phát
- *   thì service giữ pending như luồng buổi chơi. Kế hoạch cài artifact
- *   (tải + kiểm tra sha256) ghi vào service_events để node/admin thực thi;
- *   prototype chưa tải file thật từ Modrinth/Hangar.
+ * - "Dùng công thức này" (H7): gói phải khớp egg gốc; artifact được tải +
+ *   kiểm tra sha256 TRƯỚC khi trừ ví; cấp phát xong thì dừng container, ghi
+ *   artifact/config qua file API rồi khởi động lại. Bất kỳ bước nào lỗi sau
+ *   khi trừ tiền đều hoàn ví tự động và install_count chỉ tăng khi cài xong.
  */
 
 export const RECIPE_REPORT_AUTO_HIDE = 3;
@@ -130,6 +150,12 @@ export function ensureEggRecipeTables() {
     );
     CREATE INDEX IF NOT EXISTS egg_recipe_installs_account
       ON egg_recipe_installs(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS service_env_overrides (
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      PRIMARY KEY (service_id, key)
+    );
   `);
   tablesReady = true;
 }
@@ -522,26 +548,42 @@ export interface RecipeProductOption {
   disk: string;
   monthly_price: number;
   locations: string[];
+  egg_id: string | null;
 }
 
-export function listRecipeProducts(): RecipeProductOption[] {
+function productEggId(provisionConfig: string | null): string | null {
+  if (!provisionConfig) return null;
+  try {
+    const cfg = JSON.parse(provisionConfig) as Record<string, unknown>;
+    const eggId = typeof cfg.eggId === 'string' ? cfg.eggId : typeof cfg.codeEggId === 'string' ? cfg.codeEggId : '';
+    return eggId || null;
+  } catch { return null; }
+}
+
+/** Products that can actually run a recipe: game products whose provision
+ *  config is bound to the recipe's base egg (H7 — no more charging for a
+ *  Minecraft server from a Discord-bot recipe). */
+export function listRecipeProducts(baseEggId?: string): RecipeProductOption[] {
   ensureEggRecipeTables();
   const rows = database().query<{
     id: string; name: string; cpu: string; ram: string; disk: string;
-    monthly_price: number; locations: string;
+    monthly_price: number; locations: string; provision_config: string | null;
   }, []>(`
-    SELECT id, name, cpu, ram, disk, monthly_price, locations FROM catalog_products
+    SELECT id, name, cpu, ram, disk, monthly_price, locations, provision_config FROM catalog_products
     WHERE panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     ORDER BY monthly_price ASC, name ASC
   `).all();
-  return rows.map((row) => {
-    let locations: string[] = [];
-    try {
-      const parsed = JSON.parse(row.locations) as unknown;
-      if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
-    } catch { /* locations hỏng -> rỗng */ }
-    return { ...row, locations };
-  });
+  return rows
+    .map((row) => {
+      let locations: string[] = [];
+      try {
+        const parsed = JSON.parse(row.locations) as unknown;
+        if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
+      } catch { /* locations hỏng -> rỗng */ }
+      const { provision_config, ...rest } = row;
+      return { ...rest, locations, egg_id: productEggId(provision_config) };
+    })
+    .filter((row) => !baseEggId || row.egg_id === baseEggId);
 }
 
 export interface UseRecipeResult {
@@ -553,55 +595,327 @@ export interface UseRecipeResult {
   serviceStatus: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* Artifact download (pre-charge) + install execution                  */
+/* ------------------------------------------------------------------ */
+
+const ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
+const ARTIFACT_TOTAL_MAX_BYTES = 192 * 1024 * 1024;
+const BLOCKED_CONFIG_BASENAMES = new Set([
+  'ops.json', 'whitelist.json', 'banned-players.json', 'banned-ips.json',
+  'eula.txt', 'usercache.json',
+]);
+
+export interface RecipeInstallDeps {
+  downloadArtifact?: (artifact: RecipeArtifact) => Promise<Uint8Array>;
+  provision?: (serviceId: string, accountId: number) => Promise<unknown>;
+  installFiles?: (input: {
+    serviceId: string;
+    payload: MicaRecipe;
+    artifacts: Array<{ artifact: RecipeArtifact; bytes: Uint8Array }>;
+  }) => Promise<void>;
+}
+let recipeInstallDeps: RecipeInstallDeps = {};
+export function setRecipeInstallDepsForTests(deps: RecipeInstallDeps | null) {
+  recipeInstallDeps = deps ?? {};
+}
+
+function isPrivateIp(ip: string): boolean {
+  const host = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') && host.includes(':')
+    || host.startsWith('fd') && host.includes(':') || host.startsWith('::ffff:')) {
+    // ::ffff:a.b.c.d mapped forms: check the embedded IPv4 below.
+    if (!host.startsWith('::ffff:')) return true;
+  }
+  const v4 = host.replace(/^::ffff:/, '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224
+      || (a === 100 && b >= 64 && b <= 127);
+  }
+  return isIP(host) === 6; // any other literal IPv6: refuse (recipes use DNS names)
+}
+
+async function assertPublicHttpsUrl(raw: string): Promise<URL> {
+  const url = new URL(raw);
+  if (url.protocol !== 'https:' || url.username || url.password
+    || (url.port && url.port !== '443')) {
+    throw new Error('Nguồn artifact phải là HTTPS cổng 443 công khai.');
+  }
+  const host = url.hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')
+    || host.endsWith('.lan') || host.endsWith('.home')) {
+    throw new Error('Nguồn artifact trỏ tới host nội bộ.');
+  }
+  if (isIP(host)) {
+    if (isPrivateIp(host)) throw new Error('Nguồn artifact trỏ tới IP nội bộ.');
+    return url;
+  }
+  const addresses = await lookup(host, { all: true }).catch(() => []);
+  if (!addresses.length || addresses.some((a) => isPrivateIp(a.address))) {
+    throw new Error('Nguồn artifact phân giải tới địa chỉ nội bộ hoặc không phân giải được.');
+  }
+  return url;
+}
+
+async function fetchCapped(url: string, cap: number): Promise<Uint8Array> {
+  let current = url;
+  for (let hop = 0; hop <= 3; hop++) {
+    await assertPublicHttpsUrl(current);
+    const res = await fetch(current, {
+      redirect: 'manual',
+      headers: { 'user-agent': 'Micahost recipe installer' },
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error('Nguồn artifact chuyển hướng không hợp lệ.');
+      current = new URL(location, current).toString();
+      continue;
+    }
+    if (!res.ok || !res.body) throw new Error(`Không tải được artifact (HTTP ${res.status}).`);
+    const declared = Number(res.headers.get('content-length') ?? 0);
+    if (declared > cap) throw new Error('Artifact vượt giới hạn 64MB.');
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > cap) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Artifact vượt giới hạn 64MB.');
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }
+    return out;
+  }
+  throw new Error('Nguồn artifact chuyển hướng quá nhiều lần.');
+}
+
+async function downloadArtifactDefault(artifact: RecipeArtifact): Promise<Uint8Array> {
+  if (artifact.source.type === 'url') {
+    return fetchCapped(artifact.source.url!, ARTIFACT_MAX_BYTES);
+  }
+  if (artifact.source.type === 'modrinth') {
+    const meta = await fetchCapped(
+      `https://api.modrinth.com/v2/version/${encodeURIComponent(artifact.source.versionId!)}`,
+      1024 * 1024,
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(meta)) as {
+      files?: Array<{ url?: string; primary?: boolean; filename?: string }>;
+    };
+    const file = parsed.files?.find((f) => f.primary) ?? parsed.files?.[0];
+    if (!file?.url) throw new Error(`Không tìm thấy file Modrinth cho ${artifact.name}.`);
+    return fetchCapped(file.url, ARTIFACT_MAX_BYTES);
+  }
+  // Hangar download resolution is not verified yet: refuse BEFORE charging
+  // rather than taking money for an install we cannot execute.
+  throw new Error(`Artifact ${artifact.name} từ Hangar chưa cài tự động được; công thức chưa thể dùng lúc này.`);
+}
+
+function mergeConfigContent(path: string, existing: string, values: Record<string, string>): string {
+  if (path.endsWith('.json')) {
+    let obj: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(existing || '{}') as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) obj = parsed as Record<string, unknown>;
+    } catch { obj = {}; }
+    for (const [k, v] of Object.entries(values)) obj[k] = v;
+    return `${JSON.stringify(obj, null, 2)}\n`;
+  }
+  const isYaml = path.endsWith('.yml') || path.endsWith('.yaml');
+  const isToml = path.endsWith('.toml');
+  const lines = existing ? existing.split(/\r?\n/) : [];
+  const seen = new Set<string>();
+  const out = lines.map((line) => {
+    const match = isYaml
+      ? line.match(/^([A-Za-z0-9._-]+)\s*:/)
+      : line.match(/^\s*([A-Za-z0-9._-]+)\s*=/);
+    if (match && match[1] in values) {
+      seen.add(match[1]);
+      return isYaml ? `${match[1]}: ${values[match[1]]}`
+        : isToml ? `${match[1]} = ${JSON.stringify(values[match[1]])}`
+        : `${match[1]}=${values[match[1]]}`;
+    }
+    return line;
+  });
+  for (const [k, v] of Object.entries(values)) {
+    if (!seen.has(k)) {
+      out.push(isYaml ? `${k}: ${v}` : isToml ? `${k} = ${JSON.stringify(v)}` : `${k}=${v}`);
+    }
+  }
+  return `${out.join('\n').replace(/\n+$/, '')}\n`;
+}
+
+async function installFilesDefault(input: {
+  serviceId: string;
+  payload: MicaRecipe;
+  artifacts: Array<{ artifact: RecipeArtifact; bytes: Uint8Array }>;
+}): Promise<void> {
+  const db = database();
+  const svc = db.query<{ docker_container_id: string | null; infra_node_id: string | null }, [string]>(
+    'SELECT docker_container_id, infra_node_id FROM services WHERE id = ?',
+  ).get(input.serviceId);
+  if (!svc?.docker_container_id || !svc.infra_node_id) {
+    throw new Error('Server chưa gắn container/node nên chưa cài được công thức.');
+  }
+  const node = getInfraNode(svc.infra_node_id);
+  if (!node) throw new Error('Node hạ tầng không còn tồn tại.');
+  const containerId = svc.docker_container_id;
+  const agent = node.driver === 'mica-agent';
+  // Stop first so the server does not overwrite config/artifacts on shutdown.
+  await runContainerCorePower(node, containerId, 'stop').catch(() => undefined);
+  try {
+    for (const { artifact, bytes } of input.artifacts) {
+      const dir = ARTIFACT_TARGET_DIRS[artifact.kind];
+      const rel = `${dir}/${artifact.fileName}`;
+      if (agent) {
+        await mkdirAgentPath(node, containerId, dir).catch(() => undefined);
+        await writeAgentFileBytes(node, containerId, rel, bytes);
+      } else {
+        await mkdirDockerPath(node, containerId, `/app/${dir}`, { confineRoot: '/app' }).catch(() => undefined);
+        await writeDockerFileBytes(node, containerId, `/app/${rel}`, bytes, { confineRoot: '/app' });
+      }
+    }
+    for (const [path, values] of Object.entries(input.payload.configOverrides)) {
+      let existing = '';
+      try {
+        existing = agent
+          ? (await readAgentFile(node, containerId, path)).content
+          : (await readDockerFile(node, containerId, `/app/${path}`, { confineRoot: '/app' })).content;
+      } catch { existing = ''; }
+      const merged = mergeConfigContent(path, existing, values);
+      if (agent) await writeAgentFile(node, containerId, path, merged);
+      else await writeDockerFile(node, containerId, `/app/${path}`, merged, { confineRoot: '/app' });
+    }
+  } finally {
+    await runContainerCorePower(node, containerId, 'start');
+  }
+}
+
+function refundRecipeInstall(input: {
+  installId: string; serviceId: string; accountId: number; amount: number; reason: string; now: number;
+}) {
+  const db = database();
+  const run = db.transaction(() => {
+    const claimed = db.query(
+      "UPDATE egg_recipe_installs SET status = 'failed' WHERE id = ? AND status IN ('pending', 'provisioning')",
+    ).run(input.installId);
+    if (claimed.changes !== 1) return;
+    db.query('UPDATE accounts SET balance = COALESCE(balance, 0) + ? WHERE id = ?')
+      .run(input.amount, input.accountId);
+    const balanceAfter = db.query<{ balance: number }, [number]>(
+      'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+    ).get(input.accountId)?.balance ?? input.amount;
+    db.query(`INSERT INTO wallet_transactions
+      (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+      VALUES (?, ?, 'refund', ?, ?, 'egg_recipe', ?, ?, ?)`)
+      .run(randomUUID(), input.accountId, input.amount, balanceAfter, input.installId,
+        `Hoàn tiền công thức: ${input.reason}`.slice(0, 300), input.now);
+    db.query(`UPDATE services SET status = 'suspended',
+      status_note = 'Cài công thức thất bại, đã hoàn tiền vào ví'
+      WHERE id = ? AND status IN ('pending', 'provisioning', 'active', 'failed')`)
+      .run(input.serviceId);
+    try {
+      db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
+        VALUES (?, NULL, 'status', 'pending', 'suspended', ?, ?)`)
+        .run(input.serviceId, `Cài công thức thất bại (${input.reason}); đã hoàn ${input.amount} ₫ vào ví`.slice(0, 400), input.now);
+    } catch { /* best-effort */ }
+  });
+  run.immediate();
+}
+
 /**
- * Một chạm "dùng công thức này": trả tháng đầu bằng ví, tạo order/invoice/
- * service game thật, ghim đúng version + content_hash, rồi gọi cấp phát.
- * Chưa có node/cấu hình thì service pending (degrade như buổi chơi).
+ * Một chạm "dùng công thức này" (H7): kiểm tra egg khớp + tải/kiểm tra
+ * artifact trước khi trừ ví; trừ ví, cấp phát, cài artifact/config/biến;
+ * lỗi ở bất kỳ bước sau trừ tiền nào cũng hoàn ví tự động.
  */
-export function useRecipe(input: {
+export async function useRecipe(input: {
   recipeId: string;
   accountId: number;
   productId: string;
   version?: number;
   location?: string;
   now?: number;
-}): UseRecipeResult {
+}): Promise<UseRecipeResult> {
   ensureEggRecipeTables();
   const db = database();
   const now = input.now ?? Date.now();
-  const run = db.transaction(() => {
-    const row = getRecipeRow(db, input.recipeId);
-    if (!row) throw new Error('recipe not found');
-    const viewer = db.query<{ role: string }, [number]>(
-      'SELECT role FROM accounts WHERE id = ?',
-    ).get(input.accountId);
-    if (!canView(row, { id: input.accountId, role: viewer?.role ?? 'customer' })) {
-      throw new Error('recipe not found');
+
+  /* Phase 1 (no charge): resolve recipe/product, validate installability,
+     download + sha256-verify every artifact. */
+  const row = getRecipeRow(db, input.recipeId);
+  if (!row) throw new Error('recipe not found');
+  const viewer = db.query<{ role: string }, [number]>(
+    'SELECT role FROM accounts WHERE id = ?',
+  ).get(input.accountId);
+  if (!canView(row, { id: input.accountId, role: viewer?.role ?? 'customer' })) {
+    throw new Error('recipe not found');
+  }
+  if (row.visibility === 'hidden') throw new Error('recipe hidden');
+  const version = input.version !== undefined && input.version >= 1
+    ? input.version : row.current_version;
+  const versionRow = getVersionRow(db, row.id, version);
+  if (!versionRow) throw new Error('recipe version not found');
+  const payload = parseRecipe(JSON.parse(versionRow.payload));
+  const plan: InstallPlanStep[] = buildInstallPlan(payload);
+  void plan;
+
+  for (const key of Object.keys(payload.variables)) {
+    if (isBlockedCodeEnvKey(key) || /(TOKEN|SECRET|PASSWORD|API_KEY)$/.test(key)) {
+      throw new Error(`Biến ${key} trong công thức không được phép đặt tự động.`);
     }
-    if (row.visibility === 'hidden') throw new Error('recipe hidden');
-    const version = input.version !== undefined && input.version >= 1
-      ? input.version : row.current_version;
-    const versionRow = getVersionRow(db, row.id, version);
-    if (!versionRow) throw new Error('recipe version not found');
-    const payload = parseRecipe(JSON.parse(versionRow.payload));
+  }
+  for (const path of Object.keys(payload.configOverrides)) {
+    const base = path.split('/').pop() ?? path;
+    if (BLOCKED_CONFIG_BASENAMES.has(base.toLowerCase())) {
+      throw new Error(`Công thức không được ghi đè ${base}.`);
+    }
+  }
 
-    const product = db.query<{
-      id: string; name: string; kind: string; cpu: string; ram: string; disk: string;
-      monthly_price: number | null; locations: string;
-    }, [string]>(`
-      SELECT id, name, kind, cpu, ram, disk, monthly_price, locations FROM catalog_products
-      WHERE id = ? AND panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
-    `).get(input.productId);
-    if (!product || !product.monthly_price) throw new Error('product unavailable');
-    let locations: string[] = [];
-    try {
-      const parsed = JSON.parse(product.locations) as unknown;
-      if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
-    } catch { /* bỏ qua */ }
-    const location = input.location && locations.includes(input.location)
-      ? input.location : locations[0] ?? '';
+  const product = db.query<{
+    id: string; name: string; kind: string; cpu: string; ram: string; disk: string;
+    monthly_price: number | null; locations: string; provision_config: string | null;
+  }, [string]>(`
+    SELECT id, name, kind, cpu, ram, disk, monthly_price, locations, provision_config FROM catalog_products
+    WHERE id = ? AND panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
+  `).get(input.productId);
+  if (!product || !product.monthly_price) throw new Error('product unavailable');
+  if (productEggId(product.provision_config) !== payload.baseEggId) {
+    throw new Error(`Gói đã chọn không chạy egg gốc "${payload.baseEggId}" của công thức; hãy chọn gói khớp egg.`);
+  }
+  let locations: string[] = [];
+  try {
+    const parsed = JSON.parse(product.locations) as unknown;
+    if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
+  } catch { /* bỏ qua */ }
+  const location = input.location && locations.includes(input.location)
+    ? input.location : locations[0] ?? '';
 
-    const amount = product.monthly_price;
+  const download = recipeInstallDeps.downloadArtifact ?? downloadArtifactDefault;
+  const artifacts: Array<{ artifact: RecipeArtifact; bytes: Uint8Array }> = [];
+  let totalBytes = 0;
+  for (const artifact of payload.artifacts) {
+    const bytes = await download(artifact);
+    if (!verifyArtifactBytes(artifact, bytes)) {
+      throw new Error(`Artifact ${artifact.name} không khớp sha256 đã ghim; chưa trừ tiền.`);
+    }
+    totalBytes += bytes.byteLength;
+    if (totalBytes > ARTIFACT_TOTAL_MAX_BYTES) {
+      throw new Error('Tổng artifact vượt giới hạn cài đặt; chưa trừ tiền.');
+    }
+    artifacts.push({ artifact, bytes });
+  }
+
+  /* Phase 2: charge + create order/invoice/service/install (pending). */
+  const amount = product.monthly_price;
+  const run = db.transaction(() => {
     const debited = db.query(
       'UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?',
     ).run(amount, input.accountId, amount);
@@ -636,6 +950,10 @@ export function useRecipe(input: {
       .run(serviceId, orderId, input.accountId,
         `${product.name} · ${payload.name}`, product.kind, location || 'Công thức egg',
         product.cpu, product.ram, product.disk, payload.name, now, periodEnd);
+    for (const [key, value] of Object.entries(payload.variables)) {
+      db.query('INSERT OR REPLACE INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')
+        .run(serviceId, key, value);
+    }
     db.query(`INSERT INTO wallet_transactions
       (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
       VALUES (?, ?, 'payment', ?, ?, 'egg_recipe', ?, ?, ?)`)
@@ -643,27 +961,47 @@ export function useRecipe(input: {
         `Dùng công thức "${payload.name}" v${version} (${product.name}, 1 tháng)`, now);
     db.query(`INSERT INTO egg_recipe_installs
       (id, recipe_id, version, content_hash, account_id, product_id, order_id, service_id, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'provisioning', ?)`)
       .run(installId, row.id, version, versionRow.content_hash, input.accountId,
         product.id, orderId, serviceId, now);
-    db.query('UPDATE egg_recipes SET install_count = install_count + 1, updated_at = ? WHERE id = ?')
-      .run(now, row.id);
-    const artifactNote = payload.artifacts.length
-      ? payload.artifacts.map((a) => `${a.name}@${a.source.versionId ?? a.source.url} sha256:${a.sha256.slice(0, 12)}…`).join(', ')
-      : 'không có plugin/mod kèm theo';
     db.query(`INSERT INTO service_events
       (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
       VALUES (?, ?, 'created', NULL, 'pending', ?, ?)`)
       .run(serviceId, input.accountId,
-        `Cài từ công thức "${payload.name}" v${version} (egg gốc ${payload.baseEggId}, hash ${versionRow.content_hash.slice(0, 12)}…): ${artifactNote}. Node tải artifact và kiểm tra sha256 trước khi đặt file; chỉ install script của egg gốc được chạy.`,
+        `Cài từ công thức "${payload.name}" v${version} (egg gốc ${payload.baseEggId}, hash ${versionRow.content_hash.slice(0, 12)}…): ${artifacts.length} artifact đã tải + khớp sha256, đang cấp phát và cài đặt.`,
         now);
     return { installId, orderId, serviceId, version, amount };
   });
   const outcome = run.immediate();
-  void autoProvisionService(outcome.serviceId, input.accountId, false).catch(() => undefined);
+
+  /* Phase 3: provision + install; any failure refunds in full (H6). */
+  try {
+    const provision = recipeInstallDeps.provision
+      ?? ((serviceId: string, accountId: number) => autoProvisionService(serviceId, accountId, false));
+    await provision(outcome.serviceId, input.accountId);
+    const svc = db.query<{ status: string }, [string]>(
+      'SELECT status FROM services WHERE id = ?',
+    ).get(outcome.serviceId);
+    if (!svc || svc.status !== 'active') {
+      throw new Error('chưa cấp phát được server (chưa có node/cấu hình phù hợp)');
+    }
+    const installFiles = recipeInstallDeps.installFiles ?? installFilesDefault;
+    await installFiles({ serviceId: outcome.serviceId, payload, artifacts });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'lỗi cài đặt không xác định';
+    refundRecipeInstall({
+      installId: outcome.installId, serviceId: outcome.serviceId,
+      accountId: input.accountId, amount, reason, now: Date.now(),
+    });
+    throw new Error(`Cài công thức thất bại (${reason}). Đã hoàn ${new Intl.NumberFormat('vi-VN').format(amount)} ₫ vào ví.`);
+  }
+
+  db.query("UPDATE egg_recipe_installs SET status = 'active' WHERE id = ?").run(outcome.installId);
+  db.query('UPDATE egg_recipes SET install_count = install_count + 1, updated_at = ? WHERE id = ?')
+    .run(Date.now(), row.id);
   const serviceStatus = db.query<{ status: string }, [string]>(
     'SELECT status FROM services WHERE id = ?',
-  ).get(outcome.serviceId)?.status ?? 'pending';
+  ).get(outcome.serviceId)?.status ?? 'active';
   return { ...outcome, serviceStatus };
 }
 
