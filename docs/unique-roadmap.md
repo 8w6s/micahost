@@ -43,3 +43,17 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
 - Chưa làm (bước sau): gói nhiều buổi (bundle) cho kinh tế số tiền nhỏ,
   link trả tiền không cần tài khoản, cảnh báo chủ động trước 15 phút
   (hiện chỉ hiện trên trang buổi), dừng container thật khi hết buổi.
+
+## Trạng thái mục 3 (prototype, nhánh loop/eggs)
+- Đã dựng end-to-end: định dạng công thức `mica-recipe/1` (egg gốc allowlist
+  + plugin/mod/datapack ghim phiên bản Modrinth/Hangar/URL kèm sha256 +
+  ghi đè cấu hình + biến), mã chia sẻ gọn `MICA1.…` + file JSON, thư viện
+  công khai `/recipes/` (tìm kiếm/thẻ), trang chi tiết, đăng/sửa ra phiên
+  bản mới, fork/remix giữ ghi nguồn, báo cáo tự ẩn khi đủ 3 người, một chạm
+  "dùng công thức" trả ví tạo service thật (pending khi chưa có node), bản
+  cài ghim version + hash. Chi tiết: `docs/egg-recipes.md`.
+- An toàn: công thức không chứa script (khóa script/startup/image bị từ
+  chối), chỉ install script của egg gốc được chạy, artifact phải khớp
+  sha256 khi cài.
+- Chưa làm (bước sau): node tải artifact thật + verify khi cấp phát, tự
+  điền metadata Modrinth/Hangar khi đăng, đánh giá sao/bình luận.

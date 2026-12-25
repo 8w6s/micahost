@@ -1,0 +1,45 @@
+{
+  "schema": "mica-recipe/1",
+  "name": "SMP sinh tồn nhóm bạn (mẫu)",
+  "description": "Công thức mẫu: Paper + LuckPerms + Dynmap. Hash là ví dụ minh hoạ — khi đăng thật hãy lấy sha256 của đúng file từ Modrinth/Hangar.",
+  "baseEggId": "minecraft-paper",
+  "runtimeVersion": "26.3",
+  "tags": [
+    "smp",
+    "sinh-ton",
+    "plugin"
+  ],
+  "artifacts": [
+    {
+      "kind": "plugin",
+      "name": "LuckPerms",
+      "source": {
+        "type": "modrinth",
+        "projectId": "luckperms",
+        "versionId": "5.4.141"
+      },
+      "fileName": "LuckPerms-Bukkit-5.4.141.jar",
+      "sha256": "dc276f8df9d516b04a6e1594de7a75a225466d06807e34f296bb0606835d1859"
+    },
+    {
+      "kind": "plugin",
+      "name": "Dynmap",
+      "source": {
+        "type": "hangar",
+        "projectId": "dynmap",
+        "versionId": "3.7"
+      },
+      "fileName": "Dynmap-3.7.jar",
+      "sha256": "0666293d2b20236e8473fe4934d3b68e1acaacd291872577ec12449965f12251"
+    }
+  ],
+  "configOverrides": {
+    "server.properties": {
+      "motd": "Server nhóm mình",
+      "max-players": "20"
+    }
+  },
+  "variables": {
+    "MINECRAFT_VERSION": "26.3"
+  }
+}

@@ -1,0 +1,434 @@
+import { createHash } from 'node:crypto';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
+
+/**
+ * Egg lai / công thức cộng đồng (docs/unique-roadmap.md mục 3, docs/egg-recipes.md).
+ *
+ * Công thức ("recipe") là lớp chia sẻ nằm TRÊN Mica Egg gốc:
+ *   egg gốc (allowlist của Micahost) + plugin/mod/datapack ghim đúng phiên bản
+ *   (nguồn Modrinth/Hangar/URL + sha256) + ghi đè cấu hình + biến.
+ *
+ * Nguyên tắc an toàn (bài học Hydrodactyl, competitor-research mục 5):
+ * - Công thức KHÔNG BAO GIỜ chứa script: mọi khóa kiểu installScript/script/
+ *   startup/command ở bất kỳ độ sâu nào đều bị từ chối khi parse/validate.
+ *   Script cài đặt duy nhất được chạy là của egg gốc trong allowlist.
+ * - Mỗi artifact ghim sha256; khi cài, node tải file rồi đối chiếu hash,
+ *   lệch hash là huỷ cài artifact đó (verifyArtifactBytes).
+ * - Nguồn URL chỉ HTTPS, chặn host nội bộ/private/localhost và URL có
+ *   credential; tên file + thư mục đích theo allowlist theo loại artifact.
+ *
+ * Chia sẻ: mã gọn `MICA1.<base64url(deflate JSON)>.<checksum 8 hex>` hoặc
+ * file JSON `*.mica-recipe.json`. Cả hai đều parse qua cùng một validator.
+ */
+
+export const RECIPE_SCHEMA = 'mica-recipe/1';
+export const RECIPE_MAX_ARTIFACTS = 64;
+export const RECIPE_MAX_TAGS = 8;
+export const RECIPE_MAX_CONFIG_FILES = 16;
+export const RECIPE_MAX_SHARE_CODE_LENGTH = 32_768;
+
+/**
+ * Egg gốc được phép làm nền cho công thức cộng đồng. Đây là allowlist:
+ * công thức chỉ tham chiếu id, không mang theo image/startup/script riêng.
+ * Khớp với eggs/*.mica.json trong repo (test kiểm chứng).
+ */
+export const BASE_EGGS = [
+  {
+    id: 'minecraft-paper',
+    name: 'Minecraft Paper',
+    category: 'minecraft',
+    icon: 'world',
+    color: '#4ade80',
+    description: 'PaperMC server, tối ưu TPS, hỗ trợ plugin.',
+    features: { plugins: true, mods: false, datapacks: true },
+  },
+  {
+    id: 'bun-bot',
+    name: 'Bun Bot',
+    category: 'bot',
+    icon: 'bot',
+    color: '#fbbf24',
+    description: 'Bot Discord/Telegram chạy bằng Bun.',
+    features: { plugins: false, mods: false, datapacks: false },
+  },
+] as const;
+
+export type BaseEggId = (typeof BASE_EGGS)[number]['id'];
+
+export function baseEggById(id: string) {
+  return BASE_EGGS.find((egg) => egg.id === id) ?? null;
+}
+
+export type ArtifactKind = 'plugin' | 'mod' | 'datapack' | 'resourcepack';
+export type ArtifactSourceType = 'modrinth' | 'hangar' | 'url';
+
+/** Thư mục đích cố định theo loại — công thức không tự chọn đường dẫn. */
+export const ARTIFACT_TARGET_DIRS: Record<ArtifactKind, string> = {
+  plugin: 'plugins',
+  mod: 'mods',
+  datapack: 'world/datapacks',
+  resourcepack: 'resourcepacks',
+};
+
+export interface RecipeArtifact {
+  kind: ArtifactKind;
+  /** Tên hiển thị, vd "LuckPerms". */
+  name: string;
+  source: {
+    type: ArtifactSourceType;
+    /** Modrinth project id/slug hoặc Hangar project slug. */
+    projectId?: string;
+    /** Modrinth version id hoặc Hangar version name — ghim đúng bản. */
+    versionId?: string;
+    /** Chỉ cho source.type = 'url' (HTTPS, host công khai). */
+    url?: string;
+  };
+  fileName: string;
+  /** sha256 hex thường của file artifact; bắt buộc với mọi nguồn. */
+  sha256: string;
+  sizeBytes?: number;
+}
+
+export interface RecipeAttribution {
+  /** Tên công thức gốc khi fork/remix (snapshot, không phụ thuộc bản gốc còn tồn tại). */
+  forkedFromName: string;
+  forkedFromAuthor: string;
+  forkedFromRecipeId?: string;
+  forkedFromVersion?: number;
+}
+
+export interface MicaRecipe {
+  schema: typeof RECIPE_SCHEMA;
+  name: string;
+  description: string;
+  baseEggId: string;
+  /** Phiên bản runtime gợi ý, vd "26.3" cho Paper. Chỉ là biến gợi ý. */
+  runtimeVersion?: string;
+  tags: string[];
+  artifacts: RecipeArtifact[];
+  /** Ghi đè cấu hình: đường dẫn file tương đối -> cặp khóa/giá trị chuỗi. */
+  configOverrides: Record<string, Record<string, string>>;
+  /** Biến môi trường của egg gốc (UPPER_SNAKE) -> giá trị. */
+  variables: Record<string, string>;
+  attribution?: RecipeAttribution;
+}
+
+const FORBIDDEN_KEYS = new Set([
+  'installscript', 'install_script', 'script', 'scripts', 'startup',
+  'command', 'commands', 'entrypoint', 'dockerimage', 'dockerimages',
+  'docker_image', 'docker_images', 'image', 'exec', 'shell', 'bash',
+]);
+
+function findForbiddenKey(value: unknown, path: string): string | null {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const hit = findForbiddenKey(value[i], `${path}[${i}]`);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_KEYS.has(key.toLowerCase())) return `${path}.${key}`;
+      const hit = findForbiddenKey(child, `${path}.${key}`);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const FILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*\.(jar|zip)$/;
+const MODRINTH_ID_RE = /^[A-Za-z0-9_-]{2,64}$/;
+const HANGAR_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const TAG_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
+const ENV_NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
+const CONFIG_PATH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*\.(properties|yml|yaml|json|toml|txt|cfg|conf)$/;
+
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
+    || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')) return true;
+  if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') && host.includes(':')
+    || host.startsWith('fd') && host.includes(':')) return true;
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224) return true;
+  }
+  return false;
+}
+
+/** Chuẩn hoá tag: bỏ dấu tiếng Việt, thường hoá, gạch nối. */
+export function normalizeTag(value: string): string {
+  return value.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+}
+
+const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
+const record = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+
+/**
+ * Parse + chuẩn hoá dữ liệu thô (JSON import / form publish / mã chia sẻ)
+ * thành MicaRecipe. Ném Error('invalid recipe: ...') khi không hợp lệ.
+ * Không tin bất kỳ trường nào ngoài schema: trường lạ bị bỏ, trường cấm
+ * (script/startup/image...) khiến toàn bộ công thức bị từ chối.
+ */
+export function parseRecipe(raw: unknown): MicaRecipe {
+  const forbidden = findForbiddenKey(raw, '$');
+  if (forbidden) throw new Error(`invalid recipe: forbidden field ${forbidden}`);
+  const input = record(raw);
+  if (input.schema !== undefined && input.schema !== RECIPE_SCHEMA) {
+    throw new Error('invalid recipe: schema must be mica-recipe/1');
+  }
+  const name = str(input.name).trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (name.length < 3 || /[<>]/.test(name)) throw new Error('invalid recipe: name');
+  const description = str(input.description).trim().slice(0, 1000);
+  if (/[<>]/.test(description)) throw new Error('invalid recipe: description');
+  const baseEggId = str(input.baseEggId ?? input.base_egg_id).trim();
+  if (!baseEggById(baseEggId)) throw new Error('invalid recipe: unknown base egg');
+  const runtimeVersion = str(input.runtimeVersion).trim().slice(0, 20);
+  if (runtimeVersion && !/^[A-Za-z0-9._+-]+$/.test(runtimeVersion)) {
+    throw new Error('invalid recipe: runtimeVersion');
+  }
+
+  const rawTags = Array.isArray(input.tags) ? input.tags : [];
+  const tags = [...new Set(rawTags.map((t) => normalizeTag(str(t))).filter((t) => TAG_RE.test(t)))]
+    .slice(0, RECIPE_MAX_TAGS);
+
+  const rawArtifacts = Array.isArray(input.artifacts) ? input.artifacts : [];
+  if (rawArtifacts.length > RECIPE_MAX_ARTIFACTS) {
+    throw new Error(`invalid recipe: at most ${RECIPE_MAX_ARTIFACTS} artifacts`);
+  }
+  const artifacts: RecipeArtifact[] = rawArtifacts.map((item, index) => {
+    const a = record(item);
+    const source = record(a.source);
+    const kind = str(a.kind) as ArtifactKind;
+    if (!(kind in ARTIFACT_TARGET_DIRS)) throw new Error(`invalid recipe: artifact[${index}].kind`);
+    const artifactName = str(a.name).trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (!artifactName || /[<>]/.test(artifactName)) throw new Error(`invalid recipe: artifact[${index}].name`);
+    const fileName = str(a.fileName ?? a.file_name).trim();
+    if (!FILE_NAME_RE.test(fileName) || fileName.includes('..')) {
+      throw new Error(`invalid recipe: artifact[${index}].fileName`);
+    }
+    const sha256 = str(a.sha256).trim().toLowerCase();
+    if (!SHA256_RE.test(sha256)) throw new Error(`invalid recipe: artifact[${index}].sha256`);
+    const type = str(source.type) as ArtifactSourceType;
+    const cleanSource: RecipeArtifact['source'] = { type };
+    if (type === 'modrinth' || type === 'hangar') {
+      const projectId = str(source.projectId ?? source.project_id).trim();
+      const versionId = str(source.versionId ?? source.version_id).trim();
+      const idRe = type === 'modrinth' ? MODRINTH_ID_RE : HANGAR_SLUG_RE;
+      if (!idRe.test(projectId)) throw new Error(`invalid recipe: artifact[${index}].projectId`);
+      if (!versionId || versionId.length > 64 || /[\s<>]/.test(versionId)) {
+        throw new Error(`invalid recipe: artifact[${index}].versionId`);
+      }
+      cleanSource.projectId = projectId;
+      cleanSource.versionId = versionId;
+    } else if (type === 'url') {
+      const url = str(source.url).trim();
+      let parsed: URL;
+      try { parsed = new URL(url); } catch { throw new Error(`invalid recipe: artifact[${index}].url`); }
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password
+        || isPrivateHost(parsed.hostname) || url.length > 2048) {
+        throw new Error(`invalid recipe: artifact[${index}].url`);
+      }
+      cleanSource.url = url;
+    } else {
+      throw new Error(`invalid recipe: artifact[${index}].source.type`);
+    }
+    const sizeBytes = typeof a.sizeBytes === 'number' && Number.isSafeInteger(a.sizeBytes) && a.sizeBytes > 0
+      ? a.sizeBytes : undefined;
+    return { kind, name: artifactName, source: cleanSource, fileName, sha256, ...(sizeBytes ? { sizeBytes } : {}) };
+  });
+  const seenFiles = new Set<string>();
+  for (const artifact of artifacts) {
+    const key = `${artifact.kind}/${artifact.fileName.toLowerCase()}`;
+    if (seenFiles.has(key)) throw new Error(`invalid recipe: duplicate artifact file ${artifact.fileName}`);
+    seenFiles.add(key);
+  }
+
+  const rawConfig = record(input.configOverrides ?? input.config_overrides);
+  const configPaths = Object.keys(rawConfig);
+  if (configPaths.length > RECIPE_MAX_CONFIG_FILES) throw new Error('invalid recipe: too many config files');
+  const configOverrides: MicaRecipe['configOverrides'] = {};
+  for (const path of configPaths) {
+    if (!CONFIG_PATH_RE.test(path) || path.includes('..') || path.startsWith('/')) {
+      throw new Error(`invalid recipe: config path ${path}`);
+    }
+    const values = record(rawConfig[path]);
+    const clean: Record<string, string> = {};
+    for (const [key, value] of Object.entries(values).slice(0, 64)) {
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(key)) throw new Error(`invalid recipe: config key ${key}`);
+      const text = typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
+      if (text.length > 500 || /[\r\n<>]/.test(text)) throw new Error(`invalid recipe: config value ${key}`);
+      clean[key] = text;
+    }
+    if (Object.keys(clean).length) configOverrides[path] = clean;
+  }
+
+  const rawVariables = record(input.variables);
+  const variables: Record<string, string> = {};
+  for (const [key, value] of Object.entries(rawVariables).slice(0, 32)) {
+    if (!ENV_NAME_RE.test(key)) throw new Error(`invalid recipe: variable ${key}`);
+    const text = str(value);
+    if (text.length > 200 || /[\r\n]/.test(text)) throw new Error(`invalid recipe: variable value ${key}`);
+    variables[key] = text;
+  }
+
+  let attribution: RecipeAttribution | undefined;
+  const rawAttribution = record(input.attribution);
+  if (str(rawAttribution.forkedFromName).trim()) {
+    attribution = {
+      forkedFromName: str(rawAttribution.forkedFromName).trim().slice(0, 80),
+      forkedFromAuthor: str(rawAttribution.forkedFromAuthor).trim().slice(0, 80) || 'Ẩn danh',
+      ...(str(rawAttribution.forkedFromRecipeId) ? { forkedFromRecipeId: str(rawAttribution.forkedFromRecipeId).slice(0, 64) } : {}),
+      ...(typeof rawAttribution.forkedFromVersion === 'number'
+        ? { forkedFromVersion: Math.max(1, Math.trunc(rawAttribution.forkedFromVersion)) } : {}),
+    };
+    if (/[<>]/.test(attribution.forkedFromName + attribution.forkedFromAuthor)) {
+      throw new Error('invalid recipe: attribution');
+    }
+  }
+
+  return {
+    schema: RECIPE_SCHEMA,
+    name,
+    description,
+    baseEggId,
+    ...(runtimeVersion ? { runtimeVersion } : {}),
+    tags,
+    artifacts,
+    configOverrides,
+    variables,
+    ...(attribution ? { attribution } : {}),
+  };
+}
+
+/** Validate một MicaRecipe đã parse (dùng lại parseRecipe làm nguồn sự thật). */
+export function validateRecipe(recipe: MicaRecipe): string[] {
+  try {
+    parseRecipe(recipe);
+    return [];
+  } catch (error) {
+    return [error instanceof Error ? error.message : 'invalid recipe'];
+  }
+}
+
+/** JSON chuẩn hoá (khóa sắp xếp) để hash/checksum ổn định giữa các lần export. */
+export function canonicalRecipeJson(recipe: MicaRecipe): string {
+  const sort = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(sort);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .filter(([, v]) => v !== undefined)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => [k, sort(v)]),
+      );
+    }
+    return value;
+  };
+  return JSON.stringify(sort(parseRecipe(recipe)));
+}
+
+export function recipeContentHash(recipe: MicaRecipe): string {
+  return createHash('sha256').update(canonicalRecipeJson(recipe)).digest('hex');
+}
+
+/** Export file JSON chia sẻ (*.mica-recipe.json). */
+export function exportRecipeJson(recipe: MicaRecipe): string {
+  return `${JSON.stringify(parseRecipe(recipe), null, 2)}\n`;
+}
+
+export function importRecipeJson(text: string): MicaRecipe {
+  if (text.length > 512 * 1024) throw new Error('invalid recipe: file too large');
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { throw new Error('invalid recipe: not JSON'); }
+  return parseRecipe(parsed);
+}
+
+/**
+ * Mã chia sẻ gọn: MICA1.<base64url(deflate(canonical JSON))>.<sha256[0:8]>.
+ * Checksum bắt lỗi copy thiếu ký tự trước khi parse; validator bắt phần còn lại.
+ */
+export function encodeShareCode(recipe: MicaRecipe): string {
+  const json = canonicalRecipeJson(recipe);
+  const payload = deflateRawSync(Buffer.from(json, 'utf8'), { level: 9 }).toString('base64url');
+  const checksum = createHash('sha256').update(json).digest('hex').slice(0, 8);
+  return `MICA1.${payload}.${checksum}`;
+}
+
+export function decodeShareCode(code: string): MicaRecipe {
+  const clean = code.trim().replace(/\s+/g, '');
+  if (clean.length > RECIPE_MAX_SHARE_CODE_LENGTH) throw new Error('invalid share code: too long');
+  const match = clean.match(/^MICA1\.([A-Za-z0-9_-]+)\.([0-9a-f]{8})$/);
+  if (!match) throw new Error('invalid share code: format');
+  let json: string;
+  try {
+    json = inflateRawSync(Buffer.from(match[1], 'base64url'), { maxOutputLength: 512 * 1024 }).toString('utf8');
+  } catch {
+    throw new Error('invalid share code: corrupt payload');
+  }
+  const checksum = createHash('sha256').update(json).digest('hex').slice(0, 8);
+  if (checksum !== match[2]) throw new Error('invalid share code: checksum mismatch');
+  let parsed: unknown;
+  try { parsed = JSON.parse(json); } catch { throw new Error('invalid share code: corrupt payload'); }
+  return parseRecipe(parsed);
+}
+
+/**
+ * Đối chiếu hash khi cài: node tải artifact xong gọi hàm này trước khi đặt
+ * file vào thư mục đích. Lệch hash (file bị thay/đổi nguồn) -> từ chối.
+ */
+export function verifyArtifactBytes(artifact: RecipeArtifact, bytes: Uint8Array): boolean {
+  if (artifact.sizeBytes !== undefined && bytes.byteLength !== artifact.sizeBytes) return false;
+  return createHash('sha256').update(bytes).digest('hex') === artifact.sha256;
+}
+
+export interface InstallPlanStep {
+  type: 'base-egg-install' | 'download-artifact' | 'write-config' | 'set-variable';
+  detail: string;
+  artifact?: RecipeArtifact;
+  targetPath?: string;
+}
+
+/**
+ * Kế hoạch cài đặt suy ra từ công thức. Bước chạy script duy nhất là
+ * 'base-egg-install' của egg gốc trong allowlist — công thức không đóng góp
+ * bất kỳ lệnh nào. Artifact tải về thư mục đích cố định và phải qua
+ * verifyArtifactBytes trước khi dùng.
+ */
+export function buildInstallPlan(recipe: MicaRecipe): InstallPlanStep[] {
+  const clean = parseRecipe(recipe);
+  const base = baseEggById(clean.baseEggId)!;
+  const steps: InstallPlanStep[] = [{
+    type: 'base-egg-install',
+    detail: `Chạy install script của egg gốc "${base.name}" (allowlist Micahost)`,
+  }];
+  for (const artifact of clean.artifacts) {
+    const targetPath = `${ARTIFACT_TARGET_DIRS[artifact.kind]}/${artifact.fileName}`;
+    const origin = artifact.source.type === 'url'
+      ? artifact.source.url!
+      : `${artifact.source.type}:${artifact.source.projectId}@${artifact.source.versionId}`;
+    steps.push({
+      type: 'download-artifact',
+      detail: `Tải ${artifact.name} từ ${origin}, kiểm tra sha256 ${artifact.sha256.slice(0, 12)}… rồi đặt vào ${targetPath}`,
+      artifact,
+      targetPath,
+    });
+  }
+  for (const [path, values] of Object.entries(clean.configOverrides)) {
+    steps.push({
+      type: 'write-config',
+      detail: `Ghi đè ${Object.keys(values).length} khóa cấu hình trong ${path}`,
+      targetPath: path,
+    });
+  }
+  for (const [key, value] of Object.entries(clean.variables)) {
+    steps.push({ type: 'set-variable', detail: `Đặt biến ${key}=${value}` });
+  }
+  return steps;
+}
