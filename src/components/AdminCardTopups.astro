@@ -1,0 +1,156 @@
+---
+import Icon from './Icon.astro';
+import { getMessages, intlLocale, resolveLang } from '../lib/i18n';
+import type { AdminCardTopupRow, CardTopupSettings } from '../../server/card-topup';
+
+interface Props {
+  rows: AdminCardTopupRow[];
+  settings: CardTopupSettings;
+  providerKind: 'mock' | 'http' | null;
+  creditBps: number;
+  fullAdmin: boolean;
+}
+const { rows, settings, providerKind, creditBps, fullAdmin } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const isEn = lang === 'en';
+const c = getMessages(lang).customer.wallet;
+const fmt = (n: number) => `${new Intl.NumberFormat(intlLocale(lang)).format(n)} ₫`;
+const dateFmt = (ts: number) => new Intl.DateTimeFormat(intlLocale(lang), {
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+}).format(ts);
+const masked = (value: string) => (value ? '••••••••' : '');
+const t = isEn ? {
+  title: 'Scratch-card top-ups', queue: 'Pending / needs review',
+  empty: 'No card top-ups waiting.', customer: 'Customer', card: 'Card',
+  face: 'Face value', credit: 'Credit', status: 'Status', note: 'Review note (required)',
+  creditBtn: 'Credit wallet', rejectBtn: 'Reject', checkBtn: 'Poll gateway',
+  override: 'Credit override ₫ (optional)',
+  settings: 'Card gateway settings', enabled: 'Enabled', mode: 'Mode',
+  baseUrl: 'Gateway base URL (https)', partner: 'Partner ID', apiKey: 'API key',
+  callbackSecret: 'Callback HMAC secret', save: 'Save gateway settings',
+  provider: 'Active provider', none: 'not configured (card top-ups closed)',
+  fullAdminOnly: 'Only the full admin can resolve cards or change gateway settings.',
+  rate: `Wallet credit rate: ${creditBps / 100}% of face value (edit in Coupons & pricing).`,
+  actual: 'actual',
+} : {
+  title: 'Nạp thẻ cào', queue: 'Đang chờ / cần đối soát',
+  empty: 'Không có thẻ cào nào đang chờ.', customer: 'Khách', card: 'Thẻ',
+  face: 'Mệnh giá', credit: 'Ghi nhận', status: 'Trạng thái', note: 'Lý do duyệt (bắt buộc)',
+  creditBtn: 'Ghi nhận vào ví', rejectBtn: 'Từ chối', checkBtn: 'Hỏi lại cổng',
+  override: 'Số ghi nhận khác ₫ (tuỳ chọn)',
+  settings: 'Cấu hình cổng thẻ', enabled: 'Bật nạp thẻ', mode: 'Chế độ',
+  baseUrl: 'URL cổng thẻ (https)', partner: 'Partner ID', apiKey: 'API key',
+  callbackSecret: 'Secret ký callback (HMAC)', save: 'Lưu cấu hình cổng thẻ',
+  provider: 'Cổng đang hoạt động', none: 'chưa cấu hình (nạp thẻ đang đóng)',
+  fullAdminOnly: 'Chỉ quản trị tối cao mới duyệt thẻ hoặc đổi cấu hình cổng.',
+  rate: `Tỷ lệ ghi nhận vào ví: ${creditBps / 100}% mệnh giá (sửa ở Mã giảm giá & giá).`,
+  actual: 'thực tế',
+};
+const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credited'
+  ? c.cardStatusCredited : status === 'rejected' ? c.cardStatusRejected
+  : status === 'needs_review' ? c.cardStatusReview : c.cardStatusPending;
+---
+<section class="ws-card" data-admin-card-topups>
+  <div class="ws-card-head">
+    <div>
+      <h2><Icon name="card" /> {t.title} <span class="ws-count">{rows.length}</span></h2>
+      <p>{t.queue} · {t.provider}: <strong>{providerKind ?? t.none}</strong> · {t.rate}</p>
+    </div>
+    {fullAdmin && (
+      <form action="/admin/action-required/" method="post">
+        <input type="hidden" name="intent" value="card-reconcile" />
+        <button class="ws-secondary" type="submit"><Icon name="refresh" /> {t.checkBtn}</button>
+      </form>
+    )}
+  </div>
+  {!fullAdmin && <p class="client-alert" role="note">{t.fullAdminOnly}</p>}
+  {rows.length === 0 ? <p class="client-alert">{t.empty}</p> : (
+    <div class="ws-table-wrap">
+      <table class="ws-table">
+        <thead><tr>
+          <th>{c.colTime}</th><th>{t.customer}</th><th>{t.card}</th>
+          <th>{t.face}</th><th>{t.credit}</th><th>{t.status}</th><th></th>
+        </tr></thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr>
+              <td class="tabular">{dateFmt(row.created_at)}</td>
+              <td>{row.account_email}</td>
+              <td>{row.card_type} · …{row.serial_last4}</td>
+              <td class="tabular">{fmt(row.denomination_vnd)}
+                {row.actual_denomination_vnd && row.actual_denomination_vnd !== row.denomination_vnd
+                  ? ` (${t.actual} ${fmt(row.actual_denomination_vnd)})` : ''}</td>
+              <td class="tabular"><strong>{fmt(row.credit_vnd)}</strong> ({row.credit_bps / 100}%)</td>
+              <td><span class:list={['ws-status', row.status === 'needs_review' ? 'is-warn' : 'is-info']}>
+                {statusLabel(row.status)}</span></td>
+              <td>
+                {fullAdmin && (
+                  <form class="card-resolve-form" action="/admin/action-required/" method="post">
+                    <input type="hidden" name="intent" value="card-resolve" />
+                    <input type="hidden" name="card_id" value={row.id} />
+                    <input name="note" type="text" required minlength="3" maxlength="200" placeholder={t.note} />
+                    <input name="credit_override" type="number" min="1" max={row.denomination_vnd} placeholder={t.override} />
+                    <button class="ws-primary" type="submit" name="action" value="credit">{t.creditBtn}</button>
+                    <button class="ws-secondary" type="submit" name="action" value="reject">{t.rejectBtn}</button>
+                  </form>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
+  {fullAdmin && (
+    <form class="card-settings-form" action="/admin/action-required/" method="post">
+      <input type="hidden" name="intent" value="card-settings" />
+      <h3><Icon name="sliders" /> {t.settings}</h3>
+      <label class="card-toggle">
+        <input type="checkbox" name="enabled" value="1" checked={settings.enabled} /> {t.enabled}
+      </label>
+      <label>{t.mode}
+        <select name="mode">
+          <option value="mock" selected={settings.mode === 'mock'}>mock (dev/test)</option>
+          <option value="http" selected={settings.mode === 'http'}>http</option>
+        </select>
+      </label>
+      <label>{t.baseUrl}
+        <input name="base_url" type="url" value={settings.base_url} placeholder="https://…" />
+      </label>
+      <label>{t.partner}
+        <input name="partner_id" type="text" value={settings.partner_id} autocomplete="off" />
+      </label>
+      <label>{t.apiKey}
+        <input name="api_key" type="password" value={masked(settings.api_key)} autocomplete="off" />
+      </label>
+      <label>{t.callbackSecret}
+        <input name="callback_secret" type="password" value={masked(settings.callback_secret)} autocomplete="off" />
+      </label>
+      <button class="ws-primary" type="submit">{t.save}</button>
+    </form>
+  )}
+  <style>
+    .card-resolve-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .card-resolve-form input {
+      min-height: 34px; padding: 5px 9px; border: 1px solid #3a414d; border-radius: 7px;
+      background: var(--bg); color: var(--ink); font: inherit; font-size: 12px;
+    }
+    .card-resolve-form .ws-primary, .card-resolve-form .ws-secondary {
+      min-height: 34px; padding: 5px 10px; font-size: 12px;
+    }
+    .card-settings-form {
+      margin-top: 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px; align-items: end;
+    }
+    .card-settings-form h3 { grid-column: 1 / -1; margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+    .card-settings-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: var(--muted); min-width: 0; }
+    .card-settings-form input, .card-settings-form select {
+      min-height: 40px; padding: 7px 11px; border: 1px solid #3a414d; border-radius: 8px;
+      background: var(--bg); color: var(--ink); font: inherit; font-size: 14px;
+      min-width: 0; width: 100%; box-sizing: border-box;
+    }
+    .card-settings-form .card-toggle { display: flex; align-items: center; gap: 9px; }
+    .card-settings-form .card-toggle input { width: 17px; min-height: 17px; height: 17px; }
+    @media (max-width: 640px) { .card-settings-form { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</section>

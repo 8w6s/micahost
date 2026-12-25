@@ -1,0 +1,175 @@
+---
+import { randomUUID } from 'node:crypto';
+import Icon from './Icon.astro';
+import Notice from './ui/Notice.astro';
+import { getMessages, intlLocale, resolveLang } from '../lib/i18n';
+import {
+  CARD_DENOMINATIONS_VND, CARD_TYPES, type CardTopupRow,
+} from '../../server/card-topup';
+
+interface Props {
+  available: boolean;
+  kind: 'mock' | 'http' | null;
+  creditBps: number;
+  history: CardTopupRow[];
+  flash: string;
+  error: string;
+}
+const { available, kind, creditBps, history, flash, error } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const c = getMessages(lang).customer.wallet;
+const fmt = (n: number) => `${new Intl.NumberFormat(intlLocale(lang)).format(n)} ₫`;
+const percent = creditBps / 100;
+const creditFor = (face: number) => Math.floor((face * creditBps) / 10_000);
+const defaultFace = 50_000;
+const statusLabel = (status: CardTopupRow['status']) => status === 'credited'
+  ? c.cardStatusCredited
+  : status === 'rejected' ? c.cardStatusRejected
+  : status === 'needs_review' ? c.cardStatusReview : c.cardStatusPending;
+const statusClass = (status: CardTopupRow['status']) => status === 'credited'
+  ? 'is-ok' : status === 'rejected' ? 'is-warn' : 'is-info';
+const typeLabel = (id: string) => CARD_TYPES.find((t) => t.id === id)?.label ?? id;
+const dateFmt = (ts: number) => new Intl.DateTimeFormat(intlLocale(lang), {
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+}).format(ts);
+const flashParts = flash.split(':');
+const flashText = flashParts[0] === 'credited'
+  ? c.cardOkCredited
+    .replace('{credit}', fmt(Number(flashParts[1] ?? 0)))
+    .replace('{face}', fmt(Number(flashParts[2] ?? 0)))
+  : flashParts[0] === 'pending' ? c.cardOkPending : '';
+const errorText = error === 'card-invalid' ? c.cardErrInvalid
+  : error === 'card-duplicate' ? c.cardErrDuplicate
+  : error === 'card-rate' ? c.cardErrRate
+  : error === 'card-unavailable' ? c.cardErrUnavailable
+  : error.startsWith('card') ? c.cardErrGeneric : '';
+---
+<section class="ws-card" data-card-topup>
+  <div class="ws-card-head">
+    <div>
+      <h2><Icon name="card" /> {c.cardTitle} <span class="ws-count">{percent}%</span></h2>
+      <p>{c.cardSub.replace('{percent}', String(percent))}</p>
+    </div>
+  </div>
+  {kind === 'mock' && available && (
+    <Notice tone="warning" title={c.cardTitle}>{c.cardMockNote}</Notice>
+  )}
+  {!available && <p class="client-alert" role="note">{c.cardUnavailable}</p>}
+  {flashText && <p class="client-alert" role="status">{flashText}</p>}
+  {errorText && <p class="client-alert error" role="alert">{errorText}</p>}
+  <form class="card-topup-form" action="/customer/wallet/" method="post" data-card-form>
+    <input type="hidden" name="intent" value="card-topup" />
+    <input type="hidden" name="idempotency_key" value={randomUUID()} />
+    <label>
+      {c.cardTypeLabel}
+      <select name="card_type" required disabled={!available}>
+        {CARD_TYPES.map((t) => <option value={t.id}>{t.label}</option>)}
+      </select>
+    </label>
+    <label>
+      {c.cardDenomLabel}
+      <select name="denomination" required disabled={!available} data-card-denom>
+        {CARD_DENOMINATIONS_VND.map((face) => (
+          <option value={face} selected={face === defaultFace} data-credit={creditFor(face)}>
+            {fmt(face)} → {fmt(creditFor(face))}
+          </option>
+        ))}
+      </select>
+    </label>
+    <label>
+      {c.cardSerialLabel}
+      <input name="serial" type="text" inputmode="text" autocomplete="off"
+        autocapitalize="characters" spellcheck="false" maxlength="24" required disabled={!available} />
+    </label>
+    <label>
+      {c.cardPinLabel}
+      <input name="pin" type="password" autocomplete="off"
+        autocapitalize="characters" spellcheck="false" maxlength="24" required disabled={!available} />
+      <small>{c.cardPinHint}</small>
+    </label>
+    <div class="card-credit-preview" role="status">
+      <span>{c.cardCreditPreview} ({percent}%)</span>
+      <strong data-card-credit>{fmt(creditFor(defaultFace))}</strong>
+      <small>{c.cardExample
+        .replace('{face}', fmt(20_000)).replace('{credit}', fmt(creditFor(20_000)))}</small>
+    </div>
+    <button class="ws-primary" type="submit" disabled={!available}>
+      <Icon name="card" /> {c.cardSubmitBtn} <Icon name="arrow-right" />
+    </button>
+  </form>
+
+  {history.length > 0 && (
+    <div class="card-history">
+      <h3><Icon name="coins" /> {c.cardHistoryTitle} <span class="ws-count">{history.length}</span></h3>
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead>
+            <tr>
+              <th>{c.colTime}</th><th>{c.cardTypeLabel}</th><th>{c.cardFaceValue}</th>
+              <th>{c.cardCreditedValue}</th><th>{c.colType}</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {history.map((row) => (
+              <tr>
+                <td class="tabular">{dateFmt(row.created_at)}</td>
+                <td>{typeLabel(row.card_type)} · …{row.serial_last4}</td>
+                <td class="tabular">{fmt(row.denomination_vnd)}</td>
+                <td class="tabular"><strong>{row.credited_vnd ? `+${fmt(row.credited_vnd)}` : fmt(row.credit_vnd)}</strong></td>
+                <td><span class:list={['ws-status', statusClass(row.status)]}>{statusLabel(row.status)}</span></td>
+                <td>
+                  {row.status === 'pending' && (
+                    <form action="/customer/wallet/" method="post">
+                      <input type="hidden" name="intent" value="card-check" />
+                      <input type="hidden" name="card_id" value={row.id} />
+                      <button class="ws-secondary card-check-btn" type="submit">
+                        <Icon name="refresh" /> {c.cardCheckBtn}
+                      </button>
+                    </form>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )}
+  <script>
+    const denom = document.querySelector<HTMLSelectElement>('[data-card-denom]');
+    const credit = document.querySelector<HTMLElement>('[data-card-credit]');
+    const syncCredit = () => {
+      const opt = denom?.selectedOptions[0];
+      if (credit && opt) {
+        const value = Number(opt.dataset.credit ?? 0);
+        credit.textContent = `${new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN').format(value)} ₫`;
+      }
+    };
+    denom?.addEventListener('change', syncCredit);
+    syncCredit();
+  </script>
+  <style>
+    .card-topup-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+    .card-topup-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: var(--muted); min-width: 0; }
+    .card-topup-form label small { font-weight: 400; font-size: 11px; }
+    .card-topup-form input, .card-topup-form select {
+      min-height: 42px; padding: 8px 12px; border: 1px solid #3a414d; border-radius: 8px;
+      background: var(--bg); color: var(--ink); font: inherit; font-size: 15px; font-weight: 700;
+      min-width: 0; width: 100%; box-sizing: border-box;
+    }
+    .card-credit-preview {
+      display: grid; gap: 2px; padding: 12px 14px; border: 1px solid #2e3a52; border-radius: 10px;
+      background: linear-gradient(135deg, rgba(88, 101, 242, 0.14), rgba(84, 178, 252, 0.08));
+    }
+    .card-credit-preview span { font-size: 12px; color: var(--muted); font-weight: 700; }
+    .card-credit-preview strong { font-size: 22px; color: #54b2fc; line-height: 1.15; }
+    .card-credit-preview small { font-size: 12px; color: var(--muted); }
+    .card-topup-form .ws-primary { min-height: 48px; }
+    .card-history { margin-top: 18px; display: grid; gap: 10px; }
+    .card-history h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    .card-check-btn { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+    @media (max-width: 640px) {
+      .card-topup-form { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</section>

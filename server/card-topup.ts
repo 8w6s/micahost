@@ -1,0 +1,860 @@
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { database, isFullAdmin } from './accounts';
+import { isProductionEnv } from './env-validation';
+import { idempotencyFingerprint, requireIdempotencyKey, runIdempotent } from './idempotency';
+import { getPricingConfig } from './pricing';
+import { RateLimiter } from './rate-limit';
+import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
+
+/**
+ * Nạp ví bằng thẻ cào (ghi nhận `cardTopupCreditBps` mệnh giá, mặc định
+ * 82% — xem docs/pricing.md + docs/card-topup.md).
+ *
+ * Chưa có hợp đồng/credentials cổng thẻ thật: adapter provider-agnostic
+ * theo mẫu OVH (server/ovh/client.ts).
+ *  - HTTP provider: cấu hình qua env (MICAHOST_CARD_PROVIDER_URL /
+ *    _PARTNER_ID / _API_KEY / _CALLBACK_SECRET) hoặc Admin settings
+ *    (`card_topup_settings_v1`, key/secret mã hoá at-rest bằng secret-box).
+ *    Giao thức mặc định theo mẫu "charging v2" phổ biến ở cổng thẻ VN
+ *    (command=charging/check, sign=md5(partner_key+code+command+
+ *    partner_id+request_id+serial+telco), status 1=thành công,
+ *    2=sai mệnh giá, 3=lỗi/thẻ sai, 99=đang xử lý) — PHẢI đối chiếu lại
+ *    với tài liệu của cổng được chọn trước khi bật thật.
+ *  - Mock provider: chỉ test/dev. Production TẮT trừ khi operator đặt
+ *    tường minh MICAHOST_CARD_MOCK=1 (settings trong DB không đủ để bật
+ *    mock ở production — tránh mint số dư do bấm nhầm).
+ *
+ * An toàn tiền:
+ *  - PIN/serial KHÔNG lưu plaintext, không log: chỉ HMAC-SHA256 (pepper
+ *    từ MICAHOST_SESSION_SECRET) + 4 ký tự cuối để đối soát.
+ *  - Credit đúng một lần: chuyển trạng thái pending/needs_review ->
+ *    credited trong transaction IMMEDIATE kèm cộng ví; callback replay,
+ *    poll race và admin resolve đua nhau đều chỉ một bên thắng.
+ *  - Snapshot credit_bps + credit_vnd tại lúc gửi; admin đổi tỷ lệ sau
+ *    không ảnh hưởng thẻ đã gửi.
+ *  - Callback: HMAC-SHA256 trên raw body bằng callback secret; thiếu
+ *    secret ở production -> từ chối (fail closed).
+ */
+
+export const CARD_TYPES = [
+  { id: 'viettel', label: 'Viettel', telco: 'VIETTEL' },
+  { id: 'mobifone', label: 'Mobifone', telco: 'MOBIFONE' },
+  { id: 'vinaphone', label: 'Vinaphone', telco: 'VINAPHONE' },
+  { id: 'vietnamobile', label: 'Vietnamobile', telco: 'VIETNAMOBILE' },
+  { id: 'zing', label: 'Zing', telco: 'ZING' },
+  { id: 'garena', label: 'Garena', telco: 'GARENA' },
+  { id: 'vcoin', label: 'Vcoin', telco: 'VCOIN' },
+] as const;
+export type CardTypeId = (typeof CARD_TYPES)[number]['id'];
+
+export const CARD_DENOMINATIONS_VND = [
+  10_000, 20_000, 30_000, 50_000, 100_000, 200_000, 300_000, 500_000, 1_000_000,
+] as const;
+
+export type CardTopupStatus = 'pending' | 'credited' | 'rejected' | 'needs_review';
+
+export interface CardTopupRow {
+  id: string;
+  account_id: number;
+  provider: string;
+  card_type: string;
+  denomination_vnd: number;
+  credit_bps: number;
+  credit_vnd: number;
+  credited_vnd: number | null;
+  actual_denomination_vnd: number | null;
+  serial_last4: string;
+  pin_last4: string;
+  status: CardTopupStatus;
+  provider_ref: string;
+  reject_reason: string;
+  attempts: number;
+  resolved_by: number | null;
+  resolved_at: number | null;
+  resolve_note: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CardTopupSettings {
+  enabled: boolean;
+  mode: 'mock' | 'http';
+  base_url: string;
+  partner_id: string;
+  api_key: string;
+  callback_secret: string;
+}
+
+const SETTINGS_KEY = 'card_topup_settings_v1';
+const SETTING_SECRET_FIELDS = ['api_key', 'callback_secret'];
+
+/** Giới hạn chống dò thẻ: theo tài khoản + IP, cộng trần ngày trong DB. */
+export const CARD_SUBMIT_LIMIT_PER_ACCOUNT = 6;
+export const CARD_SUBMIT_LIMIT_PER_IP = 20;
+export const CARD_SUBMIT_WINDOW_MS = 10 * 60_000;
+export const CARD_SUBMIT_MAX_PER_DAY = 20;
+export const CARD_REJECTED_MAX_PER_HOUR = 5;
+
+const limiter = new RateLimiter();
+/** Test hook: xoá bucket rate-limit giữa các test. */
+export function resetCardTopupRateLimits(): void {
+  (limiter as unknown as { buckets: Map<string, unknown> }).buckets.clear();
+}
+
+const schemaReadyFor = new WeakSet<object>();
+export function ensureCardTopupSchema(db: ReturnType<typeof database>): void {
+  if (schemaReadyFor.has(db)) return;
+  db.run(`CREATE TABLE IF NOT EXISTS card_topups (
+    id TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL DEFAULT '',
+    card_type TEXT NOT NULL,
+    denomination_vnd INTEGER NOT NULL CHECK (denomination_vnd > 0),
+    credit_bps INTEGER NOT NULL CHECK (credit_bps > 0 AND credit_bps <= 10000),
+    credit_vnd INTEGER NOT NULL CHECK (credit_vnd >= 0),
+    credited_vnd INTEGER,
+    actual_denomination_vnd INTEGER,
+    serial_hash TEXT NOT NULL,
+    serial_last4 TEXT NOT NULL DEFAULT '',
+    pin_hash TEXT NOT NULL,
+    pin_last4 TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending', 'credited', 'rejected', 'needs_review')),
+    provider_ref TEXT NOT NULL DEFAULT '',
+    reject_reason TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    resolved_by INTEGER,
+    resolved_at INTEGER,
+    resolve_note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS card_topups_account_created ON card_topups(account_id, created_at DESC)');
+  db.run('CREATE INDEX IF NOT EXISTS card_topups_status_created ON card_topups(status, created_at DESC)');
+  db.run('CREATE INDEX IF NOT EXISTS card_topups_card_hash ON card_topups(serial_hash, pin_hash)');
+  schemaReadyFor.add(db);
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings + provider resolution                                      */
+/* ------------------------------------------------------------------ */
+
+type Env = Record<string, string | undefined>;
+
+export function getCardTopupSettings(): CardTopupSettings {
+  let stored: Partial<CardTopupSettings> = {};
+  try {
+    const row = database().query<{ value: string }, [string]>(
+      'SELECT value FROM shop_settings WHERE key = ?',
+    ).get(SETTINGS_KEY);
+    if (row) {
+      stored = decryptSettingSecrets(
+        SETTINGS_KEY, JSON.parse(row.value) as Record<string, unknown>, SETTING_SECRET_FIELDS,
+      ).value as Partial<CardTopupSettings>;
+    }
+  } catch { stored = {}; }
+  return {
+    enabled: Boolean(stored.enabled),
+    mode: stored.mode === 'http' ? 'http' : 'mock',
+    base_url: String(stored.base_url ?? '').trim().replace(/\/+$/, ''),
+    partner_id: String(stored.partner_id ?? '').trim(),
+    api_key: String(stored.api_key ?? '').trim(),
+    callback_secret: String(stored.callback_secret ?? '').trim(),
+  };
+}
+
+/** Lưu cấu hình cổng thẻ — quyết định tiền, chỉ quản trị tối cao. */
+export function saveCardTopupSettings(
+  input: Partial<CardTopupSettings>, actorId: number,
+): CardTopupSettings {
+  if (!isFullAdmin(actorId)) {
+    throw new Error('Chỉ quản trị tối cao mới được cấu hình cổng thẻ cào.');
+  }
+  const current = getCardTopupSettings();
+  const keepSecret = (next: string | undefined, prev: string) => {
+    const value = (next ?? '').trim();
+    return value && !value.includes('••••') ? value : prev;
+  };
+  const baseUrl = String(input.base_url ?? current.base_url).trim().replace(/\/+$/, '');
+  if (baseUrl) {
+    let parsed: URL | null = null;
+    try { parsed = new URL(baseUrl); } catch { /* reported below */ }
+    const loopback = parsed && ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname);
+    if (!parsed || (parsed.protocol !== 'https:' && !loopback)) {
+      throw new Error('URL cổng thẻ phải là https:// (mã thẻ không được đi qua kênh không mã hoá).');
+    }
+  }
+  const next: CardTopupSettings = {
+    enabled: Boolean(input.enabled),
+    mode: input.mode === 'http' ? 'http' : 'mock',
+    base_url: baseUrl,
+    partner_id: String(input.partner_id ?? current.partner_id).trim().slice(0, 128),
+    api_key: keepSecret(input.api_key, current.api_key),
+    callback_secret: keepSecret(input.callback_secret, current.callback_secret),
+  };
+  if (next.enabled && next.mode === 'http' && (!next.base_url || !next.partner_id || !next.api_key)) {
+    throw new Error('Cổng thẻ HTTP cần đủ URL, partner ID và API key trước khi bật.');
+  }
+  const db = database();
+  db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+    .run(SETTINGS_KEY, JSON.stringify(encryptSettingSecrets(SETTINGS_KEY, { ...next }, SETTING_SECRET_FIELDS)), Date.now());
+  return next;
+}
+
+export interface CardProviderConfig {
+  kind: 'mock' | 'http';
+  baseUrl: string;
+  partnerId: string;
+  apiKey: string;
+  callbackSecret: string;
+}
+
+/**
+ * Chọn provider: env thắng settings. HTTP cần đủ URL+partner+key.
+ * Mock chỉ khi bật tường minh; production còn cần env MICAHOST_CARD_MOCK=1
+ * (settings DB một mình không bật được mock ở production).
+ */
+export function resolveCardProviderConfig(
+  env: Env = process.env,
+  settings: CardTopupSettings = getCardTopupSettings(),
+): CardProviderConfig | null {
+  const baseUrl = (env.MICAHOST_CARD_PROVIDER_URL?.trim() || settings.base_url).replace(/\/+$/, '');
+  const partnerId = env.MICAHOST_CARD_PARTNER_ID?.trim() || settings.partner_id;
+  const apiKey = env.MICAHOST_CARD_API_KEY?.trim() || settings.api_key;
+  const callbackSecret = env.MICAHOST_CARD_CALLBACK_SECRET?.trim() || settings.callback_secret;
+  const httpConfigured = Boolean(baseUrl && partnerId && apiKey);
+  const envMock = ['1', 'true', 'yes'].includes((env.MICAHOST_CARD_MOCK ?? '').trim().toLowerCase());
+  const settingsMock = settings.enabled && settings.mode === 'mock';
+  const wantsHttp = settings.enabled && settings.mode === 'http'
+    || Boolean(env.MICAHOST_CARD_PROVIDER_URL?.trim());
+
+  if (wantsHttp) {
+    if (!httpConfigured) return null;
+    return { kind: 'http', baseUrl, partnerId, apiKey, callbackSecret };
+  }
+  if (envMock || settingsMock) {
+    if (isProductionEnv(env) && !envMock) return null;
+    return { kind: 'mock', baseUrl: '', partnerId: '', apiKey: '', callbackSecret };
+  }
+  return null;
+}
+
+export function cardTopupAvailability(env: Env = process.env): {
+  available: boolean; kind: 'mock' | 'http' | null; creditBps: number;
+} {
+  const config = resolveCardProviderConfig(env);
+  return {
+    available: config !== null,
+    kind: config?.kind ?? null,
+    creditBps: getPricingConfig().cardTopupCreditBps,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Provider adapter                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface CardProviderResult {
+  status: 'pending' | 'credited' | 'rejected' | 'wrong_amount';
+  providerRef: string;
+  actualDenominationVnd?: number;
+  reason?: string;
+}
+
+export interface CardProvider {
+  readonly kind: 'mock' | 'http';
+  submit(input: {
+    requestId: string; cardType: CardTypeId; serial: string; pin: string;
+    denominationVnd: number;
+  }): Promise<CardProviderResult>;
+  check(input: { requestId: string; providerRef: string }): Promise<CardProviderResult>;
+}
+
+/**
+ * Mock deterministic cho test/dev (không mạng, không tiền thật):
+ * PIN kết thúc 0000 -> thẻ sai/đã dùng; kết thúc 9999 -> kẹt pending
+ * (để test poll/admin queue); còn lại -> thành công đúng mệnh giá.
+ */
+export class MockCardProvider implements CardProvider {
+  readonly kind = 'mock' as const;
+  calls: string[] = [];
+  failNext = new Map<string, Error>();
+  /** requestId -> kết quả check() ép sẵn cho test poll. */
+  checkResults = new Map<string, CardProviderResult>();
+
+  private maybeFail(method: string) {
+    this.calls.push(method);
+    const err = this.failNext.get(method);
+    if (err) { this.failNext.delete(method); throw err; }
+  }
+  async submit(input: Parameters<CardProvider['submit']>[0]): Promise<CardProviderResult> {
+    this.maybeFail('submit');
+    const providerRef = `mock-${input.requestId}`;
+    if (input.pin.endsWith('0000')) {
+      return { status: 'rejected', providerRef, reason: 'invalid_or_used' };
+    }
+    if (input.pin.endsWith('9999')) return { status: 'pending', providerRef };
+    return { status: 'credited', providerRef, actualDenominationVnd: input.denominationVnd };
+  }
+  async check(input: Parameters<CardProvider['check']>[0]): Promise<CardProviderResult> {
+    this.maybeFail('check');
+    return this.checkResults.get(input.requestId)
+      ?? { status: 'pending', providerRef: input.providerRef || `mock-${input.requestId}` };
+  }
+}
+
+const md5 = (value: string) => createHash('md5').update(value).digest('hex');
+
+/** Map status code "charging v2" phổ biến; đối chiếu lại theo cổng thật. */
+export function mapChargingStatus(raw: unknown): CardProviderResult['status'] {
+  const code = Number(raw);
+  if (code === 1) return 'credited';
+  if (code === 2) return 'wrong_amount';
+  if (code === 99) return 'pending';
+  return 'rejected';
+}
+
+export class HttpCardProvider implements CardProvider {
+  readonly kind = 'http' as const;
+  constructor(
+    private readonly config: CardProviderConfig,
+    private readonly fetchFn: typeof fetch = fetch,
+  ) {}
+
+  private async post(body: Record<string, string>): Promise<Record<string, unknown>> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.config.baseUrl}/chargingws/v2`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch {
+      // Không đưa chi tiết lỗi mạng (có thể chứa URL/key) ra ngoài/log.
+      throw new Error('card provider unreachable');
+    }
+    if (!res.ok) throw new Error(`card provider http ${res.status}`);
+    const data = await res.json().catch(() => null) as Record<string, unknown> | null;
+    if (!data || typeof data !== 'object') throw new Error('card provider bad response');
+    return data;
+  }
+
+  private toResult(data: Record<string, unknown>, fallbackRef: string): CardProviderResult {
+    const status = mapChargingStatus(data.status);
+    const actual = Number(data.amount ?? data.value ?? 0);
+    return {
+      status,
+      providerRef: String(data.trans_id ?? data.transaction_id ?? fallbackRef),
+      actualDenominationVnd: Number.isSafeInteger(actual) && actual > 0 ? actual : undefined,
+      reason: status === 'rejected' ? 'invalid_or_used' : undefined,
+    };
+  }
+
+  async submit(input: Parameters<CardProvider['submit']>[0]): Promise<CardProviderResult> {
+    const telco = CARD_TYPES.find((t) => t.id === input.cardType)?.telco ?? input.cardType.toUpperCase();
+    const command = 'charging';
+    const sign = md5(
+      this.config.apiKey + input.pin + command + this.config.partnerId
+      + input.requestId + input.serial + telco,
+    );
+    const data = await this.post({
+      command,
+      partner_id: this.config.partnerId,
+      request_id: input.requestId,
+      telco,
+      amount: String(input.denominationVnd),
+      serial: input.serial,
+      code: input.pin,
+      sign,
+    });
+    return this.toResult(data, input.requestId);
+  }
+
+  async check(input: Parameters<CardProvider['check']>[0]): Promise<CardProviderResult> {
+    const command = 'check';
+    const sign = md5(this.config.apiKey + command + this.config.partnerId + input.requestId);
+    const data = await this.post({
+      command,
+      partner_id: this.config.partnerId,
+      request_id: input.requestId,
+      sign,
+    });
+    return this.toResult(data, input.providerRef || input.requestId);
+  }
+}
+
+export function createCardProvider(
+  env: Env = process.env,
+  settings?: CardTopupSettings,
+): CardProvider | null {
+  const config = resolveCardProviderConfig(env, settings);
+  if (!config) return null;
+  return config.kind === 'mock' ? new MockCardProvider() : new HttpCardProvider(config);
+}
+
+/* ------------------------------------------------------------------ */
+/* Hashing PIN/serial                                                  */
+/* ------------------------------------------------------------------ */
+
+function cardPepper(env: Env = process.env): string {
+  const secret = (env.MICAHOST_SESSION_SECRET ?? '').trim();
+  return secret.length >= 32 ? secret : 'micahost-card-topup-dev-pepper';
+}
+
+/** HMAC một chiều; plaintext PIN/serial không bao giờ chạm DB/log. */
+export function hashCardSecret(kind: 'serial' | 'pin', cardType: string, value: string, env: Env = process.env): string {
+  return createHmac('sha256', cardPepper(env))
+    .update(`card-topup:${kind}:${cardType}:${value}`)
+    .digest('hex');
+}
+
+const normalizeSecret = (value: string) => value.replace(/[\s-]/g, '').toUpperCase();
+
+/* ------------------------------------------------------------------ */
+/* Credit exactly-once                                                 */
+/* ------------------------------------------------------------------ */
+
+function creditWalletInTxn(
+  db: ReturnType<typeof database>, row: CardTopupRow, creditVnd: number, now: number,
+): number {
+  db.query('UPDATE accounts SET balance = COALESCE(balance, 0) + ? WHERE id = ?')
+    .run(creditVnd, row.account_id);
+  const balanceAfter = db.query<{ balance: number }, [number]>(
+    'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+  ).get(row.account_id)?.balance ?? 0;
+  db.query(`INSERT INTO wallet_transactions
+    (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+    VALUES (?, ?, 'topup', ?, ?, 'card_topup', ?, ?, ?)`)
+    .run(
+      randomUUID(), row.account_id, creditVnd, balanceAfter, row.id,
+      `Nạp thẻ cào ${row.card_type} ${new Intl.NumberFormat('vi-VN').format(row.denomination_vnd)} ₫ (ghi nhận ${row.credit_bps / 100}%)`,
+      now,
+    );
+  return balanceAfter;
+}
+
+export interface ApplyResultOutcome {
+  applied: boolean;
+  status: CardTopupStatus;
+  creditedVnd: number;
+  balanceAfter?: number;
+}
+
+/**
+ * Áp kết quả provider/callback/poll/admin lên một thẻ. Chỉ chuyển từ
+ * pending/needs_review; trạng thái cuối (credited/rejected) là bất biến
+ * nên replay/race không credit lần hai.
+ */
+export function applyCardProviderResult(
+  topupId: string,
+  result: CardProviderResult,
+  opts: { creditVndOverride?: number; now?: number } = {},
+): ApplyResultOutcome {
+  const db = database();
+  ensureCardTopupSchema(db);
+  const now = opts.now ?? Date.now();
+  const run = db.transaction((): ApplyResultOutcome => {
+    const row = db.query<CardTopupRow, [string]>(
+      'SELECT * FROM card_topups WHERE id = ?',
+    ).get(topupId);
+    if (!row) throw new Error('card topup not found');
+    if (row.status === 'credited' || row.status === 'rejected') {
+      return { applied: false, status: row.status, creditedVnd: row.credited_vnd ?? 0 };
+    }
+    const providerRef = result.providerRef || row.provider_ref;
+    if (result.status === 'pending') {
+      db.query(`UPDATE card_topups SET provider_ref = ?, attempts = attempts + 1, updated_at = ?
+        WHERE id = ? AND status IN ('pending', 'needs_review')`)
+        .run(providerRef, now, topupId);
+      return { applied: true, status: row.status, creditedVnd: 0 };
+    }
+    if (result.status === 'rejected') {
+      const changed = db.query(`UPDATE card_topups
+        SET status = 'rejected', provider_ref = ?, reject_reason = ?, attempts = attempts + 1, updated_at = ?
+        WHERE id = ? AND status IN ('pending', 'needs_review')`)
+        .run(providerRef, (result.reason ?? 'invalid_or_used').slice(0, 120), now, topupId).changes;
+      return { applied: changed === 1, status: 'rejected', creditedVnd: 0 };
+    }
+    // Sai mệnh giá: KHÔNG tự credit theo khai báo (cổng phạt/trừ khác
+    // nhau) — đưa vào hàng admin duyệt với mệnh giá thực tế ghi kèm.
+    if (result.status === 'wrong_amount'
+      || (result.actualDenominationVnd !== undefined
+        && result.actualDenominationVnd !== row.denomination_vnd
+        && opts.creditVndOverride === undefined)) {
+      db.query(`UPDATE card_topups
+        SET status = 'needs_review', provider_ref = ?, actual_denomination_vnd = ?,
+            reject_reason = 'wrong_amount', attempts = attempts + 1, updated_at = ?
+        WHERE id = ? AND status IN ('pending', 'needs_review')`)
+        .run(providerRef, result.actualDenominationVnd ?? null, now, topupId);
+      return { applied: true, status: 'needs_review', creditedVnd: 0 };
+    }
+    const creditVnd = opts.creditVndOverride ?? row.credit_vnd;
+    if (!Number.isSafeInteger(creditVnd) || creditVnd <= 0 || creditVnd > row.denomination_vnd) {
+      throw new Error('invalid card credit amount');
+    }
+    const changed = db.query(`UPDATE card_topups
+      SET status = 'credited', provider_ref = ?, credited_vnd = ?,
+          actual_denomination_vnd = COALESCE(?, actual_denomination_vnd),
+          attempts = attempts + 1, updated_at = ?
+      WHERE id = ? AND status IN ('pending', 'needs_review')`)
+      .run(providerRef, creditVnd, result.actualDenominationVnd ?? null, now, topupId).changes;
+    if (changed !== 1) {
+      const fresh = db.query<CardTopupRow, [string]>('SELECT * FROM card_topups WHERE id = ?').get(topupId);
+      return { applied: false, status: fresh?.status ?? row.status, creditedVnd: fresh?.credited_vnd ?? 0 };
+    }
+    const balanceAfter = creditWalletInTxn(db, row, creditVnd, now);
+    return { applied: true, status: 'credited', creditedVnd: creditVnd, balanceAfter };
+  });
+  return run.immediate();
+}
+
+/* ------------------------------------------------------------------ */
+/* Submit                                                              */
+/* ------------------------------------------------------------------ */
+
+export interface SubmitCardTopupInput {
+  cardType: string;
+  denominationVnd: number;
+  serial: string;
+  pin: string;
+}
+
+export interface SubmitCardTopupOutcome {
+  id: string;
+  status: CardTopupStatus;
+  denominationVnd: number;
+  creditBps: number;
+  creditVnd: number;
+  creditedVnd: number;
+  rejectReason: string;
+}
+
+export async function submitCardTopup(
+  accountId: number,
+  input: SubmitCardTopupInput,
+  opts: {
+    idempotencyKey?: string | null;
+    ip?: string;
+    provider?: CardProvider | null;
+    env?: Env;
+    now?: number;
+  } = {},
+): Promise<SubmitCardTopupOutcome> {
+  // M9 pattern: POST tiền bắt buộc idempotency key.
+  const idempotencyKey = requireIdempotencyKey({ idempotency_key: opts.idempotencyKey ?? undefined });
+  const env = opts.env ?? process.env;
+  const provider = opts.provider !== undefined ? opts.provider : createCardProvider(env);
+  if (!provider) throw new Error('card topup unavailable');
+
+  const cardType = CARD_TYPES.find((t) => t.id === String(input.cardType).toLowerCase());
+  if (!cardType) throw new Error('invalid card type');
+  const denominationVnd = Number(input.denominationVnd);
+  if (!(CARD_DENOMINATIONS_VND as readonly number[]).includes(denominationVnd)) {
+    throw new Error('invalid card denomination');
+  }
+  const serial = normalizeSecret(String(input.serial ?? ''));
+  const pin = normalizeSecret(String(input.pin ?? ''));
+  if (!/^[A-Z0-9]{6,24}$/.test(serial) || !/^[A-Z0-9]{6,24}$/.test(pin)) {
+    throw new Error('invalid card serial or pin');
+  }
+  const now = opts.now ?? Date.now();
+  const serialHash = hashCardSecret('serial', cardType.id, serial, env);
+  const pinHash = hashCardSecret('pin', cardType.id, pin, env);
+
+  const fingerprint = idempotencyFingerprint({
+    cardType: cardType.id, denominationVnd, serialHash, pinHash,
+  });
+
+  const outcome = await runIdempotent(
+    { accountId, action: 'card-topup-submit', key: idempotencyKey, fingerprint, now },
+    async () => {
+      if (!limiter.allow(`card:account:${accountId}`, CARD_SUBMIT_LIMIT_PER_ACCOUNT, CARD_SUBMIT_WINDOW_MS, now)) {
+        throw new Error('card topup rate limited');
+      }
+      if (opts.ip && !limiter.allow(`card:ip:${opts.ip}`, CARD_SUBMIT_LIMIT_PER_IP, CARD_SUBMIT_WINDOW_MS, now)) {
+        throw new Error('card topup rate limited');
+      }
+      const db = database();
+      ensureCardTopupSchema(db);
+      const cfg = getPricingConfig();
+      const creditBps = cfg.cardTopupCreditBps;
+      const creditVnd = Math.floor((denominationVnd * creditBps) / 10_000);
+      const id = randomUUID();
+
+      const create = db.transaction(() => {
+        const dayCount = db.query<{ cnt: number }, [number, number]>(
+          'SELECT COUNT(*) AS cnt FROM card_topups WHERE account_id = ? AND created_at > ?',
+        ).get(accountId, now - 86_400_000)?.cnt ?? 0;
+        if (dayCount >= CARD_SUBMIT_MAX_PER_DAY) throw new Error('card topup daily cap');
+        const rejectedRecent = db.query<{ cnt: number }, [number, number]>(
+          `SELECT COUNT(*) AS cnt FROM card_topups
+           WHERE account_id = ? AND status = 'rejected' AND updated_at > ?`,
+        ).get(accountId, now - 3_600_000)?.cnt ?? 0;
+        if (rejectedRecent >= CARD_REJECTED_MAX_PER_HOUR) throw new Error('card topup rate limited');
+        // Cùng một thẻ (serial+PIN) đã từng gửi ở bất kỳ tài khoản/trạng
+        // thái nào thì không gửi lại cổng: thẻ đã bị gạch phía cổng, và
+        // admin vẫn có thể duyệt tay bản ghi cũ (chống double-credit).
+        const duplicate = db.query<{ id: string; status: string }, [string, string]>(
+          `SELECT id, status FROM card_topups WHERE serial_hash = ? AND pin_hash = ?
+           LIMIT 1`,
+        ).get(serialHash, pinHash);
+        if (duplicate) throw new Error('card already submitted');
+        db.query(`INSERT INTO card_topups
+          (id, account_id, provider, card_type, denomination_vnd, credit_bps, credit_vnd,
+           serial_hash, serial_last4, pin_hash, pin_last4, status, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`)
+          .run(
+            id, accountId, provider.kind, cardType.id, denominationVnd, creditBps, creditVnd,
+            serialHash, serial.slice(-4), pinHash, pin.slice(-4), now, now,
+          );
+      });
+      create.immediate();
+
+      let result: CardProviderResult;
+      try {
+        result = await provider.submit({
+          requestId: id, cardType: cardType.id, serial, pin, denominationVnd,
+        });
+      } catch {
+        // Cổng không phản hồi: thẻ có thể đã bị gạch phía cổng nên giữ
+        // pending cho poll/callback/admin đối soát, không báo thất bại.
+        db.query('UPDATE card_topups SET attempts = attempts + 1, updated_at = ? WHERE id = ?')
+          .run(Date.now(), id);
+        return {
+          id, status: 'pending' as const, denominationVnd, creditBps, creditVnd,
+          creditedVnd: 0, rejectReason: '',
+        };
+      }
+      const applied = applyCardProviderResult(id, result);
+      const row = getCardTopup(id);
+      return {
+        id,
+        status: applied.status,
+        denominationVnd,
+        creditBps,
+        creditVnd,
+        creditedVnd: applied.creditedVnd,
+        rejectReason: row?.reject_reason ?? '',
+      };
+    },
+  );
+  // Replay idempotency trả outcome cũ; làm tươi trạng thái thật (callback
+  // có thể đã credit sau lần gửi đầu).
+  const fresh = getCardTopup(outcome.id);
+  if (fresh) {
+    return {
+      ...outcome,
+      status: fresh.status,
+      creditedVnd: fresh.credited_vnd ?? outcome.creditedVnd,
+      rejectReason: fresh.reject_reason,
+    };
+  }
+  return outcome;
+}
+
+export function getCardTopup(id: string): CardTopupRow | null {
+  const db = database();
+  ensureCardTopupSchema(db);
+  return db.query<CardTopupRow, [string]>('SELECT * FROM card_topups WHERE id = ?').get(id) ?? null;
+}
+
+export function listAccountCardTopups(accountId: number, limit = 20): CardTopupRow[] {
+  const db = database();
+  ensureCardTopupSchema(db);
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit)));
+  return db.query<CardTopupRow, [number, number]>(
+    'SELECT * FROM card_topups WHERE account_id = ? ORDER BY created_at DESC LIMIT ?',
+  ).all(accountId, safeLimit);
+}
+
+/* ------------------------------------------------------------------ */
+/* Callback + poll reconcile                                           */
+/* ------------------------------------------------------------------ */
+
+export function verifyCardCallbackSignature(
+  rawBody: string,
+  signatureHeader: string | null,
+  env: Env = process.env,
+  settings: CardTopupSettings = getCardTopupSettings(),
+): boolean {
+  const secret = env.MICAHOST_CARD_CALLBACK_SECRET?.trim() || settings.callback_secret;
+  if (!secret) {
+    // Fail closed ở production; dev/mock không secret thì cho qua để test.
+    return !isProductionEnv(env);
+  }
+  if (!signatureHeader) return false;
+  const provided = signatureHeader.trim().toLowerCase().replace(/^sha256=/, '');
+  const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
+  if (provided.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+}
+
+export interface CardCallbackPayload {
+  request_id?: string;
+  status?: number | string;
+  amount?: number | string;
+  trans_id?: string;
+  transaction_id?: string;
+}
+
+/** Callback cổng thẻ: replay-safe nhờ applyCardProviderResult. */
+export function processCardCallback(payload: CardCallbackPayload): {
+  ok: boolean; status: number; applied?: boolean; topupStatus?: CardTopupStatus; reason?: string;
+} {
+  const requestId = String(payload.request_id ?? '').trim();
+  if (!/^[0-9a-f-]{36}$/i.test(requestId)) {
+    return { ok: false, status: 400, reason: 'invalid request_id' };
+  }
+  const row = getCardTopup(requestId);
+  if (!row) return { ok: false, status: 404, reason: 'unknown request_id' };
+  const actual = Number(payload.amount ?? 0);
+  const outcome = applyCardProviderResult(requestId, {
+    status: mapChargingStatus(payload.status),
+    providerRef: String(payload.trans_id ?? payload.transaction_id ?? row.provider_ref),
+    actualDenominationVnd: Number.isSafeInteger(actual) && actual > 0 ? actual : undefined,
+    reason: 'invalid_or_used',
+  });
+  return { ok: true, status: 200, applied: outcome.applied, topupStatus: outcome.status };
+}
+
+/** Poll một thẻ pending qua provider (khách bấm kiểm tra / admin / cron). */
+export async function reconcileCardTopup(
+  topupId: string,
+  opts: { provider?: CardProvider | null; env?: Env } = {},
+): Promise<ApplyResultOutcome> {
+  const row = getCardTopup(topupId);
+  if (!row) throw new Error('card topup not found');
+  if (row.status === 'credited' || row.status === 'rejected') {
+    return { applied: false, status: row.status, creditedVnd: row.credited_vnd ?? 0 };
+  }
+  const provider = opts.provider !== undefined ? opts.provider : createCardProvider(opts.env ?? process.env);
+  if (!provider) throw new Error('card topup unavailable');
+  const result = await provider.check({ requestId: row.id, providerRef: row.provider_ref });
+  return applyCardProviderResult(row.id, result);
+}
+
+export async function reconcilePendingCardTopups(
+  limit = 50,
+  opts: { provider?: CardProvider | null; env?: Env } = {},
+): Promise<{ checked: number; credited: number; rejected: number }> {
+  const db = database();
+  ensureCardTopupSchema(db);
+  const rows = db.query<{ id: string }, [number]>(
+    `SELECT id FROM card_topups WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?`,
+  ).all(Math.max(1, Math.min(200, Math.trunc(limit))));
+  let credited = 0;
+  let rejected = 0;
+  for (const row of rows) {
+    try {
+      const outcome = await reconcileCardTopup(row.id, opts);
+      if (outcome.applied && outcome.status === 'credited') credited += 1;
+      if (outcome.applied && outcome.status === 'rejected') rejected += 1;
+    } catch { /* một thẻ lỗi không chặn các thẻ còn lại */ }
+  }
+  return { checked: rows.length, credited, rejected };
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin queue + manual resolve                                        */
+/* ------------------------------------------------------------------ */
+
+export interface AdminCardTopupRow extends CardTopupRow {
+  account_email: string;
+}
+
+export function listAdminCardTopups(
+  status: CardTopupStatus | 'open' | 'all' = 'open',
+  limit = 100,
+): AdminCardTopupRow[] {
+  const db = database();
+  ensureCardTopupSchema(db);
+  const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+  const where = status === 'all' ? '' : status === 'open'
+    ? `WHERE c.status IN ('pending', 'needs_review')`
+    : 'WHERE c.status = ?';
+  const params = status === 'all' || status === 'open' ? [safeLimit] : [status, safeLimit];
+  return db.query<AdminCardTopupRow, (string | number)[]>(
+    `SELECT c.*, a.email AS account_email FROM card_topups c
+     JOIN accounts a ON a.id = c.account_id ${where}
+     ORDER BY c.created_at DESC LIMIT ?`,
+  ).all(...params);
+}
+
+/**
+ * Admin duyệt tay thẻ pending/needs_review/rejected-sai-mệnh-giá:
+ * credit (mặc định theo snapshot, override bị chặn ≤ mệnh giá khai báo)
+ * hoặc reject. Chỉ quản trị tối cao (quyết định tiền, như cấu hình giá);
+ * ghi audit trong cùng transaction với cộng ví.
+ */
+export function resolveCardTopupByAdmin(input: {
+  topupId: string;
+  adminId: number;
+  action: 'credit' | 'reject';
+  note?: string;
+  creditVndOverride?: number;
+}): { status: CardTopupStatus; creditedVnd: number } {
+  if (!isFullAdmin(input.adminId)) {
+    throw new Error('Chỉ quản trị tối cao mới được duyệt thẻ cào thủ công.');
+  }
+  const note = String(input.note ?? '').trim().slice(0, 200);
+  if (note.length < 3 || /[<>]/.test(note)) {
+    throw new Error('Vui lòng nhập lý do duyệt thẻ (ít nhất 3 ký tự).');
+  }
+  const db = database();
+  ensureCardTopupSchema(db);
+  const now = Date.now();
+  const run = db.transaction(() => {
+    const row = db.query<CardTopupRow & { account_email: string }, [string]>(
+      `SELECT c.*, a.email AS account_email FROM card_topups c
+       JOIN accounts a ON a.id = c.account_id WHERE c.id = ?`,
+    ).get(input.topupId);
+    if (!row) throw new Error('Không tìm thấy thẻ cào.');
+    if (row.status === 'credited') throw new Error('Thẻ đã được ghi nhận vào ví trước đó.');
+    if (row.status === 'rejected' && input.action === 'reject') {
+      throw new Error('Thẻ đã bị từ chối trước đó.');
+    }
+    const admin = db.query<{ email: string }, [number]>(
+      'SELECT email FROM accounts WHERE id = ?',
+    ).get(input.adminId);
+    let creditedVnd = 0;
+    if (input.action === 'credit') {
+      creditedVnd = input.creditVndOverride ?? row.credit_vnd;
+      if (!Number.isSafeInteger(creditedVnd) || creditedVnd <= 0 || creditedVnd > row.denomination_vnd) {
+        throw new Error('Số tiền ghi nhận không hợp lệ (tối đa bằng mệnh giá khai báo).');
+      }
+      const changed = db.query(`UPDATE card_topups
+        SET status = 'credited', credited_vnd = ?, resolved_by = ?, resolved_at = ?,
+            resolve_note = ?, updated_at = ?
+        WHERE id = ? AND status IN ('pending', 'needs_review', 'rejected')`)
+        .run(creditedVnd, input.adminId, now, note, now, row.id).changes;
+      if (changed !== 1) throw new Error('Trạng thái thẻ vừa thay đổi, hãy tải lại.');
+      creditWalletInTxn(db, row, creditedVnd, now);
+    } else {
+      const changed = db.query(`UPDATE card_topups
+        SET status = 'rejected', reject_reason = 'admin_rejected', resolved_by = ?,
+            resolved_at = ?, resolve_note = ?, updated_at = ?
+        WHERE id = ? AND status IN ('pending', 'needs_review')`)
+        .run(input.adminId, now, note, now, row.id).changes;
+      if (changed !== 1) throw new Error('Trạng thái thẻ vừa thay đổi, hãy tải lại.');
+    }
+    db.query(`INSERT INTO admin_audit_logs
+      (actor_id, actor_email, action, target_type, target_id, detail, created_at)
+      VALUES (?, ?, ?, 'card_topup', ?, ?, ?)`)
+      .run(
+        input.adminId, admin?.email ?? 'system',
+        input.action === 'credit' ? 'Duyệt ghi nhận thẻ cào' : 'Từ chối thẻ cào',
+        row.id,
+        `${row.account_email} · ${row.card_type} ${row.denomination_vnd} ₫ · serial …${row.serial_last4}`
+        + (input.action === 'credit' ? ` · ghi nhận ${creditedVnd} ₫` : '')
+        + ` · ${note}`,
+        now,
+      );
+    return {
+      status: (input.action === 'credit' ? 'credited' : 'rejected') as CardTopupStatus,
+      creditedVnd,
+    };
+  });
+  return run.immediate();
+}

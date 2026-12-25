@@ -57,8 +57,10 @@ tháng. Mini tháng đầu 9.000 ₫ (mã `CODEMINI9K`) hoặc trial 7 ngày khi
 
 - Nạp ví VietQR từ 100.000 ₫: **tặng thêm 2%** số dư (chỉ kênh ngân hàng/
   SePay, không áp phần chia buổi, crypto/PayPal).
-- Thẻ cào chưa mở; khi mở ghi nhận **82% mệnh giá** vào ví, hiển thị số
-  thực nhận trước khi nạp (thẻ 20k → 16.400 ₫).
+- Thẻ cào ghi nhận **82% mệnh giá** vào ví, hiển thị số thực nhận trước
+  khi nạp (thẻ 20k → 16.400 ₫). Luồng + adapter đã có, cổng thật chưa
+  ký nên mặc định đóng — xem `docs/card-topup.md` (kèm cảnh báo 82%
+  phẳng có thể lỗ ở thẻ nhỏ nếu phí cổng >18%).
 - Tháng đầu gói game **−25%** mã `THANGDAU25` (chỉ tháng đầu, một lần/
   tài khoản, trong quota slot tháng; gia hạn giá đầy đủ).
 - Hoàn tiền **72 giờ đơn đầu** về ví (buổi đã chơi không hoàn; bundle chỉ
