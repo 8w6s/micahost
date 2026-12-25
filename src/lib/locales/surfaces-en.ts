@@ -941,6 +941,7 @@ export const surfacesEn = {
     statQuota: 'Monthly quota ({percent}%)',
     statQuotaUsed: '{percent}% of quota used',
     statQuotaOver: 'Over quota ({used} / {quota})',
+    priceAria: 'Monthly price of {name} (VND)',
     statSold: 'Sold',
     statSoldDetail: '{count} monthly game services',
     statWaitlist: 'Waitlist holds',

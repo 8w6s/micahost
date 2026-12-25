@@ -179,7 +179,7 @@ const reservedPct = quota.quotaRamGb > 0
                     {t.monthlyPrice}
                     <input
                       name={`price::${c.id}`}
-                      aria-label={`Giá tháng của ${c.name} (VNĐ)`}
+                      aria-label={fmt(t.priceAria, { name: c.name })}
                       type="number" min="1000" max="100000000" step="1000"
                       value={c.priceVnd ?? ''}
                       placeholder={c.suggestedPriceVnd ? String(c.suggestedPriceVnd) : t.noMonthly}

@@ -849,6 +849,7 @@ export const surfacesVi = {
     statQuota: 'Quota tháng ({percent}%)',
     statQuotaUsed: '{percent}% quota đã dùng',
     statQuotaOver: 'Đã vượt quota ({used} / {quota})',
+    priceAria: 'Giá tháng của {name} (VNĐ)',
     statSold: 'Đã bán',
     statSoldDetail: '{count} service tháng game',
     statWaitlist: 'Giữ chỗ waitlist',
