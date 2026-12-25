@@ -1,0 +1,202 @@
+{
+  "schema": "mica-egg/1",
+  "id": "rust",
+  "name": "Rust",
+  "author": "Micahost",
+  "description": "Rust dedicated server. Force wipe + update bắt buộc thứ Năm đầu tháng; RAM ăn theo kích thước map và đồ xây trong wipe. RCON phải mật khẩu mạnh, không mở public tuỳ tiện.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./RustDedicated -batchmode -nographics +server.ip 0.0.0.0 +server.port {{SERVER_PORT}} +server.queryport {{QUERY_PORT}} +rcon.ip 0.0.0.0 +rcon.port {{RCON_PORT}} +rcon.web 1 +rcon.password {{RCON_PASSWORD}} +server.hostname \"{{SERVER_NAME}}\" +server.maxplayers {{MAX_PLAYERS}} +server.worldsize {{WORLD_SIZE}} +server.seed {{WORLD_SEED}} +server.saveinterval 300",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 258550 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 258550 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Tên server",
+      "description": "server.hostname",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "Micahost Rust",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:120"
+    },
+    {
+      "name": "Cổng game",
+      "description": "server.port (udp)",
+      "envVariable": "SERVER_PORT",
+      "defaultValue": "28015",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Cổng query",
+      "description": "server.queryport (udp)",
+      "envVariable": "QUERY_PORT",
+      "defaultValue": "28017",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Cổng RCON",
+      "description": "rcon.port (tcp, hạn chế IP)",
+      "envVariable": "RCON_PORT",
+      "defaultValue": "28016",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Mật khẩu RCON",
+      "description": "Bắt buộc đổi, quyền admin toàn server",
+      "envVariable": "RCON_PASSWORD",
+      "defaultValue": "doi-mat-khau-rcon",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|min:12|max:64"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "server.maxplayers",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "50",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:500"
+    },
+    {
+      "name": "Kích thước map",
+      "description": "2000–3000 nhóm nhỏ; 4000 cộng đồng",
+      "envVariable": "WORLD_SIZE",
+      "defaultValue": "3000",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1000|max:6000"
+    },
+    {
+      "name": "Seed map",
+      "description": "Đổi seed = map mới (wipe)",
+      "envVariable": "WORLD_SEED",
+      "defaultValue": "12345",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "shield",
+    "color": "#fb923c",
+    "tags": [
+      "rust",
+      "wipe",
+      "oxide",
+      "carbon",
+      "pvp",
+      "genre:survival",
+      "players:2-100",
+      "sleep:none",
+      "session:caution",
+      "license:none",
+      "tier:top",
+      "steam:258550"
+    ],
+    "runtime": {
+      "engine": "unity",
+      "versions": [
+        "linux-x64"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Nhóm nhỏ, map 2000–3000",
+        "cpu": 200,
+        "ramMb": 8192,
+        "diskMb": 40960
+      },
+      {
+        "name": "Cộng đồng, map 3500–4000",
+        "cpu": 300,
+        "ramMb": 12288,
+        "diskMb": 61440
+      },
+      {
+        "name": "Đông/plugin nhiều",
+        "cpu": 400,
+        "ramMb": 16384,
+        "diskMb": 81920
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "udp",
+        "primary": true,
+        "description": "Mặc định 28015/udp"
+      },
+      {
+        "name": "Query",
+        "protocol": "udp",
+        "description": "Mặc định 28017/udp"
+      },
+      {
+        "name": "RCON",
+        "protocol": "tcp",
+        "description": "Mặc định 28016/tcp (hạn chế IP)"
+      },
+      {
+        "name": "Rust+ app",
+        "protocol": "tcp",
+        "description": "Mặc định 28082/tcp (tuỳ chọn)"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Server startup complete"
+      ],
+      "timeoutSeconds": 900
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined \\[",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "disconnecting",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "server/micahost",
+        "oxide",
+        "carbon"
+      ]
+    },
+    "features": {
+      "plugins": true,
+      "mods": true,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:258550 (force wipe hàng tháng)"
+    }
+  }
+}

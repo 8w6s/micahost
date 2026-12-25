@@ -1,0 +1,159 @@
+{
+  "schema": "mica-egg/1",
+  "id": "fivem",
+  "name": "FiveM (GTA V Roleplay)",
+  "author": "Micahost",
+  "description": "FXServer + txAdmin tích hợp. Bắt buộc license key Cfx.re Portal (free tới 48 slot OneSync theo nguồn 2026; trên nữa cần Element Club). txAdmin 40120 không mở public. Framework RP thường cần MariaDB riêng.",
+  "dockerImages": {
+    "Debian 12": "debian:bookworm-slim"
+  },
+  "startup": "./run.sh +exec server.cfg",
+  "stopCommand": "quit",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Tải FXServer artifact bản \"recommended\" từ Cfx.re (không lấy bản mới nhất tuỳ tiện).\n# URL artifact đổi theo build: admin điền FXSERVER_DOWNLOAD_URL từ docs.fivem.net.\ncd /mnt/server\nif [ -n \"${FXSERVER_DOWNLOAD_URL}\" ]; then curl -fsSL -o fx.tar.xz \"${FXSERVER_DOWNLOAD_URL}\" && tar -xf fx.tar.xz && rm fx.tar.xz; fi\nmkdir -p resources txData",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "License key",
+      "description": "sv_licenseKey từ portal.cfx.re, bắt buộc",
+      "envVariable": "FIVEM_LICENSE_KEY",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    },
+    {
+      "name": "Tên server",
+      "description": "sv_hostname",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "Micahost Roleplay",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:120"
+    },
+    {
+      "name": "Số slot",
+      "description": "sv_maxclients (free key giới hạn theo Cfx.re)",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "32",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:1024"
+    },
+    {
+      "name": "URL artifact",
+      "description": "Link fx.tar.xz bản recommended (admin điền)",
+      "envVariable": "FXSERVER_DOWNLOAD_URL",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": false,
+      "rules": "nullable|string|max:300"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "users",
+    "color": "#fb7185",
+    "tags": [
+      "fivem",
+      "gta",
+      "roleplay",
+      "txadmin",
+      "esx",
+      "qbox",
+      "genre:roleplay",
+      "players:2-48",
+      "sleep:txadmin-http",
+      "session:caution",
+      "license:fivem-key",
+      "tier:top"
+    ],
+    "runtime": {
+      "engine": "fxserver",
+      "versions": [
+        "recommended-artifact"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Test/vanilla",
+        "cpu": 200,
+        "ramMb": 4096,
+        "diskMb": 30720
+      },
+      {
+        "name": "Framework RP + DB",
+        "cpu": 400,
+        "ramMb": 8192,
+        "diskMb": 61440
+      },
+      {
+        "name": "RP lớn, nhiều asset",
+        "cpu": 600,
+        "ramMb": 16384,
+        "diskMb": 102400
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "both",
+        "primary": true,
+        "description": "Mặc định 30120/tcp+udp"
+      },
+      {
+        "name": "txAdmin",
+        "protocol": "tcp",
+        "description": "Mặc định 40120/tcp (chỉ admin/IP riêng)"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Server license key authentication succeeded",
+        "txAdmin"
+      ],
+      "timeoutSeconds": 600
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "server.cfg": "endpoint_add_tcp \"0.0.0.0:30120\"\nendpoint_add_udp \"0.0.0.0:30120\"\nsv_hostname \"Micahost Roleplay\"\nsv_maxclients 32\n# sv_licenseKey \"dien-key-cfx-re\"\n"
+      },
+      "backupPaths": [
+        "resources",
+        "txData",
+        "server.cfg"
+      ]
+    },
+    "features": {
+      "plugins": true,
+      "mods": true,
+      "modpacks": false,
+      "databases": true,
+      "schedules": true
+    },
+    "update": {
+      "channel": "manual",
+      "source": "cfx.re artifacts (recommended)"
+    }
+  }
+}

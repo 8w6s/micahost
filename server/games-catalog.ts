@@ -1,0 +1,217 @@
+/**
+ * Catalog game hot VN — đọc trực tiếp Mica Egg trong `eggs/*.mica.json`.
+ *
+ * Egg là nguồn sự thật duy nhất cho cấu hình (preset, cổng, icon/màu, cờ
+ * tính năng). Metadata hiển thị thêm (thể loại, số người, auto-sleep,
+ * session-rental, license) mã hoá trong `mica.tags` theo tiền tố
+ * `genre:` / `players:` / `sleep:` / `session:` / `license:` / `tier:` /
+ * `steam:` để không phát minh schema mới — xem docs/games-catalog.md.
+ * Module này chỉ giữ thứ tự hiển thị + câu giới thiệu ngắn cho storefront.
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { validateMicaEgg, type MicaEgg } from './mica-egg';
+
+export interface GameCatalogEntry {
+  egg: MicaEgg;
+  slug: string;
+  title: string;
+  blurb: string;
+  genre: string;
+  genreLabel: string;
+  playersLabel: string;
+  maxPlayers: number;
+  sleep: string;
+  sleepLabel: string;
+  session: string;
+  sessionLabel: string;
+  license: string;
+  licenseLabel: string | null;
+  tier: 'top' | 'second';
+  steamApp: string | null;
+}
+
+const GENRE_LABELS: Record<string, string> = {
+  sandbox: 'Sandbox',
+  survival: 'Sinh tồn',
+  fps: 'Bắn súng',
+  roleplay: 'Roleplay',
+  factory: 'Xây dựng / nhà máy',
+};
+
+const SLEEP_LABELS: Record<string, string> = {
+  query: 'Tự ngủ tốt (đếm người qua query)',
+  log: 'Tự ngủ được (đếm người qua log console)',
+  'rest-api': 'Tự ngủ được qua REST API (cân nhắc base/Pal)',
+  rcon: 'Tự ngủ tốt (hỏi người qua RCON, auto-pause)',
+  'txadmin-http': 'Cân nhắc tự ngủ (txAdmin/DB roleplay)',
+  'query-caution': 'Cân nhắc tự ngủ (thế giới vẫn vận hành)',
+  'telnet-caution': 'Cân nhắc tự ngủ (thời gian/horde vẫn trôi)',
+  'https-api-caution': 'Cân nhắc tự ngủ (nhà máy vẫn chạy)',
+  none: 'Không tự ngủ (raid/wipe vẫn diễn ra)',
+};
+
+const SESSION_LABELS: Record<string, string> = {
+  yes: 'Thuê theo buổi: hợp',
+  caution: 'Thuê theo buổi: cân nhắc',
+  no: 'Thuê theo buổi: không hợp',
+};
+
+const LICENSE_LABELS: Record<string, string> = {
+  gslt: 'Cần GSLT token Steam (miễn phí)',
+  'fivem-key': 'Cần license key Cfx.re (miễn phí tới giới hạn slot)',
+  'steam-own-game': 'Cần tài khoản Steam sở hữu game để tải server',
+  eula: 'Chấp nhận EULA Minecraft khi tạo server',
+};
+
+/** Thứ tự + giới thiệu storefront. Egg không có trong danh sách vẫn hiện ở cuối. */
+const DISPLAY: Array<{ id: string; title: string; blurb: string }> = [
+  { id: 'minecraft-paper', title: 'Minecraft Java — Paper/Folia/Purpur', blurb: 'SMP plugin cho hội bạn, thêm Geyser để điện thoại Bedrock vào cùng world.' },
+  { id: 'minecraft-modded', title: 'Minecraft Modded', blurb: 'Fabric, Forge hoặc NeoForge cho modpack — cả nhóm cài đúng mod như server.' },
+  { id: 'minecraft-bedrock', title: 'Minecraft Bedrock', blurb: 'Server chính thức cho điện thoại, Windows và console, nhẹ hơn bản Java.' },
+  { id: 'terraria', title: 'Terraria / tModLoader', blurb: 'Vanilla nhẹ tênh hoặc Calamity với tModLoader cho nhóm mê mod 2D.' },
+  { id: 'palworld', title: 'Palworld', blurb: 'Bắt Pal, xây base co-op; cần RAM lớn và SSD nhanh để tránh crash.' },
+  { id: 'rust', title: 'Rust', blurb: 'Survival PvP theo chu kỳ wipe hàng tháng, plugin Oxide/Carbon.' },
+  { id: 'ark-evolved', title: 'ARK: Survival Evolved', blurb: 'Thuần hoá khủng long, cluster nhiều map; RAM tính theo map.' },
+  { id: 'valheim', title: 'Valheim', blurb: 'Co-op Viking tối đa 10 người, world riêng cho hội bạn.' },
+  { id: 'project-zomboid', title: 'Project Zomboid', blurb: 'Sinh tồn zombie Build 42, mod Workshop, thế giới Knox County không ngủ.' },
+  { id: 'cs2', title: 'Counter-Strike 2', blurb: 'Server 5v5/retake/community, tick 64 + subtick, cần GSLT token.' },
+  { id: 'fivem', title: 'FiveM Roleplay', blurb: 'GTA V roleplay với txAdmin, ESX/Qbox và MariaDB.' },
+  { id: 'garrys-mod', title: "Garry's Mod", blurb: 'DarkRP, TTT, Prop Hunt và kho addon Workshop khổng lồ.' },
+  { id: 'dayz', title: 'DayZ', blurb: 'Chernarus khắc nghiệt, persistence và BattlEye, restart định kỳ.' },
+  { id: '7-days-to-die', title: '7 Days to Die', blurb: 'Xây base chống horde đêm thứ bảy, map RWG theo RAM.' },
+  { id: 'satisfactory', title: 'Satisfactory', blurb: 'Nhà máy tự động hoá chạy 24/7 kể cả khi cả nhóm offline.' },
+  { id: 'factorio', title: 'Factorio', blurb: 'Headless siêu nhẹ, Space Age, megabase tính bằng UPS.' },
+  { id: 'v-rising', title: 'V Rising', blurb: 'Ma cà rồng xây lâu đài (Windows-only, chạy Wine trên Linux).' },
+  { id: 'sons-of-the-forest', title: 'Sons of the Forest', blurb: 'Co-op kinh dị tối đa 8 người (Windows-only, chạy Wine).' },
+  { id: 'core-keeper', title: 'Core Keeper', blurb: 'Đào hầm, xây base 2D tối đa 8 người, vào bằng Game ID.' },
+];
+
+function eggsDir(): string | null {
+  // import.meta.dir có ở Bun nhưng undefined khi Astro/Vite SSR chạy bằng Node.
+  const metaDir = (import.meta as { dir?: string }).dir;
+  const candidates = [
+    resolve(process.cwd(), 'eggs'),
+    ...(metaDir ? [join(metaDir, '..', 'eggs'), join(metaDir, '..', '..', 'eggs')] : []),
+  ];
+  return candidates.find((dir) => existsSync(dir)) ?? null;
+}
+
+let cache: MicaEgg[] | null = null;
+
+/** Nạp mọi egg game (bỏ egg bot/web), đã validate; egg lỗi bị loại kèm cảnh báo. */
+export function loadGameEggs(force = false): MicaEgg[] {
+  if (cache && !force) return cache;
+  const dir = eggsDir();
+  if (!dir) return [];
+  const eggs: MicaEgg[] = [];
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.mica.json')).sort()) {
+    try {
+      const egg = JSON.parse(readFileSync(join(dir, file), 'utf8')) as MicaEgg;
+      if (egg.mica?.category !== 'game' && egg.mica?.category !== 'minecraft') continue;
+      const errors = validateMicaEgg(egg);
+      if (errors.length) {
+        console.warn(`[games-catalog] bỏ qua ${file}: ${errors.join('; ')}`);
+        continue;
+      }
+      eggs.push(egg);
+    } catch (error) {
+      console.warn(`[games-catalog] không đọc được ${file}:`, error);
+    }
+  }
+  cache = eggs;
+  return eggs;
+}
+
+const tagValue = (egg: MicaEgg, prefix: string) =>
+  egg.mica.tags.find((tag) => tag.startsWith(`${prefix}:`))?.slice(prefix.length + 1) ?? '';
+
+export function gameCatalog(): GameCatalogEntry[] {
+  const byId = new Map(loadGameEggs().map((egg) => [egg.id, egg]));
+  const ordered = [
+    ...DISPLAY.map((d) => ({ ...d, egg: byId.get(d.id) })).filter((d) => d.egg),
+    ...[...byId.values()]
+      .filter((egg) => !DISPLAY.some((d) => d.id === egg.id))
+      .map((egg) => ({ id: egg.id, title: egg.name, blurb: egg.description, egg })),
+  ] as Array<{ id: string; title: string; blurb: string; egg: MicaEgg }>;
+
+  return ordered.map(({ title, blurb, egg }) => {
+    const genre = tagValue(egg, 'genre') || 'survival';
+    const players = tagValue(egg, 'players');
+    const maxPlayers = Number(players.split('-').pop()) || 0;
+    const sleep = tagValue(egg, 'sleep') || 'none';
+    const session = tagValue(egg, 'session') || 'caution';
+    const license = tagValue(egg, 'license') || 'none';
+    return {
+      egg,
+      slug: egg.id,
+      title,
+      blurb,
+      genre,
+      genreLabel: GENRE_LABELS[genre] ?? genre,
+      playersLabel: players ? `${players.replace('-', '–')} người` : '',
+      maxPlayers,
+      sleep,
+      sleepLabel: SLEEP_LABELS[sleep] ?? sleep,
+      session,
+      sessionLabel: SESSION_LABELS[session] ?? session,
+      license,
+      licenseLabel: LICENSE_LABELS[license] ?? null,
+      tier: tagValue(egg, 'tier') === 'second' ? 'second' : 'top',
+      steamApp: tagValue(egg, 'steam') || null,
+    };
+  });
+}
+
+export function gameBySlug(slug: string): GameCatalogEntry | null {
+  return gameCatalog().find((game) => game.slug === slug) ?? null;
+}
+
+export interface GameDraftProduct {
+  id: string;
+  name: string;
+  cpu: string;
+  ram: string;
+  disk: string;
+  useCase: string;
+  allocations: number;
+  databases: number;
+  provisionConfig: { eggId: string; dockerImage: string; startup: string; port?: number };
+}
+
+const slugify = (value: string) =>
+  value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'preset';
+
+const fmtCpu = (cpuPercent: number) => `${(cpuPercent / 100).toString().replace(/\.0$/, '')} vCPU`;
+const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
+
+/**
+ * Sản phẩm nháp (draft) cho từng preset của từng egg: admin duyệt, đặt giá
+ * và mở bán sau. Seed bằng INSERT OR IGNORE nên không bao giờ ghi đè giá/
+ * trạng thái admin đã sửa.
+ */
+export function gameDraftProducts(): GameDraftProduct[] {
+  return gameCatalog().flatMap(({ egg, title }) =>
+    egg.mica.resourcePresets.map((preset) => {
+      const primary = egg.mica.ports.find((port) => port.primary);
+      const defaultPort = Number(primary?.description?.match(/(\d{2,5})/)?.[1]) || undefined;
+      return {
+        id: `game-${egg.id}-${slugify(preset.name)}`.slice(0, 60),
+        name: `${title} — ${preset.name}`.slice(0, 80),
+        cpu: fmtCpu(preset.cpu),
+        ram: fmtGb(preset.ramMb),
+        disk: `${fmtGb(preset.diskMb)} NVMe`,
+        useCase: egg.description.slice(0, 240),
+        allocations: egg.mica.ports.length,
+        databases: egg.mica.features.databases ? 2 : 0,
+        provisionConfig: {
+          eggId: egg.id,
+          dockerImage: Object.values(egg.dockerImages)[0] ?? '',
+          startup: egg.startup.slice(0, 500),
+          ...(defaultPort ? { port: defaultPort } : {}),
+        },
+      };
+    }),
+  );
+}

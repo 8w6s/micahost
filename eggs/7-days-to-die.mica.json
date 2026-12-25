@@ -1,0 +1,165 @@
+{
+  "schema": "mica-egg/1",
+  "id": "7-days-to-die",
+  "name": "7 Days to Die",
+  "author": "Micahost",
+  "description": "7 Days to Die dedicated server. RAM theo kích thước map RWG và tuổi world; 8 slot là mức hỗ trợ chính thức. Config riêng (không sửa serverconfig.xml gốc vì update ghi đè).",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./startserver.sh -configfile=myserver.xml",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 294420 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 294420 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Tên server",
+      "description": "ServerName",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "Micahost 7DTD",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:120"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "ServerMaxPlayerCount (8 là mức hỗ trợ)",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "8",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:64"
+    },
+    {
+      "name": "Mật khẩu server",
+      "description": "ServerPassword",
+      "envVariable": "SERVER_PASSWORD",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    },
+    {
+      "name": "Mật khẩu telnet",
+      "description": "TelnetPassword, bắt buộc nếu mở telnet",
+      "envVariable": "TELNET_PASSWORD",
+      "defaultValue": "doi-mat-khau-telnet",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|min:8|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "warning",
+    "color": "#dc2626",
+    "tags": [
+      "7dtd",
+      "horde",
+      "rwg",
+      "genre:survival",
+      "players:2-16",
+      "sleep:telnet-caution",
+      "session:caution",
+      "license:none",
+      "tier:second",
+      "steam:294420"
+    ],
+    "runtime": {
+      "engine": "unity",
+      "versions": [
+        "linux-x64"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Navezgane/6K, 2–4 người",
+        "cpu": 400,
+        "ramMb": 8192,
+        "diskMb": 51200
+      },
+      {
+        "name": "RWG 8K, 4–8 người",
+        "cpu": 400,
+        "ramMb": 12288,
+        "diskMb": 81920
+      },
+      {
+        "name": "10K/overhaul mod",
+        "cpu": 600,
+        "ramMb": 16384,
+        "diskMb": 122880
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "both",
+        "primary": true,
+        "description": "Mặc định 26900/tcp+udp"
+      },
+      {
+        "name": "Game phụ",
+        "protocol": "udp",
+        "description": "Mặc định 26901–26903/udp (query 26902)"
+      },
+      {
+        "name": "Web dashboard",
+        "protocol": "tcp",
+        "description": "Mặc định 8080/tcp (chỉ admin)"
+      },
+      {
+        "name": "Telnet",
+        "protocol": "tcp",
+        "description": "Mặc định 8081/tcp (chỉ admin)"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "StartGame done",
+        "GameServer.LogOn successful"
+      ],
+      "timeoutSeconds": 900
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "Saves",
+        "GeneratedWorlds",
+        "myserver.xml"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:294420"
+    }
+  }
+}

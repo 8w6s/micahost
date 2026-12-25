@@ -1,0 +1,175 @@
+{
+  "schema": "mica-egg/1",
+  "id": "dayz",
+  "name": "DayZ",
+  "author": "Micahost",
+  "description": "DayZ dedicated server Linux native. Không tải anonymous được: SteamCMD phải login tài khoản sở hữu DayZ. Bohemia tối thiểu 6GB RAM; restart định kỳ + backup persistence là bắt buộc vận hành.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./DayZServer -config=serverDZ.cfg -port={{SERVER_PORT}} -BEpath=battleye -profiles=profiles -dologs -adminlog -netlog -freezecheck",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 223350 (cần tài khoản Steam sở hữu game — xem docs/games-catalog.md).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login {{STEAM_USERNAME}} +app_update 223350 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Steam username",
+      "description": "Tài khoản sở hữu DayZ (admin quản lý, cần Steam Guard lần đầu)",
+      "envVariable": "STEAM_USERNAME",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": false,
+      "rules": "nullable|string|max:64"
+    },
+    {
+      "name": "Tên server",
+      "description": "hostname trong serverDZ.cfg",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "Micahost DayZ",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:120"
+    },
+    {
+      "name": "Cổng game",
+      "description": "-port (udp), mở kèm dải lân cận",
+      "envVariable": "SERVER_PORT",
+      "defaultValue": "2302",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "maxPlayers",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "40",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:127"
+    },
+    {
+      "name": "Mật khẩu admin",
+      "description": "passwordAdmin, bắt buộc đổi",
+      "envVariable": "ADMIN_PASSWORD",
+      "defaultValue": "doi-mat-khau-admin",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|min:8|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "warning",
+    "color": "#78716c",
+    "tags": [
+      "dayz",
+      "chernarus",
+      "battleye",
+      "genre:survival",
+      "players:2-60",
+      "sleep:query-caution",
+      "session:caution",
+      "license:steam-own-game",
+      "tier:second",
+      "steam:223350"
+    ],
+    "runtime": {
+      "engine": "enfusion",
+      "versions": [
+        "linux-x64"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Nhóm riêng vanilla",
+        "cpu": 300,
+        "ramMb": 8192,
+        "diskMb": 40960
+      },
+      {
+        "name": "Public 40–60 slot",
+        "cpu": 400,
+        "ramMb": 12288,
+        "diskMb": 61440
+      },
+      {
+        "name": "Mod Expansion/trader",
+        "cpu": 600,
+        "ramMb": 16384,
+        "diskMb": 81920
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "udp",
+        "primary": true,
+        "description": "Mặc định 2302/udp"
+      },
+      {
+        "name": "Reserved",
+        "protocol": "udp",
+        "description": "Mặc định 2303–2304, 2306/udp"
+      },
+      {
+        "name": "Query",
+        "protocol": "udp",
+        "description": "Mặc định 2305/udp hoặc steamQueryPort 27016/udp"
+      },
+      {
+        "name": "BattlEye RCON",
+        "protocol": "tcp",
+        "description": "Mặc định 2310/udp theo một số nguồn — kiểm chứng khi triển khai"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Player connect enabled"
+      ],
+      "timeoutSeconds": 900
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "serverDZ.cfg": "hostname = \"Micahost DayZ\";\nmaxPlayers = 40;\nsteamQueryPort = 27016;\npasswordAdmin = \"doi-mat-khau-admin\";\nclass Missions { class DayZ { template = \"dayzOffline.chernarusplus\"; }; };\n"
+      },
+      "backupPaths": [
+        "profiles",
+        "mpmissions",
+        "serverDZ.cfg"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "manual",
+      "source": "steamcmd:223350 (login sở hữu game)"
+    }
+  }
+}

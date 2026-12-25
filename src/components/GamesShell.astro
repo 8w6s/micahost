@@ -1,0 +1,50 @@
+---
+import '../styles/global.css';
+import '../styles/games.css';
+import Icon from './Icon.astro';
+import LangToggle from './LangToggle.astro';
+import { resolveLang } from '../lib/i18n';
+
+interface Props { title: string; description: string }
+const { title, description } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const account = Astro.locals.account;
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content={description} />
+  <title>{title}</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Bỏ qua tới nội dung</a>
+  <header class="product-header"><div class="container product-header-inner">
+    <a class="brand" href="/" aria-label="Micahost trang chủ"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+    <nav aria-label="Điều hướng chính">
+      <a href="/hosting/">Hosting</a>
+      <a href="/games/" aria-current="page">Game hot</a>
+      <a href="/game-server/">Game Server</a>
+      <a href="/status/">Trạng thái</a>
+    </nav>
+    <div class="header-auth">
+      <LangToggle lang={lang} />
+      {account
+        ? <a class="header-link" href={account.role === 'admin' ? '/admin/' : '/customer/'}>{account.role === 'admin' ? 'Quản trị' : 'Khu vực khách hàng'} <Icon name="arrow-right" /></a>
+        : <><a class="header-login" href="/login/">Đăng nhập</a><a class="header-link" href="/register/">Đăng ký <Icon name="mica-user" /></a></>}
+    </div>
+  </div></header>
+  <main id="main"><slot /></main>
+  <footer><div class="container footer-inner">
+    <a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+    <p>Hosting và Game Server cho hội bạn Việt Nam.</p>
+    <div class="footer-links">
+      <a href="/games/">Game hot</a><a href="/hosting/">Hosting</a><a href="/game-server/">Game Server</a>
+      <a href="/terms/">Điều khoản</a><a href="/contact/">Liên hệ</a>
+    </div>
+    <p class="footer-note">© 2026 Micahost</p>
+  </div></footer>
+</body>
+</html>

@@ -1,0 +1,157 @@
+{
+  "schema": "mica-egg/1",
+  "id": "minecraft-bedrock",
+  "name": "Minecraft Bedrock",
+  "author": "Micahost",
+  "description": "Bedrock Dedicated Server chính thức của Mojang cho điện thoại/Windows/console. Từ BDS 26.60 dùng NetherNet: mở cả TCP+UDP 19132, transport=nethernet.",
+  "dockerImages": {
+    "Ubuntu 24.04": "ubuntu:24.04"
+  },
+  "startup": "LD_LIBRARY_PATH=. ./bedrock_server",
+  "stopCommand": "stop",
+  "configFiles": {
+    "server.properties": {
+      "parser": "properties",
+      "find": {
+        "server-port": "{{server.build.default.port}}",
+        "transport": "nethernet"
+      }
+    }
+  },
+  "installScript": "#!/bin/bash\n# Tải Bedrock Dedicated Server (Ubuntu) từ trang chính thức minecraft.net/download/server/bedrock\n# sau khi chấp nhận EULA; URL zip đổi theo phiên bản nên admin điền BEDROCK_DOWNLOAD_URL.\ncd /mnt/server\nif [ -n \"${BEDROCK_DOWNLOAD_URL}\" ]; then curl -fsSL -o bedrock.zip \"${BEDROCK_DOWNLOAD_URL}\" && unzip -o bedrock.zip && rm bedrock.zip; fi\nmkdir -p worlds",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Tên server",
+      "description": "server-name trong server.properties",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "Micahost Bedrock",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:120"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "max-players",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "10",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:100"
+    },
+    {
+      "name": "URL tải BDS",
+      "description": "Link zip Ubuntu chính thức (admin điền, đổi theo phiên bản)",
+      "envVariable": "BEDROCK_DOWNLOAD_URL",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": false,
+      "rules": "nullable|string|max:300"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "minecraft",
+    "icon": "world",
+    "color": "#38bdf8",
+    "tags": [
+      "minecraft",
+      "bedrock",
+      "bds",
+      "mobile",
+      "crossplay",
+      "genre:sandbox",
+      "players:2-20",
+      "sleep:log",
+      "session:yes",
+      "license:eula",
+      "tier:top"
+    ],
+    "runtime": {
+      "engine": "bedrock",
+      "versions": [
+        "26.60+"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Nhóm nhỏ",
+        "cpu": 100,
+        "ramMb": 4096,
+        "diskMb": 10240
+      },
+      {
+        "name": "Nhóm vừa",
+        "cpu": 200,
+        "ramMb": 6144,
+        "diskMb": 20480
+      },
+      {
+        "name": "Nhóm lớn/add-on",
+        "cpu": 300,
+        "ramMb": 10240,
+        "diskMb": 40960
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "both",
+        "primary": true,
+        "description": "Mặc định 19132/tcp+udp (NetherNet từ 26.60; trước đó chỉ udp)"
+      },
+      {
+        "name": "Game IPv6",
+        "protocol": "udp",
+        "description": "Mặc định 19133/udp"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Server started"
+      ],
+      "timeoutSeconds": 300
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "Player connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "Player disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "server.properties": "server-name=Micahost Bedrock\ngamemode=survival\ndifficulty=normal\nallow-cheats=false\nmax-players=10\nonline-mode=true\nallow-list=true\nserver-port=19132\nserver-portv6=19133\ntransport=nethernet\nlevel-name=Bedrock level\n"
+      },
+      "backupPaths": [
+        "worlds",
+        "server.properties",
+        "allowlist.json",
+        "permissions.json"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "manual",
+      "source": "minecraft.net (BDS zip, thủ công theo phiên bản)"
+    }
+  }
+}

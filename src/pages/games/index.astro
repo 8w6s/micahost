@@ -1,0 +1,125 @@
+---
+import GamesShell from '../../components/GamesShell.astro';
+import Icon from '../../components/Icon.astro';
+import type { IconName } from '../../lib/ui';
+import { gameCatalog } from '../../../server/games-catalog';
+import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
+
+export const prerender = false;
+
+const games = gameCatalog();
+const products = listCatalogProducts(false);
+const priceFor = (eggId: string) => {
+  const open = products.filter((p) => p.provision_config?.eggId === eggId && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0);
+  return open.length ? Math.min(...open.map((p) => p.monthly_price ?? 0)) : 0;
+};
+const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
+const genres = [...new Map(games.map((g) => [g.genre, g.genreLabel])).entries()];
+const openCount = games.filter((g) => priceFor(g.egg.id) > 0).length;
+---
+<GamesShell title="Game hot thuê server — Micahost" description="Thuê server Minecraft, Terraria, Palworld, Rust, ARK, Valheim, CS2, FiveM và nhiều game hot tại Việt Nam: cấu hình gợi ý theo nhóm bạn, tự ngủ trả theo giờ chơi, thuê theo buổi chia tiền.">
+  <section class="games-hero"><div class="container">
+    <p class="eyebrow">Game Server · Catalog game hot</p>
+    <h1>Server riêng cho <span>game hội bạn đang chơi</span></h1>
+    <p class="lead">Mỗi game có cấu hình gợi ý theo quy mô nhóm, cổng/query/RCON và đường dẫn backup đã cấu hình sẵn trong Mica Egg. Game nào hợp tự ngủ trả theo giờ chơi hay thuê theo buổi chia tiền đều ghi rõ trên thẻ.</p>
+    <div class="games-stats">
+      <span><strong>{games.length}</strong> game tự host được</span>
+      <span><strong>{games.filter((g) => g.tier === 'top').length}</strong> game hot nhất</span>
+      <span>{openCount > 0 ? <><strong>{openCount}</strong> game đang mở bán</> : 'Giá đang được duyệt trước khi mở bán'}</span>
+      <span>Thanh toán VietQR · chia tiền theo buổi</span>
+    </div>
+  </div></section>
+
+  <section class="container">
+    <div class="games-toolbar">
+      <div class="games-filters" role="group" aria-label="Lọc theo thể loại">
+        <button type="button" data-genre="all" aria-pressed="true">Tất cả</button>
+        {genres.map(([slug, label]) => <button type="button" data-genre={slug} aria-pressed="false">{label}</button>)}
+      </div>
+      <label>Nhóm
+        <select data-players aria-label="Lọc theo số người chơi tối đa">
+          <option value="0">Mọi quy mô</option>
+          <option value="8">Tối đa 8 người</option>
+          <option value="16">Tối đa 16 người</option>
+          <option value="999">Đông hơn 16 người</option>
+        </select>
+      </label>
+      <input type="search" data-search placeholder="Tìm game…" aria-label="Tìm game" />
+      <span class="games-count" data-count role="status"></span>
+    </div>
+
+    <div class="games-grid" data-grid>
+      {games.map((game) => {
+        const price = priceFor(game.egg.id);
+        const small = game.egg.mica.resourcePresets[0];
+        const recommended = game.egg.mica.resourcePresets[1] ?? small;
+        return (
+          <article class="game-card" style={`--game-color:${game.egg.mica.color}`}
+            data-genre={game.genre} data-max-players={game.maxPlayers}
+            data-search={`${game.title} ${game.egg.name} ${game.genreLabel}`.toLowerCase()}>
+            <div class="game-card-top">
+              <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={28} /></span>
+              <span class={`game-tier ${game.tier}`}>{game.tier === 'top' ? 'Hot' : 'Thêm lựa chọn'}</span>
+            </div>
+            <h2>{game.title}</h2>
+            <p>{game.blurb}</p>
+            <div class="game-meta">
+              <span>{game.genreLabel}</span>
+              {game.playersLabel && <span>{game.playersLabel}</span>}
+              <span>{game.sessionLabel}</span>
+              {game.licenseLabel && <span>{game.licenseLabel}</span>}
+            </div>
+            <dl class="game-specs">
+              <div><dt>RAM từ</dt><dd>{fmtGb(small.ramMb)}</dd></div>
+              <div><dt>Gợi ý</dt><dd>{fmtGb(recommended.ramMb)} RAM</dd></div>
+              <div><dt>Disk</dt><dd>{fmtGb(recommended.diskMb)} NVMe</dd></div>
+            </dl>
+            <div class="game-card-foot">
+              <span class="game-price">{price > 0
+                ? <>từ <strong>{fmtVnd(price)}</strong>/tháng</>
+                : <span class="soon">Sắp mở bán</span>}</span>
+              <a class="game-cta" href={`/games/${game.slug}/`} aria-label={`Xem cấu hình ${game.title}`}>Xem cấu hình <Icon name="arrow-right" /></a>
+            </div>
+          </article>
+        );
+      })}
+      <div class="games-empty" data-empty hidden>Không có game nào khớp bộ lọc. Thử bỏ bớt điều kiện nhé.</div>
+    </div>
+  </section>
+
+  <script>
+    const genreButtons = document.querySelectorAll<HTMLButtonElement>('[data-genre]');
+    const playersSelect = document.querySelector<HTMLSelectElement>('[data-players]');
+    const searchInput = document.querySelector<HTMLInputElement>('[data-search]');
+    const cards = document.querySelectorAll<HTMLElement>('.game-card');
+    const empty = document.querySelector<HTMLElement>('[data-empty]');
+    const count = document.querySelector<HTMLElement>('[data-count]');
+    let genre = 'all';
+
+    function applyFilters() {
+      const maxPlayers = Number(playersSelect?.value ?? 0);
+      const query = (searchInput?.value ?? '').trim().toLowerCase();
+      let visible = 0;
+      cards.forEach((card) => {
+        const cardMax = Number(card.dataset.maxPlayers ?? 0);
+        const playersOk = maxPlayers === 0 || (maxPlayers === 999 ? cardMax > 16 : cardMax <= maxPlayers);
+        const ok = (genre === 'all' || card.dataset.genre === genre)
+          && playersOk
+          && (!query || (card.dataset.search ?? '').includes(query));
+        card.hidden = !ok;
+        if (ok) visible += 1;
+      });
+      if (empty) empty.hidden = visible > 0;
+      if (count) count.textContent = `${visible}/${cards.length} game`;
+    }
+    genreButtons.forEach((button) => button.addEventListener('click', () => {
+      genre = button.dataset.genre ?? 'all';
+      genreButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+      applyFilters();
+    }));
+    playersSelect?.addEventListener('change', applyFilters);
+    searchInput?.addEventListener('input', applyFilters);
+    applyFilters();
+  </script>
+</GamesShell>
