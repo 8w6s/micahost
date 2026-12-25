@@ -5,11 +5,18 @@ import path from 'node:path';
 import {
   AgentError,
   buildContainerSpec,
+  canonicalSegments,
   computeStats,
+  deleteWithin,
   demuxDockerLogs,
+  listFilesWithin,
+  mkdirWithin,
   normalizeCreateInput,
+  readFileWithin,
+  renameWithin,
   resolveWithin,
   substituteStartup,
+  writeFileWithin,
 } from './agent';
 
 const bunBotEgg = JSON.parse(
@@ -147,5 +154,98 @@ describe('computeStats / demuxDockerLogs', () => {
     expect(real.startsWith(fs.realpathSync(base) + path.sep)).toBe(false);
     fs.rmSync(base, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
+  });
+});
+
+describe('fd-anchored file operations (symlink race)', () => {
+  function fixture() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mica-agent-files-'));
+    const dataDir = path.join(root, 'servers');
+    const serverDir = path.join(dataDir, 'srv1');
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(serverDir, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+    return { root, dataDir, serverDir, outside, opts: { containWithin: dataDir } };
+  }
+  const cleanup = (root: string) => fs.rmSync(root, { recursive: true, force: true });
+
+  test('write creates nested dirs and round-trips; denylist sees through ..', () => {
+    const f = fixture();
+    try {
+      const opts = { ...f.opts, denylist: ['.env'] };
+      writeFileWithin(f.serverDir, 'plugins/config.yml', new TextEncoder().encode('a: 1'), opts);
+      expect(new TextDecoder().decode(readFileWithin(f.serverDir, 'plugins/config.yml', opts).content)).toBe('a: 1');
+      expect(canonicalSegments('foo/../.env')).toEqual(['.env']);
+      expect(() => writeFileWithin(f.serverDir, 'foo/../.env', new TextEncoder().encode('x'), opts))
+        .toThrow(/denylisted/);
+      expect(() => readFileWithin(f.serverDir, 'x/../../.env', opts)).toThrow(AgentError);
+      expect(fs.existsSync(path.join(f.serverDir, '.env'))).toBe(false);
+    } finally { cleanup(f.root); }
+  });
+
+  test('pre-planted symlink parent cannot redirect write/mkdir outside', () => {
+    const f = fixture();
+    try {
+      fs.symlinkSync(f.outside, path.join(f.serverDir, 'link'));
+      expect(() => writeFileWithin(f.serverDir, 'link/pwned.txt', new TextEncoder().encode('x'), f.opts))
+        .toThrow(AgentError);
+      expect(() => writeFileWithin(f.serverDir, 'link/sub/pwned.txt', new TextEncoder().encode('x'), f.opts))
+        .toThrow(AgentError);
+      expect(() => mkdirWithin(f.serverDir, 'link/newdir', f.opts)).toThrow(AgentError);
+      expect(fs.existsSync(path.join(f.outside, 'pwned.txt'))).toBe(false);
+      expect(fs.existsSync(path.join(f.outside, 'sub'))).toBe(false);
+      expect(fs.existsSync(path.join(f.outside, 'newdir'))).toBe(false);
+    } finally { cleanup(f.root); }
+  });
+
+  test('symlink file target refused for read/write; delete unlinks the link only', () => {
+    const f = fixture();
+    try {
+      fs.symlinkSync(path.join(f.outside, 'secret.txt'), path.join(f.serverDir, 'link.txt'));
+      expect(() => readFileWithin(f.serverDir, 'link.txt', f.opts)).toThrow(AgentError);
+      expect(() => writeFileWithin(f.serverDir, 'link.txt', new TextEncoder().encode('x'), f.opts))
+        .toThrow(/symlink/);
+      deleteWithin(f.serverDir, 'link.txt', f.opts);
+      expect(fs.readFileSync(path.join(f.outside, 'secret.txt'), 'utf8')).toBe('secret');
+    } finally { cleanup(f.root); }
+  });
+
+  test('rename/mkdir/delete/list stay inside; rename refuses overwrite', () => {
+    const f = fixture();
+    try {
+      mkdirWithin(f.serverDir, 'world/region', f.opts);
+      writeFileWithin(f.serverDir, 'world/level.dat', new TextEncoder().encode('lvl'), f.opts);
+      renameWithin(f.serverDir, 'world/level.dat', 'world/level2.dat', f.opts);
+      expect(listFilesWithin(f.serverDir, 'world', f.opts).entries.map((e) => e.name))
+        .toEqual(['region', 'level2.dat']);
+      writeFileWithin(f.serverDir, 'world/other.dat', new TextEncoder().encode('o'), f.opts);
+      expect(() => renameWithin(f.serverDir, 'world/other.dat', 'world/level2.dat', f.opts))
+        .toThrow(/already exists/);
+      fs.symlinkSync(f.outside, path.join(f.serverDir, 'world', 'escape'));
+      deleteWithin(f.serverDir, 'world', f.opts);
+      expect(fs.existsSync(path.join(f.serverDir, 'world'))).toBe(false);
+      expect(fs.readFileSync(path.join(f.outside, 'secret.txt'), 'utf8')).toBe('secret');
+    } finally { cleanup(f.root); }
+  });
+
+  test('swapped server directory symlink is refused', () => {
+    const f = fixture();
+    try {
+      fs.rmSync(f.serverDir, { recursive: true });
+      fs.symlinkSync(f.outside, f.serverDir);
+      expect(() => writeFileWithin(f.serverDir, 'pwned.txt', new TextEncoder().encode('x'), f.opts))
+        .toThrow(AgentError);
+      expect(fs.existsSync(path.join(f.outside, 'pwned.txt'))).toBe(false);
+    } finally { cleanup(f.root); }
+  });
+
+  test('egg without startup keeps image default entrypoint', () => {
+    const egg = { ...bunBotEgg, startup: '' };
+    const n = normalizeCreateInput({ egg, name: 'web-1', resources: { cpu: 100, ramMb: 512 } });
+    expect(n.startup).toBe('');
+    const spec = buildContainerSpec(n, { serverDir: '/data/web-1', networkName: null, diskQuota: false }) as any;
+    expect(spec.Entrypoint).toBeUndefined();
+    expect(spec.Cmd).toBeUndefined();
   });
 });

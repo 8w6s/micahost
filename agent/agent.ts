@@ -10,7 +10,8 @@
  * only needs this file + Bun. Egg validation here is a minimal mirror of
  * server/mica-egg.ts validateMicaEgg().
  */
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { connect as netConnect, type Socket } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -130,7 +131,8 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   const dockerImages = record(egg.dockerImages);
   const imageValues = Object.values(dockerImages).filter((v): v is string => typeof v === 'string' && !!v);
   if (!imageValues.length) throw new AgentError(400, 'egg has no docker image');
-  if (!str(egg.startup).trim()) throw new AgentError(400, 'egg.startup is required');
+  // egg.startup is optional: without it the image's own entrypoint/cmd
+  // runs (web/VPS-style images), with it the agent runs it via sh -c.
 
   // Image must come from the egg (by value or label) — the create endpoint
   // must not become a run-any-image primitive.
@@ -192,8 +194,10 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   if (primaryPort && !env.SERVER_PORT) env.SERVER_PORT = String(primaryPort);
   if (!env.SERVER_IP) env.SERVER_IP = '0.0.0.0';
 
-  const startup = substituteStartup(str(egg.startup), env, primaryPort);
-  env.STARTUP = startup;
+  const startup = str(egg.startup).trim()
+    ? substituteStartup(str(egg.startup), env, primaryPort)
+    : '';
+  if (startup) env.STARTUP = startup;
   env.HOME = CONTAINER_HOME;
 
   const mica = record(egg.mica);
@@ -235,11 +239,12 @@ export function buildContainerSpec(
   const memoryBytes = n.resources.ramMb * 1024 * 1024;
   return {
     Image: n.image,
-    // Deterministic across images: run the substituted egg startup via sh.
-    // (Yolk images also read $STARTUP, which we set, but their entrypoint
-    // user-switching is bypassed; see agent/README.md limitations.)
-    Entrypoint: ['/bin/sh', '-c'],
-    Cmd: [n.startup],
+    // With an egg startup: run the substituted command via sh,
+    // deterministically across images. (Yolk images also read $STARTUP,
+    // which we set, but their entrypoint user-switching is bypassed; see
+    // agent/README.md limitations.) Without one, keep the image default
+    // entrypoint/cmd untouched.
+    ...(n.startup ? { Entrypoint: ['/bin/sh', '-c'], Cmd: [n.startup] } : {}),
     Env: Object.entries(n.env).map(([k, v]) => `${k}=${v}`),
     WorkingDir: CONTAINER_HOME,
     Labels: {
@@ -292,7 +297,7 @@ async function docker(pathname: string, init?: RequestInit, timeoutMs = 30_000):
   }
 }
 
-async function readCapped(res: Response, cap: number): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+async function readCapped(res: { body: ReadableStream<Uint8Array> | null }, cap: number): Promise<{ bytes: Uint8Array; truncated: boolean }> {
   if (!res.body) return { bytes: new Uint8Array(), truncated: false };
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -397,9 +402,10 @@ function writeMeta(meta: ServerMeta): void {
   fs.writeFileSync(metaPath(meta.name), JSON.stringify(meta, null, 2));
 }
 
-/** Lexically resolve `rel` inside `base`; rejects absolute paths and any
- *  `..` that would escape. Symlink checks happen separately on realpaths. */
-export function resolveWithin(base: string, rel: string): string {
+/** Canonicalize `rel` to path segments inside a server directory;
+ *  rejects absolute paths and any `..` that would escape. `foo/../.env`
+ *  canonicalizes to `.env`, so denylist checks see the real target. */
+export function canonicalSegments(rel: string): string[] {
   if (rel.includes('\0')) throw new AgentError(400, 'invalid path');
   if (rel.startsWith('/') || rel.startsWith('\\') || /^[a-zA-Z]:/.test(rel)) {
     throw new AgentError(400, 'path must be relative');
@@ -414,25 +420,14 @@ export function resolveWithin(base: string, rel: string): string {
     }
     segments.push(segment);
   }
+  return segments;
+}
+
+/** Lexically resolve `rel` inside `base`. Symlink safety is enforced by
+ *  the fd-anchored file operations below, not by this lexical join. */
+export function resolveWithin(base: string, rel: string): string {
+  const segments = canonicalSegments(rel);
   return segments.length ? path.join(base, ...segments) : base;
-}
-
-function assertRealWithin(base: string, target: string): string {
-  const baseReal = fs.realpathSync(base);
-  const targetReal = fs.realpathSync(target);
-  if (targetReal !== baseReal && !targetReal.startsWith(baseReal + path.sep)) {
-    throw new AgentError(403, 'path escapes server directory (symlink)');
-  }
-  return targetReal;
-}
-
-function isDenied(meta: ServerMeta | null, rel: string): boolean {
-  if (!meta) return false;
-  const normalized = rel.split('/').filter((s) => s && s !== '.').join('/');
-  return meta.fileDenylist.some((entry) => {
-    const denied = entry.replace(/^\/+/, '').replace(/\/+$/, '');
-    return normalized === denied || normalized.startsWith(`${denied}/`);
-  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -569,18 +564,25 @@ async function createServer(raw: unknown): Promise<Response> {
   await pullImage(n.image);
 
   const dir = serverDir(n.name);
-  fs.mkdirSync(dir, { recursive: true });
+  try {
+    const lst = fs.lstatSync(dir);
+    if (lst.isSymbolicLink() || !lst.isDirectory()) {
+      throw new AgentError(403, 'server directory exists and is not a directory');
+    }
+  } catch (error) {
+    if (error instanceof AgentError) throw error;
+    fs.mkdirSync(dir, { recursive: true });
+  }
   // Egg file templates (eula.txt, ...): create only when missing so a
-  // reinstall with kept files never clobbers customer edits.
+  // reinstall with kept files never clobbers customer edits. Written via
+  // the fd-anchored file API so a planted symlink cannot redirect them.
   for (const [tplPath, content] of Object.entries(n.templates)) {
     try {
-      const target = resolveWithin(dir, tplPath);
-      if (!fs.existsSync(target)) {
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        assertRealWithin(dir, path.dirname(target));
-        fs.writeFileSync(target, content, { flag: 'wx' });
-      }
-    } catch { /* a bad template path must not fail provisioning */ }
+      writeFileWithin(dir, tplPath, new TextEncoder().encode(content), {
+        exclusive: true,
+        containWithin: config.dataDir,
+      });
+    } catch { /* a bad/existing template path must not fail provisioning */ }
   }
   const existingMeta = readMeta(n.name);
   writeMeta({
@@ -722,100 +724,477 @@ async function serverStats(server: ManagedServer): Promise<Response> {
   return json({ running: true, ...computeStats(raw) });
 }
 
+
+/** Send one line to the server process stdin via the Docker attach
+ *  endpoint (HTTP hijack). Customer input is data on stdin, never a shell
+ *  command; there is deliberately no exec endpoint. */
+async function sendCommand(server: ManagedServer, rawCommand: string): Promise<Response> {
+  const command = rawCommand.trim();
+  if (!command || command.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(command)) {
+    throw new AgentError(400, 'command must be 1-500 characters without control characters');
+  }
+  const state = record(server.inspect.State);
+  if (state.Running !== true) throw new AgentError(409, 'server is not running');
+  const cfg = record(server.inspect.Config);
+  if (!cfg.OpenStdin || !cfg.AttachStdin) {
+    throw new AgentError(409, 'container was created without stdin console; recreate it to send commands');
+  }
+  const attachPath = `/containers/${encodeURIComponent(server.id)}/attach?stream=true&stdin=true&stdout=false&stderr=false&logs=false`;
+  const headers = [
+    `POST ${attachPath} HTTP/1.1`,
+    'Host: docker',
+    'Connection: Upgrade',
+    'Upgrade: tcp',
+    'Content-Type: application/octet-stream',
+    '',
+    '',
+  ].join('\r\n');
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    let socket: Socket;
+    let settled = false;
+    const fail = (message: string, status = 502) => {
+      if (settled) return;
+      settled = true;
+      socket?.destroy();
+      rejectPromise(new AgentError(status, message));
+    };
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolvePromise();
+    };
+    if (config.dockerHttp) {
+      const url = new URL(config.dockerHttp);
+      socket = netConnect({ host: url.hostname, port: Number(url.port || 80) });
+    } else {
+      socket = netConnect(config.dockerSocket);
+    }
+    socket.setTimeout(5_000, () => fail('timed out sending console command'));
+    socket.on('error', () => fail('cannot reach Docker daemon'));
+    socket.on('connect', () => socket.write(headers));
+    let received = Buffer.alloc(0);
+    socket.on('data', (chunk: Buffer) => {
+      received = Buffer.concat([received, chunk]);
+      const headerEnd = received.indexOf('\r\n\r\n');
+      if (headerEnd === -1) {
+        if (received.length > 16_384) fail('invalid attach response from Docker daemon');
+        return;
+      }
+      const statusLine = received.subarray(0, headerEnd).toString('latin1').split('\r\n')[0];
+      const status = Number(statusLine.match(/HTTP\/\d\.\d\s+(\d{3})/)?.[1] ?? 0);
+      if (status === 101 || status === 200) {
+        socket.end(`${command}\n`, () => done());
+      } else {
+        fail(
+          status === 409
+            ? 'container does not accept stdin (recreate it to enable the console)'
+            : `Docker daemon refused console attach (${status || 'unknown'})`,
+          status === 409 ? 409 : 502,
+        );
+      }
+    });
+    socket.on('close', () => {
+      if (!settled) fail('console attach connection closed before the command was sent');
+    });
+  });
+  return json({ ok: true });
+}
+
+/** Apply new CPU/RAM limits to the running container (Docker update API).
+ *  Disk quota (StorageOpt) is create-time only in Docker, so a changed
+ *  disk size is reported as diskPending instead of silently pretending. */
+async function updateResources(server: ManagedServer, raw: unknown): Promise<Response> {
+  const input = record(raw);
+  const cpu = Number(input.cpu);
+  const ramMb = Number(input.ramMb);
+  const diskMb = input.diskMb === undefined ? undefined : Number(input.diskMb);
+  if (!Number.isFinite(cpu) || cpu < 10 || cpu > 6400) {
+    throw new AgentError(400, 'cpu must be 10..6400 (percent)');
+  }
+  if (!Number.isFinite(ramMb) || ramMb < 64 || ramMb > 1024 * 1024) {
+    throw new AgentError(400, 'ramMb must be 64..1048576');
+  }
+  if (diskMb !== undefined && (!Number.isFinite(diskMb) || diskMb < 0 || diskMb > 10 * 1024 * 1024)) {
+    throw new AgentError(400, 'diskMb out of range');
+  }
+  const memoryBytes = Math.round(ramMb) * 1024 * 1024;
+  await dockerJson(`/containers/${encodeURIComponent(server.id)}/update`, {
+    method: 'POST',
+    body: JSON.stringify({
+      Memory: memoryBytes,
+      MemorySwap: memoryBytes,
+      NanoCpus: Math.round((cpu / 100) * 1e9),
+    }),
+  });
+  const previousDiskMb = server.meta?.resources.diskMb ?? 0;
+  const diskPending = diskMb !== undefined && Math.round(diskMb) !== previousDiskMb;
+  if (server.meta) {
+    writeMeta({
+      ...server.meta,
+      resources: { cpu, ramMb: Math.round(ramMb), diskMb: previousDiskMb },
+    });
+  }
+  return json({
+    ok: true,
+    resources: { cpu, ramMb: Math.round(ramMb), diskMb: previousDiskMb },
+    diskPending,
+    ...(diskPending ? { requestedDiskMb: Math.round(diskMb!) } : {}),
+  });
+}
+
 /* File API: the server directory is a bind mount on this node, so the
  * agent reads/writes it directly — no Docker exec, no shell, and it works
- * while the container is stopped. Every path is checked lexically and by
- * realpath so symlinks planted inside the container cannot escape. */
+ * while the container is stopped.
+ *
+ * Symlink-race safety: customer code inside the container can swap path
+ * components for symlinks at any moment, so lexical/realpath checks done
+ * before an await (or before mkdir/rename) are not enough. Instead every
+ * operation anchors the parent directory with an open file descriptor and
+ * addresses children through /proc/self/fd/<fd>/... (openat semantics on
+ * Linux): the fd pins the directory inode, each component is opened with
+ * O_NOFOLLOW|O_DIRECTORY, and temp-file creation + rename happen through
+ * the anchored parent, so a swapped-in symlink can never redirect the
+ * write outside the server directory. Without /proc (non-Linux dev), it
+ * falls back to lstat-checked lexical paths with revalidation. */
+
+interface AnchoredDir {
+  /** Path prefix that resolves to the pinned directory. */
+  path: string;
+  close: () => void;
+}
+
+const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
+const O_DIRECTORY = fs.constants.O_DIRECTORY ?? 0;
+let procFdCache: boolean | undefined;
+function hasProcFd(): boolean {
+  if (procFdCache === undefined) {
+    try {
+      fs.accessSync('/proc/self/fd');
+      procFdCache = true;
+    } catch {
+      procFdCache = false;
+    }
+  }
+  return procFdCache;
+}
+
+function openDirAnchored(dirPath: string): AnchoredDir {
+  if (!hasProcFd()) return { path: dirPath, close: () => {} };
+  const fd = fs.openSync(dirPath, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  return {
+    path: `/proc/self/fd/${fd}`,
+    close: () => { try { fs.closeSync(fd); } catch { /* already closed */ } },
+  };
+}
+
+/** Anchor the server directory itself. Its realpath must stay inside the
+ *  agent data dir, so a swapped server-dir symlink cannot redirect file
+ *  operations to another customer's directory or a host path. */
+function anchorBase(base: string, containWithin?: string): AnchoredDir {
+  let lst: fs.Stats;
+  try {
+    lst = fs.lstatSync(base);
+  } catch {
+    throw new AgentError(404, 'server directory not found');
+  }
+  if (!lst.isDirectory()) throw new AgentError(403, 'server directory is not a directory');
+  const anchored = openDirAnchored(base);
+  try {
+    if (containWithin) {
+      const real = hasProcFd() ? fs.readlinkSync(anchored.path) : fs.realpathSync(base);
+      const containerReal = fs.realpathSync(containWithin);
+      if (real !== containerReal && !real.startsWith(containerReal + path.sep)) {
+        throw new AgentError(403, 'server directory escapes the agent data directory');
+      }
+    }
+  } catch (error) {
+    anchored.close();
+    throw error;
+  }
+  return anchored;
+}
+
+/** Walk `segments` from the anchored base, opening each component with
+ *  O_NOFOLLOW so symlink components are refused, optionally creating
+ *  missing directories one level at a time (never recursive mkdir through
+ *  an unchecked path). Returns the anchored final directory. */
+function anchorSegments(
+  base: string,
+  segments: string[],
+  opts: { create?: boolean; containWithin?: string } = {},
+): AnchoredDir {
+  let current = anchorBase(base, opts.containWithin);
+  try {
+    for (const segment of segments) {
+      const childPath = `${current.path}/${segment}`;
+      let lst: fs.Stats | null = null;
+      try {
+        lst = fs.lstatSync(childPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      if (!lst) {
+        if (!opts.create) throw new AgentError(404, 'directory not found');
+        fs.mkdirSync(childPath);
+        lst = fs.lstatSync(childPath);
+      }
+      if (lst.isSymbolicLink() || !lst.isDirectory()) {
+        throw new AgentError(403, 'path escapes server directory (symlink)');
+      }
+      const next = openDirAnchored(childPath);
+      current.close();
+      current = next;
+    }
+    return current;
+  } catch (error) {
+    current.close();
+    throw error;
+  }
+}
+
+export interface FileOpOptions {
+  denylist?: string[];
+  containWithin?: string;
+}
+
+function assertNotDenied(denylist: string[] | undefined, segments: string[]): void {
+  if (!denylist?.length) return;
+  const normalized = segments.join('/');
+  for (const entry of denylist) {
+    let denied: string;
+    try {
+      denied = canonicalSegments(entry.replace(/^\/+/, '')).join('/');
+    } catch {
+      continue;
+    }
+    if (denied && (normalized === denied || normalized.startsWith(`${denied}/`))) {
+      throw new AgentError(403, 'path is denylisted by the egg');
+    }
+  }
+}
+
+function fileSegments(rel: string): string[] {
+  const segments = canonicalSegments(rel);
+  if (!segments.length) throw new AgentError(400, 'path is required');
+  return segments;
+}
+
+export function listFilesWithin(base: string, rel: string, opts: FileOpOptions = {}) {
+  const segments = canonicalSegments(rel || '.');
+  assertNotDenied(opts.denylist, segments);
+  const dir = anchorSegments(base, segments, { containWithin: opts.containWithin });
+  try {
+    const names = fs.readdirSync(dir.path).sort((a, b) => a.localeCompare(b));
+    const entries = [];
+    for (const entryName of names.slice(0, MAX_LIST_ENTRIES)) {
+      if (opts.denylist?.length) {
+        try {
+          assertNotDenied(opts.denylist, [...segments, entryName]);
+        } catch {
+          continue;
+        }
+      }
+      try {
+        const lst = fs.lstatSync(`${dir.path}/${entryName}`);
+        entries.push({
+          name: entryName,
+          type: lst.isSymbolicLink() ? 'symlink' : lst.isDirectory() ? 'dir' : lst.isFile() ? 'file' : 'other',
+          size: lst.isFile() ? lst.size : 0,
+          modifiedAt: Math.round(lst.mtimeMs),
+        });
+      } catch { /* entry vanished mid-list */ }
+    }
+    entries.sort((a, b) => (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) || a.name.localeCompare(b.name));
+    return { path: segments.join('/') || '.', entries, truncated: names.length > MAX_LIST_ENTRIES };
+  } finally {
+    dir.close();
+  }
+}
+
+export function readFileWithin(base: string, rel: string, opts: FileOpOptions = {}) {
+  const segments = fileSegments(rel);
+  assertNotDenied(opts.denylist, segments);
+  const parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
+  try {
+    let fd: number;
+    try {
+      fd = fs.openSync(`${parent.path}/${segments[segments.length - 1]}`,
+        fs.constants.O_RDONLY | O_NOFOLLOW);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') throw new AgentError(404, 'file not found');
+      if (code === 'ELOOP' || code === 'ENOTDIR') {
+        throw new AgentError(400, 'refusing to read through a symlink');
+      }
+      throw error;
+    }
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw new AgentError(400, 'path is not a file');
+      if (stat.size > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
+      const buf = Buffer.alloc(stat.size);
+      fs.readSync(fd, buf, 0, stat.size, 0);
+      return { content: buf, size: stat.size, modifiedAt: Math.round(stat.mtimeMs) };
+    } finally {
+      fs.closeSync(fd);
+    }
+  } finally {
+    parent.close();
+  }
+}
+
+export function writeFileWithin(
+  base: string,
+  rel: string,
+  body: Uint8Array,
+  opts: FileOpOptions & { exclusive?: boolean } = {},
+) {
+  if (body.length > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
+  const segments = fileSegments(rel);
+  assertNotDenied(opts.denylist, segments);
+  const parent = anchorSegments(base, segments.slice(0, -1), {
+    create: true,
+    containWithin: opts.containWithin,
+  });
+  const name = segments[segments.length - 1];
+  const target = `${parent.path}/${name}`;
+  try {
+    try {
+      const lst = fs.lstatSync(target);
+      if (opts.exclusive) throw new AgentError(409, 'file already exists');
+      if (lst.isSymbolicLink()) throw new AgentError(400, 'refusing to write through a symlink');
+      if (!lst.isFile()) throw new AgentError(400, 'path exists and is not a file');
+    } catch (error) {
+      if (error instanceof AgentError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      /* does not exist yet: fine */
+    }
+    // Atomic replace via a temp file created inside the anchored parent;
+    // rename through the same anchor cannot be redirected by a symlink
+    // swapped in for the parent, and rename never follows a destination
+    // symlink (it replaces the link itself, inside the server dir).
+    const tmp = `${parent.path}/.mica-tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+    try {
+      fs.writeFileSync(tmp, body, { flag: 'wx' });
+      fs.renameSync(tmp, target);
+    } catch (error) {
+      fs.rmSync(tmp, { force: true });
+      throw error;
+    }
+    return { path: segments.join('/'), size: body.length };
+  } finally {
+    parent.close();
+  }
+}
+
+export function mkdirWithin(base: string, rel: string, opts: FileOpOptions = {}) {
+  const segments = fileSegments(rel);
+  assertNotDenied(opts.denylist, segments);
+  const dir = anchorSegments(base, segments, { create: true, containWithin: opts.containWithin });
+  dir.close();
+  return { path: segments.join('/') };
+}
+
+export function renameWithin(base: string, fromRel: string, toRel: string, opts: FileOpOptions = {}) {
+  const from = fileSegments(fromRel);
+  const to = fileSegments(toRel);
+  assertNotDenied(opts.denylist, from);
+  assertNotDenied(opts.denylist, to);
+  const fromParent = anchorSegments(base, from.slice(0, -1), { containWithin: opts.containWithin });
+  try {
+    const toParent = anchorSegments(base, to.slice(0, -1), {
+      create: true,
+      containWithin: opts.containWithin,
+    });
+    try {
+      const src = `${fromParent.path}/${from[from.length - 1]}`;
+      const dst = `${toParent.path}/${to[to.length - 1]}`;
+      try {
+        fs.lstatSync(src);
+      } catch {
+        throw new AgentError(404, 'file not found');
+      }
+      let dstExists = true;
+      try {
+        fs.lstatSync(dst);
+      } catch {
+        dstExists = false;
+      }
+      if (dstExists) throw new AgentError(409, 'destination already exists');
+      fs.renameSync(src, dst);
+      return { from: from.join('/'), to: to.join('/') };
+    } finally {
+      toParent.close();
+    }
+  } finally {
+    fromParent.close();
+  }
+}
+
+function deleteAnchored(parent: AnchoredDir, name: string): void {
+  const target = `${parent.path}/${name}`;
+  const lst = fs.lstatSync(target);
+  if (lst.isDirectory() && !lst.isSymbolicLink()) {
+    const dir = openDirAnchored(target);
+    try {
+      for (const entry of fs.readdirSync(dir.path)) deleteAnchored(dir, entry);
+    } finally {
+      dir.close();
+    }
+    fs.rmdirSync(target);
+    return;
+  }
+  // Files and symlinks (never followed) are unlinked in place.
+  fs.unlinkSync(target);
+}
+
+export function deleteWithin(base: string, rel: string, opts: FileOpOptions = {}) {
+  const segments = fileSegments(rel);
+  assertNotDenied(opts.denylist, segments);
+  const parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
+  try {
+    try {
+      deleteAnchored(parent, segments[segments.length - 1]);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new AgentError(404, 'file not found');
+      }
+      throw error;
+    }
+    return { path: segments.join('/') };
+  } finally {
+    parent.close();
+  }
+}
+
+function fileOpts(server: ManagedServer): FileOpOptions {
+  return { denylist: server.meta?.fileDenylist ?? [], containWithin: config.dataDir };
+}
 
 function listFiles(server: ManagedServer, rel: string): Response {
-  if (isDenied(server.meta, rel)) throw new AgentError(403, 'path is denylisted by the egg');
-  const target = resolveWithin(server.dir, rel);
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(assertRealWithin(server.dir, target));
-  } catch (error) {
-    if (error instanceof AgentError) throw error;
-    throw new AgentError(404, 'directory not found');
-  }
-  if (!stat.isDirectory()) throw new AgentError(400, 'path is not a directory');
-  const names = fs.readdirSync(target).sort((a, b) => a.localeCompare(b));
-  const entries = [];
-  for (const entryName of names.slice(0, MAX_LIST_ENTRIES)) {
-    const entryRel = rel && rel !== '.' ? `${rel.replace(/\/+$/, '')}/${entryName}` : entryName;
-    if (isDenied(server.meta, entryRel)) continue;
-    try {
-      const lst = fs.lstatSync(path.join(target, entryName));
-      entries.push({
-        name: entryName,
-        type: lst.isSymbolicLink() ? 'symlink' : lst.isDirectory() ? 'dir' : lst.isFile() ? 'file' : 'other',
-        size: lst.isFile() ? lst.size : 0,
-        modifiedAt: Math.round(lst.mtimeMs),
-      });
-    } catch { /* entry vanished mid-list */ }
-  }
-  entries.sort((a, b) => (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) || a.name.localeCompare(b.name));
-  return json({ path: rel || '.', entries, truncated: names.length > MAX_LIST_ENTRIES });
+  return json(listFilesWithin(server.dir, rel, fileOpts(server)));
 }
 
 function readFile(server: ManagedServer, rel: string): Response {
-  if (!rel || rel === '.') throw new AgentError(400, 'path is required');
-  if (isDenied(server.meta, rel)) throw new AgentError(403, 'path is denylisted by the egg');
-  const target = resolveWithin(server.dir, rel);
-  let real: string;
-  try {
-    real = assertRealWithin(server.dir, target); // internal symlinks OK, escapes refused
-  } catch (error) {
-    if (error instanceof AgentError) throw error;
-    throw new AgentError(404, 'file not found');
-  }
-  const fd = fs.openSync(real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new AgentError(400, 'path is not a file');
-    if (stat.size > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
-    const buf = Buffer.alloc(stat.size);
-    fs.readSync(fd, buf, 0, stat.size, 0);
-    return new Response(buf, {
-      headers: {
-        'content-type': 'application/octet-stream',
-        'x-file-size': String(stat.size),
-        'x-file-modified-at': String(Math.round(stat.mtimeMs)),
-      },
-    });
-  } finally {
-    fs.closeSync(fd);
-  }
+  const { content, size, modifiedAt } = readFileWithin(server.dir, rel, fileOpts(server));
+  return new Response(content, {
+    headers: {
+      'content-type': 'application/octet-stream',
+      'x-file-size': String(size),
+      'x-file-modified-at': String(modifiedAt),
+    },
+  });
 }
 
 async function writeFile(server: ManagedServer, rel: string, req: Request): Promise<Response> {
-  if (!rel || rel === '.') throw new AgentError(400, 'path is required');
-  if (isDenied(server.meta, rel)) throw new AgentError(403, 'path is denylisted by the egg');
   const declared = Number(req.headers.get('content-length') ?? 0);
   if (declared > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
-  const target = resolveWithin(server.dir, rel);
-  const parent = path.dirname(target);
-  fs.mkdirSync(parent, { recursive: true });
-  assertRealWithin(server.dir, parent);
-  try {
-    const lst = fs.lstatSync(target);
-    if (lst.isSymbolicLink()) throw new AgentError(400, 'refusing to write through a symlink');
-    if (!lst.isFile()) throw new AgentError(400, 'path exists and is not a file');
-  } catch (error) {
-    if (error instanceof AgentError) throw error;
-    /* does not exist yet: fine */
-  }
-  const body = new Uint8Array(await req.arrayBuffer());
-  if (body.length > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
-  // Atomic replace via a temp file in the same directory.
-  const tmp = path.join(parent, `.mica-tmp-${process.pid}-${Date.now()}`);
-  try {
-    fs.writeFileSync(tmp, body, { flag: 'wx' });
-    fs.renameSync(tmp, target);
-  } catch (error) {
-    fs.rmSync(tmp, { force: true });
-    throw error;
-  }
-  return json({ ok: true, path: rel, size: body.length });
+  // Read (and cap) the body BEFORE touching the filesystem, so a slow
+  // upload cannot widen a check-then-write race window.
+  const { bytes, truncated } = await readCapped(req, MAX_FILE_BYTES);
+  if (truncated) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
+  const result = writeFileWithin(server.dir, rel, bytes, fileOpts(server));
+  return json({ ok: true, path: result.path, size: result.size });
 }
 
 /* ------------------------------------------------------------------ */
@@ -923,6 +1302,30 @@ async function route(req: Request): Promise<Response> {
     }
     if (rest === '/files/content' && req.method === 'PUT') {
       return writeFile(await resolveManaged(id), url.searchParams.get('path') ?? '', req);
+    }
+    if (rest === '/command' && req.method === 'POST') {
+      const server = await resolveManaged(id);
+      const body = record(await readJsonBody(req));
+      return sendCommand(server, str(body.command));
+    }
+    if (rest === '/resources' && req.method === 'POST') {
+      const server = await resolveManaged(id);
+      return updateResources(server, await readJsonBody(req));
+    }
+    if (rest === '/files/mkdir' && req.method === 'POST') {
+      const server = await resolveManaged(id);
+      const body = record(await readJsonBody(req));
+      return json({ ok: true, ...mkdirWithin(server.dir, str(body.path), fileOpts(server)) });
+    }
+    if (rest === '/files/rename' && req.method === 'POST') {
+      const server = await resolveManaged(id);
+      const body = record(await readJsonBody(req));
+      return json({ ok: true, ...renameWithin(server.dir, str(body.from), str(body.to), fileOpts(server)) });
+    }
+    if (rest === '/files/delete' && req.method === 'POST') {
+      const server = await resolveManaged(id);
+      const body = record(await readJsonBody(req));
+      return json({ ok: true, ...deleteWithin(server.dir, str(body.path), fileOpts(server)) });
     }
     return json({ error: 'not found' }, 404);
   }
