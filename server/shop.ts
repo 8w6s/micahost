@@ -78,7 +78,10 @@ import {
   codeEnvForProvision,
   codeTier,
   eggAllowsInbound,
+  isBlockedCodeEnvKey,
   seedCodeCatalogDrafts,
+  toAgentContainerLimits,
+  type AgentContainerLimits,
 } from './code-hosting';
 export * from './code-hosting';
 
@@ -190,7 +193,7 @@ export interface InvoiceRow {
   number: string;
   amount: number;
   status: 'unpaid' | 'paid' | 'cancelled';
-  invoice_type?: 'service' | 'topup' | 'upgrade' | 'session_share';
+  invoice_type?: 'service' | 'topup' | 'upgrade' | 'session_share' | 'session';
   upgrade_target_product_id?: string | null;
   upgrade_target_product_name?: string | null;
   refunded_at?: number | null;
@@ -2048,6 +2051,20 @@ function payByPlayExclusion(serviceAlias: string): string {
         AND json_extract(cp.provision_config, '$.billingType') = 'pay_by_play')`;
 }
 
+/** H5: session-rental services are not monthly services — the rental
+ *  sweep owns their lifecycle. Exclude them from renewal invoices and
+ *  expiry suspension or hosts get a full-month invoice minutes after a
+ *  session starts (and a paid month stranded by the session sweep). */
+function sessionServiceExclusion(serviceAlias: string): string {
+  const db = database();
+  const hasTable = Boolean(db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
+  ).get());
+  return hasTable
+    ? `AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = ${serviceAlias}.id)`
+    : '';
+}
+
 export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
   const lead = Math.max(0, Math.min(30, leadDays)) * 24 * 60 * 60 * 1000;
   const db = database();
@@ -2057,6 +2074,7 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
     WHERE s.status = 'active' AND COALESCE(pref.auto_renew, 1) = 1 AND s.expires_at <= ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
       AND (s.panel_type <> 'vps' OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL) OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL) OR s.ip_address IS NOT NULL)
       ${payByPlayExclusion('s')}
+      ${sessionServiceExclusion('s')}
   `).all(now + lead, demoProductId);
   let issued = 0;
   const notifications: { accountId: number; invoiceId: string; number: string; amount: number }[] = [];
@@ -2607,9 +2625,11 @@ export function recordPanelOperation(serviceId: string, accountId: number, note:
   const cleanNote = note.trim().slice(0, 240);
   if (!cleanNote) return;
   const db = database();
-  const existing = db.query<{ status: string }, [string, number]>(
-    'SELECT status FROM services WHERE id = ? AND account_id = ?'
-  ).get(serviceId, accountId);
+  // H10 audit: actor may be staff acting on a customer service; the event
+  // must still record who did it (previously dropped unless actor=owner).
+  const existing = db.query<{ status: string }, [string]>(
+    'SELECT status FROM services WHERE id = ?'
+  ).get(serviceId);
   if (!existing) return;
   recordServiceEvent(db, serviceId, accountId, 'status', existing.status, existing.status, cleanNote, Date.now());
 }
@@ -3784,16 +3804,37 @@ export async function autoProvisionService(
     if (cfg.startup && !envList.some((entry) => entry.startsWith('STARTUP='))) {
       envList.push(`STARTUP=${cfg.startup}`);
     }
+    /* Recipe variables (H7): per-service env overrides written by
+       egg-recipes before provisioning; blocked/loader keys never pass. */
+    try {
+      const hasOverrides = db.query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_env_overrides'",
+      ).get();
+      if (hasOverrides) {
+        const overrides = db.query<{ key: string; value: string }, [string]>(
+          'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
+        ).all(row.id);
+        for (const { key, value } of overrides) {
+          if (!/^[A-Z][A-Z0-9_]*$/.test(key) || key === 'STARTUP' || isBlockedCodeEnvKey(key)) continue;
+          const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
+          if (idx >= 0) envList[idx] = `${key}=${value}`;
+          else envList.push(`${key}=${value}`);
+        }
+      }
+    } catch { /* overrides are best-effort if table absent */ }
     /* Code/tool line: hard limits from egg+tier, customer env/token from the
        masked env store, and no published port for outbound-only eggs even if
        an admin left a port in the product config. */
     let codeHardening;
+    let codeAgentLimits: AgentContainerLimits | undefined;
     let exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
     if (row.panel_type === 'code') {
       const egg = codeEggById(cfg.codeEggId);
       if (!egg) throw new Error('Gói code/tool chưa gắn egg hợp lệ trong cấu hình cấp phát.');
-      const limits = buildCodeContainerLimits(egg, codeTier(cfg.codeTier), cfg.port);
+      const tier = codeTier(cfg.codeTier);
+      const limits = buildCodeContainerLimits(egg, tier, cfg.port);
       codeHardening = limits;
+      codeAgentLimits = toAgentContainerLimits(limits, tier);
       exposedPort = limits.publishPort ?? undefined;
       const storedEnv = codeEnvForProvision(row.id);
       for (const [key, value] of Object.entries(storedEnv)) {
@@ -3837,6 +3878,10 @@ export async function autoProvisionService(
         env: envRecord,
         resources: { cpu: Math.round(cores * 100), ramMb: memoryMb, diskMb },
         ports: exposedPort ? [{ containerPort: exposedPort }] : [],
+        // H1: without limits the agent uses game defaults (root + caps +
+        // writable rootfs). Code services must never provision that way;
+        // agent rejects invalid limits and provisioning fails closed.
+        ...(row.panel_type === 'code' ? { limits: codeAgentLimits } : {}),
       });
       created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort };
     } else {
@@ -3923,6 +3968,12 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
       WHERE s.id = ? AND o.account_id = ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
     `).get(serviceId, accountId, demoProductId);
     if (!service || !['active', 'suspended'].includes(service.status)) throw new Error('service unavailable');
+    const isSessionService = Boolean(db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
+    ).get()) && Boolean(db.query<{ id: string }, [string]>(
+      'SELECT id FROM rental_sessions WHERE service_id = ?',
+    ).get(serviceId));
+    if (isSessionService) throw new Error('Dịch vụ buổi chơi gia hạn qua trang buổi chơi, không qua hóa đơn tháng.');
     if (service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể gia hạn.');
     }
@@ -4206,6 +4257,9 @@ export function adminRefundInvoiceToWallet(
     }
     if (invoice.invoice_type === 'topup' || invoice.product_id === walletTopupProductId) {
       throw new Error('Không thể hoàn trực tiếp hóa đơn nạp ví để tránh trùng số dư; hãy dùng Điều chỉnh số dư.');
+    }
+    if (invoice.invoice_type === 'session' || invoice.invoice_type === 'session_share') {
+      throw new Error('Hóa đơn buổi chơi hoàn qua luồng buổi chơi (hoàn từng phần chia), không hoàn trực tiếp về ví chủ buổi.');
     }
 
     const currentBal = db.query<{ balance: number }, [number]>(
@@ -4992,6 +5046,7 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
       ${payByPlayExclusion('s')}
+      ${sessionServiceExclusion('s')}
   `).all(cutoff, demoProductId);
 
   if (expiredRows.length) {
@@ -5019,6 +5074,7 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND s.expires_at <= ?
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
+      ${sessionServiceExclusion('s')}
   `).all(cutoff, demoProductId);
   if (staleProvisioning.length) {
     const run = db.transaction(() => {
@@ -5044,6 +5100,7 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND s.expires_at <= ?
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
+      ${sessionServiceExclusion('s')}
   `).all(retentionCutoff, demoProductId);
   if (staleFailed.length) {
     const run = db.transaction(() => {
@@ -5075,6 +5132,7 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
         OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL))
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
+      ${sessionServiceExclusion('s')}
   `).all(cutoff, demoProductId);
   for (const svc of toStop) {
     void syncServiceCorePower(svc.id, 'suspend');

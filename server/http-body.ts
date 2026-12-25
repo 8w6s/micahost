@@ -43,3 +43,35 @@ export async function readTextBody(request: Request, maxBytes: number): Promise<
     reader.releaseLock();
   }
 }
+
+/** H11: streaming cap that also covers chunked bodies with no
+ *  Content-Length. Exceeding the cap errors the stream, so formData()/
+ *  json() downstream fail instead of buffering unbounded bytes. */
+export function capBodyStream(body: ReadableStream<Uint8Array>, maxBytes: number): ReadableStream<Uint8Array> {
+  let seen = 0;
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      seen += chunk.byteLength;
+      if (seen > maxBytes) {
+        controller.error(new BodyTooLargeError());
+        return;
+      }
+      controller.enqueue(chunk);
+    },
+  }));
+}
+
+export function withBodyCap(request: Request, maxBytes: number): Request {
+  if (!request.body) return request;
+  return new Request(request, {
+    body: capBodyStream(request.body, maxBytes),
+    // @ts-expect-error duplex is required by fetch spec for stream bodies
+    duplex: 'half',
+  });
+}
+
+export function bodyCapForPath(pathname: string): number {
+  if (/^\/api\/panel\/[^/]+\/file-upload\/?$/.test(pathname)) return 65 * 1024 * 1024;
+  if (pathname.startsWith('/admin')) return 52 * 1024 * 1024;
+  return 2 * 1024 * 1024;
+}

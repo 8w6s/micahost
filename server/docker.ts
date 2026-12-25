@@ -72,6 +72,7 @@ export interface DockerContainerStatus {
   netTxBytes: number;
   hostPort?: number;
   containerPort?: number;
+  restartCount?: number;
 }
 
 async function dockerFetch(node: InfraNode, path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<Response> {
@@ -425,6 +426,7 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
     memoryLimitBytes,
     netRxBytes,
     netTxBytes,
+    restartCount: Number(info?.RestartCount ?? 0) || 0,
   };
 }
 

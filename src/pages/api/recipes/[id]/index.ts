@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { isFullAdmin } from '../../../../../server/accounts';
 import {
   exportRecipe,
   getRecipe,
@@ -11,7 +12,7 @@ import { recipeErrorResponse, recipeRateLimited, serializeRecipeView } from '../
 export const prerender = false;
 
 const viewerOf = (locals: App.Locals) =>
-  locals.account ? { id: locals.account.id, role: locals.account.role } : null;
+  locals.account ? { id: locals.account.id, role: locals.account.role, isFullAdmin: isFullAdmin(locals.account.id) } : null;
 
 /** Chi tiết công thức (public xem tự do; ?version=N xem bản cũ; ?export=json tải file). */
 export const GET: APIRoute = async ({ locals, params, url }) => {
@@ -69,7 +70,7 @@ export const PATCH: APIRoute = async ({ locals, params, request }) => {
     }
     const view = setRecipeVisibility({
       recipeId,
-      actor: { id: account.id, role: account.role },
+      actor: { id: account.id, role: account.role, isFullAdmin: isFullAdmin(account.id) },
       visibility,
     });
     return Response.json({ recipe: serializeRecipeView(view) });

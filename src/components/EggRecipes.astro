@@ -29,7 +29,7 @@ const galleryTags = mode === 'gallery' ? listGalleryTags() : [];
 const detail = mode === 'detail' ? getRecipe(recipeId, viewer, version) : null;
 const mine = mode === 'mine' && account ? listMyRecipes(account.id) : [];
 const installs = mode === 'mine' && account ? listMyInstalls(account.id) : [];
-const products = mode === 'detail' ? listRecipeProducts() : [];
+const products = mode === 'detail' && detail ? listRecipeProducts(detail.payload.baseEggId) : [];
 const vnd = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
 const fmtDate = (ts: number) => new Date(ts).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
 const kindLabel: Record<string, string> = { plugin: 'Plugin', mod: 'Mod', datapack: 'Datapack', resourcepack: 'Resource pack' };
@@ -204,7 +204,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
           <a class="er-primary" href="/login/">Đăng nhập để dựng server</a>
         </>
       ) : products.length === 0 ? (
-        <p class="er-muted">Chưa có gói game nào mở bán để dựng server từ công thức. Khi admin bật gói game, nút dựng server sẽ hiện tại đây.</p>
+        <p class="er-muted">Chưa có gói game nào khớp egg gốc của công thức đang mở bán. Khi admin bật gói đúng egg, nút dựng server sẽ hiện tại đây.</p>
       ) : (
         <form data-er-use>
           <label>Gói game (trả tháng đầu bằng ví)
@@ -216,7 +216,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
           </label>
           <p class="er-error" data-er-error role="alert" hidden></p>
           <button class="er-primary" type="submit"><Icon name="rocket" /> Dựng server từ công thức v{detail.version}</button>
-          <small class="er-muted">Số dư ví hiện tại: {vnd(account.balance)}. Chưa có node trống thì server giữ trạng thái chờ cấp phát, công thức vẫn ghim đúng v{detail.version} kể cả khi tác giả ra bản mới.</small>
+          <small class="er-muted">Số dư ví hiện tại: {vnd(account.balance)}. Artifact được tải + kiểm tra sha256 trước khi trừ ví; nếu cấp phát/cài đặt thất bại, tiền được hoàn tự động vào ví.</small>
         </form>
       )}
       {account && (

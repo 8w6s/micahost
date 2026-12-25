@@ -61,6 +61,10 @@ export interface OvhClient {
   reboot(serviceName: string): Promise<OvhTask>;
   getTask(serviceName: string, taskId: number): Promise<OvhTask>;
   listIps(serviceName: string): Promise<string[]>;
+  /** Reconcile a possibly-created order after a lost checkout response. */
+  findOrderByIdempotencyKey?(idempotencyKey: string): Promise<OvhOrderResult | null>;
+  /** Existing reinstall tasks, to adopt instead of re-issuing install. */
+  listTasks?(serviceName: string): Promise<OvhTask[]>;
 }
 
 /** Mock deterministic cho test/dev — không gọi mạng, không tiêu tiền. */
@@ -112,6 +116,11 @@ export class MockOvhClient implements OvhClient {
     return { id: taskId, status: 'done', function: 'installOs' };
   }
   async listIps() { this.maybeFail('listIps'); return ['203.0.113.10']; }
+  async findOrderByIdempotencyKey(idempotencyKey: string) {
+    this.maybeFail('findOrderByIdempotencyKey');
+    return this.orders.get(idempotencyKey) ?? null;
+  }
+  async listTasks() { this.maybeFail('listTasks'); return []; }
 }
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
@@ -173,14 +182,26 @@ export class HttpOvhClient implements OvhClient {
       throw new OvhApiError(400, 'plan_code_unmapped',
         `Chưa map planCode OVH cho ${planId} (MICAHOST_OVH_PLAN_CODES) — tra catalog eco trước khi đặt.`);
     }
-    const cart = await this.request<{ cartId: string }>('POST', '/order/cart', {
-      ovhSubsidiary: this.config.subsidiary,
-      description: `micahost:${idempotencyKey}`,
+    // H8 reconcile first: a previous attempt may have created the cart and
+    // lost the response. The description carries our idempotency key.
+    const existingCartId = await this.findCartByIdempotencyKey(idempotencyKey);
+    const cart = existingCartId
+      ? { cartId: existingCartId }
+      : await this.request<{ cartId: string }>('POST', '/order/cart', {
+        ovhSubsidiary: this.config.subsidiary,
+        description: `micahost:${idempotencyKey}`,
+      });
+    await this.request('POST', `/order/cart/${cart.cartId}/assign`).catch((err) => {
+      // Already-assigned carts error on re-assign; only that is ignorable.
+      if (!(err instanceof OvhApiError) || err.status >= 500 || err.status === 0) throw err;
     });
-    await this.request('POST', `/order/cart/${cart.cartId}/assign`);
-    const item = await this.request<{ itemId: number }>('POST', `/order/cart/${cart.cartId}/eco`, {
-      planCode, duration: 'P1M', pricingMode: 'default', quantity: 1,
-    });
+    const existingItems = await this.request<number[]>('GET', `/order/cart/${cart.cartId}/item`)
+      .catch(() => [] as number[]);
+    const item = existingItems.length
+      ? { itemId: existingItems[0] }
+      : await this.request<{ itemId: number }>('POST', `/order/cart/${cart.cartId}/eco`, {
+        planCode, duration: 'P1M', pricingMode: 'default', quantity: 1,
+      });
     await this.request('POST', `/order/cart/${cart.cartId}/item/${item.itemId}/configuration`, {
       label: 'dedicated_datacenter', value: region,
     }).catch(() => undefined);
@@ -201,9 +222,57 @@ export class HttpOvhClient implements OvhClient {
     return { orderId: order.orderId, url: order.url };
   }
 
+  private async findCartByIdempotencyKey(idempotencyKey: string): Promise<string | null> {
+    const cartIds = await this.request<string[]>('GET', '/order/cart');
+    for (const cartId of (cartIds ?? []).slice(-50)) {
+      const cart = await this.request<{ description?: string }>('GET', `/order/cart/${cartId}`)
+        .catch(() => null);
+      if (cart?.description === `micahost:${idempotencyKey}`) return cartId;
+    }
+    return null;
+  }
+
+  async findOrderByIdempotencyKey(idempotencyKey: string): Promise<OvhOrderResult | null> {
+    const orderIds = await this.request<number[]>('GET', '/me/order');
+    for (const orderId of (orderIds ?? []).slice(-20).reverse()) {
+      const details = await this.request<Array<{ description?: string; domain?: string }>>(
+        'GET', `/me/order/${orderId}/details`,
+      ).catch(() => []);
+      if ((details ?? []).some((d) => (d.description ?? '').includes(idempotencyKey))) {
+        return { orderId };
+      }
+    }
+    return null;
+  }
+
   async getOrder(orderId: number) {
     const order = await this.request<{ orderId: number; status?: string }>('GET', `/me/order/${orderId}`);
-    return { orderId, status: order.status ?? 'unknown' };
+    // H9: the delivered serviceName lives on the order details (domain),
+    // not on the order itself.
+    let serviceName: string | undefined;
+    const details = await this.request<Array<{
+      domain?: string; orderDetailType?: string; description?: string;
+    }>>('GET', `/me/order/${orderId}/details`).catch(() => []);
+    for (const detail of details ?? []) {
+      const domain = (detail.domain ?? '').trim();
+      if (domain && /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(domain)) {
+        serviceName = domain;
+        break;
+      }
+    }
+    return { orderId, status: order.status ?? 'unknown', serviceName };
+  }
+
+  async listTasks(serviceName: string): Promise<OvhTask[]> {
+    const ids = await this.request<number[]>(
+      'GET', `/dedicated/server/${encodeURIComponent(serviceName)}/task`,
+    ).catch(() => [] as number[]);
+    const tasks: OvhTask[] = [];
+    for (const id of (ids ?? []).slice(-10)) {
+      const task = await this.getTask(serviceName, id).catch(() => null);
+      if (task) tasks.push(task);
+    }
+    return tasks;
   }
   async listServers() { return this.request<string[]>('GET', '/dedicated/server'); }
   async getServer(serviceName: string): Promise<OvhServerInfo> {

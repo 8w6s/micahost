@@ -71,6 +71,8 @@ export interface ContainerLimits {
   capAdd: string[];
   restartMaxRetry: number;
   nofileSoft: number;
+  egressMbps: number;
+  egressQuotaGbPerMonth: number;
   labels: Record<string, string>;
 }
 
@@ -109,6 +111,11 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
   // Code containers get zero added capabilities; anything else is refused
   // rather than silently granted.
   if (capAddRaw.length) throw new AgentError(400, 'limits.capAdd must be empty for code/tool containers');
+  if (input.readonlyRootfs === false) {
+    throw new AgentError(400, 'limits.readonlyRootfs must be true for code/tool containers');
+  }
+  const egressMbps = clampInt(input.egressMbps ?? 5, 1, 1000, 'egressMbps');
+  const egressQuotaGbPerMonth = clampInt(input.egressQuotaGbPerMonth ?? 50, 1, 100000, 'egressQuotaGbPerMonth');
   const labels: Record<string, string> = {};
   for (const [key, value] of Object.entries(record(input.labels)).slice(0, 16)) {
     if (LIMIT_LABEL_RE.test(key) && typeof value === 'string' && value.length <= 64) labels[key] = value;
@@ -121,7 +128,12 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
     capAdd: [],
     restartMaxRetry: clampInt(input.restartMaxRetry ?? 5, 0, 20, 'restartMaxRetry'),
     nofileSoft: clampInt(input.nofileSoft ?? 1024, 64, 16384, 'nofileSoft'),
-    labels,
+    egressMbps,
+    egressQuotaGbPerMonth,
+    // Egress labels are authoritative from validated fields, not caller text:
+    // the panel abuse sampler reads tier policy from its own DB, and these
+    // labels let node-side tooling (tc/nft) shape per container.
+    labels: { ...labels, 'mica.line': 'code', 'mica.egress-mbps': String(egressMbps), 'mica.egress-quota-gb': String(egressQuotaGbPerMonth) },
   };
 }
 
@@ -1608,6 +1620,7 @@ async function route(req: Request): Promise<Response> {
         status: str(state.Status),
         ports: parseInspectPorts(server.inspect),
         resources: server.meta?.resources ?? null,
+        restartCount: Number(server.inspect.RestartCount ?? 0) || 0,
       });
     }
     if (rest === '' && req.method === 'DELETE') {

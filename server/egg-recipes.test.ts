@@ -14,6 +14,7 @@ let authorId: number;
 let friendId: number;
 let outsiderId: number;
 let adminId: number;
+const installedFiles: Array<{ serviceId: string; artifacts: unknown[] }> = [];
 
 const PRODUCT_ID = 'egg-test-game';
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -58,12 +59,23 @@ beforeAll(async () => {
   outsiderId = Number(insert.run('outsider@example.test', 'customer', 'Người Ngoài').lastInsertRowid);
   adminId = Number(insert.run('admin@example.test', 'admin', 'Admin').lastInsertRowid);
   db.query(`INSERT INTO catalog_products
-    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
-    VALUES (?, 'hosting', 'game', 'Minecraft Nhóm', '2 vCPU', '4 GB', '20 GB', 'Chơi nhóm', 120000, '["Singapore"]', 1, 0, 0)`)
-    .run(PRODUCT_ID);
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES (?, 'hosting', 'game', 'Minecraft Nhóm', '2 vCPU', '4 GB', '20 GB', 'Chơi nhóm', 120000, '["Singapore"]', 1, 0, ?, 0)`)
+    .run(PRODUCT_ID, JSON.stringify({ eggId: 'minecraft-paper', dockerImage: 'test/paper' }));
+  // H7 install deps: artifact bytes match the pinned sha in payload();
+  // provision activates the service; installFiles records what was written.
+  recipes.setRecipeInstallDepsForTests({
+    downloadArtifact: async (artifact) => new TextEncoder().encode(
+      `luckperms-${artifact.source.versionId}`),
+    provision: async (serviceId) => {
+      database().query("UPDATE services SET status = 'active' WHERE id = ?").run(serviceId);
+    },
+    installFiles: async (input) => { installedFiles.push(input); },
+  });
 });
 
 afterAll(() => {
+  recipes.setRecipeInstallDepsForTests(null);
   closeDatabase();
   for (const suffix of ['', '-shm', '-wal']) rmSync(`${dbPath}${suffix}`, { force: true });
   if (originalDbPath === undefined) delete process.env.MICAHOST_DB;
@@ -105,7 +117,7 @@ test('only the owner can edit; editing creates a new version', () => {
   expect(v1?.versions.map((item) => item.version)).toEqual([2, 1]);
 });
 
-test('private recipes are invisible to others; hidden recipes are not installable', () => {
+test('private recipes are invisible to others; hidden recipes are not installable', async () => {
   const priv = recipes.publishRecipe({
     ownerAccountId: authorId, payload: payload('Bản riêng tư'), visibility: 'private',
   });
@@ -113,29 +125,29 @@ test('private recipes are invisible to others; hidden recipes are not installabl
   expect(recipes.getRecipe(priv.recipe.id, { id: friendId, role: 'customer' })).toBeNull();
   expect(recipes.getRecipe(priv.recipe.id, { id: authorId, role: 'customer' })).not.toBeNull();
   expect(recipes.listGallery({ q: 'riêng tư' })).toHaveLength(0);
-  expect(() => recipes.useRecipe({
+  await expect(recipes.useRecipe({
     recipeId: priv.recipe.id, accountId: friendId, productId: PRODUCT_ID,
-  })).toThrow('recipe not found');
+  })).rejects.toThrow('recipe not found');
 
   const pub = recipes.publishRecipe({ ownerAccountId: authorId, payload: payload('Bản bị ẩn') });
   recipes.setRecipeVisibility({
-    recipeId: pub.recipe.id, actor: { id: adminId, role: 'admin' }, visibility: 'hidden',
+    recipeId: pub.recipe.id, actor: { id: adminId, role: 'admin', isFullAdmin: true }, visibility: 'hidden',
   });
   expect(recipes.getRecipe(pub.recipe.id, null)).toBeNull();
   setBalance(friendId, 500_000);
-  expect(() => recipes.useRecipe({
+  await expect(recipes.useRecipe({
     recipeId: pub.recipe.id, accountId: friendId, productId: PRODUCT_ID,
-  })).toThrow('recipe not found');
+  })).rejects.toThrow('recipe not found');
   // Chủ cũng không cài bản đang bị kiểm duyệt ẩn.
-  expect(() => recipes.useRecipe({
+  await expect(recipes.useRecipe({
     recipeId: pub.recipe.id, accountId: authorId, productId: PRODUCT_ID,
-  })).toThrow('recipe hidden');
+  })).rejects.toThrow('recipe hidden');
   // Người ngoài không tự hiện lại được; admin thì được.
   expect(() => recipes.setRecipeVisibility({
     recipeId: pub.recipe.id, actor: { id: authorId, role: 'customer' }, visibility: 'public',
   })).toThrow('recipe hidden');
   recipes.setRecipeVisibility({
-    recipeId: pub.recipe.id, actor: { id: adminId, role: 'admin' }, visibility: 'public',
+    recipeId: pub.recipe.id, actor: { id: adminId, role: 'admin', isFullAdmin: true }, visibility: 'public',
   });
   expect(recipes.getRecipe(pub.recipe.id, null)).not.toBeNull();
 });
@@ -173,21 +185,24 @@ test('import share code creates a private copy; export round-trips', () => {
   expect(() => recipes.importRecipe({ accountId: friendId, shareCode: 'MICA1.sai.ma' })).toThrow();
 });
 
-test('use recipe: wallet pays, real pending service, version pinned against later v2', () => {
+test('use recipe: wallet pays, artifacts installed, version pinned against later v2', async () => {
   const view = recipes.publishRecipe({ ownerAccountId: authorId, payload: payload('Bản để cài') });
   setBalance(friendId, 200_000);
-  const result = recipes.useRecipe({
+  const installsBefore = installedFiles.length;
+  const result = await recipes.useRecipe({
     recipeId: view.recipe.id, accountId: friendId, productId: PRODUCT_ID, version: 1,
   });
   expect(result.amount).toBe(120_000);
   expect(result.version).toBe(1);
-  expect(result.serviceStatus).toBe('pending'); // chưa có node/cấu hình -> pending
+  expect(result.serviceStatus).toBe('active');
+  expect(installedFiles.length).toBe(installsBefore + 1);
+  expect(installedFiles[installedFiles.length - 1].artifacts).toHaveLength(1);
   expect(balanceOf(friendId)).toBe(80_000);
 
   const service = database().query<{ status: string; panel_type: string }, [string]>(
     'SELECT status, panel_type FROM services WHERE id = ?',
   ).get(result.serviceId);
-  expect(service).toEqual({ status: 'pending', panel_type: 'game' });
+  expect(service).toEqual({ status: 'active', panel_type: 'game' });
   const install = database().query<{ version: number; content_hash: string }, [string]>(
     'SELECT version, content_hash FROM egg_recipe_installs WHERE id = ?',
   ).get(result.installId);
@@ -206,12 +221,12 @@ test('use recipe: wallet pays, real pending service, version pinned against late
   expect(recipes.listMyInstalls(friendId)[0].version).toBe(1);
 });
 
-test('use recipe with insufficient balance charges nothing', () => {
+test('use recipe with insufficient balance charges nothing', async () => {
   const view = recipes.publishRecipe({ ownerAccountId: authorId, payload: payload('Bản đắt') });
   setBalance(outsiderId, 1_000);
-  expect(() => recipes.useRecipe({
+  await expect(recipes.useRecipe({
     recipeId: view.recipe.id, accountId: outsiderId, productId: PRODUCT_ID,
-  })).toThrow('insufficient balance');
+  })).rejects.toThrow('insufficient balance');
   expect(balanceOf(outsiderId)).toBe(1_000);
   expect(recipes.listMyInstalls(outsiderId)).toHaveLength(0);
 });
@@ -243,4 +258,51 @@ test('publish rate limit per account', () => {
   }
   expect(() => recipes.publishRecipe({ ownerAccountId: spammer, payload: payload('Spam nữa') }))
     .toThrow('publish rate limited');
+});
+
+
+test('H7: egg mismatch and provision failure charge nothing / refund fully', async () => {
+  const view = recipes.publishRecipe({ ownerAccountId: outsiderId, payload: payload('Bản khớp egg') });
+  setBalance(friendId, 200_000);
+  // Product bound to a different egg.
+  database().query(`INSERT INTO catalog_products
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES ('egg-test-bedrock', 'hosting', 'game', 'Bedrock', '2 vCPU', '4 GB', '20 GB', 'Chơi', 120000, '["Singapore"]', 1, 0, ?, 0)
+    ON CONFLICT(id) DO NOTHING`)
+    .run(JSON.stringify({ eggId: 'minecraft-bedrock', dockerImage: 'test/bedrock' }));
+  await expect(recipes.useRecipe({
+    recipeId: view.recipe.id, accountId: friendId, productId: 'egg-test-bedrock',
+  })).rejects.toThrow('không chạy egg gốc');
+  expect(balanceOf(friendId)).toBe(200_000);
+
+  // Provision failure after charge: automatic full refund, no install count.
+  const countBefore = recipes.getRecipe(view.recipe.id, null)!.recipe.install_count;
+  recipes.setRecipeInstallDepsForTests({
+    downloadArtifact: async (artifact) => new TextEncoder().encode(`luckperms-${artifact.source.versionId}`),
+    provision: async () => { /* service stays pending */ },
+    installFiles: async () => {},
+  });
+  await expect(recipes.useRecipe({
+    recipeId: view.recipe.id, accountId: friendId, productId: PRODUCT_ID,
+  })).rejects.toThrow('Đã hoàn');
+  expect(balanceOf(friendId)).toBe(200_000);
+  expect(recipes.getRecipe(view.recipe.id, null)!.recipe.install_count).toBe(countBefore);
+  const failed = database().query<{ status: string }, [number]>(
+    'SELECT status FROM egg_recipe_installs WHERE account_id = ? ORDER BY created_at DESC LIMIT 1',
+  ).get(friendId);
+  expect(failed?.status).toBe('failed');
+});
+
+test('H10: limited staff cannot moderate or view private recipes of others', () => {
+  const view = recipes.publishRecipe({ ownerAccountId: outsiderId, payload: payload('Bản kiểm duyệt') });
+  expect(() => recipes.setRecipeVisibility({
+    recipeId: view.recipe.id,
+    actor: { id: adminId, role: 'admin', isFullAdmin: false },
+    visibility: 'hidden',
+  })).toThrow('owner only');
+  const priv = recipes.publishRecipe({
+    ownerAccountId: outsiderId, payload: payload('Bản riêng kiểm duyệt'), visibility: 'private',
+  });
+  expect(recipes.getRecipe(priv.recipe.id, { id: adminId, role: 'admin' })).toBeNull();
+  expect(recipes.getRecipe(priv.recipe.id, { id: adminId, role: 'admin', isFullAdmin: true })).not.toBeNull();
 });

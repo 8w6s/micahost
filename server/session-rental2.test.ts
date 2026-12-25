@@ -376,6 +376,7 @@ test('15-minute warning: notice + email once, re-warns after extension pushes en
   rental.joinRentalSession(session.invite_code, friendId);
   rental.payShareWithWallet(session.id, friendId);
   rental.payShareWithWallet(session.id, hostId);
+  database().query('UPDATE rental_sessions SET provisioned_at = starts_at WHERE id = ?').run(session.id);
   const now = Date.now();
   const serviceId = rental.getRentalSessionView(session.id, hostId)!.session.service_id!;
   // Đưa mốc hết giờ vào vùng cảnh báo (còn 10 phút). Không gọi view sau
@@ -422,6 +423,7 @@ test('session end stops container via power path; wake by extend restarts it', a
   database().query(
     "UPDATE services SET status = 'active', docker_container_id = 'mica-test-container', infra_node_id = 'node-test' WHERE id = ?",
   ).run(serviceId);
+  database().query('UPDATE rental_sessions SET provisioned_at = starts_at WHERE id = ?').run(session.id);
   powerCalls.length = 0;
   powerFailures = [];
   const endAt = view.session.ends_at!;
@@ -471,6 +473,7 @@ test('power stop failure is retried by later sweeps, not marked synced', async (
   database().query(
     "UPDATE services SET status = 'active', docker_container_id = 'mica-test-container-2', infra_node_id = 'node-test' WHERE id = ?",
   ).run(serviceId);
+  database().query('UPDATE rental_sessions SET provisioned_at = starts_at WHERE id = ?').run(session.id);
   powerCalls.length = 0;
   powerFailures = ['docker: node unreachable'];
   const endAt = view.session.ends_at!;
@@ -488,4 +491,68 @@ test('power stop failure is retried by later sweeps, not marked synced', async (
   expect(row.power_synced_at).not.toBeNull();
   expect(powerCalls.filter((c) => c.serviceId === serviceId && c.mode === 'suspend').length)
     .toBeGreaterThanOrEqual(2);
+});
+
+test('H5: session service gets no renewal invoice, no expiry suspension; activation invoice = collected', () => {
+  setBalance(hostId, 100_000);
+  setBalance(friendId, 100_000);
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 3, splitCount: 2,
+  });
+  rental.joinRentalSession(session.invite_code, friendId);
+  rental.payShareWithWallet(session.id, hostId); // host share only: 10.000 of 20.000
+  const view = rental.getRentalSessionView(session.id, hostId)!;
+  expect(view.session.status).toBe('active');
+  const invoice = database().query<{ amount: number; invoice_type: string; status: string }, [string]>(
+    'SELECT amount, invoice_type, status FROM invoices WHERE order_id = ?',
+  ).get(view.session.order_id!)!;
+  expect(invoice).toEqual({ amount: 10_000, invoice_type: 'session', status: 'paid' });
+  // Make the service look like an ordinary active monthly service near expiry.
+  database().query("UPDATE services SET status = 'active' WHERE id = ?").run(view.session.service_id!);
+  database().query('UPDATE rental_sessions SET provisioned_at = starts_at WHERE id = ?').run(session.id);
+  const issued = shop.issueRenewalInvoices(Date.now(), 7);
+  void issued;
+  const invoices = database().query<{ invoice_type: string; status: string }, [string]>(
+    'SELECT invoice_type, status FROM invoices WHERE order_id = ?',
+  ).all(view.session.order_id!);
+  expect(invoices).toEqual([{ invoice_type: 'session', status: 'paid' }]); // no monthly renewal
+  expect(() => shop.createManualRenewalInvoice(view.session.service_id!, hostId, 1)).toThrow('buổi chơi');
+  shop.suspendExpiredServices(view.session.ends_at! + 86_400_000, 0);
+  const svc = database().query<{ status: string }, [string]>(
+    'SELECT status FROM services WHERE id = ?',
+  ).get(view.session.service_id!)!;
+  expect(svc.status).toBe('active'); // rental sweep owns ending, not billing scheduler
+});
+
+test('H6: unprovisioned session auto-refunds shares after deadline; clock shifts on late provision', () => {
+  setBalance(hostId, 100_000);
+  setBalance(friendId, 100_000);
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 3, splitCount: 2,
+  });
+  rental.joinRentalSession(session.invite_code, friendId);
+  rental.payShareWithWallet(session.id, friendId);
+  rental.payShareWithWallet(session.id, hostId);
+  expect(balanceOf(hostId)).toBe(90_000);
+  expect(balanceOf(friendId)).toBe(90_000);
+  const view = rental.getRentalSessionView(session.id, hostId)!;
+  // Service stays pending past the provision deadline -> full refund.
+  rental.sweepRentalSessions(view.session.provision_deadline_at! + 1000);
+  expect(rental.getRentalSessionView(session.id, hostId)!.session.status).toBe('cancelled');
+  expect(balanceOf(hostId)).toBe(100_000);
+  expect(balanceOf(friendId)).toBe(100_000);
+
+  // Late provision success: full paid duration preserved from provision time.
+  const s2 = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 3, splitCount: 1,
+  });
+  rental.payShareWithWallet(s2.id, hostId);
+  const v2 = rental.getRentalSessionView(s2.id, hostId)!;
+  const duration = v2.session.ends_at! - v2.session.starts_at!;
+  database().query("UPDATE services SET status = 'active' WHERE id = ?").run(v2.session.service_id!);
+  const provisionedAt = v2.session.starts_at! + 20 * 60_000;
+  expect(rental.settleSessionProvisioning(v2.session.service_id!, provisionedAt)).toBe('provisioned');
+  const after = rental.getRentalSessionView(s2.id, hostId)!.session;
+  expect(after.starts_at).toBe(provisionedAt);
+  expect(after.ends_at! - after.starts_at!).toBe(duration);
 });

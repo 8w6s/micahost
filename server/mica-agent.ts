@@ -6,6 +6,8 @@ import {
   type DockerContainerStatus,
 } from './docker';
 import type { InfraNode } from './shop';
+import type { AgentContainerLimits } from './code-hosting';
+export type { AgentContainerLimits };
 
 /**
  * Panel-side client for Mica Agent nodes (agent/agent.ts). The agent is
@@ -27,6 +29,7 @@ export interface AgentServerStatus {
   status: string;
   ports: Array<{ containerPort: number; hostPort?: number; protocol: 'tcp' | 'udp' }>;
   resources: { cpu: number; ramMb: number; diskMb: number } | null;
+  restartCount?: number;
 }
 
 export interface AgentServerStats {
@@ -129,6 +132,8 @@ export async function provisionAgentServer(
     resources: { cpu: number; ramMb: number; diskMb: number };
     ports?: Array<{ containerPort: number; protocol?: 'tcp' | 'udp' }>;
     start?: boolean;
+    /** Code/tool hard limits; required by shop for panel_type='code'. */
+    limits?: AgentContainerLimits;
   },
 ): Promise<{ containerId: string; hostPort?: number; ports: AgentServerStatus['ports']; diskQuotaEnforced: boolean }> {
   // Image pull on a fresh node can take minutes; match the agent's own
@@ -147,6 +152,7 @@ export async function provisionAgentServer(
       resources: input.resources,
       ports: input.ports ?? [],
       start: input.start !== false,
+      ...(input.limits ? { limits: input.limits } : {}),
     }),
   }, 660_000);
   if (!created?.id) throw new DockerEngineError('Mica Agent không trả về container ID.', 502);
@@ -395,6 +401,7 @@ export async function inspectContainerCore(
     netTxBytes: stats?.networkTxBytes ?? 0,
     hostPort: primaryPort?.hostPort,
     containerPort: primaryPort?.containerPort,
+    restartCount: status.restartCount ?? 0,
   };
 }
 

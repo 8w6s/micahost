@@ -230,6 +230,8 @@ test('extend active session charges host wallet and pushes service expiry; end s
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 3, splitCount: 1,
   });
   rental.payShareWithWallet(session.id, hostId);
+  // Simulate provisioning having succeeded at activation (H6 clock start).
+  database().query('UPDATE rental_sessions SET provisioned_at = starts_at WHERE id = ?').run(session.id);
   let view = rental.getRentalSessionView(session.id, hostId)!;
   expect(view.session.status).toBe('active');
   const endsBefore = view.session.ends_at!;

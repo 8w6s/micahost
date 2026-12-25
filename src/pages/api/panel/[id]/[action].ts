@@ -1,6 +1,6 @@
-import { hasStaffPermission } from '../../../../../server/accounts';
+import { hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
 import type { APIRoute } from 'astro';
-import { convertToPayByPlay, getCustomerService, getInfraNode, getSleepStatus, noteExternalPower, setSleepSettings, sleepServiceNow, wakeService, type ShopService } from '../../../../../server/shop';
+import { convertToPayByPlay, getCustomerService, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, recordPanelOperation, setSleepSettings, sleepServiceNow, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -48,7 +48,7 @@ import {
   writeAgentFile,
   writeAgentFileBytes,
 } from '../../../../../server/mica-agent';
-import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
+import { BodyTooLargeError, readTextBody, withBodyCap } from '../../../../../server/http-body';
 import { RateLimiter } from '../../../../../server/rate-limit';
 import type { InfraNode } from '../../../../../server/shop';
 import { resolveLang } from '../../../../lib/i18n';
@@ -165,7 +165,10 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   // Sleep actions carry their own guards (suspended/expired/wallet/cap) and
   // pay-by-play services have no monthly expiry, so they skip this gate.
   const sleepAction = action === 'sleep' || action.startsWith('sleep-');
-  if (!sleepAction && account.role !== 'admin' && (service.status !== 'active' || service.expires_at <= Date.now())) {
+  // H4: pay-by-play has no monthly clock; active + pay-by-play is operable
+  // regardless of the stale expires_at.
+  const expired = service.expires_at <= Date.now() && !isPayByPlayService(service.id);
+  if (!sleepAction && account.role !== 'admin' && (service.status !== 'active' || expired)) {
     return { response: json({ error: m.serviceInactive }, 423) };
   }
   return { service, account };
@@ -302,7 +305,21 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
   return json({ error: m.dockerUnsupported }, 409);
 }
 
-async function handleGameDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
+const uploadByteWindows = new Map<string, { start: number; bytes: number }>();
+function uploadBytesAllowed(accountId: number, serviceId: string, bytes: number): boolean {
+  const key = `${accountId}:${serviceId}`;
+  const now = Date.now();
+  const window = uploadByteWindows.get(key);
+  if (!window || now - window.start >= 10 * 60_000) {
+    uploadByteWindows.set(key, { start: now, bytes });
+    return bytes <= 256 * 1024 * 1024;
+  }
+  if (window.bytes + bytes > 256 * 1024 * 1024) return false;
+  window.bytes += bytes;
+  return true;
+}
+
+async function handleGameDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return json({ error: m.dockerNodeMissing }, 404);
   const containerId = service.docker_container_id!;
@@ -315,19 +332,33 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     }
     let form: FormData;
     try {
-      form = await request.formData();
+      // H11: streaming cap also for chunked uploads (no Content-Length).
+      form = await withBodyCap(request, DOCKER_UPLOAD_CAP_BYTES + 1024 * 1024).formData();
     } catch {
-      return json({ error: m.uploadInvalid }, 400);
+      return json({ error: m.uploadTooLarge }, 413);
     }
     const uploaded = form.getAll('files').filter((entry): entry is File => entry instanceof File);
     if (!uploaded.length || uploaded.length > 20) return json({ error: m.uploadInvalid }, 400);
-    const saved: string[] = [];
+    // H11: validate EVERY file (name, per-file and TOTAL size) before
+    // writing any, so a bad later file leaves no partial upload behind.
+    const planned: Array<{ file: File; name: string }> = [];
+    let totalBytes = 0;
     for (const file of uploaded) {
       const name = file.name.split(/[\\/]/).pop()?.trim() ?? '';
       if (!name || name === '.' || name === '..' || name.length > 255 || /[\0<>]/.test(name)) {
         return json({ error: m.uploadInvalid }, 400);
       }
       if (file.size > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
+      totalBytes += file.size;
+      if (totalBytes > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
+      planned.push({ file, name });
+    }
+    // Byte quota per account+service: 256MB per 10 minutes.
+    if (!uploadBytesAllowed(actorId, service.id, totalBytes)) {
+      return json({ error: m.rateLimited }, 429);
+    }
+    const saved: string[] = [];
+    for (const { file, name } of planned) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (isAgentNode(node)) {
         await writeAgentFileBytes(node, containerId, toAgentGameRel(`${directory}/${name}`), bytes);
@@ -345,8 +376,11 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   if (action === 'power') {
     const signal = body?.signal;
     if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return json({ error: m.powerInvalid }, 400);
+    const guard = panelPowerGuard(service.id, signal);
+    if (!guard.allowed) return json({ error: guard.reason }, 409);
     await runContainerCorePower(node, containerId, signal);
     noteExternalPower(service.id, signal);
+    if (actorId !== service.account_id) recordPanelOperation(service.id, actorId, `Panel power ${signal} bởi nhân sự #${actorId}`);
     return json({ accepted: true });
   }
   if (action === 'command') {
@@ -556,7 +590,7 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
   return json({ error: m.containerActionNotFound }, 404);
 }
 
-async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
+async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return json({ error: m.dockerNodeMissing }, 404);
   const body = await payload(request);
@@ -566,8 +600,11 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (!['start', 'stop', 'restart', 'kill'].includes(mapped)) {
       return json({ error: m.powerInvalid }, 400);
     }
+    const guard = panelPowerGuard(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
+    if (!guard.allowed) return json({ error: guard.reason }, 409);
     await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
     noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
+    if (actorId !== service.account_id) recordPanelOperation(service.id, actorId, `Panel power ${mapped} bởi nhân sự #${actorId}`);
     return json({ accepted: true });
   }
   if (action === 'exec') {
@@ -626,11 +663,11 @@ async function handleWebGet(service: ShopService, action: string | undefined, ur
   return json({ error: m.dockerUnsupported }, 409);
 }
 
-async function handleWebPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
+async function handleWebPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   if (!service.docker_container_id || !service.infra_node_id) {
     return json({ error: m.dockerUnlinked }, 409);
   }
-  return handleDockerPost(service, action, request, m);
+  return handleDockerPost(service, action, request, m, actorId);
 }
 
 async function handleSleepGet(service: ShopService) {
@@ -639,9 +676,18 @@ async function handleSleepGet(service: ShopService) {
   return json({ sleep: status });
 }
 
-async function handleSleepPost(service: ShopService, accountId: number, action: string | undefined, request: Request) {
+async function handleSleepPost(service: ShopService, accountId: number, action: string | undefined, request: Request, actorId: number) {
+  // H10: sleep actions spend/credit the OWNER wallet and convert is an
+  // irreversible plan change — limited staff (perm bit 2) must not run
+  // them on customer services. Owner or full admin only, audit-logged.
+  if (actorId !== service.account_id && !isFullAdmin(actorId)) {
+    return json({ error: 'Chỉ chủ dịch vụ hoặc quản trị tối cao mới thao tác tự ngủ / trả theo giờ chơi.' }, 403);
+  }
   const body = await payload(request);
   try {
+    if (actorId !== service.account_id) {
+      recordPanelOperation(service.id, actorId, `Thao tác ${action} bởi quản trị #${actorId} trên dịch vụ của khách #${service.account_id}`);
+    }
     if (action === 'sleep-toggle') {
       const enabled = body?.enabled === true;
       const idleMinutes = typeof body?.idleMinutes === 'number' ? body.idleMinutes : undefined;
@@ -719,14 +765,14 @@ export const POST: APIRoute = async (context) => {
   }
   try {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert') {
-      return await handleSleepPost(service, service.account_id, action, context.request);
+      return await handleSleepPost(service, service.account_id, action, context.request, account.id);
     }
-    if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m);
-    if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
+    if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m, account.id);
+    if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m, account.id);
     if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
     if ((service.panel_type === 'game' || service.panel_type === 'code')) return json({ error: m.dockerUnlinked }, 409);
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m);
-    return await handleWebPost(service, action, context.request, m);
+    return await handleWebPost(service, action, context.request, m, account.id);
   } catch (error) {
     if (error instanceof BodyTooLargeError) return json({ error: m.fileLimit }, 413);
     const err = readableError(error, m);
