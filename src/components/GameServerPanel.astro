@@ -1494,6 +1494,12 @@ const expiresLabel = expiresTimestamp > 0
         activateEditorTab(path);
         return;
       }
+      if (tabsState.tabs.length >= editorTabs.MAX_EDITOR_TABS) {
+        showFeedback(editorIsEn()
+          ? `Editor tab limit reached (${editorTabs.MAX_EDITOR_TABS}). Close a tab before opening another file.`
+          : `Đã đạt giới hạn ${editorTabs.MAX_EDITOR_TABS} tab soạn thảo. Đóng bớt tab rồi mở tệp khác.`, true);
+        return;
+      }
       tabRecords.set(path, {
         path,
         name: options.name,
@@ -2128,6 +2134,12 @@ const expiresLabel = expiresTimestamp > 0
               activateEditorTab(path);
               return;
             }
+            if (tabsState.tabs.length >= editorTabs.MAX_EDITOR_TABS) {
+              showFeedback(editorIsEn()
+                ? `Editor tab limit reached (${editorTabs.MAX_EDITOR_TABS}). Close a tab before opening another file.`
+                : `Đã đạt giới hạn ${editorTabs.MAX_EDITOR_TABS} tab soạn thảo. Đóng bớt tab rồi mở tệp khác.`, true);
+              return;
+            }
             if (openingPaths.has(path)) return;
             openingPaths.add(path);
             void getJson(`${endpoint('file')}?file=${encodeURIComponent(path)}`).then((res) => {
@@ -2666,10 +2678,22 @@ const expiresLabel = expiresTimestamp > 0
       if (!connected) return;
       const contents = monacoEditor ? monacoEditor.getValue(record.path) : record.content;
       record.content = contents;
+      // L2: capture path at submit; a rename during the save must not mark
+      // the renamed file as saved (server wrote the old path).
+      const savePath = record.path;
       editorSaving = true;
       updateEditorHeader();
       try {
-        await postJson(endpoint('file'), { file: record.path, contents });
+        await postJson(endpoint('file'), { file: savePath, contents });
+        if (record.path !== savePath) {
+          tabsState = editorTabs.setTabDirty(tabsState, record.path, true);
+          const message = editorIsEn()
+            ? 'File was renamed while saving; save again to write the new path.'
+            : 'Tệp đã được đổi tên trong lúc lưu; hãy lưu lại để ghi vào đường dẫn mới.';
+          tabsState = editorTabs.setTabError(tabsState, record.path, message);
+          showFeedback(`${record.path}: ${message}`, true);
+          return;
+        }
         record.savedContent = contents;
         // The user may have typed while the save was in flight.
         tabsState = editorTabs.setTabDirty(

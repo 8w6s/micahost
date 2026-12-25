@@ -24,6 +24,9 @@ export interface EditorTabsState {
 
 export const emptyEditorTabs: EditorTabsState = { tabs: [], activePath: null };
 
+/** L2: hard cap on open editor tabs (Monaco models + contents in memory). */
+export const MAX_EDITOR_TABS = 20;
+
 /** "/a//b/../c" style inputs collapse to a clean absolute path. */
 export function normalizeEditorPath(path: string): string {
   const parts: string[] = [];
@@ -61,10 +64,13 @@ export function activeTab(state: EditorTabsState): EditorTab | null {
 export function openTab(
   state: EditorTabsState,
   path: string,
-): { state: EditorTabsState; created: boolean } {
+): { state: EditorTabsState; created: boolean; capped: boolean } {
   const normalized = normalizeEditorPath(path);
   if (findTab(state, normalized)) {
-    return { state: { tabs: state.tabs, activePath: normalized }, created: false };
+    return { state: { tabs: state.tabs, activePath: normalized }, created: false, capped: false };
+  }
+  if (state.tabs.length >= MAX_EDITOR_TABS) {
+    return { state, created: false, capped: true };
   }
   const tab: EditorTab = {
     path: normalized,
@@ -72,7 +78,7 @@ export function openTab(
     dirty: false,
     error: null,
   };
-  return { state: { tabs: [...state.tabs, tab], activePath: normalized }, created: true };
+  return { state: { tabs: [...state.tabs, tab], activePath: normalized }, created: true, capped: false };
 }
 
 export function activateTab(state: EditorTabsState, path: string): EditorTabsState {
