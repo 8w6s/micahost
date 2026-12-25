@@ -23,13 +23,14 @@ const canDirectCheckout = Boolean(account && account.role !== 'admin');
 const walletBal = account?.balance ?? 0;
 
 const requestedType = Astro.url.searchParams.get('type') ?? '';
-const hostingPlans = catalog.filter((p) => p.kind === 'hosting' && p.panel_type !== 'game');
+const hostingPlans = catalog.filter((p) => p.kind === 'hosting' && p.panel_type !== 'game' && p.panel_type !== 'code');
+const codePlans = catalog.filter((p) => p.panel_type === 'code');
 const vpsPlans = vpsEnabled ? catalog.filter((p) => p.kind === 'vps') : [];
 const gamePlans = catalog.filter((p) => p.panel_type === 'game');
 
 const defaultType = hostingPlans.length ? 'hosting' : vpsPlans.length ? 'vps' : gamePlans.length ? 'game' : 'hosting';
-const planType: 'hosting' | 'vps' | 'game' = requestedType === 'hosting' || (vpsEnabled && requestedType === 'vps') || requestedType === 'game' ? requestedType : defaultType;
-const plansForType = planType === 'vps' ? vpsPlans : planType === 'game' ? gamePlans : hostingPlans;
+const planType: 'hosting' | 'vps' | 'game' | 'code' = requestedType === 'hosting' || (vpsEnabled && requestedType === 'vps') || requestedType === 'game' || requestedType === 'code' ? requestedType : defaultType;
+const plansForType = planType === 'vps' ? vpsPlans : planType === 'game' ? gamePlans : planType === 'code' ? codePlans : hostingPlans;
 
 const requestedPlanId = Astro.url.searchParams.get('plan') ?? '';
 const currentPlan: CatalogProduct | undefined = plansForType.find((p) => p.id === requestedPlanId) ?? plansForType[0];
@@ -112,6 +113,7 @@ const initialContinueHref = currentPlan
         <a class:list={['public-kind-tab', { active: planType === 'hosting' }]} href={`?type=hosting&term=${cycle}`}><Icon name="docker" /> {c.order.hostingCardTitle} ({hostingPlans.length})</a>
         {vpsEnabled && <a class:list={['public-kind-tab', { active: planType === 'vps' }]} href={`?type=vps&term=${cycle}`}><Icon name="cloud" /> Cloud VPS ({vpsPlans.length})</a>}
         <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> Game Server ({gamePlans.length})</a>
+        <a class:list={['public-kind-tab', { active: planType === 'code' }]} href={`?type=code&term=${cycle}`}><Icon name="mica-code" /> Code / Bot ({codePlans.length})</a>
       </nav>
 
       {plansForType.length && currentPlan ? (
@@ -140,7 +142,7 @@ const initialContinueHref = currentPlan
 
           <aside class="public-order-summary">
             <div class="public-summary-card">
-              <span class="summary-kicker">{planType === 'vps' ? 'Cloud VPS' : planType === 'game' ? 'Game Server' : c.order.hostingCardTitle}</span>
+              <span class="summary-kicker">{planType === 'vps' ? 'Cloud VPS' : planType === 'game' ? 'Game Server' : planType === 'code' ? 'Code / Bot Hosting' : c.order.hostingCardTitle}</span>
               <h2 data-pub-summary-name>{currentPlan.name}</h2>
 
               <div class="public-form-fields">
@@ -173,7 +175,7 @@ const initialContinueHref = currentPlan
                 <details class="public-power-box" open={Boolean(requestedOs || requestedCoupon)}>
                   <summary>{lang === 'en' ? 'Advanced options (OS / Coupon)' : 'Tùy chọn nâng cao (OS / Runtime, Mã giảm giá)'}</summary>
                   <div class="public-power-inner">
-                    {planType !== 'game' && (
+                    {planType !== 'game' && planType !== 'code' && (
                       <label>
                         <span>{planType === 'hosting' ? c.order.runtimeFieldLabel : c.order.osLabel}</span>
                         <select data-pub-os>

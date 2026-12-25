@@ -128,7 +128,7 @@ export function deleteAdminCoupon(codeInput: string) {
 export function evaluateCoupon(
   codeInput: string,
   subtotal: number,
-  panelType: 'web' | 'game' | 'vps'
+  panelType: 'web' | 'game' | 'vps' | 'code'
 ): { valid: true; code: string; discountAmount: number; finalAmount: number; description: string } | { valid: false; error: string } {
   const code = normalizeCouponCode(codeInput);
   if (!code) return { valid: false, error: 'Chưa nhập mã giảm giá.' };

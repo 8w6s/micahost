@@ -63,6 +63,15 @@ export {
   type OvhSubsidiary,
 };
 import { plans } from '../src/data/plans';
+import {
+  buildCodeContainerLimits,
+  codeEggById,
+  codeEnvForProvision,
+  codeTier,
+  eggAllowsInbound,
+  seedCodeCatalogDrafts,
+} from './code-hosting';
+export * from './code-hosting';
 
 export const demoProductId = 'micahost-demo-vps';
 export const walletTopupProductId = '__wallet_topup__';
@@ -91,12 +100,15 @@ export interface ProductProvisionConfig {
   ovhMarkupOverride?: number;
   ovhAutoSync?: boolean;
   ovhLastSyncAt?: number;
+  /* Code/tool line: egg + limit tier (server/code-hosting.ts). */
+  codeEggId?: string;
+  codeTier?: string;
 }
 
 export interface CatalogProduct {
   id: string;
   kind: 'hosting' | 'vps';
-  panel_type: 'web' | 'game' | 'vps';
+  panel_type: 'web' | 'game' | 'vps' | 'code';
   name: string;
   cpu: string;
   ram: string;
@@ -128,7 +140,7 @@ export interface ShopOrder {
   product_id: string;
   product_name: string;
   kind: 'hosting' | 'vps';
-  panel_type: 'web' | 'game' | 'vps' | 'wallet';
+  panel_type: 'web' | 'game' | 'vps' | 'code' | 'wallet';
   location: string;
   cpu: string;
   ram: string;
@@ -218,7 +230,7 @@ export interface ShopService {
   account_id: number;
   product_name: string;
   kind: 'hosting' | 'vps';
-  panel_type: 'web' | 'game' | 'vps';
+  panel_type: 'web' | 'game' | 'vps' | 'code';
   hosting_username?: string | null;
   location: string;
   cpu: string;
@@ -503,6 +515,8 @@ export function seedCatalog() {
     insert.run(id, plan.kind, panelType, plan.name, plan.cpu, plan.ram, plan.disk, plan.use, Date.now());
     markTemplate.run(id);
   }
+  /* Code/tool draft products (egg x tier, disabled until admin publishes). */
+  seedCodeCatalogDrafts(db);
   seeded = true;
 }
 
@@ -543,6 +557,11 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   const dockerImage = str(src.dockerImage, 240); if (dockerImage) out.dockerImage = dockerImage;
   const port = posInt(src.port); if (port && port <= 65535) out.port = port;
   const env = str(src.env, 1000); if (env) out.env = env;
+
+  const codeEggId = str(src.codeEggId, 64);
+  if (codeEggId && /^[a-z0-9-]{2,64}$/.test(codeEggId)) out.codeEggId = codeEggId;
+  const codeTierId = str(src.codeTier, 16);
+  if (codeTierId && ['mini', 'standard', 'pro'].includes(codeTierId)) out.codeTier = codeTierId;
 
   const ovhPlanCode = str(src.ovhPlanCode, 64); if (ovhPlanCode) out.ovhPlanCode = ovhPlanCode;
   const ovhSourcePrice = Number(src.ovhSourcePrice);
@@ -692,7 +711,7 @@ export function saveCatalogProduct(input: {
   const pteroAllocations = panelType === 'game' ? input.pteroAllocations ?? 0 : 0;
   const pteroBackups = panelType === 'game' ? input.pteroBackups ?? 0 : 0;
   const validQuota = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 100;
-  if (!['web', 'game', 'vps'].includes(panelType) || input.kind !== kind || name.length < 2 || name.length > 80 || cpu.length > 40 || ram.length > 40 || disk.length > 60 || useCase.length > 240 || !cpu || !ram || !disk || useCase.length < 4 || !Number.isSafeInteger(input.price) || input.price < 0 || input.price > 100_000_000 || !validQuota(pteroDatabases) || !validQuota(pteroAllocations) || !validQuota(pteroBackups)) {
+  if (!['web', 'game', 'vps', 'code'].includes(panelType) || input.kind !== kind || name.length < 2 || name.length > 80 || cpu.length > 40 || ram.length > 40 || disk.length > 60 || useCase.length > 240 || !cpu || !ram || !disk || useCase.length < 4 || !Number.isSafeInteger(input.price) || input.price < 0 || input.price > 100_000_000 || !validQuota(pteroDatabases) || !validQuota(pteroAllocations) || !validQuota(pteroBackups)) {
     throw new Error('invalid product');
   }
   const id = input.id || `${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48)}-${randomUUID().slice(0, 6)}`;
@@ -846,6 +865,9 @@ export function deleteCustomerSshKey(accountId: number, keyId: string) {
 }
 
 export function isCatalogProductOrderable(item: CatalogProduct) {
+  if (item.panel_type === 'code') {
+    return Boolean(item.provision_config?.codeEggId && (item.provision_config?.dockerImage || item.provision_config?.image));
+  }
   if (item.panel_type !== 'game') return true;
   /* Game server chạy trên Docker core: cần Docker image (dockerImage,
      hoặc image trong config cũ) mới cấp phát tự động được. */
@@ -940,7 +962,7 @@ export function getCustomerInvoiceStatus(invoiceId: string, accountId: number) {
     payment_status: string | null;
     service_id: string | null;
     service_status: string | null;
-    service_panel_type: 'web' | 'game' | 'vps' | null;
+    service_panel_type: 'web' | 'game' | 'vps' | 'code' | null;
   }, [string, number]>(`
     SELECT i.status, i.paid_at, p.status AS payment_status, s.id AS service_id, s.status AS service_status, s.panel_type AS service_panel_type
     FROM invoices i
@@ -1844,7 +1866,7 @@ export function getCustomerService(serviceId: string, accountId: number, isAdmin
 export function getGameServerService(serviceId: string, accountId: number, isAdmin = false) {
   if (!isValidServiceId(serviceId)) return null;
   return database().query<ShopService, [string, number, number, string]>(`SELECT s.* FROM services s JOIN orders o ON o.id = s.order_id
-    WHERE s.id = ? AND s.panel_type = 'game' AND (? = 1 OR s.account_id = ?) AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'`).get(serviceId, isAdmin ? 1 : 0, accountId, demoProductId) ?? null;
+    WHERE s.id = ? AND s.panel_type IN ('game', 'code') AND (? = 1 OR s.account_id = ?) AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'`).get(serviceId, isAdmin ? 1 : 0, accountId, demoProductId) ?? null;
 }
 
 export function listCustomerServiceEvents(serviceId: string, accountId: number) {
@@ -2922,7 +2944,7 @@ export function attachDockerProvisionedContainer(
     const service = db.query<{ status: string; kind: string; panel_type: string; order_id: string; product_name: string; activated_at: number | null }, [string]>(
       'SELECT status, kind, panel_type, order_id, product_name, activated_at FROM services WHERE id = ?'
     ).get(serviceId);
-    if (!service || (service.kind !== 'vps' && service.panel_type !== 'web' && service.panel_type !== 'game') || !['pending', 'provisioning', 'failed'].includes(service.status)) {
+    if (!service || (service.kind !== 'vps' && service.panel_type !== 'web' && service.panel_type !== 'game' && service.panel_type !== 'code') || !['pending', 'provisioning', 'failed'].includes(service.status)) {
       throw new Error('service unavailable');
     }
     const now = Date.now();
@@ -3015,7 +3037,7 @@ export async function autoProvisionService(
     account_id: number;
     product_name: string;
     kind: string;
-    panel_type: 'web' | 'game' | 'vps';
+    panel_type: 'web' | 'game' | 'vps' | 'code';
     location: string;
     cpu: string;
     ram: string;
@@ -3078,6 +3100,7 @@ export async function autoProvisionService(
     const useDockerFallback =
       row.panel_type === 'web' ||
       row.panel_type === 'game' ||
+      row.panel_type === 'code' ||
       (row.panel_type === 'vps' && !proxmoxConfigured(cfg.pveNode) && Boolean(dockerImage));
 
     if (row.panel_type === 'vps' && !useDockerFallback) {
@@ -3158,7 +3181,27 @@ export async function autoProvisionService(
     if (cfg.startup && !envList.some((entry) => entry.startsWith('STARTUP='))) {
       envList.push(`STARTUP=${cfg.startup}`);
     }
-    const exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
+    /* Code/tool line: hard limits from egg+tier, customer env/token from the
+       masked env store, and no published port for outbound-only eggs even if
+       an admin left a port in the product config. */
+    let codeHardening;
+    let exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
+    if (row.panel_type === 'code') {
+      const egg = codeEggById(cfg.codeEggId);
+      if (!egg) throw new Error('Gói code/tool chưa gắn egg hợp lệ trong cấu hình cấp phát.');
+      const limits = buildCodeContainerLimits(egg, codeTier(cfg.codeTier), cfg.port);
+      codeHardening = limits;
+      exposedPort = limits.publishPort ?? undefined;
+      const storedEnv = codeEnvForProvision(row.id);
+      for (const [key, value] of Object.entries(storedEnv)) {
+        const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
+        if (idx >= 0) envList[idx] = `${key}=${value}`;
+        else envList.push(`${key}=${value}`);
+      }
+      if (!eggAllowsInbound(egg) && !envList.some((e) => e.startsWith('MICA_OUTBOUND_ONLY='))) {
+        envList.push('MICA_OUTBOUND_ONLY=1');
+      }
+    }
     const created = await provisionDockerContainer(targetNode, {
       name: `mica-${row.id.slice(0, 12)}`,
       image: dockerImage,
@@ -3167,6 +3210,7 @@ export async function autoProvisionService(
       nanoCpus: cores * 1_000_000_000,
       port: exposedPort,
       env: envList,
+      hardening: codeHardening,
     });
     const publicHost = (targetNode.nat_public_host || '').trim() || created.ipAddress || '';
     attachDockerProvisionedContainer(row.id, actorId, {

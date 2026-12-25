@@ -116,8 +116,8 @@ const allAccessibleServices = preview
 // An already-active game service with no Docker container was linked only
 // to the legacy core; it lands here too so it can show an unsupported state
 // instead of crashing or proxying to the removed core.
-const isLegacyCore = !preview && service.panel_type === 'game' && ['active', 'suspended'].includes(service.status) && !(service.docker_container_id && service.infra_node_id);
-const isGame = service.panel_type === 'game' || isLegacyCore
+const isLegacyCore = !preview && (service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status) && !(service.docker_container_id && service.infra_node_id);
+const isGame = service.panel_type === 'game' || service.panel_type === 'code' || isLegacyCore
   || (service.panel_type === 'web' && !(service.docker_container_id && service.infra_node_id));
 const requestedTab = Astro.url.searchParams.get('tab') ?? 'overview';
 const tfParam = Astro.url.searchParams.get('timeframe');

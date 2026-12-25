@@ -9,10 +9,10 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).planCard;
 const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
 ---
-<article class="plan-card" data-kind={plan.panel_type === 'game' ? 'game' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.kind) !== defaultKind}>
+<article class="plan-card" data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
   <div class="plan-card-head">
-    <span class="plan-category">{plan.panel_type === 'game' ? t.gameServer : plan.kind === 'hosting' ? t.hosting : t.vps}</span>
-    <span class="plan-icon-box" aria-hidden="true"><Icon name={plan.panel_type === 'game' ? 'gamepad' : plan.kind === 'hosting' ? 'docker' : 'cloud'} class="plan-icon" size={18} /></span>
+    <span class="plan-category">{plan.panel_type === 'game' ? t.gameServer : plan.panel_type === 'code' ? 'Code / Bot' : plan.kind === 'hosting' ? t.hosting : t.vps}</span>
+    <span class="plan-icon-box" aria-hidden="true"><Icon name={plan.panel_type === 'game' ? 'gamepad' : plan.panel_type === 'code' ? 'mica-code' : plan.kind === 'hosting' ? 'docker' : 'cloud'} class="plan-icon" size={18} /></span>
   </div>
   <h3>{plan.name}</h3>
   <p class="plan-description">{localizeCatalogUseCase(plan.use_case, lang)}</p>
@@ -32,7 +32,7 @@ const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amoun
     </>}
   </dl>
   <div class="plan-footer">
-    {orderable ? <a class="plan-detail plan-detail-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.kind}&plan=${plan.id}`} aria-label={`${t.orderAriaPrefix} ${plan.name}`}>
+    {orderable ? <a class="plan-detail plan-detail-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind}&plan=${plan.id}`} aria-label={`${t.orderAriaPrefix} ${plan.name}`}>
       {t.orderNow} <Icon name="arrow-right" />
     </a> : <><span class="plan-detail plan-unavailable" aria-disabled="true">{t.ordersPaused}</span><small class="plan-order-note">{t.ordersPausedNote}</small></>}
   </div>

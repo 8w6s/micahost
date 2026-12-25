@@ -4,27 +4,111 @@
   "name": "Bun Bot",
   "author": "Micahost",
   "description": "Bot Discord/Telegram chạy bằng Bun, khởi động nhanh, RAM nhẹ.",
-  "dockerImages": { "Bun 1": "oven/bun:1" },
+  "dockerImages": {
+    "Bun 1": "oven/bun:1"
+  },
   "startup": "bun run {{MAIN_FILE}}",
   "stopCommand": "^C",
   "configFiles": {},
-  "installScript": "#!/bin/sh\ncd /mnt/server\nbun install || true",
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f package.json ]; then\n  timeout 300 bun install --production || timeout 300 bun install\nfi\ndu -sh . || true",
   "installContainer": "oven/bun:1",
   "installEntrypoint": "bash",
   "variables": [
-    { "name": "Main File", "description": "File chạy chính", "envVariable": "MAIN_FILE", "defaultValue": "index.ts", "userViewable": true, "userEditable": true, "rules": "required|string|max:64" }
+    {
+      "name": "Main File",
+      "description": "File chạy chính",
+      "envVariable": "MAIN_FILE",
+      "defaultValue": "index.ts",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Bot Token",
+      "description": "Token bot Discord/Telegram (bí mật — hiển thị dạng ••••)",
+      "envVariable": "BOT_TOKEN",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:512|secret"
+    }
   ],
   "fileDenylist": [],
   "mica": {
-    "category": "bot", "icon": "console-command", "color": "#facc15",
-    "tags": ["discord", "telegram", "bun", "bot"],
-    "runtime": { "engine": "bun", "versions": ["1"] },
-    "resourcePresets": [{ "name": "Bot nhẹ", "cpu": 50, "ramMb": 512, "diskMb": 2048 }],
-    "ports": [{ "name": "Webhook", "protocol": "tcp", "primary": true }],
-    "health": { "type": "console", "donePatterns": ["ready", "Ready", "logged in"], "timeoutSeconds": 120 },
-    "console": { "commandPrefix": "", "colorRules": [] },
-    "files": { "templates": {}, "backupPaths": [".env"] },
-    "features": { "plugins": false, "mods": false, "modpacks": false, "databases": true, "schedules": true },
-    "update": { "channel": "manual", "source": "" }
+    "category": "bot",
+    "icon": "console-command",
+    "color": "#facc15",
+    "tags": [
+      "discord",
+      "telegram",
+      "bun",
+      "bot",
+      "outbound-only",
+      "code-hosting",
+      "limited"
+    ],
+    "runtime": {
+      "engine": "bun",
+      "versions": [
+        "1"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Mini",
+        "cpu": 25,
+        "ramMb": 256,
+        "diskMb": 1024
+      },
+      {
+        "name": "Standard",
+        "cpu": 50,
+        "ramMb": 512,
+        "diskMb": 2048
+      },
+      {
+        "name": "Pro",
+        "cpu": 100,
+        "ramMb": 1024,
+        "diskMb": 5120
+      }
+    ],
+    "ports": [
+      {
+        "name": "Webhook",
+        "protocol": "tcp",
+        "primary": true
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "ready",
+        "Ready",
+        "logged in"
+      ],
+      "timeoutSeconds": 120
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": []
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "data"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": true,
+      "schedules": true
+    },
+    "update": {
+      "channel": "manual",
+      "source": ""
+    }
   }
 }

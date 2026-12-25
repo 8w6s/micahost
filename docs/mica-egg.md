@@ -27,6 +27,11 @@ startup, biến, script cài đặt) — tương thích hai chiều với egg Pt
 ## Egg mẫu
 - `eggs/minecraft-paper.mica.json` — PaperMC, plugin, 3 cổng, preset SMP.
 - `eggs/bun-bot.mica.json` — bot Discord/Telegram bằng Bun.
+- Dòng code/tool (bot Discord/Telegram Node/Bun/Python, worker/app, cron):
+  `eggs/discord-bot-*.mica.json`, `telegram-bot-*.mica.json`,
+  `node-worker`/`bun-worker`/`python-worker`, `cron-runner` — tier giới hạn
+  Mini/Standard/Pro qua resource preset, tag `outbound-only`/`inbound-port`,
+  rule `secret` cho token. Chi tiết: `docs/code-hosting.md`.
 
 ## Lộ trình
 1. Admin import/export egg JSON, gắn egg vào gói dịch vụ.

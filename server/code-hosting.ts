@@ -1,0 +1,518 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { database } from './accounts';
+import { validateMicaEgg, type MicaEgg, type MicaEggVariable } from './mica-egg';
+import { blockPriceVnd, deriveHourlyPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
+
+/**
+ * Code/tool hosting line ("chạy thuê code/tool có giới hạn").
+ *
+ * Same Mica Egg format as game hosting (eggs/*.mica.json, mica.* extensions,
+ * PTDL_v2 round-trip) — limit tiers are expressed through the egg resource
+ * presets (Mini/Standard/Pro) plus feature/tag flags:
+ *   - tag `outbound-only`  -> bot/cron: no listening port is published.
+ *   - tag `inbound-port`   -> app/worker: exactly one named HTTP port.
+ *   - variable rule `secret` -> token fields, masked everywhere in the UI.
+ *
+ * Hard limits are generated here as a Docker HostConfig fragment and applied
+ * by the Docker core (server/docker.ts provisionDockerContainer `hardening`)
+ * and by Mica Agent (agent/agent.ts `limits`). Egress rate/quota and
+ * sustained-CPU (mining) detection are policy + evaluation hooks here; the
+ * byte/CPU shaping itself needs the node agent (tc/nft + stats sampling),
+ * see docs/code-hosting.md.
+ */
+
+export type CodeTierId = 'mini' | 'standard' | 'pro';
+
+export interface CodeTier {
+  id: CodeTierId;
+  name: string;
+  /** Percent of one core (Pterodactyl convention, matches egg presets). */
+  cpuPercent: number;
+  ramMb: number;
+  diskMb: number;
+  pidsLimit: number;
+  nofileSoft: number;
+  egressMbps: number;
+  egressQuotaGbPerMonth: number;
+  /** Draft monthly price (VND); admin publishes by enabling the product. */
+  monthlyPriceVnd: number;
+  restartMaxRetry: number;
+  tmpfsMb: number;
+  blurb: string;
+}
+
+export const CODE_TIERS: CodeTier[] = [
+  {
+    id: 'mini', name: 'Mini', cpuPercent: 25, ramMb: 256, diskMb: 1024,
+    pidsLimit: 64, nofileSoft: 512, egressMbps: 5, egressQuotaGbPerMonth: 50,
+    monthlyPriceVnd: 19_000, restartMaxRetry: 5, tmpfsMb: 64,
+    blurb: 'Bot nhỏ, tool chạy theo lịch, ít người dùng.',
+  },
+  {
+    id: 'standard', name: 'Standard', cpuPercent: 50, ramMb: 512, diskMb: 2048,
+    pidsLimit: 128, nofileSoft: 1024, egressMbps: 10, egressQuotaGbPerMonth: 100,
+    monthlyPriceVnd: 39_000, restartMaxRetry: 5, tmpfsMb: 128,
+    blurb: 'Bot cộng đồng, API/webhook nhỏ, worker nền.',
+  },
+  {
+    id: 'pro', name: 'Pro', cpuPercent: 100, ramMb: 1024, diskMb: 5120,
+    pidsLimit: 256, nofileSoft: 2048, egressMbps: 25, egressQuotaGbPerMonth: 300,
+    monthlyPriceVnd: 79_000, restartMaxRetry: 10, tmpfsMb: 256,
+    blurb: 'Bot lớn, nhiều guild/server, app cần CPU thật.',
+  },
+];
+
+/* Mirrors server/env-store.ts blocked keys (code-exec / loader hijack).
+ * Duplicated on purpose: importing env-store here would pin its .env path
+ * at shop import time and break env-store's own tests. Keep in sync. */
+const BLOCKED_ENV_KEYS = new Set([
+  'NODE_OPTIONS', 'NODE_PATH', 'PATH', 'HOME', 'SHELL', 'IFS', 'ENV', 'BASH_ENV',
+  'MICAHOST_UPDATE_PUBLIC_KEY',
+]);
+export function isBlockedCodeEnvKey(rawKey: string): boolean {
+  const key = rawKey.trim().toUpperCase();
+  return BLOCKED_ENV_KEYS.has(key) || ['LD_', 'DYLD_', 'BUN_CONFIG_'].some((p) => key.startsWith(p));
+}
+
+export function codeTier(id: string | null | undefined): CodeTier {
+  return CODE_TIERS.find((t) => t.id === id) ?? CODE_TIERS[1];
+}
+
+/* ------------------------------------------------------------------ */
+/* Egg registry                                                        */
+/* ------------------------------------------------------------------ */
+
+export const CODE_EGG_IDS = [
+  'discord-bot-node', 'discord-bot-bun', 'discord-bot-python',
+  'telegram-bot-python', 'telegram-bot-node', 'bun-bot',
+  'node-worker', 'bun-worker', 'python-worker', 'cron-runner',
+] as const;
+
+let eggCache: MicaEgg[] | null = null;
+
+export function loadCodeEggs(eggsDir = resolve(process.cwd(), 'eggs')): MicaEgg[] {
+  if (eggCache && eggsDir === resolve(process.cwd(), 'eggs')) return eggCache;
+  const eggs: MicaEgg[] = [];
+  if (existsSync(eggsDir)) {
+    for (const file of readdirSync(eggsDir).filter((f) => f.endsWith('.mica.json')).sort()) {
+      try {
+        const egg = JSON.parse(readFileSync(resolve(eggsDir, file), 'utf8')) as MicaEgg;
+        if ((CODE_EGG_IDS as readonly string[]).includes(egg.id)) eggs.push(egg);
+      } catch { /* a broken egg file must not take the storefront down */ }
+    }
+  }
+  eggs.sort((a, b) => CODE_EGG_IDS.indexOf(a.id as typeof CODE_EGG_IDS[number])
+    - CODE_EGG_IDS.indexOf(b.id as typeof CODE_EGG_IDS[number]));
+  if (eggsDir === resolve(process.cwd(), 'eggs')) eggCache = eggs;
+  return eggs;
+}
+
+export function codeEggById(id: string | null | undefined): MicaEgg | null {
+  if (!id) return null;
+  return loadCodeEggs().find((e) => e.id === id) ?? null;
+}
+
+export function isCodeEgg(egg: MicaEgg): boolean {
+  return egg.mica.tags.includes('code-hosting');
+}
+
+/** App/worker eggs publish exactly one named port; bots/cron are outbound-only. */
+export function eggAllowsInbound(egg: MicaEgg): boolean {
+  return egg.mica.tags.includes('inbound-port') && !egg.mica.tags.includes('outbound-only');
+}
+
+export function isSecretVariable(v: Pick<MicaEggVariable, 'envVariable' | 'rules'>): boolean {
+  return v.rules.split('|').map((r) => r.trim()).includes('secret')
+    || /(TOKEN|SECRET|PASSWORD|API_KEY)$/.test(v.envVariable);
+}
+
+/** Fixed-length mask: never leaks the secret's length (same as env-store). */
+export const maskSecretValue = (value: string) => (value ? '••••••••' : '');
+
+/** Extra validation on top of validateMicaEgg for the code/tool line. */
+export function validateCodeEgg(egg: MicaEgg): string[] {
+  const errors = validateMicaEgg(egg);
+  if (!isCodeEgg(egg)) errors.push('code egg must carry the code-hosting tag');
+  const inbound = egg.mica.tags.includes('inbound-port');
+  const outbound = egg.mica.tags.includes('outbound-only');
+  if (inbound === outbound) errors.push('code egg must be exactly one of inbound-port / outbound-only');
+  if (inbound && egg.mica.ports.length !== 1) errors.push('inbound code egg must declare exactly one named port');
+  for (const tier of CODE_TIERS) {
+    const preset = egg.mica.resourcePresets.find((p) => p.name === tier.name);
+    if (!preset) { errors.push(`missing ${tier.name} resource preset`); continue; }
+    if (preset.cpu !== tier.cpuPercent || preset.ramMb !== tier.ramMb || preset.diskMb !== tier.diskMb) {
+      errors.push(`preset ${tier.name} must match tier limits (${tier.cpuPercent}% CPU/${tier.ramMb}MB/${tier.diskMb}MB)`);
+    }
+  }
+  for (const v of egg.variables) {
+    if (/(TOKEN|SECRET|PASSWORD|API_KEY)$/.test(v.envVariable) && !v.rules.split('|').map((r) => r.trim()).includes('secret')) {
+      errors.push(`variable ${v.envVariable}: token/secret fields must carry the secret rule`);
+    }
+    if (isSecretVariable(v) && v.defaultValue) {
+      errors.push(`variable ${v.envVariable}: secret variables must not ship a default value`);
+    }
+    if (isBlockedCodeEnvKey(v.envVariable)) errors.push(`variable ${v.envVariable}: blocked env key`);
+  }
+  if (egg.mica.files.backupPaths.some((p) => /(^|\/)\.env($|\/)/.test(p))) {
+    errors.push('backupPaths must not include .env (secrets stay out of backups)');
+  }
+  if (!egg.installScript.includes('timeout')) {
+    errors.push('install script must time-box package installation');
+  }
+  return errors;
+}
+
+/** Public/storefront view: secret defaults stripped, install script hidden. */
+export function publicCodeEgg(egg: MicaEgg) {
+  return {
+    id: egg.id,
+    name: egg.name,
+    description: egg.description,
+    category: egg.mica.category,
+    icon: egg.mica.icon,
+    color: egg.mica.color,
+    tags: egg.mica.tags,
+    runtime: egg.mica.runtime,
+    inbound: eggAllowsInbound(egg),
+    ports: egg.mica.ports,
+    health: egg.mica.health,
+    features: egg.mica.features,
+    variables: egg.variables.map((v) => ({
+      name: v.name,
+      description: v.description,
+      envVariable: v.envVariable,
+      defaultValue: isSecretVariable(v) ? '' : v.defaultValue,
+      secret: isSecretVariable(v),
+      required: v.rules.split('|').includes('required'),
+    })),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Hard limits -> Docker HostConfig fragment                           */
+/* ------------------------------------------------------------------ */
+
+export interface CodeContainerLimits {
+  user: string;
+  readonlyRootfs: boolean;
+  tmpfs: Record<string, string>;
+  pidsLimit: number;
+  capDrop: string[];
+  capAdd: string[];
+  securityOpt: string[];
+  privileged: false;
+  restartPolicy: { Name: 'on-failure'; MaximumRetryCount: number };
+  ulimits: Array<{ Name: string; Soft: number; Hard: number }>;
+  labels: Record<string, string>;
+  /** Port to publish, or null for outbound-only (bot/cron). */
+  publishPort: number | null;
+  egress: { rateMbps: number; quotaGbPerMonth: number };
+}
+
+/** Non-root uid/gid inside every code container. The workspace bind mount
+ *  must be owned by this uid on the node (agent chowns the server dir). */
+export const CODE_CONTAINER_USER = '10001:10001';
+
+export function buildCodeContainerLimits(egg: MicaEgg, tier: CodeTier, appPort?: number): CodeContainerLimits {
+  const inbound = eggAllowsInbound(egg);
+  const declaredPort = Number(egg.variables.find((v) => v.envVariable === 'PORT')?.defaultValue) || 3000;
+  return {
+    user: CODE_CONTAINER_USER,
+    readonlyRootfs: true,
+    tmpfs: { '/tmp': `rw,noexec,nosuid,size=${tier.tmpfsMb}m` },
+    pidsLimit: tier.pidsLimit,
+    capDrop: ['ALL'],
+    // No CHOWN/SETUID/NET_BIND_SERVICE: process already runs as 10001 and
+    // the only published port is >1024, so zero added capabilities.
+    capAdd: [],
+    securityOpt: ['no-new-privileges:true'],
+    privileged: false,
+    // Crash-loop guard at the daemon level; panel backoff below adds the
+    // human-facing hold/notify policy on top.
+    restartPolicy: { Name: 'on-failure', MaximumRetryCount: tier.restartMaxRetry },
+    ulimits: [
+      { Name: 'nofile', Soft: tier.nofileSoft, Hard: tier.nofileSoft * 2 },
+      { Name: 'nproc', Soft: tier.pidsLimit, Hard: tier.pidsLimit },
+    ],
+    labels: {
+      'mica.line': 'code',
+      'mica.egg': egg.id,
+      'mica.tier': tier.id,
+      'mica.egress-mbps': String(tier.egressMbps),
+      'mica.egress-quota-gb': String(tier.egressQuotaGbPerMonth),
+      'mica.inbound': inbound ? 'named-port' : 'none',
+    },
+    publishPort: inbound ? (appPort && appPort > 1024 && appPort <= 65535 ? appPort : declaredPort) : null,
+    egress: { rateMbps: tier.egressMbps, quotaGbPerMonth: tier.egressQuotaGbPerMonth },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Egress quota + sustained-CPU (mining) evaluation hooks              */
+/* ------------------------------------------------------------------ */
+
+export type EgressVerdict = 'ok' | 'warn' | 'exceeded';
+
+export function evaluateEgressUsage(input: {
+  txBytesThisPeriod: number;
+  tier: CodeTier;
+}): { verdict: EgressVerdict; usedGb: number; quotaGb: number; percent: number; action: string } {
+  const quotaBytes = input.tier.egressQuotaGbPerMonth * 1024 ** 3;
+  const percent = quotaBytes > 0 ? (input.txBytesThisPeriod / quotaBytes) * 100 : 0;
+  const verdict: EgressVerdict = percent >= 100 ? 'exceeded' : percent >= 80 ? 'warn' : 'ok';
+  return {
+    verdict,
+    usedGb: Math.round((input.txBytesThisPeriod / 1024 ** 3) * 100) / 100,
+    quotaGb: input.tier.egressQuotaGbPerMonth,
+    percent: Math.round(percent * 10) / 10,
+    action: verdict === 'exceeded'
+      ? 'Bóp băng thông egress xuống 1 Mbps tới kỳ sau + tạo báo cáo abuse (resource_abuse) để admin xem xét'
+      : verdict === 'warn'
+        ? 'Gửi cảnh báo cho khách: đã dùng trên 80% quota egress tháng'
+        : 'Không cần xử lý',
+  };
+}
+
+export interface CpuSample { at: number; cpuPercentOfCap: number }
+
+/**
+ * Mining / sustained-abuse detector: a bot or tool has no legitimate reason
+ * to pin ~100% of its CPU cap continuously. Flags when the average over a
+ * >=30-minute window stays >=90% of cap with no quiet sample. This is a
+ * review hook (abuse report category `mining`), not an auto-ban: a busy
+ * legitimate worker can trip it and an admin decides.
+ */
+export function evaluateSustainedCpu(samples: CpuSample[]): {
+  flagged: boolean; avgPercentOfCap: number; windowMinutes: number; reason: string;
+} {
+  if (samples.length < 2) return { flagged: false, avgPercentOfCap: 0, windowMinutes: 0, reason: 'Chưa đủ mẫu CPU' };
+  const sorted = [...samples].sort((a, b) => a.at - b.at);
+  const windowMinutes = (sorted[sorted.length - 1].at - sorted[0].at) / 60_000;
+  const avg = sorted.reduce((sum, s) => sum + s.cpuPercentOfCap, 0) / sorted.length;
+  const quiet = sorted.some((s) => s.cpuPercentOfCap < 50);
+  const flagged = windowMinutes >= 30 && avg >= 90 && !quiet;
+  return {
+    flagged,
+    avgPercentOfCap: Math.round(avg * 10) / 10,
+    windowMinutes: Math.round(windowMinutes),
+    reason: flagged
+      ? `CPU trung bình ${Math.round(avg)}% của trần gói trong ${Math.round(windowMinutes)} phút liên tục — nghi đào coin / lạm dụng tài nguyên, cần admin xem xét`
+      : 'CPU trong ngưỡng bình thường của bot/tool',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Crash-loop backoff                                                  */
+/* ------------------------------------------------------------------ */
+
+/** Delay before restart attempt N (1-based): 5s doubling, capped at 5 min. */
+export function crashLoopBackoffMs(consecutiveCrashes: number): number {
+  if (consecutiveCrashes <= 0) return 0;
+  return Math.min(5_000 * 2 ** (consecutiveCrashes - 1), 300_000);
+}
+
+export function evaluateCrashLoop(crashTimestamps: number[], now = Date.now()): {
+  crashesInWindow: number; hold: boolean; nextRestartDelayMs: number; action: string;
+} {
+  const windowMs = 10 * 60_000;
+  const recent = crashTimestamps.filter((t) => now - t <= windowMs).sort((a, b) => a - b);
+  const hold = recent.length >= 5;
+  return {
+    crashesInWindow: recent.length,
+    hold,
+    nextRestartDelayMs: hold ? 0 : crashLoopBackoffMs(recent.length),
+    action: hold
+      ? 'Giữ container ở trạng thái dừng (crash-loop), thông báo cho khách kiểm tra log/token rồi bấm khởi động lại thủ công'
+      : 'Tự khởi động lại sau thời gian chờ backoff',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Anti-abuse rules / ToS copy (Vietnamese, shown in UI)               */
+/* ------------------------------------------------------------------ */
+
+export const CODE_TOS_RULES_VI: Array<{ title: string; body: string }> = [
+  { title: 'Không đào coin', body: 'Cấm mọi hình thức đào tiền mã hóa (crypto mining), kể cả chạy nền. CPU bị ghim liên tục ở trần gói sẽ bị hệ thống gắn cờ và admin xem xét tạm ngưng.' },
+  { title: 'Không spam / DDoS / quét mạng', body: 'Cấm gửi spam, tấn công từ chối dịch vụ, quét cổng (port scanning), dò mật khẩu (credential stuffing/brute-force) và mọi lưu lượng gây hại cho bên thứ ba. Egress bị giới hạn tốc độ và quota tháng theo gói.' },
+  { title: 'Chỉ một tiến trình chính', body: 'Mỗi dịch vụ chạy một cây tiến trình duy nhất trong giới hạn CPU/RAM/disk/pids của gói. Không root, không privileged, rootfs chỉ đọc (ghi vào thư mục dịch vụ và /tmp).' },
+  { title: 'Cổng mạng', body: 'Bot và tool theo lịch chỉ kết nối ra ngoài (outbound), không mở cổng vào. Gói app/worker mở đúng một cổng HTTP có tên được cấp.' },
+  { title: 'Token là của bạn', body: 'Token bot/API key được che (••••) trong panel, không ghi vào log/backup. Micahost không bao giờ hỏi token qua chat/email; nếu lộ token hãy thu hồi ở Discord/Telegram ngay.' },
+  { title: 'Xử lý vi phạm', body: 'Báo cáo abuse được admin xử lý theo mức độ: cảnh báo, bóp băng thông, tạm ngưng dịch vụ. Vi phạm nặng (DDoS, spam, đào coin) có thể bị tạm ngưng ngay không hoàn tiền phần còn lại.' },
+];
+
+/* ------------------------------------------------------------------ */
+/* Billing hooks: monthly + auto-sleep / pay-by-use                    */
+/* ------------------------------------------------------------------ */
+
+export function codeBillingOptions(tier: CodeTier) {
+  const hourly = deriveHourlyPriceVnd(tier.monthlyPriceVnd);
+  return {
+    monthlyPriceVnd: tier.monthlyPriceVnd,
+    hourlyPriceVnd: hourly,
+    sleepBlockMinutes: 15,
+    sleepBlockPriceVnd: blockPriceVnd(hourly),
+    note: 'Thuê tháng qua hóa đơn/ví như gói thường, hoặc bật auto-sleep để trả theo block 15 phút thức (trừ ví, cùng ledger với game server).',
+  };
+}
+
+/**
+ * Idle definition for bots/tools (auto-sleep compatibility): no gateway
+ * event recently AND negligible network delta. Cron tools are idle between
+ * runs by definition — the scheduler wake path must start them before the
+ * next cron minute (documented in docs/code-hosting.md).
+ */
+export function isCodeIdle(input: {
+  lastEventAt: number | null;
+  netDeltaBytes: number;
+  idleMinutes: number;
+  now?: number;
+}): boolean {
+  const now = input.now ?? Date.now();
+  const eventIdle = input.lastEventAt === null || now - input.lastEventAt >= input.idleMinutes * 60_000;
+  return eventIdle && input.netDeltaBytes < SLEEP_NET_ACTIVITY_BYTES;
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-service env/token store with authz + masking                    */
+/* ------------------------------------------------------------------ */
+
+export interface CodeEnvEntry {
+  key: string;
+  secret: boolean;
+  /** Masked for secrets, plain value otherwise. Raw secret never leaves. */
+  displayValue: string;
+  hasValue: boolean;
+  updatedAt: number;
+}
+
+export function ensureCodeEnvSchema(db = database()) {
+  db.run(`CREATE TABLE IF NOT EXISTS service_code_env (
+    service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    is_secret INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (service_id, key)
+  )`);
+}
+
+function assertServiceAccess(serviceId: string, accountId: number, isAdmin: boolean) {
+  const svc = database().query<{ id: string; account_id: number; panel_type: string }, [string]>(
+    'SELECT id, account_id, panel_type FROM services WHERE id = ?',
+  ).get(serviceId);
+  if (!svc) throw new Error('Không tìm thấy dịch vụ.');
+  if (!isAdmin && svc.account_id !== accountId) throw new Error('Bạn không có quyền với dịch vụ này.');
+  if (svc.panel_type !== 'code') throw new Error('Dịch vụ này không phải gói code/tool.');
+  return svc;
+}
+
+export function listCodeEnv(serviceId: string, accountId: number, isAdmin = false): CodeEnvEntry[] {
+  ensureCodeEnvSchema();
+  assertServiceAccess(serviceId, accountId, isAdmin);
+  const rows = database().query<{ key: string; value: string; is_secret: number; updated_at: number }, [string]>(
+    'SELECT key, value, is_secret, updated_at FROM service_code_env WHERE service_id = ? ORDER BY key',
+  ).all(serviceId);
+  return rows.map((r) => ({
+    key: r.key,
+    secret: r.is_secret === 1,
+    displayValue: r.is_secret === 1 ? maskSecretValue(r.value) : r.value,
+    hasValue: r.value.length > 0,
+    updatedAt: r.updated_at,
+  }));
+}
+
+export function setCodeEnv(input: {
+  serviceId: string; accountId: number; isAdmin?: boolean;
+  egg: MicaEgg; key: string; value: string;
+}): CodeEnvEntry[] {
+  ensureCodeEnvSchema();
+  assertServiceAccess(input.serviceId, input.accountId, input.isAdmin ?? false);
+  const key = input.key.trim().toUpperCase();
+  const variable = input.egg.variables.find((v) => v.envVariable === key);
+  if (!variable) throw new Error(`Biến ${key} không thuộc egg ${input.egg.name}.`);
+  if (isBlockedCodeEnvKey(key) || !variable.userEditable) throw new Error(`Biến ${key} không được sửa.`);
+  const value = input.value;
+  if (value.length > 4096 || /[\0\r\n]/.test(value)) throw new Error('Giá trị tối đa 4096 ký tự, không chứa xuống dòng.');
+  const max = variable.rules.split('|').find((r) => r.startsWith('max:'));
+  if (max && value.length > Number(max.slice(4))) throw new Error(`Biến ${key} vượt quá ${max.slice(4)} ký tự.`);
+  if (variable.rules.split('|').includes('required') && !value) throw new Error(`Biến ${key} là bắt buộc.`);
+  const secret = isSecretVariable(variable);
+  database().query(`INSERT INTO service_code_env (service_id, key, value, is_secret, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(service_id, key) DO UPDATE SET value = excluded.value, is_secret = excluded.is_secret, updated_at = excluded.updated_at`)
+    .run(input.serviceId, key, value, secret ? 1 : 0, Date.now());
+  return listCodeEnv(input.serviceId, input.accountId, input.isAdmin ?? false);
+}
+
+export function deleteCodeEnv(serviceId: string, accountId: number, key: string, isAdmin = false): CodeEnvEntry[] {
+  ensureCodeEnvSchema();
+  assertServiceAccess(serviceId, accountId, isAdmin);
+  database().query('DELETE FROM service_code_env WHERE service_id = ? AND key = ?')
+    .run(serviceId, key.trim().toUpperCase());
+  return listCodeEnv(serviceId, accountId, isAdmin);
+}
+
+/** Raw env for provisioning only (server-side, never serialized to UI). */
+export function codeEnvForProvision(serviceId: string): Record<string, string> {
+  ensureCodeEnvSchema();
+  const rows = database().query<{ key: string; value: string }, [string]>(
+    'SELECT key, value FROM service_code_env WHERE service_id = ?',
+  ).all(serviceId);
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+}
+
+/* ------------------------------------------------------------------ */
+/* Draft catalog products (one per egg x tier, disabled until admin)   */
+/* ------------------------------------------------------------------ */
+
+export function codeDraftProducts() {
+  return loadCodeEggs().flatMap((egg) => CODE_TIERS.map((tier) => {
+    const limits = buildCodeContainerLimits(egg, tier);
+    const image = Object.values(egg.dockerImages)[0];
+    return {
+      id: `code-${egg.id}-${tier.id}`,
+      name: `${egg.name} · ${tier.name}`,
+      cpu: `${tier.cpuPercent / 100} vCPU`,
+      ram: tier.ramMb >= 1024 ? `${tier.ramMb / 1024} GB` : `${tier.ramMb} MB`,
+      disk: tier.diskMb >= 1024 ? `${tier.diskMb / 1024} GB` : `${tier.diskMb} MB`,
+      useCase: `${egg.description} Egress ${tier.egressMbps} Mbps, quota ${tier.egressQuotaGbPerMonth} GB/tháng.`,
+      monthlyPriceVnd: tier.monthlyPriceVnd,
+      provisionConfig: {
+        dockerImage: image,
+        startup: egg.startup,
+        codeEggId: egg.id,
+        codeTier: tier.id,
+        ...(limits.publishPort ? { port: limits.publishPort } : {}),
+      },
+    };
+  }));
+}
+
+/** Insert draft code products (enabled=0, template) if missing. Never
+ *  overwrites an admin-edited/published product. */
+export function seedCodeCatalogDrafts(db = database()) {
+  const insert = db.query(`INSERT OR IGNORE INTO catalog_products
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES (?, 'hosting', 'code', ?, ?, ?, ?, ?, ?, '[]', 0, 1, ?, ?)`);
+  for (const p of codeDraftProducts()) {
+    insert.run(p.id, p.name, p.cpu, p.ram, p.disk, p.useCase, p.monthlyPriceVnd,
+      JSON.stringify(p.provisionConfig), Date.now());
+  }
+}
+
+/** Egg attached to a code service via its product's provision config. */
+export function eggForCodeService(serviceId: string): MicaEgg | null {
+  const row = database().query<{ provision_config: string | null }, [string]>(`
+    SELECT cp.provision_config FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE s.id = ?`).get(serviceId);
+  if (!row?.provision_config) return null;
+  try {
+    const cfg = JSON.parse(row.provision_config) as { codeEggId?: string };
+    return codeEggById(cfg.codeEggId);
+  } catch {
+    return null;
+  }
+}

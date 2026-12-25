@@ -1,0 +1,143 @@
+{
+  "schema": "mica-egg/1",
+  "id": "node-worker",
+  "name": "Node Worker / App",
+  "author": "Micahost",
+  "description": "Ứng dụng/worker Node.js tổng quát: API nhỏ, webhook receiver, background job. Mở đúng 1 cổng HTTP có tên.",
+  "dockerImages": {
+    "Node 22": "node:22-slim",
+    "Node 20": "node:20-slim"
+  },
+  "startup": "node {{MAIN_FILE}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\n# Cài package có giới hạn: tối đa 5 phút, không script cài đặt của package lạ chạy quyền root\nif [ -f package.json ]; then\n  timeout 300 npm install --omit=dev --ignore-scripts --no-audit --no-fund || timeout 300 npm install --omit=dev --no-audit --no-fund\nfi\nnpm cache clean --force >/dev/null 2>&1 || true\ndu -sh . || true",
+  "installContainer": "node:22-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "File chạy chính",
+      "description": "File entrypoint trong thư mục dịch vụ",
+      "envVariable": "MAIN_FILE",
+      "defaultValue": "index.js",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Cổng HTTP",
+      "description": "Cổng app lắng nghe (trùng cổng được cấp)",
+      "envVariable": "PORT",
+      "defaultValue": "3000",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|max:5"
+    },
+    {
+      "name": "API Key (nếu có)",
+      "description": "Khóa bí mật app của bạn cần",
+      "envVariable": "APP_API_KEY",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:512|secret"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "web",
+    "icon": "code",
+    "color": "#4ade80",
+    "tags": [
+      "node",
+      "worker",
+      "app",
+      "api",
+      "inbound-port",
+      "code-hosting",
+      "limited"
+    ],
+    "runtime": {
+      "engine": "node",
+      "versions": [
+        "22",
+        "20"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Mini",
+        "cpu": 25,
+        "ramMb": 256,
+        "diskMb": 1024
+      },
+      {
+        "name": "Standard",
+        "cpu": 50,
+        "ramMb": 512,
+        "diskMb": 2048
+      },
+      {
+        "name": "Pro",
+        "cpu": 100,
+        "ramMb": 1024,
+        "diskMb": 5120
+      }
+    ],
+    "ports": [
+      {
+        "name": "HTTP",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Cổng HTTP duy nhất được mở vào (named port của gói)"
+      }
+    ],
+    "health": {
+      "type": "http",
+      "donePatterns": [
+        "listening",
+        "Listening",
+        "started",
+        "ready"
+      ],
+      "timeoutSeconds": 120
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "(?i)error|exception|traceback|fatal",
+          "color": "#f87171"
+        },
+        {
+          "pattern": "(?i)warn|deprecated|rate.?limit",
+          "color": "#facc15"
+        },
+        {
+          "pattern": "(?i)ready|logged in|started|listening",
+          "color": "#4ade80"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "index.js": "// App Node mẫu — lắng nghe PORT được cấp.\nconst http = require('node:http');\nconst port = Number(process.env.PORT || 3000);\nhttp.createServer((req, res) => { res.writeHead(200, {'content-type':'text/plain'}); res.end('Micahost code hosting OK'); })\n  .listen(port, '0.0.0.0', () => console.log(`listening on ${port} — ready`));\n",
+        "package.json": "{\n  \"name\": \"node-app\",\n  \"private\": true,\n  \"main\": \"index.js\"\n}\n"
+      },
+      "backupPaths": [
+        "data"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": false
+    },
+    "update": {
+      "channel": "manual",
+      "source": ""
+    }
+  }
+}

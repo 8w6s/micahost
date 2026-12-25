@@ -1,0 +1,136 @@
+{
+  "schema": "mica-egg/1",
+  "id": "telegram-bot-python",
+  "name": "Telegram Bot (Python)",
+  "author": "Micahost",
+  "description": "Bot Telegram chạy Python (python-telegram-bot, long polling), chỉ kết nối ra ngoài.",
+  "dockerImages": {
+    "Python 3.12": "python:3.12-slim",
+    "Python 3.11": "python:3.11-slim"
+  },
+  "startup": "python {{MAIN_FILE}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f requirements.txt ]; then\n  timeout 300 pip install --no-cache-dir --disable-pip-version-check -r requirements.txt\nfi\ndu -sh . || true",
+  "installContainer": "python:3.12-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Telegram Bot Token",
+      "description": "Token từ @BotFather (bí mật — chỉ nhập trong panel, hiển thị dạng ••••, không đưa vào backup/log)",
+      "envVariable": "TELEGRAM_TOKEN",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:512|secret"
+    },
+    {
+      "name": "File chạy chính",
+      "description": "File entrypoint trong thư mục dịch vụ",
+      "envVariable": "MAIN_FILE",
+      "defaultValue": "bot.py",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "bot",
+    "icon": "bot",
+    "color": "#2dd4bf",
+    "tags": [
+      "telegram",
+      "python",
+      "bot",
+      "outbound-only",
+      "code-hosting",
+      "limited"
+    ],
+    "runtime": {
+      "engine": "python",
+      "versions": [
+        "3.12",
+        "3.11"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Mini",
+        "cpu": 25,
+        "ramMb": 256,
+        "diskMb": 1024
+      },
+      {
+        "name": "Standard",
+        "cpu": 50,
+        "ramMb": 512,
+        "diskMb": 2048
+      },
+      {
+        "name": "Pro",
+        "cpu": 100,
+        "ramMb": 1024,
+        "diskMb": 5120
+      }
+    ],
+    "ports": [
+      {
+        "name": "Webhook (dự trữ)",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Cổng dự trữ — gói bot/tool không mở inbound, chỉ kết nối ra ngoài"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "ready",
+        "Ready",
+        "logged in",
+        "Logged in",
+        "bot started",
+        "Bot started",
+        "polling"
+      ],
+      "timeoutSeconds": 120
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "(?i)error|exception|traceback|fatal",
+          "color": "#f87171"
+        },
+        {
+          "pattern": "(?i)warn|deprecated|rate.?limit",
+          "color": "#facc15"
+        },
+        {
+          "pattern": "(?i)ready|logged in|started|listening",
+          "color": "#4ade80"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "bot.py": "# Bot Telegram mẫu (long polling) — token từ TELEGRAM_TOKEN.\nimport os\nfrom telegram.ext import Application, CommandHandler\n\nasync def start(update, context):\n    await update.message.reply_text('Xin chào từ Micahost!')\n\napp = Application.builder().token(os.environ['TELEGRAM_TOKEN']).build()\napp.add_handler(CommandHandler('start', start))\nprint('bot started — polling', flush=True)\napp.run_polling()\n",
+        "requirements.txt": "python-telegram-bot>=21,<23\n"
+      },
+      "backupPaths": [
+        "data"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": false
+    },
+    "update": {
+      "channel": "manual",
+      "source": ""
+    }
+  }
+}

@@ -442,10 +442,10 @@ export const GET: APIRoute = async (context) => {
   const action = context.params.action;
   try {
     if (action === 'sleep') return await handleSleepGet(service);
-    if (service.panel_type === 'game' && service.docker_container_id && service.infra_node_id) return await handleGameDockerGet(service, action, url, m);
+    if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerGet(service, action, url, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerGet(service, action, url, m);
-    if (service.panel_type === 'game' && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
-    if (service.panel_type === 'game') return json({ error: m.dockerUnlinked }, 409);
+    if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
+    if ((service.panel_type === 'game' || service.panel_type === 'code')) return json({ error: m.dockerUnlinked }, 409);
     if (service.panel_type === 'vps') return await handleVpsGet(service, action, url, m);
     return await handleWebGet(service, action, url, m);
   } catch (error) {
@@ -485,10 +485,10 @@ export const POST: APIRoute = async (context) => {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now') {
       return await handleSleepPost(service, service.account_id, action, context.request);
     }
-    if (service.panel_type === 'game' && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m);
+    if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
-    if (service.panel_type === 'game' && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
-    if (service.panel_type === 'game') return json({ error: m.dockerUnlinked }, 409);
+    if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
+    if ((service.panel_type === 'game' || service.panel_type === 'code')) return json({ error: m.dockerUnlinked }, 409);
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m);
     return await handleWebPost(service, action, context.request, m);
   } catch (error) {

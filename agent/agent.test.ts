@@ -149,3 +149,52 @@ describe('computeStats / demuxDockerLogs', () => {
     fs.rmSync(outside, { recursive: true, force: true });
   });
 });
+
+describe('code/tool container limits', () => {
+  const limits = {
+    user: '10001:10001', readonlyRootfs: true, tmpfsMb: 64, pidsLimit: 64,
+    capAdd: [], restartMaxRetry: 5, nofileSoft: 512,
+    labels: { 'mica.line': 'code', 'mica.tier': 'mini', 'mica.egress-mbps': '5' },
+  };
+
+  test('limits applied: non-root, ro rootfs, zero caps, pids, on-failure restart, no ports', () => {
+    const n = normalizeCreateInput({
+      egg: bunBotEgg, name: 'bot-limited',
+      resources: { cpu: 25, ramMb: 256, diskMb: 1024 },
+      ports: [], limits,
+    });
+    const spec = buildContainerSpec(n, { serverDir: '/data/bot-limited', networkName: 'mica-bot-limited', diskQuota: false }) as any;
+    expect(spec.User).toBe('10001:10001');
+    expect(spec.ExposedPorts).toEqual({});
+    expect(spec.HostConfig.PortBindings).toEqual({});
+    expect(spec.HostConfig.PidsLimit).toBe(64);
+    expect(spec.HostConfig.CapDrop).toEqual(['ALL']);
+    expect(spec.HostConfig.CapAdd).toEqual([]);
+    expect(spec.HostConfig.Privileged).toBe(false);
+    expect(spec.HostConfig.ReadonlyRootfs).toBe(true);
+    expect(spec.HostConfig.Tmpfs['/tmp']).toContain('noexec');
+    expect(spec.HostConfig.RestartPolicy).toEqual({ Name: 'on-failure', MaximumRetryCount: 5 });
+    expect(spec.HostConfig.NanoCpus).toBe(250_000_000);
+    expect(spec.Labels['mica.line']).toBe('code');
+  });
+
+  test('root user, added capabilities and absurd pids are refused', () => {
+    const base = { egg: bunBotEgg, name: 'bot-x', resources: { cpu: 25, ramMb: 256, diskMb: 1024 } };
+    expect(() => normalizeCreateInput({ ...base, limits: { ...limits, user: '0:0' } })).toThrow(/non-root/);
+    expect(() => normalizeCreateInput({ ...base, limits: { ...limits, capAdd: ['SYS_ADMIN'] } })).toThrow(/capAdd/);
+    expect(() => normalizeCreateInput({ ...base, limits: { ...limits, pidsLimit: 99999 } })).toThrow(/pidsLimit/);
+  });
+
+  test('without limits, game defaults are unchanged', () => {
+    const n = normalizeCreateInput({
+      egg: bunBotEgg, name: 'bot-plain',
+      resources: { cpu: 50, ramMb: 512, diskMb: 2048 },
+      ports: [{ containerPort: 3000 }],
+    });
+    const spec = buildContainerSpec(n, { serverDir: '/data/bot-plain', networkName: null, diskQuota: false }) as any;
+    expect(spec.User).toBeUndefined();
+    expect(spec.HostConfig.PidsLimit).toBe(512);
+    expect(spec.HostConfig.CapAdd).toContain('NET_BIND_SERVICE');
+    expect(spec.HostConfig.RestartPolicy).toEqual({ Name: 'unless-stopped' });
+  });
+});

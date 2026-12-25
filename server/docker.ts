@@ -164,6 +164,20 @@ export function resolveDiskQuotaMb(inputDiskMb: number | undefined, env: Record<
   return { diskMb: Math.max(0, Math.floor(diskMb)), force: mode === 'force' };
 }
 
+/** Extra container hardening for the code/tool line (server/code-hosting.ts
+ *  buildCodeContainerLimits). Game/web provisioning leaves this unset and
+ *  keeps the previous defaults. */
+export interface DockerHardening {
+  user: string;
+  readonlyRootfs: boolean;
+  tmpfs: Record<string, string>;
+  pidsLimit: number;
+  capAdd: string[];
+  restartPolicy: { Name: string; MaximumRetryCount?: number };
+  ulimits: Array<{ Name: string; Soft: number; Hard: number }>;
+  labels: Record<string, string>;
+}
+
 export async function provisionDockerContainer(
   node: InfraNode,
   input: {
@@ -179,6 +193,7 @@ export async function provisionDockerContainer(
      *  devicemapper); silently skipped on other drivers so provisioning
      *  never breaks. See resolveDiskQuotaMb for env overrides. */
     diskMb?: number;
+    hardening?: DockerHardening;
   },
 ): Promise<{ containerId: string; ipAddress: string; hostPort?: number }> {
   const image = input.image.trim();
@@ -253,6 +268,7 @@ export async function provisionDockerContainer(
         AttachStdin: true,
         StdinOnce: false,
         Tty: false,
+        ...(input.hardening ? { User: input.hardening.user, Labels: input.hardening.labels } : {}),
         HostConfig: {
           Memory: memoryBytes,
           /* No extra swap beyond the RAM limit. */
@@ -261,16 +277,22 @@ export async function provisionDockerContainer(
           /* Fork-bomb guard, log rotation, capability drop (H2). Minimal
              CapAdd keeps common entrypoints working (chown + drop to the
              app user, bind low ports for web images). */
-          PidsLimit: 512,
+          PidsLimit: input.hardening?.pidsLimit ?? 512,
           CapDrop: ['ALL'],
-          CapAdd: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER', 'NET_BIND_SERVICE'],
+          CapAdd: input.hardening
+            ? input.hardening.capAdd
+            : ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER', 'NET_BIND_SERVICE'],
           SecurityOpt: ['no-new-privileges:true'],
+          Privileged: false,
+          ...(input.hardening
+            ? { ReadonlyRootfs: input.hardening.readonlyRootfs, Tmpfs: input.hardening.tmpfs }
+            : {}),
           LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
-          Ulimits: [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
+          Ulimits: input.hardening?.ulimits ?? [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
           ...(withQuota && diskMb > 0 ? { StorageOpt: { size: `${diskMb}m` } } : {}),
           ...(networkName ? { NetworkMode: networkName } : {}),
           PortBindings: portBindings,
-          RestartPolicy: { Name: 'unless-stopped' },
+          RestartPolicy: input.hardening?.restartPolicy ?? { Name: 'unless-stopped' },
         },
         ...(networkName
           ? { NetworkingConfig: { EndpointsConfig: { [networkName]: {} } } }

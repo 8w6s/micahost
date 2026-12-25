@@ -1,0 +1,136 @@
+{
+  "schema": "mica-egg/1",
+  "id": "discord-bot-python",
+  "name": "Discord Bot (Python)",
+  "author": "Micahost",
+  "description": "Bot Discord chạy Python (discord.py), chỉ kết nối ra ngoài tới Discord gateway.",
+  "dockerImages": {
+    "Python 3.12": "python:3.12-slim",
+    "Python 3.11": "python:3.11-slim"
+  },
+  "startup": "python {{MAIN_FILE}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f requirements.txt ]; then\n  timeout 300 pip install --no-cache-dir --disable-pip-version-check -r requirements.txt\nfi\ndu -sh . || true",
+  "installContainer": "python:3.12-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Discord Bot Token",
+      "description": "Token bot từ Discord Developer Portal (bí mật — chỉ nhập trong panel, hiển thị dạng ••••, không đưa vào backup/log)",
+      "envVariable": "DISCORD_TOKEN",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:512|secret"
+    },
+    {
+      "name": "File chạy chính",
+      "description": "File entrypoint trong thư mục dịch vụ",
+      "envVariable": "MAIN_FILE",
+      "defaultValue": "bot.py",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "bot",
+    "icon": "bot",
+    "color": "#38bdf8",
+    "tags": [
+      "discord",
+      "python",
+      "bot",
+      "outbound-only",
+      "code-hosting",
+      "limited"
+    ],
+    "runtime": {
+      "engine": "python",
+      "versions": [
+        "3.12",
+        "3.11"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Mini",
+        "cpu": 25,
+        "ramMb": 256,
+        "diskMb": 1024
+      },
+      {
+        "name": "Standard",
+        "cpu": 50,
+        "ramMb": 512,
+        "diskMb": 2048
+      },
+      {
+        "name": "Pro",
+        "cpu": 100,
+        "ramMb": 1024,
+        "diskMb": 5120
+      }
+    ],
+    "ports": [
+      {
+        "name": "Webhook (dự trữ)",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Cổng dự trữ — gói bot/tool không mở inbound, chỉ kết nối ra ngoài"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "ready",
+        "Ready",
+        "logged in",
+        "Logged in",
+        "bot started",
+        "Bot started",
+        "polling"
+      ],
+      "timeoutSeconds": 120
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "(?i)error|exception|traceback|fatal",
+          "color": "#f87171"
+        },
+        {
+          "pattern": "(?i)warn|deprecated|rate.?limit",
+          "color": "#facc15"
+        },
+        {
+          "pattern": "(?i)ready|logged in|started|listening",
+          "color": "#4ade80"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "bot.py": "# Bot Discord mẫu — token từ biến môi trường DISCORD_TOKEN.\nimport os\nimport discord\n\nclient = discord.Client(intents=discord.Intents.default())\n\n@client.event\nasync def on_ready():\n    print(f'logged in as {client.user} — ready', flush=True)\n\nclient.run(os.environ['DISCORD_TOKEN'])\n",
+        "requirements.txt": "discord.py>=2.4,<3\n"
+      },
+      "backupPaths": [
+        "data"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": false
+    },
+    "update": {
+      "channel": "manual",
+      "source": ""
+    }
+  }
+}
