@@ -4,11 +4,16 @@
  * 1 = a check failed, 2 = usage error. Read-only GETs, no credentials.
  *
  * Checks, through the public reverse proxy exactly as a visitor hits them:
- *   GET /health       API deep health (status ok|degraded, db ok)
+ *   GET /health       API deep health (status ok|degraded, db ok, not demo mode)
  *   GET /api/health   web process health (db ok)
- *   GET /api/catalog  public catalog JSON (products array)
+ *   GET /api/catalog  public catalog JSON (products array, no DEMO products)
  *   GET /login/       login page renders a password field
+ *   GET /register/    register page renders a password field
  *   GET /             storefront renders
+ *   GET /api/metrics  gated: 401/403 without token/admin session
+ *   GET /wake/<bad>   invalid wake token is 404 (never wakes anything)
+ *   GET /panel/demo/ + /ui-kit/  demo previews locked (404) in production;
+ *                     set SMOKE_ALLOW_DEMO=1 only when smoking a demo host
  */
 
 const baseArg = process.argv.slice(2).find((arg) => arg !== '--') ?? process.env.SMOKE_BASE_URL;
@@ -64,6 +69,7 @@ const checks: Array<Promise<CheckResult>> = [
     if (status !== 'ok' && status !== 'degraded') return `status=${String(status)}`;
     const db = (jsonField(body, 'checks') as { db?: { ok?: boolean } } | undefined)?.db;
     if (db && db.ok !== true) return 'db check not ok';
+    if (jsonField(body, 'mode') === 'demo') return 'health mode=demo: demo flags are on in production';
     return null;
   }),
   fetchCheck('web-health', '/api/health', (response, body) => {
@@ -77,6 +83,12 @@ const checks: Array<Promise<CheckResult>> = [
     if (response.status !== 200) return `HTTP ${response.status}`;
     const products = jsonField(body, 'products');
     if (!Array.isArray(products)) return 'products is not an array';
+    const demo = products.find((item) => {
+      const row = item as { id?: unknown; name?: unknown };
+      return row.id === 'micahost-demo-vps'
+        || (typeof row.name === 'string' && row.name.startsWith('DEMO '));
+    });
+    if (demo) return 'catalog exposes a DEMO product';
     return null;
   }),
   fetchCheck('login-page', '/login/', (response, body) => {
@@ -84,6 +96,38 @@ const checks: Array<Promise<CheckResult>> = [
     if (!/type=["']password["']/.test(body)) return 'no password field in HTML';
     return null;
   }),
+  fetchCheck('register-page', '/register/', (response, body) => {
+    if (response.status !== 200) return `HTTP ${response.status}`;
+    if (!/type=["']password["']/.test(body)) return 'no password field in HTML';
+    return null;
+  }),
+  fetchCheck('metrics-gated', '/api/metrics', (response) => {
+    if (response.status !== 401 && response.status !== 403) {
+      return `HTTP ${response.status}, expected 401/403 unauthenticated`;
+    }
+    return null;
+  }),
+  fetchCheck('wake-invalid-token', '/wake/smoke-invalid-token', (response) => {
+    // 429 = wake rate limiter already tripped; either way nothing woke.
+    if (response.status !== 404 && response.status !== 429) {
+      return `HTTP ${response.status}, expected 404 for an invalid wake token`;
+    }
+    return null;
+  }),
+  ...(process.env.SMOKE_ALLOW_DEMO === '1' ? [] : [
+    fetchCheck('demo-panel-locked', '/panel/demo/', (response) => {
+      if (response.status !== 404) {
+        return `HTTP ${response.status}, expected 404 (demo preview must be locked in production)`;
+      }
+      return null;
+    }),
+    fetchCheck('ui-kit-locked', '/ui-kit/', (response) => {
+      if (response.status !== 404) {
+        return `HTTP ${response.status}, expected 404 (UI kit must be locked in production)`;
+      }
+      return null;
+    }),
+  ]),
   fetchCheck('storefront', '/', (response, body) => {
     if (response.status !== 200) return `HTTP ${response.status}`;
     if (body.length < 500) return `suspiciously small HTML (${body.length} bytes)`;

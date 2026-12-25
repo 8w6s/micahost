@@ -1,0 +1,561 @@
+import { accessSync, constants, existsSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { database } from './accounts';
+import { summarizeAgentHealth, type AgentHealthSummary } from './agent-health';
+import { isProductionEnv, validateProductionEnv } from './env-validation';
+import { isPinnedDockerImage } from './games-catalog';
+import { emailDeliveryReady } from './notifications';
+import { ovhInfraEnabled, readOvhApiConfig } from './ovh/client';
+import { getPaymentAvailability, type PaymentAvailability } from './payment-availability';
+import { PRICING_CONFIG_KEY } from './pricing';
+import { PUBLISH_CONFIG_KEY, listPublishCandidates, quotaState, type QuotaState } from './publish';
+import { backupConfig } from './service-backups';
+import { cardTopupAvailability } from './card-topup';
+
+/**
+ * First-run launch checklist aggregation (Admin → Ra mắt / Launch).
+ *
+ * One page that answers "can we take real money on this host yet?" by
+ * reusing the checks that already exist scattered across the codebase —
+ * env validation (boot gate), payment readiness, publish candidates +
+ * quota, agent-node health, image pinning — instead of re-implementing
+ * them. `buildLaunchChecks` is pure over an injected snapshot so the
+ * verdict logic is unit-testable; `collectLaunchReadiness` gathers the
+ * snapshot from env + DB + existing readiness helpers.
+ *
+ * Status semantics:
+ * - `block`: do not open sales until fixed (no admin, no payment rail,
+ *   nothing published, demo money/data reachable, no healthy node,
+ *   unpinned image on a published plan, env errors).
+ * - `warn`: can launch, but a real gap (no SMTP, no offsite backup,
+ *   default pricing/quota never reviewed, OVH order flag left unlocked).
+ * - `ok`: verified ready. `off`: feature intentionally disabled.
+ * - `manual`: only a human can verify (real-money payment test, restore
+ *   drill) — listed so the page is the whole checklist, never auto-ok.
+ *
+ * Titles/details are bilingual here (server copy) so the Astro component
+ * only picks a language; deep links point at the admin section that
+ * fixes each item. Never include secret values — names/counts only.
+ */
+
+export type LaunchStatus = 'ok' | 'warn' | 'block' | 'off' | 'manual';
+export type LaunchGroup = 'core' | 'money' | 'catalog' | 'infra' | 'ops';
+
+export interface LaunchCheck {
+  id: string;
+  group: LaunchGroup;
+  status: LaunchStatus;
+  titleVi: string;
+  titleEn: string;
+  detailVi: string;
+  detailEn: string;
+  /** Admin deep link that fixes/verifies this item, when one exists. */
+  href?: string;
+}
+
+export interface LaunchLineState {
+  published: number;
+  drafts: number;
+  blocked: number;
+}
+
+export interface LaunchSnapshot {
+  production: boolean;
+  envErrors: string[];
+  envWarnings: string[];
+  demoFlagsOn: string[];
+  adminCount: number;
+  adminPasswordEnvSet: boolean;
+  demoAccountCount: number;
+  demoProductEnabledCount: number;
+  legacyDemoOrderCount: number;
+  payments: PaymentAvailability & { cardKind: 'mock' | 'http' | null };
+  pricingConfigSaved: boolean;
+  publishConfigSaved: boolean;
+  quota: Pick<QuotaState, 'config' | 'quotaRamGb' | 'remainingRamGb' | 'full'>;
+  gameLine: LaunchLineState;
+  codeLine: LaunchLineState;
+  publishedUnpinnedImages: string[];
+  draftUnpinnedImageCount: number;
+  infraEnabled: boolean;
+  ovhConfigured: boolean;
+  ovhAllowOrder: boolean;
+  enabledNodeCount: number;
+  agents: AgentHealthSummary | null;
+  backupDir: string;
+  backupDirWritable: boolean;
+  backupOffsiteConfigured: boolean;
+  smtpReady: boolean;
+  metricsTokenSet: boolean;
+  turnstileConfigured: boolean;
+}
+
+export interface LaunchReadiness {
+  production: boolean;
+  /** True when nothing blocks opening sales (warnings/manual may remain). */
+  readyToSell: boolean;
+  counts: Record<LaunchStatus, number>;
+  checks: LaunchCheck[];
+}
+
+const check = (
+  id: string, group: LaunchGroup, status: LaunchStatus,
+  titleVi: string, titleEn: string, detailVi: string, detailEn: string,
+  href?: string,
+): LaunchCheck => ({ id, group, status, titleVi, titleEn, detailVi, detailEn, href });
+
+export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
+  const checks: LaunchCheck[] = [];
+
+  /* ---- Core: environment + demo data + admin ---- */
+  if (!s.production) {
+    checks.push(check('env', 'core', 'warn',
+      'Môi trường production', 'Production environment',
+      'Chưa chạy NODE_ENV=production nên env:check chưa chặn gì. Checklist này chỉ có ý nghĩa đầy đủ trên panel host thật.',
+      'Not running with NODE_ENV=production, so env:check enforces nothing yet. This checklist is only fully meaningful on the real panel host.',
+      '/admin/env/'));
+  } else if (s.envErrors.length) {
+    checks.push(check('env', 'core', 'block',
+      'Môi trường production', 'Production environment',
+      `${s.envErrors.length} lỗi env sẽ chặn khởi động: ${s.envErrors[0]}`,
+      `${s.envErrors.length} env error(s) will block boot: ${s.envErrors[0]}`,
+      '/admin/env/'));
+  } else if (s.envWarnings.length) {
+    checks.push(check('env', 'core', 'warn',
+      'Môi trường production', 'Production environment',
+      `Env hợp lệ, còn ${s.envWarnings.length} cảnh báo (tính năng đang tắt): ${s.envWarnings[0]}`,
+      `Env is valid with ${s.envWarnings.length} warning(s) (features off): ${s.envWarnings[0]}`,
+      '/admin/env/'));
+  } else {
+    checks.push(check('env', 'core', 'ok',
+      'Môi trường production', 'Production environment',
+      'env:check sạch: không lỗi, không cảnh báo.',
+      'env:check is clean: no errors, no warnings.',
+      '/admin/env/'));
+  }
+
+  const demoProblems: string[] = [];
+  const demoProblemsEn: string[] = [];
+  if (s.demoFlagsOn.length) {
+    demoProblems.push(`cờ demo đang bật: ${s.demoFlagsOn.join(', ')}`);
+    demoProblemsEn.push(`demo flags on: ${s.demoFlagsOn.join(', ')}`);
+  }
+  if (s.demoProductEnabledCount > 0) {
+    demoProblems.push(`${s.demoProductEnabledCount} sản phẩm DEMO đang enabled`);
+    demoProblemsEn.push(`${s.demoProductEnabledCount} DEMO product(s) enabled`);
+  }
+  if (s.demoAccountCount > 0) {
+    demoProblems.push(`${s.demoAccountCount} tài khoản demo (@micahost.demo/@example.*) trong DB`);
+    demoProblemsEn.push(`${s.demoAccountCount} demo account(s) (@micahost.demo/@example.*) in the DB`);
+  }
+  if (demoProblems.length) {
+    checks.push(check('demo-data', 'core', s.production ? 'block' : 'warn',
+      'Dữ liệu demo', 'Demo data',
+      `Không được tồn tại khi mở bán thật: ${demoProblems.join('; ')}. Trang preview demo (/panel/demo, /ui-kit) đã bị khóa 404 ở production trừ quản trị tối cao.`,
+      `Must not exist when taking real money: ${demoProblemsEn.join('; ')}. Demo preview pages (/panel/demo, /ui-kit) already 404 in production except for full admins.`));
+  } else {
+    checks.push(check('demo-data', 'core', 'ok',
+      'Dữ liệu demo', 'Demo data',
+      s.legacyDemoOrderCount > 0
+        ? `Không có tài khoản/sản phẩm demo đang mở bán; còn ${s.legacyDemoOrderCount} đơn DEMO cũ dạng read-only (không thanh toán/cấp phát được). Preview demo khóa ở production.`
+        : 'Không có tài khoản, sản phẩm hay cờ demo. Preview demo (/panel/demo, /ui-kit) khóa 404 ở production trừ quản trị tối cao.',
+      s.legacyDemoOrderCount > 0
+        ? `No demo accounts/products on sale; ${s.legacyDemoOrderCount} legacy DEMO order(s) remain read-only (cannot be paid or provisioned). Demo previews are locked in production.`
+        : 'No demo accounts, products or flags. Demo previews (/panel/demo, /ui-kit) 404 in production except for full admins.'));
+  }
+
+  if (s.adminCount === 0) {
+    checks.push(check('admin', 'core', 'block',
+      'Tài khoản quản trị', 'Admin account',
+      'Chưa có admin nào (DB mới không seed admin mặc định). Chạy: MICAHOST_ADMIN_PASSWORD=… bun run admin:create -- email@cua-ban (mật khẩu ≥12 ký tự), rồi xóa biến môi trường.',
+      'No admin exists yet (a fresh DB seeds no default admin). Run: MICAHOST_ADMIN_PASSWORD=… bun run admin:create -- you@example.com (12+ char password), then unset the variable.'));
+  } else if (s.adminPasswordEnvSet) {
+    checks.push(check('admin', 'core', 'warn',
+      'Tài khoản quản trị', 'Admin account',
+      `${s.adminCount} admin. MICAHOST_ADMIN_PASSWORD vẫn còn trong môi trường — xóa ngay sau khi tạo admin xong.`,
+      `${s.adminCount} admin(s). MICAHOST_ADMIN_PASSWORD is still in the environment — remove it now that bootstrap is done.`,
+      '/admin/account/'));
+  } else {
+    checks.push(check('admin', 'core', 'ok',
+      'Tài khoản quản trị', 'Admin account',
+      `${s.adminCount} admin, biến mật khẩu bootstrap đã xóa.`,
+      `${s.adminCount} admin(s), bootstrap password variable removed.`,
+      '/admin/account/'));
+  }
+
+  /* ---- Money: payment rails + pricing ---- */
+  const rails: string[] = [];
+  if (s.payments.sepay) rails.push('SePay/VietQR');
+  else if (s.payments.vietqr) rails.push('VietQR thủ công (chưa SePay tự động)');
+  if (s.payments.crypto) rails.push('Crypto');
+  if (s.payments.paypal) rails.push('PayPal');
+  if (s.payments.cardKind === 'http') rails.push('Thẻ cào');
+  if (s.payments.cardKind === 'mock') {
+    checks.push(check('payment', 'money', s.production ? 'block' : 'warn',
+      'Cổng thanh toán', 'Payment rails',
+      'Provider thẻ cào đang là MOCK (thẻ demo cộng số dư thật). Tắt MICAHOST_CARD_MOCK / chuyển mode http trước khi mở bán.',
+      'The scratch-card provider is MOCK (demo cards mint real balance). Turn off MICAHOST_CARD_MOCK / switch to http mode before selling.',
+      '/admin/settings/'));
+  } else if (!rails.length) {
+    checks.push(check('payment', 'money', 'block',
+      'Cổng thanh toán', 'Payment rails',
+      'Chưa kênh thanh toán nào sẵn sàng (SePay cần bank + số tài khoản + tên + webhook token; hoặc cấu hình crypto/PayPal/thẻ cào). Khách không trả tiền được.',
+      'No payment rail is ready (SePay needs bank + account number + name + webhook token; or configure crypto/PayPal/cards). Customers cannot pay.',
+      '/admin/settings/'));
+  } else if (!s.payments.sepay) {
+    checks.push(check('payment', 'money', 'warn',
+      'Cổng thanh toán', 'Payment rails',
+      `Đang nhận: ${rails.join(', ')}. SePay tự động chưa sẵn sàng — khách VN chuyển khoản sẽ phải chờ duyệt tay.`,
+      `Accepting: ${rails.join(', ')}. Automatic SePay is not ready — VN bank transfers will need manual review.`,
+      '/admin/settings/'));
+  } else {
+    checks.push(check('payment', 'money', 'ok',
+      'Cổng thanh toán', 'Payment rails',
+      `Đang nhận: ${rails.join(', ')}. Nhớ khai webhook SePay ở nhà cung cấp và test một khoản thật nhỏ (mục thủ công bên dưới).`,
+      `Accepting: ${rails.join(', ')}. Register the SePay webhook with the provider and test one small real payment (manual item below).`,
+      '/admin/settings/'));
+  }
+
+  checks.push(s.pricingConfigSaved
+    ? check('pricing', 'money', 'ok',
+      'Cấu hình giá', 'Pricing config',
+      'Đã lưu cấu hình giá riêng (thang giá tháng, giá buổi, pay-by-play, promo).',
+      'A saved pricing config exists (monthly ladder, session, pay-by-play, promo).',
+      '/admin/publish/')
+    : check('pricing', 'money', 'warn',
+      'Cấu hình giá', 'Pricing config',
+      'Đang dùng giá mặc định trong code, chưa từng lưu cấu hình giá riêng. Rà lại thang giá/promo rồi lưu một lần để chốt quyết định giá.',
+      'Still on in-code default prices; no pricing config was ever saved. Review the ladder/promo and save once to lock in the pricing decision.',
+      '/admin/publish/'));
+
+  /* ---- Catalog: publish state per line + quota + images ---- */
+  const lineCheck = (id: string, line: LaunchLineState, vi: string, en: string) => {
+    if (line.published === 0) {
+      return check(id, 'catalog', 'block', vi, en,
+        `Chưa xuất bản gói nào (${line.drafts} nháp${line.blocked ? `, ${line.blocked} bị chặn quota/RAM` : ''}). Catalog nháp mặc định không bán — duyệt giá + location rồi xuất bản.`,
+        `Nothing published yet (${line.drafts} draft(s)${line.blocked ? `, ${line.blocked} blocked by quota/RAM` : ''}). Drafts never sell by default — review price + location, then publish.`,
+        '/admin/publish/');
+    }
+    return check(id, 'catalog', 'ok', vi, en,
+      `Đã xuất bản ${line.published} gói; còn ${line.drafts} nháp chưa bán${line.blocked ? `, ${line.blocked} bị chặn quota/RAM` : ''}.`,
+      `${line.published} plan(s) published; ${line.drafts} draft(s) not on sale${line.blocked ? `, ${line.blocked} blocked by quota/RAM` : ''}.`,
+      '/admin/publish/');
+  };
+  checks.push(lineCheck('publish-game', s.gameLine, 'Xuất bản gói game', 'Game plans published'));
+  // Code/bot is the filler line: zero published is a choice, not a blocker,
+  // as long as the game line sells. It blocks only when nothing sells at all.
+  if (s.codeLine.published === 0 && s.gameLine.published > 0) {
+    checks.push(check('publish-code', 'catalog', 'off',
+      'Xuất bản gói code/bot', 'Code/bot plans published',
+      `Chưa mở bán code/bot (${s.codeLine.drafts} nháp). Đây là lựa chọn được — mở khi node còn RAM trống ngoài quota game.`,
+      `Code/bot not on sale yet (${s.codeLine.drafts} draft(s)). That is a valid choice — open it when the node has spare RAM outside the game quota.`,
+      '/admin/publish/'));
+  } else {
+    checks.push(lineCheck('publish-code', s.codeLine, 'Xuất bản gói code/bot', 'Code/bot plans published'));
+  }
+
+  if (!s.publishConfigSaved) {
+    checks.push(check('quota', 'catalog', 'warn',
+      'Quota gói tháng', 'Monthly quota',
+      `Chưa lưu cấu hình quota riêng: đang giả định node ${s.quota.config.nodeRamGb} GB, quota ${s.quota.config.quotaPercent}% (${s.quota.quotaRamGb} GB). Khớp với node OVH thật rồi lưu.`,
+      `No saved quota config: assuming a ${s.quota.config.nodeRamGb} GB node at ${s.quota.config.quotaPercent}% quota (${s.quota.quotaRamGb} GB). Match it to the real OVH node and save.`,
+      '/admin/publish/'));
+  } else if (s.quota.full) {
+    checks.push(check('quota', 'catalog', 'warn',
+      'Quota gói tháng', 'Monthly quota',
+      `Quota tháng đã đầy (${s.quota.quotaRamGb} GB): khách mới vào waitlist/buổi chơi. Cân nhắc node thứ hai hoặc nâng quota có kiểm soát.`,
+      `Monthly quota is full (${s.quota.quotaRamGb} GB): new customers go to waitlist/sessions. Consider a second node or a controlled quota raise.`,
+      '/admin/publish/'));
+  } else {
+    checks.push(check('quota', 'catalog', 'ok',
+      'Quota gói tháng', 'Monthly quota',
+      `Node ${s.quota.config.nodeRamGb} GB, quota ${s.quota.config.quotaPercent}% = ${s.quota.quotaRamGb} GB, còn trống ${s.quota.remainingRamGb} GB cho gói tháng.`,
+      `${s.quota.config.nodeRamGb} GB node, ${s.quota.config.quotaPercent}% quota = ${s.quota.quotaRamGb} GB, ${s.quota.remainingRamGb} GB still free for monthly plans.`,
+      '/admin/publish/'));
+  }
+
+  if (s.publishedUnpinnedImages.length) {
+    checks.push(check('images', 'catalog', 'block',
+      'Pin Docker image', 'Docker image pinning',
+      `Gói đang bán dùng image chưa pin digest/phiên bản: ${s.publishedUnpinnedImages.slice(0, 3).join(', ')}${s.publishedUnpinnedImages.length > 3 ? '…' : ''}. Tag trôi (latest…) có thể đổi dưới chân khách đã trả tiền.`,
+      `Published plans use unpinned images: ${s.publishedUnpinnedImages.slice(0, 3).join(', ')}${s.publishedUnpinnedImages.length > 3 ? '…' : ''}. Floating tags (latest…) can change under paying customers.`,
+      '/admin/products/'));
+  } else if (s.draftUnpinnedImageCount > 0) {
+    checks.push(check('images', 'catalog', 'warn',
+      'Pin Docker image', 'Docker image pinning',
+      `Gói đang bán đã pin image; còn ${s.draftUnpinnedImageCount} nháp chưa pin — pin @sha256:… hoặc tag major.minor trước khi xuất bản chúng.`,
+      `Published plans are pinned; ${s.draftUnpinnedImageCount} draft(s) are not — pin @sha256:… or a major.minor tag before publishing them.`,
+      '/admin/products/'));
+  } else {
+    checks.push(check('images', 'catalog', 'ok',
+      'Pin Docker image', 'Docker image pinning',
+      'Mọi image game/code đều pin digest hoặc phiên bản cụ thể.',
+      'Every game/code image is pinned by digest or specific version.',
+      '/admin/products/'));
+  }
+
+  /* ---- Infra: OVH source + node health ---- */
+  if (!s.infraEnabled) {
+    checks.push(check('ovh', 'infra', 'off',
+      'Nguồn OVHcloud', 'OVHcloud source',
+      'MICAHOST_ENABLE_INFRA đang tắt: chưa nối API OVH (đặt hàng node làm tay theo docs/launch-checklist.md). Bật khi muốn cấp phát node qua panel.',
+      'MICAHOST_ENABLE_INFRA is off: OVH API not connected (order the node manually per docs/launch-checklist.md). Enable it to provision nodes from the panel.'));
+  } else if (!s.ovhConfigured) {
+    checks.push(check('ovh', 'infra', 'warn',
+      'Nguồn OVHcloud', 'OVHcloud source',
+      'Infra đã bật nhưng thiếu MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY nên chưa gọi được API OVH.',
+      'Infra is enabled but MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY are missing, so the OVH API cannot be called.',
+      '/admin/ovh-source/'));
+  } else if (s.ovhAllowOrder) {
+    checks.push(check('ovh', 'infra', 'warn',
+      'Nguồn OVHcloud', 'OVHcloud source',
+      'API OVH đã nối và MICAHOST_OVH_ALLOW_ORDER=1: đặt hàng thật (tiêu tiền) đang MỞ KHÓA. Tắt lại ngay sau khi đặt xong.',
+      'OVH API connected and MICAHOST_OVH_ALLOW_ORDER=1: real ordering (spending) is UNLOCKED. Turn it back off right after ordering.',
+      '/admin/ovh-source/'));
+  } else {
+    checks.push(check('ovh', 'infra', 'ok',
+      'Nguồn OVHcloud', 'OVHcloud source',
+      'API OVH đã nối; đặt hàng thật đang khóa (MICAHOST_OVH_ALLOW_ORDER tắt) — chỉ mở trong lúc mua đã duyệt.',
+      'OVH API connected; real ordering is locked (MICAHOST_OVH_ALLOW_ORDER off) — unlock only during an approved purchase.',
+      '/admin/ovh-source/'));
+  }
+
+  const agents = s.agents;
+  if (s.enabledNodeCount === 0) {
+    checks.push(check('node', 'infra', 'block',
+      'Node game (Mica Agent)', 'Game node (Mica Agent)',
+      'Chưa đăng ký node nào đang bật: bán gói game/code sẽ không cấp phát được. Bootstrap node OVH + đăng ký Mica Agent trước khi mở bán.',
+      'No enabled node registered: game/code plans cannot provision. Bootstrap the OVH node and register its Mica Agent before selling.',
+      '/admin/infrastructure/'));
+  } else if (agents && agents.total > 0 && agents.up === 0) {
+    checks.push(check('node', 'infra', 'block',
+      'Node game (Mica Agent)', 'Game node (Mica Agent)',
+      `${s.enabledNodeCount} node đang bật nhưng không agent nào khỏe (down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}, unknown ${agents.unknown}). Kiểm tra agent/firewall trước khi mở bán.`,
+      `${s.enabledNodeCount} enabled node(s) but no healthy agent (down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}, unknown ${agents.unknown}). Check the agent/firewall before selling.`,
+      '/admin/infrastructure/'));
+  } else if (agents && (agents.down > 0 || agents.degraded > 0 || agents.stale > 0)) {
+    checks.push(check('node', 'infra', 'warn',
+      'Node game (Mica Agent)', 'Game node (Mica Agent)',
+      `${agents.up}/${agents.total} agent khỏe; còn down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}.`,
+      `${agents.up}/${agents.total} agents healthy; down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale} remain.`,
+      '/admin/infrastructure/'));
+  } else {
+    checks.push(check('node', 'infra', 'ok',
+      'Node game (Mica Agent)', 'Game node (Mica Agent)',
+      agents && agents.total > 0
+        ? `${agents.up}/${agents.total} agent khỏe, sẵn sàng cấp phát.`
+        : `${s.enabledNodeCount} node đang bật (chưa có dữ liệu probe agent).`,
+      agents && agents.total > 0
+        ? `${agents.up}/${agents.total} agents healthy, ready to provision.`
+        : `${s.enabledNodeCount} enabled node(s) (no agent probe data yet).`,
+      '/admin/infrastructure/'));
+  }
+
+  /* ---- Ops: backup, SMTP, observability, manual drills ---- */
+  if (!s.backupDirWritable) {
+    checks.push(check('backup', 'ops', 'block',
+      'Sao lưu', 'Backups',
+      `Thư mục backup ${s.backupDir} không ghi được (hoặc thư mục cha không ghi được). Backup game/code và DB sẽ thất bại im lặng nếu mở bán bây giờ.`,
+      `Backup directory ${s.backupDir} is not writable (or its parent is not). Game/code and DB backups would fail silently if you open sales now.`));
+  } else if (!s.backupOffsiteConfigured) {
+    checks.push(check('backup', 'ops', 'warn',
+      'Sao lưu', 'Backups',
+      `Thư mục backup ghi được (${s.backupDir}) nhưng chưa có MICAHOST_BACKUP_OFFSITE_CMD: bản sao chỉ nằm trên cùng đĩa panel. Cài hook rclone/restic (docs/deploy.md mục 5).`,
+      `Backup directory is writable (${s.backupDir}) but MICAHOST_BACKUP_OFFSITE_CMD is unset: copies live only on the panel disk. Add an rclone/restic hook (docs/deploy.md section 5).`));
+  } else {
+    checks.push(check('backup', 'ops', 'ok',
+      'Sao lưu', 'Backups',
+      `Thư mục backup ghi được và đã có hook offsite. Vẫn cần diễn tập restore (mục thủ công).`,
+      'Backup directory is writable and the offsite hook is configured. A restore drill is still required (manual item).'));
+  }
+
+  checks.push(s.smtpReady
+    ? check('smtp', 'ops', 'ok',
+      'Email (SMTP)', 'Email (SMTP)',
+      'SMTP đã cấu hình: quên mật khẩu, hóa đơn và waitlist gửi được. Gửi một email test trong Cài đặt mail để chắc chắn.',
+      'SMTP is configured: password reset, invoices and waitlist mail can send. Send a test email in Mail settings to be sure.',
+      '/admin/settings/?tab=mail')
+    : check('smtp', 'ops', 'warn',
+      'Email (SMTP)', 'Email (SMTP)',
+      'Chưa cấu hình SMTP: khách quên mật khẩu sẽ không nhận được link đặt lại, email hóa đơn/waitlist không gửi. Cấu hình trước khi mở bán.',
+      'SMTP is not configured: password-reset links, invoice and waitlist email will not send. Configure it before selling.',
+      '/admin/settings/?tab=mail'));
+
+  checks.push(s.turnstileConfigured
+    ? check('turnstile', 'ops', 'ok',
+      'Chống bot đăng nhập/đăng ký', 'Login/register bot protection',
+      'Turnstile đã cấu hình.',
+      'Turnstile is configured.')
+    : check('turnstile', 'ops', 'warn',
+      'Chống bot đăng nhập/đăng ký', 'Login/register bot protection',
+      'Chưa cấu hình Turnstile: đăng nhập/đăng ký chỉ còn rate limit. Nên bật trước khi công khai link.',
+      'Turnstile is not configured: login/register rely on rate limits only. Enable it before sharing the link publicly.'));
+
+  checks.push(s.metricsTokenSet
+    ? check('observability', 'ops', 'ok',
+      'Health/metrics cho monitor', 'Health/metrics for monitors',
+      'Đã đặt token health/metrics: monitor ngoài đọc được /health chi tiết và /metrics (vẫn khóa với khách).',
+      'Health/metrics token is set: external monitors can read detailed /health and /metrics (still locked for customers).')
+    : check('observability', 'ops', 'warn',
+      'Health/metrics cho monitor', 'Health/metrics for monitors',
+      'Chưa đặt MICAHOST_METRICS_TOKEN/MICAHOST_HEALTH_TOKEN: /metrics chỉ admin xem, monitor ngoài không đọc được health chi tiết để cảnh báo.',
+      'MICAHOST_METRICS_TOKEN/MICAHOST_HEALTH_TOKEN unset: /metrics is admin-only and external monitors cannot read detailed health for alerting.'));
+
+  checks.push(check('manual-payment-test', 'money', 'manual',
+    'Test thanh toán thật khoản nhỏ', 'Small real-money payment test',
+    'Thủ công: tự mua một gói rẻ nhất bằng tiền thật, xác nhận webhook SePay tự kích hoạt, rồi hoàn tiền vào ví. Đừng mở bán công khai trước bước này.',
+    'Manual: buy the cheapest plan yourself with real money, confirm the SePay webhook auto-activates it, then refund to wallet. Do not open public sales before this.'));
+  checks.push(check('manual-restore-drill', 'ops', 'manual',
+    'Diễn tập khôi phục backup', 'Backup restore drill',
+    'Thủ công: khôi phục một bản backup DB + một backup game server vào máy/DB tạm và đăng nhập kiểm tra. Backup chưa từng restore = chưa có backup.',
+    'Manual: restore one DB backup and one game-server backup into a scratch host/DB and log in to verify. A backup never restored is not a backup.'));
+  checks.push(check('manual-smoke', 'ops', 'manual',
+    'Smoke test sau deploy', 'Post-deploy smoke test',
+    'Thủ công: bun run smoke -- https://<domain> từ máy ngoài (health, catalog, login, metrics khóa, wake 404, demo 404).',
+    'Manual: bun run smoke -- https://<domain> from an outside machine (health, catalog, login, metrics locked, wake 404, demo 404).'));
+
+  return checks;
+}
+
+export function summarizeLaunchChecks(checks: LaunchCheck[], production: boolean): LaunchReadiness {
+  const counts: Record<LaunchStatus, number> = { ok: 0, warn: 0, block: 0, off: 0, manual: 0 };
+  for (const entry of checks) counts[entry.status] += 1;
+  return { production, readyToSell: counts.block === 0, counts, checks };
+}
+
+/* ------------------------------------------------------------------ */
+/* Snapshot collection from env + DB + existing readiness helpers      */
+/* ------------------------------------------------------------------ */
+
+function countQuery(sql: string): number {
+  try {
+    return database().query<{ count: number }, []>(sql).get()?.count ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+function settingSaved(key: string): boolean {
+  try {
+    return Boolean(database()
+      .query<{ key: string }, [string]>('SELECT key FROM shop_settings WHERE key = ?')
+      .get(key));
+  } catch {
+    return false;
+  }
+}
+
+function lineState(line: 'game' | 'code'): LaunchLineState {
+  const candidates = listPublishCandidates().filter((c) => c.line === line);
+  return {
+    published: candidates.filter((c) => c.enabled).length,
+    drafts: candidates.filter((c) => !c.enabled && !c.blockReason).length,
+    blocked: candidates.filter((c) => !c.enabled && c.blockReason).length,
+  };
+}
+
+function imagePinning(): { publishedUnpinned: string[]; draftUnpinned: number } {
+  const publishedUnpinned: string[] = [];
+  let draftUnpinned = 0;
+  try {
+    const rows = database().query<
+      { name: string; enabled: number; provision_config: string | null }, []
+    >(`SELECT name, enabled, provision_config FROM catalog_products
+       WHERE panel_type IN ('game', 'code') AND id NOT LIKE 'custom-%'
+         AND name NOT LIKE 'DEMO %'`).all();
+    for (const row of rows) {
+      let image = '';
+      try {
+        const prov = JSON.parse(row.provision_config ?? '{}') as Record<string, unknown>;
+        image = String(prov.dockerImage ?? prov.image ?? '');
+      } catch { /* unparseable config: no image to pin */ }
+      if (!image || isPinnedDockerImage(image)) continue;
+      if (row.enabled === 1) publishedUnpinned.push(`${row.name} (${image})`);
+      else draftUnpinned += 1;
+    }
+  } catch { /* catalog table absent on a brand-new DB */ }
+  return { publishedUnpinned, draftUnpinned };
+}
+
+function backupDirWritable(dir: string): boolean {
+  // Backups mkdir -p the artifact path, so a missing dir is fine as long
+  // as the nearest existing ancestor is writable.
+  let target = dir;
+  while (!existsSync(target)) {
+    const parent = dirname(target);
+    if (parent === target) return false;
+    target = parent;
+  }
+  try {
+    accessSync(target, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const DEMO_FLAG_KEYS = ['MICAHOST_DEMO_MODE', 'TEST_MODE', 'MICAHOST_ALLOW_SEPAY_TEST', 'MICAHOST_CARD_MOCK'];
+const isOn = (env: Record<string, string | undefined>, key: string) =>
+  ['1', 'true', 'yes'].includes((env[key] ?? '').trim().toLowerCase());
+
+export function collectLaunchSnapshot(
+  env: Record<string, string | undefined> = process.env,
+): LaunchSnapshot {
+  const validation = validateProductionEnv(env);
+  const quota = quotaState();
+  const images = imagePinning();
+  const backup = backupConfig();
+  const ovh = readOvhApiConfig(env);
+  return {
+    production: isProductionEnv(env),
+    envErrors: validation.errors,
+    envWarnings: validation.warnings,
+    demoFlagsOn: DEMO_FLAG_KEYS.filter((key) => isOn(env, key)),
+    adminCount: countQuery("SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'"),
+    adminPasswordEnvSet: Boolean((env.MICAHOST_ADMIN_PASSWORD ?? '').trim()),
+    demoAccountCount: countQuery(
+      `SELECT COUNT(*) AS count FROM accounts
+       WHERE LOWER(email) LIKE '%@micahost.demo' OR LOWER(email) LIKE '%@example.%'
+          OR LOWER(email) LIKE 'demo@%'`,
+    ),
+    demoProductEnabledCount: countQuery(
+      `SELECT COUNT(*) AS count FROM catalog_products
+       WHERE enabled = 1 AND (id = 'micahost-demo-vps' OR name LIKE 'DEMO %')`,
+    ),
+    legacyDemoOrderCount: countQuery(
+      `SELECT COUNT(*) AS count FROM orders
+       WHERE product_id = 'micahost-demo-vps' OR product_name LIKE 'DEMO %'`,
+    ),
+    payments: { ...getPaymentAvailability(), cardKind: cardTopupAvailability(env).kind },
+    pricingConfigSaved: settingSaved(PRICING_CONFIG_KEY),
+    publishConfigSaved: settingSaved(PUBLISH_CONFIG_KEY),
+    quota: {
+      config: quota.config,
+      quotaRamGb: quota.quotaRamGb,
+      remainingRamGb: quota.remainingRamGb,
+      full: quota.full,
+    },
+    gameLine: lineState('game'),
+    codeLine: lineState('code'),
+    publishedUnpinnedImages: images.publishedUnpinned,
+    draftUnpinnedImageCount: images.draftUnpinned,
+    infraEnabled: ovhInfraEnabled(env),
+    ovhConfigured: ovh !== null,
+    ovhAllowOrder: ovh?.allowOrder ?? false,
+    enabledNodeCount: countQuery('SELECT COUNT(*) AS count FROM infra_nodes WHERE enabled = 1'),
+    agents: summarizeAgentHealth(database(), Date.now()),
+    backupDir: backup.dir,
+    backupDirWritable: backupDirWritable(backup.dir),
+    backupOffsiteConfigured: Boolean(backup.offsiteCmd),
+    smtpReady: emailDeliveryReady(),
+    metricsTokenSet: Boolean((env.MICAHOST_METRICS_TOKEN ?? '').trim() || (env.MICAHOST_HEALTH_TOKEN ?? '').trim()),
+    turnstileConfigured: Boolean((env.TURNSTILE_SITE_KEY ?? '').trim() && (env.TURNSTILE_SECRET_KEY ?? '').trim()),
+  };
+}
+
+export function collectLaunchReadiness(
+  env: Record<string, string | undefined> = process.env,
+): LaunchReadiness {
+  const snapshot = collectLaunchSnapshot(env);
+  return summarizeLaunchChecks(buildLaunchChecks(snapshot), snapshot.production);
+}
