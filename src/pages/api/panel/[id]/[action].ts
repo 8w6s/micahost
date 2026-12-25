@@ -24,15 +24,26 @@ import {
   deleteDockerPath,
   execDockerContainerCommand,
   getDockerContainerLogs,
-  inspectDockerContainer,
   listDockerFiles,
   mkdirDockerPath,
   readDockerFile,
   renameDockerPath,
-  runDockerContainerPower,
   sendDockerConsoleCommand,
   writeDockerFile,
 } from '../../../../../server/docker';
+import {
+  deleteAgentPath,
+  getAgentLogs,
+  inspectContainerCore,
+  listAgentFiles,
+  mkdirAgentPath,
+  readAgentFile,
+  renameAgentPath,
+  runContainerCorePower,
+  sendAgentConsoleCommand,
+  writeAgentFile,
+} from '../../../../../server/mica-agent';
+import type { InfraNode } from '../../../../../server/shop';
 import { resolveLang } from '../../../../lib/i18n';
 
 export const prerender = false;
@@ -117,12 +128,34 @@ async function payload(request: Request) {
 /*
  * Game panel adapter for Docker-core game servers.
  * The Micahost game panel speaks one action vocabulary; translate those
- * actions onto the Docker engine (via Mica Agent) here.
+ * actions onto the Docker engine or, for mica-agent nodes, the
+ * Mica Agent API here.
  */
 const gameRoot = '/app';
 const toContainerPath = (raw: string) => {
   const clean = `/${String(raw || '/').replace(/\\/g, '/').split('/').filter((part) => part && part !== '.' && part !== '..').join('/')}`;
   return clean === '/' ? gameRoot : `${gameRoot}${clean}`;
+};
+
+const isAgentNode = (node: InfraNode) => node.driver === 'mica-agent';
+/* Game panel paths are relative to the server root; the agent file API
+   takes paths relative to the server directory. */
+const toAgentGameRel = (raw: string) => {
+  const clean = String(raw || '/').replace(/\\/g, '/').split('/')
+    .filter((part) => part && part !== '.' && part !== '..').join('/');
+  return clean || '.';
+};
+/* Generic panel paths are container-absolute (/app, /root, ...); on an
+   agent node only the bind-mounted server directory is reachable, so map
+   the workspace roots onto it and treat the rest as server-relative. */
+const toAgentRel = (service: ShopService, raw: string) => {
+  const clean = `/${String(raw || '/').replace(/\\/g, '/').split('/').filter((part) => part && part !== '.' && part !== '..').join('/')}`;
+  for (const root of [service.workspace_root, '/home/container', '/app', '/root']) {
+    if (!root) continue;
+    if (clean === root) return '.';
+    if (clean.startsWith(`${root}/`)) return clean.slice(root.length + 1);
+  }
+  return clean === '/' ? '.' : clean.slice(1);
 };
 
 async function handleGameDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
@@ -131,7 +164,7 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
   const containerId = service.docker_container_id!;
   if (action === 'status') return json({ installing: false, failed: false, ready: true });
   if (action === 'resources') {
-    const status = await inspectDockerContainer(node, containerId);
+    const status = await inspectContainerCore(node, containerId);
     return json({
       attributes: {
         current_state: status.state === 'running' ? 'running' : 'offline',
@@ -149,11 +182,28 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
   }
   if (action === 'console') return json({ mode: 'agent' });
   if (action === 'logs') {
-    const logs = await getDockerContainerLogs(node, containerId, 300);
+    const logs = isAgentNode(node)
+      ? await getAgentLogs(node, containerId, 300)
+      : await getDockerContainerLogs(node, containerId, 300);
     return json({ lines: logs.split(/\r?\n/).filter(Boolean) });
   }
   if (action === 'files') {
     const directory = url.searchParams.get('directory') ?? '/';
+    if (isAgentNode(node)) {
+      const { entries } = await listAgentFiles(node, containerId, toAgentGameRel(directory));
+      return json({
+        data: entries.map((entry) => ({
+          attributes: {
+            name: entry.name,
+            is_file: entry.type !== 'dir',
+            size: entry.size,
+            mode: entry.type === 'dir' ? 'drwxr-xr-x' : entry.type === 'symlink' ? 'lrwxrwxrwx' : '-rw-r--r--',
+            mimetype: entry.type === 'dir' ? 'inode/directory' : 'application/octet-stream',
+            modified_at: entry.modifiedAt ? new Date(entry.modifiedAt).toISOString() : null,
+          },
+        })),
+      });
+    }
     const { entries } = await listDockerFiles(node, containerId, toContainerPath(directory));
     return json({
       data: entries.map((entry) => ({
@@ -170,7 +220,9 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
   }
   if (action === 'file') {
     const file = url.searchParams.get('file') ?? '';
-    const { content } = await readDockerFile(node, containerId, toContainerPath(file));
+    const { content } = isAgentNode(node)
+      ? await readAgentFile(node, containerId, toAgentGameRel(file))
+      : await readDockerFile(node, containerId, toContainerPath(file));
     return json({ contents: content });
   }
   return json({ error: m.dockerUnsupported }, 409);
@@ -184,7 +236,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   if (action === 'power') {
     const signal = body?.signal;
     if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return json({ error: m.powerInvalid }, 400);
-    await runDockerContainerPower(node, containerId, signal);
+    await runContainerCorePower(node, containerId, signal);
     return json({ accepted: true });
   }
   if (action === 'command') {
@@ -192,24 +244,27 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     if (!command || command.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(command)) {
       return json({ error: m.cmdLength }, 400);
     }
-    /* Game commands go to the server process stdin via Docker attach —
-       never shell exec (that was root shell for every customer). Output
-       arrives through the console log stream. */
-    await sendDockerConsoleCommand(node, containerId, command);
+    /* Game commands go to the server process stdin via Docker attach
+       (directly, or through the Mica Agent) — never shell exec (that was
+       root shell for every customer). Output arrives via the log stream. */
+    if (isAgentNode(node)) await sendAgentConsoleCommand(node, containerId, command);
+    else await sendDockerConsoleCommand(node, containerId, command);
     return json({ accepted: true });
   }
   if (action === 'file') {
     const file = typeof body?.file === 'string' ? body.file : '';
     const contents = typeof body?.contents === 'string' ? body.contents : null;
     if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return json({ error: m.fileLimit }, 413);
-    await writeDockerFile(node, containerId, toContainerPath(file), contents);
+    if (isAgentNode(node)) await writeAgentFile(node, containerId, toAgentGameRel(file), contents);
+    else await writeDockerFile(node, containerId, toContainerPath(file), contents);
     return json({ saved: true });
   }
   if (action === 'file-folder') {
     const directory = typeof body?.directory === 'string' ? body.directory : '';
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     if (!directory || !name) return json({ error: m.folderParams }, 400);
-    await mkdirDockerPath(node, containerId, toContainerPath(`${directory}/${name}`));
+    if (isAgentNode(node)) await mkdirAgentPath(node, containerId, toAgentGameRel(`${directory}/${name}`));
+    else await mkdirDockerPath(node, containerId, toContainerPath(`${directory}/${name}`));
     return json({ created: true });
   }
   if (action === 'file-rename') {
@@ -217,9 +272,13 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const from = typeof body?.from === 'string' ? body.from.trim() : '';
     const to = typeof body?.to === 'string' ? body.to.trim() : '';
     if (!directory || !from || !to) return json({ error: m.renameParams }, 400);
-    const src = toContainerPath(`${directory}/${from}`);
-    const dst = toContainerPath(`${directory}/${to}`);
-    await renameDockerPath(node, containerId, src, dst);
+    if (isAgentNode(node)) {
+      await renameAgentPath(node, containerId, toAgentGameRel(`${directory}/${from}`), toAgentGameRel(`${directory}/${to}`));
+    } else {
+      const src = toContainerPath(`${directory}/${from}`);
+      const dst = toContainerPath(`${directory}/${to}`);
+      await renameDockerPath(node, containerId, src, dst);
+    }
     return json({ renamed: true });
   }
   if (action === 'file-delete') {
@@ -229,7 +288,8 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
       return json({ error: m.deleteSelect }, 400);
     }
     for (const file of files as string[]) {
-      await deleteDockerPath(node, containerId, toContainerPath(`${directory}/${file}`));
+      if (isAgentNode(node)) await deleteAgentPath(node, containerId, toAgentGameRel(`${directory}/${file}`));
+      else await deleteDockerPath(node, containerId, toContainerPath(`${directory}/${file}`));
     }
     return json({ deleted: true });
   }
@@ -327,18 +387,40 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return json({ error: m.dockerNodeMissing }, 404);
   if (action === 'status' || action === 'resources') {
-    return json(await inspectDockerContainer(node, service.docker_container_id!));
+    return json(await inspectContainerCore(node, service.docker_container_id!));
   }
   if (action === 'logs') {
     const tail = Number(url.searchParams.get('tail') ?? 120);
-    return json({ logs: await getDockerContainerLogs(node, service.docker_container_id!, Number.isFinite(tail) ? tail : 120) });
+    const safeTail = Number.isFinite(tail) ? tail : 120;
+    return json({
+      logs: isAgentNode(node)
+        ? await getAgentLogs(node, service.docker_container_id!, safeTail)
+        : await getDockerContainerLogs(node, service.docker_container_id!, safeTail),
+    });
   }
   if (action === 'files-list') {
     const dir = url.searchParams.get('path') || (service.panel_type === 'vps' ? '/root' : '/app');
+    if (isAgentNode(node)) {
+      const { entries } = await listAgentFiles(node, service.docker_container_id!, toAgentRel(service, dir));
+      return json({
+        path: dir,
+        entries: entries.map((entry) => ({
+          name: entry.name,
+          isDir: entry.type === 'dir',
+          size: String(entry.size),
+          perms: entry.type === 'dir' ? 'drwxr-xr-x' : entry.type === 'symlink' ? 'lrwxrwxrwx' : '-rw-r--r--',
+          modified: entry.modifiedAt ? new Date(entry.modifiedAt).toISOString() : undefined,
+        })),
+      });
+    }
     return json(await listDockerFiles(node, service.docker_container_id!, dir));
   }
   if (action === 'files-read') {
     const file = url.searchParams.get('path') || '';
+    if (isAgentNode(node)) {
+      const { content } = await readAgentFile(node, service.docker_container_id!, toAgentRel(service, file));
+      return json({ path: file, content });
+    }
     return json(await readDockerFile(node, service.docker_container_id!, file));
   }
   return json({ error: m.containerActionNotFound }, 404);
@@ -354,10 +436,13 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (!['start', 'stop', 'restart', 'kill'].includes(mapped)) {
       return json({ error: m.powerInvalid }, 400);
     }
-    await runDockerContainerPower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
+    await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
     return json({ accepted: true });
   }
   if (action === 'exec') {
+    /* Mica Agent deliberately has no shell exec endpoint; the console
+       command path (stdin) and file API cover game/web operation. */
+    if (isAgentNode(node)) return json({ error: m.dockerUnsupported }, 409);
     const command = typeof body?.command === 'string' ? body.command.trim() : '';
     if (!command || command.length > 500) {
       return json({ error: m.cmdLength }, 400);
@@ -370,14 +455,26 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (new TextEncoder().encode(content).byteLength > 1_048_576) {
       return json({ error: m.fileLimit }, 400);
     }
+    if (isAgentNode(node)) {
+      await writeAgentFile(node, service.docker_container_id!, toAgentRel(service, filePath), content);
+      return json({ path: filePath });
+    }
     return json(await writeDockerFile(node, service.docker_container_id!, filePath, content));
   }
   if (action === 'files-mkdir') {
     const dirPath = typeof body?.path === 'string' ? body.path : '';
+    if (isAgentNode(node)) {
+      await mkdirAgentPath(node, service.docker_container_id!, toAgentRel(service, dirPath));
+      return json({ path: dirPath });
+    }
     return json(await mkdirDockerPath(node, service.docker_container_id!, dirPath));
   }
   if (action === 'files-delete') {
     const targetPath = typeof body?.path === 'string' ? body.path : '';
+    if (isAgentNode(node)) {
+      await deleteAgentPath(node, service.docker_container_id!, toAgentRel(service, targetPath));
+      return json({ deleted: true });
+    }
     return json(await deleteDockerPath(node, service.docker_container_id!, targetPath));
   }
   return json({ error: m.containerActionNotFound }, 404);

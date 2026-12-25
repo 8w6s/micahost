@@ -209,15 +209,111 @@ test('refund claws back the invoice period and suspends when expired', () => {
   expect(svc!.expires_at).toBeLessThanOrEqual(now);
 });
 
-test('upgrade on Docker core flags manual resource application', async () => {
-  const now = Date.now();
-  const nodeId = crypto.randomUUID();
-  database().query(`INSERT INTO infra_nodes (id, name, driver, endpoint, auth_token, default_node, location, cpu_cores, ram_gb, disk_gb, enabled, created_at, updated_at)
-    VALUES (?, 'SG-Test-2', 'docker', 'http://127.0.0.1:9', '', '', 'Singapore, SG', 4, 24, 200, 1, 0, 0)`).run(nodeId);
-  const { serviceId } = seedService({ expiresAt: now + 20 * DAY, docker: { containerId: 'c2', nodeId } });
-  const result = await shop.applyServiceCoreResources(serviceId);
-  expect(result.pendingManual).toContain('docker');
-  const event = database().query<{ note: string }, [string]>(
-    'SELECT note FROM service_events WHERE service_id = ? ORDER BY id DESC LIMIT 1').get(serviceId);
-  expect(event?.note).toContain('thủ công');
+test('upgrade on Docker core applies new CPU/RAM limits to the container', async () => {
+  const calls: Array<{ method: string; path: string; body: any }> = [];
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const body = req.method === 'POST' ? await req.json().catch(() => null) : null;
+      calls.push({ method: req.method, path: url.pathname, body });
+      if (url.pathname.endsWith('/json')) {
+        return Response.json({ Id: 'c2', HostConfig: { StorageOpt: { size: '10240m' } } });
+      }
+      return Response.json({ Warnings: [] });
+    },
+  });
+  try {
+    const now = Date.now();
+    const nodeId = crypto.randomUUID();
+    database().query(`INSERT INTO infra_nodes (id, name, driver, endpoint, auth_token, default_node, location, cpu_cores, ram_gb, disk_gb, enabled, created_at, updated_at)
+      VALUES (?, 'SG-Test-2', 'docker', ?, '', '', 'Singapore, SG', 4, 24, 200, 1, 0, 0)`)
+      .run(nodeId, `http://127.0.0.1:${server.port}`);
+    const { serviceId } = seedService({ expiresAt: now + 20 * DAY, docker: { containerId: 'c2', nodeId } });
+    // Upgraded specs already written to the service row by the paid transition.
+    database().query("UPDATE services SET cpu = '2 vCPU', ram = '4 GB', disk = '10 GB' WHERE id = ?").run(serviceId);
+    const result = await shop.applyServiceCoreResources(serviceId);
+    expect(result.applied).toContain('docker');
+    expect(result.pendingManual).toEqual([]);
+    expect(result.failures).toEqual([]);
+    const update = calls.find((c) => c.path === '/containers/c2/update');
+    expect(update?.body.Memory).toBe(4 * 1024 * 1024 * 1024);
+    expect(update?.body.NanoCpus).toBe(2_000_000_000);
+
+    // Disk quota growth cannot be applied live: flagged, not silent.
+    database().query("UPDATE services SET disk = '20 GB' WHERE id = ?").run(serviceId);
+    const grown = await shop.applyServiceCoreResources(serviceId);
+    expect(grown.applied).toContain('docker');
+    expect(grown.pendingManual.some((entry) => entry.startsWith('docker-disk'))).toBe(true);
+    const event = database().query<{ note: string }, [string]>(
+      'SELECT note FROM service_events WHERE service_id = ? ORDER BY id DESC LIMIT 1').get(serviceId);
+    expect(event?.note).toContain('thủ công');
+  } finally {
+    server.stop(true);
+  }
+});
+
+test('mica-agent node provisions game service and applies upgrade limits', async () => {
+  const calls: Array<{ method: string; path: string; auth: string | null; body: any }> = [];
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const body = req.method === 'POST' ? await req.json().catch(() => null) : null;
+      calls.push({ method: req.method, path: url.pathname, auth: req.headers.get('authorization'), body });
+      if (url.pathname === '/v1/servers') {
+        return Response.json({
+          id: 'agent-container-1', name: body.name, running: true,
+          ports: [{ containerPort: 25565, hostPort: 31001, protocol: 'tcp' }],
+        }, { status: 201 });
+      }
+      if (url.pathname.endsWith('/resources')) {
+        return Response.json({ ok: true, diskPending: false, resources: body });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  try {
+    const now = Date.now();
+    const nodeId = crypto.randomUUID();
+    const token = 'test-agent-token-0123456789abcdef';
+    database().query(`INSERT INTO infra_nodes (id, name, driver, endpoint, auth_token, default_node, location, cpu_cores, ram_gb, disk_gb, enabled, created_at, updated_at)
+      VALUES (?, 'SG-Agent', 'mica-agent', ?, ?, '', 'Singapore, SG', 4, 24, 200, 1, 0, 0)`)
+      .run(nodeId, `http://127.0.0.1:${server.port}`, token);
+    database().query('UPDATE catalog_products SET provision_config = ? WHERE id = ?')
+      .run(JSON.stringify({
+        dockerImage: 'itzg/minecraft-server',
+        startup: 'java -jar {{SERVER_JARFILE}} nogui',
+        port: 25565,
+        env: 'SERVER_JARFILE=server.jar,EULA=TRUE',
+        infraNodeId: nodeId,
+      }), 'billing-test-product');
+    const { serviceId } = seedService({ status: 'pending', expiresAt: now + 20 * DAY });
+
+    const provisioned = await shop.autoProvisionService(serviceId, adminId, false);
+    expect(provisioned).toMatchObject({ triggered: true, status: 'active' });
+    const svc = database().query<{ status: string; infra_driver: string; infra_node_id: string; docker_container_id: string; workspace_root: string }, [string]>(
+      'SELECT status, infra_driver, infra_node_id, docker_container_id, workspace_root FROM services WHERE id = ?').get(serviceId);
+    expect(svc).toMatchObject({
+      status: 'active', infra_driver: 'mica-agent', infra_node_id: nodeId,
+      docker_container_id: 'agent-container-1', workspace_root: '/home/container',
+    });
+    const create = calls.find((c) => c.path === '/v1/servers');
+    expect(create?.auth).toBe(`Bearer ${token}`);
+    expect(create?.body.egg.schema).toBe('mica-egg/1');
+    expect(create?.body.egg.dockerImages.default).toBe('itzg/minecraft-server');
+    expect(create?.body.env).toEqual({ SERVER_JARFILE: 'server.jar', EULA: 'TRUE' });
+    expect(create?.body.resources).toEqual({ cpu: 100, ramMb: 2048, diskMb: 10240 });
+    expect(create?.body.ports).toEqual([{ containerPort: 25565 }]);
+
+    database().query("UPDATE services SET cpu = '2 vCPU', ram = '4 GB' WHERE id = ?").run(serviceId);
+    const upgraded = await shop.applyServiceCoreResources(serviceId);
+    expect(upgraded.applied).toContain('mica-agent');
+    expect(upgraded.failures).toEqual([]);
+    const resources = calls.find((c) => c.path.endsWith('/resources'));
+    expect(resources?.body).toEqual({ cpu: 200, ramMb: 4096, diskMb: 10240 });
+  } finally {
+    server.stop(true);
+    database().query('UPDATE catalog_products SET provision_config = NULL WHERE id = ?').run('billing-test-product');
+  }
 });

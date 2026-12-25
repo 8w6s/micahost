@@ -28,7 +28,13 @@ import {
   type ProxmoxPowerTask,
   type ProvisionProxmoxVmInput,
 } from './proxmox';
-import { inspectDockerContainer, provisionDockerContainer, runDockerContainerPower } from './docker';
+import { provisionDockerContainer, updateDockerContainerLimits } from './docker';
+import {
+  inspectContainerCore,
+  provisionAgentServer,
+  runContainerCorePower,
+  updateAgentResources,
+} from './mica-agent';
 import {
   CURATED_OVH_VPS_CATALOG,
   OVH_ENDPOINTS,
@@ -235,7 +241,7 @@ export interface ShopService {
   ssh_port?: number | null;
   proxmox_node?: string | null;
   proxmox_vmid?: number | null;
-  infra_driver?: 'proxmox' | 'docker' | 'manual' | null;
+  infra_driver?: 'proxmox' | 'docker' | 'mica-agent' | 'manual' | null;
   infra_node_id?: string | null;
   nat_public_host?: string | null;
   nat_port_start?: number | null;
@@ -1125,14 +1131,14 @@ export async function syncServiceCorePower(
     }
   }
   if (svc.docker_container_id && svc.infra_node_id) {
-    await attempt('docker', async () => {
-      const node = getInfraNode(svc.infra_node_id!);
+    const node = getInfraNode(svc.infra_node_id);
+    await attempt(node?.driver === 'mica-agent' ? 'mica-agent' : 'docker', async () => {
       if (!node) throw new Error('infra node không tồn tại');
-      const status = await inspectDockerContainer(node, svc.docker_container_id!);
+      const status = await inspectContainerCore(node, svc.docker_container_id!);
       if (mode === 'suspend' && status.state === 'running') {
-        await runDockerContainerPower(node, svc.docker_container_id!, 'stop');
+        await runContainerCorePower(node, svc.docker_container_id!, 'stop');
       } else if (mode === 'restore' && status.state !== 'running') {
-        await runDockerContainerPower(node, svc.docker_container_id!, 'start');
+        await runContainerCorePower(node, svc.docker_container_id!, 'start');
       }
     });
   }
@@ -1167,10 +1173,11 @@ function scheduleCorePowerSync(serviceId: string, mode: 'suspend' | 'restore') {
 
 /**
  * Áp cấu hình gói (CPU/RAM/disk trong DB) xuống core thật sau nâng cấp.
- * Proxmox có API update resources; Docker Engine chưa có hàm update limits
- * export từ docker.ts nên ghi sự kiện "cần áp dụng thủ công" thay vì báo
- * đã áp dụng. Service game không gắn core nào (core cũ đã gỡ) cũng ghi
- * sự kiện để admin chuyển sang Docker core.
+ * Proxmox: update resources. Docker/Mica Agent: update API áp CPU/RAM
+ * ngay cho container đang chạy; quota đĩa (StorageOpt) chỉ đặt được lúc
+ * tạo container nên nếu lệch với gói mới sẽ báo pendingManual để admin
+ * tạo lại container thay vì âm thầm giữ giới hạn cũ. Service game không
+ * gắn core nào (core cũ đã gỡ) ghi sự kiện để admin chuyển core.
  */
 export async function applyServiceCoreResources(
   serviceId: string,
@@ -1207,7 +1214,33 @@ export async function applyServiceCoreResources(
       failures.push(`proxmox: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  if (svc.docker_container_id && svc.infra_node_id) pendingManual.push('docker');
+  if (svc.docker_container_id && svc.infra_node_id) {
+    const node = getInfraNode(svc.infra_node_id);
+    const core = node?.driver === 'mica-agent' ? 'mica-agent' : 'docker';
+    try {
+      if (!node) throw new Error('infra node không tồn tại');
+      const cores = parseSpecCores(svc.cpu);
+      const memoryMb = parseSpecMb(svc.ram, 1024);
+      const diskMb = parseSpecMb(svc.disk, 10240);
+      const result = node.driver === 'mica-agent'
+        ? await updateAgentResources(node, svc.docker_container_id, {
+            cpu: cores * 100,
+            ramMb: memoryMb,
+            diskMb,
+          })
+        : await updateDockerContainerLimits(node, svc.docker_container_id, {
+            memoryMb,
+            nanoCpus: cores * 1_000_000_000,
+            diskMb,
+          });
+      applied.push(core);
+      if (result.diskPending) {
+        pendingManual.push(`${core}-disk (quota đĩa chỉ đổi được khi tạo lại container)`);
+      }
+    } catch (error) {
+      failures.push(`${core}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   if (svc.panel_type === 'game' && !(svc.docker_container_id && svc.infra_node_id) && !(svc.proxmox_node && svc.proxmox_vmid)) {
     pendingManual.push('legacy-core (chưa gắn Docker core, core cũ không còn được hỗ trợ)');
   }
@@ -2907,6 +2940,7 @@ export function attachDockerProvisionedContainer(
     hostname: string;
     ipAddress?: string;
     workspaceRoot?: string;
+    driver?: 'docker' | 'mica-agent';
   },
 ) {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
@@ -2939,9 +2973,9 @@ export function attachDockerProvisionedContainer(
     }
 
     db.query(`UPDATE services SET status = 'active', status_note = NULL, hostname = ?, ip_address = ?,
-      infra_driver = 'docker', infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ?,
+      infra_driver = ?, infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ?,
       activated_at = COALESCE(activated_at, ?) WHERE id = ?`)
-      .run(cleanHost || null, cleanIp || null, fields.infraNodeId ?? null, cleanContainer, fields.image.trim(), cleanRoot, now, serviceId);
+      .run(cleanHost || null, cleanIp || null, fields.driver ?? 'docker', fields.infraNodeId ?? null, cleanContainer, fields.image.trim(), cleanRoot, now, serviceId);
     if (cleanIp) {
       const loc = db.query<{ location: string }, [string]>('SELECT location FROM services WHERE id = ?').get(serviceId)?.location ?? '';
       syncServiceIpAssignment(db, serviceId, cleanIp, { location: loc });
@@ -2954,7 +2988,7 @@ export function attachDockerProvisionedContainer(
       'status',
       service.status,
       'active',
-      `Đã tạo và gắn Docker container ${cleanContainer.slice(0, 16)} (${fields.image.trim()})`,
+      `Đã tạo và gắn container ${cleanContainer.slice(0, 16)} (${fields.image.trim()}) qua ${fields.driver === 'mica-agent' ? 'Mica Agent' : 'Docker'}`,
       now,
     );
   });
@@ -3125,17 +3159,22 @@ export async function autoProvisionService(
       return { triggered: true, status: 'provisioning', message: `Đang clone VM ${newVmid} trên ${targetPveNode}` };
     }
 
-    /* Docker Container provisioning (Web / Python / VPS Linux / Game Container) */
-    const nodes = listInfraNodes().filter((n) => n.driver === 'docker' && n.enabled === 1);
+    /* Container provisioning (Web / Python / VPS Linux / Game) on a
+       Docker node directly or, preferably, a Mica Agent node (Docker
+       stays on the node's unix socket; panel ops route via the agent). */
+    const nodes = listInfraNodes().filter(
+      (n) => (n.driver === 'docker' || n.driver === 'mica-agent') && n.enabled === 1,
+    );
     const targetNode = (cfg.infraNodeId
       ? nodes.find((n) => n.id === cfg.infraNodeId)
       : undefined)
       ?? (cfg.infraNode
         ? nodes.find((n) => n.id === cfg.infraNode || n.name === cfg.infraNode)
         : undefined)
+      ?? nodes.find((n) => n.driver === 'mica-agent')
       ?? nodes[0];
     if (!targetNode || !dockerImage) {
-      throw new Error('Thiếu Docker Infra Node đang bật hoặc Docker Image trong cấu hình cấp phát.');
+      throw new Error('Thiếu node Docker/Mica Agent đang bật hoặc Docker Image trong cấu hình cấp phát.');
     }
     const envList = cfg.env
       ? cfg.env.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)
@@ -3159,15 +3198,51 @@ export async function autoProvisionService(
       envList.push(`STARTUP=${cfg.startup}`);
     }
     const exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
-    const created = await provisionDockerContainer(targetNode, {
-      name: `mica-${row.id.slice(0, 12)}`,
-      image: dockerImage,
-      memoryMb,
-      diskMb,
-      nanoCpus: cores * 1_000_000_000,
-      port: exposedPort,
-      env: envList,
-    });
+    let created: { containerId: string; ipAddress: string; hostPort?: number };
+    if (targetNode.driver === 'mica-agent') {
+      /* Synthesize a minimal Mica Egg from the product provision config:
+         the agent only runs images named by the egg, substitutes
+         {{VAR}} in the startup command from env, and bind-mounts the
+         server directory at /home/container. Without a startup command
+         the image default entrypoint runs (web/VPS-style images). */
+      const envRecord: Record<string, string> = {};
+      for (const entry of envList) {
+        const eq = entry.indexOf('=');
+        if (eq <= 0) continue;
+        const key = entry.slice(0, eq);
+        // The agent only accepts UPPER_SNAKE env names; STARTUP is set by
+        // the agent itself from the egg startup command.
+        if (key === 'STARTUP' || !/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
+        envRecord[key] = entry.slice(eq + 1);
+      }
+      const agentCreated = await provisionAgentServer(targetNode, {
+        name: `srv-${row.id.slice(0, 12)}`,
+        egg: {
+          schema: 'mica-egg/1',
+          id: `micahost-${row.panel_type}`,
+          name: row.product_name,
+          dockerImages: { default: dockerImage },
+          startup: cfg.startup ?? '',
+          variables: [],
+          fileDenylist: [],
+        },
+        image: dockerImage,
+        env: envRecord,
+        resources: { cpu: cores * 100, ramMb: memoryMb, diskMb },
+        ports: exposedPort ? [{ containerPort: exposedPort }] : [],
+      });
+      created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort };
+    } else {
+      created = await provisionDockerContainer(targetNode, {
+        name: `mica-${row.id.slice(0, 12)}`,
+        image: dockerImage,
+        memoryMb,
+        diskMb,
+        nanoCpus: cores * 1_000_000_000,
+        port: exposedPort,
+        env: envList,
+      });
+    }
     const publicHost = (targetNode.nat_public_host || '').trim() || created.ipAddress || '';
     attachDockerProvisionedContainer(row.id, actorId, {
       infraNodeId: targetNode.id,
@@ -3175,7 +3250,8 @@ export async function autoProvisionService(
       image: dockerImage,
       hostname: `srv-${row.id.slice(0, 8)}.micahost.local`,
       ipAddress: publicHost || undefined,
-      workspaceRoot: '/app',
+      workspaceRoot: targetNode.driver === 'mica-agent' ? '/home/container' : '/app',
+      driver: targetNode.driver === 'mica-agent' ? 'mica-agent' : 'docker',
     });
     if (row.panel_type === 'vps') {
       db.query('UPDATE services SET ssh_username = ?, ssh_port = ? WHERE id = ?')
@@ -4113,15 +4189,18 @@ export function adminResizeServiceSpecs(
     serviceId,
     `${outcome.nextName}: ${outcome.cpu} · ${outcome.ram} · ${outcome.disk}${outcome.nextOs ? ` · ${outcome.nextOs}` : ''}`,
   );
-  if (input.syncProxmox !== false && outcome.proxmoxNode && outcome.proxmoxVmid && proxmoxConfigured(outcome.proxmoxNode)) {
-    const parsed = parseServiceSpecNumbers(outcome.cpu, outcome.ram, outcome.disk);
-    void updateProxmoxVmResources(outcome.proxmoxNode, outcome.proxmoxVmid, {
-      cores: parsed.cores,
-      memoryMb: parsed.memoryMb,
-      diskGb: parsed.diskGb,
-      vlanTag: input.vlanTag,
-      rateLimitMb: input.rateLimitMb,
-    }).catch(() => {});
+  if (input.syncProxmox !== false) {
+    /* Apply the new specs to whichever core the service runs on
+       (Proxmox/Docker/Mica Agent); failures land in the service event
+       log via applyServiceCoreResources instead of vanishing. */
+    setTimeout(() => { void applyServiceCoreResources(serviceId); }, 0);
+    if (outcome.proxmoxNode && outcome.proxmoxVmid && proxmoxConfigured(outcome.proxmoxNode)
+      && ((input.vlanTag && input.vlanTag > 0) || (input.rateLimitMb && input.rateLimitMb > 0))) {
+      void updateProxmoxVmResources(outcome.proxmoxNode, outcome.proxmoxVmid, {
+        vlanTag: input.vlanTag,
+        rateLimitMb: input.rateLimitMb,
+      }).catch(() => {});
+    }
   }
   return outcome;
 }

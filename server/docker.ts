@@ -373,6 +373,61 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
   };
 }
 
+/** Parse a Docker StorageOpt size ("10240m", "10g", bytes) to MB. */
+export function parseStorageOptMb(size: unknown): number | null {
+  if (typeof size === 'number' && Number.isFinite(size) && size > 0) {
+    return Math.round(size / (1024 * 1024));
+  }
+  if (typeof size !== 'string') return null;
+  const match = /^(\d+(?:\.\d+)?)\s*([bkmg])?$/i.exec(size.trim());
+  if (!match) return null;
+  const value = Number(match[1]);
+  const unit = (match[2] ?? 'b').toLowerCase();
+  const bytes = unit === 'g' ? value * 1024 ** 3
+    : unit === 'm' ? value * 1024 ** 2
+    : unit === 'k' ? value * 1024
+    : value;
+  return Math.round(bytes / (1024 * 1024));
+}
+
+/**
+ * Apply new CPU/RAM limits to an existing container via the Docker update
+ * API (paid plan upgrades). Disk quota (StorageOpt.size) is create-time
+ * only in Docker: when the container carries a quota that differs from
+ * the new plan, report diskPending so the caller can surface the manual
+ * recreate instead of pretending the disk limit changed.
+ */
+export async function updateDockerContainerLimits(
+  node: InfraNode,
+  containerId: string,
+  limits: { memoryMb: number; nanoCpus: number; diskMb?: number },
+): Promise<{ diskPending: boolean; currentDiskMb: number | null }> {
+  const memoryBytes = Math.max(128, Math.round(limits.memoryMb)) * 1024 * 1024;
+  let currentDiskMb: number | null = null;
+  if (limits.diskMb !== undefined) {
+    const info = await dockerJson<Record<string, any>>(
+      node,
+      `/containers/${encodeURIComponent(containerId)}/json`,
+      {},
+      10_000,
+    );
+    currentDiskMb = parseStorageOptMb(info?.HostConfig?.StorageOpt?.size);
+  }
+  await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/update`, {
+    method: 'POST',
+    body: JSON.stringify({
+      Memory: memoryBytes,
+      /* No extra swap beyond the RAM limit (matches create). */
+      MemorySwap: memoryBytes,
+      NanoCpus: Math.max(250_000_000, Math.round(limits.nanoCpus)),
+    }),
+  });
+  const diskPending = limits.diskMb !== undefined
+    && currentDiskMb !== null
+    && Math.abs(currentDiskMb - Math.round(limits.diskMb)) > 1;
+  return { diskPending, currentDiskMb };
+}
+
 export async function runDockerContainerPower(
   node: InfraNode,
   containerId: string,
