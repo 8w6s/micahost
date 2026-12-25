@@ -43,3 +43,6 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
 - Chưa làm (bước sau): gói nhiều buổi (bundle) cho kinh tế số tiền nhỏ,
   link trả tiền không cần tài khoản, cảnh báo chủ động trước 15 phút
   (hiện chỉ hiện trên trang buổi), dừng container thật khi hết buổi.
+
+## Nguồn hạ tầng (2026-12-26)
+OVHcloud dedicated (Rise-Game-1 @ Singapore) là nguồn node dự kiến; adapter + provisioning mock đã dựng sau cờ infra, chưa mua thật. Chi tiết: `docs/ovh-source.md`.
