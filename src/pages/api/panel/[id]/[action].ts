@@ -481,7 +481,7 @@ async function handleVpsGet(service: ShopService, action: string | undefined, ur
   return json({ error: m.vpsActionNotFound }, 404);
 }
 
-async function handleVpsPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
+async function handleVpsPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   if (!proxmoxConfigured()) return json({ error: m.pveNotConfigured }, 503);
   if (!service.proxmox_node || !service.proxmox_vmid) {
     return json({ error: m.pveUnlinked }, 409);
@@ -502,7 +502,7 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
     const vnc = await createProxmoxVncProxy(node, vmid);
     const token = createVncWsToken({
       serviceId: service.id,
-      accountId: service.account_id,
+      accountId: actorId,
       node,
       vmid: Number(vmid),
       port: vnc.port,
@@ -511,7 +511,7 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
     return json({
       ok: true,
       token,
-      vncTicket: vnc.ticket,
+      // M11: the raw VNC ticket/password never leaves the server.
       wsPath: '/ws/vnc',
       devWsPort: Number(process.env.MICAHOST_API_PORT ?? 3001),
       wsUrlOverride: process.env.MICAHOST_VNC_WS_URL ?? '',
@@ -782,7 +782,7 @@ export const POST: APIRoute = async (context) => {
     if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m, account.id);
     if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
     if ((service.panel_type === 'game' || service.panel_type === 'code')) return json({ error: m.dockerUnlinked }, 409);
-    if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m);
+    if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m, account.id);
     return await handleWebPost(service, action, context.request, m, account.id);
   } catch (error) {
     if (error instanceof BodyTooLargeError) return json({ error: m.fileLimit }, 413);

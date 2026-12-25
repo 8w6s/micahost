@@ -1,6 +1,8 @@
 import { Elysia } from 'elysia';
 import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
+import { sessionAccount } from './accounts';
+import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
 import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
@@ -24,10 +26,37 @@ if (!Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535) {
 
 type VncBridgeState = {
   upstream?: WebSocket;
-  pending: Array<string | ArrayBuffer | Uint8Array>;
+  bridge?: RfbAuthBridge;
+  pending: Buffer[];
+  pendingBytes: number;
 };
 
+const VNC_PENDING_CAP_BYTES = 256 * 1024;
+const VNC_PENDING_CAP_MESSAGES = 100;
+
 const vncBridges = new Map<string, VncBridgeState>();
+
+function headerValue(headers: unknown, name: string): string | null {
+  if (!headers) return null;
+  if (headers instanceof Headers) return headers.get(name);
+  if (typeof headers === 'object') {
+    const record = headers as Record<string, unknown>;
+    const value = record[name] ?? record[name.toLowerCase()];
+    return typeof value === 'string' ? value : null;
+  }
+  return null;
+}
+
+function sessionCookieValue(cookieHeader: string | null): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === '__Host-micahost_session' || name === 'micahost_session') {
+      return decodeURIComponent(rest.join('='));
+    }
+  }
+  return undefined;
+}
 
 const startedAt = Date.now();
 const app = new Elysia()
@@ -40,8 +69,25 @@ const app = new Elysia()
   .get('/api/catalog', () => ({ products: listCatalogProducts(true).map(publicCatalogProduct) }))
   .ws('/ws/vnc', {
     open(ws) {
-      const rawToken = typeof ws.data.query?.token === 'string' ? ws.data.query.token : '';
-      const vnc = verifyVncWsToken(rawToken);
+      const data = ws.data as unknown as {
+        query?: Record<string, unknown>;
+        headers?: unknown;
+        request?: Request;
+      };
+      const headers = data.request?.headers ?? data.headers;
+      // M11: origin check (CSWSH) before consuming the single-use token.
+      if (!isAllowedVncOrigin(headerValue(headers, 'origin'), headerValue(headers, 'host'))) {
+        ws.close(4003, 'Origin không hợp lệ.');
+        return;
+      }
+      // M11: bind the token to the signed-in session account.
+      const account = sessionAccount(sessionCookieValue(headerValue(headers, 'cookie')));
+      if (!account) {
+        ws.close(4001, 'Cần đăng nhập lại.');
+        return;
+      }
+      const rawToken = typeof data.query?.token === 'string' ? data.query.token : '';
+      const vnc = verifyVncWsToken(rawToken, { accountId: account.id });
       if (!vnc) {
         ws.close(4001, 'Token VNC không hợp lệ hoặc đã hết hạn.');
         return;
@@ -53,7 +99,7 @@ const app = new Elysia()
       }
       const wsOrigin = cfg.origin.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
       const upstreamUrl = `${wsOrigin}/api2/json/nodes/${encodeURIComponent(vnc.node)}/qemu/${vnc.vmid}/vncwebsocket?port=${encodeURIComponent(vnc.port)}&vncticket=${encodeURIComponent(vnc.ticket)}`;
-      const state: VncBridgeState = { pending: [] };
+      const state: VncBridgeState = { pending: [], pendingBytes: 0 };
       vncBridges.set(ws.id, state);
 
       const upstream = new WebSocket(upstreamUrl, {
@@ -65,14 +111,41 @@ const app = new Elysia()
       upstream.binaryType = 'arraybuffer';
       state.upstream = upstream;
 
-      upstream.onopen = () => {
-        for (const chunk of state.pending) {
+      const sendUpstream = (chunk: Buffer) => {
+        if (upstream.readyState === WebSocket.OPEN) {
           upstream.send(chunk);
+        } else if (upstream.readyState === WebSocket.CONNECTING) {
+          state.pending.push(chunk);
+          state.pendingBytes += chunk.length;
+          if (state.pendingBytes > VNC_PENDING_CAP_BYTES
+            || state.pending.length > VNC_PENDING_CAP_MESSAGES) {
+            ws.close(1009, 'VNC buffer quá lớn.');
+            upstream.close();
+          }
         }
+      };
+      // M11: RFB auth answered server-side with the ticket as password;
+      // the browser only ever sees security type None.
+      const bridge = new RfbAuthBridge(vnc.ticket, {
+        toClient: (chunk) => { try { ws.send(chunk); } catch { /* closed */ } },
+        toUpstream: sendUpstream,
+        close: (reason) => {
+          try { ws.close(1011, reason); } catch { /* closed */ }
+          try { upstream.close(); } catch { /* closed */ }
+        },
+      });
+      state.bridge = bridge;
+
+      upstream.onopen = () => {
+        for (const chunk of state.pending) upstream.send(chunk);
         state.pending.length = 0;
+        state.pendingBytes = 0;
       };
       upstream.onmessage = (event) => {
-        ws.send(event.data as string | ArrayBuffer | Uint8Array);
+        const data = event.data as string | ArrayBuffer | Uint8Array;
+        bridge.onUpstreamData(
+          typeof data === 'string' ? Buffer.from(data) : Buffer.from(data as ArrayBuffer),
+        );
       };
       upstream.onerror = () => {
         ws.close(1011, 'Lỗi kết nối Proxmox VNC.');
@@ -84,15 +157,20 @@ const app = new Elysia()
     },
     message(ws, message) {
       const state = vncBridges.get(ws.id);
-      if (!state?.upstream) return;
-      const payload = message instanceof Uint8Array || message instanceof ArrayBuffer || typeof message === 'string'
-        ? message
-        : Buffer.from(JSON.stringify(message));
-      if (state.upstream.readyState === WebSocket.OPEN) {
-        state.upstream.send(payload);
-      } else if (state.upstream.readyState === WebSocket.CONNECTING) {
-        state.pending.push(payload);
+      if (!state?.bridge) return;
+      const payload = message instanceof Uint8Array
+        ? Buffer.from(message)
+        : message instanceof ArrayBuffer
+          ? Buffer.from(message)
+          : typeof message === 'string'
+            ? Buffer.from(message)
+            : Buffer.from(JSON.stringify(message));
+      if (payload.length > VNC_PENDING_CAP_BYTES) {
+        ws.close(1009, 'VNC message quá lớn.');
+        state.upstream?.close();
+        return;
       }
+      state.bridge.onClientData(payload);
     },
     close(ws) {
       const state = vncBridges.get(ws.id);

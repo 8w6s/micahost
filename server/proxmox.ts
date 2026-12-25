@@ -1437,9 +1437,17 @@ export interface VncWsPayload {
   jti: string;
 }
 
-/* Single-use registry: a VNC token may open exactly one WebSocket bridge.
+/* Single-use registry (M11): DB-backed so web/API processes share it.
    Entries expire with the token; pruned opportunistically. */
-const usedVncJtis = new Map<string, number>();
+const vncUsesReadyFor = new WeakSet<object>();
+function ensureVncTokenUses(db: ReturnType<typeof database>): void {
+  if (vncUsesReadyFor.has(db)) return;
+  db.run(`CREATE TABLE IF NOT EXISTS vnc_token_uses (
+    jti TEXT PRIMARY KEY,
+    exp INTEGER NOT NULL
+  )`);
+  vncUsesReadyFor.add(db);
+}
 
 function vncTokenKey(): Buffer {
   return createHash('sha256').update(getVncHmacSecret()).digest();
@@ -1497,11 +1505,19 @@ export function verifyVncWsToken(
   if (!parsed.node || !parsed.vmid || !parsed.port || !parsed.ticket || !parsed.jti) return null;
   if (options.accountId !== undefined && parsed.accountId !== options.accountId) return null;
   const now = Date.now();
-  for (const [jti, exp] of usedVncJtis) {
-    if (exp < now) usedVncJtis.delete(jti);
+  const db = database();
+  ensureVncTokenUses(db);
+  db.query('DELETE FROM vnc_token_uses WHERE exp < ?').run(now);
+  if (options.consume === false) {
+    const used = db.query<{ jti: string }, [string]>(
+      'SELECT jti FROM vnc_token_uses WHERE jti = ?',
+    ).get(parsed.jti);
+    return used ? null : parsed;
   }
-  if (usedVncJtis.has(parsed.jti)) return null;
-  if (options.consume !== false) usedVncJtis.set(parsed.jti, parsed.exp);
+  const claimed = db.query(
+    'INSERT OR IGNORE INTO vnc_token_uses (jti, exp) VALUES (?, ?)',
+  ).run(parsed.jti, parsed.exp);
+  if (claimed.changes !== 1) return null;
   return parsed;
 }
 

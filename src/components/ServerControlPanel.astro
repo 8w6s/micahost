@@ -2143,7 +2143,6 @@ const activityItems = [
         const data = (await res.json()) as {
           ok?: boolean;
           token?: string;
-          vncTicket?: string;
           wsPath?: string;
           devWsPort?: number;
           wsUrlOverride?: string;
@@ -2165,9 +2164,8 @@ const activityItems = [
 
         stageEl.innerHTML = '';
         stageEl.hidden = false;
-        rfbInstance = new RFB(stageEl, wsUrl, {
-          credentials: { password: data.vncTicket ?? '' },
-        });
+        // M11: server bridge answers RFB auth; client gets security None.
+        rfbInstance = new RFB(stageEl, wsUrl, { credentials: { password: '' } });
         rfbInstance.scaleViewport = true;
         rfbInstance.resizeSession = true;
         rfbInstance.addEventListener('connect', () => {
