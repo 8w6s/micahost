@@ -9,6 +9,8 @@ export const MAX_DOMAINS_PER_SERVICE = 10;
 /** Unverified claims expire so squatting a domain you do not own cannot
  *  block its owner forever. */
 export const DOMAIN_CLAIM_TTL_MS = 48 * 60 * 60 * 1000;
+/** M13: verified domains are re-checked after this age; TXT gone = release. */
+export const DOMAIN_REVERIFY_AFTER_MS = 30 * 86_400_000;
 
 const RESERVED_DOMAIN_SUFFIXES = [
   'micahost.vn', 'micahost.local', 'localhost', 'example.com', 'example.net',
@@ -141,46 +143,49 @@ export function addServiceDomain(input: { accountId: number; serviceId: string; 
     throw new Error('Tên miền này thuộc danh sách dành riêng của hệ thống.');
   }
   const db = ensureDomainColumns();
-  sweepExpiredDomainClaims(db);
-  const svc = db.query<{ id: string; account_id: number; status: string; ssh_port: number | null }, [string]>(
-    'SELECT id, account_id, status, ssh_port FROM services WHERE id = ?'
-  ).get(input.serviceId.trim());
-  if (svc?.ssh_port && svc.ssh_port === port) {
-    throw new Error('Cổng đích trùng cổng SSH của dịch vụ, không được phép.');
-  }
-  if (!svc || svc.account_id !== input.accountId || !['active', 'suspended'].includes(svc.status)) {
-    throw new Error('Dịch vụ không hợp lệ hoặc chưa hoạt động.');
-  }
-  const accountCount = db.query<{ n: number }, [number]>(
-    'SELECT COUNT(*) AS n FROM service_domains WHERE account_id = ?',
-  ).get(input.accountId)?.n ?? 0;
-  if (accountCount >= MAX_DOMAINS_PER_ACCOUNT) {
-    throw new Error(`Mỗi tài khoản gắn tối đa ${MAX_DOMAINS_PER_ACCOUNT} tên miền.`);
-  }
-  const serviceCount = db.query<{ n: number }, [string]>(
-    'SELECT COUNT(*) AS n FROM service_domains WHERE service_id = ?',
-  ).get(svc.id)?.n ?? 0;
-  if (serviceCount >= MAX_DOMAINS_PER_SERVICE) {
-    throw new Error(`Mỗi dịch vụ gắn tối đa ${MAX_DOMAINS_PER_SERVICE} tên miền.`);
-  }
-  // M10: pending claims by others do not block; a verified claim does.
-  const verifiedDup = db.query<{ id: string }, [string]>(
-    "SELECT id FROM service_domains WHERE domain = ? AND verification_status = 'verified'",
-  ).get(domain);
-  if (verifiedDup) throw new Error('Tên miền này đã được xác minh và gắn trên hệ thống.');
-  const ownDup = db.query<{ id: string }, [string, number]>(
-    'SELECT id FROM service_domains WHERE domain = ? AND account_id = ?',
-  ).get(domain, input.accountId);
-  if (ownDup) throw new Error('Bạn đã gắn tên miền này rồi.');
-
-  const id = randomUUID();
-  const now = Date.now();
-  const verificationToken = `micahost-verify=${randomBytes(16).toString('hex')}`;
-  db.query(`
-    INSERT INTO service_domains (id, service_id, account_id, domain, target_port, ssl_status, verification_status, verification_token, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?)
-  `).run(id, svc.id, input.accountId, domain, port, verificationToken, now, now);
-
+  // M13: caps/dup checks + insert in one immediate transaction so web and
+  // API processes cannot both pass the checks and exceed caps.
+  const run = db.transaction((): string => {
+    sweepExpiredDomainClaims(db);
+    const svc = db.query<{ id: string; account_id: number; status: string; ssh_port: number | null }, [string]>(
+      'SELECT id, account_id, status, ssh_port FROM services WHERE id = ?'
+    ).get(input.serviceId.trim());
+    if (svc?.ssh_port && svc.ssh_port === port) {
+      throw new Error('Cổng đích trùng cổng SSH của dịch vụ, không được phép.');
+    }
+    if (!svc || svc.account_id !== input.accountId || !['active', 'suspended'].includes(svc.status)) {
+      throw new Error('Dịch vụ không hợp lệ hoặc chưa hoạt động.');
+    }
+    const accountCount = db.query<{ n: number }, [number]>(
+      'SELECT COUNT(*) AS n FROM service_domains WHERE account_id = ?',
+    ).get(input.accountId)?.n ?? 0;
+    if (accountCount >= MAX_DOMAINS_PER_ACCOUNT) {
+      throw new Error(`Mỗi tài khoản gắn tối đa ${MAX_DOMAINS_PER_ACCOUNT} tên miền.`);
+    }
+    const serviceCount = db.query<{ n: number }, [string]>(
+      'SELECT COUNT(*) AS n FROM service_domains WHERE service_id = ?',
+    ).get(svc.id)?.n ?? 0;
+    if (serviceCount >= MAX_DOMAINS_PER_SERVICE) {
+      throw new Error(`Mỗi dịch vụ gắn tối đa ${MAX_DOMAINS_PER_SERVICE} tên miền.`);
+    }
+    const verifiedDup = db.query<{ id: string }, [string]>(
+      "SELECT id FROM service_domains WHERE domain = ? AND verification_status = 'verified'",
+    ).get(domain);
+    if (verifiedDup) throw new Error('Tên miền này đã được xác minh và gắn trên hệ thống.');
+    const ownDup = db.query<{ id: string }, [string, number]>(
+      'SELECT id FROM service_domains WHERE domain = ? AND account_id = ?',
+    ).get(domain, input.accountId);
+    if (ownDup) throw new Error('Bạn đã gắn tên miền này rồi.');
+    const id = randomUUID();
+    const now = Date.now();
+    const verificationToken = `micahost-verify=${randomBytes(16).toString('hex')}`;
+    db.query(`
+      INSERT INTO service_domains (id, service_id, account_id, domain, target_port, ssl_status, verification_status, verification_token, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?)
+    `).run(id, svc.id, input.accountId, domain, port, verificationToken, now, now);
+    return id;
+  });
+  const id = run.immediate();
   return listServiceDomains(input.accountId).find((d) => d.id === id)!;
 }
 
@@ -211,49 +216,114 @@ export function adminUpdateServiceDomainSsl(input: { id: string; sslStatus: 'pen
 
 const verifyLimiter = new RateLimiter();
 
-/** Verify domain ownership via a DNS TXT record:
- *  `_micahost-verify.<domain>` must contain the claim token. The resolver
- *  is injectable for tests. */
+/**
+ * Verify domain ownership via a DNS TXT record:
+ * `_micahost-verify.<domain>` must contain the claim token. The resolver
+ * is injectable for tests. M13: the claim row is re-read inside the
+ * immediate transaction after the DNS lookup — if it was deleted/expired
+ * meanwhile, competitors are NOT deleted and no 500 leaks. Verified
+ * domains older than DOMAIN_REVERIFY_AFTER_MS are re-checked; a missing
+ * TXT downgrades the claim to pending (routing/SSL stop) instead of
+ * squatting the domain forever.
+ */
 export async function verifyServiceDomain(
   input: { id: string; accountId: number },
   resolveTxtRecords: (hostname: string) => Promise<string[][]> = (hostname) => resolveTxt(hostname),
+  now = Date.now(),
 ): Promise<ServiceDomainRow> {
   const db = ensureDomainColumns();
-  sweepExpiredDomainClaims(db);
-  const row = db.query<{ id: string; account_id: number; domain: string; verification_status: string; verification_token: string }, [string]>(
-    'SELECT id, account_id, domain, verification_status, verification_token FROM service_domains WHERE id = ?',
+  sweepExpiredDomainClaims(db, now);
+  const row = db.query<{ id: string; account_id: number; domain: string; verification_status: string; verification_token: string; verified_at: number | null }, [string]>(
+    'SELECT id, account_id, domain, verification_status, verification_token, verified_at FROM service_domains WHERE id = ?',
   ).get(input.id.trim());
   if (!row || row.account_id !== input.accountId) throw new Error('Không tìm thấy tên miền.');
-  if (!verifyLimiter.allow(`domain-verify:${input.accountId}:${row.domain}`, 20, 3_600_000)) {
+  if (!verifyLimiter.allow(`domain-verify:${input.accountId}:${row.domain}`, 20, 3_600_000)
+    || !verifyLimiter.allow(`domain-verify-global:${row.domain}`, 60, 3_600_000)) {
     throw new Error('Xác minh quá nhiều lần, chờ một lúc rồi thử lại.');
   }
-  if (row.verification_status === 'verified') {
+  const freshVerified = row.verification_status === 'verified'
+    && row.verified_at !== null && now - row.verified_at < DOMAIN_REVERIFY_AFTER_MS;
+  if (freshVerified) {
     return listServiceDomains(input.accountId).find((d) => d.id === row.id)!;
   }
   let records: string[][] = [];
   try {
     records = await resolveTxtRecords(`_micahost-verify.${row.domain}`);
   } catch {
-    throw new Error(`Chưa tìm thấy bản ghi TXT _micahost-verify.${row.domain}. Hãy thêm bản ghi rồi thử lại sau vài phút.`);
+    records = [];
   }
   const found = records.some((chunks) => chunks.join('').trim() === row.verification_token);
   if (!found) {
-    throw new Error(`Bản ghi TXT _micahost-verify.${row.domain} chưa chứa mã xác minh đúng.`);
+    if (row.verification_status === 'verified') {
+      // Re-verify failed: release routing, keep the claim pending so the
+      // owner can restore the TXT and verify again within the claim TTL.
+      db.query(
+        `UPDATE service_domains
+         SET verification_status = 'pending', verified_at = NULL,
+             ssl_status = 'pending', created_at = ?, updated_at = ?
+         WHERE id = ? AND verification_status = 'verified'`,
+      ).run(now, now, row.id);
+      throw new Error(`Bản ghi TXT _micahost-verify.${row.domain} không còn chứa mã xác minh nên tên miền đã chuyển về chờ xác minh. Hãy thêm lại bản ghi rồi xác minh lại.`);
+    }
+    throw new Error(`Bản ghi TXT _micahost-verify.${row.domain} chưa chứa mã xác minh đúng. Hãy thêm bản ghi rồi thử lại sau vài phút.`);
   }
-  const now = Date.now();
   const claim = db.transaction(() => {
+    const current = db.query<{ id: string; account_id: number; domain: string; verification_status: string; verification_token: string }, [string]>(
+      'SELECT id, account_id, domain, verification_status, verification_token FROM service_domains WHERE id = ?',
+    ).get(row.id);
+    if (!current || current.account_id !== input.accountId
+      || current.domain !== row.domain
+      || current.verification_token !== row.verification_token) {
+      throw new Error('Tên miền không còn tồn tại hoặc đã thay đổi trong lúc xác minh. Hãy tải lại trang.');
+    }
     const otherVerified = db.query<{ id: string }, [string, string]>(
       "SELECT id FROM service_domains WHERE domain = ? AND verification_status = 'verified' AND id <> ?",
     ).get(row.domain, row.id);
     if (otherVerified) throw new Error('Tên miền này đã được tài khoản khác xác minh trước.');
-    db.query(
+    const updated = db.query(
       "UPDATE service_domains SET verification_status = 'verified', verified_at = ?, updated_at = ? WHERE id = ?",
     ).run(now, now, row.id);
-    // First verified wins: competing pending claims are removed.
+    if (updated.changes !== 1) {
+      throw new Error('Tên miền không còn tồn tại hoặc đã thay đổi trong lúc xác minh. Hãy tải lại trang.');
+    }
+    // First verified wins: competing pending claims are removed — only
+    // after our own claim update actually landed.
     db.query(
       "DELETE FROM service_domains WHERE domain = ? AND verification_status = 'pending' AND id <> ?",
     ).run(row.domain, row.id);
   });
   claim.immediate();
-  return listServiceDomains(input.accountId).find((d) => d.id === row.id)!;
+  const result = listServiceDomains(input.accountId).find((d) => d.id === row.id);
+  if (!result) throw new Error('Không tìm thấy tên miền.');
+  return result;
+}
+
+/**
+ * M13 scheduler hook: re-verify stale verified domains (bounded batch).
+ * Returns how many were downgraded for missing TXT.
+ */
+export async function reverifyStaleServiceDomains(
+  now = Date.now(),
+  resolveTxtRecords: (hostname: string) => Promise<string[][]> = (hostname) => resolveTxt(hostname),
+  limit = 20,
+): Promise<number> {
+  const db = ensureDomainColumns();
+  const stale = db.query<{ id: string; account_id: number }, [number, number]>(
+    `SELECT id, account_id FROM service_domains
+     WHERE verification_status = 'verified'
+       AND (verified_at IS NULL OR verified_at < ?)
+     ORDER BY verified_at ASC LIMIT ?`,
+  ).all(now - DOMAIN_REVERIFY_AFTER_MS, Math.max(1, Math.min(100, limit)));
+  let downgraded = 0;
+  for (const row of stale) {
+    try {
+      await verifyServiceDomain({ id: row.id, accountId: row.account_id }, resolveTxtRecords, now);
+    } catch {
+      const after = db.query<{ verification_status: string }, [string]>(
+        'SELECT verification_status FROM service_domains WHERE id = ?',
+      ).get(row.id);
+      if (after?.verification_status === 'pending') downgraded += 1;
+    }
+  }
+  return downgraded;
 }

@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { forkRecipe, reportRecipe, useRecipe } from '../../../../../server/egg-recipes';
-import { idempotencyKeyFrom } from '../../../../../server/idempotency';
+import { requireIdempotencyKey } from '../../../../../server/idempotency';
 import { recipeErrorResponse, recipeRateLimited, serializeRecipeView } from '../_shared';
 
 export const prerender = false;
@@ -29,7 +29,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
   try {
     switch (action) {
       case 'fork': {
-        const view = forkRecipe({ recipeId, accountId: account.id, version, idempotencyKey: idempotencyKeyFrom(body, request) });
+        const view = forkRecipe({ recipeId, accountId: account.id, version, idempotencyKey: requireIdempotencyKey(body, request) });
         return Response.json({ id: view.recipe.id, recipe: serializeRecipeView(view) }, { status: 201 });
       }
       case 'report': {
@@ -47,7 +47,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
           productId: String(body.product_id ?? ''),
           version,
           location: typeof body.location === 'string' ? body.location : '',
-          idempotencyKey: idempotencyKeyFrom(body, request),
+          idempotencyKey: requireIdempotencyKey(body, request),
         });
         return Response.json({
           install_id: result.installId,

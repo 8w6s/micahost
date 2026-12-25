@@ -73,6 +73,11 @@ export const POST: APIRoute = async (context) => {
     return json({ error: 'Thử quá nhiều lần, vui lòng chờ một phút.' }, 429);
   }
   if (!service) return json(INVALID, 404);
+  // L7: per-service daily wake budget for link holders (owner panel wake
+  // is unaffected), so a leaked link cannot drain pay-by-play balance.
+  if (!limiter.allow(`wake:day:svc:${service.serviceId}`, 30, 86_400_000)) {
+    return json({ error: 'Link đánh thức đã dùng quá nhiều lần hôm nay. Nhờ chủ server kiểm tra trong panel Micahost nhé.' }, 429);
+  }
   const result = await requestWakeOnJoin(service.serviceId, 'public_page');
   return json({
     productName: service.productName,

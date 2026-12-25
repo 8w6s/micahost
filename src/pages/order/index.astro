@@ -158,23 +158,27 @@ if (Astro.request.method === 'POST') {
           <Icon name="mica-clock" />
           <div>
             {waitlistFlash.startsWith('joined:') && (
-              <p><strong>Đã vào danh sách chờ</strong> gói {currentPlan.name} — vị trí #{waitlistFlash.slice(7)}. Có slot trống, Micahost sẽ báo và giữ slot cho bạn.</p>
+              <p><strong>{lang === 'en' ? 'You are on the waitlist' : 'Đã vào danh sách chờ'}</strong> {lang === 'en' ? 'for' : 'gói'} {currentPlan.name} — {lang === 'en' ? 'position' : 'vị trí'} #{waitlistFlash.slice(7)}. {lang === 'en' ? 'When a slot frees up, Micahost will notify you and hold it for you.' : 'Có slot trống, Micahost sẽ báo và giữ slot cho bạn.'}</p>
             )}
-            {waitlistFlash === 'left' && <p><strong>Đã rời danh sách chờ</strong> gói {currentPlan.name}.</p>}
-            {waitlistFlash.startsWith('error:') && <p><strong>{waitlistFlash.slice(6)}</strong></p>}
+            {waitlistFlash === 'left' && <p><strong>{lang === 'en' ? 'You left the waitlist' : 'Đã rời danh sách chờ'}</strong> {lang === 'en' ? 'for' : 'gói'} {currentPlan.name}.</p>}
+            {waitlistFlash.startsWith('error:') && <p><strong>{lang === 'en' ? 'Could not join the waitlist. Please try again.' : waitlistFlash.slice(6)}</strong></p>}
             {!waitlistFlash && myWaitlistEntry && (
               <p>
-                <strong>{myWaitlistEntry.status === 'notified' ? 'Đã có slot cho bạn!' : 'Bạn đang trong danh sách chờ'}</strong>
-                {' '}gói {currentPlan.name} — vị trí #{myWaitlistEntry.position ?? '–'}.
+                <strong>{myWaitlistEntry.status === 'notified'
+                  ? (lang === 'en' ? 'A slot is ready for you!' : 'Đã có slot cho bạn!')
+                  : (lang === 'en' ? 'You are on the waitlist' : 'Bạn đang trong danh sách chờ')}</strong>
+                {' '}{lang === 'en' ? 'for' : 'gói'} {currentPlan.name} — {lang === 'en' ? 'position' : 'vị trí'} #{myWaitlistEntry.position ?? '–'}.
                 {myWaitlistEntry.status === 'notified'
-                  ? ' Đặt mua ngay trong thời gian giữ slot để chắc chắn có máy.'
-                  : ' Có slot trống, Micahost sẽ báo và giữ slot cho bạn.'}
+                  ? (lang === 'en' ? ' Order during the hold window to secure your server.' : ' Đặt mua ngay trong thời gian giữ slot để chắc chắn có máy.')
+                  : (lang === 'en' ? ' When a slot frees up, Micahost will notify you and hold it for you.' : ' Có slot trống, Micahost sẽ báo và giữ slot cho bạn.')}
               </p>
             )}
             {!waitlistFlash && !myWaitlistEntry && quotaFullForPlan && (
               <p>
-                <strong>Quota gói tháng đang đầy</strong> ({quota?.usedRamGb}/{quota?.quotaRamGb}GB RAM tháng của node).
-                Vào danh sách chờ để được báo khi có slot — hoặc chơi ngay theo <a href="/sessions/">buổi chia tiền</a> / pay-by-play, không cần chờ.
+                <strong>{lang === 'en' ? 'Monthly plan quota is full' : 'Quota gói tháng đang đầy'}</strong>{account && quota ? ` (${quota.usedRamGb}/${quota.quotaRamGb}GB)` : ''}.
+                {lang === 'en'
+                  ? <> Join the waitlist to be notified when a slot opens — or play now with <a href="/sessions/">split-bill sessions</a> / pay-by-play, no waiting.</>
+                  : <> Vào danh sách chờ để được báo khi có slot — hoặc chơi ngay theo <a href="/sessions/">buổi chia tiền</a> / pay-by-play, không cần chờ.</>}
               </p>
             )}
           </div>
@@ -183,11 +187,11 @@ if (Astro.request.method === 'POST') {
               <form method="post" action="/order/">
                 <input type="hidden" name="intent" value="waitlist-join" />
                 <input type="hidden" name="product_id" value={currentPlan.id} />
-                <button class="waitlist-btn" type="submit"><Icon name="mica-bell" /> Vào danh sách chờ</button>
+                <button class="waitlist-btn" type="submit"><Icon name="mica-bell" /> {lang === 'en' ? 'Join the waitlist' : 'Vào danh sách chờ'}</button>
               </form>
             ) : (
               <a class="waitlist-btn" href={`/login/?next=${encodeURIComponent(`/order/?type=game&plan=${currentPlan.id}`)}`}>
-                <Icon name="mica-bell" /> Đăng nhập để vào danh sách chờ
+                <Icon name="mica-bell" /> {lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ'}
               </a>
             )
           )}
@@ -195,7 +199,7 @@ if (Astro.request.method === 'POST') {
             <form method="post" action="/order/">
               <input type="hidden" name="intent" value="waitlist-leave" />
               <input type="hidden" name="product_id" value={currentPlan.id} />
-              <button class="waitlist-btn ghost" type="submit">Rời danh sách chờ</button>
+              <button class="waitlist-btn ghost" type="submit">{lang === 'en' ? 'Leave the waitlist' : 'Rời danh sách chờ'}</button>
             </form>
           )}
         </section>

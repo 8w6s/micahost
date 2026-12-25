@@ -1,26 +1,28 @@
 import type { APIRoute } from 'astro';
-import { collectHealth, healthHttpStatus } from '../../../server/health';
+import { collectHealthCached, healthHttpStatus, publicHealthReport } from '../../../server/health';
+import { RateLimiter } from '../../../server/rate-limit';
 
 export const prerender = false;
 
 const startedAt = Date.now();
+const limiter = new RateLimiter();
 
 /**
- * Web-process health. Schedulers run in the API process, so they are
- * reported by the API `/health` instead (schedulers: null here). The
- * legacy `ok`/`db` fields stay for existing monitors.
+ * L10: public health is a coarse status only (no DB size / disk bytes /
+ * scheduler names / node topology), cached and rate-limited. Detailed
+ * diagnostics live in the admin panel; a monitor holding
+ * MICAHOST_HEALTH_TOKEN can request the full report.
  */
-export const GET: APIRoute = () => {
-  const report = collectHealth({ startedAt, heartbeats: null });
-  return Response.json(
-    {
-      ok: report.status !== 'error',
-      db: report.checks.db.ok ? 'ok' : 'error',
-      ...report,
-    },
-    {
-      status: healthHttpStatus(report),
-      headers: { 'Cache-Control': 'no-store' },
-    },
-  );
+export const GET: APIRoute = (context) => {
+  if (!limiter.allow(`health:${context.clientAddress || 'unknown'}`, 60, 60_000)) {
+    return Response.json({ ok: false, status: 'error' }, { status: 429 });
+  }
+  const report = collectHealthCached({ startedAt, heartbeats: null });
+  const token = process.env.MICAHOST_HEALTH_TOKEN?.trim();
+  const presented = context.request.headers.get('x-health-token')?.trim();
+  const detailed = Boolean(token && presented && presented === token);
+  return Response.json(detailed ? { ok: report.status !== 'error', db: report.checks.db.ok ? 'ok' : 'error', ...report } : publicHealthReport(report), {
+    status: healthHttpStatus(report),
+    headers: { 'Cache-Control': 'no-store' },
+  });
 };

@@ -526,10 +526,15 @@ export function deleteCodeEnv(serviceId: string, accountId: number, key: string,
 /** Raw env for provisioning only (server-side, never serialized to UI). */
 export function codeEnvForProvision(serviceId: string): Record<string, string> {
   ensureCodeEnvSchema();
-  const rows = database().query<{ key: string; value: string }, [string]>(
-    'SELECT key, value FROM service_code_env WHERE service_id = ?',
+  const rows = database().query<{ key: string; value: string; is_secret: number }, [string]>(
+    'SELECT key, value, is_secret FROM service_code_env WHERE service_id = ?',
   ).all(serviceId);
-  return Object.fromEntries(rows.map((r) => [r.key, decryptSecret(r.value, codeEnvAad(serviceId, r.key))]));
+  // M11: chỉ decrypt dòng secret — giá trị thường bắt đầu bằng enc:v1:
+  // là dữ liệu của khách, không phải ciphertext.
+  return Object.fromEntries(rows.map((r) => [
+    r.key,
+    r.is_secret === 1 ? decryptSecret(r.value, codeEnvAad(serviceId, r.key)) : r.value,
+  ]));
 }
 
 /* ------------------------------------------------------------------ */

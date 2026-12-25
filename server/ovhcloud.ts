@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { database } from './accounts';
+import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 
 export const OVH_ENDPOINTS = {
   'ovh-eu': 'https://eu.api.ovh.com/1.0',
@@ -203,20 +204,30 @@ export function maskOvhSecret(value: string): string {
   return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
 }
 
+// M11: OVH app/consumer secrets mã hoá at-rest trong shop_settings.
+const OVH_SECRET_FIELDS = ['appSecret', 'consumerKey'];
+
 function readJsonSetting<T>(key: string): T | null {
   const row = database().query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?').get(key);
   if (!row?.value) return null;
   try {
-    return JSON.parse(row.value) as T;
+    const parsed = JSON.parse(row.value) as T;
+    if (key === OVH_SETTINGS_KEY && parsed && typeof parsed === 'object') {
+      return decryptSettingSecrets(key, parsed as Record<string, unknown>, OVH_SECRET_FIELDS).value as T;
+    }
+    return parsed;
   } catch {
     return null;
   }
 }
 
 function writeJsonSetting(key: string, value: unknown): void {
+  const stored = key === OVH_SETTINGS_KEY && value && typeof value === 'object'
+    ? encryptSettingSecrets(key, value as Record<string, unknown>, OVH_SECRET_FIELDS)
+    : value;
   database()
     .query('INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
-    .run(key, JSON.stringify(value), Date.now());
+    .run(key, JSON.stringify(stored), Date.now());
 }
 
 export function getOvhCloudSettings(): OvhCloudSettings {

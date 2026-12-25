@@ -1,4 +1,4 @@
-import { database } from './accounts';
+import { database, isFullAdmin } from './accounts';
 
 /**
  * Định giá mặc định theo nghiên cứu thị trường VN + margin node OVH
@@ -111,16 +111,29 @@ export function mergePricingConfig(raw: unknown): PricingConfig {
   const d = DEFAULT_PRICING_CONFIG;
   if (!raw || typeof raw !== 'object') return structuredClone(d);
   const src = raw as Record<string, any>;
-  const tier = (v: any, fb: PricingConfig['session3hVnd']) => ({
-    le4Gb: posInt(v?.le4Gb, fb.le4Gb),
-    gb6To8: posInt(v?.gb6To8, fb.gb6To8),
-    gb12: posInt(v?.gb12, fb.gb12),
-    gb16: posInt(v?.gb16, fb.gb16),
-  });
+  const tier = (v: any, fb: PricingConfig['session3hVnd']) => {
+    const le4Gb = posInt(v?.le4Gb, fb.le4Gb);
+    const gb6To8 = Math.max(le4Gb, posInt(v?.gb6To8, fb.gb6To8));
+    const gb12 = Math.max(gb6To8, posInt(v?.gb12, fb.gb12));
+    const gb16 = Math.max(gb12, posInt(v?.gb16, fb.gb16));
+    return { le4Gb, gb6To8, gb12, gb16 };
+  };
   const ladder: Record<string, number> = { ...d.monthlyLadderVnd };
   if (src.monthlyLadderVnd && typeof src.monthlyLadderVnd === 'object') {
     for (const [gb, price] of Object.entries(src.monthlyLadderVnd)) {
-      if (/^\d{1,2}$/.test(gb)) ladder[gb] = posInt(price, ladder[gb] ?? 0) || ladder[gb];
+      // L11: bậc mới với giá hỏng bị bỏ qua, không tạo entry undefined/NaN.
+      if (/^\d{1,3}$/.test(gb) && Number(gb) >= 1 && Number(gb) <= 128) {
+        const valid = posInt(price, 0);
+        if (valid > 0) ladder[gb] = valid;
+      }
+    }
+  }
+  // L11: thang giá tháng không giảm khi RAM tăng (16GB không rẻ hơn 4GB).
+  {
+    let floor = 0;
+    for (const gb of Object.keys(ladder).map(Number).sort((a, b) => a - b)) {
+      floor = Math.max(floor, ladder[String(gb)]);
+      ladder[String(gb)] = floor;
     }
   }
   const factor = Number(src.session5hFactor);
@@ -142,8 +155,10 @@ export function mergePricingConfig(raw: unknown): PricingConfig {
     cs2DiskSurchargeMonthlyVnd: nonNegInt(src.cs2DiskSurchargeMonthlyVnd, d.cs2DiskSurchargeMonthlyVnd),
     monthlyMaxRamGb: posInt(src.monthlyMaxRamGb, d.monthlyMaxRamGb, 128),
     monthlyQuotaPercentOfNode: posInt(src.monthlyQuotaPercentOfNode, d.monthlyQuotaPercentOfNode, 100),
-    topupBonusMinVnd: nonNegInt(src.topupBonusMinVnd, d.topupBonusMinVnd),
-    topupBonusBps: nonNegInt(src.topupBonusBps, d.topupBonusBps, 5_000),
+    topupBonusMinVnd: Math.max(1_000, posInt(src.topupBonusMinVnd, d.topupBonusMinVnd)),
+    // M10: trần bonus nạp ví 10% (trước 50% — staff/compromised account
+    // không thể mint số dư qua nạp hộ). Giá trị cũ cao hơn bị kẹp xuống.
+    topupBonusBps: Math.min(1_000, nonNegInt(src.topupBonusBps, d.topupBonusBps, 5_000)),
     cardTopupCreditBps: posInt(src.cardTopupCreditBps, d.cardTopupCreditBps, 10_000),
     splitBillTopupPushVnd: nonNegInt(src.splitBillTopupPushVnd, d.splitBillTopupPushVnd),
     promo: {
@@ -169,11 +184,72 @@ export function getPricingConfig(): PricingConfig {
   }
 }
 
-export function savePricingConfig(input: unknown): PricingConfig {
+export function savePricingConfig(input: unknown, actorId?: number): PricingConfig {
+  // M10: cấu hình giá là quyết định tiền — chỉ quản trị tối cao khi có actor.
+  if (actorId !== undefined && !isFullAdmin(actorId)) {
+    throw new Error('Chỉ quản trị tối cao mới được sửa cấu hình giá.');
+  }
+  // L5: trường có mặt nhưng sai kiểu/giá trị bị từ chối, không reset mặc định.
+  if (input && typeof input === 'object') {
+    const src = input as Record<string, unknown>;
+    const numericKeys = [
+      'session5hFactor', 'payByPlayPerGbHourVnd', 'diskFeeBaseMonthlyVnd',
+      'diskFeePerGbMonthlyVnd', 'diskWaiverAwakeHoursMonthly',
+      'cs2DiskSurchargeMonthlyVnd', 'monthlyMaxRamGb', 'monthlyQuotaPercentOfNode',
+      'topupBonusMinVnd', 'topupBonusBps', 'cardTopupCreditBps', 'splitBillTopupPushVnd',
+    ];
+    for (const key of numericKeys) {
+      if (src[key] !== undefined && !Number.isFinite(Number(src[key]))) {
+        throw new Error(`Giá trị cấu hình giá ${key} không hợp lệ.`);
+      }
+    }
+    if (src.topupBonusBps !== undefined && Number(src.topupBonusBps) > 1_000) {
+      throw new Error('Bonus nạp ví tối đa 10%.');
+    }
+    // Nested numeric groups get the same reject-don't-reset treatment.
+    for (const group of ['session3hVnd', 'bundleDiscountBps', 'promo', 'extendTiersVnd']) {
+      const value = src[group];
+      if (value && typeof value === 'object') {
+        for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+          if (typeof entry === 'boolean') continue;
+          if (entry !== undefined && !Number.isFinite(Number(entry))) {
+            throw new Error(`Giá trị cấu hình giá ${group}.${key} không hợp lệ.`);
+          }
+        }
+      }
+    }
+  }
   const cfg = mergePricingConfig(input);
-  database().query(
-    'INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-  ).run(PRICING_CONFIG_KEY, JSON.stringify(cfg), Date.now());
+  const db = database();
+  const run = db.transaction(() => {
+    db.query(
+      'INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+    ).run(PRICING_CONFIG_KEY, JSON.stringify(cfg), Date.now());
+    // M7: đồng bộ coupon promo seed sẵn theo cấu hình mới (giữ nguyên
+    // trạng thái bật/tắt admin đã chọn), tránh giá hiển thị lệch giá thật.
+    const hasCoupons = db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'coupons'",
+    ).get();
+    if (hasCoupons) {
+      db.query(
+        `UPDATE coupons SET discount_type = 'percent', discount_value = ?, description = ?
+         WHERE code = ?`,
+      ).run(
+        cfg.promo.firstMonthDiscountPercent,
+        `Tháng đầu gói game giảm ${cfg.promo.firstMonthDiscountPercent}% (một lần/tài khoản, trong quota slot tháng; gia hạn giá đầy đủ)`,
+        PROMO_COUPON_FIRST_MONTH,
+      );
+      db.query(
+        `UPDATE coupons SET discount_type = 'fixed', discount_value = ?, description = ?
+         WHERE code = ?`,
+      ).run(
+        Math.max(1, 19_000 - cfg.promo.codeMiniFirstMonthVnd),
+        `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
+        PROMO_COUPON_CODE_MINI,
+      );
+    }
+  });
+  run.immediate();
   return cfg;
 }
 
@@ -184,6 +260,18 @@ export function savePricingConfig(input: unknown): PricingConfig {
 export function parseRamGb(ram: string | number | null | undefined): number | null {
   if (typeof ram === 'number') return Number.isFinite(ram) && ram > 0 ? ram : null;
   if (!ram) return null;
+  // L11: "2x4 GB" / "4 GB x2" là 8GB, không phải 4GB.
+  const multi = /(\d+)\s*[x×]\s*([\d]+(?:[.,]\d+)?)\s*(GB|MB|G|M)\b/i.exec(ram)
+    ?? /([\d]+(?:[.,]\d+)?)\s*(GB|MB|G|M)\s*[x×]\s*(\d+)\b/i.exec(ram);
+  if (multi) {
+    const isCountFirst = /^\d+\s*[x×]/i.test(multi[0]);
+    const count = Number(isCountFirst ? multi[1] : multi[3]);
+    const each = Number((isCountFirst ? multi[2] : multi[1]).replace(',', '.'));
+    const unit = isCountFirst ? multi[3] : multi[2];
+    if (!Number.isFinite(count) || !Number.isFinite(each) || count <= 0 || each <= 0) return null;
+    const total = count * each;
+    return /^m/i.test(unit) ? total / 1024 : total;
+  }
   const match = /([\d]+(?:[.,]\d+)?)\s*(GB|MB|G|M)\b/i.exec(ram);
   if (!match) return null;
   const value = Number(match[1].replace(',', '.'));

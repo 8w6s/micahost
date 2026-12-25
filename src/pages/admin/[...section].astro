@@ -1179,17 +1179,6 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
       });
       return Astro.redirect('/admin/services/?saved=os-reinstalled', 303);
     }
-    if (intent === 'resolve-guest-hold' || intent === 'resolve-reconciliation-hold') {
-      if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
-      const holdId = String(form.get('hold_id') ?? '');
-      const note = String(form.get('note') ?? '').slice(0, 200);
-      const resolved = intent === 'resolve-guest-hold'
-        ? resolveGuestRefundHold(holdId, account.id, note)
-        : resolvePaymentReconciliationHold(holdId, account.id, note);
-      if (!resolved) throw new Error(rm.invalidAction);
-      recordAdminAudit(account.id, intent === 'resolve-guest-hold' ? 'Đã hoàn tiền khách thuê (hold)' : 'Đã đối soát khoản giữ cổng thanh toán', 'payment-hold', holdId, note, account.email);
-      return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? 'Hold marked resolved.' : 'Đã đánh dấu khoản giữ là đã xử lý.')}`, 303);
-    }
     if (intent === 'retry-provision') {
       await retryServiceProvision(id, account.id);
     } else if (intent === 'directadmin-provision') {
@@ -1418,21 +1407,37 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
   const intent = String(form.get('intent') ?? '');
   try {
     if (intent === 'save-pricing-config') {
+      // M10/L5: chỉ quản trị tối cao; thiếu trường là lỗi rõ ràng, không
+      // âm thầm reset giá về 0/mặc định. Phần trăm lẻ (5.55%) làm tròn bps.
+      if (!fullAdmin) throw new Error('Chỉ quản trị tối cao mới được sửa cấu hình giá.');
+      const requiredFields = [
+        'session_3h_le4', 'session_3h_6_8', 'session_3h_12', 'session_3h_16',
+        'extend_le4', 'extend_6_8', 'extend_12', 'extend_16',
+        'bundle5_percent', 'bundle10_percent', 'bundle20_percent',
+        'paybyplay_per_gb_hour', 'disk_base', 'disk_per_gb', 'disk_waiver_hours',
+        'monthly_quota_percent', 'topup_bonus_min', 'topup_bonus_percent',
+        'card_credit_percent', 'split_topup_push',
+        'promo_first_session', 'promo_first_month_percent', 'promo_code_mini',
+        'promo_code_trial_days', 'promo_refund_hours',
+      ];
+      const missing = requiredFields.filter((name) => !form.has(name) || String(form.get(name)).trim() === '');
+      if (missing.length) throw new Error(`Thiếu trường cấu hình giá: ${missing.join(', ')}`);
       const num = (name: string) => Number(form.get(name) ?? 0);
+      const bps = (name: string) => Math.round(num(name) * 100);
       const current = getPricingConfig();
-      savePricingConfig({
+      const savedPricing = savePricingConfig({
         ...current,
         session3hVnd: { le4Gb: num('session_3h_le4'), gb6To8: num('session_3h_6_8'), gb12: num('session_3h_12'), gb16: num('session_3h_16') },
         sessionExtendHourlyVnd: { le4Gb: num('extend_le4'), gb6To8: num('extend_6_8'), gb12: num('extend_12'), gb16: num('extend_16') },
-        bundleDiscountBps: { sessions5: num('bundle5_percent') * 100, sessions10: num('bundle10_percent') * 100, sessions20: num('bundle20_percent') * 100 },
+        bundleDiscountBps: { sessions5: bps('bundle5_percent'), sessions10: bps('bundle10_percent'), sessions20: bps('bundle20_percent') },
         payByPlayPerGbHourVnd: num('paybyplay_per_gb_hour'),
         diskFeeBaseMonthlyVnd: num('disk_base'),
         diskFeePerGbMonthlyVnd: num('disk_per_gb'),
         diskWaiverAwakeHoursMonthly: num('disk_waiver_hours'),
         monthlyQuotaPercentOfNode: num('monthly_quota_percent'),
         topupBonusMinVnd: num('topup_bonus_min'),
-        topupBonusBps: num('topup_bonus_percent') * 100,
-        cardTopupCreditBps: num('card_credit_percent') * 100,
+        topupBonusBps: bps('topup_bonus_percent'),
+        cardTopupCreditBps: bps('card_credit_percent'),
         splitBillTopupPushVnd: num('split_topup_push'),
         promo: {
           ...current.promo,
@@ -1443,8 +1448,10 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
           codeMiniTrialDays: num('promo_code_trial_days'),
           refundWindowHours: num('promo_refund_hours'),
         },
-      });
-      recordAdminAudit(account.id, 'Lưu cấu hình giá (session/pay-by-play/promo)', 'setting', 'pricing_config_v1', '', account.email);
+      }, account.id);
+      recordAdminAudit(account.id, 'Lưu cấu hình giá (session/pay-by-play/promo)', 'setting', 'pricing_config_v1',
+        `buổi3h≤4GB ${current.session3hVnd.le4Gb}→${savedPricing.session3hVnd.le4Gb} · pay-by-play ${current.payByPlayPerGbHourVnd}→${savedPricing.payByPlayPerGbHourVnd}/GB-h · bonus nạp ${current.topupBonusBps}→${savedPricing.topupBonusBps}bps từ ${savedPricing.topupBonusMinVnd} · promo tháng đầu ${current.promo.firstMonthDiscountPercent}→${savedPricing.promo.firstMonthDiscountPercent}% · CodeMini ${current.promo.codeMiniFirstMonthVnd}→${savedPricing.promo.codeMiniFirstMonthVnd} · quota tháng ${current.monthlyQuotaPercentOfNode}→${savedPricing.monthlyQuotaPercentOfNode}%`,
+        account.email);
       return Astro.redirect('/admin/coupons/?saved=1', 303);
     }
     if (intent === 'save-coupon') {
@@ -1507,6 +1514,17 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       await retryServiceProvision(serviceId, account.id);
       recordAdminAudit(account.id, 'Thử cấp phát lại từ Cần xử lý', 'service', serviceId, '', account.email);
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(rm.queueRetried)}`, 303);
+    }
+    if (intent === 'resolve-guest-hold' || intent === 'resolve-reconciliation-hold') {
+      if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
+      const holdId = String(form.get('hold_id') ?? '');
+      const note = String(form.get('note') ?? '').slice(0, 200);
+      const resolved = intent === 'resolve-guest-hold'
+        ? resolveGuestRefundHold(holdId, account.id, note)
+        : resolvePaymentReconciliationHold(holdId, account.id, note);
+      if (!resolved) throw new Error(rm.invalidAction);
+      recordAdminAudit(account.id, intent === 'resolve-guest-hold' ? 'Đã hoàn tiền khách thuê (hold)' : 'Đã đối soát khoản giữ cổng thanh toán', 'payment-hold', holdId, note, account.email);
+      return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? 'Hold marked resolved.' : 'Đã đánh dấu khoản giữ là đã xử lý.')}`, 303);
     }
     if (intent === 'suspend-abuse') {
       if (!hasStaffPermission(account.id, 3)) throw new Error(rm.noPermission);
@@ -1721,8 +1739,11 @@ const abuseReports = section === 'vi-pham' && ['pending', 'actioned', 'resolved'
   ? allAbuseReports.filter((r) => r.status === abuseStatus)
   : allAbuseReports;
 const queueFlash = Astro.url.searchParams.get('queue_flash') ?? '';
-const guestRefundHolds = section === 'can-xu-ly' ? listGuestRefundHolds() : [];
-const reconciliationHolds = section === 'can-xu-ly' ? listPaymentReconciliationHolds() : [];
+// M2: holds chứa tên/số tiền/mã giao dịch — chỉ staff bit 1 (thanh toán)
+// mới thấy, dù hàng đợi can-xu-ly mở cho nhiều vai trò khác.
+const canSeePaymentHolds = section === 'can-xu-ly' && hasStaffPermission(account.id, 1);
+const guestRefundHolds = canSeePaymentHolds ? listGuestRefundHolds() : [];
+const reconciliationHolds = canSeePaymentHolds ? listPaymentReconciliationHolds() : [];
 const queueError = Astro.url.searchParams.get('queue_error') ?? '';
 const proxmoxPanelSettings: ProxmoxPanelSettings | undefined = section === 'ha-tang' ? getProxmoxPanelSettings() : undefined;
 const proxmoxSaved = Astro.url.searchParams.get('proxmox_saved') ?? '';

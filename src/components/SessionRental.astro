@@ -119,7 +119,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         </div>
       </div>
       {products.length > 0 && (
-        <form class="sr-form" data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND}>
+        <form class="sr-form" data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-5h-factor={pricingCfg.session5hFactor} data-sr-bundle-bps={JSON.stringify({ 5: pricingCfg.bundleDiscountBps.sessions5, 10: pricingCfg.bundleDiscountBps.sessions10, 20: pricingCfg.bundleDiscountBps.sessions20 })}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
@@ -200,7 +200,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {products.length === 0 ? (
         <p class="client-alert">{t.noProducts}</p>
       ) : (
-        <form class="sr-form" data-sr-create data-sr-min-price={SESSION_MIN_PRICE_VND}>
+        <form class="sr-form" data-sr-create data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-5h-factor={pricingCfg.session5hFactor}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
@@ -680,24 +680,33 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok) {
-      const error = new Error(srCopy.locale === 'en-US' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error')) as Error & { httpStatus?: number };
+      const error = new Error(srCopy.locale === 'en-US' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error')) as Error & { httpStatus?: number; code?: string };
       error.httpStatus = res.status;
+      error.code = typeof data.code === 'string' ? data.code : undefined;
       throw error;
     }
     return data;
   }
-  // M8: one idempotency key per money intent; kept across network errors,
-  // rotated after any completed HTTP response.
+  // M8: one idempotency key per money intent. Kept across network errors
+  // AND 409 in-progress (retrying with the SAME key replays/waits instead
+  // of double-debiting); rotated only after a definitive response.
   const intentKeys = new Map<string, string>();
   async function postMoney(intent: string, url: string, body?: Record<string, unknown>): Promise<Record<string, any>> {
     if (!intentKeys.has(intent)) intentKeys.set(intent, crypto.randomUUID());
-    try {
-      const result = await postJson(url, { ...(body ?? {}), idempotency_key: intentKeys.get(intent) });
-      intentKeys.delete(intent);
-      return result;
-    } catch (error) {
-      if ((error as { httpStatus?: number }).httpStatus) intentKeys.delete(intent);
-      throw error;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const result = await postJson(url, { ...(body ?? {}), idempotency_key: intentKeys.get(intent) });
+        intentKeys.delete(intent);
+        return result;
+      } catch (error) {
+        const e = error as { httpStatus?: number; code?: string };
+        if (e.code === 'idempotency in progress' && attempt < 10) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          continue;
+        }
+        if (e.httpStatus && e.code !== 'idempotency in progress') intentKeys.delete(intent);
+        throw error;
+      }
     }
   }
   const errText = (error: unknown) => (error instanceof Error ? error.message : srCopy.genericError || 'Error');
@@ -711,7 +720,8 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     const update = () => {
       const base3h = Number(product.selectedOptions[0]?.dataset.session3h || 20000);
       const h = Number(hours.value); const count = Number(split.value);
-      const total = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? 1.5 : h / 3)) / 1000) * 1000;
+      const factor5h = Number(createForm.dataset.sr5hFactor || 1.5);
+      const total = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? factor5h : h / 3)) / 1000) * 1000;
       const friend = Math.floor(total / count);
       createForm.querySelector('[data-sr-total]')!.textContent = vnd(total);
       createForm.querySelector('[data-sr-host]')!.textContent = vnd(total - friend * (count - 1));
@@ -726,7 +736,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       showError(createForm, '');
       const data = new FormData(createForm);
       try {
-        const created = await postJson('/api/sessions/', {
+        const created = await postMoney('session-create', '/api/sessions/', {
           product_id: String(data.get('product_id') ?? ''),
           duration_hours: Number(data.get('duration_hours')),
           split_count: Number(data.get('split_count')),
@@ -743,11 +753,14 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     const product = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-product]')!;
     const hours = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-hours]')!;
     const sessions = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-sessions]')!;
-    const packs: Record<number, number> = { 5: 500, 10: 1000, 20: 1500 };
+    // L11: preview discounts come from pricing config, not hard-coded.
+    let packs: Record<number, number> = { 5: 500, 10: 1000, 20: 1500 };
+    try { packs = JSON.parse(bundleForm.dataset.srBundleBps || '{}'); } catch { /* fallback */ }
     const updateBundle = () => {
       const base3h = Number(product.selectedOptions[0]?.dataset.session3h || 20000);
       const h = Number(hours.value); const count = Number(sessions.value);
-      const list = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? 1.5 : h / 3)) / 1000) * 1000;
+      const factor5h = Number(bundleForm.dataset.sr5hFactor || 1.5);
+      const list = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? factor5h : h / 3)) / 1000) * 1000;
       const per = Math.max(100, Math.floor((list * (10000 - (packs[count] ?? 0))) / 10000 / 100) * 100);
       bundleForm.querySelector('[data-sr-bundle-total]')!.textContent = vnd(per * count);
       bundleForm.querySelector('[data-sr-bundle-per]')!.textContent = fill(srCopy.bundlePerDetail || '{per}', { per: vnd(per), list: vnd(list) });

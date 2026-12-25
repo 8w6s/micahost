@@ -980,6 +980,7 @@ export function calculateTermCharge(monthlyPrice: number, months: number) {
 }
 
 import { recordAdminAudit } from "./shop/coupons-audit";
+import { reverifyStaleServiceDomains } from './shop/domains';
 import {
   enqueueWaitlistForQuotaBlock,
   fulfillWaitlistForOrder,
@@ -2451,12 +2452,18 @@ export function cancelStaleInvoices(now = Date.now(), graceDays = 3) {
   const grace = Math.max(1, Math.min(14, graceDays)) * 24 * 60 * 60 * 1000;
   const db = database();
   const run = db.transaction(() => {
-    const stale = db.query<{ id: string; order_id: string; account_id: number; number: string }, [number]>(`
+    // L3: hoá đơn đơn-coupon hủy ngay khi quá due_at (2h) để nhả lượt
+    // coupon; hoá đơn thường giữ ân hạn graceDays như cũ.
+    const stale = db.query<{ id: string; order_id: string; account_id: number; number: string }, [number, number]>(`
       UPDATE invoices SET status = 'cancelled'
-      WHERE status = 'unpaid' AND due_at < ?
+      WHERE status = 'unpaid'
+        AND (due_at < ?
+          OR (due_at < ? AND EXISTS (
+            SELECT 1 FROM orders o WHERE o.id = invoices.order_id
+              AND o.coupon_code IS NOT NULL AND o.status = 'pending_payment')))
         AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.invoice_id = invoices.id AND payments.status = 'pending')
       RETURNING id, order_id, account_id, number
-    `).all(now - grace);
+    `).all(now - grace, now);
     return stale.map((invoice) => {
       const service = db.query<{ id: string }, [string]>(
         'SELECT id FROM services WHERE order_id = ?'
@@ -2503,6 +2510,8 @@ export function startShopScheduler() {
       // M5: slot trống do hết hạn/hủy/hold hết hạn cũng phải báo waitlist,
       // không chỉ khi admin bấm tay hay chấm dứt dịch vụ.
       const notifiedWaitlist = await notifyWaitlistIfSlotFree().catch(() => []);
+      // M13: tên miền verified quá 30 ngày được kiểm TXT lại định kỳ.
+      await reverifyStaleServiceDomains().catch(() => 0);
       const schedules = await runDueServerSchedules();
       if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending || notifiedWaitlist.length) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
     } catch (error) {

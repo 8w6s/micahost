@@ -12,7 +12,7 @@ import {
   revokeGuestLink,
 } from '../../../../../server/session-rental';
 import { createPaymentQr, getPaymentSettings, paymentMemo } from '../../../../../server/shop';
-import { idempotencyKeyFrom } from '../../../../../server/idempotency';
+import { requireIdempotencyKey } from '../../../../../server/idempotency';
 import { serializeSessionView, sessionErrorResponse, sessionRateLimited } from '../_shared';
 
 export const prerender = false;
@@ -39,7 +39,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
     let extra: Record<string, unknown> = {};
     switch (action) {
       case 'pay-wallet':
-        payShareWithWallet(sessionId, account.id, Date.now(), idempotencyKeyFrom(body, request));
+        payShareWithWallet(sessionId, account.id, Date.now(), requireIdempotencyKey(body, request));
         break;
       case 'pay-qr': {
         const invoice = createShareQrInvoice(sessionId, account.id);
@@ -62,7 +62,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         break;
       }
       case 'cover':
-        extra = { covered: coverRemainingWithWallet(sessionId, account.id, Date.now(), idempotencyKeyFrom(body, request)).covered };
+        extra = { covered: coverRemainingWithWallet(sessionId, account.id, Date.now(), requireIdempotencyKey(body, request)).covered };
         break;
       case 'cancel':
         cancelRentalSession(sessionId, account.id);
@@ -74,7 +74,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         leaveRentalSession(sessionId, account.id, String(body.member_id ?? ''));
         break;
       case 'extend':
-        extra = { ...extendRentalSession(sessionId, account.id, Number(body.hours), Date.now(), idempotencyKeyFrom(body, request)) };
+        extra = { ...extendRentalSession(sessionId, account.id, Number(body.hours), Date.now(), requireIdempotencyKey(body, request)) };
         break;
       case 'extend-qr': {
         const invoice = createExtendQrInvoice(sessionId, account.id, Number(body.hours));

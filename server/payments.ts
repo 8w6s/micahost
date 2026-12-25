@@ -4,6 +4,7 @@ import { database } from './accounts';
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
 import { recordPaymentReconciliationHold } from './payment-reconciliation';
 import { isProductionEnv } from './env-validation';
+import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import {
   findAdminInvoicesByNumbers,
   getAdminInvoiceById,
@@ -108,11 +109,28 @@ export interface PaypalSettings {
   fee_percent: number;
 }
 
+// M11: secret fields inside settings JSON are encrypted at rest.
+const SETTING_SECRET_FIELDS: Record<string, string[]> = {
+  sepay_settings: ['webhook_token'],
+  crypto_settings: ['nowpayments_api_key', 'nowpayments_ipn_secret'],
+  paypal_settings: ['client_secret'],
+};
+
 function readSetting<T>(key: string): T | null {
   const row = database().query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?').get(key);
   if (!row?.value) return null;
   try {
-    return JSON.parse(row.value) as T;
+    const parsed = JSON.parse(row.value) as T;
+    const fields = SETTING_SECRET_FIELDS[key];
+    if (!fields || !parsed || typeof parsed !== 'object') return parsed;
+    const { value, hadPlaintextSecret } = decryptSettingSecrets(
+      key, parsed as Record<string, unknown>, fields,
+    );
+    // Lazy-migrate legacy plaintext secrets to ciphertext on first read.
+    if (hadPlaintextSecret) {
+      try { writeSetting(key, value); } catch { /* read still succeeds */ }
+    }
+    return value as T;
   } catch {
     return null;
   }
@@ -120,9 +138,13 @@ function readSetting<T>(key: string): T | null {
 
 function writeSetting(key: string, value: unknown) {
   const now = Date.now();
+  const fields = SETTING_SECRET_FIELDS[key];
+  const stored = fields && value && typeof value === 'object'
+    ? encryptSettingSecrets(key, value as Record<string, unknown>, fields)
+    : value;
   database()
     .query('INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
-    .run(key, JSON.stringify(value), now);
+    .run(key, JSON.stringify(stored), now);
 }
 
 export function maskSecret(value: string) {

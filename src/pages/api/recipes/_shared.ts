@@ -39,7 +39,10 @@ const ERROR_MESSAGES: Record<string, [number, string]> = {
 export function recipeErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
   const mapped = ERROR_MESSAGES[message];
-  if (mapped) return Response.json({ error: mapped[1] }, { status: mapped[0] });
+  if (mapped) return Response.json(
+    { error: mapped[1], ...(message === 'idempotency in progress' ? { code: message } : {}) },
+    { status: mapped[0] },
+  );
   if (message.startsWith('invalid recipe:') || message.startsWith('invalid share code:')) {
     return Response.json(
       { error: `Công thức không hợp lệ (${message.replace(/^invalid (recipe|share code): /, '')}). Kiểm tra lại egg gốc, nguồn plugin/mod và mã sha256.` },

@@ -2,14 +2,16 @@
 import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
 import { database } from '../../../server/accounts';
-import { getSleepStatus, verifyWakeToken, wakeLinkSecret } from '../../../server/shop';
+import { getSleepStatus, verifyWakeToken, wakeLinkSecret, wakePageRateLimited } from '../../../server/shop';
 import { fmt, getMessages, resolveLang } from '../../lib/i18n';
 import LangToggle from '../../components/LangToggle.astro';
 
 export const prerender = false;
 
+// L7: public wake page is rate-limited per IP like the wake API.
+const wakePageLimited = wakePageRateLimited(Astro.clientAddress || 'unknown');
 const token = String(Astro.params.token ?? '');
-const verified = verifyWakeToken(token, wakeLinkSecret(), Date.now(), database());
+const verified = wakePageLimited ? null : verifyWakeToken(token, wakeLinkSecret(), Date.now(), database());
 let productName: string | null = null;
 let state: string | null = null;
 if (verified) {
@@ -21,7 +23,8 @@ if (verified) {
     state = getSleepStatus(verified.serviceId)?.state ?? 'sleeping';
   }
 }
-if (!productName) Astro.response.status = 404;
+if (wakePageLimited) Astro.response.status = 429;
+else if (!productName) Astro.response.status = 404;
 const awake = state === 'awake' || state === 'idle_warning';
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).surfaces.wake;

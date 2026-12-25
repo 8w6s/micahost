@@ -2,12 +2,25 @@ import { createHash } from 'node:crypto';
 import { database } from './accounts';
 
 /**
- * M8: idempotency keys for money-moving POSTs. A key is claimed (pending)
- * before execution; a concurrent duplicate gets 'idempotency in progress',
- * a later duplicate replays the stored result/error without re-debiting,
- * and the same key with a different request fingerprint is a conflict.
- * Clients generate one key per user intent, keep it across network-error
- * retries, and rotate it after any completed HTTP response.
+ * Idempotency keys for money-moving POSTs (bug-hunt round 3 M8/M9).
+ *
+ * A key is claimed (pending) before execution; a concurrent duplicate
+ * gets 'idempotency in progress' (clients MUST keep the same key and
+ * retry, never rotate on 409), a later duplicate replays the stored
+ * result without re-debiting, and the same key with a different request
+ * fingerprint is a conflict.
+ *
+ * Pending rows carry a lease: async executions heartbeat `updated_at`,
+ * so a pending row older than the lease means the executor crashed and
+ * the next retry may take over instead of being stuck forever. Most
+ * wrapped actions re-check their own state (already-paid, balance,
+ * quota) inside their transaction, which bounds the takeover risk.
+ *
+ * Transient failures (insufficient balance, quota full, payment
+ * pending...) are NOT cached: the claim is released so the same key can
+ * succeed after the customer tops up. Other failures replay for 1 hour;
+ * completed results replay for 30 days; rows are pruned opportunistically
+ * and key creation is rate-limited per account.
  */
 
 const schemaReadyFor = new WeakSet<object>();
@@ -24,6 +37,7 @@ export function ensureIdempotencySchema(db: ReturnType<typeof database>): void {
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (account_id, action, idempotency_key)
   )`);
+  db.run('CREATE INDEX IF NOT EXISTS money_idempotency_account_created ON money_idempotency(account_id, created_at)');
   schemaReadyFor.add(db);
 }
 
@@ -39,6 +53,25 @@ export interface IdempotentInput {
   now?: number;
 }
 
+export const IDEMPOTENCY_PENDING_LEASE_MS = 5 * 60_000;
+export const IDEMPOTENCY_FAILED_TTL_MS = 60 * 60_000;
+export const IDEMPOTENCY_COMPLETED_TTL_MS = 30 * 86_400_000;
+const MAX_KEYS_PER_ACCOUNT_PER_HOUR = 200;
+
+/** Failures worth retrying with the same key once state changes. */
+const TRANSIENT_ERRORS = new Set([
+  'insufficient balance',
+  'monthly quota full',
+  'payment pending',
+  'checkout unavailable',
+  'product unavailable',
+  'game provisioning unavailable',
+  'too many collecting sessions',
+  'session full',
+  'already paid',
+  'payment syncing',
+]);
+
 type Claim<T> = { kind: 'run' } | { kind: 'replay'; value: T };
 
 function claim<T>(input: IdempotentInput): Claim<T> {
@@ -46,13 +79,25 @@ function claim<T>(input: IdempotentInput): Claim<T> {
   ensureIdempotencySchema(db);
   const now = input.now ?? Date.now();
   const run = db.transaction((): Claim<T> => {
+    // Opportunistic prune (account-scoped): completed >30d, failed >1h.
+    db.query(
+      `DELETE FROM money_idempotency WHERE account_id = ? AND (
+         (status = 'completed' AND updated_at < ?)
+         OR (status = 'failed' AND updated_at < ?))`,
+    ).run(input.accountId, now - IDEMPOTENCY_COMPLETED_TTL_MS, now - IDEMPOTENCY_FAILED_TTL_MS);
     const existing = db.query<{
-      fingerprint: string; status: string; result_json: string | null;
+      fingerprint: string; status: string; result_json: string | null; updated_at: number;
     }, [number, string, string]>(
-      `SELECT fingerprint, status, result_json FROM money_idempotency
+      `SELECT fingerprint, status, result_json, updated_at FROM money_idempotency
        WHERE account_id = ? AND action = ? AND idempotency_key = ?`,
     ).get(input.accountId, input.action, input.key!);
     if (!existing) {
+      const recent = db.query<{ cnt: number }, [number, number]>(
+        'SELECT COUNT(*) AS cnt FROM money_idempotency WHERE account_id = ? AND created_at > ?',
+      ).get(input.accountId, now - 3_600_000)?.cnt ?? 0;
+      if (recent >= MAX_KEYS_PER_ACCOUNT_PER_HOUR) {
+        throw new Error('too many idempotency keys');
+      }
       db.query(`INSERT INTO money_idempotency
         (account_id, action, idempotency_key, fingerprint, status, created_at, updated_at)
         VALUES (?, ?, ?, ?, 'pending', ?, ?)`)
@@ -60,7 +105,17 @@ function claim<T>(input: IdempotentInput): Claim<T> {
       return { kind: 'run' };
     }
     if (existing.fingerprint !== input.fingerprint) throw new Error('idempotency conflict');
-    if (existing.status === 'pending') throw new Error('idempotency in progress');
+    if (existing.status === 'pending') {
+      if (now - existing.updated_at <= IDEMPOTENCY_PENDING_LEASE_MS) {
+        throw new Error('idempotency in progress');
+      }
+      // Lease expired: previous executor is presumed crashed; take over.
+      db.query(
+        `UPDATE money_idempotency SET updated_at = ?
+         WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending'`,
+      ).run(now, input.accountId, input.action, input.key!);
+      return { kind: 'run' };
+    }
     const stored = existing.result_json ? JSON.parse(existing.result_json) as unknown : null;
     if (existing.status === 'failed') {
       const message = (stored as { error?: string } | null)?.error ?? 'request failed';
@@ -80,6 +135,46 @@ function settle(input: IdempotentInput, status: 'completed' | 'failed', payload:
       input.accountId, input.action, input.key!);
 }
 
+function releaseClaim(input: IdempotentInput): void {
+  const db = database();
+  ensureIdempotencySchema(db);
+  db.query(`DELETE FROM money_idempotency
+    WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending'`)
+    .run(input.accountId, input.action, input.key!);
+}
+
+/**
+ * M8: settle must not turn a committed money action into a retryable
+ * failure. Retry once; if it still fails, log and keep the outcome —
+ * the pending lease lets a later duplicate reconcile instead of the
+ * client rotating keys and paying twice.
+ */
+function settleBestEffort(
+  input: IdempotentInput,
+  status: 'completed' | 'failed',
+  payload: unknown,
+): void {
+  try {
+    settle(input, status, payload);
+  } catch {
+    try {
+      settle(input, status, payload);
+    } catch (error) {
+      console.error('idempotency settle failed', input.action, error);
+    }
+  }
+}
+
+function handleFailure(input: IdempotentInput, error: unknown): never {
+  const message = error instanceof Error ? error.message : 'request failed';
+  if (TRANSIENT_ERRORS.has(message)) {
+    try { releaseClaim(input); } catch { /* lease will expire */ }
+  } else {
+    settleBestEffort(input, 'failed', { error: message });
+  }
+  throw error;
+}
+
 function validKey(key: string | null | undefined): key is string {
   return typeof key === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(key);
 }
@@ -91,11 +186,10 @@ export function runIdempotentSync<T>(input: IdempotentInput, fn: () => T): T {
   if (claimed.kind === 'replay') return claimed.value;
   try {
     const value = fn();
-    settle(input, 'completed', value);
+    settleBestEffort(input, 'completed', value);
     return value;
   } catch (error) {
-    settle(input, 'failed', { error: error instanceof Error ? error.message : 'request failed' });
-    throw error;
+    return handleFailure(input, error);
   }
 }
 
@@ -104,13 +198,25 @@ export async function runIdempotent<T>(input: IdempotentInput, fn: () => Promise
   if (!validKey(input.key)) throw new Error('invalid idempotency key');
   const claimed = claim<T>(input);
   if (claimed.kind === 'replay') return claimed.value;
+  // Heartbeat the pending lease while async work (artifact download,
+  // provisioning) runs, so a slow-but-alive execution is never taken over.
+  const heartbeat = setInterval(() => {
+    try {
+      database().query(
+        `UPDATE money_idempotency SET updated_at = ?
+         WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending'`,
+      ).run(Date.now(), input.accountId, input.action, input.key!);
+    } catch { /* best effort */ }
+  }, 30_000);
+  heartbeat.unref?.();
   try {
     const value = await fn();
-    settle(input, 'completed', value);
+    settleBestEffort(input, 'completed', value);
     return value;
   } catch (error) {
-    settle(input, 'failed', { error: error instanceof Error ? error.message : 'request failed' });
-    throw error;
+    return handleFailure(input, error);
+  } finally {
+    clearInterval(heartbeat);
   }
 }
 
@@ -123,4 +229,14 @@ export function idempotencyKeyFrom(
   if (typeof fromBody === 'string' && fromBody) return fromBody;
   const fromHeader = request?.headers.get('idempotency-key');
   return fromHeader || undefined;
+}
+
+/** M9: money POSTs must carry a key; missing key is a client bug (400). */
+export function requireIdempotencyKey(
+  body: Record<string, unknown> | null | undefined,
+  request?: Request,
+): string {
+  const key = idempotencyKeyFrom(body, request);
+  if (!validKey(key)) throw new Error('invalid idempotency key');
+  return key;
 }

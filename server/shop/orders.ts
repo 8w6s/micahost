@@ -154,9 +154,12 @@ export function createOrder(
       (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, ssh_public_key, selected_os, coupon_code, discount_amount, ptero_databases, ptero_allocations, ptero_backups, term_months, monthly_price, setup_fee, amount, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?)`)
       .run(orderId, accountId, latest.id, latest.name, latest.kind, latest.panel_type, location, latest.cpu, latest.ram, latest.disk, sshPublicKey || null, finalOs, appliedCoupon, discountAmount, latest.ptero_databases, latest.ptero_allocations, latest.ptero_backups, months, latest.monthly_price!, setupFee, charge, now);
+    // L3: đơn dùng coupon chỉ giữ lượt coupon 2 giờ (due_at ngắn + sweep
+    // hủy đúng hạn), tránh đơn chưa trả khóa coupon/promo nhiều ngày.
+    const dueAt = now + (appliedCoupon ? 2 : 24) * 60 * 60 * 1000;
     db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, due_at, period_start, period_end)
       VALUES (?, ?, ?, ?, ?, 'unpaid', ?, ?, ?)`)
-      .run(invoiceId, orderId, accountId, number, charge, now + 24 * 60 * 60 * 1000, now, periodEnd);
+      .run(invoiceId, orderId, accountId, number, charge, dueAt, now, periodEnd);
     snapshotInvoicePaymentDetails(db, invoiceId);
     if (idempotencyKey) db.query(`INSERT INTO checkout_submissions (account_id, idempotency_key, order_id, invoice_id, created_at)
       VALUES (?, ?, ?, ?, ?)`).run(accountId, idempotencyKey, orderId, invoiceId, now);

@@ -7,7 +7,7 @@ import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
-import { collectHealth, healthHttpStatus } from './health';
+import { collectHealthCached, healthHttpStatus, publicHealthReport } from './health';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 
 /* Fail fast on broken production config (missing origin/keys, demo flags,
@@ -29,10 +29,19 @@ type VncBridgeState = {
   bridge?: RfbAuthBridge;
   pending: Buffer[];
   pendingBytes: number;
+  accountId: number;
+  lastActivityAt: number;
+  handshakeTimer?: ReturnType<typeof setTimeout>;
 };
 
 const VNC_PENDING_CAP_BYTES = 256 * 1024;
 const VNC_PENDING_CAP_MESSAGES = 100;
+// L8: concurrency/timeout/backpressure limits for VNC bridges.
+const VNC_MAX_PER_ACCOUNT = 3;
+const VNC_MAX_TOTAL = 50;
+const VNC_HANDSHAKE_TIMEOUT_MS = 15_000;
+const VNC_IDLE_TIMEOUT_MS = 2 * 60 * 60_000;
+const VNC_BACKPRESSURE_CAP_BYTES = 4 * 1024 * 1024;
 
 const vncBridges = new Map<string, VncBridgeState>();
 
@@ -52,7 +61,11 @@ function sessionCookieValue(cookieHeader: string | null): string | undefined {
   for (const part of cookieHeader.split(';')) {
     const [name, ...rest] = part.trim().split('=');
     if (name === '__Host-micahost_session' || name === 'micahost_session') {
-      return decodeURIComponent(rest.join('='));
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return undefined;
+      }
     }
   }
   return undefined;
@@ -60,11 +73,14 @@ function sessionCookieValue(cookieHeader: string | null): string | undefined {
 
 const startedAt = Date.now();
 const app = new Elysia()
-  .get('/health', ({ set }) => {
-    const report = collectHealth({ startedAt });
+  .get('/health', ({ set, headers }) => {
+    // L10: coarse public status; full report only with monitor token.
+    const report = collectHealthCached({ startedAt });
     set.status = healthHttpStatus(report);
     set.headers['cache-control'] = 'no-store';
-    return report;
+    const token = process.env.MICAHOST_HEALTH_TOKEN?.trim();
+    const presented = headers['x-health-token']?.trim();
+    return token && presented === token ? report : publicHealthReport(report);
   })
   .get('/api/catalog', () => ({ products: listCatalogProducts(true).map(publicCatalogProduct) }))
   .ws('/ws/vnc', {
@@ -87,20 +103,43 @@ const app = new Elysia()
         return;
       }
       const rawToken = typeof data.query?.token === 'string' ? data.query.token : '';
+      // L8: peek first — only consume the single-use token after upstream
+      // config and concurrency checks pass, so a transient failure does
+      // not burn the 30s token.
+      const peeked = verifyVncWsToken(rawToken, { accountId: account.id, consume: false });
+      if (!peeked) {
+        ws.close(4001, 'Token VNC không hợp lệ hoặc đã hết hạn.');
+        return;
+      }
+      const cfg = getProxmoxVncUpstreamConfig(peeked.node);
+      if (!cfg) {
+        ws.close(4002, 'Chưa cấu hình Proxmox.');
+        return;
+      }
+      const accountBridges = [...vncBridges.values()]
+        .filter((state) => state.accountId === account.id).length;
+      if (accountBridges >= VNC_MAX_PER_ACCOUNT || vncBridges.size >= VNC_MAX_TOTAL) {
+        ws.close(4029, 'Đang có quá nhiều kết nối VNC. Hãy đóng bớt tab console.');
+        return;
+      }
       const vnc = verifyVncWsToken(rawToken, { accountId: account.id });
       if (!vnc) {
         ws.close(4001, 'Token VNC không hợp lệ hoặc đã hết hạn.');
         return;
       }
-      const cfg = getProxmoxVncUpstreamConfig(vnc.node);
-      if (!cfg) {
-        ws.close(4002, 'Chưa cấu hình Proxmox.');
-        return;
-      }
       const wsOrigin = cfg.origin.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
       const upstreamUrl = `${wsOrigin}/api2/json/nodes/${encodeURIComponent(vnc.node)}/qemu/${vnc.vmid}/vncwebsocket?port=${encodeURIComponent(vnc.port)}&vncticket=${encodeURIComponent(vnc.ticket)}`;
-      const state: VncBridgeState = { pending: [], pendingBytes: 0 };
+      const state: VncBridgeState = {
+        pending: [], pendingBytes: 0, accountId: account.id, lastActivityAt: Date.now(),
+      };
       vncBridges.set(ws.id, state);
+      state.handshakeTimer = setTimeout(() => {
+        if (state.upstream && state.upstream.readyState === WebSocket.CONNECTING) {
+          try { ws.close(1011, 'Kết nối VNC quá lâu.'); } catch { /* closed */ }
+          try { state.upstream.close(); } catch { /* closed */ }
+        }
+      }, VNC_HANDSHAKE_TIMEOUT_MS);
+      state.handshakeTimer.unref?.();
 
       const upstream = new WebSocket(upstreamUrl, {
         headers: {
@@ -112,7 +151,13 @@ const app = new Elysia()
       state.upstream = upstream;
 
       const sendUpstream = (chunk: Buffer) => {
+        state.lastActivityAt = Date.now();
         if (upstream.readyState === WebSocket.OPEN) {
+          if ((upstream.bufferedAmount ?? 0) > VNC_BACKPRESSURE_CAP_BYTES) {
+            ws.close(1009, 'VNC buffer quá lớn.');
+            upstream.close();
+            return;
+          }
           upstream.send(chunk);
         } else if (upstream.readyState === WebSocket.CONNECTING) {
           state.pending.push(chunk);
@@ -127,7 +172,18 @@ const app = new Elysia()
       // M11: RFB auth answered server-side with the ticket as password;
       // the browser only ever sees security type None.
       const bridge = new RfbAuthBridge(vnc.ticket, {
-        toClient: (chunk) => { try { ws.send(chunk); } catch { /* closed */ } },
+        toClient: (chunk) => {
+          state.lastActivityAt = Date.now();
+          // L8 backpressure: slow client + fast framebuffer must not grow
+          // memory without bound.
+          const buffered = (ws as unknown as { bufferedAmount?: number }).bufferedAmount ?? 0;
+          if (buffered > VNC_BACKPRESSURE_CAP_BYTES) {
+            try { ws.close(1009, 'VNC buffer quá lớn.'); } catch { /* closed */ }
+            try { upstream.close(); } catch { /* closed */ }
+            return;
+          }
+          try { ws.send(chunk); } catch { /* closed */ }
+        },
         toUpstream: sendUpstream,
         close: (reason) => {
           try { ws.close(1011, reason); } catch { /* closed */ }
@@ -137,6 +193,7 @@ const app = new Elysia()
       state.bridge = bridge;
 
       upstream.onopen = () => {
+        if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
         for (const chunk of state.pending) upstream.send(chunk);
         state.pending.length = 0;
         state.pendingBytes = 0;
@@ -158,6 +215,7 @@ const app = new Elysia()
     message(ws, message) {
       const state = vncBridges.get(ws.id);
       if (!state?.bridge) return;
+      state.lastActivityAt = Date.now();
       const payload = message instanceof Uint8Array
         ? Buffer.from(message)
         : message instanceof ArrayBuffer
@@ -174,6 +232,7 @@ const app = new Elysia()
     },
     close(ws) {
       const state = vncBridges.get(ws.id);
+      if (state?.handshakeTimer) clearTimeout(state.handshakeTimer);
       vncBridges.delete(ws.id);
       if (state?.upstream && state.upstream.readyState <= WebSocket.OPEN) {
         state.upstream.close();
@@ -183,6 +242,16 @@ const app = new Elysia()
   .listen({ hostname: apiHost, port: apiPort });
 
 console.log(`API listening on http://${app.server?.hostname}:${app.server?.port}`);
+// L8: idle VNC bridges are torn down instead of living forever.
+setInterval(() => {
+  const cutoff = Date.now() - VNC_IDLE_TIMEOUT_MS;
+  for (const [id, state] of vncBridges) {
+    if (state.lastActivityAt < cutoff) {
+      try { state.upstream?.close(); } catch { /* closed */ }
+      vncBridges.delete(id);
+    }
+  }
+}, 60_000).unref?.();
 startShopScheduler();
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
    Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */

@@ -397,6 +397,33 @@ function validPrice(price: unknown): price is number {
   return Number.isSafeInteger(price) && (price as number) >= 1_000 && (price as number) <= 100_000_000;
 }
 
+/**
+ * M10: staff with only the publish bit may adjust prices, but a deep
+ * discount (below half the suggested ladder price, or halving the current
+ * price) is a money decision reserved for full admins.
+ */
+function assertPriceChangeAllowed(
+  actorId: number,
+  row: { name: string; panel_type: string; ram: string; monthly_price: number | null },
+  price: number,
+) {
+  if (isFullAdmin(actorId)) return;
+  const ramGb = parseRamGb(row.ram);
+  const suggested = row.panel_type === 'game' && ramGb !== null
+    ? suggestedMonthlyPriceVnd(ramGb, getPricingConfig())
+    : null;
+  const floor = Math.max(
+    suggested ? Math.floor(suggested / 2) : 0,
+    row.monthly_price ? Math.floor(row.monthly_price / 2) : 0,
+  );
+  if (floor > 0 && price < floor) {
+    throw new PublishError(
+      'price-floor',
+      `${row.name}: giá ${price} ₫ thấp hơn sàn ${floor} ₫ (một nửa giá gợi ý/giá hiện tại). Giảm sâu cần quản trị tối cao.`,
+    );
+  }
+}
+
 export interface BulkPublishItem { id: string; priceVnd?: number | null }
 
 export interface BulkResult {
@@ -421,11 +448,12 @@ export function bulkUpdatePrices(actorId: number, items: BulkPublishItem[]): Bul
       if (!validPrice(item.priceVnd)) {
         throw new PublishError('invalid-price', `Giá không hợp lệ cho gói ${item.id} (1.000–100.000.000 ₫).`);
       }
-      const row = db.query<{ name: string; monthly_price: number | null }, [string]>(
-        "SELECT name, monthly_price FROM catalog_products WHERE id = ? AND panel_type IN ('game', 'code')",
+      const row = db.query<{ name: string; panel_type: string; ram: string; monthly_price: number | null }, [string]>(
+        "SELECT name, panel_type, ram, monthly_price FROM catalog_products WHERE id = ? AND panel_type IN ('game', 'code')",
       ).get(item.id);
       if (!row) throw new PublishError('not-found', `Không tìm thấy gói ${item.id}.`);
       if (row.monthly_price === item.priceVnd) continue;
+      assertPriceChangeAllowed(actorId, row, item.priceVnd);
       db.query('UPDATE catalog_products SET monthly_price = ?, updated_at = ? WHERE id = ?')
         .run(item.priceVnd, Date.now(), item.id);
       recordAdminAudit(actorId, 'Sửa giá gói (xuất bản)', 'product', item.id,
@@ -483,6 +511,14 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
       if (!validPrice(price)) {
         errors.push(`${row.name}: chưa có giá tháng hợp lệ (đặt giá trước khi xuất bản).`);
         continue;
+      }
+      if (editedPrice !== undefined && editedPrice !== null && editedPrice !== row.monthly_price) {
+        try {
+          assertPriceChangeAllowed(actorId, row, price);
+        } catch (error) {
+          errors.push(error instanceof Error ? error.message : `${row.name}: giá không được phép.`);
+          continue;
+        }
       }
       const ramGb = parseRamGb(row.ram);
       if (row.panel_type === 'game') {

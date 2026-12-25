@@ -9,6 +9,7 @@ import {
   sessionPriceVnd,
   sessionBundlePacks,
 } from '../../../../server/session-rental';
+import { requireIdempotencyKey } from '../../../../server/idempotency';
 import {
   serializeBundle,
   serializeSessionView,
@@ -55,6 +56,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   }
   try {
     const session = createRentalSession({
+      idempotencyKey: requireIdempotencyKey(body, request),
       hostAccountId: account.id,
       productId: String(body.product_id ?? ''),
       durationHours: Number(body.duration_hours),
