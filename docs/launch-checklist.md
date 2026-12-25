@@ -138,8 +138,12 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
   đúng nếu node thật là 32 GB.
 - [ ] Rà từng gói định bán: giá, location, RAM/disk; **pin Docker image**
   `@sha256:…` hoặc tag major.minor cho gói sẽ xuất bản (checklist
-  **chặn** nếu gói đang bán dùng image trôi như `:latest`; hiện còn
-  nhiều nháp chưa pin — pin dần theo đợt xuất bản).
+  **chặn** nếu gói đang bán dùng image trôi như `:latest`). Quy trình:
+  `docs/image-pinning.md` — `bun run images:pin -- --write` trước đợt
+  xuất bản, `--check` hằng tháng. Đợt đầu đã pin 10/13 image; 3 image
+  GHCR yolks còn chờ chạy `--write` trên máy không bị proxy chặn
+  manifest (xem mục trạng thái trong docs/image-pinning.md) — gói dùng
+  yolks chưa xuất bản được tới lúc đó.
 - [ ] Xuất bản theo đợt nhỏ trước (vd Minecraft + 1–2 game hot + code
   nếu mở), để phần còn lại dạng nháp. Gói RAM lớn bị chặn quota/RAM
   (preset chiếm nửa/cả node) không xuất bản tháng — chỉ buổi/pay-by-play.
