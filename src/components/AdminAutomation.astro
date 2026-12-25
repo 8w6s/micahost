@@ -3,6 +3,7 @@ import Icon from './Icon.astro';
 import { formatBytes } from '../lib/ui';
 import { getMessages, resolveLang } from '../lib/i18n';
 import type { AdminServerScheduleRow, AutomationSettings, SystemHealthDiagnostics } from '../../server/shop';
+import { getAdminBackupSummary } from '../../server/service-backups';
 
 interface Props {
   automation: AutomationSettings;
@@ -17,6 +18,7 @@ const { automation, schedules, health, ovhEnabled = false, actionMessage = '', a
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.automation;
 const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const backups = getAdminBackupSummary();
 
 const fmtTime = (ms: number | null | undefined) =>
   ms
@@ -223,6 +225,80 @@ const actionLabels: Record<string, string> = {
       </div>
     ) : (
       <div class="ws-empty"><p>{m.schedulesEmpty}</p></div>
+    )}
+  </section>
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2><Icon name="backup" /> {m.bkTitle}</h2>
+        <p>{m.bkSubtitle}</p>
+      </div>
+      <span class:list={['ws-status', backups.offsiteConfigured ? 'is-ok' : 'is-warn']}>
+        {backups.offsiteConfigured ? `Offsite: ${backups.offsiteOk}/${backups.offsitePending}/${backups.offsiteFailed}` : m.bkOffsiteOff}
+      </span>
+    </div>
+    <div class="health-grid">
+      <div class="health-item">
+        <span>{m.bkReady}</span>
+        <strong>{backups.readyCount}</strong>
+        <small>{m.bkRunning}: {backups.runningCount}</small>
+      </div>
+      <div class="health-item">
+        <span>{m.bkStorage}</span>
+        <strong>{formatBytes(backups.readyBytes) ?? '0 B'}</strong>
+        <small>{m.bkPolicy}: {m.bkPolicyValue.replace('{hours}', String(backups.intervalHours)).replace('{keep}', String(backups.keepScheduled))}</small>
+      </div>
+      <div class="health-item">
+        <span>{m.bkFailed7d}</span>
+        <strong>{backups.failed7d}</strong>
+        <small>{m.bkOffsite}: {backups.offsiteOk}/{backups.offsitePending}/{backups.offsiteFailed}</small>
+      </div>
+    </div>
+    {backups.recentFailures.length > 0 && (
+      <>
+        <h3 style="margin:14px 0 8px;font-size:13px;">{m.bkFailuresTitle}</h3>
+        <div class="ws-table-wrap">
+          <table class="ws-table">
+            <thead><tr><th>{m.bkColService}</th><th>{m.colCustomer}</th><th>{m.bkColKind}</th><th>{m.colStatus}</th><th>{m.bkColWhen}</th></tr></thead>
+            <tbody>
+              {backups.recentFailures.map((row) => (
+                <tr>
+                  <td><strong>{row.serviceName}</strong><small style="display:block;color:var(--dim);">{row.serviceId.slice(0, 8)}</small></td>
+                  <td><small>{row.email}</small></td>
+                  <td>{row.kind}</td>
+                  <td><small style="color:var(--danger, #fca5a5);">{row.error ?? '—'}</small></td>
+                  <td><small>{fmtTime(row.createdAt)}</small></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
+    )}
+    <h3 style="margin:14px 0 8px;font-size:13px;">{m.bkRecentTitle}</h3>
+    {backups.recentBackups.length > 0 ? (
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead><tr><th>{m.bkColService}</th><th>{m.colCustomer}</th><th>{m.bkColKind}</th><th>{m.bkColSize}</th><th>{m.colStatus}</th><th>{m.bkColWhen}</th></tr></thead>
+          <tbody>
+            {backups.recentBackups.map((row) => (
+              <tr>
+                <td><strong>{row.serviceName}</strong><small style="display:block;color:var(--dim);">{row.serviceId.slice(0, 8)}</small></td>
+                <td><small>{row.email}</small></td>
+                <td>{row.kind}</td>
+                <td>{formatBytes(row.sizeBytes) ?? '0 B'}</td>
+                <td>
+                  <span class:list={['ws-status', row.status === 'ready' ? 'is-ok' : row.status === 'failed' ? 'is-warn' : '']}>{row.status}</span>
+                  {row.offsiteStatus !== 'none' && <small style="display:block;color:var(--dim);">offsite: {row.offsiteStatus}</small>}
+                </td>
+                <td><small>{fmtTime(row.createdAt)}</small></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div class="ws-empty"><p>{m.bkEmpty}</p></div>
     )}
   </section>
 </div>

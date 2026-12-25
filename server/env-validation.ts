@@ -210,6 +210,22 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     warnings.push('MICAHOST_UPDATE_PRIVATE_KEY is set on this host: the update-signing private key should live on the publisher machine, only MICAHOST_UPDATE_PUBLIC_KEY belongs on the panel.');
   }
 
+  /* ---- Game file backups + offsite hook ---- */
+  for (const key of [
+    'MICAHOST_BACKUP_INTERVAL_HOURS', 'MICAHOST_BACKUP_KEEP_SCHEDULED',
+    'MICAHOST_BACKUP_MANUAL_SLOTS', 'MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES',
+    'MICAHOST_BACKUP_QUOTA_DISK_FACTOR', 'MICAHOST_BACKUP_CONCURRENCY',
+    'MICAHOST_BACKUP_OFFSITE_TIMEOUT_MINUTES',
+  ]) {
+    const raw = get(env, key);
+    if (raw && (!Number.isInteger(Number(raw)) || Number(raw) < 0)) {
+      errors.push(`${key} must be a non-negative integer (got "${raw}").`);
+    }
+  }
+  if (!get(env, 'MICAHOST_BACKUP_OFFSITE_CMD')) {
+    warnings.push('MICAHOST_BACKUP_OFFSITE_CMD unset: game file backups stay on the panel disk only (no offsite copy). See docs/deploy.md section 5 for rclone/restic hook examples.');
+  }
+
   return { production, errors, warnings };
 }
 

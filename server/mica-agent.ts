@@ -361,6 +361,85 @@ export async function updateAgentResources(
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Backup archives: the agent streams a tar.gz of the egg backup paths */
+/* (POST /backup/archive) and extracts one back (POST /backup/restore, */
+/* container must be stopped). The panel stores the artifact + metadata */
+/* (server/service-backups.ts); transfers can be large, so timeouts are */
+/* hours, not the 30s file-API default.                                 */
+/* ------------------------------------------------------------------ */
+
+const AGENT_BACKUP_TIMEOUT_MS = 2 * 60 * 60_000;
+
+export interface AgentBackupArchive {
+  stream: ReadableStream<Uint8Array>;
+  included: string[];
+  skipped: string[];
+  entries: number;
+  totalBytes: number;
+}
+
+const decodePathList = (header: string | null): string[] => {
+  if (!header) return [];
+  try {
+    const parsed = JSON.parse(Buffer.from(header, 'base64url').toString('utf8')) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+export async function createAgentBackupArchive(
+  node: InfraNode,
+  containerId: string,
+  paths: string[],
+): Promise<AgentBackupArchive> {
+  const response = await agentFetch(node, serverPath(containerId, '/backup/archive'), {
+    method: 'POST',
+    body: JSON.stringify({ paths }),
+  }, AGENT_BACKUP_TIMEOUT_MS);
+  if (!response.ok || !response.body) {
+    const { bytes } = await readResponseCapped(response, 8192).catch(() => ({ bytes: new Uint8Array() }));
+    let detail = `Mica Agent không tạo được bản sao lưu (${response.status}).`;
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { error?: string };
+      if (parsed.error) detail = parsed.error;
+    } catch { /* keep default */ }
+    throw new DockerEngineError(detail, response.status >= 500 ? 502 : response.status);
+  }
+  return {
+    stream: response.body as ReadableStream<Uint8Array>,
+    included: decodePathList(response.headers.get('x-mica-backup-included')),
+    skipped: decodePathList(response.headers.get('x-mica-backup-skipped')),
+    entries: Number(response.headers.get('x-mica-backup-entries') ?? 0) || 0,
+    totalBytes: Number(response.headers.get('x-mica-backup-bytes') ?? 0) || 0,
+  };
+}
+
+export async function restoreAgentBackupArchive(
+  node: InfraNode,
+  containerId: string,
+  paths: string[],
+  archive: Uint8Array | ReadableStream<Uint8Array>,
+): Promise<{ files: number; dirs: number; bytes: number }> {
+  const result = await agentJson<{ files: number; dirs: number; bytes: number }>(
+    node,
+    serverPath(containerId, '/backup/restore'),
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/gzip',
+        'x-mica-backup-paths': Buffer.from(JSON.stringify(paths), 'utf8').toString('base64url'),
+      },
+      body: archive as BodyInit,
+      // Bun/undici need duplex for streaming request bodies.
+      ...(archive instanceof ReadableStream ? { duplex: 'half' } : {}),
+    } as RequestInit,
+    AGENT_BACKUP_TIMEOUT_MS,
+  );
+  return { files: result.files ?? 0, dirs: result.dirs ?? 0, bytes: result.bytes ?? 0 };
+}
+
 export async function deleteAgentServer(
   node: InfraNode,
   containerId: string,

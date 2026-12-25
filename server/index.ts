@@ -7,6 +7,7 @@ import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
+import { startBackupScheduler } from './service-backups';
 import { collectHealthCached, healthHttpStatus, publicHealthReport } from './health';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 
@@ -275,6 +276,7 @@ setInterval(rentalSweep, 60 * 1000);
 startProxmoxProvisionScheduler();
 startSleepScheduler();
 startCodeAbuseScheduler();
+startBackupScheduler();
 /* Wake-on-join proxy: opt-in qua MICAHOST_WAKE_PROXY_PORT (chạy trên node). */
 startWakeProxyFromEnv();
 

@@ -190,7 +190,8 @@ DB/agent (chưa có — mục 8).
 Cái gì ở đâu: DB SQLite chứa tài khoản/đơn/hóa đơn/dịch vụ/catalog/
 recipes/settings (kể cả khóa tích hợp đã mã hóa); `eggs/` trong git;
 `.env` chứa secret; file server game nằm trên node
-(`/var/lib/mica-agent/servers`).
+(`/var/lib/mica-agent/servers`) và được sao lưu tự động về panel
+(mục "Sao lưu tệp game/code server" dưới).
 
 ```sh
 bun run db:backup -- /opt/micahost/backups/micahost-$(date -u +%Y%m%d-%H%M%S).sqlite
@@ -207,10 +208,74 @@ giữ 14 ngày local — `MICAHOST_BACKUP_RETENTION_DAYS` để đổi):
 Retention & offsite (3-2-1): 14 bản ngày trên panel + copy offsite mỗi
 ngày (rclone/restic sang object storage hoặc máy khác), giữ 8 bản tuần +
 6 bản tháng ở offsite. `.env` sao lưu **mã hóa** riêng (age/gpg), không
-để chung tarball backup thường. File game trên node: snapshot/rsync
-`/var/lib/mica-agent/servers` theo lịch riêng (chưa tự động — mục 8);
-ít nhất backup trước khi reinstall node. Kiểm tra restore thử mỗi quý
+để chung tarball backup thường. File game trên node đã có sao lưu tự
+động theo egg (dưới); vẫn nên snapshot/rsync `/var/lib/mica-agent/servers`
+trước khi reinstall node. Kiểm tra restore thử mỗi quý
 vào DB tạm (`--verify-only` + restore vào đường dẫn tạm).
+
+### Sao lưu tệp game/code server (tự động)
+
+Server game/code trên node **Mica Agent** được sao lưu tệp tự động theo
+`mica.files.backupPaths` của egg (world, plugins, saves…; `.env*` và
+symlink luôn bị loại). Agent stream tar.gz về panel; panel lưu artifact +
+metadata (kích thước, sha256, loại, trạng thái offsite) và khách quản lý
+ở panel server → tab **Sao lưu** (tạo thủ công, tải xuống, khôi phục,
+xóa). Khôi phục tự dừng server, tạo bản an toàn "trước khôi phục", kiểm
+sha256 rồi mới ghi đè, và để server dừng để khách tự bật lại. Admin xem
+tổng dung lượng/lỗi ở Admin → Tự động hóa. Server trên node Docker-driver
+cũ chưa hỗ trợ (panel báo rõ, scheduler bỏ qua); server bị tạm ngưng/hết
+hạn không được sao lưu tự động, server đang ngủ tự động bị bỏ qua trừ khi
+bản tự động gần nhất đã quá 3 chu kỳ (khi đó sao lưu tại chỗ, không đánh
+thức). Minecraft được gửi `save-all flush` trước khi sao lưu lúc đang chạy.
+
+Cấu hình (env của API process, mặc định trong ngoặc):
+
+| Env | Ý nghĩa |
+|---|---|
+| `MICAHOST_BACKUP_DIR` | Thư mục artifact trên panel (`data/backups`) — đặt trên đĩa riêng nếu có |
+| `MICAHOST_BACKUP_INTERVAL_HOURS` | Chu kỳ sao lưu tự động (24) |
+| `MICAHOST_BACKUP_KEEP_SCHEDULED` | Giữ N bản tự động gần nhất (3); bản thủ công không tự xóa |
+| `MICAHOST_BACKUP_MANUAL_SLOTS` | Ô sao lưu thủ công khi gói không đặt `ptero_backups` (3) |
+| `MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES` | Chờ giữa 2 lần tạo thủ công (10) |
+| `MICAHOST_BACKUP_QUOTA_DISK_FACTOR` | Hạn mức dung lượng = đĩa gói × hệ số, kẹp 4–200GiB (4) |
+| `MICAHOST_BACKUP_CONCURRENCY` | Số sao lưu chạy song song tối đa (2) |
+| `MICAHOST_BACKUP_OFFSITE_CMD` | Lệnh copy offsite sau mỗi bản sao lưu (dưới) |
+| `MICAHOST_BACKUP_OFFSITE_TIMEOUT_MINUTES` | Timeout lệnh offsite (30) |
+| `MICA_AGENT_BACKUP_MAX_BYTES` | (trên node) Cap một archive, mặc định 32GiB |
+
+### Offsite hook (rclone/restic)
+
+Khi `MICAHOST_BACKUP_OFFSITE_CMD` được đặt, panel chạy lệnh đó qua
+`sh -c` sau **mỗi** bản sao lưu tệp thành công (và `backup.sh` chạy cùng
+lệnh cho DB/eggs tarball). Đường dẫn artifact truyền qua biến môi trường
+— không cần quote đường dẫn trong lệnh:
+
+- `MICAHOST_BACKUP_ARTIFACT` — đường dẫn tuyệt đối của file
+- `MICAHOST_BACKUP_ID`, `MICAHOST_BACKUP_SERVICE_ID` (`panel-db`/`panel-eggs` cho `backup.sh`)
+- `MICAHOST_BACKUP_SHA256`, `MICAHOST_BACKUP_SIZE_BYTES`, `MICAHOST_BACKUP_KIND`
+  (`scheduled`/`manual`/`pre-restore`/`panel-db`/`panel-eggs`)
+
+Ví dụ rclone sang object storage (credential nằm trong cấu hình rclone
+của máy panel, không nằm trong repo/env của Micahost):
+
+```sh
+MICAHOST_BACKUP_OFFSITE_CMD='rclone copy "$MICAHOST_BACKUP_ARTIFACT" remote:micahost-backups/$MICAHOST_BACKUP_SERVICE_ID/ --transfers 2'
+```
+
+Ví dụ restic (repo + mật khẩu qua env riêng của restic, đặt trong `.env`
+của panel như secret):
+
+```sh
+RESTIC_REPOSITORY=s3:s3.example.com/micahost-backups
+RESTIC_PASSWORD_FILE=/opt/micahost/.restic-password
+MICAHOST_BACKUP_OFFSITE_CMD='restic backup --tag "$MICAHOST_BACKUP_KIND" --tag "$MICAHOST_BACKUP_SERVICE_ID" "$MICAHOST_BACKUP_ARTIFACT"'
+```
+
+Lỗi offsite không làm hỏng bản sao lưu local: trạng thái ghi theo từng
+bản (panel khách + Admin → Tự động hóa). Retention offsite do chính
+rclone/restic quản (vd `restic forget --keep-daily 14 --keep-weekly 8
+--keep-monthly 6 --prune` chạy cron riêng). Kiểm tra restore thử mỗi quý:
+tải một bản từ offsite về, đối chiếu sha256 với metadata trong panel.
 
 Restore thật (sự cố DB hỏng/mất):
 
@@ -230,7 +295,8 @@ không phải DB Micahost bị từ chối trước khi chạm vào DB thật.
 
 - `GET /health` (API, qua Caddy): deep check — DB (latency, dung lượng,
   journal mode), đĩa chứa DB (free bytes/%), heartbeat scheduler
-  (billing 15', auto-sleep 1', rental sweep 1', proxmox provision),
+  (billing 15', auto-sleep 1', rental sweep 1', proxmox provision,
+  service-backup 15'),
   tổng số node theo driver/enabled. Không lộ endpoint/token/tên node/đường dẫn.
 - `GET /api/health` (web): DB + đĩa + node summary (scheduler nằm ở API).
 - Trạng thái: `ok` 200 · `degraded` 200 (đĩa thấp <10%/<2GB hoặc
@@ -304,8 +370,10 @@ ngân hàng/SePay.
 
 ## 9. Giới hạn ops đã biết (chưa làm)
 
-- Chưa có backup tự động cho file server game trên node và chưa có
-  offsite tự động — cron + rclone/restic là việc tay lúc setup.
+- Sao lưu tệp game/code chỉ hỗ trợ node Mica Agent (node Docker-driver
+  cũ chưa có cơ chế archive); offsite cần operator đặt
+  `MICAHOST_BACKUP_OFFSITE_CMD` (rclone/restic) lúc setup — chưa đặt thì
+  artifact chỉ nằm trên đĩa panel (env-check cảnh báo).
 - `/health` không ping live từng agent node (chỉ đếm node trong DB);
   node chết được phát hiện khi thao tác server hoặc monitor riêng.
 - Wake proxy phải chạy cùng host với DB panel (traffic game qua panel).

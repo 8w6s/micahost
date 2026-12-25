@@ -45,6 +45,8 @@ nếu chưa có.
 | GET | `/v1/servers/:id/files/content?path=...` | Đọc file (cap 1MB) |
 | PUT | `/v1/servers/:id/files/content?path=...` | Ghi file raw body (cap 1MB, atomic; `&upload=1` cap 64MB + kiểm quota đĩa thư mục server) |
 | POST | `/v1/servers/:id/files/chmod` | `{path, mode}` chmod bát phân, từ chối symlink |
+| POST | `/v1/servers/:id/backup/archive` | `{paths}` → stream tar.gz các đường dẫn sao lưu của egg (bỏ symlink/.env*/denylist; header `x-mica-backup-included/skipped` base64url JSON; cap `MICA_AGENT_BACKUP_MAX_BYTES`, mặc định 32GiB) |
+| POST | `/v1/servers/:id/backup/restore` | Body tar.gz + header `x-mica-backup-paths` (base64url JSON); container phải dừng; validate toàn bộ archive trước khi xóa/ghi đè, chỉ nhận file/dir trong `paths` |
 
 Endpoint cũ `/v1/containers/:id/{start,stop,restart,kill,logs}` và
 `GET /v1/containers/:id` vẫn giữ để tương thích nhưng chỉ thấy container
