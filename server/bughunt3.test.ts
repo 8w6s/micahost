@@ -495,7 +495,7 @@ test('H2: upgrade delta and admin-direct creation respect quota', () => {
     termMonths: 1,
     billingMode: 'paid_free',
     provisionMode: 'pending',
-  })).toThrow(/quota|slot|đầy/i);
+  }, adminId)).toThrow(/quota|slot|đầy/i);
 });
 
 /* ---------------- M1 / L1 guest refund holds ---------------- */
@@ -622,7 +622,7 @@ test('M13: verify race keeps competitors; stale verified re-checked', async () =
     { id: claimA.id, accountId: h1Buyers[0] },
     async () => {
       db.query('DELETE FROM service_domains WHERE id = ?').run(claimA.id);
-      return [[claimA.verification_token]];
+      return [[claimA.verification_token!]];
     },
   )).rejects.toThrow(/không còn tồn tại|Không tìm thấy/);
   expect(db.query<{ id: string }, [string]>(
@@ -631,7 +631,7 @@ test('M13: verify race keeps competitors; stale verified re-checked', async () =
   // B verifies normally, then TXT disappears after 31 days -> downgraded.
   const verified = await domains.verifyServiceDomain(
     { id: claimB.id, accountId: h1Buyers[1] },
-    async () => [[claimB.verification_token]],
+    async () => [[claimB.verification_token!]],
   );
   expect(verified.verification_status).toBe('verified');
   db.query('UPDATE service_domains SET verified_at = ? WHERE id = ?')
