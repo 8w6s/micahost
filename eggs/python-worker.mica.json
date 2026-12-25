@@ -1,0 +1,143 @@
+{
+  "schema": "mica-egg/1",
+  "id": "python-worker",
+  "name": "Python Worker / App",
+  "author": "Micahost",
+  "description": "Ứng dụng/worker Python tổng quát (FastAPI/Flask/script nền). Mở đúng 1 cổng HTTP có tên.",
+  "dockerImages": {
+    "Python 3.12": "python:3.12-slim",
+    "Python 3.11": "python:3.11-slim"
+  },
+  "startup": "python {{MAIN_FILE}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f requirements.txt ]; then\n  timeout 300 pip install --no-cache-dir --disable-pip-version-check -r requirements.txt\nfi\ndu -sh . || true",
+  "installContainer": "python:3.12-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "File chạy chính",
+      "description": "File entrypoint trong thư mục dịch vụ",
+      "envVariable": "MAIN_FILE",
+      "defaultValue": "app.py",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Cổng HTTP",
+      "description": "Cổng app lắng nghe (trùng cổng được cấp)",
+      "envVariable": "PORT",
+      "defaultValue": "8000",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|max:5"
+    },
+    {
+      "name": "API Key (nếu có)",
+      "description": "Khóa bí mật app của bạn cần",
+      "envVariable": "APP_API_KEY",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:512|secret"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "web",
+    "icon": "code",
+    "color": "#93c5fd",
+    "tags": [
+      "python",
+      "worker",
+      "app",
+      "api",
+      "inbound-port",
+      "code-hosting",
+      "limited"
+    ],
+    "runtime": {
+      "engine": "python",
+      "versions": [
+        "3.12",
+        "3.11"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Mini",
+        "cpu": 25,
+        "ramMb": 256,
+        "diskMb": 1024
+      },
+      {
+        "name": "Standard",
+        "cpu": 50,
+        "ramMb": 512,
+        "diskMb": 2048
+      },
+      {
+        "name": "Pro",
+        "cpu": 100,
+        "ramMb": 1024,
+        "diskMb": 5120
+      }
+    ],
+    "ports": [
+      {
+        "name": "HTTP",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Cổng HTTP duy nhất được mở vào (named port của gói)"
+      }
+    ],
+    "health": {
+      "type": "http",
+      "donePatterns": [
+        "listening",
+        "Listening",
+        "started",
+        "ready"
+      ],
+      "timeoutSeconds": 120
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "(?i)error|exception|traceback|fatal",
+          "color": "#f87171"
+        },
+        {
+          "pattern": "(?i)warn|deprecated|rate.?limit",
+          "color": "#facc15"
+        },
+        {
+          "pattern": "(?i)ready|logged in|started|listening",
+          "color": "#4ade80"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "app.py": "# App Python mẫu (thư viện chuẩn) — lắng nghe PORT được cấp.\nimport os\nfrom http.server import BaseHTTPRequestHandler, HTTPServer\n\nclass Handler(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200)\n        self.end_headers()\n        self.wfile.write(b'Micahost code hosting OK')\n    def log_message(self, *args):\n        pass\n\nport = int(os.environ.get('PORT', '8000'))\nprint(f'listening on {port} — ready', flush=True)\nHTTPServer(('0.0.0.0', port), Handler).serve_forever()\n",
+        "requirements.txt": "# Thêm package của bạn, ví dụ:\n# fastapi>=0.115\n# uvicorn>=0.32\n"
+      },
+      "backupPaths": [
+        "data"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": false
+    },
+    "update": {
+      "channel": "manual",
+      "source": ""
+    }
+  }
+}

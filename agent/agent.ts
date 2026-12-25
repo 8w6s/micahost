@@ -57,6 +57,20 @@ export interface PortSpec {
   protocol: 'tcp' | 'udp';
 }
 
+/** Hard limits for the code/tool line. The panel computes these from the
+ *  tier (server/code-hosting.ts); the agent only validates/clamps and
+ *  applies them — it never invents looser values. */
+export interface ContainerLimits {
+  user: string;
+  readonlyRootfs: boolean;
+  tmpfsMb: number;
+  pidsLimit: number;
+  capAdd: string[];
+  restartMaxRetry: number;
+  nofileSoft: number;
+  labels: Record<string, string>;
+}
+
 export interface NormalizedCreate {
   name: string;
   eggId: string;
@@ -68,6 +82,41 @@ export interface NormalizedCreate {
   fileDenylist: string[];
   templates: Record<string, string>;
   start: boolean;
+  limits: ContainerLimits | null;
+}
+
+const LIMIT_LABEL_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+
+export function normalizeLimits(raw: unknown): ContainerLimits | null {
+  if (raw === undefined || raw === null) return null;
+  const input = record(raw);
+  const user = str(input.user).trim();
+  if (!/^\d{1,6}:\d{1,6}$/.test(user) || user.startsWith('0:') || user.endsWith(':0')) {
+    throw new AgentError(400, 'limits.user must be a non-root uid:gid');
+  }
+  const clampInt = (value: unknown, min: number, max: number, field: string) => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < min || n > max) throw new AgentError(400, `limits.${field} must be ${min}..${max}`);
+    return n;
+  };
+  const capAddRaw = Array.isArray(input.capAdd) ? input.capAdd : [];
+  // Code containers get zero added capabilities; anything else is refused
+  // rather than silently granted.
+  if (capAddRaw.length) throw new AgentError(400, 'limits.capAdd must be empty for code/tool containers');
+  const labels: Record<string, string> = {};
+  for (const [key, value] of Object.entries(record(input.labels)).slice(0, 16)) {
+    if (LIMIT_LABEL_RE.test(key) && typeof value === 'string' && value.length <= 64) labels[key] = value;
+  }
+  return {
+    user,
+    readonlyRootfs: input.readonlyRootfs !== false,
+    tmpfsMb: clampInt(input.tmpfsMb ?? 64, 8, 1024, 'tmpfsMb'),
+    pidsLimit: clampInt(input.pidsLimit, 16, 4096, 'pidsLimit'),
+    capAdd: [],
+    restartMaxRetry: clampInt(input.restartMaxRetry ?? 5, 0, 20, 'restartMaxRetry'),
+    nofileSoft: clampInt(input.nofileSoft ?? 1024, 64, 16384, 'nofileSoft'),
+    labels,
+  };
 }
 
 /** Substitute {{VAR}} placeholders from env. Unknown variables are an error
@@ -221,6 +270,7 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
     fileDenylist,
     templates,
     start: input.start !== false,
+    limits: normalizeLimits(input.limits),
   };
 }
 
@@ -251,7 +301,9 @@ export function buildContainerSpec(
       'mica.managed': 'true',
       'mica.server': n.name,
       'mica.egg': n.eggId,
+      ...(n.limits?.labels ?? {}),
     },
+    ...(n.limits ? { User: n.limits.user } : {}),
     ExposedPorts: exposedPorts,
     OpenStdin: true,
     AttachStdin: true,
@@ -261,21 +313,36 @@ export function buildContainerSpec(
       Memory: memoryBytes,
       MemorySwap: memoryBytes, // no swap beyond the RAM limit
       NanoCpus: Math.round((n.resources.cpu / 100) * 1e9),
-      PidsLimit: 512,
+      PidsLimit: n.limits?.pidsLimit ?? 512,
       CapDrop: ['ALL'],
-      // Minimal set so common entrypoints can chown + drop to the app user
-      // and bind low ports; everything else stays dropped.
-      CapAdd: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER', 'NET_BIND_SERVICE'],
+      // Game servers: minimal set so entrypoints can chown + drop to the app
+      // user and bind low ports. Code/tool containers (limits set) run as a
+      // non-root user on a >1024 port, so they get zero added capabilities.
+      CapAdd: n.limits ? [] : ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER', 'NET_BIND_SERVICE'],
       SecurityOpt: ['no-new-privileges:true'],
+      Privileged: false,
+      ...(n.limits
+        ? {
+            ReadonlyRootfs: n.limits.readonlyRootfs,
+            Tmpfs: { '/tmp': `rw,noexec,nosuid,size=${n.limits.tmpfsMb}m` },
+          }
+        : {}),
       LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
-      Ulimits: [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
+      Ulimits: n.limits
+        ? [
+            { Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft * 2 },
+            { Name: 'nproc', Soft: n.limits.pidsLimit, Hard: n.limits.pidsLimit },
+          ]
+        : [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
       Binds: [`${opts.serverDir}:${CONTAINER_HOME}`],
       ...(opts.diskQuota && n.resources.diskMb > 0
         ? { StorageOpt: { size: `${n.resources.diskMb}m` } }
         : {}),
       ...(opts.networkName ? { NetworkMode: opts.networkName } : {}),
       PortBindings: portBindings,
-      RestartPolicy: { Name: 'unless-stopped' },
+      RestartPolicy: n.limits
+        ? { Name: 'on-failure', MaximumRetryCount: n.limits.restartMaxRetry }
+        : { Name: 'unless-stopped' },
     },
     ...(opts.networkName
       ? { NetworkingConfig: { EndpointsConfig: { [opts.networkName]: {} } } }

@@ -31,6 +31,11 @@ startup, biến, script cài đặt) — tương thích hai chiều với egg Pt
   ARK, Valheim, Project Zomboid, CS2, FiveM + tier 2) — xem
   `docs/games-catalog.md` cho bảng preset/cổng/nguồn research và quy ước
   tag `genre:/players:/sleep:/session:/license:/tier:` trong `mica.tags`.
+- Dòng code/tool (bot Discord/Telegram Node/Bun/Python, worker/app, cron):
+  `eggs/discord-bot-*.mica.json`, `telegram-bot-*.mica.json`,
+  `node-worker`/`bun-worker`/`python-worker`, `cron-runner` — tier giới hạn
+  Mini/Standard/Pro qua resource preset, tag `outbound-only`/`inbound-port`,
+  rule `secret` cho token. Chi tiết: `docs/code-hosting.md`.
 
 ## Lộ trình
 1. Admin import/export egg JSON, gắn egg vào gói dịch vụ.

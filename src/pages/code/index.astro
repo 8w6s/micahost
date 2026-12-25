@@ -1,0 +1,210 @@
+---
+import '../../styles/global.css';
+import Icon from '../../components/Icon.astro';
+import LangToggle from '../../components/LangToggle.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+import { isVpsEnabled } from '../../lib/features';
+import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../../server/shop';
+import {
+  CODE_TIERS,
+  CODE_TOS_RULES_VI,
+  codeBillingOptions,
+  loadCodeEggs,
+  publicCodeEgg,
+} from '../../../server/code-hosting';
+
+export const prerender = false;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const m = getMessages(lang);
+const vpsEnabled = isVpsEnabled();
+const eggs = loadCodeEggs().map(publicCodeEgg);
+const published = listCatalogProducts(true).filter((p) => p.panel_type === 'code' && isCatalogProductOrderable(p));
+const checkoutAvailable = isCheckoutAvailable();
+const fmt = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+const eggIcon = (icon: string): 'mica-bot' | 'mica-clock' | 'mica-code' => (icon === 'bot' ? 'mica-bot' : icon === 'clock' ? 'mica-clock' : 'mica-code');
+const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
+---
+
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Thuê chạy code/tool có giới hạn tại Micahost: bot Discord/Telegram, worker Node/Bun/Python, cron tool. CPU/RAM/egress rõ ràng theo gói, không root, token được che." />
+  <title>Code / Bot Hosting — Micahost</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">{m.common.skipToMain}</a>
+  <header class="product-header"><div class="container product-header-inner">
+    <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+    <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/">Hosting</a>{vpsEnabled && <a href="/vps/">Cloud VPS</a>}<a href="/game-server/">Game Server</a><a href="/code/" aria-current="page">Code / Bot</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={Astro.locals.account?.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
+  </div></header>
+  <main id="main">
+    <section class="product-hero"><div class="container product-hero-grid">
+      <div>
+        <a href="/" class="breadcrumb">{m.common.home}</a><span class="breadcrumb-separator"> / </span><span class="breadcrumb-current">Code / Bot Hosting</span>
+        <p class="eyebrow">Chạy thuê code/tool — có giới hạn rõ ràng</p>
+        <h1>Bot, worker và tool của bạn, chạy 24/7 trong khung an toàn.</h1>
+        <p class="product-lead">Chọn egg (Discord, Telegram, Node/Bun/Python worker, cron), chọn gói Mini/Standard/Pro, dán token trong panel là chạy. CPU, RAM, disk, băng thông và số tiến trình đều có trần cứng theo gói — không root, không đào coin, không spam.</p>
+        <div class="hero-actions">
+          {published.length && checkoutAvailable
+            ? <a class="button button-primary" href="/order/?type=code">Triển khai ngay <Icon name="arrow-right" /></a>
+            : <a class="button button-primary" href="#goi">Xem gói & giới hạn <Icon name="arrow-right" /></a>}
+          <a class="plain-link" href="#quy-dinh">Quy định sử dụng</a>
+        </div>
+        {!published.length && <p class="catalog-order-note" role="status">Dòng Code/Bot đang chuẩn bị mở bán — giá dưới đây là giá dự kiến, gói sẽ hiện trong trang đặt hàng khi admin bật.</p>}
+      </div>
+      <aside class="product-summary" aria-label="Tóm tắt giới hạn">
+        <div class="summary-title"><span class="summary-icon"><Icon name="mica-shield" /></span><span class="summary-kicker">Giới hạn cứng theo gói</span></div>
+        <div class="summary-main">
+          <span>Từ {fmt(CODE_TIERS[0].monthlyPriceVnd)}/tháng</span>
+          <h2>Mini · Standard · Pro</h2>
+          <p>0.25–1 vCPU · 256 MB–1 GB RAM · egress 5–25 Mbps, quota 50–300 GB/tháng. Bot chỉ kết nối ra ngoài; app mở đúng 1 cổng HTTP.</p>
+        </div>
+        <div class="summary-tags"><span>Không root</span><span>Token che ••••</span><span>Auto-sleep trả theo giờ</span></div>
+        <a href="#goi" class="summary-action">Bảng giới hạn chi tiết <Icon name="arrow-right" /></a>
+      </aside>
+    </div></section>
+
+    <section class="section container" id="egg">
+      <div class="section-intro"><div><p class="eyebrow">Egg có sẵn</p><h2>Chọn loại code bạn muốn chạy</h2></div><p>Mỗi egg là một công thức Mica Egg: image, lệnh khởi động, biến môi trường, health check và file mẫu. Cùng chuẩn với game server, xuất/nhập được định dạng PTDL_v2.</p></div>
+      <div class="code-egg-grid">
+        {eggs.map((egg) => (
+          <article class="code-egg-card">
+            <div class="code-egg-head">
+              <span class="code-egg-icon" style={`--egg-color:${egg.color}`}><Icon name={eggIcon(egg.icon)} size={22} /></span>
+              <span class:list={['code-badge', egg.inbound ? 'is-inbound' : 'is-outbound']}>{egg.inbound ? '1 cổng HTTP vào' : 'Chỉ kết nối ra'}</span>
+            </div>
+            <h3>{egg.name}</h3>
+            <p>{egg.description}</p>
+            <p class="code-egg-meta">{egg.runtime.engine} {egg.runtime.versions.join(' / ')} · health: {egg.health.type}</p>
+            {published.some((p) => p.provision_config?.codeEggId === egg.id)
+              ? <a class="plain-link" href={`/order/?type=code&plan=code-${egg.id}-standard`}>Triển khai egg này <Icon name="arrow-right" /></a>
+              : <span class="code-egg-soon">Sắp mở bán</span>}
+          </article>
+        ))}
+      </div>
+    </section>
+
+    <section class="section container" id="goi">
+      <div class="section-intro"><div><p class="eyebrow">Gói & giới hạn</p><h2>Trần tài nguyên cứng, không mập mờ</h2></div><p>Mọi giới hạn dưới đây được áp thẳng vào container khi cấp phát (CPU/RAM/pids/capability/rootfs chỉ đọc). Vượt trần thì tiến trình bị giới hạn, không ảnh hưởng khách khác.</p></div>
+      <div class="code-tier-grid">
+        {CODE_TIERS.map((tier) => {
+          const billing = codeBillingOptions(tier);
+          return (
+            <article class:list={['code-tier-card', { 'is-featured': tier.id === 'standard' }]}>
+              <h3>{tier.name}</h3>
+              <p class="code-tier-price"><strong>{fmt(tier.monthlyPriceVnd)}</strong><span>/tháng dự kiến</span></p>
+              <p>{tier.blurb}</p>
+              <ul>
+                <li><Icon name="mica-cpu" size={15} /> {tier.cpuPercent / 100} vCPU (trần {tier.cpuPercent}%)</li>
+                <li><Icon name="mica-ram" size={15} /> {tier.ramMb >= 1024 ? `${tier.ramMb / 1024} GB` : `${tier.ramMb} MB`} RAM, không swap</li>
+                <li><Icon name="mica-disk" size={15} /> {tier.diskMb >= 1024 ? `${tier.diskMb / 1024} GB` : `${tier.diskMb} MB`} disk</li>
+                <li><Icon name="mica-network" size={15} /> Egress {tier.egressMbps} Mbps · {tier.egressQuotaGbPerMonth} GB/tháng</li>
+                <li><Icon name="mica-layers" size={15} /> Tối đa {tier.pidsLimit} tiến trình</li>
+              </ul>
+              <p class="code-tier-sleep">Auto-sleep: {fmt(billing.sleepBlockPriceVnd)}/block 15 phút thức ({fmt(billing.hourlyPriceVnd)}/giờ), trừ ví.</p>
+            </article>
+          );
+        })}
+      </div>
+      <div class="code-table-wrap">
+        <table class="code-table">
+          <caption class="visually-hidden">Bảng giới hạn chi tiết theo gói</caption>
+          <thead><tr><th scope="col">Giới hạn</th>{CODE_TIERS.map((t) => <th scope="col">{t.name}</th>)}</tr></thead>
+          <tbody>
+            <tr><th scope="row">CPU</th>{CODE_TIERS.map((t) => <td>{t.cpuPercent / 100} vCPU</td>)}</tr>
+            <tr><th scope="row">RAM</th>{CODE_TIERS.map((t) => <td>{t.ramMb} MB</td>)}</tr>
+            <tr><th scope="row">Disk</th>{CODE_TIERS.map((t) => <td>{t.diskMb >= 1024 ? `${t.diskMb / 1024} GB` : `${t.diskMb} MB`}</td>)}</tr>
+            <tr><th scope="row">Tiến trình tối đa (pids)</th>{CODE_TIERS.map((t) => <td>{t.pidsLimit}</td>)}</tr>
+            <tr><th scope="row">Egress tối đa</th>{CODE_TIERS.map((t) => <td>{t.egressMbps} Mbps</td>)}</tr>
+            <tr><th scope="row">Quota egress/tháng</th>{CODE_TIERS.map((t) => <td>{t.egressQuotaGbPerMonth} GB</td>)}</tr>
+            <tr><th scope="row">Cổng vào</th><td colspan="3">Bot/cron: không mở · App/worker: đúng 1 cổng HTTP có tên</td></tr>
+            <tr><th scope="row">Quyền chạy</th><td colspan="3">User thường (không root), bỏ mọi capability, rootfs chỉ đọc, /tmp giới hạn</td></tr>
+            <tr><th scope="row">Crash-loop</th>{CODE_TIERS.map((t) => <td>Tự restart tối đa {t.restartMaxRetry} lần, chờ tăng dần rồi giữ dừng</td>)}</tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section container" id="token">
+      <div class="section-intro"><div><p class="eyebrow">Token & biến môi trường</p><h2>Dán token trong panel, hiển thị dạng ••••</h2></div><p>Sau khi tạo dịch vụ, bạn nhập token/API key ngay trong panel. Trường bí mật luôn bị che, không ghi vào log hay backup, và chỉ chủ dịch vụ (hoặc admin khi hỗ trợ) mới sửa được.</p></div>
+      <div class="code-env-card" aria-label="Ví dụ form nhập biến môi trường">
+        <p class="code-env-title"><Icon name="mica-key" size={16} /> Biến môi trường — {discordEgg.name} <span>(ví dụ giao diện)</span></p>
+        {discordEgg.variables.map((v) => (
+          <label class="code-env-field">
+            <span>{v.name} <code>{v.envVariable}</code>{v.required && <em> bắt buộc</em>}</span>
+            <input type={v.secret ? 'password' : 'text'} value={v.secret ? '' : v.defaultValue} placeholder={v.secret ? '••••••••' : ''} autocomplete="off" disabled />
+            <small>{v.description}</small>
+          </label>
+        ))}
+        <p class="code-env-note">Form thật nằm trong panel của dịch vụ sau khi triển khai; trang này không thu thập token.</p>
+      </div>
+    </section>
+
+    <section class="section container" id="quy-dinh">
+      <div class="section-intro"><div><p class="eyebrow">Chống lạm dụng</p><h2>Quy định sử dụng Code/Bot Hosting</h2></div><p>Giới hạn kỹ thuật đi kèm quy định rõ ràng. Hệ thống gắn cờ tự động (CPU ghim liên tục, vượt quota egress), admin là người quyết định xử lý.</p></div>
+      <div class="code-rules-grid">
+        {CODE_TOS_RULES_VI.map((rule) => (
+          <article class="code-rule-card"><h3><Icon name="mica-shield" size={16} /> {rule.title}</h3><p>{rule.body}</p></article>
+        ))}
+      </div>
+      <p class="code-billing-note"><Icon name="mica-wallet" size={16} /> Thanh toán: thuê tháng bằng VietQR/ví như gói thường, hoặc bật <strong>auto-sleep</strong> để bot/tool ngủ khi không có sự kiện và trả theo block 15 phút thức — cùng ví và sổ cái với game server. Cron tool ngủ giữa các lần chạy theo lịch.</p>
+    </section>
+  </main>
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>Hosting, Game Server và Code/Bot Hosting có giới hạn.</p></div><div class="footer-links"><a href="/hosting/">Hosting</a><a href="/game-server/">Game Server</a><a href="/code/">Code / Bot</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/privacy/">{lang === 'en' ? 'Privacy' : 'Bảo mật'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
+  <script>
+    const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
+    const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
+    const label = menuButton?.querySelector<HTMLElement>('[data-product-menu-label]');
+    const setMenuOpen = (open: boolean) => {
+      if (!menuButton || !menu) return;
+      menu.classList.toggle('is-open', open);
+      menuButton.setAttribute('aria-expanded', String(open));
+      const text = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
+      if (text) { menuButton.setAttribute('aria-label', text); if (label) label.textContent = text; }
+    };
+    menuButton?.addEventListener('click', () => setMenuOpen(menuButton.getAttribute('aria-expanded') !== 'true'));
+    menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
+  </script>
+  <style>
+    .code-egg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+    .code-egg-card, .code-tier-card, .code-rule-card, .code-env-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 20px; }
+    .code-egg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .code-egg-icon { display: inline-flex; padding: 10px; border-radius: 10px; color: var(--egg-color); background: var(--surface-raised); }
+    .code-badge { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .code-badge.is-inbound { color: #4ade80; }
+    .code-egg-card h3, .code-tier-card h3, .code-rule-card h3 { margin: 14px 0 6px; font-size: 17px; }
+    .code-egg-card p, .code-tier-card p, .code-rule-card p { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
+    .code-egg-meta { font-size: 12px; color: var(--dim); }
+    .code-egg-soon { font-size: 13px; font-weight: 700; color: var(--dim); }
+    .code-tier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 20px; }
+    .code-tier-card.is-featured { border-color: rgba(255,255,255,.35); background: var(--surface-raised); }
+    .code-tier-price strong { font-size: 28px; color: var(--ink); }
+    .code-tier-price span { color: var(--dim); font-size: 13px; margin-left: 6px; }
+    .code-tier-card ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; color: var(--muted); font-size: 14px; }
+    .code-tier-card li { display: flex; align-items: center; gap: 8px; }
+    .code-tier-sleep { font-size: 13px; border-top: 1px solid var(--border); padding-top: 10px; }
+    .code-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+    .code-table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
+    .code-table th, .code-table td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); color: var(--muted); }
+    .code-table thead th { color: var(--ink); background: var(--surface-raised); }
+    .code-table tbody th { color: var(--ink); font-weight: 600; }
+    .code-env-card { max-width: 640px; display: grid; gap: 14px; }
+    .code-env-title { display: flex; align-items: center; gap: 8px; font-weight: 700; margin: 0; }
+    .code-env-title span { color: var(--dim); font-weight: 400; font-size: 13px; }
+    .code-env-field { display: grid; gap: 6px; font-size: 14px; }
+    .code-env-field code { color: var(--dim); font-size: 12px; }
+    .code-env-field em { color: #facc15; font-style: normal; font-size: 12px; }
+    .code-env-field input { min-height: 42px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-raised); color: var(--ink); font: inherit; }
+    .code-env-field small, .code-env-note { color: var(--dim); font-size: 12px; margin: 0; }
+    .code-rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .code-rule-card h3 { display: flex; align-items: center; gap: 8px; margin-top: 0; }
+    .code-billing-note { color: var(--muted); font-size: 14px; margin-top: 20px; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    @media (max-width: 640px) { .code-egg-grid, .code-tier-grid, .code-rules-grid { grid-template-columns: 1fr; } }
+  </style>
+</body>
+</html>

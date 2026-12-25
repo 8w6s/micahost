@@ -1,0 +1,141 @@
+{
+  "schema": "mica-egg/1",
+  "id": "cron-runner",
+  "name": "Cron / Scheduled Tool",
+  "author": "Micahost",
+  "description": "Chạy tool theo lịch (cron expression): cào dữ liệu nhẹ, gửi thông báo, đồng bộ. Giữa các lần chạy container ngủ để tiết kiệm.",
+  "dockerImages": {
+    "Bun 1": "oven/bun:1",
+    "Node 22": "node:22-slim"
+  },
+  "startup": "bun run mica-cron.mjs",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f package.json ]; then\n  timeout 300 bun install --production || timeout 300 bun install\nfi\nrm -rf ~/.bun/install/cache 2>/dev/null || true\ndu -sh . || true",
+  "installContainer": "oven/bun:1",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Lịch cron",
+      "description": "Cron 5 trường (phút giờ ngày tháng thứ), giờ Asia/Ho_Chi_Minh. Tối thiểu mỗi 5 phút.",
+      "envVariable": "CRON_EXPRESSION",
+      "defaultValue": "*/15 * * * *",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Lệnh chạy",
+      "description": "Lệnh tool chạy mỗi lần tới lịch (một tiến trình duy nhất, timeout 10 phút)",
+      "envVariable": "CRON_COMMAND",
+      "defaultValue": "bun run job.ts",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:256"
+    },
+    {
+      "name": "API Key / Token (nếu có)",
+      "description": "Khóa bí mật tool của bạn cần",
+      "envVariable": "TOOL_API_KEY",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:512|secret"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "other",
+    "icon": "clock",
+    "color": "#c4b5fd",
+    "tags": [
+      "cron",
+      "tool",
+      "scheduled",
+      "automation",
+      "outbound-only",
+      "code-hosting",
+      "limited"
+    ],
+    "runtime": {
+      "engine": "bun",
+      "versions": [
+        "1"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Mini",
+        "cpu": 25,
+        "ramMb": 256,
+        "diskMb": 1024
+      },
+      {
+        "name": "Standard",
+        "cpu": 50,
+        "ramMb": 512,
+        "diskMb": 2048
+      },
+      {
+        "name": "Pro",
+        "cpu": 100,
+        "ramMb": 1024,
+        "diskMb": 5120
+      }
+    ],
+    "ports": [
+      {
+        "name": "Dự trữ",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Cổng dự trữ — gói bot/tool không mở inbound, chỉ kết nối ra ngoài"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "cron ready",
+        "job done"
+      ],
+      "timeoutSeconds": 60
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "(?i)error|exception|traceback|fatal",
+          "color": "#f87171"
+        },
+        {
+          "pattern": "(?i)warn|deprecated|rate.?limit",
+          "color": "#facc15"
+        },
+        {
+          "pattern": "(?i)ready|logged in|started|listening",
+          "color": "#4ade80"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "mica-cron.mjs": "// Mica Cron runner: đọc CRON_EXPRESSION + CRON_COMMAND, chạy 1 tiến trình/lần,\n// timeout 10 phút, không chạy chồng. Hỗ trợ *, */n, số, danh sách a,b và khoảng a-b.\nimport { spawn } from 'node:child_process';\nconst expr = (process.env.CRON_EXPRESSION || '*/15 * * * *').trim().split(/\\s+/);\nconst cmd = process.env.CRON_COMMAND || 'bun run job.ts';\nconst field = (spec, value) => spec.split(',').some((part) => {\n  const [range, stepRaw] = part.split('/');\n  const step = stepRaw ? Number(stepRaw) : 1;\n  if (range === '*') return value % step === 0;\n  if (range.includes('-')) { const [a, b] = range.split('-').map(Number); return value >= a && value <= b && (value - a) % step === 0; }\n  return Number(range) === value;\n});\nlet running = false;\nconst tick = () => {\n  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));\n  const due = field(expr[0], now.getMinutes()) && field(expr[1], now.getHours())\n    && field(expr[2], now.getDate()) && field(expr[3], now.getMonth() + 1) && field(expr[4], now.getDay());\n  if (!due || running) return;\n  running = true;\n  console.log(`[cron] run: ${cmd}`);\n  const child = spawn('/bin/sh', ['-c', cmd], { stdio: 'inherit', env: process.env });\n  const killer = setTimeout(() => child.kill('SIGKILL'), 10 * 60_000);\n  child.on('exit', (code) => { clearTimeout(killer); running = false; console.log(`[cron] job done (exit ${code})`); });\n};\nconsole.log(`cron ready: ${expr.join(' ')} -> ${cmd}`);\nsetInterval(tick, 20_000);\n",
+        "job.ts": "// Tool mẫu chạy theo lịch — thay bằng code của bạn.\nconsole.log('job done', new Date().toISOString());\n",
+        "package.json": "{\n  \"name\": \"cron-tool\",\n  \"private\": true\n}\n"
+      },
+      "backupPaths": [
+        "data"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "manual",
+      "source": ""
+    }
+  }
+}

@@ -1,0 +1,145 @@
+{
+  "schema": "mica-egg/1",
+  "id": "discord-bot-node",
+  "name": "Discord Bot (Node.js)",
+  "author": "Micahost",
+  "description": "Bot Discord chạy Node.js (discord.js), chỉ kết nối ra ngoài tới Discord gateway — không mở cổng vào.",
+  "dockerImages": {
+    "Node 22": "node:22-slim",
+    "Node 20": "node:20-slim"
+  },
+  "startup": "node {{MAIN_FILE}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\n# Cài package có giới hạn: tối đa 5 phút, không script cài đặt của package lạ chạy quyền root\nif [ -f package.json ]; then\n  timeout 300 npm install --omit=dev --ignore-scripts --no-audit --no-fund || timeout 300 npm install --omit=dev --no-audit --no-fund\nfi\nnpm cache clean --force >/dev/null 2>&1 || true\ndu -sh . || true",
+  "installContainer": "node:22-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Discord Bot Token",
+      "description": "Token bot từ Discord Developer Portal (bí mật — chỉ nhập trong panel, hiển thị dạng ••••, không đưa vào backup/log)",
+      "envVariable": "DISCORD_TOKEN",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:512|secret"
+    },
+    {
+      "name": "File chạy chính",
+      "description": "File entrypoint trong thư mục dịch vụ",
+      "envVariable": "MAIN_FILE",
+      "defaultValue": "index.js",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Client ID",
+      "description": "Application ID của bot (không bí mật)",
+      "envVariable": "DISCORD_CLIENT_ID",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:32"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "bot",
+    "icon": "bot",
+    "color": "#818cf8",
+    "tags": [
+      "discord",
+      "node",
+      "bot",
+      "outbound-only",
+      "code-hosting",
+      "limited"
+    ],
+    "runtime": {
+      "engine": "node",
+      "versions": [
+        "22",
+        "20"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Mini",
+        "cpu": 25,
+        "ramMb": 256,
+        "diskMb": 1024
+      },
+      {
+        "name": "Standard",
+        "cpu": 50,
+        "ramMb": 512,
+        "diskMb": 2048
+      },
+      {
+        "name": "Pro",
+        "cpu": 100,
+        "ramMb": 1024,
+        "diskMb": 5120
+      }
+    ],
+    "ports": [
+      {
+        "name": "Webhook (dự trữ)",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Cổng dự trữ — gói bot/tool không mở inbound, chỉ kết nối ra ngoài"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "ready",
+        "Ready",
+        "logged in",
+        "Logged in",
+        "bot started",
+        "Bot started",
+        "polling"
+      ],
+      "timeoutSeconds": 120
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "(?i)error|exception|traceback|fatal",
+          "color": "#f87171"
+        },
+        {
+          "pattern": "(?i)warn|deprecated|rate.?limit",
+          "color": "#facc15"
+        },
+        {
+          "pattern": "(?i)ready|logged in|started|listening",
+          "color": "#4ade80"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "index.js": "// Bot Discord mẫu — thay bằng code của bạn. Token lấy từ biến môi trường DISCORD_TOKEN.\nconst { Client, GatewayIntentBits } = require('discord.js');\nconst client = new Client({ intents: [GatewayIntentBits.Guilds] });\nclient.once('ready', () => console.log(`logged in as ${client.user.tag} — ready`));\nclient.login(process.env.DISCORD_TOKEN);\n",
+        "package.json": "{\n  \"name\": \"discord-bot\",\n  \"private\": true,\n  \"main\": \"index.js\",\n  \"dependencies\": { \"discord.js\": \"^14.16.0\" }\n}\n"
+      },
+      "backupPaths": [
+        "data"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": false
+    },
+    "update": {
+      "channel": "manual",
+      "source": ""
+    }
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "schema": "mica-egg/1",
+  "id": "discord-bot-bun",
+  "name": "Discord Bot (Bun)",
+  "author": "Micahost",
+  "description": "Bot Discord chạy Bun (discord.js), khởi động nhanh, RAM nhẹ, chỉ kết nối ra ngoài.",
+  "dockerImages": {
+    "Bun 1": "oven/bun:1"
+  },
+  "startup": "bun run {{MAIN_FILE}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f package.json ]; then\n  timeout 300 bun install --production || timeout 300 bun install\nfi\nrm -rf ~/.bun/install/cache 2>/dev/null || true\ndu -sh . || true",
+  "installContainer": "oven/bun:1",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Discord Bot Token",
+      "description": "Token bot từ Discord Developer Portal (bí mật — chỉ nhập trong panel, hiển thị dạng ••••, không đưa vào backup/log)",
+      "envVariable": "DISCORD_TOKEN",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:512|secret"
+    },
+    {
+      "name": "File chạy chính",
+      "description": "File entrypoint trong thư mục dịch vụ",
+      "envVariable": "MAIN_FILE",
+      "defaultValue": "index.ts",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Client ID",
+      "description": "Application ID của bot (không bí mật)",
+      "envVariable": "DISCORD_CLIENT_ID",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:32"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "bot",
+    "icon": "bot",
+    "color": "#facc15",
+    "tags": [
+      "discord",
+      "bun",
+      "bot",
+      "outbound-only",
+      "code-hosting",
+      "limited"
+    ],
+    "runtime": {
+      "engine": "bun",
+      "versions": [
+        "1"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Mini",
+        "cpu": 25,
+        "ramMb": 256,
+        "diskMb": 1024
+      },
+      {
+        "name": "Standard",
+        "cpu": 50,
+        "ramMb": 512,
+        "diskMb": 2048
+      },
+      {
+        "name": "Pro",
+        "cpu": 100,
+        "ramMb": 1024,
+        "diskMb": 5120
+      }
+    ],
+    "ports": [
+      {
+        "name": "Webhook (dự trữ)",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Cổng dự trữ — gói bot/tool không mở inbound, chỉ kết nối ra ngoài"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "ready",
+        "Ready",
+        "logged in",
+        "Logged in",
+        "bot started",
+        "Bot started",
+        "polling"
+      ],
+      "timeoutSeconds": 120
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "(?i)error|exception|traceback|fatal",
+          "color": "#f87171"
+        },
+        {
+          "pattern": "(?i)warn|deprecated|rate.?limit",
+          "color": "#facc15"
+        },
+        {
+          "pattern": "(?i)ready|logged in|started|listening",
+          "color": "#4ade80"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "index.ts": "// Bot Discord mẫu (Bun) — token từ DISCORD_TOKEN.\nimport { Client, GatewayIntentBits } from 'discord.js';\nconst client = new Client({ intents: [GatewayIntentBits.Guilds] });\nclient.once('ready', () => console.log(`logged in as ${client.user?.tag} — ready`));\nawait client.login(process.env.DISCORD_TOKEN);\n",
+        "package.json": "{\n  \"name\": \"discord-bot\",\n  \"private\": true,\n  \"dependencies\": { \"discord.js\": \"^14.16.0\" }\n}\n"
+      },
+      "backupPaths": [
+        "data"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": false
+    },
+    "update": {
+      "channel": "manual",
+      "source": ""
+    }
+  }
+}
