@@ -3,7 +3,7 @@ import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { isFullAdmin, sessionAccount } from './accounts';
 import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
-import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startWakeProxyFromEnv } from './shop';
+import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startWakeNodeSync, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
@@ -360,7 +360,10 @@ startCodeAbuseScheduler();
 startBackupScheduler();
 startAgentHealthScheduler();
 startCardTopupScheduler();
-/* Wake-on-join proxy: opt-in qua MICAHOST_WAKE_PROXY_PORT (chạy trên node). */
+/* Wake-on-join: MICAHOST_WAKE_MODE=node (proxy trên node cạnh agent,
+   panel đẩy config + ký callback) hoặc panel (proxy tại panel host,
+   fallback qua MICAHOST_WAKE_PROXY_PORT). Chỉ một mode chạy. */
+startWakeNodeSync();
 startWakeProxyFromEnv();
 
 let shuttingDown = false;

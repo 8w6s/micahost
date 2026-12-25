@@ -104,6 +104,17 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   checkPort(env, 'MICAHOST_API_PORT', errors);
   checkPort(env, 'PORT', errors);
   checkPort(env, 'MICAHOST_WAKE_PROXY_PORT', errors);
+  checkPort(env, 'MICAHOST_WAKE_NODE_PORT', errors);
+  const wakeModeRaw = get(env, 'MICAHOST_WAKE_MODE').toLowerCase();
+  if (wakeModeRaw && !['node', 'panel', 'off'].includes(wakeModeRaw)) {
+    errors.push('MICAHOST_WAKE_MODE must be node, panel or off (wake-on-join would silently stay off).');
+  }
+  if (wakeModeRaw === 'node' && !/^https:\/\//.test(get(env, 'MICAHOST_ORIGIN'))) {
+    errors.push('MICAHOST_WAKE_MODE=node needs an https MICAHOST_ORIGIN: agents call back to <origin>/api/agent/wake with signed wake requests.');
+  }
+  if (wakeModeRaw === 'panel' && !get(env, 'MICAHOST_WAKE_PROXY_PORT')) {
+    errors.push('MICAHOST_WAKE_MODE=panel needs MICAHOST_WAKE_PROXY_PORT (the panel-host wake proxy listen port).');
+  }
   const apiHost = get(env, 'MICAHOST_API_HOST');
   if (['0.0.0.0', '::', '*'].includes(apiHost) && !isOn(env, 'MICAHOST_API_ALLOW_PUBLIC')) {
     errors.push('MICAHOST_API_HOST binds the API/VNC/health port on all interfaces; keep it on 127.0.0.1 behind the reverse proxy, or set MICAHOST_API_ALLOW_PUBLIC=1 if a firewall already restricts it.');

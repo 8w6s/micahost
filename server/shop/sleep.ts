@@ -1245,7 +1245,7 @@ export interface WakeOnJoinResult {
  */
 export async function requestWakeOnJoin(
   serviceId: string,
-  source: 'proxy' | 'public_page' | 'api',
+  source: 'proxy' | 'agent_proxy' | 'public_page' | 'api',
   now = Date.now(),
   deps: SleepDeps = defaultDeps,
 ): Promise<WakeOnJoinResult> {

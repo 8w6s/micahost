@@ -4479,6 +4479,7 @@ export * from './shop/wallet';
 export * from './shop/sleep';
 export * from './shop/wake-link';
 export * from './shop/wake-proxy';
+export * from './shop/wake-node';
 
 
 export function createManualRenewalInvoice(serviceId: string, accountId: number, requestedMonthsInput: number) {

@@ -490,12 +490,34 @@ export async function resolveWakeTargetByHostname(address: string): Promise<Wake
 
 let envProxy: { close: () => Promise<void> } | null = null;
 
+export type WakeMode = 'node' | 'panel' | 'off';
+
 /**
- * Start the proxy when MICAHOST_WAKE_PROXY_PORT is set. Off by default:
- * production runs it on the node (public port + hostname routing), not
- * necessarily inside the API process.
+ * Where the wake-on-join proxy runs (MICAHOST_WAKE_MODE):
+ *   node  — on each game node beside Mica Agent (agent/wake-proxy.ts);
+ *           the panel pushes config and authorizes wakes via signed
+ *           callback (server/shop/wake-node.ts). Preferred: Minecraft
+ *           traffic stays on the node.
+ *   panel — this process/host, reading the panel DB directly (fallback;
+ *           traffic hairpins through the panel host).
+ *   off   — no wake proxy anywhere (panel button + wake link still work).
+ * Unset keeps the legacy behaviour: panel mode iff
+ * MICAHOST_WAKE_PROXY_PORT is set, otherwise off.
+ */
+export function wakeMode(env: Record<string, string | undefined> = process.env): WakeMode {
+  const raw = env.MICAHOST_WAKE_MODE?.trim().toLowerCase();
+  if (raw === 'node' || raw === 'panel' || raw === 'off') return raw;
+  if (raw) return 'off'; // typo must fail closed, not silently pick a mode
+  return env.MICAHOST_WAKE_PROXY_PORT?.trim() ? 'panel' : 'off';
+}
+
+/**
+ * Start the panel-host proxy in panel mode. In node mode the proxy runs
+ * on the node instead and this is a no-op (config sync is started
+ * separately, see startWakeNodeSync in wake-node.ts).
  */
 export function startWakeProxyFromEnv(): boolean {
+  if (wakeMode() !== 'panel') return false;
   const raw = process.env.MICAHOST_WAKE_PROXY_PORT?.trim();
   if (!raw || envProxy) return false;
   const port = Number(raw);
