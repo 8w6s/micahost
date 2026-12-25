@@ -136,7 +136,7 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
         <p class="code-env-title"><Icon name="mica-key" size={16} /> {fmt(t.envTitle, { name: discordEgg.name })} <span>{t.envExample}</span></p>
         {discordEgg.variables.map((v) => (
           <label class="code-env-field">
-            <span>{v.name} <code>{v.envVariable}</code>{v.required && <em> {t.envRequired}</em>}</span>
+            <span>{t.envNames[v.name as keyof typeof t.envNames] || v.name} <code>{v.envVariable}</code>{v.required && <em> {t.envRequired}</em>}</span>
             <input type={v.secret ? 'password' : 'text'} value={v.secret ? '' : v.defaultValue} placeholder={v.secret ? '••••••••' : ''} autocomplete="off" disabled />
             <small>{t.envDescriptions[v.envVariable as keyof typeof t.envDescriptions] || v.description}</small>
           </label>

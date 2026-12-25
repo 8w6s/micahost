@@ -68,7 +68,7 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
               const open = product && isCatalogProductOrderable(product) && (product.monthly_price ?? 0) > 0;
               return (
                 <tr>
-                  <td><strong>{preset.name}</strong></td>
+                  <td><strong>{t.presetNames[preset.name as keyof typeof t.presetNames] || preset.name}</strong></td>
                   <td class="num">{fmtCpu(preset.cpu)}</td>
                   <td class="num">{fmtGb(preset.ramMb)}</td>
                   <td class="num">{fmtGb(preset.diskMb)} NVMe</td>
@@ -97,7 +97,7 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
               <tr>
                 <td><strong>{port.name}</strong>{port.primary && <> <span class="game-badge open">{t.portPrimary}</span></>}</td>
                 <td class="num">{port.protocol.toUpperCase()}</td>
-                <td>{port.description?.replace(new RegExp(`^${t.portDefaultPrefix}`), '') ?? '—'}</td>
+                <td>{(port.description ? (t.portDescriptions[port.description as keyof typeof t.portDescriptions] || port.description.replace(new RegExp(`^${t.portDefaultPrefix}`), '')) : '—')}</td>
               </tr>
             ))}
           </tbody>
