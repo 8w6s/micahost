@@ -600,6 +600,13 @@ export const surfacesEn = {
     joinFull: 'This session is already full.',
     joinConfirm: 'Join session (your share {share})',
     joinNote: 'Joining costs nothing yet. You pay your share by wallet or VietQR in the next step — your payment adds play hours for the whole group. If the host never starts the session, paid amounts are refunded to wallets.',
+    joinAnonTitle: 'You are invited to a play session',
+    joinAnonLead: 'Sign in (or create a free account) to join. Afterwards Micahost brings you right back to this session — no need to reopen the link.',
+    joinAnonLogin: 'Sign in to join',
+    joinAnonRegister: 'Create a free account',
+    joinAnonInvalidTitle: 'This invite link no longer works',
+    joinAnonInvalidBody: 'The link may be wrong, or the session has closed or filled up. Ask your friend for a fresh invite — or sign in to see your sessions.',
+    joinAnonHome: 'Back to Micahost home',
   },
   guest: {
     title: 'Split a play session · Micahost',

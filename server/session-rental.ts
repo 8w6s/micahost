@@ -2031,9 +2031,16 @@ export interface GuestSessionView {
   payers: Array<{ display_name: string; is_host: boolean; is_guest: boolean; paid: boolean }>;
 }
 
-function shortDisplayName(name: string): string {
-  const first = name.trim().split(/\s+/)[0] ?? '';
-  return first.length > 20 ? `${first.slice(0, 20)}…` : first || 'Khách mời';
+/**
+ * Tên hiển thị trên trang khách mời công khai: họ + tên gọi (bỏ tên đệm)
+ * để nhận diện được ai đã trả ("Vũ Khánh Linh" -> "Vũ Linh") mà không lộ
+ * đầy đủ họ tên như trước đây chỉ hiện họ ("Vũ") gây nhầm lẫn (minor 5).
+ */
+export function shortDisplayName(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'Khách mời';
+  const short = parts.length === 1 ? parts[0] : `${parts[0]} ${parts[parts.length - 1]}`;
+  return short.length > 24 ? `${short.slice(0, 24)}…` : short;
 }
 
 export function getGuestSessionView(token: string, now = Date.now()): GuestSessionView | null {
@@ -2062,7 +2069,7 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
     ends_at: session.ends_at,
     host_display_name: host?.display_name ?? 'Chủ buổi',
     // L5: no per-payer amounts on the public guest view; non-host names
-    // shortened to first word.
+    // shortened to surname + given name.
     payers: [
       ...members.map((m) => ({
         display_name: m.is_host === 1 ? m.display_name : shortDisplayName(m.display_name),

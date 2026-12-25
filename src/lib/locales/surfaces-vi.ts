@@ -535,6 +535,13 @@ export const surfacesVi = {
     joinFull: 'Buổi đã đủ người rồi.',
     joinConfirm: 'Tham gia buổi (phần của bạn {share})',
     joinNote: 'Tham gia chưa tốn tiền. Bạn trả phần của mình bằng ví hoặc VietQR ở bước sau — khoản trả của bạn cộng thêm giờ chơi cho cả nhóm. Nếu chủ buổi không bật buổi, tiền đã trả được hoàn về ví.',
+    joinAnonTitle: 'Bạn được mời vào buổi chơi',
+    joinAnonLead: 'Đăng nhập (hoặc tạo tài khoản miễn phí) để tham gia. Xong xuôi Micahost đưa bạn quay lại đúng buổi này — không cần mở lại link.',
+    joinAnonLogin: 'Đăng nhập để tham gia',
+    joinAnonRegister: 'Tạo tài khoản miễn phí',
+    joinAnonInvalidTitle: 'Link mời không còn dùng được',
+    joinAnonInvalidBody: 'Link có thể đã sai, buổi đã đóng hoặc đã đủ người. Hỏi lại bạn bè link mời mới nhé — hoặc đăng nhập để xem các buổi của bạn.',
+    joinAnonHome: 'Về trang chủ Micahost',
   },
   guest: {
     title: 'Chia tiền buổi chơi · Micahost',

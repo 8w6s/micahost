@@ -111,7 +111,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         <button type="button" class="sr-notice-dismiss" data-sr-notice-dismiss={notice.id}>{t.noticeDismiss}</button>
       </p>
     ))}
-    <section class="ws-card">
+    <section class="ws-card sr-sec-bundle">
       <div class="ws-card-head">
         <div>
           <h2><Icon name="layers" /> {t.bundlesTitle}</h2>
@@ -123,11 +123,12 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
-                <option value={product.id} data-session-3h={product.session_3h_vnd}>
+                <option value={product.id} data-session-3h={product.session_3h_vnd} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
             </select>
+            <small class="sr-spec-line" data-sr-bundle-specs>{products[0] ? `${products[0].cpu} · ${products[0].ram} · ${products[0].disk}` : ''}</small>
           </label>
           <label>{t.bundleHours}
             <select name="session_hours" data-sr-bundle-hours>
@@ -190,7 +191,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       )}
       <p class="sr-error" data-sr-bundle-error role="alert" hidden></p>
     </section>
-    <section class="ws-card">
+    <section class="ws-card sr-sec-create">
       <div class="ws-card-head">
         <div>
           <h2><Icon name="users" /> {t.createTitle}</h2>
@@ -204,11 +205,12 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
-                <option value={product.id} data-session-3h={product.session_3h_vnd}>
+                <option value={product.id} data-session-3h={product.session_3h_vnd} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
             </select>
+            <small class="sr-spec-line" data-sr-create-specs>{products[0] ? `${products[0].cpu} · ${products[0].ram} · ${products[0].disk}` : ''}</small>
           </label>
           <label>{t.durationLabel}
             <select name="duration_hours" data-sr-hours>
@@ -243,7 +245,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       </form>
     </section>
 
-    <section class="ws-card">
+    <section class="ws-card sr-sec-mine">
       <div class="ws-card-head">
         <div>
           <h2>{t.myTitle} <span class="ws-count">{mySessions.length}</span></h2>
@@ -558,11 +560,17 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 )}
 
 <style>
-  .sr-stack { display: grid; gap: 16px; }
+  .sr-stack { display: flex; flex-direction: column; gap: 16px; }
+  /* Buổi của tôi + tạo buổi trước, mua gói buổi sau (không đẩy danh sách
+     buổi xuống dưới fold trên mobile). */
+  .sr-sec-create { order: 1; }
+  .sr-sec-mine { order: 2; }
+  .sr-sec-bundle { order: 3; }
+  .sr-spec-line { color: var(--dim); font-size: 12px; font-weight: 600; }
   .sr-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
   .sr-form label, .sr-extend label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
   .sr-form select, .sr-form input, .sr-join-row input, .sr-invite input, .sr-extend select {
-    min-height: 42px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
+    min-height: 44px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
     background: var(--surface-raised); color: inherit; font: inherit; font-size: 14px; width: 100%;
   }
   .sr-form select:hover, .sr-form input:hover, .sr-join-row input:hover { border-color: var(--brand-muted); }
@@ -606,7 +614,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   .sr-member-main { flex: 1; min-width: 0; display: grid; }
   .sr-kick, .sr-danger {
     border: 1px solid var(--border); border-radius: 8px; background: transparent; color: #f3a8a8;
-    padding: 7px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+    min-height: 44px; padding: 7px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
   }
   .sr-kick:hover, .sr-danger:hover { border-color: #6b3434; background: #2a1717; }
   .sr-pay-box { margin-top: 18px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
@@ -630,7 +638,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   .sr-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .sr-notice-dismiss {
     margin-left: auto; border: 1px solid var(--border); border-radius: 8px; background: transparent;
-    color: inherit; padding: 6px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+    color: inherit; min-height: 44px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
   }
   .sr-notice-dismiss:hover { border-color: var(--brand-muted); }
   .sr-bundle-list { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 8px; }
@@ -726,6 +734,8 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       createForm.querySelector('[data-sr-total]')!.textContent = vnd(total);
       createForm.querySelector('[data-sr-host]')!.textContent = vnd(total - friend * (count - 1));
       createForm.querySelector('[data-sr-friend]')!.textContent = count > 1 ? vnd(friend) : '—';
+      const specLine = createForm.querySelector<HTMLElement>('[data-sr-create-specs]');
+      if (specLine) specLine.textContent = product.selectedOptions[0]?.dataset.specs || '';
       const note = createForm.querySelector<HTMLElement>('[data-sr-small-share]');
       if (note) note.hidden = !(count > 1 && friend < 10000);
     };
@@ -765,6 +775,8 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       bundleForm.querySelector('[data-sr-bundle-total]')!.textContent = vnd(per * count);
       bundleForm.querySelector('[data-sr-bundle-per]')!.textContent = fill(srCopy.bundlePerDetail || '{per}', { per: vnd(per), list: vnd(list) });
       bundleForm.querySelector('[data-sr-bundle-saved]')!.textContent = vnd(list * count - per * count);
+      const bundleSpecs = bundleForm.querySelector<HTMLElement>('[data-sr-bundle-specs]');
+      if (bundleSpecs) bundleSpecs.textContent = product.selectedOptions[0]?.dataset.specs || '';
     };
     [product, hours, sessions].forEach((el) => el.addEventListener('change', updateBundle));
     updateBundle();
