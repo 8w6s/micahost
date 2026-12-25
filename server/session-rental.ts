@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { database } from './accounts';
 import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refund-holds';
+import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
+import { deleteContainerCore } from './mica-agent';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { emailCustomer } from './notifications';
 import {
@@ -11,6 +13,7 @@ import {
 } from './pricing';
 import {
   autoProvisionService,
+  getInfraNode,
   isCheckoutAvailable,
   snapshotInvoicePaymentDetails,
   syncServiceCorePower,
@@ -75,6 +78,10 @@ export const SESSION_WARN_BEFORE_MS = 15 * 60 * 1000;
 /* Hết buổi vẫn gia hạn/đánh thức được trong 24h (world + container giữ nguyên). */
 export const SESSION_WAKE_GRACE_MS = 24 * 60 * 60 * 1000;
 export const SESSION_MAX_ACTIVE_BUNDLES = 10;
+/** M9: concurrent active (running) sessions per host. */
+export const SESSION_MAX_ACTIVE_PER_HOST = 10;
+/** M9: ended-session world/container retention after the 24h wake grace. */
+export const SESSION_RETENTION_MS = 7 * 86_400_000;
 /* H6: session clock pauses until provisioning succeeds; if the service is
    not provisioned within this window every share is auto-refunded. */
 export const SESSION_PROVISION_WINDOW_MS = 30 * 60 * 1000;
@@ -512,6 +519,21 @@ export function setSessionPowerSyncForTests(fn: PowerSyncFn | null) {
 export function setSessionMailerForTests(fn: SessionMailerFn | null) {
   sessionMailerImpl = fn ?? emailCustomer;
 }
+type SessionDeleteFn = (serviceId: string) => Promise<void>;
+let sessionDeleteImpl: SessionDeleteFn | null = null;
+export function setSessionDeleteForTests(fn: SessionDeleteFn | null) {
+  sessionDeleteImpl = fn;
+}
+async function deleteSessionContainer(serviceId: string): Promise<void> {
+  if (sessionDeleteImpl) return sessionDeleteImpl(serviceId);
+  const svc = database().query<{ docker_container_id: string | null; infra_node_id: string | null }, [string]>(
+    'SELECT docker_container_id, infra_node_id FROM services WHERE id = ?',
+  ).get(serviceId);
+  if (!svc?.docker_container_id || !svc.infra_node_id) return;
+  const node = getInfraNode(svc.infra_node_id);
+  if (!node) throw new Error('infra node missing');
+  await deleteContainerCore(node, svc.docker_container_id);
+}
 
 function walletLedger(
   db: ReturnType<typeof database>,
@@ -638,6 +660,12 @@ function refundAndClose(
  * autoProvisionService sau khi commit.
  */
 function activateSession(db: ReturnType<typeof database>, session: RentalSession, now: number, paidAmount: number): string {
+  // M9: cap concurrent active sessions per host (rolls back the payment
+  // transaction that triggered activation when exceeded).
+  const activeCount = db.query<{ n: number }, [number, string]>(
+    "SELECT COUNT(*) AS n FROM rental_sessions WHERE host_account_id = ? AND status = 'active' AND id <> ?",
+  ).get(session.host_account_id, session.id)?.n ?? 0;
+  if (activeCount >= SESSION_MAX_ACTIVE_PER_HOST) throw new Error('too many active sessions');
   const startsAt = now;
   /* Giờ chơi tỉ lệ tiền đã gom: host trả trước thì chơi trước phần giờ đó,
      bạn bè trả thêm sẽ cộng giờ (xem afterSharePayment). Khách mời trả hơn
@@ -1061,7 +1089,11 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
 }
 
 /** Trả phần của mình bằng số dư ví. Kích hoạt buổi nếu đủ tiền. */
-export function payShareWithWallet(sessionId: string, accountId: number, now = Date.now()) {
+export function payShareWithWallet(sessionId: string, accountId: number, now = Date.now(), idempotencyKey?: string): { alreadyPaid: boolean; activatedServiceId: string | null } {
+  if (idempotencyKey) return runIdempotentSync(
+    { accountId, action: 'session-pay-wallet', key: idempotencyKey, fingerprint: idempotencyFingerprint([sessionId]) },
+    () => payShareWithWallet(sessionId, accountId, now),
+  );
   ensureSessionRentalTables();
   sweepRentalSessions(now);
   const db = database();
@@ -1183,7 +1215,11 @@ export function syncSessionSharePayments(sessionId?: string, now = Date.now()): 
 }
 
 /** Host trả nốt phần còn thiếu (vd bạn bè chưa đủ người) bằng ví. */
-export function coverRemainingWithWallet(sessionId: string, accountId: number, now = Date.now()) {
+export function coverRemainingWithWallet(sessionId: string, accountId: number, now = Date.now(), idempotencyKey?: string): { covered: number; activatedServiceId: string | null } {
+  if (idempotencyKey) return runIdempotentSync(
+    { accountId, action: 'session-cover', key: idempotencyKey, fingerprint: idempotencyFingerprint([sessionId]) },
+    () => coverRemainingWithWallet(sessionId, accountId, now),
+  );
   ensureSessionRentalTables();
   sweepRentalSessions(now);
   syncSessionSharePayments(sessionId, now);
@@ -1273,6 +1309,12 @@ function applyExtension(
   }
   const woke = session.status === 'ended';
   if (woke && now - session.ends_at > SESSION_WAKE_GRACE_MS) throw new Error('session not active');
+  if (woke) {
+    const activeCount = db.query<{ n: number }, [number, string]>(
+      "SELECT COUNT(*) AS n FROM rental_sessions WHERE host_account_id = ? AND status = 'active' AND id <> ?",
+    ).get(session.host_account_id, session.id)?.n ?? 0;
+    if (activeCount >= SESSION_MAX_ACTIVE_PER_HOST) throw new Error('too many active sessions');
+  }
   if (!woke && session.status !== 'active') throw new Error('session not active');
   const periodStart = woke ? now : session.ends_at;
   const newEndsAt = periodStart + extraHours * 3_600_000;
@@ -1312,7 +1354,12 @@ export function extendRentalSession(
   accountId: number,
   extraHours: number,
   now = Date.now(),
-) {
+  idempotencyKey?: string,
+): { price: number; endsAt: number; woke: boolean; serviceId: string } {
+  if (idempotencyKey) return runIdempotentSync(
+    { accountId, action: 'session-extend', key: idempotencyKey, fingerprint: idempotencyFingerprint([sessionId, extraHours]) },
+    () => extendRentalSession(sessionId, accountId, extraHours, now),
+  );
   ensureSessionRentalTables();
   sweepRentalSessions(now);
   const db = database();
@@ -1453,6 +1500,65 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
 }
 
 /**
+ * M9 retention: ended sessions keep world/container through the 24h wake
+ * grace plus SESSION_RETENTION_MS, then the container/files are deleted,
+ * allocations released and the service terminated. Idempotent; a delete
+ * failure leaves the service suspended for the next sweep to retry.
+ */
+export async function terminateRetainedSessions(now = Date.now()): Promise<number> {
+  ensureSessionRentalTables();
+  const db = database();
+  const cutoff = now - SESSION_WAKE_GRACE_MS - SESSION_RETENTION_MS;
+  const rows = db.query<RentalSession, [number]>(`
+    SELECT s.* FROM rental_sessions s
+    JOIN services sv ON sv.id = s.service_id
+    WHERE s.status = 'ended' AND s.ends_at IS NOT NULL AND s.ends_at <= ?
+      AND sv.status <> 'terminated'
+    LIMIT 50
+  `).all(cutoff);
+  let terminated = 0;
+  for (const session of rows) {
+    if (!session.service_id) continue;
+    try {
+      await deleteSessionContainer(session.service_id);
+    } catch {
+      continue; // retry next sweep; never mark terminated while files remain
+    }
+    const run = db.transaction(() => {
+      const fresh = getSessionRow(db, session.id);
+      if (!fresh || fresh.status !== 'ended' || !fresh.service_id) return false;
+      const svc = db.query<{ status: string; order_id: string }, [string]>(
+        'SELECT status, order_id FROM services WHERE id = ?',
+      ).get(fresh.service_id);
+      if (!svc || svc.status === 'terminated') return false;
+      const columns = new Set(
+        db.query<{ name: string }, []>('PRAGMA table_info(services)').all().map((r) => r.name),
+      );
+      const clears = ['docker_container_id = NULL', 'infra_node_id = NULL'];
+      for (const col of ['ip_address', 'ssh_port', 'nat_port_start', 'nat_port_end', 'hostname']) {
+        if (columns.has(col)) clears.push(`${col} = NULL`);
+      }
+      db.query(`UPDATE services SET status = 'terminated',
+        status_note = 'Buổi chơi đã kết thúc và hết thời gian lưu giữ world',
+        ${clears.join(', ')} WHERE id = ?`).run(fresh.service_id);
+      db.query("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(svc.order_id);
+      db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
+        VALUES (?, NULL, 'status', ?, 'terminated', 'Hết thời gian lưu giữ sau buổi chơi: đã xoá container/world và giải phóng tài nguyên', ?)`)
+        .run(fresh.service_id, svc.status, now);
+      db.query(`INSERT INTO rental_session_notices (id, account_id, session_id, kind, title, body, created_at)
+        VALUES (?, ?, ?, 'retention', ?, ?, ?)`)
+        .run(randomUUID(), fresh.host_account_id, fresh.id,
+          'World buổi chơi đã được dọn',
+          `Buổi "${fresh.title || fresh.product_name}" đã hết thời gian lưu giữ (24 giờ đánh thức + 7 ngày) nên world/container đã bị xoá để giải phóng tài nguyên.`,
+          now);
+      return true;
+    });
+    if (run.immediate()) terminated += 1;
+  }
+  return terminated;
+}
+
+/**
  * Dọn trạng thái theo thời gian: hết hạn chờ gom tiền -> hoàn ví + expired;
  * hết giờ chơi -> ended, tạm ngưng service và DỪNG container thật (giữ
  * world); sắp hết giờ -> cảnh báo 15 phút; gói buổi hết hạn; QR khách/gia
@@ -1462,7 +1568,7 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
  */
 export function sweepRentalSessions(now = Date.now()): {
   expired: number; ended: number; warned: number; bundlesExpired: number;
-  _followUp?: Promise<{ emailsSent: number; containersStopped: number }>;
+  _followUp?: Promise<{ emailsSent: number; containersStopped: number; sessionsTerminated: number }>;
 } {
   ensureSessionRentalTables();
   const db = database();
@@ -1550,7 +1656,8 @@ export function sweepRentalSessions(now = Date.now()): {
   const followUp = (async () => {
     const emailsSent = await sendWarningEmails(warningJobs);
     const containersStopped = await stopEndedSessionContainers(now);
-    return { emailsSent, containersStopped };
+    const sessionsTerminated = await terminateRetainedSessions(now);
+    return { emailsSent, containersStopped, sessionsTerminated };
   })();
   void followUp.catch(() => undefined);
   return {
@@ -1566,7 +1673,7 @@ export function sweepRentalSessions(now = Date.now()): {
 export async function sweepRentalSessionsAsync(now = Date.now()) {
   const result = sweepRentalSessions(now);
   const followUp = await result._followUp;
-  return { ...result, emailsSent: followUp?.emailsSent ?? 0, containersStopped: followUp?.containersStopped ?? 0 };
+  return { ...result, emailsSent: followUp?.emailsSent ?? 0, containersStopped: followUp?.containersStopped ?? 0, sessionsTerminated: followUp?.sessionsTerminated ?? 0 };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1588,7 +1695,13 @@ export function buySessionBundle(input: {
   sessions: number;
   location?: string;
   now?: number;
+  idempotencyKey?: string;
 }): SessionBundle {
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.accountId, action: 'bundle-buy', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([input.productId, input.sessionHours, input.sessions, input.location ?? '']) },
+    () => buySessionBundle({ ...input, idempotencyKey: undefined }),
+  );
   ensureSessionRentalTables();
   const now = input.now ?? Date.now();
   sweepRentalSessions(now);
@@ -1656,7 +1769,13 @@ export function redeemSessionBundle(input: {
   splitCount?: number;
   title?: string;
   now?: number;
+  idempotencyKey?: string;
 }): RentalSession {
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.accountId, action: 'bundle-redeem', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([input.bundleId, input.splitCount ?? 4, input.title ?? '']) },
+    () => redeemSessionBundle({ ...input, idempotencyKey: undefined }),
+  );
   ensureSessionRentalTables();
   const now = input.now ?? Date.now();
   sweepRentalSessions(now);
@@ -1713,7 +1832,11 @@ export function redeemSessionBundle(input: {
  * Hoàn phần gói chưa dùng về ví theo đúng giá/buổi đã trả. Chỉ trước hạn
  * gói; quá hạn credit mất giá trị (sweep đánh expired, không hoàn nữa).
  */
-export function refundSessionBundle(bundleId: string, accountId: number, now = Date.now()) {
+export function refundSessionBundle(bundleId: string, accountId: number, now = Date.now(), idempotencyKey?: string): { refundedSessions: number; refundAmount: number; balanceAfter: number } {
+  if (idempotencyKey) return runIdempotentSync(
+    { accountId, action: 'bundle-refund', key: idempotencyKey, fingerprint: idempotencyFingerprint([bundleId]) },
+    () => refundSessionBundle(bundleId, accountId, now),
+  );
   ensureSessionRentalTables();
   sweepRentalSessions(now);
   const db = database();

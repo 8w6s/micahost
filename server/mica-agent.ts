@@ -1,6 +1,7 @@
 import {
   DockerEngineError,
   inspectDockerContainer,
+  removeDockerContainer,
   readResponseCapped,
   runDockerContainerPower,
   type DockerContainerStatus,
@@ -371,6 +372,11 @@ export async function deleteAgentServer(
     { method: 'DELETE' },
     45_000,
   );
+}
+
+export async function deleteContainerCore(node: InfraNode, containerId: string): Promise<void> {
+  if (node.driver === 'mica-agent') return deleteAgentServer(node, containerId, false);
+  return removeDockerContainer(node, containerId);
 }
 
 /** Driver-dispatching facade so panel/shop code routes by node driver

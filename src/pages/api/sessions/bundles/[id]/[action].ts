@@ -4,6 +4,7 @@ import {
   refundSessionBundle,
 } from '../../../../../../server/session-rental';
 import { sessionErrorResponse, sessionRateLimited } from '../../_shared';
+import { idempotencyKeyFrom } from '../../../../../../server/idempotency';
 
 export const prerender = false;
 
@@ -32,10 +33,11 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         accountId: account.id,
         splitCount: Number(body.split_count ?? 4),
         title: typeof body.title === 'string' ? body.title : '',
+        idempotencyKey: idempotencyKeyFrom(body, request),
       });
       return Response.json({ ok: true, id: session.id, invite_code: session.invite_code });
     }
-    const refund = refundSessionBundle(bundleId, account.id);
+    const refund = refundSessionBundle(bundleId, account.id, Date.now(), idempotencyKeyFrom(body, request));
     return Response.json({ ok: true, ...refund });
   } catch (error) {
     return sessionErrorResponse(error);

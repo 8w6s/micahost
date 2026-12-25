@@ -656,8 +656,26 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       body: JSON.stringify(body ?? {}),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) throw new Error(String(data.error || 'Có lỗi xảy ra, thử lại sau.'));
+    if (!res.ok) {
+      const error = new Error(String(data.error || 'Có lỗi xảy ra, thử lại sau.')) as Error & { httpStatus?: number };
+      error.httpStatus = res.status;
+      throw error;
+    }
     return data;
+  }
+  // M8: one idempotency key per money intent; kept across network errors,
+  // rotated after any completed HTTP response.
+  const intentKeys = new Map<string, string>();
+  async function postMoney(intent: string, url: string, body?: Record<string, unknown>): Promise<Record<string, any>> {
+    if (!intentKeys.has(intent)) intentKeys.set(intent, crypto.randomUUID());
+    try {
+      const result = await postJson(url, { ...(body ?? {}), idempotency_key: intentKeys.get(intent) });
+      intentKeys.delete(intent);
+      return result;
+    } catch (error) {
+      if ((error as { httpStatus?: number }).httpStatus) intentKeys.delete(intent);
+      throw error;
+    }
   }
   const errText = (error: unknown) => (error instanceof Error ? error.message : 'Có lỗi xảy ra, thử lại sau.');
 
@@ -719,7 +737,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       showError(bundleForm, '');
       const data = new FormData(bundleForm);
       try {
-        await postJson('/api/sessions/bundles/', {
+        await postMoney('bundle-buy', '/api/sessions/bundles/', {
           product_id: String(data.get('product_id') ?? ''),
           session_hours: Number(data.get('session_hours')),
           sessions: Number(data.get('sessions')),
@@ -737,7 +755,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       event.preventDefault();
       bundleError('');
       try {
-        const created = await postJson(`/api/sessions/bundles/${form.dataset.srBundleRedeem}/redeem/`, {
+        const created = await postMoney(`bundle-redeem:${form.dataset.srBundleRedeem}`, `/api/sessions/bundles/${form.dataset.srBundleRedeem}/redeem/`, {
           split_count: Number(new FormData(form).get('split_count')),
         });
         location.href = `/customer/sessions/${created.id}/`;
@@ -750,7 +768,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       if (!confirm(`Hoàn phần gói chưa dùng về ví (${amount})? Gói sẽ đóng lại.`)) return;
       bundleError('');
       try {
-        await postJson(`/api/sessions/bundles/${btn.dataset.srBundleRefund}/refund/`, {});
+        await postMoney(`bundle-refund:${btn.dataset.srBundleRefund}`, `/api/sessions/bundles/${btn.dataset.srBundleRefund}/refund/`, {});
         location.reload();
       } catch (error) { bundleError(errText(error)); }
     });
@@ -786,7 +804,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     const act = async (action: string, body?: Record<string, unknown>) => {
       showError(detail, '');
       try {
-        const result = await postJson(`/api/sessions/${sessionId}/${action}/`, body);
+        const moneyActions = ['pay-wallet', 'cover', 'extend'];
+        const result = moneyActions.includes(action)
+          ? await postMoney(`session:${sessionId}:${action}:${JSON.stringify(body ?? {})}`, `/api/sessions/${sessionId}/${action}/`, body)
+          : await postJson(`/api/sessions/${sessionId}/${action}/`, body);
         if (!['pay-qr', 'extend-qr', 'guest-link'].includes(action)) location.reload();
         return result;
       } catch (error) { showError(detail, errText(error)); return null; }

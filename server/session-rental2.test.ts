@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,6 +69,14 @@ beforeAll(async () => {
     sentEmails.push({ accountId, subject });
     return true;
   });
+});
+
+beforeEach(() => {
+  // M9 active-session cap: don't let earlier tests' sessions accumulate.
+  try {
+    database().query("UPDATE rental_sessions SET status = 'ended', ends_at = ? WHERE status = 'active'")
+      .run(Date.now() - 3_600_000);
+  } catch { /* tables not created yet */ }
 });
 
 afterAll(() => {
@@ -612,4 +620,77 @@ test('M2: guest overpay goes to refund hold, not host wallet', () => {
   expect(holds[0].amount).toBe(7_000);
   rental.syncSessionPayments(session.id);
   rental.cancelRentalSession(session.id, hostId);
+});
+
+test('M8/M9: idempotent money actions, active cap, retention termination', async () => {
+  const host = Number(database().query(
+    "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('m8host@example.test', 'test', 'customer', 'M8 Host')",
+  ).run().lastInsertRowid);
+  setBalance(host, 1_000_000);
+  // Bundle buy duplicate key debits once; different fingerprint conflicts.
+  const bundle = rental.buySessionBundle({
+    accountId: host, productId: PRODUCT_ID, sessionHours: 3, sessions: 5,
+    idempotencyKey: 'm8-bundle-buy-1',
+  });
+  const afterBuy = balanceOf(host);
+  const bundleAgain = rental.buySessionBundle({
+    accountId: host, productId: PRODUCT_ID, sessionHours: 3, sessions: 5,
+    idempotencyKey: 'm8-bundle-buy-1',
+  });
+  expect(bundleAgain.id).toBe(bundle.id);
+  expect(balanceOf(host)).toBe(afterBuy);
+  expect(() => rental.buySessionBundle({
+    accountId: host, productId: PRODUCT_ID, sessionHours: 3, sessions: 10,
+    idempotencyKey: 'm8-bundle-buy-1',
+  })).toThrow('idempotency conflict');
+  // Redeem duplicate key consumes one credit.
+  const redeemed = rental.redeemSessionBundle({
+    bundleId: bundle.id, accountId: host, splitCount: 2, idempotencyKey: 'm8-redeem-1',
+  });
+  const redeemedAgain = rental.redeemSessionBundle({
+    bundleId: bundle.id, accountId: host, splitCount: 2, idempotencyKey: 'm8-redeem-1',
+  });
+  expect(redeemedAgain.id).toBe(redeemed.id);
+  // Extend duplicate key charges once.
+  const beforeExtend = balanceOf(host);
+  const ext = rental.extendRentalSession(redeemed.id, host, 1, Date.now(), 'm8-extend-1');
+  const extAgain = rental.extendRentalSession(redeemed.id, host, 1, Date.now(), 'm8-extend-1');
+  expect(extAgain.endsAt).toBe(ext.endsAt);
+  expect(balanceOf(host)).toBe(beforeExtend - ext.price);
+
+  // Active cap: redeemed is 1 active; add 4 more, 6th activation refused.
+  for (let i = 0; i < rental.SESSION_MAX_ACTIVE_PER_HOST - 1; i += 1) {
+    const s = rental.createRentalSession({
+      hostAccountId: host, productId: PRODUCT_ID, durationHours: 3, splitCount: 1,
+    });
+    rental.coverRemainingWithWallet(s.id, host);
+  }
+  const sixth = rental.createRentalSession({
+    hostAccountId: host, productId: PRODUCT_ID, durationHours: 3, splitCount: 1,
+  });
+  const beforeSixth = balanceOf(host);
+  expect(() => rental.coverRemainingWithWallet(sixth.id, host)).toThrow('too many active sessions');
+  expect(balanceOf(host)).toBe(beforeSixth);
+  rental.cancelRentalSession(sixth.id, host);
+
+  // Retention: end the redeemed session long ago, sweep terminates + deletes.
+  const serviceId = rental.getRentalSessionView(redeemed.id, host)!.session.service_id!;
+  const longAgo = Date.now() - rental.SESSION_WAKE_GRACE_MS - rental.SESSION_RETENTION_MS - 86_400_000;
+  const deleted: string[] = [];
+  rental.setSessionDeleteForTests(async (id) => { deleted.push(id); });
+  database().query("UPDATE rental_sessions SET status = 'ended', ends_at = ? WHERE id = ?")
+    .run(longAgo, redeemed.id);
+  database().query("UPDATE services SET status = 'suspended' WHERE id = ?").run(serviceId);
+  try {
+    const terminated = await rental.terminateRetainedSessions(Date.now());
+    expect(terminated).toBeGreaterThanOrEqual(1);
+  } finally {
+    rental.setSessionDeleteForTests(null);
+  }
+  expect(deleted).toContain(serviceId);
+  const svc = database().query<{ status: string; docker_container_id: string | null }, [string]>(
+    'SELECT status, docker_container_id FROM services WHERE id = ?',
+  ).get(serviceId);
+  expect(svc?.status).toBe('terminated');
+  expect(svc?.docker_container_id).toBeNull();
 });

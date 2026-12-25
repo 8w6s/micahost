@@ -364,3 +364,36 @@ test('M7/L6: fork/import caps, fresh-account reports, bogus fork import, version
   ).get(versioned.recipe.id)?.n;
   expect(count).toBeLessThanOrEqual(recipes.RECIPE_MAX_VERSIONS);
 });
+
+test('M8: use/fork idempotency keys replay without double charge/copy', async () => {
+  const owner = Number(database().query(
+    "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('m8recipe@example.test', 'test', 'customer', 'M8 Recipe')",
+  ).run().lastInsertRowid);
+  const view = recipes.publishRecipe({ ownerAccountId: owner, payload: payload('Bản idempotent') });
+  setBalance(friendId, 300_000);
+  recipes.setRecipeInstallDepsForTests({
+    downloadArtifact: async (artifact) => new TextEncoder().encode(`luckperms-${artifact.source.versionId}`),
+    provision: async (serviceId) => {
+      database().query("UPDATE services SET status = 'active' WHERE id = ?").run(serviceId);
+    },
+    installFiles: async () => {},
+  });
+  const first = await recipes.useRecipe({
+    recipeId: view.recipe.id, accountId: friendId, productId: PRODUCT_ID,
+    idempotencyKey: 'm8-recipe-use-1',
+  });
+  const balanceAfterFirst = balanceOf(friendId);
+  const again = await recipes.useRecipe({
+    recipeId: view.recipe.id, accountId: friendId, productId: PRODUCT_ID,
+    idempotencyKey: 'm8-recipe-use-1',
+  });
+  expect(again.installId).toBe(first.installId);
+  expect(balanceOf(friendId)).toBe(balanceAfterFirst);
+  const fork1 = recipes.forkRecipe({
+    recipeId: view.recipe.id, accountId: friendId, idempotencyKey: 'm8-recipe-fork-1',
+  });
+  const fork2 = recipes.forkRecipe({
+    recipeId: view.recipe.id, accountId: friendId, idempotencyKey: 'm8-recipe-fork-1',
+  });
+  expect(fork2.recipe.id).toBe(fork1.recipe.id);
+});

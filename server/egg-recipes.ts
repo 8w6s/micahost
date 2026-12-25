@@ -32,6 +32,7 @@ import {
   writeAgentFileBytes,
 } from './mica-agent';
 import { autoProvisionService, getInfraNode } from './shop';
+import { idempotencyFingerprint, runIdempotent, runIdempotentSync } from './idempotency';
 
 /**
  * Thư viện công thức egg cộng đồng (docs/unique-roadmap.md mục 3).
@@ -421,7 +422,13 @@ export function forkRecipe(input: {
   accountId: number;
   version?: number;
   now?: number;
+  idempotencyKey?: string;
 }): RecipeView {
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.accountId, action: 'recipe-fork', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([input.recipeId, input.version ?? null]) },
+    () => forkRecipe({ ...input, idempotencyKey: undefined }),
+  );
   ensureEggRecipeTables();
   const db = database();
   const now = input.now ?? Date.now();
@@ -908,7 +915,13 @@ export async function useRecipe(input: {
   version?: number;
   location?: string;
   now?: number;
+  idempotencyKey?: string;
 }): Promise<UseRecipeResult> {
+  if (input.idempotencyKey) return runIdempotent(
+    { accountId: input.accountId, action: 'recipe-use', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([input.recipeId, input.productId, input.version ?? null, input.location ?? '']) },
+    () => useRecipe({ ...input, idempotencyKey: undefined }),
+  );
   ensureEggRecipeTables();
   const db = database();
   const now = input.now ?? Date.now();
