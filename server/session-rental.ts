@@ -54,7 +54,9 @@ export const SESSION_MAX_COLLECTING_PER_HOST = 5;
 export const SESSION_QR_MIN_TOPUP_VND = 10_000;
 /* Khách mời không có ví nên QR đúng số tiền cố định phía server; tối thiểu
    2.000 ₫ để tránh phần chia vài trăm đồng (nghiên cứu đối thủ mục 6),
-   phần trả hơn phần chia được tính thành thêm giờ chơi. */
+   phần trả hơn phần chia được tính thành thêm giờ chơi. Với sàn buổi
+   20.000 ₫ và chia tối đa 10 người, phần chia buổi mới luôn >= 2.000 ₫
+   nên mức tối thiểu này chỉ còn áp cho buổi tạo trước khi nâng sàn. */
 export const SESSION_GUEST_MIN_VND = 2_000;
 export const SESSION_GUEST_QR_TTL_MS = 30 * 60 * 1000;
 export const SESSION_GUEST_MAX_PAYMENTS_PER_SESSION = 20;
@@ -1082,6 +1084,15 @@ export function extendRentalSession(
     const { session } = requireMemberSession(db, sessionId, accountId);
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['active', 'ended'].includes(session.status)) throw new Error('session not active');
+    /* Kiểm tra điều kiện gia hạn/đánh thức TRƯỚC khi trừ ví (như đường QR
+       createExtendQrInvoice): buổi quá 24h đánh thức phải báo 'session not
+       active', không bị lỗi thiếu số dư che mất khi ví host đang thấp. */
+    if (!session.ends_at || !session.service_id || !session.order_id) {
+      throw new Error('session not active');
+    }
+    if (session.status === 'ended' && now - session.ends_at > SESSION_WAKE_GRACE_MS) {
+      throw new Error('session not active');
+    }
     const price = sessionPriceVnd(session.monthly_price, extraHours);
     const balanceAfter = debitWallet(db, accountId, price);
     walletLedger(db, accountId, 'payment', -price, balanceAfter, session.id,

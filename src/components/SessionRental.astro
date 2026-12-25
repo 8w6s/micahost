@@ -13,6 +13,7 @@ import {
   SESSION_BUNDLE_PACKS,
   SESSION_MAX_HOURS,
   SESSION_MAX_SPLIT,
+  SESSION_GUEST_MIN_VND,
   SESSION_WAKE_GRACE_MS,
   SESSION_MIN_PRICE_VND,
 } from '../../server/session-rental';
@@ -85,7 +86,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         </div>
       </div>
       {products.length > 0 && (
-        <form class="sr-form" data-sr-bundle-buy>
+        <form class="sr-form" data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND}>
           <label>Gói game
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
@@ -299,7 +300,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {view.is_host && !view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && (
         <div class="sr-guest-box">
           <h3><Icon name="users" /> Link khách mời — bạn không cần tài khoản</h3>
-          <p>Bạn bè mở link, thấy ai đã trả và quét VietQR đúng phần chia cố định (tối thiểu 2.000 ₫, trả hơn thành thêm giờ chơi). Khoản khách trả cộng giờ như thành viên. Tạo link mới sẽ thu hồi link cũ.</p>
+          <p>Bạn bè mở link, thấy ai đã trả và quét VietQR đúng phần chia cố định (tối thiểu {vnd(SESSION_GUEST_MIN_VND)}, trả hơn thành thêm giờ chơi). Khoản khách trả cộng giờ như thành viên. Tạo link mới sẽ thu hồi link cũ.</p>
           <div class="sr-invite">
             <input readonly value="" placeholder={view.has_guest_link ? 'Đang có link khách mời hoạt động — tạo link mới để xem/sao chép' : 'Chưa có link khách mời'} data-sr-guest-url aria-label="Link khách mời" />
             <button class="ws-secondary" type="button" data-sr-guest-create><Icon name="key" /> {view.has_guest_link ? 'Tạo link mới' : 'Tạo link khách mời'}</button>
@@ -703,7 +704,8 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     const updateBundle = () => {
       const monthly = Number(product.selectedOptions[0]?.dataset.monthly || 0);
       const h = Number(hours.value); const count = Number(sessions.value);
-      const list = Math.max(3000, Math.ceil((monthly * h) / 240 / 1000) * 1000);
+      const minPrice = Number(bundleForm.dataset.srMinPrice || 20000);
+      const list = Math.max(minPrice, Math.ceil((monthly * h) / 240 / 1000) * 1000);
       const per = Math.max(100, Math.floor((list * (10000 - (packs[count] ?? 0))) / 10000 / 100) * 100);
       bundleForm.querySelector('[data-sr-bundle-total]')!.textContent = vnd(per * count);
       bundleForm.querySelector('[data-sr-bundle-per]')!.textContent = `${vnd(per)} (giá lẻ ${vnd(list)})`;

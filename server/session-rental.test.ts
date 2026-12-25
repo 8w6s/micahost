@@ -310,7 +310,7 @@ test('host paying starts the session immediately; friend shares add time', () =>
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
   });
   rental.joinRentalSession(session.invite_code, friendId);
-  // Bạn chưa trả, host trả phần mình (2.500/5.000) -> bật ngay với nửa thời gian.
+  // Bạn chưa trả, host trả phần mình (10.000/20.000) -> bật ngay với nửa thời gian.
   const outcome = rental.payShareWithWallet(session.id, hostId);
   expect(outcome.activatedServiceId).toBeTruthy();
   let view = rental.getRentalSessionView(session.id, hostId)!;
