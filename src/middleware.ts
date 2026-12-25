@@ -2,7 +2,7 @@ import { defineMiddleware } from 'astro:middleware';
 import { dashboard, hasStaffPermission } from '../server/accounts';
 import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
-import { pathNeedsAccount } from './lib/middleware-account';
+import { isPaymentWebhookPath, pathNeedsAccount } from './lib/middleware-account';
 import { bodyCapForPath, withBodyCap } from '../server/http-body';
 import { assertProductionEnv } from '../server/env-validation';
 import { createLogger, resolveRequestId, runWithRequestId } from '../server/logger';
@@ -106,7 +106,10 @@ const handleRequest = defineMiddleware(async (context, next) => {
    * Tunnel ghi đè Host thành địa chỉ loopback. Kiểm tra form theo origin
    * công khai đã cấu hình, không lấy origin từ header proxy do client gửi.
    */
-  const isPaymentWebhook = /^\/api\/payments\/(?:sepay|crypto|paypal)\/webhook\/?$/.test(context.url.pathname);
+  /* M1 (bughunt5): card callback is server-to-server like the other
+   payment webhooks (no Origin header); its HMAC signature check in the
+   handler is fail-closed in production, so exempt it from Origin too. */
+  const isPaymentWebhook = isPaymentWebhookPath(context.url.pathname);
   if (!['GET', 'HEAD', 'OPTIONS'].includes(context.request.method) && !isPaymentWebhook) {
     const origin = process.env.MICAHOST_ORIGIN ?? context.url.origin;
     const requestOrigin = context.request.headers.get('origin');

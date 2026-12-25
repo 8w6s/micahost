@@ -29,6 +29,12 @@ export interface GaugeSample { name: string; help: string; labels?: MetricLabels
 const counters = new Map<string, CounterSeries>();
 const histograms = new Map<string, HistogramSeries>();
 
+/** Hard cap per metric family (bughunt5 M2): label values must come from
+ *  fixed vocabularies, but if a future caller passes user input the Maps
+ *  still cannot grow without bound — new series fold into one overflow
+ *  series per metric name instead of allocating forever. */
+export const MAX_METRIC_SERIES = 512;
+
 const HELP: Record<string, string> = {
   micahost_http_requests_total: 'HTTP requests by process, route, method and status class.',
   micahost_http_request_duration_seconds: 'HTTP request duration in seconds.',
@@ -47,16 +53,36 @@ function seriesKey(name: string, labels: MetricLabels): string {
 
 export function incCounter(name: string, labels: MetricLabels = {}, by = 1): void {
   if (!Number.isFinite(by) || by === 0) return;
-  const key = seriesKey(name, labels);
-  const existing = counters.get(key);
+  let key = seriesKey(name, labels);
+  let existing = counters.get(key);
+  if (!existing && counters.size >= MAX_METRIC_SERIES) {
+    const overflowLabels = { overflow: 'true' };
+    key = seriesKey(name, overflowLabels);
+    existing = counters.get(key);
+    if (!existing) {
+      counters.set(key, { name, labels: overflowLabels, value: by });
+      return;
+    }
+    existing.value += by;
+    return;
+  }
   if (existing) existing.value += by;
   else counters.set(key, { name, labels: { ...labels }, value: by });
 }
 
 export function observeHistogram(name: string, labels: MetricLabels, seconds: number): void {
   if (!Number.isFinite(seconds) || seconds < 0) return;
-  const key = seriesKey(name, labels);
+  let key = seriesKey(name, labels);
   let series = histograms.get(key);
+  if (!series && histograms.size >= MAX_METRIC_SERIES) {
+    const overflowLabels = { overflow: 'true' };
+    key = seriesKey(name, overflowLabels);
+    series = histograms.get(key);
+    if (!series) {
+      series = { name, labels: overflowLabels, buckets: BUCKETS.map(() => 0), count: 0, sum: 0 };
+      histograms.set(key, series);
+    }
+  }
   if (!series) {
     series = { name, labels: { ...labels }, buckets: BUCKETS.map(() => 0), count: 0, sum: 0 };
     histograms.set(key, series);
@@ -80,37 +106,102 @@ export function counterValue(name: string, labels: MetricLabels = {}): number {
 /* Domain recorders (fixed label vocabularies)                         */
 /* ------------------------------------------------------------------ */
 
-/** Collapse id-like path segments so route cardinality stays bounded:
- *  /api/panel/svc-123/power -> /api/panel/:id/power is NOT attempted
- *  (slugs are bounded-ish); numeric / uuid / long-token segments are. */
+/** Route templates (bughunt5 M2): route labels come from this allowlist
+ *  ONLY. Unknown paths collapse to `:other`, dynamic segments to
+ *  `:id`/`:action`/`:token`, so unauthenticated junk URLs (and service
+ *  ids / invite-adjacent segments) can never mint new series. Panel
+ *  actions keep their name only when in the fixed action vocabulary. */
+const PANEL_ACTIONS = new Set([
+  'status', 'resources', 'config', 'rrd', 'snapshots', 'backups', 'tasks',
+  'logs', 'files', 'files-list', 'files-read', 'files-write', 'files-mkdir',
+  'files-delete', 'file', 'file-folder', 'file-rename', 'file-delete',
+  'file-chmod', 'file-upload', 'power', 'command', 'exec', 'console', 'vnc',
+  'snapshot-create', 'snapshot-rollback', 'snapshot-delete',
+  'backup-create', 'backup-restore', 'backup-delete',
+  'game-backups', 'game-backup-create', 'game-backup-restore',
+  'game-backup-delete', 'game-backup-download',
+  'sleep', 'sleep-wake', 'sleep-now', 'sleep-toggle', 'sleep-convert',
+  'sleep-link-rotate', 'sleep-link-revoke',
+]);
+
+const EXACT_ROUTES = new Set([
+  '/', '/health', '/metrics',
+  '/api/health', '/api/metrics', '/api/catalog',
+  '/api/admin/export', '/api/coupons/validate', '/api/telemetry/device',
+  '/api/payments/card/callback',
+  '/api/payments/crypto/create', '/api/payments/crypto/webhook',
+  '/api/payments/paypal/capture', '/api/payments/paypal/create-order',
+  '/api/payments/paypal/webhook', '/api/payments/sepay/webhook',
+  '/api/recipes', '/api/sessions', '/api/sessions/join', '/api/sessions/bundles',
+]);
+
 export function normalizeRoute(pathname: string): string {
-  const path = pathname.split('?')[0] || '/';
-  const segments = path.split('/').map((segment) => {
-    if (/^\d+$/.test(segment)) return ':id';
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment)) return ':id';
-    if (/^[0-9a-f]{24,}$/i.test(segment)) return ':id';
-    if (segment.length > 48) return ':id';
-    return segment;
-  });
-  return segments.join('/') || '/';
+  const raw = (pathname.split('?')[0] || '/').replace(/\/+$/, '') || '/';
+  if (EXACT_ROUTES.has(raw)) return raw;
+  const seg = raw.split('/').filter(Boolean);
+  const [a, b, c, d, e] = seg;
+  if (a === 'api') {
+    if (b === 'panel' && seg.length === 4) {
+      return `/api/panel/:id/${PANEL_ACTIONS.has(d) ? d : ':action'}`;
+    }
+    if (b === 'auth' && seg.length === 3) return '/api/auth/:action';
+    if (b === 'auth' && c === 'oauth' && seg.length === 4) return '/api/auth/oauth/:provider';
+    if (b === 'auth' && c === 'oauth' && e === 'callback' && seg.length === 5) {
+      return '/api/auth/oauth/:provider/callback';
+    }
+    if (b === 'code' && seg.length === 4 && (d === 'env' || d === 'usage')) {
+      return `/api/code/:id/${d}`;
+    }
+    if (b === 'invoices' && seg.length === 4 && d === 'status') return '/api/invoices/:id/status';
+    if (b === 'recipes' && seg.length === 3) return '/api/recipes/:id';
+    if (b === 'recipes' && seg.length === 4) return '/api/recipes/:id/:action';
+    if (b === 'sessions' && c === 'guest' && seg.length === 4) return '/api/sessions/guest/:token';
+    if (b === 'sessions' && c === 'guest' && e === 'pay' && seg.length === 5) {
+      return '/api/sessions/guest/:token/pay';
+    }
+    if (b === 'sessions' && c === 'bundles' && seg.length === 5) {
+      return '/api/sessions/bundles/:id/:action';
+    }
+    if (b === 'sessions' && c === 'notices' && e === 'read' && seg.length === 5) {
+      return '/api/sessions/notices/:id/read';
+    }
+    if (b === 'sessions' && seg.length === 3) return '/api/sessions/:id';
+    if (b === 'sessions' && seg.length === 4) return '/api/sessions/:id/:action';
+    if (b === 'wake' && seg.length === 3) return '/api/wake/:token';
+    return '/api/:other';
+  }
+  if (a === 'wake' && seg.length === 2) return '/wake/:token';
+  if (a === 'sessions' && b === 'guest' && seg.length === 3) return '/sessions/guest/:token';
+  if (a === 'customer' && b === 'sessions' && c === 'join' && seg.length === 4) {
+    return '/customer/sessions/join/:code';
+  }
+  if (a === 'panel' && seg.length >= 2) return '/panel/:id/:other';
+  return '/:other';
+}
+
+const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+export function normalizeMethod(method: string): string {
+  const upper = String(method ?? '').toUpperCase();
+  return HTTP_METHODS.has(upper) ? upper : 'OTHER';
 }
 
 export function statusClass(status: number): string {
-  return `${Math.floor(status / 100)}xx`;
+  const cls = Math.floor(status / 100);
+  return cls >= 1 && cls <= 5 ? `${cls}xx` : '0xx';
 }
 
 export function recordHttpRequest(
   processName: string, route: string, method: string, status: number, durationSec: number,
 ): void {
   const labels = {
-    process: processName,
+    process: processName === 'web' || processName === 'api' ? processName : 'other',
     route: normalizeRoute(route),
-    method: method.toUpperCase(),
+    method: normalizeMethod(method),
     status_class: statusClass(status),
   };
   incCounter('micahost_http_requests_total', labels);
   observeHistogram('micahost_http_request_duration_seconds',
-    { process: processName, route: labels.route }, durationSec);
+    { process: labels.process, route: labels.route }, durationSec);
 }
 
 export function recordSchedulerRun(job: string, outcome: 'ok' | 'error', durationSec: number): void {

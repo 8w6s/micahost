@@ -67,7 +67,7 @@ test('request id correlation: context, validation, child fields', () => {
   log.info('outside');
   expect(JSON.parse(lines[0]).requestId).toBe('req-42');
   expect(JSON.parse(lines[1]).requestId).toBeUndefined();
-  expect(resolveRequestId('abc-123_OK.1')).toBe('abc-123_OK.1');
+  expect(resolveRequestId('abc-123_OK.1')).toBe('ext-abc-123_OK.1'); // namespaced (L3)
   expect(resolveRequestId('bad id with spaces')).not.toBe('bad id with spaces');
   expect(resolveRequestId(null)).toMatch(/^[0-9a-f-]{36}$/);
 });
@@ -100,9 +100,10 @@ test('metrics exposition: counters, histogram buckets, gauges, escaping', () => 
 
 test('normalizeRoute bounds cardinality', () => {
   expect(normalizeRoute('/api/health')).toBe('/api/health');
-  expect(normalizeRoute('/customer/services/42/?x=1')).toBe('/customer/services/:id/');
-  expect(normalizeRoute('/wake/0123456789abcdef0123456789abcdef')).toBe('/wake/:id');
-  expect(normalizeRoute('/panel/svc-abc/power')).toBe('/panel/svc-abc/power');
+  expect(normalizeRoute('/customer/services/42/?x=1')).toBe('/:other');
+  expect(normalizeRoute('/wake/0123456789abcdef0123456789abcdef')).toBe('/wake/:token');
+  expect(normalizeRoute('/panel/svc-abc/power')).toBe('/panel/:id/:other');
+  expect(normalizeRoute('/api/panel/svc-abc/power')).toBe('/api/panel/:id/power');
 });
 
 test('metrics gating: token required, Bearer accepted, health-token fallback', () => {

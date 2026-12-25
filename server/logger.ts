@@ -34,7 +34,12 @@ export function parseLogFormat(raw: string | undefined): 'json' | 'text' {
   return (raw ?? '').trim().toLowerCase() === 'text' ? 'text' : 'json';
 }
 
-const SECRET_KEY = /token|password|passwd|secret|authorization|cookie|pin|api[_-]?key|credential|session|private[_-]?key/i;
+const SECRET_KEY = /token|password|passwd|secret|authorization|cookie|pin|api[_-]?key|credential|session|private[_-]?key|signature|serial|otp/i;
+/* Short ambiguous names (code/auth/key) only as whole key segments, so
+   e.g. `statusCode` stays visible but `code`, `card_code`, `auth`,
+   `api_key` (also caught above) are redacted (bughunt5 L3: card PINs
+   travel as `code` in the provider protocol). */
+const SECRET_KEY_SEGMENT = /(^|[_-])(code|auth|key)([_-]|$)/i;
 export const REDACTED = '[REDACTED]';
 
 /** Scrub secret-looking substrings out of a free-form string (error
@@ -43,8 +48,16 @@ export const REDACTED = '[REDACTED]';
 export function scrubSecrets(text: string): string {
   return text
     .replace(/\b(Bearer|Apikey|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
+    // Cookie header value: `cookie: a=b; c=d` — eat the whole ;-chain.
+    .replace(/\b(cookie)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+(?:;[^\s,;]+)*)/gi, `$1$2${REDACTED}`)
     .replace(
-      /\b(authorization|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|pin|api[_-]?key|credential|session)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      /\b(authorization|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|serial|otp)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      `$1$2${REDACTED}`,
+    )
+    // Ambiguous short names need an explicit `key=value`/`key: value`
+    // shape so ordinary prose ("status code 200") is not mangled.
+    .replace(
+      /\b(code|auth|key)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       `$1$2${REDACTED}`,
     )
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, `$1${REDACTED}@`);
@@ -70,7 +83,7 @@ function redactValue(value: unknown, depth: number): unknown {
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = SECRET_KEY.test(key) ? REDACTED : redactValue(entry, depth + 1);
+      out[key] = SECRET_KEY.test(key) || SECRET_KEY_SEGMENT.test(key) ? REDACTED : redactValue(entry, depth + 1);
     }
     return out;
   }
@@ -94,7 +107,10 @@ const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
  *  and response headers; otherwise mint a fresh one. */
 export function resolveRequestId(presented: string | null | undefined): string {
   const value = (presented ?? '').trim();
-  return REQUEST_ID_RE.test(value) ? value : randomUUID();
+  // Client-supplied ids are namespaced (bughunt5 L3) so a caller cannot
+  // spoof an internal-looking correlation id in logs/responses; the
+  // value still correlates end-to-end for whoever sent it.
+  return REQUEST_ID_RE.test(value) ? `ext-${value}` : randomUUID();
 }
 
 export function runWithRequestId<T>(requestId: string, fn: () => T): T {
@@ -161,10 +177,12 @@ export function createLogger(options: LoggerOptions = {}): Logger {
       const ts = new Date(now()).toISOString();
       const safeMsg = scrubSecrets(msg).slice(0, MAX_STRING);
       if (format === 'text') {
+        // Escape CR/LF so a field value cannot forge extra log lines.
+        const flat = (value: string) => value.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
         const extras = Object.entries(safe)
-          .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
+          .map(([key, value]) => `${flat(key)}=${flat(typeof value === 'string' ? value : JSON.stringify(value))}`)
           .join(' ');
-        sink(`${ts} ${level.toUpperCase()} ${safeMsg}${extras ? ` ${extras}` : ''}`, level);
+        sink(`${ts} ${level.toUpperCase()} ${flat(safeMsg)}${extras ? ` ${extras}` : ''}`, level);
       } else {
         sink(JSON.stringify({ ts, level, msg: safeMsg, ...safe }), level);
       }
