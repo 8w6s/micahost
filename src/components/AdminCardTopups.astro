@@ -12,40 +12,14 @@ interface Props {
 }
 const { rows, settings, providerKind, creditBps, fullAdmin } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
-const isEn = lang === 'en';
 const c = getMessages(lang).customer.wallet;
 const fmt = (n: number) => `${new Intl.NumberFormat(intlLocale(lang)).format(n)} ₫`;
 const dateFmt = (ts: number) => new Intl.DateTimeFormat(intlLocale(lang), {
   day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
 }).format(ts);
 const masked = (value: string) => (value ? '••••••••' : '');
-const t = isEn ? {
-  title: 'Scratch-card top-ups', queue: 'Pending / needs review',
-  empty: 'No card top-ups waiting.', customer: 'Customer', card: 'Card',
-  face: 'Face value', credit: 'Credit', status: 'Status', note: 'Review note (required)',
-  creditBtn: 'Credit wallet', rejectBtn: 'Reject', checkBtn: 'Poll gateway',
-  override: 'Credit override ₫ (optional)',
-  settings: 'Card gateway settings', enabled: 'Enabled', mode: 'Mode',
-  baseUrl: 'Gateway base URL (https)', partner: 'Partner ID', apiKey: 'API key',
-  callbackSecret: 'Callback HMAC secret', save: 'Save gateway settings',
-  provider: 'Active provider', none: 'not configured (card top-ups closed)',
-  fullAdminOnly: 'Only the full admin can resolve cards or change gateway settings.',
-  rate: `Wallet credit rate: ${creditBps / 100}% of face value (edit in Coupons & pricing).`,
-  actual: 'actual',
-} : {
-  title: 'Nạp thẻ cào', queue: 'Đang chờ / cần đối soát',
-  empty: 'Không có thẻ cào nào đang chờ.', customer: 'Khách', card: 'Thẻ',
-  face: 'Mệnh giá', credit: 'Ghi nhận', status: 'Trạng thái', note: 'Lý do duyệt (bắt buộc)',
-  creditBtn: 'Ghi nhận vào ví', rejectBtn: 'Từ chối', checkBtn: 'Hỏi lại cổng',
-  override: 'Số ghi nhận khác ₫ (tuỳ chọn)',
-  settings: 'Cấu hình cổng thẻ', enabled: 'Bật nạp thẻ', mode: 'Chế độ',
-  baseUrl: 'URL cổng thẻ (https)', partner: 'Partner ID', apiKey: 'API key',
-  callbackSecret: 'Secret ký callback (HMAC)', save: 'Lưu cấu hình cổng thẻ',
-  provider: 'Cổng đang hoạt động', none: 'chưa cấu hình (nạp thẻ đang đóng)',
-  fullAdminOnly: 'Chỉ quản trị tối cao mới duyệt thẻ hoặc đổi cấu hình cổng.',
-  rate: `Tỷ lệ ghi nhận vào ví: ${creditBps / 100}% mệnh giá (sửa ở Mã giảm giá & giá).`,
-  actual: 'thực tế',
-};
+const t = getMessages(lang).admin.cardTopups;
+const rateText = t.rate.replace('{rate}', String(creditBps / 100));
 const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credited'
   ? c.cardStatusCredited : status === 'rejected' ? c.cardStatusRejected
   : status === 'needs_review' ? c.cardStatusReview : c.cardStatusPending;
@@ -54,7 +28,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
   <div class="ws-card-head">
     <div>
       <h2><Icon name="card" /> {t.title} <span class="ws-count">{rows.length}</span></h2>
-      <p>{t.queue} · {t.provider}: <strong>{providerKind ?? t.none}</strong> · {t.rate}</p>
+      <p>{t.queue} · {t.provider}: <strong>{providerKind ?? t.none}</strong> · {rateText}</p>
     </div>
     {fullAdmin && (
       <form action="/admin/action-required/" method="post">

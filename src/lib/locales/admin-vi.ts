@@ -1639,4 +1639,18 @@ export const adminVi = {
     domainInvalidAction: 'Thao tác tên miền không hợp lệ.',
     domainErr: 'Không thể xử lý tên miền.',
   },
+  cardTopups: {
+    title: 'Nạp thẻ cào', queue: 'Đang chờ / cần đối soát',
+    empty: 'Không có thẻ cào nào đang chờ.', customer: 'Khách', card: 'Thẻ',
+    face: 'Mệnh giá', credit: 'Ghi nhận', status: 'Trạng thái', note: 'Lý do duyệt (bắt buộc)',
+    creditBtn: 'Ghi nhận vào ví', rejectBtn: 'Từ chối', checkBtn: 'Hỏi lại cổng',
+    override: 'Số ghi nhận khác ₫ (tuỳ chọn)',
+    settings: 'Cấu hình cổng thẻ', enabled: 'Bật nạp thẻ', mode: 'Chế độ',
+    baseUrl: 'URL cổng thẻ (https)', partner: 'Partner ID', apiKey: 'API key',
+    callbackSecret: 'Secret ký callback (HMAC)', save: 'Lưu cấu hình cổng thẻ',
+    provider: 'Cổng đang hoạt động', none: 'chưa cấu hình (nạp thẻ đang đóng)',
+    fullAdminOnly: 'Chỉ quản trị tối cao mới duyệt thẻ hoặc đổi cấu hình cổng.',
+    rate: 'Tỷ lệ ghi nhận vào ví: {rate}% mệnh giá (sửa ở Mã giảm giá & giá).',
+    actual: 'thực tế',
+  },
 } as const;

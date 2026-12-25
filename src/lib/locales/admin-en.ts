@@ -1639,4 +1639,18 @@ export const adminEn = {
     domainInvalidAction: 'Invalid domain action.',
     domainErr: 'Could not process domain action.',
   },
+  cardTopups: {
+    title: 'Scratch-card top-ups', queue: 'Pending / needs review',
+    empty: 'No card top-ups waiting.', customer: 'Customer', card: 'Card',
+    face: 'Face value', credit: 'Credit', status: 'Status', note: 'Review note (required)',
+    creditBtn: 'Credit wallet', rejectBtn: 'Reject', checkBtn: 'Poll gateway',
+    override: 'Credit override ₫ (optional)',
+    settings: 'Card gateway settings', enabled: 'Enabled', mode: 'Mode',
+    baseUrl: 'Gateway base URL (https)', partner: 'Partner ID', apiKey: 'API key',
+    callbackSecret: 'Callback HMAC secret', save: 'Save gateway settings',
+    provider: 'Active provider', none: 'not configured (card top-ups closed)',
+    fullAdminOnly: 'Only the full admin can resolve cards or change gateway settings.',
+    rate: 'Wallet credit rate: {rate}% of face value (edit in Coupons & pricing).',
+    actual: 'actual',
+  },
 } as const;
