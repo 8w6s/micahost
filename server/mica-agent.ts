@@ -678,6 +678,7 @@ export async function restoreAgentBackupArchive(
   containerId: string,
   paths: string[],
   archive: Uint8Array | ReadableStream<Uint8Array>,
+  maxBytes?: number,
 ): Promise<{ files: number; dirs: number; bytes: number }> {
   const result = await agentJson<{ files: number; dirs: number; bytes: number }>(
     node,
@@ -687,6 +688,8 @@ export async function restoreAgentBackupArchive(
       headers: {
         'Content-Type': 'application/gzip',
         'x-mica-backup-paths': Buffer.from(JSON.stringify(paths), 'utf8').toString('base64url'),
+        ...(maxBytes && Number.isSafeInteger(maxBytes) && maxBytes > 0
+          ? { 'x-mica-backup-max-bytes': String(maxBytes) } : {}),
       },
       body: archive as BodyInit,
       // Bun/undici need duplex for streaming request bodies.

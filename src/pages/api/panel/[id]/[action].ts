@@ -56,10 +56,9 @@ import { resolveLang } from '../../../../lib/i18n';
 import { errorsVi } from '../../../../lib/locales/errors-vi';
 import { errorsEn } from '../../../../lib/locales/errors-en';
 import {
-  BackupError, createServiceBackup, deleteServiceBackup, getBackupStatus,
-  resolveBackupDownload, restoreServiceBackup,
+  BackupError, createServiceBackup, deleteServiceBackup, fileReadableStream,
+  getBackupStatus, resolveBackupDownload, restoreServiceBackup,
 } from '../../../../../server/service-backups';
-import { createReadStream } from 'node:fs';
 
 export const prerender = false;
 
@@ -752,8 +751,10 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
 
 
 /* Game/code file backups (server/service-backups.ts). Destructive or
-   data-bearing actions (restore/delete/download) are owner-or-full-admin
-   only, like sleep actions; limited staff may view status and create. */
+   data-bearing actions (create/restore/delete/download) are
+   owner-or-full-admin only, like sleep actions (L12: limited staff
+   creating manual backups burns the owner's slots/cooldown); limited
+   staff may view status. */
 const BACKUP_ACTIONS = new Set([
   'game-backups', 'game-backup-create', 'game-backup-restore',
   'game-backup-delete', 'game-backup-download',
@@ -783,23 +784,16 @@ async function handleBackupGet(service: ShopService, action: string, url: URL, a
         return errJson(m, 'backupOwnerOnly', 403);
       }
       const backupId = url.searchParams.get('backupId') ?? '';
-      const { backup, filePath, fileName } = resolveBackupDownload(service.id, backupId, service.account_id);
+      const { backup, filePath, fileName, sizeBytes } = resolveBackupDownload(service.id, backupId, service.account_id);
       if (actorId !== service.account_id) {
         recordPanelOperation(service.id, actorId, `Tải bản sao lưu ${backup.id.slice(0, 8)} bởi quản trị #${actorId}`);
       }
-      const nodeStream = createReadStream(filePath);
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          nodeStream.on('data', (chunk) => controller.enqueue(new Uint8Array(chunk as Buffer)));
-          nodeStream.on('end', () => controller.close());
-          nodeStream.on('error', (error) => controller.error(error));
-        },
-        cancel() { nodeStream.destroy(); },
-      });
+      // M5: pull-based stream — slow clients cannot balloon panel RAM.
+      const stream = fileReadableStream(filePath);
       return new Response(stream, {
         headers: {
           'Content-Type': 'application/gzip',
-          'Content-Length': String(backup.size_bytes),
+          'Content-Length': String(sizeBytes),
           'Content-Disposition': `attachment; filename="${fileName}"`,
           'Cache-Control': 'no-store',
           ...(backup.sha256 ? { 'x-mica-backup-sha256': backup.sha256 } : {}),
@@ -816,6 +810,9 @@ async function handleBackupPost(service: ShopService, action: string, request: R
   const ownerOrFullAdmin = actorId === service.account_id || isFullAdmin(actorId);
   try {
     const body = await payload(request);
+    if (action === 'game-backup-create' && !ownerOrFullAdmin) {
+      return errJson(m, 'backupManageOwnerOnly', 403);
+    }
     if (action === 'game-backup-create') {
       const backup = await createServiceBackup(service.id, 'manual', { accountId: service.account_id });
       if (actorId !== service.account_id) {

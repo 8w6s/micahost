@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync,
+  createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync,
 } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -16,6 +16,11 @@ import {
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordBackupOutcome, recordSchedulerRun } from './metrics';
+import {
+  RESTORE_IN_PROGRESS_MESSAGE, acquireRestoreLock, isRestoreInProgress, releaseRestoreLock,
+} from './service-locks';
+
+export { isRestoreInProgress };
 
 const log = createLogger({ component: 'service-backups' });
 
@@ -299,7 +304,7 @@ export interface BackupDeps {
   archive: (node: InfraNode, containerId: string, paths: string[]) => Promise<{
     stream: ReadableStream<Uint8Array>; included: string[]; skipped: string[]; entries: number;
   }>;
-  restore: (node: InfraNode, containerId: string, paths: string[], archive: ReadableStream<Uint8Array>) => Promise<{ files: number; dirs: number; bytes: number }>;
+  restore: (node: InfraNode, containerId: string, paths: string[], archive: ReadableStream<Uint8Array>, maxBytes?: number) => Promise<{ files: number; dirs: number; bytes: number }>;
   inspectRunning: (node: InfraNode, containerId: string) => Promise<boolean>;
   power: (node: InfraNode, containerId: string, action: 'start' | 'stop') => Promise<void>;
   consoleCommand: (node: InfraNode, containerId: string, command: string) => Promise<void>;
@@ -426,7 +431,8 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
   const backups = listServiceBackups(serviceId);
   const ready = backups.filter((b) => b.status === 'ready');
   const lastScheduled = backups.find((b) => b.kind === 'scheduled');
-  const lastManual = backups.find((b) => b.kind === 'manual');
+  // L12: a FAILED manual attempt must not burn the cooldown.
+  const lastManual = backups.find((b) => b.kind === 'manual' && b.status !== 'failed');
   const cooldownUntil = lastManual && cfg.manualCooldownMs > 0
     ? lastManual.created_at + cfg.manualCooldownMs
     : null;
@@ -473,6 +479,9 @@ export interface CreateBackupOptions {
   deps?: BackupDeps;
   /** Skip cooldown/slot checks (pre-restore safety copy). */
   bypassLimits?: boolean;
+  /** Internal: this create IS the pre-restore safety copy of the
+   *  restore holding the lock (M4); external creates are refused. */
+  fromRestore?: boolean;
 }
 
 export async function createServiceBackup(
@@ -498,6 +507,9 @@ export async function createServiceBackup(
     throw new BackupError('unsupported',
       'Sao lưu tệp chỉ hỗ trợ server trên node Mica Agent với egg có đường dẫn sao lưu.', 409);
   }
+  if (isRestoreInProgress(serviceId) && !options.fromRestore) {
+    throw new BackupError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
+  }
   if (inFlightServices.has(serviceId)) {
     throw new BackupError('conflict', 'Đang có một bản sao lưu đang chạy cho server này.', 409);
   }
@@ -521,7 +533,7 @@ export async function createServiceBackup(
       throw new BackupError('quota',
         `Đã dùng hết ${slots} ô sao lưu thủ công của gói. Hãy xóa bản cũ trước khi tạo mới.`, 409);
     }
-    const lastManual = existing.find((b) => b.kind === 'manual');
+    const lastManual = existing.find((b) => b.kind === 'manual' && b.status !== 'failed');
     if (lastManual && cfg.manualCooldownMs > 0 && now - lastManual.created_at < cfg.manualCooldownMs) {
       const waitMin = Math.ceil((cfg.manualCooldownMs - (now - lastManual.created_at)) / 60_000);
       throw new BackupError('cooldown',
@@ -615,6 +627,12 @@ export async function createServiceBackup(
 /** Retention: scheduled keep N, pre-restore keep 1, manual never pruned.
  *  Failed rows keep only the newest 5 per service (admin visibility). */
 export function pruneBackups(serviceId: string, cfg = backupConfig()): number {
+  // M4: retention must not delete the restore target or the safety
+  // copy mid-restore (keep-1 pre-restore pruning after the safety
+  // create would otherwise eat the very backup being restored when
+  // restoring a pre-restore/scheduled-old artifact). Next create
+  // after the restore prunes back to retention.
+  if (isRestoreInProgress(serviceId)) return 0;
   const db = database();
   ensureBackupSchema(db);
   const rows = listServiceBackups(serviceId);
@@ -655,6 +673,9 @@ function ownedBackup(serviceId: string, backupId: string, accountId: number | un
 }
 
 export function deleteServiceBackup(serviceId: string, backupId: string, accountId?: number): void {
+  if (isRestoreInProgress(serviceId)) {
+    throw new BackupError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
+  }
   const db = database();
   const backup = ownedBackup(serviceId, backupId, accountId);
   if (backup.status === 'running') {
@@ -670,7 +691,7 @@ export function resolveBackupDownload(
   serviceId: string,
   backupId: string,
   accountId?: number,
-): { backup: ServiceBackup; filePath: string; fileName: string } {
+): { backup: ServiceBackup; filePath: string; fileName: string; sizeBytes: number } {
   const backup = ownedBackup(serviceId, backupId, accountId);
   if (backup.status !== 'ready') {
     throw new BackupError('conflict', 'Bản sao lưu chưa sẵn sàng để tải.', 409);
@@ -681,7 +702,12 @@ export function resolveBackupDownload(
     throw new BackupError('not-found', 'Tệp sao lưu không còn trên máy chủ panel.', 404);
   }
   const stamp = new Date(backup.created_at).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  return { backup, filePath, fileName: `micahost-backup-${serviceId.slice(0, 8)}-${stamp}.tar.gz` };
+  // L12: Content-Length must come from the file on disk, not the DB
+  // row (a truncated/replaced artifact would hang or corrupt clients).
+  return {
+    backup, filePath, sizeBytes: statSync(filePath).size,
+    fileName: `micahost-backup-${serviceId.slice(0, 8)}-${stamp}.tar.gz`,
+  };
 }
 
 async function sha256File(filePath: string): Promise<string> {
@@ -709,6 +735,23 @@ export interface RestoreResult {
  * extracts, and leaves the server stopped for the owner to start.
  */
 export async function restoreServiceBackup(
+  serviceId: string,
+  backupId: string,
+  options: CreateBackupOptions = {},
+): Promise<RestoreResult> {
+  // M4: one restore per service, held across safety backup + stop +
+  // extraction. Power/delete/create/second-restore consult the lock.
+  if (!acquireRestoreLock(serviceId)) {
+    throw new BackupError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
+  }
+  try {
+    return await restoreServiceBackupLocked(serviceId, backupId, options);
+  } finally {
+    releaseRestoreLock(serviceId);
+  }
+}
+
+async function restoreServiceBackupLocked(
   serviceId: string,
   backupId: string,
   options: CreateBackupOptions = {},
@@ -749,7 +792,7 @@ export async function restoreServiceBackup(
   }
 
   const safety = await createServiceBackup(serviceId, 'pre-restore', {
-    accountId: options.accountId, now: options.now, deps, bypassLimits: true,
+    accountId: options.accountId, now: options.now, deps, bypassLimits: true, fromRestore: true,
   });
 
   const wasRunning = await deps.inspectRunning(support.node, ctx.docker_container_id).catch(() => false);
@@ -758,9 +801,15 @@ export async function restoreServiceBackup(
     noteExternalPower(serviceId, 'stop', now);
   }
   try {
-    const stream = ReadableStreamFromFile(filePath);
+    const stream = fileReadableStream(filePath);
+    // L6: uncompressed restore cap tied to the plan disk (min 4 GiB so
+    // small plans still restore, max 200 GiB) instead of the agent's
+    // flat 32 GiB — a compressible archive cannot expand past quota.
+    const diskBytes = parseDiskBytes(ctx.disk);
+    const maxRestoreBytes = Math.min(200 * 1024 ** 3, Math.max(4 * 1024 ** 3, diskBytes));
     const result = await deps.restore(
-      support.node, ctx.docker_container_id, backup.paths.length ? backup.paths : support.paths, stream);
+      support.node, ctx.docker_container_id, backup.paths.length ? backup.paths : support.paths,
+      stream, maxRestoreBytes);
     recordBackupEvent(db, ctx,
       `Đã khôi phục bản sao lưu ${backup.id.slice(0, 8)} (${result.files} tệp); server đang dừng, bản an toàn trước khôi phục: ${safety.id.slice(0, 8)}`,
       options.now ?? Date.now());
@@ -776,18 +825,37 @@ export async function restoreServiceBackup(
   }
 }
 
-function ReadableStreamFromFile(filePath: string): ReadableStream<Uint8Array> {
-  const nodeStream = createReadStream(filePath);
+/** M5: pull-based file stream with real backpressure. The disk read
+ *  pauses whenever the consumer's queue is full (desiredSize <= 0)
+ *  and resumes on pull, so a slow download client / slow agent can
+ *  never make the panel buffer a multi-GB backup in RAM. */
+export function fileReadableStream(filePath: string): ReadableStream<Uint8Array> {
+  const nodeStream = createReadStream(filePath, { highWaterMark: 64 * 1024 });
+  let closed = false;
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      nodeStream.on('data', (chunk) => controller.enqueue(new Uint8Array(chunk as Buffer)));
-      nodeStream.on('end', () => controller.close());
-      nodeStream.on('error', (error) => controller.error(error));
+      nodeStream.on('data', (chunk) => {
+        if (closed) return;
+        controller.enqueue(new Uint8Array(chunk as Buffer));
+        if ((controller.desiredSize ?? 1) <= 0) nodeStream.pause();
+      });
+      nodeStream.on('end', () => {
+        if (!closed) { closed = true; controller.close(); }
+      });
+      nodeStream.on('error', (error) => {
+        if (!closed) { closed = true; controller.error(error); }
+      });
+      // Start paused: nothing is read until the consumer pulls.
+      nodeStream.pause();
+    },
+    pull() {
+      nodeStream.resume();
     },
     cancel() {
+      closed = true;
       nodeStream.destroy();
     },
-  });
+  }, { highWaterMark: 1 });
 }
 
 /* ------------------------------------------------------------------ */
@@ -843,6 +911,39 @@ export function selectDueBackups(
 
 const STALE_RUNNING_MS = 3 * 3_600_000;
 
+/** L6: sweep panel-disk orphans a restart can leave behind: `.tmp-*`
+ *  partial uploads older than the stale-running window, and artifact
+ *  files with no DB row older than 24h (row insert/prune races). Files
+ *  backing a live row are never touched. Returns files removed. */
+export function sweepBackupArtifacts(now = Date.now(), cfg = backupConfig()): number {
+  const db = database();
+  ensureBackupSchema(db);
+  if (!existsSync(cfg.dir)) return 0;
+  const known = new Set(
+    db.query<{ id: string }, []>('SELECT id FROM service_backups').all().map((r) => r.id),
+  );
+  let removed = 0;
+  for (const serviceDir of readdirSync(cfg.dir, { withFileTypes: true })) {
+    if (!serviceDir.isDirectory()) continue;
+    const dirPath = join(cfg.dir, serviceDir.name);
+    for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const filePath = join(dirPath, entry.name);
+      let mtimeMs: number;
+      try { mtimeMs = statSync(filePath).mtimeMs; } catch { continue; }
+      const isTmp = entry.name.includes('.tmp-');
+      const artifactId = entry.name.endsWith('.tar.gz') ? entry.name.slice(0, -'.tar.gz'.length) : null;
+      const orphan = artifactId !== null && !known.has(artifactId);
+      if ((isTmp && now - mtimeMs > STALE_RUNNING_MS)
+        || (orphan && now - mtimeMs > 24 * 3_600_000)) {
+        rmSync(assertArtifactInside(cfg, filePath), { force: true });
+        removed += 1;
+      }
+    }
+  }
+  return removed;
+}
+
 export async function runBackupSchedulerTick(
   now = Date.now(),
   deps: BackupDeps = defaultDeps,
@@ -855,6 +956,9 @@ export async function runBackupSchedulerTick(
   db.query(`UPDATE service_backups SET status = 'failed',
       error = 'Panel khởi động lại trong lúc sao lưu', completed_at = ?
     WHERE status = 'running' AND created_at < ?`).run(now, now - STALE_RUNNING_MS);
+  try { sweepBackupArtifacts(now, cfg); } catch (error) {
+    log.error('backup.artifact_sweep_failed', { err: error });
+  }
 
   const rows = db.query<{
     id: string; status: string; expires_at: number; created_at: number;

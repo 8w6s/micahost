@@ -2604,6 +2604,8 @@ async function writeFile(server: ManagedServer, rel: string, req: Request, uploa
 
 export const MAX_BACKUP_PATHS = 64;
 export const MAX_BACKUP_ENTRIES = 200_000;
+/** L6: walk/restore depth cap — recursion holds an fd per level. */
+export const MAX_BACKUP_DEPTH = 64;
 const DEFAULT_BACKUP_MAX_BYTES = 32 * 1024 * 1024 * 1024;
 
 export function backupMaxBytes(): number {
@@ -2671,6 +2673,9 @@ function collectArchiveEntries(
   };
 
   const walk = (dir: AnchoredDir, segments: string[]) => {
+    if (segments.length > MAX_BACKUP_DEPTH) {
+      throw new AgentError(413, `backup exceeds ${MAX_BACKUP_DEPTH} directory depth`);
+    }
     for (const name of fs.readdirSync(dir.path).sort((a, b) => a.localeCompare(b))) {
       const childSegments = [...segments, name];
       if (SECRET_FILE_RE.test(name)) continue;
@@ -2864,9 +2869,40 @@ export function createBackupArchiveWithin(
     await write(Buffer.alloc(1024)); // end-of-archive blocks
     gzip.end();
   };
-  produce().catch((error) => gzip.destroy(error instanceof Error ? error : new Error(String(error))));
+  // M5: pull-based — production starts on first pull and the gzip
+  // pauses whenever the consumer queue is full, so a slow panel cannot
+  // make the agent buffer the whole archive in RAM.
+  let started = false;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      gzip.on('data', (chunk: Buffer) => {
+        if (closed) return;
+        controller.enqueue(new Uint8Array(chunk));
+        if ((controller.desiredSize ?? 1) <= 0) gzip.pause();
+      });
+      gzip.on('end', () => {
+        if (!closed) { closed = true; controller.close(); }
+      });
+      gzip.on('error', (error) => {
+        if (!closed) { closed = true; controller.error(error); }
+      });
+      gzip.pause();
+    },
+    pull() {
+      if (!started) {
+        started = true;
+        produce().catch((error) => gzip.destroy(error instanceof Error ? error : new Error(String(error))));
+      }
+      gzip.resume();
+    },
+    cancel() {
+      closed = true;
+      gzip.destroy();
+    },
+  }, { highWaterMark: 1 });
   return {
-    stream: Readable.toWeb(gzip) as unknown as ReadableStream<Uint8Array>,
+    stream,
     included,
     skipped,
     entries: entries.length,
@@ -3050,8 +3086,26 @@ export async function restoreBackupArchiveFileWithin(
         const reader = new TarReader(fd, tarSize);
         let head: TarEntryHead | null;
         let count = 0;
+        // L6: detect file/dir path conflicts in pass 1 so pass 2 cannot
+        // fail halfway (partial state) on a tampered archive.
+        const seenTypes = new Map<string, 'file' | 'dir'>();
         while ((head = reader.next()) !== null) {
-          validateEntry(head);
+          const segments = validateEntry(head);
+          if (segments.length > MAX_BACKUP_DEPTH) {
+            throw new AgentError(413, `backup exceeds ${MAX_BACKUP_DEPTH} directory depth`);
+          }
+          const type = head.typeflag === '5' ? 'dir' : 'file';
+          const key = segments.join('/');
+          const prior = seenTypes.get(key);
+          if (prior && prior !== type) {
+            throw new AgentError(400, `archive path is both file and directory: ${key.slice(0, 80)}`);
+          }
+          for (let i = 1; i < segments.length; i++) {
+            if (seenTypes.get(segments.slice(0, i).join('/')) === 'file') {
+              throw new AgentError(400, `archive entry under a file path: ${key.slice(0, 80)}`);
+            }
+          }
+          seenTypes.set(key, type);
           count += 1;
           if (count > maxEntries) throw new AgentError(413, `backup exceeds ${maxEntries} entries`);
           bytes += head.typeflag === '5' ? 0 : head.size;
@@ -3159,7 +3213,13 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
     throw new AgentError(400, 'x-mica-backup-paths header must be base64url JSON');
   }
   normalizeBackupPaths(paths); // fail fast before reading the body
-  const maxCompressed = Math.floor(backupMaxBytes() * 1.05) + 1024 * 1024;
+  // L6: panel may tighten the uncompressed cap to the plan disk quota;
+  // never above the agent's own ceiling.
+  const requestedMax = Number(req.headers.get('x-mica-backup-max-bytes') ?? 0);
+  const maxBytes = Number.isSafeInteger(requestedMax) && requestedMax > 0
+    ? Math.min(requestedMax, backupMaxBytes())
+    : backupMaxBytes();
+  const maxCompressed = Math.floor(maxBytes * 1.05) + 1024 * 1024;
   const declared = Number(req.headers.get('content-length') ?? 0);
   if (declared > maxCompressed) throw new AgentError(413, 'backup archive too large');
   if (!req.body) throw new AgentError(400, 'archive body required');
@@ -3184,7 +3244,7 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
       out.on('error', rejectEnd);
       out.end(() => resolveEnd());
     });
-    const result = await restoreBackupArchiveFileWithin(server.dir, tmp, paths, fileOpts(server));
+    const result = await restoreBackupArchiveFileWithin(server.dir, tmp, paths, { ...fileOpts(server), maxBytes });
     return json({ ok: true, ...result });
   } finally {
     fs.rmSync(tmp, { force: true });

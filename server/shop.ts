@@ -11,6 +11,7 @@ import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
+import { isRestoreInProgress } from './service-locks';
 
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -1480,7 +1481,8 @@ export async function syncServiceCorePower(
       const status = await inspectContainerCore(node, svc.docker_container_id!);
       if (mode === 'suspend' && status.state === 'running') {
         await runContainerCorePower(node, svc.docker_container_id!, 'stop');
-      } else if (mode === 'restore' && status.state !== 'running') {
+      } else if (mode === 'restore' && status.state !== 'running' && !isRestoreInProgress(serviceId)) {
+        // M4: never auto-start into a backup restore in progress.
         await runContainerCorePower(node, svc.docker_container_id!, 'start');
       }
     });
