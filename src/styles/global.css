@@ -11,7 +11,7 @@
   --border: rgba(255, 255, 255, 0.09);
   --ink: #f5f5f7;
   --muted: #a1a1aa;
-  --dim: #71717a;
+  --dim: #83838d; /* >=4.5:1 trên --bg/--surface/--surface-raised (WCAG AA) */
   --brand: #ffffff;
   --brand-muted: #a1a1aa;
   --brand-hover: #e4e4e7;
@@ -180,7 +180,7 @@ select option, select optgroup { background-color: #141820; color: var(--ink); c
   outline: none;
 }
 .mica-dd-search input::placeholder {
-  color: #707887;
+  color: #83838d;
 }
 .mica-dd-list {
   display: grid;
@@ -444,7 +444,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .desktop-nav a:hover { color: var(--ink); }
 .header-auth { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 10px; }
 .header-login { display: inline-flex; align-items: center; justify-content: center; height: 42px; padding: 0 16px; border: 1px solid #3a4252; border-radius: 8px; color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; transition: border-color .14s ease, background .14s ease; }
-.header-login:hover { border-color: #4f5b70; background: #161b24; }
+.header-login:hover { border-color: #4f5b70; background: #1c2230; }
 .header-link { margin-left: auto; flex: none; height: 42px; padding: 0 18px; border: 1px solid transparent; border-radius: 9999px; background: var(--brand); color: #09090b; font-size: 14px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; transition: background .14s ease; }
 .header-auth .header-link { margin-left: 0; }
 .header-link .icon { margin-left: 10px; flex: none; }
@@ -464,7 +464,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .button:disabled { opacity: .48; cursor: not-allowed; }
 .button-primary:disabled { background: var(--brand); }
 .plain-link { min-height: 44px; display: inline-flex; align-items: center; gap: 12px; padding: 10px 18px; border: 1px solid #3a3f4a; border-radius: 8px; color: var(--ink); font-size: 14px; font-weight: 700; }
-.plain-link:hover { border-color: var(--brand-muted); }
+.plain-link:hover { border-color: var(--brand-muted); background: #161b24; }
 .hero-art { position: relative; min-width: 0; height: 400px; display: grid; place-items: center; }
 #network-globe { position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease; }
 #network-globe canvas { display: block; }
@@ -499,7 +499,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .hero-fallback-bar.is-cpu b { background: #38bdf8; }
 .hero-fallback-log { margin-top: 12px; padding: 12px 14px; border: 1px solid #1a1f29; border-radius: 10px; background: #05070a; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; line-height: 1.75; color: #aeb9ca; overflow: hidden; }
 .hero-fallback-log p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hero-fallback-log span { color: #5f6b7d; }
+.hero-fallback-log span { color: #7d8aa0; }
 .hero-fallback-log .is-ok { color: #6ee7b7; }
 .hero-fallback-log .is-ok span { color: #34d399; }
 .hero-fallback-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
@@ -1145,4 +1145,23 @@ astro-dev-toolbar { display: none !important; }
   background: #7c3aed; color: #fff; text-decoration: none;
 }
 .waitlist-btn.ghost { background: transparent; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); }
+
+/* UX audit minor 1: vùng chạm tối thiểu 44px trên màn hình nhỏ/cảm ứng. */
+@media (max-width: 900px) {
+  .lang-toggle { height: 44px; }
+  .header-login, .header-link { height: 44px; }
+  .product-home { min-height: 44px; }
+  .breadcrumb { display: inline-flex; align-items: center; min-height: 44px; }
+  .footer-links a { display: inline-flex; align-items: center; min-height: 44px; }
+  .filters button, .plan-toolbar .filters button { min-height: 44px; }
+  .ui-button { min-height: 44px; }
+  select:not([multiple]):not([size]), .ui-select, .mica-dd-trigger { min-height: 44px; }
+}
+/* Polish 1: log hero xuống dòng thay vì cắt ellipsis trên mobile. */
+@media (max-width: 800px) {
+  .hero-fallback-log p {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    overflow-wrap: anywhere; padding-left: 14px; text-indent: -14px;
+  }
+}
 @media (max-width: 640px) { .waitlist-btn { width: 100%; justify-content: center; } }

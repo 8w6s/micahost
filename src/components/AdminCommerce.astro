@@ -230,20 +230,20 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         <tbody>
           {catalog.filter((p) => p.monthly_price && p.monthly_price > 0).map((p) => (
             <tr data-calc-row data-sell={String(p.monthly_price ?? 0)}>
-              <td><strong>{p.name}</strong><small class="admin-subline">{p.cpu} · {p.ram}</small></td>
-              <td>{new Intl.NumberFormat('vi-VN').format(p.monthly_price ?? 0)} ₫</td>
-              <td>
+              <th scope="row"><strong>{p.name}</strong><small class="admin-subline">{p.cpu} · {p.ram}</small></th>
+              <td data-label={lang === 'en' ? 'Sell Price' : 'Giá bán'}>{new Intl.NumberFormat('vi-VN').format(p.monthly_price ?? 0)} ₫</td>
+              <td data-label={lang === 'en' ? 'Cost Input' : 'Giá vốn'}>
                 <div style="display:flex;gap:6px;align-items:center;">
-                  <input type="number" min="0" step="0.1" placeholder="0" data-calc-cost style="width:90px;min-height:32px;padding:4px 8px;border:1px solid #3a414d;border-radius:6px;background:var(--bg);color:var(--ink);" />
-                  <select data-calc-unit style="min-height:32px;padding:4px 6px;border:1px solid #3a414d;border-radius:6px;background:var(--bg);color:var(--ink);">
+                  <input type="number" min="0" step="0.1" placeholder="0" data-calc-cost aria-label={`${lang === 'en' ? 'Cost input for' : 'Giá vốn của'} ${p.name}`} style="width:110px;min-height:44px;padding:4px 8px;border:1px solid #3a414d;border-radius:6px;background:var(--bg);color:var(--ink);" />
+                  <select data-calc-unit aria-label={`${lang === 'en' ? 'Cost currency for' : 'Đơn vị giá vốn của'} ${p.name}`} style="min-height:44px;padding:4px 6px;border:1px solid #3a414d;border-radius:6px;background:var(--bg);color:var(--ink);">
                     <option value="USD">USD</option>
                     <option value="EUR">EUR</option>
                     <option value="VND">VNĐ</option>
                   </select>
                 </div>
               </td>
-              <td><strong data-calc-profit>—</strong></td>
-              <td><span class="ws-status" data-calc-margin>—</span></td>
+              <td data-label={lang === 'en' ? 'Net Profit' : 'Lãi ròng'}><strong data-calc-profit>—</strong></td>
+              <td data-label="Margin"><span class="ws-status" data-calc-margin>—</span></td>
             </tr>
           ))}
         </tbody>

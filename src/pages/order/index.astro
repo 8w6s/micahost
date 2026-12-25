@@ -4,7 +4,8 @@ import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
 import LangToggle from '../../components/LangToggle.astro';
 import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, VPS_OS_OPTIONS, WEB_RUNTIME_OPTIONS, type CatalogProduct } from '../../../server/shop';
-import { getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
+import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
+import { quotaCheckoutState, resolveOrderSelection } from '../../lib/order-selection';
 import { isVpsEnabled } from '../../lib/features';
 import { PublishError, joinWaitlist, leaveWaitlist, monthlySlotFits, myWaitlist, quotaState } from '../../../server/publish';
 import { parseRamGb } from '../../../server/pricing';
@@ -16,7 +17,7 @@ const m = getMessages(lang);
 const wl = m.surfaces.orderWaitlist;
 const c = m.customer;
 const vpsEnabled = isVpsEnabled();
-const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
+const currency = (amount: number) => formatVndLang(amount, lang);
 
 const publishedCatalog = listCatalogProducts(true);
 const catalog = publishedCatalog.filter((p) => isCatalogProductOrderable(p) && (vpsEnabled || p.kind !== 'vps'));
@@ -32,11 +33,28 @@ const vpsPlans = vpsEnabled ? catalog.filter((p) => p.kind === 'vps') : [];
 const gamePlans = catalog.filter((p) => p.panel_type === 'game');
 
 const defaultType = hostingPlans.length ? 'hosting' : vpsPlans.length ? 'vps' : gamePlans.length ? 'game' : 'hosting';
-const planType: 'hosting' | 'vps' | 'game' | 'code' = requestedType === 'hosting' || (vpsEnabled && requestedType === 'vps') || requestedType === 'game' || requestedType === 'code' ? requestedType : defaultType;
-const plansForType = planType === 'vps' ? vpsPlans : planType === 'game' ? gamePlans : planType === 'code' ? codePlans : hostingPlans;
-
 const requestedPlanId = Astro.url.searchParams.get('plan') ?? '';
-const currentPlan: CatalogProduct | undefined = plansForType.find((p) => p.id === requestedPlanId) ?? plansForType[0];
+// M4: giữ đúng gói trong deep link (suy ra tab từ gói khi thiếu/lệch
+// `type`); gói nháp/không còn bán thì báo rõ thay vì thay gói lặng lẽ.
+const selection = resolveOrderSelection({
+  requestedType,
+  requestedPlanId,
+  groups: {
+    hosting: hostingPlans.map((p) => p.id),
+    vps: vpsPlans.map((p) => p.id),
+    game: gamePlans.map((p) => p.id),
+    code: codePlans.map((p) => p.id),
+  },
+  defaultType,
+  vpsEnabled,
+});
+const planType = selection.planType;
+const plansForType = planType === 'vps' ? vpsPlans : planType === 'game' ? gamePlans : planType === 'code' ? codePlans : hostingPlans;
+const currentPlan: CatalogProduct | undefined = plansForType.find((p) => p.id === selection.planId) ?? plansForType[0];
+// Tên/giá gói được yêu cầu (kể cả nháp) để giải thích khi không đặt được.
+const requestedPlan = selection.notice === 'plan-unavailable'
+  ? listCatalogProducts(false).find((p) => p.id === requestedPlanId)
+  : undefined;
 
 const requestedTerm = Astro.url.searchParams.get('term') ?? '1';
 const cycle = ['1', '3', '6', '12'].includes(requestedTerm) ? requestedTerm : '1';
@@ -88,13 +106,25 @@ const initialContinueHref = currentPlan
   : (account ? '/customer/order/' : '/login/');
 
 // Quota gói tháng game: hết slot thì mời vào danh sách chờ thay vì đặt mua.
+// Tính cho từng gói (RAM khác nhau) để đổi gói phía client vẫn đúng trạng
+// thái nút thanh toán (M1).
 const quota = planType === 'game' ? quotaState() : null;
-const currentRamGb = currentPlan ? parseRamGb(currentPlan.ram) : null;
-const quotaFullForPlan = Boolean(
-  quota && currentPlan && currentRamGb !== null
-  && currentPlan.provision_config?.billingType !== 'pay_by_play'
-  && !monthlySlotFits(currentRamGb, account?.id),
-);
+const quotaFullFor = (plan: CatalogProduct) => {
+  if (planType !== 'game') return false;
+  const ramGb = parseRamGb(plan.ram);
+  return Boolean(
+    ramGb !== null
+    && plan.provision_config?.billingType !== 'pay_by_play'
+    && !monthlySlotFits(ramGb, account?.id),
+  );
+};
+const quotaFullForPlan = currentPlan ? quotaFullFor(currentPlan) : false;
+const checkoutState = quotaCheckoutState({
+  quotaFull: quotaFullForPlan,
+  checkoutAvailable,
+  canPayWallet,
+});
+const fmtGb = (gb: number) => `${gb.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { maximumFractionDigits: 1 })} GB`;
 const myWaitlistEntry = account && currentPlan
   ? myWaitlist(account.id).find((e) => e.product_id === currentPlan.id) ?? null
   : null;
@@ -136,7 +166,7 @@ if (Astro.request.method === 'POST') {
   <header class="product-header"><div class="container product-header-inner">
     <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
-    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/#cau-hinh">Hosting</a>{vpsEnabled && <a href="/vps/#cau-hinh">Cloud VPS</a>}<a href="/game-server/#cau-hinh">Game Server</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={account?.role === 'admin' ? '/admin/' : '/customer/'}>{account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/#cau-hinh">Hosting</a>{vpsEnabled && <a href="/vps/#cau-hinh">Cloud VPS</a>}<a href="/game-server/#cau-hinh">Game Server</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} />{account ? <a class="product-home" href={account.role === 'admin' ? '/admin/' : '/customer/'}>{account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a> : <><a class="product-home" href="/login/">{m.common.signIn}</a><a class="product-home" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}</div></nav>
   </div></header>
 
   <main id="main" class="public-order-main">
@@ -153,6 +183,32 @@ if (Astro.request.method === 'POST') {
         <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> Game Server ({gamePlans.length})</a>
         <a class:list={['public-kind-tab', { active: planType === 'code' }]} href={`?type=code&term=${cycle}`}><Icon name="mica-code" /> Code / Bot ({codePlans.length})</a>
       </nav>
+
+      {selection.notice !== 'none' && currentPlan && (
+        <section class="waitlist-banner selection-notice" role="status">
+          <Icon name="mica-info" />
+          <div>
+            {selection.notice === 'plan-unavailable' ? (
+              <p>
+                <strong>{lang === 'en' ? 'The plan from your link is not available to order yet' : 'Gói trong link chưa mở bán'}</strong>
+                {requestedPlan
+                  ? (lang === 'en'
+                    ? <> — “{requestedPlan.name}”{requestedPlan.monthly_price ? ` (${currency(requestedPlan.monthly_price)}${c.common.perMonth})` : ''} cannot be ordered right now, so we selected <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}) instead. Please check the specs and price before paying.</>
+                    : <> — “{requestedPlan.name}”{requestedPlan.monthly_price ? ` (${currency(requestedPlan.monthly_price)}${c.common.perMonth})` : ''} hiện chưa đặt được nên Micahost đã chọn sẵn <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}) để bạn tham khảo. Kiểm tra lại cấu hình và giá trước khi thanh toán nhé.</>)
+                  : (lang === 'en'
+                    ? <> — that plan no longer exists, so we selected <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}) instead. Please check the specs and price before paying.</>
+                    : <> — gói đó không còn tồn tại nên Micahost đã chọn sẵn <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}). Kiểm tra lại cấu hình và giá trước khi thanh toán nhé.</>)}
+              </p>
+            ) : (
+              <p>
+                <strong>{lang === 'en' ? 'Plan selected from your link' : 'Đã chọn gói theo link của bạn'}</strong>
+                {' '}— <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}).
+                {lang === 'en' ? ' You can pick a different plan below.' : ' Bạn đổi gói khác ở danh sách bên dưới nếu muốn.'}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
 
       {planType === 'game' && currentPlan && (quotaFullForPlan || myWaitlistEntry || waitlistFlash) && (
         <section class="waitlist-banner" aria-live="polite">
@@ -172,7 +228,7 @@ if (Astro.request.method === 'POST') {
             )}
             {!waitlistFlash && !myWaitlistEntry && quotaFullForPlan && (
               <p>
-                <strong>{wl.quotaFull}</strong>{account && quota ? ` (${quota.usedRamGb}/${quota.quotaRamGb}GB)` : ''}.
+                <strong>{wl.quotaFull}</strong>{account && quota ? ` (${fmtGb(quota.usedRamGb)} / ${fmtGb(quota.quotaRamGb)})` : ''}.
                 <>{wl.quotaFullLead}<a href="/sessions/">{wl.quotaFullSessions}</a>{wl.quotaFullTail}</>
               </p>
             )}
@@ -204,12 +260,13 @@ if (Astro.request.method === 'POST') {
         <div class="public-order-grid" data-public-order data-is-signed-in={account ? '1' : '0'} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon}>
           <div class="public-order-plans">
             {plansForType.map((plan) => (
-              <label class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-os={defaultOsForPlan(plan)}>
+              <label class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-os={defaultOsForPlan(plan)} data-quota-full={quotaFullFor(plan) ? '1' : '0'}>
                 <div class="public-plan-top">
                   <div>
                     <input type="radio" name="pub_plan" value={plan.id} checked={currentPlan.id === plan.id} />
                     <strong>{plan.name}</strong>
                     {plan.is_preorder === 1 && <span class="public-badge">{c.order.preorderBadge}</span>}
+                    {quotaFullFor(plan) && <span class="public-badge is-quota-full">{lang === 'en' ? 'Quota full · waitlist' : 'Quota đầy · chờ slot'}</span>}
                   </div>
                   <span class="public-plan-price"><strong>{currency(plan.monthly_price ?? 0)}</strong><small>{c.common.perMonth}</small></span>
                 </div>
@@ -244,12 +301,12 @@ if (Astro.request.method === 'POST') {
                 </div>
 
                 <div class="public-field-group">
-                  <span class="public-field-label">{c.order.selectLocation}</span>
+                  <label class="public-field-label" for="pub-location">{c.order.selectLocation}</label>
                   <div class="public-loc-single" data-pub-loc-single hidden={currentPlan.locations.length > 1}>
                     <Icon name="location" size={15} />
                     <strong data-pub-loc-single-text>{activeLocation}</strong>
                   </div>
-                  <select data-pub-location hidden={currentPlan.locations.length <= 1}>
+                  <select id="pub-location" data-pub-location aria-label={c.order.selectLocation} hidden={currentPlan.locations.length <= 1}>
                     {currentPlan.locations.map((loc) => (
                       <option value={loc} selected={activeLocation === loc}>{loc}</option>
                     ))}
@@ -301,7 +358,27 @@ if (Astro.request.method === 'POST') {
                 </div>
               </div>
 
-              {!checkoutAvailable && !canPayWallet ? (
+              <div class="public-quota-block" data-pub-quota-block hidden={!quotaFullForPlan}>
+                <p role="status">
+                  <strong>{lang === 'en' ? 'Monthly quota is full for this plan.' : 'Quota gói tháng của gói này đang đầy.'}</strong>
+                  {' '}{lang === 'en'
+                    ? 'Checkout is paused for this plan — join the waitlist and we will hold a slot for you, or play now with a split-bill session.'
+                    : 'Tạm chưa đặt mua được gói này — vào danh sách chờ để Micahost giữ slot khi có chỗ trống, hoặc chơi ngay theo buổi chia tiền.'}
+                </p>
+                {account ? (
+                  <form method="post" action="/order/">
+                    <input type="hidden" name="intent" value="waitlist-join" />
+                    <input type="hidden" name="product_id" value={currentPlan.id} data-pub-waitlist-product />
+                    <button class="waitlist-btn" type="submit"><Icon name="mica-bell" /> {lang === 'en' ? 'Join the waitlist' : 'Vào danh sách chờ'}</button>
+                  </form>
+                ) : (
+                  <a class="waitlist-btn" data-pub-waitlist-login href={`/login/?next=${encodeURIComponent(`/order/?type=game&plan=${currentPlan.id}`)}`}>
+                    <Icon name="mica-bell" /> {lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ'}
+                  </a>
+                )}
+                <a class="public-quota-session-link" href="/sessions/">{lang === 'en' ? 'Play now with split-bill sessions' : 'Chơi ngay theo buổi chia tiền'} <Icon name="arrow-right" /></a>
+              </div>
+              {checkoutState.reason === 'checkout-paused' ? (
                 <p class="catalog-order-note" role="status">{m.servicesPage.checkoutPaused}</p>
               ) : canDirectCheckout ? (
                 <form class="public-direct-form" action="/customer/order/" method="post" data-pub-direct-form>
@@ -316,16 +393,22 @@ if (Astro.request.method === 'POST') {
                     <input type="checkbox" name="pay_with_wallet" value="1" data-pub-wallet-toggle disabled={!canPayWallet} />
                     <span>{c.order.payWithWalletLabel} ({currency(walletBal)})</span>
                   </label>
-                  <button type="submit" class="button button-primary public-continue-btn">
-                    {lang === 'en' ? 'Pay & Activate Now' : 'Thanh toán ngay'} <Icon name="arrow-right" />
+                  <button type="submit" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled={quotaFullForPlan}>
+                    <span data-pub-pay-label hidden={quotaFullForPlan}>{lang === 'en' ? 'Pay & Activate Now' : 'Thanh toán ngay'} <Icon name="arrow-right" /></span>
+                    <span data-pub-quota-label hidden={!quotaFullForPlan}>{lang === 'en' ? 'Quota full — join the waitlist above' : 'Quota đầy — vào danh sách chờ ở trên'}</span>
                   </button>
                 </form>
               ) : (
-                <a class="button button-primary public-continue-btn" href={initialContinueHref} data-pub-continue>
-                  {account
-                    ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng')
-                    : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán')} <Icon name="arrow-right" />
-                </a>
+                <>
+                  <button type="button" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled hidden={!quotaFullForPlan}>
+                    {lang === 'en' ? 'Quota full — join the waitlist above' : 'Quota đầy — vào danh sách chờ ở trên'}
+                  </button>
+                  <a class="button button-primary public-continue-btn" href={initialContinueHref} data-pub-continue hidden={quotaFullForPlan}>
+                    {account
+                      ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng')
+                      : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán')} <Icon name="arrow-right" />
+                  </a>
+                </>
               )}
               <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates invoice immediately with VietQR ready.' : 'Tạo hóa đơn và hiện mã VietQR ngay lập tức.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cấu hình bạn chọn được giữ nguyên sau khi đăng nhập.')}</small>
             </div>
@@ -352,13 +435,13 @@ if (Astro.request.method === 'POST') {
     .public-order-head h1 { margin: 0; font-size: clamp(26px, 4vw, 36px); }
     .public-order-head p { margin: 0; color: var(--muted); max-width: 62ch; }
     .public-kind-tabs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
-    .public-kind-tab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); font-weight: 700; font-size: 14px; text-decoration: none; }
+    .public-kind-tab { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); font-weight: 700; font-size: 14px; text-decoration: none; }
     .public-kind-tab:hover { color: var(--ink); border-color: #464c5a; }
     .public-kind-tab.active { background: var(--brand); border-color: var(--brand); color: #09090b; }
     .public-order-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr); gap: 24px; align-items: start; }
     .public-order-plans { display: grid; gap: 12px; }
     .public-plan-item { display: grid; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; transition: border-color .15s; }
-    .public-plan-item:hover { border-color: #4b5563; }
+    .public-plan-item:hover { border-color: #4b5563; background: #10131a; }
     .public-plan-item.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
     .public-plan-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     .public-plan-top > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -376,23 +459,23 @@ if (Astro.request.method === 'POST') {
     .public-field-group { display: grid; gap: 7px; }
     .public-field-label { font-size: 12.5px; font-weight: 700; color: var(--muted); }
     .public-term-pills { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-    .public-term-pill { display: grid; gap: 2px; justify-items: center; padding: 8px 6px; border: 1px solid #353d4b; border-radius: 9px; background: var(--bg); color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: border-color .14s, background .14s, color .14s; }
+    .public-term-pill { display: grid; gap: 2px; justify-items: center; min-height: 44px; padding: 8px 6px; border: 1px solid #353d4b; border-radius: 9px; background: var(--bg); color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: border-color .14s, background .14s, color .14s; }
     .public-term-pill small { font-size: 10.5px; color: #4ade80; font-weight: 700; }
     .public-term-pill:hover { border-color: #54b2fc; color: var(--ink); }
     .public-term-pill.active { border-color: var(--brand); background: rgba(3, 120, 245, 0.16); color: #fff; }
     .public-loc-single { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid #303744; border-radius: 8px; background: var(--bg); font-size: 13px; color: var(--ink); }
     .public-loc-single[hidden], .public-form-fields select[hidden] { display: none; }
     .public-power-box { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); padding: 10px 12px; }
-    .public-power-box summary { cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--muted); list-style: none; }
+    .public-power-box summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--muted); list-style: none; }
     .public-power-box summary::-webkit-details-marker { display: none; }
     .public-power-box[open] summary { color: var(--ink); margin-bottom: 10px; }
     .public-power-inner { display: grid; gap: 12px; }
     .public-form-fields label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
-    .public-form-fields select, .public-coupon-row input { min-height: 38px; padding: 7px 10px; border: 1px solid #3a414d; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
+    .public-form-fields select, .public-coupon-row input { min-height: 44px; padding: 7px 10px; border: 1px solid #3a414d; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
     .public-coupon-field { display: grid; gap: 6px; }
     .public-coupon-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
     .public-coupon-row input { text-transform: uppercase; }
-    .public-coupon-btn { padding: 0 14px; border: 1px solid #3a414d; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .public-coupon-btn { min-height: 44px; padding: 0 14px; border: 1px solid #3a414d; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
     .public-coupon-btn:hover { border-color: var(--brand); }
     .public-coupon-msg { font-size: 12px; font-weight: 600; }
     .public-coupon-msg.is-ok { color: #4ade80; }
@@ -404,7 +487,19 @@ if (Astro.request.method === 'POST') {
     .public-total-grand strong { font-size: 22px; color: #9db2ff; }
     .public-direct-form { display: grid; gap: 10px; }
     .public-wallet-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
-    .public-continue-btn { width: 100%; justify-content: center; }
+    .public-continue-btn { width: 100%; justify-content: center; min-height: 48px; }
+    .public-continue-btn:disabled { opacity: .55; cursor: not-allowed; }
+    .public-continue-btn[hidden] { display: none; }
+    .public-badge.is-quota-full { background: rgba(217, 119, 6, 0.16); color: #f2c879; }
+    .selection-notice { border-color: color-mix(in srgb, #54b2fc 40%, transparent); background: color-mix(in srgb, #54b2fc 8%, transparent); }
+    .selection-notice > svg { color: #54b2fc; }
+    .public-quota-block { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, #d97706 45%, transparent); border-radius: 10px; background: color-mix(in srgb, #d97706 9%, transparent); }
+    .public-quota-block[hidden] { display: none; }
+    .public-quota-block p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+    .public-quota-block p strong { color: var(--ink); }
+    .public-quota-block .waitlist-btn { width: 100%; justify-content: center; min-height: 44px; }
+    .public-quota-session-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 13px; font-weight: 700; color: var(--ink); }
+    .public-quota-session-link:hover { text-decoration: underline; text-underline-offset: 3px; }
     .public-note { color: var(--muted); font-size: 12px; text-align: center; }
     @media (max-width: 860px) {
       .public-order-grid { grid-template-columns: 1fr; }
@@ -442,6 +537,12 @@ if (Astro.request.method === 'POST') {
       const setupFeeEl = root.querySelector<HTMLElement>('[data-pub-setup-fee]');
       const totalEl = root.querySelector<HTMLElement>('[data-pub-total]');
       const continueBtn = root.querySelector<HTMLAnchorElement>('[data-pub-continue]');
+      const quotaBlock = root.querySelector<HTMLElement>('[data-pub-quota-block]');
+      const checkoutBtn = root.querySelector<HTMLButtonElement>('[data-pub-checkout-btn]');
+      const payLabel = root.querySelector<HTMLElement>('[data-pub-pay-label]');
+      const quotaLabel = root.querySelector<HTMLElement>('[data-pub-quota-label]');
+      const waitlistProduct = root.querySelector<HTMLInputElement>('[data-pub-waitlist-product]');
+      const waitlistLogin = root.querySelector<HTMLAnchorElement>('[data-pub-waitlist-login]');
 
       const directForm = root.querySelector<HTMLFormElement>('[data-pub-direct-form]');
       const directProduct = root.querySelector<HTMLInputElement>('[data-direct-product]');
@@ -457,9 +558,28 @@ if (Astro.request.method === 'POST') {
 
       const activePlanEl = () => planItems.find((item) => item.querySelector<HTMLInputElement>('input[type="radio"]')?.checked) ?? planItems[0];
 
+      const syncQuotaState = () => {
+        const plan = activePlanEl();
+        const quotaFull = plan?.dataset.quotaFull === '1';
+        if (quotaBlock) quotaBlock.hidden = !quotaFull;
+        if (checkoutBtn) {
+          checkoutBtn.disabled = quotaFull;
+          // Nút disabled thay chỗ link tiếp tục khi quota đầy (đường anon).
+          if (!directForm) checkoutBtn.hidden = !quotaFull;
+        }
+        if (continueBtn) continueBtn.hidden = quotaFull;
+        if (payLabel) payLabel.hidden = quotaFull;
+        if (quotaLabel) quotaLabel.hidden = !quotaFull;
+        if (plan && waitlistProduct) waitlistProduct.value = plan.dataset.id || '';
+        if (plan && waitlistLogin) {
+          waitlistLogin.href = `/login/?next=${encodeURIComponent(`/order/?type=game&plan=${plan.dataset.id || ''}`)}`;
+        }
+      };
+
       const syncOutputs = (grand: number) => {
         const plan = activePlanEl();
         if (!plan) return;
+        syncQuotaState();
         const term = termInput?.value || '1';
         const loc = locSelect?.value || '';
         const os = osSelect?.value || plan.dataset.os || '';

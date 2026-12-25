@@ -169,6 +169,10 @@ const expiresLabel = expiresTimestamp > 0
         </header>
       )}
 
+      {tab !== 'overview' && tab !== 'console' && (
+        <h1 class="gp-visually-hidden">{title} — {groups[0].items.find((item) => item.id === tab)?.label ?? tab}</h1>
+      )}
+
       <div class="gp-notice-stack">
         {!preview && !connected && service && !service.docker_container_id && !connectionError && <Notice tone="warning" title={g.noticeUnlinkedTitle}>{g.noticeUnlinkedDesc}</Notice>}
         {connectionError && <Notice tone="danger" title={g.noticeSyncErrTitle}>{connectionError}</Notice>}

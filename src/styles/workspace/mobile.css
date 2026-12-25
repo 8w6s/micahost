@@ -572,3 +572,95 @@
     flex-basis: 100%;
   }
 }
+
+/* UX audit 2026-12-26 (M3, minor 7): bảng thường (chưa có data-label để
+   thành thẻ) phải cuộn được trong khung của nó kèm gợi ý mép phải, thay
+   vì bị cắt cụt bởi overflow-x: clip của .ws-main. */
+@media (max-width: 800px) {
+  .ws-main > *,
+  .ws-card,
+  .ws-overview-grid > *,
+  .client-overview > * {
+    min-width: 0;
+  }
+  .ws-table-wrap {
+    max-width: 100%;
+  }
+  .ws-table-wrap:has(> .ws-table:not(:has(td[data-label]))):not(:has(.admin-ovh-table)) {
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    padding-right: 36px;
+  }
+  /* Dải tab cuộn ngang: mờ mép rõ hơn + chừa đệm để tab cuối không bị
+     hiểu là chữ cắt cụt. */
+  .client-filter-tabs,
+  .dash-feed-tabs,
+  .settings-tabs,
+  .gateway-anchor-nav,
+  [data-product-tabs] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    padding-right: 36px;
+    scroll-padding-right: 36px;
+  }
+  .dash-service-table .ws-item-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .dash-service-table .ws-btn-sm {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 14px;
+  }
+}
+
+/* UX audit minor 1: vùng chạm 44px cho tab/chip/pill trong workspace. */
+@media (max-width: 900px) {
+  .client-filter-tabs a,
+  .client-filter-tabs button,
+  .client-product-tabs a,
+  .dash-feed-tab,
+  .settings-tabs a,
+  .settings-tabs button,
+  .gateway-anchor-nav a,
+  [data-product-tabs] a,
+  [data-product-tabs] button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .ws-top-wallet,
+  .ws-top-home-btn,
+  .ws-ui-mode-toggle,
+  .ws-top-client-link {
+    height: 44px;
+    min-height: 44px;
+  }
+  .ws-primary,
+  .ws-secondary {
+    min-height: 44px;
+  }
+  .ws-nav-item {
+    min-height: 44px;
+  }
+  .ws-menu {
+    width: 44px;
+    height: 44px;
+  }
+  .ws-breadcrumb a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .row-menu > summary {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}

@@ -1,15 +1,131 @@
 ---
 import Workspace from '../../../../components/Workspace.astro';
 import SessionRental from '../../../../components/SessionRental.astro';
+import Icon from '../../../../components/Icon.astro';
+import LangToggle from '../../../../components/LangToggle.astro';
+import { getInvitePreview } from '../../../../../server/session-rental';
+import { fmt, formatVndLang, getMessages, intlLocale, resolveLang } from '../../../../lib/i18n';
+import '../../../../styles/global.css';
 
 export const prerender = false;
 const account = Astro.locals.account;
-if (!account) {
-  const next = encodeURIComponent(Astro.url.pathname);
-  return Astro.redirect(`/login/?next=${next}`, 303);
-}
 const inviteCode = String(Astro.params.code ?? '');
+
+// M5: khách chưa đăng nhập vẫn xem được ngữ cảnh lời mời (chủ buổi, giá,
+// phần của mình, hạn gom) trước khi bị đưa tới trang đăng nhập; đăng nhập
+// xong `next` đưa quay lại đúng trang join này. getInvitePreview với
+// accountId=0 chỉ trả buổi còn tham gia được nên không lộ buổi đã đóng.
+const lang = resolveLang(Astro.cookies, Astro.url);
+const messages = getMessages(lang).surfaces;
+const t = messages.sessions;
+const preview = account ? null : getInvitePreview(inviteCode, 0);
+const next = encodeURIComponent(Astro.url.pathname);
+const vnd = (amount: number) => formatVndLang(amount, lang);
+const fmtTime = (ts: number | null) => ts
+  ? new Date(ts).toLocaleString(intlLocale(lang), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })
+  : '—';
+const statusLabel: Record<string, string> = {
+  collecting: t.statusCollecting,
+  active: t.statusActive,
+  ended: t.statusEnded,
+  expired: t.statusExpired,
+  cancelled: t.statusCancelled,
+};
 ---
-<Workspace area="customer" section="buoi-choi/join" account={account}>
-  <SessionRental account={account} mode="join" inviteCode={inviteCode} />
-</Workspace>
+{account ? (
+  <Workspace area="customer" section="buoi-choi/join" account={account}>
+    <SessionRental account={account} mode="join" inviteCode={inviteCode} />
+  </Workspace>
+) : (
+  <html lang={lang}>
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <meta name="robots" content="noindex, nofollow" />
+      <link rel="icon" type="image/png" href="/micahost-logo.png" />
+      <title>{preview ? `${t.joinAnonTitle} · Micahost` : `${t.joinAnonInvalidTitle} · Micahost`}</title>
+    </head>
+    <body>
+      <main class="join-wrap">
+        <header class="join-brand">
+          <span class="join-logo"><Icon name="gamepad" /></span>
+          <span><strong>Micahost</strong><small>{messages.guest.brandSub}</small></span>
+          <span class="join-lang"><LangToggle lang={lang} /></span>
+        </header>
+
+        {preview ? (
+          <section class="join-card">
+            <span class="join-kicker">{t.joinKicker}</span>
+            <h1>{preview.session.title || preview.session.product_name}</h1>
+            <p class="join-sub">{fmt(t.joinLead, { host: preview.host_display_name, name: preview.session.product_name, hours: preview.session.duration_hours, split: preview.session.split_count })}</p>
+            <dl class="join-dl">
+              <div><dt>{t.joinPrice}</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
+              <div><dt>{t.joinYourShare}</dt><dd>{vnd(preview.friend_share)}</dd></div>
+              <div><dt>{t.joinMembers}</dt><dd>{fmt(t.joinMembersValue, { count: preview.member_count, split: preview.session.split_count, paid: vnd(preview.paid_total) })}</dd></div>
+              {preview.session.status === 'collecting' && (
+                <div><dt>{t.joinDeadline}</dt><dd>{fmtTime(preview.session.collect_deadline_at)}</dd></div>
+              )}
+              {preview.session.status === 'active' && preview.session.ends_at && (
+                <div><dt>{t.joinPlayingUntil}</dt><dd>{fmtTime(preview.session.ends_at)}</dd></div>
+              )}
+              <div><dt>{t.joinStatus}</dt><dd>{statusLabel[preview.session.status] ?? preview.session.status}</dd></div>
+            </dl>
+            <p class="join-sub">{t.joinAnonLead}</p>
+            <div class="join-actions">
+              <a class="join-btn" href={`/login/?next=${next}`}><Icon name="users" /> {t.joinAnonLogin}</a>
+              <a class="join-btn is-ghost" href={`/register/?next=${next}`}>{t.joinAnonRegister}</a>
+            </div>
+            <small class="join-note">{t.joinNote}</small>
+          </section>
+        ) : (
+          <section class="join-card">
+            <span class="join-kicker">{t.joinKicker}</span>
+            <h1>{t.joinAnonInvalidTitle}</h1>
+            <p class="join-sub">{t.joinAnonInvalidBody}</p>
+            <div class="join-actions">
+              <a class="join-btn" href={`/login/?next=${next}`}>{t.joinAnonLogin}</a>
+              <a class="join-btn is-ghost" href="/">{t.joinAnonHome}</a>
+            </div>
+          </section>
+        )}
+      </main>
+      <style>
+        body { margin: 0; background: var(--bg); color: var(--ink); font-family: inherit; }
+        .join-wrap { max-width: 640px; margin: 0 auto; padding: 28px 16px 48px; display: grid; gap: 18px; }
+        .join-brand { display: flex; align-items: center; gap: 12px; }
+        .join-lang { margin-left: auto; }
+        .join-brand small { display: block; color: var(--dim); }
+        .join-logo {
+          width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px;
+          background: var(--brand); color: #09090b;
+        }
+        .join-card {
+          display: grid; gap: 14px; padding: 24px; border: 1px solid var(--border);
+          border-radius: 16px; background: var(--surface);
+        }
+        .join-card h1 { margin: 0; font-size: 26px; line-height: 1.2; }
+        .join-kicker { color: var(--dim); font-size: 12px; font-weight: 800; letter-spacing: .08em; }
+        .join-sub { margin: 0; color: var(--muted); line-height: 1.55; }
+        .join-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+        .join-dl div { padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+        .join-dl dt { color: var(--dim); font-size: 12px; }
+        .join-dl dd { margin: 2px 0 0; font-weight: 800; }
+        .join-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+        .join-btn {
+          display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+          min-height: 48px; padding: 11px 18px; border: 1px solid transparent; border-radius: 10px;
+          background: var(--brand); color: #09090b; font-weight: 900; text-decoration: none; text-align: center;
+        }
+        .join-btn:hover { background: var(--brand-hover); }
+        .join-btn.is-ghost { background: transparent; border-color: var(--border); color: var(--ink); }
+        .join-btn.is-ghost:hover { border-color: var(--brand-muted); background: var(--surface-raised); }
+        .join-note { color: var(--dim); line-height: 1.55; }
+        @media (max-width: 560px) {
+          .join-card { padding: 18px; }
+          .join-dl { grid-template-columns: 1fr; }
+          .join-actions > * { flex: 1 1 100%; }
+        }
+      </style>
+    </body>
+  </html>
+)}

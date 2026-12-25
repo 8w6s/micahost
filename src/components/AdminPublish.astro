@@ -17,7 +17,7 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).surfaces.adminPublish;
 const locale = intlLocale(lang);
 const num = (v: number) => new Intl.NumberFormat(locale).format(v);
-const fmtGb = (v: number) => `${v.toLocaleString(locale, { maximumFractionDigits: 2 })}GB`;
+const fmtGb = (v: number) => `${v.toLocaleString(locale, { maximumFractionDigits: 1 })} GB`;
 const fmtDate = (ts: number) => new Date(ts).toLocaleString(locale, {
   timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
 });
@@ -64,7 +64,7 @@ const reservedPct = quota.quotaRamGb > 0
     </div>
     <div class="pub-stats">
       <div><small>{t.statNode}</small><strong>{fmtGb(quota.config.nodeRamGb)} / {fmtGb(quota.sellableRamGb)}</strong><span>{fmt(t.statHostReserve, { ram: fmtGb(quota.config.hostReserveRamGb) })}</span></div>
-      <div><small>{fmt(t.statQuota, { percent: quota.config.quotaPercent })}</small><strong>{fmtGb(quota.quotaRamGb)}</strong><span>{fmt(t.statQuotaUsed, { percent: quota.usedPercentOfQuota.toLocaleString(locale) })}</span></div>
+      <div><small>{fmt(t.statQuota, { percent: quota.config.quotaPercent })}</small><strong>{fmtGb(quota.quotaRamGb)}</strong><span>{quota.usedPercentOfQuota > 100 ? fmt(t.statQuotaOver, { used: fmtGb(quota.usedRamGb), quota: fmtGb(quota.quotaRamGb) }) : fmt(t.statQuotaUsed, { percent: quota.usedPercentOfQuota.toLocaleString(locale, { maximumFractionDigits: 0 }) })}</span></div>
       <div><small>{t.statSold}</small><strong>{fmtGb(quota.soldRamGb)}</strong><span>{fmt(t.statSoldDetail, { count: quota.soldServiceCount })}</span></div>
       <div><small>{t.statWaitlist}</small><strong>{fmtGb(quota.reservedRamGb)}</strong><span>{fmt(t.statWaitlistDetail, { notified: quota.waitlistNotified, waiting: quota.waitlistWaiting })}</span></div>
       <div><small>{t.statRemaining}</small><strong>{fmtGb(quota.remainingRamGb)}</strong><span>{t.statRemainingDetail}</span></div>
@@ -131,9 +131,9 @@ const reservedPct = quota.quotaRamGb > 0
         <label class="pub-override">{t.overrideReason}
           <input name="override_reason" maxlength="300" placeholder={t.overridePlaceholder} />
         </label>
-        <button class="ws-secondary" type="button" data-pub-action="bulk-prices"><Icon name="mica-edit" /> {t.savePrices}</button>
-        <button class="ws-secondary pub-danger-btn" type="button" data-pub-action="bulk-unpublish"><Icon name="mica-eye-off" /> {t.unpublishSelected}</button>
-        <button class="ws-primary" type="button" data-pub-action="bulk-publish"><Icon name="mica-rocket" /> {t.publishSelected}</button>
+        <button class="ws-secondary" type="button" data-pub-action="bulk-prices" disabled><Icon name="mica-edit" /> {t.savePrices}</button>
+        <button class="ws-secondary pub-danger-btn" type="button" data-pub-action="bulk-unpublish" disabled><Icon name="mica-eye-off" /> {t.unpublishSelected}</button>
+        <button class="ws-primary" type="button" data-pub-action="bulk-publish" disabled><Icon name="mica-rocket" /> {t.publishSelected}</button>
       </div>
 
       {groups.map((group) => (
@@ -179,6 +179,7 @@ const reservedPct = quota.quotaRamGb > 0
                     {t.monthlyPrice}
                     <input
                       name={`price::${c.id}`}
+                      aria-label={`Giá tháng của ${c.name} (VNĐ)`}
                       type="number" min="1000" max="100000000" step="1000"
                       value={c.priceVnd ?? ''}
                       placeholder={c.suggestedPriceVnd ? String(c.suggestedPriceVnd) : t.noMonthly}
@@ -253,11 +254,14 @@ const reservedPct = quota.quotaRamGb > 0
     const countEl = document.getElementById('pub-selected-count');
     const checks = () => [...form.querySelectorAll<HTMLInputElement>('[data-pub-check]')];
     const selected = () => checks().filter((c) => c.checked);
+    const actionButtons = [...form.querySelectorAll<HTMLButtonElement>('[data-pub-action]')];
     const updateCount = () => {
+      const n = selected().length;
       if (countEl) {
         const n = selected().length;
         countEl.textContent = n ? fill(pubCopy.selectedCount || '', { count: n }) : pubCopy.noneSelected || '';
       }
+      actionButtons.forEach((button) => { button.disabled = n === 0; });
     };
     form.addEventListener('change', updateCount);
 
@@ -372,7 +376,13 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-row { display: grid; grid-template-columns: auto 1fr auto auto; gap: .8rem; align-items: center; padding: .65rem .8rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: 14px; }
   .pub-row.published { border-color: color-mix(in srgb, #16a34a 45%, transparent); }
   .pub-row.blocked { opacity: .82; border-style: dashed; }
-  .pub-check input { width: 20px; height: 20px; accent-color: #7c3aed; }
+  .pub-check { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: pointer; }
+  .pub-check input { width: 22px; height: 22px; accent-color: #7c3aed; }
+  .pub-actions button:disabled { opacity: .45; cursor: not-allowed; }
+  .pub-config input, .pub-config select, .pub-filter select, .pub-search input, .pub-override input, .pub-price input { min-height: 44px; }
+  .pub-locations label { min-height: 44px; }
+  .pub-group-head label { min-height: 44px; }
+  .pub-group-head input { width: 20px; height: 20px; }
   .pub-main { display: grid; gap: .25rem; min-width: 0; }
   .pub-specs { display: flex; flex-wrap: wrap; gap: .7rem; font-size: .82rem; opacity: .88; }
   .pub-specs span { display: inline-flex; gap: .25rem; align-items: center; }

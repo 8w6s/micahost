@@ -151,7 +151,7 @@ test('bulk atomicity: một gói lỗi (32GB / chưa giá) thì không gói nào
   } catch (e) { err = e as InstanceType<typeof pub.PublishError>; }
   expect(err).not.toBeNull();
   expect(err!.code).toBe('blocked');
-  expect(err!.details.join(' ')).toContain('32GB');
+  expect(err!.details.join(' ')).toContain('32 GB');
   for (const id of ['pub-game-2g', 'pub-game-32g', 'pub-game-noprice']) {
     const row = db.query<{ enabled: number }, [string]>(
       'SELECT enabled FROM catalog_products WHERE id = ?').get(id);
@@ -172,7 +172,7 @@ test('quota guardrail: gói lớn hơn quota còn lại cần override + lý do 
     pub.bulkPublish(adminId, [{ id: 'pub-game-16g' }], { locations: [location], confirm: true });
   } catch (e) { err = e as InstanceType<typeof pub.PublishError>; }
   expect(err!.code).toBe('quota-override-required');
-  expect(err!.details.join(' ')).toContain('8.4GB');
+  expect(err!.details.join(' ')).toContain('8,4 GB');
   expect(db.query<{ enabled: number }, [string]>(
     'SELECT enabled FROM catalog_products WHERE id = ?').get('pub-game-16g')!.enabled).toBe(0);
   // Có lý do: xuất bản được, audit ghi OVERRIDE + lý do.

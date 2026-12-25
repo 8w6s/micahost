@@ -154,14 +154,22 @@ if (section === 'vi-tien' && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? '');
   if (intent === 'topup') {
+    const rawAmount = Number(form.get('amount') ?? 0);
     try {
-      const rawAmount = Number(form.get('amount') ?? 0);
       const topup = createWalletTopupInvoice(account.id, rawAmount);
       void emailCustomerBilingual(account.id, `Đã tạo hóa đơn nạp Ví ${topup.number}`, `Wallet top-up invoice ${topup.number} created`, `Hóa đơn nạp ${new Intl.NumberFormat('vi-VN').format(topup.amount)} ₫ vào Ví Micahost đã được tạo.`, `A top-up invoice of ${new Intl.NumberFormat('en-US').format(topup.amount)} VND for your Micahost wallet has been created.`, `/customer/invoices/${topup.invoiceId}/`);
       return Astro.redirect(`/customer/invoices/${topup.invoiceId}/`, 303);
     } catch (error) {
       console.error('topup failed:', error instanceof Error ? error.message : error);
-      return Astro.redirect('/customer/wallet/?error=topup', 303);
+      // M2: mã lỗi cụ thể + giữ số tiền đã nhập, UI map sang câu localized
+      // thay vì hiện nguyên mã 'topup' và reset ô nhập về 200.000.
+      const message = error instanceof Error ? error.message : '';
+      const reason = !Number.isSafeInteger(Math.round(rawAmount)) || rawAmount < 10_000 || rawAmount > 100_000_000
+        ? 'topup-amount'
+        : message === 'checkout unavailable' ? 'topup-unavailable' : 'topup';
+      const kept = Number.isFinite(rawAmount) && rawAmount > 0
+        ? `&amount=${Math.min(999_999_999, Math.round(rawAmount))}` : '';
+      return Astro.redirect(`/customer/wallet/?error=${reason}${kept}`, 303);
     }
   }
   if (intent === 'card-topup') {

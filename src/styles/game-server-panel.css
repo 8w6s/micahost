@@ -2017,3 +2017,28 @@
   .gp-backup-row { flex-direction: column; align-items: stretch; }
   .gp-backup-actions .game-power-button { flex: 1 1 auto; justify-content: center; }
 }
+
+/* UX audit minor 1 + 9: chip lệnh nhanh đủ vùng chạm; nút toolbar file
+   bị disable phải trông disabled rõ ràng. */
+@media (max-width: 900px) {
+  .game-quick-commands button {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+  .ide-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.game-file-actions .game-power-button:disabled,
+.mp-files-head .ide-icon-btn:disabled {
+  opacity: .45;
+  filter: grayscale(.6);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.gp-visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}

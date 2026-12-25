@@ -33,6 +33,8 @@ import { emailCustomerBilingual } from './notifications';
  */
 
 export const PUBLISH_CONFIG_KEY = 'publish_config_v1';
+/** "8,4 GB" thay vì "8.4GB" trong thông điệp quota (polish 4). */
+const fmtGb = (gb: number) => `${gb.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} GB`;
 /** Quyền staff quản lý gói dịch vụ (khớp sectionPermissionMap goi-dich-vu). */
 export const PUBLISH_PERMISSION_BIT = 0;
 
@@ -308,10 +310,10 @@ export function publishBlockReason(ramGb: number | null, config = getPublishConf
   if (ramGb === null) return 'Không đọc được RAM của gói — kiểm tra lại thông số trước khi xuất bản.';
   const maxRam = getPricingConfig().monthlyMaxRamGb;
   if (ramGb >= config.nodeRamGb) {
-    return `Preset ${ramGb}GB chiếm toàn bộ node ${config.nodeRamGb}GB: không xuất bản gói tháng — chỉ bán theo buổi/pay-by-play có kiểm soát slot, hoặc chờ node lớn hơn.`;
+    return `Preset ${fmtGb(ramGb)} chiếm toàn bộ node ${fmtGb(config.nodeRamGb)}: không xuất bản gói tháng — chỉ bán theo buổi/pay-by-play có kiểm soát slot, hoặc chờ node lớn hơn.`;
   }
   if (ramGb > maxRam) {
-    return `RAM ${ramGb}GB vượt trần gói tháng ${maxRam}GB trên node ${config.nodeRamGb}GB: không xuất bản tháng, chỉ buổi/pay-by-play.`;
+    return `RAM ${fmtGb(ramGb)} vượt trần gói tháng ${fmtGb(maxRam)} trên node ${fmtGb(config.nodeRamGb)}: không xuất bản tháng, chỉ buổi/pay-by-play.`;
   }
   return null;
 }
@@ -529,8 +531,8 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
         }
         if (ramGb !== null && ramGb > quota.remainingRamGb) {
           quotaReasons.push(
-            `${row.name} (${ramGb}GB) lớn hơn quota tháng còn lại ${quota.remainingRamGb}GB ` +
-            `(đã dùng ${quota.usedRamGb}/${quota.quotaRamGb}GB = ${config.quotaPercent}% RAM bán được ${quota.sellableRamGb}GB).`,
+            `${row.name} (${fmtGb(ramGb)}) lớn hơn quota tháng còn lại ${fmtGb(quota.remainingRamGb)} ` +
+            `(đã dùng ${fmtGb(quota.usedRamGb)} / ${fmtGb(quota.quotaRamGb)}, quota ${config.quotaPercent}% của ${fmtGb(quota.sellableRamGb)} RAM bán được).`,
           );
         }
       }
@@ -546,8 +548,8 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
     }
     if (quota.full && plans.some((p) => p.line === 'game')) {
       quotaReasons.unshift(
-        `Quota tháng đã đầy: đã bán ${quota.soldRamGb}GB + giữ chỗ ${quota.reservedRamGb}GB ` +
-        `= ${quota.usedRamGb}/${quota.quotaRamGb}GB (${config.quotaPercent}% RAM bán được). ` +
+        `Quota tháng đã đầy: đã bán ${fmtGb(quota.soldRamGb)} + giữ chỗ ${fmtGb(quota.reservedRamGb)} ` +
+        `= ${fmtGb(quota.usedRamGb)} / ${fmtGb(quota.quotaRamGb)} (quota ${config.quotaPercent}% RAM bán được). ` +
         'Xuất bản thêm gói tháng lúc này chỉ tạo waitlist và nguy cơ bán lỗ.',
       );
     }
@@ -581,8 +583,8 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
         (quotaReasons.length ? ` · OVERRIDE quota: ${overrideReason}` : ''));
     }
     recordAdminAudit(actorId, 'Xuất bản hàng loạt', 'catalog', `${plans.length} gói`,
-      `Quota trước khi xuất bản: dùng ${quota.usedRamGb}/${quota.quotaRamGb}GB ` +
-      `(${quota.usedPercentOfQuota}% quota, node ${config.nodeRamGb}GB, bán được ${quota.sellableRamGb}GB)` +
+      `Quota trước khi xuất bản: dùng ${fmtGb(quota.usedRamGb)} / ${fmtGb(quota.quotaRamGb)} ` +
+      `(node ${fmtGb(config.nodeRamGb)}, bán được ${fmtGb(quota.sellableRamGb)})` +
       (quotaReasons.length ? ` · OVERRIDE: ${overrideReason} · ${quotaReasons.join(' ')}` : ''));
     // L5: overrideUsed chỉ true khi thật sự có guardrail bị vượt.
     return { ids: plans.map((p) => p.id), overrideUsed: quotaReasons.length > 0 };

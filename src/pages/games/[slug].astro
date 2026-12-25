@@ -60,24 +60,27 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
     <div>
       <div class="game-panel">
         <h2>{t.presetsTitle}</h2>
-        <table class="game-table">
+        <table class="game-table game-preset-table">
           <thead><tr><th>{t.colPlan}</th><th>CPU</th><th>RAM</th><th>Disk</th><th>{t.colPrice}</th><th></th></tr></thead>
           <tbody>
             {game.egg.mica.resourcePresets.map((preset) => {
               const product = productForPreset(preset.name);
-              const open = product && isCatalogProductOrderable(product) && (product.monthly_price ?? 0) > 0;
+              // Chỉ hiện CTA khi gói đã xuất bản thật: gói nháp (enabled=0)
+              // không có trong catalog đặt hàng, link sang /order/ sẽ bị
+              // thay bằng gói khác âm thầm (UX audit M4).
+              const open = product && product.enabled === 1 && isCatalogProductOrderable(product) && (product.monthly_price ?? 0) > 0;
               return (
                 <tr>
-                  <td><strong>{t.presetNames[preset.name as keyof typeof t.presetNames] || preset.name}</strong></td>
-                  <td class="num">{fmtCpu(preset.cpu)}</td>
-                  <td class="num">{fmtGb(preset.ramMb)}</td>
-                  <td class="num">{fmtGb(preset.diskMb)} NVMe</td>
-                  <td>{open
+                  <td class="game-preset-name"><strong>{t.presetNames[preset.name as keyof typeof t.presetNames] || preset.name}</strong></td>
+                  <td class="num" data-label="CPU">{fmtCpu(preset.cpu)}</td>
+                  <td class="num" data-label="RAM">{fmtGb(preset.ramMb)}</td>
+                  <td class="num" data-label="Disk">{fmtGb(preset.diskMb)} NVMe</td>
+                  <td class="game-preset-price" data-label={t.colPrice}>{open
                     ? <strong>{fmt(t.priceMonthly, { price: fmtVnd(product.monthly_price ?? 0) })}</strong>
                     : suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id)
                       ? <strong>{fmt(t.priceDraft, { price: fmtVnd(suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id) ?? 0) })}</strong>
                       : fmt(t.priceSessionOnly, { price: fmtVnd(sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)), hourly: fmtVnd(payByPlayHourlyVnd(preset.ramMb / 1024, pricingCfg)) })}</td>
-                  <td>{open
+                  <td class="game-preset-action">{open
                     ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
                     : <span class="game-price-note">{t.priceReview}</span>}</td>
                 </tr>
@@ -90,14 +93,14 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
 
       <div class="game-panel">
         <h2>{t.portsTitle}</h2>
-        <table class="game-table">
+        <table class="game-table game-port-table">
           <thead><tr><th>{t.colPort}</th><th>{t.colProtocol}</th><th>{t.colDefault}</th></tr></thead>
           <tbody>
             {game.egg.mica.ports.map((port) => (
               <tr>
-                <td><strong>{port.name}</strong>{port.primary && <> <span class="game-badge open">{t.portPrimary}</span></>}</td>
-                <td class="num">{port.protocol.toUpperCase()}</td>
-                <td>{(port.description ? (t.portDescriptions[port.description as keyof typeof t.portDescriptions] || port.description.replace(new RegExp(`^${t.portDefaultPrefix}`), '')) : '—')}</td>
+                <td class="game-preset-name"><strong>{port.name}</strong>{port.primary && <> <span class="game-badge open">{t.portPrimary}</span></>}</td>
+                <td class="num" data-label={t.colProtocol}>{port.protocol.toUpperCase()}</td>
+                <td data-label={t.colDefault}>{(port.description ? (t.portDescriptions[port.description as keyof typeof t.portDescriptions] || port.description.replace(new RegExp(`^${t.portDefaultPrefix}`), '')) : '—')}</td>
               </tr>
             ))}
           </tbody>
