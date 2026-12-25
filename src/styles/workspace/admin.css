@@ -523,6 +523,13 @@
     justify-content: center;
     padding-inline: 0;
   }
+  /* Panel sidebar thu gọn: ẩn card server, switcher và menu tài khoản —
+     chữ của chúng bị bóp/chồng trong cột 68px. */
+  .workspace-shell.is-collapsed .ws-panel-server-card,
+  .workspace-shell.is-collapsed .ws-panel-switcher,
+  .workspace-shell.is-collapsed .ws-foot-menu-wrap {
+    display: none;
+  }
   .workspace-shell.is-collapsed .ws-signout {
     width: 100%;
   }

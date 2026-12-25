@@ -52,7 +52,7 @@ html { scrollbar-gutter: stable; }
 .ws-panel-server-badge.is-warn { background: rgba(220, 173, 87, .18); color: #ecc676; }
 .ws-panel-server-badge.is-err { background: rgba(220, 99, 99, .18); color: #f3a8a8; }
 .ws-panel-server-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-.ws-sidebar.is-collapsed .ws-panel-server-card { display: none; }
+.workspace-shell.is-collapsed .ws-panel-server-card { display: none; }
 .ws-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; letter-spacing: .02em; }
 .ws-breadcrumb a { color: var(--muted); transition: color .15s ease; }
 .ws-breadcrumb a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }

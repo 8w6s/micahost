@@ -10,6 +10,7 @@ import {
   splitShares,
   SESSION_MAX_HOURS,
   SESSION_MAX_SPLIT,
+  SESSION_MIN_PRICE_VND,
 } from '../../server/session-rental';
 
 interface Props {
@@ -43,7 +44,10 @@ const memberLabel: Record<string, string> = {
   unpaid: 'Chưa trả', paid: 'Đã trả', refunded: 'Đã hoàn ví', left: 'Đã rời',
 };
 const hourOptions = [1, 2, 3, 4, 5, 6, 8, 10, 12];
-const inviteUrl = view ? `${Astro.url.origin}/customer/sessions/join/${view.session.invite_code}/` : '';
+// Link mời phải dùng origin công khai đã cấu hình (MICAHOST_ORIGIN), không
+// lộ origin dev/nội bộ mà host đang mở trang.
+const publicOrigin = (process.env.MICAHOST_ORIGIN || Astro.url.origin).replace(/\/+$/, '');
+const inviteUrl = view ? `${publicOrigin}/customer/sessions/join/${view.session.invite_code}/` : '';
 const progress = view && view.session.total_amount > 0
   ? Math.min(100, Math.round((view.paid_total / view.session.total_amount) * 100))
   : 0;
@@ -64,7 +68,7 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
       {products.length === 0 ? (
         <p class="client-alert">Chưa có gói game nào mở thuê theo buổi. Khi admin bật gói game trong cửa hàng, buổi chơi sẽ tạo được tại đây.</p>
       ) : (
-        <form class="sr-form" data-sr-create>
+        <form class="sr-form" data-sr-create data-sr-min-price={SESSION_MIN_PRICE_VND}>
           <label>Gói game
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
@@ -96,7 +100,7 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
           <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> Tạo buổi &amp; lấy link chia tiền</button>
-          <small class="sr-note" data-sr-small-share hidden>Phần mỗi người khá nhỏ — quét QR sẽ nạp tối thiểu 10.000 ₫ vào ví, hệ thống trừ đúng phần chia, phần dư ở lại ví dùng cho buổi sau.</small>
+          <small class="sr-note" data-sr-small-share hidden>Phần mỗi người dưới mức nạp QR tối thiểu — quét QR sẽ nạp tối thiểu 10.000 ₫ vào ví, hệ thống trừ đúng phần chia, phần dư ở lại ví dùng cho buổi sau.</small>
           <small class="sr-note">Tối đa {SESSION_MAX_HOURS} giờ/buổi. Nếu bạn chưa trả phần của mình trong 2 giờ, buổi hết hạn chờ và tiền bạn bè đã trả được hoàn về ví.</small>
         </form>
       )}
@@ -313,7 +317,13 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
       <div><dt>Giá buổi</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
       <div><dt>Phần của bạn</dt><dd>{vnd(preview.friend_share)}</dd></div>
       <div><dt>Đã có</dt><dd>{preview.member_count}/{preview.session.split_count} người · đã gom {vnd(preview.paid_total)}</dd></div>
-      <div><dt>Hạn gom tiền</dt><dd>{fmtTime(preview.session.collect_deadline_at)}</dd></div>
+      {preview.session.status === 'collecting' ? (
+        <div><dt>Hạn gom tiền</dt><dd>{fmtTime(preview.session.collect_deadline_at)}</dd></div>
+      ) : preview.session.status === 'active' ? (
+        <div><dt>Đang chơi đến</dt><dd>{fmtTime(preview.session.ends_at)}</dd></div>
+      ) : (
+        <div><dt>Trạng thái</dt><dd>{statusLabel[preview.session.status]}</dd></div>
+      )}
     </dl>
     <p class="sr-error" data-sr-error role="alert" hidden></p>
     {preview.already_member ? (
@@ -436,13 +446,14 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
     const update = () => {
       const monthly = Number(product.selectedOptions[0]?.dataset.monthly || 0);
       const h = Number(hours.value); const count = Number(split.value);
-      const total = Math.max(3000, Math.ceil((monthly * h) / 240 / 1000) * 1000);
+      const minPrice = Number(createForm.dataset.srMinPrice || 20000);
+      const total = Math.max(minPrice, Math.ceil((monthly * h) / 240 / 1000) * 1000);
       const friend = Math.floor(total / count);
       createForm.querySelector('[data-sr-total]')!.textContent = vnd(total);
       createForm.querySelector('[data-sr-host]')!.textContent = vnd(total - friend * (count - 1));
       createForm.querySelector('[data-sr-friend]')!.textContent = count > 1 ? vnd(friend) : '—';
       const note = createForm.querySelector<HTMLElement>('[data-sr-small-share]');
-      if (note) note.hidden = !(count > 1 && friend < 2000);
+      if (note) note.hidden = !(count > 1 && friend < 10000);
     };
     [product, hours, split].forEach((el) => el.addEventListener('change', update));
     update();
