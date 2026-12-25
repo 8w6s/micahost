@@ -652,7 +652,9 @@ export function listCatalogProducts(availableOnly = false) {
   seedCatalog();
   const rows = availableOnly
     ? database().query<CatalogRow, [string, string]>(
-        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0 ORDER BY kind, monthly_price ASC, name ASC"
+        // Generated custom-* products are checkout artifacts, not plans:
+        // keep them out of the storefront/upgrade catalog.
+        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0 ORDER BY kind, monthly_price ASC, name ASC"
       ).all(demoProductId, walletTopupProductId)
     : database().query<CatalogRow, [string, string]>(
         "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' ORDER BY kind, CASE WHEN monthly_price > 0 THEN 0 ELSE 1 END, monthly_price ASC, name ASC"
@@ -5569,6 +5571,98 @@ export function calculateCustomPlanMonthlyPrice(kind: CustomPlanKind, cpuInput: 
   return { cfg, cpu, ram, disk, monthlyPrice };
 }
 
+const CUSTOM_WEB_RUNTIME_IMAGES: Record<string, string> = {
+  'Node.js 22 LTS': 'node:22-alpine',
+  'Node.js 20 LTS': 'node:20-alpine',
+  'Python 3.12': 'python:3.12-alpine',
+  'Bun 1.x': 'oven/bun:1',
+  'Go 1.23': 'golang:1.23-alpine',
+};
+
+/**
+ * Provision config for a generated custom product. Custom checkout used
+ * to create the catalog product with no provision config, so game orders
+ * were always rejected by isCatalogProductOrderable and web/VPS orders
+ * stuck pending. Resolution order: admin-configured config on the custom
+ * product itself, then inherit from an existing enabled plan of the same
+ * panel type (the image/template the admin already configured), then
+ * env defaults, then a runtime image for web. Returns null when nothing
+ * can provision this kind yet.
+ */
+function resolveCustomProvisionConfig(
+  kind: CustomPlanKind,
+  panelType: 'web' | 'game' | 'vps',
+  productId: string,
+  selectedOsInput: string,
+): ProductProvisionConfig | null {
+  const db = database();
+  const own = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(productId);
+  if (own?.provision_config) {
+    try {
+      const parsed = sanitizeProvisionConfig(JSON.parse(own.provision_config));
+      if (parsed && (panelType === 'vps'
+        ? Boolean(parsed.templateVmid || parsed.dockerImage || parsed.image)
+        : Boolean(parsed.dockerImage || parsed.image))) {
+        return parsed;
+      }
+    } catch { /* fall through to template inheritance */ }
+  }
+
+  const templates = db.query<CatalogRow, [string]>(
+    `SELECT * FROM catalog_products
+     WHERE panel_type = ? AND is_template = 0 AND enabled = 1
+       AND id NOT LIKE 'custom-%' AND provision_config IS NOT NULL
+     ORDER BY monthly_price ASC, name ASC`,
+  ).all(panelType);
+  for (const row of templates) {
+    const cfg = product(row).provision_config;
+    if (!cfg) continue;
+    if (panelType === 'vps') {
+      if (cfg.templateVmid || cfg.dockerImage || cfg.image) {
+        const { ovhPlanCode, ovhSourcePrice, ovhCurrency, ovhMarkupOverride, ovhAutoSync, ovhLastSyncAt, ...rest } = cfg;
+        return rest;
+      }
+    } else if (cfg.dockerImage || cfg.image) {
+      const { ovhPlanCode, ovhSourcePrice, ovhCurrency, ovhMarkupOverride, ovhAutoSync, ovhLastSyncAt, ...rest } = cfg;
+      return rest;
+    }
+  }
+
+  const envImage = (kind === 'game'
+    ? process.env.MICAHOST_CUSTOM_GAME_IMAGE
+    : kind === 'hosting'
+      ? process.env.MICAHOST_CUSTOM_WEB_IMAGE
+      : process.env.MICAHOST_CUSTOM_VPS_IMAGE)?.trim();
+  if (envImage) {
+    return {
+      dockerImage: envImage,
+      ...(kind === 'game' && process.env.MICAHOST_CUSTOM_GAME_STARTUP?.trim()
+        ? { startup: process.env.MICAHOST_CUSTOM_GAME_STARTUP.trim() }
+        : {}),
+      ...(kind === 'game' ? { port: 25565 } : kind === 'hosting' ? { port: 80 } : {}),
+    };
+  }
+  if (kind === 'vps') {
+    const templateVmid = Math.trunc(Number(process.env.MICAHOST_CUSTOM_VPS_TEMPLATE_VMID));
+    if (Number.isSafeInteger(templateVmid) && templateVmid >= 100) {
+      return {
+        templateVmid,
+        ...(process.env.MICAHOST_CUSTOM_VPS_PVE_NODE?.trim()
+          ? { pveNode: process.env.MICAHOST_CUSTOM_VPS_PVE_NODE.trim() }
+          : {}),
+      };
+    }
+    return null;
+  }
+  if (kind === 'hosting') {
+    const runtime = selectedOsInput.trim();
+    return { dockerImage: CUSTOM_WEB_RUNTIME_IMAGES[runtime] ?? 'node:22-alpine', port: 80 };
+  }
+  return null;
+}
+
 export function createCustomOrder(
   accountId: number,
   kind: CustomPlanKind,
@@ -5590,6 +5684,24 @@ export function createCustomOrder(
   const kindLabel = kind === 'vps' ? 'Cloud VPS' : kind === 'game' ? 'Game Server' : 'Hosting';
   const panelType = kind === 'vps' ? 'vps' : kind === 'game' ? 'game' : 'web';
 
+  /* Validate everything createOrder would reject BEFORE mutating the
+     catalog, so a failed custom checkout leaves no catalog artifact. */
+  if (![1, 3, 6, 12].includes(months) || !listLocations().includes(location)) {
+    throw new Error('invalid order');
+  }
+  if (!isCheckoutAvailable() && !allowWalletCheckout) throw new Error('checkout unavailable');
+  const provisionConfig = resolveCustomProvisionConfig(kind, panelType, productId, selectedOsInput);
+  if (kind === 'game' && !provisionConfig) {
+    // No image/template configured anywhere: block the sale with a clear
+    // error instead of taking payment for a server that cannot provision.
+    throw new Error('game provisioning unavailable');
+  }
+
+  const db = database();
+  const priorProduct = db.query<CatalogRow & { updated_at: number }, [string]>(
+    'SELECT * FROM catalog_products WHERE id = ?',
+  ).get(productId) ?? null;
+
   saveCatalogProduct({
     id: productId,
     kind: kind === 'vps' ? 'vps' : 'hosting',
@@ -5602,12 +5714,42 @@ export function createCustomOrder(
     price: monthlyPrice,
     enabled: true,
     selectedLocations: listLocations(),
+    // VPS without a template stays orderable for manual pool fulfilment;
+    // undefined preserves any admin-set config on the custom product.
+    provisionConfig: provisionConfig ?? undefined,
   });
 
-  return createOrder(accountId, productId, location, months, idempotencyKey, sshPublicKeyInput, couponCodeInput, selectedOsInput, allowWalletCheckout);
+  try {
+    return createOrder(accountId, productId, location, months, idempotencyKey, sshPublicKeyInput, couponCodeInput, selectedOsInput, allowWalletCheckout);
+  } catch (error) {
+    /* Roll the catalog back: a failed order must not create/overwrite a
+       product (unless an order already references it). */
+    try {
+      const referenced = db.query<{ n: number }, [string]>(
+        'SELECT COUNT(*) AS n FROM orders WHERE product_id = ?',
+      ).get(productId)?.n ?? 0;
+      if (referenced === 0) {
+        if (!priorProduct) {
+          db.query('DELETE FROM catalog_products WHERE id = ?').run(productId);
+        } else {
+          db.query(`UPDATE catalog_products SET kind = ?, panel_type = ?, name = ?, cpu = ?, ram = ?, disk = ?,
+              use_case = ?, monthly_price = ?, locations = ?, ptero_databases = ?, ptero_allocations = ?,
+              ptero_backups = ?, enabled = ?, is_template = ?, provision_config = ?, location_stock = ?,
+              setup_fee = ?, is_preorder = ?, preorder_days = ?, updated_at = ?
+            WHERE id = ?`)
+            .run(
+              priorProduct.kind, priorProduct.panel_type, priorProduct.name, priorProduct.cpu,
+              priorProduct.ram, priorProduct.disk, priorProduct.use_case, priorProduct.monthly_price,
+              priorProduct.locations, priorProduct.ptero_databases, priorProduct.ptero_allocations,
+              priorProduct.ptero_backups, priorProduct.enabled, priorProduct.is_template,
+              priorProduct.provision_config ?? null, priorProduct.location_stock ?? null,
+              priorProduct.setup_fee ?? 0, priorProduct.is_preorder ?? 0,
+              priorProduct.preorder_days ?? 7, priorProduct.updated_at, productId,
+            );
+        }
+      }
+    } catch { /* rollback is best-effort; surface the original error */ }
+    throw error;
+  }
 }
-
-
-
-
 
