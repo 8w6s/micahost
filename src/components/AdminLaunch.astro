@@ -2,6 +2,7 @@
 import Icon from './Icon.astro';
 import type { LaunchCheck, LaunchGroup, LaunchReadiness, LaunchStatus } from '../../server/launch-readiness';
 import { resolveLang } from '../lib/i18n';
+import type { IconName } from '../lib/ui';
 
 interface Props { readiness: LaunchReadiness }
 const { readiness } = Astro.props;
@@ -15,19 +16,19 @@ const statusLabel: Record<LaunchStatus, string> = {
   off: lang === 'en' ? 'Off by choice' : 'Đang tắt (chủ đích)',
   manual: lang === 'en' ? 'Manual check' : 'Kiểm tra thủ công',
 };
-const statusIcon: Record<LaunchStatus, string> = {
-  ok: 'mica-check-circle',
-  warn: 'mica-warning',
-  block: 'mica-error',
-  off: 'mica-info',
-  manual: 'mica-clipboard-check',
+const statusIcon: Record<LaunchStatus, IconName> = {
+  ok: 'check',
+  warn: 'warning',
+  block: 'error',
+  off: 'info',
+  manual: 'audit',
 };
-const groups: Array<{ id: LaunchGroup; label: string; icon: string }> = [
-  { id: 'core', label: lang === 'en' ? 'Core & demo safety' : 'Lõi & an toàn demo', icon: 'mica-shield' },
-  { id: 'money', label: lang === 'en' ? 'Money' : 'Tiền & giá', icon: 'mica-wallet' },
-  { id: 'catalog', label: lang === 'en' ? 'Catalog & quota' : 'Catalog & quota', icon: 'mica-catalog' },
-  { id: 'infra', label: lang === 'en' ? 'Node & OVH' : 'Node & OVH', icon: 'mica-server' },
-  { id: 'ops', label: lang === 'en' ? 'Operations' : 'Vận hành', icon: 'mica-activity' },
+const groups: Array<{ id: LaunchGroup; label: string; icon: IconName }> = [
+  { id: 'core', label: lang === 'en' ? 'Core & demo safety' : 'Lõi & an toàn demo', icon: 'shield' },
+  { id: 'money', label: lang === 'en' ? 'Money' : 'Tiền & giá', icon: 'wallet' },
+  { id: 'catalog', label: lang === 'en' ? 'Catalog & quota' : 'Catalog & quota', icon: 'catalog' },
+  { id: 'infra', label: lang === 'en' ? 'Node & OVH' : 'Node & OVH', icon: 'server' },
+  { id: 'ops', label: lang === 'en' ? 'Operations' : 'Vận hành', icon: 'activity' },
 ];
 const { counts } = readiness;
 const total = readiness.checks.length;
@@ -52,7 +53,7 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
       <span class="lnc-badge warn" role="listitem"><Icon name="mica-warning" /> {counts.warn} {statusLabel.warn}</span>
       <span class="lnc-badge block" role="listitem"><Icon name="mica-error" /> {counts.block} {statusLabel.block}</span>
       <span class="lnc-badge off" role="listitem"><Icon name="mica-info" /> {counts.off} {statusLabel.off}</span>
-      <span class="lnc-badge manual" role="listitem"><Icon name="mica-clipboard-check" /> {counts.manual} {statusLabel.manual}</span>
+      <span class="lnc-badge manual" role="listitem"><Icon name="audit" /> {counts.manual} {statusLabel.manual}</span>
     </div>
     <div class="lnc-meter" role="progressbar" aria-valuenow={donePct} aria-valuemin="0" aria-valuemax="100" aria-label={lang === 'en' ? 'Launch readiness' : 'Mức sẵn sàng ra mắt'}>
       <span style={`width:${donePct}%`}></span>

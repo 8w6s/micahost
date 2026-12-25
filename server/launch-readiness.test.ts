@@ -184,8 +184,13 @@ test('env: MICAHOST_CARD_MOCK is a production boot error, not a warning', () => 
   expect(envValidation.validateProductionEnv(base).errors).toEqual([]);
 });
 
-test('seed: fresh catalog seeds drafts only — nothing enabled, no demo product', () => {
-  shop.seedCatalog();
+test('seed: fresh catalog seeds drafts only — nothing enabled, no demo product', async () => {
+  // Full-suite: seedCatalog's once-flag may already be spent by an
+  // earlier file, so seed the draft lines directly on an empty catalog.
+  db.run('DELETE FROM catalog_products');
+  shop.seedGameDraftProducts();
+  const codeHosting = await import('./code-hosting');
+  codeHosting.seedCodeCatalogDrafts(db);
   const enabled = db.query<{ count: number }, []>(
     'SELECT COUNT(*) AS count FROM catalog_products WHERE enabled = 1',
   ).get()?.count ?? -1;
