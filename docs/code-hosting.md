@@ -69,8 +69,10 @@ catalog; admin đặt địa điểm + bật là bán được qua order/provisi
   mạng, token, xử lý vi phạm.
 - `evaluateSustainedCpu`: CPU ≥90% trần liên tục ≥30 phút không có mẫu nghỉ
   → cờ nghi đào coin. `evaluateEgressUsage`: 80% cảnh báo, 100% bóp băng
-  thông + báo cáo. `evaluateCrashLoop`: backoff 5s nhân đôi, trần 5 phút;
-  5 crash/10 phút → giữ dừng + thông báo khách.
+  thông xuống 1 Mbps tới kỳ sau (khi shaping trên node đang bật) hoặc dừng
+  container (fallback) + báo cáo, không tự ban. `evaluateCrashLoop`:
+  backoff 5s nhân đôi, trần 5 phút; 5 crash/10 phút → giữ dừng + thông
+  báo khách.
 - `flagCodeAbuse` (`server/shop/abuse.ts`) biến các cờ trên thành abuse
   report (`mining`/`resource_abuse`) trong hàng đợi admin sẵn có kèm audit
   log; admin suspend/mở khóa qua `actOnAbuseReport`. Phát hiện không tự ban.
@@ -84,11 +86,40 @@ catalog; admin đặt địa điểm + bật là bán được qua order/provisi
   không đáng kể (`isCodeIdle`); cron ngủ giữa các lần chạy.
 - Session rental: không áp dụng cho dòng này.
 
-## Cần node/agent thật để thực thi (chưa có trong panel)
+## Egress shaping + đếm quota tháng
 
-- **Shaping egress** (tc/nft theo label `mica.egress-mbps`) và **đếm quota
-  tháng** theo container: panel mới có policy + hàm đánh giá + label; việc
-  bóp băng thông/đếm byte cần agent trên node đọc stats và áp tc.
+- **Agent** (`agent/agent.ts` mục egress): đếm byte TX/RX từ Docker stats
+  mỗi phút + lúc power/delete + khi panel đọc, cộng dồn vào
+  `.egress/<server>.json` trên node (sống qua recreate container, restart
+  agent, panel sập; xóa/reinstall không reset được meter). Kỳ tháng neo
+  theo ngày kích hoạt dịch vụ (1–28, giờ VN), sang kỳ mới tự reset +
+  khôi phục tốc độ. Panel kéo report qua `GET /v1/servers/:id/egress`,
+  đẩy throttle/restore qua `POST` cùng đường; sampler panel
+  (`server/code-abuse.ts`) merge số liệu agent, lưu mirror vào
+  `code_usage_state` và hiển thị usage/quota trong panel code +
+  `GET /api/code/[id]/usage` (chủ dịch vụ/admin đọc).
+- **Shaping** (cờ `MICA_AGENT_EGRESS_SHAPING=1`, mặc định **tắt**): egress
+  container vào host veth dạng ingress nên redirect sang IFB riêng từng
+  container rồi HTB + fq_codel (burst 100ms); thiếu tc/IFB thì fallback
+  nftables `limit rate over … drop` theo IP container trong forward chain.
+  Áp lúc tạo/start, gỡ lúc stop/delete, reconcile lúc agent boot + sweep
+  60s. Mọi lệnh là argv qua `execFile` (không shell), iface/IP/rate/pid
+  đều validate chặt. Thiếu cờ/quyền (`CAP_NET_ADMIN`)/tool → no-op có ghi
+  `shaping.reason` (`disabled`, `no-cap-net-admin`, `missing-tc`,
+  `nft-only`, `tc-failed:…`) và sampler phản ứng của panel (cảnh báo 80%,
+  dừng ở 100%/vượt tốc độ) vẫn là lớp thực thi fallback.
+- **Verify trên node OVH thật trước khi bật cờ**: (1) kernel có module
+  `ifb` + `sch_htb`/`sch_ingress`/`act_mirred` (hoặc nftables), agent chạy
+  root/CAP_NET_ADMIN, có `iproute2` + `util-linux` (nsenter); (2) tạo bot
+  test, kiểm tra `tc qdisc/class show dev mifb…`, đo tốc độ thật
+  (iperf/curl) khớp trần gói và mức bóp 1 Mbps; (3) restart container +
+  agent + reboot node → shaping tự áp lại, meter không reset; (4) lưu
+  lượng IPv6 (hiện chỉ shape eth0/IPv4 — bridge riêng từng server, kiểm
+  tra Docker có cấp IPv6 không) và traffic container↔host/gateway có bị
+  tính/bóp ngoài ý muốn không; (5) nhiều container cùng lúc không tranh
+  IFB/chain, xóa container dọn sạch qdisc/chain.
+
+## Cần node/agent thật để thực thi (chưa có trong panel)
 - **Lấy mẫu CPU định kỳ** cho `evaluateSustainedCpu` và **đếm crash** cho
   `evaluateCrashLoop`: cần scheduler/agent feed số liệu; hàm + đường abuse
   report đã sẵn.

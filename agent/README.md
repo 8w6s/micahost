@@ -41,6 +41,8 @@ nếu chưa có.
 | POST | `/v1/servers/:id/power` | `{action: start\|stop\|restart\|kill}` |
 | GET | `/v1/servers/:id/logs?tail=200` | Logs (đã gỡ khung multiplex, cap 256KB) |
 | GET | `/v1/servers/:id/stats` | CPU %, RAM, network, pids (rút gọn) |
+| GET | `/v1/servers/:id/egress` | Code/tool: byte egress kỳ hiện tại (neo theo ngày chu kỳ dịch vụ) + quota + trạng thái shaping |
+| POST | `/v1/servers/:id/egress` | `{mbps}` bóp egress / `{action:"restore"}` khôi phục trần gói; trả report, `shaping.applied=false` nếu shaping chưa bật/không khả dụng |
 | GET | `/v1/servers/:id/files?path=.` | Liệt kê thư mục trong server |
 | GET | `/v1/servers/:id/files/content?path=...` | Đọc file (cap 1MB) |
 | PUT | `/v1/servers/:id/files/content?path=...` | Ghi file raw body (cap 1MB, atomic; `&upload=1` cap 64MB + kiểm quota đĩa thư mục server) |
@@ -91,12 +93,13 @@ bun agent/agent.ts
 | `MICA_AGENT_DATA_DIR` | `/var/lib/mica-agent/servers` | Thư mục chứa server + `.meta/` |
 | `MICA_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker unix socket |
 | `MICA_AGENT_DISK_QUOTA` | tắt | `=1` bật StorageOpt quota disk |
+| `MICA_AGENT_EGRESS_SHAPING` | tắt | `=1` bật shaping egress code/tool (tc HTB qua IFB, fallback nft limit). Cần CAP_NET_ADMIN + iproute2 (`tc`/`ip`/`nsenter`) hoặc nftables; thiếu thì no-op có ghi lý do, panel vẫn giám sát quota theo phút. Chỉ bật sau khi verify trên node thật (xem `docs/code-hosting.md`) |
 | `MICA_DOCKER_HTTP` | tắt | Chỉ để test với mock Engine API |
 
 ## Test
 
 ```sh
-bun test agent/agent.test.ts        # unit: egg/spec/path/stats/logs
+bun test agent/                     # unit: egg/spec/path/stats/logs + egress (mock exec)
 bun agent/smoke-test.ts             # e2e với mock Docker (xem đầu file)
 ```
 

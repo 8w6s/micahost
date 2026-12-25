@@ -12,6 +12,7 @@ import GameFilePreviewRows from './ui/GameFilePreviewRows.astro';
 import TableSkeletonRows from './ui/TableSkeletonRows.astro';
 import { getInfraNetworkConfig } from '../../server/shop';
 import type { ShopService } from '../../server/shop';
+import type { CodeEgressUsage } from '../../server/code-abuse';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes as formatByteSize } from '../lib/ui';
 
@@ -27,9 +28,11 @@ interface Props {
   resources: unknown;
   serverInfo: unknown;
   connectionError: string;
+  /** Monthly egress usage vs quota (code/tool services only). */
+  codeUsage?: CodeEgressUsage | null;
 }
 
-const { service, services, accountEmail, accountRole, tab, preview, active, connected, resources, serverInfo, connectionError } = Astro.props;
+const { service, services, accountEmail, accountRole, tab, preview, active, connected, resources, serverInfo, connectionError, codeUsage = null } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const g = getMessages(lang).panel.game;
 const isAdmin = !preview && accountRole === 'admin';
@@ -106,6 +109,11 @@ const formattedExpiresDate = expiresTimestamp > 0
 const expiresLabel = expiresTimestamp > 0
   ? `${formattedExpiresDate} · ${lang === 'en' ? `${daysLeft}d left` : `còn ${daysLeft} ngày`}`
   : '—';
+const egressPercent = codeUsage ? Math.min(100, Math.max(0, codeUsage.percent)) : 0;
+const egressTone = !codeUsage ? 'ok' : codeUsage.verdict === 'exceeded' ? 'danger' : codeUsage.verdict === 'warn' ? 'warn' : 'ok';
+const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', {
+  day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh',
+}).format(ts);
 ---
 
 <PanelWorkspaceFrame
@@ -322,6 +330,45 @@ const expiresLabel = expiresTimestamp > 0
             </div>
           </article>
         </section>
+
+
+        {codeUsage && (
+          <section class="game-panel-card gp-sleep-card gp-egress-card" data-egress-card aria-label={g.egressTitle}>
+            <div class="gp-sleep-head">
+              <div class="gp-sleep-title">
+                <span class="zy-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
+                <div>
+                  <h2>{g.egressTitle}</h2>
+                  <p>{g.egressDesc}</p>
+                </div>
+              </div>
+              <span class="gp-sleep-pill gp-egress-pill" data-tone={egressTone}>
+                <span class="gp-sleep-dot" aria-hidden="true"></span>
+                {codeUsage.percent}% · {formatBytes(codeUsage.txBytesPeriod)} / {codeUsage.quotaGb} GB
+              </span>
+            </div>
+            <div class="gp-egress-bar" role="progressbar" aria-label={g.egressAria} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(egressPercent)}>
+              <span class="gp-egress-fill" data-tone={egressTone} style={`width:${egressPercent}%`}></span>
+            </div>
+            <div class="gp-sleep-grid">
+              <div class="gp-sleep-stat"><span>{g.egressUsed}</span><strong>{formatBytes(codeUsage.txBytesPeriod)} ({codeUsage.usedGb} GB)</strong></div>
+              <div class="gp-sleep-stat"><span>{g.egressQuota}</span><strong>{codeUsage.quotaGb} GB · {codeUsage.tierName}</strong></div>
+              <div class="gp-sleep-stat"><span>{g.egressRate}</span><strong>{codeUsage.throttledMbps ? `${codeUsage.throttledMbps} Mbps / ${codeUsage.egressMbps} Mbps` : `${codeUsage.egressMbps} Mbps`}</strong></div>
+              <div class="gp-sleep-stat"><span>{g.egressPeriod}</span><strong>{formatEgressDate(codeUsage.periodStart)} – {formatEgressDate(codeUsage.periodEnd)}</strong></div>
+              <div class="gp-sleep-stat"><span>{g.egressReset}</span><strong>{formatEgressDate(codeUsage.periodEnd)}</strong></div>
+              <div class="gp-sleep-stat"><span>{g.egressRx}</span><strong>{formatBytes(codeUsage.rxBytesPeriod)}</strong></div>
+            </div>
+            {codeUsage.verdict === 'warn' && <p class="gp-sleep-note">{g.egressWarn}</p>}
+            {codeUsage.verdict === 'exceeded' && (
+              <p class="gp-sleep-note gp-egress-note-danger">
+                {codeUsage.throttledMbps
+                  ? g.egressThrottled.replace('{mbps}', String(codeUsage.throttledMbps))
+                  : g.egressExceededStop}
+              </p>
+            )}
+            <p class="gp-egress-shaping">{codeUsage.shaping.applied ? g.egressShapingOn : g.egressShapingOff}</p>
+          </section>
+        )}
 
         <section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
           <div class="gp-sleep-head">

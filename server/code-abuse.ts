@@ -1,13 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { database } from './accounts';
 import {
+  assertCodeServiceAccess,
   codeTier,
+  egressCycleAnchorDayFor,
   evaluateCrashLoop,
   evaluateEgressUsage,
   evaluateSustainedCpu,
   isCodeIdle,
 } from './code-hosting';
-import { inspectContainerCore, runContainerCorePower } from './mica-agent';
+import {
+  getAgentEgress,
+  inspectContainerCore,
+  runContainerCorePower,
+  setAgentEgressThrottle,
+  type AgentEgressReport,
+} from './mica-agent';
 import type { InfraNode } from './shop';
 
 /**
@@ -15,12 +23,15 @@ import type { InfraNode } from './shop';
  *
  * Every minute the scheduler samples each active code container (agent or
  * direct Docker) and:
- *  - accumulates egress TX bytes per calendar month (Asia/Ho_Chi_Minh),
- *    warning at >=80% of tier quota and stopping the container at >=100%
- *    (reactive throttle: it stays stopped until an admin resolves the
- *    abuse report / next period — there is no tc/nft shaping on nodes yet,
- *    so stopping is the enforceable bound, and it caps overage to at most
- *    one sampling interval of traffic);
+ *  - accumulates egress TX bytes per monthly period anchored to the
+ *    service cycle day (Asia/Ho_Chi_Minh), warning at >=80% of tier
+ *    quota; at >=100% it throttles to 1 Mbps on the node when agent
+ *    egress shaping (tc HTB/IFB or nft, flag-gated) reports applied,
+ *    otherwise stops the container (reactive fallback, caps overage to
+ *    at most one sampling interval). Agent-side accounting is merged
+ *    in when the node reports it, so panel outages lose no bytes.
+ *    Throttle auto-restores when a new period starts. No auto-ban:
+ *    every action files an abuse report + customer-visible event;
  *  - flags sustained egress rate above the tier cap (2 consecutive
  *    breaching intervals => stop + report), bounding a flooder to ~2 min;
  *  - feeds CPU samples (as % of tier cap) to the mining evaluator over a
@@ -43,12 +54,23 @@ export interface CodeUsageSample {
 export interface CodeAbuseDeps {
   inspect?: (node: InfraNode, containerId: string) => Promise<CodeUsageSample>;
   stop?: (node: InfraNode, containerId: string) => Promise<void>;
+  /** Agent egress report/throttle transport. Defaults to the real agent
+   *  API only when no deps are injected at all, so unit tests that mock
+   *  inspect/stop never touch the network. */
+  egressReport?: (node: InfraNode, containerId: string) => Promise<AgentEgressReport | null>;
+  egressThrottle?: (
+    node: InfraNode,
+    containerId: string,
+    action: { mbps: number } | { action: 'restore' },
+  ) => Promise<AgentEgressReport | null>;
 }
 
 export interface CodeAbuseSummary {
   sampled: number;
   egressWarned: number;
   egressStopped: number;
+  egressThrottled: number;
+  egressRestored: number;
   rateStopped: number;
   miningFlagged: number;
   crashHeld: number;
@@ -77,17 +99,72 @@ export function ensureCodeAbuseSchema(db = database()) {
     cpu_pct_of_cap REAL NOT NULL
   )`);
   db.run('CREATE INDEX IF NOT EXISTS code_cpu_samples_idx ON code_cpu_samples(service_id, at)');
+  // Egress shaping/accounting columns (agent report mirror for the UI).
+  const cols = db.query<{ name: string }, []>('PRAGMA table_info(code_usage_state)')
+    .all().map((r) => r.name);
+  const add = (name: string, ddl: string) => {
+    if (!cols.includes(name)) db.run(`ALTER TABLE code_usage_state ADD COLUMN ${name} ${ddl}`);
+  };
+  add('rx_bytes_period', 'INTEGER NOT NULL DEFAULT 0');
+  add('period_start', 'INTEGER');
+  add('period_end', 'INTEGER');
+  add('anchor_day', 'INTEGER');
+  add('quota_gb', 'INTEGER');
+  add('egress_mbps', 'INTEGER');
+  add('throttled_mbps', 'INTEGER');
+  add('shaping_applied', 'INTEGER NOT NULL DEFAULT 0');
+  add('shaping_method', 'TEXT');
+  add('shaping_reason', 'TEXT');
+  add('accounting_source', "TEXT NOT NULL DEFAULT 'sampler'");
 }
 
-/** Calendar month in Vietnam time, e.g. "2026-12". */
-export function egressPeriodKey(now: number): string {
+/** Monthly egress period anchored to the service cycle day, in Vietnam
+ *  time. Identical to agent/agent.ts egressPeriodFor — keep in sync.
+ *  Key is the period start date, e.g. "2026-12-15". */
+export function egressPeriodFor(now: number, anchorDay: number): { key: string; start: number; end: number } {
+  const anchor = Math.min(28, Math.max(1, Math.floor(anchorDay) || 1));
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit',
+    timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
   }).formatToParts(new Date(now));
-  const year = parts.find((p) => p.type === 'year')?.value ?? '1970';
-  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
-  return `${year}-${month}`;
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  let year = get('year');
+  let month = get('month');
+  if (get('day') < anchor) {
+    month -= 1;
+    if (month < 1) { month = 12; year -= 1; }
+  }
+  const start = Date.UTC(year, month - 1, anchor) - 7 * 3_600_000;
+  const endMonth = month === 12 ? 1 : month + 1;
+  const endYear = month === 12 ? year + 1 : year;
+  const end = Date.UTC(endYear, endMonth - 1, anchor) - 7 * 3_600_000;
+  const key = `${year}-${String(month).padStart(2, '0')}-${String(anchor).padStart(2, '0')}`;
+  return { key, start, end };
 }
+
+/** @deprecated calendar-month key; periods are cycle-anchored now. */
+export function egressPeriodKey(now: number): string {
+  return egressPeriodFor(now, 1).key.slice(0, 7);
+}
+
+export type EgressPolicyAction = 'ok' | 'warn' | 'throttle' | 'stop' | 'restore';
+
+/** Quota policy transitions. At >=100%: throttle to the 1 Mbps floor
+ *  when node shaping is really applied, else stop (reactive fallback).
+ *  A throttled service back under quota (new period) restores. */
+export function decideEgressPolicy(input: {
+  verdict: 'ok' | 'warn' | 'exceeded';
+  shapingApplied: boolean;
+  throttledMbps: number | null;
+}): EgressPolicyAction {
+  if (input.verdict === 'exceeded') {
+    if (input.throttledMbps !== null && input.shapingApplied) return 'throttle';
+    return input.shapingApplied ? 'throttle' : 'stop';
+  }
+  if (input.throttledMbps !== null) return 'restore';
+  return input.verdict === 'warn' ? 'warn' : 'ok';
+}
+
+export const EGRESS_THROTTLE_FLOOR_MBPS = 1;
 
 function flagReport(
   db: ReturnType<typeof database>,
@@ -99,6 +176,7 @@ function flagReport(
     severity: 'low' | 'medium' | 'high';
     summary: string;
     actioned: boolean;
+    actionTaken?: string;
     now: number;
   },
 ): boolean {
@@ -115,7 +193,7 @@ function flagReport(
       randomUUID(), input.serviceId, input.accountId, input.category, input.severity,
       `${marker} ${input.summary}`.slice(0, 1000),
       input.actioned ? 'actioned' : 'pending',
-      input.actioned ? 'Tự động dừng container (hệ thống giám sát code/tool)' : '',
+      input.actioned ? (input.actionTaken ?? 'Tự động dừng container (hệ thống giám sát code/tool)') : '',
       input.now, input.now,
     );
   try {
@@ -133,6 +211,8 @@ interface CodeServiceRow {
   docker_container_id: string;
   infra_node_id: string;
   provision_config: string | null;
+  created_at: number;
+  activated_at: number | null;
 }
 
 export async function runCodeAbuseSweep(
@@ -142,11 +222,12 @@ export async function runCodeAbuseSweep(
   const db = database();
   ensureCodeAbuseSchema(db);
   const summary: CodeAbuseSummary = {
-    sampled: 0, egressWarned: 0, egressStopped: 0, rateStopped: 0,
-    miningFlagged: 0, crashHeld: 0, idle: 0, errors: 0,
+    sampled: 0, egressWarned: 0, egressStopped: 0, egressThrottled: 0,
+    egressRestored: 0, rateStopped: 0, miningFlagged: 0, crashHeld: 0,
+    idle: 0, errors: 0,
   };
   const services = db.query<CodeServiceRow, []>(`
-    SELECT s.id, s.account_id, s.docker_container_id, s.infra_node_id, cp.provision_config
+    SELECT s.id, s.account_id, s.docker_container_id, s.infra_node_id, cp.provision_config, s.created_at, s.activated_at
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
@@ -155,7 +236,21 @@ export async function runCodeAbuseSweep(
   `).all();
   const inspect = deps.inspect ?? inspectContainerCore;
   const stop = deps.stop ?? ((node: InfraNode, id: string) => runContainerCorePower(node, id, 'stop'));
-  const periodKey = egressPeriodKey(now);
+  const useAgentEgress = deps.egressReport !== undefined || deps.egressThrottle !== undefined
+    || (deps.inspect === undefined && deps.stop === undefined);
+  const egressReport = deps.egressReport
+    ?? (useAgentEgress
+      ? async (node: InfraNode, id: string) => node.driver === 'mica-agent'
+        ? getAgentEgress(node, id).catch(() => null)
+        : null
+      : async () => null);
+  const egressThrottle = deps.egressThrottle
+    ?? (useAgentEgress
+      ? async (node: InfraNode, id: string, action: { mbps: number } | { action: 'restore' }) =>
+        node.driver === 'mica-agent'
+          ? setAgentEgressThrottle(node, id, action).catch(() => null)
+          : null
+      : async () => null);
 
   for (const svc of services) {
     try {
@@ -170,15 +265,22 @@ export async function runCodeAbuseSweep(
       const sample = await inspect(node, svc.docker_container_id);
       summary.sampled++;
 
+      const anchorDay = egressCycleAnchorDayFor(svc.activated_at ?? svc.created_at);
+      const period = egressPeriodFor(now, anchorDay);
+      const periodKey = period.key;
+
       const prev = db.query<{
-        period_key: string; tx_bytes_period: number;
+        period_key: string; tx_bytes_period: number; rx_bytes_period: number;
         last_tx_counter: number | null; last_rx_counter: number | null;
         last_sample_at: number | null; last_restart_count: number | null;
         crash_timestamps: string; rate_breaches: number;
+        throttled_mbps: number | null; shaping_applied: number;
+        shaping_method: string | null; shaping_reason: string | null;
       }, [string]>('SELECT * FROM code_usage_state WHERE service_id = ?').get(svc.id);
 
       const samePeriod = prev?.period_key === periodKey;
       let txPeriod = samePeriod ? prev.tx_bytes_period : 0;
+      let rxPeriod = samePeriod ? (prev.rx_bytes_period ?? 0) : 0;
       let txDelta = 0;
       let rxDelta = 0;
       if (prev && prev.last_tx_counter !== null) {
@@ -188,10 +290,40 @@ export async function runCodeAbuseSweep(
           : sample.netTxBytes;
         rxDelta = prev.last_rx_counter !== null && sample.netRxBytes >= prev.last_rx_counter
           ? sample.netRxBytes - prev.last_rx_counter
-          : 0;
+          : sample.netRxBytes;
         txPeriod += txDelta;
+        rxPeriod += rxDelta;
       }
       const intervalMs = prev?.last_sample_at ? now - prev.last_sample_at : 0;
+
+      /* Agent-side accounting/shaping report (mica-agent nodes). The node
+       * accumulates even while the panel is down, so its total wins when
+       * it is ahead for the same period; the sampler total wins otherwise
+       * (e.g. agent state reset). Shaping status mirrors into the DB for
+       * the customer usage UI + audit. */
+      let agentReport: AgentEgressReport | null = null;
+      try {
+        agentReport = await egressReport(node, svc.docker_container_id);
+      } catch { agentReport = null; }
+      let accountingSource: 'agent' | 'sampler' = 'sampler';
+      if (agentReport && agentReport.periodKey === periodKey) {
+        if (agentReport.txBytesPeriod > txPeriod) {
+          txPeriod = agentReport.txBytesPeriod;
+          accountingSource = 'agent';
+        }
+        if (agentReport.rxBytesPeriod > rxPeriod) rxPeriod = agentReport.rxBytesPeriod;
+      }
+      let shapingApplied = agentReport?.shaping.applied ?? (prev?.shaping_applied === 1);
+      let shapingMethod = agentReport?.shaping.method ?? prev?.shaping_method ?? null;
+      let shapingReason = agentReport?.shaping.reason ?? prev?.shaping_reason ?? null;
+      let throttledMbps: number | null = samePeriod
+        ? (agentReport?.throttledMbps ?? prev?.throttled_mbps ?? null)
+        : (agentReport?.throttledMbps ?? null);
+      if (!samePeriod && prev?.throttled_mbps !== null && prev?.throttled_mbps !== undefined
+        && agentReport?.throttledMbps === null) {
+        // Agent already rolled the period and cleared its throttle.
+        throttledMbps = null;
+      }
 
       if (isCodeIdle({
         lastEventAt: txDelta + rxDelta > 0 ? now : (prev?.last_sample_at ?? null),
@@ -235,13 +367,70 @@ export async function runCodeAbuseSweep(
       const rateBreach = rateBytesPerSec > rateCapBytesPerSec * 1.25;
       let rateBreaches = rateBreach ? (prev?.rate_breaches ?? 0) + 1 : 0;
 
+      const policy = decideEgressPolicy({
+        verdict: egress.verdict, shapingApplied, throttledMbps,
+      });
+
+      /* Restore after period rollover (throttle was for the old period). */
+      if (policy === 'restore' && sample.state === 'running') {
+        const restored = await egressThrottle(node, svc.docker_container_id, { action: 'restore' })
+          .catch(() => null);
+        if (restored) {
+          shapingApplied = restored.shaping.applied;
+          shapingMethod = restored.shaping.method;
+          shapingReason = restored.shaping.reason;
+        }
+        throttledMbps = null;
+        summary.egressRestored++;
+        flagReport(db, {
+          serviceId: svc.id, accountId: svc.account_id, kind: 'egress-restored',
+          category: 'resource_abuse', severity: 'low',
+          summary: `Kỳ egress mới đã bắt đầu (gói ${tier.name}) — hệ thống đã khôi phục tốc độ egress ${tier.egressMbps} Mbps.`,
+          actioned: true,
+          actionTaken: 'Khôi phục tốc độ egress đầu kỳ mới (hệ thống giám sát code/tool)',
+          now,
+        });
+      }
+
       let mustStop: { kind: string; summary: string; counter: 'egressStopped' | 'rateStopped' | 'crashHeld' } | null = null;
-      if (egress.verdict === 'exceeded') {
+      let throttledNow = false;
+      if (policy === 'throttle' && sample.state === 'running'
+        && throttledMbps !== EGRESS_THROTTLE_FLOOR_MBPS) {
+        // Quota exceeded but node shaping works: cap to the floor instead
+        // of stopping the bot. If the push reports not-applied (flag
+        // turned off, tools vanished), fall through to the stop below.
+        const pushed = await egressThrottle(node, svc.docker_container_id, { mbps: EGRESS_THROTTLE_FLOOR_MBPS })
+          .catch(() => null);
+        if (pushed?.shaping.applied) {
+          throttledNow = true;
+          throttledMbps = EGRESS_THROTTLE_FLOOR_MBPS;
+          shapingApplied = true;
+          shapingMethod = pushed.shaping.method;
+          shapingReason = pushed.shaping.reason;
+          summary.egressThrottled++;
+          flagReport(db, {
+            serviceId: svc.id, accountId: svc.account_id, kind: 'egress-throttled',
+            category: 'resource_abuse', severity: 'medium',
+            summary: `Đã dùng ${egress.usedGb}/${egress.quotaGb} GB egress kỳ này (gói ${tier.name}) — hệ thống đã bóp tốc độ egress xuống ${EGRESS_THROTTLE_FLOOR_MBPS} Mbps tới kỳ sau thay vì dừng container; nâng gói hoặc chờ kỳ mới để khôi phục ${tier.egressMbps} Mbps.`,
+            actioned: true,
+            actionTaken: `Bóp egress xuống ${EGRESS_THROTTLE_FLOOR_MBPS} Mbps tới kỳ sau (hệ thống giám sát code/tool)`,
+            now,
+          });
+        } else if (pushed) {
+          shapingApplied = false;
+          shapingMethod = pushed.shaping.method;
+          shapingReason = pushed.shaping.reason;
+        }
+      }
+      if (egress.verdict === 'exceeded' && !throttledNow
+        && !(policy === 'throttle' && throttledMbps === EGRESS_THROTTLE_FLOOR_MBPS && shapingApplied)) {
         mustStop = {
           kind: 'egress-exceeded', counter: 'egressStopped',
-          summary: `Đã dùng ${egress.usedGb}/${egress.quotaGb} GB egress tháng này (gói ${tier.name}) — hệ thống đã dừng container để bảo vệ node; liên hệ hỗ trợ hoặc chờ kỳ sau.`,
+          summary: `Đã dùng ${egress.usedGb}/${egress.quotaGb} GB egress kỳ này (gói ${tier.name}) — hệ thống đã dừng container để bảo vệ node; liên hệ hỗ trợ hoặc chờ kỳ sau.`,
         };
       } else if (rateBreaches >= 2) {
+        // Sustained rate above cap despite shaping (or without it): the
+        // reactive stop stays as the bound against a flooder.
         mustStop = {
           kind: 'egress-rate', counter: 'rateStopped',
           summary: `Egress vượt trần tốc độ gói ${tier.name} (${tier.egressMbps} Mbps) liên tục — hệ thống đã dừng container; kiểm tra code có vòng lặp gửi dữ liệu không.`,
@@ -267,7 +456,7 @@ export async function runCodeAbuseSweep(
         if (flagReport(db, {
           serviceId: svc.id, accountId: svc.account_id, kind: 'egress-warn',
           category: 'resource_abuse', severity: 'low',
-          summary: `Đã dùng ${egress.percent}% quota egress tháng (${egress.usedGb}/${egress.quotaGb} GB, gói ${tier.name}). Vượt 100% hệ thống sẽ dừng container tới kỳ sau.`,
+          summary: `Đã dùng ${egress.percent}% quota egress kỳ này (${egress.usedGb}/${egress.quotaGb} GB, gói ${tier.name}). Vượt 100% hệ thống sẽ bóp tốc độ egress xuống ${EGRESS_THROTTLE_FLOOR_MBPS} Mbps (hoặc dừng container nếu node chưa bật shaping) tới kỳ sau.`,
           actioned: false, now,
         })) summary.egressWarned++;
       }
@@ -280,22 +469,38 @@ export async function runCodeAbuseSweep(
       }
 
       db.query(`INSERT INTO code_usage_state
-        (service_id, period_key, tx_bytes_period, last_tx_counter, last_rx_counter,
-         last_sample_at, last_restart_count, crash_timestamps, rate_breaches, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (service_id, period_key, tx_bytes_period, rx_bytes_period, last_tx_counter, last_rx_counter,
+         last_sample_at, last_restart_count, crash_timestamps, rate_breaches, updated_at,
+         period_start, period_end, anchor_day, quota_gb, egress_mbps, throttled_mbps,
+         shaping_applied, shaping_method, shaping_reason, accounting_source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(service_id) DO UPDATE SET
           period_key = excluded.period_key,
           tx_bytes_period = excluded.tx_bytes_period,
+          rx_bytes_period = excluded.rx_bytes_period,
           last_tx_counter = excluded.last_tx_counter,
           last_rx_counter = excluded.last_rx_counter,
           last_sample_at = excluded.last_sample_at,
           last_restart_count = excluded.last_restart_count,
           crash_timestamps = excluded.crash_timestamps,
           rate_breaches = excluded.rate_breaches,
-          updated_at = excluded.updated_at`)
+          updated_at = excluded.updated_at,
+          period_start = excluded.period_start,
+          period_end = excluded.period_end,
+          anchor_day = excluded.anchor_day,
+          quota_gb = excluded.quota_gb,
+          egress_mbps = excluded.egress_mbps,
+          throttled_mbps = excluded.throttled_mbps,
+          shaping_applied = excluded.shaping_applied,
+          shaping_method = excluded.shaping_method,
+          shaping_reason = excluded.shaping_reason,
+          accounting_source = excluded.accounting_source`)
         .run(
-          svc.id, periodKey, txPeriod, sample.netTxBytes, sample.netRxBytes,
+          svc.id, periodKey, txPeriod, rxPeriod, sample.netTxBytes, sample.netRxBytes,
           now, restartCount, JSON.stringify(crashes), rateBreaches, now,
+          period.start, period.end, anchorDay, tier.egressQuotaGbPerMonth,
+          tier.egressMbps, throttledMbps, shapingApplied ? 1 : 0,
+          shapingMethod, shapingReason, accountingSource,
         );
     } catch (error) {
       summary.errors++;
@@ -304,6 +509,94 @@ export async function runCodeAbuseSweep(
   }
   return summary;
 }
+
+export interface CodeEgressUsage {
+  serviceId: string;
+  tierId: string;
+  tierName: string;
+  egressMbps: number;
+  quotaGb: number;
+  quotaBytes: number;
+  txBytesPeriod: number;
+  rxBytesPeriod: number;
+  usedGb: number;
+  percent: number;
+  verdict: 'ok' | 'warn' | 'exceeded';
+  periodKey: string;
+  periodStart: number;
+  periodEnd: number;
+  anchorDay: number;
+  throttledMbps: number | null;
+  shaping: { applied: boolean; method: string | null; reason: string | null };
+  accountingSource: string;
+  updatedAt: number | null;
+}
+
+/** Customer-facing egress usage for the code panel + usage API.
+ *  Ownership enforced exactly like the env API (owner, or staff/admin
+ *  read bit passed in as isAdmin). Reads the sampler/agent mirror row;
+ *  a service with no samples yet reports a zeroed current period. */
+export function getCodeEgressUsage(
+  serviceId: string,
+  accountId: number,
+  isAdmin = false,
+  now = Date.now(),
+): CodeEgressUsage {
+  assertCodeServiceAccess(serviceId, accountId, isAdmin);
+  const db = database();
+  ensureCodeAbuseSchema(db);
+  const svc = db.query<{
+    provision_config: string | null; created_at: number; activated_at: number | null;
+  }, [string]>(`
+    SELECT cp.provision_config, s.created_at, s.activated_at
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE s.id = ?
+  `).get(serviceId);
+  let tierId: string | undefined;
+  try {
+    tierId = (JSON.parse(svc?.provision_config ?? '{}') as { codeTier?: string }).codeTier;
+  } catch { /* standard tier fallback */ }
+  const tier = codeTier(tierId);
+  const anchorDay = egressCycleAnchorDayFor(svc?.activated_at ?? svc?.created_at ?? now);
+  const period = egressPeriodFor(now, anchorDay);
+  const row = db.query<{
+    period_key: string; tx_bytes_period: number; rx_bytes_period: number;
+    throttled_mbps: number | null; shaping_applied: number;
+    shaping_method: string | null; shaping_reason: string | null;
+    accounting_source: string; updated_at: number;
+  }, [string]>('SELECT * FROM code_usage_state WHERE service_id = ?').get(serviceId);
+  const current = row?.period_key === period.key ? row : null;
+  const txBytesPeriod = current?.tx_bytes_period ?? 0;
+  const evaluated = evaluateEgressUsage({ txBytesThisPeriod: txBytesPeriod, tier });
+  return {
+    serviceId,
+    tierId: tier.id,
+    tierName: tier.name,
+    egressMbps: tier.egressMbps,
+    quotaGb: tier.egressQuotaGbPerMonth,
+    quotaBytes: tier.egressQuotaGbPerMonth * 1024 ** 3,
+    txBytesPeriod,
+    rxBytesPeriod: current?.rx_bytes_period ?? 0,
+    usedGb: evaluated.usedGb,
+    percent: evaluated.percent,
+    verdict: evaluated.verdict,
+    periodKey: period.key,
+    periodStart: period.start,
+    periodEnd: period.end,
+    anchorDay,
+    throttledMbps: current?.throttled_mbps ?? null,
+    shaping: {
+      applied: current?.shaping_applied === 1,
+      method: current?.shaping_method ?? null,
+      reason: current?.shaping_reason ?? null,
+    },
+    accountingSource: current?.accounting_source ?? 'sampler',
+    updatedAt: current?.updated_at ?? null,
+  };
+}
+
 
 let codeAbuseScheduler: ReturnType<typeof setInterval> | undefined;
 
@@ -315,8 +608,8 @@ export function startCodeAbuseScheduler() {
     running = true;
     try {
       const s = await runCodeAbuseSweep();
-      if (s.egressStopped || s.rateStopped || s.crashHeld || s.miningFlagged || s.egressWarned) {
-        console.info(`code-abuse: sampled=${s.sampled} warn=${s.egressWarned} egressStop=${s.egressStopped} rateStop=${s.rateStopped} crashHold=${s.crashHeld} mining=${s.miningFlagged}`);
+      if (s.egressStopped || s.egressThrottled || s.egressRestored || s.rateStopped || s.crashHeld || s.miningFlagged || s.egressWarned) {
+        console.info(`code-abuse: sampled=${s.sampled} warn=${s.egressWarned} egressStop=${s.egressStopped} throttled=${s.egressThrottled} restored=${s.egressRestored} rateStop=${s.rateStopped} crashHold=${s.crashHeld} mining=${s.miningFlagged}`);
       }
     } catch (error) {
       console.error('code-abuse: scheduler run failed', error);

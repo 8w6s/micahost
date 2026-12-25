@@ -353,6 +353,60 @@ export async function getAgentServerStats(
   return agentJson<AgentServerStats>(node, serverPath(containerId, '/stats'), {}, 15_000);
 }
 
+export interface AgentEgressShaping {
+  applied: boolean;
+  method: string | null;
+  rateMbps: number | null;
+  reason: string;
+  veth: string | null;
+  ifb: string | null;
+  updatedAt: number;
+}
+
+/** Agent-side monthly egress accounting + shaping status
+ *  (agent/agent.ts egress section). txBytesPeriod is accumulated on the
+ *  node, so it survives panel outages and container recreates. */
+export interface AgentEgressReport {
+  name: string;
+  mbps: number;
+  quotaGb: number;
+  cycleAnchorDay: number;
+  periodKey: string;
+  periodStart: number;
+  periodEnd: number;
+  txBytesPeriod: number;
+  rxBytesPeriod: number;
+  quotaBytes: number;
+  percent: number;
+  verdict: 'ok' | 'warn' | 'exceeded';
+  throttledMbps: number | null;
+  shaping: AgentEgressShaping;
+  lastSampleAt: number | null;
+  updatedAt: number;
+}
+
+export async function getAgentEgress(
+  node: InfraNode,
+  containerId: string,
+): Promise<AgentEgressReport> {
+  return agentJson<AgentEgressReport>(node, serverPath(containerId, '/egress'), {}, 15_000);
+}
+
+/** Push quota policy to the node: throttle to `mbps` or restore the tier
+ *  rate. The report's shaping.applied tells the panel whether the cap is
+ *  really enforced (false = shaping off/unavailable, fall back to the
+ *  reactive sampler's stop). */
+export async function setAgentEgressThrottle(
+  node: InfraNode,
+  containerId: string,
+  action: { mbps: number } | { action: 'restore' },
+): Promise<AgentEgressReport> {
+  return agentJson<AgentEgressReport>(node, serverPath(containerId, '/egress'), {
+    method: 'POST',
+    body: JSON.stringify(action),
+  }, 20_000);
+}
+
 export async function runAgentPower(
   node: InfraNode,
   containerId: string,

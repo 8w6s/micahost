@@ -89,6 +89,7 @@ import {
   codeEnvForProvision,
   codeTier,
   eggAllowsInbound,
+  egressCycleAnchorDayFor,
   isBlockedCodeEnvKey,
   seedCodeCatalogDrafts,
   toAgentContainerLimits,
@@ -4046,8 +4047,10 @@ export async function autoProvisionService(
     ssh_public_key: string | null;
     provision_config: string | null;
     is_demo: number;
+    created_at: number;
+    activated_at: number | null;
   }, [string]>(`
-    SELECT s.id, s.order_id, s.account_id, s.product_name, s.kind, s.panel_type, s.location, s.cpu, s.ram, s.disk, s.status,
+    SELECT s.id, s.order_id, s.account_id, s.product_name, s.kind, s.panel_type, s.location, s.cpu, s.ram, s.disk, s.status, s.created_at, s.activated_at,
            a.email, o.ssh_public_key, cp.provision_config,
            (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo
     FROM services s
@@ -4233,7 +4236,7 @@ export async function autoProvisionService(
       const tier = codeTier(cfg.codeTier);
       const limits = buildCodeContainerLimits(egg, tier, cfg.port);
       codeHardening = limits;
-      codeAgentLimits = toAgentContainerLimits(limits, tier);
+      codeAgentLimits = toAgentContainerLimits(limits, tier, egressCycleAnchorDayFor(row.activated_at ?? row.created_at));
       exposedPort = limits.publishPort ?? undefined;
       const storedEnv = codeEnvForProvision(row.id);
       for (const [key, value] of Object.entries(storedEnv)) {
