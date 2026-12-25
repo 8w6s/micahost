@@ -127,7 +127,7 @@
     "health": {
       "type": "console",
       "donePatterns": [
-        "Done ("
+        "Done \\("
       ],
       "timeoutSeconds": 900
     },

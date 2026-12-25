@@ -620,6 +620,9 @@ export const customerVi = {
     cancelConfirmTitle: 'Hủy đơn hàng',
     cancelConfirmLabel: 'Hủy đơn',
     cancelOrderBtn: 'Hủy đơn hàng',
+    withdrawPaymentTitle: 'Rút mã giao dịch đang chờ đối soát',
+    withdrawPaymentSub: 'Nếu bạn nhập nhầm mã giao dịch, hãy rút lại để thanh toán bằng cách khác hoặc hủy đơn. Mã đã rút sẽ không được đối soát nữa.',
+    withdrawPaymentBtn: 'Rút mã giao dịch',
   },
   orders: {
     listTitle: 'Đơn hàng của tôi',

@@ -620,6 +620,9 @@ export const customerEn = {
     cancelConfirmTitle: 'Cancel Order',
     cancelConfirmLabel: 'Cancel order',
     cancelOrderBtn: 'Cancel Order',
+    withdrawPaymentTitle: 'Withdraw pending payment reference',
+    withdrawPaymentSub: 'If you submitted the wrong reference, withdraw it to pay another way or cancel the order. A withdrawn reference will not be reviewed.',
+    withdrawPaymentBtn: 'Withdraw reference',
   },
   orders: {
     listTitle: 'My Orders',

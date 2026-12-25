@@ -1,7 +1,7 @@
 ---
 import Workspace from '../../components/Workspace.astro';
 import { changePassword, createSupportTicket, dashboard, getSupportTicket, listAccountSessions, listLoginHistory, listSupportReplies, listSupportTickets, replyToSupportTicket, revokeOtherAccountSessions, revokeSingleAccountSession, updateAccountSelfProfile, type LoginHistoryRow } from '../../../server/accounts';
-import { addServiceDomain, cancelUnpaidOrder, createCustomOrder, createManualRenewalInvoice, createOrder, createPaymentQr, isCatalogProductOrderable, createPlanUpgradeInvoice, createWalletTopupInvoice, deleteCustomerSshKey, deleteServiceDomain, getCustomerInvoice, getCustomerSpendingSeries, getPaymentSettings, listAccountWalletTransactions, listCatalogProducts, listCustomerInvoices, listCustomerOrders, listCustomerRecentActivity, listCustomerServiceEvents, listCustomerServices, listCustomerSshKeys, listEligibleUpgradePlans, listInvoicePaymentAttempts, listServiceDomains, payInvoiceWithBalance, paymentMemo, requestVpsOsReinstall, saveCustomerSshKey, setServiceAutoRenewal, submitGatewayPaymentReference, submitPaymentReference, updateServiceDisplayName, type CustomPlanKind } from '../../../server/shop';
+import { addServiceDomain, cancelUnpaidOrder, createCustomOrder, createManualRenewalInvoice, createOrder, createPaymentQr, isCatalogProductOrderable, createPlanUpgradeInvoice, createWalletTopupInvoice, deleteCustomerSshKey, deleteServiceDomain, getCustomerInvoice, getCustomerSpendingSeries, getPaymentSettings, listAccountWalletTransactions, listCatalogProducts, listCustomerInvoices, listCustomerOrders, listCustomerRecentActivity, listCustomerServiceEvents, listCustomerServices, listCustomerSshKeys, listEligibleUpgradePlans, listInvoicePaymentAttempts, listServiceDomains, payInvoiceWithBalance, paymentMemo, requestVpsOsReinstall, saveCustomerSshKey, setServiceAutoRenewal, submitGatewayPaymentReference, submitPaymentReference, updateServiceDisplayName, verifyServiceDomain, withdrawPaymentReference, type CustomPlanKind } from '../../../server/shop';
 import { CRYPTO_COINS, SUPPORTED_FIATS, buildCryptoQuote, computePaypalQuote, createSepayBankQr, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, sepayPaymentCode, type FiatCode } from '../../../server/payments';
 import { isCryptoDirectPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../../server/payment-readiness';
 import { currentSessionToken } from '../../lib/session';
@@ -57,9 +57,13 @@ if (section === 'ten-mien' && Astro.request.method === 'POST') {
       });
       return Astro.redirect('/customer/domains/?saved=domain-deleted', 303);
     }
+    if (intent === 'verify-domain') {
+      await verifyServiceDomain({ id: String(form.get('id') ?? ''), accountId: account.id });
+      return Astro.redirect('/customer/domains/?saved=domain-verified', 303);
+    }
   } catch (error) {
-    const msg = error instanceof Error ? error.message : (isEn ? 'Could not save domain.' : 'Không thể lưu tên miền.');
-    return Astro.redirect(`/customer/domains/?error=${encodeURIComponent(msg)}`, 303);
+    console.error('domain action failed:', error instanceof Error ? error.message : error);
+    return Astro.redirect('/customer/domains/?error=domain', 303);
   }
 }
 const detailId = detailMatch ? Number(detailMatch[1]) : 0;
@@ -115,6 +119,10 @@ if (serviceMatch && Astro.request.method === 'POST') {
       });
       return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&saved=domain-deleted`, 303);
     }
+    if (intent === 'verify-domain') {
+      await verifyServiceDomain({ id: String(form.get('id') ?? ''), accountId: account.id });
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&saved=domain-verified`, 303);
+    }
     setServiceAutoRenewal(serviceMatch[1], account.id, String(form.get('auto_renew')) === '1');
     const targetReturnTab = String(form.get('return_tab') ?? '').trim();
     const renewQs = targetReturnTab && ['overview', 'domains', 'billing', 'settings', 'activity'].includes(targetReturnTab)
@@ -124,16 +132,16 @@ if (serviceMatch && Astro.request.method === 'POST') {
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (intent === 'display-name') {
-      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=settings&error=display-name&detail=${encodeURIComponent(message || (isEn ? 'Invalid display name.' : 'Tên hiển thị chưa hợp lệ.'))}`, 303);
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=settings&error=display-name`, 303);
     }
-    if (intent === 'add-domain' || intent === 'delete-domain') {
-      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&error=domain&detail=${encodeURIComponent(message || (isEn ? 'Could not update domain.' : 'Không thể cập nhật tên miền.'))}`, 303);
+    if (intent === 'add-domain' || intent === 'delete-domain' || intent === 'verify-domain') {
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&error=domain`, 303);
     }
     if (intent === 'reinstall-os') {
-      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=reinstall&detail=${encodeURIComponent(message || (isEn ? 'Could not reinstall OS.' : 'Không thể cài lại hệ điều hành.'))}`, 303);
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=reinstall`, 303);
     }
     if (intent === 'upgrade-plan') {
-      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=upgrade&detail=${encodeURIComponent(message || (isEn ? 'Could not create upgrade invoice.' : 'Không thể tạo hóa đơn nâng cấp.'))}`, 303);
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=upgrade`, 303);
     }
     const reason = message === 'payment pending' ? 'renewal-payment-pending' : message === 'checkout unavailable' ? 'payment-unavailable' : 'renewal';
     return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=${reason}`, 303);
@@ -149,8 +157,8 @@ if (section === 'vi-tien' && Astro.request.method === 'POST') {
       void emailCustomer(account.id, `Đã tạo hóa đơn nạp Ví ${topup.number}`, `Hóa đơn nạp ${new Intl.NumberFormat('vi-VN').format(topup.amount)} ₫ vào Ví Micahost đã được tạo.`, `/customer/invoices/${topup.invoiceId}/`);
       return Astro.redirect(`/customer/invoices/${topup.invoiceId}/`, 303);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : (isEn ? 'Invalid top-up amount.' : 'Số tiền nạp chưa hợp lệ.');
-      return Astro.redirect(`/customer/wallet/?error=${encodeURIComponent(msg)}`, 303);
+      console.error('topup failed:', error instanceof Error ? error.message : error);
+      return Astro.redirect('/customer/wallet/?error=topup', 303);
     }
   }
 }
@@ -279,6 +287,10 @@ if (invoice && Astro.request.method === 'POST') {
     if (intent === 'cancel') {
       cancelUnpaidOrder(invoice.id, account.id);
       return Astro.redirect(`/customer/invoices/${invoice.id}/?cancelled=1`, 303);
+    }
+    if (intent === 'withdraw-payment') {
+      withdrawPaymentReference(invoice.id, account.id);
+      return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=withdrawn`, 303);
     }
     if (intent === 'pay-balance') {
       const walletPayment = payInvoiceWithBalance(invoice.id, account.id);

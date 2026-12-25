@@ -96,22 +96,24 @@ export function importPterodactylEgg(raw: unknown): MicaEgg {
   const installation = record(scripts.installation);
   const images = record(egg.docker_images);
   const dockerImages: Record<string, string> = {};
-  for (const [label, image] of Object.entries(images)) {
-    if (typeof image === 'string' && image) dockerImages[label] = image;
+  for (const [label, image] of Object.entries(images).slice(0, 16)) {
+    if (typeof image === 'string' && image && image.length <= 256) dockerImages[label.slice(0, 64)] = image;
   }
   if (!Object.keys(dockerImages).length && typeof egg.docker_image === 'string') {
     dockerImages.Default = egg.docker_image;
   }
-  const variables: MicaEggVariable[] = (Array.isArray(egg.variables) ? egg.variables : []).map((item) => {
+  const scalar = (v: unknown) => typeof v === 'string' ? v
+    : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
+  const variables: MicaEggVariable[] = (Array.isArray(egg.variables) ? egg.variables.slice(0, 64) : []).map((item) => {
     const v = record(item);
     return {
-      name: str(v.name),
-      description: str(v.description),
+      name: str(v.name).slice(0, 128),
+      description: str(v.description).slice(0, 1024),
       envVariable: str(v.env_variable),
-      defaultValue: str(v.default_value),
+      defaultValue: scalar(v.default_value).slice(0, 4096),
       userViewable: bool(v.user_viewable, true),
       userEditable: bool(v.user_editable, true),
-      rules: str(v.rules, 'nullable|string'),
+      rules: str(v.rules, 'nullable|string').slice(0, 512),
     };
   }).filter((v) => v.envVariable);
   const done = startupCfg.done;
@@ -133,7 +135,7 @@ export function importPterodactylEgg(raw: unknown): MicaEgg {
     installEntrypoint: str(installation.entrypoint, 'ash'),
     variables,
     fileDenylist: Array.isArray(egg.file_denylist)
-      ? egg.file_denylist.filter((f): f is string => typeof f === 'string') : [],
+      ? egg.file_denylist.filter((f): f is string => typeof f === 'string' && f.length <= 256).slice(0, 64) : [],
     mica: defaultMicaExtensions(micaRaw as Partial<MicaEgg['mica']>),
   };
 }
@@ -180,19 +182,179 @@ export function exportPterodactylEgg(egg: MicaEgg): Record<string, unknown> {
   };
 }
 
+const EGG_LIMITS = {
+  name: 128,
+  author: 256,
+  description: 4096,
+  startup: 4096,
+  stopCommand: 500,
+  installScript: 256 * 1024,
+  images: 16,
+  image: 256,
+  variables: 64,
+  configFiles: 32,
+  denylist: 64,
+  ports: 16,
+  tags: 32,
+  templates: 32,
+  templateBytes: 256 * 1024,
+  colorRules: 32,
+  donePatterns: 16,
+} as const;
+
+function isSafeRegex(pattern: string): boolean {
+  if (pattern.length > 256) return false;
+  /* Reject classic catastrophic-backtracking shapes: nested quantifiers. */
+  if (/\([^)]*[+*][^)]*\)[+*{]/.test(pattern)) return false;
+  try {
+    /* Eggs may carry a leading (?i) inline flag (valid in PTDL/other
+       engines); JS RegExp takes it as a flag instead. */
+    new RegExp(pattern.replace(/^\(\?i\)/, ''), pattern.startsWith('(?i)') ? 'i' : undefined);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Strict, crash-safe validation: malformed shapes (non-array ports,
+ *  missing mica sections, oversized fields) produce errors, never throw. */
 export function validateMicaEgg(egg: MicaEgg): string[] {
   const errors: string[] = [];
+  if (!egg || typeof egg !== 'object') return ['egg must be an object'];
   if (egg.schema !== 'mica-egg/1') errors.push('schema must be mica-egg/1');
-  if (!egg.name.trim()) errors.push('name is required');
-  if (!Object.keys(egg.dockerImages).length) errors.push('at least one docker image is required');
-  if (!egg.startup.trim()) errors.push('startup command is required');
-  const seen = new Set<string>();
-  for (const v of egg.variables) {
-    if (!/^[A-Z][A-Z0-9_]*$/.test(v.envVariable)) errors.push(`variable ${v.envVariable}: env name must be UPPER_SNAKE`);
-    if (seen.has(v.envVariable)) errors.push(`variable ${v.envVariable}: duplicated`);
-    seen.add(v.envVariable);
+  if (typeof egg.name !== 'string' || !egg.name.trim()) errors.push('name is required');
+  else if (egg.name.length > EGG_LIMITS.name) errors.push(`name exceeds ${EGG_LIMITS.name} characters`);
+  if (typeof egg.author === 'string' && egg.author.length > EGG_LIMITS.author) errors.push('author too long');
+  if (typeof egg.description === 'string' && egg.description.length > EGG_LIMITS.description) {
+    errors.push('description too long');
   }
-  if (!egg.mica.ports.some((p) => p.primary)) errors.push('one primary port is required');
-  if (!/^#[0-9a-f]{6}$/i.test(egg.mica.color)) errors.push('mica.color must be #rrggbb');
+  const images = egg.dockerImages && typeof egg.dockerImages === 'object' && !Array.isArray(egg.dockerImages)
+    ? Object.entries(egg.dockerImages)
+    : [];
+  if (!images.length) errors.push('at least one docker image is required');
+  if (images.length > EGG_LIMITS.images) errors.push(`at most ${EGG_LIMITS.images} docker images`);
+  for (const [label, image] of images) {
+    if (typeof image !== 'string' || !image || image.length > EGG_LIMITS.image || /[\s\0]/.test(image)) {
+      errors.push(`docker image ${label}: invalid image name`);
+    }
+  }
+  if (typeof egg.startup !== 'string' || !egg.startup.trim()) errors.push('startup command is required');
+  else if (egg.startup.length > EGG_LIMITS.startup) errors.push('startup command too long');
+  if (typeof egg.stopCommand === 'string'
+    && (egg.stopCommand.length > EGG_LIMITS.stopCommand
+      || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(egg.stopCommand))) {
+    errors.push('stopCommand must be a single console line (max 500)');
+  }
+  if (typeof egg.installScript === 'string' && egg.installScript.length > EGG_LIMITS.installScript) {
+    errors.push('installScript too long (max 256KB)');
+  }
+  if (typeof egg.installContainer === 'string' && egg.installContainer
+    && (egg.installContainer.length > EGG_LIMITS.image || /[\s\0]/.test(egg.installContainer))) {
+    errors.push('installContainer is invalid');
+  }
+  if (typeof egg.installEntrypoint === 'string' && egg.installEntrypoint
+    && !/^[a-zA-Z0-9_./-]{1,64}$/.test(egg.installEntrypoint)) {
+    errors.push('installEntrypoint is invalid');
+  }
+  const configFiles = egg.configFiles && typeof egg.configFiles === 'object' && !Array.isArray(egg.configFiles)
+    ? Object.keys(egg.configFiles)
+    : null;
+  if (configFiles === null) errors.push('configFiles must be an object');
+  else if (configFiles.length > EGG_LIMITS.configFiles) errors.push(`at most ${EGG_LIMITS.configFiles} config files`);
+  const denylist = Array.isArray(egg.fileDenylist) ? egg.fileDenylist : null;
+  if (denylist === null) errors.push('fileDenylist must be an array');
+  else if (denylist.length > EGG_LIMITS.denylist) errors.push(`at most ${EGG_LIMITS.denylist} denylist entries`);
+
+  const variables = Array.isArray(egg.variables) ? egg.variables : null;
+  if (variables === null) {
+    errors.push('variables must be an array');
+  } else {
+    if (variables.length > EGG_LIMITS.variables) errors.push(`at most ${EGG_LIMITS.variables} variables`);
+    const seen = new Set<string>();
+    for (const v of variables) {
+      const envName = v && typeof v === 'object' ? v.envVariable : '';
+      if (typeof envName !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(envName)) {
+        errors.push(`variable ${String(envName)}: env name must be UPPER_SNAKE`);
+        continue;
+      }
+      if (seen.has(envName)) errors.push(`variable ${envName}: duplicated`);
+      seen.add(envName);
+      if (typeof v.defaultValue === 'string' && v.defaultValue.length > 4096) {
+        errors.push(`variable ${envName}: default value too long`);
+      }
+      if (typeof v.rules === 'string' && v.rules.length > 512) {
+        errors.push(`variable ${envName}: rules too long`);
+      }
+    }
+  }
+
+  const mica = egg.mica && typeof egg.mica === 'object' ? egg.mica : null;
+  if (!mica) {
+    errors.push('mica extensions are required');
+    return errors;
+  }
+  const ports = Array.isArray(mica.ports) ? mica.ports : null;
+  if (ports === null) {
+    errors.push('mica.ports must be an array');
+  } else {
+    if (ports.length > EGG_LIMITS.ports) errors.push(`at most ${EGG_LIMITS.ports} ports`);
+    if (!ports.some((port) => port && typeof port === 'object' && port.primary)) {
+      errors.push('one primary port is required');
+    }
+    for (const port of ports) {
+      if (!port || typeof port !== 'object'
+        || !['tcp', 'udp', 'both'].includes(port.protocol)
+        || typeof port.name !== 'string' || !port.name || port.name.length > 64) {
+        errors.push('mica.ports entries need a name and protocol tcp|udp|both');
+        break;
+      }
+    }
+  }
+  if (typeof mica.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(mica.color)) {
+    errors.push('mica.color must be #rrggbb');
+  }
+  if (!['minecraft', 'game', 'bot', 'web', 'voice', 'other'].includes(mica.category)) {
+    errors.push('mica.category is invalid');
+  }
+  const tags = Array.isArray(mica.tags) ? mica.tags : null;
+  if (tags === null || tags.length > EGG_LIMITS.tags
+    || tags.some((tag) => typeof tag !== 'string' || tag.length > 64)) {
+    errors.push(`mica.tags must be at most ${EGG_LIMITS.tags} short strings`);
+  }
+  const presets = Array.isArray(mica.resourcePresets) ? mica.resourcePresets : null;
+  if (presets === null || presets.length > 16
+    || presets.some((preset) => !preset || typeof preset !== 'object'
+      || !(preset.cpu > 0 && preset.cpu <= 6400)
+      || !(preset.ramMb >= 64 && preset.ramMb <= 1024 * 1024)
+      || !(preset.diskMb >= 0 && preset.diskMb <= 10 * 1024 * 1024))) {
+    errors.push('mica.resourcePresets entries are out of range');
+  }
+  const donePatterns = Array.isArray(mica.health?.donePatterns) ? mica.health.donePatterns : null;
+  if (donePatterns === null || donePatterns.length > EGG_LIMITS.donePatterns
+    || donePatterns.some((pattern) => typeof pattern !== 'string' || !isSafeRegex(pattern))) {
+    errors.push('mica.health.donePatterns must be safe regexes');
+  }
+  const timeout = mica.health?.timeoutSeconds;
+  if (typeof timeout !== 'number' || !(timeout >= 1 && timeout <= 3600)) {
+    errors.push('mica.health.timeoutSeconds must be 1..3600');
+  }
+  const colorRules = Array.isArray(mica.console?.colorRules) ? mica.console.colorRules : null;
+  if (colorRules === null || colorRules.length > EGG_LIMITS.colorRules
+    || colorRules.some((rule) => !rule || typeof rule.pattern !== 'string' || !isSafeRegex(rule.pattern))) {
+    errors.push('mica.console.colorRules must be safe regexes');
+  }
+  const templates = mica.files?.templates && typeof mica.files.templates === 'object'
+    && !Array.isArray(mica.files.templates)
+    ? Object.entries(mica.files.templates)
+    : null;
+  if (templates === null || templates.length > EGG_LIMITS.templates
+    || templates.some(([, content]) => typeof content !== 'string' || content.length > EGG_LIMITS.templateBytes)) {
+    errors.push(`mica.files.templates must be at most ${EGG_LIMITS.templates} files of 256KB`);
+  }
+  const backupPaths = Array.isArray(mica.files?.backupPaths) ? mica.files.backupPaths : null;
+  if (backupPaths === null || backupPaths.length > 64
+    || backupPaths.some((path) => typeof path !== 'string' || path.length > 256 || path.startsWith('/') || path.split('/').includes('..'))) {
+    errors.push('mica.files.backupPaths must be relative paths inside the server directory');
+  }
   return errors;
 }

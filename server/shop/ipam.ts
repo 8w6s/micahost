@@ -198,6 +198,18 @@ export function updateIpPoolEntry(
   const requestedStatus = input.status ?? (existing.status === 'assigned' ? 'available' : existing.status);
 
   const run = db.transaction(() => {
+    if (existing.status === 'assigned' && existing.service_id) {
+      /* An IP still attached to a live service must not be freed in the
+         pool while the service keeps using it — that makes it
+         reassignable to another service (duplicate IP). The service's
+         IP must be changed/terminated first, which clears both sides. */
+      const svc = db.query<{ status: string; ip_address: string | null }, [string]>(
+        'SELECT status, ip_address FROM services WHERE id = ?',
+      ).get(existing.service_id);
+      if (svc && svc.status !== 'terminated' && svc.ip_address === existing.ip_address) {
+        throw new Error('IP đang được máy chủ sử dụng. Hãy đổi IP của máy chủ hoặc chấm dứt dịch vụ trước khi thu hồi IP về kho.');
+      }
+    }
     if (existing.status === 'assigned' && requestedStatus !== 'available') {
       throw new Error('Hãy thu hồi IP về Trống trước khi chuyển sang Giữ chỗ.');
     }
@@ -245,8 +257,18 @@ export function syncServiceIpAssignment(
 
   const version = isIP(cleanIp);
   if (version === 0) return;
-  const existing = db.query<{ id: string }, [string]>('SELECT id FROM ip_pool WHERE ip_address = ?').get(cleanIp);
+  const existing = db.query<{ id: string; status: string; service_id: string | null }, [string]>(
+    'SELECT id, status, service_id FROM ip_pool WHERE ip_address = ?',
+  ).get(cleanIp);
   if (existing) {
+    if (existing.service_id && existing.service_id !== serviceId) {
+      const owner = db.query<{ status: string }, [string]>(
+        'SELECT status FROM services WHERE id = ?',
+      ).get(existing.service_id);
+      if (owner && owner.status !== 'terminated') {
+        throw new Error(`Địa chỉ IP ${cleanIp} đang được gán cho máy chủ khác.`);
+      }
+    }
     db.query("UPDATE ip_pool SET status = 'assigned', service_id = ?, updated_at = ? WHERE id = ?")
       .run(serviceId, now, existing.id);
     return;
@@ -277,20 +299,23 @@ export function pickAvailableIpFromPool(
   }
   const node = (opts.node ?? '').trim();
   const loc = (opts.location ?? '').trim();
-  return db.query<IpPoolRow, [string, string, string, string, string, string]>(`
+  /* Location/node are hard filters, not ordering preferences: an IP from
+     another location/node usually does not route on this host. Pool rows
+     with blank location/node are wildcards the admin left unscoped. */
+  return db.query<IpPoolRow, [string, string, string, string, string, string, string, string]>(`
     SELECT * FROM ip_pool
     WHERE status = 'available'
+      AND (? = '' OR location = '' OR location = ?)
+      AND (? = '' OR node = '' OR node = ?)
     ORDER BY
-      CASE
-        WHEN (? <> '' AND node = ? AND ? <> '' AND location = ?) THEN 0
-        WHEN (? <> '' AND location = ?) THEN 1
-        WHEN location = '' THEN 2
-        ELSE 3
-      END,
+      CASE WHEN location = ? AND node = ? THEN 0
+           WHEN location = ? THEN 1
+           WHEN node = ? THEN 2
+           ELSE 3 END,
       created_at ASC,
       ip_address ASC
     LIMIT 1
-  `).get(node, node, loc, loc, loc, loc) ?? null;
+  `).get(loc, loc, node, node, loc, node, loc, node) ?? null;
 }
 
 export function allocateIpFromPool(

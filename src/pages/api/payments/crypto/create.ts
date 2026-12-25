@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { canStartInvoicePayment, getCustomerInvoice, submitGatewayPaymentReference } from '../../../../../server/shop';
+import { canStartInvoicePayment, completeGatewayReservation, getCustomerInvoice, releaseGatewayReservation, reserveGatewayPayment } from '../../../../../server/shop';
 import { createNowPaymentsInvoice, SUPPORTED_FIATS, type FiatCode } from '../../../../../server/payments';
 
 export const prerender = false;
@@ -22,17 +22,30 @@ export const POST: APIRoute = async ({ request, locals, url, redirect }) => {
     return redirect(`/customer/invoices/${invoice.id}/`, 303);
   }
 
+  /* Reserve the local attempt first and reuse an existing provider
+     invoice on repeat clicks, so customers can never pay an orphaned
+     gateway invoice that never settles locally. Callback origin is the
+     configured public origin, not the request's (proxy) origin. */
+  let reservationReference = '';
   try {
-    const created = await createNowPaymentsInvoice(invoice, url.origin, fiat);
-    submitGatewayPaymentReference(invoice.id, account.id, `NOWPAY-${created.id}`, 'crypto', {
+    const reservation = reserveGatewayPayment(invoice.id, account.id, 'crypto');
+    reservationReference = reservation.reference;
+    if (reservation.existing) return redirect(reservation.existing.invoiceUrl, 303);
+    const origin = (process.env.MICAHOST_ORIGIN ?? '').trim().replace(/\/+$/, '') || url.origin;
+    const created = await createNowPaymentsInvoice(invoice, origin, fiat);
+    completeGatewayReservation(reservationReference, `NOWPAY-${created.id}`, {
       gateway: 'nowpayments',
       providerInvoiceId: created.id,
+      invoiceUrl: created.invoiceUrl,
       priceAmount: created.priceAmount,
       priceCurrency: created.priceCurrency,
       fiat,
     });
     return redirect(created.invoiceUrl, 303);
   } catch {
+    if (reservationReference) {
+      try { releaseGatewayReservation(reservationReference); } catch { /* best-effort */ }
+    }
     return redirect(`/customer/invoices/${invoice.id}/?error=crypto-gateway`, 303);
   }
 };

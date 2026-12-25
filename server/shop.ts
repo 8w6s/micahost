@@ -1034,6 +1034,79 @@ export function listAdminPaymentAttempts() {
     LEFT JOIN accounts reviewer ON reviewer.id = p.reviewed_by ORDER BY p.created_at, p.rowid`).all();
 }
 
+/* Abuse caps: unpaid orders reserve location stock and coupon uses, so an
+   account may only hold a bounded number of them (and create a bounded
+   number of orders per hour) before paying or cancelling. */
+export const MAX_UNPAID_PENDING_ORDERS = 5;
+export const MAX_UNPAID_TOPUP_INVOICES = 3;
+export const MAX_UNPAID_INVOICES = 20;
+export const MAX_ORDERS_PER_HOUR = 20;
+
+export function assertOrderCreationCaps(
+  db: ReturnType<typeof database>,
+  accountId: number,
+  now = Date.now(),
+): void {
+  const pending = db.query<{ n: number }, [number]>(
+    "SELECT COUNT(*) AS n FROM orders WHERE account_id = ? AND status = 'pending_payment'",
+  ).get(accountId)?.n ?? 0;
+  if (pending >= MAX_UNPAID_PENDING_ORDERS) {
+    throw new Error('too many unpaid orders: pay or cancel an existing order first');
+  }
+  const unpaid = db.query<{ n: number }, [number]>(
+    "SELECT COUNT(*) AS n FROM invoices WHERE account_id = ? AND status = 'unpaid'",
+  ).get(accountId)?.n ?? 0;
+  if (unpaid >= MAX_UNPAID_INVOICES) {
+    throw new Error('too many unpaid invoices: pay or cancel an existing invoice first');
+  }
+  const recent = db.query<{ n: number }, [number, number]>(
+    'SELECT COUNT(*) AS n FROM orders WHERE account_id = ? AND created_at > ?',
+  ).get(accountId, now - 3_600_000)?.n ?? 0;
+  if (recent >= MAX_ORDERS_PER_HOUR) {
+    throw new Error('order creation rate limit: try again later');
+  }
+}
+
+export function assertTopupCreationCaps(
+  db: ReturnType<typeof database>,
+  accountId: number,
+): void {
+  const unpaidTopups = db.query<{ n: number }, [number]>(
+    "SELECT COUNT(*) AS n FROM invoices WHERE account_id = ? AND status = 'unpaid' AND invoice_type = 'topup'",
+  ).get(accountId)?.n ?? 0;
+  if (unpaidTopups >= MAX_UNPAID_TOPUP_INVOICES) {
+    throw new Error('too many unpaid topup invoices: pay or cancel an existing topup first');
+  }
+}
+
+/** Manual payment references expire after a bounded review window so a
+ *  bogus reference cannot lock an order/stock/coupon forever. Gateway
+ *  attempts (crypto) expire too; a late gateway settlement still credits
+ *  via the webhook path. Returns how many were expired. */
+export const PENDING_PAYMENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function expirePendingPayments(now = Date.now()): number {
+  const db = database();
+  const result = db.query(
+    `UPDATE payments SET status = 'rejected', reviewed_at = ?
+     WHERE status = 'pending' AND created_at < ?`,
+  ).run(now, now - PENDING_PAYMENT_MAX_AGE_MS);
+  return result.changes;
+}
+
+/** Customer withdraws their own pending manual reference, freeing the
+ *  invoice for another payment method or cancellation. */
+export function withdrawPaymentReference(invoiceId: string, accountId: number): boolean {
+  if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('invalid invoice');
+  const db = database();
+  const result = db.query(
+    `UPDATE payments SET status = 'rejected', reviewed_at = ?
+     WHERE invoice_id = ? AND account_id = ? AND status = 'pending'
+       AND method IN ('bank_transfer', 'crypto')`,
+  ).run(Date.now(), invoiceId, accountId);
+  return result.changes > 0;
+}
+
 function recordPaymentReference(
   invoiceId: string,
   accountId: number,
@@ -1054,6 +1127,9 @@ function recordPaymentReference(
     if (!canStartInvoicePayment(invoiceId, accountId)) throw new Error('invoice infrastructure unavailable');
     const paymentReference = reference;
     if (/^DEMO-/i.test(paymentReference)) throw new Error('invalid payment reference');
+    db.query(`UPDATE payments SET status = 'rejected', reviewed_at = ?
+      WHERE invoice_id = ? AND status = 'pending' AND created_at < ?`)
+      .run(Date.now(), invoiceId, Date.now() - PENDING_PAYMENT_MAX_AGE_MS);
     if (db.query<{ id: string }, [string]>('SELECT id FROM payments WHERE invoice_id = ? AND status = \'pending\'').get(invoiceId)) throw new Error('payment already pending');
     if (db.query<{ id: string }, [string]>('SELECT id FROM payments WHERE reference = ? COLLATE NOCASE').get(paymentReference)) throw new Error('duplicate payment reference');
     db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, metadata, status, created_at)
@@ -1074,6 +1150,80 @@ export function submitGatewayPaymentReference(
   metadata: Record<string, unknown>,
 ) {
   recordPaymentReference(invoiceId, accountId, reference, method, JSON.stringify(metadata));
+}
+
+export interface GatewayReservation {
+  reference: string;
+  /** Set when a previous attempt already created the provider invoice:
+   *  reuse it instead of minting another orphaned gateway invoice. */
+  existing: { providerInvoiceId: string; invoiceUrl: string } | null;
+}
+
+/** Reserve the local pending attempt BEFORE creating a provider invoice
+ *  (NOWPayments/PayPal-style flows). Repeat clicks reuse the existing
+ *  provider invoice; a payment already pending by another method blocks
+ *  creation instead of orphaning a payable gateway invoice. */
+export function reserveGatewayPayment(
+  invoiceId: string,
+  accountId: number,
+  method: 'crypto',
+): GatewayReservation {
+  if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('invalid invoice');
+  const db = database();
+  const run = db.transaction((): GatewayReservation => {
+    const invoice = db.query<{ status: string; account_id: number }, [string]>(
+      'SELECT status, account_id FROM invoices WHERE id = ?',
+    ).get(invoiceId);
+    if (!invoice || invoice.account_id !== accountId || invoice.status !== 'unpaid') {
+      throw new Error('invoice unavailable');
+    }
+    if (!canStartInvoicePayment(invoiceId, accountId)) throw new Error('invoice infrastructure unavailable');
+    db.query(`UPDATE payments SET status = 'rejected', reviewed_at = ?
+      WHERE invoice_id = ? AND status = 'pending' AND created_at < ?`)
+      .run(Date.now(), invoiceId, Date.now() - PENDING_PAYMENT_MAX_AGE_MS);
+    const pending = db.query<{ reference: string; method: string; metadata: string | null }, [string]>(
+      "SELECT reference, method, metadata FROM payments WHERE invoice_id = ? AND status = 'pending'",
+    ).get(invoiceId);
+    if (pending) {
+      if (pending.method === method && pending.metadata) {
+        try {
+          const meta = JSON.parse(pending.metadata) as Record<string, unknown>;
+          if (typeof meta.providerInvoiceId === 'string' && typeof meta.invoiceUrl === 'string') {
+            return {
+              reference: pending.reference,
+              existing: { providerInvoiceId: meta.providerInvoiceId, invoiceUrl: meta.invoiceUrl },
+            };
+          }
+        } catch { /* fall through to blocked */ }
+      }
+      throw new Error('payment already pending');
+    }
+    const reference = `NOWPAY-RESERVE-${randomUUID()}`;
+    db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, metadata, status, created_at)
+      VALUES (?, ?, ?, ?, ?, NULL, 'pending', ?)`)
+      .run(randomUUID(), invoiceId, accountId, reference, method, Date.now());
+    return { reference, existing: null };
+  });
+  return run.immediate();
+}
+
+/** Attach the provider invoice to a reservation, or release it on failure. */
+export function completeGatewayReservation(
+  reservationReference: string,
+  providerReference: string,
+  metadata: Record<string, unknown>,
+): void {
+  const db = database();
+  const result = db.query(
+    "UPDATE payments SET reference = ?, metadata = ? WHERE reference = ? AND status = 'pending'",
+  ).run(providerReference, JSON.stringify(metadata), reservationReference);
+  if (result.changes !== 1) throw new Error('gateway reservation lost');
+}
+
+export function releaseGatewayReservation(reservationReference: string): void {
+  database().query(
+    "UPDATE payments SET status = 'rejected', reviewed_at = ? WHERE reference = ? AND status = 'pending'",
+  ).run(Date.now(), reservationReference);
 }
 
 /* Checkout reserves max_uses before payment; cancelling an unpaid first order gives the slot back. */
@@ -1165,7 +1315,7 @@ export async function syncServiceCorePower(
   if (!svc) return { attempted, failures };
   /* Chỉ tác động khi DB đã ở trạng thái đích: tránh dừng/mở nhầm nếu
      transaction gọi hàm này bị rollback hoặc trạng thái đã đổi tiếp. */
-  if (mode === 'suspend' && svc.status !== 'suspended' && svc.status !== 'terminated') return { attempted, failures };
+  if (mode === 'suspend' && !['suspended', 'terminated', 'failed'].includes(svc.status)) return { attempted, failures };
   if (mode === 'restore' && (svc.status !== 'active' || svc.expires_at <= Date.now())) return { attempted, failures };
 
   const attempt = async (core: string, fn: () => Promise<void>) => {
@@ -1282,13 +1432,13 @@ export async function applyServiceCoreResources(
       const diskMb = parseSpecMb(svc.disk, 10240);
       const result = node.driver === 'mica-agent'
         ? await updateAgentResources(node, svc.docker_container_id, {
-            cpu: cores * 100,
+            cpu: Math.round(cores * 100),
             ramMb: memoryMb,
             diskMb,
           })
         : await updateDockerContainerLimits(node, svc.docker_container_id, {
             memoryMb,
-            nanoCpus: cores * 1_000_000_000,
+            nanoCpus: Math.round(cores * 1_000_000_000),
             diskMb,
           });
       applied.push(core);
@@ -1358,6 +1508,22 @@ export function applyInvoicePaidTransition(
   ).get(order.id);
   if (existing && invoiceMeta.invoice_type === 'upgrade' && invoiceMeta.upgrade_target_product_id) {
     if (existing.status === 'terminated') throw new Error('service terminated');
+    if (existing.status !== 'active' || existing.expires_at <= now) {
+      /* The service expired/was suspended between invoice creation and
+         payment: upgrading specs on a dead service gives the customer
+         nothing usable, so credit the full amount to their wallet. */
+      creditWalletAmount(
+        db, order.account_id, invoiceMeta.amount,
+        `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (dịch vụ đã hết hạn/tạm ngưng trước khi thanh toán)`,
+        invoiceId, now,
+      );
+      recordServiceEvent(
+        db, existing.id, actorId, 'status', existing.status, existing.status,
+        `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì dịch vụ không còn hoạt động/còn hạn khi thanh toán`,
+        now,
+      );
+      return { serviceId: existing.id, isRenewal: false, isUpgrade: false, isTopup: false, creditedAmount: invoiceMeta.amount };
+    }
     const targetPlan = db.query<{
       id: string;
       name: string;
@@ -1849,7 +2015,7 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
     for (const service of due) {
       const start = service.expires_at;
       const end = addBillingMonths(start, service.term_months, service.billing_anchor_at);
-      const amount = service.monthly_price * service.term_months;
+      const amount = calculateTermCharge(service.monthly_price, service.term_months).finalSubtotal;
       if (!Number.isSafeInteger(amount) || amount < 1) continue;
       const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
       const previous = db.query<{ id: string; number: string; status: string }, [string, number]>(
@@ -1887,6 +2053,7 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
 }
 
 export function cancelStaleInvoices(now = Date.now(), graceDays = 3) {
+  expirePendingPayments(now);
   const grace = Math.max(1, Math.min(14, graceDays)) * 24 * 60 * 60 * 1000;
   const db = database();
   const run = db.transaction(() => {
@@ -1933,9 +2100,10 @@ export function startShopScheduler() {
       const issued = issueRenewalInvoices(Date.now(), auto.renewalLeadDays);
       const cancelled = cancelStaleInvoices(Date.now(), auto.staleInvoiceCancelDays);
       const suspended = suspendExpiredServices(Date.now(), auto.suspendGraceHours);
+      const expiredPending = expirePendingPayments();
       const sweptPartials = sweepStrandedPartialPayments();
       const schedules = await runDueServerSchedules();
-      if (issued || cancelled || suspended || authRecords || schedules || sweptPartials) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
+      if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
     } catch (error) {
       console.error('shop: renewal invoice run failed', error);
     } finally {
@@ -2010,7 +2178,9 @@ export function createExpiredRenewalInvoice(serviceId: string, accountId: number
     }
 
     const open = db.query<{ id: string; number: string; amount: number }, [string]>(`
-      SELECT id, number, amount FROM invoices WHERE order_id = ? AND status = 'unpaid'
+      SELECT id, number, amount FROM invoices
+      WHERE order_id = ? AND status = 'unpaid'
+        AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup')
       ORDER BY period_start DESC LIMIT 1
     `).get(service.order_id);
     if (open) return { ...open, created: false };
@@ -2020,7 +2190,7 @@ export function createExpiredRenewalInvoice(serviceId: string, accountId: number
     ).get(service.order_id);
     const start = Math.max(now, service.expires_at, (latest?.period_start ?? 0) + 1);
     const end = addBillingMonths(start, service.term_months, start);
-    const amount = service.monthly_price * service.term_months;
+    const amount = calculateTermCharge(service.monthly_price, service.term_months).finalSubtotal;
     if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('invalid amount');
 
     const id = randomUUID();
@@ -2046,20 +2216,26 @@ export function setServiceAutoRenewal(serviceId: string, accountId: number, enab
       FROM services s JOIN orders o ON o.id = s.order_id
       WHERE s.id = ? AND s.account_id = ?
     `).get(serviceId, accountId);
-    if (!service || service.status !== 'active' || isLegacyDemoProduct(service.product_id, service.product_name)) throw new Error('service unavailable');
+    if (!service || !['active', 'suspended'].includes(service.status) || isLegacyDemoProduct(service.product_id, service.product_name)) throw new Error('service unavailable');
     if (enabled && service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể bật gia hạn tự động.');
     }
 
     const now = Date.now();
     if (!enabled) {
-      const renewal = db.query<{ id: string; number: string; payment_pending: number }, [string, number]>(`
+      /* Cancel every open renewal/service invoice (auto-issued and
+         manual), not just the first — a leftover payable renewal would
+         surprise-charge a customer who turned auto-renew off. Upgrade
+         and topup invoices are separate purchases and stay. */
+      const renewals = db.query<{ id: string; number: string; payment_pending: number }, [string]>(`
         SELECT i.id, i.number, EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending') AS payment_pending
-        FROM invoices i WHERE i.order_id = ? AND i.status = 'unpaid' AND i.period_start >= ?
-        ORDER BY i.period_start LIMIT 1
-      `).get(service.order_id, service.expires_at);
-      if (renewal?.payment_pending) throw new Error('payment pending');
-      if (renewal) {
+        FROM invoices i
+        WHERE i.order_id = ? AND i.status = 'unpaid'
+          AND COALESCE(i.invoice_type, 'service') NOT IN ('upgrade', 'topup')
+        ORDER BY i.period_start
+      `).all(service.order_id);
+      if (renewals.some((renewal) => renewal.payment_pending)) throw new Error('payment pending');
+      for (const renewal of renewals) {
         db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(renewal.id);
         recordServiceEvent(db, serviceId, accountId, 'renewal_invoice', null, null, `Đã hủy hóa đơn gia hạn ${renewal.number}`, now);
       }
@@ -3271,10 +3447,75 @@ export function attachDockerProvisionedContainer(
   run.immediate();
 }
 
-function parseSpecCores(cpu: string): number {
+/** Parse a CPU spec to cores. Percent-style specs ("50%") mean a fraction
+ *  of one core (Pterodactyl convention), not 50 cores. */
+export function parseSpecCores(cpu: string): number {
+  const percent = /(\d+(?:\.\d+)?)\s*%/.exec(cpu);
+  if (percent) {
+    return Math.max(0.1, Math.min(64, Number(percent[1]) / 100 || 0.1));
+  }
   const m = /(\d+(?:\.\d+)?)/.exec(cpu);
-  const val = m ? Math.round(Number(m[1])) : 1;
-  return Math.max(1, Math.min(128, val || 1));
+  const val = m ? Number(m[1]) : 1;
+  return Math.max(0.1, Math.min(64, val || 1));
+}
+
+export interface NodeAllocation {
+  cores: number;
+  memoryMb: number;
+  diskMb: number;
+}
+
+/** Location/capacity-aware container node choice. Nodes whose location
+ *  matches the service location are preferred (wrong-location placement
+ *  only when no node declares that location); nodes without room for the
+ *  plan (against current non-terminated allocations) are skipped; among
+ *  the rest, Mica Agent nodes win, then the least-loaded by RAM. A node
+ *  capacity of 0 means "unknown" and never blocks placement. */
+export function selectContainerNode(
+  nodes: InfraNode[],
+  location: string,
+  need: NodeAllocation,
+  allocations: Map<string, NodeAllocation>,
+): InfraNode | null {
+  const fits = (node: InfraNode) => {
+    const used = allocations.get(node.id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
+    if (node.cpu_cores > 0 && used.cores + need.cores > node.cpu_cores) return false;
+    if (node.ram_gb > 0 && used.memoryMb + need.memoryMb > node.ram_gb * 1024) return false;
+    if (node.disk_gb > 0 && used.diskMb + need.diskMb > node.disk_gb * 1024) return false;
+    return true;
+  };
+  const wanted = location.trim().toLowerCase();
+  const located = wanted
+    ? nodes.filter((node) => node.location.trim().toLowerCase() === wanted)
+    : [];
+  const pool = located.length ? located : nodes;
+  const candidates = pool.filter(fits);
+  if (!candidates.length) return null;
+  const loadRatio = (node: InfraNode) => {
+    const used = allocations.get(node.id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
+    return node.ram_gb > 0 ? used.memoryMb / (node.ram_gb * 1024) : 0;
+  };
+  return candidates.sort((a, b) =>
+    Number(b.driver === 'mica-agent') - Number(a.driver === 'mica-agent')
+    || loadRatio(a) - loadRatio(b)
+    || a.name.localeCompare(b.name),
+  )[0];
+}
+
+function currentNodeAllocations(db: ReturnType<typeof database>): Map<string, NodeAllocation> {
+  const rows = db.query<{ infra_node_id: string; cpu: string; ram: string; disk: string }, []>(
+    `SELECT infra_node_id, cpu, ram, disk FROM services
+     WHERE infra_node_id IS NOT NULL AND status IN ('active', 'suspended', 'provisioning', 'pending')`,
+  ).all();
+  const allocations = new Map<string, NodeAllocation>();
+  for (const row of rows) {
+    const current = allocations.get(row.infra_node_id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
+    current.cores += parseSpecCores(row.cpu);
+    current.memoryMb += parseSpecMb(row.ram, 1024);
+    current.diskMb += parseSpecMb(row.disk, 10240);
+    allocations.set(row.infra_node_id, current);
+  }
+  return allocations;
 }
 
 function parseSpecMb(value: string, fallbackMb: number): number {
@@ -3442,16 +3683,29 @@ export async function autoProvisionService(
     const nodes = listInfraNodes().filter(
       (n) => (n.driver === 'docker' || n.driver === 'mica-agent') && n.enabled === 1,
     );
-    const targetNode = (cfg.infraNodeId
+    const configuredNode = (cfg.infraNodeId
       ? nodes.find((n) => n.id === cfg.infraNodeId)
       : undefined)
       ?? (cfg.infraNode
         ? nodes.find((n) => n.id === cfg.infraNode || n.name === cfg.infraNode)
-        : undefined)
-      ?? nodes.find((n) => n.driver === 'mica-agent')
-      ?? nodes[0];
-    if (!targetNode || !dockerImage) {
-      throw new Error('Thiếu node Docker/Mica Agent đang bật hoặc Docker Image trong cấu hình cấp phát.');
+        : undefined);
+    /* An admin-configured node is respected as-is; automatic placement is
+       location/capacity-aware and fails loudly when nothing fits instead
+       of overselling the first node. */
+    const targetNode = configuredNode
+      ?? selectContainerNode(
+        nodes,
+        row.location,
+        { cores, memoryMb, diskMb },
+        currentNodeAllocations(db),
+      );
+    if (!dockerImage) {
+      throw new Error('Thiếu Docker Image trong cấu hình cấp phát.');
+    }
+    if (!targetNode) {
+      throw new Error(nodes.length
+        ? `Không còn node Docker/Mica Agent đủ tài nguyên tại ${row.location} cho gói này.`
+        : 'Thiếu node Docker/Mica Agent đang bật trong cấu hình cấp phát.');
     }
     const envList = cfg.env
       ? cfg.env.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)
@@ -3525,7 +3779,7 @@ export async function autoProvisionService(
         },
         image: dockerImage,
         env: envRecord,
-        resources: { cpu: cores * 100, ramMb: memoryMb, diskMb },
+        resources: { cpu: Math.round(cores * 100), ramMb: memoryMb, diskMb },
         ports: exposedPort ? [{ containerPort: exposedPort }] : [],
       });
       created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort };
@@ -3535,11 +3789,22 @@ export async function autoProvisionService(
         image: dockerImage,
         memoryMb,
         diskMb,
-        nanoCpus: cores * 1_000_000_000,
+        nanoCpus: Math.round(cores * 1_000_000_000),
         port: exposedPort,
         env: envList,
         hardening: codeHardening,
       });
+    }
+    if ('diskQuotaEnforced' in created && created.diskQuotaEnforced === false && diskMb > 0) {
+      /* Surface unenforced disk quota to admin via the service event log
+         instead of only a console warning on the panel host. */
+      try {
+        recordServiceEvent(
+          db, row.id, actorId, 'status', 'provisioning', 'provisioning',
+          `Cảnh báo: quota đĩa ${Math.round(diskMb / 1024)}GB chưa được áp dụng trên node ${targetNode.name} (StorageOpt không khả dụng); cần kiểm tra dung lượng node thủ công`,
+          Date.now(),
+        );
+      } catch { /* event log is best-effort */ }
     }
     const publicHost = (targetNode.nat_public_host || '').trim() || created.ipAddress || '';
     attachDockerProvisionedContainer(row.id, actorId, {
@@ -3614,7 +3879,7 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
       SELECT i.id, i.number, i.amount, COALESCE(i.term_months, o.term_months) AS term_months,
         EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending') AS payment_pending
       FROM invoices i JOIN orders o ON o.id = i.order_id
-      WHERE i.order_id = ? AND i.status = 'unpaid' AND COALESCE(i.invoice_type, 'service') <> 'upgrade'
+      WHERE i.order_id = ? AND i.status = 'unpaid' AND COALESCE(i.invoice_type, 'service') NOT IN ('upgrade', 'topup')
       ORDER BY i.period_start DESC LIMIT 1
     `).get(service.order_id);
 
@@ -3631,7 +3896,7 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
     ).get(service.order_id);
     const start = Math.max(now, service.expires_at, (latest?.period_start ?? 0) + 1);
     const end = addBillingMonths(start, requestedMonths, start);
-    const amount = service.monthly_price * requestedMonths;
+    const amount = calculateTermCharge(service.monthly_price, requestedMonths).finalSubtotal;
     if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('invalid amount');
 
     const id = randomUUID();
@@ -3796,6 +4061,13 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
         throw new Error('Đang có hóa đơn nâng cấp chờ đối soát.');
       }
       if (openUpgrade.upgrade_target_product_id === selected.productId) {
+        /* Reprice as remaining days shrink instead of leaving a stale
+           (too high) prorated amount payable. */
+        if (openUpgrade.amount !== selected.proratedAmount) {
+          db.query("UPDATE invoices SET amount = ?, due_at = ? WHERE id = ? AND status = 'unpaid'")
+            .run(selected.proratedAmount, Math.min(now + 24 * 60 * 60 * 1000, service.expires_at), openUpgrade.id);
+          return { id: openUpgrade.id, number: openUpgrade.number, amount: selected.proratedAmount, created: false };
+        }
         return { id: openUpgrade.id, number: openUpgrade.number, amount: openUpgrade.amount, created: false };
       }
       db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(openUpgrade.id);
@@ -3812,7 +4084,7 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, invoice_type, term_months, upgrade_target_product_id, due_at, period_start, period_end)
       VALUES (?, ?, ?, ?, ?, 'unpaid', 'upgrade', ?, ?, ?, ?, ?)`)
-      .run(id, service.order_id, accountId, number, selected.proratedAmount, service.term_months, selected.productId, now + 24 * 60 * 60 * 1000, periodStart, periodEnd);
+      .run(id, service.order_id, accountId, number, selected.proratedAmount, service.term_months, selected.productId, Math.min(now + 24 * 60 * 60 * 1000, service.expires_at), periodStart, periodEnd);
     snapshotInvoicePaymentDetails(db, id);
     recordServiceEvent(
       db,
@@ -4216,7 +4488,11 @@ export function adminCreateDirectService(
     }
 
     const finalHostname = customHost || (provisionMode === 'auto_pool' ? `vps-${serviceId.slice(0, 8)}.micahost.vn` : '');
-    const activeImmediate = provisionMode === 'auto_pool' && (Boolean(finalIp) || Boolean(finalHostname));
+    /* Only a VPS with a real allocated IP can be active immediately (an
+       existing VM behind that IP). Game/hosting/code services need a
+       container provisioned first, and a hostname alone is not a server:
+       those stay pending so the scheduler actually provisions them. */
+    const activeImmediate = provisionMode === 'auto_pool' && pkg.kind === 'vps' && Boolean(finalIp);
     const orderStatus = activeImmediate ? 'active' : 'provisioning';
     const serviceStatus = activeImmediate ? 'active' : 'pending';
 
@@ -4259,7 +4535,7 @@ export function adminCreateDirectService(
         periodEnd,
       );
 
-    if (activeImmediate && finalIp) {
+    if (finalIp && provisionMode === 'auto_pool') {
       syncServiceIpAssignment(db, serviceId, finalIp, { location, node: poolNode });
     }
     const eventNote = activeImmediate
@@ -4403,7 +4679,7 @@ export function parseServiceSpecNumbers(cpu: string, ram: string, disk: string):
   return { cores, memoryMb, diskGb };
 }
 
-export function adminResizeServiceSpecs(
+export async function adminResizeServiceSpecs(
   serviceId: string,
   input: {
     cpu: string;
@@ -4489,23 +4765,31 @@ export function adminResizeServiceSpecs(
     serviceId,
     `${outcome.nextName}: ${outcome.cpu} · ${outcome.ram} · ${outcome.disk}${outcome.nextOs ? ` · ${outcome.nextOs}` : ''}`,
   );
+  let syncResult: Awaited<ReturnType<typeof applyServiceCoreResources>> | null = null;
   if (input.syncProxmox !== false) {
-    /* Apply the new specs to whichever core the service runs on
-       (Proxmox/Docker/Mica Agent); failures land in the service event
-       log via applyServiceCoreResources instead of vanishing. */
-    setTimeout(() => { void applyServiceCoreResources(serviceId); }, 0);
+    /* Apply the new specs to whichever core the service runs on and
+       await the result: DB-only changes that never reach the hypervisor
+       must surface to the admin, not vanish into a fire-and-forget. */
+    syncResult = await applyServiceCoreResources(serviceId);
     if (outcome.proxmoxNode && outcome.proxmoxVmid && proxmoxConfigured(outcome.proxmoxNode)
       && ((input.vlanTag && input.vlanTag > 0) || (input.rateLimitMb && input.rateLimitMb > 0))) {
-      void updateProxmoxVmResources(outcome.proxmoxNode, outcome.proxmoxVmid, {
-        vlanTag: input.vlanTag,
-        rateLimitMb: input.rateLimitMb,
-      }).catch(() => {});
+      try {
+        await updateProxmoxVmResources(outcome.proxmoxNode, outcome.proxmoxVmid, {
+          vlanTag: input.vlanTag,
+          rateLimitMb: input.rateLimitMb,
+        });
+      } catch (error) {
+        syncResult.failures.push(`proxmox-network: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    if (syncResult.failures.length) {
+      throw new Error(`Đã lưu cấu hình nhưng chưa đồng bộ được xuống máy chủ: ${syncResult.failures.join('; ')}`);
     }
   }
-  return outcome;
+  return { ...outcome, sync: syncResult };
 }
 
-export function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAddress: string, adminId: number) {
+export async function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAddress: string, adminId: number) {
   if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
   const raw = newIpPoolIdOrAddress.trim();
   if (!raw) throw new Error('Vui lòng chọn hoặc nhập địa chỉ IP mới.');
@@ -4611,10 +4895,23 @@ export function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAddress: 
   );
   if (outcome.proxmoxNode && outcome.proxmoxVmid && proxmoxConfigured(outcome.proxmoxNode)) {
     const prefix = outcome.cidrPrefix ?? (isIP(outcome.newIp) === 6 ? 64 : 24);
-    void updateProxmoxVmCloudInit(outcome.proxmoxNode, outcome.proxmoxVmid, {
-      ipCidr: `${outcome.newIp}/${prefix}`,
-      gateway: outcome.gateway,
-    }).catch(() => {});
+    try {
+      await updateProxmoxVmCloudInit(outcome.proxmoxNode, outcome.proxmoxVmid, {
+        ipCidr: `${outcome.newIp}/${prefix}`,
+        gateway: outcome.gateway,
+      });
+    } catch (error) {
+      /* DB already points at the new IP; record the divergence and tell
+         the admin instead of emailing the customer a false success. */
+      try {
+        recordServiceEvent(
+          db, serviceId, adminId, 'status', null, null,
+          `Đổi IP sang ${outcome.newIp} chưa đồng bộ được cloud-init: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400),
+          Date.now(),
+        );
+      } catch { /* event log best-effort */ }
+      throw new Error(`Đã lưu IP mới nhưng chưa đồng bộ được cloud-init xuống VM: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   void emailCustomer(
     outcome.accountId,
@@ -4645,6 +4942,59 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
           .run(svc.id);
         if (changed.changes) {
           recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: Tự động tạm ngưng do quá hạn gia hạn`, now);
+        }
+      }
+    });
+    run.immediate();
+  }
+
+  /* Expiry for non-active statuses: pending/provisioning services whose
+     paid term already elapsed must not keep provisioning or holding disk;
+     failed services are terminated after a 30-day retention window so
+     their IP/allocations are released. Suspended services keep their
+     data for renewal (existing behavior) and are stopped below. */
+  const staleProvisioning = db.query<{ id: string; status: string; product_name: string }, [number, string]>(`
+    SELECT s.id, s.status, s.product_name
+    FROM services s JOIN orders o ON o.id = s.order_id
+    WHERE s.status IN ('pending', 'provisioning')
+      AND s.expires_at <= ?
+      AND o.product_id <> ?
+      AND o.product_name NOT LIKE 'DEMO %'
+  `).all(cutoff, demoProductId);
+  if (staleProvisioning.length) {
+    const run = db.transaction(() => {
+      for (const svc of staleProvisioning) {
+        const changed = db.query(
+          "UPDATE services SET status = 'failed', status_note = 'Hết hạn trong lúc chờ cấp phát' WHERE id = ? AND status IN ('pending', 'provisioning')",
+        ).run(svc.id);
+        if (changed.changes) {
+          recordServiceEvent(db, svc.id, null, 'status', svc.status, 'failed', `${svc.product_name}: hết hạn trong lúc chờ cấp phát, dừng cấp phát`, now);
+        }
+      }
+    });
+    run.immediate();
+    for (const svc of staleProvisioning) {
+      void syncServiceCorePower(svc.id, 'suspend').catch(() => {});
+    }
+  }
+  const retentionCutoff = now - 30 * 24 * 60 * 60 * 1000;
+  const staleFailed = db.query<{ id: string; product_name: string }, [number, string]>(`
+    SELECT s.id, s.product_name
+    FROM services s JOIN orders o ON o.id = s.order_id
+    WHERE s.status = 'failed'
+      AND s.expires_at <= ?
+      AND o.product_id <> ?
+      AND o.product_name NOT LIKE 'DEMO %'
+  `).all(retentionCutoff, demoProductId);
+  if (staleFailed.length) {
+    const run = db.transaction(() => {
+      for (const svc of staleFailed) {
+        const changed = db.query(
+          "UPDATE services SET status = 'terminated', status_note = 'Chấm dứt sau 30 ngày cấp phát thất bại' WHERE id = ? AND status = 'failed'",
+        ).run(svc.id);
+        if (changed.changes) {
+          syncServiceIpAssignment(db, svc.id, null);
+          recordServiceEvent(db, svc.id, null, 'status', 'failed', 'terminated', `${svc.product_name}: chấm dứt sau thời gian lưu giữ 30 ngày`, now);
         }
       }
     });
@@ -4683,9 +5033,12 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
 }
 
 export function runAdminMaintenanceTasks(adminId: number) {
-  const issuedInvoices = issueRenewalInvoices();
-  const cancelledInvoices = cancelStaleInvoices();
-  const suspendedServices = suspendExpiredServices(Date.now(), 0);
+  const auto = getAutomationSettings();
+  const issuedInvoices = issueRenewalInvoices(Date.now(), auto.renewalLeadDays);
+  const cancelledInvoices = cancelStaleInvoices(Date.now(), auto.staleInvoiceCancelDays);
+  /* Honor the configured suspend grace: the maintenance button must not
+     surprise-suspend services still inside their grace window. */
+  const suspendedServices = suspendExpiredServices(Date.now(), auto.suspendGraceHours);
   recordAdminAudit(
     adminId,
     'Chạy tác vụ vận hành định kỳ',

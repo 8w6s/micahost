@@ -295,7 +295,7 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   const candidates = listAdminInvoices()
     .filter((inv) => !inv.is_demo)
     .sort((a, b) => Number(b.status === 'unpaid') - Number(a.status === 'unpaid'));
-  const matched = candidates.find((inv) => {
+  const matches = candidates.filter((inv) => {
     const hasSnapshot = inv.payment_sepay_snapshot_version === 1 && inv.payment_sepay_enabled === 1;
     const enabled = hasSnapshot || config.enabled;
     if (!enabled) return false;
@@ -309,7 +309,23 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
     ];
     return tokens.some((token) => token.length >= 6 && candidateText.includes(token));
   });
-  if (!matched) return { ok: true, status: 200, ignored: 'invoice_not_found' };
+  if (!matches.length) return { ok: true, status: 200, ignored: 'invoice_not_found' };
+  /* A memo naming two invoices must not settle the first with the full
+     amount (overpay to one wallet, second invoice unpaid). Hold it for
+     manual reconciliation instead. */
+  const distinctInvoices = [...new Map(matches.map((inv) => [inv.id, inv])).values()];
+  if (distinctInvoices.length > 1) {
+    console.warn(
+      `sepay: transfer memo matches ${distinctInvoices.length} invoices (${distinctInvoices.map((inv) => inv.number).join(', ')}); holding for manual reconciliation`,
+    );
+    return {
+      ok: true,
+      status: 200,
+      ignored: 'multiple_invoices',
+      invoiceNumbers: distinctInvoices.map((inv) => inv.number),
+    };
+  }
+  const matched = distinctInvoices[0];
 
   const externalId = String(payload.id ?? payload.referenceCode ?? '').trim();
   if (!externalId) return { ok: false, status: 400, reason: 'missing_tx_id' };
