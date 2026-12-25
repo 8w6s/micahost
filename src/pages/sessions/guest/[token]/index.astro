@@ -233,7 +233,7 @@ const statusLabel: Record<string, string> = {
             body: JSON.stringify({ display_name: nameInput.value, guest_key: guestKey }),
           });
           const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-          if (!res.ok) throw new Error(guestCopy.genericError || 'Error');
+          if (!res.ok) throw new Error(guestCopy.locale === 'en-US' ? guestCopy.genericError || 'Error' : String(data.error || guestCopy.genericError || 'Error'));
           if (data.already_credited) { markDone(); return; }
           paymentId = String(data.payment_id ?? '');
           const box = document.querySelector<HTMLElement>('[data-guest-qr-box]')!;
@@ -259,7 +259,7 @@ const statusLabel: Record<string, string> = {
             } catch { /* mất mạng tạm thời: lần poll sau thử lại */ }
           }, 5000);
         } catch (error) {
-          showError(guestCopy.genericError || 'Error');
+          showError(error instanceof Error ? error.message : guestCopy.genericError || 'Error');
           payBtn.disabled = false;
         }
       });

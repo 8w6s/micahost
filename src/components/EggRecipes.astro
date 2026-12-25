@@ -44,6 +44,7 @@ const visibilityLabel: Record<string, string> = { public: t.visibilityPublic, pr
 const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '';
 ---
 <div hidden data-er-i18n={JSON.stringify({
+  locale: intlLocale(lang),
   genericError: c.genericError,
   copiedCheck: t.copiedCheck,
   reportPrompt: t.reportPrompt,
@@ -568,7 +569,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       body: JSON.stringify(body ?? {}),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) throw new Error(erCopy.genericError || 'Error');
+    if (!res.ok) throw new Error(erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error'));
     return data;
   }
   const errText = (error: unknown) => (error instanceof Error ? error.message : erCopy.genericError || 'Error');

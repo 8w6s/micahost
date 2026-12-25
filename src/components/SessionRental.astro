@@ -679,7 +679,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       body: JSON.stringify(body ?? {}),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) throw new Error(srCopy.genericError || 'Error');
+    if (!res.ok) throw new Error(srCopy.locale === 'en-US' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error'));
     return data;
   }
   const errText = (error: unknown) => (error instanceof Error ? error.message : srCopy.genericError || 'Error');
