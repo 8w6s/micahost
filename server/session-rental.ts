@@ -1155,9 +1155,10 @@ export function createShareQrInvoice(sessionId: string, accountId: number, now =
       VALUES (?, ?, ?, ?, 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
       .run(orderId, accountId, walletTopupProductId,
         `Phần chia buổi chơi ${session.invite_code}`, topupAmount, topupAmount, now);
+    // L4: QR phần chia buổi không hưởng bonus nạp ví (snapshot 0).
     db.query(`INSERT INTO invoices
-      (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end)
-      VALUES (?, ?, ?, ?, ?, 'unpaid', 'topup', 1, ?, ?, ?)`)
+      (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end, topup_bonus_vnd)
+      VALUES (?, ?, ?, ?, ?, 'unpaid', 'topup', 1, ?, ?, ?, 0)`)
       .run(invoiceId, orderId, accountId, number, topupAmount,
         Math.max(session.collect_deadline_at, now + 2 * 3_600_000), now, now + 30 * 86_400_000);
     snapshotInvoicePaymentDetails(db, invoiceId);

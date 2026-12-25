@@ -33,6 +33,7 @@ import {
 } from './mica-agent';
 import { autoProvisionService, getInfraNode } from './shop';
 import { idempotencyFingerprint, runIdempotent, runIdempotentSync } from './idempotency';
+import { assertMonthlyQuotaForOrder } from './publish';
 
 /**
  * Thư viện công thức egg cộng đồng (docs/unique-roadmap.md mục 3).
@@ -975,6 +976,14 @@ export async function useRecipe(input: {
   } catch { /* bỏ qua */ }
   const location = input.location && locations.includes(input.location)
     ? input.location : locations[0] ?? '';
+  // H2: recipe-use tạo service tháng game nên chịu quota như đơn thường.
+  // Kiểm sớm trước khi tải artifact, và kiểm lại trong transaction trừ ví.
+  let productProv: { billingType?: string } | null = null;
+  try { productProv = JSON.parse(product.provision_config ?? '{}'); } catch { productProv = null; }
+  assertMonthlyQuotaForOrder({
+    accountId: input.accountId, panelType: 'game', ram: product.ram,
+    productId: product.id, provisionConfig: productProv,
+  });
 
   const download = recipeInstallDeps.downloadArtifact ?? downloadArtifactDefault;
   const artifacts: Array<{ artifact: RecipeArtifact; bytes: Uint8Array }> = [];
@@ -994,6 +1003,10 @@ export async function useRecipe(input: {
   /* Phase 2: charge + create order/invoice/service/install (pending). */
   const amount = product.monthly_price;
   const run = db.transaction(() => {
+    assertMonthlyQuotaForOrder({
+      accountId: input.accountId, panelType: 'game', ram: product.ram,
+      productId: product.id, provisionConfig: productProv,
+    });
     const debited = db.query(
       'UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?',
     ).run(amount, input.accountId, amount);

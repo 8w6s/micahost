@@ -21,7 +21,7 @@ import {
   type ShopOrder,
 } from '../shop';
 import { evaluateCoupon, normalizeCouponCode } from './coupons-audit';
-import { assertMonthlyQuotaForOrder, fulfillWaitlistForOrder } from '../publish';
+import { assertMonthlyQuotaForOrder } from '../publish';
 
 function findExistingOrderByIdempotencyKey(
   db: ReturnType<typeof database>,
@@ -97,6 +97,7 @@ export function createOrder(
     // Quota tháng game (docs/pricing.md): hết slot -> waitlist/buổi/pay-by-play.
     assertMonthlyQuotaForOrder({
       accountId, panelType: latest.panel_type, ram: latest.ram,
+      productId: latest.id,
       provisionConfig: latest.provision_config,
     });
     const stockLimit = latest.location_stock?.[location];
@@ -159,7 +160,7 @@ export function createOrder(
     snapshotInvoicePaymentDetails(db, invoiceId);
     if (idempotencyKey) db.query(`INSERT INTO checkout_submissions (account_id, idempotency_key, order_id, invoice_id, created_at)
       VALUES (?, ?, ?, ?, ?)`).run(accountId, idempotencyKey, orderId, invoiceId, now);
-    fulfillWaitlistForOrder(accountId, latest.id);
+    // M5: entry waitlist chỉ đóng khi thanh toán (applyInvoicePaidTransition).
     let serviceId: string | undefined;
     if (isFreeOrder) {
       db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)

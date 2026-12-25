@@ -5,8 +5,10 @@
  * (server/index.ts), from `bun run env:check` (scripts/check-env.ts, wired
  * as a systemd ExecStartPre for both units), and from tests.
  *
- * Rules only bite when NODE_ENV=production. In dev/test everything is
- * optional, matching how the rest of the codebase treats env config.
+ * Rules bite in production: NODE_ENV=production OR MICAHOST_ENV=production
+ * (M12: `bun run start` sets NODE_ENV, and the web process asserts too,
+ * so deploying without systemd units no longer skips every check).
+ * In dev/test everything is optional.
  * Errors are config that would silently break security or money flow in
  * production (missing origin -> insecure cookies/CSRF, half-configured
  * payment/OAuth groups -> broken checkout/login, demo flags left on).
@@ -52,10 +54,24 @@ function checkGroup(
   return true;
 }
 
+export function isProductionEnv(env: Env = process.env): boolean {
+  return get(env, 'NODE_ENV') === 'production' || get(env, 'MICAHOST_ENV') === 'production';
+}
+
+function isWeakSecret(value: string): boolean {
+  if (!value) return false;
+  const distinct = new Set(value).size;
+  return distinct <= 3 || /^(.)\1+$/.test(value) || /^(0123456789|abcdefghij|password|secret|changeme)/i.test(value);
+}
+
 export function validateProductionEnv(env: Env = process.env): EnvValidationResult {
-  const production = get(env, 'NODE_ENV') === 'production';
+  const production = isProductionEnv(env);
   const errors: string[] = [];
   const warnings: string[] = [];
+  const micaEnv = get(env, 'MICAHOST_ENV');
+  if (micaEnv && !['production', 'development', 'test'].includes(micaEnv)) {
+    errors.push('MICAHOST_ENV must be "production", "development" or "test" when set.');
+  }
   if (!production) return { production, errors, warnings };
 
   /* ---- Core: required in production ---- */
@@ -65,11 +81,19 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   } else {
     let parsed: URL | null = null;
     try { parsed = new URL(origin); } catch { /* reported below */ }
-    if (!parsed || parsed.protocol !== 'https:' || parsed.pathname !== '/' || origin.endsWith('/')) {
-      errors.push('MICAHOST_ORIGIN must be an https:// origin with no path and no trailing slash, e.g. https://micahost.space');
+    // M12: canonical origin only — userinfo/query/fragment would never
+    // exact-match a browser Origin header and silently break CSRF checks.
+    if (!parsed || parsed.protocol !== 'https:' || parsed.pathname !== '/'
+      || parsed.username || parsed.password || parsed.search || parsed.hash
+      || origin !== parsed.origin) {
+      errors.push('MICAHOST_ORIGIN must be a canonical https:// origin (no userinfo, path, query, fragment or trailing slash), e.g. https://micahost.space');
     }
   }
 
+  if (/^[a-f0-9]{64}$/i.test(get(env, 'MICAHOST_CONFIG_ENCRYPTION_KEY'))
+    && isWeakSecret(get(env, 'MICAHOST_CONFIG_ENCRYPTION_KEY'))) {
+    errors.push('MICAHOST_CONFIG_ENCRYPTION_KEY looks like a placeholder (repeated characters); generate a random 64-hex key.');
+  }
   if (!/^[a-f0-9]{64}$/i.test(get(env, 'MICAHOST_CONFIG_ENCRYPTION_KEY'))) {
     errors.push('MICAHOST_CONFIG_ENCRYPTION_KEY must be 64 hex chars (32 bytes). Generate: bun -e "console.log(require(\'node:crypto\').randomBytes(32).toString(\'hex\'))" — keep it stable across deploys/migrations.');
   }
@@ -80,6 +104,13 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   checkPort(env, 'MICAHOST_API_PORT', errors);
   checkPort(env, 'PORT', errors);
   checkPort(env, 'MICAHOST_WAKE_PROXY_PORT', errors);
+  const apiHost = get(env, 'MICAHOST_API_HOST');
+  if (['0.0.0.0', '::', '*'].includes(apiHost) && !isOn(env, 'MICAHOST_API_ALLOW_PUBLIC')) {
+    errors.push('MICAHOST_API_HOST binds the API/VNC/health port on all interfaces; keep it on 127.0.0.1 behind the reverse proxy, or set MICAHOST_API_ALLOW_PUBLIC=1 if a firewall already restricts it.');
+  }
+  if (isOn(env, 'MICAHOST_TRUST_CLOUDFLARE')) {
+    warnings.push('MICAHOST_TRUST_CLOUDFLARE=1: cf-connecting-ip is trusted for rate limits. Only enable when every request really arrives via Cloudflare, otherwise clients can spoof it.');
+  }
 
   /* ---- Demo/test flags must be off ---- */
   if (isOn(env, 'MICAHOST_DEMO_MODE')) errors.push('MICAHOST_DEMO_MODE must be off in production.');
@@ -93,6 +124,9 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
 
   /* ---- Secrets that silently disable a feature when too short ---- */
   const sessionSecret = get(env, 'MICAHOST_SESSION_SECRET');
+  if (sessionSecret && isWeakSecret(sessionSecret)) {
+    errors.push('MICAHOST_SESSION_SECRET looks like a placeholder (repeated/predictable characters); use a random secret.');
+  }
   if (sessionSecret && sessionSecret.length < 32) {
     errors.push('MICAHOST_SESSION_SECRET must be at least 32 chars when set (it signs VNC/guest-link tokens).');
   } else if (!sessionSecret) {
@@ -101,6 +135,8 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   const wakeSecret = get(env, 'MICAHOST_WAKE_LINK_SECRET');
   if (wakeSecret && wakeSecret.length < 16) {
     errors.push('MICAHOST_WAKE_LINK_SECRET must be at least 16 chars when set, otherwise wake links silently never issue.');
+  } else if (wakeSecret && (wakeSecret.length < 32 || isWeakSecret(wakeSecret))) {
+    warnings.push('MICAHOST_WAKE_LINK_SECRET should be a random 32+ char secret (it signs public wake links).');
   }
 
   /* ---- Feature groups: all-or-nothing ---- */
@@ -109,9 +145,15 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     errors.push('SEPAY_WEBHOOK_TOKEN must be at least 16 chars (it is the only webhook authentication).');
   }
   if (!sepay) warnings.push('SePay not configured via env: VietQR auto-verification is off unless configured in Admin settings.');
-  checkGroup(env, 'PayPal', ['PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET'], ['PAYPAL_WEBHOOK_ID', 'PAYPAL_MODE'], errors);
+  const paypal = checkGroup(env, 'PayPal', ['PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET'], ['PAYPAL_WEBHOOK_ID', 'PAYPAL_MODE'], errors);
   if (get(env, 'PAYPAL_MODE') && !['live', 'sandbox'].includes(get(env, 'PAYPAL_MODE'))) {
     errors.push('PAYPAL_MODE must be "live" or "sandbox".');
+  }
+  // H4: sandbox captures are fake money — never settle production invoices.
+  if (get(env, 'PAYPAL_MODE') === 'sandbox') {
+    errors.push('PAYPAL_MODE=sandbox is not allowed in production (sandbox captures would settle real invoices with fake money). Set PAYPAL_MODE=live with live credentials, or remove the PayPal group.');
+  } else if (paypal && !get(env, 'PAYPAL_MODE')) {
+    errors.push('PAYPAL_MODE must be set explicitly to "live" in production when PayPal credentials are configured (the default is sandbox).');
   }
   checkGroup(env, 'NOWPayments', ['NOWPAYMENTS_API_KEY', 'NOWPAYMENTS_IPN_SECRET'], [], errors);
   checkGroup(env, 'Turnstile', ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY'], [], errors);
@@ -131,6 +173,17 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
 
   checkGroup(env, 'Proxmox', ['MICAHOST_PROXMOX_URL', 'MICAHOST_PROXMOX_TOKEN_ID', 'MICAHOST_PROXMOX_TOKEN_SECRET'], [], errors);
   checkGroup(env, 'DirectAdmin', ['MICAHOST_DIRECTADMIN_URL', 'MICAHOST_DIRECTADMIN_USERNAME', 'MICAHOST_DIRECTADMIN_LOGIN_KEY'], [], errors);
+  // M12: admin API tokens must not travel over plain http (loopback aside).
+  for (const key of ['MICAHOST_PROXMOX_URL', 'MICAHOST_DIRECTADMIN_URL']) {
+    const raw = get(env, key);
+    if (!raw) continue;
+    let parsed: URL | null = null;
+    try { parsed = new URL(raw); } catch { /* reported below */ }
+    const loopback = parsed && ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname);
+    if (!parsed || (parsed.protocol !== 'https:' && !loopback)) {
+      errors.push(`${key} must be an https:// URL (API tokens would otherwise travel in clear text).`);
+    }
+  }
 
   /* ---- OVH: spending guardrails ---- */
   const ovh = checkGroup(

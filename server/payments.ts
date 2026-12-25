@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { database } from './accounts';
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
 import { recordPaymentReconciliationHold } from './payment-reconciliation';
+import { isProductionEnv } from './env-validation';
 import {
   findAdminInvoicesByNumbers,
   getAdminInvoiceById,
@@ -289,14 +290,37 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   const candidateText = normalizeMatchText(
     [payload.code ?? '', payload.content ?? '', payload.description ?? ''].join(' '),
   );
-  if (!candidateText) return { ok: true, status: 200, ignored: 'empty_content' };
+  // H3: mọi khoản tiền vào không settle được đều vào hàng đối soát admin,
+  // không biến mất im lặng. External id: id/reference của SePay, thiếu thì
+  // hash toàn bộ payload (retry cùng payload dedupe, khoản khác nhau khác hash).
+  const holdUnmatched = (reason: string, invoiceNumbers: string[] = []) => {
+    const externalId = String(payload.id ?? payload.referenceCode ?? '').trim()
+      || `sepay-unmatched:${createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 40)}`;
+    return recordPaymentReconciliationHold({
+      provider: 'sepay',
+      externalId,
+      amount,
+      invoiceNumbers,
+      reason,
+      payload: JSON.stringify(payload),
+    });
+  };
+  if (!candidateText) {
+    const holdId = holdUnmatched('empty_content');
+    return { ok: true, status: 200, ignored: 'empty_content', reconciliationHoldId: holdId };
+  }
 
   // Match unpaid first, then any other invoice: money sent to a cancelled or
   // already-paid invoice must reach settleInvoiceAutomatically so it is
   // credited to the customer's wallet instead of vanishing.
   // L7: extract invoice numbers from the memo and query only those rows.
-  const numbers = [...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{6})/g)]
-    .map((match) => `MICA-${match[1]}-${match[2]}`);
+  // H3: hoá đơn nâng cấp UPG-... cũng phải khớp được memo VietQR.
+  const numbers = [
+    ...[...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{6})/g)]
+      .map((match) => `MICA-${match[1]}-${match[2]}`),
+    ...[...candidateText.matchAll(/UPG(\d{8})([0-9A-F]{6})/g)]
+      .map((match) => `UPG-${match[1]}-${match[2]}`),
+  ];
   const candidates = findAdminInvoicesByNumbers(numbers)
     .filter((inv) => !inv.is_demo)
     .sort((a, b) => Number(b.status === 'unpaid') - Number(a.status === 'unpaid'));
@@ -314,23 +338,23 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
     ];
     return tokens.some((token) => token.length >= 6 && candidateText.includes(token));
   });
-  if (!matches.length) return { ok: true, status: 200, ignored: 'invoice_not_found' };
+  if (!matches.length) {
+    const reason = candidates.length ? 'account_mismatch' : 'invoice_not_found';
+    const holdId = holdUnmatched(reason, numbers);
+    return { ok: true, status: 200, ignored: reason, reconciliationHoldId: holdId };
+  }
   /* A memo naming two invoices must not settle the first with the full
      amount (overpay to one wallet, second invoice unpaid). Hold it for
      manual reconciliation instead. */
   const distinctInvoices = [...new Map(matches.map((inv) => [inv.id, inv])).values()];
   if (distinctInvoices.length > 1) {
     // L7: durable admin-queue hold, idempotent per gateway transaction.
-    const externalId = String(payload.id ?? payload.referenceCode ?? '').trim()
-      || `sepay-multi:${distinctInvoices.map((inv) => inv.number).sort().join('+')}:${amount}`;
-    const holdId = recordPaymentReconciliationHold({
-      provider: 'sepay',
-      externalId,
-      amount,
-      invoiceNumbers: distinctInvoices.map((inv) => inv.number),
-      reason: 'multiple_invoices',
-      payload: JSON.stringify(payload),
-    });
+    // L2: external id gồm hash payload — hai khoản cùng số tiền/cùng memo
+    // nhưng khác giao dịch không còn đè nhau.
+    const holdId = holdUnmatched(
+      'multiple_invoices',
+      distinctInvoices.map((inv) => inv.number),
+    );
     console.warn(
       `sepay: transfer memo matches ${distinctInvoices.length} invoices (${distinctInvoices.map((inv) => inv.number).join(', ')}); holding for manual reconciliation`,
     );
@@ -345,7 +369,10 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   const matched = distinctInvoices[0];
 
   const externalId = String(payload.id ?? payload.referenceCode ?? '').trim();
-  if (!externalId) return { ok: false, status: 400, reason: 'missing_tx_id' };
+  if (!externalId) {
+    const holdId = holdUnmatched('missing_tx_id', [matched.number]);
+    return { ok: false, status: 400, reason: 'missing_tx_id', reconciliationHoldId: holdId };
+  }
 
   const outcome = settleInvoiceAutomatically({
     invoiceId: matched.id,
@@ -364,6 +391,10 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
     rawPayload: JSON.stringify(payload),
   });
 
+  if (outcome.reason === 'legacy_demo') {
+    const holdId = holdUnmatched('legacy_demo_invoice', [matched.number]);
+    return { ok: true, status: 200, ...outcome, invoiceId: matched.id, reconciliationHoldId: holdId };
+  }
   return { ok: true, status: 200, ...outcome, invoiceId: matched.id };
 }
 
@@ -673,6 +704,14 @@ export function processNowPaymentsWebhook(payload: {
   return { ok: true, status: 200, ...outcome };
 }
 
+/** H4: sandbox không bao giờ được settle hoá đơn production. */
+export function paypalSandboxBlockedInProduction(
+  mode: 'sandbox' | 'live',
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return mode === 'sandbox' && isProductionEnv(env);
+}
+
 export function getPaypalSettings(): PaypalSettings {
   const stored = readSetting<Partial<PaypalSettings>>('paypal_settings');
   const currency = PAYPAL_CURRENCIES.includes(stored?.currency as PaypalCurrency)
@@ -711,6 +750,9 @@ export function savePaypalSettings(input: Partial<PaypalSettings>) {
   const webhookId = (input.webhook_id ?? current.webhook_id).trim();
   if (input.enabled && (!clientId || !clientSecret)) {
     throw new Error('invalid paypal credentials');
+  }
+  if (input.enabled && paypalSandboxBlockedInProduction(mode)) {
+    throw new Error('Không thể bật PayPal sandbox trên môi trường production: tiền sandbox là tiền giả. Hãy chọn Live và dùng thông tin PayPal thật.');
   }
   writeSetting('paypal_settings', {
     enabled: Boolean(input.enabled),
@@ -842,7 +884,8 @@ async function fetchPaypalAccessToken(settings: PaypalSettings): Promise<string>
 export async function createPaypalCheckoutOrder(invoice: InvoiceRow, origin: string) {
   if (invoice.is_demo || invoice.status !== 'unpaid') throw new Error('invoice unavailable');
   const settings = getPaypalSettings();
-  if (!settings.enabled || !settings.client_id || !settings.client_secret) {
+  if (!settings.enabled || !settings.client_id || !settings.client_secret
+    || paypalSandboxBlockedInProduction(settings.mode)) {
     throw new Error('paypal disabled');
   }
   const quote = computePaypalQuote(invoice.amount, settings);
@@ -928,7 +971,9 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
   if (invoice.status !== 'unpaid') throw new Error('invoice unavailable');
 
   const settings = getPaypalSettings();
-  if (!settings.enabled || !settings.client_id || !settings.client_secret) {
+  if (!settings.enabled || !settings.client_id || !settings.client_secret
+    || paypalSandboxBlockedInProduction(settings.mode)
+    || paypalSandboxBlockedInProduction(order.mode)) {
     throw new Error('paypal disabled');
   }
   if (settings.mode !== order.mode) throw new Error('PayPal mode changed');
@@ -969,7 +1014,8 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
 
 export async function verifyPaypalWebhookSignature(headers: Headers, rawBody: string): Promise<boolean> {
   const settings = getPaypalSettings();
-  if (!settings.enabled || !settings.webhook_id || !settings.client_id || !settings.client_secret) return false;
+  if (!settings.enabled || !settings.webhook_id || !settings.client_id || !settings.client_secret
+    || paypalSandboxBlockedInProduction(settings.mode)) return false;
   try {
     const token = await fetchPaypalAccessToken(settings);
     const event = JSON.parse(rawBody);
@@ -1018,6 +1064,20 @@ export function processPaypalWebhook(event: {
 
   const order = getPaypalCheckoutOrder(paypalOrderId);
   if (!order) return { ok: true, status: 200, ignored: 'paypal_order_not_found' };
+  // H4: capture sandbox / mode đã đổi so với cấu hình hiện tại không settle.
+  if (paypalSandboxBlockedInProduction(order.mode)
+    || getPaypalSettings().mode !== order.mode) {
+    const holdId = recordPaymentReconciliationHold({
+      provider: 'paypal',
+      externalId: captureId,
+      amount: order.invoice_amount,
+      invoiceNumbers: [],
+      reason: paypalSandboxBlockedInProduction(order.mode)
+        ? 'paypal_sandbox_in_production' : 'paypal_mode_mismatch',
+      payload: JSON.stringify(event),
+    });
+    return { ok: true, status: 200, ignored: 'paypal_mode_mismatch', reconciliationHoldId: holdId };
+  }
   if (invoiceId && invoiceId !== order.invoice_id) {
     return { ok: true, status: 200, ignored: 'invoice_mismatch' };
   }

@@ -253,10 +253,17 @@ test('waitlist notify: slot trống báo FIFO, giữ chỗ tính vào quota, đ�
   expect(state.remainingRamGb).toBe(0.4);
   expect(() => shop.createOrder(customer2Id, 'pub-game-4g', location, 1))
     .toThrow('monthly quota full');
-  // Người được báo đặt đơn thành công (trừ phần giữ của chính mình) và
-  // entry waitlist chuyển fulfilled.
+  // Người được báo đặt đơn thành công (trừ phần giữ của chính mình).
+  // M5: entry chỉ fulfilled khi THANH TOÁN, đơn chưa trả vẫn giữ chỗ.
   const order = shop.createOrder(customerId, 'pub-game-4g', location, 1);
   expect(order.created).toBe(true);
+  expect(pub.myWaitlist(customerId).length).toBe(1);
+  db.query('UPDATE accounts SET balance = 1000000 WHERE id = ?').run(customerId);
+  const paid = shop.payInvoiceWithBalance(order.invoiceId, customerId);
+  expect(paid.quotaBlocked).toBe(false);
+  // Ổn định trạng thái service cho các assert quota phía sau (provision
+  // bất đồng bộ trong test không có node thật).
+  db.query("UPDATE services SET status = 'active' WHERE id = ?").run(paid.serviceId!);
   expect(pub.myWaitlist(customerId)).toEqual([]);
   const entry = db.query<{ status: string }, [string]>(
     'SELECT status FROM plan_waitlist WHERE id = ?').get(notified[0].id);
@@ -267,7 +274,11 @@ test('waitlist notify: slot trống báo FIFO, giữ chỗ tính vào quota, đ�
 });
 
 test('waitlist hold hết hạn thì expire và báo người kế tiếp; rời hàng được', async () => {
-  // Hiện sold 4GB, quota 8.4: còn 4.4. Người thứ hai đang waiting 4GB.
+  // Sold hiện 8GB (đơn trên đã trả). Chấm dứt một service -> còn 4GB,
+  // quota trống 4.4GB cho người thứ hai đang waiting 4GB.
+  const active = db.query<{ id: string }, []>(
+    "SELECT id FROM services WHERE panel_type = 'game' AND status = 'active' ORDER BY created_at LIMIT 1").get()!;
+  db.query("UPDATE services SET status = 'terminated' WHERE id = ?").run(active.id);
   const notified = await pub.notifyWaitlistIfSlotFree({ notifier: async () => false });
   expect(notified.length).toBe(1);
   expect(notified[0].email).toBe('khach2@publish.test');

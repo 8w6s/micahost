@@ -43,8 +43,12 @@ export function ensureGuestRefundHoldSchema(db: Database): void {
     resolved_by INTEGER,
     resolution_note TEXT NOT NULL DEFAULT ''
   )`);
-  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS rental_guest_refund_holds_payment_reason
-    ON rental_guest_refund_holds(payment_id, reason) WHERE payment_id IS NOT NULL`);
+  // L1: unique chỉ trên hold đang chờ — khoản chuyển muộn thứ hai cộng
+  // dồn vào hold pending, còn sau khi đã resolve thì tạo hold mới.
+  db.run('DROP INDEX IF EXISTS rental_guest_refund_holds_payment_reason');
+  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS rental_guest_refund_holds_payment_reason_pending
+    ON rental_guest_refund_holds(payment_id, reason)
+    WHERE payment_id IS NOT NULL AND status = 'pending_refund'`);
   db.run(`CREATE INDEX IF NOT EXISTS rental_guest_refund_holds_status
     ON rental_guest_refund_holds(status, created_at DESC)`);
   schemaReadyFor.add(db);
@@ -72,7 +76,22 @@ export function recordGuestRefundHold(
     .run(id, input.sessionId ?? null, input.paymentId ?? null, input.invoiceId ?? null,
       input.hostAccountId ?? null, (input.displayName ?? '').slice(0, 80),
       input.amount, input.reason.slice(0, 200), input.now ?? Date.now());
-  return result.changes === 1 ? id : null;
+  if (result.changes === 1) return id;
+  // L1: đã có hold pending cùng payment+reason — cộng dồn số tiền nợ
+  // khách thay vì bỏ qua khoản chuyển muộn thứ hai.
+  if (input.paymentId) {
+    const updated = db.query(
+      `UPDATE rental_guest_refund_holds SET amount = amount + ?
+       WHERE payment_id = ? AND reason = ? AND status = 'pending_refund'`,
+    ).run(input.amount, input.paymentId, input.reason.slice(0, 200));
+    if (updated.changes === 1) {
+      return db.query<{ id: string }, [string, string]>(
+        `SELECT id FROM rental_guest_refund_holds
+         WHERE payment_id = ? AND reason = ? AND status = 'pending_refund'`,
+      ).get(input.paymentId, input.reason.slice(0, 200))?.id ?? null;
+    }
+  }
+  return null;
 }
 
 export function listGuestRefundHolds(status: 'pending_refund' | 'resolved' | 'all' = 'pending_refund', limit = 100): GuestRefundHold[] {

@@ -98,8 +98,9 @@ export function resolvePaymentReconciliationHold(
 ): boolean {
   const db = database();
   ensurePaymentReconciliationSchema(db);
+  // L2: payload thô chứa thông tin người chuyển — xoá khi đã đối soát xong.
   const result = db.query(`UPDATE payment_reconciliation_holds
-    SET status = 'resolved', resolved_at = ?, resolved_by = ?, resolution_note = ?
+    SET status = 'resolved', resolved_at = ?, resolved_by = ?, resolution_note = ?, payload = ''
     WHERE id = ? AND status = 'pending'`)
     .run(now, adminAccountId, note.slice(0, 500), id);
   return result.changes === 1;

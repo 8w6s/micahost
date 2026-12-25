@@ -3,6 +3,16 @@ import { dashboard, hasStaffPermission } from '../server/accounts';
 import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
 import { bodyCapForPath, withBodyCap } from '../server/http-body';
+import { assertProductionEnv } from '../server/env-validation';
+
+/* M12: web process asserts production env too (not only the API process /
+   systemd ExecStartPre). Skipped during `astro build`, which imports
+   middleware without production secrets present. */
+if (!process.argv.some((arg) => arg === 'build' || arg.endsWith('astro'))) {
+  for (const warning of assertProductionEnv()) {
+    console.warn(`env-check warning: ${warning}`);
+  }
+}
 
 const legacyPaths: Array<[string, string]> = [
   ['/khach-hang/ho-tro-moi', '/customer/support/new'],

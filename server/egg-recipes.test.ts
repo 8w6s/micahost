@@ -58,6 +58,11 @@ beforeAll(async () => {
   friendId = Number(insert.run('friend@example.test', 'customer', 'Bạn Bè').lastInsertRowid);
   outsiderId = Number(insert.run('outsider@example.test', 'customer', 'Người Ngoài').lastInsertRowid);
   adminId = Number(insert.run('admin@example.test', 'admin', 'Admin').lastInsertRowid);
+  // H2: recipe-use chịu quota tháng — fixture nới quota để test cài đặt
+  // không phụ thuộc trần node mặc định.
+  db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES ('publish_config_v1', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+    .run(JSON.stringify({ nodeRamGb: 256, hostReserveRamGb: 4, quotaPercent: 100, waitlistHoldHours: 48, waitlistNotifyMode: 'auto' }), Date.now());
   db.query(`INSERT INTO catalog_products
     (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
     VALUES (?, 'hosting', 'game', 'Minecraft Nhóm', '2 vCPU', '4 GB', '20 GB', 'Chơi nhóm', 120000, '["Singapore"]', 1, 0, ?, 0)`)
