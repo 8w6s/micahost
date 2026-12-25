@@ -5,6 +5,7 @@ import EmptyState from './ui/EmptyState.astro';
 import Notice from './ui/Notice.astro';
 import UiSelect from './ui/Select.astro';
 import TicketThread from './TicketThread.astro';
+import CardTopupPanel from './CardTopupPanel.astro';
 import CopyValue from './ui/CopyValue.astro';
 import AnalyticsChart from './AnalyticsChart.astro';
 import HostingPanel from './HostingPanel.astro';
@@ -74,8 +75,9 @@ interface Props {
   serviceErrorDetail?: string;
   serviceDomains?: ServiceDomainRow[];
   serviceEvents?: ServiceEvent[];
+  cardTopup?: { available: boolean; kind: 'mock' | 'http' | null; creditBps: number; history: import('../../server/card-topup').CardTopupRow[]; flash: string; error: string };
 }
-const { section, tickets, ticketStatus, ticketQuery, ticketCreated, ticketError, ticket, replies, account, replyError, replySent, catalog, gameUnavailable = false, invoices, orders, services, service, ticketService, invoice, paymentAttempts, paymentSettings, paymentQr, paymentMemo, shopError, paymentPending, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, selectedFiat = 'USD', sshKeys = [], savedState = '', walletTransactions = [], spendingSeries = [], recentActivity = [], upgradeOptions = [], walletError = '', paidBalance = false, serviceErrorDetail = '', serviceDomains = [], serviceEvents = [] } = Astro.props;
+const { section, tickets, ticketStatus, ticketQuery, ticketCreated, ticketError, ticket, replies, account, replyError, replySent, catalog, gameUnavailable = false, invoices, orders, services, service, ticketService, invoice, paymentAttempts, paymentSettings, paymentQr, paymentMemo, shopError, paymentPending, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, selectedFiat = 'USD', sshKeys = [], savedState = '', walletTransactions = [], spendingSeries = [], recentActivity = [], upgradeOptions = [], walletError = '', paidBalance = false, serviceErrorDetail = '', serviceDomains = [], serviceEvents = [], cardTopup = undefined } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const c = getMessages(lang).customer;
 const promoCopy = getMessages(lang).surfaces.promo;
@@ -1503,10 +1505,11 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       </div>
     </form>
     <p class="client-alert" role="note">{lang === 'en'
-      ? 'VietQR top-ups from 100,000 ₫ earn +2% bonus balance. Topping up 50,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups (when enabled) credit 82% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits 16,400 ₫.'
-      : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 50.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào (khi mở) ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 19.000 ₫ nên nạp VietQR 20.000 ₫ hoặc thẻ 50.000 ₫.'}</p>
+      ? 'VietQR top-ups from 100,000 ₫ earn +2% bonus balance. Topping up 50,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups credit 82% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits 16,400 ₫.'
+      : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 50.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 19.000 ₫ nên nạp VietQR 20.000 ₫ hoặc thẻ 50.000 ₫.'}</p>
   </section>
 
+  {cardTopup && <CardTopupPanel available={cardTopup.available} kind={cardTopup.kind} creditBps={cardTopup.creditBps} history={cardTopup.history} flash={cardTopup.flash} error={cardTopup.error} />}
   <section class="ws-card" data-wallet-history>
     <div class="ws-card-head">
       <div>

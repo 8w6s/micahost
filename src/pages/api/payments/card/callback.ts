@@ -1,0 +1,37 @@
+import type { APIRoute } from 'astro';
+import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
+import { processCardCallback, verifyCardCallbackSignature } from '../../../../../server/card-topup';
+
+export const prerender = false;
+
+/**
+ * Callback cổng thẻ cào. Chữ ký HMAC-SHA256 trên raw body
+ * (header `x-mica-signature`, secret cấu hình ở Admin/env); thiếu secret
+ * ở production thì từ chối mọi callback (fail closed). Replay an toàn:
+ * credit đúng một lần theo trạng thái thẻ.
+ */
+export const POST: APIRoute = async ({ request }) => {
+  let rawBody: string;
+  try {
+    rawBody = await readTextBody(request, 262144);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) {
+      return Response.json({ ok: false, reason: 'payload_too_large' }, { status: 413 });
+    }
+    return Response.json({ ok: false, reason: 'invalid_body' }, { status: 400 });
+  }
+  if (!verifyCardCallbackSignature(rawBody, request.headers.get('x-mica-signature'))) {
+    return Response.json({ ok: false, reason: 'unauthorized' }, { status: 401 });
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch {
+    return Response.json({ ok: false, reason: 'invalid_json' }, { status: 400 });
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return Response.json({ ok: false, reason: 'invalid_payload' }, { status: 400 });
+  }
+  const result = processCardCallback(payload as Record<string, unknown>);
+  return Response.json(result, { status: result.status });
+};

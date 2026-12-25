@@ -4,6 +4,7 @@ import { changePassword, createSupportTicket, dashboard, getSupportTicket, listA
 import { addServiceDomain, cancelUnpaidOrder, createCustomOrder, createManualRenewalInvoice, createOrder, createPaymentQr, isCatalogProductOrderable, createPlanUpgradeInvoice, createWalletTopupInvoice, deleteCustomerSshKey, deleteServiceDomain, getCustomerInvoice, getCustomerSpendingSeries, getPaymentSettings, listAccountWalletTransactions, listCatalogProducts, listCustomerInvoices, listCustomerOrders, listCustomerRecentActivity, listCustomerServiceEvents, listCustomerServices, listCustomerSshKeys, listEligibleUpgradePlans, listInvoicePaymentAttempts, listServiceDomains, payInvoiceWithBalance, paymentMemo, requestVpsOsReinstall, saveCustomerSshKey, setServiceAutoRenewal, submitGatewayPaymentReference, submitPaymentReference, updateServiceDisplayName, verifyServiceDomain, withdrawPaymentReference, type CustomPlanKind } from '../../../server/shop';
 import { CRYPTO_COINS, SUPPORTED_FIATS, buildCryptoQuote, computePaypalQuote, createSepayBankQr, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, sepayPaymentCode, type FiatCode } from '../../../server/payments';
 import { isCryptoDirectPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../../server/payment-readiness';
+import { cardTopupAvailability, getCardTopup, listAccountCardTopups, reconcileCardTopup, submitCardTopup } from '../../../server/card-topup';
 import { currentSessionToken } from '../../lib/session';
 import { emailCustomer } from '../../../server/notifications';
 import { emailSupportTeam } from '../../../server/support-notifications';
@@ -160,6 +161,41 @@ if (section === 'vi-tien' && Astro.request.method === 'POST') {
       console.error('topup failed:', error instanceof Error ? error.message : error);
       return Astro.redirect('/customer/wallet/?error=topup', 303);
     }
+  }
+  if (intent === 'card-topup') {
+    try {
+      const ip = process.env.MICAHOST_TRUST_CLOUDFLARE === '1'
+        ? (Astro.request.headers.get('cf-connecting-ip') ?? undefined)
+        : Astro.clientAddress;
+      const outcome = await submitCardTopup(account.id, {
+        cardType: String(form.get('card_type') ?? ''),
+        denominationVnd: Number(form.get('denomination') ?? 0),
+        serial: String(form.get('serial') ?? ''),
+        pin: String(form.get('pin') ?? ''),
+      }, { idempotencyKey: String(form.get('idempotency_key') ?? ''), ip });
+      if (outcome.status === 'credited') {
+        return Astro.redirect(`/customer/wallet/?card=credited:${outcome.creditedVnd}:${outcome.denominationVnd}`, 303);
+      }
+      if (outcome.status === 'rejected') {
+        return Astro.redirect('/customer/wallet/?error=card-invalid', 303);
+      }
+      return Astro.redirect('/customer/wallet/?card=pending', 303);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      const reason = message === 'card already submitted' ? 'card-duplicate'
+        : message.includes('rate limited') || message.includes('daily cap') ? 'card-rate'
+        : message === 'card topup unavailable' ? 'card-unavailable'
+        : message.startsWith('invalid card') ? 'card-invalid' : 'card';
+      return Astro.redirect(`/customer/wallet/?error=${reason}`, 303);
+    }
+  }
+  if (intent === 'card-check') {
+    const cardId = String(form.get('card_id') ?? '');
+    const row = getCardTopup(cardId);
+    if (row && row.account_id === account.id && row.status === 'pending') {
+      try { await reconcileCardTopup(cardId); } catch { /* giữ pending, khách thử lại */ }
+    }
+    return Astro.redirect('/customer/wallet/', 303);
   }
 }
 if (section === 'mua-server' && Astro.request.method === 'POST') {
@@ -434,10 +470,16 @@ const upgradeOptions = service ? listEligibleUpgradePlans(service.id, account.id
 const accountSessions = section === 'tai-khoan' ? listAccountSessions(account.id, currentSessionToken(Astro)) : [];
 const loginHistory: LoginHistoryRow[] = section === 'tai-khoan' ? listLoginHistory(account.id, currentSessionToken(Astro), 25) : [];
 const walletError = section === 'vi-tien' ? (Astro.url.searchParams.get('error') ?? '') : '';
+const cardTopup = section === 'vi-tien' ? {
+  ...cardTopupAvailability(),
+  history: listAccountCardTopups(account.id, 20),
+  flash: Astro.url.searchParams.get('card') ?? '',
+  error: walletError,
+} : undefined;
 const paidBalance = Astro.url.searchParams.has('paid_balance');
 const serviceErrorDetail = Astro.url.searchParams.get('detail') ?? '';
 const savedState = Astro.url.searchParams.get('saved') ?? '';
 const serviceDomains = section === 'ten-mien' || (service && service.panel_type === 'web') ? listServiceDomains(account.id) : [];
 const serviceEvents = service && service.panel_type === 'web' ? listCustomerServiceEvents(service.id, account.id) : [];
 ---
-<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} serviceEvents={serviceEvents} />
+<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} serviceEvents={serviceEvents} cardTopup={cardTopup} />

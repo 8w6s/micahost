@@ -205,6 +205,20 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     if (!ovh) errors.push('MICAHOST_OVH_ALLOW_ORDER=1 but OVH API keys are not configured.');
   }
 
+  /* ---- Card top-up gateway (thẻ cào): partial config + mock guard ---- */
+  checkGroup(
+    env, 'Card top-up gateway',
+    ['MICAHOST_CARD_PROVIDER_URL', 'MICAHOST_CARD_PARTNER_ID', 'MICAHOST_CARD_API_KEY'],
+    ['MICAHOST_CARD_CALLBACK_SECRET'],
+    errors,
+  );
+  if (get(env, 'MICAHOST_CARD_PROVIDER_URL') && !get(env, 'MICAHOST_CARD_CALLBACK_SECRET')) {
+    warnings.push('MICAHOST_CARD_CALLBACK_SECRET unset: card-gateway callbacks are refused in production (fail closed); set it or rely on polling/admin review.');
+  }
+  if (isOn(env, 'MICAHOST_CARD_MOCK')) {
+    warnings.push('MICAHOST_CARD_MOCK=1: mock scratch-card provider is ENABLED in production — demo cards mint wallet balance. Turn it off outside a demo.');
+  }
+
   /* ---- Update signing: private key does not belong on the panel ---- */
   if (get(env, 'MICAHOST_UPDATE_PRIVATE_KEY')) {
     warnings.push('MICAHOST_UPDATE_PRIVATE_KEY is set on this host: the update-signing private key should live on the publisher machine, only MICAHOST_UPDATE_PUBLIC_KEY belongs on the panel.');
