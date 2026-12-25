@@ -184,13 +184,55 @@ export function diskDaysDue(sleepSince: number, end: number, final: boolean): nu
   return full;
 }
 
-/** Wallet credit for the unused remainder of a prepaid monthly period when
- *  converting to pay-by-play: pro-rata by day over a 30-day month, floored
- *  to integer VND, capped at 12 months of fees. */
+/** List-price pro-rata credit (pure helper, kept for display math tests).
+ *  Actual conversion uses paidConversionCreditVnd below (M1). */
 export function conversionCreditVnd(monthlyPriceVnd: number, expiresAt: number, now: number): number {
   if (!Number.isFinite(monthlyPriceVnd) || monthlyPriceVnd <= 0 || expiresAt <= now) return 0;
   const credit = Math.floor((monthlyPriceVnd * (expiresAt - now)) / (30 * DAY_MS));
   return Math.min(credit, monthlyPriceVnd * 12);
+}
+
+/**
+ * M1: conversion credit from amounts ACTUALLY PAID for the unexpired
+ * period — not list price. A discounted annual term or coupon purchase
+ * credits only the paid share of the remaining overlap; session-rental
+ * services (paid by the hour, monthly_price is just the plan reference)
+ * get no conversion credit at all. Capped at total paid and 12x monthly.
+ */
+export function paidConversionCreditVnd(
+  db: ReturnType<typeof database>,
+  ctx: { service_id: string; order_id: string; monthly_price: number; expires_at: number },
+  now: number,
+): number {
+  if (ctx.expires_at <= now) return 0;
+  const hasSessions = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
+  ).get();
+  if (hasSessions) {
+    const session = db.query<{ id: string }, [string]>(
+      'SELECT id FROM rental_sessions WHERE service_id = ?',
+    ).get(ctx.service_id);
+    if (session) return 0;
+  }
+  const invoices = db.query<{
+    amount: number; period_start: number; period_end: number;
+  }, [string]>(`
+    SELECT amount, period_start, period_end FROM invoices
+    WHERE order_id = ? AND status = 'paid'
+      AND COALESCE(invoice_type, 'service') IN ('service', 'upgrade')
+      AND period_end > period_start`).all(ctx.order_id);
+  let credit = 0;
+  let paidTotal = 0;
+  for (const inv of invoices) {
+    paidTotal += Math.max(0, inv.amount);
+    const overlapStart = Math.max(now, inv.period_start);
+    const overlapEnd = Math.min(ctx.expires_at, inv.period_end);
+    if (overlapEnd <= overlapStart) continue;
+    credit += Math.floor(
+      (Math.max(0, inv.amount) * (overlapEnd - overlapStart)) / (inv.period_end - inv.period_start),
+    );
+  }
+  return Math.min(credit, paidTotal, Math.max(0, ctx.monthly_price) * 12);
 }
 
 export function warningWindowMs(idleMinutes: number): number {
@@ -207,9 +249,13 @@ export interface PlayerLogScan {
 
 /* Anchor on "]: <name> joined" (or bare "<name> joined") so player chat
    containing the phrase ("<Alex> lol joined the game") is not counted. */
-const JOIN_RE = /(?:^|\]:\s*)[A-Za-z0-9_]{1,16} joined the game\b/;
-const LEAVE_RE = /(?:^|\]:\s*)[A-Za-z0-9_]{1,16} left the game\b/;
-const LIST_RE = /There are (\d+) of a max of \d+ players online/;
+/* L8: anchor events to the log-line prefix (optional [..] groups + colon)
+   so player chat like "<Alex> ]: Bob joined the game" cannot spoof a
+   join/leave/list event and keep a server awake (or put it to sleep). */
+const LOG_PREFIX_RE = /^(?:\[[^\]]*\]\s*)*(?::\s*)?/;
+const JOIN_RE = /^[A-Za-z0-9_]{1,16} joined the game\b/;
+const LEAVE_RE = /^[A-Za-z0-9_]{1,16} left the game\b/;
+const LIST_RE = /^There are (\d+) of a max of \d+ players online/;
 
 /**
  * Scan Docker log lines (each optionally prefixed with an RFC3339
@@ -227,13 +273,14 @@ export function scanPlayerLogEvents(logText: string, sinceMs = 0): PlayerLogScan
       if (Number.isFinite(parsed)) at = parsed;
     }
     if (at !== null && at <= sinceMs) continue;
-    const list = LIST_RE.exec(line);
+    const body = line.replace(/^\d{4}-\d{2}-\d{2}T\S+\s/, '').replace(LOG_PREFIX_RE, '');
+    const list = LIST_RE.exec(body);
     if (list) {
       scan.absolute = Number(list[1]);
       scan.joins = 0;
       scan.leaves = 0;
-    } else if (JOIN_RE.test(line)) scan.joins++;
-    else if (LEAVE_RE.test(line)) scan.leaves++;
+    } else if (JOIN_RE.test(body)) scan.joins++;
+    else if (LEAVE_RE.test(body)) scan.leaves++;
     else continue;
     if (at !== null) scan.lastEventAt = Math.max(scan.lastEventAt ?? 0, at);
   }
@@ -341,9 +388,9 @@ interface ServiceCtx extends SleepRow {
   provision_config: string | null;
 }
 
-let schemaReady = false;
+let schemaReadyFor: ReturnType<typeof database> | null = null;
 export function ensureSleepSchema(db: ReturnType<typeof database>) {
-  if (schemaReady) return;
+  if (schemaReadyFor === db) return;
   db.run(`
     CREATE TABLE IF NOT EXISTS service_sleep_settings (
       service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
@@ -400,7 +447,7 @@ export function ensureSleepSchema(db: ReturnType<typeof database>) {
   if (!ledgerCols.some((c) => c.name === 'kind')) {
     db.run("ALTER TABLE service_usage_ledger ADD COLUMN kind TEXT NOT NULL DEFAULT 'play'");
   }
-  schemaReady = true;
+  schemaReadyFor = db;
 }
 
 const CTX_SELECT = `
@@ -670,8 +717,29 @@ function chargeDiskDays(
   const none = { chargedDays: 0, amountVnd: 0, forgivenDays: 0 };
   if (billingType(ctx) !== 'pay_by_play' || ctx.status !== 'active' || !ctx.last_sleep_at) return none;
   const sleepSince = ctx.last_sleep_at;
-  const due = Math.min(diskDaysDue(sleepSince, end, final), ctx.disk_charged_days + 62); // catch-up cap ~2 months
-  if (due <= ctx.disk_charged_days) return none;
+  /* M14: settle ALL owed days, in 62-day transaction chunks. The old
+     single-call cap silently forgave everything past ~2 months when the
+     tick was down, inconsistent with tick behaviour. Sanity ceiling of
+     ~10 years guards against corrupt timestamps looping forever. */
+  const dueTotal = Math.min(diskDaysDue(sleepSince, end, final), 3660);
+  if (dueTotal <= ctx.disk_charged_days) return none;
+  let total = { chargedDays: 0, amountVnd: 0, forgivenDays: 0 };
+  while (ctx.disk_charged_days < dueTotal) {
+    const chunk = chargeDiskChunk(db, ctx, sleepSince, end, now,
+      Math.min(dueTotal, ctx.disk_charged_days + 62));
+    total = {
+      chargedDays: total.chargedDays + chunk.chargedDays,
+      amountVnd: total.amountVnd + chunk.amountVnd,
+      forgivenDays: total.forgivenDays + chunk.forgivenDays,
+    };
+  }
+  return total;
+}
+
+function chargeDiskChunk(
+  db: ReturnType<typeof database>, ctx: ServiceCtx, sleepSince: number,
+  end: number, now: number, due: number,
+): { chargedDays: number; amountVnd: number; forgivenDays: number } {
   /* Miễn phí đĩa khi thức >= 30h trong 30 ngày lăn (pricing mục 4.4:
      chơi thật thì không thấy phí giữ world). Đánh giá tại thời điểm tính
      phí; ngày đã tính trước khi đạt mốc không hoàn lại. */
@@ -890,7 +958,7 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
     monthlyPriceVnd: ctx.monthly_price,
     doubleBillingWarning: billing === 'monthly' && ctx.enabled === 1,
     conversionCreditVnd: billing === 'monthly'
-      ? conversionCreditVnd(ctx.monthly_price, ctx.expires_at, now) : 0,
+      ? paidConversionCreditVnd(db, ctx, now) : 0,
     diskFeeMonthlyVnd: diskFeeMonthly(ctx),
     diskDailyVnd: diskDailyVnd(diskFeeMonthly(ctx)),
     diskFeeWaived: diskFeeWaived(usageRow?.sec30 ?? 0),
@@ -918,7 +986,7 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
   if (ctx.billing_type === 'pay_by_play') {
     throw new Error('Dịch vụ đã ở gói trả theo giờ chơi rồi.');
   }
-  const credit = conversionCreditVnd(ctx.monthly_price, ctx.expires_at, now);
+  const credit = paidConversionCreditVnd(db, ctx, now);
   const product = productBilling(ctx);
   const run = db.transaction(() => {
     // Claim the conversion first so a concurrent double-submit cannot
@@ -1393,7 +1461,11 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
   /* Idle detection */
   let players: number | null = null;
   let source: 'query' | 'logs' | 'unknown' = 'unknown';
-  const host = (ctx.nat_public_host || ctx.ip_address || ctx.hostname || '').trim();
+  /* L8: UDP query target must be a plain IP/hostname from node/service
+     allocation fields — never a scheme/path-bearing DB string. */
+  const hostCandidate = (node.nat_public_host || ctx.nat_public_host || ctx.ip_address || '').trim();
+  const host = /^[A-Za-z0-9.-]+$/.test(hostCandidate) && !hostCandidate.includes('..')
+    ? hostCandidate : '';
   if (host && inspect.hostPort) {
     players = await deps.queryPlayers(host, inspect.hostPort).catch(() => null);
     if (players !== null) source = 'query';

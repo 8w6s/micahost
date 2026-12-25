@@ -65,6 +65,14 @@ function insertService(opts: { balance?: number; monthly?: number; status?: stri
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
     VALUES (?, ?, ?, 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, '127.0.0.1')`)
     .run(serviceId, orderId, accountId, opts.status ?? 'active', T0, opts.expiresAt ?? T0 + 30 * 86_400_000, containerId, nodeId);
+  /* Paid invoice for the current period (M1: conversion credit is based
+     on amounts actually paid, so the seed must have paid one). */
+  const expiresAt = opts.expiresAt ?? T0 + 30 * 86_400_000;
+  db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, due_at, paid_at, period_start, period_end)
+    VALUES (?, ?, ?, ?, ?, 'paid', ?, ?, ?, ?)`)
+    .run(crypto.randomUUID(), orderId, accountId, `MICA-TEST-${serviceId.slice(0, 6)}`,
+      opts.monthly ?? 72_000, expiresAt - 30 * 86_400_000, expiresAt - 30 * 86_400_000,
+      expiresAt - 30 * 86_400_000, expiresAt);
   containers.set(containerId, {
     state: opts.running === false ? 'exited' : 'running',
     startedAt: new Date(T0).toISOString(), net: 0,
@@ -129,6 +137,15 @@ test('log scan parses join/leave/list with docker timestamps', () => {
   expect(since.leaves).toBe(1);
   const list = sleep.scanPlayerLogEvents('[INFO]: There are 3 of a max of 20 players online: a, b, c');
   expect(list.absolute).toBe(3);
+  // L8: chat spoofing the log prefix must not count.
+  const spoof = sleep.scanPlayerLogEvents([
+    '[12:05:00 INFO]: <Alex> ]: Bob joined the game',
+    '[12:06:00 INFO]: <Alex> There are 9 of a max of 20 players online',
+    '[12:07:00 INFO]: <Alex> Steve left the game',
+  ].join('\n'), 0);
+  expect(spoof.joins).toBe(0);
+  expect(spoof.leaves).toBe(0);
+  expect(spoof.absolute).toBeNull();
 });
 
 test('minecraft query basic-stat parser', () => {
@@ -418,7 +435,7 @@ test('convert to pay-by-play: credit, no renewal invoice, no double credit, expi
   shop.issueRenewalInvoices(T0 + 60 * DAY, 7);
   const orderInvoices = database().query<{ status: string }, [string]>(
     'SELECT status FROM invoices WHERE order_id = ?').all(orderId);
-  expect(orderInvoices).toEqual([{ status: 'cancelled' }]); // no new renewal invoice
+  expect(orderInvoices).toEqual([{ status: 'paid' }, { status: 'cancelled' }]); // no new renewal invoice
   shop.suspendExpiredServices(T0 + 60 * DAY, 0);
   const svc = database().query<{ status: string }, [string]>(
     'SELECT status FROM services WHERE id = ?').get(serviceId)!;
@@ -601,4 +618,32 @@ test('disk fee waived after >=30h awake in trailing 30 days', async () => {
   ).all(serviceId);
   expect(diskRows.length).toBeGreaterThanOrEqual(3);
   expect(diskRows.every((r) => r.amount_vnd === 0 && r.note.includes('miễn phí'))).toBe(true);
+});
+
+test('M1: conversion credit uses discounted amount actually paid, not list price', async () => {
+  const deps = fakeDeps();
+  // Annual term: list 72k/mo, paid 432k for 360 days (50% discount).
+  // 180 days remain -> credit is half of PAID (216k), not 6x list (432k).
+  const { serviceId, orderId } = insertService({ balance: 0, expiresAt: T0 + 180 * DAY, running: false });
+  database().query("UPDATE invoices SET amount = 432000, period_start = ?, period_end = ? WHERE order_id = ?")
+    .run(T0 - 180 * DAY, T0 + 180 * DAY, orderId);
+  expect(sleep.getSleepStatus(serviceId, T0)!.conversionCreditVnd).toBe(216_000);
+  const { creditVnd } = await sleep.convertToPayByPlay(serviceId, accountId, T0, deps);
+  expect(creditVnd).toBe(216_000);
+  expect(balance()).toBe(216_000);
+});
+
+test('M14: disk catch-up settles beyond 62 days in one wake', async () => {
+  const deps = fakeDeps();
+  const { serviceId } = insertService({ balance: 1_000_000, expiresAt: T0 + 15 * DAY, running: false });
+  await sleep.convertToPayByPlay(serviceId, accountId, T0, deps);
+  const afterConvert = balance();
+  // Tick down for 100 days, then wake: all 100 disk days settle (167/day),
+  // not just the old 62-day single-call cap.
+  await sleep.wakeService(serviceId, accountId, T0 + 100 * DAY, deps);
+  expect(balance()).toBe(afterConvert - 100 * 167);
+  const diskRows = database().query<{ n: number }, [string]>(
+    "SELECT COUNT(*) AS n FROM service_usage_ledger WHERE service_id = ? AND kind = 'disk'",
+  ).get(serviceId)!;
+  expect(diskRows.n).toBe(100);
 });

@@ -14,10 +14,10 @@ const RESERVED_DOMAIN_SUFFIXES = [
   'example.org', 'invalid', 'test', 'internal', 'local',
 ];
 
-let domainColumnsReady = false;
+let domainColumnsReadyFor: ReturnType<typeof database> | null = null;
 function ensureDomainColumns() {
   const db = database();
-  if (domainColumnsReady) return db;
+  if (domainColumnsReadyFor === db) return db;
   const columns = db.query<{ name: string }, []>('PRAGMA table_info(service_domains)').all()
     .map((row) => row.name);
   if (!columns.includes('verification_status')) {
@@ -31,7 +31,7 @@ function ensureDomainColumns() {
   if (!columns.includes('verified_at')) {
     db.run('ALTER TABLE service_domains ADD COLUMN verified_at INTEGER');
   }
-  domainColumnsReady = true;
+  domainColumnsReadyFor = db;
   return db;
 }
 

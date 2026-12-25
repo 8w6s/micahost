@@ -109,14 +109,18 @@ export async function sendDiscordWakeWebhook(
     : info.source === 'public_page'
       ? 'link đánh thức công khai'
       : 'panel Micahost';
+  /* L8: product names are owner-controlled — escape Discord markdown and
+     suppress mentions so a name like "@everyone" cannot ping a server. */
+  const safeName = info.productName.replace(/([\\*_~`|>@])/g, '\\$1').slice(0, 100);
   try {
     const response = await fetchFn(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        content: `Server **${info.productName}** vừa được đánh thức qua ${sourceLabel}. Vào game thôi!`,
+        content: `Server **${safeName}** vừa được đánh thức qua ${sourceLabel}. Vào game thôi!`,
+        allowed_mentions: { parse: [] },
         embeds: [{
-          title: `${info.productName} đã thức`,
+          title: `${safeName} đã thức`,
           description: 'Server tự ngủ Micahost đã khởi động lại và tính tiền theo giờ chơi.',
           color: 0x7c5cff,
           fields: [

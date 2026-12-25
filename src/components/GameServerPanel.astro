@@ -2935,7 +2935,18 @@ const expiresLabel = expiresTimestamp > 0
       const renderSleep = () => {
         const st = sleepState;
         if (!st) return;
-        for (const card of sleepCards) {
+  
+      const confirmMinimumSessionCharge = async () => {
+        if (!sleepState?.enabled || !sleepState.awakeSinceAt || sleepState.sessionSeconds >= 15 * 60) return true;
+        const cost = sleepState.minSessionCostVnd ?? sleepState.sessionCostVnd ?? 0;
+        const msg = isEn
+          ? `This awake session is under the 15-minute minimum. Continuing will finalize it now and charge the full minimum (${fmtVnd(cost)}), even though only ${fmtDur(sleepState.sessionSeconds)} has elapsed. Continue?`
+          : `Phi\u00ean th\u1ee9c n\u00e0y ch\u01b0a \u0111\u1ee7 t\u1ed1i thi\u1ec3u 15 ph\u00fat. Ti\u1ebfp t\u1ee5c s\u1ebd ch\u1ed1t phi\u00ean ngay v\u00e0 t\u00ednh \u0111\u1ee7 m\u1ee9c t\u1ed1i thi\u1ec3u (${fmtVnd(cost)}), d\u00f9 m\u1edbi th\u1ee9c ${fmtDur(sleepState.sessionSeconds)}. Ti\u1ebfp t\u1ee5c?`;
+        return window.micaConfirm
+          ? window.micaConfirm(msg, { title: isEn ? 'Minimum session charge' : 'Ph\u00ed t\u1ed1i thi\u1ec3u m\u1ed7i phi\u00ean', confirmLabel: isEn ? 'Continue' : 'Ti\u1ebfp t\u1ee5c', danger: true })
+          : window.confirm(msg);
+      };
+      for (const card of sleepCards) {
           const pill = card.querySelector<HTMLElement>('[data-sleep-pill]');
           const label = card.querySelector<HTMLElement>('[data-sleep-state-label]');
           const note = card.querySelector<HTMLElement>('[data-sleep-note]');
@@ -3044,8 +3055,9 @@ const expiresLabel = expiresTimestamp > 0
         }
       };
       for (const card of sleepCards) {
-        card.querySelector<HTMLInputElement>('[data-sleep-toggle]')?.addEventListener('change', (ev) => {
+        card.querySelector<HTMLInputElement>('[data-sleep-toggle]')?.addEventListener('change', async (ev) => {
           const input = ev.currentTarget as HTMLInputElement;
+          if (!input.checked && !(await confirmMinimumSessionCharge())) { renderSleep(); return; }
           const idleSel = card.querySelector<HTMLSelectElement>('[data-sleep-idle]');
           void runSleepAction('sleep-toggle',
             { enabled: input.checked, idleMinutes: Number(idleSel?.value ?? 15) },
@@ -3065,9 +3077,10 @@ const expiresLabel = expiresTimestamp > 0
             { enabled: true, spendingCapVnd: capSel.value === 'default' ? null : Number(capSel.value) },
             isEn ? 'Spending cap updated.' : '\u0110\u00e3 c\u1eadp nh\u1eadt tr\u1ea7n chi ti\u00eau 30 ng\u00e0y.');
         });
-        card.querySelector<HTMLSelectElement>('[data-sleep-metering]')?.addEventListener('change', (ev) => {
+        card.querySelector<HTMLSelectElement>('[data-sleep-metering]')?.addEventListener('change', async (ev) => {
           const sel = ev.currentTarget as HTMLSelectElement;
           if (sleepState && Number(sel.value) === (sleepState.meteringMinutes ?? 15)) return;
+          if (!(await confirmMinimumSessionCharge())) { renderSleep(); return; }
           void runSleepAction('sleep-toggle', { enabled: true, meteringMinutes: Number(sel.value) },
             sel.value === '1'
               ? (isEn ? 'Metering per minute now (minimum 15 minutes per wake).' : '\u0110\u00e3 chuy\u1ec3n t\u00ednh ti\u1ec1n theo t\u1eebng ph\u00fat (t\u1ed1i thi\u1ec3u 15 ph\u00fat m\u1ed7i l\u1ea7n th\u1ee9c).')

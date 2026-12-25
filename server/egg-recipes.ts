@@ -92,10 +92,10 @@ export interface RecipeView {
   is_owner: boolean;
 }
 
-let tablesReady = false;
+let tablesReadyFor: ReturnType<typeof database> | null = null;
 export function ensureEggRecipeTables() {
-  if (tablesReady) return;
   const db = database();
+  if (tablesReadyFor === db) return;
   db.run(`
     CREATE TABLE IF NOT EXISTS egg_recipes (
       id TEXT PRIMARY KEY,
@@ -157,7 +157,7 @@ export function ensureEggRecipeTables() {
       PRIMARY KEY (service_id, key)
     );
   `);
-  tablesReady = true;
+  tablesReadyFor = db;
 }
 
 const AUTHOR_NAME_SQL = `
