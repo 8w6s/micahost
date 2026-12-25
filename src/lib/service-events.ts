@@ -4,7 +4,7 @@ type EventType = 'created' | 'status' | 'renewal' | 'renewal_invoice';
 type PanelMessages = Messages['panel']['vps'];
 
 export function formatLocalizedServiceEventNote(note: string, eventType: string, lang: Lang, messages: PanelMessages, awaitingInfrastructure = false) {
-  const provisioned = note.match(/^Đã cấp phát (.+?)(?: và (liên kết Pterodactyl|tạo tài khoản DirectAdmin))?$/);
+  const provisioned = note.match(/^Đã cấp phát (.+?)(?: và (tạo tài khoản DirectAdmin))?$/);
   if (provisioned && awaitingInfrastructure && !provisioned[2]) {
     return messages.actEventWaitingForVm.replace('{service}', provisioned[1].trim());
   }
@@ -41,7 +41,6 @@ export function formatLocalizedServiceEventNote(note: string, eventType: string,
 
   if (provisioned) {
     const service = provisioned[1].trim();
-    if (provisioned[2] === 'liên kết Pterodactyl') return messages.actEventProvisionedPterodactyl.replace('{service}', service);
     if (provisioned[2] === 'tạo tài khoản DirectAdmin') return messages.actEventProvisionedDirectAdmin.replace('{service}', service);
     return messages.actEventProvisioned.replace('{service}', service);
   }

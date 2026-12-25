@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { RateLimiter } from './rate-limit';
 
 export type Role = 'customer' | 'admin';
 export interface Account {
@@ -303,7 +304,7 @@ export function database() {
     CREATE TABLE IF NOT EXISTS infra_nodes (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      driver TEXT NOT NULL CHECK (driver IN ('proxmox', 'docker')),
+      driver TEXT NOT NULL CHECK (driver IN ('proxmox', 'docker', 'mica-agent')),
       endpoint TEXT NOT NULL,
       auth_token TEXT NOT NULL DEFAULT '',
       default_node TEXT NOT NULL DEFAULT '',
@@ -455,7 +456,6 @@ export function database() {
   addColumn('orders', 'ptero_allocations', 'ptero_allocations INTEGER NOT NULL DEFAULT 0 CHECK (ptero_allocations BETWEEN 0 AND 100)');
   addColumn('orders', 'ptero_backups', 'ptero_backups INTEGER NOT NULL DEFAULT 0 CHECK (ptero_backups BETWEEN 0 AND 100)');
   addColumn('services', 'panel_type', "panel_type TEXT NOT NULL DEFAULT 'web'");
-  addColumn('services', 'pterodactyl_identifier', 'pterodactyl_identifier TEXT');
   addColumn('services', 'hosting_username', 'hosting_username TEXT');
   db!.run("UPDATE catalog_products SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
   db!.run("UPDATE orders SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
@@ -480,6 +480,51 @@ export function database() {
   addColumn('infra_nodes', 'nat_port_end', 'nat_port_end INTEGER NOT NULL DEFAULT 29999');
   addColumn('infra_nodes', 'nat_ports_per_vps', 'nat_ports_per_vps INTEGER NOT NULL DEFAULT 20');
   addColumn('infra_nodes', 'nat_internal_cidr', "nat_internal_cidr TEXT NOT NULL DEFAULT '10.10.0.0/24'");
+  // Existing DBs have CHECK (driver IN ('proxmox', 'docker')) baked into the
+  // table definition; SQLite cannot alter a CHECK, so rebuild the table once
+  // to admit the 'mica-agent' driver. No FK references infra_nodes.
+  const infraNodesSql = db!.query<{ sql: string }, []>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'infra_nodes'",
+  ).get()?.sql ?? '';
+  if (infraNodesSql && !infraNodesSql.includes("'mica-agent'")) {
+    db!.run('BEGIN');
+    try {
+      db!.run(`CREATE TABLE infra_nodes_new (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        driver TEXT NOT NULL CHECK (driver IN ('proxmox', 'docker', 'mica-agent')),
+        endpoint TEXT NOT NULL,
+        auth_token TEXT NOT NULL DEFAULT '',
+        default_node TEXT NOT NULL DEFAULT '',
+        location TEXT NOT NULL DEFAULT '',
+        cpu_cores INTEGER NOT NULL DEFAULT 16,
+        ram_gb INTEGER NOT NULL DEFAULT 64,
+        disk_gb INTEGER NOT NULL DEFAULT 1000,
+        nat_enabled INTEGER NOT NULL DEFAULT 0,
+        nat_public_host TEXT NOT NULL DEFAULT '',
+        nat_port_start INTEGER NOT NULL DEFAULT 20000,
+        nat_port_end INTEGER NOT NULL DEFAULT 29999,
+        nat_ports_per_vps INTEGER NOT NULL DEFAULT 20,
+        nat_internal_cidr TEXT NOT NULL DEFAULT '10.10.0.0/24',
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`);
+      db!.run(`INSERT INTO infra_nodes_new
+        (id, name, driver, endpoint, auth_token, default_node, location, cpu_cores, ram_gb, disk_gb,
+         nat_enabled, nat_public_host, nat_port_start, nat_port_end, nat_ports_per_vps, nat_internal_cidr,
+         enabled, created_at, updated_at)
+        SELECT id, name, driver, endpoint, auth_token, default_node, location, cpu_cores, ram_gb, disk_gb,
+         nat_enabled, nat_public_host, nat_port_start, nat_port_end, nat_ports_per_vps, nat_internal_cidr,
+         enabled, created_at, updated_at FROM infra_nodes`);
+      db!.run('DROP TABLE infra_nodes');
+      db!.run('ALTER TABLE infra_nodes_new RENAME TO infra_nodes');
+      db!.run('COMMIT');
+    } catch (error) {
+      db!.run('ROLLBACK');
+      throw error;
+    }
+  }
   addColumn('services', 'docker_container_id', 'docker_container_id TEXT');
   addColumn('services', 'docker_image', 'docker_image TEXT');
   addColumn('services', 'workspace_root', 'workspace_root TEXT');
@@ -511,6 +556,8 @@ export function database() {
   addColumn('accounts', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
   addColumn('accounts', 'banned_at', 'banned_at INTEGER');
   addColumn('accounts', 'ban_reason', "ban_reason TEXT NOT NULL DEFAULT ''");
+  addColumn('accounts', 'email_verified_at', 'email_verified_at INTEGER');
+  addColumn('accounts', 'password_set', 'password_set INTEGER NOT NULL DEFAULT 1');
   db!.run(`
     CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(LOWER(username)) WHERE username <> '';
     CREATE TABLE IF NOT EXISTS security_settings (
@@ -644,6 +691,9 @@ export interface SupportTicketRow extends SupportTicket {
   updated_at: number;
 }
 
+export const TICKET_CREATE_LIMIT_PER_HOUR = 5;
+export const TICKET_REPLY_LIMIT_PER_HOUR = 20;
+
 export function createSupportTicket(accountId: number, subject: string, department: string, body: string, serviceId = '') {
   const departments = ['Dịch vụ', 'Thanh toán', 'Kỹ thuật', 'Khác'];
   subject = subject.trim();
@@ -653,6 +703,14 @@ export function createSupportTicket(accountId: number, subject: string, departme
   }
   const db = database();
   const run = db.transaction(() => {
+    // Each ticket sends 2 emails; cap creation per account so one scripted
+    // account cannot flood the support inbox / SMTP quota (admin M3).
+    // Counted in the DB inside the transaction: survives restarts and
+    // cannot be raced past.
+    const recent = db.query<{ n: number }, [number, number]>(
+      'SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND created_at > ?'
+    ).get(accountId, Date.now() - 60 * 60 * 1000);
+    if ((recent?.n ?? 0) >= TICKET_CREATE_LIMIT_PER_HOUR) throw new Error('ticket rate limit');
     if (serviceId && !db.query<{ id: string }, [string, number]>(
       'SELECT id FROM services WHERE id = ? AND account_id = ?'
     ).get(serviceId, accountId)) throw new Error('service unavailable');
@@ -737,6 +795,12 @@ export function replyToSupportTicket(ticketId: number, account: Account, body: s
     ).get(ticketId);
     if (!ticket || (account.role === 'customer' && ticket.account_id !== account.id)) throw new Error('ticket not found');
     if (ticket.status === 'closed' && account.role === 'customer') throw new Error('ticket closed');
+    if (account.role === 'customer') {
+      const recent = store.query<{ n: number }, [number, number]>(
+        'SELECT COUNT(*) AS n FROM support_replies WHERE account_id = ? AND created_at > ?'
+      ).get(account.id, Date.now() - 60 * 60 * 1000);
+      if ((recent?.n ?? 0) >= TICKET_REPLY_LIMIT_PER_HOUR) throw new Error('reply rate limit');
+    }
     store.query('INSERT INTO support_replies (ticket_id, account_id, author_role, body, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(ticketId, account.id, account.role, body, Date.now());
     store.query("UPDATE support_tickets SET status = 'open' WHERE id = ?").run(ticketId);
@@ -758,8 +822,13 @@ export function validEmail(email: string) {
   return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+export const MIN_PASSWORD_LENGTH = 8;
+
+/** Applies to NEW passwords only; existing shorter passwords still log in
+ *  (authenticate() never checks length), so raising the floor cannot lock
+ *  out accounts created under the old 5-character minimum. */
 export function validNewPassword(password: string) {
-  return password.length >= 5 && password.length <= 128;
+  return password.length >= MIN_PASSWORD_LENGTH && password.length <= 128;
 }
 
 export function createPasswordReset(email: string) {
@@ -796,7 +865,7 @@ export async function resetPassword(token: string, password: string) {
       'SELECT account_id FROM password_reset_tokens WHERE token_hash = ? AND expires_at > ?'
     ).get(hash, now);
     if (!current) return false;
-    db.query('UPDATE accounts SET password_hash = ? WHERE id = ?').run(passwordHash, current.account_id);
+    db.query('UPDATE accounts SET password_hash = ?, password_set = 1, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(passwordHash, now, current.account_id);
     db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(current.account_id);
     db.query('DELETE FROM sessions WHERE account_id = ?').run(current.account_id);
     return true;
@@ -855,12 +924,26 @@ export async function authenticate(identifier: string, password: string): Promis
   };
 }
 
+const changePasswordFailures = new RateLimiter();
+const CHANGE_PASSWORD_MAX_FAILURES = 5;
+const CHANGE_PASSWORD_WINDOW_MS = 15 * 60 * 1000;
+
 export async function changePassword(accountId: number, sessionToken: string | undefined, currentPassword: string, nextPassword: string) {
   if (!validNewPassword(nextPassword)) throw new Error('invalid password');
+  // A hijacked session must not get unlimited guesses at the current
+  // password (auth M4): only failures count, success clears the bucket.
+  const failureKey = `change-password:${accountId}`;
+  if (changePasswordFailures.exhausted(failureKey, CHANGE_PASSWORD_MAX_FAILURES)) {
+    throw new Error('rate limited');
+  }
   const account = database().query<{ password_hash: string }, [number]>(
     'SELECT password_hash FROM accounts WHERE id = ?'
   ).get(accountId);
-  if (!account || !await verifyPassword(currentPassword, account.password_hash)) throw new Error('invalid password');
+  if (!account || !await verifyPassword(currentPassword, account.password_hash)) {
+    changePasswordFailures.record(failureKey, CHANGE_PASSWORD_WINDOW_MS);
+    throw new Error('invalid password');
+  }
+  changePasswordFailures.clear(failureKey);
   const hash = await hashPassword(nextPassword);
   const db = database();
   const run = db.transaction(() => {
@@ -1082,6 +1165,21 @@ export async function adminUpdateCustomerAccount(
     throw new Error('Tài khoản không hợp lệ.');
   }
   assertCanManageAccount(actorAccountId, targetAccountId);
+  const preDb = database();
+  const preTarget = preDb.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(targetAccountId);
+  const preActor = preDb.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(actorAccountId);
+  if (!preTarget || !preActor) throw new Error('Tài khoản không còn tồn tại.');
+  const requestedEmail = normalizeEmail(input.email ?? '');
+  const sensitiveChange = Boolean(input.newPassword) || (requestedEmail && requestedEmail !== normalizeEmail(preTarget.email));
+  // Email/password changes are account-takeover primitives: staff with the
+  // customers bit (3) may edit profiles, but only a full admin may change
+  // another account's email or password.
+  if (sensitiveChange && targetAccountId !== actorAccountId && !isFullAdmin(actorAccountId)) {
+    throw new Error('Chỉ quản trị tối cao được đổi email hoặc mật khẩu của tài khoản khác.');
+  }
+  if (targetAccountId !== actorAccountId && requestedEmail && requestedEmail === normalizeEmail(preActor.email)) {
+    throw new Error('Không thể đổi email khách hàng thành email của chính nhân viên thao tác.');
+  }
   const cleanName = (input.fullName ?? '').replace(/[\r\n\0]/g, ' ').trim();
   if (cleanName.length > 80) throw new Error('Tên hiển thị tối đa 80 ký tự.');
 
@@ -1111,11 +1209,11 @@ export async function adminUpdateCustomerAccount(
     if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
 
     if (nextHash) {
-      db.query('UPDATE accounts SET email = ?, full_name = ?, password_hash = ? WHERE id = ?')
-        .run(nextEmail, cleanName, nextHash, targetAccountId);
+      db.query('UPDATE accounts SET email = ?, full_name = ?, password_hash = ?, password_set = 1, email_verified_at = CASE WHEN email = ? THEN email_verified_at ELSE NULL END WHERE id = ?')
+        .run(nextEmail, cleanName, nextHash, nextEmail, targetAccountId);
     } else {
-      db.query('UPDATE accounts SET email = ?, full_name = ? WHERE id = ?')
-        .run(nextEmail, cleanName, targetAccountId);
+      db.query('UPDATE accounts SET email = ?, full_name = ?, email_verified_at = CASE WHEN email = ? THEN email_verified_at ELSE NULL END WHERE id = ?')
+        .run(nextEmail, cleanName, nextEmail, targetAccountId);
     }
 
     let sessionsRevoked = 0;
@@ -1284,7 +1382,32 @@ export function listStaffRoles(): StaffRoleRow[] {
   `).all();
 }
 
-export function saveStaffRole(input: { id?: string; name: string; description?: string; bits: number[] }): StaffRoleRow {
+export function staffPermissionMask(accountId: number): bigint | null {
+  const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null }, [number]>(`
+    SELECT a.role, a.staff_role_id, r.permissions_mask
+    FROM accounts a LEFT JOIN staff_roles r ON r.id = a.staff_role_id
+    WHERE a.id = ?
+  `).get(accountId);
+  if (!row || row.role !== 'admin') return 0n;
+  if (!row.staff_role_id) return null; // full admin: unrestricted
+  return row.permissions_mask ? BigInt(row.permissions_mask) : 0n;
+}
+
+export function saveStaffRole(input: { id?: string; name: string; description?: string; bits: number[]; actorAccountId: number }): StaffRoleRow {
+  if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
+  const actorMask = staffPermissionMask(input.actorAccountId);
+  if (actorMask !== null) {
+    const actorRow = database().query<{ staff_role_id: string | null }, [number]>(
+      'SELECT staff_role_id FROM accounts WHERE id = ?').get(input.actorAccountId);
+    if (input.id && actorRow?.staff_role_id && actorRow.staff_role_id === input.id.trim()) {
+      throw new Error('Không thể tự sửa nhóm quyền của chính mình.');
+    }
+    for (const bit of input.bits) {
+      if (Number.isInteger(bit) && bit >= 0 && bit <= 30 && (actorMask & (1n << BigInt(bit))) === 0n) {
+        throw new Error('Không thể cấp quyền mà chính bạn không có.');
+      }
+    }
+  }
   const name = input.name.trim();
   const description = (input.description ?? '').trim().slice(0, 240);
   if (name.length < 2 || name.length > 60) throw new Error('Tên vai trò cần từ 2 đến 60 ký tự.');
@@ -1306,7 +1429,10 @@ export function saveStaffRole(input: { id?: string; name: string; description?: 
   return listStaffRoles().find((r) => r.id === cleanId)!;
 }
 
-export function deleteStaffRole(roleId: string) {
+export function deleteStaffRole(roleId: string, actorAccountId?: number) {
+  if (actorAccountId !== undefined && !hasStaffPermission(actorAccountId, 7)) {
+    throw new Error('Không có quyền quản lý nhân sự.');
+  }
   const id = roleId.trim();
   if (!id) throw new Error('Thiếu mã vai trò.');
   const db = database();

@@ -83,22 +83,22 @@ const externalPanelUrl = (() => {
 const connectHost = service.ip_address?.trim() || service.hostname?.trim() || '';
 const displayName = service.display_name?.trim() || service.product_name;
 const runtimeLabel = service.selected_os?.trim() || (en ? 'Web Hosting' : 'Web Hosting');
-const hasPterodactyl = Boolean(service.pterodactyl_identifier);
 const hasDocker = Boolean(service.docker_container_id && service.infra_node_id);
-const providerLabel = hasPterodactyl ? 'Pterodactyl' : hasDocker ? 'Container' : externalPanelUrl ? 'DirectAdmin' : 'Pterodactyl';
-const panelReady = hasPterodactyl || hasDocker || Boolean(externalPanelUrl);
-const panelHref = hasPterodactyl || hasDocker || !externalPanelUrl ? `/panel/${service.id}/` : externalPanelUrl;
-const panelIsExternal = !(hasPterodactyl || hasDocker) && Boolean(externalPanelUrl);
-const accountCode = service.pterodactyl_identifier || service.hosting_username || '';
-const accountLabel = hasPterodactyl
-  ? (en ? 'Pterodactyl Server ID' : 'Server ID (Pterodactyl)')
-  : (en ? 'Hosting Account' : 'Tài khoản Hosting');
-const accountNote = hasPterodactyl
-  ? (en ? 'Managed via Pterodactyl console' : 'Quản lý qua console Pterodactyl')
+const panelReady = hasDocker || Boolean(externalPanelUrl);
+// Service cũ chạy trên core đã gỡ: đang active nhưng không còn container,
+// panel ngoài hay workspace nào để quản lý nữa.
+const isLegacyCore = !panelReady && service.is_demo !== 1 && service.status === 'active' && !service.hosting_username && !service.workspace_root;
+const providerLabel = hasDocker ? 'Container' : externalPanelUrl ? 'DirectAdmin' : isLegacyCore ? (en ? 'Legacy core' : 'Core cũ') : 'Mica Panel';
+const panelHref = hasDocker || !externalPanelUrl ? `/panel/${service.id}/` : externalPanelUrl;
+const panelIsExternal = !hasDocker && Boolean(externalPanelUrl);
+const accountCode = service.hosting_username || '';
+const accountLabel = en ? 'Hosting Account' : 'Tài khoản Hosting';
+const accountNote = isLegacyCore
+  ? (en ? 'Legacy core no longer supported — contact support to migrate' : 'Core cũ không còn hỗ trợ — liên hệ hỗ trợ để chuyển đổi')
   : service.hosting_username
     ? (externalPanelUrl
       ? (en ? 'External panel account' : 'Tài khoản DirectAdmin')
-      : (en ? 'Workspace / SSH user (not yet linked to Pterodactyl)' : 'User workspace / sandbox (chưa liên kết Pterodactyl)'))
+      : (en ? 'Workspace / SSH user on the Mica panel' : 'User workspace / sandbox trên panel Mica'))
     : (en ? 'Assigned after provisioning' : 'Cấp sau khi hoàn tất khởi tạo');
 const baseUrl = `/customer/services/${service.id}/`;
 const tabHref = (id: HostingTab) => (id === 'overview' ? baseUrl : `${baseUrl}?tab=${id}`);
@@ -173,9 +173,9 @@ const deleteConfirmMsg = en
     </div>
 
     <div class="hp-head-actions">
-      {service.status === 'active' && !isExpired && (
+      {service.status === 'active' && !isExpired && !isLegacyCore && (
         <a class="hp-btn hp-btn-primary" href={panelHref} target={panelIsExternal ? '_blank' : undefined} rel={panelIsExternal ? 'noreferrer' : undefined}>
-          <Icon name="console" /> {hasPterodactyl || hasDocker ? (en ? 'Open Console' : 'Mở Console') : (en ? `Open ${providerLabel} Panel` : `Mở Panel`)}
+          <Icon name="console" /> {hasDocker ? (en ? 'Open Console' : 'Mở Console') : (en ? `Open ${providerLabel} Panel` : `Mở Panel`)}
         </a>
       )}
       {service.status === 'active' && (
@@ -256,6 +256,16 @@ const deleteConfirmMsg = en
     </div>
   )}
 
+  {service.is_demo !== 1 && isLegacyCore && !isExpired && (
+    <div class="hp-banner is-warn" role="alert">
+      <div>
+        <strong>{en ? 'Legacy core no longer supported' : 'Core cũ không còn hỗ trợ'}</strong>
+        <p>{en ? 'This service runs on a retired core, so its console and file manager are unavailable. Contact support to migrate it to the Mica panel.' : 'Dịch vụ này chạy trên core đã ngừng hỗ trợ nên console và trình quản lý tệp không còn khả dụng. Liên hệ hỗ trợ để chuyển sang panel Mica.'}</p>
+      </div>
+      <a class="hp-btn hp-btn-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.services.createSupportTicket}</a>
+    </div>
+  )}
+
   {tab === 'overview' && (
     <div class="hp-overview-grid">
       <div class="hp-col-main">
@@ -321,7 +331,11 @@ const deleteConfirmMsg = en
           </div>
 
           <div class="hp-quick-bar">
-            <a class="hp-quick-item" href={panelHref} target={panelIsExternal ? '_blank' : undefined} rel={panelIsExternal ? 'noreferrer' : undefined}><Icon name="console" /><span>{en ? 'Open Control Panel' : 'Mở bảng điều khiển'}</span></a>
+            {isLegacyCore ? (
+              <a class="hp-quick-item" href={`/customer/support/new/?service=${service.id}`}><Icon name="support" /><span>{en ? 'Request migration' : 'Yêu cầu chuyển đổi'}</span></a>
+            ) : (
+              <a class="hp-quick-item" href={panelHref} target={panelIsExternal ? '_blank' : undefined} rel={panelIsExternal ? 'noreferrer' : undefined}><Icon name="console" /><span>{en ? 'Open Control Panel' : 'Mở bảng điều khiển'}</span></a>
+            )}
             <a class="hp-quick-item" href={tabHref('domains')}><Icon name="globe" /><span>{en ? 'Add / manage domains' : 'Gắn tên miền'}</span></a>
             <a class="hp-quick-item" href={tabHref('billing')}><Icon name="renew" /><span>{en ? 'Renew / upgrade plan' : 'Gia hạn & nâng cấp'}</span></a>
             <a class="hp-quick-item" href={tabHref('settings')}><Icon name="settings" /><span>{en ? 'Settings & info' : 'Cài đặt gói'}</span></a>
@@ -423,7 +437,7 @@ const deleteConfirmMsg = en
           <span class="hp-stat-icon" aria-hidden="true"><Icon name="console" /></span>
           <div class="hp-stat-body">
             <span class="hp-stat-label">{providerLabel}</span>
-            <strong>{panelReady ? (en ? 'Linked' : 'Đã liên kết') : (en ? 'Not linked' : 'Chưa liên kết')}</strong>
+            <strong>{isLegacyCore ? (en ? 'No longer supported' : 'Không còn hỗ trợ') : panelReady ? (en ? 'Linked' : 'Đã liên kết') : (en ? 'Not linked' : 'Chưa liên kết')}</strong>
           </div>
         </div>
       </aside>
@@ -660,14 +674,16 @@ const deleteConfirmMsg = en
                 {panelReady ? (en ? 'Available' : 'Sẵn sàng') : (en ? 'Unavailable' : 'Chưa khả dụng')}
               </span>
             </div>
-            {panelHref ? (
+            {panelReady || service.hosting_username ? (
               <p class="hp-muted-note">
                 {en ? 'Manage files inside ' : 'Bạn có thể quản lý tệp trực tiếp tại '}
                 <a class="hp-link" href={panelHref} target={panelIsExternal ? '_blank' : undefined} rel={panelIsExternal ? 'noreferrer' : undefined}>{providerLabel} →</a>
               </p>
             ) : (
               <p class="hp-muted-note">
-                {en ? 'SFTP and file management will appear once a Pterodactyl server is linked.' : 'Chưa liên kết máy chủ Pterodactyl. Sau khi gắn node Pterodactyl, SFTP và trình quản lý tệp sẽ hoạt động tại đây.'}
+                {isLegacyCore
+                  ? (en ? 'This service runs on a legacy core that is no longer supported, so SFTP and file management are unavailable. Contact support to migrate.' : 'Dịch vụ chạy trên core cũ không còn hỗ trợ nên SFTP và trình quản lý tệp không khả dụng. Liên hệ hỗ trợ để chuyển đổi.')
+                  : (en ? 'SFTP and file management will appear once this service is linked to a Mica node.' : 'Chưa liên kết node Mica. Sau khi gắn node, SFTP và trình quản lý tệp sẽ hoạt động tại đây.')}
               </p>
             )}
           </article>

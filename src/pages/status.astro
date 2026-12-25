@@ -4,7 +4,6 @@ import Icon from '../components/Icon.astro';
 import LangToggle from '../components/LangToggle.astro';
 import Notice from '../components/ui/Notice.astro';
 import { proxmoxConfigured } from '../../server/proxmox';
-import { pterodactylProvisioningConfigured } from '../../server/pterodactyl';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, listInfraNodes } from '../../server/shop';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { isVpsEnabled } from '../lib/features';
@@ -22,7 +21,6 @@ const nodeLocations = infraNodes.map((node) => node.location).filter((location):
 const locations = [...new Set([...catalogLocations, ...nodeLocations])].sort((a, b) => a.localeCompare(b, lang === 'en' ? 'en' : 'vi'));
 const checkoutReady = isCheckoutAvailable();
 const pveReady = proxmoxConfigured();
-const pteroReady = pterodactylProvisioningConfigured();
 
 const hasVpsPlans = catalog.some((p) => p.panel_type === 'vps');
 const hasHostingPlans = catalog.some((p) => p.panel_type === 'web');
@@ -48,13 +46,13 @@ const services = [
   },
   {
     name: 'Game Server',
-    detail: pteroReady && hasGamePlans
+    detail: hasGamePlans
       ? m.status.gameReady
-      : pteroReady && !hasPublishedGamePlans ? m.status.gameNoPlans : hasPublishedGamePlans ? m.status.gameNeedsProvider : m.status.gameClosed,
-    ok: pteroReady && hasGamePlans,
-    label: pteroReady && hasGamePlans
+      : hasPublishedGamePlans ? m.status.gameNeedsProvider : m.status.gameClosed,
+    ok: hasGamePlans,
+    label: hasGamePlans
       ? m.status.stateOk
-      : pteroReady || hasPublishedGamePlans ? m.status.stateNeedsSetup : m.status.stateUnavailable,
+      : hasPublishedGamePlans ? m.status.stateNeedsSetup : m.status.stateUnavailable,
   },
   {
     name: m.status.portalTitle,

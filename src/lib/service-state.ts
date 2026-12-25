@@ -56,10 +56,10 @@ export function isServicePending(service: ServiceStateInput): boolean {
 
 /** Canonical link target for opening a service's management/control view. */
 export function getServicePanelHref(
-  service: Pick<ServiceStateInput, 'id' | 'panel_type' | 'management_url' | 'docker_container_id' | 'infra_node_id'> & { pterodactyl_identifier?: string | null },
+  service: Pick<ServiceStateInput, 'id' | 'panel_type' | 'management_url' | 'docker_container_id' | 'infra_node_id'>,
 ): string {
   const externalUrl = service.management_url?.trim() ?? '';
-  if (!service.pterodactyl_identifier && !(service.docker_container_id && service.infra_node_id) && service.panel_type === 'web' && /^https?:\/\//i.test(externalUrl)) {
+  if (!(service.docker_container_id && service.infra_node_id) && service.panel_type === 'web' && /^https?:\/\//i.test(externalUrl)) {
     return externalUrl;
   }
   return `/panel/${service.id}/`;

@@ -1,6 +1,5 @@
 ---
 import Icon from './Icon.astro';
-import AdminPterodactylSettings from './AdminPterodactylSettings.astro';
 import { getInfraNetworkConfig, getInfraNodeNatStats, listLocations, type InfraNode, type IpPoolRow, type ShopService } from '../../server/shop';
 import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../server/proxmox';
 import { getMessages, resolveLang } from '../lib/i18n';
@@ -214,8 +213,6 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
     </ul>
     <small>{m.pveNoteAgent}</small>
   </details>
-
-  <AdminPterodactylSettings />
 
   {infraProvisioned && <div class="infra-banner ok"><Icon name="check" /><span>{m.provisionedBannerPre} <strong>#{infraProvisioned}</strong>. {m.provisionedBannerPost}</span></div>}
   {infraError && <div class="infra-banner err"><Icon name="info" /><span>{infraError}</span></div>}
@@ -843,17 +840,18 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
           <label>
             {m.nodeDriverLabel}
             <select name="driver" data-node-field="driver">
+              <option value="mica-agent" selected>Mica Agent (khuyến nghị)</option>
               <option value="proxmox">Proxmox VE (KVM)</option>
-              <option value="docker">Docker Host</option>
+              <option value="docker">Docker Host (trực tiếp)</option>
             </select>
           </label>
           <label>
             {m.nodeEndpointLabel}
-            <input name="endpoint" required maxlength="255" placeholder="https://pve-sg1.micahost.vn:8006" data-node-field="endpoint" />
+            <input name="endpoint" required maxlength="255" placeholder="https://node1.micahost.vn:9710" data-node-field="endpoint" />
           </label>
           <label>
             {m.nodeTokenLabel}
-            <input name="auth_token" type="password" autocomplete="off" placeholder="user@pve!token=secret" />
+            <input name="auth_token" type="password" autocomplete="off" placeholder="Token Mica Agent (≥32 ký tự)" data-node-field="auth_token" />
           </label>
           <label>
             {m.nodeDefaultIdLabel}
@@ -1052,6 +1050,30 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
     nodeForm.querySelectorAll<HTMLSelectElement>('select').forEach((sel) => sel.dispatchEvent(new Event('change', { bubbles: true })));
   };
   nodeFormReset?.addEventListener('click', resetNodeForm);
+  // Endpoint/token placeholders follow the selected driver; Mica Agent is
+  // the default (Docker stays on the node's unix socket, never exposed).
+  const driverSelect = nodeForm?.querySelector<HTMLSelectElement>('[data-node-field="driver"]');
+  const endpointInput = nodeForm?.querySelector<HTMLInputElement>('[data-node-field="endpoint"]');
+  const tokenInput = nodeForm?.querySelector<HTMLInputElement>('[data-node-field="auth_token"]');
+  const syncDriverPlaceholders = () => {
+    const driver = driverSelect?.value ?? 'mica-agent';
+    if (endpointInput) {
+      endpointInput.placeholder = driver === 'mica-agent'
+        ? 'https://node1.micahost.vn:9710'
+        : driver === 'proxmox'
+          ? 'https://pve-sg1.micahost.vn:8006'
+          : 'unix:///var/run/docker.sock';
+    }
+    if (tokenInput) {
+      tokenInput.placeholder = driver === 'mica-agent'
+        ? 'Token Mica Agent (≥32 ký tự)'
+        : driver === 'proxmox'
+          ? 'user@pve!token=...'
+          : 'Token Docker (nếu có)';
+    }
+  };
+  driverSelect?.addEventListener('change', syncDriverPlaceholders);
+  syncDriverPlaceholders();
   document.querySelectorAll<HTMLButtonElement>('[data-edit-node]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!nodeForm) return;
@@ -1067,7 +1089,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
       };
       setVal('node_id', btn.dataset.nodeId ?? '');
       setVal('name', btn.dataset.nodeName ?? '');
-      setVal('driver', btn.dataset.nodeDriver ?? 'proxmox');
+      setVal('driver', btn.dataset.nodeDriver ?? 'mica-agent');
       setVal('endpoint', btn.dataset.nodeEndpoint ?? '');
       setVal('default_node', btn.dataset.nodeDefault ?? '');
       setVal('location', btn.dataset.nodeLocation ?? '');

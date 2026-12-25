@@ -123,10 +123,9 @@ function writeSetting(key: string, value: unknown) {
 }
 
 export function maskSecret(value: string) {
-  const clean = value.trim();
-  if (!clean) return '';
-  if (clean.length <= 8) return '••••••••';
-  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+  // Fixed mask: revealing first/last 4 chars shrinks brute-force space and
+  // lets staff match a secret against leaks elsewhere (admin M1).
+  return value.trim() ? '••••••••' : '';
 }
 
 function sha256Equal(a: string, b: string) {
@@ -290,8 +289,13 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   );
   if (!candidateText) return { ok: true, status: 200, ignored: 'empty_content' };
 
-  const unpaid = listAdminInvoices().filter((inv) => inv.status === 'unpaid');
-  const matched = unpaid.find((inv) => {
+  // Match unpaid first, then any other invoice: money sent to a cancelled or
+  // already-paid invoice must reach settleInvoiceAutomatically so it is
+  // credited to the customer's wallet instead of vanishing.
+  const candidates = listAdminInvoices()
+    .filter((inv) => !inv.is_demo)
+    .sort((a, b) => Number(b.status === 'unpaid') - Number(a.status === 'unpaid'));
+  const matched = candidates.find((inv) => {
     const hasSnapshot = inv.payment_sepay_snapshot_version === 1 && inv.payment_sepay_enabled === 1;
     const enabled = hasSnapshot || config.enabled;
     if (!enabled) return false;

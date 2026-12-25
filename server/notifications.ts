@@ -1,4 +1,7 @@
 import { createTransport, type Transporter } from 'nodemailer';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { RateLimiter } from './rate-limit';
 import { database, recordEmailLog } from './accounts';
 
 export interface SmtpPanelSettings {
@@ -45,11 +48,73 @@ function resetMailTransport() {
   transportSignature = '';
 }
 
-function maskSmtpPassword(secret: string): string {
-  const clean = secret.trim();
-  if (!clean) return '';
-  if (clean.length <= 8) return '••••••••';
-  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+export function maskSmtpPassword(secret: string): string {
+  // Fixed mask, reveals no characters of the secret (admin M1).
+  return secret.trim() ? '••••••••' : '';
+}
+
+/* --- SMTP SSRF guard (admin M2) -------------------------------------------
+   Staff with the settings bit could point SMTP at 169.254.169.254 or
+   127.0.0.1:<port> and use verify latency/errors as an internal port-scan
+   oracle. Private/loopback/link-local targets are refused unless the
+   operator explicitly opts in with MICAHOST_ALLOW_PRIVATE_SMTP=1 (e.g. a
+   local relay on the same host). */
+export function allowPrivateSmtp(): boolean {
+  return process.env.MICAHOST_ALLOW_PRIVATE_SMTP === '1';
+}
+
+export function isPrivateIpAddress(ip: string): boolean {
+  const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (clean.startsWith('::ffff:')) return isPrivateIpAddress(clean.slice(7));
+  if (isIP(clean) === 4) {
+    const [a, b] = clean.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168)
+      || (a === 192 && b === 0)
+      || (a === 198 && (b === 18 || b === 19))
+      || a >= 240;
+  }
+  if (isIP(clean) === 6) {
+    return clean === '::' || clean === '::1'
+      || clean.startsWith('fe8') || clean.startsWith('fe9')
+      || clean.startsWith('fea') || clean.startsWith('feb')
+      || clean.startsWith('fc') || clean.startsWith('fd');
+  }
+  return false;
+}
+
+/** Synchronous check for IP literals and obviously-internal names. */
+export function smtpHostBlocked(host: string): boolean {
+  if (allowPrivateSmtp()) return false;
+  const clean = host.trim().toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+  if (!clean) return true;
+  if (isIP(clean)) return isPrivateIpAddress(clean);
+  if (clean === 'localhost' || !clean.includes('.')) return true;
+  return ['.local', '.internal', '.lan', '.home', '.corp', '.intranet']
+    .some((suffix) => clean.endsWith(suffix));
+}
+
+/** Resolve the host and refuse if ANY answer is private (DNS-rebinding
+ *  safe: callers connect to the returned IP, not the hostname). */
+async function resolveSmtpHost(host: string): Promise<string> {
+  if (allowPrivateSmtp()) return host;
+  if (smtpHostBlocked(host)) throw new Error('Máy chủ SMTP thuộc mạng nội bộ/riêng tư bị chặn. Đặt MICAHOST_ALLOW_PRIVATE_SMTP=1 trên máy chủ nếu đây là relay nội bộ có chủ đích.');
+  const clean = host.trim().replace(/^\[|\]$/g, '');
+  if (isIP(clean)) return clean;
+  const answers = await lookup(clean, { all: true, verbatim: true });
+  if (!answers.length || answers.some((answer) => isPrivateIpAddress(answer.address))) {
+    throw new Error('Máy chủ SMTP phân giải tới địa chỉ mạng nội bộ/riêng tư nên bị chặn.');
+  }
+  return answers[0].address;
+}
+
+const adminMailLimiter = new RateLimiter();
+const ADMIN_MAIL_WINDOW_MS = 15 * 60 * 1000;
+/** Rate limit for staff-triggered mail actions (verify/test/direct send). */
+export function allowAdminMailAction(kind: 'verify' | 'test' | 'send', actorKey: string): boolean {
+  return adminMailLimiter.allow(`smtp-${kind}:${actorKey}`, kind === 'send' ? 20 : 5, ADMIN_MAIL_WINDOW_MS);
 }
 
 function isValidEmailAddressSpec(value: string): boolean {
@@ -70,6 +135,7 @@ function validateSmtpFields(input: {
 }): StoredSmtpConfig | null {
   const host = String(input.host ?? '').trim();
   if (!host || host.length > 255 || /[\s\r\n]/.test(host)) return null;
+  if (smtpHostBlocked(host)) return null;
 
   const portNum = Math.trunc(Number(input.port ?? 587));
   if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
@@ -229,7 +295,7 @@ export function emailDeliveryReady() {
   return Boolean(getEffectiveSmtpConfig());
 }
 
-function mailTransport(): { sender: Transporter; from: string; config: EffectiveSmtpConfig } | null {
+async function mailTransport(): Promise<{ sender: Transporter; from: string; config: EffectiveSmtpConfig } | null> {
   const config = getEffectiveSmtpConfig();
   if (!config) {
     resetMailTransport();
@@ -241,17 +307,22 @@ function mailTransport(): { sender: Transporter; from: string; config: Effective
     : `env:${config.smtpUrl}:${config.from}`;
 
   if (!transport || transportSignature !== sig) {
-    transport = config.source === 'panel'
-      ? createTransport({
-        host: config.host,
-        port: config.port,
-        secure: config.secure,
-        auth: config.username || config.password ? { user: config.username, pass: config.password } : undefined,
-        connectionTimeout: SMTP_TIMEOUT_MS,
-        greetingTimeout: SMTP_TIMEOUT_MS,
-        socketTimeout: 15_000,
-      })
-      : createTransport(config.smtpUrl);
+    // Resolve + vet the host, then connect to that exact IP so a rebinding
+    // DNS answer cannot swap in an internal address between check and dial.
+    const connectHost = await resolveSmtpHost(config.host);
+    const password = config.source === 'panel'
+      ? config.password
+      : (() => { try { return decodeURIComponent(new URL(config.smtpUrl).password || ''); } catch { return ''; } })();
+    transport = createTransport({
+      host: connectHost,
+      port: config.port,
+      secure: config.secure,
+      auth: config.username || password ? { user: config.username, pass: password } : undefined,
+      connectionTimeout: SMTP_TIMEOUT_MS,
+      greetingTimeout: SMTP_TIMEOUT_MS,
+      socketTimeout: 15_000,
+      tls: isIP(config.host.replace(/^\[|\]$/g, '')) ? undefined : { servername: config.host },
+    });
     transportSignature = sig;
   }
 
@@ -259,7 +330,15 @@ function mailTransport(): { sender: Transporter; from: string; config: Effective
 }
 
 export async function verifySmtpConnection(): Promise<SmtpConnectionResult> {
-  const active = mailTransport();
+  if (!allowAdminMailAction('verify', 'global')) {
+    return { ok: false, source: 'none', error: 'Kiểm tra SMTP quá thường xuyên. Hãy thử lại sau ít phút.' };
+  }
+  let active;
+  try {
+    active = await mailTransport();
+  } catch (error) {
+    return { ok: false, source: 'none', error: error instanceof Error ? error.message.slice(0, 220) : 'Máy chủ SMTP bị chặn.' };
+  }
   if (!active) {
     return { ok: false, source: 'none', error: 'Chưa cấu hình SMTP.' };
   }
@@ -293,7 +372,7 @@ export async function sendShopEmailDetailed(to: string, subject: string, body: s
     return { ok: false, error: err };
   }
   try {
-    const active = mailTransport();
+    const active = await mailTransport();
     if (!active) {
       const err = 'Chưa cấu hình SMTP.';
       recordEmailLog(cleanTo, subject, 'failed', err);
@@ -329,6 +408,9 @@ export async function sendShopEmailDetailed(to: string, subject: string, body: s
 }
 
 export async function sendTestShopEmail(to: string): Promise<{ ok: boolean; error?: string }> {
+  if (!allowAdminMailAction('test', 'global')) {
+    return { ok: false, error: 'Gửi email kiểm tra quá thường xuyên. Hãy thử lại sau ít phút.' };
+  }
   return await sendShopEmailDetailed(
     to,
     'Kiểm tra email Micahost',

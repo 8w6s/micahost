@@ -1719,3 +1719,9 @@
 .mp-file-list tbody tr.is-selected { background: rgba(56,189,248,.13); box-shadow: inset 2px 0 0 #38bdf8; }
 [data-files] { user-select: none; }
 [data-files] input, [data-files] textarea { user-select: text; }
+.mp-editor-status { flex-wrap: nowrap; }
+.mp-editor-status span { white-space: nowrap; }
+@media (max-width: 720px) {
+  .mp-editor-hint { display: none; }
+  .mp-editor-status { gap: 8px; font-size: 11.5px; }
+}

@@ -1,0 +1,151 @@
+import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  AgentError,
+  buildContainerSpec,
+  computeStats,
+  demuxDockerLogs,
+  normalizeCreateInput,
+  resolveWithin,
+  substituteStartup,
+} from './agent';
+
+const bunBotEgg = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dir, '..', 'eggs', 'bun-bot.mica.json'), 'utf8'),
+);
+const paperEgg = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dir, '..', 'eggs', 'minecraft-paper.mica.json'), 'utf8'),
+);
+
+describe('normalizeCreateInput', () => {
+  test('bun-bot egg: defaults, startup substitution, primary port env', () => {
+    const n = normalizeCreateInput({
+      egg: bunBotEgg,
+      name: 'bot-1',
+      resources: { cpu: 50, ramMb: 512, diskMb: 2048 },
+      ports: [{ containerPort: 3000 }],
+    });
+    expect(n.image).toBe('oven/bun:1');
+    expect(n.startup).toBe('bun run index.ts');
+    expect(n.env.SERVER_PORT).toBe('3000');
+    expect(n.env.STARTUP).toBe('bun run index.ts');
+    expect(n.start).toBe(true);
+  });
+
+  test('env override wins over egg default; image by label', () => {
+    const n = normalizeCreateInput({
+      egg: paperEgg,
+      name: 'smp',
+      imageLabel: 'Java 21',
+      env: { SERVER_JARFILE: 'paper.jar' },
+      resources: { cpu: 200, ramMb: 4096, diskMb: 20480 },
+      ports: [{ containerPort: 25565 }, { containerPort: 25565, protocol: 'udp' }],
+      start: false,
+    });
+    expect(n.image).toBe('ghcr.io/pterodactyl/yolks:java_21');
+    expect(n.startup).toContain('-jar paper.jar nogui');
+    expect(n.templates['eula.txt']).toBe('eula=true\n');
+    expect(n.start).toBe(false);
+  });
+
+  test('rejects arbitrary image, bad name, bad resources, unknown startup var', () => {
+    const base = { egg: bunBotEgg, name: 'ok', resources: { cpu: 50, ramMb: 512, diskMb: 1 } };
+    expect(() => normalizeCreateInput({ ...base, image: 'alpine:latest' })).toThrow(AgentError);
+    expect(() => normalizeCreateInput({ ...base, name: '../evil' })).toThrow(AgentError);
+    expect(() => normalizeCreateInput({ ...base, resources: { cpu: 1, ramMb: 512 } })).toThrow(AgentError);
+    expect(() => normalizeCreateInput({ ...base, env: { 'bad-key': 'x' } })).toThrow(AgentError);
+    const egg = { ...bunBotEgg, startup: 'run {{NOPE}}' };
+    expect(() => normalizeCreateInput({ ...base, egg })).toThrow(/unknown variable/);
+  });
+
+  test('substituteStartup handles server.build.default.port', () => {
+    expect(substituteStartup('port {{server.build.default.port}}', {}, 25565)).toBe('port 25565');
+  });
+});
+
+describe('buildContainerSpec', () => {
+  test('quotas, caps, log rotation, network, bind, stdin', () => {
+    const n = normalizeCreateInput({
+      egg: bunBotEgg, name: 'bot-1',
+      resources: { cpu: 50, ramMb: 512, diskMb: 2048 },
+      ports: [{ containerPort: 3000, hostPort: 13000 }],
+    });
+    const spec = buildContainerSpec(n, { serverDir: '/data/bot-1', networkName: 'mica-bot-1', diskQuota: false }) as any;
+    expect(spec.OpenStdin).toBe(true);
+    expect(spec.AttachStdin).toBe(true);
+    expect(spec.Entrypoint).toEqual(['/bin/sh', '-c']);
+    expect(spec.Cmd).toEqual(['bun run index.ts']);
+    expect(spec.Labels['mica.managed']).toBe('true');
+    expect(spec.HostConfig.Memory).toBe(512 * 1024 * 1024);
+    expect(spec.HostConfig.MemorySwap).toBe(spec.HostConfig.Memory);
+    expect(spec.HostConfig.NanoCpus).toBe(500_000_000);
+    expect(spec.HostConfig.PidsLimit).toBe(512);
+    expect(spec.HostConfig.CapDrop).toEqual(['ALL']);
+    expect(spec.HostConfig.SecurityOpt).toEqual(['no-new-privileges:true']);
+    expect(spec.HostConfig.LogConfig.Config).toEqual({ 'max-size': '10m', 'max-file': '3' });
+    expect(spec.HostConfig.NetworkMode).toBe('mica-bot-1');
+    expect(spec.HostConfig.Binds).toEqual(['/data/bot-1:/home/container']);
+    expect(spec.HostConfig.PortBindings).toEqual({ '3000/tcp': [{ HostPort: '13000' }] });
+    expect(spec.HostConfig.StorageOpt).toBeUndefined();
+  });
+
+  test('bridge fallback omits NetworkMode; disk quota opt-in', () => {
+    const n = normalizeCreateInput({
+      egg: bunBotEgg, name: 'bot-2', resources: { cpu: 100, ramMb: 512, diskMb: 2048 },
+    });
+    const spec = buildContainerSpec(n, { serverDir: '/data/bot-2', networkName: null, diskQuota: true }) as any;
+    expect(spec.HostConfig.NetworkMode).toBeUndefined();
+    expect(spec.HostConfig.StorageOpt).toEqual({ size: '2048m' });
+  });
+});
+
+describe('resolveWithin', () => {
+  test('rejects traversal and absolute paths, allows nested', () => {
+    expect(resolveWithin('/data/s', 'plugins/a.jar')).toBe('/data/s/plugins/a.jar');
+    expect(resolveWithin('/data/s', '.')).toBe('/data/s');
+    expect(resolveWithin('/data/s', 'a/../b')).toBe('/data/s/b');
+    expect(() => resolveWithin('/data/s', '../evil')).toThrow(AgentError);
+    expect(() => resolveWithin('/data/s', 'a/../../evil')).toThrow(AgentError);
+    expect(() => resolveWithin('/data/s', '/etc/passwd')).toThrow(AgentError);
+  });
+});
+
+describe('computeStats / demuxDockerLogs', () => {
+  test('cpu/memory/network math', () => {
+    const stats = computeStats({
+      cpu_stats: { cpu_usage: { total_usage: 2e9 }, system_cpu_usage: 1e11, online_cpus: 2 },
+      precpu_stats: { cpu_usage: { total_usage: 1e9 }, system_cpu_usage: 9.9e10 },
+      memory_stats: { usage: 200 * 1024 * 1024, limit: 512 * 1024 * 1024, stats: { inactive_file: 50 * 1024 * 1024 } },
+      networks: { eth0: { rx_bytes: 100, tx_bytes: 50 } },
+      pids_stats: { current: 7 },
+    }) as any;
+    expect(stats.cpuPercent).toBe(200); // (1e9/1e9)*2*100
+    expect(stats.memoryUsedBytes).toBe(150 * 1024 * 1024);
+    expect(stats.networkRxBytes).toBe(100);
+    expect(stats.pids).toBe(7);
+  });
+
+  test('demux strips frame headers, plain text untouched', () => {
+    const payload = new TextEncoder().encode('hello\n');
+    const framed = new Uint8Array(8 + payload.length);
+    framed[0] = 1;
+    framed[7] = payload.length;
+    framed.set(payload, 8);
+    expect(new TextDecoder().decode(demuxDockerLogs(framed))).toBe('hello\n');
+    expect(new TextDecoder().decode(demuxDockerLogs(payload))).toBe('hello\n');
+  });
+
+  test('symlink escape is detectable via realpath containment inputs', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mica-agent-test-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'mica-agent-out-'));
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'x');
+    fs.symlinkSync(outside, path.join(base, 'link'));
+    const resolved = resolveWithin(base, 'link/secret.txt');
+    const real = fs.realpathSync(resolved);
+    expect(real.startsWith(fs.realpathSync(base) + path.sep)).toBe(false);
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+});

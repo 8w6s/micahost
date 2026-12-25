@@ -69,3 +69,15 @@ test('deletes entries', () => {
   expect(store.readEnvEntries().some((entry) => entry.key === 'MICA_TEST_A')).toBe(false);
   expect(process.env.MICA_TEST_A).toBeUndefined();
 });
+
+test('blocks code-execution / loader / trust-chain variables', () => {
+  for (const key of ['NODE_OPTIONS', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'PATH', 'BUN_CONFIG_VERBOSE_FETCH', 'MICAHOST_UPDATE_PUBLIC_KEY', 'node_options']) {
+    expect(store.isBlockedEnvKey(key)).toBe(true);
+    expect(() => store.upsertEnvEntry(key, 'x')).toThrow();
+    expect(() => store.deleteEnvEntry(key)).toThrow();
+  }
+  expect(store.isBlockedEnvKey('MICAHOST_ORIGIN')).toBe(false);
+  store.upsertEnvEntry('MICA_TEST_OK', 'fine');
+  expect(store.readEnvEntries().find((e) => e.key === 'MICA_TEST_OK')?.masked).toBe('••••••••');
+  delete process.env.MICA_TEST_OK;
+});

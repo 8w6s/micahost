@@ -15,6 +15,7 @@ import {
   createProxmoxSnapshot,
   getNextProxmoxVmid,
   getProxmoxTaskStatus,
+  getProxmoxVmStatus,
   getProxmoxVmAgentIp,
   proxmoxConfigured,
   runProxmoxPowerAction,
@@ -27,16 +28,7 @@ import {
   type ProxmoxPowerTask,
   type ProvisionProxmoxVmInput,
 } from './proxmox';
-import {
-  createPterodactylServer,
-  deletePterodactylServerByExternalId,
-  findFreePterodactylAllocation,
-  pterodactylApplicationConfigured,
-  pterodactylProvisioningConfigured,
-  suspendPterodactylServerByExternalId,
-  unsuspendPterodactylServerByExternalId,
-} from './pterodactyl';
-import { provisionDockerContainer } from './docker';
+import { inspectDockerContainer, provisionDockerContainer, runDockerContainerPower } from './docker';
 import {
   CURATED_OVH_VPS_CATALOG,
   OVH_ENDPOINTS,
@@ -78,9 +70,8 @@ const retiredDemoLocation = 'DEMO · Local';
 export const isLegacyDemoProduct = (id: string, name: string) => id === demoProductId || /^DEMO\s/i.test(name);
 
 export interface ProductProvisionConfig {
-  nestId?: number;
-  eggId?: number;
-  nodeId?: number;
+  /* Docker image của gói game/web (config cũ); dockerImage là field chính,
+     image giữ để config cũ trong DB vẫn cấp phát được qua Docker core. */
   image?: string;
   startup?: string;
   environmentJson?: string;
@@ -228,7 +219,6 @@ export interface ShopService {
   product_name: string;
   kind: 'hosting' | 'vps';
   panel_type: 'web' | 'game' | 'vps';
-  pterodactyl_identifier?: string | null;
   hosting_username?: string | null;
   location: string;
   cpu: string;
@@ -528,9 +518,7 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
     const s = typeof v === 'string' ? v.trim() : '';
     return s ? s.slice(0, max) : undefined;
   };
-  const nestId = posInt(src.nestId); if (nestId) out.nestId = nestId;
-  const eggId = posInt(src.eggId); if (eggId) out.eggId = eggId;
-  const nodeId = posInt(src.nodeId); if (nodeId) out.nodeId = nodeId;
+  /* Field thừa trong config cũ bị bỏ qua khi parse. */
   const image = str(src.image, 240); if (image) out.image = image;
   const startup = str(src.startup, 500); if (startup) out.startup = startup;
   const environmentJson = str(src.environmentJson, 12000);
@@ -859,13 +847,9 @@ export function deleteCustomerSshKey(accountId: number, keyId: string) {
 
 export function isCatalogProductOrderable(item: CatalogProduct) {
   if (item.panel_type !== 'game') return true;
-  if (item.provision_config?.dockerImage) return true;
-  return Boolean(
-    pterodactylProvisioningConfigured()
-      && item.provision_config?.nestId
-      && item.provision_config.eggId
-      && item.provision_config.nodeId
-  );
+  /* Game server chạy trên Docker core: cần Docker image (dockerImage,
+     hoặc image trong config cũ) mới cấp phát tự động được. */
+  return Boolean(item.provision_config?.dockerImage || item.provision_config?.image);
 }
 
 import { createOrder } from './shop/orders';
@@ -1088,6 +1072,160 @@ function recordServiceEvent(
     .run(serviceId, actorId, eventType, fromStatus, toStatus, note, createdAt);
 }
 
+/**
+ * Đồng bộ trạng thái nguồn ở core thật (Docker / Proxmox) theo trạng thái
+ * dịch vụ trong DB. Idempotent: kiểm tra trạng thái hiện tại trước khi gửi
+ * lệnh nên gọi lặp (scheduler retry) là an toàn.
+ * DirectAdmin chưa có API suspend export nên hosting web chưa dừng được ở core.
+ * Service game cũ không gắn Docker/Proxmox core (core cũ đã gỡ) không crash:
+ * ghi sự kiện để admin chuyển sang Docker core.
+ */
+export async function syncServiceCorePower(
+  serviceId: string,
+  mode: 'suspend' | 'restore',
+): Promise<{ attempted: string[]; failures: string[] }> {
+  const db = database();
+  const svc = db.query<{
+    status: string;
+    panel_type: string;
+    expires_at: number;
+    docker_container_id: string | null;
+    infra_node_id: string | null;
+    proxmox_node: string | null;
+    proxmox_vmid: number | null;
+  }, [string]>(
+    'SELECT status, panel_type, expires_at, docker_container_id, infra_node_id, proxmox_node, proxmox_vmid FROM services WHERE id = ?',
+  ).get(serviceId);
+  const attempted: string[] = [];
+  const failures: string[] = [];
+  if (!svc) return { attempted, failures };
+  /* Chỉ tác động khi DB đã ở trạng thái đích: tránh dừng/mở nhầm nếu
+     transaction gọi hàm này bị rollback hoặc trạng thái đã đổi tiếp. */
+  if (mode === 'suspend' && svc.status !== 'suspended' && svc.status !== 'terminated') return { attempted, failures };
+  if (mode === 'restore' && (svc.status !== 'active' || svc.expires_at <= Date.now())) return { attempted, failures };
+
+  const attempt = async (core: string, fn: () => Promise<void>) => {
+    attempted.push(core);
+    try {
+      await fn();
+    } catch (error) {
+      failures.push(`${core}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  if (svc.panel_type === 'game' && !(svc.docker_container_id && svc.infra_node_id) && !(svc.proxmox_node && svc.proxmox_vmid)) {
+    /* Core cũ không còn hỗ trợ: không có gì để đồng bộ, chỉ ghi sự kiện
+       (chống spam khi scheduler retry: tối đa 1 sự kiện/24h). */
+    attempted.push('legacy-core');
+    const recent = db.query<{ id: number }, [string, number]>(
+      "SELECT id FROM service_events WHERE service_id = ? AND note LIKE '%core cũ không còn được hỗ trợ%' AND created_at > ? LIMIT 1",
+    ).get(serviceId, Date.now() - 24 * 3_600_000);
+    if (!recent) {
+      failures.push('legacy-core: dịch vụ game chưa gắn Docker core, core cũ không còn được hỗ trợ; cần chuyển sang Docker core (Mica Agent)');
+    }
+  }
+  if (svc.docker_container_id && svc.infra_node_id) {
+    await attempt('docker', async () => {
+      const node = getInfraNode(svc.infra_node_id!);
+      if (!node) throw new Error('infra node không tồn tại');
+      const status = await inspectDockerContainer(node, svc.docker_container_id!);
+      if (mode === 'suspend' && status.state === 'running') {
+        await runDockerContainerPower(node, svc.docker_container_id!, 'stop');
+      } else if (mode === 'restore' && status.state !== 'running') {
+        await runDockerContainerPower(node, svc.docker_container_id!, 'start');
+      }
+    });
+  }
+  if (svc.proxmox_node && svc.proxmox_vmid && proxmoxConfigured(svc.proxmox_node)) {
+    await attempt('proxmox', async () => {
+      const status = await getProxmoxVmStatus(svc.proxmox_node!, svc.proxmox_vmid!);
+      if (mode === 'suspend' && status.status === 'running') {
+        await runProxmoxPowerAction(svc.proxmox_node!, svc.proxmox_vmid!, 'shutdown');
+      } else if (mode === 'restore' && status.status !== 'running') {
+        await runProxmoxPowerAction(svc.proxmox_node!, svc.proxmox_vmid!, 'start');
+      }
+    });
+  }
+
+  if (failures.length) {
+    console.warn(`shop: core ${mode} failed for ${serviceId}: ${failures.join('; ')}`);
+    try {
+      recordServiceEvent(
+        db, serviceId, null, 'status', svc.status, svc.status,
+        `Chưa đồng bộ được trạng thái máy chủ (${mode === 'suspend' ? 'tạm ngưng' : 'khôi phục'}): ${failures.join('; ').slice(0, 300)}`,
+        Date.now(),
+      );
+    } catch {}
+  }
+  return { attempted, failures };
+}
+
+function scheduleCorePowerSync(serviceId: string, mode: 'suspend' | 'restore') {
+  /* Chạy sau khi transaction hiện tại commit; helper tự kiểm tra lại trạng thái DB. */
+  setTimeout(() => { void syncServiceCorePower(serviceId, mode); }, 0);
+}
+
+/**
+ * Áp cấu hình gói (CPU/RAM/disk trong DB) xuống core thật sau nâng cấp.
+ * Proxmox có API update resources; Docker Engine chưa có hàm update limits
+ * export từ docker.ts nên ghi sự kiện "cần áp dụng thủ công" thay vì báo
+ * đã áp dụng. Service game không gắn core nào (core cũ đã gỡ) cũng ghi
+ * sự kiện để admin chuyển sang Docker core.
+ */
+export async function applyServiceCoreResources(
+  serviceId: string,
+): Promise<{ applied: string[]; pendingManual: string[]; failures: string[] }> {
+  const db = database();
+  const svc = db.query<{
+    status: string;
+    panel_type: string;
+    cpu: string;
+    ram: string;
+    disk: string;
+    docker_container_id: string | null;
+    infra_node_id: string | null;
+    proxmox_node: string | null;
+    proxmox_vmid: number | null;
+  }, [string]>(
+    'SELECT status, panel_type, cpu, ram, disk, docker_container_id, infra_node_id, proxmox_node, proxmox_vmid FROM services WHERE id = ?',
+  ).get(serviceId);
+  const applied: string[] = [];
+  const pendingManual: string[] = [];
+  const failures: string[] = [];
+  if (!svc || svc.status === 'terminated') return { applied, pendingManual, failures };
+
+  if (svc.proxmox_node && svc.proxmox_vmid && proxmoxConfigured(svc.proxmox_node)) {
+    try {
+      const parsed = parseServiceSpecNumbers(svc.cpu, svc.ram, svc.disk);
+      await updateProxmoxVmResources(svc.proxmox_node, svc.proxmox_vmid, {
+        cores: parsed.cores,
+        memoryMb: parsed.memoryMb,
+        diskGb: parsed.diskGb,
+      });
+      applied.push('proxmox');
+    } catch (error) {
+      failures.push(`proxmox: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (svc.docker_container_id && svc.infra_node_id) pendingManual.push('docker');
+  if (svc.panel_type === 'game' && !(svc.docker_container_id && svc.infra_node_id) && !(svc.proxmox_node && svc.proxmox_vmid)) {
+    pendingManual.push('legacy-core (chưa gắn Docker core, core cũ không còn được hỗ trợ)');
+  }
+
+  if (pendingManual.length || failures.length) {
+    const detail = [
+      pendingManual.length ? `cần admin áp dụng giới hạn tài nguyên thủ công ở core: ${pendingManual.join(', ')}` : '',
+      failures.length ? `áp dụng thất bại: ${failures.join('; ')}` : '',
+    ].filter(Boolean).join(' · ');
+    console.warn(`shop: upgrade core apply pending for ${serviceId}: ${detail}`);
+    try {
+      recordServiceEvent(db, serviceId, null, 'status', svc.status, svc.status,
+        `Nâng cấp gói: cấu hình mới (${svc.cpu} · ${svc.ram} · ${svc.disk}) ${detail}`.slice(0, 400), Date.now());
+    } catch {}
+  }
+  return { applied, pendingManual, failures };
+}
+
 export function applyInvoicePaidTransition(
   db: ReturnType<typeof database>,
   input: { invoiceId: string; orderId: string; actorId: number | null; now: number; sourceLabel?: string },
@@ -1172,6 +1310,7 @@ export function applyInvoicePaidTransition(
       `Đã nâng cấp gói từ ${existing.product_name} lên ${targetPlan.name} (${targetPlan.cpu} · ${targetPlan.ram} · ${targetPlan.disk})`,
       now,
     );
+    setTimeout(() => { void applyServiceCoreResources(existing.id); }, 0);
     return { serviceId: existing.id, isRenewal: true, isUpgrade: true, isTopup: false, creditedAmount: 0 };
   }
   if (existing) {
@@ -1187,12 +1326,21 @@ export function applyInvoicePaidTransition(
     const expiresAt = addBillingMonths(periodStart, renewalMonths, anchor);
     if (expiresAt <= periodStart) throw new Error('invalid billing period');
     db.query('UPDATE invoices SET period_start = ?, period_end = ? WHERE id = ?').run(periodStart, expiresAt, invoiceId);
-    db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(expiresAt, existing.id);
+    /* Dịch vụ bị tạm ngưng vì quá hạn mà gia hạn thì khôi phục luôn;
+       tạm ngưng bởi admin khi còn hạn thì giữ nguyên trạng thái suspended. */
+    const restored = existing.status === 'suspended' && expired && expiresAt > now;
+    if (restored) {
+      db.query("UPDATE services SET expires_at = ?, status = 'active', status_note = NULL WHERE id = ?").run(expiresAt, existing.id);
+      db.query("UPDATE orders SET status = 'active' WHERE id = ?").run(order.id);
+      scheduleCorePowerSync(existing.id, 'restore');
+    } else {
+      db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(expiresAt, existing.id);
+    }
     if (expired || order.billing_anchor_at === null) {
       db.query('UPDATE orders SET billing_anchor_at = ? WHERE id = ?').run(anchor, order.id);
     }
-    recordServiceEvent(db, existing.id, actorId, 'renewal', existing.status, existing.status, `Đã gia hạn ${renewalMonths} tháng`, now);
-    return { serviceId: existing.id, isRenewal: true, isUpgrade: false, isTopup: false, creditedAmount: 0 };
+    recordServiceEvent(db, existing.id, actorId, 'renewal', existing.status, restored ? 'active' : existing.status, `Đã gia hạn ${renewalMonths} tháng${restored ? ' · khôi phục dịch vụ sau tạm ngưng quá hạn' : ''}`, now);
+    return { serviceId: existing.id, isRenewal: true, isUpgrade: false, isTopup: false, creditedAmount: 0, restored };
   }
   const periodStart = now;
   const periodEnd = addBillingMonths(periodStart, order.term_months, periodStart);
@@ -1241,9 +1389,80 @@ export function reviewPayment(invoiceId: string, adminId: number, approve: boole
   } else if (outcome.approved && outcome.isTopup) {
     void emailCustomer(outcome.accountId, `Đã nạp ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ vào Ví`, `Hóa đơn ${outcome.invoiceNumber} đã được xác nhận và cộng tiền vào Ví Micahost của bạn.`, '/customer/wallet/');
   } else if (outcome.approved && outcome.isUpgrade && outcome.serviceId) {
-    void emailCustomer(outcome.accountId, `Đã nâng cấp dịch vụ qua ${outcome.invoiceNumber}`, `Hóa đơn nâng cấp ${outcome.invoiceNumber} đã được xác nhận. Cấu hình mới đã được áp dụng cho dịch vụ của bạn.`, `/customer/services/${outcome.serviceId}/`);
+    void emailCustomer(outcome.accountId, `Đã nâng cấp dịch vụ qua ${outcome.invoiceNumber}`, `Hóa đơn nâng cấp ${outcome.invoiceNumber} đã được xác nhận. Cấu hình mới đang được áp dụng cho dịch vụ của bạn.`, `/customer/services/${outcome.serviceId}/`);
   }
   return outcome;
+}
+
+/**
+ * Ledger mọi khoản tiền gateway nhận được (kể cả trả thiếu/thừa/hóa đơn đã
+ * hủy) để không khoản nào "bay hơi" không dấu vết. Bảng tạo lười tại đây
+ * vì schema gốc nằm ở accounts.ts.
+ * disposition: partial (đang chờ trả bù) | settled | credited_wallet
+ */
+function ensureGatewayLedger(db: ReturnType<typeof database>) {
+  db.query(`CREATE TABLE IF NOT EXISTS gateway_payment_ledger (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    invoice_id TEXT NOT NULL,
+    account_id INTEGER NOT NULL,
+    amount_vnd INTEGER NOT NULL,
+    disposition TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (provider, external_id)
+  )`).run();
+  db.query('CREATE INDEX IF NOT EXISTS gateway_ledger_invoice ON gateway_payment_ledger(invoice_id, disposition)').run();
+}
+
+function creditWalletAmount(
+  db: ReturnType<typeof database>,
+  accountId: number,
+  amount: number,
+  note: string,
+  referenceId: string,
+  now: number,
+): number {
+  if (amount <= 0) {
+    return db.query<{ balance: number }, [number]>(
+      'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+    ).get(accountId)?.balance ?? 0;
+  }
+  db.query('UPDATE accounts SET balance = COALESCE(balance, 0) + ? WHERE id = ?').run(amount, accountId);
+  const balanceAfter = db.query<{ balance: number }, [number]>(
+    'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+  ).get(accountId)?.balance ?? amount;
+  db.query(`INSERT INTO wallet_transactions
+    (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+    VALUES (?, ?, 'topup', ?, ?, 'invoice', ?, ?, ?)`)
+    .run(randomUUID(), accountId, amount, balanceAfter, referenceId, note, now);
+  return balanceAfter;
+}
+
+/** Cộng ví các khoản trả thiếu bị kẹt khi hóa đơn không còn unpaid nữa
+ *  (hủy quá hạn, hoặc đã trả bằng kênh khác). Trả về số hóa đơn đã quét. */
+export function sweepStrandedPartialPayments(now = Date.now()): number {
+  const db = database();
+  ensureGatewayLedger(db);
+  const run = db.transaction(() => {
+    const stranded = db.query<{ invoice_id: string; account_id: number; number: string; total: number }, []>(`
+      SELECT l.invoice_id, l.account_id, i.number, SUM(l.amount_vnd) AS total
+      FROM gateway_payment_ledger l JOIN invoices i ON i.id = l.invoice_id
+      WHERE l.disposition = 'partial' AND i.status <> 'unpaid'
+      GROUP BY l.invoice_id, l.account_id, i.number
+    `).all();
+    for (const row of stranded) {
+      creditWalletAmount(
+        db, row.account_id, row.total,
+        `Cộng ví khoản đã chuyển cho hóa đơn ${row.number} (hóa đơn không còn chờ thanh toán)`,
+        row.invoice_id, now,
+      );
+      db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND disposition = 'partial'")
+        .run(row.invoice_id);
+    }
+    return stranded.length;
+  });
+  return run.immediate();
 }
 
 export function settleInvoiceAutomatically(input: {
@@ -1258,17 +1477,34 @@ export function settleInvoiceAutomatically(input: {
   rawPayload?: string;
   paypalOrderId?: string;
   providerAmountValue?: string;
-}): { settled: boolean; reason?: string; accountId?: number; invoiceNumber?: string; serviceId?: string; isRenewal?: boolean } {
+}): {
+  settled: boolean;
+  reason?: string;
+  accountId?: number;
+  invoiceNumber?: string;
+  serviceId?: string;
+  isRenewal?: boolean;
+  isUpgrade?: boolean;
+  isTopup?: boolean;
+  creditedAmount?: number;
+  overpaidAmount?: number;
+  receivedAmount?: number;
+  remainingAmount?: number;
+} {
   if (!/^[0-9a-f-]{36}$/i.test(input.invoiceId)) return { settled: false, reason: 'invalid_invoice' };
   const externalId = input.externalId.trim().slice(0, 120);
   if (!externalId) return { settled: false, reason: 'missing_external_id' };
   if (!Number.isSafeInteger(input.amountVnd) || input.amountVnd <= 0) return { settled: false, reason: 'invalid_amount' };
   const db = database();
+  ensureGatewayLedger(db);
   const run = db.transaction(() => {
     const existingTx = db.query<{ id: string }, [string, string]>(
       'SELECT id FROM payment_gateway_transactions WHERE provider = ? AND external_id = ?'
     ).get(input.provider, externalId);
-    if (existingTx) return { settled: false, reason: 'duplicate' };
+    const existingLedger = db.query<{ id: string }, [string, string]>(
+      'SELECT id FROM gateway_payment_ledger WHERE provider = ? AND external_id = ?'
+    ).get(input.provider, externalId);
+    if (existingTx || existingLedger) return { settled: false, reason: 'duplicate' };
 
     const invoice = db.query<{ id: string; order_id: string; account_id: number; number: string; amount: number; status: string; product_id: string; product_name: string }, [string]>(
       'SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, o.product_id, o.product_name FROM invoices i JOIN orders o ON o.id = i.order_id WHERE i.id = ?'
@@ -1296,27 +1532,91 @@ export function settleInvoiceAutomatically(input: {
         return { settled: false, reason: 'paypal_order_unmatched', accountId: invoice.account_id, invoiceNumber: invoice.number };
       }
     }
-    if (invoice.status !== 'unpaid') {
-      return { settled: false, reason: 'already_settled', accountId: invoice.account_id, invoiceNumber: invoice.number };
-    }
-    if (input.amountVnd < invoice.amount) {
-      return { settled: false, reason: 'underpaid', accountId: invoice.account_id, invoiceNumber: invoice.number };
-    }
 
     const now = Date.now();
-    db.query(`INSERT INTO payment_gateway_transactions
-      (id, provider, external_id, invoice_id, currency, amount_display, raw_payload, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(
-        randomUUID(),
-        input.provider,
-        externalId,
-        invoice.id,
-        input.currency.slice(0, 24),
-        input.amountDisplay.slice(0, 64),
-        (input.rawPayload ?? '{}').slice(0, 16000),
-        now,
+    const recordGatewayTx = () => {
+      db.query(`INSERT INTO payment_gateway_transactions
+        (id, provider, external_id, invoice_id, currency, amount_display, raw_payload, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(
+          randomUUID(),
+          input.provider,
+          externalId,
+          invoice.id,
+          input.currency.slice(0, 24),
+          input.amountDisplay.slice(0, 64),
+          (input.rawPayload ?? '{}').slice(0, 16000),
+          now,
+        );
+    };
+    const recordLedger = (disposition: string) => {
+      db.query(`INSERT INTO gateway_payment_ledger
+        (id, provider, external_id, invoice_id, account_id, amount_vnd, disposition, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(randomUUID(), input.provider, externalId, invoice.id, invoice.account_id, input.amountVnd, disposition, now);
+    };
+    const priorPartial = db.query<{ total: number }, [string]>(
+      "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+    ).get(invoice.id)?.total ?? 0;
+
+    /* Hóa đơn đã hủy/đã thanh toán mà tiền vẫn về: cộng toàn bộ vào ví
+       (kèm các khoản trả thiếu trước đó) thay vì lờ đi. */
+    if (invoice.status !== 'unpaid') {
+      recordGatewayTx();
+      recordLedger('credited_wallet');
+      const credited = input.amountVnd + priorPartial;
+      creditWalletAmount(
+        db, invoice.account_id, credited,
+        `Cộng ví khoản chuyển cho hóa đơn ${invoice.number} (${invoice.status === 'paid' ? 'đã thanh toán trước đó' : 'đã hủy'})`,
+        invoice.id, now,
       );
+      if (priorPartial > 0) {
+        db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND disposition = 'partial'")
+          .run(invoice.id);
+      }
+      db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, metadata, status, created_at, reviewed_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)`)
+        .run(randomUUID(), invoice.id, invoice.account_id, input.reference.slice(0, 120), input.provider,
+          input.metadata ? JSON.stringify(input.metadata) : null, now, now);
+      return {
+        settled: false,
+        reason: 'credited_to_wallet',
+        accountId: invoice.account_id,
+        invoiceNumber: invoice.number,
+        creditedAmount: credited,
+      };
+    }
+
+    /* Trả thiếu: ghi nhận khoản đã nhận, cộng dồn cho lần trả bù sau. */
+    const receivedTotal = priorPartial + input.amountVnd;
+    if (receivedTotal < invoice.amount) {
+      recordGatewayTx();
+      recordLedger('partial');
+      return {
+        settled: false,
+        reason: 'underpaid',
+        accountId: invoice.account_id,
+        invoiceNumber: invoice.number,
+        receivedAmount: receivedTotal,
+        remainingAmount: invoice.amount - receivedTotal,
+      };
+    }
+
+    recordGatewayTx();
+    recordLedger('settled');
+    if (priorPartial > 0) {
+      db.query("UPDATE gateway_payment_ledger SET disposition = 'settled' WHERE invoice_id = ? AND disposition = 'partial'")
+        .run(invoice.id);
+    }
+    /* Trả thừa: phần dư cộng vào ví, không mất im lặng. */
+    const overpaidAmount = receivedTotal - invoice.amount;
+    if (overpaidAmount > 0) {
+      creditWalletAmount(
+        db, invoice.account_id, overpaidAmount,
+        `Cộng ví phần chuyển thừa cho hóa đơn ${invoice.number}`,
+        invoice.id, now,
+      );
+    }
 
     const pendingPayments = db.query<{ id: string; method: string; metadata: string | null }, [string]>(
       "SELECT id, method, metadata FROM payments WHERE invoice_id = ? AND status = 'pending'"
@@ -1364,11 +1664,19 @@ export function settleInvoiceAutomatically(input: {
       now,
       sourceLabel: `Tự động xác nhận qua ${providerLabel}; dịch vụ chờ cấp phát`,
     });
-    return { settled: true, accountId: invoice.account_id, invoiceNumber: invoice.number, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, creditedAmount: transition.creditedAmount };
+    return { settled: true, accountId: invoice.account_id, invoiceNumber: invoice.number, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, creditedAmount: transition.creditedAmount, overpaidAmount };
   });
   const outcome = run.immediate();
   if (outcome.settled && outcome.serviceId && !outcome.isRenewal) {
     void autoProvisionService(outcome.serviceId, null, false);
+  }
+  if (outcome.reason === 'credited_to_wallet' && outcome.accountId && outcome.invoiceNumber) {
+    void emailCustomer(
+      outcome.accountId,
+      `Đã cộng ${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫ vào Ví`,
+      `Hệ thống nhận được khoản chuyển cho hóa đơn ${outcome.invoiceNumber} không còn chờ thanh toán nên đã cộng toàn bộ vào Ví Micahost của bạn để dùng cho lần thanh toán sau.`,
+      '/customer/wallet/',
+    );
   }
   if (outcome.settled && outcome.accountId && outcome.invoiceNumber) {
     const providerLabel = input.provider === 'sepay' ? 'SePay' : input.provider === 'paypal' ? 'PayPal' : 'Crypto';
@@ -1383,14 +1691,14 @@ export function settleInvoiceAutomatically(input: {
       void emailCustomer(
         outcome.accountId,
         `Nâng cấp dịch vụ thành công (${outcome.invoiceNumber})`,
-        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel}. Cấu hình gói mới đã được áp dụng cho dịch vụ của bạn.`,
+        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel}. Cấu hình gói mới đang được áp dụng cho dịch vụ của bạn.`,
         `/customer/services/${outcome.serviceId}/`,
       );
     } else {
       void emailCustomer(
         outcome.accountId,
         `Đã xác nhận thanh toán ${outcome.invoiceNumber}`,
-        `Hệ thống đã ghi nhận thanh toán (${input.amountDisplay}) qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber}. Dịch vụ đang được chuyển sang hàng đợi cấp phát.`,
+        `Hệ thống đã ghi nhận thanh toán (${input.amountDisplay}) qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber}. Dịch vụ đang được chuyển sang hàng đợi cấp phát.${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ đã được cộng vào Ví.` : ''}`,
         `/customer/invoices/${input.invoiceId}/`,
       );
     }
@@ -1500,8 +1808,9 @@ export function startShopScheduler() {
       const issued = issueRenewalInvoices(Date.now(), auto.renewalLeadDays);
       const cancelled = cancelStaleInvoices(Date.now(), auto.staleInvoiceCancelDays);
       const suspended = suspendExpiredServices(Date.now(), auto.suspendGraceHours);
+      const sweptPartials = sweepStrandedPartialPayments();
       const schedules = await runDueServerSchedules();
-      if (issued || cancelled || suspended || authRecords || schedules) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
+      if (issued || cancelled || suspended || authRecords || schedules || sweptPartials) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
     } catch (error) {
       console.error('shop: renewal invoice run failed', error);
     } finally {
@@ -1570,7 +1879,7 @@ export function createExpiredRenewalInvoice(serviceId: string, accountId: number
       FROM services s JOIN orders o ON o.id = s.order_id
       WHERE s.id = ? AND o.account_id = ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
     `).get(serviceId, accountId, demoProductId);
-    if (!service || service.status !== 'active' || service.expires_at > now) throw new Error('service unavailable');
+    if (!service || !['active', 'suspended'].includes(service.status) || service.expires_at > now) throw new Error('service unavailable');
     if (service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể gia hạn.');
     }
@@ -1728,13 +2037,10 @@ function serviceConnection(fields: ServiceConnectionInput, allowMissingAddress =
   };
 }
 
-export function activateService(serviceId: string, fields: ServiceConnectionInput, adminId: number | null, pterodactylIdentifier = '', hostingUsername = '') {
+export function activateService(serviceId: string, fields: ServiceConnectionInput, adminId: number | null, hostingUsername = '') {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
-  const pterodactylId = pterodactylIdentifier.trim();
   const directAdminUsername = hostingUsername.trim().toLowerCase();
-  if (pterodactylId && !/^[a-z0-9-]{8,64}$/i.test(pterodactylId)) throw new Error('invalid server identifier');
   if (directAdminUsername && !/^[a-z][a-z0-9]{3,7}$/.test(directAdminUsername)) throw new Error('invalid hosting username');
-  const connection = serviceConnection(fields, Boolean(pterodactylId));
 
   const db = database();
   const run = db.transaction(() => {
@@ -1743,12 +2049,12 @@ export function activateService(serviceId: string, fields: ServiceConnectionInpu
     ).get(serviceId);
     if (!service || !['pending', 'provisioning', 'failed', 'active'].includes(service.status)) throw new Error('service unavailable');
     if (isLegacyDemoProduct(service.product_id, service.product_name)) throw new Error('legacy demo service is read-only');
+    /* Game server trên Docker core có thể chưa có địa chỉ public khi kích hoạt thủ công. */
+    const connection = serviceConnection(fields, service.panel_type === 'game');
     if (service.kind !== 'vps' && connection.sshUsername) throw new Error('SSH is only available for VPS');
     if (service.panel_type === 'vps' && (!connection.proxmoxNode || !connection.proxmoxVmid) && !connection.ipAddress && !connection.hostname) {
       throw new Error('Cần nhập địa chỉ IP/Hostname hoặc gắn Proxmox Node và VMID trước khi kích hoạt.');
     }
-    if (service.panel_type === 'game' && !pterodactylId) throw new Error('Pterodactyl server is required');
-    if (pterodactylId && service.panel_type !== 'game') throw new Error('Pterodactyl is only available for game servers');
     if (directAdminUsername && service.panel_type !== 'web') throw new Error('DirectAdmin is only available for hosting');
 
     const now = Date.now();
@@ -1768,8 +2074,8 @@ export function activateService(serviceId: string, fields: ServiceConnectionInpu
       db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(periodEnd, serviceId);
     }
 
-    db.query("UPDATE services SET status = 'active', status_note = NULL, pterodactyl_identifier = COALESCE(?, pterodactyl_identifier), hosting_username = COALESCE(?, hosting_username), hostname = ?, ip_address = ?, management_url = ?, ssh_username = ?, ssh_port = ?, proxmox_node = ?, proxmox_vmid = ?, infra_driver = ?, infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ?, activated_at = COALESCE(activated_at, ?) WHERE id = ?")
-      .run(pterodactylId || null, directAdminUsername || null, connection.hostname || null, connection.ipAddress || null, connection.managementUrl || null, connection.sshUsername, connection.sshPort, connection.proxmoxNode, connection.proxmoxVmid, connection.infraDriver, connection.infraNodeId, connection.dockerContainerId, connection.dockerImage, connection.workspaceRoot, now, serviceId);
+    db.query("UPDATE services SET status = 'active', status_note = NULL, hosting_username = COALESCE(?, hosting_username), hostname = ?, ip_address = ?, management_url = ?, ssh_username = ?, ssh_port = ?, proxmox_node = ?, proxmox_vmid = ?, infra_driver = ?, infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ?, activated_at = COALESCE(activated_at, ?) WHERE id = ?")
+      .run(directAdminUsername || null, connection.hostname || null, connection.ipAddress || null, connection.managementUrl || null, connection.sshUsername, connection.sshPort, connection.proxmoxNode, connection.proxmoxVmid, connection.infraDriver, connection.infraNodeId, connection.dockerContainerId, connection.dockerImage, connection.workspaceRoot, now, serviceId);
     if (service.kind === 'vps') {
       const targetNode = connection.infraNodeId ? getInfraNode(connection.infraNodeId) : selectBestNatNode(service.location);
       if (targetNode && targetNode.enabled === 1 && targetNode.nat_enabled === 1) {
@@ -1778,7 +2084,7 @@ export function activateService(serviceId: string, fields: ServiceConnectionInpu
     }
     syncServiceIpAssignment(db, serviceId, connection.ipAddress || null, { location: service.location, node: connection.proxmoxNode });
     db.query("UPDATE orders SET status = 'active' WHERE id = ?").run(service.order_id);
-    const detail = service.panel_type === 'game' ? ' và liên kết Pterodactyl' : directAdminUsername ? ' và tạo tài khoản DirectAdmin' : '';
+    const detail = connection.dockerContainerId ? ' và liên kết Docker core' : directAdminUsername ? ' và tạo tài khoản DirectAdmin' : '';
     recordServiceEvent(db, serviceId, adminId, 'status', service.status, 'active', `Đã cấp phát ${service.product_name}${detail}`, now);
   });
   run.immediate();
@@ -1800,19 +2106,6 @@ export function updateServiceConnection(serviceId: string, fields: ServiceConnec
     recordServiceEvent(db, serviceId, adminId, 'status', service.status, service.status, 'Đã cập nhật thông tin kết nối', Date.now());
   });
   run.immediate();
-}
-
-export function setPterodactylServerIdentifier(serviceId: string, identifier: string, adminId: number) {
-  if (!isValidServiceId(serviceId)) throw new Error('invalid service');
-  const value = identifier.trim();
-  if (value && !/^[a-z0-9-]{8,64}$/i.test(value)) throw new Error('invalid server identifier');
-  const db = database();
-  const service = db.query<{ panel_type: string; status: string; product_id: string; product_name: string }, [string]>(
-    'SELECT s.panel_type, s.status, o.product_id, s.product_name FROM services s JOIN orders o ON o.id = s.order_id WHERE s.id = ?'
-  ).get(serviceId);
-  if (!service || service.panel_type !== 'game' || service.status === 'terminated' || isLegacyDemoProduct(service.product_id, service.product_name)) throw new Error('service unavailable');
-  db.query('UPDATE services SET pterodactyl_identifier = ? WHERE id = ?').run(value || null, serviceId);
-  recordServiceEvent(db, serviceId, adminId, 'status', service.status, service.status, value ? 'Đã liên kết máy chủ Pterodactyl' : 'Đã gỡ liên kết Pterodactyl', Date.now());
 }
 
 export function setServiceStatus(serviceId: string, status: 'active' | 'suspended' | 'terminated' | 'failed' | 'provisioning', adminId: number, customerNote = '') {
@@ -1855,24 +2148,16 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
     }
     return true;
   });
-  const beforeMeta = db.query<{ status: string; pterodactyl_identifier: string | null }, [string]>(
-    'SELECT status, pterodactyl_identifier FROM services WHERE id = ?',
+  const beforeMeta = db.query<{ status: string }, [string]>(
+    'SELECT status FROM services WHERE id = ?',
   ).get(serviceId);
   const changed = run.immediate();
-  if (changed && beforeMeta?.pterodactyl_identifier && pterodactylApplicationConfigured()) {
-    if (status === 'suspended') {
-      void suspendPterodactylServerByExternalId(serviceId).catch((err) => {
-        console.warn(`pterodactyl: failed to suspend ${serviceId}`, err instanceof Error ? err.message : err);
-      });
-    } else if (status === 'active' && beforeMeta.status === 'suspended') {
-      void unsuspendPterodactylServerByExternalId(serviceId).catch((err) => {
-        console.warn(`pterodactyl: failed to unsuspend ${serviceId}`, err instanceof Error ? err.message : err);
-      });
-    } else if (status === 'terminated') {
-      void deletePterodactylServerByExternalId(serviceId).catch((err) => {
-        console.warn(`pterodactyl: failed to delete ${serviceId}`, err instanceof Error ? err.message : err);
-      });
-    }
+  /* Đồng bộ core thật (Docker/Proxmox) sau khi trạng thái DB đã commit;
+     helper tự kiểm tra lại trạng thái nên gọi thừa là an toàn. */
+  if (changed && (status === 'suspended' || status === 'terminated')) {
+    scheduleCorePowerSync(serviceId, 'suspend');
+  } else if (changed && status === 'active' && beforeMeta?.status === 'suspended') {
+    scheduleCorePowerSync(serviceId, 'restore');
   }
   return changed;
 }
@@ -2342,7 +2627,7 @@ export async function runDueServerSchedules(now = Date.now()) {
   return submitted;
 }
 
-export type InfraDriver = 'proxmox' | 'docker';
+export type InfraDriver = 'proxmox' | 'docker' | 'mica-agent';
 
 export interface InfraNode {
   id: string;
@@ -2407,10 +2692,15 @@ export function saveInfraNode(input: {
   const enabled = input.enabled === false ? 0 : 1;
 
   if (name.length < 2 || name.length > 64 || /[<>\r\n]/.test(name)) throw new Error('invalid infra node name');
-  if (driver !== 'proxmox' && driver !== 'docker') throw new Error('invalid infra driver');
+  if (driver !== 'proxmox' && driver !== 'docker' && driver !== 'mica-agent') throw new Error('invalid infra driver');
   if (endpoint.length < 4 || endpoint.length > 512 || /[\r\n\0]/.test(endpoint)) throw new Error('invalid infra endpoint');
   if (driver === 'proxmox') {
     if (!/^https:\/\/[^/?#]+$/i.test(endpoint)) throw new Error('Proxmox endpoint requires https://host:port');
+  } else if (driver === 'mica-agent') {
+    // Mica Agent on the node (agent/agent.ts); Docker itself stays on the
+    // node's unix socket and is never exposed. https in production, http
+    // allowed for private-network / reverse-proxy setups.
+    if (!/^https?:\/\/[^/?#]+$/i.test(endpoint)) throw new Error('Mica Agent endpoint requires http(s)://host:port');
   } else {
     if (!/^(?:https?:\/\/[^/?#]+|unix:\/\/\/[^\s?#]+|npipe:\/\/\/\/\.\/pipe\/[^\s?#]+)$/i.test(endpoint)) {
       throw new Error('Docker endpoint requires http://, https://, unix:/// or npipe://');
@@ -2429,6 +2719,9 @@ export function saveInfraNode(input: {
   const rawToken = (input.authToken ?? '').trim();
   if (/[\r\n\0]/.test(rawToken) || rawToken.length > 1024) throw new Error('invalid auth token');
   const tokenToSave = rawToken || existing?.auth_token || '';
+  if (driver === 'mica-agent' && tokenToSave.length < 32) {
+    throw new Error('Mica Agent token must be at least 32 characters');
+  }
 
   const natEnabled = input.natEnabled !== undefined ? (input.natEnabled ? 1 : 0) : (existing?.nat_enabled ?? 0);
   const natPublicHost = (input.natPublicHost !== undefined ? input.natPublicHost : (existing?.nat_public_host ?? '')).trim();
@@ -2730,14 +3023,11 @@ export async function autoProvisionService(
     status: string;
     email: string;
     ssh_public_key: string | null;
-    ptero_databases: number;
-    ptero_allocations: number;
-    ptero_backups: number;
     provision_config: string | null;
     is_demo: number;
   }, [string]>(`
     SELECT s.id, s.order_id, s.account_id, s.product_name, s.kind, s.panel_type, s.location, s.cpu, s.ram, s.disk, s.status,
-           a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, cp.provision_config,
+           a.email, o.ssh_public_key, cp.provision_config,
            (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo
     FROM services s
     JOIN accounts a ON a.id = s.account_id
@@ -2781,47 +3071,14 @@ export async function autoProvisionService(
   const diskMb = parseSpecMb(row.disk, 10240);
 
   try {
-    const hasPteroTarget = Boolean(cfg.nestId && cfg.eggId && cfg.nodeId);
+    /* Game/web chạy trên Docker core (panel custom + Mica Agent);
+       VPS ưu tiên Proxmox, chỉ rơi xuống Docker khi chưa cấu hình Proxmox
+       mà gói có Docker image. */
+    const dockerImage = cfg.dockerImage || cfg.image;
     const useDockerFallback =
-      (row.panel_type === 'web' && !hasPteroTarget) ||
-      (row.panel_type === 'vps' && !proxmoxConfigured(cfg.pveNode) && Boolean(cfg.dockerImage)) ||
-      (row.panel_type === 'game' && !hasPteroTarget && Boolean(cfg.dockerImage));
-
-    if ((row.panel_type === 'game' || row.panel_type === 'web') && !useDockerFallback) {
-      if (!cfg.nestId || !cfg.eggId || !cfg.nodeId) {
-        throw new Error('Thiếu Nest ID, Egg ID hoặc Node ID trong cấu hình cấp phát gói Pterodactyl.');
-      }
-      const allocationId = await findFreePterodactylAllocation(cfg.nodeId);
-      const server = await createPterodactylServer({
-        accountId: row.account_id,
-        customerEmail: row.email,
-        serviceId: row.id,
-        serviceName: row.product_name,
-        nestId: cfg.nestId,
-        eggId: cfg.eggId,
-        allocationId,
-        cpuPercent: cores * 100,
-        memoryMb,
-        diskMb,
-        environmentJson: cfg.environmentJson || '{}',
-        startOnCompletion: true,
-        featureLimits: {
-          databases: row.ptero_databases ?? 0,
-          allocations: row.ptero_allocations ?? 0,
-          backups: row.ptero_backups ?? 0,
-        },
-        dockerImage: cfg.image,
-        startup: cfg.startup,
-      });
-      activateService(row.id, { hostname: '', ipAddress: '', managementUrl: '' }, actorId, server.identifier);
-      void emailCustomer(
-        row.account_id,
-        `Game Server ${row.product_name} đã sẵn sàng`,
-        `Hệ thống đã tự động khởi tạo máy chủ ${row.product_name}. Bạn có thể mở bảng điều khiển tại Micahost ngay bây giờ.`,
-        `/panel/${row.id}/`,
-      );
-      return { triggered: true, status: 'active', message: `Đã cấp Pterodactyl ${server.identifier}` };
-    }
+      row.panel_type === 'web' ||
+      row.panel_type === 'game' ||
+      (row.panel_type === 'vps' && !proxmoxConfigured(cfg.pveNode) && Boolean(dockerImage));
 
     if (row.panel_type === 'vps' && !useDockerFallback) {
       if (!proxmoxConfigured(cfg.pveNode)) {
@@ -2877,17 +3134,36 @@ export async function autoProvisionService(
         ? nodes.find((n) => n.id === cfg.infraNode || n.name === cfg.infraNode)
         : undefined)
       ?? nodes[0];
-    if (!targetNode || !cfg.dockerImage) {
+    if (!targetNode || !dockerImage) {
       throw new Error('Thiếu Docker Infra Node đang bật hoặc Docker Image trong cấu hình cấp phát.');
     }
     const envList = cfg.env
       ? cfg.env.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)
       : [];
+    /* Environment JSON trong config cũ -> biến môi trường KEY=VALUE của container. */
+    if (cfg.environmentJson) {
+      try {
+        const parsedEnv = JSON.parse(cfg.environmentJson) as Record<string, unknown>;
+        const existingKeys = new Set(envList.map((entry) => entry.split('=')[0]));
+        for (const [key, value] of Object.entries(parsedEnv)) {
+          if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !existingKeys.has(key)
+            && (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')) {
+            envList.push(`${key}=${String(value)}`);
+          }
+        }
+      } catch { /* environmentJson đã được sanitize khi lưu; bỏ qua nếu hỏng */ }
+    }
+    /* Startup command của gói game: truyền qua env STARTUP để entrypoint
+       của image tự thay biến {{...}} như trước. */
+    if (cfg.startup && !envList.some((entry) => entry.startsWith('STARTUP='))) {
+      envList.push(`STARTUP=${cfg.startup}`);
+    }
     const exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
     const created = await provisionDockerContainer(targetNode, {
       name: `mica-${row.id.slice(0, 12)}`,
-      image: cfg.dockerImage,
+      image: dockerImage,
       memoryMb,
+      diskMb,
       nanoCpus: cores * 1_000_000_000,
       port: exposedPort,
       env: envList,
@@ -2896,7 +3172,7 @@ export async function autoProvisionService(
     attachDockerProvisionedContainer(row.id, actorId, {
       infraNodeId: targetNode.id,
       containerId: created.containerId,
-      image: cfg.dockerImage,
+      image: dockerImage,
       hostname: `srv-${row.id.slice(0, 8)}.micahost.local`,
       ipAddress: publicHost || undefined,
       workspaceRoot: '/app',
@@ -2948,7 +3224,7 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
       FROM services s JOIN orders o ON o.id = s.order_id
       WHERE s.id = ? AND o.account_id = ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
     `).get(serviceId, accountId, demoProductId);
-    if (!service || service.status !== 'active') throw new Error('service unavailable');
+    if (!service || !['active', 'suspended'].includes(service.status)) throw new Error('service unavailable');
     if (service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể gia hạn.');
     }
@@ -3182,7 +3458,7 @@ export function adminRefundInvoiceToWallet(
   invoiceId: string,
   adminId: number,
   noteInput: string,
-  suspendService = false,
+  suspendService = true,
 ) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('Hóa đơn không hợp lệ.');
   const note = noteInput.trim().slice(0, 200);
@@ -3202,10 +3478,12 @@ export function adminRefundInvoiceToWallet(
       status: string;
       invoice_type: string | null;
       refunded_at: number | null;
+      period_start: number;
+      period_end: number;
       product_id: string;
       product_name: string;
     }, [string]>(`
-      SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, o.product_id, o.product_name
+      SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name
       FROM invoices i JOIN orders o ON o.id = i.order_id
       WHERE i.id = ?
     `).get(invoiceId);
@@ -3236,20 +3514,44 @@ export function adminRefundInvoiceToWallet(
       VALUES (?, ?, 'refund', ?, ?, 'invoice', ?, ?, ?)`)
       .run(randomUUID(), invoice.account_id, invoice.amount, balanceAfter, invoice.id, `Hoàn tiền hóa đơn ${invoice.number}: ${note}`, now);
 
-    if (suspendService) {
-      const svc = db.query<{ id: string; status: string }, [string]>(
-        'SELECT id, status FROM services WHERE order_id = ?'
-      ).get(invoice.order_id);
-      if (svc && svc.status !== 'terminated' && svc.status !== 'suspended') {
+    /* Thu hồi thời gian dịch vụ tương ứng kỳ của hóa đơn đã hoàn:
+       lùi expires_at đúng độ dài kỳ; hết hạn sau thu hồi thì tạm ngưng
+       và dừng core, kể cả admin không tick tạm ngưng. */
+    let revokedDays = 0;
+    let serviceSuspended = false;
+    let suspendedServiceId: string | null = null;
+    const svc = db.query<{ id: string; status: string; expires_at: number }, [string]>(
+      'SELECT id, status, expires_at FROM services WHERE order_id = ?'
+    ).get(invoice.order_id);
+    if (svc && svc.status !== 'terminated') {
+      if (invoice.invoice_type === 'upgrade') {
+        recordServiceEvent(db, svc.id, adminId, 'status', svc.status, svc.status,
+          `Hoàn tiền hóa đơn nâng cấp ${invoice.number}: cần admin hạ cấu hình gói thủ công ở core`, now);
+      } else {
+        const periodMs = Math.max(0, invoice.period_end - invoice.period_start);
+        if (periodMs > 0) {
+          const nextExpiresAt = svc.expires_at - periodMs;
+          revokedDays = Math.round(periodMs / 86_400_000);
+          db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(nextExpiresAt, svc.id);
+          if (nextExpiresAt <= now && svc.status === 'active') serviceSuspended = true;
+        }
+      }
+      if ((suspendService || serviceSuspended) && svc.status === 'active') {
         db.query("UPDATE services SET status = 'suspended', status_note = ? WHERE id = ?")
           .run(`Tạm ngưng do hoàn tiền hóa đơn ${invoice.number}`, svc.id);
-        recordServiceEvent(db, svc.id, adminId, 'status', svc.status, 'suspended', `Hoàn tiền ${invoice.number}: ${note}`, now);
+        serviceSuspended = true;
+        suspendedServiceId = svc.id;
+        recordServiceEvent(db, svc.id, adminId, 'status', svc.status, 'suspended',
+          `Hoàn tiền ${invoice.number}: ${note}${revokedDays ? ` · thu hồi ${revokedDays} ngày dịch vụ` : ''}`, now);
+      } else if (revokedDays > 0) {
+        recordServiceEvent(db, svc.id, adminId, 'status', svc.status, svc.status,
+          `Hoàn tiền ${invoice.number}: thu hồi ${revokedDays} ngày dịch vụ`, now);
       }
     }
 
     const adminEmail = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(adminId)?.email ?? 'admin';
     const customerEmail = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(invoice.account_id)?.email ?? `#${invoice.account_id}`;
-    const auditDetail = `Hoàn ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫ hóa đơn ${invoice.number} về Ví ${customerEmail} (${note}${suspendService ? '; tạm ngưng dịch vụ' : ''})`.slice(0, 500);
+    const auditDetail = `Hoàn ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫ hóa đơn ${invoice.number} về Ví ${customerEmail} (${note}${revokedDays ? `; thu hồi ${revokedDays} ngày` : ''}${serviceSuspended ? '; tạm ngưng dịch vụ' : ''})`.slice(0, 500);
     db.query(`
       INSERT INTO admin_audit_logs (actor_id, actor_email, action, target_type, target_id, detail, created_at)
       VALUES (?, ?, 'invoice.refund', 'invoice', ?, ?, ?)
@@ -3260,10 +3562,14 @@ export function adminRefundInvoiceToWallet(
       accountId: invoice.account_id,
       amount: invoice.amount,
       balanceAfter,
+      revokedDays,
+      serviceSuspended,
+      suspendedServiceId,
     };
   });
 
   const outcome = run.immediate();
+  if (outcome.suspendedServiceId) scheduleCorePowerSync(outcome.suspendedServiceId, 'suspend');
   void emailCustomer(
     outcome.accountId,
     `Hoàn tiền hóa đơn ${outcome.invoiceNumber} (+${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫)`,
@@ -3409,7 +3715,6 @@ export async function quickProvisionVpsFromPool(
         proxmoxVmid: cleanVmid ?? undefined,
       },
       adminId,
-      row.pterodactyl_identifier ?? '',
       row.hosting_username ?? '',
     );
   } catch (error) {
@@ -3944,8 +4249,8 @@ export function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAddress: 
 export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
   const cutoff = now - Math.max(0, Math.min(720, graceHours)) * 3_600_000;
   const db = database();
-  const expiredRows = db.query<{ id: string; account_id: number; product_name: string; pterodactyl_identifier: string | null }, [number, string]>(`
-    SELECT s.id, s.account_id, s.product_name, s.pterodactyl_identifier
+  const expiredRows = db.query<{ id: string; account_id: number; product_name: string }, [number, string]>(`
+    SELECT s.id, s.account_id, s.product_name
     FROM services s
     JOIN orders o ON o.id = s.order_id
     WHERE s.status = 'active'
@@ -3954,24 +4259,40 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND o.product_name NOT LIKE 'DEMO %'
   `).all(cutoff, demoProductId);
 
-  if (!expiredRows.length) return 0;
+  if (expiredRows.length) {
+    const run = db.transaction(() => {
+      for (const svc of expiredRows) {
+        const changed = db.query("UPDATE services SET status = 'suspended', status_note = 'Tự động tạm ngưng do quá hạn gia hạn' WHERE id = ? AND status = 'active'")
+          .run(svc.id);
+        if (changed.changes) {
+          recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: Tự động tạm ngưng do quá hạn gia hạn`, now);
+        }
+      }
+    });
+    run.immediate();
+  }
 
-  const run = db.transaction(() => {
-    for (const svc of expiredRows) {
-      db.query("UPDATE services SET status = 'suspended', status_note = 'Tự động tạm ngưng do quá hạn gia hạn' WHERE id = ? AND status = 'active'")
-        .run(svc.id);
-      recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: Tự động tạm ngưng do quá hạn gia hạn`, now);
-    }
-  });
-  run.immediate();
+  /* Dừng máy ở mọi core (Docker/Proxmox). Quét cả dịch vụ đã suspended
+     quá hạn để retry các lần dừng core thất bại trước đó, các dịch vụ bị
+     suspend từ trước khi có đồng bộ core, và service game cũ chưa gắn
+     Docker core (sync sẽ ghi sự kiện core cũ không còn được hỗ trợ). */
+  const toStop = db.query<{ id: string }, [number, string]>(`
+    SELECT s.id
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    WHERE s.status = 'suspended'
+      AND s.expires_at <= ?
+      AND (s.panel_type = 'game'
+        OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL)
+        OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL))
+      AND o.product_id <> ?
+      AND o.product_name NOT LIKE 'DEMO %'
+  `).all(cutoff, demoProductId);
+  for (const svc of toStop) {
+    void syncServiceCorePower(svc.id, 'suspend');
+  }
 
-  const canSuspendPtero = pterodactylApplicationConfigured();
   for (const svc of expiredRows) {
-    if (canSuspendPtero && svc.pterodactyl_identifier) {
-      void suspendPterodactylServerByExternalId(svc.id).catch((err) => {
-        console.warn(`pterodactyl: auto-suspend failed for ${svc.id}`, err instanceof Error ? err.message : err);
-      });
-    }
     void emailCustomer(
       svc.account_id,
       `Dịch vụ ${svc.product_name} đã bị tạm ngưng do quá hạn`,

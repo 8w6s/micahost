@@ -7,7 +7,6 @@ import {
   createLoginOtpChallenge,
   createPasswordReset,
   dashboard,
-  getAccountBanStatus,
   getSecuritySettings,
   normalizeEmail,
   normalizeUsername,
@@ -18,22 +17,39 @@ import {
   verifyLoginOtpChallenge,
 } from '../../../../server/accounts';
 import { emailDeliveryReady, sendShopEmail } from '../../../../server/notifications';
+import { RateLimiter } from '../../../../server/rate-limit';
 import { safeCheckoutDestination } from '../../../lib/checkout';
 import { isTurnstileEnabled, verifyTurnstileToken } from '../../../lib/turnstile';
 import { clearSession, setSession } from '../../../lib/session';
 
 export const prerender = false;
 
-const attempts = new Map<string, number>();
 const windowMs = 15 * 60 * 1000;
-let windowStart = Date.now();
-let inFlight = 0;
+/* Per-flow + per-IP / per-identifier buckets only. There is NO global
+   counter: the old shared 'total' 600/15min bucket let any attacker lock
+   every user out of login/register/reset (auth M1). Hash concurrency is
+   capped per IP here and globally by the Argon2 semaphore in accounts.ts. */
+const attempts = new RateLimiter();
+const inFlightByIp = new Map<string, number>();
+const MAX_IN_FLIGHT_PER_IP = 2;
 
 function allowAttempt(key: string, limit: number) {
-  const count = attempts.get(key) ?? 0;
-  if (count >= limit) return false;
-  attempts.set(key, count + 1);
+  return attempts.allow(key, limit, windowMs);
+}
+function clientIp(context: { clientAddress: string }, request: Request) {
+  const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? request.headers.get('cf-connecting-ip') : null;
+  return cfIp && isIP(cfIp) ? cfIp : context.clientAddress;
+}
+function acquireHashSlot(ip: string) {
+  const current = inFlightByIp.get(ip) ?? 0;
+  if (current >= MAX_IN_FLIGHT_PER_IP) return false;
+  inFlightByIp.set(ip, current + 1);
   return true;
+}
+function releaseHashSlot(ip: string) {
+  const current = (inFlightByIp.get(ip) ?? 1) - 1;
+  if (current <= 0) inFlightByIp.delete(ip);
+  else inFlightByIp.set(ip, current);
 }
 
 async function credentials(request: Request) {
@@ -111,13 +127,8 @@ export const POST: APIRoute = async (context) => {
     const nextQuery = next ? `&next=${encodeURIComponent(next)}` : '';
     const forgotRedirect = `/forgot-password/?sent=1${nextQuery}`;
     if (!input || !validEmail(input.email)) return redirect(forgotRedirect, 303);
-    if (Date.now() - windowStart >= windowMs) {
-      attempts.clear();
-      windowStart = Date.now();
-    }
-    const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? request.headers.get('cf-connecting-ip') : null;
-    const ip = cfIp && isIP(cfIp) ? cfIp : context.clientAddress;
-    if (!allowAttempt('total', 600) || !allowAttempt(`reset-ip:${ip}`, 8) || !allowAttempt(`reset-email:${input.email}`, 4)) {
+    const ip = clientIp(context, request);
+    if (!allowAttempt(`forgot-ip:${ip}`, 8) || !allowAttempt(`forgot-email:${input.email}`, 4)) {
       return redirect(forgotRedirect, 303);
     }
     if (emailDeliveryReady()) {
@@ -136,21 +147,15 @@ export const POST: APIRoute = async (context) => {
     if (!input?.token || !validNewPassword(input.password) || input.password !== input.confirmation) {
       return redirect(`/reset-password/?error=password${retryToken}${nextQuery}`, 303);
     }
-    if (Date.now() - windowStart >= windowMs) {
-      attempts.clear();
-      windowStart = Date.now();
-    }
-    const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? request.headers.get('cf-connecting-ip') : null;
-    const ip = cfIp && isIP(cfIp) ? cfIp : context.clientAddress;
-    if (!allowAttempt('total', 600) || !allowAttempt(`reset-ip:${ip}`, 8) || inFlight >= 4) {
+    const ip = clientIp(context, request);
+    if (!allowAttempt(`resetpw-ip:${ip}`, 8) || !acquireHashSlot(ip)) {
       return redirect(`/reset-password/?error=limit${retryToken}${nextQuery}`, 303);
     }
-    inFlight += 1;
     try {
       const updated = await resetPassword(input.token, input.password);
       return redirect(updated ? `/login/?reset=1${nextQuery}` : `/reset-password/?error=expired${nextQuery}`, 303);
     } finally {
-      inFlight -= 1;
+      releaseHashSlot(ip);
     }
   }
   const form = register ? '/register/' : '/login/';
@@ -159,13 +164,9 @@ export const POST: APIRoute = async (context) => {
     return redirect(`${form}?error=${reason}${target ? `&next=${encodeURIComponent(target)}` : ''}`, 303);
   };
 
-  if (Date.now() - windowStart >= windowMs) {
-    attempts.clear();
-    windowStart = Date.now();
-  }
-  const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? request.headers.get('cf-connecting-ip') : null;
-  const ip = cfIp && isIP(cfIp) ? cfIp : context.clientAddress;
-  if (!allowAttempt('total', 600) || !allowAttempt(`ip:${ip}`, 30)) return fail('limit');
+  const ip = clientIp(context, request);
+  const flow = register ? 'register' : 'login';
+  if (!allowAttempt(`${flow}-ip:${ip}`, register ? 10 : 30)) return fail('limit');
 
   const identifierValid = register
     ? Boolean(input && validEmail(input.email))
@@ -174,33 +175,38 @@ export const POST: APIRoute = async (context) => {
   if (register && input.hasUsername && !validUsername(input.username)) return fail('username', input.next);
   if (register && (!validNewPassword(input.password) || input.password !== input.confirmation)) return fail('password', input.next);
   const rateKey = register ? input.email : input.identifier.toLowerCase();
-  if (!allowAttempt(`email:${rateKey}`, 12) || inFlight >= 4) return fail('limit', input.next);
+  if (!allowAttempt(`${flow}-email:${rateKey}`, 12) || !acquireHashSlot(ip)) return fail('limit', input.next);
 
-  inFlight += 1;
   try {
     const account = register
       ? await createAccount(input.email, input.password, 'customer', '', input.username)
       : await authenticate(input.identifier, input.password);
     if (!account) {
       console.warn(register ? 'auth: registration rejected' : 'auth: sign-in rejected');
-      if (!register && getAccountBanStatus(input.identifier)?.banned) return fail('banned', input.next);
+      // Generic failure for wrong password, unknown account AND banned
+      // account alike: a distinct 'banned' error leaked that the account
+      // exists and is banned to anyone who guessed the identifier (auth M2).
       return fail(register ? 'unavailable' : 'invalid', input.next);
     }
     const next = safeCheckoutDestination(input.next) || dashboard(account.role);
-    if (!register && account.role === 'customer' && getSecuritySettings().require_customer_login_otp === 1 && emailDeliveryReady()) {
+    if (!register && getSecuritySettings().require_customer_login_otp === 1) {
+      // OTP applies to every role (admin included) and fails closed: if the
+      // code cannot be delivered, login does not proceed without it.
+      if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
       const challenge = createLoginOtpChallenge(account.id, next);
-      await sendShopEmail(
+      const sent = await sendShopEmail(
         account.email,
         'Mã xác thực đăng nhập (OTP)',
         `Mã OTP đăng nhập của bạn là: ${challenge.code}. Mã có hiệu lực trong ${challenge.ttlMinutes} phút.`,
         '/login/'
       );
+      if (!sent) return fail('otp-unavailable', input.next);
       const nextParam = input.next ? `&next=${encodeURIComponent(safeCheckoutDestination(input.next))}` : '';
       return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge.challengeId)}${nextParam}`, 303);
     }
     setSession(context, account.id);
     return redirect(next, 303);
   } finally {
-    inFlight -= 1;
+    releaseHashSlot(ip);
   }
 };

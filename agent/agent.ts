@@ -1,0 +1,968 @@
+/**
+ * Mica Agent — runs on a provisioning node, the only thing Micahost talks to.
+ * Docker stays on its unix socket; the agent exposes a narrow, token-guarded
+ * API: health/heartbeat, Mica Egg server lifecycle, capped logs, stats and
+ * file list/read/write inside each server's own directory.
+ * No arbitrary shell exec endpoint exists by design: the only command ever
+ * run inside a container is the egg startup command, fixed at create time.
+ *
+ * Standalone on purpose (single file, no imports from ../server) so a node
+ * only needs this file + Bun. Egg validation here is a minimal mirror of
+ * server/mica-egg.ts validateMicaEgg().
+ */
+import { timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const AGENT_VERSION = 'mica-agent/0.2';
+export const MAX_LOG_BYTES = 256 * 1024;
+export const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_BODY_BYTES = 256 * 1024; // create-server payload (egg JSON)
+const MAX_LIST_ENTRIES = 1000;
+const CONTAINER_HOME = '/home/container'; // Pterodactyl convention
+
+const config = {
+  port: Number(process.env.MICA_AGENT_PORT ?? 9710),
+  host: process.env.MICA_AGENT_HOST ?? '0.0.0.0',
+  token: process.env.MICA_AGENT_TOKEN ?? '',
+  dockerSocket: process.env.MICA_DOCKER_SOCKET ?? '/var/run/docker.sock',
+  dockerHttp: (process.env.MICA_DOCKER_HTTP ?? '').replace(/\/+$/, ''), // test-only override
+  dataDir: path.resolve(process.env.MICA_AGENT_DATA_DIR ?? '/var/lib/mica-agent/servers'),
+  // StorageOpt size quotas only work on overlay2+xfs(pquota); opt-in so
+  // creating a server never fails on nodes without quota support.
+  diskQuota: process.env.MICA_AGENT_DISK_QUOTA === '1',
+  pullTimeoutMs: Number(process.env.MICA_AGENT_PULL_TIMEOUT_MS ?? 600_000),
+};
+
+export class AgentError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
+const ENV_KEY_RE = /^[A-Z][A-Z0-9_]*$/;
+const record = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
+
+/* ------------------------------------------------------------------ */
+/* Egg + create-input validation (pure, unit-tested)                   */
+/* ------------------------------------------------------------------ */
+
+export interface PortSpec {
+  containerPort: number;
+  hostPort?: number;
+  protocol: 'tcp' | 'udp';
+}
+
+export interface NormalizedCreate {
+  name: string;
+  eggId: string;
+  image: string;
+  startup: string;
+  env: Record<string, string>;
+  resources: { cpu: number; ramMb: number; diskMb: number };
+  ports: PortSpec[];
+  fileDenylist: string[];
+  templates: Record<string, string>;
+  start: boolean;
+}
+
+/** Substitute {{VAR}} placeholders from env. Unknown variables are an error
+ *  (fail loudly at provisioning instead of starting a broken server). */
+export function substituteStartup(
+  startup: string,
+  env: Record<string, string>,
+  primaryPort?: number,
+): string {
+  const missing: string[] = [];
+  const out = startup.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_m, rawKey: string) => {
+    const key = rawKey.trim();
+    if (key === 'server.build.default.port') return primaryPort ? String(primaryPort) : '';
+    if (key === 'server.build.default.ip') return '0.0.0.0';
+    if (Object.prototype.hasOwnProperty.call(env, key)) return env[key];
+    missing.push(key);
+    return '';
+  });
+  if (missing.length) {
+    throw new AgentError(400, `startup references unknown variable(s): ${[...new Set(missing)].join(', ')}`);
+  }
+  return out;
+}
+
+function normalizePorts(raw: unknown): PortSpec[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new AgentError(400, 'ports must be an array');
+  if (raw.length > 16) throw new AgentError(400, 'at most 16 ports');
+  const seen = new Set<string>();
+  const ports: PortSpec[] = [];
+  for (const item of raw) {
+    const obj = typeof item === 'number' ? { containerPort: item } : record(item);
+    const containerPort = Number(obj.containerPort ?? obj.port);
+    const protocol = str(obj.protocol, 'tcp').toLowerCase();
+    const hostPortRaw = obj.hostPort === undefined || obj.hostPort === null || obj.hostPort === 0
+      ? undefined
+      : Number(obj.hostPort);
+    if (!Number.isInteger(containerPort) || containerPort < 1 || containerPort > 65535) {
+      throw new AgentError(400, `invalid containerPort: ${String(obj.containerPort ?? obj.port)}`);
+    }
+    if (protocol !== 'tcp' && protocol !== 'udp') throw new AgentError(400, `invalid protocol: ${protocol}`);
+    if (hostPortRaw !== undefined && (!Number.isInteger(hostPortRaw) || hostPortRaw < 1 || hostPortRaw > 65535)) {
+      throw new AgentError(400, `invalid hostPort: ${String(obj.hostPort)}`);
+    }
+    const key = `${containerPort}/${protocol}`;
+    if (seen.has(key)) throw new AgentError(400, `duplicate port ${key}`);
+    seen.add(key);
+    ports.push({ containerPort, hostPort: hostPortRaw, protocol });
+  }
+  return ports;
+}
+
+export function normalizeCreateInput(raw: unknown): NormalizedCreate {
+  const input = record(raw);
+  const egg = record(input.egg);
+  const name = str(input.name).trim();
+  if (!NAME_RE.test(name)) {
+    throw new AgentError(400, 'name must match [a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}');
+  }
+  if (egg.schema !== 'mica-egg/1') throw new AgentError(400, 'egg.schema must be mica-egg/1');
+  const dockerImages = record(egg.dockerImages);
+  const imageValues = Object.values(dockerImages).filter((v): v is string => typeof v === 'string' && !!v);
+  if (!imageValues.length) throw new AgentError(400, 'egg has no docker image');
+  if (!str(egg.startup).trim()) throw new AgentError(400, 'egg.startup is required');
+
+  // Image must come from the egg (by value or label) — the create endpoint
+  // must not become a run-any-image primitive.
+  let image = imageValues[0];
+  const requestedImage = str(input.image).trim();
+  const requestedLabel = str(input.imageLabel).trim();
+  if (requestedLabel) {
+    const byLabel = dockerImages[requestedLabel];
+    if (typeof byLabel !== 'string' || !byLabel) throw new AgentError(400, `unknown imageLabel: ${requestedLabel}`);
+    image = byLabel;
+  } else if (requestedImage) {
+    if (!imageValues.includes(requestedImage)) throw new AgentError(400, 'image is not one of the egg dockerImages');
+    image = requestedImage;
+  }
+
+  const resourcesRaw = record(input.resources);
+  const cpu = Number(resourcesRaw.cpu ?? 100); // percent: 100 = 1 core (Pterodactyl convention)
+  const ramMb = Number(resourcesRaw.ramMb ?? 1024);
+  const diskMb = Number(resourcesRaw.diskMb ?? 0);
+  if (!Number.isFinite(cpu) || cpu < 10 || cpu > 6400) throw new AgentError(400, 'resources.cpu must be 10..6400 (percent)');
+  if (!Number.isFinite(ramMb) || ramMb < 64 || ramMb > 1024 * 1024) throw new AgentError(400, 'resources.ramMb must be 64..1048576');
+  if (!Number.isFinite(diskMb) || diskMb < 0 || diskMb > 10 * 1024 * 1024) throw new AgentError(400, 'resources.diskMb out of range');
+
+  const ports = normalizePorts(input.ports);
+  const primaryPort = (ports.find((p) => p.protocol === 'tcp') ?? ports[0])?.containerPort;
+
+  // Env: egg variable defaults, overridden by caller env. Egg rules are
+  // checked lightly (required / max:N / numeric) — full rule engine lives
+  // panel-side; the agent only refuses obviously broken provisioning.
+  const env: Record<string, string> = {};
+  const variables = Array.isArray(egg.variables) ? egg.variables : [];
+  for (const item of variables) {
+    const v = record(item);
+    const key = str(v.envVariable);
+    if (ENV_KEY_RE.test(key)) env[key] = str(v.defaultValue);
+  }
+  for (const [key, value] of Object.entries(record(input.env))) {
+    if (!ENV_KEY_RE.test(key)) throw new AgentError(400, `invalid env name: ${key}`);
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      throw new AgentError(400, `env ${key} must be a string`);
+    }
+    const text = String(value);
+    if (text.length > 4096 || text.includes('\0')) throw new AgentError(400, `env ${key} too long or contains NUL`);
+    env[key] = text;
+  }
+  for (const item of variables) {
+    const v = record(item);
+    const key = str(v.envVariable);
+    if (!ENV_KEY_RE.test(key)) continue;
+    const rules = str(v.rules).split('|');
+    const value = env[key] ?? '';
+    if (rules.includes('required') && !value) throw new AgentError(400, `variable ${key} is required`);
+    const max = rules.find((r) => r.startsWith('max:'));
+    if (max && value.length > Number(max.slice(4))) throw new AgentError(400, `variable ${key} exceeds ${max}`);
+    if ((rules.includes('numeric') || rules.includes('integer')) && value && !/^-?\d+(\.\d+)?$/.test(value)) {
+      throw new AgentError(400, `variable ${key} must be numeric`);
+    }
+  }
+  if (primaryPort && !env.SERVER_PORT) env.SERVER_PORT = String(primaryPort);
+  if (!env.SERVER_IP) env.SERVER_IP = '0.0.0.0';
+
+  const startup = substituteStartup(str(egg.startup), env, primaryPort);
+  env.STARTUP = startup;
+  env.HOME = CONTAINER_HOME;
+
+  const mica = record(egg.mica);
+  const micaFiles = record(mica.files);
+  const templates: Record<string, string> = {};
+  for (const [tplPath, content] of Object.entries(record(micaFiles.templates)).slice(0, 32)) {
+    if (typeof content === 'string' && content.length <= 256 * 1024) templates[tplPath] = content;
+  }
+  const fileDenylist = (Array.isArray(egg.fileDenylist) ? egg.fileDenylist : [])
+    .filter((f): f is string => typeof f === 'string' && !!f)
+    .slice(0, 64);
+
+  return {
+    name,
+    eggId: str(egg.id, 'egg').slice(0, 64),
+    image,
+    startup,
+    env,
+    resources: { cpu, ramMb: Math.round(ramMb), diskMb: Math.round(diskMb) },
+    ports,
+    fileDenylist,
+    templates,
+    start: input.start !== false,
+  };
+}
+
+/** Docker Engine container-create body for a normalized egg server. */
+export function buildContainerSpec(
+  n: NormalizedCreate,
+  opts: { serverDir: string; networkName: string | null; diskQuota: boolean },
+): Record<string, unknown> {
+  const exposedPorts: Record<string, object> = {};
+  const portBindings: Record<string, Array<{ HostPort: string }>> = {};
+  for (const p of n.ports) {
+    const key = `${p.containerPort}/${p.protocol}`;
+    exposedPorts[key] = {};
+    portBindings[key] = [{ HostPort: p.hostPort ? String(p.hostPort) : '' }];
+  }
+  const memoryBytes = n.resources.ramMb * 1024 * 1024;
+  return {
+    Image: n.image,
+    // Deterministic across images: run the substituted egg startup via sh.
+    // (Yolk images also read $STARTUP, which we set, but their entrypoint
+    // user-switching is bypassed; see agent/README.md limitations.)
+    Entrypoint: ['/bin/sh', '-c'],
+    Cmd: [n.startup],
+    Env: Object.entries(n.env).map(([k, v]) => `${k}=${v}`),
+    WorkingDir: CONTAINER_HOME,
+    Labels: {
+      'mica.managed': 'true',
+      'mica.server': n.name,
+      'mica.egg': n.eggId,
+    },
+    ExposedPorts: exposedPorts,
+    OpenStdin: true,
+    AttachStdin: true,
+    StdinOnce: false,
+    Tty: false,
+    HostConfig: {
+      Memory: memoryBytes,
+      MemorySwap: memoryBytes, // no swap beyond the RAM limit
+      NanoCpus: Math.round((n.resources.cpu / 100) * 1e9),
+      PidsLimit: 512,
+      CapDrop: ['ALL'],
+      // Minimal set so common entrypoints can chown + drop to the app user
+      // and bind low ports; everything else stays dropped.
+      CapAdd: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER', 'NET_BIND_SERVICE'],
+      SecurityOpt: ['no-new-privileges:true'],
+      LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
+      Ulimits: [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
+      Binds: [`${opts.serverDir}:${CONTAINER_HOME}`],
+      ...(opts.diskQuota && n.resources.diskMb > 0
+        ? { StorageOpt: { size: `${n.resources.diskMb}m` } }
+        : {}),
+      ...(opts.networkName ? { NetworkMode: opts.networkName } : {}),
+      PortBindings: portBindings,
+      RestartPolicy: { Name: 'unless-stopped' },
+    },
+    ...(opts.networkName
+      ? { NetworkingConfig: { EndpointsConfig: { [opts.networkName]: {} } } }
+      : {}),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Docker Engine client (unix socket; HTTP only as test override)      */
+/* ------------------------------------------------------------------ */
+
+async function docker(pathname: string, init?: RequestInit, timeoutMs = 30_000): Promise<Response> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    if (config.dockerHttp) return await fetch(`${config.dockerHttp}${pathname}`, { ...init, signal });
+    return await fetch(`http://docker${pathname}`, { ...init, signal, unix: config.dockerSocket } as RequestInit);
+  } catch (error) {
+    throw new AgentError(502, `cannot reach Docker daemon: ${error instanceof Error ? error.message : 'unknown'}`);
+  }
+}
+
+async function readCapped(res: Response, cap: number): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  if (!res.body) return { bytes: new Uint8Array(), truncated: false };
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > cap) {
+      await reader.cancel().catch(() => {});
+      const merged = new Uint8Array(cap);
+      let offset = 0;
+      for (const chunk of [...chunks, value]) {
+        const take = Math.min(chunk.length, cap - offset);
+        merged.set(chunk.subarray(0, take), offset);
+        offset += take;
+        if (offset >= cap) break;
+      }
+      return { bytes: merged, truncated: true };
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return { bytes: merged, truncated: false };
+}
+
+async function dockerJson<T>(pathname: string, init?: RequestInit, timeoutMs = 30_000): Promise<T> {
+  const res = await docker(pathname, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+  }, timeoutMs);
+  const { bytes, truncated } = await readCapped(res, 1024 * 1024);
+  if (truncated) throw new AgentError(502, 'Docker daemon response too large');
+  const text = new TextDecoder().decode(bytes);
+  if (!res.ok) {
+    let detail = `Docker API ${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as { message?: string };
+      if (parsed.message) detail = parsed.message.slice(0, 300);
+    } catch { /* keep default */ }
+    const status = res.status === 404 ? 404 : res.status === 409 ? 409 : 502;
+    throw new AgentError(status, detail);
+  }
+  return (text ? JSON.parse(text) : null) as T;
+}
+
+/** Pull image; daemon reports pull failures inside the JSON stream with
+ *  HTTP 200, so scan the (capped) stream for an error line. */
+async function pullImage(image: string): Promise<void> {
+  const res = await docker(
+    `/images/create?fromImage=${encodeURIComponent(image)}`,
+    { method: 'POST' },
+    config.pullTimeoutMs,
+  );
+  const { bytes } = await readCapped(res, 1024 * 1024);
+  const text = new TextDecoder().decode(bytes);
+  if (!res.ok) throw new AgentError(502, `image pull failed (${res.status}): ${text.slice(0, 200)}`);
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as { error?: string };
+      if (parsed.error) throw new AgentError(502, `image pull failed: ${parsed.error.slice(0, 300)}`);
+    } catch (error) {
+      if (error instanceof AgentError) throw error;
+      /* non-JSON progress line: ignore */
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Server directories + metadata                                       */
+/* ------------------------------------------------------------------ */
+
+interface ServerMeta {
+  name: string;
+  eggId: string;
+  image: string;
+  resources: NormalizedCreate['resources'];
+  ports: PortSpec[];
+  fileDenylist: string[];
+  createdAt: number;
+}
+
+const serverDir = (name: string) => path.join(config.dataDir, name);
+const metaPath = (name: string) => path.join(config.dataDir, '.meta', `${name}.json`);
+
+function readMeta(name: string): ServerMeta | null {
+  try {
+    return JSON.parse(fs.readFileSync(metaPath(name), 'utf8')) as ServerMeta;
+  } catch {
+    return null;
+  }
+}
+
+function writeMeta(meta: ServerMeta): void {
+  fs.mkdirSync(path.dirname(metaPath(meta.name)), { recursive: true });
+  fs.writeFileSync(metaPath(meta.name), JSON.stringify(meta, null, 2));
+}
+
+/** Lexically resolve `rel` inside `base`; rejects absolute paths and any
+ *  `..` that would escape. Symlink checks happen separately on realpaths. */
+export function resolveWithin(base: string, rel: string): string {
+  if (rel.includes('\0')) throw new AgentError(400, 'invalid path');
+  if (rel.startsWith('/') || rel.startsWith('\\') || /^[a-zA-Z]:/.test(rel)) {
+    throw new AgentError(400, 'path must be relative');
+  }
+  const segments: string[] = [];
+  for (const segment of rel.split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') {
+      if (!segments.length) throw new AgentError(400, 'path escapes server directory');
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  return segments.length ? path.join(base, ...segments) : base;
+}
+
+function assertRealWithin(base: string, target: string): string {
+  const baseReal = fs.realpathSync(base);
+  const targetReal = fs.realpathSync(target);
+  if (targetReal !== baseReal && !targetReal.startsWith(baseReal + path.sep)) {
+    throw new AgentError(403, 'path escapes server directory (symlink)');
+  }
+  return targetReal;
+}
+
+function isDenied(meta: ServerMeta | null, rel: string): boolean {
+  if (!meta) return false;
+  const normalized = rel.split('/').filter((s) => s && s !== '.').join('/');
+  return meta.fileDenylist.some((entry) => {
+    const denied = entry.replace(/^\/+/, '').replace(/\/+$/, '');
+    return normalized === denied || normalized.startsWith(`${denied}/`);
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Container resolution                                                */
+/* ------------------------------------------------------------------ */
+
+interface ManagedServer {
+  id: string;
+  name: string;
+  dir: string;
+  meta: ServerMeta | null;
+  inspect: Record<string, any>;
+}
+
+/** Resolve a server by container id or name. Only containers the agent
+ *  created (mica.managed label) are visible through /v1/servers/*. */
+async function resolveManaged(idOrName: string): Promise<ManagedServer> {
+  const candidates = idOrName.startsWith('mica-') ? [idOrName] : [idOrName, `mica-${idOrName}`];
+  let inspect: Record<string, any> | null = null;
+  for (const candidate of candidates) {
+    try {
+      inspect = await dockerJson<Record<string, any>>(`/containers/${encodeURIComponent(candidate)}/json`);
+      break;
+    } catch (error) {
+      if (!(error instanceof AgentError) || error.status !== 404) throw error;
+    }
+  }
+  const labels = record(record(inspect?.Config).Labels);
+  const name = str(labels['mica.server']);
+  if (!inspect || labels['mica.managed'] !== 'true' || !NAME_RE.test(name)) {
+    throw new AgentError(404, 'server not found');
+  }
+  return { id: str(inspect.Id), name, dir: serverDir(name), meta: readMeta(name), inspect };
+}
+
+function parseInspectPorts(inspect: Record<string, any>): Array<PortSpec & { hostPort?: number }> {
+  const ports = record(record(inspect.NetworkSettings).Ports);
+  const out: Array<PortSpec & { hostPort?: number }> = [];
+  for (const [key, bindings] of Object.entries(ports)) {
+    const match = /^(\d+)\/(tcp|udp)$/.exec(key);
+    if (!match) continue;
+    const first = Array.isArray(bindings) ? record(bindings[0]) : {};
+    const hostPort = Number(first.HostPort);
+    out.push({
+      containerPort: Number(match[1]),
+      protocol: match[2] as 'tcp' | 'udp',
+      hostPort: Number.isInteger(hostPort) && hostPort > 0 ? hostPort : undefined,
+    });
+  }
+  return out.sort((a, b) => a.containerPort - b.containerPort);
+}
+
+/* ------------------------------------------------------------------ */
+/* Stats + logs (pure helpers, unit-tested)                            */
+/* ------------------------------------------------------------------ */
+
+export function computeStats(raw: Record<string, any>): Record<string, unknown> {
+  const cpu = record(raw.cpu_stats);
+  const pre = record(raw.precpu_stats);
+  const cpuUsage = record(cpu.cpu_usage);
+  const preUsage = record(pre.cpu_usage);
+  const cpuDelta = Number(cpuUsage.total_usage ?? 0) - Number(preUsage.total_usage ?? 0);
+  const systemDelta = Number(cpu.system_cpu_usage ?? 0) - Number(pre.system_cpu_usage ?? 0);
+  const onlineCpus = Number(cpu.online_cpus ?? (Array.isArray(cpuUsage.percpu_usage) ? cpuUsage.percpu_usage.length : 1)) || 1;
+  const cpuPercent = cpuDelta > 0 && systemDelta > 0
+    ? Math.round((cpuDelta / systemDelta) * onlineCpus * 100 * 100) / 100
+    : 0;
+  const memory = record(raw.memory_stats);
+  const memoryDetail = record(memory.stats);
+  const cache = Number(memoryDetail.inactive_file ?? memoryDetail.total_inactive_file ?? memoryDetail.cache ?? 0);
+  const memoryUsed = Math.max(0, Number(memory.usage ?? 0) - (Number.isFinite(cache) ? cache : 0));
+  const memoryLimit = Number(memory.limit ?? 0);
+  const networksRaw = record(raw.networks);
+  let rx = 0;
+  let tx = 0;
+  const networks: Record<string, { rxBytes: number; txBytes: number }> = {};
+  for (const [iface, value] of Object.entries(networksRaw).slice(0, 8)) {
+    const net = record(value);
+    const rxBytes = Number(net.rx_bytes ?? 0);
+    const txBytes = Number(net.tx_bytes ?? 0);
+    networks[iface.slice(0, 32)] = { rxBytes, txBytes };
+    rx += rxBytes;
+    tx += txBytes;
+  }
+  return {
+    cpuPercent,
+    onlineCpus,
+    memoryUsedBytes: memoryUsed,
+    memoryLimitBytes: memoryLimit,
+    memoryPercent: memoryLimit > 0 ? Math.round((memoryUsed / memoryLimit) * 100 * 100) / 100 : 0,
+    networkRxBytes: rx,
+    networkTxBytes: tx,
+    networks,
+    pids: Number(record(raw.pids_stats).current ?? 0),
+  };
+}
+
+/** Docker logs with Tty=false are multiplexed: 8-byte frame headers
+ *  (stream byte + 3 zero bytes + big-endian length). Strip them when the
+ *  buffer is framed; pass plain text through untouched. */
+export function demuxDockerLogs(buf: Uint8Array): Uint8Array {
+  const framed = buf.length >= 8
+    && (buf[0] === 0 || buf[0] === 1 || buf[0] === 2)
+    && buf[1] === 0 && buf[2] === 0 && buf[3] === 0;
+  if (!framed) return buf;
+  const parts: Uint8Array[] = [];
+  let offset = 0;
+  let total = 0;
+  while (offset + 8 <= buf.length) {
+    const stream = buf[offset];
+    if ((stream !== 0 && stream !== 1 && stream !== 2) || buf[offset + 1] !== 0 || buf[offset + 2] !== 0 || buf[offset + 3] !== 0) break;
+    const length = (buf[offset + 4] << 24) | (buf[offset + 5] << 16) | (buf[offset + 6] << 8) | buf[offset + 7];
+    if (length < 0 || offset + 8 + length > buf.length) break;
+    parts.push(buf.subarray(offset + 8, offset + 8 + length));
+    total += length;
+    offset += 8 + length;
+  }
+  if (!parts.length) return buf;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const part of parts) {
+    out.set(part, pos);
+    pos += part.length;
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Handlers                                                            */
+/* ------------------------------------------------------------------ */
+
+async function createServer(raw: unknown): Promise<Response> {
+  const n = normalizeCreateInput(raw);
+  await pullImage(n.image);
+
+  const dir = serverDir(n.name);
+  fs.mkdirSync(dir, { recursive: true });
+  // Egg file templates (eula.txt, ...): create only when missing so a
+  // reinstall with kept files never clobbers customer edits.
+  for (const [tplPath, content] of Object.entries(n.templates)) {
+    try {
+      const target = resolveWithin(dir, tplPath);
+      if (!fs.existsSync(target)) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        assertRealWithin(dir, path.dirname(target));
+        fs.writeFileSync(target, content, { flag: 'wx' });
+      }
+    } catch { /* a bad template path must not fail provisioning */ }
+  }
+  const existingMeta = readMeta(n.name);
+  writeMeta({
+    name: n.name,
+    eggId: n.eggId,
+    image: n.image,
+    resources: n.resources,
+    ports: n.ports,
+    fileDenylist: n.fileDenylist,
+    createdAt: existingMeta?.createdAt ?? Date.now(),
+  });
+
+  // Dedicated bridge per server so customers cannot see each other.
+  // Best-effort: daemons without the networks API fall back to the
+  // default bridge, reported in the response.
+  const networkName = `mica-${n.name}`;
+  let network: string | null = null;
+  let networkCreated = false;
+  try {
+    await dockerJson('/networks/create', {
+      method: 'POST',
+      body: JSON.stringify({ Name: networkName, Driver: 'bridge', Labels: { 'mica.managed': 'true', 'mica.server': n.name } }),
+    }, 10_000);
+    network = networkName;
+    networkCreated = true;
+  } catch (error) {
+    if (error instanceof AgentError && error.status === 409) network = networkName; // reuse
+  }
+
+  let containerId: string;
+  try {
+    const created = await dockerJson<{ Id: string }>(
+      `/containers/create?name=${encodeURIComponent(`mica-${n.name}`)}`,
+      { method: 'POST', body: JSON.stringify(buildContainerSpec(n, { serverDir: dir, networkName: network, diskQuota: config.diskQuota })) },
+    );
+    if (!created?.Id) throw new AgentError(502, 'Docker daemon did not return a container id');
+    containerId = created.Id;
+  } catch (error) {
+    if (networkCreated) {
+      await docker(`/networks/${encodeURIComponent(networkName)}`, { method: 'DELETE' }).catch(() => {});
+    }
+    throw error;
+  }
+
+  let running = false;
+  if (n.start) {
+    try {
+      await dockerJson(`/containers/${encodeURIComponent(containerId)}/start`, { method: 'POST' });
+      running = true;
+    } catch (error) {
+      // Container exists; hand the id back so the panel can retry/delete.
+      return json({
+        error: error instanceof Error ? error.message : 'container start failed',
+        id: containerId,
+        name: n.name,
+      }, 502);
+    }
+  }
+
+  const inspect = await dockerJson<Record<string, any>>(`/containers/${encodeURIComponent(containerId)}/json`)
+    .catch(() => ({} as Record<string, any>));
+  return json({
+    id: containerId,
+    name: n.name,
+    egg: n.eggId,
+    image: n.image,
+    running,
+    network: network ?? 'bridge',
+    resources: n.resources,
+    diskQuotaEnforced: config.diskQuota && n.resources.diskMb > 0,
+    ports: parseInspectPorts(inspect),
+  }, 201);
+}
+
+async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Response> {
+  let server: ManagedServer | null = null;
+  try {
+    server = await resolveManaged(idOrName);
+  } catch (error) {
+    // Container already gone (manual docker rm): still allow cleaning up
+    // files/network when addressed by server name with known metadata.
+    if (!(error instanceof AgentError) || error.status !== 404 || !NAME_RE.test(idOrName)) throw error;
+    if (!readMeta(idOrName)) throw error;
+  }
+  const name = server?.name ?? idOrName;
+  if (server) {
+    await docker(`/containers/${encodeURIComponent(server.id)}/stop?t=10`, { method: 'POST' }, 20_000).catch(() => {});
+    await dockerJson(`/containers/${encodeURIComponent(server.id)}?force=1&v=0`, { method: 'DELETE' })
+      .catch((error: unknown) => {
+        if (!(error instanceof AgentError) || error.status !== 404) throw error;
+      });
+  }
+  await docker(`/networks/${encodeURIComponent(`mica-${name}`)}`, { method: 'DELETE' }).catch(() => {});
+  if (!keepFiles) {
+    fs.rmSync(serverDir(name), { recursive: true, force: true });
+    fs.rmSync(metaPath(name), { force: true });
+  }
+  return json({ ok: true, name, filesKept: keepFiles });
+}
+
+async function powerContainer(id: string, action: string): Promise<Response> {
+  if (!['start', 'stop', 'restart', 'kill'].includes(action)) {
+    throw new AgentError(400, 'action must be start|stop|restart|kill');
+  }
+  const query = action === 'stop' || action === 'restart' ? '?t=10' : '';
+  const res = await docker(`/containers/${encodeURIComponent(id)}/${action}${query}`, { method: 'POST' }, 30_000);
+  if (res.status === 404) throw new AgentError(404, 'container not found');
+  if (!res.ok && res.status !== 304) {
+    const { bytes } = await readCapped(res, 8192);
+    throw new AgentError(502, `power ${action} failed (${res.status}): ${new TextDecoder().decode(bytes).slice(0, 200)}`);
+  }
+  return json({ ok: true, action });
+}
+
+async function containerLogs(id: string, tailParam: string | null): Promise<Response> {
+  const tail = Math.min(1000, Math.max(1, Number(tailParam ?? 200) || 200));
+  const res = await docker(`/containers/${encodeURIComponent(id)}/logs?stdout=1&stderr=1&tail=${tail}`);
+  if (res.status === 404) throw new AgentError(404, 'container not found');
+  if (!res.ok) throw new AgentError(502, `logs failed (${res.status})`);
+  // Read with headroom for frame headers, demux, then cap the tail.
+  const { bytes } = await readCapped(res, MAX_LOG_BYTES * 2);
+  const plain = demuxDockerLogs(bytes);
+  const capped = plain.slice(Math.max(0, plain.length - MAX_LOG_BYTES));
+  return new Response(capped, { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+}
+
+async function serverStats(server: ManagedServer): Promise<Response> {
+  const running = record(server.inspect.State).Running === true;
+  if (!running) {
+    return json({
+      running: false, cpuPercent: 0, onlineCpus: 0, memoryUsedBytes: 0,
+      memoryLimitBytes: server.meta ? server.meta.resources.ramMb * 1024 * 1024 : 0,
+      memoryPercent: 0, networkRxBytes: 0, networkTxBytes: 0, networks: {}, pids: 0,
+    });
+  }
+  const raw = await dockerJson<Record<string, any>>(
+    `/containers/${encodeURIComponent(server.id)}/stats?stream=false`, undefined, 10_000,
+  );
+  return json({ running: true, ...computeStats(raw) });
+}
+
+/* File API: the server directory is a bind mount on this node, so the
+ * agent reads/writes it directly — no Docker exec, no shell, and it works
+ * while the container is stopped. Every path is checked lexically and by
+ * realpath so symlinks planted inside the container cannot escape. */
+
+function listFiles(server: ManagedServer, rel: string): Response {
+  if (isDenied(server.meta, rel)) throw new AgentError(403, 'path is denylisted by the egg');
+  const target = resolveWithin(server.dir, rel);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(assertRealWithin(server.dir, target));
+  } catch (error) {
+    if (error instanceof AgentError) throw error;
+    throw new AgentError(404, 'directory not found');
+  }
+  if (!stat.isDirectory()) throw new AgentError(400, 'path is not a directory');
+  const names = fs.readdirSync(target).sort((a, b) => a.localeCompare(b));
+  const entries = [];
+  for (const entryName of names.slice(0, MAX_LIST_ENTRIES)) {
+    const entryRel = rel && rel !== '.' ? `${rel.replace(/\/+$/, '')}/${entryName}` : entryName;
+    if (isDenied(server.meta, entryRel)) continue;
+    try {
+      const lst = fs.lstatSync(path.join(target, entryName));
+      entries.push({
+        name: entryName,
+        type: lst.isSymbolicLink() ? 'symlink' : lst.isDirectory() ? 'dir' : lst.isFile() ? 'file' : 'other',
+        size: lst.isFile() ? lst.size : 0,
+        modifiedAt: Math.round(lst.mtimeMs),
+      });
+    } catch { /* entry vanished mid-list */ }
+  }
+  entries.sort((a, b) => (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) || a.name.localeCompare(b.name));
+  return json({ path: rel || '.', entries, truncated: names.length > MAX_LIST_ENTRIES });
+}
+
+function readFile(server: ManagedServer, rel: string): Response {
+  if (!rel || rel === '.') throw new AgentError(400, 'path is required');
+  if (isDenied(server.meta, rel)) throw new AgentError(403, 'path is denylisted by the egg');
+  const target = resolveWithin(server.dir, rel);
+  let real: string;
+  try {
+    real = assertRealWithin(server.dir, target); // internal symlinks OK, escapes refused
+  } catch (error) {
+    if (error instanceof AgentError) throw error;
+    throw new AgentError(404, 'file not found');
+  }
+  const fd = fs.openSync(real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new AgentError(400, 'path is not a file');
+    if (stat.size > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
+    const buf = Buffer.alloc(stat.size);
+    fs.readSync(fd, buf, 0, stat.size, 0);
+    return new Response(buf, {
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-file-size': String(stat.size),
+        'x-file-modified-at': String(Math.round(stat.mtimeMs)),
+      },
+    });
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+async function writeFile(server: ManagedServer, rel: string, req: Request): Promise<Response> {
+  if (!rel || rel === '.') throw new AgentError(400, 'path is required');
+  if (isDenied(server.meta, rel)) throw new AgentError(403, 'path is denylisted by the egg');
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
+  const target = resolveWithin(server.dir, rel);
+  const parent = path.dirname(target);
+  fs.mkdirSync(parent, { recursive: true });
+  assertRealWithin(server.dir, parent);
+  try {
+    const lst = fs.lstatSync(target);
+    if (lst.isSymbolicLink()) throw new AgentError(400, 'refusing to write through a symlink');
+    if (!lst.isFile()) throw new AgentError(400, 'path exists and is not a file');
+  } catch (error) {
+    if (error instanceof AgentError) throw error;
+    /* does not exist yet: fine */
+  }
+  const body = new Uint8Array(await req.arrayBuffer());
+  if (body.length > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
+  // Atomic replace via a temp file in the same directory.
+  const tmp = path.join(parent, `.mica-tmp-${process.pid}-${Date.now()}`);
+  try {
+    fs.writeFileSync(tmp, body, { flag: 'wx' });
+    fs.renameSync(tmp, target);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+  return json({ ok: true, path: rel, size: body.length });
+}
+
+/* ------------------------------------------------------------------ */
+/* HTTP plumbing                                                       */
+/* ------------------------------------------------------------------ */
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+
+function authorized(req: Request): boolean {
+  const header = req.headers.get('authorization') ?? '';
+  const presented = header.startsWith('Bearer ') ? header.slice(7) : '';
+  const a = Buffer.from(presented);
+  const b = Buffer.from(config.token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+async function readJsonBody(req: Request): Promise<unknown> {
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > MAX_BODY_BYTES) throw new AgentError(413, 'request body too large');
+  const buf = new Uint8Array(await req.arrayBuffer());
+  if (buf.length > MAX_BODY_BYTES) throw new AgentError(413, 'request body too large');
+  try {
+    return JSON.parse(new TextDecoder().decode(buf));
+  } catch {
+    throw new AgentError(400, 'body must be JSON');
+  }
+}
+
+async function hostStats() {
+  const mem = await Bun.file('/proc/meminfo').text().catch(() => '');
+  const total = Number(/MemTotal:\s+(\d+)/.exec(mem)?.[1] ?? 0) * 1024;
+  const available = Number(/MemAvailable:\s+(\d+)/.exec(mem)?.[1] ?? 0) * 1024;
+  const load = await Bun.file('/proc/loadavg').text().catch(() => '0');
+  let diskTotalBytes = 0;
+  let diskAvailableBytes = 0;
+  try {
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    const statfs = fs.statfsSync(config.dataDir);
+    diskTotalBytes = statfs.blocks * statfs.bsize;
+    diskAvailableBytes = statfs.bavail * statfs.bsize;
+  } catch { /* data dir not ready yet */ }
+  return {
+    cpuCores: navigator.hardwareConcurrency,
+    load1: Number(load.split(' ')[0] ?? 0),
+    ramTotalBytes: total,
+    ramAvailableBytes: available,
+    diskTotalBytes,
+    diskAvailableBytes,
+  };
+}
+
+async function route(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
+
+  if (pathname === '/v1/health' && req.method === 'GET') {
+    const ping = await docker('/_ping').then((r) => r.ok).catch(() => false);
+    return json({ ok: ping, agent: AGENT_VERSION, ...(await hostStats()) });
+  }
+
+  if (pathname === '/v1/servers' && req.method === 'POST') {
+    return createServer(await readJsonBody(req));
+  }
+
+  const serverRoute = /^\/v1\/servers\/([a-zA-Z0-9_.-]+)(\/.*)?$/.exec(pathname);
+  if (serverRoute) {
+    const [, id, rest = ''] = serverRoute;
+    if (rest === '' && req.method === 'GET') {
+      const server = await resolveManaged(id);
+      const state = record(server.inspect.State);
+      return json({
+        id: server.id,
+        name: server.name,
+        egg: server.meta?.eggId ?? str(record(record(server.inspect.Config).Labels)['mica.egg']),
+        image: str(record(server.inspect.Config).Image),
+        running: state.Running === true,
+        status: str(state.Status),
+        ports: parseInspectPorts(server.inspect),
+        resources: server.meta?.resources ?? null,
+      });
+    }
+    if (rest === '' && req.method === 'DELETE') {
+      const keepFiles = ['1', 'true'].includes((url.searchParams.get('keepFiles') ?? '').toLowerCase());
+      return deleteServer(id, keepFiles);
+    }
+    if (rest === '/power' && req.method === 'POST') {
+      const server = await resolveManaged(id);
+      const body = record(await readJsonBody(req));
+      return powerContainer(server.id, str(body.action));
+    }
+    if (rest === '/logs' && req.method === 'GET') {
+      const server = await resolveManaged(id);
+      return containerLogs(server.id, url.searchParams.get('tail'));
+    }
+    if (rest === '/stats' && req.method === 'GET') {
+      return serverStats(await resolveManaged(id));
+    }
+    if (rest === '/files' && req.method === 'GET') {
+      return listFiles(await resolveManaged(id), url.searchParams.get('path') ?? '.');
+    }
+    if (rest === '/files/content' && req.method === 'GET') {
+      return readFile(await resolveManaged(id), url.searchParams.get('path') ?? '');
+    }
+    if (rest === '/files/content' && req.method === 'PUT') {
+      return writeFile(await resolveManaged(id), url.searchParams.get('path') ?? '', req);
+    }
+    return json({ error: 'not found' }, 404);
+  }
+
+  // Legacy container routes (pre-egg agent). Kept for compatibility; new
+  // panel code should use /v1/servers/*, which only exposes managed servers.
+  const power = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)\/(start|stop|restart|kill)$/.exec(pathname);
+  if (power && req.method === 'POST') return powerContainer(power[1], power[2]);
+
+  const logs = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)\/logs$/.exec(pathname);
+  if (logs && req.method === 'GET') return containerLogs(logs[1], url.searchParams.get('tail'));
+
+  const inspect = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)$/.exec(pathname);
+  if (inspect && req.method === 'GET') {
+    const data = await dockerJson<Record<string, any>>(`/containers/${encodeURIComponent(inspect[1])}/json`);
+    const state = record(data.State);
+    return json({ id: data.Id, name: data.Name, running: state.Running === true, status: state.Status });
+  }
+
+  return json({ error: 'not found' }, 404);
+}
+
+if (import.meta.main) {
+  if (config.token.length < 32) {
+    console.error('MICA_AGENT_TOKEN must be at least 32 characters');
+    process.exit(1);
+  }
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  const server = Bun.serve({
+    port: config.port,
+    hostname: config.host,
+    async fetch(req) {
+      try {
+        return await route(req);
+      } catch (error) {
+        if (error instanceof AgentError) return json({ error: error.message }, error.status);
+        console.error('mica-agent internal error:', error);
+        return json({ error: 'internal error' }, 500);
+      }
+    },
+  });
+  console.log(`mica-agent listening on ${config.host}:${server.port}, data dir ${config.dataDir}`);
+}

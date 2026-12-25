@@ -171,7 +171,7 @@ const orderPlanGroups = (() => {
   });
   return Array.from(groupMap.values());
 })();
-const defaultOsLabel = (plan?: CatalogProduct) => plan?.provision_config?.os || (plan?.panel_type === 'game' ? (plan.provision_config?.image || 'Pterodactyl Container') : plan?.panel_type === 'vps' ? 'Ubuntu 24.04 LTS' : (plan?.provision_config?.dockerImage || WEB_RUNTIME_OPTIONS[0]));
+const defaultOsLabel = (plan?: CatalogProduct) => plan?.provision_config?.os || (plan?.panel_type === 'game' ? (plan.provision_config?.image || 'Mica Container') : plan?.panel_type === 'vps' ? 'Ubuntu 24.04 LTS' : (plan?.provision_config?.dockerImage || WEB_RUNTIME_OPTIONS[0]));
 const runtimeDisplayLabel = (runtime: string) => runtime === 'Docker Tùy chỉnh' && lang === 'en' ? 'Custom Docker image' : runtime;
 const money = (stamp: number) => new Date(stamp).toLocaleDateString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' })
 const walletNote = (note: string | null | undefined) => {

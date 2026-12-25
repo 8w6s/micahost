@@ -21,7 +21,6 @@ import {
   updateServiceSshPublicKey,
   type ShopService,
 } from '../../../server/shop';
-import { getPterodactylResources, getPterodactylServer, pterodactylConfigured } from '../../../server/pterodactyl';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -83,7 +82,6 @@ const demoService: ShopService = {
   product_name: 'Minecraft Survival',
   kind: 'hosting',
   panel_type: 'game',
-  pterodactyl_identifier: 'a19c5e42',
   location: 'Singapore · SG-1',
   cpu: '4 vCPU',
   ram: '8 GB',
@@ -97,9 +95,6 @@ const demoService: ShopService = {
   activated_at: Date.now() - 6 * 24 * 60 * 60 * 1000,
   expires_at: Date.now() + 24 * 24 * 60 * 60 * 1000,
   auto_renew: 0,
-  ptero_databases: 2,
-  ptero_allocations: 2,
-  ptero_backups: 3,
 };
 
 const service = preview
@@ -117,9 +112,12 @@ const allAccessibleServices = preview
         .filter((item) => item.is_demo !== 1 && !item.product_name.startsWith('DEMO '))
     : [];
 
-// Game services always use the Micahost game panel, whether the core
-// underneath is Pterodactyl or a Docker container.
-const isGame = service.panel_type === 'game' || Boolean(service.pterodactyl_identifier)
+// Game services always use the Micahost game panel on the Docker core.
+// An already-active game service with no Docker container was linked only
+// to the legacy core; it lands here too so it can show an unsupported state
+// instead of crashing or proxying to the removed core.
+const isLegacyCore = !preview && service.panel_type === 'game' && ['active', 'suspended'].includes(service.status) && !(service.docker_container_id && service.infra_node_id);
+const isGame = service.panel_type === 'game' || isLegacyCore
   || (service.panel_type === 'web' && !(service.docker_container_id && service.infra_node_id));
 const requestedTab = Astro.url.searchParams.get('tab') ?? 'overview';
 const tfParam = Astro.url.searchParams.get('timeframe');
@@ -303,11 +301,10 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
   }
 }
 
-/* Pterodactyl Server Control Panel state (supports Hosting & Game eggs) */
-const validGameTabs = ['overview', 'console', 'files', 'databases', 'schedules', 'users', 'backups', 'network', 'startup', 'settings', 'activity', 'sftp'];
+/* Game Server Control Panel state (Docker core) */
+const validGameTabs = ['overview', 'console', 'files', 'settings'];
 const gameTab = requestedTab === 'sftp' ? 'settings' : requestedTab === 'console' ? 'overview' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
 const gameActive = preview || (service.status === 'active' && service.expires_at > Date.now());
-const hasPterodactylConfig = pterodactylConfigured();
 let gameConnected = false;
 let gameResources: Record<string, unknown> | null = null;
 let gameServerInfo: Record<string, unknown> | null = null;
@@ -321,8 +318,7 @@ if (isGame) {
         identifier: 'a19c5e42',
         name: 'Survival SMP',
         node: 'SG-Node-01',
-        limits: { cpu: 400, memory: 8192, disk: 81920, databases: 2, allocations: 2, backups: 3 },
-        sftp_details: { ip: 'sftp.example.test', port: 2022 },
+        limits: { cpu: 400, memory: 8192, disk: 81920 },
         relationships: {
           allocations: {
             data: [{ attributes: { ip: '203.0.113.42', ip_alias: 'play.example.test', port: 25565, is_default: true } }],
@@ -355,7 +351,7 @@ if (isGame) {
             identifier: service.docker_container_id.slice(0, 8),
             name: service.display_name || service.product_name,
             node: node.name,
-            limits: { cpu: 100, memory: Math.round(status.memoryLimitBytes / 1048576), disk: 0, databases: 0, allocations: 1, backups: 0 },
+            limits: { cpu: 100, memory: Math.round(status.memoryLimitBytes / 1048576), disk: 0 },
             relationships: {
               allocations: {
                 data: status.hostPort ? [{ attributes: { ip: host, ip_alias: '', port: status.hostPort, is_default: true } }] : [],
@@ -380,20 +376,14 @@ if (isGame) {
         gameConnected = true;
       }
     } catch {
-      gameConnectionError = pId.errPterodactyl;
+      gameConnectionError = lang === 'en'
+        ? 'Failed to fetch data from MicaPanel. Reload or check node status.'
+        : 'Không lấy được dữ liệu từ MicaPanel. Thử tải lại hoặc kiểm tra trạng thái node.';
     }
-  } else if (service.pterodactyl_identifier && hasPterodactylConfig) {
-    try {
-      const [info, res] = await Promise.all([
-        getPterodactylServer(service.pterodactyl_identifier),
-        getPterodactylResources(service.pterodactyl_identifier),
-      ]);
-      gameServerInfo = info;
-      gameResources = res;
-      gameConnected = Boolean(info);
-    } catch {
-      gameConnectionError = pId.errPterodactyl;
-    }
+  } else if (isLegacyCore) {
+    gameConnectionError = lang === 'en'
+      ? 'This service runs on a legacy core that is no longer supported. Contact support to migrate it to the current core.'
+      : 'Dịch vụ này chạy trên core cũ không còn được hỗ trợ. Liên hệ hỗ trợ để chuyển sang core hiện tại.';
   }
 }
 
@@ -481,7 +471,6 @@ const pageTitle = service.display_name || service.product_name;
         preview={preview}
         active={gameActive}
         connected={preview || gameConnected}
-        hasConfig={preview || hasPterodactylConfig || Boolean(service.docker_container_id && service.infra_node_id)}
         resources={gameResources}
         serverInfo={gameServerInfo}
         connectionError={gameConnectionError}

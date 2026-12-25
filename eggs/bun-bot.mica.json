@@ -1,0 +1,30 @@
+{
+  "schema": "mica-egg/1",
+  "id": "bun-bot",
+  "name": "Bun Bot",
+  "author": "Micahost",
+  "description": "Bot Discord/Telegram chạy bằng Bun, khởi động nhanh, RAM nhẹ.",
+  "dockerImages": { "Bun 1": "oven/bun:1" },
+  "startup": "bun run {{MAIN_FILE}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/sh\ncd /mnt/server\nbun install || true",
+  "installContainer": "oven/bun:1",
+  "installEntrypoint": "bash",
+  "variables": [
+    { "name": "Main File", "description": "File chạy chính", "envVariable": "MAIN_FILE", "defaultValue": "index.ts", "userViewable": true, "userEditable": true, "rules": "required|string|max:64" }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "bot", "icon": "console-command", "color": "#facc15",
+    "tags": ["discord", "telegram", "bun", "bot"],
+    "runtime": { "engine": "bun", "versions": ["1"] },
+    "resourcePresets": [{ "name": "Bot nhẹ", "cpu": 50, "ramMb": 512, "diskMb": 2048 }],
+    "ports": [{ "name": "Webhook", "protocol": "tcp", "primary": true }],
+    "health": { "type": "console", "donePatterns": ["ready", "Ready", "logged in"], "timeoutSeconds": 120 },
+    "console": { "commandPrefix": "", "colorRules": [] },
+    "files": { "templates": {}, "backupPaths": [".env"] },
+    "features": { "plugins": false, "mods": false, "modpacks": false, "databases": true, "schedules": true },
+    "update": { "channel": "manual", "source": "" }
+  }
+}

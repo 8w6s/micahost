@@ -1,18 +1,18 @@
 ---
 import Workspace from '../../components/Workspace.astro';
 import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, isFullAdmin, listAccountSessions, listAccountsWithStats, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
-import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminPaymentAttempts, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setPterodactylServerIdentifier, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
+import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminPaymentAttempts, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
 import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
-import { checkPterodactylConnection, clearPterodactylPanelSettings, createPterodactylServer, getPterodactylServer, pterodactylProvisioningConfigured, savePterodactylPanelSettings } from '../../../server/pterodactyl';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
 import { currentSessionToken } from '../../lib/session';
-import { clearSmtpPanelSettings, emailCustomer, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmail, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
+import { allowAdminMailAction, clearSmtpPanelSettings, emailCustomer, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmail, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
 import { checkProxmoxConnection, clearProxmoxPanelSettings, getNextProxmoxVmid, getProxmoxPanelSettings, listProxmoxNodeNetworks, listProxmoxNodes, listProxmoxNodeStorages, listProxmoxNodeTemplates, listProxmoxTasks, proxmoxConfigured, saveProxmoxPanelSettings } from '../../../server/proxmox';
 import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxPowerAction, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../../server/proxmox';
 import { createDirectAdminAccount, directAdminConfigured } from '../../../server/directadmin';
 import { applyMicaupBuffer, getModularUiConfig, listSystemUpdates, rollbackSystemUpdate, saveModularUiConfig, type ModularUiConfig, type SystemUpdateRow } from '../../../server/updates';
 import { deleteEnvEntry, readEnvEntries, upsertEnvEntry, type EnvEntry } from '../../../server/env-store';
 import { getMessages, resolveLang } from '../../lib/i18n';
+import { isInfraEnabled } from '../../lib/features';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -22,6 +22,11 @@ if (!account) return Astro.redirect('/login/', 303);
 if (account.role !== 'admin') return Astro.redirect(dashboard(account.role), 303);
 if ((Astro.params.section ?? '').replace(/\/+$/, '') === 'payment-settings') {
   return Astro.redirect('/admin/settings/', 308);
+}
+// Infrastructure/node setup is hidden until it is actually sold
+// (MICAHOST_ENABLE_INFRA=1); game servers run on the custom panel.
+if (!isInfraEnabled() && (Astro.params.section ?? '').replace(/\/+$/, '').split('/')[0] === 'infrastructure') {
+  return Astro.redirect('/admin/', 303);
 }
 const section = (() => {
   const value = (Astro.params.section ?? '').replace(/\/+$/, '');
@@ -87,28 +92,7 @@ let connectionTest: ProxmoxConnectionResult | undefined;
 if (Astro.request.method === 'POST' && section === 'ha-tang') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? '');
-  if (intent === 'pterodactyl-check') {
-    const result = await checkPterodactylConnection();
-    return Astro.redirect(`/admin/infrastructure/?pterodactyl_client=${result.client.status}&pterodactyl_application=${result.application.status}`, 303);
-  } else if (intent === 'pterodactyl-save') {
-    try {
-      const saved = savePterodactylPanelSettings({
-        url: String(form.get('pterodactyl_url') ?? ''),
-        clientApiKey: String(form.get('pterodactyl_client_api_key') ?? ''),
-        applicationApiKey: String(form.get('pterodactyl_application_api_key') ?? ''),
-        ownerId: String(form.get('pterodactyl_owner_id') ?? ''),
-      });
-      recordAdminAudit(account.id, 'Lưu cấu hình Pterodactyl trong Panel', 'pterodactyl', 'panel', `${saved.url} (owner ${saved.ownerId || 'chưa đặt'})`, account.email);
-      return Astro.redirect('/admin/infrastructure/?pterodactyl_saved=1', 303);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Không lưu được cấu hình Pterodactyl.';
-      return Astro.redirect(`/admin/infrastructure/?pterodactyl_error=${encodeURIComponent(msg)}`, 303);
-    }
-  } else if (intent === 'pterodactyl-clear') {
-    clearPterodactylPanelSettings();
-    recordAdminAudit(account.id, 'Xóa cấu hình Pterodactyl trong Panel', 'pterodactyl', 'panel', '', account.email);
-    return Astro.redirect('/admin/infrastructure/?pterodactyl_saved=cleared', 303);
-  } else if (intent === 'proxmox-check') {
+  if (intent === 'proxmox-check') {
     connectionTest = await checkProxmoxConnection();
   } else if (intent === 'proxmox-save') {
     try {
@@ -212,7 +196,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
       const savedNode = saveInfraNode({
         id: String(form.get('node_id') ?? '').trim() || undefined,
         name: String(form.get('name') ?? ''),
-        driver: String(form.get('driver') ?? 'proxmox'),
+        driver: String(form.get('driver') ?? 'mica-agent'),
         endpoint: String(form.get('endpoint') ?? ''),
         authToken: String(form.get('auth_token') ?? ''),
         defaultNode: String(form.get('default_node') ?? ''),
@@ -603,19 +587,13 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
     const rawPanelType = String(form.get('panel_type') ?? '');
     const panelType = rawPanelType || (requestedKind === 'vps' ? 'vps' : 'web');
     const productId = String(form.get('product_id') ?? '') || undefined;
-    const alreadyPublished = productId ? listCatalogProducts().some((item) => item.id === productId && item.panel_type === 'game' && item.enabled === 1) : false;
-    if (panelType === 'game' && requestedOpen && !pterodactylProvisioningConfigured() && !alreadyPublished) throw new Error('pterodactyl not ready');
     const rawInfraNodeId = String(form.get('prov_infra_node_id') ?? '').trim();
     const assignedNode = rawInfraNodeId ? getInfraNode(rawInfraNodeId) : null;
     const rawPveNode = String(form.get('prov_pve_node') ?? '').trim();
     const rawInfraNode = String(form.get('prov_infra_node') ?? '').trim();
-    const hasProvisionFields = form.has('prov_nest_id') || form.has('prov_pve_node') || form.has('prov_docker_image') || form.has('prov_infra_node_id');
+    const hasProvisionFields = form.has('prov_pve_node') || form.has('prov_docker_image') || form.has('prov_image') || form.has('prov_infra_node_id');
     const provisionConfig: ProductProvisionConfig | undefined = hasProvisionFields
       ? {
-          nestId: Number(form.get('prov_nest_id') ?? 0) || undefined,
-          eggId: Number(form.get('prov_egg_id') ?? 0) || undefined,
-          nodeId: Number(form.get('prov_node_id') ?? 0) || undefined,
-          image: String(form.get('prov_image') ?? '').trim() || undefined,
           startup: String(form.get('prov_startup') ?? '').trim() || undefined,
           environmentJson: String(form.get('prov_environment_json') ?? '').trim() || undefined,
           pveNode: rawPveNode || (panelType === 'vps' ? (assignedNode?.default_node || assignedNode?.name || undefined) : undefined),
@@ -624,8 +602,9 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
           bridge: String(form.get('prov_bridge') ?? '').trim() || undefined,
           os: String(form.get('prov_os') ?? '').trim() || undefined,
           infraNodeId: assignedNode?.id,
-          infraNode: rawInfraNode || (panelType === 'web' ? (assignedNode?.name || undefined) : undefined),
-          dockerImage: String(form.get('prov_docker_image') ?? '').trim() || undefined,
+          infraNode: rawInfraNode || (panelType !== 'vps' ? (assignedNode?.name || undefined) : undefined),
+          /* prov_image là tên field cũ; gộp vào dockerImage khi lưu. */
+          dockerImage: String(form.get('prov_docker_image') ?? '').trim() || String(form.get('prov_image') ?? '').trim() || undefined,
           port: Number(form.get('prov_port') ?? 0) || undefined,
           env: String(form.get('prov_env') ?? '').trim() || undefined,
         }
@@ -683,7 +662,7 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
     const reason = error instanceof Error ? error.message : '';
     const code = form.get('intent') === 'add-location'
       ? 'location'
-      : reason === 'invalid product' ? 'product' : reason === 'pterodactyl not ready' ? 'pterodactyl-not-ready' : 'save';
+      : reason === 'invalid product' ? 'product' : 'save';
     return Astro.redirect(`/admin/products/?error=${code}`, 303);
   }
 }
@@ -771,7 +750,11 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect('/admin/settings/?tab=mail&saved=smtp&smtp_saved=cleared', 303);
     }
     if (intent === 'smtp-verify') {
+      if (!allowAdminMailAction('verify', String(account.id))) {
+        return Astro.redirect('/admin/settings/?tab=mail&smtp_verify=err&smtp_err=' + encodeURIComponent('Kiểm tra SMTP quá thường xuyên. Hãy thử lại sau ít phút.'), 303);
+      }
       const result = await verifySmtpConnection();
+      recordAdminAudit(account.id, 'smtp.verify', 'settings', 'smtp', result.ok ? `ok ${result.host ?? ''}:${result.port ?? ''}` : `failed: ${(result.error ?? '').slice(0, 120)}`, account.email);
       const params = new URLSearchParams({ tab: 'mail', smtp_verify: result.ok ? 'ok' : 'err' });
       if (result.latencyMs !== undefined) params.set('smtp_ms', String(result.latencyMs));
       if (result.error) params.set('smtp_err', result.error);
@@ -779,7 +762,11 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
     }
     if (intent === 'test-email') {
       const targetEmail = String(form.get('test_email_to') ?? '').trim() || account.email;
+      if (!allowAdminMailAction('test', String(account.id))) {
+        return Astro.redirect(`/admin/settings/?tab=mail&email=error&email_to=${encodeURIComponent(targetEmail)}&email_err=${encodeURIComponent('Gửi email kiểm tra quá thường xuyên. Hãy thử lại sau ít phút.')}`, 303);
+      }
       const result = await sendTestShopEmail(targetEmail);
+      recordAdminAudit(account.id, 'smtp.test_email', 'email', targetEmail, result.ok ? 'sent' : `failed: ${(result.error ?? '').slice(0, 120)}`, account.email);
       const params = new URLSearchParams({ tab: 'mail', email: result.ok ? 'sent' : 'error', email_to: targetEmail });
       if (result.error) params.set('email_err', result.error);
       return Astro.redirect(`/admin/settings/?${params.toString()}`, 303);
@@ -790,6 +777,9 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       const emailBody = String(form.get('email_body') ?? '').trim();
       if (!recipientEmail || !emailSubject || !emailBody) {
         return Astro.redirect('/admin/settings/?tab=mail&direct_email=invalid', 303);
+      }
+      if (!allowAdminMailAction('send', String(account.id))) {
+        return Astro.redirect(`/admin/settings/?tab=mail&direct_email=error&direct_to=${encodeURIComponent(recipientEmail)}&direct_err=${encodeURIComponent('Gửi email trực tiếp quá thường xuyên. Hãy thử lại sau ít phút.')}`, 303);
       }
       const result = await sendShopEmailDetailed(recipientEmail, emailSubject, emailBody);
       recordAdminAudit(
@@ -821,6 +811,12 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect('/admin/settings/?saved=sepay#sepay', 303);
     }
     if (intent === 'test-sepay') {
+      // This settles a real invoice through the real webhook path, so it is
+      // full-admin only and disabled in production unless explicitly opted in.
+      if (!isFullAdmin(account.id)) throw new Error('Chỉ quản trị tối cao được mô phỏng webhook SePay.');
+      if (process.env.NODE_ENV === 'production' && process.env.MICAHOST_ALLOW_SEPAY_TEST !== '1') {
+        throw new Error('Mô phỏng SePay đang tắt ở môi trường production (đặt MICAHOST_ALLOW_SEPAY_TEST=1 để bật).');
+      }
       const cfg = getSepaySettings();
       const invNo = String(form.get('test_invoice_number') ?? '').trim();
       const amount = Math.floor(Number(form.get('test_amount') ?? 0));
@@ -1105,37 +1101,6 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
     }
     if (intent === 'retry-provision') {
       await retryServiceProvision(id, account.id);
-    } else if (intent === 'pterodactyl-provision') {
-      if (!service || service.panel_type !== 'game' || service.is_demo || !service.email || !['pending', 'failed'].includes(service.status)) {
-        throw new Error('service unavailable');
-      }
-      if (!claimServiceProvision(id)) throw new Error('service unavailable');
-      try {
-        const server = await createPterodactylServer({
-          accountId: service.account_id,
-          customerEmail: service.email,
-          serviceId: service.id,
-          serviceName: service.product_name,
-          nestId: Number(form.get('nest_id')),
-          eggId: Number(form.get('egg_id')),
-          allocationId: Number(form.get('allocation_id')),
-          cpuPercent: Number(form.get('cpu_percent')),
-          memoryMb: Number(form.get('memory_mb')),
-          diskMb: Number(form.get('disk_mb')),
-          featureLimits: {
-            databases: service.ptero_databases ?? 0,
-            allocations: service.ptero_allocations ?? 0,
-            backups: service.ptero_backups ?? 0,
-          },
-          environmentJson: String(form.get('environment_json') ?? '{}'),
-          startOnCompletion: form.get('start_on_completion') === '1',
-        });
-        activateService(id, { hostname: '', ipAddress: '', managementUrl: '' }, account.id, server.identifier);
-      } catch (error) {
-        markServiceProvisionFailed(id, account.id, error instanceof Error ? error.message : 'Lỗi cấp phát Pterodactyl.');
-        throw error;
-      }
-      void emailCustomer(service.account_id, `Game Server ${service.product_name} đã sẵn sàng`, `Micahost đã tạo máy chủ Pterodactyl cho bạn. Mở mục Dịch vụ để vào console và xem địa chỉ kết nối. Nếu đây là lần đầu dùng Pterodactyl, hãy kiểm tra email đặt mật khẩu.`, `/customer/services/${id}/`);
     } else if (intent === 'directadmin-provision') {
       if (!service || service.panel_type !== 'web' || service.is_demo || !service.email || !['pending', 'failed'].includes(service.status)) {
         throw new Error('service unavailable');
@@ -1148,23 +1113,17 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
           domain: String(form.get('domain') ?? ''),
           packageName: String(form.get('package_name') ?? ''),
         });
-        activateService(id, { hostname: hosting.domain, ipAddress: '', managementUrl: hosting.panelUrl }, account.id, '', hosting.username);
+        activateService(id, { hostname: hosting.domain, ipAddress: '', managementUrl: hosting.panelUrl }, account.id, hosting.username);
         void emailCustomer(service.account_id, `Hosting ${hosting.domain} đã sẵn sàng`, `Micahost đã tạo hosting cho ${hosting.domain}. Tên đăng nhập DirectAdmin: ${hosting.username}. Mở panel tại ${hosting.panelUrl}. DirectAdmin gửi email riêng chứa mật khẩu ban đầu; hãy kiểm tra hộp thư của bạn.`, `/customer/services/${id}/`);
       } catch (error) {
         markServiceProvisionFailed(id, account.id, error instanceof Error ? error.message : 'Lỗi cấp phát DirectAdmin.');
         throw error;
       }
-    } else if (intent === 'pterodactyl-link') {
-      const identifier = String(form.get('pterodactyl_identifier') ?? '').trim();
-      if (identifier) await getPterodactylServer(identifier);
-      setPterodactylServerIdentifier(id, identifier, account.id);
     } else if (intent === 'connection') {
       updateServiceConnection(id, { hostname: String(form.get('hostname') ?? ''), ipAddress: String(form.get('ip_address') ?? ''), managementUrl: String(form.get('management_url') ?? ''), sshUsername: String(form.get('ssh_username') ?? ''), sshPort: String(form.get('ssh_port') ?? ''), proxmoxNode: String(form.get('proxmox_node') ?? ''), proxmoxVmid: String(form.get('proxmox_vmid') ?? '') }, account.id);
       if (service) void emailCustomer(service.account_id, `Đã cập nhật thông tin VPS ${service.product_name}`, `Thông tin kết nối VPS của bạn đã được cập nhật trong tài khoản Micahost.`, `/customer/services/${id}/`);
     } else if (intent === 'activate') {
-      const identifier = service?.panel_type === 'game' ? String(form.get('pterodactyl_identifier') ?? '').trim() : '';
-      if (identifier) await getPterodactylServer(identifier);
-      activateService(id, { hostname: String(form.get('hostname') ?? ''), ipAddress: String(form.get('ip_address') ?? ''), managementUrl: String(form.get('management_url') ?? ''), sshUsername: String(form.get('ssh_username') ?? ''), sshPort: String(form.get('ssh_port') ?? ''), proxmoxNode: String(form.get('proxmox_node') ?? ''), proxmoxVmid: String(form.get('proxmox_vmid') ?? '') }, account.id, identifier);
+      activateService(id, { hostname: String(form.get('hostname') ?? ''), ipAddress: String(form.get('ip_address') ?? ''), managementUrl: String(form.get('management_url') ?? ''), sshUsername: String(form.get('ssh_username') ?? ''), sshPort: String(form.get('ssh_port') ?? ''), proxmoxNode: String(form.get('proxmox_node') ?? ''), proxmoxVmid: String(form.get('proxmox_vmid') ?? '') }, account.id);
       if (service) void emailCustomer(service.account_id, `Máy chủ ${service.product_name} đã sẵn sàng`, `Micahost đã hoàn tất bước cấp phát ${service.product_name}. Thông tin kết nối và trang quản lý đã có trong tài khoản của bạn.`, `/customer/services/${id}/`);
     } else {
       const status = form.get('status');
@@ -1182,7 +1141,6 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
   } catch (error) {
     const rawMsg = error instanceof Error ? error.message : '';
     const addressError = ['missing address', 'invalid hostname', 'invalid IP'].includes(rawMsg);
-    const gameProvisionError = intent === 'pterodactyl-provision';
     const hostingProvisionError = intent === 'directadmin-provision';
     if ([
       'quick-pool-provision',
@@ -1200,7 +1158,7 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
     ].includes(intent)) {
       return Astro.redirect(`/admin/services/?error=service-op&service_error=${encodeURIComponent(rawMsg || rm.opFailedFallback)}`, 303);
     }
-    return Astro.redirect(`/admin/services/?error=${addressError ? 'address' : gameProvisionError ? 'game-provision' : hostingProvisionError ? 'hosting-provision' : '1'}`, 303);
+    return Astro.redirect(`/admin/services/?error=${addressError ? 'address' : hostingProvisionError ? 'hosting-provision' : '1'}`, 303);
   }
 }
 const ticketStatus = Astro.url.searchParams.get('status') ?? 'all';
@@ -1225,7 +1183,6 @@ const commerce = {
   fxRates: getFxRates(),
   checkoutAvailable: isCheckoutAvailable(),
   directAdminConfigured: directAdminConfigured(),
-  pterodactylProvisioningConfigured: pterodactylProvisioningConfigured(),
 };
 
 let infraCluster: {
@@ -1331,6 +1288,10 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
       if (updated.prevEmail !== updated.email) changes.push(`email: ${updated.prevEmail} -> ${updated.email}`);
       if (updated.prevName !== updated.fullName) changes.push(`tên: "${updated.prevName || '—'}" -> "${updated.fullName || '—'}"`);
       if (updated.passwordChanged) changes.push(`đổi mật khẩu (thu hồi ${updated.sessionsRevoked} phiên)`);
+      if (updated.prevEmail !== updated.email || updated.passwordChanged) {
+        await sendShopEmail(updated.prevEmail, 'Thông tin đăng nhập đã thay đổi',
+          `Quản trị viên vừa ${updated.prevEmail !== updated.email ? `đổi email đăng nhập của bạn thành ${updated.email}` : 'đặt lại mật khẩu tài khoản của bạn'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' và đặt lại mật khẩu' : ''}. Nếu bạn không yêu cầu thay đổi này, hãy liên hệ hỗ trợ ngay.`, '/login/');
+      }
       recordAdminAudit(
         account.id,
         'Cập nhật thông tin tài khoản',
@@ -1494,13 +1455,14 @@ if (Astro.request.method === 'POST' && section === 'nhan-su') {
         name: String(form.get('name') ?? ''),
         description: String(form.get('description') ?? ''),
         bits,
+        actorAccountId: account.id,
       });
       recordAdminAudit(account.id, 'Lưu nhóm quyền nhân sự', 'staff_role', saved.id, `${saved.name} (mask ${saved.permissions_mask})`, account.email);
       return Astro.redirect(`/admin/staff/?queue_flash=${encodeURIComponent(`${rm.staffRoleSavedPre} "${saved.name}".`)}`, 303);
     }
     if (intent === 'delete-role') {
       const roleId = String(form.get('id') ?? '');
-      deleteStaffRole(roleId);
+      deleteStaffRole(roleId, account.id);
       recordAdminAudit(account.id, 'Xóa nhóm quyền nhân sự', 'staff_role', roleId, '', account.email);
       return Astro.redirect(`/admin/staff/?queue_flash=${encodeURIComponent(rm.staffRoleDeleted)}`, 303);
     }

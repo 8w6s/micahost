@@ -7,3 +7,14 @@ export function isVpsEnabled(): boolean {
   const raw = process.env.MICAHOST_ENABLE_VPS?.trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
+
+/**
+ * Infrastructure/node setup (Proxmox, Docker endpoints, Mica Agent nodes)
+ * is hidden infrastructure, not part of what Micahost sells, so it stays
+ * hidden unless explicitly enabled via MICAHOST_ENABLE_INFRA=1. Game
+ * servers run on the custom Micahost panel + Mica Agent (Docker core).
+ */
+export function isInfraEnabled(): boolean {
+  const raw = process.env.MICAHOST_ENABLE_INFRA?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}

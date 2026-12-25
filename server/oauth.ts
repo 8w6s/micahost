@@ -102,17 +102,33 @@ export async function exchangeOAuthCode(
   return { email, name };
 }
 
-export function findOrCreateOAuthAccount(email: string, fullName: string): { id: number; role: Role; home: string } {
+export function findOrCreateOAuthAccount(email: string, fullName: string): { id: number; role: Role; home: string; email: string; passwordInvalidated: boolean } {
   const db = database();
   const normalized = normalizeEmail(email);
   if (!validEmail(normalized)) throw new Error('invalid email');
-  const existing = db.query<{ id: number; role: Role; banned_at: number | null }, [string]>(
-    'SELECT id, role, banned_at FROM accounts WHERE lower(email) = ?',
+  // Caller (exchangeOAuthCode) only returns provider-verified emails.
+  const existing = db.query<{ id: number; role: Role; banned_at: number | null; email_verified_at: number | null; password_set: number }, [string]>(
+    'SELECT id, role, banned_at, email_verified_at, password_set FROM accounts WHERE lower(email) = ?',
   ).get(normalized);
 
   if (existing) {
-    if (existing.banned_at !== null) throw new Error('suspended');
-    return { id: existing.id, role: existing.role, home: dashboard(existing.role) };
+    if (existing.banned_at !== null && existing.banned_at > 0) throw new Error('suspended');
+    let passwordInvalidated = false;
+    if (!existing.email_verified_at && existing.password_set) {
+      // Pre-hijacking guard: the account was registered with a password but
+      // the mailbox was never proven, so the password may belong to someone
+      // who pre-registered the victim's email. The OAuth login proves mailbox
+      // ownership, so it wins: invalidate the unproven password and revoke
+      // existing sessions instead of silently linking into the account.
+      const randomSecret = randomBytes(24).toString('hex');
+      db.query('UPDATE accounts SET password_hash = ?, password_set = 0, email_verified_at = ? WHERE id = ?')
+        .run(Bun.password.hashSync(randomSecret), Date.now(), existing.id);
+      db.query('DELETE FROM sessions WHERE account_id = ?').run(existing.id);
+      passwordInvalidated = true;
+    } else if (!existing.email_verified_at) {
+      db.query('UPDATE accounts SET email_verified_at = ? WHERE id = ?').run(Date.now(), existing.id);
+    }
+    return { id: existing.id, role: existing.role, home: dashboard(existing.role), email: normalized, passwordInvalidated };
   }
 
   const randomSecret = randomBytes(24).toString('hex');
@@ -120,8 +136,8 @@ export function findOrCreateOAuthAccount(email: string, fullName: string): { id:
   const now = Date.now();
   const cleanName = fullName.replace(/[\r\n\0]/g, ' ').trim().slice(0, 80);
   const res = db.query(
-    'INSERT INTO accounts (email, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?)',
-  ).run(normalized, hash, 'customer', cleanName, now);
+    'INSERT INTO accounts (email, password_hash, role, full_name, created_at, email_verified_at, password_set) VALUES (?, ?, ?, ?, ?, ?, 0)',
+  ).run(normalized, hash, 'customer', cleanName, now, now);
   const id = Number(res.lastInsertRowid);
-  return { id, role: 'customer', home: dashboard('customer') };
+  return { id, role: 'customer', home: dashboard('customer'), email: normalized, passwordInvalidated: false };
 }

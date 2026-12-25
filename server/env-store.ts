@@ -61,8 +61,28 @@ function unserializeValue(raw: string): string {
 }
 
 function maskValue(val: string): string {
-  if (!val) return '';
-  return '•'.repeat(Math.min(16, Math.max(8, val.length)));
+  // Fixed length so the mask does not leak the secret's length.
+  return val ? '••••••••' : '';
+}
+
+/** Variables that turn .env editing into code execution / loader hijack or
+ *  break the update trust chain. Full admin or not, these are set on the
+ *  server directly, never through the panel (admin M5). */
+const BLOCKED_ENV_KEYS = new Set([
+  'NODE_OPTIONS', 'NODE_PATH', 'PATH', 'HOME', 'SHELL', 'IFS', 'ENV', 'BASH_ENV',
+  'MICAHOST_UPDATE_PUBLIC_KEY',
+]);
+const BLOCKED_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_'];
+
+export function isBlockedEnvKey(rawKey: string): boolean {
+  const key = rawKey.trim().toUpperCase();
+  return BLOCKED_ENV_KEYS.has(key) || BLOCKED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+function assertEnvKeyAllowed(key: string) {
+  if (isBlockedEnvKey(key)) {
+    throw new Error(`Biến ${key} bị chặn vì lý do bảo mật (thực thi mã/nạp thư viện/khóa tin cậy). Hãy cấu hình trực tiếp trên máy chủ.`);
+  }
 }
 
 export function readEnvEntries(): EnvEntry[] {
@@ -85,6 +105,7 @@ export function readEnvEntries(): EnvEntry[] {
 
 export function upsertEnvEntry(rawKey: string, rawValue: string) {
   const key = normalizedKey(rawKey);
+  assertEnvKeyAllowed(key);
   if (rawValue.length > 8192 || /[\r\n\0]/.test(rawValue)) {
     throw new Error('Giá trị tối đa 8192 ký tự và không chứa xuống dòng hoặc ký tự NUL.');
   }
@@ -114,6 +135,7 @@ export function upsertEnvEntry(rawKey: string, rawValue: string) {
 
 export function deleteEnvEntry(rawKey: string) {
   const key = normalizedKey(rawKey);
+  assertEnvKeyAllowed(key);
   if (!existsSync(ENV_PATH)) {
     delete process.env[key];
     return;

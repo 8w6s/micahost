@@ -6,7 +6,7 @@ import Icon from './Icon.astro';
 import LangToggle from './LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { isServiceActiveReady, isServicePending } from '../lib/service-state';
-import { isVpsEnabled } from '../lib/features';
+import { isInfraEnabled, isVpsEnabled } from '../lib/features';
 import PasswordInput from './ui/PasswordInput.astro';
 import UiSkeleton from './ui/Skeleton.astro';
 import ConfirmDialog from './ui/ConfirmDialog.astro';
@@ -102,6 +102,7 @@ const sidebarActionBadge = nonDemoInvoicesPre.filter((item) => item.payment_stat
   + pendingAbuseCount;
 const domainsEnabled = process.env.MICAHOST_ENABLE_DOMAINS === '1';
 const vpsEnabled = isVpsEnabled();
+const infraEnabled = isInfraEnabled();
 const ownerAccess = admin && isFullAdmin(account.id);
 const navPermissionMap: Record<string, number> = { 'goi-dich-vu': 0, 'nguon-gia': 0, 'don-hang': 1, 'hoa-don': 1, 'dich-vu': 2, 'ha-tang': 2, 'tu-dong-hoa': 2, 'ten-mien-khach': 2, 'vi-pham': 3, 'khach-hang': 3, 'ho-tro': 4, 'ma-giam-gia': 5, 'bao-cao': 5, 'cai-dat': 6, 'cai-dat-mail': 6, 'nhat-ky': 6, 'nhan-su': 7 };
 const navAll = admin ? [
@@ -115,7 +116,7 @@ const navAll = admin ? [
   { label: wt.navAdmin.orders, path: 'orders/', section: 'don-hang', group: wt.groups.store, icon: 'order' as const, badge: 0 },
   { label: wt.navAdmin.invoices, path: 'invoices/', section: 'hoa-don', group: wt.groups.store, icon: 'invoice' as const, badge: 0 },
   { label: wt.navAdmin.services, path: 'services/', section: 'dich-vu', group: wt.groups.ops, icon: 'server' as const, badge: 0 },
-  { label: wt.navAdmin.infrastructure, path: 'infrastructure/', section: 'ha-tang', group: wt.groups.ops, icon: 'infrastructure' as const, badge: 0 },
+  ...(infraEnabled ? [{ label: wt.navAdmin.infrastructure, path: 'infrastructure/', section: 'ha-tang', group: wt.groups.ops, icon: 'infrastructure' as const, badge: 0 }] : []),
   { label: wt.navAdmin.customers, path: 'customers/', section: 'khach-hang', group: wt.groups.ops, icon: 'users' as const, badge: 0 },
   { label: wt.navAdmin.support, path: 'support/', section: 'ho-tro', group: wt.groups.ops, icon: 'support' as const, badge: 0 },
   { label: wt.navAdmin.abuse, path: 'abuse/', section: 'vi-pham', group: wt.groups.ops, icon: 'shield' as const, badge: pendingAbuseCount },
@@ -386,9 +387,9 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
               <label for="current-password">{wt.account.currentPasswordLabel}</label>
               <PasswordInput id="current-password" name="current_password" autocomplete="current-password" maxLength={128} required />
               <label for="new-password">{wt.account.newPasswordLabel}</label>
-              <PasswordInput id="new-password" name="new_password" autocomplete="new-password" minLength={5} maxLength={128} required />
+              <PasswordInput id="new-password" name="new_password" autocomplete="new-password" minLength={8} maxLength={128} required />
               <label for="confirm-password">{wt.account.confirmPasswordLabel}</label>
-              <PasswordInput id="confirm-password" name="confirm_password" autocomplete="new-password" minLength={5} maxLength={128} required />
+              <PasswordInput id="confirm-password" name="confirm_password" autocomplete="new-password" minLength={8} maxLength={128} required />
               <div class="client-form-foot"><small>{wt.account.logoutOthersHint}</small><button class="ws-primary" type="submit">{wt.account.updatePasswordBtn}</button></div>
             </form>
           </section>

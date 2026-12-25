@@ -2,7 +2,6 @@
 import Icon from './Icon.astro';
 import Notice from './ui/Notice.astro';
 import Field from './ui/Field.astro';
-import AdminPterodactylProvisionForm from './AdminPterodactylProvisionForm.astro';
 import AdminDirectAdminProvisionForm from './AdminDirectAdminProvisionForm.astro';
 import { getCustomPlanPricing, isCatalogProductOrderable, VPS_OS_OPTIONS, listLocations, listPaymentBanks, type CatalogProduct, type InfraNode, type InvoiceRow, type IpPoolRow, type PaymentAttempt, type PaymentSettings, type ShopOrder, type ShopService } from '../../server/shop';
 import type { AdminAccountRow } from '../../server/accounts';
@@ -27,7 +26,6 @@ interface Props {
   saved: boolean;
   error: boolean;
   directAdminConfigured?: boolean;
-  pterodactylProvisioningConfigured?: boolean;
   ipPool?: IpPoolRow[];
   infraNodes?: InfraNode[];
   adminAccounts?: AdminAccountRow[];
@@ -78,7 +76,6 @@ const opsMessage = opsParts.length === 3
   : m.opsSummaryFallback;
 const daysRemaining = (expiresAt: number) => Math.ceil((expiresAt - Date.now()) / 86_400_000);
 const directAdminReady = Astro.props.directAdminConfigured ?? false;
-const pterodactylReady = Astro.props.pterodactylProvisioningConfigured ?? false;
 const sepaySettings = Astro.props.sepaySettings ?? getSepaySettings();
 const cryptoSettings = Astro.props.cryptoSettings ?? getCryptoSettings();
 const paypalSettings = Astro.props.paypalSettings ?? getPaypalSettings();
@@ -163,9 +160,9 @@ const serviceActionCount = services.filter((service) => service.is_demo !== 1 &&
 const visibleServices = services.filter((service) => (serviceStatus === 'all' ? true : service.is_demo !== 1 && (serviceStatus === 'expiring' ? isServiceExpiringSoon(service) : serviceStatus === 'expired' ? service.status === 'active' && service.expires_at <= Date.now() && !adminServiceNeedsInfrastructure(service) : serviceStatus === 'active' ? service.status === 'active' && service.expires_at > Date.now() && !adminServiceNeedsInfrastructure(service) : serviceStatus === 'provisioning' ? ['pending', 'provisioning'].includes(service.status) || adminServiceNeedsInfrastructure(service) : service.status === serviceStatus)) && (!serviceQuery || `${service.id} ${service.email} ${service.product_name} ${service.display_name ?? ''} ${service.location} ${service.ip_address ?? ''} ${service.hostname ?? ''}`.toLocaleLowerCase(searchLocale).includes(serviceQuery)));
 ---
 {saved && <p class="client-alert success" role="status">{savedMessages[savedKey] ?? m.savedDefault}</p>}
-{error && <p class="client-alert error" role="alert">{errorKey === 'service-op' ? (serviceErrorDetail || m.errServiceOp) : errorKey === 'location' ? m.errLocation : errorKey === 'product' ? m.errProduct : errorKey === 'pterodactyl-not-ready' ? m.errPterodactylNotReady : errorKey === 'save' ? m.errSave : errorKey === 'address' ? m.errAddress : errorKey === 'game-provision' ? m.errGameProvision : errorKey === 'hosting-provision' ? m.errHostingProvision : `${m.errDefaultPrefix} (${errorKey || m.errDefaultFallback}).`}</p>}
+{error && <p class="client-alert error" role="alert">{errorKey === 'service-op' ? (serviceErrorDetail || m.errServiceOp) : errorKey === 'location' ? m.errLocation : errorKey === 'product' ? m.errProduct : errorKey === 'save' ? m.errSave : errorKey === 'address' ? m.errAddress : errorKey === 'game-provision' ? m.errGameProvision : errorKey === 'hosting-provision' ? m.errHostingProvision : `${m.errDefaultPrefix} (${errorKey || m.errDefaultFallback}).`}</p>}
 
-{section === 'goi-dich-vu' && <section class="ws-card">{!pterodactylReady && <><Notice tone="warning" title={m.pteroNotReadyTitle}>{m.pteroNotReadyDesc}</Notice><a class="ws-secondary" href="/admin/infrastructure/#ptero-settings-title">{m.pteroSetupLink}</a><details class="admin-provider-config"><summary>{m.pteroEnvSummary}</summary><ul><li><code>MICAHOST_PTERODACTYL_URL</code></li><li><code>MICAHOST_PTERODACTYL_CLIENT_API_KEY</code></li><li><code>MICAHOST_PTERODACTYL_APPLICATION_API_KEY</code></li><li><code>MICAHOST_PTERODACTYL_OWNER_ID</code></li></ul></details></>}<div class="ws-card-head"><div><h2>{m.catalogTitle}</h2><p>{m.catalogSubtitle}</p></div><span class="ws-count">{catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)).length}{' '}{m.plansSellingUnit}</span></div><div class="admin-service-ops-bar" style="margin-bottom: 14px;">{ovhEnabled ? <><span class="ws-status is-ok">{m.ovhBackupOnBadge}</span><a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhConfigLink}</a><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="0" /><button class="ws-secondary" type="submit">{m.ovhDisableBtn}</button></form></> : <><small style="color:var(--dim);">{m.ovhDisabledSmall}</small><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="1" /><input type="hidden" name="open_pricing" value="1" /><button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.ovhEnableBtn}</button></form></>}</div><form class="admin-location-add" action="/admin/products/" method="post"><Field id="new-location" label={m.addLocationLabel} hint={m.addLocationHint} required><input id="new-location" name="location_name" maxlength="60" required placeholder={m.addLocationPlaceholder} /></Field><button class="ws-secondary" type="submit" name="intent" value="add-location">{m.addLocationBtn}</button></form>
+{section === 'goi-dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.catalogTitle}</h2><p>{m.catalogSubtitle}</p></div><span class="ws-count">{catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)).length}{' '}{m.plansSellingUnit}</span></div><div class="admin-service-ops-bar" style="margin-bottom: 14px;">{ovhEnabled ? <><span class="ws-status is-ok">{m.ovhBackupOnBadge}</span><a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhConfigLink}</a><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="0" /><button class="ws-secondary" type="submit">{m.ovhDisableBtn}</button></form></> : <><small style="color:var(--dim);">{m.ovhDisabledSmall}</small><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="1" /><input type="hidden" name="open_pricing" value="1" /><button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.ovhEnableBtn}</button></form></>}</div><form class="admin-location-add" action="/admin/products/" method="post"><Field id="new-location" label={m.addLocationLabel} hint={m.addLocationHint} required><input id="new-location" name="location_name" maxlength="60" required placeholder={m.addLocationPlaceholder} /></Field><button class="ws-secondary" type="submit" name="intent" value="add-location">{m.addLocationBtn}</button></form>
 <details class="admin-product-create">
   <summary class="admin-product-summary"><strong>Định giá cấu hình tự chọn (Slider)</strong><small>Tùy chỉnh đơn giá từng vCPU, GB RAM, GB Disk và mức làm tròn cho khách tự kéo cấu hình.</small></summary>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:12px;">
@@ -305,7 +302,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
       });
     });
   </script>
-</details><details class="admin-product-create"><summary class="admin-product-summary"><strong>{m.addPlanSummaryTitle}</strong><small>{m.addPlanSummarySub}</small></summary><form class="admin-product-card" action="/admin/products/" method="post"><span class="client-kicker">{m.addPlanKicker}</span><label>{m.serviceTypeLabel}<select name="panel_type" data-product-panel-select data-pterodactyl-ready={pterodactylReady ? 'true' : 'false'}><option value="web">{m.typeWeb}</option><option value="game">{m.typeGame}</option><option value="vps">{m.typeVps}</option></select></label><label>{m.planNameLabel}<input name="name" maxlength="80" required placeholder={m.planNamePlaceholder} /></label><label>{m.shortDescLabel}<input name="use_case" maxlength="240" required placeholder={m.shortDescPlaceholder} /></label><div class="admin-product-specs"><label>CPU<input name="cpu" maxlength="40" required placeholder={m.cpuPlaceholder} /></label><label>RAM<input name="ram" maxlength="40" required placeholder={m.ramPlaceholder} /></label><label>{m.diskLabel}<input name="disk" maxlength="60" required placeholder={m.diskPlaceholder} /></label></div><div class="admin-product-specs"><label>{m.cpuGroupOptLabel}<input name="cpu_group" maxlength="60" placeholder={m.cpuGroupPlaceholder} /></label><label>{m.ramTypeLabel}<input name="ram_type" maxlength="40" placeholder={m.ramTypePlaceholder} /></label><label>{m.storageSpecLabel}<input name="storage_spec" maxlength="60" placeholder={m.storageSpecPlaceholder} /></label><label>{m.networkSpecLabel}<input name="network_spec" maxlength="60" placeholder={m.networkSpecPlaceholder} /></label></div><fieldset class="admin-ptero-quota" data-ptero-quota hidden><legend>{m.pteroQuotaLegend}</legend><div class="admin-product-specs"><label>{m.pteroDbLabel}<input name="ptero_databases" type="number" min="0" max="100" step="1" value="0" /></label><label>{m.pteroAllocLabel}<input name="ptero_allocations" type="number" min="0" max="100" step="1" value="0" /></label><label>{m.pteroBackupLabel}<input name="ptero_backups" type="number" min="0" max="100" step="1" value="0" /></label></div><small>{m.pteroQuotaHint}</small></fieldset><div class="admin-product-specs"><label>{m.priceMonthlyLabel}<input name="price" type="number" min="0" max="100000000" step="1" required /></label><label>{m.setupFeeLabel}<input name="setup_fee" type="number" min="0" max="100000000" step="1" value="0" /></label><label>{m.preorderDaysLabel}<input name="preorder_days" type="number" min="1" max="90" step="1" value="7" /></label></div><label class="admin-publish"><input type="checkbox" name="is_preorder" value="1" /> {m.isPreorderLabel}</label><small class="admin-publish-note">{m.priceIntNote}</small><fieldset><legend>{m.availLocationsLegend}</legend>{locations.map((location) => <label class="admin-location"><input type="checkbox" name="location" value={location} />{location}</label>)}</fieldset><label class="admin-publish"><input type="checkbox" name="enabled" value="1" data-product-publish-toggle /> {m.publishNowLabel}</label><small class="admin-publish-note">{m.publishNote}</small><small class="admin-publish-note" data-pterodactyl-note hidden>{m.pteroDraftNote}</small><button class="ws-primary" type="submit">{m.createPlanBtn}</button></form></details>{[
+</details><details class="admin-product-create"><summary class="admin-product-summary"><strong>{m.addPlanSummaryTitle}</strong><small>{m.addPlanSummarySub}</small></summary><form class="admin-product-card" action="/admin/products/" method="post"><span class="client-kicker">{m.addPlanKicker}</span><label>{m.serviceTypeLabel}<select name="panel_type" data-product-panel-select><option value="web">{m.typeWeb}</option><option value="game">{m.typeGame}</option><option value="vps">{m.typeVps}</option></select></label><label>{m.planNameLabel}<input name="name" maxlength="80" required placeholder={m.planNamePlaceholder} /></label><label>{m.shortDescLabel}<input name="use_case" maxlength="240" required placeholder={m.shortDescPlaceholder} /></label><div class="admin-product-specs"><label>CPU<input name="cpu" maxlength="40" required placeholder={m.cpuPlaceholder} /></label><label>RAM<input name="ram" maxlength="40" required placeholder={m.ramPlaceholder} /></label><label>{m.diskLabel}<input name="disk" maxlength="60" required placeholder={m.diskPlaceholder} /></label></div><div class="admin-product-specs"><label>{m.cpuGroupOptLabel}<input name="cpu_group" maxlength="60" placeholder={m.cpuGroupPlaceholder} /></label><label>{m.ramTypeLabel}<input name="ram_type" maxlength="40" placeholder={m.ramTypePlaceholder} /></label><label>{m.storageSpecLabel}<input name="storage_spec" maxlength="60" placeholder={m.storageSpecPlaceholder} /></label><label>{m.networkSpecLabel}<input name="network_spec" maxlength="60" placeholder={m.networkSpecPlaceholder} /></label></div><fieldset class="admin-ptero-quota" data-game-quota hidden><legend>{m.pteroQuotaLegend}</legend><div class="admin-product-specs"><label>{m.pteroDbLabel}<input name="ptero_databases" type="number" min="0" max="100" step="1" value="0" /></label><label>{m.pteroAllocLabel}<input name="ptero_allocations" type="number" min="0" max="100" step="1" value="0" /></label><label>{m.pteroBackupLabel}<input name="ptero_backups" type="number" min="0" max="100" step="1" value="0" /></label></div><small>{m.pteroQuotaHint}</small></fieldset><div class="admin-product-specs"><label>{m.priceMonthlyLabel}<input name="price" type="number" min="0" max="100000000" step="1" required /></label><label>{m.setupFeeLabel}<input name="setup_fee" type="number" min="0" max="100000000" step="1" value="0" /></label><label>{m.preorderDaysLabel}<input name="preorder_days" type="number" min="1" max="90" step="1" value="7" /></label></div><label class="admin-publish"><input type="checkbox" name="is_preorder" value="1" /> {m.isPreorderLabel}</label><small class="admin-publish-note">{m.priceIntNote}</small><fieldset><legend>{m.availLocationsLegend}</legend>{locations.map((location) => <label class="admin-location"><input type="checkbox" name="location" value={location} />{location}</label>)}</fieldset><label class="admin-publish"><input type="checkbox" name="enabled" value="1" data-product-publish-toggle /> {m.publishNowLabel}</label><small class="admin-publish-note">{m.publishNote}</small><button class="ws-primary" type="submit">{m.createPlanBtn}</button></form></details>{[
   { key: 'web', title: 'Server', items: catalog.filter((item) => item.panel_type === 'web') },
   { key: 'vps', title: 'Cloud VPS', items: catalog.filter((item) => item.panel_type === 'vps') },
   { key: 'game', title: 'Game Server', items: catalog.filter((item) => item.panel_type === 'game') },
@@ -538,7 +535,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                 })}
               </div>
             </fieldset>
-            <label class="admin-publish"><input type="checkbox" name="enabled" value="1" checked={item.enabled === 1} disabled={!pterodactylReady && item.panel_type === 'game' && item.enabled !== 1} /> {m.publishPlanLabel}</label>
+            <label class="admin-publish"><input type="checkbox" name="enabled" value="1" checked={item.enabled === 1} /> {m.publishPlanLabel}</label>
             <small class="admin-publish-note">{m.publishNote}</small>
           </div>
         </div>
@@ -546,12 +543,13 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         <div class="admin-modal-pane" data-product-pane="provisioning" hidden>
           {item.panel_type === 'game' ? (
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
-              <label>Nest ID<input name="prov_nest_id" type="number" min="1" value={item.provision_config?.nestId ?? ''} placeholder="1" /></label>
-              <label>Egg ID<input name="prov_egg_id" type="number" min="1" value={item.provision_config?.eggId ?? ''} placeholder="15" /></label>
-              <label>Node ID<input name="prov_node_id" type="number" min="1" value={item.provision_config?.nodeId ?? ''} placeholder="1" /></label>
-              <label>Docker Image<input name="prov_image" value={item.provision_config?.image ?? ''} placeholder="ghcr.io/pterodactyl/yolks:java_21" /></label>
+              <label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.filter((n) => n.driver === 'docker').map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name}{node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
+              <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
+              <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? item.provision_config?.image ?? ''} placeholder="my-registry/game-server:latest" /></label>
+              <label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="25565" /></label>
+              <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="SERVER_MEMORY=2048" /></label>
               <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label>
-              <label style="grid-column:1 / -1;">Egg Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MINECRAFT_VERSION":"latest"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
+              <label style="grid-column:1 / -1;">Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MINECRAFT_VERSION":"latest"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
             </div>
           ) : item.panel_type === 'vps' ? (
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
@@ -563,25 +561,14 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               <label>{m.provDefaultOs}<input name="prov_os" value={item.provision_config?.os ?? ''} placeholder="Ubuntu 24.04 LTS" /></label>
             </div>
           ) : (
-            <div style="display:grid;gap:16px;">
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
-                <label>Pterodactyl Nest ID<input name="prov_nest_id" type="number" min="1" value={item.provision_config?.nestId ?? ''} placeholder="1" /></label>
-                <label>Pterodactyl Egg ID<input name="prov_egg_id" type="number" min="1" value={item.provision_config?.eggId ?? ''} placeholder="15" /></label>
-                <label>Pterodactyl Node ID<input name="prov_node_id" type="number" min="1" value={item.provision_config?.nodeId ?? ''} placeholder="1" /></label>
-                <label>Docker Image (Egg)<input name="prov_image" value={item.provision_config?.image ?? ''} placeholder="ghcr.io/pterodactyl/yolks:nodejs_22" /></label>
-                <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="node index.js" /></label>
-                <label style="grid-column:1 / -1;">Egg Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MAIN_FILE":"index.js"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
-              </div>
-              <details>
-                <summary style="cursor:pointer;color:var(--muted);font-size:13px;">Dự phòng Docker Engine (chỉ dùng khi chưa gắn Nest/Egg/Node Pterodactyl)</summary>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:12px;">
-                  <label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name} ({node.driver.toUpperCase()}){node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
-                  <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
-                  <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? ''} placeholder="node:22-alpine" /></label>
-                  <label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="3000" /></label>
-                  <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label>
-                </div>
-              </details>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+              <label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name} ({node.driver.toUpperCase()}){node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
+              <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
+              <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? item.provision_config?.image ?? ''} placeholder="node:22-alpine" /></label>
+              <label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="3000" /></label>
+              <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label>
+              <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="node index.js" /></label>
+              <label style="grid-column:1 / -1;">Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MAIN_FILE":"index.js"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
             </div>
           )}
           <small class="admin-publish-note" style="display:block;margin-top:12px;">{m.provHintPrefix}{' '}<a href="/admin/infrastructure/">{m.provHintLink}</a>.</small>
@@ -1372,7 +1359,6 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                   <button class="ws-secondary" name="intent" value="retry-provision" type="submit">{m.retryAutoProvBtn}</button>
                   <small>{m.retryAutoProvHint}</small>
                 </form>
-                {service.panel_type === 'game' && <AdminPterodactylProvisionForm service={service} />}
                 {service.panel_type === 'web' && <AdminDirectAdminProvisionForm service={service} configured={directAdminReady} />}
               </>
             ) : service.status === 'provisioning' ? (
@@ -1386,7 +1372,6 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                 <label>Hostname<input name="hostname" maxlength="253" placeholder="vps-01.example.com" /></label>
                 <label>{m.ipAddrLabel}<input name="ip_address" maxlength="45" placeholder="203.0.113.10" /></label>
                 <label>{m.mgmtUrlLabel}<input name="management_url" type="url" placeholder="https://panel.example.com" /></label>
-                {service.panel_type === 'game' && <label>{m.pteroIdLabel}<input name="pterodactyl_identifier" maxlength="64" pattern="[A-Za-z0-9-]{8,64}" required placeholder="a1b2c3d4" /><small>{m.pteroIdHint}</small></label>}
                 {service.kind === 'vps' && <div class="admin-ssh-key"><strong>{m.sshKeyTitle}</strong>{service.ssh_public_key ? <pre>{service.ssh_public_key}</pre> : <p>{m.sshKeyMissing}</p>}<small>{m.sshKeyHint}</small><div class="admin-vps-fields"><label>{m.sshUserLabel}<input name="ssh_username" maxlength="32" placeholder={m.sshUserPlaceholder} /></label><label>{m.sshPortLabel}<input name="ssh_port" type="number" min="1" max="65535" placeholder="22" /></label><label>{m.pveNodeOptLabel}<input name="proxmox_node" maxlength="64" required list="infra-node-datalist" value={service.proxmox_node ?? ''} placeholder="pve-node-1" /></label><label>{m.pveVmidOptLabel}<input name="proxmox_vmid" type="number" min="100" max="999999999" required value={service.proxmox_vmid ?? ''} placeholder="101" /></label></div></div>}
                 <button class="ws-primary" name="intent" value="activate" type="submit">{m.markProvisionedBtn}</button>
                 <label>{m.customerNoteOptLabel}<input name="status_note" minlength="4" maxlength="240" placeholder={m.customerNotePlaceholder} /></label>
@@ -1411,7 +1396,6 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
 
             {invoices.filter((item) => item.order_id === service.order_id && item.status === 'unpaid').map((item) => <span class="admin-subline">{m.invoiceWord}{' '}<a href={`/admin/invoices/?q=${encodeURIComponent(item.number)}`}>{item.number}</a> · {invoicePaymentLabel(item)} · {currency(item.amount)}</span>)}
 
-            {service.panel_type === 'game' && service.status !== 'terminated' && <details class="admin-connection-edit"><summary>{m.linkPteroSummary}</summary><form action="/admin/services/" method="post"><input type="hidden" name="service_id" value={service.id} /><label>Server identifier<input name="pterodactyl_identifier" maxlength="64" pattern="[A-Za-z0-9-]{8,64}" value={service.pterodactyl_identifier ?? ''} placeholder="a1b2c3d4" /></label><button class="ws-secondary" name="intent" value="pterodactyl-link" type="submit">{m.saveLinkBtn}</button><small>{m.pteroEnvNote}</small></form></details>}
 
             {service.status !== 'terminated' && (
               <details class="admin-connection-edit">
@@ -1898,16 +1882,10 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
   });
   document.querySelectorAll<HTMLSelectElement>('[data-product-panel-select]').forEach((select) => {
     const form = select.closest('form');
-    const quotaFields = form?.querySelector<HTMLElement>('[data-ptero-quota]');
-    const publishToggle = form?.querySelector<HTMLInputElement>('[data-product-publish-toggle]');
-    const providerNote = form?.querySelector<HTMLElement>('[data-pterodactyl-note]');
+    const quotaFields = form?.querySelector<HTMLElement>('[data-game-quota]');
     if (!quotaFields) return;
     const syncProductFields = () => {
-      const isGame = select.value === 'game';
-      const providerBlocked = isGame && select.dataset.pterodactylReady !== 'true';
-      quotaFields.hidden = !isGame;
-      if (publishToggle) publishToggle.disabled = providerBlocked;
-      if (providerNote) providerNote.hidden = !providerBlocked;
+      quotaFields.hidden = select.value !== 'game';
     };
     syncProductFields();
     select.addEventListener('change', syncProductFields);

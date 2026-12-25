@@ -104,7 +104,29 @@ export type IconName =
   | 'analytics'
   | 'automation'
   | 'audit'
-  | 'logout';
+  | 'logout'
+  | 'plugin'
+  | 'mod'
+  | 'modpack'
+  | 'players-online'
+  | 'tps'
+  | 'world'
+  | 'sftp'
+  | 'stop'
+  | 'kill'
+  | 'ticket'
+  | 'antiddos'
+  | 'schedule'
+  | 'startup'
+  | 'console-command'
+  | 'restore'
+  | 'cron'
+  | 'archive'
+  | 'gauge'
+  | 'map'
+  | 'message'
+  | 'history'
+  | 'signal';
 
 export function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ');

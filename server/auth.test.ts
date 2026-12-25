@@ -11,7 +11,11 @@ listener.stop();
 listener.stop(true);
 const origin = `http://127.0.0.1:${port}`;
 const publicOrigin = 'https://micahost.example.test';
-const env = { ...process.env, HOST: '127.0.0.1', PORT: port, MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1' };
+// VPS and infrastructure are hidden by default (MICAHOST_ENABLE_VPS /
+// MICAHOST_ENABLE_INFRA); this E2E server opts in so the legacy VPS/IPAM/
+// Proxmox flows stay covered. The default-hidden gate itself is covered by
+// src/lib/features.test.ts.
+const env = { ...process.env, HOST: '127.0.0.1', PORT: port, MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1' };
 const password = 'test-only-pw-12345';
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let closeDatabase: typeof import('./accounts').closeDatabase | undefined;
@@ -1531,13 +1535,21 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   expect(afterBanPage.status).toBe(303);
   expect(afterBanPage.headers.get('location')).toBe('/login/');
 
-  // Đăng nhập lại phải bị chặn với ?error=banned
+  // Đăng nhập lại phải bị chặn, nhưng lỗi phải generic giống hệt sai mật
+  // khẩu / tài khoản không tồn tại: ?error=banned riêng sẽ lộ cho kẻ đoán
+  // identifier biết tài khoản tồn tại và đang bị khóa (auth M2).
   const bannedLogin = await post('login', { email: victimEmail, password });
   expect(bannedLogin.status).toBe(303);
-  expect(bannedLogin.headers.get('location')).toContain('error=banned');
+  expect(bannedLogin.headers.get('location')).toBe('/login/?error=invalid');
+  expect(bannedLogin.headers.get('set-cookie') ?? '').not.toContain('micahost_session');
 
-  const bannedLoginPage = await (await get('/login/?error=banned')).text();
-  expect(bannedLoginPage).toContain('Tài khoản này đã bị khóa');
+  const unknownLogin = await post('login', { email: 'khong-ton-tai@example.test', password });
+  expect(unknownLogin.status).toBe(303);
+  expect(unknownLogin.headers.get('location')).toBe(bannedLogin.headers.get('location'));
+
+  const bannedLoginPage = await (await get('/login/?error=invalid')).text();
+  expect(bannedLoginPage).toContain('Email/tên đăng nhập hoặc mật khẩu không đúng.');
+  expect(bannedLoginPage).not.toContain('Tài khoản này đã bị khóa');
 
   const bannedListHtml = await (await get('/admin/customers/?role=banned', adminCookie)).text();
   expect(bannedListHtml).toContain(victimEmail);
@@ -2050,7 +2062,8 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   expect(staffBlockedRes.status).toBe(303);
   expect(staffBlockedRes.headers.get('location')).toContain('/admin/?queue_error=');
 
-  // Cấu hình SMTP trong Panel Admin (mask password bằng marker •••• và giữ nguyên khi lưu lại)
+  // Cấu hình SMTP trong Panel Admin (mask cố định •••••••• không lộ ký tự
+  // nào của secret, và giữ nguyên password khi lưu lại với mask)
   const saveSmtpRes = await fetch(origin + '/admin/settings/', {
     method: 'POST',
     redirect: 'manual',
@@ -2071,8 +2084,9 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   const smtpAfterSaveHtml = await (await get('/admin/settings/?smtp_saved=1', adminCookie)).text();
   expect(smtpAfterSaveHtml).toContain('Đã cấu hình (Panel DB)');
   expect(smtpAfterSaveHtml).toContain('smtp.example.test');
-  expect(smtpAfterSaveHtml).toContain('app-••••9876');
+  expect(smtpAfterSaveHtml).toContain('value="••••••••"');
   expect(smtpAfterSaveHtml).not.toContain('app-secret-password-9876');
+  expect(smtpAfterSaveHtml).not.toContain('app-••••9876');
 
   const updateSmtpKeepPassRes = await fetch(origin + '/admin/settings/', {
     method: 'POST',
@@ -2084,13 +2098,14 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
       smtp_port: '465',
       smtp_secure: '1',
       smtp_username: 'mailer@example.test',
-      smtp_password: 'app-••••9876',
+      smtp_password: '••••••••',
       smtp_from: 'Micahost <noreply@example.test>',
     }),
   });
   expect(updateSmtpKeepPassRes.status).toBe(303);
   const smtpAfterUpdateHtml = await (await get('/admin/settings/?tab=mail', adminCookie)).text();
-  expect(smtpAfterUpdateHtml).toContain('app-••••9876');
+  expect(smtpAfterUpdateHtml).toContain('value="••••••••"');
+  expect(smtpAfterUpdateHtml).not.toContain('app-secret-password-9876');
 
   const clearSmtpRes = await fetch(origin + '/admin/settings/', {
     method: 'POST',

@@ -1,0 +1,101 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const dbPath = join(tmpdir(), `micahost-infra-node-${crypto.randomUUID()}.sqlite`);
+const originalDbPath = process.env.MICAHOST_DB;
+
+let database: typeof import('./accounts').database;
+let closeDatabase: typeof import('./accounts').closeDatabase;
+let shop: typeof import('./shop');
+
+beforeAll(async () => {
+  // Pre-create a legacy DB whose infra_nodes CHECK only allows
+  // proxmox/docker, to prove the migration rebuild admits mica-agent
+  // without losing existing nodes.
+  const legacy = new Database(dbPath);
+  legacy.run(`CREATE TABLE infra_nodes (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    driver TEXT NOT NULL CHECK (driver IN ('proxmox', 'docker')),
+    endpoint TEXT NOT NULL,
+    auth_token TEXT NOT NULL DEFAULT '',
+    default_node TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    cpu_cores INTEGER NOT NULL DEFAULT 16,
+    ram_gb INTEGER NOT NULL DEFAULT 64,
+    disk_gb INTEGER NOT NULL DEFAULT 1000,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`);
+  legacy.query(`INSERT INTO infra_nodes (id, name, driver, endpoint, created_at, updated_at)
+    VALUES (?, 'legacy-docker', 'docker', 'unix:///var/run/docker.sock', 1, 1)`)
+    .run(crypto.randomUUID());
+  legacy.close();
+
+  process.env.MICAHOST_DB = dbPath;
+  ({ database, closeDatabase } = await import('./accounts'));
+  shop = await import('./shop');
+  closeDatabase(); // full-suite runs share the module; force reopen on dbPath
+  database(); // run migrations
+});
+
+afterAll(() => {
+  closeDatabase();
+  for (const suffix of ['', '-shm', '-wal']) rmSync(`${dbPath}${suffix}`, { force: true });
+  if (originalDbPath === undefined) delete process.env.MICAHOST_DB;
+  else process.env.MICAHOST_DB = originalDbPath;
+});
+
+test('migration admits mica-agent driver and keeps legacy nodes', () => {
+  const nodes = shop.listInfraNodes();
+  expect(nodes.some((n) => n.name === 'legacy-docker' && n.driver === 'docker')).toBe(true);
+  const sql = database().query<{ sql: string }, []>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'infra_nodes'",
+  ).get()?.sql ?? '';
+  expect(sql).toContain("'mica-agent'");
+});
+
+test('saveInfraNode accepts mica-agent with endpoint + >=32 token', () => {
+  const saved = shop.saveInfraNode({
+    name: 'oracle-sg-1',
+    driver: 'mica-agent',
+    endpoint: 'https://node1.example.test:9710/',
+    authToken: 'a'.repeat(48),
+    location: 'Singapore, SG',
+    cpuCores: 2,
+    ramGb: 12,
+    diskGb: 200,
+  });
+  expect(saved.driver).toBe('mica-agent');
+  expect(saved.endpoint).toBe('https://node1.example.test:9710');
+  // Editing without re-entering the token keeps the stored one.
+  const edited = shop.saveInfraNode({
+    id: saved.id,
+    name: 'oracle-sg-1',
+    driver: 'mica-agent',
+    endpoint: 'https://node1.example.test:9710',
+    cpuCores: 2,
+    ramGb: 12,
+    diskGb: 200,
+  });
+  expect(edited.auth_token).toBe('a'.repeat(48));
+});
+
+test('saveInfraNode rejects mica-agent with short token or bad endpoint', () => {
+  expect(() => shop.saveInfraNode({
+    name: 'bad-token-node',
+    driver: 'mica-agent',
+    endpoint: 'https://node2.example.test:9710',
+    authToken: 'short',
+  })).toThrow(/at least 32/);
+  expect(() => shop.saveInfraNode({
+    name: 'bad-endpoint-node',
+    driver: 'mica-agent',
+    endpoint: 'unix:///var/run/docker.sock',
+    authToken: 'b'.repeat(48),
+  })).toThrow(/Mica Agent endpoint/);
+});

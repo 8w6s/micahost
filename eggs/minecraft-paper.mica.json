@@ -1,0 +1,136 @@
+{
+  "schema": "mica-egg/1",
+  "id": "minecraft-paper",
+  "name": "Minecraft Paper",
+  "author": "Micahost",
+  "description": "PaperMC server, tối ưu TPS, hỗ trợ plugin.",
+  "dockerImages": {
+    "Java 25": "ghcr.io/pterodactyl/yolks:java_25",
+    "Java 21": "ghcr.io/pterodactyl/yolks:java_21"
+  },
+  "startup": "java -Xms128M -XX:MaxRAMPercentage=95.0 -jar {{SERVER_JARFILE}} nogui",
+  "stopCommand": "stop",
+  "configFiles": {
+    "server.properties": {
+      "parser": "properties",
+      "find": {
+        "server-port": "{{server.build.default.port}}",
+        "query.port": "{{server.build.default.port}}"
+      }
+    }
+  },
+  "installScript": "#!/bin/ash\ncd /mnt/server\nwget -O server.jar https://api.papermc.io/v2/projects/paper/versions/${MINECRAFT_VERSION}/builds/latest/downloads/paper-${MINECRAFT_VERSION}-latest.jar || true\necho eula=true > eula.txt",
+  "installContainer": "alpine:3.19",
+  "installEntrypoint": "ash",
+  "variables": [
+    {
+      "name": "Minecraft Version",
+      "description": "Phiên bản Minecraft",
+      "envVariable": "MINECRAFT_VERSION",
+      "defaultValue": "26.3",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:20"
+    },
+    {
+      "name": "Server Jar",
+      "description": "Tên file jar",
+      "envVariable": "SERVER_JARFILE",
+      "defaultValue": "server.jar",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "minecraft",
+    "icon": "world",
+    "color": "#4ade80",
+    "tags": [
+      "minecraft",
+      "paper",
+      "plugin",
+      "smp"
+    ],
+    "runtime": {
+      "engine": "java",
+      "versions": [
+        "21",
+        "25"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "SMP nhỏ",
+        "cpu": 100,
+        "ramMb": 2048,
+        "diskMb": 10240
+      },
+      {
+        "name": "SMP đông",
+        "cpu": 200,
+        "ramMb": 4096,
+        "diskMb": 20480
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "tcp",
+        "primary": true
+      },
+      {
+        "name": "Query",
+        "protocol": "udp"
+      },
+      {
+        "name": "Dynmap",
+        "protocol": "tcp",
+        "description": "Bản đồ web"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Done ("
+      ],
+      "timeoutSeconds": 300
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined the game",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left the game",
+          "color": "#fbbf24"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "eula.txt": "eula=true\n"
+      },
+      "backupPaths": [
+        "world",
+        "world_nether",
+        "world_the_end",
+        "plugins"
+      ]
+    },
+    "features": {
+      "plugins": true,
+      "mods": false,
+      "modpacks": false,
+      "databases": true,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "papermc"
+    }
+  }
+}
