@@ -89,7 +89,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
     });
     recordPanelOperation(serviceId, account.id,
       `Cập nhật biến môi trường ${String(body.key ?? '').toUpperCase()} bởi #${account.id}`);
-    return Response.json({ env, note: 'Đã lưu. Khởi động lại dịch vụ để áp dụng biến môi trường mới.' }, noStore);
+    return Response.json({ env, note: 'Đã lưu. Khởi động lại dịch vụ để áp dụng biến môi trường mới.', note_code: 'env saved restart required' }, noStore);
   } catch (error) {
     return envError(error, 400);
   }

@@ -138,8 +138,8 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
 
       if (countEl) {
         const unit = visibleCount === 1
-          ? root.dataset.planUnitSingular || root.dataset.planUnit || 'gói'
-          : root.dataset.planUnit || 'gói';
+          ? root.dataset.planUnitSingular || root.dataset.planUnit || ''
+          : root.dataset.planUnit || '';
         countEl.textContent = `${visibleCount} ${unit}`;
       }
       if (emptyEl) emptyEl.hidden = visibleCount > 0;

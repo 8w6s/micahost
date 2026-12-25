@@ -11,7 +11,7 @@ import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, Proxmo
 import { createDirectAdminAccount, directAdminConfigured } from '../../../server/directadmin';
 import { applyMicaupBuffer, getModularUiConfig, listSystemUpdates, rollbackSystemUpdate, saveModularUiConfig, type ModularUiConfig, type SystemUpdateRow } from '../../../server/updates';
 import { deleteEnvEntry, readEnvEntries, upsertEnvEntry, type EnvEntry } from '../../../server/env-store';
-import { getMessages, resolveLang } from '../../lib/i18n';
+import { fmt, getMessages, resolveLang } from '../../lib/i18n';
 import { isInfraEnabled } from '../../lib/features';
 import { MockOvhClient, createOvhClient, createProvisioning, getProvisioning, retryProvisioning, runProvisioning, saveOvhPricingConfig, type OvhRegion } from '../../../server/ovh';
 import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
@@ -563,14 +563,14 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
       });
       const notified = await notifyWaitlistIfSlotFree();
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
-        `Đã lưu cấu hình quota node.${notified.length ? ` Đã báo slot cho ${notified.length} khách waitlist.` : ''}`)}`, 303);
+        `${rm.publishQuotaSaved}${notified.length ? fmt(rm.publishNotified, { count: notified.length }) : ''}`)}`, 303);
     }
     if (intent === 'notify-waitlist') {
       const notified = await notifyWaitlistIfSlotFree();
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
         notified.length
-          ? `Đã báo slot cho ${notified.length} khách: ${notified.map((e) => e.email ?? e.product_name).join(', ')}.`
-          : 'Chưa có slot trống vừa quota, hoặc chưa có khách chờ gói đang mở bán.')}`, 303);
+          ? fmt(rm.publishNotifyList, { count: notified.length, list: notified.map((e) => e.email ?? e.product_name).join(', ') })
+          : rm.publishNoSlot)}`, 303);
     }
     const ids = form.getAll('ids').map(String).filter(Boolean);
     const items = ids.map((id) => {
@@ -581,12 +581,12 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
     if (intent === 'bulk-prices') {
       const result = bulkUpdatePrices(account.id, items);
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
-        result.priceUpdated.length ? `Đã lưu giá cho ${result.priceUpdated.length} gói.` : 'Giá không thay đổi.')}`, 303);
+        result.priceUpdated.length ? fmt(rm.publishPricesSaved, { count: result.priceUpdated.length }) : rm.publishPricesSame)}`, 303);
     }
     if (intent === 'bulk-unpublish') {
       const result = bulkUnpublish(account.id, ids, { confirm });
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
-        `Đã gỡ xuất bản ${result.unpublished.length} gói. Khách đã mua không bị ảnh hưởng.`)}`, 303);
+        fmt(rm.publishUnpublished, { count: result.unpublished.length }))}`, 303);
     }
     if (intent === 'bulk-publish') {
       const chosenLocations = form.getAll('location').map(String)
@@ -597,13 +597,13 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
         overrideReason: String(form.get('override_reason') ?? ''),
       });
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
-        `Đã xuất bản ${result.published.length} gói${result.overrideUsed ? ' (có override quota, đã ghi nhật ký)' : ''}. ` +
-        `Quota tháng còn ${result.quota.remainingRamGb}GB.`)}`, 303);
+        fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb }))}`, 303);
     }
     return Astro.redirect('/admin/publish/', 303);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Thao tác xuất bản thất bại.';
-    const details = error instanceof PublishError ? error.details : [];
+    // PublishError messages/details are Vietnamese; EN admin gets generic.
+    const message = lang === 'en' ? rm.publishFailed : error instanceof Error ? error.message : rm.publishFailed;
+    const details = lang === 'en' ? [] : error instanceof PublishError ? error.details : [];
     const params = new URLSearchParams({ publish_error: message });
     if (details.length) params.set('publish_details', details.join('\n'));
     return Astro.redirect(`/admin/publish/?${params}`, 303);
@@ -833,7 +833,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
     }
     if (intent === 'smtp-verify') {
       if (!allowAdminMailAction('verify', String(account.id))) {
-        return Astro.redirect('/admin/settings/?tab=mail&smtp_verify=err&smtp_err=' + encodeURIComponent('Kiểm tra SMTP quá thường xuyên. Hãy thử lại sau ít phút.'), 303);
+        return Astro.redirect('/admin/settings/?tab=mail&smtp_verify=err&smtp_err=' + encodeURIComponent(rm.smtpVerifyRateLimited), 303);
       }
       const result = await verifySmtpConnection();
       recordAdminAudit(account.id, 'smtp.verify', 'settings', 'smtp', result.ok ? `ok ${result.host ?? ''}:${result.port ?? ''}` : `failed: ${(result.error ?? '').slice(0, 120)}`, account.email);
@@ -845,7 +845,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
     if (intent === 'test-email') {
       const targetEmail = String(form.get('test_email_to') ?? '').trim() || account.email;
       if (!allowAdminMailAction('test', String(account.id))) {
-        return Astro.redirect(`/admin/settings/?tab=mail&email=error&email_to=${encodeURIComponent(targetEmail)}&email_err=${encodeURIComponent('Gửi email kiểm tra quá thường xuyên. Hãy thử lại sau ít phút.')}`, 303);
+        return Astro.redirect(`/admin/settings/?tab=mail&email=error&email_to=${encodeURIComponent(targetEmail)}&email_err=${encodeURIComponent(rm.smtpTestRateLimited)}`, 303);
       }
       const result = await sendTestShopEmail(targetEmail);
       recordAdminAudit(account.id, 'smtp.test_email', 'email', targetEmail, result.ok ? 'sent' : `failed: ${(result.error ?? '').slice(0, 120)}`, account.email);
@@ -861,7 +861,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
         return Astro.redirect('/admin/settings/?tab=mail&direct_email=invalid', 303);
       }
       if (!allowAdminMailAction('send', String(account.id))) {
-        return Astro.redirect(`/admin/settings/?tab=mail&direct_email=error&direct_to=${encodeURIComponent(recipientEmail)}&direct_err=${encodeURIComponent('Gửi email trực tiếp quá thường xuyên. Hãy thử lại sau ít phút.')}`, 303);
+        return Astro.redirect(`/admin/settings/?tab=mail&direct_email=error&direct_to=${encodeURIComponent(recipientEmail)}&direct_err=${encodeURIComponent(rm.smtpSendRateLimited)}`, 303);
       }
       const result = await sendShopEmailDetailed(recipientEmail, emailSubject, emailBody);
       recordAdminAudit(
@@ -1671,7 +1671,7 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
         ramOversell: Number(form.get('ram_oversell')),
       });
       recordAdminAudit(account.id, 'Lưu cấu hình giá nguồn OVHcloud', 'setting', 'ovh_source_pricing', '', account.email);
-      return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent('Đã lưu cấu hình giá nguồn OVH.')}`, 303);
+      return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent(rm.ovhPricingSaved)}`, 303);
     }
     if (intent === 'create-ovh-provisioning') {
       // H10: ordering infra spends real money — full admin only, not bit 2.
@@ -1685,7 +1685,7 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       });
       const done = await runProvisioning(created.id, { client: client ?? new MockOvhClient() });
       recordAdminAudit(account.id, 'Tạo provisioning node OVHcloud', 'infra', created.id, `${done.nodeName} ${done.state}${done.mock ? ' (mock)' : ''}`, account.email);
-      return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent(`Node ${done.nodeName}: ${done.state}${done.mock ? ' (mock, không tiêu tiền)' : ''}`)}`, 303);
+      return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent(`Node ${done.nodeName}: ${done.state}${done.mock ? rm.ovhMockNote : ''}`)}`, 303);
     }
     if (intent === 'advance-ovh-provisioning') {
       if (!fullAdmin) throw new Error(rm.noPermission);

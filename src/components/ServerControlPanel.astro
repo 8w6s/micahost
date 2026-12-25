@@ -440,7 +440,7 @@ const activityItems = [
     }}
   >
   <div class="server-panel-shell" style="display:block;min-height:auto;background:transparent;" data-preview={String(preview)}>
-    <div class="server-panel-main" style="padding:0;" data-vps-i18n={JSON.stringify({ loadingPanel: pv.loadingPanel, processing: pv.jsProcessing, forceStopMsg: pv.jsForceStopMsg, forceStopTitle: pv.jsForceStopTitle, forceStopBtn: pv.jsForceStopBtn, confirmTitle: pv.jsConfirmTitle, confirmBtn: pv.jsConfirmBtn, copiedShort: pv.jsCopiedShort, copiedTitle: pv.jsCopiedTitle, noDockerLogs: pv.jsNoDockerLogs, dockerLogsError: pv.jsDockerLogsError, sampleUnit: pv.sampleUnit, vncConnecting: pv.jsVncConnecting, vncInitErr: pv.jsVncInitErr, vncConnected: pv.jsVncConnected, vncDisconnected: pv.jsVncDisconnected, vncLost: pv.jsVncLost, vncConnErr: pv.jsVncConnErr, vncFailed: pv.jsVncFailed })}>
+    <div class="server-panel-main" style="padding:0;" data-vps-i18n={JSON.stringify({ loadingPanel: pv.loadingPanel, processing: pv.jsProcessing, forceStopMsg: pv.jsForceStopMsg, forceStopTitle: pv.jsForceStopTitle, forceStopBtn: pv.jsForceStopBtn, confirmTitle: pv.jsConfirmTitle, confirmBtn: pv.jsConfirmBtn, copiedShort: pv.jsCopiedShort, copiedTitle: pv.jsCopiedTitle, noDockerLogs: pv.jsNoDockerLogs, dockerLogsError: pv.jsDockerLogsError, sampleUnit: pv.sampleUnit, vncConnecting: pv.jsVncConnecting, vncInitErr: pv.jsVncInitErr, vncConnected: pv.jsVncConnected, vncDisconnected: pv.jsVncDisconnected, vncLost: pv.jsVncLost, vncConnErr: pv.jsVncConnErr, vncFailed: pv.jsVncFailed, fmEmptyDir: pv.jsFmEmptyDir, fmDelete: pv.jsFmDelete, fmDeleteConfirm: pv.jsFmDeleteConfirm, fmDeleteErr: pv.jsFmDeleteErr, fmLoadDirErr: pv.jsFmLoadDirErr, fmReadErr: pv.jsFmReadErr, fmSaved: pv.jsFmSaved, fmSaveErr: pv.jsFmSaveErr, fmNewFilePrompt: pv.jsFmNewFilePrompt, fmCreateErr: pv.jsFmCreateErr, fmNewDirPrompt: pv.jsFmNewDirPrompt, fmCreateDirErr: pv.jsFmCreateDirErr })}>
       <div class="server-panel-container" style="padding:0;max-width:none;">
         <header class="server-panel-heading">
           <div class="server-panel-identity">
@@ -1691,7 +1691,7 @@ const activityItems = [
     main.classList.add('is-loading');
     main.setAttribute('aria-busy', 'true');
     if (status) {
-      status.textContent = vi18n.processing || 'Đang xử lý yêu cầu…';
+      status.textContent = vi18n.processing || '';
       status.hidden = false;
     }
   };
@@ -1709,7 +1709,7 @@ const activityItems = [
 
     const isForceStop = form.dataset.powerConfirm === 'stop';
     const message = isForceStop
-      ? (vi18n.forceStopMsg || 'Dừng cưỡng bức sẽ tắt máy ngay và có thể làm mất dữ liệu chưa lưu. Bạn muốn tiếp tục?')
+      ? (vi18n.forceStopMsg || '')
       : form.dataset.confirm;
     if (!message) {
       if (form.method.toUpperCase() === 'POST') {
@@ -1722,8 +1722,8 @@ const activityItems = [
     event.preventDefault();
     const confirmed = window.micaConfirm
       ? await window.micaConfirm(message, {
-          title: isForceStop ? (vi18n.forceStopTitle || 'Dừng cưỡng bức máy chủ') : form.dataset.confirmTitle || (vi18n.confirmTitle || 'Xác nhận thao tác'),
-          confirmLabel: isForceStop ? (vi18n.forceStopBtn || 'Dừng máy chủ') : form.dataset.confirmLabel || (vi18n.confirmBtn || 'Xác nhận'),
+          title: isForceStop ? (vi18n.forceStopTitle || '') : form.dataset.confirmTitle || (vi18n.confirmTitle || ''),
+          confirmLabel: isForceStop ? (vi18n.forceStopBtn || '') : form.dataset.confirmLabel || (vi18n.confirmBtn || ''),
           danger: isForceStop || form.dataset.confirmDanger !== 'false',
         })
       : window.confirm(message);
@@ -1766,7 +1766,7 @@ const activityItems = [
     panelMain.classList.add('is-loading');
     panelMain.setAttribute('aria-busy', 'true');
     if (loadingStatus) {
-      loadingStatus.textContent = vi18n.loadingPanel || 'Đang tải bảng điều khiển…';
+      loadingStatus.textContent = vi18n.loadingPanel || '';
       loadingStatus.hidden = false;
     }
   };
@@ -1804,10 +1804,10 @@ const activityItems = [
       button.classList.add('copied');
       if (button.textContent?.trim()) {
         const prev = button.textContent;
-        button.textContent = vi18n.copiedShort || 'Đã chép!';
+        button.textContent = vi18n.copiedShort || '';
         setTimeout(() => { button.textContent = prev; button.classList.remove('copied'); }, 1500);
       } else {
-        button.title = vi18n.copiedTitle || 'Đã sao chép!';
+        button.title = vi18n.copiedTitle || '';
         setTimeout(() => { button.title = originalTitle; button.classList.remove('copied'); }, 1500);
       }
     });
@@ -1825,7 +1825,7 @@ const activityItems = [
         if (!res.ok) throw new Error(typeof body?.error === 'string' ? body.error : vi18n.dockerLogsError || 'Could not load container logs.');
         const lines = (body?.logs ?? '').split(/\r?\n/).filter(Boolean).slice(-60);
         if (!lines.length) {
-          dockerLogsEl.innerHTML = `<div class="log-row"><span class="log-lvl info">[DOCKER]</span> ${vi18n.noDockerLogs || 'Chưa có dòng nhật ký nào từ container.'}</div>`;
+          dockerLogsEl.innerHTML = `<div class="log-row"><span class="log-lvl info">[DOCKER]</span> ${vi18n.noDockerLogs || ''}</div>`;
           return;
         }
         dockerLogsEl.replaceChildren(
@@ -1876,8 +1876,8 @@ const activityItems = [
     const renderSeries = () => {
       if (cpuPath) cpuPath.setAttribute('d', buildLine(cpuSeries));
       if (memPath) memPath.setAttribute('d', buildLine(memSeries));
-      if (cpuLabel) cpuLabel.textContent = `${cpuSeries.length} ${vi18n.sampleUnit || 'mẫu'}`;
-      if (memLabel) memLabel.textContent = `${memSeries.length} ${vi18n.sampleUnit || 'mẫu'}`;
+      if (cpuLabel) cpuLabel.textContent = `${cpuSeries.length} ${vi18n.sampleUnit || ''}`;
+      if (memLabel) memLabel.textContent = `${memSeries.length} ${vi18n.sampleUnit || ''}`;
     };
     renderSeries();
 
@@ -1976,7 +1976,7 @@ const activityItems = [
         if (pathEl) pathEl.textContent = currentPath;
         const entries = data.entries ?? [];
         if (!entries.length) {
-          listEl.innerHTML = '<div style="padding:12px;color:#80848e;font-size:13px;">Thư mục trống.</div>';
+          listEl.innerHTML = `<div style="padding:12px;color:#80848e;font-size:13px;">${vi18n.fmEmptyDir || ''}</div>`;
           return;
         }
         listEl.replaceChildren(
@@ -2001,10 +2001,10 @@ const activityItems = [
             del.type = 'button';
             del.className = 'console-full-link';
             del.style.color = '#f87171';
-            del.textContent = 'Xóa';
+            del.textContent = vi18n.fmDelete || '';
             del.addEventListener('click', async () => {
               const target = currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`;
-              if (!window.confirm(`Xóa "${entry.name}"?`)) return;
+              if (!window.confirm((vi18n.fmDeleteConfirm || '{name}').replace('{name}', entry.name))) return;
               try {
                 const r = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-delete`, {
                   method: 'POST',
@@ -2015,7 +2015,7 @@ const activityItems = [
                 if (!r.ok) throw new Error(d.error || 'Delete failed');
                 await loadDir(currentPath);
               } catch (e) {
-                showStatus(e instanceof Error ? e.message : 'Không xóa được.');
+                showStatus(e instanceof Error ? e.message : vi18n.fmDeleteErr || '');
               }
             });
             right.append(size, del);
@@ -2024,7 +2024,7 @@ const activityItems = [
           }),
         );
       } catch (err) {
-        showStatus(err instanceof Error ? err.message : 'Không tải được thư mục.');
+        showStatus(err instanceof Error ? err.message : vi18n.fmLoadDirErr || '');
       }
     };
 
@@ -2040,7 +2040,7 @@ const activityItems = [
         textareaEl.value = data.content ?? '';
         editorEl.hidden = false;
       } catch (err) {
-        showStatus(err instanceof Error ? err.message : 'Không đọc được file.');
+        showStatus(err instanceof Error ? err.message : vi18n.fmReadErr || '');
       }
     };
 
@@ -2060,14 +2060,14 @@ const activityItems = [
         });
         const data = (await res.json()) as { error?: string };
         if (!res.ok) throw new Error(data.error || 'Save failed');
-        showStatus(`Đã lưu ${editingFile}`);
+        showStatus((vi18n.fmSaved || '{file}').replace('{file}', editingFile));
         await loadDir(currentPath);
       } catch (err) {
-        showStatus(err instanceof Error ? err.message : 'Không lưu được file.');
+        showStatus(err instanceof Error ? err.message : vi18n.fmSaveErr || '');
       }
     });
     fmRoot.querySelector('[data-fm-new-file]')?.addEventListener('click', async () => {
-      const name = window.prompt('Nhập tên file mới (vd: app.py, notes.txt):');
+      const name = window.prompt(vi18n.fmNewFilePrompt || '');
       if (!name || !name.trim()) return;
       const target = currentPath === '/' ? `/${name.trim()}` : `${currentPath}/${name.trim()}`;
       try {
@@ -2081,11 +2081,11 @@ const activityItems = [
         await loadDir(currentPath);
         await openFile(target);
       } catch (err) {
-        showStatus(err instanceof Error ? err.message : 'Không tạo được file.');
+        showStatus(err instanceof Error ? err.message : vi18n.fmCreateErr || '');
       }
     });
     fmRoot.querySelector('[data-fm-new-dir]')?.addEventListener('click', async () => {
-      const name = window.prompt('Nhập tên thư mục mới:');
+      const name = window.prompt(vi18n.fmNewDirPrompt || '');
       if (!name || !name.trim()) return;
       const target = currentPath === '/' ? `/${name.trim()}` : `${currentPath}/${name.trim()}`;
       try {
@@ -2098,7 +2098,7 @@ const activityItems = [
         if (!res.ok) throw new Error(data.error || 'Create folder failed');
         await loadDir(currentPath);
       } catch (err) {
-        showStatus(err instanceof Error ? err.message : 'Không tạo được thư mục.');
+        showStatus(err instanceof Error ? err.message : vi18n.fmCreateDirErr || '');
       }
     });
 
@@ -2132,7 +2132,7 @@ const activityItems = [
     connectBtn?.addEventListener('click', async () => {
       if (!serviceId || !stageEl) return;
       if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
-      setNovncStatus(vi18n.vncConnecting || 'Đang tạo phiên VNC...');
+      setNovncStatus(vi18n.vncConnecting || '');
       if (connectBtn) connectBtn.disabled = true;
       try {
         const res = await fetch(`/api/panel/${encodeURIComponent(serviceId)}/vnc`, {
@@ -2149,7 +2149,7 @@ const activityItems = [
           error?: string;
         };
         if (!res.ok || !data.ok || !data.token) {
-          throw new Error(data.error || vi18n.vncInitErr || 'Không thể khởi tạo phiên noVNC.');
+          throw new Error(data.error || vi18n.vncInitErr || '');
         }
 
         const { default: RFB } = await import('@novnc/novnc');
@@ -2169,20 +2169,20 @@ const activityItems = [
         rfbInstance.scaleViewport = true;
         rfbInstance.resizeSession = true;
         rfbInstance.addEventListener('connect', () => {
-          setNovncStatus(vi18n.vncConnected || 'Đã kết nối', true);
+          setNovncStatus(vi18n.vncConnected || '', true);
           setNovncControls(true);
         });
         rfbInstance.addEventListener('disconnect', (ev: CustomEvent<{ clean?: boolean }>) => {
-          setNovncStatus(ev.detail?.clean ? (vi18n.vncDisconnected || 'Đã ngắt kết nối') : (vi18n.vncLost || 'Mất kết nối VNC'));
+          setNovncStatus(ev.detail?.clean ? (vi18n.vncDisconnected || '') : (vi18n.vncLost || ''));
           setNovncControls(false);
           rfbInstance = null;
         });
       } catch (err) {
         if (errorEl) {
-          errorEl.textContent = err instanceof Error ? err.message : (vi18n.vncConnErr || 'Lỗi kết nối noVNC.');
+          errorEl.textContent = err instanceof Error ? err.message : (vi18n.vncConnErr || '');
           errorEl.hidden = false;
         }
-        setNovncStatus(vi18n.vncFailed || 'Kết nối thất bại');
+        setNovncStatus(vi18n.vncFailed || '');
         setNovncControls(false);
       }
     });

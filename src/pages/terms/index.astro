@@ -1,69 +1,18 @@
 ---
-import LegalPage, { type LegalSection } from '../../components/LegalPage.astro';
-import { resolveLang } from '../../lib/i18n';
+import LegalPage from '../../components/LegalPage.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
-const en = lang === 'en';
-
-const sections: LegalSection[] = en ? [
-  {
-    title: '1. Account & Order Acceptance',
-    paragraphs: ['Customers must provide accurate contact information when registering and keep account credentials secure. Orders take effect once full payment is confirmed.'],
-  },
-  {
-    title: '2. Payment & Expiry',
-    paragraphs: ['Payments are processed in VND via VietQR bank transfer (SePay), Account Wallet balance, or supported gateways.'],
-    bullets: [
-      'Unpaid invoices expire automatically at the due timestamp shown on the invoice.',
-      'Pre-order VPS services display an estimated delivery window before payment.',
-    ],
-  },
-  {
-    title: '3. Acceptable Use Policy',
-    paragraphs: ['Services must not be used for unlawful activities, network attacks, or abuse that degrades shared infrastructure.'],
-    bullets: [
-      'Strictly prohibited: DDoS/DoS attacks, port scanning, phishing, malware distribution, or unauthorized crypto mining.',
-      'Micahost reserves the right to suspend or terminate violating services immediately without refund.',
-    ],
-  },
-  {
-    title: '4. Data Responsibility',
-    paragraphs: ['Customers are responsible for maintaining off-site backups of critical application data, especially on single-disk or non-RAID VPS plans.'],
-  },
-] : [
-  {
-    title: '1. Tài khoản và hiệu lực đơn hàng',
-    paragraphs: ['Khách hàng chịu trách nhiệm bảo mật thông tin đăng nhập và đảm bảo thông tin liên hệ chính xác. Dịch vụ được kích hoạt ngay sau khi hệ thống xác nhận thanh toán thành công.'],
-  },
-  {
-    title: '2. Thanh toán và thời hạn hóa đơn',
-    paragraphs: ['Micahost hỗ trợ thanh toán VNĐ qua chuyển khoản ngân hàng VietQR (SePay), Ví Số Dư tài khoản và các cổng thanh toán đang kích hoạt trên hệ thống.'],
-    bullets: [
-      'Hóa đơn chưa thanh toán quá hạn hiển thị trên trang chi tiết sẽ tự động hết hiệu lực.',
-      'Các gói đặt trước (Pre-order) sẽ ghi rõ thời gian dự kiến giao máy chủ trước khi bạn xác nhận đặt mua.',
-    ],
-  },
-  {
-    title: '3. Quy định sử dụng hợp lệ',
-    paragraphs: ['Nghiêm cấm sử dụng hạ tầng Micahost cho các hành vi vi phạm pháp luật hoặc gây ảnh hưởng đến tài nguyên dùng chung.'],
-    bullets: [
-      'Cấm tuyệt đối: tấn công DDoS/DoS, quét cổng trái phép, phát tán mã độc, lừa đảo (phishing), spam hoặc đào tiền ảo trái phép.',
-      'Dịch vụ vi phạm có thể bị tạm ngưng hoặc chấm dứt ngay lập tức mà không hoàn lại chi phí.',
-    ],
-  },
-  {
-    title: '4. Trách nhiệm sao lưu dữ liệu',
-    paragraphs: ['Khách hàng chủ động sao lưu dữ liệu quan trọng ra ngoài máy chủ định kỳ, đặc biệt với các gói VPS không sử dụng RAID.'],
-  },
-];
+const page = getMessages(lang).legal.terms;
+const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.paragraphs], ...('bullets' in s ? { bullets: [...s.bullets] } : {}) }));
 ---
 <LegalPage
-  title={en ? 'Terms of Service — Micahost' : 'Điều khoản dịch vụ — Micahost'}
-  description={en ? 'Micahost Terms of Service and Acceptable Use Policy.' : 'Điều khoản sử dụng dịch vụ Hosting, Cloud VPS và Game Server tại Micahost.'}
-  eyebrow={en ? 'Legal' : 'Pháp lý'}
-  heading={en ? 'Terms of Service' : 'Điều khoản dịch vụ'}
-  updated={en ? 'Last updated: December 2026' : 'Cập nhật gần nhất: Tháng 12/2026'}
-  lead={en ? 'Clear rules covering billing, acceptable infrastructure use, and service lifecycle at Micahost.' : 'Quy định rõ ràng về thanh toán, sử dụng tài nguyên và vận hành dịch vụ tại Micahost.'}
+  title={page.title}
+  description={page.description}
+  eyebrow={page.eyebrow}
+  heading={page.heading}
+  updated={page.updated}
+  lead={page.lead}
   sections={sections}
 />

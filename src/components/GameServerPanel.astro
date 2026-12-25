@@ -2239,7 +2239,9 @@ const expiresLabel = expiresTimestamp > 0
             ).length;
             const previewNames = moving.slice(0, 3).join(', ') + (moving.length > 3 ? ` +${moving.length - 3}` : '');
             const summaryLabel = moving.length > 1
-              ? (movingDirs > 0 ? `${moving.length} mục (${movingDirs} thư mục)` : `${moving.length} mục`)
+              ? (fileLocale === 'en-US'
+                ? (movingDirs > 0 ? `${moving.length} items (${movingDirs} folders)` : `${moving.length} items`)
+                : (movingDirs > 0 ? `${moving.length} mục (${movingDirs} thư mục)` : `${moving.length} mục`))
               : name;
             ghost.title = previewNames;
             /* File names are customer-controlled: build the ghost with
