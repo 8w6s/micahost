@@ -1809,6 +1809,21 @@ async function applyEgressForServer(server: ManagedServer, known?: EgressState):
   const state = known ?? loadOrCreateEgressState(server);
   if (!state) return null;
   const capability = await egressCapability();
+  if (!capability.available) {
+    // Record the reason once; the 60s sweep must not rewrite state (or
+    // exec anything) every minute while shaping is off/unavailable.
+    if (!state.shaping.applied && state.shaping.reason === capability.reason) return state;
+    const recorded = {
+      ...state,
+      shaping: {
+        applied: false, method: null, rateMbps: null, reason: capability.reason,
+        veth: null, ifb: ifbNameFor(server.name), updatedAt: Date.now(),
+      },
+      updatedAt: Date.now(),
+    };
+    writeEgressState(recorded);
+    return recorded;
+  }
   const { pid, ip } = containerPidIp(server.inspect);
   const shaping = await applyEgressShaping({
     name: server.name,
