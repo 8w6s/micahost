@@ -6,7 +6,7 @@ export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const page = getMessages(lang).legal.contact;
 const configuredEmail = (process.env.MICAHOST_EMAIL_FROM ?? '').replace(/^.*<([^>]+)>.*/, '$1').trim() || 'support@micahost.local';
-const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.paragraphs], ...('bullets' in s ? { bullets: s.bullets.map((b) => fmt(b, { email: configuredEmail })) } : {}) }));
+const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.paragraphs], ...('bullets' in s && s.bullets ? { bullets: (s.bullets as readonly string[]).map((b) => fmt(b, { email: configuredEmail })) } : {}) }));
 ---
 <LegalPage
   title={page.title}
