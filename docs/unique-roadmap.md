@@ -57,3 +57,6 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
   sha256 khi cài.
 - Chưa làm (bước sau): node tải artifact thật + verify khi cấp phát, tự
   điền metadata Modrinth/Hangar khi đăng, đánh giá sao/bình luận.
+
+## Nguồn hạ tầng (2026-12-26)
+OVHcloud dedicated (Rise-Game-1 @ Singapore) là nguồn node dự kiến; adapter + provisioning mock đã dựng sau cờ infra, chưa mua thật. Chi tiết: `docs/ovh-source.md`.

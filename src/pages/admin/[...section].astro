@@ -13,6 +13,7 @@ import { applyMicaupBuffer, getModularUiConfig, listSystemUpdates, rollbackSyste
 import { deleteEnvEntry, readEnvEntries, upsertEnvEntry, type EnvEntry } from '../../../server/env-store';
 import { getMessages, resolveLang } from '../../lib/i18n';
 import { isInfraEnabled } from '../../lib/features';
+import { MockOvhClient, createOvhClient, createProvisioning, getProvisioning, retryProvisioning, runProvisioning, saveOvhPricingConfig, type OvhRegion } from '../../../server/ovh';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -25,7 +26,7 @@ if ((Astro.params.section ?? '').replace(/\/+$/, '') === 'payment-settings') {
 }
 // Infrastructure/node setup is hidden until it is actually sold
 // (MICAHOST_ENABLE_INFRA=1); game servers run on the custom panel.
-if (!isInfraEnabled() && (Astro.params.section ?? '').replace(/\/+$/, '').split('/')[0] === 'infrastructure') {
+if (!isInfraEnabled() && ['infrastructure', 'ovh-source'].includes((Astro.params.section ?? '').replace(/\/+$/, '').split('/')[0])) {
   return Astro.redirect('/admin/', 303);
 }
 const section = (() => {
@@ -51,6 +52,7 @@ const section = (() => {
     ['updates', 'cap-nhat'],
     ['env', 'env'],
     ['infrastructure', 'ha-tang'],
+    ['ovh-source', 'nguon-ovh'],
     ['account', 'tai-khoan'],
   ]);
   return [names.get(first) ?? first, ...rest].join('/');
@@ -62,6 +64,7 @@ const sectionPermissionMap: Record<string, number> = {
   'hoa-don': 1,
   'dich-vu': 2,
   'ha-tang': 2,
+  'nguon-ovh': 2,
   'tu-dong-hoa': 2,
   'ten-mien-khach': 2,
   'vi-pham': 3,
@@ -363,7 +366,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
 }
 const detailMatch = /^ho-tro\/(\d+)$/.exec(section);
 const invoiceDetailMatch = /^hoa-don\/([^/]+)$/.exec(section);
-if (!['', 'can-xu-ly', 'vi-pham', 'nhan-su', 'ten-mien-khach', 'goi-dich-vu', 'nguon-gia', 'ma-giam-gia', 'don-hang', 'hoa-don', 'dich-vu', 'bao-cao', 'tu-dong-hoa', 'nhat-ky', 'khach-hang', 'ho-tro', 'cai-dat', 'cap-nhat', 'env', 'tai-khoan', 'ha-tang'].includes(section) && !detailMatch && !invoiceDetailMatch && !/^goi-dich-vu\/[a-z0-9-]+$/i.test(section)) return new Response(rm.pageNotFound, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+if (!['', 'can-xu-ly', 'vi-pham', 'nhan-su', 'ten-mien-khach', 'goi-dich-vu', 'nguon-gia', 'ma-giam-gia', 'don-hang', 'hoa-don', 'dich-vu', 'bao-cao', 'tu-dong-hoa', 'nhat-ky', 'khach-hang', 'ho-tro', 'cai-dat', 'cap-nhat', 'env', 'tai-khoan', 'ha-tang', 'nguon-ovh'].includes(section) && !detailMatch && !invoiceDetailMatch && !/^goi-dich-vu\/[a-z0-9-]+$/i.test(section)) return new Response(rm.pageNotFound, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 const productDetailMatch = /^goi-dich-vu\/([a-z0-9-]+)$/i.exec(section);
 
 let ovhConnectionTest: OvhConnectionResult | null = null;
@@ -1507,6 +1510,51 @@ if (Astro.request.method === 'POST' && section === 'ten-mien-khach') {
   } catch (error) {
     const msg = error instanceof Error ? error.message : rm.domainErr;
     return Astro.redirect(`/admin/domains/?queue_error=${encodeURIComponent(msg)}`, 303);
+  }
+}
+
+if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'save-ovh-pricing') {
+      saveOvhPricingConfig({
+        usdVndRate: Number(form.get('usd_vnd_rate')),
+        marginPercent: Number(form.get('margin_percent')),
+        setupAmortizationMonths: Number(form.get('setup_months')),
+        occupancy: Number(form.get('occupancy_percent')) / 100,
+        hostReserveRamGb: Number(form.get('host_reserve_gb')),
+        ramOversell: Number(form.get('ram_oversell')),
+      });
+      recordAdminAudit(account.id, 'Lưu cấu hình giá nguồn OVHcloud', 'setting', 'ovh_source_pricing', '', account.email);
+      return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent('Đã lưu cấu hình giá nguồn OVH.')}`, 303);
+    }
+    if (intent === 'create-ovh-provisioning') {
+      const client = createOvhClient();
+      const created = createProvisioning({
+        planId: String(form.get('plan_id') ?? 'rise-game-1'),
+        region: (String(form.get('region') ?? 'sgp') as OvhRegion),
+        nodeName: String(form.get('node_name') ?? ''),
+        mock: !client,
+      });
+      const done = await runProvisioning(created.id, { client: client ?? new MockOvhClient() });
+      recordAdminAudit(account.id, 'Tạo provisioning node OVHcloud', 'infra', created.id, `${done.nodeName} ${done.state}${done.mock ? ' (mock)' : ''}`, account.email);
+      return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent(`Node ${done.nodeName}: ${done.state}${done.mock ? ' (mock, không tiêu tiền)' : ''}`)}`, 303);
+    }
+    if (intent === 'advance-ovh-provisioning') {
+      const id = String(form.get('id') ?? '');
+      const existing = getProvisioning(id);
+      if (!existing) throw new Error('Không tìm thấy provisioning.');
+      if (existing.state === 'failed') retryProvisioning(id);
+      const client = existing.mock ? new MockOvhClient() : createOvhClient();
+      if (!client) throw new Error('Chưa cấu hình API OVH thật (MICAHOST_OVH_*).');
+      const done = await runProvisioning(id, { client });
+      return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent(`Node ${done.nodeName}: ${done.state}`)}`, 303);
+    }
+    throw new Error('Thao tác không hợp lệ.');
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Lỗi OVH không rõ.';
+    return Astro.redirect(`/admin/ovh-source/?ovh_error=${encodeURIComponent(msg)}`, 303);
   }
 }
 

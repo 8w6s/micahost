@@ -21,6 +21,7 @@ import AdminInfrastructure from './AdminInfrastructure.astro';
 import AdminMailSettings from './AdminMailSettings.astro';
 import AdminSecuritySettings from './AdminSecuritySettings.astro';
 import AdminOvhPricing from './AdminOvhPricing.astro';
+import AdminOvhSource from './AdminOvhSource.astro';
 import AdminAnalytics from './AdminAnalytics.astro';
 import AdminAutomation from './AdminAutomation.astro';
 import AdminActionQueue from './AdminActionQueue.astro';
@@ -104,7 +105,7 @@ const domainsEnabled = process.env.MICAHOST_ENABLE_DOMAINS === '1';
 const vpsEnabled = isVpsEnabled();
 const infraEnabled = isInfraEnabled();
 const ownerAccess = admin && isFullAdmin(account.id);
-const navPermissionMap: Record<string, number> = { 'goi-dich-vu': 0, 'nguon-gia': 0, 'don-hang': 1, 'hoa-don': 1, 'dich-vu': 2, 'ha-tang': 2, 'tu-dong-hoa': 2, 'ten-mien-khach': 2, 'vi-pham': 3, 'khach-hang': 3, 'ho-tro': 4, 'ma-giam-gia': 5, 'bao-cao': 5, 'cai-dat': 6, 'cai-dat-mail': 6, 'nhat-ky': 6, 'nhan-su': 7 };
+const navPermissionMap: Record<string, number> = { 'goi-dich-vu': 0, 'nguon-gia': 0, 'don-hang': 1, 'hoa-don': 1, 'dich-vu': 2, 'ha-tang': 2, 'nguon-ovh': 2, 'tu-dong-hoa': 2, 'ten-mien-khach': 2, 'vi-pham': 3, 'khach-hang': 3, 'ho-tro': 4, 'ma-giam-gia': 5, 'bao-cao': 5, 'cai-dat': 6, 'cai-dat-mail': 6, 'nhat-ky': 6, 'nhan-su': 7 };
 const navAll = admin ? [
   { label: wt.navAdmin.overview, path: '', section: '', group: wt.groups.overview, icon: 'dashboard' as const, badge: 0 },
   { label: wt.navAdmin.actionQueue, path: 'action-required/', section: 'can-xu-ly', group: wt.groups.overview, icon: 'warning' as const, badge: sidebarActionBadge },
@@ -117,6 +118,7 @@ const navAll = admin ? [
   { label: wt.navAdmin.invoices, path: 'invoices/', section: 'hoa-don', group: wt.groups.store, icon: 'invoice' as const, badge: 0 },
   { label: wt.navAdmin.services, path: 'services/', section: 'dich-vu', group: wt.groups.ops, icon: 'server' as const, badge: 0 },
   ...(infraEnabled ? [{ label: wt.navAdmin.infrastructure, path: 'infrastructure/', section: 'ha-tang', group: wt.groups.ops, icon: 'infrastructure' as const, badge: 0 }] : []),
+  ...(infraEnabled ? [{ label: 'Nguồn OVHcloud', path: 'ovh-source/', section: 'nguon-ovh', group: wt.groups.ops, icon: 'cloud' as const, badge: 0 }] : []),
   { label: wt.navAdmin.customers, path: 'customers/', section: 'khach-hang', group: wt.groups.ops, icon: 'users' as const, badge: 0 },
   { label: wt.navAdmin.support, path: 'support/', section: 'ho-tro', group: wt.groups.ops, icon: 'support' as const, badge: 0 },
   { label: wt.navAdmin.abuse, path: 'abuse/', section: 'vi-pham', group: wt.groups.ops, icon: 'shield' as const, badge: pendingAbuseCount },
@@ -569,6 +571,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       {admin && section === 'ma-giam-gia' && <AdminCoupons coupons={coupons} saved={actionSaved} errorMessage={couponError} />}
       {admin && section === 'nhat-ky' && <AdminAuditLogs logs={auditLogs} query={auditQuery} />}
       {admin && section === 'ha-tang' && <AdminInfrastructure services={commerce.services} connectionConfigured={Astro.props.connectionConfigured ?? false} connectionTest={Astro.props.connectionTest} proxmoxPanelSettings={Astro.props.proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={Astro.props.infraCluster} infraProvisioned={Astro.props.infraProvisioned ?? ''} infraError={Astro.props.infraError ?? ''} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} />}
+      {admin && section === 'nguon-ovh' && infraEnabled && <AdminOvhSource />}
       {admin && section === 'dich-vu' && <AdminServiceHistory services={commerce.services} />}
       {admin && section === 'nguon-gia' && ovhSettings && ovhCatalog && (
         <AdminOvhPricing

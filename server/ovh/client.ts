@@ -1,0 +1,236 @@
+import { signOvhRequest } from '../ovhcloud';
+
+/**
+ * Adapter OVHcloud API v1 cho dedicated server.
+ * Mặc định TẮT: chỉ hoạt động khi MICAHOST_ENABLE_INFRA=1 và có đủ
+ * MICAHOST_OVH_APP_KEY / MICAHOST_OVH_APP_SECRET / MICAHOST_OVH_CONSUMER_KEY.
+ * Checkout (tiêu tiền thật) còn cần thêm MICAHOST_OVH_ALLOW_ORDER=1 —
+ * không có cờ này thì mọi đường đặt hàng đều bị chặn cứng.
+ */
+export interface OvhApiConfig {
+  endpoint: string;
+  appKey: string;
+  appSecret: string;
+  consumerKey: string;
+  subsidiary: string;
+  allowOrder: boolean;
+}
+
+export function ovhInfraEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.MICAHOST_ENABLE_INFRA?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
+export function readOvhApiConfig(env: Record<string, string | undefined> = process.env): OvhApiConfig | null {
+  if (!ovhInfraEnabled(env)) return null;
+  const appKey = env.MICAHOST_OVH_APP_KEY?.trim() ?? '';
+  const appSecret = env.MICAHOST_OVH_APP_SECRET?.trim() ?? '';
+  const consumerKey = env.MICAHOST_OVH_CONSUMER_KEY?.trim() ?? '';
+  if (!appKey || !appSecret || !consumerKey) return null;
+  return {
+    endpoint: (env.MICAHOST_OVH_ENDPOINT?.trim() || 'https://eu.api.ovh.com/1.0').replace(/\/+$/, ''),
+    appKey, appSecret, consumerKey,
+    subsidiary: env.MICAHOST_OVH_SUBSIDIARY?.trim() || 'SG',
+    allowOrder: env.MICAHOST_OVH_ALLOW_ORDER?.trim() === '1',
+  };
+}
+
+export class OvhApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+    this.name = 'OvhApiError';
+  }
+  get retryable(): boolean {
+    return this.status === 429 || this.status >= 500 || this.status === 0;
+  }
+}
+
+export interface OvhCartResult { cartId: string; itemId: number }
+export interface OvhOrderResult { orderId: number; url?: string }
+export interface OvhServerInfo { serviceName: string; ip: string; state: string; datacenter: string }
+export interface OvhTask { id: number; status: string; function: string }
+
+export interface OvhClient {
+  readonly kind: 'mock' | 'http';
+  createCart(planId: string, region: string, idempotencyKey: string): Promise<OvhCartResult>;
+  checkoutCart(cartId: string, idempotencyKey: string): Promise<OvhOrderResult>;
+  getOrder(orderId: number): Promise<{ orderId: number; status: string; serviceName?: string }>;
+  listServers(): Promise<string[]>;
+  getServer(serviceName: string): Promise<OvhServerInfo>;
+  installOs(serviceName: string, template: string, hostname: string): Promise<OvhTask>;
+  reboot(serviceName: string): Promise<OvhTask>;
+  getTask(serviceName: string, taskId: number): Promise<OvhTask>;
+  listIps(serviceName: string): Promise<string[]>;
+}
+
+/** Mock deterministic cho test/dev — không gọi mạng, không tiêu tiền. */
+export class MockOvhClient implements OvhClient {
+  readonly kind = 'mock' as const;
+  carts = new Map<string, OvhCartResult>();
+  orders = new Map<string, OvhOrderResult>();
+  calls: string[] = [];
+  /** Bơm lỗi theo tên method cho test failure/retry. */
+  failNext = new Map<string, Error>();
+  delivered = true;
+
+  private maybeFail(method: string) {
+    this.calls.push(method);
+    const err = this.failNext.get(method);
+    if (err) { this.failNext.delete(method); throw err; }
+  }
+  async createCart(planId: string, region: string, idempotencyKey: string): Promise<OvhCartResult> {
+    this.maybeFail('createCart');
+    const existing = this.carts.get(idempotencyKey);
+    if (existing) return existing;
+    const cart = { cartId: `mock-cart-${this.carts.size + 1}`, itemId: this.carts.size + 1 };
+    this.carts.set(idempotencyKey, cart);
+    return cart;
+  }
+  async checkoutCart(cartId: string, idempotencyKey: string): Promise<OvhOrderResult> {
+    this.maybeFail('checkoutCart');
+    const existing = this.orders.get(idempotencyKey);
+    if (existing) return existing;
+    const order = { orderId: 900_000 + this.orders.size + 1 };
+    this.orders.set(idempotencyKey, order);
+    return order;
+  }
+  async getOrder(orderId: number) {
+    this.maybeFail('getOrder');
+    return this.delivered
+      ? { orderId, status: 'delivered', serviceName: 'ns0000000.ip-203-0-113.example' }
+      : { orderId, status: 'delivering' };
+  }
+  async listServers() { this.maybeFail('listServers'); return ['ns0000000.ip-203-0-113.example']; }
+  async getServer(serviceName: string): Promise<OvhServerInfo> {
+    this.maybeFail('getServer');
+    return { serviceName, ip: '203.0.113.10', state: 'ok', datacenter: 'sgp' };
+  }
+  async installOs(): Promise<OvhTask> { this.maybeFail('installOs'); return { id: 1, status: 'done', function: 'installOs' }; }
+  async reboot(): Promise<OvhTask> { this.maybeFail('reboot'); return { id: 2, status: 'done', function: 'hardReboot' }; }
+  async getTask(_s: string, taskId: number): Promise<OvhTask> {
+    this.maybeFail('getTask');
+    return { id: taskId, status: 'done', function: 'installOs' };
+  }
+  async listIps() { this.maybeFail('listIps'); return ['203.0.113.10']; }
+}
+
+type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * HTTP client thật. Endpoint theo OVH API v1:
+ * POST /order/cart, /order/cart/{id}/eco (thêm dedicated), /assign,
+ * GET+POST /order/cart/{id}/checkout, GET /me/order/{id},
+ * GET /dedicated/server[/{serviceName}], POST .../reinstall, .../reboot,
+ * GET .../task/{id}, GET /ip?routedTo.serviceName=...
+ * planCode thật phải tra từ GET /order/catalog/public/eco khi đặt —
+ * mapping planId nội bộ → planCode chưa kiểm chứng nên để admin cấu hình
+ * qua MICAHOST_OVH_PLAN_CODES (JSON), thiếu thì chặn đặt hàng.
+ */
+export class HttpOvhClient implements OvhClient {
+  readonly kind = 'http' as const;
+  constructor(
+    private config: OvhApiConfig,
+    private fetchFn: FetchFn = fetch,
+    private planCodes: Record<string, string> = {},
+    private nowSec: () => number = () => Math.floor(Date.now() / 1000),
+  ) {}
+
+  private async request<T>(method: string, path: string, bodyObj?: unknown): Promise<T> {
+    const url = `${this.config.endpoint}${path}`;
+    const body = bodyObj !== undefined && method !== 'GET' ? JSON.stringify(bodyObj) : '';
+    const timestamp = this.nowSec();
+    const signature = signOvhRequest(this.config.appSecret, this.config.consumerKey, method, url, body, timestamp);
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        method,
+        headers: {
+          'X-Ovh-Application': this.config.appKey,
+          'X-Ovh-Consumer': this.config.consumerKey,
+          'X-Ovh-Timestamp': String(timestamp),
+          'X-Ovh-Signature': signature,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body || undefined,
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (err) {
+      throw new OvhApiError(0, 'network', `Không gọi được OVH API: ${err instanceof Error ? err.message : 'lỗi mạng'}`);
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let code = 'http_error';
+      try { code = String((JSON.parse(text) as { errorCode?: string }).errorCode ?? code); } catch { /* giữ mặc định */ }
+      throw new OvhApiError(res.status, code, `OVH API ${res.status} (${code}): ${text.slice(0, 200) || res.statusText}`);
+    }
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
+
+  async createCart(planId: string, region: string, idempotencyKey: string): Promise<OvhCartResult> {
+    const planCode = this.planCodes[planId];
+    if (!planCode) {
+      throw new OvhApiError(400, 'plan_code_unmapped',
+        `Chưa map planCode OVH cho ${planId} (MICAHOST_OVH_PLAN_CODES) — tra catalog eco trước khi đặt.`);
+    }
+    const cart = await this.request<{ cartId: string }>('POST', '/order/cart', {
+      ovhSubsidiary: this.config.subsidiary,
+      description: `micahost:${idempotencyKey}`,
+    });
+    await this.request('POST', `/order/cart/${cart.cartId}/assign`);
+    const item = await this.request<{ itemId: number }>('POST', `/order/cart/${cart.cartId}/eco`, {
+      planCode, duration: 'P1M', pricingMode: 'default', quantity: 1,
+    });
+    await this.request('POST', `/order/cart/${cart.cartId}/item/${item.itemId}/configuration`, {
+      label: 'dedicated_datacenter', value: region,
+    }).catch(() => undefined);
+    await this.request('POST', `/order/cart/${cart.cartId}/item/${item.itemId}/configuration`, {
+      label: 'mica_idempotency_key', value: idempotencyKey,
+    }).catch(() => undefined);
+    return { cartId: cart.cartId, itemId: item.itemId };
+  }
+
+  async checkoutCart(cartId: string, _idempotencyKey: string): Promise<OvhOrderResult> {
+    if (!this.config.allowOrder) {
+      throw new OvhApiError(403, 'order_disabled',
+        'Đặt hàng OVH đang bị khóa: cần MICAHOST_OVH_ALLOW_ORDER=1 và phê duyệt của chủ shop.');
+    }
+    await this.request('GET', `/order/cart/${cartId}/checkout`);
+    const order = await this.request<{ orderId: number; url?: string }>(
+      'POST', `/order/cart/${cartId}/checkout`, { autoPayWithPreferredPaymentMethod: false, waiveRetractationPeriod: false });
+    return { orderId: order.orderId, url: order.url };
+  }
+
+  async getOrder(orderId: number) {
+    const order = await this.request<{ orderId: number; status?: string }>('GET', `/me/order/${orderId}`);
+    return { orderId, status: order.status ?? 'unknown' };
+  }
+  async listServers() { return this.request<string[]>('GET', '/dedicated/server'); }
+  async getServer(serviceName: string): Promise<OvhServerInfo> {
+    const s = await this.request<{ name: string; ip: string; state: string; datacenter: string }>(
+      'GET', `/dedicated/server/${encodeURIComponent(serviceName)}`);
+    return { serviceName: s.name, ip: s.ip, state: s.state, datacenter: s.datacenter };
+  }
+  async installOs(serviceName: string, template: string, hostname: string): Promise<OvhTask> {
+    return this.request<OvhTask>('POST', `/dedicated/server/${encodeURIComponent(serviceName)}/reinstall`,
+      { templateName: template, details: { hostname } });
+  }
+  async reboot(serviceName: string): Promise<OvhTask> {
+    return this.request<OvhTask>('POST', `/dedicated/server/${encodeURIComponent(serviceName)}/reboot`);
+  }
+  async getTask(serviceName: string, taskId: number): Promise<OvhTask> {
+    return this.request<OvhTask>('GET', `/dedicated/server/${encodeURIComponent(serviceName)}/task/${taskId}`);
+  }
+  async listIps(serviceName: string): Promise<string[]> {
+    return this.request<string[]>('GET', `/ip?routedTo.serviceName=${encodeURIComponent(serviceName)}`);
+  }
+}
+
+/** Chọn client: có config thật → HTTP; không → null (UI dùng mock ở dev). */
+export function createOvhClient(env: Record<string, string | undefined> = process.env): OvhClient | null {
+  const config = readOvhApiConfig(env);
+  if (!config) return null;
+  let planCodes: Record<string, string> = {};
+  try { planCodes = JSON.parse(env.MICAHOST_OVH_PLAN_CODES ?? '{}') as Record<string, string>; } catch { planCodes = {}; }
+  return new HttpOvhClient(config, fetch, planCodes);
+}

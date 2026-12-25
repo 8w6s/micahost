@@ -1,0 +1,162 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { findOvhPlan } from './catalog';
+import { DEFAULT_OVH_PRICING, capacityForTier, planMonthlyCostVnd, suggestTierPrice } from './pricing';
+import { HttpOvhClient, MockOvhClient, OvhApiError, readOvhApiConfig } from './client';
+import { signOvhRequest } from '../ovhcloud';
+
+const dbPath = join(tmpdir(), `micahost-ovh-${crypto.randomUUID()}.sqlite`);
+const originalDbPath = process.env.MICAHOST_DB;
+let prov: typeof import('./provisioning');
+let closeDatabase: typeof import('../accounts').closeDatabase;
+
+beforeAll(async () => {
+  process.env.MICAHOST_DB = dbPath;
+  prov = await import('./provisioning');
+  ({ closeDatabase } = await import('../accounts'));
+  closeDatabase();
+});
+
+afterAll(() => {
+  closeDatabase();
+  for (const suffix of ['', '-shm', '-wal']) rmSync(`${dbPath}${suffix}`, { force: true });
+  if (originalDbPath === undefined) delete process.env.MICAHOST_DB;
+  else process.env.MICAHOST_DB = originalDbPath;
+});
+
+test('catalog: số đã kiểm chứng Rise-Game-1/SYS-GAME-1, SYS chưa xác nhận APAC', () => {
+  const rise = findOvhPlan('rise-game-1')!;
+  expect(rise.monthlyUsd).toBe(72);
+  expect(rise.setupUsd).toBe(72);
+  expect(rise.cpu).toContain('5600X');
+  expect(rise.apacTrafficTb).toBe(25);
+  expect(rise.verified).toBe(true);
+  const sys = findOvhPlan('sys-game-1')!;
+  expect(sys.monthlyUsd).toBe(55.3);
+  expect(sys.verified).toBe(false);
+  expect(sys.apacRegions).toEqual([]);
+});
+
+test('pricing: phân bổ setup, capacity, margin, occupancy', () => {
+  const rise = findOvhPlan('rise-game-1')!;
+  const cfg = { ...DEFAULT_OVH_PRICING, usdVndRate: 25_000, setupAmortizationMonths: 12 };
+  // (72 + 72/12) * 25000 = 78 * 25000
+  expect(planMonthlyCostVnd(rise, cfg)).toBe(1_950_000);
+  // 32GB - 4GB dự phòng = 28GB bán được
+  expect(capacityForTier(rise, cfg, 2)).toBe(14);
+  expect(capacityForTier(rise, cfg, 4)).toBe(7);
+  const tier = suggestTierPrice(rise, { ...cfg, marginPercent: 60, occupancy: 0.7 }, 4);
+  expect(tier.costPerSlotVnd).toBe(Math.round(1_950_000 / 7));
+  expect(tier.suggestedPriceVnd % 5_000).toBe(0);
+  expect(tier.suggestedPriceVnd).toBeGreaterThan(tier.costPerSlotVnd);
+  expect(tier.profitAtOccupancyVnd).toBeGreaterThan(0);
+  // Margin cao hơn → giá cao hơn; oversell → capacity tăng
+  expect(suggestTierPrice(rise, { ...cfg, marginPercent: 120 }, 4).suggestedPriceVnd)
+    .toBeGreaterThan(tier.suggestedPriceVnd);
+  expect(capacityForTier(rise, { ...cfg, ramOversell: 1.5 }, 4)).toBe(10);
+});
+
+test('flag tắt / thiếu key → không có config thật; allowOrder mặc định khóa', () => {
+  expect(readOvhApiConfig({})).toBeNull();
+  expect(readOvhApiConfig({ MICAHOST_ENABLE_INFRA: '1' })).toBeNull();
+  const cfg = readOvhApiConfig({
+    MICAHOST_ENABLE_INFRA: '1',
+    MICAHOST_OVH_APP_KEY: 'ak', MICAHOST_OVH_APP_SECRET: 'as', MICAHOST_OVH_CONSUMER_KEY: 'ck',
+  })!;
+  expect(cfg.allowOrder).toBe(false);
+  expect(cfg.subsidiary).toBe('SG');
+});
+
+test('signing OVH: $1$ + SHA1(AS+CK+METHOD+URL+BODY+TS), HTTP client gửi đủ header', async () => {
+  const sig = signOvhRequest('as', 'ck', 'get', 'https://eu.api.ovh.com/1.0/me', '', 1_700_000_000);
+  expect(sig).toMatch(/^\$1\$[0-9a-f]{40}$/);
+  expect(sig).toBe(signOvhRequest('as', 'ck', 'GET', 'https://eu.api.ovh.com/1.0/me', '', 1_700_000_000));
+
+  const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+  const client = new HttpOvhClient(
+    { endpoint: 'https://eu.api.ovh.com/1.0', appKey: 'ak', appSecret: 'as', consumerKey: 'ck', subsidiary: 'SG', allowOrder: false },
+    async (url, init) => {
+      seen.push({ url: String(url), headers: init?.headers as Record<string, string> });
+      return Response.json(['ns1.example']);
+    },
+    {}, () => 1_700_000_000,
+  );
+  expect(await client.listServers()).toEqual(['ns1.example']);
+  expect(seen[0].headers['X-Ovh-Application']).toBe('ak');
+  expect(seen[0].headers['X-Ovh-Signature']).toBe(
+    signOvhRequest('as', 'ck', 'GET', 'https://eu.api.ovh.com/1.0/dedicated/server', '', 1_700_000_000));
+  // Checkout bị khóa cứng khi allowOrder=false, không gọi mạng
+  await expect(client.checkoutCart('cart-1', 'key-1')).rejects.toMatchObject({ code: 'order_disabled' });
+  expect(seen).toHaveLength(1);
+  // Chưa map planCode → chặn tạo cart
+  await expect(client.createCart('rise-game-1', 'sgp', 'key-1')).rejects.toMatchObject({ code: 'plan_code_unmapped' });
+});
+
+test('HTTP client map lỗi OVH thành OvhApiError retryable', async () => {
+  const client = new HttpOvhClient(
+    { endpoint: 'https://eu.api.ovh.com/1.0', appKey: 'ak', appSecret: 'as', consumerKey: 'ck', subsidiary: 'SG', allowOrder: false },
+    async () => new Response(JSON.stringify({ errorCode: 'RATE_LIMIT' }), { status: 429 }),
+  );
+  const err = await client.listServers().catch((e) => e) as OvhApiError;
+  expect(err).toBeInstanceOf(OvhApiError);
+  expect(err.retryable).toBe(true);
+  expect(err.code).toBe('RATE_LIMIT');
+});
+
+test('mock client idempotent theo idempotency key', async () => {
+  const mock = new MockOvhClient();
+  const a = await mock.createCart('rise-game-1', 'sgp', 'k1');
+  const b = await mock.createCart('rise-game-1', 'sgp', 'k1');
+  expect(a.cartId).toBe(b.cartId);
+  const o1 = await mock.checkoutCart(a.cartId, 'k1');
+  const o2 = await mock.checkoutCart(a.cartId, 'k1');
+  expect(o1.orderId).toBe(o2.orderId);
+});
+
+test('provisioning mock chạy hết state machine tới ready + đăng ký node', async () => {
+  const mock = new MockOvhClient();
+  const p = prov.createProvisioning({ planId: 'rise-game-1', region: 'sgp', nodeName: 'ovh-sgp-1', mock: true });
+  expect(p.state).toBe('selected');
+  expect(p.agentToken.length).toBeGreaterThanOrEqual(32);
+  const done = await prov.runProvisioning(p.id, { client: mock });
+  expect(done.state).toBe('ready');
+  expect(done.orderId).not.toBeNull();
+  expect(done.ip).toBe('203.0.113.10');
+  expect(done.infraNodeId).not.toBe('');
+  const script = prov.buildBootstrapScript(done);
+  expect(script).toContain('MICA_AGENT_TOKEN=');
+  expect(script).toContain('mica-agent.service');
+});
+
+test('provisioning lỗi → failed, retry resume không tạo đơn trùng; chờ giao thì đứng yên', async () => {
+  const mock = new MockOvhClient();
+  mock.failNext.set('checkoutCart', new Error('OVH 500 giả lập'));
+  const p = prov.createProvisioning({ planId: 'rise-game-1', region: 'sgp', nodeName: 'ovh-sgp-2', mock: true });
+  const failed = await prov.runProvisioning(p.id, { client: mock });
+  expect(failed.state).toBe('failed');
+  expect(failed.failedFrom).toBe('cart_created');
+  expect(failed.error).toContain('500');
+  const retried = prov.retryProvisioning(p.id);
+  expect(retried.state).toBe('cart_created');
+  const done = await prov.runProvisioning(p.id, { client: mock });
+  expect(done.state).toBe('ready');
+  expect(mock.orders.size).toBe(1);
+
+  const slow = new MockOvhClient();
+  slow.delivered = false;
+  const p2 = prov.createProvisioning({ planId: 'rise-game-1', region: 'sgp', nodeName: 'ovh-sgp-3', mock: true });
+  const waiting = await prov.runProvisioning(p2.id, { client: slow });
+  expect(waiting.state).toBe('awaiting_delivery');
+  slow.delivered = true;
+  expect((await prov.runProvisioning(p2.id, { client: slow })).state).toBe('ready');
+});
+
+test('pricing config lưu/đọc qua shop_settings, normalize chặn giá trị xấu', () => {
+  const saved = prov.saveOvhPricingConfig({ marginPercent: 80, usdVndRate: 27_000 });
+  expect(saved.marginPercent).toBe(80);
+  expect(prov.getOvhPricingConfig().usdVndRate).toBe(27_000);
+  const bad = prov.saveOvhPricingConfig({ marginPercent: 99_999 });
+  expect(bad.marginPercent).toBe(80);
+});
