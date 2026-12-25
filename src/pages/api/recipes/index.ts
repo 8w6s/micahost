@@ -1,0 +1,70 @@
+import type { APIRoute } from 'astro';
+import { BASE_EGGS } from '../../../../server/egg-recipe';
+import {
+  importRecipe,
+  listGallery,
+  listGalleryTags,
+  listMyRecipes,
+  listRecipeProducts,
+  publishRecipe,
+} from '../../../../server/egg-recipes';
+import { recipeErrorResponse, recipeRateLimited, serializeRecipeView } from './_shared';
+
+export const prerender = false;
+
+/** Thư viện công khai (không cần đăng nhập) + công thức của tôi nếu đã đăng nhập. */
+export const GET: APIRoute = async ({ locals, url }) => {
+  const account = locals.account;
+  const mine = url.searchParams.get('mine') === '1';
+  if (mine && !account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  return Response.json({
+    recipes: (mine
+      ? listMyRecipes(account!.id)
+      : listGallery({
+          q: url.searchParams.get('q') ?? '',
+          tag: url.searchParams.get('tag') ?? '',
+          baseEggId: url.searchParams.get('base') ?? '',
+          sort: url.searchParams.get('sort') === 'newest' ? 'newest' : 'popular',
+        })).map(serializeRecipeView),
+    tags: listGalleryTags(),
+    base_eggs: BASE_EGGS,
+    products: listRecipeProducts(),
+  }, { headers: { 'Cache-Control': 'no-store' } });
+};
+
+/** Đăng công thức mới, hoặc nhập từ mã chia sẻ / JSON (body.import). */
+export const POST: APIRoute = async ({ locals, request }) => {
+  const account = locals.account;
+  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+  }
+  try {
+    if (body.import && typeof body.import === 'object') {
+      if (recipeRateLimited(account.id, 'import')) {
+        return Response.json({ error: 'Nhập công thức quá nhanh, chờ một lúc rồi thử lại.' }, { status: 429 });
+      }
+      const imp = body.import as Record<string, unknown>;
+      const view = importRecipe({
+        accountId: account.id,
+        shareCode: typeof imp.share_code === 'string' ? imp.share_code : undefined,
+        json: typeof imp.json === 'string' ? imp.json : undefined,
+      });
+      return Response.json({ id: view.recipe.id, recipe: serializeRecipeView(view) }, { status: 201 });
+    }
+    if (recipeRateLimited(account.id, 'publish')) {
+      return Response.json({ error: 'Đăng công thức quá nhanh, chờ một lúc rồi thử lại.' }, { status: 429 });
+    }
+    const view = publishRecipe({
+      ownerAccountId: account.id,
+      payload: body.payload ?? body,
+      visibility: body.visibility === 'private' ? 'private' : 'public',
+    });
+    return Response.json({ id: view.recipe.id, recipe: serializeRecipeView(view) }, { status: 201 });
+  } catch (error) {
+    return recipeErrorResponse(error);
+  }
+};

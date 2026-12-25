@@ -1,0 +1,769 @@
+---
+import Icon from './Icon.astro';
+import type { Account } from '../../server/accounts';
+import { ARTIFACT_TARGET_DIRS, BASE_EGGS, baseEggById } from '../../server/egg-recipe';
+import {
+  getRecipe,
+  listGallery,
+  listGalleryTags,
+  listMyInstalls,
+  listMyRecipes,
+  listRecipeProducts,
+} from '../../server/egg-recipes';
+
+interface Props {
+  mode: 'gallery' | 'detail' | 'mine';
+  account?: Account | null;
+  recipeId?: string;
+  version?: number;
+  query?: string;
+  tag?: string;
+  sort?: 'popular' | 'newest';
+}
+const { mode, account = null, recipeId = '', version, query = '', tag = '', sort = 'popular' } = Astro.props;
+
+const viewer = account ? { id: account.id, role: account.role } : null;
+const gallery = mode === 'gallery' ? listGallery({ q: query, tag, sort }) : [];
+const galleryTags = mode === 'gallery' ? listGalleryTags() : [];
+const detail = mode === 'detail' ? getRecipe(recipeId, viewer, version) : null;
+const mine = mode === 'mine' && account ? listMyRecipes(account.id) : [];
+const installs = mode === 'mine' && account ? listMyInstalls(account.id) : [];
+const products = mode === 'detail' ? listRecipeProducts() : [];
+const vnd = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
+const fmtDate = (ts: number) => new Date(ts).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+const kindLabel: Record<string, string> = { plugin: 'Plugin', mod: 'Mod', datapack: 'Datapack', resourcepack: 'Resource pack' };
+const kindIcon: Record<string, 'plugin' | 'mod' | 'modpack' | 'box'> = { plugin: 'plugin', mod: 'mod', datapack: 'modpack', resourcepack: 'box' };
+const visibilityLabel: Record<string, string> = { public: 'Công khai', private: 'Riêng tư', hidden: 'Đang ẩn (kiểm duyệt)' };
+const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '';
+---
+
+{mode === 'gallery' && (
+  <div class="er-stack">
+    <form class="er-search" method="get" action="/recipes/" role="search">
+      <label class="er-search-box">
+        <Icon name="search" />
+        <input name="q" value={query} placeholder="Tìm công thức, plugin, tác giả… vd: sinh tồn, LuckPerms" autocomplete="off" />
+      </label>
+      {tag && <input type="hidden" name="tag" value={tag} />}
+      <select name="sort" aria-label="Sắp xếp">
+        <option value="popular" selected={sort === 'popular'}>Nhiều lượt dùng nhất</option>
+        <option value="newest" selected={sort === 'newest'}>Mới nhất</option>
+      </select>
+      <button class="er-primary" type="submit">Tìm</button>
+    </form>
+    {galleryTags.length > 0 && (
+      <nav class="er-tags" aria-label="Thẻ công thức">
+        <a class:list={['er-chip', { 'is-active': !tag }]} href="/recipes/">Tất cả</a>
+        {galleryTags.map((item) => (
+          <a class:list={['er-chip', { 'is-active': tag === item.tag }]} href={`/recipes/?tag=${encodeURIComponent(item.tag)}`}>
+            #{item.tag} <span>{item.count}</span>
+          </a>
+        ))}
+      </nav>
+    )}
+    {gallery.length === 0 ? (
+      <section class="er-empty">
+        <span class="er-empty-icon"><Icon name="layers" /></span>
+        <h2>{query || tag ? 'Không tìm thấy công thức nào khớp' : 'Thư viện công thức đang trống'}</h2>
+        <p>{query || tag
+          ? 'Thử từ khoá ngắn hơn hoặc bỏ bộ lọc thẻ. Công thức mới được đăng mỗi ngày bởi cộng đồng.'
+          : 'Chưa ai đăng công thức công khai. Hãy là người đầu tiên chia sẻ bộ plugin + cấu hình server của bạn cho bạn bè dựng lại trong một chạm.'}</p>
+        <a class="er-primary" href={account ? '/customer/recipes/' : '/login/'}><Icon name="plus" /> Đăng công thức của bạn</a>
+      </section>
+    ) : (
+      <div class="er-grid">
+        {gallery.map((view) => {
+          const base = baseEggById(view.recipe.base_egg_id);
+          return (
+            <article class="er-card">
+              <div class="er-card-top">
+                <span class="er-egg-badge" style={`--egg:${base?.color ?? '#38bdf8'}`}><Icon name={base?.icon === 'bot' ? 'bot' : 'world'} /></span>
+                <div>
+                  <h3><a href={`/recipes/${view.recipe.id}/`}>{view.recipe.name}</a></h3>
+                  <p>{base?.name} · v{view.recipe.current_version} · bởi {view.recipe.author_name}</p>
+                </div>
+              </div>
+              <p class="er-card-desc">{view.recipe.description || 'Công thức egg lai do cộng đồng chia sẻ.'}</p>
+              <div class="er-card-meta">
+                <span><Icon name="plugin" /> {view.payload.artifacts.length} plugin/mod ghim phiên bản</span>
+                <span><Icon name="download" /> {view.recipe.install_count} lượt dùng</span>
+              </div>
+              {view.tags.length > 0 && (
+                <div class="er-card-tags">
+                  {view.tags.map((t) => <a href={`/recipes/?tag=${encodeURIComponent(t)}`}>#{t}</a>)}
+                </div>
+              )}
+              <a class="er-card-link" href={`/recipes/${view.recipe.id}/`}>Xem công thức <Icon name="arrow-right" /></a>
+            </article>
+          );
+        })}
+      </div>
+    )}
+    <p class="er-note"><Icon name="shield" /> Công thức chỉ gồm egg gốc trong danh sách Micahost + plugin/mod ghim đúng phiên bản kèm mã sha256 + cấu hình. Không script tự do: khi cài, node kiểm tra hash từng file trước khi đặt vào server.</p>
+  </div>
+)}
+
+{mode === 'detail' && !detail && (
+  <section class="er-empty">
+    <span class="er-empty-icon"><Icon name="search" /></span>
+    <h2>Không tìm thấy công thức</h2>
+    <p>Công thức có thể đã bị ẩn chờ kiểm duyệt, đặt riêng tư, hoặc đường dẫn chưa đúng.</p>
+    <a class="er-primary" href="/recipes/">Về thư viện công thức</a>
+  </section>
+)}
+
+{mode === 'detail' && detail && (
+  <div class="er-stack" data-er-detail data-recipe-id={detail.recipe.id} data-version={detail.version}>
+    <section class="er-panel">
+      <div class="er-detail-head">
+        <span class="er-egg-badge is-big" style={`--egg:${baseEggById(detail.recipe.base_egg_id)?.color ?? '#38bdf8'}`}>
+          <Icon name={detail.recipe.base_egg_id === 'bun-bot' ? 'bot' : 'world'} />
+        </span>
+        <div class="er-detail-title">
+          <h2>{detail.recipe.name}</h2>
+          <p>
+            {baseEggById(detail.recipe.base_egg_id)?.name}
+            {detail.payload.runtimeVersion && <> · phiên bản {detail.payload.runtimeVersion}</>}
+            {' '}· công thức v{detail.version}{detail.version !== detail.recipe.current_version && <> (mới nhất v{detail.recipe.current_version})</>}
+            {' '}· bởi {detail.recipe.author_name} · {fmtDate(detail.recipe.updated_at)}
+          </p>
+          {detail.payload.attribution && (
+            <p class="er-attribution"><Icon name="layers" /> Remix từ “{detail.payload.attribution.forkedFromName}” của {detail.payload.attribution.forkedFromAuthor}
+              {detail.payload.attribution.forkedFromVersion && <> (v{detail.payload.attribution.forkedFromVersion})</>}</p>
+          )}
+        </div>
+        <span class:list={['er-status', { 'is-ok': detail.recipe.visibility === 'public', 'is-warn': detail.recipe.visibility !== 'public' }]}>
+          {visibilityLabel[detail.recipe.visibility]}
+        </span>
+      </div>
+      {detail.recipe.description && <p class="er-detail-desc">{detail.recipe.description}</p>}
+      {detail.tags.length > 0 && (
+        <div class="er-card-tags">{detail.tags.map((t) => <a href={`/recipes/?tag=${encodeURIComponent(t)}`}>#{t}</a>)}</div>
+      )}
+      <div class="er-share">
+        <label>Mã chia sẻ v{detail.version} — gửi cho bạn bè nhập vào Micahost là dựng server giống hệt
+          <span class="er-share-row">
+            <input readonly value={detail.share_code} data-er-share-code />
+            <button class="er-secondary" type="button" data-er-copy><Icon name="copy" /> Sao chép mã</button>
+            <button class="er-secondary" type="button" data-er-copy-link data-link={shareUrl}><Icon name="copy" /> Sao chép link</button>
+            <a class="er-secondary" href={`/api/recipes/${detail.recipe.id}/?export=json&version=${detail.version}`}><Icon name="download" /> Tải JSON</a>
+          </span>
+        </label>
+        <small>Hash nội dung: <code>{detail.content_hash.slice(0, 16)}…</code> · {detail.recipe.install_count} lượt dùng</small>
+      </div>
+    </section>
+
+    <section class="er-panel">
+      <h3><Icon name="plugin" /> Plugin / mod ghim phiên bản ({detail.payload.artifacts.length})</h3>
+      {detail.payload.artifacts.length === 0 ? (
+        <p class="er-muted">Công thức này không kèm plugin/mod — chỉ egg gốc + cấu hình bên dưới.</p>
+      ) : (
+        <div class="er-table-wrap"><table class="er-table">
+          <thead><tr><th>Thành phần</th><th>Nguồn</th><th>File đích</th><th>sha256</th></tr></thead>
+          <tbody>
+            {detail.payload.artifacts.map((artifact) => (
+              <tr>
+                <td><Icon name={kindIcon[artifact.kind]} /> <strong>{artifact.name}</strong><small>{kindLabel[artifact.kind]}</small></td>
+                <td>{artifact.source.type === 'url'
+                  ? <span class="er-mono">{artifact.source.url}</span>
+                  : <>{artifact.source.type === 'modrinth' ? 'Modrinth' : 'Hangar'} · {artifact.source.projectId} @ {artifact.source.versionId}</>}</td>
+                <td class="er-mono">{ARTIFACT_TARGET_DIRS[artifact.kind]}/{artifact.fileName}</td>
+                <td class="er-mono" title={artifact.sha256}>{artifact.sha256.slice(0, 12)}…</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      )}
+      <p class="er-note"><Icon name="shield" /> Khi cài, node tải đúng phiên bản trên và đối chiếu sha256 — file lệch hash sẽ bị từ chối. Công thức không chứa script; chỉ install script của egg gốc Micahost được chạy.</p>
+    </section>
+
+    {(Object.keys(detail.payload.configOverrides).length > 0 || Object.keys(detail.payload.variables).length > 0) && (
+      <section class="er-panel">
+        <h3><Icon name="sliders" /> Cấu hình &amp; biến</h3>
+        {Object.entries(detail.payload.configOverrides).map(([path, values]) => (
+          <div class="er-config">
+            <code>{path}</code>
+            <dl>{Object.entries(values).map(([key, value]) => <div><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+          </div>
+        ))}
+        {Object.keys(detail.payload.variables).length > 0 && (
+          <div class="er-config">
+            <code>Biến egg gốc</code>
+            <dl>{Object.entries(detail.payload.variables).map(([key, value]) => <div><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+          </div>
+        )}
+      </section>
+    )}
+
+    <section class="er-panel er-use">
+      <h3><Icon name="rocket" /> Dùng công thức này</h3>
+      {!account ? (
+        <>
+          <p class="er-muted">Đăng nhập rồi chọn gói game — server sẽ dựng đúng egg gốc + plugin/mod + cấu hình ở trên, ghim công thức v{detail.version}.</p>
+          <a class="er-primary" href="/login/">Đăng nhập để dựng server</a>
+        </>
+      ) : products.length === 0 ? (
+        <p class="er-muted">Chưa có gói game nào mở bán để dựng server từ công thức. Khi admin bật gói game, nút dựng server sẽ hiện tại đây.</p>
+      ) : (
+        <form data-er-use>
+          <label>Gói game (trả tháng đầu bằng ví)
+            <select name="product_id" required>
+              {products.map((product) => (
+                <option value={product.id}>{product.name} · {product.cpu} · {product.ram} · {product.disk} — {vnd(product.monthly_price)}/tháng</option>
+              ))}
+            </select>
+          </label>
+          <p class="er-error" data-er-error role="alert" hidden></p>
+          <button class="er-primary" type="submit"><Icon name="rocket" /> Dựng server từ công thức v{detail.version}</button>
+          <small class="er-muted">Số dư ví hiện tại: {vnd(account.balance)}. Chưa có node trống thì server giữ trạng thái chờ cấp phát, công thức vẫn ghim đúng v{detail.version} kể cả khi tác giả ra bản mới.</small>
+        </form>
+      )}
+      {account && (
+        <div class="er-actions">
+          <button class="er-secondary" type="button" data-er-fork><Icon name="layers" /> Fork / remix công thức</button>
+          {!detail.is_owner && detail.recipe.visibility === 'public' && (
+            <button class="er-ghost-danger" type="button" data-er-report>Báo cáo công thức</button>
+          )}
+          {detail.is_owner && <a class="er-secondary" href="/customer/recipes/"><Icon name="edit" /> Quản lý trong “Công thức của tôi”</a>}
+        </div>
+      )}
+      <p class="er-error" data-er-action-error role="alert" hidden></p>
+    </section>
+
+    {detail.versions.length > 1 && (
+      <section class="er-panel">
+        <h3><Icon name="history" /> Lịch sử phiên bản</h3>
+        <ul class="er-versions">
+          {detail.versions.map((item) => (
+            <li>
+              <a href={`/recipes/${detail.recipe.id}/?version=${item.version}`}>v{item.version}</a>
+              <span>{item.changelog || '—'}</span>
+              <small>{fmtDate(item.created_at)} · hash {item.content_hash.slice(0, 8)}…</small>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+  </div>
+)}
+
+{mode === 'mine' && account && (
+  <div class="er-stack" data-er-mine>
+    <section class="er-panel">
+      <div class="er-panel-head">
+        <div>
+          <h2><Icon name="layers" /> <span data-er-form-title>Đăng công thức egg lai</span></h2>
+          <p>Ghép egg gốc + plugin/mod ghim đúng phiên bản (kèm sha256) + cấu hình thành công thức chia sẻ cho bạn bè. Không script tự do — đó là lý do công thức an toàn để cài một chạm.</p>
+        </div>
+      </div>
+      <form class="er-form" data-er-publish>
+        <input type="hidden" name="editing_id" value="" />
+        <label>Tên công thức
+          <input name="name" required minlength="3" maxlength="80" placeholder="Vd: SMP sinh tồn cho nhóm bạn" autocomplete="off" />
+        </label>
+        <label>Egg gốc
+          <select name="baseEggId" required>
+            {BASE_EGGS.map((egg) => <option value={egg.id}>{egg.name} — {egg.description}</option>)}
+          </select>
+        </label>
+        <label class="er-span">Mô tả
+          <textarea name="description" rows="2" maxlength="1000" placeholder="Server này có gì hay? Chơi kiểu gì, bao nhiêu người thì mượt…"></textarea>
+        </label>
+        <label>Phiên bản runtime (tuỳ chọn)
+          <input name="runtimeVersion" maxlength="20" placeholder="Vd: 26.3" autocomplete="off" />
+        </label>
+        <label>Thẻ (cách nhau bằng dấu phẩy, tối đa 8)
+          <input name="tags" placeholder="smp, sinh-ton, plugin" autocomplete="off" />
+        </label>
+        <fieldset class="er-span er-artifacts">
+          <legend>Plugin / mod / datapack ghim phiên bản</legend>
+          <div data-er-artifact-rows></div>
+          <button class="er-secondary" type="button" data-er-add-artifact><Icon name="plus" /> Thêm thành phần</button>
+          <small class="er-muted">Lấy sha256 từ trang Modrinth/Hangar của đúng file phiên bản đó (mục Files). Nguồn URL phải là HTTPS công khai. Khi cài, node đối chiếu hash trước khi đặt file.</small>
+        </fieldset>
+        <label class="er-span">Ghi đè cấu hình (JSON, tuỳ chọn)
+          <textarea name="configOverrides" rows="3" spellcheck="false" placeholder={'{"server.properties": {"motd": "Server nhóm mình", "max-players": "20"}}'}></textarea>
+        </label>
+        <label class="er-span">Biến egg gốc (mỗi dòng KEY=value, tuỳ chọn)
+          <textarea name="variables" rows="2" spellcheck="false" placeholder="MINECRAFT_VERSION=26.3"></textarea>
+        </label>
+        <label>Hiển thị
+          <select name="visibility">
+            <option value="public">Công khai trong thư viện</option>
+            <option value="private">Riêng tư (chỉ mình xem)</option>
+          </select>
+        </label>
+        <label data-er-changelog-wrap hidden>Ghi chú phiên bản mới
+          <input name="changelog" maxlength="200" placeholder="Vd: Cập nhật LuckPerms, thêm Dynmap" autocomplete="off" />
+        </label>
+        <p class="er-error er-span" data-er-error role="alert" hidden></p>
+        <div class="er-span er-form-actions">
+          <button class="er-primary" type="submit" data-er-submit><Icon name="plus" /> Đăng công thức</button>
+          <button class="er-secondary" type="button" data-er-cancel-edit hidden>Huỷ sửa</button>
+        </div>
+      </form>
+      <form class="er-import" data-er-import>
+        <label>Có mã chia sẻ của bạn bè?
+          <textarea name="share_code" rows="2" placeholder="Dán mã MICA1.… vào đây để nhập thành công thức riêng tư của bạn" spellcheck="false"></textarea>
+        </label>
+        <p class="er-error" data-er-import-error role="alert" hidden></p>
+        <button class="er-secondary" type="submit"><Icon name="download" /> Nhập mã chia sẻ</button>
+      </form>
+    </section>
+
+    <section class="er-panel">
+      <div class="er-panel-head">
+        <div>
+          <h2>Công thức của tôi <span class="er-count">{mine.length}</span></h2>
+          <p>Sửa công thức sẽ ra phiên bản mới — server đã dựng từ bản cũ vẫn ghim đúng bản cũ.</p>
+        </div>
+        <a class="er-secondary" href="/recipes/">Xem thư viện công khai</a>
+      </div>
+      {mine.length === 0 ? (
+        <div class="er-empty is-inline">
+          <span class="er-empty-icon"><Icon name="layers" /></span>
+          <h3>Chưa có công thức nào</h3>
+          <p>Đăng công thức đầu tiên ở trên, hoặc nhập mã chia sẻ của bạn bè để remix lại theo ý mình.</p>
+        </div>
+      ) : (
+        <ul class="er-mine-list">
+          {mine.map((view) => (
+            <li>
+              <div class="er-mine-main">
+                <strong><a href={`/recipes/${view.recipe.id}/`}>{view.recipe.name}</a></strong>
+                <small>
+                  {baseEggById(view.recipe.base_egg_id)?.name} · v{view.recipe.current_version} · {view.payload.artifacts.length} thành phần · {view.recipe.install_count} lượt dùng
+                  {view.payload.attribution && <> · remix từ “{view.payload.attribution.forkedFromName}” của {view.payload.attribution.forkedFromAuthor}</>}
+                </small>
+              </div>
+              <span class:list={['er-status', { 'is-ok': view.recipe.visibility === 'public', 'is-warn': view.recipe.visibility !== 'public' }]}>
+                {visibilityLabel[view.recipe.visibility]}
+              </span>
+              <div class="er-mine-actions">
+                <button class="er-secondary" type="button" data-er-edit data-payload={JSON.stringify(view.payload)} data-recipe-id={view.recipe.id} data-visibility={view.recipe.visibility}><Icon name="edit" /> Ra phiên bản mới</button>
+                <button class="er-secondary" type="button" data-er-copy-code data-code={view.share_code}><Icon name="copy" /> Mã chia sẻ</button>
+                {view.recipe.visibility !== 'hidden' && (
+                  <button class="er-ghost-danger" type="button" data-er-hide data-recipe-id={view.recipe.id}>
+                    {view.recipe.visibility === 'public' ? 'Ẩn khỏi thư viện' : 'Đăng công khai'}
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {installs.length > 0 && (
+        <>
+          <h3 class="er-subhead">Server đã dựng từ công thức</h3>
+          <ul class="er-mine-list">
+            {installs.map((install) => (
+              <li>
+                <div class="er-mine-main">
+                  <strong>{install.recipe_name} v{install.version}</strong>
+                  <small>{fmtDate(install.created_at)} · trạng thái {install.status === 'pending' ? 'chờ cấp phát' : install.status}</small>
+                </div>
+                {install.service_id && <a class="er-secondary" href={`/panel/game-servers/${install.service_id}/`}>Mở panel</a>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  </div>
+)}
+
+<template data-er-artifact-template>
+  <div class="er-artifact-row">
+    <label>Loại
+      <select data-field="kind">
+        <option value="plugin">Plugin</option>
+        <option value="mod">Mod</option>
+        <option value="datapack">Datapack</option>
+        <option value="resourcepack">Resource pack</option>
+      </select>
+    </label>
+    <label>Tên
+      <input data-field="name" placeholder="LuckPerms" autocomplete="off" />
+    </label>
+    <label>Nguồn
+      <select data-field="sourceType">
+        <option value="modrinth">Modrinth</option>
+        <option value="hangar">Hangar</option>
+        <option value="url">URL HTTPS</option>
+      </select>
+    </label>
+    <label>Project ID / slug
+      <input data-field="projectId" placeholder="luckperms" autocomplete="off" />
+    </label>
+    <label>Phiên bản ghim
+      <input data-field="versionId" placeholder="5.4.141" autocomplete="off" />
+    </label>
+    <label>URL (nếu nguồn URL)
+      <input data-field="url" placeholder="https://…" autocomplete="off" />
+    </label>
+    <label>Tên file
+      <input data-field="fileName" placeholder="LuckPerms-Bukkit.jar" autocomplete="off" />
+    </label>
+    <label class="er-span">sha256 của file (64 ký tự hex)
+      <input data-field="sha256" placeholder="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" autocomplete="off" spellcheck="false" />
+    </label>
+    <button class="er-ghost-danger" type="button" data-er-remove-artifact>Xoá thành phần</button>
+  </div>
+</template>
+
+<style>
+  .er-stack { display: grid; gap: 20px; min-width: 0; }
+  .er-stack > * { min-width: 0; }
+  .er-panel { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 20px; min-width: 0; overflow-wrap: break-word; }
+  .er-panel select { max-width: 100%; }
+  .er-panel h2, .er-panel h3 { margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .er-panel-head { display: flex; align-items: start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .er-panel-head h2 { margin: 0; }
+  .er-panel-head p { margin: 4px 0 0; color: var(--dim); font-size: 13px; max-width: 640px; }
+  .er-subhead { margin-top: 22px; }
+  .er-primary, .er-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 9px 14px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 800; white-space: nowrap; border: 1px solid transparent; cursor: pointer; text-decoration: none; }
+  .er-primary { background: var(--brand); color: #09090b; }
+  .er-primary:hover { background: var(--brand-hover); }
+  .er-secondary { background: var(--surface-raised); color: var(--ink); border-color: var(--border); }
+  .er-secondary:hover { border-color: var(--brand-muted); background: #1c1c22; }
+  .er-ghost-danger { background: transparent; border: 1px solid var(--border); border-radius: 8px; color: #f3a8a8; padding: 8px 12px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+  .er-ghost-danger:hover { border-color: #6b3434; background: #2a1717; }
+  .er-status, .er-count { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 4px 10px; border-radius: 100px; background: #242933; color: #c4cedc; font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+  .er-status.is-ok { background: rgba(76,156,120,.18); color: #8ee0b2; }
+  .er-status.is-warn { background: rgba(220,173,87,.18); color: #ecc676; }
+  .er-muted { color: var(--dim); font-size: 13px; }
+  .er-note { display: flex; gap: 8px; align-items: start; color: var(--dim); font-size: 12.5px; margin: 14px 0 0; }
+  .er-error { color: #f3a8a8; font-size: 13px; margin: 0; }
+  .er-mono { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+
+  .er-search { display: flex; gap: 10px; flex-wrap: wrap; }
+  .er-search-box { flex: 1 1 280px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); }
+  .er-search-box:hover { border-color: var(--brand-muted); }
+  .er-search-box input { flex: 1; min-width: 0; min-height: 42px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; outline: none; }
+  .er-tags { display: flex; flex-wrap: wrap; gap: 8px; }
+  .er-chip { padding: 6px 12px; border: 1px solid var(--border); border-radius: 100px; color: var(--muted); font-size: 12.5px; font-weight: 700; text-decoration: none; }
+  .er-chip span { color: var(--dim); }
+  .er-chip:hover { border-color: var(--brand-muted); color: var(--ink); }
+  .er-chip.is-active { background: var(--brand); color: #09090b; border-color: var(--brand); }
+  .er-chip.is-active span { color: #52525b; }
+
+  .er-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .er-card { display: grid; gap: 12px; align-content: start; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 18px; transition: border-color .15s ease, transform .15s ease; }
+  .er-card:hover { border-color: rgba(255,255,255,.22); transform: translateY(-2px); }
+  .er-card-top { display: flex; gap: 12px; align-items: center; }
+  .er-card-top h3 { margin: 0; font-size: 16px; }
+  .er-card-top h3 a { color: var(--ink); text-decoration: none; }
+  .er-card-top h3 a:hover { text-decoration: underline; }
+  .er-card-top p { margin: 2px 0 0; color: var(--dim); font-size: 12.5px; }
+  .er-egg-badge { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; flex: none; border-radius: 12px; color: var(--egg, #38bdf8); background: color-mix(in srgb, var(--egg, #38bdf8) 14%, transparent); border: 1px solid color-mix(in srgb, var(--egg, #38bdf8) 35%, transparent); }
+  .er-egg-badge.is-big { width: 56px; height: 56px; border-radius: 16px; }
+  .er-card-desc { margin: 0; color: var(--muted); font-size: 13.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .er-card-meta { display: flex; flex-wrap: wrap; gap: 14px; color: var(--dim); font-size: 12.5px; }
+  .er-card-meta span { display: inline-flex; gap: 6px; align-items: center; }
+  .er-card-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .er-card-tags a { color: var(--muted); font-size: 12px; font-weight: 700; text-decoration: none; }
+  .er-card-tags a:hover { color: var(--ink); text-decoration: underline; }
+  .er-card-link { display: inline-flex; gap: 6px; align-items: center; color: var(--ink); font-size: 13px; font-weight: 800; text-decoration: none; }
+  .er-card-link:hover { text-decoration: underline; }
+
+  .er-empty { display: grid; justify-items: center; gap: 10px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; background: var(--surface); padding: 44px 24px; }
+  .er-empty.is-inline { padding: 28px 20px; margin-top: 16px; }
+  .er-empty h2, .er-empty h3 { margin: 0; }
+  .er-empty p { margin: 0; color: var(--dim); font-size: 13.5px; max-width: 520px; }
+  .er-empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 16px; background: var(--surface-raised); border: 1px solid var(--border); color: var(--muted); }
+
+  .er-detail-head { display: flex; gap: 16px; align-items: start; flex-wrap: wrap; }
+  .er-detail-title { flex: 1 1 260px; }
+  .er-detail-title h2 { margin: 0; font-size: 22px; }
+  .er-detail-title p { margin: 4px 0 0; color: var(--dim); font-size: 13px; }
+  .er-attribution { color: var(--muted) !important; display: flex; gap: 6px; align-items: center; }
+  .er-detail-desc { color: var(--muted); margin: 14px 0; }
+  .er-share { margin-top: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); display: grid; gap: 8px; }
+  .er-share label { display: grid; gap: 8px; font-size: 13px; font-weight: 700; }
+  .er-share small { color: var(--dim); }
+  .er-share-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .er-share-row input { flex: 1 1 220px; min-width: 0; }
+  .er-table-wrap { overflow-x: auto; }
+  .er-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .er-table th { text-align: left; color: var(--dim); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .er-table td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .er-table tr:hover td { background: rgba(255,255,255,.02); }
+  .er-table td small { display: block; color: var(--dim); }
+  .er-config { margin-top: 12px; }
+  .er-config code { font-size: 12.5px; color: var(--muted); }
+  .er-config dl { display: grid; gap: 6px; margin: 8px 0 0; }
+  .er-config dl div { display: flex; gap: 12px; font-size: 13px; }
+  .er-config dt { color: var(--dim); min-width: 160px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .er-config dd { margin: 0; font-weight: 700; word-break: break-word; }
+  .er-use form { display: grid; gap: 12px; justify-items: start; min-width: 0; }
+  .er-use label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; width: 100%; max-width: 560px; min-width: 0; }
+  .er-use select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+  .er-use small { overflow-wrap: break-word; min-width: 0; }
+  .er-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .er-versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .er-versions li { display: flex; gap: 12px; flex-wrap: wrap; align-items: baseline; font-size: 13px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); }
+  .er-versions a { color: var(--ink); font-weight: 800; }
+  .er-versions small { color: var(--dim); margin-left: auto; }
+
+  .er-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+  .er-form label, .er-import label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
+  .er-span { grid-column: 1 / -1; }
+  .er-form input, .er-form textarea, .er-import textarea, .er-share-row input, .er-artifact-row input {
+    min-height: 42px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 14px; width: 100%;
+  }
+  .er-form textarea, .er-import textarea { min-height: 0; resize: vertical; }
+  .er-form input:hover, .er-form textarea:hover, .er-import textarea:hover, .er-artifact-row input:hover { border-color: var(--brand-muted); }
+  .er-form input:focus, .er-form textarea:focus, .er-import textarea:focus, .er-artifact-row input:focus { outline: none; border-color: #5b7eff; box-shadow: 0 0 0 3px rgb(85 122 255 / 18%); }
+  .er-artifacts { border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: grid; gap: 12px; margin: 0; }
+  .er-artifacts legend { font-size: 13px; font-weight: 800; padding: 0 6px; }
+  .er-artifact-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); margin-bottom: 12px; }
+  .er-artifact-row label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 700; }
+  .er-form-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .er-import { display: grid; gap: 10px; justify-items: start; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .er-import label { width: 100%; }
+  .er-mine-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 10px; }
+  .er-mine-list li { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+  .er-mine-list li:hover { border-color: rgba(255,255,255,.18); }
+  .er-mine-main { flex: 1 1 240px; display: grid; gap: 2px; }
+  .er-mine-main a { color: var(--ink); text-decoration: none; }
+  .er-mine-main a:hover { text-decoration: underline; }
+  .er-mine-main small { color: var(--dim); font-size: 12.5px; }
+  .er-mine-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  @media (max-width: 720px) {
+    .er-form, .er-artifact-row { grid-template-columns: 1fr; }
+    .er-search { flex-direction: column; }
+    .er-search > * { width: 100%; }
+    .er-search-box { flex: none; }
+    .er-share-row > * { flex: 1 1 100%; }
+    .er-actions > *, .er-form-actions > * { flex: 1 1 100%; }
+    .er-config dt { min-width: 110px; }
+    .er-panel { padding: 16px; }
+  }
+</style>
+
+<script>
+  const showError = (root: Element | null, selector: string, message: string) => {
+    const el = root?.querySelector<HTMLElement>(selector);
+    if (el) { el.textContent = message; el.hidden = !message; }
+  };
+  async function sendJson(url: string, method: string, body?: Record<string, unknown>): Promise<Record<string, any>> {
+    const res = await fetch(url, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (!res.ok) throw new Error(String(data.error || 'Có lỗi xảy ra, thử lại sau.'));
+    return data;
+  }
+  const errText = (error: unknown) => (error instanceof Error ? error.message : 'Có lỗi xảy ra, thử lại sau.');
+  const copyText = async (text: string, button: HTMLElement) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      const old = button.textContent;
+      button.textContent = 'Đã sao chép ✓';
+      setTimeout(() => { button.textContent = old; }, 1600);
+    } catch { /* clipboard bị chặn: người dùng tự bôi đen sao chép */ }
+  };
+
+  // ---- Trang chi tiết ----
+  const detailRoot = document.querySelector<HTMLElement>('[data-er-detail]');
+  if (detailRoot) {
+    const recipeId = detailRoot.dataset.recipeId!;
+    const version = Number(detailRoot.dataset.version || 0) || undefined;
+    detailRoot.querySelector('[data-er-copy]')?.addEventListener('click', (event) => {
+      const code = detailRoot.querySelector<HTMLInputElement>('[data-er-share-code]')?.value ?? '';
+      void copyText(code, event.currentTarget as HTMLElement);
+    });
+    detailRoot.querySelector('[data-er-copy-link]')?.addEventListener('click', (event) => {
+      const button = event.currentTarget as HTMLElement;
+      void copyText(button.dataset.link ?? location.href, button);
+    });
+    detailRoot.querySelector('[data-er-fork]')?.addEventListener('click', async () => {
+      showError(detailRoot, '[data-er-action-error]', '');
+      try {
+        await sendJson(`/api/recipes/${recipeId}/fork/`, 'POST', { version });
+        location.href = '/customer/recipes/';
+      } catch (error) { showError(detailRoot, '[data-er-action-error]', errText(error)); }
+    });
+    detailRoot.querySelector('[data-er-report]')?.addEventListener('click', async () => {
+      const reason = prompt('Lý do báo cáo công thức này (vd: plugin độc, nội dung không phù hợp):') ?? '';
+      if (!reason.trim()) return;
+      showError(detailRoot, '[data-er-action-error]', '');
+      try {
+        const result = await sendJson(`/api/recipes/${recipeId}/report/`, 'POST', { reason });
+        alert(result.hidden
+          ? 'Cảm ơn bạn. Công thức đã đủ báo cáo và tạm ẩn chờ kiểm duyệt.'
+          : 'Cảm ơn bạn, báo cáo đã được ghi nhận để kiểm duyệt.');
+        location.href = '/recipes/';
+      } catch (error) { showError(detailRoot, '[data-er-action-error]', errText(error)); }
+    });
+    const useForm = detailRoot.querySelector<HTMLFormElement>('[data-er-use]');
+    useForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      showError(useForm, '[data-er-error]', '');
+      const productId = String(new FormData(useForm).get('product_id') ?? '');
+      try {
+        const result = await sendJson(`/api/recipes/${recipeId}/use/`, 'POST', { product_id: productId, version });
+        location.href = result.service_id ? `/panel/game-servers/${result.service_id}/` : '/customer/services/';
+      } catch (error) { showError(useForm, '[data-er-error]', errText(error)); }
+    });
+  }
+
+  // ---- Trang của tôi: đăng / sửa / nhập mã ----
+  const mineRoot = document.querySelector<HTMLElement>('[data-er-mine]');
+  if (mineRoot) {
+    const form = mineRoot.querySelector<HTMLFormElement>('[data-er-publish]')!;
+    const rowsBox = form.querySelector<HTMLElement>('[data-er-artifact-rows]')!;
+    const template = document.querySelector<HTMLTemplateElement>('[data-er-artifact-template]')!;
+
+    const addArtifactRow = (artifact?: Record<string, any>) => {
+      const node = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+      if (artifact) {
+        const set = (field: string, value: string) => {
+          const input = node.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-field="${field}"]`);
+          if (input) input.value = value ?? '';
+        };
+        set('kind', artifact.kind);
+        set('name', artifact.name);
+        set('sourceType', artifact.source?.type);
+        set('projectId', artifact.source?.projectId);
+        set('versionId', artifact.source?.versionId);
+        set('url', artifact.source?.url);
+        set('fileName', artifact.fileName);
+        set('sha256', artifact.sha256);
+      }
+      node.querySelector('[data-er-remove-artifact]')?.addEventListener('click', () => node.remove());
+      rowsBox.appendChild(node);
+    };
+    form.querySelector('[data-er-add-artifact]')?.addEventListener('click', () => addArtifactRow());
+
+    const collectPayload = () => {
+      const data = new FormData(form);
+      const artifacts = [...rowsBox.querySelectorAll('.er-artifact-row')].map((row) => {
+        const get = (field: string) =>
+          row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-field="${field}"]`)?.value.trim() ?? '';
+        const sourceType = get('sourceType');
+        return {
+          kind: get('kind'),
+          name: get('name'),
+          source: sourceType === 'url'
+            ? { type: 'url', url: get('url') }
+            : { type: sourceType, projectId: get('projectId'), versionId: get('versionId') },
+          fileName: get('fileName'),
+          sha256: get('sha256'),
+        };
+      }).filter((artifact) => artifact.name || artifact.fileName || artifact.sha256);
+      let configOverrides: Record<string, unknown> = {};
+      const configText = String(data.get('configOverrides') ?? '').trim();
+      if (configText) {
+        try { configOverrides = JSON.parse(configText) as Record<string, unknown>; }
+        catch { throw new Error('Ghi đè cấu hình chưa đúng JSON. Vd: {"server.properties": {"max-players": "20"}}'); }
+      }
+      const variables: Record<string, string> = {};
+      for (const line of String(data.get('variables') ?? '').split('\n')) {
+        const match = line.trim().match(/^([A-Z][A-Z0-9_]*)=(.*)$/);
+        if (match) variables[match[1]] = match[2].trim();
+      }
+      return {
+        schema: 'mica-recipe/1',
+        name: String(data.get('name') ?? ''),
+        description: String(data.get('description') ?? ''),
+        baseEggId: String(data.get('baseEggId') ?? ''),
+        runtimeVersion: String(data.get('runtimeVersion') ?? ''),
+        tags: String(data.get('tags') ?? '').split(',').map((t) => t.trim()).filter(Boolean),
+        artifacts,
+        configOverrides,
+        variables,
+      };
+    };
+
+    const setEditing = (recipeId: string, payload?: Record<string, any>, visibility?: string) => {
+      (form.elements.namedItem('editing_id') as HTMLInputElement).value = recipeId;
+      mineRoot.querySelector('[data-er-form-title]')!.textContent =
+        recipeId ? 'Ra phiên bản mới cho công thức' : 'Đăng công thức egg lai';
+      (form.querySelector('[data-er-submit]') as HTMLElement).textContent =
+        recipeId ? 'Đăng phiên bản mới' : 'Đăng công thức';
+      (form.querySelector('[data-er-cancel-edit]') as HTMLElement).hidden = !recipeId;
+      (form.querySelector('[data-er-changelog-wrap]') as HTMLElement).hidden = !recipeId;
+      rowsBox.innerHTML = '';
+      if (payload) {
+        const set = (name: string, value: string) => {
+          const input = form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
+          if (input) input.value = value ?? '';
+        };
+        set('name', payload.name);
+        set('description', payload.description);
+        set('baseEggId', payload.baseEggId);
+        set('runtimeVersion', payload.runtimeVersion);
+        set('tags', (payload.tags ?? []).join(', '));
+        set('configOverrides', Object.keys(payload.configOverrides ?? {}).length
+          ? JSON.stringify(payload.configOverrides, null, 2) : '');
+        set('variables', Object.entries(payload.variables ?? {}).map(([k, v]) => `${k}=${v}`).join('\n'));
+        set('visibility', visibility === 'private' ? 'private' : 'public');
+        for (const artifact of payload.artifacts ?? []) addArtifactRow(artifact);
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    };
+    form.querySelector('[data-er-cancel-edit]')?.addEventListener('click', () => { form.reset(); setEditing(''); });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      showError(form, '[data-er-error]', '');
+      try {
+        const payload = collectPayload();
+        const data = new FormData(form);
+        const editingId = String(data.get('editing_id') ?? '');
+        if (editingId) {
+          await sendJson(`/api/recipes/${editingId}/`, 'PATCH', {
+            payload,
+            changelog: String(data.get('changelog') ?? ''),
+            visibility: String(data.get('visibility') ?? 'public'),
+          });
+        } else {
+          await sendJson('/api/recipes/', 'POST', {
+            payload,
+            visibility: String(data.get('visibility') ?? 'public'),
+          });
+        }
+        location.reload();
+      } catch (error) { showError(form, '[data-er-error]', errText(error)); }
+    });
+
+    const importForm = mineRoot.querySelector<HTMLFormElement>('[data-er-import]')!;
+    importForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      showError(importForm, '[data-er-import-error]', '');
+      const code = String(new FormData(importForm).get('share_code') ?? '').trim();
+      if (!code) { showError(importForm, '[data-er-import-error]', 'Dán mã chia sẻ MICA1.… vào trước đã.'); return; }
+      try {
+        await sendJson('/api/recipes/', 'POST', { import: { share_code: code } });
+        location.reload();
+      } catch (error) { showError(importForm, '[data-er-import-error]', errText(error)); }
+    });
+
+    mineRoot.querySelectorAll<HTMLElement>('[data-er-edit]').forEach((button) => {
+      button.addEventListener('click', () => {
+        try {
+          setEditing(button.dataset.recipeId!, JSON.parse(button.dataset.payload ?? '{}'), button.dataset.visibility);
+        } catch { /* payload hỏng: bỏ qua */ }
+      });
+    });
+    mineRoot.querySelectorAll<HTMLElement>('[data-er-copy-code]').forEach((button) => {
+      button.addEventListener('click', () => void copyText(button.dataset.code ?? '', button));
+    });
+    mineRoot.querySelectorAll<HTMLElement>('[data-er-hide]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const makePublic = button.textContent?.includes('công khai');
+        try {
+          await sendJson(`/api/recipes/${button.dataset.recipeId}/`, 'PATCH', {
+            visibility: makePublic ? 'public' : 'private',
+          });
+          location.reload();
+        } catch (error) { alert(errText(error)); }
+      });
+    });
+  }
+</script>
