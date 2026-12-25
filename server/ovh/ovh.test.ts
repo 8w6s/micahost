@@ -132,7 +132,7 @@ test('provisioning mock chạy hết state machine tới ready + đăng ký node
 
 test('provisioning lỗi → failed, retry resume không tạo đơn trùng; chờ giao thì đứng yên', async () => {
   const mock = new MockOvhClient();
-  mock.failNext.set('checkoutCart', new Error('OVH 500 giả lập'));
+  mock.failNext.set('checkoutCart', new OvhApiError(500, 'server_error', 'OVH 500 giả lập'));
   const p = prov.createProvisioning({ planId: 'rise-game-1', region: 'sgp', nodeName: 'ovh-sgp-2', mock: true });
   const failed = await prov.runProvisioning(p.id, { client: mock });
   expect(failed.state).toBe('failed');
@@ -159,4 +159,65 @@ test('pricing config lưu/đọc qua shop_settings, normalize chặn giá trị 
   expect(prov.getOvhPricingConfig().usdVndRate).toBe(27_000);
   const bad = prov.saveOvhPricingConfig({ marginPercent: 99_999 });
   expect(bad.marginPercent).toBe(80);
+});
+
+
+test('H8: concurrent advance single-flights; ambiguous checkout never re-checks-out', async () => {
+  const mock = new MockOvhClient();
+  const p = prov.createProvisioning({ planId: 'rise-game-1', region: 'sgp', nodeName: 'ovh-sgp-4', mock: true });
+  const [a, b] = await Promise.all([
+    prov.advanceProvisioning(p.id, { client: mock }),
+    prov.advanceProvisioning(p.id, { client: mock }),
+  ]);
+  expect([a.state, b.state].sort()).toEqual(['cart_created', 'selected']);
+  expect(mock.carts.size).toBe(1);
+
+  // Ambiguous checkout: order created at OVH but response lost (network).
+  const mock2 = new MockOvhClient();
+  const p2 = prov.createProvisioning({ planId: 'rise-game-1', region: 'sgp', nodeName: 'ovh-sgp-5', mock: true });
+  await prov.advanceProvisioning(p2.id, { client: mock2 }); // cart
+  const realCheckout = mock2.checkoutCart.bind(mock2);
+  let first = true;
+  mock2.checkoutCart = async (cartId: string, key: string) => {
+    const order = await realCheckout(cartId, key);
+    if (first) { first = false; throw new OvhApiError(0, 'network', 'lost response'); }
+    return order;
+  };
+  const failed = await prov.advanceProvisioning(p2.id, { client: mock2 });
+  expect(failed.state).toBe('failed');
+  prov.retryProvisioning(p2.id);
+  const done = await prov.runProvisioning(p2.id, { client: mock2 });
+  expect(done.state).toBe('ready');
+  expect(mock2.orders.size).toBe(1); // reconciled, not duplicated
+});
+
+test('H9: HTTP getOrder resolves serviceName from order details; install task polled not re-issued', async () => {
+  const client = new HttpOvhClient(
+    { endpoint: 'https://eu.api.ovh.com/1.0', appKey: 'ak', appSecret: 'as', consumerKey: 'ck', subsidiary: 'SG', allowOrder: false },
+    async (url) => {
+      if (String(url).endsWith('/details')) {
+        return Response.json([{ domain: 'ns123.ip-203-0-113.example', orderDetailType: 'installation' }]);
+      }
+      return Response.json({ orderId: 42, status: 'delivered' });
+    },
+  );
+  expect((await client.getOrder(42)).serviceName).toBe('ns123.ip-203-0-113.example');
+
+  const mock = new MockOvhClient();
+  let installCalls = 0;
+  let taskStatus = 'doing';
+  mock.installOs = async () => { installCalls++; return { id: 77, status: 'doing', function: 'installOs' }; };
+  mock.getTask = async (_s: string, taskId: number) => ({ id: taskId, status: taskStatus, function: 'installOs' });
+  const p = prov.createProvisioning({ planId: 'rise-game-1', region: 'sgp', nodeName: 'ovh-sgp-6', mock: true });
+  // Advance to installing_os.
+  for (let i = 0; i < 4; i++) await prov.advanceProvisioning(p.id, { client: mock });
+  expect(prov.getProvisioning(p.id)!.state).toBe('installing_os');
+  await prov.advanceProvisioning(p.id, { client: mock });
+  await prov.advanceProvisioning(p.id, { client: mock });
+  expect(installCalls).toBe(1);
+  expect(prov.getProvisioning(p.id)!.installTaskId).toBe(77);
+  taskStatus = 'done';
+  const done = await prov.runProvisioning(p.id, { client: mock });
+  expect(done.state).toBe('ready');
+  expect(installCalls).toBe(1);
 });

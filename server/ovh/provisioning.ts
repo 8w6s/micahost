@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { database } from '../accounts';
 import { saveInfraNode } from '../shop';
 import { findOvhPlan, type OvhRegion } from './catalog';
-import type { OvhClient } from './client';
+import { OvhApiError, type OvhClient } from './client';
 import { normalizeOvhPricing, type OvhPricingConfig } from './pricing';
 
 export type ProvisionState =
@@ -33,6 +33,8 @@ export interface OvhProvisioning {
   /** Token agent chỉ hiện một lần qua bootstrap script; DB lưu để resume. */
   agentToken: string;
   mock: boolean;
+  installTaskId: number | null;
+  checkoutAttemptedAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -58,6 +60,17 @@ function ensureTable(): void {
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`);
+  const columns = new Set(
+    database().query<{ name: string }, []>('PRAGMA table_info(ovh_provisioning)').all().map((r) => r.name),
+  );
+  const addColumn = (name: string, ddl: string) => {
+    if (!columns.has(name)) database().run(`ALTER TABLE ovh_provisioning ADD COLUMN ${ddl}`);
+  };
+  addColumn('claim_token', "claim_token TEXT NOT NULL DEFAULT ''");
+  addColumn('claim_expires_at', 'claim_expires_at INTEGER NOT NULL DEFAULT 0');
+  addColumn('install_task_id', 'install_task_id INTEGER');
+  addColumn('checkout_attempted_at', 'checkout_attempted_at INTEGER');
+  addColumn('known_servers', "known_servers TEXT NOT NULL DEFAULT '[]'");
 }
 
 interface Row {
@@ -65,6 +78,8 @@ interface Row {
   failed_from: string | null; error: string; attempts: number; idempotency_key: string;
   cart_id: string; order_id: number | null; service_name: string; ip: string;
   infra_node_id: string; agent_token: string; mock: number; created_at: number; updated_at: number;
+  claim_token?: string; claim_expires_at?: number; install_task_id?: number | null;
+  checkout_attempted_at?: number | null; known_servers?: string;
 }
 
 const toProvisioning = (r: Row): OvhProvisioning => ({
@@ -73,6 +88,8 @@ const toProvisioning = (r: Row): OvhProvisioning => ({
   error: r.error, attempts: r.attempts, idempotencyKey: r.idempotency_key,
   cartId: r.cart_id, orderId: r.order_id, serviceName: r.service_name, ip: r.ip,
   infraNodeId: r.infra_node_id, agentToken: r.agent_token, mock: r.mock === 1,
+  installTaskId: r.install_task_id ?? null,
+  checkoutAttemptedAt: r.checkout_attempted_at ?? null,
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
@@ -174,7 +191,34 @@ export interface AdvanceDeps {
  * resume sau lỗi không tạo đơn trùng. Lỗi → state=failed + failedFrom,
  * retryProvisioning() đưa về đúng bước lỗi.
  */
+const inFlight = new Set<string>();
+
 export async function advanceProvisioning(id: string, deps: AdvanceDeps): Promise<OvhProvisioning> {
+  const initial = getProvisioning(id);
+  if (!initial) throw new Error('Không tìm thấy provisioning.');
+  if (initial.state === 'ready' || initial.state === 'failed') return initial;
+  // H8 single-flight: in-process set + DB claim CAS so two staff/processes
+  // cannot advance (and double-order) the same provisioning concurrently.
+  if (inFlight.has(id)) return initial;
+  const claimToken = crypto.randomUUID();
+  const now = Date.now();
+  const claimed = database().query(
+    `UPDATE ovh_provisioning SET claim_token = ?, claim_expires_at = ?
+     WHERE id = ? AND claim_expires_at <= ?`,
+  ).run(claimToken, now + 5 * 60_000, id, now);
+  if (claimed.changes !== 1) return getProvisioning(id)!;
+  inFlight.add(id);
+  try {
+    return await advanceClaimed(id, deps);
+  } finally {
+    inFlight.delete(id);
+    database().query(
+      "UPDATE ovh_provisioning SET claim_token = '', claim_expires_at = 0 WHERE id = ? AND claim_token = ?",
+    ).run(id, claimToken);
+  }
+}
+
+async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisioning> {
   const p = getProvisioning(id);
   if (!p) throw new Error('Không tìm thấy provisioning.');
   if (p.state === 'ready' || p.state === 'failed') return p;
@@ -182,12 +226,44 @@ export async function advanceProvisioning(id: string, deps: AdvanceDeps): Promis
   try {
     switch (p.state) {
       case 'selected': {
-        const cart = await deps.client.createCart(p.planId, p.region, p.idempotencyKey);
+        // Snapshot existing servers so delivery can be resolved by diff (H9).
+        const known = await deps.client.listServers().catch(() => [] as string[]);
+        patch(id, { known_servers: JSON.stringify(known) });
+        const cart = p.cartId
+          ? { cartId: p.cartId, itemId: 0 }
+          : await deps.client.createCart(p.planId, p.region, p.idempotencyKey);
         patch(id, { cart_id: cart.cartId, state: 'cart_created', attempts: p.attempts + 1 });
         break;
       }
       case 'cart_created': {
-        const order = await deps.client.checkoutCart(p.cartId, p.idempotencyKey);
+        if (p.checkoutAttemptedAt && !p.orderId) {
+          // A previous checkout may have succeeded with a lost response.
+          // Reconcile; never blindly checkout again (duplicate paid order).
+          const found = deps.client.findOrderByIdempotencyKey
+            ? await deps.client.findOrderByIdempotencyKey(p.idempotencyKey).catch(() => null)
+            : null;
+          if (!found) {
+            throw new Error(
+              'Checkout OVH trước đó có thể đã thành công nhưng mất phản hồi; '
+              + 'không tự checkout lại để tránh đơn trùng. Kiểm tra đơn trên OVH rồi đối soát thủ công.',
+            );
+          }
+          patch(id, { order_id: found.orderId, state: 'ordered', attempts: p.attempts + 1 });
+          break;
+        }
+        // Persist intent BEFORE the money-moving call.
+        patch(id, { checkout_attempted_at: Date.now() });
+        let order;
+        try {
+          order = await deps.client.checkoutCart(p.cartId, p.idempotencyKey);
+        } catch (err) {
+          // A definite HTTP rejection means no order was created: safe retry.
+          // Network/ambiguous errors keep the attempted flag (fail closed).
+          if (err instanceof OvhApiError && err.status >= 400) {
+            patch(id, { checkout_attempted_at: null });
+          }
+          throw err;
+        }
         patch(id, { order_id: order.orderId, state: 'ordered', attempts: p.attempts + 1 });
         break;
       }
@@ -196,21 +272,50 @@ export async function advanceProvisioning(id: string, deps: AdvanceDeps): Promis
         break;
       case 'awaiting_delivery': {
         const order = await deps.client.getOrder(p.orderId!);
-        if (!order.serviceName) return p; // chưa giao, chờ lần advance sau
-        const server = await deps.client.getServer(order.serviceName);
+        let serviceName = order.serviceName;
+        if (!serviceName) {
+          // Fallback: diff against the pre-order server snapshot.
+          const row = database().query<{ known_servers: string }, [string]>(
+            'SELECT known_servers FROM ovh_provisioning WHERE id = ?',
+          ).get(id);
+          let known: string[] = [];
+          try { known = JSON.parse(row?.known_servers ?? '[]') as string[]; } catch { known = []; }
+          const current = await deps.client.listServers().catch(() => [] as string[]);
+          const fresh = current.filter((name) => !known.includes(name));
+          if (fresh.length === 1) serviceName = fresh[0];
+        }
+        if (!serviceName) return p; // chưa giao, chờ lần advance sau
+        const server = await deps.client.getServer(serviceName);
         patch(id, { service_name: server.serviceName, ip: server.ip, state: 'installing_os' });
         break;
       }
       case 'installing_os': {
-        const task = await deps.client.installOs(p.serviceName, deps.osTemplate ?? 'debian12_64', p.nodeName);
-        const done = await deps.client.getTask(p.serviceName, task.id);
-        if (done.status !== 'done') return p;
+        // H9: persist the install task and poll it; never re-issue reinstall.
+        let taskId = p.installTaskId;
+        if (!taskId) {
+          const existing = deps.client.listTasks
+            ? await deps.client.listTasks(p.serviceName).catch(() => [])
+            : [];
+          const inProgress = existing.find((t) =>
+            /install|reinstall/i.test(t.function) && !['done', 'error', 'cancelled'].includes(t.status));
+          if (inProgress) {
+            taskId = inProgress.id;
+          } else {
+            const task = await deps.client.installOs(p.serviceName, deps.osTemplate ?? 'debian12_64', p.nodeName);
+            taskId = task.id;
+          }
+          patch(id, { install_task_id: taskId });
+        }
+        const done = await deps.client.getTask(p.serviceName, taskId);
+        if (done.status === 'error' || done.status === 'cancelled') {
+          patch(id, { install_task_id: null });
+          throw new Error(`Cài OS trên OVH thất bại (task ${taskId}: ${done.status}).`);
+        }
+        if (done.status !== 'done') return getProvisioning(id)!;
         patch(id, { state: 'bootstrapping_agent' });
         break;
       }
       case 'bootstrapping_agent':
-        // Bootstrap thật chạy qua SSH/cloud-init bằng buildBootstrapScript();
-        // ở mock coi như xong. Không tự SSH khi chưa có khóa/ phê duyệt.
         patch(id, { state: 'registering_node' });
         break;
       case 'registering_node': {
