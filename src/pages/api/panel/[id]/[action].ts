@@ -52,6 +52,11 @@ import { BodyTooLargeError, readTextBody, withBodyCap } from '../../../../../ser
 import { RateLimiter } from '../../../../../server/rate-limit';
 import type { InfraNode } from '../../../../../server/shop';
 import { resolveLang } from '../../../../lib/i18n';
+import {
+  BackupError, createServiceBackup, deleteServiceBackup, getBackupStatus,
+  resolveBackupDownload, restoreServiceBackup,
+} from '../../../../../server/service-backups';
+import { createReadStream } from 'node:fs';
 
 export const prerender = false;
 
@@ -145,6 +150,10 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'backup-create': { limit: 3, windowMs: 30 * 60_000 },
   'backup-restore': { limit: 3, windowMs: 30 * 60_000 },
   'backup-delete': { limit: 10, windowMs: 10 * 60_000 },
+  'game-backup-create': { limit: 3, windowMs: 30 * 60_000 },
+  'game-backup-restore': { limit: 3, windowMs: 30 * 60_000 },
+  'game-backup-delete': { limit: 10, windowMs: 10 * 60_000 },
+  'game-backup-download': { limit: 20, windowMs: 10 * 60_000 },
   'file-upload': { limit: 30, windowMs: 10 * 60_000 },
   'sleep-wake': { limit: 10, windowMs: 60_000 },
   'sleep-now': { limit: 10, windowMs: 60_000 },
@@ -170,7 +179,8 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   const action = String(context.params.action ?? '');
   // Sleep actions carry their own guards (suspended/expired/wallet/cap) and
   // pay-by-play services have no monthly expiry, so they skip this gate.
-  const sleepAction = action === 'sleep' || action.startsWith('sleep-');
+  const sleepAction = action === 'sleep' || action.startsWith('sleep-')
+    || action.startsWith('game-backup');
   // H4: pay-by-play has no monthly clock; active + pay-by-play is operable
   // regardless of the stale expires_at.
   const expired = service.expires_at <= Date.now() && !isPayByPlayService(service.id);
@@ -736,6 +746,119 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
   return json({ error: 'Không tìm thấy thao tác.' }, 404);
 }
 
+
+/* Game/code file backups (server/service-backups.ts). Destructive or
+   data-bearing actions (restore/delete/download) are owner-or-full-admin
+   only, like sleep actions; limited staff may view status and create. */
+const BACKUP_ACTIONS = new Set([
+  'game-backups', 'game-backup-create', 'game-backup-restore',
+  'game-backup-delete', 'game-backup-download',
+]);
+
+function backupErrorResponse(error: unknown, isEn: boolean) {
+  if (error instanceof BackupError) {
+    // Module messages are Vietnamese; map the stable codes for EN.
+    const en: Record<string, string> = {
+      'not-found': 'Backup or service not found.',
+      unsupported: 'File backups require a Mica Agent node with an egg that declares backup paths.',
+      inactive: 'Service is suspended, inactive or expired.',
+      quota: 'Backup quota for this plan is full. Delete an old backup first.',
+      cooldown: 'Please wait a few minutes before creating another manual backup.',
+      conflict: 'Another backup operation is already running for this server.',
+      forbidden: 'This backup belongs to another account.',
+      failed: 'Backup operation failed. Check the backup list for details.',
+    };
+    return json({ error: isEn ? (en[error.code] ?? error.message) : error.message }, error.status);
+  }
+  console.error('panel backup api error:', error instanceof Error ? error.message : error);
+  return json({ error: isEn ? 'Backup operation failed.' : 'Thao tác sao lưu thất bại.' }, 502);
+}
+
+async function handleBackupGet(service: ShopService, action: string, url: URL, actorId: number, isEn: boolean) {
+  try {
+    if (action === 'game-backups') {
+      const status = getBackupStatus(service.id);
+      if (!status) return json({ error: isEn ? 'Server not found.' : 'Không tìm thấy máy chủ.' }, 404);
+      return json({ backups: status });
+    }
+    if (action === 'game-backup-download') {
+      if (actorId !== service.account_id && !isFullAdmin(actorId)) {
+        return json({ error: isEn ? 'Only the service owner can download backups.' : 'Chỉ chủ dịch vụ mới tải được bản sao lưu.' }, 403);
+      }
+      const backupId = url.searchParams.get('backupId') ?? '';
+      const { backup, filePath, fileName } = resolveBackupDownload(service.id, backupId, service.account_id);
+      if (actorId !== service.account_id) {
+        recordPanelOperation(service.id, actorId, `Tải bản sao lưu ${backup.id.slice(0, 8)} bởi quản trị #${actorId}`);
+      }
+      const nodeStream = createReadStream(filePath);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          nodeStream.on('data', (chunk) => controller.enqueue(new Uint8Array(chunk as Buffer)));
+          nodeStream.on('end', () => controller.close());
+          nodeStream.on('error', (error) => controller.error(error));
+        },
+        cancel() { nodeStream.destroy(); },
+      });
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'application/gzip',
+          'Content-Length': String(backup.size_bytes),
+          'Content-Disposition': `attachment; filename="${fileName}"`,
+          'Cache-Control': 'no-store',
+          ...(backup.sha256 ? { 'x-mica-backup-sha256': backup.sha256 } : {}),
+        },
+      });
+    }
+  } catch (error) {
+    return backupErrorResponse(error, isEn);
+  }
+  return json({ error: isEn ? 'Action not found.' : 'Không tìm thấy thao tác.' }, 404);
+}
+
+async function handleBackupPost(service: ShopService, action: string, request: Request, actorId: number, isEn: boolean) {
+  const ownerOrFullAdmin = actorId === service.account_id || isFullAdmin(actorId);
+  try {
+    const body = await payload(request);
+    if (action === 'game-backup-create') {
+      const backup = await createServiceBackup(service.id, 'manual', { accountId: service.account_id });
+      if (actorId !== service.account_id) {
+        recordPanelOperation(service.id, actorId, `Tạo bản sao lưu thủ công bởi nhân sự #${actorId}`);
+      }
+      return json({ backup, backups: getBackupStatus(service.id) });
+    }
+    if (!ownerOrFullAdmin) {
+      return json({ error: isEn ? 'Only the service owner or a full admin can restore or delete backups.' : 'Chỉ chủ dịch vụ hoặc quản trị tối cao mới khôi phục/xóa bản sao lưu.' }, 403);
+    }
+    const backupId = typeof body?.backupId === 'string' ? body.backupId : '';
+    if (action === 'game-backup-delete') {
+      deleteServiceBackup(service.id, backupId, service.account_id);
+      if (actorId !== service.account_id) {
+        recordPanelOperation(service.id, actorId, `Xóa bản sao lưu ${backupId.slice(0, 8)} bởi quản trị #${actorId}`);
+      }
+      return json({ deleted: true, backups: getBackupStatus(service.id) });
+    }
+    if (action === 'game-backup-restore') {
+      if (body?.confirm !== true) {
+        return json({ error: isEn ? 'Restore requires explicit confirmation.' : 'Khôi phục cần xác nhận rõ ràng.' }, 400);
+      }
+      const result = await restoreServiceBackup(service.id, backupId, { accountId: service.account_id });
+      if (actorId !== service.account_id) {
+        recordPanelOperation(service.id, actorId, `Khôi phục bản sao lưu ${backupId.slice(0, 8)} bởi quản trị #${actorId} trên dịch vụ của khách #${service.account_id}`);
+      }
+      return json({
+        restored: true,
+        files: result.files,
+        wasRunning: result.wasRunning,
+        preRestoreBackupId: result.preRestoreBackupId,
+        backups: getBackupStatus(service.id),
+      });
+    }
+  } catch (error) {
+    return backupErrorResponse(error, isEn);
+  }
+  return json({ error: isEn ? 'Action not found.' : 'Không tìm thấy thao tác.' }, 404);
+}
+
 export const GET: APIRoute = async (context) => {
   const url = new URL(context.request.url);
   const m = apiMsg(resolveLang(context.cookies, url) === 'en');
@@ -748,6 +871,9 @@ export const GET: APIRoute = async (context) => {
   }
   try {
     if (action === 'sleep') return await handleSleepGet(service);
+    if (BACKUP_ACTIONS.has(String(action))) {
+      return await handleBackupGet(service, String(action), url, account.id, resolveLang(context.cookies, url) === 'en');
+    }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerGet(service, action, url, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerGet(service, action, url, m);
     if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
@@ -794,6 +920,9 @@ export const POST: APIRoute = async (context) => {
   try {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert' || action === 'sleep-link-rotate' || action === 'sleep-link-revoke') {
       return await handleSleepPost(service, service.account_id, action, context.request, account.id);
+    }
+    if (BACKUP_ACTIONS.has(String(action))) {
+      return await handleBackupPost(service, String(action), context.request, account.id, resolveLang(context.cookies, url) === 'en');
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m, account.id);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m, account.id);
