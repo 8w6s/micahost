@@ -435,7 +435,7 @@ const expiresLabel = expiresTimestamp > 0
           <template data-game-file-icon="lang-env"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#A16207" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2" y="18.2" fill="#FDE047" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="7.8" font-weight="800" letter-spacing="-0.3">EN</text></svg></template>
           <template data-game-file-icon="lang-log"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 10.5V4.5a2 2 0 0 1 2-2h7l5 5V19.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-.5M14 2.5V6.5a1.5 1.5 0 0 0 1.5 1.5H19" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="2.1" y="18.2" fill="#34D399" font-family="ui-rounded,'SF Pro Rounded','Varela Round',system-ui,sans-serif" font-size="8.1" font-weight="800" letter-spacing="-0.3">LG</text></svg></template>
         </div>
-        <div class="game-file-layout"><div class="game-file-list mp-file-list"><template data-file-loading-template><TableSkeletonRows rows={3} columns={4} leadingIcon /></template><table><thead><tr><th>{g.thName}</th><th>{g.thSize}</th><th>{g.thModified}</th>{!preview && <th></th>}</tr></thead><tbody data-file-rows aria-busy={!preview && connected ? 'true' : 'false'}>{preview ? <GameFilePreviewRows lang={lang} /> : connected ? <TableSkeletonRows rows={3} columns={4} leadingIcon /> : <tr><td colspan="4" class="game-empty-cell">{g.filesUnlinkedEmpty}</td></tr>}</tbody></table></div><form class="game-file-editor" data-file-editor hidden><div class="mp-editor-head"><strong data-file-name>{g.pickFileTitle}</strong><button type="button" class="game-power-button mp-editor-close" data-file-close aria-label={g.closeBtn} title={g.closeBtn} data-demo-interactive={preview ? 'true' : undefined}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><p class="game-file-preview-note" data-demo-file-note hidden>{g.demoFileNote}</p><div class="mp-monaco-host" data-monaco-host hidden></div><textarea data-file-content spellcheck="false" readonly={preview} data-demo-interactive={preview ? 'true' : undefined} disabled={!preview && !connected}></textarea><div class="mp-editor-foot"><div class="mp-editor-status"><span data-editor-cursor>Ln 1, Col 1</span><span data-editor-lines>1 dòng</span><span class="mp-editor-dirty is-saved" data-editor-dirty>Đã lưu</span><span class="mp-editor-hint">Ctrl+S</span></div><button class="game-power-button start" type="submit" data-file-save hidden={preview} disabled={!connected}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7"/></svg>{g.saveFileBtn}</button></div></form></div>
+        <div class="game-file-layout"><div class="game-file-list mp-file-list"><template data-file-loading-template><TableSkeletonRows rows={3} columns={4} leadingIcon /></template><table><thead><tr><th>{g.thName}</th><th>{g.thSize}</th><th>{g.thModified}</th>{!preview && <th></th>}</tr></thead><tbody data-file-rows aria-busy={!preview && connected ? 'true' : 'false'}>{preview ? <GameFilePreviewRows lang={lang} /> : connected ? <TableSkeletonRows rows={3} columns={4} leadingIcon /> : <tr><td colspan="4" class="game-empty-cell">{g.filesUnlinkedEmpty}</td></tr>}</tbody></table></div><form class="game-file-editor" data-file-editor hidden><div class="mp-editor-tabbar"><div class="mp-editor-tabs" data-editor-tabs role="tablist" aria-label={lang === 'en' ? 'Open files' : 'Các tệp đang mở'}></div><div class="mp-editor-window-actions"><button type="button" class="game-power-button mp-editor-close" data-editor-minimize aria-label={lang === 'en' ? 'Hide editor to pick another file (tabs stay open)' : 'Ẩn trình soạn thảo để chọn tệp khác (các tab vẫn mở)'} title={lang === 'en' ? 'Hide — tabs stay open' : 'Ẩn — các tab vẫn mở'} data-demo-interactive={preview ? 'true' : undefined}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9.5 7 6.5 7-6.5"/></svg></button><button type="button" class="game-power-button mp-editor-close" data-file-close aria-label={lang === 'en' ? 'Close editor and all tabs' : 'Đóng trình soạn thảo và tất cả tab'} title={lang === 'en' ? 'Close all tabs' : 'Đóng tất cả tab'} data-demo-interactive={preview ? 'true' : undefined}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div></div><div class="mp-editor-head"><div class="mp-editor-title"><strong data-file-name>{g.pickFileTitle}</strong><code class="mp-editor-path" data-file-path-title>/</code></div><span class="mp-editor-count" data-editor-count hidden></span></div><p class="game-file-preview-note" data-demo-file-note hidden>{g.demoFileNote}</p><div class="mp-monaco-host" data-monaco-host hidden></div><textarea data-file-content spellcheck="false" readonly={preview} data-demo-interactive={preview ? 'true' : undefined} disabled={!preview && !connected}></textarea><div class="mp-editor-foot"><div class="mp-editor-status"><span data-editor-cursor>Ln 1, Col 1</span><span data-editor-lines>1 dòng</span><span data-editor-lang>plaintext</span><span class="mp-editor-dirty is-saved" data-editor-dirty>Đã lưu</span><span class="mp-editor-error" data-editor-error hidden></span><span class="mp-editor-hint">{lang === 'en' ? 'Ctrl+S save · Ctrl+W close tab · Ctrl+Tab switch' : 'Ctrl+S lưu · Ctrl+W đóng tab · Ctrl+Tab chuyển tab'}</span></div><button class="game-power-button start" type="submit" data-file-save hidden={preview} disabled={!connected}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7"/></svg>{g.saveFileBtn}</button></div></form><button type="button" class="mp-editor-reopen" data-editor-reopen hidden data-demo-interactive={preview ? 'true' : undefined}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5h7L19.5 8v12a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V5A1.5 1.5 0 0 1 8 3.5Z"/><path d="M14.5 3.5V8.5h5"/></svg><span data-editor-reopen-label></span><span class="mp-editor-reopen-dot" data-editor-reopen-dot hidden></span></button></div>
       </section>}
 
       {tab === 'settings' && <div class="gp-settings-stack" data-game-settings>
@@ -579,6 +579,8 @@ const expiresLabel = expiresTimestamp > 0
   import { setUploadProgress } from '../lib/upload-progress';
   import { getFileVisual } from '../lib/file-visuals';
   import { formatGameFileModified, formatGameFileSize, getGameFileDemoContent, getGameFileDemoEntries } from '../lib/game-file-preview';
+  import * as editorTabs from '../lib/editor-tabs';
+  import { detectMonacoLanguage } from '../lib/monaco-host';
   import { formatBytes as formatByteSize } from '../lib/ui';
 
   const root = document.querySelector<HTMLElement>('[data-game-panel]');
@@ -651,6 +653,9 @@ const expiresLabel = expiresTimestamp > 0
       const lockWrites = (element: Element) => {
         const controls = [...(element.matches(writeSelector) ? [element] : []), ...element.querySelectorAll(writeSelector)];
         for (const control of controls) {
+          // Editor chrome (tab close / hide / close-all) stays usable so a
+          // read-only editor can always be navigated and dismissed.
+          if (control.matches('[data-editor-minimize], [data-file-close], .mp-editor-tab-close')) continue;
           if ('disabled' in control) (control as HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).disabled = true;
         }
       };
@@ -1014,56 +1019,579 @@ const expiresLabel = expiresTimestamp > 0
     const fileEditor = root.querySelector<HTMLFormElement>('[data-file-editor]');
     const fileContent = root.querySelector<HTMLTextAreaElement>('[data-file-content]');
     const monacoHost = root.querySelector<HTMLElement>('[data-monaco-host]');
+    const editorTabsEl = root.querySelector<HTMLElement>('[data-editor-tabs]');
     const editorCursorEl = root.querySelector<HTMLElement>('[data-editor-cursor]');
     const editorLinesEl = root.querySelector<HTMLElement>('[data-editor-lines]');
     const editorDirtyEl = root.querySelector<HTMLElement>('[data-editor-dirty]');
     const editorLangEl = root.querySelector<HTMLElement>('[data-editor-lang]');
+    const editorErrorEl = root.querySelector<HTMLElement>('[data-editor-error]');
+    const editorCountEl = root.querySelector<HTMLElement>('[data-editor-count]');
+    const editorReopenBtn = root.querySelector<HTMLButtonElement>('[data-editor-reopen]');
+    const editorIsEn = () => document.documentElement.lang === 'en';
+    const originalDocumentTitle = document.title;
+
+    // ---- Multi-file editor tabs -------------------------------------------
+    // Pure tab state lives in lib/editor-tabs; here we keep per-file records
+    // (content + saved snapshot) and one Monaco model per tab so switching
+    // tabs preserves content, cursor, scroll and undo history.
+    interface EditorTabRecord {
+      path: string;
+      name: string;
+      content: string;
+      savedContent: string;
+      demo: boolean;
+      readOnly: boolean;
+      cursorLine: number;
+      cursorCol: number;
+      selectionStart: number;
+      selectionEnd: number;
+      scrollTop: number;
+    }
+    let tabsState: editorTabs.EditorTabsState = editorTabs.emptyEditorTabs;
+    const tabRecords = new Map<string, EditorTabRecord>();
+    const openingPaths = new Set<string>();
+    let monacoEditor: import('../lib/monaco-host').MonacoInstance | null = null;
+    let monacoLoad: Promise<boolean> | null = null;
+    let monacoFailed = false;
+    let editorSaving = false;
+
+    const activeRecord = (): EditorTabRecord | null =>
+      tabsState.activePath ? tabRecords.get(tabsState.activePath) ?? null : null;
+    const isEditorTabOpen = (path: string) =>
+      editorTabs.findTab(tabsState, path) !== null;
+
     const setEditorDirty = (dirty: boolean) => {
       if (!editorDirtyEl) return;
       editorDirtyEl.classList.toggle('is-dirty', dirty);
       editorDirtyEl.classList.toggle('is-saved', !dirty);
-      editorDirtyEl.textContent = dirty ? 'Chưa lưu' : 'Đã lưu';
+      editorDirtyEl.textContent = dirty
+        ? (editorIsEn() ? 'Unsaved' : 'Chưa lưu')
+        : (editorIsEn() ? 'Saved' : 'Đã lưu');
     };
     const setEditorLines = (count: number) => {
-      if (editorLinesEl) editorLinesEl.textContent = `${count} dòng`;
-    };
-    let monacoEditor: import('../lib/monaco-host').MonacoInstance | null = null;
-    const syncMonacoEditor = async (name: string, value: string, readOnly: boolean) => {
-      if (!monacoHost || !fileContent) return;
-      try {
-        const { detectMonacoLanguage, mountMonacoEditor } = await import('../lib/monaco-host');
-        if (editorLangEl) editorLangEl.textContent = detectMonacoLanguage(name);
-        setEditorLines(value ? value.split(/\r?\n/).length : 1);
-        setEditorDirty(false);
-        if (!monacoEditor) {
-          monacoHost.hidden = false;
-          fileContent.hidden = true;
-          monacoEditor = await mountMonacoEditor(monacoHost, value, name, {
-            readOnly,
-            onSave: () => { fileEditor?.requestSubmit(); },
-            onCursor: (line, col) => {
-              if (editorCursorEl) editorCursorEl.textContent = `Ln ${line}, Col ${col}`;
-            },
-            onChange: (lineCount) => {
-              setEditorLines(lineCount);
-              setEditorDirty(true);
-            },
-          });
-        } else {
-          monacoHost.hidden = false;
-          fileContent.hidden = true;
-          monacoEditor.setLanguage(name);
-          monacoEditor.setReadOnly(readOnly);
-          monacoEditor.setValue(value);
-          setEditorDirty(false);
-          monacoEditor.layout();
-        }
-        window.requestAnimationFrame(() => monacoEditor?.focus());
-      } catch {
-        monacoHost.hidden = true;
-        fileContent.hidden = false;
+      if (editorLinesEl) {
+        editorLinesEl.textContent = editorIsEn() ? `${count} lines` : `${count} dòng`;
       }
     };
+    const syncDocumentTitle = () => {
+      const record = activeRecord();
+      const tab = editorTabs.activeTab(tabsState);
+      if (record && tab && fileEditor && !fileEditor.hidden) {
+        document.title = `${tab.dirty ? '● ' : ''}${record.path} — ${originalDocumentTitle}`;
+      } else {
+        document.title = originalDocumentTitle;
+      }
+    };
+    const syncReopenChip = () => {
+      if (!editorReopenBtn) return;
+      const record = activeRecord();
+      const show = Boolean(record && fileEditor?.hidden && tabsState.tabs.length);
+      editorReopenBtn.hidden = !show;
+      if (!show || !record) return;
+      const label = editorReopenBtn.querySelector<HTMLElement>('[data-editor-reopen-label]');
+      const dot = editorReopenBtn.querySelector<HTMLElement>('[data-editor-reopen-dot]');
+      if (label) {
+        label.textContent = tabsState.tabs.length > 1
+          ? (editorIsEn()
+              ? `${tabsState.tabs.length} files open · ${record.name}`
+              : `${tabsState.tabs.length} tệp đang mở · ${record.name}`)
+          : record.path;
+      }
+      if (dot) dot.hidden = !editorTabs.hasDirtyTabs(tabsState);
+      editorReopenBtn.title = editorIsEn()
+        ? 'Reopen editor (tabs kept their content)'
+        : 'Mở lại trình soạn thảo (các tab vẫn giữ nội dung)';
+    };
+
+    const updateEditorHeader = () => {
+      const record = activeRecord();
+      const tab = editorTabs.activeTab(tabsState);
+      if (!fileEditor || !record || !tab) return;
+      fileEditor.dataset.file = record.path;
+      fileEditor.classList.toggle('is-demo', record.demo);
+      const nameEl = fileEditor.querySelector<HTMLElement>('[data-file-name]');
+      if (nameEl) nameEl.textContent = record.name;
+      const pathEl = fileEditor.querySelector<HTMLElement>('[data-file-path-title]');
+      if (pathEl) {
+        pathEl.textContent = record.path;
+        pathEl.title = record.path;
+      }
+      if (editorCountEl) {
+        const dirtyCount = editorTabs.dirtyTabs(tabsState).length;
+        editorCountEl.hidden = tabsState.tabs.length < 2 && dirtyCount === 0;
+        editorCountEl.textContent = editorIsEn()
+          ? `${tabsState.tabs.length} tabs${dirtyCount ? ` · ${dirtyCount} unsaved` : ''}`
+          : `${tabsState.tabs.length} tab${dirtyCount ? ` · ${dirtyCount} chưa lưu` : ''}`;
+      }
+      const note = fileEditor.querySelector<HTMLElement>('[data-demo-file-note]');
+      if (note) note.hidden = !record.demo;
+      const save = fileEditor.querySelector<HTMLButtonElement>('[data-file-save]');
+      if (save) {
+        save.hidden = record.demo;
+        save.disabled = editorSaving || !connected;
+      }
+      if (editorLangEl) editorLangEl.textContent = detectMonacoLanguage(record.name);
+      if (editorCursorEl) {
+        editorCursorEl.textContent = `Ln ${record.cursorLine}, Col ${record.cursorCol}`;
+      }
+      setEditorLines(record.content ? record.content.split(/\r?\n/).length : 1);
+      setEditorDirty(tab.dirty);
+      if (editorErrorEl) {
+        editorErrorEl.hidden = !tab.error;
+        editorErrorEl.textContent = tab.error
+          ? `${editorIsEn() ? 'Save failed' : 'Lưu thất bại'}: ${tab.error}`
+          : '';
+        editorErrorEl.title = tab.error ?? '';
+      }
+      syncDocumentTitle();
+      syncReopenChip();
+    };
+
+    const renderEditorTabs = (scrollActive = false) => {
+      if (!editorTabsEl) return;
+      const previousScroll = editorTabsEl.scrollLeft;
+      editorTabsEl.replaceChildren();
+      for (const tab of tabsState.tabs) {
+        const isActive = tab.path === tabsState.activePath;
+        const el = document.createElement('div');
+        el.className = 'mp-editor-tab'
+          + (isActive ? ' is-active' : '')
+          + (tab.dirty ? ' is-dirty' : '')
+          + (tab.error ? ' is-error' : '');
+        el.setAttribute('role', 'tab');
+        el.setAttribute('aria-selected', String(isActive));
+        el.tabIndex = isActive ? 0 : -1;
+        el.draggable = true;
+        el.dataset.editorTab = tab.path;
+        el.title = tab.error
+          ? `${tab.path}\n${editorIsEn() ? 'Save failed' : 'Lưu thất bại'}: ${tab.error}`
+          : tab.dirty
+            ? `${tab.path} — ${editorIsEn() ? 'unsaved changes' : 'có thay đổi chưa lưu'}`
+            : tab.path;
+        const visual = getFileVisual(tab.name, false);
+        const icon = document.createElement('span');
+        icon.className = 'mp-editor-tab-icon';
+        icon.style.color = visual.color;
+        const iconTemplate = root.querySelector<HTMLTemplateElement>(
+          `template[data-game-file-icon='${visual.icon}']`,
+        );
+        const glyph = iconTemplate?.content.querySelector('svg')?.cloneNode(true);
+        if (glyph) icon.append(glyph);
+        const label = document.createElement('span');
+        label.className = 'mp-editor-tab-name';
+        label.textContent = tab.name;
+        const dot = document.createElement('span');
+        dot.className = 'mp-editor-tab-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'mp-editor-tab-close';
+        close.title = editorIsEn() ? 'Close tab (Ctrl+W)' : 'Đóng tab (Ctrl+W)';
+        close.setAttribute(
+          'aria-label',
+          editorIsEn() ? `Close tab ${tab.name}` : `Đóng tab ${tab.name}`,
+        );
+        close.innerHTML = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M17 7 7 17M7 7l10 10"/></svg>';
+        close.addEventListener('click', (event) => {
+          event.stopPropagation();
+          void closeEditorTab(tab.path);
+        });
+        el.append(icon, label, dot, close);
+        el.addEventListener('click', () => activateEditorTab(tab.path));
+        el.addEventListener('mousedown', (event) => {
+          if (event.button === 1) event.preventDefault();
+        });
+        el.addEventListener('auxclick', (event) => {
+          if (event.button === 1) {
+            event.preventDefault();
+            void closeEditorTab(tab.path);
+          }
+        });
+        el.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            activateEditorTab(tab.path);
+          } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+            event.preventDefault();
+            const direction = event.key === 'ArrowRight' ? 1 : -1;
+            tabsState = editorTabs.cycleTab(tabsState, direction as 1 | -1);
+            if (tabsState.activePath) activateEditorTab(tabsState.activePath, false);
+            editorTabsEl
+              ?.querySelector<HTMLElement>('.mp-editor-tab.is-active')
+              ?.focus();
+          }
+        });
+        // Drag to reorder. A dedicated MIME type keeps this apart from the
+        // file explorer's move-into-folder drag and the upload drop zone.
+        el.addEventListener('dragstart', (event) => {
+          if (!event.dataTransfer) return;
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('application/x-mica-editor-tab', tab.path);
+          el.classList.add('is-dragging');
+        });
+        el.addEventListener('dragend', () => {
+          el.classList.remove('is-dragging');
+          editorTabsEl?.querySelectorAll('.is-drop-target')
+            .forEach((item) => item.classList.remove('is-drop-target'));
+        });
+        el.addEventListener('dragover', (event) => {
+          if (!event.dataTransfer?.types.includes('application/x-mica-editor-tab')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          el.classList.add('is-drop-target');
+        });
+        el.addEventListener('dragleave', () => el.classList.remove('is-drop-target'));
+        el.addEventListener('drop', (event) => {
+          const from = event.dataTransfer?.getData('application/x-mica-editor-tab');
+          el.classList.remove('is-drop-target');
+          if (!from || from === tab.path) return;
+          event.preventDefault();
+          tabsState = editorTabs.moveTab(tabsState, from, tab.path);
+          renderEditorTabs(true);
+        });
+        editorTabsEl.append(el);
+      }
+      editorTabsEl.scrollLeft = previousScroll;
+      if (scrollActive) {
+        editorTabsEl.querySelector<HTMLElement>('.mp-editor-tab.is-active')
+          ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    };
+
+    const refreshEditorChrome = (scrollActive = false) => {
+      renderEditorTabs(scrollActive);
+      updateEditorHeader();
+    };
+
+    const showEditor = () => {
+      if (!fileEditor) return;
+      fileEditor.hidden = false;
+      syncReopenChip();
+      syncDocumentTitle();
+      window.requestAnimationFrame(() => {
+        monacoEditor?.layout();
+        monacoEditor?.focus();
+      });
+    };
+    const hideEditor = () => {
+      if (!fileEditor) return;
+      fileEditor.hidden = true;
+      syncDocumentTitle();
+      syncReopenChip();
+    };
+
+    const applyRecordToTextarea = (record: EditorTabRecord) => {
+      if (!fileContent) return;
+      fileContent.value = record.content;
+      fileContent.readOnly = record.readOnly;
+      fileContent.scrollTop = record.scrollTop;
+      try {
+        fileContent.setSelectionRange(record.selectionStart, record.selectionEnd);
+      } catch {
+        // Selection restore is best-effort in the textarea fallback.
+      }
+    };
+    const captureTextareaState = (record: EditorTabRecord | null) => {
+      if (!record || !fileContent || monacoEditor) return;
+      record.selectionStart = fileContent.selectionStart ?? 0;
+      record.selectionEnd = fileContent.selectionEnd ?? record.selectionStart;
+      record.scrollTop = fileContent.scrollTop;
+    };
+
+    function activateEditorTab(path: string, focus = true) {
+      const normalized = editorTabs.normalizeEditorPath(path);
+      const record = tabRecords.get(normalized);
+      if (!record) return;
+      captureTextareaState(activeRecord());
+      tabsState = editorTabs.activateTab(tabsState, normalized);
+      if (monacoEditor) {
+        if (!monacoEditor.hasFile(normalized)) {
+          monacoEditor.openFile(normalized, record.content, record.name);
+        }
+        monacoEditor.activateFile(normalized);
+        monacoEditor.setReadOnly(record.readOnly);
+        if (monacoHost) monacoHost.hidden = false;
+        if (fileContent) fileContent.hidden = true;
+      } else {
+        applyRecordToTextarea(record);
+        if (fileContent) fileContent.hidden = false;
+      }
+      refreshEditorChrome(true);
+      if (focus) {
+        window.requestAnimationFrame(() => {
+          if (monacoEditor) monacoEditor.focus();
+          else if (!monacoLoad) fileContent?.focus();
+        });
+      }
+    }
+
+    const ensureMonaco = (): Promise<boolean> => {
+      if (monacoEditor) return Promise.resolve(true);
+      if (monacoFailed || !monacoHost || !fileContent) return Promise.resolve(false);
+      if (monacoLoad) return monacoLoad;
+      const first = activeRecord();
+      if (!first) return Promise.resolve(false);
+      monacoLoad = (async () => {
+        try {
+          const { mountMonacoEditor } = await import('../lib/monaco-host');
+          monacoEditor = await mountMonacoEditor(monacoHost, first.content, first.name, {
+            readOnly: first.readOnly,
+            initialPath: first.path,
+            onSave: () => { fileEditor?.requestSubmit(); },
+            onCursor: (line, col) => {
+              const record = activeRecord();
+              if (record) {
+                record.cursorLine = line;
+                record.cursorCol = col;
+              }
+              if (editorCursorEl) editorCursorEl.textContent = `Ln ${line}, Col ${col}`;
+            },
+            onChange: (path, lineCount) => {
+              const record = tabRecords.get(path);
+              if (!record || !monacoEditor) return;
+              record.content = monacoEditor.getValue(path);
+              const dirty = record.content !== record.savedContent;
+              const wasDirty = editorTabs.findTab(tabsState, path)?.dirty;
+              tabsState = editorTabs.setTabDirty(tabsState, path, dirty);
+              if (dirty) tabsState = editorTabs.setTabError(tabsState, path, null);
+              if (path === tabsState.activePath) {
+                setEditorLines(lineCount);
+                setEditorDirty(dirty);
+                syncDocumentTitle();
+                if (editorErrorEl && dirty) editorErrorEl.hidden = true;
+              }
+              if (wasDirty !== dirty) refreshEditorChrome();
+            },
+          });
+          for (const record of tabRecords.values()) {
+            if (!monacoEditor.hasFile(record.path)) {
+              monacoEditor.openFile(record.path, record.content, record.name);
+            }
+          }
+          monacoHost.hidden = false;
+          fileContent.hidden = true;
+          const current = activeRecord();
+          if (current) activateEditorTab(current.path);
+          return true;
+        } catch {
+          monacoFailed = true;
+          monacoHost.hidden = true;
+          fileContent.hidden = false;
+          const current = activeRecord();
+          if (current) applyRecordToTextarea(current);
+          return false;
+        } finally {
+          monacoLoad = null;
+        }
+      })();
+      return monacoLoad;
+    };
+
+    const openEditorFile = (options: {
+      path: string;
+      name: string;
+      contents: string;
+      demo: boolean;
+      readOnly: boolean;
+    }) => {
+      const path = editorTabs.normalizeEditorPath(options.path);
+      if (isEditorTabOpen(path)) {
+        showEditor();
+        activateEditorTab(path);
+        return;
+      }
+      tabRecords.set(path, {
+        path,
+        name: options.name,
+        content: options.contents,
+        savedContent: options.contents,
+        demo: options.demo,
+        readOnly: options.readOnly,
+        cursorLine: 1,
+        cursorCol: 1,
+        selectionStart: 0,
+        selectionEnd: 0,
+        scrollTop: 0,
+      });
+      tabsState = editorTabs.openTab(tabsState, path).state;
+      showEditor();
+      activateEditorTab(path);
+      void ensureMonaco();
+    };
+
+    const confirmDiscard = async (message: string, title: string): Promise<boolean> => {
+      const confirmLabel = editorIsEn() ? 'Close without saving' : 'Đóng không lưu';
+      return window.micaConfirm
+        ? window.micaConfirm(message, { title, confirmLabel, danger: true })
+        : window.confirm(message);
+    };
+
+    async function closeEditorTab(path: string, force = false): Promise<boolean> {
+      const normalized = editorTabs.normalizeEditorPath(path);
+      const tab = editorTabs.findTab(tabsState, normalized);
+      if (!tab) return false;
+      if (tab.dirty && !force) {
+        const confirmed = await confirmDiscard(
+          editorIsEn()
+            ? `“${normalized}” has unsaved changes. Close this tab and lose them?`
+            : `“${normalized}” có thay đổi chưa lưu. Đóng tab này và bỏ các thay đổi?`,
+          editorIsEn() ? 'Close unsaved tab?' : 'Đóng tab chưa lưu?',
+        );
+        if (!confirmed) return false;
+      }
+      monacoEditor?.closeFile(normalized);
+      tabRecords.delete(normalized);
+      tabsState = editorTabs.closeTab(tabsState, normalized);
+      if (!tabsState.tabs.length) {
+        hideEditor();
+        renderEditorTabs();
+        syncReopenChip();
+        return true;
+      }
+      if (tabsState.activePath) activateEditorTab(tabsState.activePath);
+      else refreshEditorChrome(true);
+      syncReopenChip();
+      return true;
+    }
+
+    const closeAllEditorTabs = async () => {
+      if (!tabsState.tabs.length) {
+        hideEditor();
+        return;
+      }
+      const dirty = editorTabs.dirtyTabs(tabsState);
+      if (dirty.length) {
+        const confirmed = await confirmDiscard(
+          editorIsEn()
+            ? `${dirty.length} tab(s) have unsaved changes (${dirty.map((tab) => tab.path).join(', ')}). Close the editor and lose them?`
+            : `${dirty.length} tab có thay đổi chưa lưu (${dirty.map((tab) => tab.path).join(', ')}). Đóng trình soạn thảo và bỏ các thay đổi?`,
+          editorIsEn() ? 'Close editor?' : 'Đóng trình soạn thảo?',
+        );
+        if (!confirmed) return;
+      }
+      for (const tab of tabsState.tabs) monacoEditor?.closeFile(tab.path);
+      tabRecords.clear();
+      tabsState = editorTabs.closeAllTabs();
+      renderEditorTabs();
+      hideEditor();
+    };
+
+    // Explorer rename/move/delete keep open tabs in sync.
+    const syncTabsAfterRename = (fromPath: string, toPath: string) => {
+      const result = editorTabs.renameTabPath(tabsState, fromPath, toPath);
+      if (!result.renamed.length) return;
+      tabsState = result.state;
+      const renamedFrom = new Set(result.renamed.map((item) => item.from));
+      for (const item of result.renamed) {
+        const overwritten = tabRecords.get(item.to);
+        if (overwritten && !renamedFrom.has(item.to)) tabRecords.delete(item.to);
+      }
+      for (const item of result.renamed) {
+        const record = tabRecords.get(item.from);
+        if (record) {
+          tabRecords.delete(item.from);
+          record.path = item.to;
+          record.name = editorTabs.editorPathBasename(item.to);
+          tabRecords.set(item.to, record);
+        }
+        monacoEditor?.renameFile(item.from, item.to, editorTabs.editorPathBasename(item.to));
+      }
+      refreshEditorChrome(true);
+    };
+    const syncTabsAfterDelete = (path: string) => {
+      const result = editorTabs.removeTabPath(tabsState, path);
+      if (!result.removed.length) return;
+      const previousActive = tabsState.activePath;
+      tabsState = result.state;
+      for (const removedPath of result.removed) {
+        monacoEditor?.closeFile(removedPath);
+        tabRecords.delete(removedPath);
+      }
+      if (!tabsState.tabs.length) {
+        renderEditorTabs();
+        hideEditor();
+        return;
+      }
+      if (tabsState.activePath && tabsState.activePath !== previousActive) {
+        activateEditorTab(tabsState.activePath);
+      } else {
+        refreshEditorChrome(true);
+      }
+      syncReopenChip();
+    };
+
+    root.querySelector('[data-editor-minimize]')?.addEventListener('click', hideEditor);
+    editorReopenBtn?.addEventListener('click', () => {
+      showEditor();
+      if (tabsState.activePath) activateEditorTab(tabsState.activePath);
+    });
+    editorTabsEl?.addEventListener('dragover', (event) => {
+      if (!event.dataTransfer?.types.includes('application/x-mica-editor-tab')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    });
+    editorTabsEl?.addEventListener('drop', (event) => {
+      const from = event.dataTransfer?.getData('application/x-mica-editor-tab');
+      const last = tabsState.tabs[tabsState.tabs.length - 1];
+      if (!from || !last || from === last.path) return;
+      if (event.target instanceof Element && event.target.closest('.mp-editor-tab')) return;
+      event.preventDefault();
+      tabsState = editorTabs.moveTab(tabsState, from, last.path);
+      renderEditorTabs(true);
+    });
+
+    // Textarea fallback (Monaco unavailable): same per-tab content/dirty.
+    fileContent?.addEventListener('input', () => {
+      const record = activeRecord();
+      if (!record || monacoEditor) return;
+      record.content = fileContent.value;
+      const dirty = record.content !== record.savedContent;
+      const wasDirty = editorTabs.findTab(tabsState, record.path)?.dirty;
+      tabsState = editorTabs.setTabDirty(tabsState, record.path, dirty);
+      if (dirty) tabsState = editorTabs.setTabError(tabsState, record.path, null);
+      setEditorLines(record.content ? record.content.split(/\r?\n/).length : 1);
+      setEditorDirty(dirty);
+      syncDocumentTitle();
+      if (wasDirty !== dirty) refreshEditorChrome();
+    });
+    const syncTextareaCursor = () => {
+      const record = activeRecord();
+      if (!record || !fileContent || monacoEditor) return;
+      const upto = fileContent.value.slice(0, fileContent.selectionStart ?? 0);
+      const lines = upto.split('\n');
+      record.cursorLine = lines.length;
+      record.cursorCol = (lines[lines.length - 1]?.length ?? 0) + 1;
+      if (editorCursorEl) {
+        editorCursorEl.textContent = `Ln ${record.cursorLine}, Col ${record.cursorCol}`;
+      }
+    };
+    fileContent?.addEventListener('click', syncTextareaCursor);
+    fileContent?.addEventListener('keyup', syncTextareaCursor);
+
+    document.addEventListener('keydown', (event) => {
+      if (!fileEditor || fileEditor.hidden || !tabsState.tabs.length) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+      if (key === 's') {
+        event.preventDefault();
+        if (!activeRecord()?.demo) fileEditor.requestSubmit();
+      } else if (key === 'w') {
+        // Browsers may reserve Ctrl+W for closing the browser tab; when the
+        // page does receive it, close the editor tab instead.
+        event.preventDefault();
+        if (tabsState.activePath) void closeEditorTab(tabsState.activePath);
+      } else if (key === 'tab' || key === 'pagedown' || key === 'pageup') {
+        event.preventDefault();
+        const direction = key === 'pageup' || (key === 'tab' && event.shiftKey) ? -1 : 1;
+        tabsState = editorTabs.cycleTab(tabsState, direction as 1 | -1);
+        if (tabsState.activePath) activateEditorTab(tabsState.activePath);
+      }
+    });
+    window.addEventListener('beforeunload', (event) => {
+      if (!editorTabs.hasDirtyTabs(tabsState)) return;
+      event.preventDefault();
+    });
     const fileNameForm = root.querySelector<HTMLFormElement>('[data-file-name-form]');
     const fileNameInput = fileNameForm?.elements.namedItem('name') as HTMLInputElement | null;
     const fileUpload = root.querySelector<HTMLInputElement>('[data-file-upload]');
@@ -1187,20 +1715,14 @@ const expiresLabel = expiresTimestamp > 0
     };
     const pathFor = (name: string) => `${directory === '/' ? '' : directory}/${name}`;
     const showDemoFile = (name: string, path: string) => {
+      if (isEditorTabOpen(path)) {
+        showEditor();
+        activateEditorTab(path);
+        return;
+      }
       const contents = getGameFileDemoContent(path);
-      if (contents === null || !fileEditor || !fileContent) return;
-      fileEditor.hidden = false;
-      fileEditor.dataset.file = path;
-      fileEditor.classList.add('is-demo');
-      fileContent.readOnly = true;
-      fileContent.value = contents;
-      void syncMonacoEditor(name, contents, true);
-      const label = fileEditor.querySelector<HTMLElement>('[data-file-name]');
-      if (label) label.textContent = name;
-      const note = fileEditor.querySelector<HTMLElement>('[data-demo-file-note]');
-      if (note) note.hidden = false;
-      const save = fileEditor.querySelector<HTMLButtonElement>('[data-file-save]');
-      if (save) { save.hidden = true; save.disabled = true; }
+      if (contents === null) return;
+      openEditorFile({ path, name, contents, demo: true, readOnly: true });
     };
     const renderDemoFiles = () => {
       if (!fileRows) return;
@@ -1427,6 +1949,10 @@ const expiresLabel = expiresTimestamp > 0
             try {
               for (const item of items) {
                 await postJson(endpoint('file-rename'), { directory: parentDir, from: `${currentFolder}/${item}`, to: item });
+                syncTabsAfterRename(
+                  editorTabs.joinEditorPath(editorTabs.joinEditorPath(parentDir, currentFolder), item),
+                  editorTabs.joinEditorPath(parentDir, item),
+                );
               }
               showFeedback(items.length > 1 ? `Đã di chuyển ${items.length} mục lên “${parentDir}”.` : `Đã di chuyển “${items[0]}” lên “${parentDir}”.`);
               await loadFiles();
@@ -1503,21 +2029,23 @@ const expiresLabel = expiresTimestamp > 0
             const path = pathFor(name);
             if (isDirectory) { directory = path || '/'; void loadFiles(); return; }
             if (!connected) return;
+            if (isEditorTabOpen(path)) {
+              showEditor();
+              activateEditorTab(path);
+              return;
+            }
+            if (openingPaths.has(path)) return;
+            openingPaths.add(path);
             void getJson(`${endpoint('file')}?file=${encodeURIComponent(path)}`).then((res) => {
-              if (fileEditor && fileContent) {
-                fileEditor.hidden = false;
-                fileEditor.classList.remove('is-demo');
-                fileEditor.dataset.file = path;
-                fileContent.readOnly = false;
-                fileContent.value = String(res.contents ?? '');
-                void syncMonacoEditor(name, fileContent.value, !active);
-                fileEditor.querySelector<HTMLElement>('[data-file-name]')!.textContent = name;
-                const note = fileEditor.querySelector<HTMLElement>('[data-demo-file-note]');
-                if (note) note.hidden = true;
-                const save = fileEditor.querySelector<HTMLButtonElement>('[data-file-save]');
-                if (save) save.hidden = false;
-              }
-            }).catch((error) => showFeedback(error instanceof Error ? error.message : g.jsFileReadErr, true));
+              openEditorFile({
+                path,
+                name,
+                contents: String(res.contents ?? ''),
+                demo: false,
+                readOnly: !active,
+              });
+            }).catch((error) => showFeedback(error instanceof Error ? error.message : g.jsFileReadErr, true))
+              .finally(() => openingPaths.delete(path));
           };
 
           open.addEventListener('click', (event) => {
@@ -1608,6 +2136,10 @@ const expiresLabel = expiresTimestamp > 0
               try {
                 for (const item of targets) {
                   await postJson(endpoint('file-rename'), { directory, from: item, to: `${name}/${item}` });
+                  syncTabsAfterRename(
+                    editorTabs.joinEditorPath(directory, item),
+                    editorTabs.joinEditorPath(directory, `${name}/${item}`),
+                  );
                 }
                 showFeedback(targets.length > 1 ? `Đã di chuyển ${targets.length} mục vào “${name}”.` : `Đã di chuyển “${targets[0]}” vào “${name}”.`);
                 await loadFiles();
@@ -1764,6 +2296,7 @@ const expiresLabel = expiresTimestamp > 0
             if (!confirmed) return;
             try {
               await postJson(endpoint('file-delete'), { directory, files: [name] });
+              syncTabsAfterDelete(editorTabs.joinEditorPath(directory, name));
               showFeedback(g.jsDelDone);
               await loadFiles();
             } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsDelErr, true); }
@@ -1826,6 +2359,7 @@ const expiresLabel = expiresTimestamp > 0
               if (!confirmed) return;
               try {
                 await postJson(endpoint('file-delete'), { directory, files: [name] });
+                syncTabsAfterDelete(editorTabs.joinEditorPath(directory, name));
                 showFeedback(g.jsDelDone);
                 await loadFiles();
               } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsDelErr, true); }
@@ -1868,7 +2402,7 @@ const expiresLabel = expiresTimestamp > 0
       if (!name) return;
       if (button.dataset.demoDirectory === 'true') {
         directory = pathFor(name);
-        if (fileEditor) { fileEditor.hidden = true; fileEditor.classList.remove('is-demo'); }
+        hideEditor();
         void loadFiles();
         return;
       }
@@ -1950,7 +2484,7 @@ const expiresLabel = expiresTimestamp > 0
       directory = parts.length ? `/${parts.join('/')}` : '/';
       void loadFiles();
     });
-    root.querySelector('[data-file-close]')?.addEventListener('click', () => { if (fileEditor) fileEditor.hidden = true; });
+    root.querySelector('[data-file-close]')?.addEventListener('click', () => { void closeAllEditorTabs(); });
     root.querySelector('[data-file-name-cancel]')?.addEventListener('click', () => { if (fileNameForm) fileNameForm.hidden = true; });
     fileNameForm?.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -1965,6 +2499,12 @@ const expiresLabel = expiresTimestamp > 0
         else if (mode === 'file') await postJson(endpoint('file'), { file: pathFor(name), contents: '' });
         else if (mode === 'chmod') await postJson(endpoint('file-chmod'), { directory, files: [{ file: fileNameForm.dataset.from, mode: name }] });
         else await postJson(endpoint('file-rename'), { directory, from: fileNameForm.dataset.from, to: name });
+        if (mode === 'rename' && fileNameForm.dataset.from) {
+          syncTabsAfterRename(
+            editorTabs.joinEditorPath(directory, fileNameForm.dataset.from),
+            editorTabs.joinEditorPath(directory, name),
+          );
+        }
         fileNameForm.hidden = true;
         showFeedback(
           mode === 'folder' ? g.jsFolderCreated
@@ -1973,17 +2513,46 @@ const expiresLabel = expiresTimestamp > 0
                 : g.jsRenamed,
         );
         await loadFiles();
+        if (mode === 'file') {
+          openEditorFile({
+            path: pathFor(name),
+            name: editorTabs.editorPathBasename(name),
+            contents: '',
+            demo: false,
+            readOnly: !active,
+          });
+        }
       } catch (error) {
         showFeedback(error instanceof Error ? error.message : g.jsActionErr, true);
       } finally { if (submit) submit.disabled = !connected; }
     });
     fileEditor?.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (fileEditor.classList.contains('is-demo')) return;
-      const file = fileEditor.dataset.file;
-      if (!connected || !file || !fileContent) return;
-      try { await postJson(endpoint('file'), { file, contents: monacoEditor ? monacoEditor.getValue() : fileContent.value }); setEditorDirty(false); showFeedback(g.jsFileSaved); }
-      catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileSaveErr, true); }
+      const record = activeRecord();
+      if (!record || record.demo || editorSaving) return;
+      if (!connected) return;
+      const contents = monacoEditor ? monacoEditor.getValue(record.path) : record.content;
+      record.content = contents;
+      editorSaving = true;
+      updateEditorHeader();
+      try {
+        await postJson(endpoint('file'), { file: record.path, contents });
+        record.savedContent = contents;
+        // The user may have typed while the save was in flight.
+        tabsState = editorTabs.setTabDirty(
+          tabsState, record.path, record.content !== record.savedContent,
+        );
+        tabsState = editorTabs.setTabError(tabsState, record.path, null);
+        showFeedback(`${g.jsFileSaved} ${record.path}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : g.jsFileSaveErr;
+        tabsState = editorTabs.setTabError(tabsState, record.path, message);
+        tabsState = editorTabs.setTabDirty(tabsState, record.path, true);
+        showFeedback(`${record.path}: ${message}`, true);
+      } finally {
+        editorSaving = false;
+        refreshEditorChrome();
+      }
     });
     if (tab === 'files') void loadFiles();
 
