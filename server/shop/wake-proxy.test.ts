@@ -262,3 +262,60 @@ test('login disconnect packet framing', () => {
   expect(parsed.id).toBe(0x00);
   expect(parsed.payload.toString('utf8')).toContain('đang ngủ');
 });
+
+test('H12: oversized hold buffering destroys the connection', async () => {
+  const backend = await mockBackend();
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => target(backend.port),
+    getState: () => 'sleeping',
+    wake: async () => new Promise(() => {}), // never resolves: hold phase
+    maxHoldBytes: 4096,
+  });
+  closers.push(proxy.close);
+  const client = await clientSocket(proxy.port);
+  const closed = new Promise<void>((done) => client.once('close', () => done()));
+  client.write(handshakePacket('smp.example.vn', 2));
+  await new Promise((r) => setTimeout(r, 100));
+  client.write(Buffer.alloc(64 * 1024, 0x61));
+  await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(new Error('not closed')), 3000))]);
+  client.destroy();
+});
+
+test('H12: sleep-disabled service with backend up is proxied, not disconnected', async () => {
+  const backend = await mockBackend();
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => target(backend.port),
+    getState: () => 'unavailable',
+    wake: async () => ({ accepted: false, reason: 'sleep disabled' }),
+  });
+  closers.push(proxy.close);
+  const client = await clientSocket(proxy.port);
+  const hs = handshakePacket('smp.example.vn', 2);
+  client.write(hs);
+  const echoed = await readUntil(client, (buf) => buf.length >= hs.length);
+  expect(echoed.subarray(0, hs.length).equals(hs)).toBe(true);
+  client.destroy();
+});
+
+test('H12: per-IP connection cap enforced', async () => {
+  const backend = await mockBackend();
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => target(backend.port),
+    getState: () => 'sleeping',
+    wake: async () => ({ accepted: true, reason: null }),
+    maxPerIp: 2,
+  });
+  closers.push(proxy.close);
+  const a = await clientSocket(proxy.port);
+  const b = await clientSocket(proxy.port);
+  const c = await clientSocket(proxy.port);
+  const cClosed = new Promise<boolean>((done) => {
+    c.once('close', () => done(true));
+    setTimeout(() => done(false), 1500);
+  });
+  expect(await cClosed).toBe(true);
+  a.destroy(); b.destroy(); c.destroy();
+});

@@ -52,9 +52,15 @@ export interface WakeProxyOptions {
   holdTimeoutMs?: number;
   pollMs?: number;
   handshakeTimeoutMs?: number;
+  /** H12 connection limits. */
+  maxConnections?: number;
+  maxPerIp?: number;
+  maxHeldPerService?: number;
+  maxHoldBytes?: number;
 }
 
 export const WAKE_PROXY_DEFAULT_HOLD_MS = 25_000;
+export const WAKE_PROXY_MAX_HOLD_BYTES = 64 * 1024;
 
 /* ------------------------------------------------------------------ */
 /* Minecraft VarInt packet framing                                     */
@@ -197,7 +203,7 @@ function tryConnect(host: string, port: number, timeoutMs: number): Promise<Sock
   });
 }
 
-async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOptions, 'host' | 'motd'>> & Pick<WakeProxyOptions, 'motd'>) {
+async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOptions, 'host' | 'motd'>> & Pick<WakeProxyOptions, 'motd'> & { heldByService: Map<string, number> }) {
   client.setNoDelay(true);
   let buffer = Buffer.alloc(0);
   let handshake: Handshake | null = null;
@@ -236,7 +242,7 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
   if (hs.nextState === 1) {
     // Status ping: awake servers answer themselves (real player count);
     // sleeping ones are answered locally so pings never wake/bill.
-    if (state === 'awake') {
+    if (state !== 'sleeping') {
       const backend = await tryConnect(target.backendHost, target.backendPort, 3_000);
       if (backend) { splice(client, backend, buffer); return; }
     }
@@ -254,7 +260,11 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
         };
         if (check()) return;
         const timer = setTimeout(() => { cleanup(); resolve(null); }, Math.max(0, deadline - Date.now()));
-        const onData = (chunk: Buffer) => { rest = Buffer.concat([rest, chunk]); if (check()) cleanup(); };
+        const onData = (chunk: Buffer) => {
+          rest = Buffer.concat([rest, chunk]);
+          if (rest.length > WAKE_PROXY_MAX_HOLD_BYTES) { cleanup(); client.destroy(); resolve(null); return; }
+          if (check()) cleanup();
+        };
         const onClose = () => { cleanup(); resolve(null); };
         const cleanup = () => {
           clearTimeout(timer);
@@ -279,11 +289,35 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
   }
 
   if (hs.nextState !== 2) { client.destroy(); return; }
+  const held = (opts.heldByService.get(target.serviceId) ?? 0) + 1;
+  if (held > opts.maxHeldPerService) { client.destroy(); return; }
+  opts.heldByService.set(target.serviceId, held);
+  client.once('close', () => {
+    const n = (opts.heldByService.get(target!.serviceId) ?? 1) - 1;
+    if (n <= 0) opts.heldByService.delete(target!.serviceId);
+    else opts.heldByService.set(target!.serviceId, n);
+  });
 
   // Login: hold the connection while the container wakes, buffering any
   // further login bytes the client sends meanwhile.
-  const onHoldData = (chunk: Buffer) => { buffer = Buffer.concat([buffer, chunk]); };
+  const onHoldData = (chunk: Buffer) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    // H12: never buffer unbounded login bytes while holding.
+    if (buffer.length > opts.maxHoldBytes) client.destroy();
+  };
   client.on('data', onHoldData);
+
+  if (state === 'unavailable') {
+    // H12: sleep-disabled (or unknown) service whose backend is up must
+    // be proxied, not disconnected.
+    const backend = await tryConnect(target.backendHost, target.backendPort, 3_000);
+    client.off('data', onHoldData);
+    if (backend && !client.destroyed) { splice(client, backend, buffer); return; }
+    if (!client.destroyed) {
+      client.end(buildLoginDisconnectPacket('Server hiện không khả dụng. Thử lại sau hoặc liên hệ chủ server.'));
+    }
+    return;
+  }
 
   if (state !== 'awake') {
     const result = await opts.wake(target.serviceId).catch(() => ({ accepted: false, reason: null }));
@@ -302,6 +336,12 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
   while (!client.destroyed && Date.now() < deadline) {
     backend = await tryConnect(target.backendHost, target.backendPort, 2_000);
     if (backend) break;
+    // Re-resolve: the published host port is only known once the
+    // container is running (initial resolve may default to 25565).
+    try {
+      const fresh = await opts.resolve(hs.address, hs.port);
+      if (fresh) target = fresh;
+    } catch { /* keep previous target */ }
     await new Promise((r) => setTimeout(r, opts.pollMs));
   }
   client.off('data', onHoldData);
@@ -322,10 +362,31 @@ export function startWakeProxy(options: WakeProxyOptions): Promise<{ server: Ser
     holdTimeoutMs: WAKE_PROXY_DEFAULT_HOLD_MS,
     pollMs: 500,
     handshakeTimeoutMs: 10_000,
+    maxConnections: 512,
+    maxPerIp: 32,
+    maxHeldPerService: 64,
+    maxHoldBytes: WAKE_PROXY_MAX_HOLD_BYTES,
     ...options,
   };
+  const heldByService = new Map<string, number>();
+  const perIp = new Map<string, number>();
+  let active = 0;
   const server = createServer((client) => {
-    void handleConnection(client, opts).catch(() => client.destroy());
+    // H12: global + per-IP concurrent connection caps.
+    const ip = client.remoteAddress ?? 'unknown';
+    const ipCount = (perIp.get(ip) ?? 0) + 1;
+    if (active >= opts.maxConnections || ipCount > opts.maxPerIp) {
+      client.destroy();
+      return;
+    }
+    active++;
+    perIp.set(ip, ipCount);
+    client.once('close', () => {
+      active--;
+      const n = (perIp.get(ip) ?? 1) - 1;
+      if (n <= 0) perIp.delete(ip); else perIp.set(ip, n);
+    });
+    void handleConnection(client, { ...opts, heldByService }).catch(() => client.destroy());
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
