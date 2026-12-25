@@ -8,7 +8,7 @@ import type { AdminAccountRow } from '../../server/accounts';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, maskSecret, type CryptoSettings, type FiatCode, type PaypalSettings, type SepaySettings } from '../../server/payments';
 import type { OvhCatalogPlan, OvhCloudSettings } from '../../server/ovhcloud';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
-import { getMessages, resolveLang } from '../lib/i18n';
+import { fmt, getMessages, resolveLang } from '../lib/i18n';
 import { serviceNeedsInfrastructure as adminServiceNeedsInfrastructure } from '../lib/service-state';
 
 interface Props {
@@ -164,7 +164,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
 
 {section === 'goi-dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.catalogTitle}</h2><p>{m.catalogSubtitle}</p></div><span class="ws-count">{catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)).length}{' '}{m.plansSellingUnit}</span></div><div class="admin-service-ops-bar" style="margin-bottom: 14px;">{ovhEnabled ? <><span class="ws-status is-ok">{m.ovhBackupOnBadge}</span><a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhConfigLink}</a><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="0" /><button class="ws-secondary" type="submit">{m.ovhDisableBtn}</button></form></> : <><small style="color:var(--dim);">{m.ovhDisabledSmall}</small><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="1" /><input type="hidden" name="open_pricing" value="1" /><button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.ovhEnableBtn}</button></form></>}</div><form class="admin-location-add" action="/admin/products/" method="post"><Field id="new-location" label={m.addLocationLabel} hint={m.addLocationHint} required><input id="new-location" name="location_name" maxlength="60" required placeholder={m.addLocationPlaceholder} /></Field><button class="ws-secondary" type="submit" name="intent" value="add-location">{m.addLocationBtn}</button></form>
 <details class="admin-product-create">
-  <summary class="admin-product-summary"><strong>Định giá cấu hình tự chọn (Slider)</strong><small>Tùy chỉnh đơn giá từng vCPU, GB RAM, GB Disk và mức làm tròn cho khách tự kéo cấu hình.</small></summary>
+  <summary class="admin-product-summary"><strong>{m.sliderTitle}</strong><small>{m.sliderDesc}</small></summary>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:12px;">
     {(['hosting', 'vps', 'game'] as const).map((kindKey) => {
       const cfg = getCustomPlanPricing()[kindKey];
@@ -174,24 +174,24 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           <input type="hidden" name="intent" value="save-custom-pricing" />
           <input type="hidden" name="custom_kind" value={kindKey} />
           <span class="client-kicker">{title}</span>
-          <label class="admin-publish"><input type="checkbox" name="enabled" value="1" checked={cfg.enabled} /> Bật Slider tự cấu hình cho {title}</label>
+          <label class="admin-publish"><input type="checkbox" name="enabled" value="1" checked={cfg.enabled} /> {fmt(m.sliderEnable, { title })}</label>
           <div class="admin-product-specs">
-            <label>Giá nền (đ/tháng)<input name="base_price" type="number" min="0" step="1000" value={cfg.basePrice} required /></label>
-            <label>Làm tròn số tiền (đ)<input name="round_to" type="number" min="1" step="500" value={cfg.roundTo} required /></label>
+            <label>{m.sliderBasePrice}<input name="base_price" type="number" min="0" step="1000" value={cfg.basePrice} required /></label>
+            <label>{m.sliderRoundTo}<input name="round_to" type="number" min="1" step="500" value={cfg.roundTo} required /></label>
           </div>
           <div class="admin-product-specs">
-            <label>Giá / 1 vCPU (đ)<input name="cpu_price" type="number" min="0" step="1000" value={cfg.cpuPrice} required /></label>
+            <label>{m.sliderCpuPrice}<input name="cpu_price" type="number" min="0" step="1000" value={cfg.cpuPrice} required /></label>
             <label>CPU Min / Max / Step<div style="display:flex;gap:6px;"><input name="cpu_min" type="number" min="1" value={cfg.cpuMin} style="width:33%" /><input name="cpu_max" type="number" min="1" value={cfg.cpuMax} style="width:33%" /><input name="cpu_step" type="number" min="1" value={cfg.cpuStep} style="width:33%" /></div></label>
           </div>
           <div class="admin-product-specs">
-            <label>Giá / 1 GB RAM (đ)<input name="ram_price" type="number" min="0" step="1000" value={cfg.ramPrice} required /></label>
+            <label>{m.sliderRamPrice}<input name="ram_price" type="number" min="0" step="1000" value={cfg.ramPrice} required /></label>
             <label>RAM Min / Max / Step<div style="display:flex;gap:6px;"><input name="ram_min" type="number" min="1" value={cfg.ramMin} style="width:33%" /><input name="ram_max" type="number" min="1" value={cfg.ramMax} style="width:33%" /><input name="ram_step" type="number" min="1" value={cfg.ramStep} style="width:33%" /></div></label>
           </div>
           <div class="admin-product-specs">
-            <label>Giá / 1 GB Disk (đ)<input name="disk_price" type="number" min="0" step="100" value={cfg.diskPrice} required /></label>
+            <label>{m.sliderDiskPrice}<input name="disk_price" type="number" min="0" step="100" value={cfg.diskPrice} required /></label>
             <label>Disk Min / Max / Step<div style="display:flex;gap:6px;"><input name="disk_min" type="number" min="5" value={cfg.diskMin} style="width:33%" /><input name="disk_max" type="number" min="5" value={cfg.diskMax} style="width:33%" /><input name="disk_step" type="number" min="1" value={cfg.diskStep} style="width:33%" /></div></label>
           </div>
-          <button class="ws-primary" type="submit">Lưu định giá {title}</button>
+          <button class="ws-primary" type="submit">{fmt(m.sliderSave, { title })}</button>
         </form>
       );
     })}
@@ -492,11 +492,11 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                 {lang === 'en' ? 'Auto-update selling price when running OVH Price Sync' : 'Tự động cập nhật giá bán khi chạy đồng bộ OVH'}
               </label>
 
-              <div class="admin-ovh-kpi-grid" data-ovh-kpi-grid hidden={!initCostVnd}>
+              <div class="admin-ovh-kpi-grid" data-ovh-kpi-grid data-per-month={m.perMonthSuffix} data-kpi-suggested-label={m.kpiSuggested} data-kpi-profitable={m.kpiProfitable} data-kpi-below-cost={m.kpiBelowCost} hidden={!initCostVnd}>
                 <div class="admin-ovh-kpi">
                   <span>{lang === 'en' ? 'OVH Base Cost' : 'Giá vốn OVH'}</span>
                   <strong data-kpi-cost>{initSrcPrice > 0 ? `${new Intl.NumberFormat('vi-VN').format(initCostVnd)} ₫` : '—'}</strong>
-                  <small data-kpi-cost-orig>{initSrcPrice > 0 ? `${initSrcPrice} ${initSrcCurr}/tháng` : ''}</small>
+                  <small data-kpi-cost-orig>{initSrcPrice > 0 ? `${initSrcPrice} ${initSrcCurr}${m.perMonthSuffix}` : ''}</small>
                 </div>
                 <div class="admin-ovh-kpi">
                   <span>{lang === 'en' ? 'Your Selling Price' : 'Giá bán hiện tại'}</span>
@@ -547,19 +547,19 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
               <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? item.provision_config?.image ?? ''} placeholder="my-registry/game-server:latest" /></label>
               <label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="25565" /></label>
-              <label>Loại gói tính tiền<select name="prov_billing_type">
-                <option value="monthly" selected={item.provision_config?.billingType !== 'pay_by_play'}>Gói tháng (phí tháng cố định)</option>
-                <option value="pay_by_play" selected={item.provision_config?.billingType === 'pay_by_play'}>Trả theo giờ chơi (tự ngủ, không phí tháng)</option>
+              <label>{m.provBillingType}<select name="prov_billing_type">
+                <option value="monthly" selected={item.provision_config?.billingType !== 'pay_by_play'}>{m.provBillingMonthly}</option>
+                <option value="pay_by_play" selected={item.provision_config?.billingType === 'pay_by_play'}>{m.provBillingPayByPlay}</option>
               </select></label>
-              <label>Phí đĩa khi ngủ (VNĐ/tháng, trống = 1.000 + 1.000/GB RAM, miễn khi thức ≥30h/tháng)<input name="prov_disk_fee" type="number" min="0" step="1000" value={item.provision_config?.diskFeeMonthlyVnd ?? ''} placeholder="5000" /></label>
-              <label>Đơn giá giờ chơi (VNĐ/giờ, trống = 200/GB-giờ theo RAM)<input name="prov_hourly_price" type="number" min="0" step="100" value={item.provision_config?.hourlyPriceVnd ?? ''} placeholder="800" /></label>
-              <label>Giá buổi 3h riêng (VNĐ, trống = theo RAM 20–45k)<input name="prov_session_3h" type="number" min="0" step="1000" value={item.provision_config?.session3hPriceVnd ?? ''} placeholder="20000" /></label>
-              <label>Gia hạn buổi (VNĐ/giờ, trống = theo RAM 5–13k)<input name="prov_session_extend" type="number" min="0" step="1000" value={item.provision_config?.sessionExtendHourlyVnd ?? ''} placeholder="5000" /></label>
-              <label>Đơn vị tính tiền mặc định<select name="prov_metering">
-                <option value="15" selected={item.provision_config?.meteringMinutes !== 1}>Block 15 phút</option>
-                <option value="1" selected={item.provision_config?.meteringMinutes === 1}>Từng phút</option>
+              <label>{m.provDiskFee}<input name="prov_disk_fee" type="number" min="0" step="1000" value={item.provision_config?.diskFeeMonthlyVnd ?? ''} placeholder="5000" /></label>
+              <label>{m.provHourlyPrice}<input name="prov_hourly_price" type="number" min="0" step="100" value={item.provision_config?.hourlyPriceVnd ?? ''} placeholder="800" /></label>
+              <label>{m.provSession3h}<input name="prov_session_3h" type="number" min="0" step="1000" value={item.provision_config?.session3hPriceVnd ?? ''} placeholder="20000" /></label>
+              <label>{m.provSessionExtend}<input name="prov_session_extend" type="number" min="0" step="1000" value={item.provision_config?.sessionExtendHourlyVnd ?? ''} placeholder="5000" /></label>
+              <label>{m.provMetering}<select name="prov_metering">
+                <option value="15" selected={item.provision_config?.meteringMinutes !== 1}>{m.provMetering15}</option>
+                <option value="1" selected={item.provision_config?.meteringMinutes === 1}>{m.provMetering1}</option>
               </select></label>
-              <small style="grid-column:1 / -1;" class="admin-publish-note">Gói trả theo giờ chơi: khách không bị thu phí tháng/gia hạn, chỉ trả giờ chơi khi server thức + phí đĩa theo ngày khi ngủ. Giá tháng ở trên là trần chi tiêu 30 ngày mặc định; đơn giá giờ/phí đĩa suy theo RAM (200 ₫/GB-giờ, đĩa 1k + 1k/GB) trừ khi đặt override. Gói tháng là dòng phụ giá premium: giữ tổng RAM tháng ≤30% node, hết slot thì waitlist + gợi ý buổi/pay-by-play; preset 32GB không xuất bản gói tháng trên node 32GB.</small>
+              <small style="grid-column:1 / -1;" class="admin-publish-note">{m.provPayByPlayNote}</small>
               <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="SERVER_MEMORY=2048" /></label>
               <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label>
               <label style="grid-column:1 / -1;">Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MINECRAFT_VERSION":"latest"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
@@ -811,14 +811,14 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
             const net = sell - cost;
             const margin = sell > 0 ? Math.round((net / sell) * 1000) / 10 : 0;
             if (kpiCost) kpiCost.textContent = fmt(cost);
-            if (kpiCostOrig) kpiCostOrig.textContent = `${plan.sourcePrice} ${plan.currency}/tháng`;
+            if (kpiCostOrig) kpiCostOrig.textContent = `${plan.sourcePrice} ${plan.currency}${kpiGrid.dataset.perMonth || ''}`;
             if (kpiSell) kpiSell.textContent = sell > 0 ? fmt(sell) : '—';
-            if (kpiSuggested) kpiSuggested.textContent = `Gợi ý: ${fmt(suggested)}`;
+            if (kpiSuggested) kpiSuggested.textContent = (kpiGrid.dataset.kpiSuggestedLabel || '{price}').replace('{price}', fmt(suggested));
             if (kpiNet) {
               kpiNet.textContent = sell > 0 ? fmt(net) : '—';
               kpiNet.style.color = net >= 0 ? '#4ade80' : '#f87171';
             }
-            if (kpiNetNote) kpiNetNote.textContent = sell > 0 ? (net >= 0 ? 'Có lãi' : 'Thấp hơn giá vốn') : '';
+            if (kpiNetNote) kpiNetNote.textContent = sell > 0 ? (net >= 0 ? kpiGrid.dataset.kpiProfitable || '' : kpiGrid.dataset.kpiBelowCost || '') : '';
             if (kpiMargin) {
               kpiMargin.textContent = sell > 0 ? `${margin}%` : '—';
               kpiMargin.style.color = net >= 0 ? '#4ade80' : '#f87171';

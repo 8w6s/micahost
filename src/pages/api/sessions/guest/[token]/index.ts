@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError } from '../../../../../lib/api-error';
 import {
   getGuestPaymentStatus,
   getGuestSessionView,
@@ -15,29 +16,20 @@ export const prerender = false;
 export const GET: APIRoute = async (context) => {
   const ip = guestClientIp(context, context.request);
   if (guestRateLimited(ip, 'view')) {
-    return Response.json(
-      { error: 'Bạn xem quá nhanh, chờ một lúc rồi thử lại.' },
-      { status: 429, headers: { 'Cache-Control': 'no-store' } },
-    );
+    return apiError('guest view rate limited', 429, {}, undefined, { 'Cache-Control': 'no-store' });
   }
   const token = String(context.params.token ?? '');
   const paymentId = context.url.searchParams.get('payment_id');
   if (paymentId) {
     const status = getGuestPaymentStatus(token, paymentId);
     if (!status) {
-      return Response.json(
-        { error: 'Link khách mời không tồn tại hoặc đã hết hạn.' },
-        { status: 404, headers: { 'Cache-Control': 'no-store' } },
-      );
+      return apiError('guest link invalid', 404, {}, undefined, { 'Cache-Control': 'no-store' });
     }
     return Response.json(status, { headers: { 'Cache-Control': 'no-store' } });
   }
   const view = getGuestSessionView(token);
   if (!view) {
-    return Response.json(
-      { error: 'Link khách mời không tồn tại hoặc đã hết hạn.' },
-      { status: 404, headers: { 'Cache-Control': 'no-store' } },
-    );
+    return apiError('guest link invalid', 404, {}, undefined, { 'Cache-Control': 'no-store' });
   }
   return Response.json(view, { headers: { 'Cache-Control': 'no-store' } });
 };

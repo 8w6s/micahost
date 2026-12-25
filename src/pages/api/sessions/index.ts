@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError } from '../../../lib/api-error';
 import {
   bundlePriceVnd,
   createRentalSession,
@@ -21,7 +22,7 @@ export const prerender = false;
 
 export const GET: APIRoute = async ({ locals }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   return Response.json({
     sessions: listMyRentalSessions(account.id).map(serializeSessionView),
     bundles: listMyBundles(account.id).map(serializeBundle),
@@ -44,15 +45,15 @@ export const GET: APIRoute = async ({ locals }) => {
 
 export const POST: APIRoute = async ({ locals, request }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   if (sessionRateLimited(account.id, 'create')) {
-    return Response.json({ error: 'Tạo buổi quá nhanh, chờ một lúc rồi thử lại.' }, { status: 429 });
+    return apiError('session create rate limited', 429);
   }
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+    return apiError('invalid data', 400);
   }
   try {
     const session = createRentalSession({

@@ -53,6 +53,8 @@ import { RateLimiter } from '../../../../../server/rate-limit';
 import { panelAuditDetail, panelAuditNote, shouldAuditPanelAction } from '../../../../../server/panel-audit';
 import type { InfraNode } from '../../../../../server/shop';
 import { resolveLang } from '../../../../lib/i18n';
+import { errorsVi } from '../../../../lib/locales/errors-vi';
+import { errorsEn } from '../../../../lib/locales/errors-en';
 import {
   BackupError, createServiceBackup, deleteServiceBackup, getBackupStatus,
   resolveBackupDownload, restoreServiceBackup,
@@ -67,59 +69,24 @@ const json = (body: unknown, status = 200) =>
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 
-const apiMsg = (isEn: boolean) => isEn ? {
-  infraConnFailed: 'Unable to connect to the infrastructure server. Check your configuration and try again.',
-  loginRequired: 'Please sign in again.',
-  serverNotFound: 'Server not found.',
-  serviceInactive: 'Service is not active or has expired.',
-  legacyCore: 'This service runs on a legacy core that is no longer supported. Contact support to migrate it to the current core.',
-  powerInvalid: 'Invalid power signal.',
-  cmdLength: 'Command must be between 1 and 500 characters.',
-  fileLimit: 'File exceeds the 1 MB limit.',
-  folderParams: 'Select a directory and enter a new folder name.',
-  renameParams: 'Invalid file or folder name.',
-  deleteSelect: 'Select at least one file or folder to delete.',
-  pveNotConfigured: 'Infrastructure host is not ready yet.',
-  pveUnlinked: 'VPS is still initializing or not ready for console access.',
-  vpsActionNotFound: 'VPS action not found.',
-  snapshotNameReq: 'Snapshot name cannot be empty.',
-  dockerNodeMissing: 'Infrastructure node no longer exists.',
-  containerActionNotFound: 'Container action not found.',
-  dockerUnsupported: 'This service does not support this action yet.',
-  dockerUnlinked: 'This service is still initializing and not ready yet.',
-  invalidOrigin: 'Invalid request.',
-  rateLimited: 'Too many requests. Please wait a moment and try again.',
-  uploadTooLarge: 'File exceeds the 64 MB upload limit.',
-  uploadInvalid: 'Invalid upload file name.',
-  chmodInvalid: 'Permissions must be octal, e.g. 644 or 755.',
-} : {
-  infraConnFailed: 'Không thể kết nối tới máy chủ hạ tầng. Kiểm tra cấu hình và thử lại.',
-  loginRequired: 'Vui lòng đăng nhập lại.',
-  serverNotFound: 'Không tìm thấy máy chủ.',
-  serviceInactive: 'Dịch vụ chưa hoạt động hoặc đã hết hạn.',
-  legacyCore: 'Dịch vụ này chạy trên core cũ không còn được hỗ trợ. Liên hệ hỗ trợ để chuyển sang core hiện tại.',
-  powerInvalid: 'Lệnh nguồn không hợp lệ.',
-  cmdLength: 'Lệnh cần từ 1 đến 500 ký tự.',
-  fileLimit: 'Tệp vượt quá giới hạn 1 MB.',
-  folderParams: 'Chọn thư mục và nhập tên thư mục mới.',
-  renameParams: 'Tên tệp hoặc thư mục chưa hợp lệ.',
-  deleteSelect: 'Chọn ít nhất một tệp hoặc thư mục để xóa.',
-  pveNotConfigured: 'Máy chủ hạ tầng đang bảo trì hoặc chưa sẵn sàng.',
-  pveUnlinked: 'VPS đang được khởi tạo hoặc chưa sẵn sàng kết nối console.',
-  vpsActionNotFound: 'Không tìm thấy thao tác VPS.',
-  snapshotNameReq: 'Tên snapshot không được để trống.',
-  dockerNodeMissing: 'Node hạ tầng không còn tồn tại.',
-  containerActionNotFound: 'Không tìm thấy thao tác.',
-  dockerUnsupported: 'Gói dịch vụ này chưa hỗ trợ thao tác này.',
-  dockerUnlinked: 'Dịch vụ đang khởi tạo hoặc chưa sẵn sàng.',
-  invalidOrigin: 'Yêu cầu không hợp lệ.',
-  rateLimited: 'Thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.',
-  uploadTooLarge: 'Tệp vượt quá giới hạn tải lên 64 MB.',
-  uploadInvalid: 'Tên tệp tải lên không hợp lệ.',
-  chmodInvalid: 'Quyền tệp cần dạng bát phân như 644 hoặc 755.',
+// Panel messages live in locales/errors-*.ts under `panel.*` codes;
+// `error` stays localized by lang (existing clients display it directly)
+// and `code` lets newer clients map to their own locale.
+const apiMsg = (isEn: boolean) => {
+  const dict = isEn ? errorsEn : errorsVi;
+  const out: Record<string, string> = {};
+  for (const [code, text] of Object.entries(dict)) {
+    if (code.startsWith('panel.')) out[code.slice('panel.'.length)] = text;
+  }
+  return out as {
+    [K in Extract<keyof typeof errorsVi, `panel.${string}`> as K extends `panel.${infer Rest}` ? Rest : never]: string;
+  };
 };
 
 type ApiMessages = ReturnType<typeof apiMsg>;
+
+const errJson = (m: ApiMessages, key: keyof ApiMessages, status: number, extra: Record<string, unknown> = {}) =>
+  json({ error: m[key], message: m[key], code: `panel.${key}`, ...extra }, status);
 
 function readableError(error: unknown, m: ApiMessages) {
   /* Intentional client errors (4xx from our own validation) keep their
@@ -174,9 +141,9 @@ function panelRateLimited(accountId: number, serviceId: string, action: string):
 
 async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessages) {
   const account = context.locals.account;
-  if (!account) return { response: json({ error: m.loginRequired }, 401) };
+  if (!account) return { response: errJson(m, 'loginRequired', 401) };
   const service = getCustomerService(String(context.params.id ?? ''), account.id, (account.role === 'admin' && hasStaffPermission(account.id, 2)));
-  if (!service) return { response: json({ error: m.serverNotFound }, 404) };
+  if (!service) return { response: errJson(m, 'serverNotFound', 404) };
   const action = String(context.params.action ?? '');
   // Sleep actions carry their own guards (suspended/expired/wallet/cap) and
   // pay-by-play services have no monthly expiry, so they skip this gate.
@@ -186,7 +153,7 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   // regardless of the stale expires_at.
   const expired = service.expires_at <= Date.now() && !isPayByPlayService(service.id);
   if (!sleepAction && account.role !== 'admin' && (service.status !== 'active' || expired)) {
-    return { response: json({ error: m.serviceInactive }, 423) };
+    return { response: errJson(m, 'serviceInactive', 423) };
   }
   return { service, account };
 }
@@ -246,7 +213,7 @@ const toAgentRel = (service: ShopService, raw: string) => {
 
 async function handleGameDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
   const node = getInfraNode(service.infra_node_id!);
-  if (!node) return json({ error: m.dockerNodeMissing }, 404);
+  if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const containerId = service.docker_container_id!;
   if (action === 'status') return json({ installing: false, failed: false, ready: true });
   if (action === 'resources') {
@@ -319,7 +286,7 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
       : await readDockerFile(node, containerId, toContainerPath(file), gameFileOpts);
     return json({ contents: content });
   }
-  return json({ error: m.dockerUnsupported }, 409);
+  return errJson(m, 'dockerUnsupported', 409);
 }
 
 const uploadByteWindows = new Map<string, { start: number; bytes: number }>();
@@ -344,24 +311,24 @@ function uploadBytesAllowed(accountId: number, serviceId: string, bytes: number)
 
 async function handleGameDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   const node = getInfraNode(service.infra_node_id!);
-  if (!node) return json({ error: m.dockerNodeMissing }, 404);
+  if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const containerId = service.docker_container_id!;
   if (action === 'file-upload') {
     const url = new URL(request.url);
     const directory = url.searchParams.get('directory') ?? '/';
     const declared = Number(request.headers.get('content-length') ?? 0);
     if (declared > DOCKER_UPLOAD_CAP_BYTES + 1024 * 1024) {
-      return json({ error: m.uploadTooLarge }, 413);
+      return errJson(m, 'uploadTooLarge', 413);
     }
     let form: FormData;
     try {
       // H11: streaming cap also for chunked uploads (no Content-Length).
       form = await withBodyCap(request, DOCKER_UPLOAD_CAP_BYTES + 1024 * 1024).formData();
     } catch {
-      return json({ error: m.uploadTooLarge }, 413);
+      return errJson(m, 'uploadTooLarge', 413);
     }
     const uploaded = form.getAll('files').filter((entry): entry is File => entry instanceof File);
-    if (!uploaded.length || uploaded.length > 20) return json({ error: m.uploadInvalid }, 400);
+    if (!uploaded.length || uploaded.length > 20) return errJson(m, 'uploadInvalid', 400);
     // H11: validate EVERY file (name, per-file and TOTAL size) before
     // writing any, so a bad later file leaves no partial upload behind.
     const planned: Array<{ file: File; name: string }> = [];
@@ -375,17 +342,17 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
         || new TextEncoder().encode(name).byteLength > 255
         || /[\u0000-\u001f\u007f<>]/.test(name)
         || seenNames.has(name.toLowerCase())) {
-        return json({ error: m.uploadInvalid }, 400);
+        return errJson(m, 'uploadInvalid', 400);
       }
       seenNames.add(name.toLowerCase());
-      if (file.size > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
+      if (file.size > DOCKER_UPLOAD_CAP_BYTES) return errJson(m, 'uploadTooLarge', 413);
       totalBytes += file.size;
-      if (totalBytes > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
+      if (totalBytes > DOCKER_UPLOAD_CAP_BYTES) return errJson(m, 'uploadTooLarge', 413);
       planned.push({ file, name });
     }
     // Byte quota per account+service: 256MB per 10 minutes.
     if (!uploadBytesAllowed(actorId, service.id, totalBytes)) {
-      return json({ error: m.rateLimited }, 429);
+      return errJson(m, 'rateLimited', 429);
     }
     const saved: string[] = [];
     for (const { file, name } of planned) {
@@ -405,9 +372,9 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   const body = await payload(request);
   if (action === 'power') {
     const signal = body?.signal;
-    if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return json({ error: m.powerInvalid }, 400);
+    if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return errJson(m, 'powerInvalid', 400);
     const guard = panelPowerGuard(service.id, signal);
-    if (!guard.allowed) return json({ error: guard.reason }, 409);
+    if (!guard.allowed) return json({ error: guard.reason, message: guard.reason, code: 'panel.guardBlocked' }, 409);
     await runContainerCorePower(node, containerId, signal);
     noteExternalPower(service.id, signal);
     return json({ accepted: true });
@@ -415,7 +382,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   if (action === 'command') {
     const command = typeof body?.command === 'string' ? body.command.trim() : '';
     if (!command || command.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(command)) {
-      return json({ error: m.cmdLength }, 400);
+      return errJson(m, 'cmdLength', 400);
     }
     /* Game commands go to the server process stdin via Docker attach
        (directly, or through the Mica Agent) — never shell exec (that was
@@ -427,7 +394,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   if (action === 'file') {
     const file = typeof body?.file === 'string' ? body.file : '';
     const contents = typeof body?.contents === 'string' ? body.contents : null;
-    if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return json({ error: m.fileLimit }, 413);
+    if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return errJson(m, 'fileLimit', 413);
     if (isAgentNode(node)) await writeAgentFile(node, containerId, toAgentGameRel(file), contents);
     else await writeDockerFile(node, containerId, toContainerPath(file), contents, gameFileOpts);
     return json({ saved: true });
@@ -435,7 +402,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   if (action === 'file-folder') {
     const directory = typeof body?.directory === 'string' ? body.directory : '';
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
-    if (!directory || !name) return json({ error: m.folderParams }, 400);
+    if (!directory || !name) return errJson(m, 'folderParams', 400);
     if (isAgentNode(node)) await mkdirAgentPath(node, containerId, toAgentGameRel(`${directory}/${name}`));
     else await mkdirDockerPath(node, containerId, toContainerPath(`${directory}/${name}`), gameFileOpts);
     return json({ created: true });
@@ -444,7 +411,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const directory = typeof body?.directory === 'string' ? body.directory : '';
     const from = typeof body?.from === 'string' ? body.from.trim() : '';
     const to = typeof body?.to === 'string' ? body.to.trim() : '';
-    if (!directory || !from || !to) return json({ error: m.renameParams }, 400);
+    if (!directory || !from || !to) return errJson(m, 'renameParams', 400);
     if (isAgentNode(node)) {
       await renameAgentPath(node, containerId, toAgentGameRel(`${directory}/${from}`), toAgentGameRel(`${directory}/${to}`));
     } else {
@@ -458,7 +425,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const directory = typeof body?.directory === 'string' ? body.directory : '';
     const files = Array.isArray(body?.files) ? body.files : [];
     if (!directory || !files.length || files.length > 100 || files.some((file) => typeof file !== 'string')) {
-      return json({ error: m.deleteSelect }, 400);
+      return errJson(m, 'deleteSelect', 400);
     }
     // L3: report partial failure with what actually completed instead
     // of a generic 502 after some entries are already gone.
@@ -473,14 +440,14 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
         failed.push(file);
       }
     }
-    if (failed.length) return json({ error: m.infraConnFailed, completed, failed }, 502);
+    if (failed.length) return errJson(m, 'infraConnFailed', 502, { completed, failed });
     return json({ deleted: true, completed });
   }
   if (action === 'file-chmod') {
     const directory = typeof body?.directory === 'string' ? body.directory : '';
     const files = Array.isArray(body?.files) ? body.files : [];
     if (!directory || !files.length || files.length > 100) {
-      return json({ error: m.chmodInvalid }, 400);
+      return errJson(m, 'chmodInvalid', 400);
     }
     // L3: validate every entry before applying any, then report partials.
     const plannedChmod: Array<{ file: string; mode: string }> = [];
@@ -488,7 +455,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
       const record = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {};
       const file = typeof record.file === 'string' ? record.file.trim() : '';
       const mode = typeof record.mode === 'string' ? record.mode.trim() : '';
-      if (!file || !/^[0-7]{3,4}$/.test(mode)) return json({ error: m.chmodInvalid }, 400);
+      if (!file || !/^[0-7]{3,4}$/.test(mode)) return errJson(m, 'chmodInvalid', 400);
       plannedChmod.push({ file, mode });
     }
     const completed: string[] = [];
@@ -505,16 +472,16 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
         failed.push(file);
       }
     }
-    if (failed.length) return json({ error: m.infraConnFailed, completed, failed }, 502);
+    if (failed.length) return errJson(m, 'infraConnFailed', 502, { completed, failed });
     return json({ chmodded: true, completed });
   }
-  return json({ error: m.dockerUnsupported }, 409);
+  return errJson(m, 'dockerUnsupported', 409);
 }
 
 async function handleVpsGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
-  if (!proxmoxConfigured()) return json({ error: m.pveNotConfigured }, 503);
+  if (!proxmoxConfigured()) return errJson(m, 'pveNotConfigured', 503);
   if (!service.proxmox_node || !service.proxmox_vmid) {
-    return json({ error: m.pveUnlinked }, 409);
+    return errJson(m, 'pveUnlinked', 409);
   }
   const node = service.proxmox_node;
   const vmid = service.proxmox_vmid;
@@ -528,13 +495,13 @@ async function handleVpsGet(service: ShopService, action: string | undefined, ur
   if (action === 'snapshots') return json({ snapshots: await listProxmoxSnapshots(node, vmid) });
   if (action === 'backups') return json({ backups: await listProxmoxBackups(node, vmid) });
   if (action === 'tasks') return json({ tasks: await listProxmoxTasks(node, vmid, 25) });
-  return json({ error: m.vpsActionNotFound }, 404);
+  return errJson(m, 'vpsActionNotFound', 404);
 }
 
 async function handleVpsPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
-  if (!proxmoxConfigured()) return json({ error: m.pveNotConfigured }, 503);
+  if (!proxmoxConfigured()) return errJson(m, 'pveNotConfigured', 503);
   if (!service.proxmox_node || !service.proxmox_vmid) {
-    return json({ error: m.pveUnlinked }, 409);
+    return errJson(m, 'pveUnlinked', 409);
   }
   const node = service.proxmox_node;
   const vmid = service.proxmox_vmid;
@@ -544,7 +511,7 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
     const signal = String(body?.signal ?? '').trim();
     const mapped = signal === 'restart' ? 'reboot' : signal;
     if (!['start', 'shutdown', 'reboot', 'stop'].includes(mapped)) {
-      return json({ error: m.powerInvalid }, 400);
+      return errJson(m, 'powerInvalid', 400);
     }
     return json(await runProxmoxPowerAction(node, vmid, mapped as 'start' | 'shutdown' | 'reboot' | 'stop'));
   }
@@ -570,7 +537,7 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
   if (action === 'snapshot-create') {
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     const description = typeof body?.description === 'string' ? body.description.trim() : '';
-    if (!name) return json({ error: m.snapshotNameReq }, 400);
+    if (!name) return errJson(m, 'snapshotNameReq', 400);
     return json(await createProxmoxSnapshot(node, vmid, name, description));
   }
   if (action === 'snapshot-rollback') {
@@ -596,12 +563,12 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
     await deleteProxmoxBackup(node, vmid, storage, volid);
     return json({ deleted: true });
   }
-  return json({ error: m.vpsActionNotFound }, 404);
+  return errJson(m, 'vpsActionNotFound', 404);
 }
 
 async function handleDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
   const node = getInfraNode(service.infra_node_id!);
-  if (!node) return json({ error: m.dockerNodeMissing }, 404);
+  if (!node) return errJson(m, 'dockerNodeMissing', 404);
   if (action === 'status' || action === 'resources') {
     return json(await inspectContainerCore(node, service.docker_container_id!));
   }
@@ -639,21 +606,21 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
     }
     return json(await readDockerFile(node, service.docker_container_id!, file));
   }
-  return json({ error: m.containerActionNotFound }, 404);
+  return errJson(m, 'containerActionNotFound', 404);
 }
 
 async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
   const node = getInfraNode(service.infra_node_id!);
-  if (!node) return json({ error: m.dockerNodeMissing }, 404);
+  if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const body = await payload(request);
   if (action === 'power') {
     const signal = String(body?.signal ?? '').trim();
     const mapped = signal === 'shutdown' ? 'stop' : signal === 'reboot' ? 'restart' : signal;
     if (!['start', 'stop', 'restart', 'kill'].includes(mapped)) {
-      return json({ error: m.powerInvalid }, 400);
+      return errJson(m, 'powerInvalid', 400);
     }
     const guard = panelPowerGuard(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    if (!guard.allowed) return json({ error: guard.reason }, 409);
+    if (!guard.allowed) return json({ error: guard.reason, message: guard.reason, code: 'panel.guardBlocked' }, 409);
     await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
     noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
     return json({ accepted: true });
@@ -661,10 +628,10 @@ async function handleDockerPost(service: ShopService, action: string | undefined
   if (action === 'exec') {
     /* Mica Agent deliberately has no shell exec endpoint; the console
        command path (stdin) and file API cover game/web operation. */
-    if (isAgentNode(node)) return json({ error: m.dockerUnsupported }, 409);
+    if (isAgentNode(node)) return errJson(m, 'dockerUnsupported', 409);
     const command = typeof body?.command === 'string' ? body.command.trim() : '';
     if (!command || command.length > 500) {
-      return json({ error: m.cmdLength }, 400);
+      return errJson(m, 'cmdLength', 400);
     }
     return json(await execDockerContainerCommand(node, service.docker_container_id!, command));
   }
@@ -672,7 +639,7 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     const filePath = typeof body?.path === 'string' ? body.path : '';
     const content = typeof body?.content === 'string' ? body.content : '';
     if (new TextEncoder().encode(content).byteLength > 1_048_576) {
-      return json({ error: m.fileLimit }, 400);
+      return errJson(m, 'fileLimit', 400);
     }
     if (isAgentNode(node)) {
       await writeAgentFile(node, service.docker_container_id!, toAgentRel(service, filePath), content);
@@ -696,7 +663,7 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     }
     return json(await deleteDockerPath(node, service.docker_container_id!, targetPath));
   }
-  return json({ error: m.containerActionNotFound }, 404);
+  return errJson(m, 'containerActionNotFound', 404);
 }
 
 async function handleWebGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
@@ -711,28 +678,28 @@ async function handleWebGet(service: ShopService, action: string | undefined, ur
       managementUrl: service.management_url,
     });
   }
-  return json({ error: m.dockerUnsupported }, 409);
+  return errJson(m, 'dockerUnsupported', 409);
 }
 
 async function handleWebPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   if (!service.docker_container_id || !service.infra_node_id) {
-    return json({ error: m.dockerUnlinked }, 409);
+    return errJson(m, 'dockerUnlinked', 409);
   }
   return handleDockerPost(service, action, request, m);
 }
 
-async function handleSleepGet(service: ShopService) {
+async function handleSleepGet(service: ShopService, m: ApiMessages) {
   const status = getSleepStatus(service.id);
-  if (!status) return json({ error: 'Không tìm thấy máy chủ.' }, 404);
+  if (!status) return errJson(m, 'serverNotFound', 404);
   return json({ sleep: status });
 }
 
-async function handleSleepPost(service: ShopService, accountId: number, action: string | undefined, request: Request, actorId: number) {
+async function handleSleepPost(service: ShopService, accountId: number, action: string | undefined, request: Request, actorId: number, m: ApiMessages) {
   // H10: sleep actions spend/credit the OWNER wallet and convert is an
   // irreversible plan change — limited staff (perm bit 2) must not run
   // them on customer services. Owner or full admin only, audit-logged.
   if (actorId !== service.account_id && !isFullAdmin(actorId)) {
-    return json({ error: 'Chỉ chủ dịch vụ hoặc quản trị tối cao mới thao tác tự ngủ / trả theo giờ chơi.' }, 403);
+    return errJson(m, 'sleepOwnerOnly', 403);
   }
   const body = await payload(request);
   try {
@@ -754,7 +721,7 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
     if (action === 'sleep-wake') return json({ sleep: await wakeService(service.id, accountId) });
     if (action === 'sleep-link-rotate') {
       const path = rotateWakeLink(service.id, process.env, Date.now(), database());
-      if (!path) return json({ error: 'Link đánh thức chưa được bật trên hệ thống.' }, 409);
+      if (!path) return errJson(m, 'wakeLinkDisabled', 409);
       return json({ sleep: getSleepStatus(service.id) });
     }
     if (action === 'sleep-link-revoke') {
@@ -772,13 +739,15 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
       'Link đánh thức chưa được bật',
     ];
     console.error('[panel sleep]', raw);
+    const knownMsg = known.some((part) => raw.includes(part)) ? raw : null;
     return json({
-      error: known.some((part) => raw.includes(part))
-        ? raw
-        : 'Thao tác tự ngủ thất bại. Hãy thử lại sau ít phút.',
+      // `error` localized by lang; raw VI detail kept in `message` only.
+      error: m.sleepFailed === errorsVi['panel.sleepFailed'] ? (knownMsg ?? m.sleepFailed) : m.sleepFailed,
+      message: knownMsg ?? m.sleepFailed,
+      code: 'panel.sleepFailed',
     }, 409);
   }
-  return json({ error: 'Không tìm thấy thao tác.' }, 404);
+  return errJson(m, 'actionNotFound', 404);
 }
 
 
@@ -790,35 +759,28 @@ const BACKUP_ACTIONS = new Set([
   'game-backup-delete', 'game-backup-download',
 ]);
 
-function backupErrorResponse(error: unknown, isEn: boolean) {
+function backupErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
   if (error instanceof BackupError) {
-    // Module messages are Vietnamese; map the stable codes for EN.
-    const en: Record<string, string> = {
-      'not-found': 'Backup or service not found.',
-      unsupported: 'File backups require a Mica Agent node with an egg that declares backup paths.',
-      inactive: 'Service is suspended, inactive or expired.',
-      quota: 'Backup quota for this plan is full. Delete an old backup first.',
-      cooldown: 'Please wait a few minutes before creating another manual backup.',
-      conflict: 'Another backup operation is already running for this server.',
-      forbidden: 'This backup belongs to another account.',
-      failed: 'Backup operation failed. Check the backup list for details.',
-    };
-    return json({ error: isEn ? (en[error.code] ?? error.message) : error.message }, error.status);
+    // Module messages are Vietnamese; map the stable codes via locale dict.
+    const dict = isEn ? errorsEn : errorsVi;
+    const code = `backup.${error.code}`;
+    const text = (dict as Record<string, string>)[code] ?? (isEn ? m.backupFailed : error.message);
+    return json({ error: text, message: error.message, code }, error.status);
   }
   console.error('panel backup api error:', error instanceof Error ? error.message : error);
-  return json({ error: isEn ? 'Backup operation failed.' : 'Thao tác sao lưu thất bại.' }, 502);
+  return errJson(m, 'backupFailed', 502);
 }
 
-async function handleBackupGet(service: ShopService, action: string, url: URL, actorId: number, isEn: boolean) {
+async function handleBackupGet(service: ShopService, action: string, url: URL, actorId: number, m: ApiMessages, isEn: boolean) {
   try {
     if (action === 'game-backups') {
       const status = getBackupStatus(service.id);
-      if (!status) return json({ error: isEn ? 'Server not found.' : 'Không tìm thấy máy chủ.' }, 404);
+      if (!status) return errJson(m, 'serverNotFound', 404);
       return json({ backups: status });
     }
     if (action === 'game-backup-download') {
       if (actorId !== service.account_id && !isFullAdmin(actorId)) {
-        return json({ error: isEn ? 'Only the service owner can download backups.' : 'Chỉ chủ dịch vụ mới tải được bản sao lưu.' }, 403);
+        return errJson(m, 'backupOwnerOnly', 403);
       }
       const backupId = url.searchParams.get('backupId') ?? '';
       const { backup, filePath, fileName } = resolveBackupDownload(service.id, backupId, service.account_id);
@@ -845,12 +807,12 @@ async function handleBackupGet(service: ShopService, action: string, url: URL, a
       });
     }
   } catch (error) {
-    return backupErrorResponse(error, isEn);
+    return backupErrorResponse(error, m, isEn);
   }
-  return json({ error: isEn ? 'Action not found.' : 'Không tìm thấy thao tác.' }, 404);
+  return errJson(m, 'actionNotFound', 404);
 }
 
-async function handleBackupPost(service: ShopService, action: string, request: Request, actorId: number, isEn: boolean) {
+async function handleBackupPost(service: ShopService, action: string, request: Request, actorId: number, m: ApiMessages, isEn: boolean) {
   const ownerOrFullAdmin = actorId === service.account_id || isFullAdmin(actorId);
   try {
     const body = await payload(request);
@@ -862,7 +824,7 @@ async function handleBackupPost(service: ShopService, action: string, request: R
       return json({ backup, backups: getBackupStatus(service.id) });
     }
     if (!ownerOrFullAdmin) {
-      return json({ error: isEn ? 'Only the service owner or a full admin can restore or delete backups.' : 'Chỉ chủ dịch vụ hoặc quản trị tối cao mới khôi phục/xóa bản sao lưu.' }, 403);
+      return errJson(m, 'backupManageOwnerOnly', 403);
     }
     const backupId = typeof body?.backupId === 'string' ? body.backupId : '';
     if (action === 'game-backup-delete') {
@@ -874,7 +836,7 @@ async function handleBackupPost(service: ShopService, action: string, request: R
     }
     if (action === 'game-backup-restore') {
       if (body?.confirm !== true) {
-        return json({ error: isEn ? 'Restore requires explicit confirmation.' : 'Khôi phục cần xác nhận rõ ràng.' }, 400);
+        return errJson(m, 'restoreConfirmRequired', 400);
       }
       const result = await restoreServiceBackup(service.id, backupId, { accountId: service.account_id });
       if (actorId !== service.account_id) {
@@ -889,9 +851,9 @@ async function handleBackupPost(service: ShopService, action: string, request: R
       });
     }
   } catch (error) {
-    return backupErrorResponse(error, isEn);
+    return backupErrorResponse(error, m, isEn);
   }
-  return json({ error: isEn ? 'Action not found.' : 'Không tìm thấy thao tác.' }, 404);
+  return errJson(m, 'actionNotFound', 404);
 }
 
 export const GET: APIRoute = async (context) => {
@@ -902,7 +864,7 @@ export const GET: APIRoute = async (context) => {
   const { service, account } = result;
   const action = context.params.action;
   if (panelRateLimited(account.id, service.id, String(action ?? ''))) {
-    return json({ error: m.rateLimited }, 429);
+    return errJson(m, 'rateLimited', 429);
   }
   // M1: staff reading customer files/logs leaves an audit trail.
   if (shouldAuditPanelAction('GET', String(action ?? ''), account.id, service.account_id)) {
@@ -914,20 +876,20 @@ export const GET: APIRoute = async (context) => {
     } catch (error) { console.error('panel audit failed:', error); }
   }
   try {
-    if (action === 'sleep') return await handleSleepGet(service);
+    if (action === 'sleep') return await handleSleepGet(service, m);
     if (BACKUP_ACTIONS.has(String(action))) {
-      return await handleBackupGet(service, String(action), url, account.id, resolveLang(context.cookies, url) === 'en');
+      return await handleBackupGet(service, String(action), url, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerGet(service, action, url, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerGet(service, action, url, m);
-    if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
-    if ((service.panel_type === 'game' || service.panel_type === 'code')) return json({ error: m.dockerUnlinked }, 409);
+    if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return errJson(m, 'legacyCore', 409);
+    if ((service.panel_type === 'game' || service.panel_type === 'code')) return errJson(m, 'dockerUnlinked', 409);
     if (service.panel_type === 'vps') return await handleVpsGet(service, action, url, m);
     return await handleWebGet(service, action, url, m);
   } catch (error) {
-    if (error instanceof BodyTooLargeError) return json({ error: m.fileLimit }, 413);
+    if (error instanceof BodyTooLargeError) return errJson(m, 'fileLimit', 413);
     const err = readableError(error, m);
-    return json({ error: err.message }, err.status);
+    return json({ error: err.message, message: err.message, code: 'panel.infraConnFailed' }, err.status);
   }
 };
 
@@ -953,13 +915,13 @@ export const POST: APIRoute = async (context) => {
         && req.protocol === url.protocol;
     } catch {}
   }
-  if (!origin || (origin !== url.origin && origin !== process.env.MICAHOST_ORIGIN && !sameLoopbackOrigin && !isTryCloudflareDev && !sameSiteNull)) return json({ error: m.invalidOrigin }, 403);
+  if (!origin || (origin !== url.origin && origin !== process.env.MICAHOST_ORIGIN && !sameLoopbackOrigin && !isTryCloudflareDev && !sameSiteNull)) return errJson(m, 'invalidOrigin', 403);
   const result = await serviceForRequest(context, m);
   if (result.response) return result.response;
   const { service, account } = result;
   const action = context.params.action;
   if (panelRateLimited(account.id, service.id, String(action ?? ''))) {
-    return json({ error: m.rateLimited }, 429);
+    return errJson(m, 'rateLimited', 429);
   }
   // M1: audit every non-owner POST action BEFORE it runs (a partial
   // failure still leaves a trail). Sleep actions audit inside their
@@ -978,20 +940,20 @@ export const POST: APIRoute = async (context) => {
   }
   try {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert' || action === 'sleep-link-rotate' || action === 'sleep-link-revoke') {
-      return await handleSleepPost(service, service.account_id, action, context.request, account.id);
+      return await handleSleepPost(service, service.account_id, action, context.request, account.id, m);
     }
     if (BACKUP_ACTIONS.has(String(action))) {
-      return await handleBackupPost(service, String(action), context.request, account.id, resolveLang(context.cookies, url) === 'en');
+      return await handleBackupPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m, account.id);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
-    if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
-    if ((service.panel_type === 'game' || service.panel_type === 'code')) return json({ error: m.dockerUnlinked }, 409);
+    if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return errJson(m, 'legacyCore', 409);
+    if ((service.panel_type === 'game' || service.panel_type === 'code')) return errJson(m, 'dockerUnlinked', 409);
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m, account.id);
     return await handleWebPost(service, action, context.request, m, account.id);
   } catch (error) {
-    if (error instanceof BodyTooLargeError) return json({ error: m.fileLimit }, 413);
+    if (error instanceof BodyTooLargeError) return errJson(m, 'fileLimit', 413);
     const err = readableError(error, m);
-    return json({ error: err.message }, err.status);
+    return json({ error: err.message, message: err.message, code: 'panel.infraConnFailed' }, err.status);
   }
 };

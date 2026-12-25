@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
-import { emailCustomer } from '../notifications';
+import { emailCustomerBilingual } from '../notifications';
 import { topupBonusVnd } from '../pricing';
 import {
   applyInvoicePaidTransition,
@@ -167,14 +167,20 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
   if (outcome.serviceId && !outcome.isRenewal) {
     void autoProvisionService(outcome.serviceId, accountId, false);
   }
-  void emailCustomer(
+  void emailCustomerBilingual(
     accountId,
     outcome.quotaBlocked
       ? `Đã hoàn ví ${outcome.invoiceNumber} (quota gói tháng đã đầy)`
       : `Đã thanh toán ${outcome.invoiceNumber} bằng Số dư Ví`,
     outcome.quotaBlocked
+      ? `Wallet refunded for ${outcome.invoiceNumber} (monthly quota full)`
+      : `Paid ${outcome.invoiceNumber} from wallet balance`,
+    outcome.quotaBlocked
       ? `Quota gói tháng vừa đầy nên ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được cộng lại vào Ví Micahost và bạn đã vào danh sách chờ. Số dư hiện tại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`
       : `Số tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được trừ từ Ví Micahost. Số dư còn lại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
+    outcome.quotaBlocked
+      ? `The monthly-plan quota just filled up, so ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND was credited back to your Micahost wallet and you joined the waitlist. Current balance: ${new Intl.NumberFormat('en-US').format(outcome.balanceAfter)} VND.`
+      : `${new Intl.NumberFormat('en-US').format(outcome.amount)} VND was deducted from your Micahost wallet. Remaining balance: ${new Intl.NumberFormat('en-US').format(outcome.balanceAfter)} VND.`,
     `/customer/invoices/${invoiceId}/`,
   );
   return outcome;
@@ -211,10 +217,13 @@ export function adminAdjustAccountBalance(targetAccountId: number, deltaAmount: 
 
   const outcome = run.immediate();
   const formattedDelta = `${outcome.delta > 0 ? '+' : ''}${new Intl.NumberFormat('vi-VN').format(outcome.delta)} ₫`;
-  void emailCustomer(
+  const formattedDeltaEn = `${outcome.delta > 0 ? '+' : ''}${new Intl.NumberFormat('en-US').format(outcome.delta)} VND`;
+  void emailCustomerBilingual(
     targetAccountId,
     `Cập nhật số dư Ví Micahost (${formattedDelta})`,
+    `Micahost wallet balance updated (${formattedDeltaEn})`,
     `Quản trị viên đã điều chỉnh số dư Ví của bạn (${formattedDelta}). Lý do: ${note}. Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.nextBalance)} ₫.`,
+    `An admin adjusted your wallet balance (${formattedDeltaEn}). Reason: ${note}. New balance: ${new Intl.NumberFormat('en-US').format(outcome.nextBalance)} VND.`,
     '/customer/wallet/',
   );
   return outcome;

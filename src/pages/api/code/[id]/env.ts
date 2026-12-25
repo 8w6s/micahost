@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError, type ApiErrorCode } from '../../../../lib/api-error';
 import { hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
 import {
   assertCodeServiceAccess,
@@ -11,6 +12,17 @@ import {
 import { recordPanelOperation } from '../../../../../server/shop';
 
 export const prerender = false;
+
+// Server throws Vietnamese sentences (kept for VI compat in `error`);
+// map the known ones to stable codes so EN clients localize by code.
+function envError(error: unknown, status: number): Response {
+  const raw = error instanceof Error ? error.message : '';
+  const code: ApiErrorCode = raw.includes('Không tìm thấy dịch vụ') ? 'service not found'
+    : raw.includes('không có quyền') ? 'service forbidden'
+    : raw.includes('không phải gói code/tool') ? 'not code service'
+    : raw ? 'env invalid' : 'unknown';
+  return apiError(code, status, {}, raw || undefined);
+}
 
 const noStore = { headers: { 'Cache-Control': 'no-store' } };
 
@@ -37,7 +49,7 @@ function canWrite(account: { id: number; role: string }, serviceId: string): boo
 
 export const GET: APIRoute = async ({ locals, params }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   const serviceId = String(params.id ?? '');
   try {
     const env = listCodeEnv(serviceId, account.id, canRead(account));
@@ -47,25 +59,25 @@ export const GET: APIRoute = async ({ locals, params }) => {
       env,
     }, noStore);
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : 'Lỗi không xác định.' }, { status: 403 });
+    return envError(error, 403);
   }
 };
 
 export const POST: APIRoute = async ({ locals, params, request }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   const serviceId = String(params.id ?? '');
   if (!canWrite(account, serviceId)) {
-    return Response.json({ error: 'Chỉ chủ dịch vụ hoặc quản trị tối cao mới sửa biến môi trường/token.' }, { status: 403 });
+    return apiError('env owner only edit', 403);
   }
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+    return apiError('invalid data', 400);
   }
   const egg = eggForCodeService(serviceId);
-  if (!egg) return Response.json({ error: 'Dịch vụ chưa gắn egg code/tool.' }, { status: 409 });
+  if (!egg) return apiError('env no egg', 409);
   try {
     const env = setCodeEnv({
       serviceId,
@@ -77,18 +89,18 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
     });
     recordPanelOperation(serviceId, account.id,
       `Cập nhật biến môi trường ${String(body.key ?? '').toUpperCase()} bởi #${account.id}`);
-    return Response.json({ env, note: 'Đã lưu. Khởi động lại dịch vụ để áp dụng biến môi trường mới.' }, noStore);
+    return Response.json({ env, note: 'Đã lưu. Khởi động lại dịch vụ để áp dụng biến môi trường mới.', note_code: 'env saved restart required' }, noStore);
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : 'Lỗi không xác định.' }, { status: 400 });
+    return envError(error, 400);
   }
 };
 
 export const DELETE: APIRoute = async ({ locals, params, request }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   const serviceId = String(params.id ?? '');
   if (!canWrite(account, serviceId)) {
-    return Response.json({ error: 'Chỉ chủ dịch vụ hoặc quản trị tối cao mới xóa biến môi trường/token.' }, { status: 403 });
+    return apiError('env owner only delete', 403);
   }
   const key = new URL(request.url).searchParams.get('key') ?? '';
   try {
@@ -97,6 +109,6 @@ export const DELETE: APIRoute = async ({ locals, params, request }) => {
       `Xóa biến môi trường ${key.toUpperCase()} bởi #${account.id}`);
     return Response.json({ env }, noStore);
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : 'Lỗi không xác định.' }, { status: 400 });
+    return envError(error, 400);
   }
 };

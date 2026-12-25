@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { PublishCandidate, QuotaState, WaitlistEntry } from '../../server/publish';
+import { fmt, getMessages, intlLocale, resolveLang } from '../lib/i18n';
 
 interface Props {
   candidates: PublishCandidate[];
@@ -12,9 +13,12 @@ interface Props {
   errorDetails?: string[];
 }
 const { candidates, quota, waitlist, locations, flash = '', error = '', errorDetails = [] } = Astro.props;
-const fmt = (v: number) => new Intl.NumberFormat('vi-VN').format(v);
-const fmtGb = (v: number) => `${v.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}GB`;
-const fmtDate = (ts: number) => new Date(ts).toLocaleString('vi-VN', {
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).surfaces.adminPublish;
+const locale = intlLocale(lang);
+const num = (v: number) => new Intl.NumberFormat(locale).format(v);
+const fmtGb = (v: number) => `${v.toLocaleString(locale, { maximumFractionDigits: 2 })}GB`;
+const fmtDate = (ts: number) => new Date(ts).toLocaleString(locale, {
   timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
 });
 const gameCandidates = candidates.filter((c) => c.line === 'game');
@@ -34,7 +38,7 @@ const soldPct = quota.quotaRamGb > 0 ? Math.min(100, (quota.soldRamGb / quota.qu
 const reservedPct = quota.quotaRamGb > 0
   ? Math.min(100 - soldPct, (quota.reservedRamGb / quota.quotaRamGb) * 100) : 0;
 ---
-<div class="pub-stack">
+<div class="pub-stack" data-pub-i18n={JSON.stringify({ noneSelected: t.noneSelected, selectedCount: t.selectedCount, pickFirst: t.pickFirst, confirmPublish: t.confirmPublish, confirmUnpublish: t.confirmUnpublish, confirmPrices: t.confirmPrices, confirmMore: t.confirmMore })}>
   {flash && <p class="client-alert success" role="status"><Icon name="mica-check" /> {flash}</p>}
   {error && (
     <div class="client-alert error" role="alert">
@@ -46,61 +50,53 @@ const reservedPct = quota.quotaRamGb > 0
   <section class="ws-card pub-quota" aria-labelledby="pub-quota-title">
     <div class="ws-card-head">
       <div>
-        <h2 id="pub-quota-title"><Icon name="mica-gauge" /> Quota gói tháng trên node</h2>
-        <p>
-          Gói tháng 24/7 là dòng phụ premium: chỉ chiếm tối đa {quota.config.quotaPercent}% RAM bán được,
-          phần còn lại dành cho buổi chơi + pay-by-play. Hết quota thì khách vào danh sách chờ.
-          Code/bot là filler ngoài quota ({fmtGb(quota.codeRamGb)} đang chạy).
-        </p>
+        <h2 id="pub-quota-title"><Icon name="mica-gauge" /> {t.quotaTitle}</h2>
+        <p>{fmt(t.quotaLead, { percent: quota.config.quotaPercent, codeRam: fmtGb(quota.codeRamGb) })}</p>
       </div>
       <span class:list={['pub-badge', quota.full ? 'danger' : quota.usedPercentOfQuota >= 80 ? 'warn' : 'ok']}>
-        {quota.full ? 'Quota đã đầy' : `Còn ${fmtGb(quota.remainingRamGb)}`}
+        {quota.full ? t.quotaFull : fmt(t.quotaLeft, { ram: fmtGb(quota.remainingRamGb) })}
       </span>
     </div>
 
-    <div class="pub-meter" role="img" aria-label={`Đã dùng ${fmtGb(quota.usedRamGb)} trên quota ${fmtGb(quota.quotaRamGb)}`}>
+    <div class="pub-meter" role="img" aria-label={fmt(t.meterAria, { used: fmtGb(quota.usedRamGb), quota: fmtGb(quota.quotaRamGb) })}>
       <span class="pub-meter-sold" style={`width:${soldPct}%`}></span>
       <span class="pub-meter-reserved" style={`width:${reservedPct}%`}></span>
     </div>
     <div class="pub-stats">
-      <div><small>Node / bán được</small><strong>{fmtGb(quota.config.nodeRamGb)} / {fmtGb(quota.sellableRamGb)}</strong><span>trừ {fmtGb(quota.config.hostReserveRamGb)} dự phòng host</span></div>
-      <div><small>Quota tháng ({quota.config.quotaPercent}%)</small><strong>{fmtGb(quota.quotaRamGb)}</strong><span>{quota.usedPercentOfQuota.toLocaleString('vi-VN')}% quota đã dùng</span></div>
-      <div><small>Đã bán</small><strong>{fmtGb(quota.soldRamGb)}</strong><span>{quota.soldServiceCount} service tháng game</span></div>
-      <div><small>Giữ chỗ waitlist</small><strong>{fmtGb(quota.reservedRamGb)}</strong><span>{quota.waitlistNotified} khách đã báo · {quota.waitlistWaiting} đang chờ</span></div>
-      <div><small>Còn lại</small><strong>{fmtGb(quota.remainingRamGb)}</strong><span>gói lớn hơn mức này cần override</span></div>
+      <div><small>{t.statNode}</small><strong>{fmtGb(quota.config.nodeRamGb)} / {fmtGb(quota.sellableRamGb)}</strong><span>{fmt(t.statHostReserve, { ram: fmtGb(quota.config.hostReserveRamGb) })}</span></div>
+      <div><small>{fmt(t.statQuota, { percent: quota.config.quotaPercent })}</small><strong>{fmtGb(quota.quotaRamGb)}</strong><span>{fmt(t.statQuotaUsed, { percent: quota.usedPercentOfQuota.toLocaleString(locale) })}</span></div>
+      <div><small>{t.statSold}</small><strong>{fmtGb(quota.soldRamGb)}</strong><span>{fmt(t.statSoldDetail, { count: quota.soldServiceCount })}</span></div>
+      <div><small>{t.statWaitlist}</small><strong>{fmtGb(quota.reservedRamGb)}</strong><span>{fmt(t.statWaitlistDetail, { notified: quota.waitlistNotified, waiting: quota.waitlistWaiting })}</span></div>
+      <div><small>{t.statRemaining}</small><strong>{fmtGb(quota.remainingRamGb)}</strong><span>{t.statRemainingDetail}</span></div>
     </div>
 
     <form class="pub-config" action="/admin/publish/" method="post">
       <input type="hidden" name="intent" value="save-quota" />
-      <label>Tổng RAM node (GB)<input name="node_ram_gb" type="number" min="4" max="8192" step="1" value={quota.config.nodeRamGb} required /></label>
-      <label>Dự phòng host (GB)<input name="host_reserve_gb" type="number" min="0" max="512" step="0.5" value={quota.config.hostReserveRamGb} required /></label>
-      <label>Quota tháng (%)<input name="quota_percent" type="number" min="1" max="100" step="1" value={quota.config.quotaPercent} required /></label>
-      <label>Giữ slot waitlist (giờ)<input name="waitlist_hold_hours" type="number" min="1" max="720" step="1" value={quota.config.waitlistHoldHours} required /></label>
-      <label>Báo tin waitlist
+      <label>{t.cfgNodeRam}<input name="node_ram_gb" type="number" min="4" max="8192" step="1" value={quota.config.nodeRamGb} required /></label>
+      <label>{t.cfgHostReserve}<input name="host_reserve_gb" type="number" min="0" max="512" step="0.5" value={quota.config.hostReserveRamGb} required /></label>
+      <label>{t.cfgQuotaPercent}<input name="quota_percent" type="number" min="1" max="100" step="1" value={quota.config.quotaPercent} required /></label>
+      <label>{t.cfgHoldHours}<input name="waitlist_hold_hours" type="number" min="1" max="720" step="1" value={quota.config.waitlistHoldHours} required /></label>
+      <label>{t.cfgNotifyMode}
         <select name="waitlist_notify_mode">
-          <option value="auto" selected={quota.config.waitlistNotifyMode === 'auto'}>Email thật, chưa có SMTP thì mock</option>
-          <option value="mock" selected={quota.config.waitlistNotifyMode === 'mock'}>Chỉ ghi mock (chưa gửi)</option>
-          <option value="off" selected={quota.config.waitlistNotifyMode === 'off'}>Tắt báo tự động</option>
+          <option value="auto" selected={quota.config.waitlistNotifyMode === 'auto'}>{t.notifyAuto}</option>
+          <option value="mock" selected={quota.config.waitlistNotifyMode === 'mock'}>{t.notifyMock}</option>
+          <option value="off" selected={quota.config.waitlistNotifyMode === 'off'}>{t.notifyOff}</option>
         </select>
       </label>
-      <button class="ws-secondary" type="submit"><Icon name="mica-settings" /> Lưu quota</button>
+      <button class="ws-secondary" type="submit"><Icon name="mica-settings" /> {t.saveQuota}</button>
     </form>
     <form action="/admin/publish/" method="post" class="pub-notify-form">
       <input type="hidden" name="intent" value="notify-waitlist" />
-      <button class="ws-secondary" type="submit"><Icon name="mica-bell" /> Kiểm tra slot trống &amp; báo waitlist ngay</button>
-      <span>Slot cũng tự báo khi service tháng chấm dứt hoặc khi nâng quota.</span>
+      <button class="ws-secondary" type="submit"><Icon name="mica-bell" /> {t.notifyNow}</button>
+      <span>{t.notifyNote}</span>
     </form>
   </section>
 
   <section class="ws-card" aria-labelledby="pub-list-title">
     <div class="ws-card-head">
       <div>
-        <h2 id="pub-list-title"><Icon name="mica-rocket" /> Duyệt &amp; xuất bản gói nháp</h2>
-        <p>
-          {gameCandidates.length} gói game + {codeCandidates.length} gói code · {draftCount} nháp chờ duyệt ·
-          {publishedCount} đang mở bán · {blockedCount} bị chặn (preset vượt node).
-          Sửa giá ngay trên dòng, chọn nhiều gói rồi xuất bản một lần — lỗi một gói là không gói nào đổi (atomic), mọi thao tác ghi nhật ký.
-        </p>
+        <h2 id="pub-list-title"><Icon name="mica-rocket" /> {t.listTitle}</h2>
+        <p>{fmt(t.listLead, { game: gameCandidates.length, code: codeCandidates.length, draft: draftCount, published: publishedCount, blocked: blockedCount })}</p>
       </div>
     </div>
 
@@ -109,21 +105,21 @@ const reservedPct = quota.quotaRamGb > 0
       <input type="hidden" name="confirm" id="pub-confirm" value="" />
 
       <div class="pub-toolbar">
-        <label class="pub-filter">Lọc
+        <label class="pub-filter">{t.filter}
           <select id="pub-filter">
-            <option value="all">Tất cả dòng</option>
-            <option value="game">Game tháng</option>
-            <option value="code">Code / bot</option>
-            <option value="draft">Nháp chưa mở bán</option>
-            <option value="published">Đang mở bán</option>
-            <option value="blocked">Bị chặn quota/node</option>
+            <option value="all">{t.filterAll}</option>
+            <option value="game">{t.filterGame}</option>
+            <option value="code">{t.filterCode}</option>
+            <option value="draft">{t.filterDraft}</option>
+            <option value="published">{t.filterPublished}</option>
+            <option value="blocked">{t.filterBlocked}</option>
           </select>
         </label>
-        <label class="pub-search">Tìm game/gói
+        <label class="pub-search">{t.search}
           <input id="pub-search" type="search" placeholder="Minecraft, Palworld, CS2…" />
         </label>
         <fieldset class="pub-locations">
-          <legend>Khu vực mở bán</legend>
+          <legend>{t.locations}</legend>
           {locations.map((loc, i) => (
             <label><input type="checkbox" name="location" value={loc} checked={i === 0} /> {loc}</label>
           ))}
@@ -131,13 +127,13 @@ const reservedPct = quota.quotaRamGb > 0
       </div>
 
       <div class="pub-actions">
-        <span id="pub-selected-count" role="status">Chưa chọn gói nào</span>
-        <label class="pub-override">Lý do override quota (khi vượt guardrail)
-          <input name="override_reason" maxlength="300" placeholder="Vd: node 64GB về tuần sau, khách đã đặt cọc…" />
+        <span id="pub-selected-count" role="status">{t.noneSelected}</span>
+        <label class="pub-override">{t.overrideReason}
+          <input name="override_reason" maxlength="300" placeholder={t.overridePlaceholder} />
         </label>
-        <button class="ws-secondary" type="button" data-pub-action="bulk-prices"><Icon name="mica-edit" /> Lưu giá đã sửa</button>
-        <button class="ws-secondary pub-danger-btn" type="button" data-pub-action="bulk-unpublish"><Icon name="mica-eye-off" /> Gỡ xuất bản đã chọn</button>
-        <button class="ws-primary" type="button" data-pub-action="bulk-publish"><Icon name="mica-rocket" /> Xuất bản đã chọn</button>
+        <button class="ws-secondary" type="button" data-pub-action="bulk-prices"><Icon name="mica-edit" /> {t.savePrices}</button>
+        <button class="ws-secondary pub-danger-btn" type="button" data-pub-action="bulk-unpublish"><Icon name="mica-eye-off" /> {t.unpublishSelected}</button>
+        <button class="ws-primary" type="button" data-pub-action="bulk-publish"><Icon name="mica-rocket" /> {t.publishSelected}</button>
       </div>
 
       {groups.map((group) => (
@@ -145,11 +141,11 @@ const reservedPct = quota.quotaRamGb > 0
           <div class="pub-group-head">
             <label>
               <input type="checkbox" data-pub-group-check />
-              <strong>{group.line === 'game' ? 'Game' : 'Code'} · {group.label}</strong>
+              <strong>{group.line === 'game' ? t.groupGame : t.groupCode} · {group.label}</strong>
             </label>
             <span>
-              {group.items.filter((i) => i.enabled).length}/{group.items.length} đang mở bán
-              {group.items.some((i) => i.blockReason) && ` · ${group.items.filter((i) => i.blockReason).length} bị chặn`}
+              {fmt(t.groupPublished, { published: group.items.filter((i) => i.enabled).length, total: group.items.length })}
+              {group.items.some((i) => i.blockReason) && fmt(t.groupBlocked, { count: group.items.filter((i) => i.blockReason).length })}
             </span>
           </div>
           <div class="pub-rows">
@@ -163,7 +159,7 @@ const reservedPct = quota.quotaRamGb > 0
               >
                 <label class="pub-check">
                   <input type="checkbox" name="ids" value={c.id} data-pub-check data-name={c.name} disabled={Boolean(c.blockReason) && !c.enabled} />
-                  <span class="sr-only">Chọn {c.name}</span>
+                  <span class="sr-only">{fmt(t.selectPlan, { name: c.name })}</span>
                 </label>
                 <div class="pub-main">
                   <strong>{c.name}</strong>
@@ -172,30 +168,30 @@ const reservedPct = quota.quotaRamGb > 0
                     <span><Icon name="mica-ram" /> {c.ram}</span>
                     <span><Icon name="mica-disk" /> {c.disk}</span>
                     {c.locations.length > 0 && <span><Icon name="mica-location" /> {c.locations.join(', ')}</span>}
-                    {c.soldCount > 0 && <span><Icon name="mica-users" /> {c.soldCount} đã bán</span>}
-                    {c.waitlistCount > 0 && <span><Icon name="mica-clock" /> {c.waitlistCount} chờ</span>}
+                    {c.soldCount > 0 && <span><Icon name="mica-users" /> {fmt(t.soldCount, { count: c.soldCount })}</span>}
+                    {c.waitlistCount > 0 && <span><Icon name="mica-clock" /> {fmt(t.waitCount, { count: c.waitlistCount })}</span>}
                   </span>
                   {c.blockReason && <p class="pub-block"><Icon name="mica-ban" /> {c.blockReason}</p>}
                   {!c.blockReason && c.warning && <p class="pub-warn"><Icon name="mica-warning" /> {c.warning}</p>}
                 </div>
                 <div class="pub-price">
                   <label>
-                    Giá tháng (₫)
+                    {t.monthlyPrice}
                     <input
                       name={`price::${c.id}`}
                       type="number" min="1000" max="100000000" step="1000"
                       value={c.priceVnd ?? ''}
-                      placeholder={c.suggestedPriceVnd ? String(c.suggestedPriceVnd) : 'Không bán tháng'}
+                      placeholder={c.suggestedPriceVnd ? String(c.suggestedPriceVnd) : t.noMonthly}
                       disabled={Boolean(c.blockReason)}
                       data-pub-price
                     />
                   </label>
                   {c.suggestedPriceVnd !== null && c.suggestedPriceVnd !== c.priceVnd && (
-                    <small>Gợi ý {fmt(c.suggestedPriceVnd)} ₫</small>
+                    <small>{fmt(t.suggested, { price: num(c.suggestedPriceVnd) })}</small>
                   )}
                 </div>
                 <span class:list={['pub-badge', c.blockReason ? 'danger' : c.enabled ? 'ok' : 'draft']}>
-                  {c.blockReason ? 'Chặn xuất bản' : c.enabled ? 'Đang mở bán' : 'Nháp'}
+                  {c.blockReason ? t.badgeBlocked : c.enabled ? t.badgePublished : t.badgeDraft}
                 </span>
               </div>
             ))}
@@ -208,13 +204,13 @@ const reservedPct = quota.quotaRamGb > 0
   <section class="ws-card" aria-labelledby="pub-waitlist-title">
     <div class="ws-card-head">
       <div>
-        <h2 id="pub-waitlist-title"><Icon name="mica-clock" /> Danh sách chờ gói tháng</h2>
-        <p>Khách vào hàng khi quota đầy. Có slot trống, hệ thống báo theo thứ tự và giữ slot {quota.config.waitlistHoldHours} giờ (tính vào quota để người khác không chen).</p>
+        <h2 id="pub-waitlist-title"><Icon name="mica-clock" /> {t.waitlistTitle}</h2>
+        <p>{fmt(t.waitlistLead, { hours: quota.config.waitlistHoldHours })}</p>
       </div>
-      <span class="pub-badge draft">{waitlist.length} khách đang chờ/được báo</span>
+      <span class="pub-badge draft">{fmt(t.waitlistBadge, { count: waitlist.length })}</span>
     </div>
     {waitlist.length === 0 ? (
-      <p class="pub-empty"><Icon name="mica-check" /> Chưa có khách nào trong danh sách chờ.</p>
+      <p class="pub-empty"><Icon name="mica-check" /> {t.waitlistEmpty}</p>
     ) : (
       <div class="pub-waitlist">
         {waitlist.map((entry) => (
@@ -222,12 +218,12 @@ const reservedPct = quota.quotaRamGb > 0
             <span class="pub-pos">#{entry.position ?? '–'}</span>
             <div>
               <strong>{entry.product_name}</strong>
-              <span>{entry.email} · {fmtGb(entry.ram_gb)} · vào hàng {fmtDate(entry.created_at)}</span>
+              <span>{entry.email} · {fmtGb(entry.ram_gb)} · {fmt(t.waitlistJoined, { date: fmtDate(entry.created_at) })}</span>
             </div>
             <span class:list={['pub-badge', entry.status === 'notified' ? 'warn' : 'draft']}>
               {entry.status === 'notified'
-                ? `Đã báo (${entry.notify_channel || 'mock'}) · giữ tới ${entry.hold_until ? fmtDate(entry.hold_until) : ''}`
-                : 'Đang chờ slot'}
+                ? fmt(t.waitlistNotified, { channel: entry.notify_channel || 'mock', date: entry.hold_until ? fmtDate(entry.hold_until) : '' })
+                : t.waitlistWaiting}
             </span>
           </div>
         ))}
@@ -236,17 +232,20 @@ const reservedPct = quota.quotaRamGb > 0
   </section>
 
   <dialog id="pub-confirm-dialog" class="pub-dialog" aria-labelledby="pub-confirm-title">
-    <h3 id="pub-confirm-title">Xác nhận thao tác hàng loạt</h3>
+    <h3 id="pub-confirm-title">{t.confirmTitle}</h3>
     <p id="pub-confirm-text"></p>
     <ul id="pub-confirm-list"></ul>
     <div class="pub-dialog-actions">
-      <button class="ws-secondary" type="button" id="pub-confirm-cancel">Quay lại kiểm tra</button>
-      <button class="ws-primary" type="button" id="pub-confirm-ok">Xác nhận thực hiện</button>
+      <button class="ws-secondary" type="button" id="pub-confirm-cancel">{t.confirmCancel}</button>
+      <button class="ws-primary" type="button" id="pub-confirm-ok">{t.confirmOk}</button>
     </div>
   </dialog>
 </div>
 
 <script>
+  const pubCopy = JSON.parse(document.querySelector<HTMLElement>('[data-pub-i18n]')?.dataset.pubI18n || '{}') as Record<string, string>;
+  const fill = (template: string, vars: Record<string, string | number>) =>
+    template.replace(/\{(\w+)\}/g, (match, key: string) => (key in vars ? String(vars[key]) : match));
   const form = document.getElementById('pub-bulk-form') as HTMLFormElement | null;
   if (form) {
     const intentInput = document.getElementById('pub-intent') as HTMLInputElement;
@@ -257,7 +256,7 @@ const reservedPct = quota.quotaRamGb > 0
     const updateCount = () => {
       if (countEl) {
         const n = selected().length;
-        countEl.textContent = n ? `Đã chọn ${n} gói` : 'Chưa chọn gói nào';
+        countEl.textContent = n ? fill(pubCopy.selectedCount || '', { count: n }) : pubCopy.noneSelected || '';
       }
     };
     form.addEventListener('change', updateCount);
@@ -294,16 +293,16 @@ const reservedPct = quota.quotaRamGb > 0
     const dialogText = document.getElementById('pub-confirm-text');
     const dialogList = document.getElementById('pub-confirm-list');
     const labels: Record<string, string> = {
-      'bulk-publish': 'Xuất bản (mở bán tháng) các gói sau với giá đang hiển thị trên dòng:',
-      'bulk-unpublish': 'Gỡ xuất bản các gói sau (khách đã mua không bị ảnh hưởng):',
-      'bulk-prices': 'Lưu giá đã sửa cho các gói đã chọn:',
+      'bulk-publish': pubCopy.confirmPublish || '',
+      'bulk-unpublish': pubCopy.confirmUnpublish || '',
+      'bulk-prices': pubCopy.confirmPrices || '',
     };
     form.querySelectorAll<HTMLButtonElement>('[data-pub-action]').forEach((button) => {
       button.addEventListener('click', () => {
         const action = button.dataset.pubAction ?? 'bulk-publish';
         const chosen = selected();
         if (!chosen.length) {
-          if (countEl) countEl.textContent = 'Hãy tick chọn ít nhất một gói trước đã.';
+          if (countEl) countEl.textContent = pubCopy.pickFirst || '';
           return;
         }
         intentInput.value = action;
@@ -317,7 +316,7 @@ const reservedPct = quota.quotaRamGb > 0
           });
           if (chosen.length > 12) {
             const li = document.createElement('li');
-            li.textContent = `… và ${chosen.length - 12} gói nữa`;
+            li.textContent = fill(pubCopy.confirmMore || '', { count: chosen.length - 12 });
             dialogList.appendChild(li);
           }
         }

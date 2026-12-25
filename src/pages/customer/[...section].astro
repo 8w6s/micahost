@@ -6,7 +6,7 @@ import { CRYPTO_COINS, SUPPORTED_FIATS, buildCryptoQuote, computePaypalQuote, cr
 import { isCryptoDirectPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../../server/payment-readiness';
 import { cardTopupAvailability, getCardTopup, listAccountCardTopups, reconcileCardTopup, submitCardTopup } from '../../../server/card-topup';
 import { currentSessionToken } from '../../lib/session';
-import { emailCustomer } from '../../../server/notifications';
+import { emailCustomerBilingual } from '../../../server/notifications';
 import { emailSupportTeam } from '../../../server/support-notifications';
 import { resolveLang } from '../../lib/i18n';
 import { isVpsEnabled } from '../../lib/features';
@@ -77,17 +77,19 @@ if (serviceMatch && Astro.request.method === 'POST') {
     if (intent === 'renew-now') {
       const requestedMonths = Number(form.get('term_months') ?? 1);
       const invoice = createManualRenewalInvoice(serviceMatch[1], account.id, Number.isFinite(requestedMonths) ? requestedMonths : 1);
-      if (invoice.created) void emailCustomer(account.id, `Đã tạo hóa đơn gia hạn ${invoice.number}`, `Hóa đơn gia hạn dịch vụ của bạn đã được tạo. Số tiền: ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫. Vui lòng thanh toán trước hạn hiển thị trong tài khoản.`, `/customer/invoices/${invoice.id}/`);
+      if (invoice.created) void emailCustomerBilingual(account.id, `Đã tạo hóa đơn gia hạn ${invoice.number}`, `Renewal invoice ${invoice.number} created`, `Hóa đơn gia hạn dịch vụ của bạn đã được tạo. Số tiền: ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫. Vui lòng thanh toán trước hạn hiển thị trong tài khoản.`, `A renewal invoice for your service has been created. Amount: ${new Intl.NumberFormat('en-US').format(invoice.amount)} VND. Please pay before the deadline shown in your account.`, `/customer/invoices/${invoice.id}/`);
       return Astro.redirect(`/customer/invoices/${invoice.id}/`, 303);
     }
     if (intent === 'upgrade-plan') {
       const targetProductId = String(form.get('target_product_id') ?? '');
       const upgradeInv = createPlanUpgradeInvoice(serviceMatch[1], account.id, targetProductId);
       if (upgradeInv.created) {
-        void emailCustomer(
+        void emailCustomerBilingual(
           account.id,
           `Hóa đơn nâng cấp gói ${upgradeInv.number}`,
+          `Plan upgrade invoice ${upgradeInv.number}`,
           `Hóa đơn nâng cấp cấu hình dịch vụ của bạn đã được tạo với số tiền chênh lệch ${new Intl.NumberFormat('vi-VN').format(upgradeInv.amount)} ₫.`,
+          `An upgrade invoice for your service configuration was created for the difference of ${new Intl.NumberFormat('en-US').format(upgradeInv.amount)} VND.`,
           `/customer/invoices/${upgradeInv.id}/`,
         );
       }
@@ -155,7 +157,7 @@ if (section === 'vi-tien' && Astro.request.method === 'POST') {
     try {
       const rawAmount = Number(form.get('amount') ?? 0);
       const topup = createWalletTopupInvoice(account.id, rawAmount);
-      void emailCustomer(account.id, `Đã tạo hóa đơn nạp Ví ${topup.number}`, `Hóa đơn nạp ${new Intl.NumberFormat('vi-VN').format(topup.amount)} ₫ vào Ví Micahost đã được tạo.`, `/customer/invoices/${topup.invoiceId}/`);
+      void emailCustomerBilingual(account.id, `Đã tạo hóa đơn nạp Ví ${topup.number}`, `Wallet top-up invoice ${topup.number} created`, `Hóa đơn nạp ${new Intl.NumberFormat('vi-VN').format(topup.amount)} ₫ vào Ví Micahost đã được tạo.`, `A top-up invoice of ${new Intl.NumberFormat('en-US').format(topup.amount)} VND for your Micahost wallet has been created.`, `/customer/invoices/${topup.invoiceId}/`);
       return Astro.redirect(`/customer/invoices/${topup.invoiceId}/`, 303);
     } catch (error) {
       console.error('topup failed:', error instanceof Error ? error.message : error);
@@ -249,10 +251,14 @@ if (section === 'mua-server' && Astro.request.method === 'POST') {
     }
     if (order.created) {
       const subject = order.amount <= 0 ? `Đơn hàng miễn phí ${order.number} đã xác nhận` : `Đã tạo hóa đơn ${order.number}`;
+      const subjectEn = order.amount <= 0 ? `Free order ${order.number} confirmed` : `Invoice ${order.number} created`;
       const body = order.amount <= 0
         ? `Đơn hàng ${order.number} (0 ₫) đã được xác nhận tự động và chuyển sang chờ cấp phát dịch vụ.`
         : `Đơn hàng của bạn đã được tạo. Tổng tiền: ${new Intl.NumberFormat('vi-VN').format(order.amount)} ₫. Hóa đơn cần được thanh toán trước hạn hiển thị trên trang chi tiết.`;
-      void emailCustomer(account.id, subject, body, `/customer/invoices/${order.invoiceId}/`);
+      const bodyEn = order.amount <= 0
+        ? `Order ${order.number} (0 VND) was confirmed automatically and moved to provisioning.`
+        : `Your order has been created. Total: ${new Intl.NumberFormat('en-US').format(order.amount)} VND. Please pay the invoice before the deadline shown on its detail page.`;
+      void emailCustomerBilingual(account.id, subject, subjectEn, body, bodyEn, `/customer/invoices/${order.invoiceId}/`);
     }
     return Astro.redirect(`/customer/invoices/${order.invoiceId}/`, 303);
   } catch (error) {
@@ -345,11 +351,11 @@ if (invoice && Astro.request.method === 'POST') {
         fiat: String(form.get('fiat') ?? ''),
         fiatFormatted: String(form.get('fiat_formatted') ?? ''),
       });
-      void emailCustomer(account.id, `Đã nhận TXID Crypto ${invoice.number}`, `Micahost đã nhận mã giao dịch Crypto cho hóa đơn ${invoice.number} và đang xác minh trên blockchain.`, `/customer/invoices/${invoice.id}/`);
+      void emailCustomerBilingual(account.id, `Đã nhận TXID Crypto ${invoice.number}`, `Crypto TXID received for ${invoice.number}`, `Micahost đã nhận mã giao dịch Crypto cho hóa đơn ${invoice.number} và đang xác minh trên blockchain.`, `Micahost received the crypto transaction ID for invoice ${invoice.number} and is verifying it on-chain.`, `/customer/invoices/${invoice.id}/`);
       return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=pending`, 303);
     }
     submitPaymentReference(invoice.id, account.id, String(form.get('reference') ?? ''));
-    void emailCustomer(account.id, `Đã nhận thông tin thanh toán ${invoice.number}`, `Micahost đã nhận mã giao dịch bạn gửi cho hóa đơn ${invoice.number}. Admin sẽ đối chiếu tiền về trước khi xác nhận dịch vụ.`, `/customer/invoices/${invoice.id}/`);
+    void emailCustomerBilingual(account.id, `Đã nhận thông tin thanh toán ${invoice.number}`, `Payment details received for ${invoice.number}`, `Micahost đã nhận mã giao dịch bạn gửi cho hóa đơn ${invoice.number}. Admin sẽ đối chiếu tiền về trước khi xác nhận dịch vụ.`, `Micahost received the transaction reference you sent for invoice ${invoice.number}. An admin will reconcile the incoming payment before confirming your service.`, `/customer/invoices/${invoice.id}/`);
     return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=pending`, 303);
   } catch (caught) {
     const msg = caught instanceof Error ? caught.message : '';
@@ -383,7 +389,7 @@ if (section === 'ho-tro-moi' && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   try {
     const created = createSupportTicket(account.id, String(form.get('subject') ?? ''), String(form.get('department') ?? ''), String(form.get('body') ?? ''), String(form.get('service_id') ?? ''));
-    void emailCustomer(account.id, `Đã nhận yêu cầu hỗ trợ #${created.id}`, `Micahost đã nhận ticket của bạn. Đội ngũ hỗ trợ sẽ phản hồi trong khu vực khách hàng.`, `/customer/support/${created.id}/`);
+    void emailCustomerBilingual(account.id, `Đã nhận yêu cầu hỗ trợ #${created.id}`, `Support request #${created.id} received`, `Micahost đã nhận ticket của bạn. Đội ngũ hỗ trợ sẽ phản hồi trong khu vực khách hàng.`, `Micahost received your ticket. The support team will reply in the client area.`, `/customer/support/${created.id}/`);
     void emailSupportTeam(
       `Ticket mới #${created.id}`,
       `${account.email} đã gửi yêu cầu hỗ trợ: ${created.subject}.`,

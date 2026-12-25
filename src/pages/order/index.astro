@@ -13,6 +13,7 @@ export const prerender = false;
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
+const wl = m.surfaces.orderWaitlist;
 const c = m.customer;
 const vpsEnabled = isVpsEnabled();
 const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
@@ -158,27 +159,21 @@ if (Astro.request.method === 'POST') {
           <Icon name="mica-clock" />
           <div>
             {waitlistFlash.startsWith('joined:') && (
-              <p><strong>{lang === 'en' ? 'You are on the waitlist' : 'Đã vào danh sách chờ'}</strong> {lang === 'en' ? 'for' : 'gói'} {currentPlan.name} — {lang === 'en' ? 'position' : 'vị trí'} #{waitlistFlash.slice(7)}. {lang === 'en' ? 'When a slot frees up, Micahost will notify you and hold it for you.' : 'Có slot trống, Micahost sẽ báo và giữ slot cho bạn.'}</p>
+              <p><strong>{wl.joined}</strong> {wl.forPlan} {currentPlan.name} — {wl.position} #{waitlistFlash.slice(7)}. {wl.notifyNote}</p>
             )}
-            {waitlistFlash === 'left' && <p><strong>{lang === 'en' ? 'You left the waitlist' : 'Đã rời danh sách chờ'}</strong> {lang === 'en' ? 'for' : 'gói'} {currentPlan.name}.</p>}
-            {waitlistFlash.startsWith('error:') && <p><strong>{lang === 'en' ? 'Could not join the waitlist. Please try again.' : waitlistFlash.slice(6)}</strong></p>}
+            {waitlistFlash === 'left' && <p><strong>{wl.left}</strong> {wl.forPlan} {currentPlan.name}.</p>}
+            {waitlistFlash.startsWith('error:') && <p><strong>{lang === 'en' ? wl.error : waitlistFlash.slice(6)}</strong></p>}
             {!waitlistFlash && myWaitlistEntry && (
               <p>
-                <strong>{myWaitlistEntry.status === 'notified'
-                  ? (lang === 'en' ? 'A slot is ready for you!' : 'Đã có slot cho bạn!')
-                  : (lang === 'en' ? 'You are on the waitlist' : 'Bạn đang trong danh sách chờ')}</strong>
-                {' '}{lang === 'en' ? 'for' : 'gói'} {currentPlan.name} — {lang === 'en' ? 'position' : 'vị trí'} #{myWaitlistEntry.position ?? '–'}.
-                {myWaitlistEntry.status === 'notified'
-                  ? (lang === 'en' ? ' Order during the hold window to secure your server.' : ' Đặt mua ngay trong thời gian giữ slot để chắc chắn có máy.')
-                  : (lang === 'en' ? ' When a slot frees up, Micahost will notify you and hold it for you.' : ' Có slot trống, Micahost sẽ báo và giữ slot cho bạn.')}
+                <strong>{myWaitlistEntry.status === 'notified' ? wl.slotReady : wl.onList}</strong>
+                {' '}{wl.forPlan} {currentPlan.name} — {wl.position} #{myWaitlistEntry.position ?? '–'}.
+                {myWaitlistEntry.status === 'notified' ? wl.orderInHold : ` ${wl.notifyNote}`}
               </p>
             )}
             {!waitlistFlash && !myWaitlistEntry && quotaFullForPlan && (
               <p>
-                <strong>{lang === 'en' ? 'Monthly plan quota is full' : 'Quota gói tháng đang đầy'}</strong>{account && quota ? ` (${quota.usedRamGb}/${quota.quotaRamGb}GB)` : ''}.
-                {lang === 'en'
-                  ? <> Join the waitlist to be notified when a slot opens — or play now with <a href="/sessions/">split-bill sessions</a> / pay-by-play, no waiting.</>
-                  : <> Vào danh sách chờ để được báo khi có slot — hoặc chơi ngay theo <a href="/sessions/">buổi chia tiền</a> / pay-by-play, không cần chờ.</>}
+                <strong>{wl.quotaFull}</strong>{account && quota ? ` (${quota.usedRamGb}/${quota.quotaRamGb}GB)` : ''}.
+                <>{wl.quotaFullLead}<a href="/sessions/">{wl.quotaFullSessions}</a>{wl.quotaFullTail}</>
               </p>
             )}
           </div>
@@ -187,7 +182,7 @@ if (Astro.request.method === 'POST') {
               <form method="post" action="/order/">
                 <input type="hidden" name="intent" value="waitlist-join" />
                 <input type="hidden" name="product_id" value={currentPlan.id} />
-                <button class="waitlist-btn" type="submit"><Icon name="mica-bell" /> {lang === 'en' ? 'Join the waitlist' : 'Vào danh sách chờ'}</button>
+                <button class="waitlist-btn" type="submit"><Icon name="mica-bell" /> {wl.joinBtn}</button>
               </form>
             ) : (
               <a class="waitlist-btn" href={`/login/?next=${encodeURIComponent(`/order/?type=game&plan=${currentPlan.id}`)}`}>
@@ -548,7 +543,7 @@ if (Astro.request.method === 'POST') {
           if (couponMsg && !silent) {
             couponMsg.hidden = false;
             couponMsg.className = 'public-coupon-msg is-err';
-            couponMsg.textContent = root.dataset.enterCoupon || 'Nhập mã giảm giá.';
+            couponMsg.textContent = root.dataset.enterCoupon || '';
           }
           updateTotals();
           return;
@@ -575,7 +570,7 @@ if (Astro.request.method === 'POST') {
             if (couponMsg) {
               couponMsg.hidden = false;
               couponMsg.className = 'public-coupon-msg is-err';
-              couponMsg.textContent = data.error || root.dataset.invalidCoupon || 'Mã không hợp lệ.';
+              couponMsg.textContent = data.error || root.dataset.invalidCoupon || '';
             }
           }
         } catch {

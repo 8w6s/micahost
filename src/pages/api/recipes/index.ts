@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError } from '../../../lib/api-error';
 import { BASE_EGGS } from '../../../../server/egg-recipe';
 import {
   importRecipe,
@@ -16,7 +17,7 @@ export const prerender = false;
 export const GET: APIRoute = async ({ locals, url }) => {
   const account = locals.account;
   const mine = url.searchParams.get('mine') === '1';
-  if (mine && !account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (mine && !account) return apiError('unauthorized', 401, {}, 'unauthorized');
   return Response.json({
     recipes: (mine
       ? listMyRecipes(account!.id)
@@ -35,17 +36,17 @@ export const GET: APIRoute = async ({ locals, url }) => {
 /** Đăng công thức mới, hoặc nhập từ mã chia sẻ / JSON (body.import). */
 export const POST: APIRoute = async ({ locals, request }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+    return apiError('invalid data', 400);
   }
   try {
     if (body.import && typeof body.import === 'object') {
       if (recipeRateLimited(account.id, 'import')) {
-        return Response.json({ error: 'Nhập công thức quá nhanh, chờ một lúc rồi thử lại.' }, { status: 429 });
+        return apiError('recipe import rate limited', 429);
       }
       const imp = body.import as Record<string, unknown>;
       const view = importRecipe({
@@ -56,7 +57,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return Response.json({ id: view.recipe.id, recipe: serializeRecipeView(view) }, { status: 201 });
     }
     if (recipeRateLimited(account.id, 'publish')) {
-      return Response.json({ error: 'Đăng công thức quá nhanh, chờ một lúc rồi thử lại.' }, { status: 429 });
+      return apiError('publish rate limited', 429);
     }
     const view = publishRecipe({
       ownerAccountId: account.id,

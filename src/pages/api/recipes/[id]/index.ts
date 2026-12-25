@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError } from '../../../../lib/api-error';
 import { isFullAdmin } from '../../../../../server/accounts';
 import {
   exportRecipe,
@@ -31,7 +32,7 @@ export const GET: APIRoute = async ({ locals, params, url }) => {
       });
     }
     const view = getRecipe(recipeId, viewerOf(locals), version);
-    if (!view) return Response.json({ error: 'Không tìm thấy công thức.' }, { status: 404 });
+    if (!view) return apiError('recipe not found', 404);
     return Response.json({ recipe: serializeRecipeView(view) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return recipeErrorResponse(error);
@@ -41,15 +42,15 @@ export const GET: APIRoute = async ({ locals, params, url }) => {
 /** Chủ sửa công thức (ra phiên bản mới) hoặc đổi hiển thị (ẩn/hiện). */
 export const PATCH: APIRoute = async ({ locals, params, request }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   if (recipeRateLimited(account.id, 'action')) {
-    return Response.json({ error: 'Thao tác quá nhanh, chờ một lúc rồi thử lại.' }, { status: 429 });
+    return apiError('rate limited', 429);
   }
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+    return apiError('invalid data', 400);
   }
   const recipeId = String(params.id ?? '');
   try {
@@ -66,7 +67,7 @@ export const PATCH: APIRoute = async ({ locals, params, request }) => {
     }
     const visibility = body.visibility as RecipeVisibility;
     if (!['public', 'private', 'hidden'].includes(visibility)) {
-      return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+      return apiError('invalid data', 400);
     }
     const view = setRecipeVisibility({
       recipeId,

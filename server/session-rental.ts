@@ -4,7 +4,7 @@ import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refu
 import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
 import { deleteContainerCore } from './mica-agent';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
-import { emailCustomer } from './notifications';
+import { bilingualEmail, emailCustomer } from './notifications';
 import {
   getPricingConfig,
   parseRamGb,
@@ -1445,6 +1445,14 @@ function claimEndingWarnings(
       const minutesLeft = Math.max(1, Math.ceil(((session.ends_at ?? now) - now) / 60_000));
       const title = `Buổi chơi sắp hết giờ (còn ~${minutesLeft} phút)`;
       const body = `Buổi "${session.title || session.product_name}" (${session.invite_code}) còn khoảng ${minutesLeft} phút nữa là hết giờ. Gia hạn thêm bằng ví hoặc quét VietQR ngay trên trang buổi chơi để chơi tiếp — world được giữ nguyên. Hết giờ server sẽ dừng nhưng vẫn đánh thức lại được trong 24 giờ.`;
+      // In-app notice stays VI (UI localizes by kind); email is bilingual
+      // because accounts store no locale preference.
+      const email = bilingualEmail(
+        title,
+        `Your play session ends in ~${minutesLeft} minutes`,
+        body,
+        `Session "${session.title || session.product_name}" (${session.invite_code}) ends in about ${minutesLeft} minutes. Extend it with your wallet or a VietQR scan on the session page to keep playing - your world is preserved. When time runs out the server stops but can be woken again within 24 hours.`,
+      );
       const recipients = listMembers(db, session.id)
         .filter((m) => m.is_host === 1 || m.status === 'paid');
       const jobs: typeof emails = [];
@@ -1455,8 +1463,8 @@ function claimEndingWarnings(
           .run(randomUUID(), member.account_id, session.id, title, body, now);
         jobs.push({
           accountId: member.account_id,
-          subject: title,
-          body,
+          subject: email.subject,
+          body: email.body,
           path: `/customer/sessions/${session.id}/`,
         });
       }

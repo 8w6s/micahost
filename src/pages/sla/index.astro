@@ -1,55 +1,18 @@
 ---
-import LegalPage, { type LegalSection } from '../../components/LegalPage.astro';
-import { resolveLang } from '../../lib/i18n';
+import LegalPage from '../../components/LegalPage.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
-const en = lang === 'en';
-
-const sections: LegalSection[] = en ? [
-  {
-    title: '1. 99.5% Monthly Uptime Target',
-    paragraphs: ['Micahost targets 99.5% monthly network and compute availability across active Hosting, Cloud VPS, and Game Server nodes.'],
-  },
-  {
-    title: '2. SLA Service Credits',
-    paragraphs: ['If verified unscheduled downtime exceeds our monthly threshold, customers may request wallet credit via support ticket:'],
-    bullets: [
-      '99.0% – 99.49% uptime: 10% credit of the affected monthly service fee.',
-      '98.0% – 98.99% uptime: 25% credit of the affected monthly service fee.',
-      'Below 98.0% uptime: 50% credit of the affected monthly service fee.',
-    ],
-  },
-  {
-    title: '3. Exclusions',
-    paragraphs: ['Scheduled maintenance announced in advance, customer software misconfigurations, OS crashes inside VPS, or force majeure upstream outages are excluded from SLA credit calculations.'],
-  },
-] : [
-  {
-    title: '1. Cam kết Uptime 99.5% mỗi tháng',
-    paragraphs: ['Micahost cam kết độ sẵn sàng hạ tầng mạng và máy chủ vật lý đạt tối thiểu 99.5%/tháng cho các dịch vụ đang hoạt động.'],
-  },
-  {
-    title: '2. Bồi thường Credit khi gián đoạn ngoài kế hoạch',
-    paragraphs: ['Nếu thời gian gián đoạn ngoài lịch bảo trì vượt ngưỡng cam kết, bạn có thể mở ticket để nhận credit cộng trực tiếp vào Ví:'],
-    bullets: [
-      'Uptime 99.0% – 99.49%: cộng 10% giá trị gói tháng của dịch vụ bị ảnh hưởng.',
-      'Uptime 98.0% – 98.99%: cộng 25% giá trị gói tháng của dịch vụ bị ảnh hưởng.',
-      'Uptime dưới 98.0%: cộng 50% giá trị gói tháng của dịch vụ bị ảnh hưởng.',
-    ],
-  },
-  {
-    title: '3. Trường hợp loại trừ',
-    paragraphs: ['Không tính vào thời gian downtime đối với bảo trì có thông báo trước, lỗi do ứng dụng/hệ điều hành khách tự cài đặt, hoặc sự cố bất khả kháng từ nhà mạng tuyến quốc tế.'],
-  },
-];
+const page = getMessages(lang).legal.sla;
+const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.paragraphs], ...('bullets' in s && s.bullets ? { bullets: [...(s.bullets as readonly string[])] } : {}) }));
 ---
 <LegalPage
-  title={en ? 'Service Level Agreement (SLA) — Micahost' : 'Cam kết chất lượng dịch vụ (SLA) — Micahost'}
-  description={en ? 'Micahost 99.5% uptime commitment and service credit tiers.' : 'Cam kết Uptime 99.5% và mức bồi thường credit khi gián đoạn dịch vụ tại Micahost.'}
-  eyebrow="SLA"
-  heading={en ? 'Service Level Agreement' : 'Cam kết chất lượng dịch vụ (SLA)'}
-  updated={en ? 'Last updated: December 2026' : 'Cập nhật gần nhất: Tháng 12/2026'}
-  lead={en ? '99.5% monthly availability target backed by clear wallet credit compensation.' : 'Cam kết uptime 99.5%/tháng kèm chính sách bồi thường credit rõ ràng.'}
+  title={page.title}
+  description={page.description}
+  eyebrow={page.eyebrow}
+  heading={page.heading}
+  updated={page.updated}
+  lead={page.lead}
   sections={sections}
 />

@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError } from '../../../../lib/api-error';
 import { getCustomerInvoiceStatus } from '../../../../../server/shop';
 
 export const prerender = false;
@@ -6,12 +7,12 @@ export const prerender = false;
 export const GET: APIRoute = async ({ locals, params }) => {
   const account = locals.account;
   if (!account) {
-    return Response.json({ error: 'unauthorized' }, { status: 401 });
+    return apiError('unauthorized', 401, {}, 'unauthorized');
   }
   const id = String(params.id ?? '');
   const info = getCustomerInvoiceStatus(id, account.id);
   if (!info) {
-    return Response.json({ error: 'not_found' }, { status: 404 });
+    return apiError('not_found', 404, {}, 'not_found');
   }
   return Response.json(info, { headers: { 'Cache-Control': 'no-store' } });
 };

@@ -398,7 +398,7 @@ export async function sendShopEmailDetailed(to: string, subject: string, body: s
       from: active.from,
       to: cleanTo,
       subject: `[Micahost] ${subject}`,
-      text: `${body}${link ? `\n\nXem chi tiết: ${link}` : ''}`,
+      text: `${body}${link ? `\n\nXem chi tiết / View details: ${link}` : ''}`,
     });
     recordEmailLog(cleanTo, subject, 'sent');
     return { ok: true };
@@ -420,8 +420,8 @@ export async function sendTestShopEmail(to: string): Promise<{ ok: boolean; erro
   }
   return await sendShopEmailDetailed(
     to,
-    'Kiểm tra email Micahost',
-    'Cấu hình SMTP giao dịch đang hoạt động bình thường.',
+    'Kiểm tra email Micahost / Micahost email test',
+    'Cấu hình SMTP giao dịch đang hoạt động bình thường.\n\n---\nTransactional SMTP is working correctly.',
     '/admin/settings/#smtp',
   );
 }
@@ -442,4 +442,33 @@ export async function emailCustomer(accountId: number, subject: string, body: st
     console.warn('shop: customer email lookup failed', error instanceof Error ? error.name : 'unknown error');
     return false;
   }
+}
+
+/**
+ * Customer email language: accounts store no locale preference, so
+ * customer-facing mail is bilingual (VI first, EN after a separator;
+ * subject "VI / EN"). When an account locale is stored later, switch
+ * these helpers to pick one side instead of sending both.
+ */
+export function bilingualEmail(
+  viSubject: string, enSubject: string, viBody: string, enBody: string,
+): { subject: string; body: string } {
+  return {
+    subject: `${viSubject} / ${enSubject}`,
+    body: `${viBody}\n\n---\n${enBody}`,
+  };
+}
+
+export async function sendShopEmailBilingual(
+  to: string, viSubject: string, enSubject: string, viBody: string, enBody: string, path?: string,
+) {
+  const { subject, body } = bilingualEmail(viSubject, enSubject, viBody, enBody);
+  return sendShopEmail(to, subject, body, path);
+}
+
+export async function emailCustomerBilingual(
+  accountId: number, viSubject: string, enSubject: string, viBody: string, enBody: string, path?: string,
+) {
+  const { subject, body } = bilingualEmail(viSubject, enSubject, viBody, enBody);
+  return emailCustomer(accountId, subject, body, path);
 }

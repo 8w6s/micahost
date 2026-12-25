@@ -128,6 +128,8 @@ const connectionResult = !connectionConfigured
       : 'configured';
 
 const clientI18n = {
+  tokenMicaPlaceholder: ovhCopy.tokenMicaPlaceholder,
+  tokenDockerPlaceholder: ovhCopy.tokenDockerPlaceholder,
   sshNoteHasKey: m.sshNoteHasKey,
   sshNoteNoKey: m.sshNoteNoKey,
   nodeFormSummary: m.nodeFormSummary,
@@ -849,9 +851,9 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
           <label>
             {m.nodeDriverLabel}
             <select name="driver" data-node-field="driver">
-              <option value="mica-agent" selected>Mica Agent (khuyến nghị)</option>
+              <option value="mica-agent" selected>{ovhCopy.driverMicaAgent}</option>
               <option value="proxmox">Proxmox VE (KVM)</option>
-              <option value="docker">Docker Host (trực tiếp)</option>
+              <option value="docker">{ovhCopy.driverDocker}</option>
             </select>
           </label>
           <label>
@@ -860,7 +862,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
           </label>
           <label>
             {m.nodeTokenLabel}
-            <input name="auth_token" type="password" autocomplete="off" placeholder="Token Mica Agent (≥32 ký tự)" data-node-field="auth_token" />
+            <input name="auth_token" type="password" autocomplete="off" placeholder={ovhCopy.tokenMicaPlaceholder} data-node-field="auth_token" />
           </label>
           <label>
             {m.nodeDefaultIdLabel}
@@ -961,10 +963,12 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
 <script>
   const infraRoot = document.querySelector<HTMLElement>('.infra-page[data-infra-i18n]');
   let infraI18n = {
-    sshNoteHasKey: 'Dịch vụ đã có SSH public key — sẽ tự nạp vào Cloud-Init.',
-    sshNoteNoKey: 'Dịch vụ chưa gắn SSH public key (vẫn có thể thêm sau trong Panel).',
-    nodeFormSummary: 'Thêm hoặc cập nhật Node hạ tầng',
-    nodeEditingPrefix: 'Đang sửa Node:',
+    sshNoteHasKey: '',
+    sshNoteNoKey: '',
+    nodeFormSummary: '',
+    nodeEditingPrefix: '',
+    tokenMicaPlaceholder: '',
+    tokenDockerPlaceholder: '',
   };
   try {
     if (infraRoot?.dataset.infraI18n) infraI18n = { ...infraI18n, ...JSON.parse(infraRoot.dataset.infraI18n) };
@@ -1075,10 +1079,10 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
     }
     if (tokenInput) {
       tokenInput.placeholder = driver === 'mica-agent'
-        ? 'Token Mica Agent (≥32 ký tự)'
+        ? infraI18n.tokenMicaPlaceholder
         : driver === 'proxmox'
           ? 'user@pve!token=...'
-          : 'Token Docker (nếu có)';
+          : infraI18n.tokenDockerPlaceholder;
     }
   };
   driverSelect?.addEventListener('change', syncDriverPlaceholders);
