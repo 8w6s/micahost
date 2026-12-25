@@ -206,6 +206,11 @@ test('guest link: signed token, tamper/revoke rejected, view leaks no private fi
     { total_amount: 5_000, split_count: 4 } as unknown as Parameters<typeof rental.guestShareAmountVnd>[0], 0,
   )).toBe(2_000);
   expect(view.payers).toHaveLength(1);
+  // L5: no per-payer amount; L1: tiny remainder still charges the 2.000 minimum.
+  expect(view.payers[0]).not.toHaveProperty('amount');
+  expect(rental.guestShareAmountVnd(
+    { total_amount: 20_000, split_count: 4 } as unknown as Parameters<typeof rental.guestShareAmountVnd>[0], 19_500,
+  )).toBe(2_000);
   const serialized = JSON.stringify(view);
   expect(serialized).not.toContain('host2@example.test');
   expect(serialized).not.toContain(session.invite_code);
@@ -291,7 +296,7 @@ test('guest VietQR: fixed amount, idempotent key, credit adds time like member p
 
   // Trang khách thấy khách đã trả trong danh sách ai đã trả.
   const guestView = rental.getGuestSessionView(token)!;
-  expect(guestView.payers.some((p) => p.is_guest && p.display_name === 'Minh Anh' && p.paid)).toBe(true);
+  expect(guestView.payers.some((p) => p.is_guest && p.display_name === 'Minh' && p.paid)).toBe(true);
   expect(guestView.paid_total).toBe(15_000);
 });
 

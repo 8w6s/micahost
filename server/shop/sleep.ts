@@ -11,7 +11,7 @@ import {
   type DockerContainerStatus,
 } from '../docker';
 import { getInfraNode, isLegacyDemoProduct, isValidServiceId, type InfraNode } from '../shop';
-import { discordWakeWebhookUrl, sendDiscordWakeWebhook, wakeLinkPath, type DiscordWakeInfo } from './wake-link';
+import { discordWakeWebhookUrl, revokeWakeLinks, sendDiscordWakeWebhook, wakeLinkPath, type DiscordWakeInfo } from './wake-link';
 import {
   diskFeeMonthlyForRamVnd,
   getPricingConfig,
@@ -968,7 +968,7 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
     meteringMinutes: unit,
     unitPriceVnd: price,
     minSessionCostVnd: minSessionCost,
-    wakeLinkPath: ctx.enabled === 1 ? wakeLinkPath(serviceId) : null,
+    wakeLinkPath: ctx.enabled === 1 ? wakeLinkPath(serviceId, process.env, now, db) : null,
     discordWebhookConfigured: discordWakeWebhookUrl() !== null,
   };
 }
@@ -1131,6 +1131,8 @@ export async function setSleepSettings(
       throw new Error('Gói trả theo giờ chơi luôn bật tự ngủ (không có phí tháng). Liên hệ hỗ trợ nếu muốn chuyển về gói tháng.');
     }
     if (ctx.awake_since_at) finalizeSession(db, ctx, now, now, 'Giờ chơi (tắt chế độ tự ngủ)');
+    // M3: disabling auto-sleep permanently revokes shared wake links.
+    revokeWakeLinks(serviceId, now, db);
     db.query(`UPDATE service_sleep_settings SET enabled = 0, idle_minutes = ?, state = 'awake',
       awake_since_at = NULL, charged_blocks = 0, warning_sent_at = NULL, updated_at = ? WHERE service_id = ?`)
       .run(idleMinutes, now, serviceId);

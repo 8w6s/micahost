@@ -1,6 +1,6 @@
-import { hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
+import { database, hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
 import type { APIRoute } from 'astro';
-import { convertToPayByPlay, getCustomerService, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, recordPanelOperation, setSleepSettings, sleepServiceNow, wakeService, type ShopService } from '../../../../../server/shop';
+import { convertToPayByPlay, getCustomerService, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, recordPanelOperation, setSleepSettings, sleepServiceNow, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -144,6 +144,8 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'file-upload': { limit: 30, windowMs: 10 * 60_000 },
   'sleep-wake': { limit: 10, windowMs: 60_000 },
   'sleep-now': { limit: 10, windowMs: 60_000 },
+  'sleep-link-rotate': { limit: 5, windowMs: 60_000 },
+  'sleep-link-revoke': { limit: 5, windowMs: 60_000 },
 };
 const PANEL_DEFAULT_RATE = { limit: 240, windowMs: 60_000 };
 
@@ -701,6 +703,15 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
       return json({ sleep: result.status, creditVnd: result.creditVnd });
     }
     if (action === 'sleep-wake') return json({ sleep: await wakeService(service.id, accountId) });
+    if (action === 'sleep-link-rotate') {
+      const path = rotateWakeLink(service.id, process.env, Date.now(), database());
+      if (!path) return json({ error: 'Link đánh thức chưa được bật trên hệ thống.' }, 409);
+      return json({ sleep: getSleepStatus(service.id) });
+    }
+    if (action === 'sleep-link-revoke') {
+      revokeWakeLinks(service.id, Date.now(), database());
+      return json({ sleep: getSleepStatus(service.id) });
+    }
     if (action === 'sleep-now') return json({ sleep: await sleepServiceNow(service.id, accountId) });
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : 'Thao tác tự ngủ thất bại.' }, 409);
@@ -764,7 +775,7 @@ export const POST: APIRoute = async (context) => {
     return json({ error: m.rateLimited }, 429);
   }
   try {
-    if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert') {
+    if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert' || action === 'sleep-link-rotate' || action === 'sleep-link-revoke') {
       return await handleSleepPost(service, service.account_id, action, context.request, account.id);
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m, account.id);

@@ -389,6 +389,8 @@ const expiresLabel = expiresTimestamp > 0
             <span class="gp-sleep-link-label"><Icon name="mica-link" size={14} /> {lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'}</span>
             <input type="text" readonly data-sleep-link value="" aria-label={lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'} />
             <button type="button" class="game-power-button" data-sleep-link-copy>{lang === 'en' ? 'Copy' : 'Sao chép'}</button>
+            <button type="button" class="game-power-button" data-sleep-link-rotate>{lang === 'en' ? 'New link' : 'Link mới'}</button>
+            <button type="button" class="game-power-button" data-sleep-link-revoke>{lang === 'en' ? 'Revoke' : 'Thu hồi'}</button>
           </div>
         </section>
       </>}
@@ -614,6 +616,8 @@ const expiresLabel = expiresTimestamp > 0
             <span class="gp-sleep-link-label"><Icon name="mica-link" size={14} /> {lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'}</span>
             <input type="text" readonly data-sleep-link value="" aria-label={lang === 'en' ? 'Friend wake link' : 'Link đánh thức cho bạn bè'} />
             <button type="button" class="game-power-button" data-sleep-link-copy>{lang === 'en' ? 'Copy' : 'Sao chép'}</button>
+            <button type="button" class="game-power-button" data-sleep-link-rotate>{lang === 'en' ? 'New link' : 'Link mới'}</button>
+            <button type="button" class="game-power-button" data-sleep-link-revoke>{lang === 'en' ? 'Revoke' : 'Thu hồi'}</button>
           </div>
         </section>
 
@@ -3107,6 +3111,16 @@ const expiresLabel = expiresTimestamp > 0
             linkInput.select();
             showFeedback(isEn ? 'Copy the highlighted link manually.' : 'H\u00e3y sao ch\u00e9p link \u0111ang \u0111\u01b0\u1ee3c ch\u1ecdn th\u1ee7 c\u00f4ng.');
           }
+        });
+        card.querySelector<HTMLButtonElement>('[data-sleep-link-rotate]')?.addEventListener('click', async () => {
+          const msg = isEn ? 'Create a new wake link? The old link stops working immediately.' : 'T\u1ea1o link \u0111\u00e1nh th\u1ee9c m\u1edbi? Link c\u0169 s\u1ebd ng\u1eebng ho\u1ea1t \u0111\u1ed9ng ngay.';
+          const ok = window.micaConfirm ? await window.micaConfirm(msg, { title: isEn ? 'New wake link' : 'Link \u0111\u00e1nh th\u1ee9c m\u1edbi', confirmLabel: isEn ? 'Create new link' : 'T\u1ea1o link m\u1edbi' }) : window.confirm(msg);
+          if (ok) void runSleepAction('sleep-link-rotate', {}, isEn ? 'New wake link created. The old link no longer works.' : '\u0110\u00e3 t\u1ea1o link m\u1edbi. Link c\u0169 kh\u00f4ng c\u00f2n d\u00f9ng \u0111\u01b0\u1ee3c.');
+        });
+        card.querySelector<HTMLButtonElement>('[data-sleep-link-revoke]')?.addEventListener('click', async () => {
+          const msg = isEn ? 'Revoke the wake link? Friends will no longer be able to wake this server from the shared link.' : 'Thu h\u1ed3i link \u0111\u00e1nh th\u1ee9c? B\u1ea1n b\u00e8 s\u1ebd kh\u00f4ng \u0111\u00e1nh th\u1ee9c \u0111\u01b0\u1ee3c server qua link \u0111\u00e3 chia s\u1ebb n\u1eefa.';
+          const ok = window.micaConfirm ? await window.micaConfirm(msg, { title: isEn ? 'Revoke wake link' : 'Thu h\u1ed3i link', confirmLabel: isEn ? 'Revoke' : 'Thu h\u1ed3i', danger: true }) : window.confirm(msg);
+          if (ok) void runSleepAction('sleep-link-revoke', {}, isEn ? 'Wake link revoked.' : '\u0110\u00e3 thu h\u1ed3i link \u0111\u00e1nh th\u1ee9c.');
         });
         card.querySelector<HTMLButtonElement>('[data-sleep-wake]')?.addEventListener('click', () => {
           void runSleepAction('sleep-wake', {}, isEn ? 'Waking the server\u2026 give it a few seconds, then join.' : '\u0110ang \u0111\u00e1nh th\u1ee9c server\u2026 ch\u1edd v\u00e0i gi\u00e2y r\u1ed3i v\u00e0o game.');

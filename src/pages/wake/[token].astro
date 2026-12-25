@@ -7,7 +7,7 @@ import { getSleepStatus, verifyWakeToken, wakeLinkSecret } from '../../../server
 export const prerender = false;
 
 const token = String(Astro.params.token ?? '');
-const verified = verifyWakeToken(token, wakeLinkSecret());
+const verified = verifyWakeToken(token, wakeLinkSecret(), Date.now(), database());
 let productName: string | null = null;
 let state: string | null = null;
 if (verified) {

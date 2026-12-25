@@ -343,3 +343,13 @@ test('host paying starts the session immediately; friend shares add time', () =>
   ).get(view.session.service_id!);
   expect(service?.expires_at).toBe(view.session.ends_at!);
 });
+
+test('M4: invite preview hidden for non-members after session ends', () => {
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 3, splitCount: 2,
+  });
+  expect(rental.getInvitePreview(session.invite_code, outsiderId)).not.toBeNull();
+  rental.cancelRentalSession(session.id, hostId);
+  expect(rental.getInvitePreview(session.invite_code, outsiderId)).toBeNull();
+  expect(rental.getInvitePreview(session.invite_code, hostId)).not.toBeNull();
+});

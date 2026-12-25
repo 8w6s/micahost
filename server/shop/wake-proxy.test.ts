@@ -10,9 +10,12 @@ import {
   startWakeProxy,
   type WakeTarget,
 } from './wake-proxy';
+import { Database } from 'bun:sqlite';
 import {
   createWakeToken,
   discordWakeWebhookUrl,
+  revokeWakeLinks,
+  rotateWakeLink,
   sendDiscordWakeWebhook,
   verifyWakeToken,
   wakeLinkPath,
@@ -228,8 +231,24 @@ test('signed wake token: valid, expired, tampered, wrong secret', () => {
   const swapped = token.replace(serviceId, crypto.randomUUID());
   expect(verifyWakeToken(swapped, secret, now)).toBeNull();
   expect(wakeLinkPath(serviceId, {}, now)).toBeNull(); // no secret configured
-  expect(wakeLinkPath(serviceId, { MICAHOST_WAKE_LINK_SECRET: secret }, now))
-    .toStartWith('/wake/v1.');
+  // M3: DB-backed link is stable across views; rotate/revoke kill old tokens.
+  const db = new Database(':memory:');
+  const env = { MICAHOST_WAKE_LINK_SECRET: secret };
+  const path1 = wakeLinkPath(serviceId, env, now, db)!;
+  expect(path1).toStartWith('/wake/v2.');
+  expect(wakeLinkPath(serviceId, env, now + 1000, db)).toBe(path1);
+  const token1 = path1.slice('/wake/'.length, -1);
+  expect(verifyWakeToken(token1, secret, now + 1000, db)?.serviceId).toBe(serviceId);
+  const path2 = rotateWakeLink(serviceId, env, now + 2000, db)!;
+  expect(path2).not.toBe(path1);
+  expect(verifyWakeToken(token1, secret, now + 3000, db)).toBeNull();
+  const token2 = path2.slice('/wake/'.length, -1);
+  expect(verifyWakeToken(token2, secret, now + 3000, db)?.serviceId).toBe(serviceId);
+  revokeWakeLinks(serviceId, now + 4000, db);
+  expect(verifyWakeToken(token2, secret, now + 5000, db)).toBeNull();
+  // Legacy v1 stateless tokens are rejected.
+  expect(verifyWakeToken(`v1.${serviceId}.${now + 60_000}.x`, secret, now, db)).toBeNull();
+  db.close();
 });
 
 test('discord webhook: env-gated, validated URL, mocked fetch only', async () => {

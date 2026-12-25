@@ -1,13 +1,18 @@
 import type { APIRoute } from 'astro';
 import { getInvitePreview, joinRentalSession } from '../../../../server/session-rental';
-import { sessionErrorResponse, sessionRateLimited } from './_shared';
+import { guestClientIp, sessionErrorResponse, sessionRateLimited } from './_shared';
 
 export const prerender = false;
 
 /** Xem trước buổi qua mã mời (chỉ thông tin cần để quyết định tham gia). */
-export const GET: APIRoute = async ({ locals, url }) => {
+export const GET: APIRoute = async (context) => {
+  const { locals, url } = context;
   const account = locals.account;
   if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  // M4: preview is rate-limited per account and per IP (code-guessing oracle).
+  if (sessionRateLimited(account.id, 'preview') || sessionRateLimited(0, `preview-ip:${guestClientIp(context, context.request)}`)) {
+    return Response.json({ error: 'Thử mã mời quá nhiều lần, chờ một lúc rồi thử lại.' }, { status: 429 });
+  }
   const preview = getInvitePreview(url.searchParams.get('code') ?? '', account.id);
   if (!preview) return Response.json({ error: 'Mã mời không tồn tại.' }, { status: 404 });
   const { session } = preview;

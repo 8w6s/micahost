@@ -438,8 +438,18 @@ export function ensureSessionRentalTables() {
 
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 function newInviteCode(): string {
-  const bytes = randomBytes(8);
-  return [...bytes].map((byte) => INVITE_ALPHABET[byte % INVITE_ALPHABET.length]).join('');
+  // M4: rejection sampling — 248 = 8*31 is the largest multiple of the
+  // alphabet size in a byte, so accepted bytes map uniformly (no modulo bias).
+  const limit = 256 - (256 % INVITE_ALPHABET.length);
+  let code = '';
+  while (code.length < 8) {
+    for (const byte of randomBytes(16)) {
+      if (byte >= limit) continue;
+      code += INVITE_ALPHABET[byte % INVITE_ALPHABET.length];
+      if (code.length === 8) break;
+    }
+  }
+  return code;
 }
 
 export function normalizeInviteCode(value: string): string {
@@ -891,6 +901,12 @@ export function getInvitePreview(code: string, accountId: number): InvitePreview
   ).get(normalizeInviteCode(code)) ?? null;
   if (!session) return null;
   const members = listMembers(db, session.id);
+  // M4: preview is an oracle for ended sessions — only joinable sessions
+  // (collecting before deadline, or active) and existing members may preview.
+  const alreadyMember = members.some((m) => m.account_id === accountId);
+  const joinable = session.status === 'active'
+    || (session.status === 'collecting' && Date.now() <= session.collect_deadline_at);
+  if (!alreadyMember && !joinable) return null;
   const host = members.find((m) => m.is_host === 1);
   return {
     session,
@@ -898,7 +914,7 @@ export function getInvitePreview(code: string, accountId: number): InvitePreview
     member_count: members.length,
     friend_share: splitShares(session.total_amount, session.split_count).friendShare,
     paid_total: paidTotal(members),
-    already_member: members.some((m) => m.account_id === accountId),
+    already_member: alreadyMember,
   };
 }
 
@@ -1805,8 +1821,9 @@ export function guestShareAmountVnd(session: RentalSession, paidTotalAmount: num
   const remaining = session.total_amount - paidTotalAmount;
   if (remaining <= 0) return 0;
   const { friendShare } = splitShares(session.total_amount, session.split_count);
-  if (remaining < friendShare) return remaining;
-  return Math.max(friendShare, Math.min(SESSION_GUEST_MIN_VND, remaining));
+  // L1: never issue a sub-minimum QR; overpay past `remaining` converts to
+  // extra play time in the crediting path.
+  return Math.max(SESSION_GUEST_MIN_VND, Math.min(friendShare, remaining));
 }
 
 export interface GuestSessionView {
@@ -1822,7 +1839,12 @@ export interface GuestSessionView {
   collect_deadline_at: number;
   ends_at: number | null;
   host_display_name: string;
-  payers: Array<{ display_name: string; is_host: boolean; is_guest: boolean; paid: boolean; amount: number }>;
+  payers: Array<{ display_name: string; is_host: boolean; is_guest: boolean; paid: boolean }>;
+}
+
+function shortDisplayName(name: string): string {
+  const first = name.trim().split(/\s+/)[0] ?? '';
+  return first.length > 20 ? `${first.slice(0, 20)}…` : first || 'Khách mời';
 }
 
 export function getGuestSessionView(token: string, now = Date.now()): GuestSessionView | null {
@@ -1850,20 +1872,20 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
     collect_deadline_at: session.collect_deadline_at,
     ends_at: session.ends_at,
     host_display_name: host?.display_name ?? 'Chủ buổi',
+    // L5: no per-payer amounts on the public guest view; non-host names
+    // shortened to first word.
     payers: [
       ...members.map((m) => ({
-        display_name: m.display_name,
+        display_name: m.is_host === 1 ? m.display_name : shortDisplayName(m.display_name),
         is_host: m.is_host === 1,
         is_guest: false,
         paid: m.status === 'paid',
-        amount: m.status === 'paid' ? m.paid_amount : m.share_amount,
       })),
       ...guestPayments.map((p) => ({
-        display_name: p.display_name || 'Khách mời',
+        display_name: shortDisplayName(p.display_name || 'Khách mời'),
         is_host: false,
         is_guest: true,
         paid: true,
-        amount: p.amount,
       })),
     ],
   };

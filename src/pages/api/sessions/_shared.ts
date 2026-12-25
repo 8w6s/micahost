@@ -9,6 +9,7 @@ export function sessionRateLimited(accountId: number, action: string): boolean {
   const limits: Record<string, [number, number]> = {
     create: [10, 60 * 60 * 1000],
     join: [30, 60 * 60 * 1000],
+    preview: [30, 60 * 60 * 1000],
     action: [60, 60 * 60 * 1000],
     bundle: [20, 60 * 60 * 1000],
   };

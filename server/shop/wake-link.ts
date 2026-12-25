@@ -1,16 +1,17 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { Database } from 'bun:sqlite';
 
 /**
- * Signed public wake links + Discord wake notifications (auto-sleep round 2).
+ * Signed, revocable public wake links + Discord wake notifications.
  *
- * A wake link lets friends wake a sleeping server without a Micahost
- * account: `/wake/<token>` where token = `v1.<serviceId>.<expMs>.<sig>` and
- * sig is HMAC-SHA256(secret, "v1.<serviceId>.<expMs>") in base64url. The
- * secret comes from MICAHOST_WAKE_LINK_SECRET (never stored in the DB);
- * without it no links are issued and verification always fails closed.
- * The link only *requests* a wake — every billing/suspension guard in
- * requestWakeOnJoin still applies, so a leaked link cannot spend more than
- * the owner's wallet balance / 30-day cap allow.
+ * Token = `v2.<serviceId>.<jti>.<expMs>.<sig>`; the jti must match an
+ * unrevoked, unexpired row in wake_links (M3), so the owner can rotate /
+ * revoke a leaked link and disabling auto-sleep kills existing links
+ * permanently (re-enabling mints a fresh jti, old links stay dead). The
+ * panel always shows the SAME current link instead of minting a new valid
+ * token on every view. Secret from MICAHOST_WAKE_LINK_SECRET; without it
+ * no links are issued and verification fails closed. Legacy v1 stateless
+ * tokens are rejected.
  */
 
 export const WAKE_LINK_DEFAULT_TTL_MS = 30 * 86_400_000; // 30 days
@@ -24,45 +25,116 @@ function sign(payload: string, secret: string): string {
   return createHmac('sha256', secret).update(payload).digest('base64url');
 }
 
+const schemaReadyFor = new WeakSet<object>();
+export function ensureWakeLinkSchema(db: Database): void {
+  if (schemaReadyFor.has(db)) return;
+  db.run(`CREATE TABLE IF NOT EXISTS wake_links (
+    jti TEXT PRIMARY KEY,
+    service_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    created_at INTEGER NOT NULL
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS wake_links_service ON wake_links(service_id, revoked_at, expires_at)');
+  schemaReadyFor.add(db);
+}
+
+function tokenFor(serviceId: string, jti: string, expiresAt: number, secret: string): string {
+  const payload = `v2.${serviceId}.${jti}.${expiresAt}`;
+  return `${payload}.${sign(payload, secret)}`;
+}
+
 export function createWakeToken(
   serviceId: string,
   secret: string,
   now = Date.now(),
   ttlMs = WAKE_LINK_DEFAULT_TTL_MS,
+  jti = randomUUID(),
 ): string {
-  const payload = `v1.${serviceId}.${now + ttlMs}`;
-  return `${payload}.${sign(payload, secret)}`;
+  return tokenFor(serviceId, jti, now + ttlMs, secret);
 }
 
-/** Returns the service id for a valid, unexpired token, else null. */
+/**
+ * Returns the service id for a valid token, else null. When `db` is given
+ * (all production callers) the jti must also exist unrevoked in wake_links.
+ */
 export function verifyWakeToken(
   token: string,
   secret: string | null,
   now = Date.now(),
-): { serviceId: string; expiresAt: number } | null {
-  if (!secret || typeof token !== 'string' || token.length > 300) return null;
+  db?: Database,
+): { serviceId: string; expiresAt: number; jti: string } | null {
+  if (!secret || typeof token !== 'string' || token.length > 400) return null;
   const parts = token.split('.');
-  if (parts.length !== 4 || parts[0] !== 'v1') return null;
-  const [, serviceId, expRaw, sig] = parts;
-  if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return null;
+  if (parts.length !== 5 || parts[0] !== 'v2') return null;
+  const [, serviceId, jti, expRaw, sig] = parts;
+  if (!/^[0-9a-f-]{36}$/i.test(serviceId) || !/^[0-9a-f-]{36}$/i.test(jti)) return null;
   const expiresAt = Number(expRaw);
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= now) return null;
-  const expected = Buffer.from(sign(`v1.${serviceId}.${expRaw}`, secret));
+  const expected = Buffer.from(sign(`v2.${serviceId}.${jti}.${expRaw}`, secret));
   const given = Buffer.from(sig);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-  return { serviceId, expiresAt };
+  if (db) {
+    ensureWakeLinkSchema(db);
+    const row = db.query<{ service_id: string; expires_at: number; revoked_at: number | null }, [string]>(
+      'SELECT service_id, expires_at, revoked_at FROM wake_links WHERE jti = ?',
+    ).get(jti);
+    if (!row || row.revoked_at || row.expires_at <= now || row.service_id !== serviceId) return null;
+  }
+  return { serviceId, expiresAt, jti };
 }
 
-/** Panel-facing path for the owner's shareable wake link, or null when the
- *  secret is not configured (feature off, fail closed). */
+function insertWakeLink(db: Database, serviceId: string, now: number): { jti: string; expiresAt: number } {
+  ensureWakeLinkSchema(db);
+  const jti = randomUUID();
+  const expiresAt = now + WAKE_LINK_DEFAULT_TTL_MS;
+  db.query('INSERT INTO wake_links (jti, service_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+    .run(jti, serviceId, expiresAt, now);
+  return { jti, expiresAt };
+}
+
+/** Current active wake-link path (stable across panel views), or null when
+ *  the secret is not configured / no db (feature off, fail closed). */
 export function wakeLinkPath(
   serviceId: string,
   env: Record<string, string | undefined> = process.env,
   now = Date.now(),
+  db?: Database,
 ): string | null {
   const secret = wakeLinkSecret(env);
-  if (!secret) return null;
-  return `/wake/${createWakeToken(serviceId, secret, now)}/`;
+  if (!secret || !db) return null;
+  ensureWakeLinkSchema(db);
+  const row = db.query<{ jti: string; expires_at: number }, [string, number]>(
+    `SELECT jti, expires_at FROM wake_links
+     WHERE service_id = ? AND revoked_at IS NULL AND expires_at > ?
+     ORDER BY created_at DESC LIMIT 1`,
+  ).get(serviceId, now);
+  const link = row ? { jti: row.jti, expiresAt: row.expires_at } : insertWakeLink(db, serviceId, now);
+  return `/wake/${tokenFor(serviceId, link.jti, link.expiresAt, secret)}/`;
+}
+
+/** Rotate: revoke every existing link, mint a fresh one. */
+export function rotateWakeLink(
+  serviceId: string,
+  env: Record<string, string | undefined> = process.env,
+  now = Date.now(),
+  db?: Database,
+): string | null {
+  const secret = wakeLinkSecret(env);
+  if (!secret || !db) return null;
+  ensureWakeLinkSchema(db);
+  db.query('UPDATE wake_links SET revoked_at = ? WHERE service_id = ? AND revoked_at IS NULL')
+    .run(now, serviceId);
+  const link = insertWakeLink(db, serviceId, now);
+  return `/wake/${tokenFor(serviceId, link.jti, link.expiresAt, secret)}/`;
+}
+
+/** Revoke all wake links for a service (disable auto-sleep, owner action). */
+export function revokeWakeLinks(serviceId: string, now = Date.now(), db?: Database): void {
+  if (!db) return;
+  ensureWakeLinkSchema(db);
+  db.query('UPDATE wake_links SET revoked_at = ? WHERE service_id = ? AND revoked_at IS NULL')
+    .run(now, serviceId);
 }
 
 /* ------------------------------------------------------------------ */
