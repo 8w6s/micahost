@@ -652,8 +652,16 @@ const BLOCKED_CONFIG_BASENAMES = new Set([
   'eula.txt', 'usercache.json',
 ]);
 
+export type ArtifactHttpFetch = (
+  url: string, cap: number, allowedHosts?: ReadonlySet<string>,
+) => Promise<Uint8Array>;
+
 export interface RecipeInstallDeps {
-  downloadArtifact?: (artifact: RecipeArtifact) => Promise<Uint8Array>;
+  downloadArtifact?: (
+    artifact: RecipeArtifact, ctx: { baseEggId: string },
+  ) => Promise<Uint8Array>;
+  /** Test seam for the DNS-pinned HTTPS fetch (mock HTTP, no live calls). */
+  fetchHttp?: ArtifactHttpFetch;
   provision?: (serviceId: string, accountId: number) => Promise<unknown>;
   installFiles?: (input: {
     serviceId: string;
@@ -707,7 +715,7 @@ function fetchPinnedOnce(url: URL, addresses: string[], cap: number): Promise<Pi
   return new Promise((resolvePromise, reject) => {
     const req = httpsRequest(url, {
       method: 'GET',
-      headers: { 'user-agent': 'Micahost recipe installer', 'accept-encoding': 'identity' },
+      headers: { 'user-agent': 'Micahost/1.0 recipe-installer', 'accept-encoding': 'identity' },
       timeout: 60_000,
       lookup: ((_hostname: string, options: unknown, callback: unknown) => {
         const cb = (typeof options === 'function' ? options : callback) as
@@ -744,9 +752,29 @@ function fetchPinnedOnce(url: URL, addresses: string[], cap: number): Promise<Pi
   });
 }
 
-async function fetchCapped(url: string, cap: number): Promise<Uint8Array> {
+/**
+ * Host allowlist for registry-sourced artifacts (Modrinth/Hangar): the
+ * initial URL and every redirect hop must stay on an allowlisted host, on
+ * top of the public-HTTPS + DNS-pinning checks. Throws before any request
+ * to a non-allowlisted host is made.
+ */
+export function assertAllowedArtifactHost(raw: string, allowedHosts: ReadonlySet<string>): URL {
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new Error('URL artifact không hợp lệ.'); }
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (url.protocol !== 'https:' || url.username || url.password
+    || (url.port && url.port !== '443') || !allowedHosts.has(host)) {
+    throw new Error(`Host tải artifact "${host}" không nằm trong danh sách cho phép.`);
+  }
+  return url;
+}
+
+async function fetchCapped(
+  url: string, cap: number, allowedHosts?: ReadonlySet<string>,
+): Promise<Uint8Array> {
   let current = url;
   for (let hop = 0; hop <= 3; hop++) {
+    if (allowedHosts) assertAllowedArtifactHost(current, allowedHosts);
     const target = await resolvePublicHttpsTarget(current);
     const res = await fetchPinnedOnce(target.url, target.addresses, cap);
     if (res.status >= 300 && res.status < 400) {
@@ -762,25 +790,173 @@ async function fetchCapped(url: string, cap: number): Promise<Uint8Array> {
   throw new Error('Nguồn artifact chuyển hướng quá nhiều lần.');
 }
 
-async function downloadArtifactDefault(artifact: RecipeArtifact): Promise<Uint8Array> {
+/* ------------------------------------------------------------------ */
+/* Hangar (hangar.papermc.io) artifact resolution                      */
+/*                                                                     */
+/* Facts verified 2026-12-26 against the public OpenAPI document      */
+/* (https://hangar.papermc.io/v3/api-docs) + live read-only smoke;    */
+/* see docs/egg-recipes.md. Anonymous access covers public projects;  */
+/* rate limit 20 requests / 5s; meaningful User-Agent requested.      */
+/* GET /api/v1/projects/{slug}/versions/{nameOrId} returns            */
+/* downloads[PLATFORM] = { downloadUrl, externalUrl,                  */
+/* fileInfo: { name, sha256Hash, sizeBytes } }. Hosted files live on  */
+/* hangarcdn.papermc.io; externalUrl versions redirect off-Hangar     */
+/* (303) and are refused here — authors use a URL source instead.     */
+/* ------------------------------------------------------------------ */
+
+export const HANGAR_API_HOSTS: ReadonlySet<string> = new Set(['hangar.papermc.io']);
+export const HANGAR_DOWNLOAD_HOSTS: ReadonlySet<string> = new Set([
+  'hangar.papermc.io', 'hangarcdn.papermc.io',
+]);
+export const MODRINTH_API_HOSTS: ReadonlySet<string> = new Set(['api.modrinth.com']);
+export const MODRINTH_DOWNLOAD_HOSTS: ReadonlySet<string> = new Set([
+  'api.modrinth.com', 'cdn.modrinth.com',
+]);
+/** Hangar platforms are PAPER/WATERFALL/VELOCITY; the only matching base
+ *  egg today is Minecraft Paper, so resolution pins the PAPER file. */
+export const HANGAR_PLATFORM = 'PAPER';
+export const HANGAR_BASE_EGG_ID = 'minecraft-paper';
+
+export interface HangarResolvedArtifact {
+  downloadUrl: string;
+  fileName: string;
+  sha256: string;
+  sizeBytes: number;
+  platform: typeof HANGAR_PLATFORM;
+}
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * Validate a Hangar version payload against the recipe's pinned artifact.
+ * Pure (no I/O) so tests mock the HTTP layer. Every failure is a clear
+ * pre-charge error: wrong version, no PAPER file, external-only download,
+ * non-allowlisted host, or fileInfo hash/size disagreeing with the pin.
+ */
+export function resolveHangarDownload(
+  artifact: RecipeArtifact, versionJson: unknown,
+): HangarResolvedArtifact {
+  const fail = (why: string): never => {
+    throw new Error(`Artifact ${artifact.name} từ Hangar: ${why}; chưa trừ tiền.`);
+  };
+  if (!versionJson || typeof versionJson !== 'object' || Array.isArray(versionJson)) {
+    fail('phản hồi phiên bản không hợp lệ');
+  }
+  const version = versionJson as Record<string, unknown>;
+  if (typeof version.visibility === 'string' && version.visibility !== 'public') {
+    fail('phiên bản không công khai');
+  }
+  const pinned = artifact.source.versionId ?? '';
+  const nameMatches = version.name === pinned
+    || (typeof version.id === 'number' && String(version.id) === pinned);
+  if (!nameMatches) {
+    fail(`Hangar trả phiên bản "${String(version.name ?? '?')}" khác bản ghim "${pinned}"`);
+  }
+  const downloads = version.downloads;
+  if (!downloads || typeof downloads !== 'object' || Array.isArray(downloads)) {
+    fail('phiên bản không có file tải');
+  }
+  const entry = (downloads as Record<string, unknown>)[HANGAR_PLATFORM];
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    fail(`phiên bản không có file cho nền tảng ${HANGAR_PLATFORM} (Paper)`);
+  }
+  const { downloadUrl, externalUrl, fileInfo } = entry as Record<string, unknown>;
+  if (typeof downloadUrl !== 'string' || !downloadUrl) {
+    fail(typeof externalUrl === 'string' && externalUrl
+      ? 'phiên bản chỉ có link tải ngoài Hangar (externalUrl) nên không cài tự động được; hãy dùng nguồn URL HTTPS'
+      : 'phiên bản không có link tải trên Hangar');
+  }
+  try {
+    assertAllowedArtifactHost(downloadUrl as string, HANGAR_DOWNLOAD_HOSTS);
+  } catch {
+    fail('link tải không nằm trên host Hangar cho phép (hangar.papermc.io/hangarcdn.papermc.io)');
+  }
+  if (!fileInfo || typeof fileInfo !== 'object' || Array.isArray(fileInfo)) {
+    fail('Hangar không cung cấp thông tin file (fileInfo) để đối chiếu sha256');
+  }
+  const info = fileInfo as Record<string, unknown>;
+  const sha256 = typeof info.sha256Hash === 'string' ? info.sha256Hash.toLowerCase() : '';
+  if (!SHA256_HEX_RE.test(sha256)) fail('Hangar không cung cấp sha256 hợp lệ cho file');
+  if (sha256 !== artifact.sha256) {
+    fail('sha256 trên Hangar không khớp sha256 đã ghim trong công thức');
+  }
+  const sizeBytes = typeof info.sizeBytes === 'number' ? info.sizeBytes : 0;
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) {
+    fail('Hangar không cung cấp kích thước file hợp lệ');
+  }
+  if (sizeBytes > ARTIFACT_MAX_BYTES) fail('file vượt giới hạn 64MB');
+  if (artifact.sizeBytes && artifact.sizeBytes !== sizeBytes) {
+    fail('kích thước file trên Hangar không khớp kích thước đã ghim');
+  }
+  const fileName = typeof info.name === 'string' && info.name ? info.name : artifact.fileName;
+  return { downloadUrl: downloadUrl as string, fileName, sha256, sizeBytes, platform: HANGAR_PLATFORM };
+}
+
+/**
+ * Resolve + download a Hangar artifact, verifying the pinned sha256 on the
+ * downloaded bytes as well (useRecipe re-verifies; defence in depth, and
+ * parity with the Modrinth path which is verified before charging).
+ */
+export async function downloadHangarArtifact(
+  artifact: RecipeArtifact,
+  fetchHttp: ArtifactHttpFetch = fetchCapped,
+): Promise<Uint8Array> {
+  const slug = artifact.source.projectId ?? '';
+  const versionId = artifact.source.versionId ?? '';
+  const metaUrl = 'https://hangar.papermc.io/api/v1/projects/'
+    + `${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}`;
+  let meta: Uint8Array;
+  try {
+    meta = await fetchHttp(metaUrl, 2 * 1024 * 1024, HANGAR_API_HOSTS);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : 'lỗi không xác định';
+    throw new Error(
+      `Không tra được artifact ${artifact.name} trên Hangar (${slug} @ ${versionId}): ${why} Chưa trừ tiền.`,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(meta));
+  } catch {
+    throw new Error(`Artifact ${artifact.name} từ Hangar: phản hồi không phải JSON; chưa trừ tiền.`);
+  }
+  const resolved = resolveHangarDownload(artifact, parsed);
+  const bytes = await fetchHttp(resolved.downloadUrl, ARTIFACT_MAX_BYTES, HANGAR_DOWNLOAD_HOSTS);
+  if (bytes.byteLength !== resolved.sizeBytes || !verifyArtifactBytes(artifact, bytes)) {
+    throw new Error(`Artifact ${artifact.name} tải từ Hangar không khớp sha256 đã ghim; chưa trừ tiền.`);
+  }
+  return bytes;
+}
+
+async function downloadArtifactDefault(
+  artifact: RecipeArtifact, baseEggId: string,
+): Promise<Uint8Array> {
+  const fetchHttp = recipeInstallDeps.fetchHttp ?? fetchCapped;
   if (artifact.source.type === 'url') {
-    return fetchCapped(artifact.source.url!, ARTIFACT_MAX_BYTES);
+    return fetchHttp(artifact.source.url!, ARTIFACT_MAX_BYTES);
   }
   if (artifact.source.type === 'modrinth') {
-    const meta = await fetchCapped(
+    const meta = await fetchHttp(
       `https://api.modrinth.com/v2/version/${encodeURIComponent(artifact.source.versionId!)}`,
       1024 * 1024,
+      MODRINTH_API_HOSTS,
     );
     const parsed = JSON.parse(new TextDecoder().decode(meta)) as {
       files?: Array<{ url?: string; primary?: boolean; filename?: string }>;
     };
     const file = parsed.files?.find((f) => f.primary) ?? parsed.files?.[0];
     if (!file?.url) throw new Error(`Không tìm thấy file Modrinth cho ${artifact.name}.`);
-    return fetchCapped(file.url, ARTIFACT_MAX_BYTES);
+    return fetchHttp(file.url, ARTIFACT_MAX_BYTES, MODRINTH_DOWNLOAD_HOSTS);
   }
-  // Hangar download resolution is not verified yet: refuse BEFORE charging
-  // rather than taking money for an install we cannot execute.
-  throw new Error(`Artifact ${artifact.name} từ Hangar chưa cài tự động được; công thức chưa thể dùng lúc này.`);
+  // Hangar: PAPER-platform plugin jars for the Minecraft Paper base egg
+  // only. Anything else is refused BEFORE charging (and before any HTTP).
+  if (baseEggId !== HANGAR_BASE_EGG_ID || artifact.kind !== 'plugin') {
+    throw new Error(
+      `Artifact ${artifact.name} từ Hangar chỉ cài tự động được cho plugin của egg Minecraft Paper; `
+      + 'công thức này dùng egg/loại artifact khác nên chưa thể dùng lúc này. Chưa trừ tiền.',
+    );
+  }
+  return downloadHangarArtifact(artifact, fetchHttp);
 }
 
 function mergeConfigContent(path: string, existing: string, values: Record<string, string>): string {
@@ -976,11 +1152,12 @@ export async function useRecipe(input: {
     productId: product.id, provisionConfig: productProv,
   });
 
-  const download = recipeInstallDeps.downloadArtifact ?? downloadArtifactDefault;
+  const download = recipeInstallDeps.downloadArtifact
+    ?? ((artifact: RecipeArtifact) => downloadArtifactDefault(artifact, payload.baseEggId));
   const artifacts: Array<{ artifact: RecipeArtifact; bytes: Uint8Array }> = [];
   let totalBytes = 0;
   for (const artifact of payload.artifacts) {
-    const bytes = await download(artifact);
+    const bytes = await download(artifact, { baseEggId: payload.baseEggId });
     if (!verifyArtifactBytes(artifact, bytes)) {
       throw new Error(`Artifact ${artifact.name} không khớp sha256 đã ghim; chưa trừ tiền.`);
     }
