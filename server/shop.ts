@@ -4033,6 +4033,13 @@ export async function autoProvisionService(
       workspaceRoot: targetNode.driver === 'mica-agent' ? '/home/container' : '/app',
       driver: targetNode.driver === 'mica-agent' ? 'mica-agent' : 'docker',
     });
+    if (created.hostPort) {
+      // M13: persist published host port so the wake proxy never guesses.
+      try {
+        db.query('UPDATE services SET published_host_port = ? WHERE id = ?')
+          .run(created.hostPort, row.id);
+      } catch { /* column added by migration; best-effort */ }
+    }
     if (row.panel_type === 'vps') {
       db.query('UPDATE services SET ssh_username = ?, ssh_port = ? WHERE id = ?')
         .run('root', created.hostPort ?? 22, row.id);

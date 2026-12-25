@@ -472,6 +472,7 @@ export function database() {
   addColumn('services', 'infra_driver', 'infra_driver TEXT');
   addColumn('services', 'infra_node_id', 'infra_node_id TEXT');
   addColumn('services', 'nat_public_host', 'nat_public_host TEXT');
+  addColumn('services', 'published_host_port', 'published_host_port INTEGER');
   addColumn('services', 'nat_port_start', 'nat_port_start INTEGER');
   addColumn('services', 'nat_port_end', 'nat_port_end INTEGER');
   addColumn('infra_nodes', 'nat_enabled', 'nat_enabled INTEGER NOT NULL DEFAULT 0');
