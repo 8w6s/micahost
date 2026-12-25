@@ -18,6 +18,7 @@
     "env:check": "bun run scripts/check-env.ts",
     "smoke": "bun run scripts/smoke-prod.ts",
     "pack:update": "bun run server/pack-update.ts",
+    "images:pin": "bun run scripts/pin-images.ts",
     "check:api": "tsc --noEmit -p server/tsconfig.json",
     "check:web": "bun --bun astro check",
     "check": "bun run check:api && bun run check:web",
