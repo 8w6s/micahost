@@ -112,7 +112,9 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
         <a href="/status/" aria-current="page">{m.common.status}</a>
         <div class="product-nav-actions">
           <LangToggle lang={lang} />
-          <a class="product-home" href="/customer/" style="margin-left:0;">{m.common.clientArea} <Icon name="arrow-right" /></a>
+          {Astro.locals.account
+            ? <a class="product-home" href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'} style="margin-left:0;">{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a>
+            : <><a class="product-home" href="/login/" style="margin-left:0;">{m.common.signIn}</a><a class="product-home" href="/register/" style="margin-left:0;">{m.common.signUp} <Icon name="mica-user" /></a></>}
         </div>
       </nav>
     </div>

@@ -617,3 +617,50 @@
     padding: 8px 14px;
   }
 }
+
+/* UX audit minor 1: vùng chạm 44px cho tab/chip/pill trong workspace. */
+@media (max-width: 900px) {
+  .client-filter-tabs a,
+  .client-filter-tabs button,
+  .client-product-tabs a,
+  .dash-feed-tab,
+  .settings-tabs a,
+  .settings-tabs button,
+  .gateway-anchor-nav a,
+  [data-product-tabs] a,
+  [data-product-tabs] button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .ws-top-wallet,
+  .ws-top-home-btn,
+  .ws-ui-mode-toggle,
+  .ws-top-client-link {
+    height: 44px;
+    min-height: 44px;
+  }
+  .ws-primary,
+  .ws-secondary {
+    min-height: 44px;
+  }
+  .ws-nav-item {
+    min-height: 44px;
+  }
+  .ws-menu {
+    width: 44px;
+    height: 44px;
+  }
+  .ws-breadcrumb a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .row-menu > summary {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
