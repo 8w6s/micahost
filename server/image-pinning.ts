@@ -208,9 +208,14 @@ export class RegistryClient {
       return null;
     }
     if (realmUrl.protocol !== 'https:') return null;
-    if (challenge.service) realmUrl.searchParams.set('service', challenge.service);
-    realmUrl.searchParams.set('scope', scope);
-    const res = await this.request(realmUrl.toString(), { method: 'GET' });
+    // Scope giữ nguyên `repository:name:pull` không percent-encode
+    // (như Docker client): một số WAF/proxy trả 403 cho scope encode.
+    const query = [
+      ...(challenge.service ? [`service=${encodeURIComponent(challenge.service)}`] : []),
+      `scope=${scope.replace(/[^A-Za-z0-9:._\-/]/g, (c) => encodeURIComponent(c))}`,
+    ].join('&');
+    const separator = realmUrl.search ? '&' : '?';
+    const res = await this.request(`${realmUrl.toString()}${separator}${query}`, { method: 'GET' });
     if (!res.ok) return null;
     const body = await res.json().catch(() => null) as
       { token?: unknown; access_token?: unknown } | null;
@@ -354,7 +359,7 @@ export class RegistryClient {
     }
     const outcome = await this.manifestRequest(ref, ref.tag);
     if ('failure' in outcome) {
-      if (outcome.failure === 'network-error') {
+      if (outcome.failure === 'network-error' || outcome.failure === 'unauthorized') {
         const hub = await this.dockerHubTagDigest(ref);
         if (hub) {
           return {

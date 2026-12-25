@@ -73,7 +73,7 @@ test('pin: Docker Hub token flow + manifest list digest', async () => {
     calls.push(`${init.method ?? 'GET'} ${url}`);
     if (url.startsWith('https://auth.docker.io/token')) {
       expect(url).toContain('service=registry.docker.io');
-      expect(url).toContain('scope=repository%3Alibrary%2Fdebian%3Apull');
+      expect(url).toContain('scope=repository:library/debian:pull');
       return Response.json({ token: 'anon-token' });
     }
     const headers = init.headers as Record<string, string>;
