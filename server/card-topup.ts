@@ -429,7 +429,7 @@ function creditWalletInTxn(
     VALUES (?, ?, 'topup', ?, ?, 'card_topup', ?, ?, ?)`)
     .run(
       randomUUID(), row.account_id, creditVnd, balanceAfter, row.id,
-      `Nạp thẻ cào ${row.card_type} ${new Intl.NumberFormat('vi-VN').format(row.denomination_vnd)} ₫ (ghi nhận ${row.credit_bps / 100}%)`,
+      `Nạp thẻ cào ${CARD_TYPES.find((t) => t.id === row.card_type)?.label ?? row.card_type} ${new Intl.NumberFormat('vi-VN').format(row.denomination_vnd)} ₫ (ghi nhận ${row.credit_bps / 100}%)`,
       now,
     );
   return balanceAfter;

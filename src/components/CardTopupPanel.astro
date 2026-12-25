@@ -115,7 +115,7 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
                 <td class="tabular">{dateFmt(row.created_at)}</td>
                 <td>{typeLabel(row.card_type)} · …{row.serial_last4}</td>
                 <td class="tabular">{fmt(row.denomination_vnd)}</td>
-                <td class="tabular"><strong>{row.credited_vnd ? `+${fmt(row.credited_vnd)}` : fmt(row.credit_vnd)}</strong></td>
+                <td class="tabular"><strong>{row.status === 'credited' && row.credited_vnd ? `+${fmt(row.credited_vnd)}` : row.status === 'rejected' ? '—' : fmt(row.credit_vnd)}</strong></td>
                 <td><span class:list={['ws-status', statusClass(row.status)]}>{statusLabel(row.status)}</span></td>
                 <td>
                   {row.status === 'pending' && (
@@ -170,6 +170,16 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
     .card-check-btn { min-height: 32px; padding: 4px 10px; font-size: 12px; }
     @media (max-width: 640px) {
       .card-topup-form { grid-template-columns: minmax(0, 1fr); }
+      .card-history th:first-child, .card-history td:first-child { display: none; }
+      .card-history .ws-table { font-size: 12px; table-layout: fixed; width: 100%; min-width: 0; }
+      .card-history .ws-table td, .card-history .ws-table th { padding: 8px 5px; white-space: normal; overflow-wrap: anywhere; }
+      .card-history .ws-status { white-space: normal; text-align: center; }
+      .card-check-btn { padding: 4px 6px; font-size: 11px; white-space: normal; }
+      .card-history th:nth-child(2), .card-history td:nth-child(2) { width: 25%; }
+      .card-history th:nth-child(3), .card-history td:nth-child(3) { width: 19%; }
+      .card-history th:nth-child(4), .card-history td:nth-child(4) { width: 19%; }
+      .card-history th:nth-child(5), .card-history td:nth-child(5) { width: 21%; }
+      .card-history th:nth-child(6), .card-history td:nth-child(6) { width: 16%; }
     }
   </style>
 </section>
