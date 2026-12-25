@@ -19,7 +19,7 @@ bằng mã/link để bạn bè dựng server giống hệt trong một chạm.
     "kind": "plugin",                     // plugin|mod|datapack|resourcepack
     "name": "LuckPerms",
     "source": { "type": "modrinth", "projectId": "luckperms", "versionId": "5.4.141" },
-    // hoặc { "type": "hangar", "projectId": "dynmap", "versionId": "3.7" }
+    // hoặc { "type": "hangar", "projectId": "ViaVersion", "versionId": "5.9.0" }
     // hoặc { "type": "url", "url": "https://…" }  (chỉ HTTPS công khai)
     "fileName": "LuckPerms-Bukkit-5.4.141.jar",
     "sha256": "<64 hex>"                  // bắt buộc với mọi nguồn
@@ -48,6 +48,13 @@ Chia sẻ hai cách, cùng một validator khi nhập:
   `world/datapacks/`, `resourcepacks/`). Lệch hash = từ chối file.
 - Nguồn URL: chỉ HTTPS, chặn localhost/IP private/host nội bộ và URL chứa
   credential. Tên file/đường dẫn config theo allowlist, chặn `..`.
+- Nguồn Modrinth/Hangar: metadata + file chỉ tải từ host allowlist
+  (Modrinth: `api.modrinth.com`/`cdn.modrinth.com`; Hangar:
+  `hangar.papermc.io`/`hangarcdn.papermc.io`), kiểm tra cả redirect, tải
+  qua HTTPS DNS-pinned (chống rebinding), giới hạn 64MB/file.
+- **Trước khi trừ ví**: mọi artifact được resolve + tải + đối chiếu sha256
+  ghim; bất kỳ lỗi nào (không tìm thấy phiên bản, lệch hash, host lạ) đều
+  huỷ trước khi trừ tiền. Lỗi cấp phát/cài đặt sau khi trừ → hoàn ví tự động.
 - `buildInstallPlan()` suy ra kế hoạch cài đặt từ công thức — bước chạy
   script duy nhất là `base-egg-install`.
 
@@ -63,10 +70,53 @@ Chia sẻ hai cách, cùng một validator khi nhập:
 - **Báo cáo**: 3 báo cáo từ 3 tài khoản khác nhau → tự ẩn chờ kiểm duyệt;
   admin ẩn/hiện lại được, chủ tự ẩn được nhưng không tự gỡ ẩn kiểm duyệt.
   Công thức hidden/private không cài được bởi người ngoài (hidden: cả chủ).
-- **Dùng công thức này**: chọn gói game, trả tháng đầu bằng ví → tạo
-  order/invoice/service thật, ghim version, gọi `autoProvisionService`;
-  chưa có node/cấu hình cấp phát thì service `pending` như luồng buổi chơi.
-  Kế hoạch artifact (nguồn + hash) ghi vào `service_events`.
+- **Dùng công thức này**: chọn gói game khớp egg gốc → tải + kiểm tra
+  sha256 mọi artifact (trước khi trừ ví) → trả tháng đầu bằng ví, tạo
+  order/invoice/service thật, ghim version, cấp phát, dừng container, ghi
+  artifact/config qua agent/docker file API rồi khởi động lại. Lỗi sau khi
+  trừ tiền → hoàn ví tự động, `install_count` chỉ tăng khi cài xong.
+
+## Nguồn Hangar (hangar.papermc.io)
+
+Sự thật API kiểm chứng 2026-12-26 từ OpenAPI công khai của Hangar
+(<https://hangar.papermc.io/v3/api-docs>, trang đọc
+<https://hangar.papermc.io/api-docs>) + smoke read-only trực tiếp
+(project `ViaVersion`, version `5.9.0` và bản snapshot):
+
+- **Không cần auth cho dữ liệu công khai**: API cho phép dùng ẩn danh với
+  thông tin public; API key/JWT chỉ cần cho nội dung không công khai.
+  Micahost không lưu key Hangar nào. Hangar yêu cầu `User-Agent` có ý
+  nghĩa — installer gửi `Micahost/1.0 recipe-installer`.
+- **Rate limit mặc định 20 request / 5 giây** (có overdraft ban đầu);
+  một lần cài tốn 1 request metadata + 1 request tải file cho mỗi
+  artifact Hangar, nằm trong giới hạn này ở quy mô hiện tại.
+- Endpoint dùng: `GET /api/v1/projects/{slug}/versions/{nameOrId}`
+  (slug phân biệt hoa/thường, vd `ViaVersion`; `versionId` trong công
+  thức là **tên version chính xác**, vd `5.9.0`, hoặc id số). Phản hồi
+  `Version.downloads` là map theo nền tảng (`PAPER`/`WATERFALL`/
+  `VELOCITY`), mỗi mục gồm `downloadUrl`, `externalUrl` và
+  `fileInfo { name, sha256Hash, sizeBytes }`.
+- File hosted trên Hangar nằm ở `hangarcdn.papermc.io` (endpoint
+  `.../{platform}/download` trả 301 về CDN; Micahost dùng thẳng
+  `downloadUrl` từ metadata). Phiên bản chỉ có `externalUrl` (link ngoài
+  Hangar, download trả 303) **bị từ chối cài tự động** — tác giả dùng
+  nguồn URL HTTPS thay thế, nơi sha256 ghim vẫn là chốt kiểm tra.
+- Quy tắc resolve (`resolveHangarDownload`/`downloadHangarArtifact` trong
+  `server/egg-recipes.ts`), mọi lỗi đều trước khi trừ ví:
+  1. Chỉ plugin của egg `minecraft-paper`, lấy file nền tảng `PAPER`
+     (egg Velocity/Waterfall chưa có trong catalog).
+  2. Version trả về phải khớp tên/id đã ghim và `visibility: public`.
+  3. `downloadUrl` phải HTTPS trên allowlist
+     `hangar.papermc.io`/`hangarcdn.papermc.io` (kiểm cả redirect).
+  4. `fileInfo.sha256Hash` phải khớp sha256 ghim trong công thức và
+     `sizeBytes` ≤ 64MB (khớp `sizeBytes` ghim nếu có) — kiểm từ
+     metadata trước khi tải file.
+  5. Tải file qua HTTPS DNS-pinned, đối chiếu lại sha256 trên bytes
+     thực tế trước khi trừ ví; cài qua agent như Modrinth/URL.
+- Giới hạn còn lại: tác giả vẫn dán tay slug/version/sha256 (chưa có
+  lookup tự điền); version snapshot có thể bị Hangar dọn theo thời gian
+  nên nên ghim bản release; project đổi slug sẽ khiến resolve lỗi rõ
+  ràng trước khi trừ tiền chứ không cài nhầm file.
 
 ## Giao diện
 
@@ -81,10 +131,10 @@ API: `GET/POST /api/recipes/`, `GET/PATCH /api/recipes/<id>/`
 
 ## Chưa làm (bước sau)
 
-- Node/Mica Agent tải artifact thật từ Modrinth/Hangar + verify hash khi
-  cấp phát (prototype ghi kế hoạch vào `service_events`, chưa tải file).
 - Tra cứu metadata Modrinth/Hangar để tự điền version/sha256 khi đăng
   (hiện tác giả dán tay từ trang nguồn).
+- Egg Velocity/Waterfall + file Hangar nền tảng tương ứng (hiện chỉ
+  PAPER cho egg Minecraft Paper).
 - Đánh giá sao/bình luận, egg gốc mới (Fabric/Forge…) khi có node thật.
 - Thanh toán VietQR trực tiếp cho lần dựng đầu (hiện trả bằng ví; nạp ví
   qua VietQR như thường).

@@ -402,3 +402,301 @@ test('M8: use/fork idempotency keys replay without double charge/copy', async ()
   });
   expect(fork2.recipe.id).toBe(fork1.recipe.id);
 });
+
+/* ------------------------------------------------------------------ */
+/* Hangar artifact resolution (mock HTTP; no live dependency)          */
+/* ------------------------------------------------------------------ */
+
+const HANGAR_BYTES = 'viaversion-jar-bytes';
+const HANGAR_SHA = sha(HANGAR_BYTES);
+
+function hangarPayload(name: string, overrides: Record<string, unknown> = {}) {
+  return {
+    schema: 'mica-recipe/1',
+    name,
+    description: 'Paper + ViaVersion từ Hangar.',
+    baseEggId: 'minecraft-paper',
+    runtimeVersion: '26.3',
+    tags: ['smp'],
+    artifacts: [{
+      kind: 'plugin', name: 'ViaVersion',
+      source: { type: 'hangar', projectId: 'ViaVersion', versionId: '5.9.0' },
+      fileName: 'ViaVersion-5.9.0.jar', sha256: HANGAR_SHA,
+    }],
+    configOverrides: {},
+    variables: { MINECRAFT_VERSION: '26.3' },
+    ...overrides,
+  };
+}
+
+function hangarVersionJson(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 24546, name: '5.9.0', visibility: 'public', projectId: 31,
+    downloads: {
+      PAPER: {
+        downloadUrl: 'https://hangarcdn.papermc.io/plugins/ViaVersion/ViaVersion/versions/5.9.0/PAPER/ViaVersion-5.9.0.jar',
+        externalUrl: null,
+        fileInfo: { name: 'ViaVersion-5.9.0.jar', sizeBytes: HANGAR_BYTES.length, sha256Hash: HANGAR_SHA },
+      },
+    },
+    ...overrides,
+  };
+}
+
+function hangarArtifact() {
+  return {
+    kind: 'plugin' as const, name: 'ViaVersion',
+    source: { type: 'hangar' as const, projectId: 'ViaVersion', versionId: '5.9.0' },
+    fileName: 'ViaVersion-5.9.0.jar', sha256: HANGAR_SHA,
+  };
+}
+
+function mockHangarHttp(versionJson: unknown, bytes = HANGAR_BYTES) {
+  const calls: Array<{ url: string; allowedHosts?: ReadonlySet<string> }> = [];
+  const fetchHttp = async (url: string, _cap: number, allowedHosts?: ReadonlySet<string>) => {
+    calls.push({ url, allowedHosts });
+    if (url.startsWith('https://hangar.papermc.io/api/v1/')) {
+      return new TextEncoder().encode(JSON.stringify(versionJson));
+    }
+    if (url.startsWith('https://hangarcdn.papermc.io/')) {
+      return new TextEncoder().encode(bytes);
+    }
+    throw new Error(`unexpected mock HTTP url ${url}`);
+  };
+  return { calls, fetchHttp };
+}
+
+function freshOwner(email: string): number {
+  return Number(database().query(
+    "INSERT INTO accounts (email, password_hash, role, full_name) VALUES (?, 'test', 'customer', 'Hangar Owner')",
+  ).run(email).lastInsertRowid);
+}
+
+function restoreDefaultDeps() {
+  recipes.setRecipeInstallDepsForTests({
+    downloadArtifact: async (artifact) => new TextEncoder().encode(
+      `luckperms-${artifact.source.versionId}`),
+    provision: async (serviceId) => {
+      database().query("UPDATE services SET status = 'active' WHERE id = ?").run(serviceId);
+    },
+    installFiles: async (input) => { installedFiles.push(input); },
+  });
+}
+
+test('Hangar resolve: PAPER download on allowlisted CDN with matching fileInfo hash', () => {
+  const resolved = recipes.resolveHangarDownload(hangarArtifact(), hangarVersionJson());
+  expect(resolved.platform).toBe('PAPER');
+  expect(resolved.downloadUrl).toContain('https://hangarcdn.papermc.io/');
+  expect(resolved.sha256).toBe(HANGAR_SHA);
+  expect(resolved.sizeBytes).toBe(HANGAR_BYTES.length);
+});
+
+test('Hangar resolve failures are clear pre-charge errors', () => {
+  const artifact = hangarArtifact();
+  // No PAPER file (Velocity-only version).
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({
+    downloads: { VELOCITY: (hangarVersionJson().downloads as any).PAPER },
+  }))).toThrow('không có file cho nền tảng PAPER');
+  // External-only download: refused, author should use a URL source.
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({
+    downloads: { PAPER: { downloadUrl: null, externalUrl: 'https://example.com/x.jar', fileInfo: null } },
+  }))).toThrow('externalUrl');
+  // Non-allowlisted download host.
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({
+    downloads: { PAPER: {
+      downloadUrl: 'https://evil.example.com/ViaVersion.jar', externalUrl: null,
+      fileInfo: { name: 'ViaVersion-5.9.0.jar', sizeBytes: 10, sha256Hash: HANGAR_SHA },
+    } },
+  }))).toThrow('host Hangar cho phép');
+  // Plain HTTP on the right host is still refused.
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({
+    downloads: { PAPER: {
+      downloadUrl: 'http://hangarcdn.papermc.io/x.jar', externalUrl: null,
+      fileInfo: { name: 'x.jar', sizeBytes: 10, sha256Hash: HANGAR_SHA },
+    } },
+  }))).toThrow('host Hangar cho phép');
+  // fileInfo hash disagrees with the recipe pin.
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({
+    downloads: { PAPER: {
+      downloadUrl: 'https://hangarcdn.papermc.io/x.jar', externalUrl: null,
+      fileInfo: { name: 'x.jar', sizeBytes: 10, sha256Hash: sha('other-bytes') },
+    } },
+  }))).toThrow('không khớp sha256 đã ghim');
+  // Missing fileInfo: no trustworthy hash to cross-check.
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({
+    downloads: { PAPER: {
+      downloadUrl: 'https://hangarcdn.papermc.io/x.jar', externalUrl: null, fileInfo: null,
+    } },
+  }))).toThrow('fileInfo');
+  // API returned a different version than pinned; non-public version.
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({ name: '5.10.0', id: 999 })))
+    .toThrow('khác bản ghim');
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({ visibility: 'private' })))
+    .toThrow('không công khai');
+  // Oversized file refused from metadata, before downloading.
+  expect(() => recipes.resolveHangarDownload(artifact, hangarVersionJson({
+    downloads: { PAPER: {
+      downloadUrl: 'https://hangarcdn.papermc.io/x.jar', externalUrl: null,
+      fileInfo: { name: 'x.jar', sizeBytes: 65 * 1024 * 1024, sha256Hash: HANGAR_SHA },
+    } },
+  }))).toThrow('64MB');
+});
+
+test('artifact host allowlist: exact hosts only, https only', () => {
+  expect(recipes.assertAllowedArtifactHost(
+    'https://hangarcdn.papermc.io/a.jar', recipes.HANGAR_DOWNLOAD_HOSTS).hostname,
+  ).toBe('hangarcdn.papermc.io');
+  for (const bad of [
+    'https://hangarcdn.papermc.io.evil.example/a.jar',
+    'https://sub.hangarcdn.papermc.io/a.jar',
+    'http://hangarcdn.papermc.io/a.jar',
+    'https://user:pass@hangarcdn.papermc.io/a.jar',
+    'https://hangarcdn.papermc.io:8443/a.jar',
+    'not-a-url',
+  ]) {
+    expect(() => recipes.assertAllowedArtifactHost(bad, recipes.HANGAR_DOWNLOAD_HOSTS)).toThrow();
+  }
+});
+
+test('Hangar download via mock HTTP: pinned API URL, allowlists, byte hash check', async () => {
+  const { calls, fetchHttp } = mockHangarHttp(hangarVersionJson());
+  const bytes = await recipes.downloadHangarArtifact(hangarArtifact(), fetchHttp);
+  expect(new TextDecoder().decode(bytes)).toBe(HANGAR_BYTES);
+  expect(calls.map((c) => c.url)).toEqual([
+    'https://hangar.papermc.io/api/v1/projects/ViaVersion/versions/5.9.0',
+    'https://hangarcdn.papermc.io/plugins/ViaVersion/ViaVersion/versions/5.9.0/PAPER/ViaVersion-5.9.0.jar',
+  ]);
+  expect(calls[0].allowedHosts).toBe(recipes.HANGAR_API_HOSTS);
+  expect(calls[1].allowedHosts).toBe(recipes.HANGAR_DOWNLOAD_HOSTS);
+
+  // Bytes that do not match the pinned sha256 are refused.
+  const tampered = mockHangarHttp(hangarVersionJson(), 'tampered-jar-bytes!');
+  await expect(recipes.downloadHangarArtifact(hangarArtifact(), tampered.fetchHttp))
+    .rejects.toThrow('không khớp sha256 đã ghim');
+
+  // Resolution failure (e.g. HTTP 404 from Hangar) is a clear error.
+  const missing = async () => { throw new Error('Không tải được artifact (HTTP 404).'); };
+  await expect(recipes.downloadHangarArtifact(hangarArtifact(), missing))
+    .rejects.toThrow('Không tra được artifact ViaVersion trên Hangar (ViaVersion @ 5.9.0)');
+});
+
+test('use recipe with Hangar artifact: verified before charge, then installed', async () => {
+  const owner = freshOwner('hangar-ok@example.test');
+  const view = recipes.publishRecipe({ ownerAccountId: owner, payload: hangarPayload('Bản Hangar cài được') });
+  const { calls, fetchHttp } = mockHangarHttp(hangarVersionJson());
+  const installsBefore = installedFiles.length;
+  recipes.setRecipeInstallDepsForTests({
+    fetchHttp,
+    provision: async (serviceId) => {
+      database().query("UPDATE services SET status = 'active' WHERE id = ?").run(serviceId);
+    },
+    installFiles: async (input) => { installedFiles.push(input); },
+  });
+  try {
+    setBalance(friendId, 200_000);
+    const result = await recipes.useRecipe({
+      recipeId: view.recipe.id, accountId: friendId, productId: PRODUCT_ID,
+    });
+    expect(result.amount).toBe(120_000);
+    expect(balanceOf(friendId)).toBe(80_000);
+    expect(calls).toHaveLength(2);
+    expect(installedFiles.length).toBe(installsBefore + 1);
+    const installed = installedFiles[installedFiles.length - 1] as any;
+    expect(new TextDecoder().decode(installed.artifacts[0].bytes)).toBe(HANGAR_BYTES);
+    expect(recipes.getRecipe(view.recipe.id, null)!.recipe.install_count).toBe(1);
+  } finally { restoreDefaultDeps(); }
+});
+
+test('Hangar hash mismatch / resolution failure charge nothing (pre-charge ordering)', async () => {
+  const owner = freshOwner('hangar-bad@example.test');
+  const view = recipes.publishRecipe({ ownerAccountId: owner, payload: hangarPayload('Bản Hangar lệch hash') });
+  const installsBefore = recipes.listMyInstalls(outsiderId).length;
+  setBalance(outsiderId, 200_000);
+
+  // fileInfo hash != recipe pin.
+  const mismatch = mockHangarHttp(hangarVersionJson({
+    downloads: { PAPER: {
+      downloadUrl: 'https://hangarcdn.papermc.io/x.jar', externalUrl: null,
+      fileInfo: { name: 'x.jar', sizeBytes: 10, sha256Hash: sha('someone-elses-jar') },
+    } },
+  }));
+  recipes.setRecipeInstallDepsForTests({
+    fetchHttp: mismatch.fetchHttp,
+    provision: async () => { throw new Error('provision must not run before charge'); },
+    installFiles: async () => { throw new Error('install must not run before charge'); },
+  });
+  try {
+    await expect(recipes.useRecipe({
+      recipeId: view.recipe.id, accountId: outsiderId, productId: PRODUCT_ID,
+    })).rejects.toThrow('không khớp sha256 đã ghim');
+    expect(balanceOf(outsiderId)).toBe(200_000);
+    expect(recipes.listMyInstalls(outsiderId)).toHaveLength(installsBefore);
+    // The jar itself was never downloaded: metadata mismatch stops first.
+    expect(mismatch.calls).toHaveLength(1);
+
+    // Hangar 404 during resolution: still no charge, no install row.
+    recipes.setRecipeInstallDepsForTests({
+      fetchHttp: async () => { throw new Error('Không tải được artifact (HTTP 404).'); },
+      provision: async () => { throw new Error('provision must not run'); },
+      installFiles: async () => { throw new Error('install must not run'); },
+    });
+    await expect(recipes.useRecipe({
+      recipeId: view.recipe.id, accountId: outsiderId, productId: PRODUCT_ID,
+    })).rejects.toThrow('Không tra được artifact');
+    expect(balanceOf(outsiderId)).toBe(200_000);
+    expect(recipes.listMyInstalls(outsiderId)).toHaveLength(installsBefore);
+    expect(recipes.getRecipe(view.recipe.id, null)!.recipe.install_count).toBe(0);
+  } finally { restoreDefaultDeps(); }
+});
+
+test('Hangar install failure after charge refunds in full (Modrinth parity)', async () => {
+  const owner = freshOwner('hangar-refund@example.test');
+  const view = recipes.publishRecipe({ ownerAccountId: owner, payload: hangarPayload('Bản Hangar lỗi cài') });
+  const { fetchHttp } = mockHangarHttp(hangarVersionJson());
+  recipes.setRecipeInstallDepsForTests({
+    fetchHttp,
+    provision: async (serviceId) => {
+      database().query("UPDATE services SET status = 'active' WHERE id = ?").run(serviceId);
+    },
+    installFiles: async () => { throw new Error('agent write failed'); },
+  });
+  try {
+    setBalance(friendId, 200_000);
+    await expect(recipes.useRecipe({
+      recipeId: view.recipe.id, accountId: friendId, productId: PRODUCT_ID,
+    })).rejects.toThrow('Đã hoàn');
+    expect(balanceOf(friendId)).toBe(200_000);
+    expect(recipes.getRecipe(view.recipe.id, null)!.recipe.install_count).toBe(0);
+    const failed = database().query<{ status: string }, [number]>(
+      'SELECT status FROM egg_recipe_installs WHERE account_id = ? ORDER BY created_at DESC LIMIT 1',
+    ).get(friendId);
+    expect(failed?.status).toBe('failed');
+  } finally { restoreDefaultDeps(); }
+});
+
+test('Hangar artifact on a non-Paper egg is refused before any HTTP or charge', async () => {
+  const owner = freshOwner('hangar-cs2@example.test');
+  const view = recipes.publishRecipe({
+    ownerAccountId: owner,
+    payload: hangarPayload('Bản Hangar sai egg', { baseEggId: 'cs2', variables: {} }),
+  });
+  database().query(`INSERT INTO catalog_products
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES ('egg-test-cs2', 'hosting', 'game', 'CS2', '2 vCPU', '4 GB', '20 GB', 'Chơi', 120000, '["Singapore"]', 1, 0, ?, 0)
+    ON CONFLICT(id) DO NOTHING`)
+    .run(JSON.stringify({ eggId: 'cs2', dockerImage: 'test/cs2' }));
+  let httpCalls = 0;
+  recipes.setRecipeInstallDepsForTests({
+    fetchHttp: async () => { httpCalls += 1; throw new Error('must not fetch'); },
+    provision: async () => { throw new Error('must not provision'); },
+    installFiles: async () => { throw new Error('must not install'); },
+  });
+  try {
+    setBalance(friendId, 200_000);
+    await expect(recipes.useRecipe({
+      recipeId: view.recipe.id, accountId: friendId, productId: 'egg-test-cs2',
+    })).rejects.toThrow('chỉ cài tự động được cho plugin của egg Minecraft Paper');
+    expect(httpCalls).toBe(0);
+    expect(balanceOf(friendId)).toBe(200_000);
+  } finally { restoreDefaultDeps(); }
+});

@@ -60,6 +60,9 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   makePublic: t.makePublic,
   errors: allMessages.errors,
   nameRequiredError: t.nameRequiredError,
+  artifactMissingFields: t.artifactMissingFields,
+  artifactBadSha: t.artifactBadSha,
+  artifactBadFileName: t.artifactBadFileName,
 })}></div>
 
 {mode === 'gallery' && (
@@ -183,7 +186,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
                 <td><Icon name={kindIcon[artifact.kind]} /> <strong>{artifact.name}</strong><small>{kindLabel[artifact.kind]}</small></td>
                 <td>{artifact.source.type === 'url'
                   ? <span class="er-mono">{artifact.source.url}</span>
-                  : <>{artifact.source.type === 'modrinth' ? 'Modrinth' : 'Hangar'} · {artifact.source.projectId} @ {artifact.source.versionId}</>}</td>
+                  : <>{artifact.source.type === 'modrinth' ? 'Modrinth' : 'Hangar (PAPER)'} · {artifact.source.projectId} @ {artifact.source.versionId}</>}</td>
                 <td class="er-mono">{ARTIFACT_TARGET_DIRS[artifact.kind]}/{artifact.fileName}</td>
                 <td class="er-mono" title={artifact.sha256}>{artifact.sha256.slice(0, 12)}…</td>
               </tr>
@@ -429,6 +432,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     <label class="er-span">{t.artifactSha}
       <input data-field="sha256" placeholder="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" autocomplete="off" spellcheck="false" />
     </label>
+    <small class="er-muted er-span" data-er-hangar-hint hidden>{t.hangarHint}</small>
     <button class="er-ghost-danger" type="button" data-er-remove-artifact>{t.removeArtifact}</button>
   </div>
 </template>
@@ -691,6 +695,18 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         set('fileName', artifact.fileName);
         set('sha256', artifact.sha256);
       }
+      const sourceSelect = node.querySelector<HTMLSelectElement>('[data-field="sourceType"]')!;
+      const syncSourceHints = () => {
+        const isHangar = sourceSelect.value === 'hangar';
+        const hint = node.querySelector<HTMLElement>('[data-er-hangar-hint]');
+        if (hint) hint.hidden = !isHangar;
+        const project = node.querySelector<HTMLInputElement>('[data-field="projectId"]');
+        const version = node.querySelector<HTMLInputElement>('[data-field="versionId"]');
+        if (project) project.placeholder = isHangar ? 'ViaVersion' : 'luckperms';
+        if (version) version.placeholder = isHangar ? '5.9.0' : '5.4.141';
+      };
+      sourceSelect.addEventListener('change', syncSourceHints);
+      syncSourceHints();
       node.querySelector('[data-er-remove-artifact]')?.addEventListener('click', () => node.remove());
       rowsBox.appendChild(node);
     };
@@ -712,6 +728,16 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
           sha256: get('sha256'),
         };
       }).filter((artifact) => artifact.name || artifact.fileName || artifact.sha256);
+      for (const artifact of artifacts) {
+        const label = artifact.name || artifact.fileName || '?';
+        const fill = (text: string) => String(text || '').replace('{name}', label);
+        const src = artifact.source as unknown as Record<string, string>;
+        if (src.type === 'url' ? !/^https:\/\//.test(src.url || '') : !(src.projectId && src.versionId)) {
+          throw new Error(fill(erCopy.artifactMissingFields));
+        }
+        if (!/^[0-9a-fA-F]{64}$/.test(artifact.sha256)) throw new Error(fill(erCopy.artifactBadSha));
+        if (!/\.(jar|zip)$/i.test(artifact.fileName)) throw new Error(fill(erCopy.artifactBadFileName));
+      }
       let configOverrides: Record<string, unknown> = {};
       const configText = String(data.get('configOverrides') ?? '').trim();
       if (configText) {
