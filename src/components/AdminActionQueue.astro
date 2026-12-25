@@ -1,6 +1,8 @@
 ---
 import type { SupportTicketRow } from '../../server/accounts';
 import type { AbuseReportRow, InvoiceRow, ShopService } from '../../server/shop';
+import type { GuestRefundHold } from '../../server/guest-refund-holds';
+import type { PaymentReconciliationHold } from '../../server/payment-reconciliation';
 import Icon from './Icon.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 
@@ -9,11 +11,13 @@ interface Props {
   services: ShopService[];
   tickets: SupportTicketRow[];
   abuseReports: AbuseReportRow[];
+  guestRefundHolds?: GuestRefundHold[];
+  reconciliationHolds?: PaymentReconciliationHold[];
   flash?: string;
   error?: string;
 }
 
-const { invoices, services, tickets, abuseReports, flash = '', error = '' } = Astro.props;
+const { invoices, services, tickets, abuseReports, guestRefundHolds = [], reconciliationHolds = [], flash = '', error = '' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.actionQueue;
 const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
@@ -29,7 +33,7 @@ const expiredServices = nonDemoServices.filter((item) => item.status === 'active
 
 const fmtVnd = (n: number) => `${new Intl.NumberFormat(intlLocale).format(n)} ₫`;
 const fmtTime = (ts: number) => new Date(ts).toLocaleString(intlLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
-const totalQueue = pendingPayments.length + problemServices.length + pendingAbuse.length + openTickets.length;
+const totalQueue = pendingPayments.length + problemServices.length + pendingAbuse.length + openTickets.length + guestRefundHolds.length + reconciliationHolds.length;
 ---
 
 <section class="ws-stack">
@@ -120,6 +124,55 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
       </div>
     )}
   </section>
+
+
+  {(guestRefundHolds.length > 0 || reconciliationHolds.length > 0) && (
+    <section class="ws-card" id="money-holds">
+      <div class="ws-card-head">
+        <div>
+          <h2>{lang === 'en' ? 'Money holds needing manual refund / reconciliation' : 'Khoản tiền giữ chờ hoàn / đối soát thủ công'} ({guestRefundHolds.length + reconciliationHolds.length})</h2>
+          <p class="admin-subline">{lang === 'en' ? 'Guest session money held in escrow (never credited to the host wallet) and gateway transfers that could not be auto-settled. Refund/reconcile manually, then mark resolved.' : 'Tiền khách thuê theo buổi giữ ký quỹ (không vào ví chủ phòng) và chuyển khoản cổng thanh toán chưa tự khớp được. Hoàn/đối soát thủ công rồi đánh dấu đã xử lý.'}</p>
+        </div>
+      </div>
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead><tr><th>{m.colAmount}</th><th>{lang === 'en' ? 'Source' : 'Nguồn'}</th><th>{lang === 'en' ? 'Detail' : 'Chi tiết'}</th><th>{m.colActions}</th></tr></thead>
+          <tbody>
+            {guestRefundHolds.map((hold) => (
+              <tr>
+                <td><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
+                <td>{lang === 'en' ? 'Guest refund hold' : 'Hoàn tiền khách thuê'}<small class="admin-subline">{hold.display_name || '—'}</small></td>
+                <td><code>{hold.reason}</code>{hold.invoice_id && <small class="admin-subline">invoice {hold.invoice_id.slice(0, 8)}</small>}</td>
+                <td>
+                  <form method="post" action="/admin/action-required/">
+                    <input type="hidden" name="intent" value="resolve-guest-hold" />
+                    <input type="hidden" name="hold_id" value={hold.id} />
+                    <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Refund note' : 'Ghi chú hoàn tiền'} />
+                    <button class="ws-primary" type="submit">{lang === 'en' ? 'Mark refunded' : 'Đã hoàn'}</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+            {reconciliationHolds.map((hold) => (
+              <tr>
+                <td><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
+                <td>{hold.provider}<small class="admin-subline"><code>{hold.external_id}</code></small></td>
+                <td><code>{hold.reason}</code><small class="admin-subline">{hold.invoice_numbers}</small></td>
+                <td>
+                  <form method="post" action="/admin/action-required/">
+                    <input type="hidden" name="intent" value="resolve-reconciliation-hold" />
+                    <input type="hidden" name="hold_id" value={hold.id} />
+                    <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Reconciliation note' : 'Ghi chú đối soát'} />
+                    <button class="ws-primary" type="submit">{lang === 'en' ? 'Mark reconciled' : 'Đã đối soát'}</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )}
 
   <section class="ws-card" id="problem-services">
     <div class="ws-card-head">

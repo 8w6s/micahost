@@ -414,6 +414,24 @@ test('#31 sepay memo naming two invoices is held, not settled to the first', () 
     'SELECT status FROM invoices WHERE id = ?',).get(id)?.status;
   expect(statusOf(invoiceA)).toBe('unpaid');
   expect(statusOf(invoiceB)).toBe('unpaid');
+  // L7: durable reconciliation hold for the admin queue, idempotent on
+  // webhook redelivery, resolvable by admin.
+  const holds = database().query<{ id: string; amount: number; invoice_numbers: string; status: string }, []>(
+    "SELECT id, amount, invoice_numbers, status FROM payment_reconciliation_holds WHERE external_id = 'sepay-multi-1'",
+  ).all();
+  expect(holds).toHaveLength(1);
+  expect(holds[0].amount).toBe(98_000);
+  expect(JSON.parse(holds[0].invoice_numbers)).toEqual(
+    expect.arrayContaining(['MICA-20261226-AAAA11', 'MICA-20261226-BBBB22']));
+  const again = payments.processSepayWebhook({
+    id: 'sepay-multi-1', transferType: 'in', transferAmount: 98_000,
+    accountNumber: '1234567890',
+    content: 'MICA-20261226-AAAA11 MICA-20261226-BBBB22',
+  });
+  expect(again.ignored).toBe('multiple_invoices');
+  expect(database().query<{ n: number }, []>(
+    "SELECT COUNT(*) AS n FROM payment_reconciliation_holds WHERE external_id = 'sepay-multi-1'",
+  ).get()!.n).toBe(1);
 });
 
 test('#26 crypto reservation reuses provider invoice and blocks other pending', () => {

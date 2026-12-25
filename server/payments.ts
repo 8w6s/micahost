@@ -2,9 +2,11 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import QRCode from 'qrcode';
 import { database } from './accounts';
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
+import { recordPaymentReconciliationHold } from './payment-reconciliation';
 import {
+  findAdminInvoicesByNumbers,
+  getAdminInvoiceById,
   getPaymentSettings,
-  listAdminInvoices,
   listInvoicePaymentAttempts,
   listPaymentBanks,
   paymentMemo,
@@ -292,7 +294,10 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   // Match unpaid first, then any other invoice: money sent to a cancelled or
   // already-paid invoice must reach settleInvoiceAutomatically so it is
   // credited to the customer's wallet instead of vanishing.
-  const candidates = listAdminInvoices()
+  // L7: extract invoice numbers from the memo and query only those rows.
+  const numbers = [...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{6})/g)]
+    .map((match) => `MICA-${match[1]}-${match[2]}`);
+  const candidates = findAdminInvoicesByNumbers(numbers)
     .filter((inv) => !inv.is_demo)
     .sort((a, b) => Number(b.status === 'unpaid') - Number(a.status === 'unpaid'));
   const matches = candidates.filter((inv) => {
@@ -315,6 +320,17 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
      manual reconciliation instead. */
   const distinctInvoices = [...new Map(matches.map((inv) => [inv.id, inv])).values()];
   if (distinctInvoices.length > 1) {
+    // L7: durable admin-queue hold, idempotent per gateway transaction.
+    const externalId = String(payload.id ?? payload.referenceCode ?? '').trim()
+      || `sepay-multi:${distinctInvoices.map((inv) => inv.number).sort().join('+')}:${amount}`;
+    const holdId = recordPaymentReconciliationHold({
+      provider: 'sepay',
+      externalId,
+      amount,
+      invoiceNumbers: distinctInvoices.map((inv) => inv.number),
+      reason: 'multiple_invoices',
+      payload: JSON.stringify(payload),
+    });
     console.warn(
       `sepay: transfer memo matches ${distinctInvoices.length} invoices (${distinctInvoices.map((inv) => inv.number).join(', ')}); holding for manual reconciliation`,
     );
@@ -323,6 +339,7 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
       status: 200,
       ignored: 'multiple_invoices',
       invoiceNumbers: distinctInvoices.map((inv) => inv.number),
+      reconciliationHoldId: holdId,
     };
   }
   const matched = distinctInvoices[0];
@@ -593,7 +610,7 @@ export function processNowPaymentsWebhook(payload: {
   const externalId = String(payload.payment_id ?? '').trim();
   if (!invoiceId || !externalId) return { ok: false, status: 400, reason: 'missing_fields' };
 
-  const invoice = listAdminInvoices().find((i) => i.id === invoiceId);
+  const invoice = getAdminInvoiceById(invoiceId);
   if (!invoice) return { ok: true, status: 200, ignored: 'invoice_not_found' };
 
   const checkout = listInvoicePaymentAttempts(invoice.id).find((attempt) => {
@@ -894,7 +911,7 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
   const order = getPaypalCheckoutOrder(paypalOrderId);
   if (!order || order.invoice_id !== expectedInvoiceId) throw new Error('PayPal order unavailable');
 
-  const invoice = listAdminInvoices().find((item) => item.id === expectedInvoiceId);
+  const invoice = getAdminInvoiceById(expectedInvoiceId);
   if (!invoice || invoice.is_demo || invoice.account_id !== order.account_id || invoice.amount !== order.invoice_amount) {
     throw new Error('invoice unavailable');
   }
@@ -1004,7 +1021,7 @@ export function processPaypalWebhook(event: {
   if (invoiceId && invoiceId !== order.invoice_id) {
     return { ok: true, status: 200, ignored: 'invoice_mismatch' };
   }
-  const invoice = listAdminInvoices().find((item) => item.id === order.invoice_id);
+  const invoice = getAdminInvoiceById(order.invoice_id);
   if (!invoice || invoice.is_demo) return { ok: true, status: 200, ignored: 'invoice_not_found' };
   if (invoice.account_id !== order.account_id || invoice.amount !== order.invoice_amount) {
     return { ok: true, status: 200, ignored: 'invoice_changed' };

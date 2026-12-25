@@ -1022,16 +1022,39 @@ export function listCustomerInvoices(accountId: number) {
     WHERE i.account_id = ? ORDER BY i.due_at DESC`).all(accountId);
 }
 
-export function listAdminInvoices() {
-  ensureGatewayLedger(database());
-  return database().query<InvoiceRow, []>(`${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id
+const adminInvoiceFrom = `
     FROM invoices i JOIN orders o ON o.id = i.order_id JOIN accounts a ON a.id = i.account_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
     LEFT JOIN services s ON s.order_id = o.id
     LEFT JOIN payments p ON p.id = (SELECT id FROM payments WHERE invoice_id = i.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
     LEFT JOIN payment_review_notes pr ON pr.payment_id = p.id
-    LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id
+    LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id`;
+const adminInvoiceSelect = `${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id`;
+
+export function listAdminInvoices() {
+  ensureGatewayLedger(database());
+  return database().query<InvoiceRow, []>(`${adminInvoiceSelect} ${adminInvoiceFrom}
     ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at`).all();
+}
+
+/** L7: targeted lookup for payment webhooks — never scan every invoice. */
+export function getAdminInvoiceById(invoiceId: string): InvoiceRow | null {
+  if (!invoiceId) return null;
+  ensureGatewayLedger(database());
+  return database().query<InvoiceRow, [string]>(
+    `${adminInvoiceSelect} ${adminInvoiceFrom} WHERE i.id = ? LIMIT 1`,
+  ).get(invoiceId) ?? null;
+}
+
+/** L7: targeted lookup by exact invoice numbers extracted from a memo. */
+export function findAdminInvoicesByNumbers(numbers: string[]): InvoiceRow[] {
+  const unique = [...new Set(numbers.map((n) => n.trim().toUpperCase()).filter(Boolean))].slice(0, 20);
+  if (!unique.length) return [];
+  ensureGatewayLedger(database());
+  const placeholders = unique.map(() => '?').join(', ');
+  return database().query<InvoiceRow, string[]>(
+    `${adminInvoiceSelect} ${adminInvoiceFrom} WHERE UPPER(i.number) IN (${placeholders})`,
+  ).all(...unique);
 }
 
 export function getCustomerInvoice(invoiceId: string, accountId: number) {
