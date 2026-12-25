@@ -156,6 +156,49 @@ test('stranded partial payment is swept to wallet when invoice cancelled', () =>
   expect(shop.sweepStrandedPartialPayments()).toBe(0);
 });
 
+test('manual approval after a partial payment requires an explicit disposition', () => {
+  const now = Date.now();
+  const { orderId } = seedService({ expiresAt: now + 10 * DAY, balance: 0 });
+  const invoiceId = seedInvoice(orderId, { periodStart: now + 10 * DAY, periodEnd: now + 40 * DAY });
+  expect(settle(invoiceId, 'tx-partial-manual-1', 20_000).reason).toBe('underpaid');
+
+  // Admin invoice list exposes the partial total.
+  const listed = shop.listAdminInvoices().find((item) => item.id === invoiceId);
+  expect(listed?.partial_paid_amount).toBe(20_000);
+
+  // Customer submits a reference for the 29,000 remainder.
+  shop.submitPaymentReference(invoiceId, customerId, 'MANUAL-REMAINDER-1');
+
+  // Approving without deciding the partial's fate is refused, nothing changes.
+  expect(() => shop.reviewPayment(invoiceId, adminId, true))
+    .toThrow('partial payment disposition required');
+  expect(database().query<{ status: string }, [string]>('SELECT status FROM invoices WHERE id = ?').get(invoiceId)?.status).toBe('unpaid');
+  expect(balance()).toBe(0);
+
+  // Remainder confirmed: partial counts toward the invoice, no wallet credit,
+  // and the stranded-partial sweep cannot double-credit it later.
+  const review = shop.reviewPayment(invoiceId, adminId, true, '', { partialDisposition: 'settled' });
+  expect(review.approved).toBe(true);
+  expect(review.partialPaidAmount).toBe(20_000);
+  expect(database().query<{ status: string }, [string]>('SELECT status FROM invoices WHERE id = ?').get(invoiceId)?.status).toBe('paid');
+  expect(shop.sweepStrandedPartialPayments()).toBe(0);
+  expect(balance()).toBe(0);
+});
+
+test('manual full-amount approval credits the earlier partial to the wallet once', () => {
+  const now = Date.now();
+  const { orderId } = seedService({ expiresAt: now + 10 * DAY, balance: 0 });
+  const invoiceId = seedInvoice(orderId, { periodStart: now + 10 * DAY, periodEnd: now + 40 * DAY });
+  expect(settle(invoiceId, 'tx-partial-manual-2', 20_000).reason).toBe('underpaid');
+  shop.submitPaymentReference(invoiceId, customerId, 'MANUAL-FULL-1');
+
+  const review = shop.reviewPayment(invoiceId, adminId, true, '', { partialDisposition: 'credited_wallet' });
+  expect(review.approved).toBe(true);
+  expect(balance()).toBe(20_000);
+  expect(shop.sweepStrandedPartialPayments()).toBe(0);
+  expect(balance()).toBe(20_000);
+});
+
 test('suspendExpiredServices stops the Docker container', async () => {
   const hits: string[] = [];
   const server = Bun.serve({

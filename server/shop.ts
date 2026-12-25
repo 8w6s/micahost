@@ -204,6 +204,8 @@ export interface InvoiceRow {
   email?: string;
   account_name?: string | null;
   service_id?: string | null;
+  /** Gateway money already received toward this invoice (underpayments). */
+  partial_paid_amount?: number;
 }
 
 export interface PaymentAttempt {
@@ -872,9 +874,12 @@ const invoiceSelect = `SELECT i.*, COALESCE(i.invoice_type, 'service') AS invoic
   pd.sepay_snapshot_version AS payment_sepay_snapshot_version, pd.sepay_enabled AS payment_sepay_enabled,
   pd.sepay_bank_code AS payment_sepay_bank_code, pd.sepay_bank_name AS payment_sepay_bank_name,
   pd.sepay_account_number AS payment_sepay_account_number, pd.sepay_account_name AS payment_sepay_account_name,
-  pd.sepay_memo_prefix AS payment_sepay_memo_prefix`;
+  pd.sepay_memo_prefix AS payment_sepay_memo_prefix,
+  COALESCE((SELECT SUM(amount_vnd) FROM gateway_payment_ledger
+            WHERE invoice_id = i.id AND disposition = 'partial'), 0) AS partial_paid_amount`;
 
 export function listCustomerInvoices(accountId: number) {
+  ensureGatewayLedger(database());
   return database().query<InvoiceRow, [number]>(`${invoiceSelect}
     FROM invoices i JOIN orders o ON o.id = i.order_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
@@ -886,6 +891,7 @@ export function listCustomerInvoices(accountId: number) {
 }
 
 export function listAdminInvoices() {
+  ensureGatewayLedger(database());
   return database().query<InvoiceRow, []>(`${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id
     FROM invoices i JOIN orders o ON o.id = i.order_id JOIN accounts a ON a.id = i.account_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
@@ -898,6 +904,7 @@ export function listAdminInvoices() {
 
 export function getCustomerInvoice(invoiceId: string, accountId: number) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) return null;
+  ensureGatewayLedger(database());
   return database().query<InvoiceRow, [string, number]>(`${invoiceSelect}
     FROM invoices i JOIN orders o ON o.id = i.order_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
@@ -1393,7 +1400,15 @@ export function applyInvoicePaidTransition(
   return { serviceId, isRenewal: false, isUpgrade: false, isTopup: false, creditedAmount: 0 };
 }
 
-export function reviewPayment(invoiceId: string, adminId: number, approve: boolean, reviewNote = '') {
+export type PartialPaymentDisposition = 'settled' | 'credited_wallet';
+
+export function reviewPayment(
+  invoiceId: string,
+  adminId: number,
+  approve: boolean,
+  reviewNote = '',
+  options: { partialDisposition?: PartialPaymentDisposition } = {},
+) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('invalid invoice');
   reviewNote = reviewNote.trim();
   if (!approve && (reviewNote.length < 4 || reviewNote.length > 240 || /[<>\r\n]/.test(reviewNote))) throw new Error('invalid review note');
@@ -1406,18 +1421,44 @@ export function reviewPayment(invoiceId: string, adminId: number, approve: boole
     `).get(invoiceId);
     if (!payment || payment.status !== 'pending') throw new Error('payment not pending');
     if (isLegacyDemoProduct(payment.product_id, payment.product_name) || payment.reference.startsWith('DEMO-')) throw new Error('legacy demo payment is read-only');
+    /* Gateway underpayments already received for this invoice. Approving
+       a manual reference without deciding what happens to that money let
+       the stranded-partial sweep credit it to the wallet afterwards —
+       double-crediting when the manual transfer was only the remainder.
+       The admin must state explicitly: 'settled' (manual transfer was
+       the remainder; partial counts toward the invoice) or
+       'credited_wallet' (manual transfer was the full amount; partial
+       goes back to the wallet). */
+    ensureGatewayLedger(db);
+    const partialPaidAmount = db.query<{ total: number }, [string]>(
+      "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+    ).get(invoiceId)?.total ?? 0;
+    if (approve && partialPaidAmount > 0 && !options.partialDisposition) {
+      throw new Error('partial payment disposition required');
+    }
     const now = Date.now();
     db.query('UPDATE payments SET status = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ? AND status = \'pending\'')
       .run(approve ? 'confirmed' : 'rejected', now, adminId, payment.id);
     if (!approve) {
       db.query('INSERT INTO payment_review_notes (payment_id, note, created_at) VALUES (?, ?, ?)')
         .run(payment.id, reviewNote, now);
-      return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: false, serviceId: undefined as string | undefined, isRenewal: false };
+      return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: false, serviceId: undefined as string | undefined, isRenewal: false, partialPaidAmount };
     }
     const invoice = db.query<{ status: string }, [string]>('SELECT status FROM invoices WHERE id = ?').get(invoiceId);
     if (!invoice || invoice.status !== 'unpaid') throw new Error('invoice already settled');
     const transition = applyInvoicePaidTransition(db, { invoiceId, orderId: payment.order_id, actorId: adminId, now });
-    return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: true, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup };
+    if (partialPaidAmount > 0 && options.partialDisposition) {
+      if (options.partialDisposition === 'credited_wallet') {
+        creditWalletAmount(
+          db, payment.account_id, partialPaidAmount,
+          `Cộng ví khoản đã chuyển trước cho hóa đơn ${payment.number} (duyệt thủ công đủ số tiền)`,
+          invoiceId, now,
+        );
+      }
+      db.query('UPDATE gateway_payment_ledger SET disposition = ? WHERE invoice_id = ? AND disposition = \'partial\'')
+        .run(options.partialDisposition, invoiceId);
+    }
+    return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: true, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, partialPaidAmount, partialDisposition: options.partialDisposition };
   });
   const outcome = run.immediate();
   if (outcome.approved && outcome.serviceId && !outcome.isRenewal) {
