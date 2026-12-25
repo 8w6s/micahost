@@ -1,6 +1,8 @@
 # Micahost
 
-Micahost is a full-stack hosting, VPS, and game-server storefront built with **Astro SSR**, **Elysia**, **Bun**, and **SQLite (WAL)**. Astro serves the storefront, customer workspace, and admin panel; Elysia serves the health check, public catalog API, background schedulers, and the noVNC WebSocket bridge on port `3001`. Both services share the same SQLite database.
+Micahost is a game-server-first storefront and custom control panel built with **Astro SSR**, **Elysia**, **Bun**, and **SQLite (WAL)**. Astro serves the storefront, customer workspace, and admin panel; Elysia serves the health check, public catalog API, and background schedulers on port `3001`. Both services share the same SQLite database.
+
+Game servers run on Micahost's own Docker-core panel: the **Mica Agent** daemon on each node (`agent/`) executes **Mica Egg** recipes (`docs/mica-egg.md`, samples in `eggs/`). There is no Pterodactyl panel dependency — only egg import/export compatibility with the PTDL_v2 format. VPS and infrastructure management code still exists but stays hidden unless explicitly enabled with `MICAHOST_ENABLE_VPS=1` / `MICAHOST_ENABLE_INFRA=1` (see `src/lib/features.ts`).
 
 All routes use English slugs such as `/services/`, `/login/`, `/customer/`, and `/admin/`. Legacy Vietnamese paths automatically redirect to the canonical URLs.
 
@@ -48,7 +50,7 @@ On PowerShell, set `$env:MICAHOST_ADMIN_PASSWORD` before running the command. Ma
 
 ## Production
 
-After running `bun run build`, start both services with `bun run start` on a persistent Bun host. Elysia handles renewal invoicing, overdue invoice cleanup, health checks, the catalog API, and the noVNC WebSocket bridge (`/ws/vnc`).
+After running `bun run build`, start both services with `bun run start` on a persistent Bun host. Elysia handles renewal invoicing, overdue invoice cleanup, health checks, and the catalog API. The noVNC WebSocket bridge (`/ws/vnc`) is only relevant when the VPS family is enabled (`MICAHOST_ENABLE_VPS=1`).
 
 - Default API bind address: `127.0.0.1:3001` (override with `MICAHOST_API_HOST` and `MICAHOST_API_PORT`, e.g., `0.0.0.0` inside containers).
 - Behind an HTTPS reverse proxy, set `MICAHOST_ORIGIN` to the exact public origin (no trailing slash) to enable `Secure` cookies and strict `Origin` checks.
@@ -68,9 +70,9 @@ After running `bun run build`, start both services with `bun run start` on a per
 
 | Integration | Configuration | Status in Micahost |
 | --- | --- | --- |
-| **Proxmox VE (VPS)** | `MICAHOST_PROXMOX_URL`, `MICAHOST_PROXMOX_TOKEN_ID`, `MICAHOST_PROXMOX_TOKEN_SECRET` | Template cloning, Cloud-Init, task tracking, power controls, RRD stats, snapshots, backups, schedules, `onboot`, and WebSocket **noVNC** bridge (`/ws/vnc`). |
-| **Pterodactyl (Game Servers)** | `MICAHOST_PTERODACTYL_URL`, `MICAHOST_PTERODACTYL_CLIENT_API_KEY`, `MICAHOST_PTERODACTYL_APPLICATION_API_KEY`, `MICAHOST_PTERODACTYL_OWNER_ID`, `MICAHOST_CONFIG_ENCRYPTION_KEY` | Admin provisioning from Nest/Egg/allocation; customer control panel with subuser access. `/panel/game-servers/demo/` is a static UI preview with all actions disabled. |
-| **DirectAdmin (Shared Hosting)** | `MICAHOST_DIRECTADMIN_URL`, `MICAHOST_DIRECTADMIN_USERNAME`, `MICAHOST_DIRECTADMIN_LOGIN_KEY` | Backend support for automated account creation using a restricted Login Key. |
+| **Mica Agent + Mica Egg (Game Servers)** | Per-node bearer token (≥32 chars) configured in Admin; eggs in `eggs/` | Custom Docker-core panel: container lifecycle, console/logs, stats, and file API on each node over HTTPS + token; Docker itself is only reachable via the node's unix socket. Egg recipes round-trip with Pterodactyl PTDL_v2 import/export (`docs/mica-egg.md`). See `agent/README.md`. |
+| **Proxmox VE (VPS, behind flags)** | `MICAHOST_ENABLE_VPS=1`, `MICAHOST_ENABLE_INFRA=1`, `MICAHOST_PROXMOX_URL`, `MICAHOST_PROXMOX_TOKEN_ID`, `MICAHOST_PROXMOX_TOKEN_SECRET` | Hidden by default. When enabled: template cloning, Cloud-Init, task tracking, power controls, RRD stats, snapshots, backups, schedules, `onboot`, and WebSocket **noVNC** bridge (`/ws/vnc`). |
+| **DirectAdmin (Shared Hosting)** | `MICAHOST_DIRECTADMIN_URL`, `MICAHOST_DIRECTADMIN_USERNAME`, `MICAHOST_DIRECTADMIN_LOGIN_KEY` | Backend support for automated account creation using a restricted Login Key. Not the current product focus (game servers first). |
 | **Automated Payments** | SePay webhook token; NOWPayments API key & IPN secret; PayPal client ID, secret & webhook ID | Webhooks verify signatures, amounts, and currencies before settling invoices. Manual bank transfer and direct crypto wallets require admin confirmation. |
 | **SMTP Email** | `MICAHOST_SMTP_URL`, `MICAHOST_EMAIL_FROM` | Optional transactional notifications and password reset links. |
 
