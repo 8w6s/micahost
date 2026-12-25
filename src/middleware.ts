@@ -69,8 +69,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
       }
     }
     // H11: chunked bodies (no Content-Length) get a streaming byte cap so
-    // formData()/json() cannot buffer unbounded input.
-    if (context.request.body) {
+    // formData()/json() cannot buffer unbounded input. Declared-length
+    // bodies are already capped above and keep the native request (pages
+    // may read formData() more than once, which a wrapped stream breaks).
+    if (declared === null && context.request.body) {
       context.request = withBodyCap(context.request, cap);
     }
   }
