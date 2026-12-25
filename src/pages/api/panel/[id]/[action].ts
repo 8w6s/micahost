@@ -632,7 +632,7 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
   return json({ error: m.containerActionNotFound }, 404);
 }
 
-async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
+async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return json({ error: m.dockerNodeMissing }, 404);
   const body = await payload(request);
@@ -708,7 +708,7 @@ async function handleWebPost(service: ShopService, action: string | undefined, r
   if (!service.docker_container_id || !service.infra_node_id) {
     return json({ error: m.dockerUnlinked }, 409);
   }
-  return handleDockerPost(service, action, request, m, actorId);
+  return handleDockerPost(service, action, request, m);
 }
 
 async function handleSleepGet(service: ShopService) {
@@ -855,7 +855,7 @@ export const POST: APIRoute = async (context) => {
       return await handleSleepPost(service, service.account_id, action, context.request, account.id);
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m, account.id);
-    if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m, account.id);
+    if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
     if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
     if ((service.panel_type === 'game' || service.panel_type === 'code')) return json({ error: m.dockerUnlinked }, 409);
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m, account.id);
