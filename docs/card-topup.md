@@ -38,9 +38,9 @@ quản trị tối cao, ghi `admin_audit_logs` cùng transaction cộng ví.
   tài khoản, 20/10 phút/IP, trần 20/ngày, 5 thẻ bị từ chối/giờ.
 - Callback thiếu secret ở production → từ chối (fail closed).
 - Mock provider (dev/test: PIN kết thúc `0000` = thẻ sai, `9999` = kẹt
-  pending, còn lại thành công) tắt ở production trừ khi operator đặt
-  tường minh `MICAHOST_CARD_MOCK=1` — settings trong DB không bật được
-  mock ở production.
+  pending, còn lại thành công) bị **chặn khởi động ở production**:
+  `MICAHOST_CARD_MOCK=1` là lỗi env:check (thẻ demo cộng số dư thật);
+  settings trong DB cũng không bật được mock ở production.
 
 ## Cấu hình cổng thật (khi có hợp đồng)
 
