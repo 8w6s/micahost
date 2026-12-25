@@ -21,6 +21,7 @@ import {
   type ShopOrder,
 } from '../shop';
 import { evaluateCoupon, normalizeCouponCode } from './coupons-audit';
+import { assertMonthlyQuotaForOrder, fulfillWaitlistForOrder } from '../publish';
 
 function findExistingOrderByIdempotencyKey(
   db: ReturnType<typeof database>,
@@ -93,6 +94,11 @@ export function createOrder(
     const latest = current && product(current);
     if (!latest || !latest.locations.includes(location)) throw new Error('product unavailable');
     if (!isCatalogProductOrderable(latest)) throw new Error('game provisioning unavailable');
+    // Quota tháng game (docs/pricing.md): hết slot -> waitlist/buổi/pay-by-play.
+    assertMonthlyQuotaForOrder({
+      accountId, panelType: latest.panel_type, ram: latest.ram,
+      provisionConfig: latest.provision_config,
+    });
     const stockLimit = latest.location_stock?.[location];
     if (typeof stockLimit === 'number') {
       const usedRow = db.query<{ cnt: number }, [string, string]>(`
@@ -153,6 +159,7 @@ export function createOrder(
     snapshotInvoicePaymentDetails(db, invoiceId);
     if (idempotencyKey) db.query(`INSERT INTO checkout_submissions (account_id, idempotency_key, order_id, invoice_id, created_at)
       VALUES (?, ?, ?, ?, ?)`).run(accountId, idempotencyKey, orderId, invoiceId, now);
+    fulfillWaitlistForOrder(accountId, latest.id);
     let serviceId: string | undefined;
     if (isFreeOrder) {
       db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)

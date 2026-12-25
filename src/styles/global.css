@@ -1128,3 +1128,21 @@ astro-dev-toolbar { display: none !important; }
 .client-compare-details > summary::-webkit-details-marker, .admin-service-status-details > summary::-webkit-details-marker { display: none; }
 .client-compare-details > summary::before, .admin-service-status-details > summary::before { content: '▸ '; }
 .client-compare-details[open] > summary::before, .admin-service-status-details[open] > summary::before { content: '▾ '; }
+
+/* Waitlist gói tháng khi quota node đầy (trang đặt hàng). */
+.waitlist-banner {
+  display: flex; flex-wrap: wrap; gap: .8rem; align-items: center;
+  margin: 1rem 0; padding: 1rem 1.1rem; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, #d97706 45%, transparent);
+  background: color-mix(in srgb, #d97706 9%, transparent);
+}
+.waitlist-banner > svg { flex: 0 0 auto; width: 26px; height: 26px; color: #b45309; }
+.waitlist-banner p { margin: 0; line-height: 1.55; }
+.waitlist-banner > div { flex: 1 1 320px; }
+.waitlist-btn {
+  display: inline-flex; gap: .45rem; align-items: center; cursor: pointer;
+  padding: .65rem 1rem; border-radius: 999px; border: none; font: inherit; font-weight: 800;
+  background: #7c3aed; color: #fff; text-decoration: none;
+}
+.waitlist-btn.ghost { background: transparent; color: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); }
+@media (max-width: 640px) { .waitlist-btn { width: 100%; justify-content: center; } }

@@ -63,3 +63,30 @@ tháng. Mini tháng đầu 9.000 ₫ (mã `CODEMINI9K`) hoặc trial 7 ngày khi
   tài khoản, trong quota slot tháng; gia hạn giá đầy đủ).
 - Hoàn tiền **72 giờ đơn đầu** về ví (buổi đã chơi không hoàn; bundle chỉ
   hoàn phần chưa dùng theo giá/buổi đã trả) — xem `/refund/`.
+
+## Xuất bản + quota + waitlist (admin)
+
+Màn **Admin > Xuất bản & quota** (`/admin/publish/`, quyền staff bit 0):
+duyệt 57 draft game + 30 draft code theo dòng/game, sửa giá inline, xuất
+bản/gỡ hàng loạt có hộp xác nhận — atomic (một gói lỗi, không gói nào
+đổi) và ghi nhật ký từng gói. Code: `server/publish.ts`.
+
+Guardrail quota: quota RAM tháng = `quotaPercent` (mặc định 30%) × RAM
+bán được (node − dự phòng host; node 32GB → bán được 28GB → quota
+8,4GB). RAM đã bán tính từ service tháng game còn hạn (buổi chơi và
+pay-by-play không tính; đơn chưa thanh toán không giữ quota; code/bot
+là filler ngoài quota). Xuất bản gói lớn hơn quota còn lại, hoặc khi
+quota đã đầy, bị chặn trừ khi admin ghi lý do override (audit kèm ảnh
+chụp quota). Preset 32GB (và mọi gói > trần tháng 16GB) chặn cứng trên
+node 32GB. Tạo đơn tháng game cũng kiểm tra quota trong transaction:
+hết slot → lỗi `monthly quota full`, khách được đưa sang trang gói để
+vào **waitlist** (theo từng gói, FIFO, một entry active/khách/gói).
+
+Waitlist: có slot trống (service chấm dứt, nâng quota, hoặc admin bấm
+kiểm tra) hệ thống báo theo thứ tự vào hàng cho gói vừa quota còn lại,
+giữ slot `waitlistHoldHours` (mặc định 48h, phần giữ tính vào quota để
+người khác không chen; hết hạn giữ thì entry expire). Báo qua email
+khi SMTP sẵn sàng; chưa có SMTP hoặc mode `mock` thì ghi nhận mock
+trong hàng đợi + nhật ký, mode `off` tắt báo tự động. Cấu hình node/
+quota/giữ slot/mode lưu `shop_settings.publish_config_v1` (quota % mặc
+định lấy từ `pricing_config_v1.monthlyQuotaPercentOfNode`).

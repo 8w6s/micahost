@@ -1,0 +1,749 @@
+import { randomUUID } from 'node:crypto';
+import { database, hasStaffPermission } from './accounts';
+import {
+  getPricingConfig,
+  monthlyPublishWarning,
+  parseRamGb,
+  suggestedMonthlyPriceVnd,
+} from './pricing';
+import { recordAdminAudit } from './shop/coupons-audit';
+import { emailCustomer } from './notifications';
+
+/**
+ * Xuất bản gói tháng + quota node + waitlist (docs/pricing.md).
+ *
+ * Kinh tế node OVH 32GB: RAM bán được 28GB (trừ 4GB host), gói tháng 24/7
+ * là loss-maker nên chỉ chiếm tối đa `quotaPercent` (mặc định 30%) RAM
+ * bán được — hết quota thì khách vào waitlist, gợi ý buổi/pay-by-play.
+ * Code/bot là filler (RAM nhỏ, lấp lúc game ngủ) nên không tính quota
+ * tháng game; vẫn xuất bản hàng loạt cùng màn hình này.
+ *
+ * Guardrail xuất bản (bulk, atomic):
+ * - Preset RAM > trần gói tháng (16GB, vd 32GB) hoặc >= RAM node: chặn cứng.
+ * - Đã bán + đã giữ chỗ (waitlist đã báo) chạm quota, hoặc một gói lớn hơn
+ *   phần quota còn lại: chặn trừ khi admin ghi lý do override (audit).
+ * - Mọi thao tác cần quyền staff bit 0 (gói dịch vụ) + xác nhận + audit.
+ *
+ * Guardrail bán hàng: createOrder (server/shop/orders.ts) gọi
+ * assertMonthlyQuotaForOrder trong transaction — đơn chưa thanh toán
+ * không giữ quota, chỉ service tháng game còn hạn mới tính RAM đã bán
+ * (buổi chơi và pay-by-play không tính).
+ */
+
+export const PUBLISH_CONFIG_KEY = 'publish_config_v1';
+/** Quyền staff quản lý gói dịch vụ (khớp sectionPermissionMap goi-dich-vu). */
+export const PUBLISH_PERMISSION_BIT = 0;
+
+export interface PublishConfig {
+  /** Tổng RAM node bán gói tháng (GB). Nhiều node thì cộng dồn. */
+  nodeRamGb: number;
+  /** RAM dự phòng OS/Docker/Mica Agent trừ khỏi RAM bán được. */
+  hostReserveRamGb: number;
+  /** Quota RAM gói tháng game theo % RAM bán được (mặc định 30). */
+  quotaPercent: number;
+  /** Giữ slot cho khách waitlist đã được báo trong bao nhiêu giờ. */
+  waitlistHoldHours: number;
+  /** auto: gửi email thật nếu SMTP sẵn sàng, không thì ghi mock. */
+  waitlistNotifyMode: 'auto' | 'mock' | 'off';
+}
+
+export const DEFAULT_PUBLISH_CONFIG: PublishConfig = {
+  nodeRamGb: 32,
+  hostReserveRamGb: 4,
+  quotaPercent: 30,
+  waitlistHoldHours: 48,
+  waitlistNotifyMode: 'auto',
+};
+
+export class PublishError extends Error {
+  code: string;
+  details: string[];
+  constructor(code: string, message: string, details: string[] = []) {
+    super(message);
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export function mergePublishConfig(raw: unknown): PublishConfig {
+  const d = DEFAULT_PUBLISH_CONFIG;
+  if (!raw || typeof raw !== 'object') return { ...d };
+  const src = raw as Record<string, unknown>;
+  const num = (v: unknown, fb: number, min: number, max: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= min && n <= max ? n : fb;
+  };
+  return {
+    nodeRamGb: num(src.nodeRamGb, d.nodeRamGb, 4, 8192),
+    hostReserveRamGb: num(src.hostReserveRamGb, d.hostReserveRamGb, 0, 512),
+    quotaPercent: num(src.quotaPercent, d.quotaPercent, 1, 100),
+    waitlistHoldHours: Math.trunc(num(src.waitlistHoldHours, d.waitlistHoldHours, 1, 24 * 30)),
+    waitlistNotifyMode: src.waitlistNotifyMode === 'mock' || src.waitlistNotifyMode === 'off'
+      ? src.waitlistNotifyMode
+      : 'auto',
+  };
+}
+
+export function getPublishConfig(): PublishConfig {
+  try {
+    const row = database().query<{ value: string }, [string]>(
+      'SELECT value FROM shop_settings WHERE key = ?',
+    ).get(PUBLISH_CONFIG_KEY);
+    if (row) return mergePublishConfig(JSON.parse(row.value));
+  } catch { /* DB chưa sẵn sàng: dùng mặc định */ }
+  // Chưa cấu hình riêng: quota % lấy từ cấu hình giá admin đã đặt.
+  return mergePublishConfig({ quotaPercent: getPricingConfig().monthlyQuotaPercentOfNode });
+}
+
+export function ensurePublishSchema(db = database()) {
+  db.run(`
+    CREATE TABLE IF NOT EXISTS plan_waitlist (
+      id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      product_id TEXT NOT NULL REFERENCES catalog_products(id) ON DELETE CASCADE,
+      product_name TEXT NOT NULL,
+      ram_gb REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'waiting'
+        CHECK (status IN ('waiting', 'notified', 'fulfilled', 'cancelled', 'expired')),
+      notify_channel TEXT NOT NULL DEFAULT '',
+      notified_at INTEGER,
+      hold_until INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS plan_waitlist_active_unique
+      ON plan_waitlist(account_id, product_id) WHERE status IN ('waiting', 'notified');
+    CREATE INDEX IF NOT EXISTS plan_waitlist_queue
+      ON plan_waitlist(product_id, status, created_at);
+  `);
+}
+
+function tableExists(db: ReturnType<typeof database>, name: string): boolean {
+  return Boolean(db.query<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+  ).get(name));
+}
+
+export interface QuotaState {
+  config: PublishConfig;
+  sellableRamGb: number;
+  quotaRamGb: number;
+  /** RAM gói tháng game đã bán (service còn hạn, không tính buổi/pay-by-play). */
+  soldRamGb: number;
+  soldServiceCount: number;
+  /** RAM code/bot đang chạy (filler, ngoài quota) để admin nhìn tổng node. */
+  codeRamGb: number;
+  /** RAM giữ cho waitlist đã báo còn trong thời gian giữ slot. */
+  reservedRamGb: number;
+  usedRamGb: number;
+  remainingRamGb: number;
+  /** % quota đã dùng (bán + giữ chỗ). */
+  usedPercentOfQuota: number;
+  /** % RAM bán được mà gói tháng đang chiếm. */
+  usedPercentOfSellable: number;
+  full: boolean;
+  waitlistWaiting: number;
+  waitlistNotified: number;
+}
+
+/** RAM đã bán theo dòng. Buổi chơi (rental_sessions) và pay-by-play loại trừ. */
+export function soldMonthlyRam(db = database(), now = Date.now()) {
+  const hasSessions = tableExists(db, 'rental_sessions');
+  const hasSleep = tableExists(db, 'service_sleep_settings');
+  const rows = db.query<{ panel_type: string; ram: string }, [number]>(`
+    SELECT s.panel_type, s.ram
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    ${hasSleep ? 'LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id' : ''}
+    WHERE s.panel_type IN ('game', 'code')
+      AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
+      AND s.expires_at > ?
+      ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = s.id)' : ''}
+      ${hasSleep ? "AND COALESCE(ss.billing_type, 'monthly') != 'pay_by_play'" : ''}
+      AND COALESCE(cp.provision_config, '') NOT LIKE '%"billingType":"pay_by_play"%'
+  `).all(now);
+  let gameRamGb = 0;
+  let gameCount = 0;
+  let codeRamGb = 0;
+  for (const row of rows) {
+    const ram = parseRamGb(row.ram) ?? 0;
+    if (row.panel_type === 'game') { gameRamGb += ram; gameCount += 1; }
+    else codeRamGb += ram;
+  }
+  return { gameRamGb: round2(gameRamGb), gameCount, codeRamGb: round2(codeRamGb) };
+}
+
+export function quotaState(now = Date.now()): QuotaState {
+  const db = database();
+  ensurePublishSchema(db);
+  const config = getPublishConfig();
+  const sellableRamGb = Math.max(0, config.nodeRamGb - config.hostReserveRamGb);
+  const quotaRamGb = round2((sellableRamGb * config.quotaPercent) / 100);
+  const sold = soldMonthlyRam(db, now);
+  const reserved = db.query<{ ram: number | null; cnt: number }, [number]>(
+    `SELECT COALESCE(SUM(ram_gb), 0) AS ram, COUNT(*) AS cnt FROM plan_waitlist
+     WHERE status = 'notified' AND hold_until > ?`,
+  ).get(now);
+  const waiting = db.query<{ cnt: number }, []>(
+    "SELECT COUNT(*) AS cnt FROM plan_waitlist WHERE status = 'waiting'",
+  ).get()?.cnt ?? 0;
+  const reservedRamGb = round2(reserved?.ram ?? 0);
+  const usedRamGb = round2(sold.gameRamGb + reservedRamGb);
+  const remainingRamGb = round2(Math.max(0, quotaRamGb - usedRamGb));
+  return {
+    config,
+    sellableRamGb: round2(sellableRamGb),
+    quotaRamGb,
+    soldRamGb: sold.gameRamGb,
+    soldServiceCount: sold.gameCount,
+    codeRamGb: sold.codeRamGb,
+    reservedRamGb,
+    usedRamGb,
+    remainingRamGb,
+    usedPercentOfQuota: quotaRamGb > 0 ? round2((usedRamGb / quotaRamGb) * 100) : 100,
+    usedPercentOfSellable: sellableRamGb > 0 ? round2((usedRamGb / sellableRamGb) * 100) : 100,
+    full: remainingRamGb <= 0,
+    waitlistWaiting: waiting,
+    waitlistNotified: reserved?.cnt ?? 0,
+  };
+}
+
+/** Gói RAM này còn bán được trong quota không (trừ phần giữ chỗ của chính khách). */
+export function monthlySlotFits(ramGb: number, accountId?: number, now = Date.now()): boolean {
+  const state = quotaState(now);
+  let ownReserved = 0;
+  if (accountId) {
+    ownReserved = database().query<{ ram: number | null }, [number, number]>(
+      `SELECT COALESCE(SUM(ram_gb), 0) AS ram FROM plan_waitlist
+       WHERE account_id = ? AND status = 'notified' AND hold_until > ?`,
+    ).get(accountId, now)?.ram ?? 0;
+  }
+  return state.usedRamGb - ownReserved + ramGb <= state.quotaRamGb + 1e-9;
+}
+
+/**
+ * Chặn tạo đơn tháng game khi quota đầy (gọi trong transaction createOrder).
+ * Ném 'monthly quota full' để UI mời vào waitlist + gợi ý buổi/pay-by-play.
+ */
+export function assertMonthlyQuotaForOrder(input: {
+  accountId: number;
+  panelType: string;
+  ram: string;
+  provisionConfig?: { billingType?: string } | null;
+}) {
+  if (input.panelType !== 'game') return;
+  if (input.provisionConfig?.billingType === 'pay_by_play') return;
+  const ramGb = parseRamGb(input.ram);
+  if (ramGb === null) return;
+  if (!monthlySlotFits(ramGb, input.accountId)) {
+    throw new Error('monthly quota full');
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Danh sách ứng viên xuất bản                                          */
+/* ------------------------------------------------------------------ */
+
+export interface PublishCandidate {
+  id: string;
+  line: 'game' | 'code';
+  /** Nhóm theo game/egg để duyệt hàng loạt. */
+  group: string;
+  name: string;
+  cpu: string;
+  ram: string;
+  ramGb: number | null;
+  disk: string;
+  priceVnd: number | null;
+  suggestedPriceVnd: number | null;
+  enabled: boolean;
+  isTemplate: boolean;
+  locations: string[];
+  warning: string | null;
+  /** Chặn cứng xuất bản tháng (preset 32GB trên node 32GB...). */
+  blockReason: string | null;
+  waitlistCount: number;
+  soldCount: number;
+}
+
+interface CandidateRow {
+  id: string; panel_type: string; name: string; cpu: string; ram: string;
+  disk: string; monthly_price: number | null; locations: string;
+  enabled: number; is_template: number; provision_config: string | null;
+}
+
+export function publishBlockReason(ramGb: number | null, config = getPublishConfig()): string | null {
+  if (ramGb === null) return 'Không đọc được RAM của gói — kiểm tra lại thông số trước khi xuất bản.';
+  const maxRam = getPricingConfig().monthlyMaxRamGb;
+  if (ramGb >= config.nodeRamGb) {
+    return `Preset ${ramGb}GB chiếm toàn bộ node ${config.nodeRamGb}GB: không xuất bản gói tháng — chỉ bán theo buổi/pay-by-play có kiểm soát slot, hoặc chờ node lớn hơn.`;
+  }
+  if (ramGb > maxRam) {
+    return `RAM ${ramGb}GB vượt trần gói tháng ${maxRam}GB trên node ${config.nodeRamGb}GB: không xuất bản tháng, chỉ buổi/pay-by-play.`;
+  }
+  return null;
+}
+
+export function listPublishCandidates(): PublishCandidate[] {
+  const db = database();
+  ensurePublishSchema(db);
+  const config = getPublishConfig();
+  const pricing = getPricingConfig();
+  const rows = db.query<CandidateRow, []>(`
+    SELECT id, panel_type, name, cpu, ram, disk, monthly_price, locations,
+           enabled, is_template, provision_config
+    FROM catalog_products
+    WHERE panel_type IN ('game', 'code')
+      AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %'
+    ORDER BY panel_type, name
+  `).all();
+  const waitlist = new Map(db.query<{ product_id: string; cnt: number }, []>(
+    `SELECT product_id, COUNT(*) AS cnt FROM plan_waitlist
+     WHERE status IN ('waiting', 'notified') GROUP BY product_id`,
+  ).all().map((r) => [r.product_id, r.cnt]));
+  const sold = new Map(db.query<{ product_id: string; cnt: number }, [number]>(`
+    SELECT o.product_id, COUNT(*) AS cnt FROM services s
+    JOIN orders o ON o.id = s.order_id
+    WHERE s.status IN ('pending', 'provisioning', 'active', 'suspended')
+      AND s.expires_at > ?
+    GROUP BY o.product_id
+  `).all(Date.now()).map((r) => [r.product_id, r.cnt]));
+
+  return rows.map((row) => {
+    let prov: Record<string, unknown> = {};
+    try { prov = JSON.parse(row.provision_config ?? '{}') ?? {}; } catch { prov = {}; }
+    const eggId = String(prov.eggId ?? prov.codeEggId ?? '');
+    const ramGb = parseRamGb(row.ram);
+    const line = row.panel_type === 'code' ? 'code' as const : 'game' as const;
+    let locations: string[] = [];
+    try {
+      const parsed = JSON.parse(row.locations);
+      if (Array.isArray(parsed)) locations = parsed.filter((v) => typeof v === 'string');
+    } catch { locations = []; }
+    return {
+      id: row.id,
+      line,
+      group: eggId || row.id,
+      name: row.name,
+      cpu: row.cpu,
+      ram: row.ram,
+      ramGb,
+      disk: row.disk,
+      priceVnd: row.monthly_price,
+      suggestedPriceVnd: line === 'game' && ramGb !== null
+        ? suggestedMonthlyPriceVnd(ramGb, pricing, eggId || undefined)
+        : row.monthly_price,
+      enabled: row.enabled === 1,
+      isTemplate: row.is_template === 1,
+      locations,
+      warning: line === 'game' && ramGb !== null
+        ? monthlyPublishWarning(ramGb, pricing, config.nodeRamGb)
+        : null,
+      blockReason: line === 'game' ? publishBlockReason(ramGb, config) : null,
+      waitlistCount: waitlist.get(row.id) ?? 0,
+      soldCount: sold.get(row.id) ?? 0,
+    };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Thao tác admin: giá inline, xuất bản/gỡ hàng loạt, cấu hình quota    */
+/* ------------------------------------------------------------------ */
+
+function assertPublishActor(actorId: number) {
+  if (!hasStaffPermission(actorId, PUBLISH_PERMISSION_BIT)) {
+    throw new PublishError('forbidden', 'Bạn không có quyền quản lý gói dịch vụ (xuất bản/quota).');
+  }
+}
+
+function validPrice(price: unknown): price is number {
+  return Number.isSafeInteger(price) && (price as number) >= 1_000 && (price as number) <= 100_000_000;
+}
+
+export interface BulkPublishItem { id: string; priceVnd?: number | null }
+
+export interface BulkResult {
+  published: string[];
+  unpublished: string[];
+  priceUpdated: string[];
+  overrideUsed: boolean;
+  quota: QuotaState;
+}
+
+/** Sửa giá inline cho một hoặc nhiều gói nháp/đã xuất bản (atomic + audit). */
+export function bulkUpdatePrices(actorId: number, items: BulkPublishItem[]): BulkResult {
+  assertPublishActor(actorId);
+  const db = database();
+  ensurePublishSchema(db);
+  const clean = items.filter((i) => i.id && i.priceVnd !== undefined && i.priceVnd !== null);
+  if (!clean.length) throw new PublishError('empty', 'Chưa có giá nào để lưu.');
+  if (clean.length > 200) throw new PublishError('too-many', 'Tối đa 200 gói mỗi lần.');
+  const run = db.transaction(() => {
+    const updated: string[] = [];
+    for (const item of clean) {
+      if (!validPrice(item.priceVnd)) {
+        throw new PublishError('invalid-price', `Giá không hợp lệ cho gói ${item.id} (1.000–100.000.000 ₫).`);
+      }
+      const row = db.query<{ name: string; monthly_price: number | null }, [string]>(
+        "SELECT name, monthly_price FROM catalog_products WHERE id = ? AND panel_type IN ('game', 'code')",
+      ).get(item.id);
+      if (!row) throw new PublishError('not-found', `Không tìm thấy gói ${item.id}.`);
+      if (row.monthly_price === item.priceVnd) continue;
+      db.query('UPDATE catalog_products SET monthly_price = ?, updated_at = ? WHERE id = ?')
+        .run(item.priceVnd, Date.now(), item.id);
+      recordAdminAudit(actorId, 'Sửa giá gói (xuất bản)', 'product', item.id,
+        `${row.name}: ${row.monthly_price ?? 'chưa có giá'} → ${item.priceVnd} ₫/tháng`);
+      updated.push(item.id);
+    }
+    return updated;
+  });
+  const priceUpdated = run.immediate();
+  return { published: [], unpublished: [], priceUpdated, overrideUsed: false, quota: quotaState() };
+}
+
+/**
+ * Xuất bản hàng loạt (atomic): kiểm tra toàn bộ trước khi ghi — một gói
+ * lỗi là không gói nào đổi trạng thái. `confirm` bắt buộc (hộp xác nhận UI).
+ */
+export function bulkPublish(actorId: number, items: BulkPublishItem[], options: {
+  locations: string[];
+  confirm: boolean;
+  overrideReason?: string;
+}): BulkResult {
+  assertPublishActor(actorId);
+  if (!options.confirm) {
+    throw new PublishError('confirm-required', 'Cần xác nhận trước khi xuất bản hàng loạt.');
+  }
+  const locations = [...new Set(options.locations.map((l) => l.trim()).filter(Boolean))];
+  if (!locations.length || locations.some((l) => l.length > 60)) {
+    throw new PublishError('invalid-location', 'Chọn ít nhất một khu vực mở bán.');
+  }
+  const ids = [...new Set(items.map((i) => i.id).filter(Boolean))];
+  if (!ids.length) throw new PublishError('empty', 'Chưa chọn gói nào để xuất bản.');
+  if (ids.length > 200) throw new PublishError('too-many', 'Tối đa 200 gói mỗi lần xuất bản.');
+  const priceById = new Map(items.map((i) => [i.id, i.priceVnd]));
+  const db = database();
+  ensurePublishSchema(db);
+  const config = getPublishConfig();
+  const quota = quotaState();
+  const overrideReason = (options.overrideReason ?? '').trim().slice(0, 300);
+
+  const run = db.transaction(() => {
+    const errors: string[] = [];
+    const quotaReasons: string[] = [];
+    const plans: Array<{ id: string; name: string; line: string; ramGb: number | null; price: number; locations: string[] }> = [];
+    for (const id of ids) {
+      const row = db.query<CandidateRow, [string]>(
+        'SELECT * FROM catalog_products WHERE id = ?',
+      ).get(id);
+      if (!row || !['game', 'code'].includes(row.panel_type)) {
+        errors.push(`Không tìm thấy gói game/code: ${id}`);
+        continue;
+      }
+      const editedPrice = priceById.get(id);
+      const price = editedPrice !== undefined && editedPrice !== null ? editedPrice : row.monthly_price;
+      if (!validPrice(price)) {
+        errors.push(`${row.name}: chưa có giá tháng hợp lệ (đặt giá trước khi xuất bản).`);
+        continue;
+      }
+      const ramGb = parseRamGb(row.ram);
+      if (row.panel_type === 'game') {
+        const block = publishBlockReason(ramGb, config);
+        if (block) {
+          errors.push(`${row.name}: ${block}`);
+          continue;
+        }
+        if (ramGb !== null && ramGb > quota.remainingRamGb) {
+          quotaReasons.push(
+            `${row.name} (${ramGb}GB) lớn hơn quota tháng còn lại ${quota.remainingRamGb}GB ` +
+            `(đã dùng ${quota.usedRamGb}/${quota.quotaRamGb}GB = ${config.quotaPercent}% RAM bán được ${quota.sellableRamGb}GB).`,
+          );
+        }
+      }
+      let existing: string[] = [];
+      try {
+        const parsed = JSON.parse(row.locations);
+        if (Array.isArray(parsed)) existing = parsed.filter((v) => typeof v === 'string');
+      } catch { existing = []; }
+      plans.push({
+        id, name: row.name, line: row.panel_type, ramGb, price,
+        locations: [...new Set([...existing, ...locations])],
+      });
+    }
+    if (quota.full && plans.some((p) => p.line === 'game')) {
+      quotaReasons.unshift(
+        `Quota tháng đã đầy: đã bán ${quota.soldRamGb}GB + giữ chỗ ${quota.reservedRamGb}GB ` +
+        `= ${quota.usedRamGb}/${quota.quotaRamGb}GB (${config.quotaPercent}% RAM bán được). ` +
+        'Xuất bản thêm gói tháng lúc này chỉ tạo waitlist và nguy cơ bán lỗ.',
+      );
+    }
+    if (errors.length) {
+      throw new PublishError('blocked', 'Một số gói không xuất bản được — chưa gói nào bị thay đổi.', errors);
+    }
+    if (quotaReasons.length && overrideReason.length < 8) {
+      throw new PublishError(
+        'quota-override-required',
+        'Vượt guardrail quota tháng: cần ghi lý do override (tối thiểu 8 ký tự) mới xuất bản được.',
+        quotaReasons,
+      );
+    }
+    const now = Date.now();
+    for (const plan of plans) {
+      db.query(
+        `UPDATE catalog_products
+         SET enabled = 1, is_template = 0, monthly_price = ?, locations = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(plan.price, JSON.stringify(plan.locations), now, plan.id);
+      recordAdminAudit(actorId, 'Xuất bản gói tháng', 'product', plan.id,
+        `${plan.name} · ${plan.price} ₫/tháng · ${plan.locations.join(', ')}` +
+        (quotaReasons.length ? ` · OVERRIDE quota: ${overrideReason}` : ''));
+    }
+    recordAdminAudit(actorId, 'Xuất bản hàng loạt', 'catalog', `${plans.length} gói`,
+      `Quota trước khi xuất bản: dùng ${quota.usedRamGb}/${quota.quotaRamGb}GB ` +
+      `(${quota.usedPercentOfQuota}% quota, node ${config.nodeRamGb}GB, bán được ${quota.sellableRamGb}GB)` +
+      (quotaReasons.length ? ` · OVERRIDE: ${overrideReason} · ${quotaReasons.join(' ')}` : ''));
+    return plans.map((p) => p.id);
+  });
+  const published = run.immediate();
+  return {
+    published,
+    unpublished: [],
+    priceUpdated: [],
+    overrideUsed: overrideReason.length >= 8,
+    quota: quotaState(),
+  };
+}
+
+/** Gỡ xuất bản hàng loạt (atomic + xác nhận + audit). Service đã bán không đổi. */
+export function bulkUnpublish(actorId: number, idsInput: string[], options: { confirm: boolean }): BulkResult {
+  assertPublishActor(actorId);
+  if (!options.confirm) {
+    throw new PublishError('confirm-required', 'Cần xác nhận trước khi gỡ xuất bản hàng loạt.');
+  }
+  const ids = [...new Set(idsInput.filter(Boolean))];
+  if (!ids.length) throw new PublishError('empty', 'Chưa chọn gói nào để gỡ.');
+  if (ids.length > 200) throw new PublishError('too-many', 'Tối đa 200 gói mỗi lần.');
+  const db = database();
+  ensurePublishSchema(db);
+  const run = db.transaction(() => {
+    const done: string[] = [];
+    for (const id of ids) {
+      const row = db.query<{ name: string; enabled: number }, [string]>(
+        "SELECT name, enabled FROM catalog_products WHERE id = ? AND panel_type IN ('game', 'code')",
+      ).get(id);
+      if (!row) throw new PublishError('not-found', `Không tìm thấy gói ${id} — chưa gói nào bị thay đổi.`);
+      if (row.enabled !== 1) continue;
+      db.query('UPDATE catalog_products SET enabled = 0, updated_at = ? WHERE id = ?')
+        .run(Date.now(), id);
+      recordAdminAudit(actorId, 'Gỡ xuất bản gói', 'product', id,
+        `${row.name} · khách đã mua không bị ảnh hưởng, khách mới vào waitlist/buổi/pay-by-play`);
+      done.push(id);
+    }
+    if (done.length) {
+      recordAdminAudit(actorId, 'Gỡ xuất bản hàng loạt', 'catalog', `${done.length} gói`, done.join(', '));
+    }
+    return done;
+  });
+  const unpublished = run.immediate();
+  return { published: [], unpublished, priceUpdated: [], overrideUsed: false, quota: quotaState() };
+}
+
+/** Lưu cấu hình node/quota (audit). Nâng quota xong gọi notifyWaitlist riêng. */
+export function savePublishConfig(actorId: number, input: Partial<PublishConfig>): PublishConfig {
+  assertPublishActor(actorId);
+  const before = getPublishConfig();
+  const cfg = mergePublishConfig({ ...before, ...input });
+  if (cfg.hostReserveRamGb >= cfg.nodeRamGb) {
+    throw new PublishError('invalid-config', 'RAM dự phòng host phải nhỏ hơn tổng RAM node.');
+  }
+  database().query(
+    `INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).run(PUBLISH_CONFIG_KEY, JSON.stringify(cfg), Date.now());
+  recordAdminAudit(actorId, 'Cập nhật quota node', 'quota', 'publish_config',
+    `Node ${before.nodeRamGb}→${cfg.nodeRamGb}GB · dự phòng ${before.hostReserveRamGb}→${cfg.hostReserveRamGb}GB · ` +
+    `quota ${before.quotaPercent}→${cfg.quotaPercent}% · giữ slot waitlist ${cfg.waitlistHoldHours}h · báo tin: ${cfg.waitlistNotifyMode}`);
+  return cfg;
+}
+
+/* ------------------------------------------------------------------ */
+/* Waitlist                                                             */
+/* ------------------------------------------------------------------ */
+
+export interface WaitlistEntry {
+  id: string;
+  account_id: number;
+  email?: string;
+  product_id: string;
+  product_name: string;
+  ram_gb: number;
+  status: 'waiting' | 'notified' | 'fulfilled' | 'cancelled' | 'expired';
+  notify_channel: string;
+  notified_at: number | null;
+  hold_until: number | null;
+  created_at: number;
+  updated_at: number;
+  position?: number;
+}
+
+function waitlistPosition(db: ReturnType<typeof database>, entry: { product_id: string; created_at: number }): number {
+  const ahead = db.query<{ cnt: number }, [string, number]>(
+    `SELECT COUNT(*) AS cnt FROM plan_waitlist
+     WHERE product_id = ? AND status IN ('waiting', 'notified') AND created_at < ?`,
+  ).get(entry.product_id, entry.created_at)?.cnt ?? 0;
+  return ahead + 1;
+}
+
+export function joinWaitlist(accountId: number, productId: string): WaitlistEntry {
+  const db = database();
+  ensurePublishSchema(db);
+  const account = db.query<{ id: number }, [number]>('SELECT id FROM accounts WHERE id = ?').get(accountId);
+  if (!account) throw new PublishError('forbidden', 'Cần đăng nhập để vào danh sách chờ.');
+  const product = db.query<CandidateRow, [string]>(
+    `SELECT * FROM catalog_products WHERE id = ? AND panel_type = 'game'
+     AND enabled = 1 AND is_template = 0 AND monthly_price > 0`,
+  ).get(productId);
+  if (!product) {
+    throw new PublishError('not-found', 'Gói này chưa mở bán tháng nên chưa nhận danh sách chờ.');
+  }
+  let prov: Record<string, unknown> = {};
+  try { prov = JSON.parse(product.provision_config ?? '{}') ?? {}; } catch { prov = {}; }
+  if (prov.billingType === 'pay_by_play') {
+    throw new PublishError('not-monthly', 'Gói pay-by-play không có quota tháng — bạn đặt được ngay.');
+  }
+  const ramGb = parseRamGb(product.ram);
+  if (ramGb === null) throw new PublishError('invalid-plan', 'Gói chưa có thông số RAM hợp lệ.');
+  const existing = db.query<WaitlistEntry, [number, string]>(
+    `SELECT * FROM plan_waitlist WHERE account_id = ? AND product_id = ?
+     AND status IN ('waiting', 'notified')`,
+  ).get(accountId, productId);
+  if (existing) return { ...existing, position: waitlistPosition(db, existing) };
+  if (monthlySlotFits(ramGb, accountId)) {
+    throw new PublishError('slot-available', 'Quota tháng vẫn còn slot cho gói này — bạn đặt mua ngay được, không cần chờ.');
+  }
+  const now = Date.now();
+  const id = randomUUID();
+  db.query(
+    `INSERT INTO plan_waitlist
+       (id, account_id, product_id, product_name, ram_gb, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)`,
+  ).run(id, accountId, productId, product.name, ramGb, now, now);
+  const entry = db.query<WaitlistEntry, [string]>('SELECT * FROM plan_waitlist WHERE id = ?').get(id)!;
+  return { ...entry, position: waitlistPosition(db, entry) };
+}
+
+export function leaveWaitlist(accountId: number, productId: string): boolean {
+  const db = database();
+  ensurePublishSchema(db);
+  return db.query(
+    `UPDATE plan_waitlist SET status = 'cancelled', updated_at = ?
+     WHERE account_id = ? AND product_id = ? AND status IN ('waiting', 'notified')`,
+  ).run(Date.now(), accountId, productId).changes > 0;
+}
+
+export function myWaitlist(accountId: number): WaitlistEntry[] {
+  const db = database();
+  ensurePublishSchema(db);
+  return db.query<WaitlistEntry, [number]>(
+    `SELECT * FROM plan_waitlist WHERE account_id = ?
+     AND status IN ('waiting', 'notified') ORDER BY created_at`,
+  ).all(accountId).map((e) => ({ ...e, position: waitlistPosition(db, e) }));
+}
+
+export function listWaitlistQueue(limit = 200): WaitlistEntry[] {
+  const db = database();
+  ensurePublishSchema(db);
+  const safe = Math.max(1, Math.min(500, Math.trunc(limit) || 200));
+  return db.query<WaitlistEntry, [number]>(
+    `SELECT w.*, a.email FROM plan_waitlist w
+     JOIN accounts a ON a.id = w.account_id
+     WHERE w.status IN ('waiting', 'notified')
+     ORDER BY w.created_at LIMIT ?`,
+  ).all(safe).map((e) => ({ ...e, position: waitlistPosition(db, e) }));
+}
+
+/** Khách đã đặt được gói sau khi được báo: đóng entry waitlist (trong tx đơn). */
+export function fulfillWaitlistForOrder(accountId: number, productId: string) {
+  const db = database();
+  ensurePublishSchema(db);
+  db.query(
+    `UPDATE plan_waitlist SET status = 'fulfilled', updated_at = ?
+     WHERE account_id = ? AND product_id = ? AND status IN ('waiting', 'notified')`,
+  ).run(Date.now(), accountId, productId);
+}
+
+export type WaitlistNotifier = (entry: WaitlistEntry) => Promise<boolean>;
+
+/**
+ * Hook khi có slot trống (service chấm dứt/hết hạn, nâng quota, admin bấm
+ * kiểm tra): hết hạn giữ chỗ cũ, rồi báo theo thứ tự vào hàng cho những
+ * gói vừa quota còn lại. Gói lớn chưa vừa thì bỏ qua lượt này (không chặn
+ * gói nhỏ phía sau) nhưng vẫn giữ vị trí. Email thật khi SMTP sẵn sàng;
+ * mode mock/off hoặc SMTP chưa cấu hình thì ghi nhận mock để admin thấy.
+ */
+export async function notifyWaitlistIfSlotFree(options: {
+  productId?: string;
+  notifier?: WaitlistNotifier;
+  now?: number;
+} = {}): Promise<WaitlistEntry[]> {
+  const db = database();
+  ensurePublishSchema(db);
+  const now = options.now ?? Date.now();
+  const config = getPublishConfig();
+  db.query(
+    `UPDATE plan_waitlist SET status = 'expired', updated_at = ?
+     WHERE status = 'notified' AND hold_until IS NOT NULL AND hold_until <= ?`,
+  ).run(now, now);
+  if (config.waitlistNotifyMode === 'off' && !options.notifier) return [];
+
+  const queue = options.productId
+    ? db.query<WaitlistEntry, [string]>(
+        `SELECT w.*, a.email FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
+         WHERE w.status = 'waiting' AND w.product_id = ? ORDER BY w.created_at`,
+      ).all(options.productId)
+    : db.query<WaitlistEntry, []>(
+        `SELECT w.*, a.email FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
+         WHERE w.status = 'waiting' ORDER BY w.created_at`,
+      ).all();
+
+  const notified: WaitlistEntry[] = [];
+  for (const entry of queue) {
+    const state = quotaState(now);
+    if (state.usedRamGb + entry.ram_gb > state.quotaRamGb + 1e-9) continue;
+    // Gói đã gỡ xuất bản thì không báo mua nữa.
+    const product = db.query<{ enabled: number }, [string]>(
+      'SELECT enabled FROM catalog_products WHERE id = ?',
+    ).get(entry.product_id);
+    if (!product || product.enabled !== 1) continue;
+    const holdUntil = now + config.waitlistHoldHours * 3_600_000;
+    let channel = 'mock';
+    if (options.notifier) {
+      channel = (await options.notifier(entry)) ? 'email' : 'mock';
+    } else if (config.waitlistNotifyMode === 'auto') {
+      const sent = await emailCustomer(
+        entry.account_id,
+        `Đã có slot gói tháng ${entry.product_name}`,
+        `Quota gói tháng đã có chỗ trống cho ${entry.product_name} (${entry.ram_gb}GB). ` +
+        `Micahost giữ slot cho bạn ${config.waitlistHoldHours} giờ — đặt mua trong thời gian này để chắc chắn có máy. ` +
+        'Nếu chưa cần, bạn vẫn chơi theo buổi hoặc pay-by-play như thường.',
+        `/order/?type=game&plan=${encodeURIComponent(entry.product_id)}`,
+      ).catch(() => false);
+      channel = sent ? 'email' : 'mock';
+    }
+    db.query(
+      `UPDATE plan_waitlist
+       SET status = 'notified', notify_channel = ?, notified_at = ?, hold_until = ?, updated_at = ?
+       WHERE id = ? AND status = 'waiting'`,
+    ).run(channel, now, holdUntil, now, entry.id);
+    recordAdminAudit(null, 'Báo slot waitlist', 'waitlist', entry.product_id,
+      `${entry.email ?? entry.account_id} · ${entry.product_name} (${entry.ram_gb}GB) · kênh ${channel} · giữ slot ${config.waitlistHoldHours}h`);
+    notified.push({
+      ...entry, status: 'notified', notify_channel: channel,
+      notified_at: now, hold_until: holdUntil, updated_at: now,
+    });
+  }
+  return notified;
+}

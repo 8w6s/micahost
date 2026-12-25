@@ -15,6 +15,7 @@ import { getMessages, resolveLang } from '../../lib/i18n';
 import { isInfraEnabled } from '../../lib/features';
 import { MockOvhClient, createOvhClient, createProvisioning, getProvisioning, retryProvisioning, runProvisioning, saveOvhPricingConfig, type OvhRegion } from '../../../server/ovh';
 import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
+import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listPublishCandidates, listWaitlistQueue, notifyWaitlistIfSlotFree, quotaState, savePublishConfig } from '../../../server/publish';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -35,6 +36,7 @@ const section = (() => {
   const [first, ...rest] = value.split('/');
   const names = new Map([
     ['products', 'goi-dich-vu'],
+    ['publish', 'xuat-ban'],
     ['action-required', 'can-xu-ly'],
     ['abuse', 'vi-pham'],
     ['staff', 'nhan-su'],
@@ -60,6 +62,7 @@ const section = (() => {
 })();
 const sectionPermissionMap: Record<string, number> = {
   'goi-dich-vu': 0,
+  'xuat-ban': 0,
   'nguon-gia': 0,
   'don-hang': 1,
   'hoa-don': 1,
@@ -367,7 +370,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
 }
 const detailMatch = /^ho-tro\/(\d+)$/.exec(section);
 const invoiceDetailMatch = /^hoa-don\/([^/]+)$/.exec(section);
-if (!['', 'can-xu-ly', 'vi-pham', 'nhan-su', 'ten-mien-khach', 'goi-dich-vu', 'nguon-gia', 'ma-giam-gia', 'don-hang', 'hoa-don', 'dich-vu', 'bao-cao', 'tu-dong-hoa', 'nhat-ky', 'khach-hang', 'ho-tro', 'cai-dat', 'cap-nhat', 'env', 'tai-khoan', 'ha-tang', 'nguon-ovh'].includes(section) && !detailMatch && !invoiceDetailMatch && !/^goi-dich-vu\/[a-z0-9-]+$/i.test(section)) return new Response(rm.pageNotFound, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+if (!['', 'can-xu-ly', 'vi-pham', 'nhan-su', 'ten-mien-khach', 'goi-dich-vu', 'xuat-ban', 'nguon-gia', 'ma-giam-gia', 'don-hang', 'hoa-don', 'dich-vu', 'bao-cao', 'tu-dong-hoa', 'nhat-ky', 'khach-hang', 'ho-tro', 'cai-dat', 'cap-nhat', 'env', 'tai-khoan', 'ha-tang', 'nguon-ovh'].includes(section) && !detailMatch && !invoiceDetailMatch && !/^goi-dich-vu\/[a-z0-9-]+$/i.test(section)) return new Response(rm.pageNotFound, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 const productDetailMatch = /^goi-dich-vu\/([a-z0-9-]+)$/i.exec(section);
 
 let ovhConnectionTest: OvhConnectionResult | null = null;
@@ -535,6 +538,67 @@ if (detailId && Astro.request.method === 'POST') {
     return Astro.redirect(`/admin/support/${detailId}/?updated=1`, 303);
   } catch {
     return Astro.redirect(`/admin/support/${detailId}/?error=1`, 303);
+  }
+}
+
+if (Astro.request.method === 'POST' && section === 'xuat-ban') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  try {
+    if (intent === 'save-quota') {
+      savePublishConfig(account.id, {
+        nodeRamGb: Number(form.get('node_ram_gb')),
+        hostReserveRamGb: Number(form.get('host_reserve_gb')),
+        quotaPercent: Number(form.get('quota_percent')),
+        waitlistHoldHours: Number(form.get('waitlist_hold_hours')),
+        waitlistNotifyMode: String(form.get('waitlist_notify_mode') ?? 'auto') as 'auto' | 'mock' | 'off',
+      });
+      const notified = await notifyWaitlistIfSlotFree();
+      return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
+        `Đã lưu cấu hình quota node.${notified.length ? ` Đã báo slot cho ${notified.length} khách waitlist.` : ''}`)}`, 303);
+    }
+    if (intent === 'notify-waitlist') {
+      const notified = await notifyWaitlistIfSlotFree();
+      return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
+        notified.length
+          ? `Đã báo slot cho ${notified.length} khách: ${notified.map((e) => e.email ?? e.product_name).join(', ')}.`
+          : 'Chưa có slot trống vừa quota, hoặc chưa có khách chờ gói đang mở bán.')}`, 303);
+    }
+    const ids = form.getAll('ids').map(String).filter(Boolean);
+    const items = ids.map((id) => {
+      const rawPrice = String(form.get(`price::${id}`) ?? '').trim();
+      return { id, priceVnd: rawPrice === '' ? null : Number(rawPrice) };
+    });
+    const confirm = form.get('confirm') === '1';
+    if (intent === 'bulk-prices') {
+      const result = bulkUpdatePrices(account.id, items);
+      return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
+        result.priceUpdated.length ? `Đã lưu giá cho ${result.priceUpdated.length} gói.` : 'Giá không thay đổi.')}`, 303);
+    }
+    if (intent === 'bulk-unpublish') {
+      const result = bulkUnpublish(account.id, ids, { confirm });
+      return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
+        `Đã gỡ xuất bản ${result.unpublished.length} gói. Khách đã mua không bị ảnh hưởng.`)}`, 303);
+    }
+    if (intent === 'bulk-publish') {
+      const chosenLocations = form.getAll('location').map(String)
+        .filter((loc) => listLocations().includes(loc));
+      const result = bulkPublish(account.id, items, {
+        locations: chosenLocations,
+        confirm,
+        overrideReason: String(form.get('override_reason') ?? ''),
+      });
+      return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
+        `Đã xuất bản ${result.published.length} gói${result.overrideUsed ? ' (có override quota, đã ghi nhật ký)' : ''}. ` +
+        `Quota tháng còn ${result.quota.remainingRamGb}GB.`)}`, 303);
+    }
+    return Astro.redirect('/admin/publish/', 303);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Thao tác xuất bản thất bại.';
+    const details = error instanceof PublishError ? error.details : [];
+    const params = new URLSearchParams({ publish_error: message });
+    if (details.length) params.set('publish_details', details.join('\n'));
+    return Astro.redirect(`/admin/publish/?${params}`, 303);
   }
 }
 if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(productDetailMatch))) {
@@ -1605,6 +1669,15 @@ const customerRole = Astro.url.searchParams.get('role') ?? 'all';
 const customerQuery = Astro.url.searchParams.get('q') ?? '';
 const customerError = Astro.url.searchParams.get('customer_error') ?? '';
 const coupons = section === 'ma-giam-gia' ? listAdminCoupons() : [];
+const publishData = section === 'xuat-ban' ? {
+  candidates: listPublishCandidates(),
+  quota: quotaState(),
+  waitlist: listWaitlistQueue(),
+  locations: listLocations(),
+  flash: Astro.url.searchParams.get('publish_flash') ?? '',
+  error: Astro.url.searchParams.get('publish_error') ?? '',
+  errorDetails: (Astro.url.searchParams.get('publish_details') ?? '').split('\n').filter(Boolean),
+} : null;
 const couponError = Astro.url.searchParams.get('coupon_error') ?? '';
 const auditQuery = Astro.url.searchParams.get('q') ?? '';
 const auditLogs = section === 'nhat-ky' ? listAdminAuditLogs(150, auditQuery) : [];
@@ -1727,4 +1800,4 @@ const updateFlash = updateInlineFlash || (Astro.url.searchParams.get('update_fla
 const updateError = updateInlineError || (Astro.url.searchParams.get('update_error') ?? '');
 const emailErr = Astro.url.searchParams.get('email_err') ?? '';
 ---
-<Workspace area="admin" section={section} account={account} adminTickets={tickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticket={ticket} replies={replies} replyError={ticketError} replySent={Astro.url.searchParams.has('updated')} commerce={commerce} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} accountSessions={accountSessions} loginHistory={loginHistory} actionError={Astro.url.searchParams.has('error')} emailStatus={Astro.url.searchParams.get('email') ?? ''} smtpSettings={smtpSettings} smtpSaved={smtpSaved} smtpVerify={smtpVerify} smtpLatency={smtpLatency} smtpErr={smtpErr} emailTo={emailTo} emailErr={emailErr} connectionConfigured={connectionConfigured} connectionTest={connectionTest} proxmoxPanelSettings={proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={infraCluster} infraProvisioned={infraProvisioned} infraError={infraError} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} adminAccounts={adminAccounts} customerRole={customerRole} customerQuery={customerQuery} customerError={customerError} coupons={coupons} couponError={couponError} auditLogs={auditLogs} auditQuery={auditQuery} analyticsSeries={analyticsSeries} ovhSettings={ovhSettings} ovhCatalog={ovhCatalog} ovhConnectionTest={ovhConnectionTest} ovhSyncReport={ovhSyncReport} ovhActionMessage={ovhActionMessage} ovhActionError={ovhActionError} financialReport={financialReport} analytics30={analytics30} automationSettings={automationSettings} adminSchedules={adminSchedules} systemHealth={systemHealth} automationMessage={automationMessage} automationError={automationError} abuseReports={abuseReports} abuseStatus={abuseStatus} queueFlash={queueFlash} queueError={queueError} staffRoles={staffRoles} staffMembers={staffMembers} serviceDomains={serviceDomains} systemUpdates={systemUpdates} modularUiConfig={modularUiConfig} updateFlash={updateFlash} updateError={updateError} updateBuildOutput={updateBuildOutput} envEntries={envEntries} envError={envError} />
+<Workspace area="admin" section={section} account={account} adminTickets={tickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticket={ticket} replies={replies} replyError={ticketError} replySent={Astro.url.searchParams.has('updated')} commerce={commerce} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} accountSessions={accountSessions} loginHistory={loginHistory} actionError={Astro.url.searchParams.has('error')} emailStatus={Astro.url.searchParams.get('email') ?? ''} smtpSettings={smtpSettings} smtpSaved={smtpSaved} smtpVerify={smtpVerify} smtpLatency={smtpLatency} smtpErr={smtpErr} emailTo={emailTo} emailErr={emailErr} connectionConfigured={connectionConfigured} connectionTest={connectionTest} proxmoxPanelSettings={proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={infraCluster} infraProvisioned={infraProvisioned} infraError={infraError} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} adminAccounts={adminAccounts} customerRole={customerRole} customerQuery={customerQuery} customerError={customerError} coupons={coupons} couponError={couponError} auditLogs={auditLogs} auditQuery={auditQuery} analyticsSeries={analyticsSeries} ovhSettings={ovhSettings} ovhCatalog={ovhCatalog} ovhConnectionTest={ovhConnectionTest} ovhSyncReport={ovhSyncReport} ovhActionMessage={ovhActionMessage} ovhActionError={ovhActionError} financialReport={financialReport} analytics30={analytics30} automationSettings={automationSettings} adminSchedules={adminSchedules} systemHealth={systemHealth} automationMessage={automationMessage} automationError={automationError} abuseReports={abuseReports} abuseStatus={abuseStatus} queueFlash={queueFlash} queueError={queueError} staffRoles={staffRoles} staffMembers={staffMembers} serviceDomains={serviceDomains} systemUpdates={systemUpdates} modularUiConfig={modularUiConfig} updateFlash={updateFlash} updateError={updateError} updateBuildOutput={updateBuildOutput} envEntries={envEntries} envError={envError} publishData={publishData} />

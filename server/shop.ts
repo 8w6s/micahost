@@ -963,6 +963,8 @@ export function calculateTermCharge(monthlyPrice: number, months: number) {
 }
 
 import { recordAdminAudit } from "./shop/coupons-audit";
+import { notifyWaitlistIfSlotFree } from './publish';
+export * from './publish';
 export * from './shop/coupons-audit';
 
 
@@ -2605,6 +2607,10 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
     scheduleCorePowerSync(serviceId, 'suspend');
   } else if (changed && status === 'active' && beforeMeta?.status === 'suspended') {
     scheduleCorePowerSync(serviceId, 'restore');
+  }
+  // Slot tháng vừa trống: báo waitlist (email/mock theo cấu hình quota).
+  if (changed && status === 'terminated') {
+    void notifyWaitlistIfSlotFree().catch(() => {});
   }
   return changed;
 }

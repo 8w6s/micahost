@@ -221,6 +221,10 @@ if (section === 'mua-server' && Astro.request.method === 'POST') {
     return Astro.redirect(`/customer/invoices/${order.invoiceId}/`, 303);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
+    if (message === 'monthly quota full') {
+      // Hết quota tháng: đưa khách sang trang gói để vào danh sách chờ.
+      return Astro.redirect(`/order/?type=game&plan=${encodeURIComponent(productId)}`, 303);
+    }
     const reason = message === 'checkout unavailable'
       ? 'payment-unavailable'
       : message === 'game provisioning unavailable'

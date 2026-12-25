@@ -6,6 +6,8 @@ import LangToggle from '../../components/LangToggle.astro';
 import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, VPS_OS_OPTIONS, WEB_RUNTIME_OPTIONS, type CatalogProduct } from '../../../server/shop';
 import { getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
 import { isVpsEnabled } from '../../lib/features';
+import { PublishError, joinWaitlist, leaveWaitlist, monthlySlotFits, myWaitlist, quotaState } from '../../../server/publish';
+import { parseRamGb } from '../../../server/pricing';
 
 export const prerender = false;
 
@@ -83,6 +85,41 @@ const buildNextHref = (type: string, planId: string, term: string, loc: string, 
 const initialContinueHref = currentPlan
   ? buildNextHref(planType, currentPlan.id, cycle, activeLocation, activeOs, requestedCoupon)
   : (account ? '/customer/order/' : '/login/');
+
+// Quota gói tháng game: hết slot thì mời vào danh sách chờ thay vì đặt mua.
+const quota = planType === 'game' ? quotaState() : null;
+const currentRamGb = currentPlan ? parseRamGb(currentPlan.ram) : null;
+const quotaFullForPlan = Boolean(
+  quota && currentPlan && currentRamGb !== null
+  && currentPlan.provision_config?.billingType !== 'pay_by_play'
+  && !monthlySlotFits(currentRamGb, account?.id),
+);
+const myWaitlistEntry = account && currentPlan
+  ? myWaitlist(account.id).find((e) => e.product_id === currentPlan.id) ?? null
+  : null;
+const waitlistFlash = Astro.url.searchParams.get('waitlist') ?? '';
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  const productId = String(form.get('product_id') ?? '');
+  const back = `/order/?type=game&plan=${encodeURIComponent(productId)}`;
+  if (!account) return Astro.redirect(`/login/?next=${encodeURIComponent(back)}`, 303);
+  try {
+    if (intent === 'waitlist-join') {
+      const entry = joinWaitlist(account.id, productId);
+      return Astro.redirect(`${back}&waitlist=${encodeURIComponent(`joined:${entry.position ?? 1}`)}`, 303);
+    }
+    if (intent === 'waitlist-leave') {
+      leaveWaitlist(account.id, productId);
+      return Astro.redirect(`${back}&waitlist=left`, 303);
+    }
+  } catch (error) {
+    const message = error instanceof PublishError ? error.message : 'Không vào được danh sách chờ, thử lại sau.';
+    return Astro.redirect(`${back}&waitlist=${encodeURIComponent(`error:${message}`)}`, 303);
+  }
+  return Astro.redirect(back, 303);
+}
 ---
 <!doctype html>
 <html lang={lang}>
@@ -115,6 +152,54 @@ const initialContinueHref = currentPlan
         <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> Game Server ({gamePlans.length})</a>
         <a class:list={['public-kind-tab', { active: planType === 'code' }]} href={`?type=code&term=${cycle}`}><Icon name="mica-code" /> Code / Bot ({codePlans.length})</a>
       </nav>
+
+      {planType === 'game' && currentPlan && (quotaFullForPlan || myWaitlistEntry || waitlistFlash) && (
+        <section class="waitlist-banner" aria-live="polite">
+          <Icon name="mica-clock" />
+          <div>
+            {waitlistFlash.startsWith('joined:') && (
+              <p><strong>Đã vào danh sách chờ</strong> gói {currentPlan.name} — vị trí #{waitlistFlash.slice(7)}. Có slot trống, Micahost sẽ báo và giữ slot cho bạn.</p>
+            )}
+            {waitlistFlash === 'left' && <p><strong>Đã rời danh sách chờ</strong> gói {currentPlan.name}.</p>}
+            {waitlistFlash.startsWith('error:') && <p><strong>{waitlistFlash.slice(6)}</strong></p>}
+            {!waitlistFlash && myWaitlistEntry && (
+              <p>
+                <strong>{myWaitlistEntry.status === 'notified' ? 'Đã có slot cho bạn!' : 'Bạn đang trong danh sách chờ'}</strong>
+                {' '}gói {currentPlan.name} — vị trí #{myWaitlistEntry.position ?? '–'}.
+                {myWaitlistEntry.status === 'notified'
+                  ? ' Đặt mua ngay trong thời gian giữ slot để chắc chắn có máy.'
+                  : ' Có slot trống, Micahost sẽ báo và giữ slot cho bạn.'}
+              </p>
+            )}
+            {!waitlistFlash && !myWaitlistEntry && quotaFullForPlan && (
+              <p>
+                <strong>Quota gói tháng đang đầy</strong> ({quota?.usedRamGb}/{quota?.quotaRamGb}GB RAM tháng của node).
+                Vào danh sách chờ để được báo khi có slot — hoặc chơi ngay theo <a href="/sessions/">buổi chia tiền</a> / pay-by-play, không cần chờ.
+              </p>
+            )}
+          </div>
+          {quotaFullForPlan && !myWaitlistEntry && (
+            account ? (
+              <form method="post" action="/order/">
+                <input type="hidden" name="intent" value="waitlist-join" />
+                <input type="hidden" name="product_id" value={currentPlan.id} />
+                <button class="waitlist-btn" type="submit"><Icon name="mica-bell" /> Vào danh sách chờ</button>
+              </form>
+            ) : (
+              <a class="waitlist-btn" href={`/login/?next=${encodeURIComponent(`/order/?type=game&plan=${currentPlan.id}`)}`}>
+                <Icon name="mica-bell" /> Đăng nhập để vào danh sách chờ
+              </a>
+            )
+          )}
+          {myWaitlistEntry && myWaitlistEntry.status === 'waiting' && (
+            <form method="post" action="/order/">
+              <input type="hidden" name="intent" value="waitlist-leave" />
+              <input type="hidden" name="product_id" value={currentPlan.id} />
+              <button class="waitlist-btn ghost" type="submit">Rời danh sách chờ</button>
+            </form>
+          )}
+        </section>
+      )}
 
       {plansForType.length && currentPlan ? (
         <div class="public-order-grid" data-public-order data-is-signed-in={account ? '1' : '0'} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon}>

@@ -1,0 +1,407 @@
+---
+import Icon from './Icon.astro';
+import type { PublishCandidate, QuotaState, WaitlistEntry } from '../../server/publish';
+
+interface Props {
+  candidates: PublishCandidate[];
+  quota: QuotaState;
+  waitlist: WaitlistEntry[];
+  locations: string[];
+  flash?: string;
+  error?: string;
+  errorDetails?: string[];
+}
+const { candidates, quota, waitlist, locations, flash = '', error = '', errorDetails = [] } = Astro.props;
+const fmt = (v: number) => new Intl.NumberFormat('vi-VN').format(v);
+const fmtGb = (v: number) => `${v.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}GB`;
+const fmtDate = (ts: number) => new Date(ts).toLocaleString('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+});
+const gameCandidates = candidates.filter((c) => c.line === 'game');
+const codeCandidates = candidates.filter((c) => c.line === 'code');
+const draftCount = candidates.filter((c) => !c.enabled && !c.blockReason).length;
+const publishedCount = candidates.filter((c) => c.enabled).length;
+const blockedCount = candidates.filter((c) => c.blockReason).length;
+const groupLabel = (c: PublishCandidate) => c.name.split('—')[0].split('·')[0].trim();
+const groups = [...new Map(candidates.map((c) => [`${c.line}:${c.group}`, c])).values()]
+  .map((first) => ({
+    key: `${first.line}:${first.group}`,
+    line: first.line,
+    label: groupLabel(first),
+    items: candidates.filter((c) => c.line === first.line && c.group === first.group),
+  }));
+const soldPct = quota.quotaRamGb > 0 ? Math.min(100, (quota.soldRamGb / quota.quotaRamGb) * 100) : 100;
+const reservedPct = quota.quotaRamGb > 0
+  ? Math.min(100 - soldPct, (quota.reservedRamGb / quota.quotaRamGb) * 100) : 0;
+---
+<div class="pub-stack">
+  {flash && <p class="client-alert success" role="status"><Icon name="mica-check" /> {flash}</p>}
+  {error && (
+    <div class="client-alert error" role="alert">
+      <p><Icon name="mica-warning" /> {error}</p>
+      {errorDetails.length > 0 && <ul>{errorDetails.map((d) => <li>{d}</li>)}</ul>}
+    </div>
+  )}
+
+  <section class="ws-card pub-quota" aria-labelledby="pub-quota-title">
+    <div class="ws-card-head">
+      <div>
+        <h2 id="pub-quota-title"><Icon name="mica-gauge" /> Quota gói tháng trên node</h2>
+        <p>
+          Gói tháng 24/7 là dòng phụ premium: chỉ chiếm tối đa {quota.config.quotaPercent}% RAM bán được,
+          phần còn lại dành cho buổi chơi + pay-by-play. Hết quota thì khách vào danh sách chờ.
+          Code/bot là filler ngoài quota ({fmtGb(quota.codeRamGb)} đang chạy).
+        </p>
+      </div>
+      <span class:list={['pub-badge', quota.full ? 'danger' : quota.usedPercentOfQuota >= 80 ? 'warn' : 'ok']}>
+        {quota.full ? 'Quota đã đầy' : `Còn ${fmtGb(quota.remainingRamGb)}`}
+      </span>
+    </div>
+
+    <div class="pub-meter" role="img" aria-label={`Đã dùng ${fmtGb(quota.usedRamGb)} trên quota ${fmtGb(quota.quotaRamGb)}`}>
+      <span class="pub-meter-sold" style={`width:${soldPct}%`}></span>
+      <span class="pub-meter-reserved" style={`width:${reservedPct}%`}></span>
+    </div>
+    <div class="pub-stats">
+      <div><small>Node / bán được</small><strong>{fmtGb(quota.config.nodeRamGb)} / {fmtGb(quota.sellableRamGb)}</strong><span>trừ {fmtGb(quota.config.hostReserveRamGb)} dự phòng host</span></div>
+      <div><small>Quota tháng ({quota.config.quotaPercent}%)</small><strong>{fmtGb(quota.quotaRamGb)}</strong><span>{quota.usedPercentOfQuota.toLocaleString('vi-VN')}% quota đã dùng</span></div>
+      <div><small>Đã bán</small><strong>{fmtGb(quota.soldRamGb)}</strong><span>{quota.soldServiceCount} service tháng game</span></div>
+      <div><small>Giữ chỗ waitlist</small><strong>{fmtGb(quota.reservedRamGb)}</strong><span>{quota.waitlistNotified} khách đã báo · {quota.waitlistWaiting} đang chờ</span></div>
+      <div><small>Còn lại</small><strong>{fmtGb(quota.remainingRamGb)}</strong><span>gói lớn hơn mức này cần override</span></div>
+    </div>
+
+    <form class="pub-config" action="/admin/publish/" method="post">
+      <input type="hidden" name="intent" value="save-quota" />
+      <label>Tổng RAM node (GB)<input name="node_ram_gb" type="number" min="4" max="8192" step="1" value={quota.config.nodeRamGb} required /></label>
+      <label>Dự phòng host (GB)<input name="host_reserve_gb" type="number" min="0" max="512" step="0.5" value={quota.config.hostReserveRamGb} required /></label>
+      <label>Quota tháng (%)<input name="quota_percent" type="number" min="1" max="100" step="1" value={quota.config.quotaPercent} required /></label>
+      <label>Giữ slot waitlist (giờ)<input name="waitlist_hold_hours" type="number" min="1" max="720" step="1" value={quota.config.waitlistHoldHours} required /></label>
+      <label>Báo tin waitlist
+        <select name="waitlist_notify_mode">
+          <option value="auto" selected={quota.config.waitlistNotifyMode === 'auto'}>Email thật, chưa có SMTP thì mock</option>
+          <option value="mock" selected={quota.config.waitlistNotifyMode === 'mock'}>Chỉ ghi mock (chưa gửi)</option>
+          <option value="off" selected={quota.config.waitlistNotifyMode === 'off'}>Tắt báo tự động</option>
+        </select>
+      </label>
+      <button class="ws-secondary" type="submit"><Icon name="mica-settings" /> Lưu quota</button>
+    </form>
+    <form action="/admin/publish/" method="post" class="pub-notify-form">
+      <input type="hidden" name="intent" value="notify-waitlist" />
+      <button class="ws-secondary" type="submit"><Icon name="mica-bell" /> Kiểm tra slot trống &amp; báo waitlist ngay</button>
+      <span>Slot cũng tự báo khi service tháng chấm dứt hoặc khi nâng quota.</span>
+    </form>
+  </section>
+
+  <section class="ws-card" aria-labelledby="pub-list-title">
+    <div class="ws-card-head">
+      <div>
+        <h2 id="pub-list-title"><Icon name="mica-rocket" /> Duyệt &amp; xuất bản gói nháp</h2>
+        <p>
+          {gameCandidates.length} gói game + {codeCandidates.length} gói code · {draftCount} nháp chờ duyệt ·
+          {publishedCount} đang mở bán · {blockedCount} bị chặn (preset vượt node).
+          Sửa giá ngay trên dòng, chọn nhiều gói rồi xuất bản một lần — lỗi một gói là không gói nào đổi (atomic), mọi thao tác ghi nhật ký.
+        </p>
+      </div>
+    </div>
+
+    <form id="pub-bulk-form" action="/admin/publish/" method="post">
+      <input type="hidden" name="intent" id="pub-intent" value="bulk-publish" />
+      <input type="hidden" name="confirm" id="pub-confirm" value="" />
+
+      <div class="pub-toolbar">
+        <label class="pub-filter">Lọc
+          <select id="pub-filter">
+            <option value="all">Tất cả dòng</option>
+            <option value="game">Game tháng</option>
+            <option value="code">Code / bot</option>
+            <option value="draft">Nháp chưa mở bán</option>
+            <option value="published">Đang mở bán</option>
+            <option value="blocked">Bị chặn quota/node</option>
+          </select>
+        </label>
+        <label class="pub-search">Tìm game/gói
+          <input id="pub-search" type="search" placeholder="Minecraft, Palworld, CS2…" />
+        </label>
+        <fieldset class="pub-locations">
+          <legend>Khu vực mở bán</legend>
+          {locations.map((loc, i) => (
+            <label><input type="checkbox" name="location" value={loc} checked={i === 0} /> {loc}</label>
+          ))}
+        </fieldset>
+      </div>
+
+      <div class="pub-actions">
+        <span id="pub-selected-count" role="status">Chưa chọn gói nào</span>
+        <label class="pub-override">Lý do override quota (khi vượt guardrail)
+          <input name="override_reason" maxlength="300" placeholder="Vd: node 64GB về tuần sau, khách đã đặt cọc…" />
+        </label>
+        <button class="ws-secondary" type="button" data-pub-action="bulk-prices"><Icon name="mica-edit" /> Lưu giá đã sửa</button>
+        <button class="ws-secondary pub-danger-btn" type="button" data-pub-action="bulk-unpublish"><Icon name="mica-eye-off" /> Gỡ xuất bản đã chọn</button>
+        <button class="ws-primary" type="button" data-pub-action="bulk-publish"><Icon name="mica-rocket" /> Xuất bản đã chọn</button>
+      </div>
+
+      {groups.map((group) => (
+        <div class="pub-group" data-pub-group data-line={group.line}>
+          <div class="pub-group-head">
+            <label>
+              <input type="checkbox" data-pub-group-check />
+              <strong>{group.line === 'game' ? 'Game' : 'Code'} · {group.label}</strong>
+            </label>
+            <span>
+              {group.items.filter((i) => i.enabled).length}/{group.items.length} đang mở bán
+              {group.items.some((i) => i.blockReason) && ` · ${group.items.filter((i) => i.blockReason).length} bị chặn`}
+            </span>
+          </div>
+          <div class="pub-rows">
+            {group.items.map((c) => (
+              <div
+                class:list={['pub-row', { blocked: Boolean(c.blockReason), published: c.enabled }]}
+                data-pub-row
+                data-line={c.line}
+                data-state={c.blockReason ? 'blocked' : c.enabled ? 'published' : 'draft'}
+                data-search={`${c.name} ${c.group}`.toLowerCase()}
+              >
+                <label class="pub-check">
+                  <input type="checkbox" name="ids" value={c.id} data-pub-check data-name={c.name} disabled={Boolean(c.blockReason) && !c.enabled} />
+                  <span class="sr-only">Chọn {c.name}</span>
+                </label>
+                <div class="pub-main">
+                  <strong>{c.name}</strong>
+                  <span class="pub-specs">
+                    <span><Icon name="mica-cpu" /> {c.cpu}</span>
+                    <span><Icon name="mica-ram" /> {c.ram}</span>
+                    <span><Icon name="mica-disk" /> {c.disk}</span>
+                    {c.locations.length > 0 && <span><Icon name="mica-location" /> {c.locations.join(', ')}</span>}
+                    {c.soldCount > 0 && <span><Icon name="mica-users" /> {c.soldCount} đã bán</span>}
+                    {c.waitlistCount > 0 && <span><Icon name="mica-clock" /> {c.waitlistCount} chờ</span>}
+                  </span>
+                  {c.blockReason && <p class="pub-block"><Icon name="mica-ban" /> {c.blockReason}</p>}
+                  {!c.blockReason && c.warning && <p class="pub-warn"><Icon name="mica-warning" /> {c.warning}</p>}
+                </div>
+                <div class="pub-price">
+                  <label>
+                    Giá tháng (₫)
+                    <input
+                      name={`price::${c.id}`}
+                      type="number" min="1000" max="100000000" step="1000"
+                      value={c.priceVnd ?? ''}
+                      placeholder={c.suggestedPriceVnd ? String(c.suggestedPriceVnd) : 'Không bán tháng'}
+                      disabled={Boolean(c.blockReason)}
+                      data-pub-price
+                    />
+                  </label>
+                  {c.suggestedPriceVnd !== null && c.suggestedPriceVnd !== c.priceVnd && (
+                    <small>Gợi ý {fmt(c.suggestedPriceVnd)} ₫</small>
+                  )}
+                </div>
+                <span class:list={['pub-badge', c.blockReason ? 'danger' : c.enabled ? 'ok' : 'draft']}>
+                  {c.blockReason ? 'Chặn xuất bản' : c.enabled ? 'Đang mở bán' : 'Nháp'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </form>
+  </section>
+
+  <section class="ws-card" aria-labelledby="pub-waitlist-title">
+    <div class="ws-card-head">
+      <div>
+        <h2 id="pub-waitlist-title"><Icon name="mica-clock" /> Danh sách chờ gói tháng</h2>
+        <p>Khách vào hàng khi quota đầy. Có slot trống, hệ thống báo theo thứ tự và giữ slot {quota.config.waitlistHoldHours} giờ (tính vào quota để người khác không chen).</p>
+      </div>
+      <span class="pub-badge draft">{waitlist.length} khách đang chờ/được báo</span>
+    </div>
+    {waitlist.length === 0 ? (
+      <p class="pub-empty"><Icon name="mica-check" /> Chưa có khách nào trong danh sách chờ.</p>
+    ) : (
+      <div class="pub-waitlist">
+        {waitlist.map((entry) => (
+          <div class="pub-wait-row">
+            <span class="pub-pos">#{entry.position ?? '–'}</span>
+            <div>
+              <strong>{entry.product_name}</strong>
+              <span>{entry.email} · {fmtGb(entry.ram_gb)} · vào hàng {fmtDate(entry.created_at)}</span>
+            </div>
+            <span class:list={['pub-badge', entry.status === 'notified' ? 'warn' : 'draft']}>
+              {entry.status === 'notified'
+                ? `Đã báo (${entry.notify_channel || 'mock'}) · giữ tới ${entry.hold_until ? fmtDate(entry.hold_until) : ''}`
+                : 'Đang chờ slot'}
+            </span>
+          </div>
+        ))}
+      </div>
+    )}
+  </section>
+
+  <dialog id="pub-confirm-dialog" class="pub-dialog" aria-labelledby="pub-confirm-title">
+    <h3 id="pub-confirm-title">Xác nhận thao tác hàng loạt</h3>
+    <p id="pub-confirm-text"></p>
+    <ul id="pub-confirm-list"></ul>
+    <div class="pub-dialog-actions">
+      <button class="ws-secondary" type="button" id="pub-confirm-cancel">Quay lại kiểm tra</button>
+      <button class="ws-primary" type="button" id="pub-confirm-ok">Xác nhận thực hiện</button>
+    </div>
+  </dialog>
+</div>
+
+<script>
+  const form = document.getElementById('pub-bulk-form') as HTMLFormElement | null;
+  if (form) {
+    const intentInput = document.getElementById('pub-intent') as HTMLInputElement;
+    const confirmInput = document.getElementById('pub-confirm') as HTMLInputElement;
+    const countEl = document.getElementById('pub-selected-count');
+    const checks = () => [...form.querySelectorAll<HTMLInputElement>('[data-pub-check]')];
+    const selected = () => checks().filter((c) => c.checked);
+    const updateCount = () => {
+      if (countEl) {
+        const n = selected().length;
+        countEl.textContent = n ? `Đã chọn ${n} gói` : 'Chưa chọn gói nào';
+      }
+    };
+    form.addEventListener('change', updateCount);
+
+    const filterEl = document.getElementById('pub-filter') as HTMLSelectElement | null;
+    const searchEl = document.getElementById('pub-search') as HTMLInputElement | null;
+    const applyFilter = () => {
+      const mode = filterEl?.value ?? 'all';
+      const q = (searchEl?.value ?? '').trim().toLowerCase();
+      form.querySelectorAll<HTMLElement>('[data-pub-row]').forEach((row) => {
+        const okMode = mode === 'all' || row.dataset.line === mode || row.dataset.state === mode;
+        const okSearch = !q || (row.dataset.search ?? '').includes(q);
+        row.hidden = !(okMode && okSearch);
+      });
+      form.querySelectorAll<HTMLElement>('[data-pub-group]').forEach((group) => {
+        group.hidden = ![...group.querySelectorAll<HTMLElement>('[data-pub-row]')].some((r) => !r.hidden);
+      });
+    };
+    filterEl?.addEventListener('change', applyFilter);
+    searchEl?.addEventListener('input', applyFilter);
+
+    form.querySelectorAll<HTMLInputElement>('[data-pub-group-check]').forEach((groupCheck) => {
+      groupCheck.addEventListener('change', () => {
+        const group = groupCheck.closest('[data-pub-group]');
+        group?.querySelectorAll<HTMLInputElement>('[data-pub-check]').forEach((check) => {
+          const row = check.closest('[data-pub-row]') as HTMLElement | null;
+          if (!check.disabled && row && !row.hidden) check.checked = groupCheck.checked;
+        });
+        updateCount();
+      });
+    });
+
+    const dialog = document.getElementById('pub-confirm-dialog') as HTMLDialogElement | null;
+    const dialogText = document.getElementById('pub-confirm-text');
+    const dialogList = document.getElementById('pub-confirm-list');
+    const labels: Record<string, string> = {
+      'bulk-publish': 'Xuất bản (mở bán tháng) các gói sau với giá đang hiển thị trên dòng:',
+      'bulk-unpublish': 'Gỡ xuất bản các gói sau (khách đã mua không bị ảnh hưởng):',
+      'bulk-prices': 'Lưu giá đã sửa cho các gói đã chọn:',
+    };
+    form.querySelectorAll<HTMLButtonElement>('[data-pub-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.dataset.pubAction ?? 'bulk-publish';
+        const chosen = selected();
+        if (!chosen.length) {
+          if (countEl) countEl.textContent = 'Hãy tick chọn ít nhất một gói trước đã.';
+          return;
+        }
+        intentInput.value = action;
+        if (dialogText) dialogText.textContent = labels[action] ?? '';
+        if (dialogList) {
+          dialogList.innerHTML = '';
+          chosen.slice(0, 12).forEach((check) => {
+            const li = document.createElement('li');
+            li.textContent = check.dataset.name ?? check.value;
+            dialogList.appendChild(li);
+          });
+          if (chosen.length > 12) {
+            const li = document.createElement('li');
+            li.textContent = `… và ${chosen.length - 12} gói nữa`;
+            dialogList.appendChild(li);
+          }
+        }
+        dialog?.showModal();
+      });
+    });
+    document.getElementById('pub-confirm-cancel')?.addEventListener('click', () => dialog?.close());
+    document.getElementById('pub-confirm-ok')?.addEventListener('click', () => {
+      confirmInput.value = '1';
+      dialog?.close();
+      form.requestSubmit();
+    });
+    updateCount();
+  }
+</script>
+
+<style>
+  .pub-stack { display: grid; gap: 1rem; }
+  .pub-stack .client-alert ul { margin: .4rem 0 0 1.2rem; }
+  .pub-badge { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
+  .pub-badge.ok { background: color-mix(in srgb, #16a34a 16%, transparent); color: #15803d; }
+  .pub-badge.warn { background: color-mix(in srgb, #d97706 18%, transparent); color: #b45309; }
+  .pub-badge.danger { background: color-mix(in srgb, #dc2626 14%, transparent); color: #b91c1c; }
+  .pub-badge.draft { background: color-mix(in srgb, currentColor 10%, transparent); }
+  .pub-meter { display: flex; height: 16px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); margin: .8rem 0; }
+  .pub-meter-sold { background: #7c3aed; }
+  .pub-meter-reserved { background: repeating-linear-gradient(45deg, #d97706 0 6px, #f59e0b 6px 12px); }
+  .pub-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7rem; }
+  .pub-stats > div { display: grid; gap: .15rem; padding: .7rem .8rem; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; }
+  .pub-stats small { opacity: .75; font-weight: 600; }
+  .pub-stats strong { font-size: 1.15rem; }
+  .pub-stats span { font-size: .8rem; opacity: .8; }
+  .pub-config { display: flex; flex-wrap: wrap; gap: .7rem; align-items: end; margin-top: 1rem; }
+  .pub-config label, .pub-filter, .pub-search, .pub-override, .pub-price label { display: grid; gap: .3rem; font-size: .82rem; font-weight: 600; }
+  .pub-config input, .pub-config select, .pub-filter select, .pub-search input, .pub-override input, .pub-price input {
+    padding: .5rem .6rem; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    background: transparent; color: inherit; font: inherit; min-width: 0;
+  }
+  .pub-notify-form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .8rem; font-size: .85rem; }
+  .pub-toolbar { display: flex; flex-wrap: wrap; gap: .8rem; align-items: end; margin-bottom: .8rem; }
+  .pub-locations { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: .45rem .7rem; display: flex; flex-wrap: wrap; gap: .6rem; }
+  .pub-locations legend { font-size: .78rem; font-weight: 700; padding: 0 .3rem; }
+  .pub-locations label { display: inline-flex; gap: .3rem; align-items: center; font-size: .85rem; }
+  .pub-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; padding: .8rem; border-radius: 14px; background: color-mix(in srgb, #7c3aed 7%, transparent); margin-bottom: 1rem; }
+  .pub-actions #pub-selected-count { font-weight: 800; padding-bottom: .55rem; }
+  .pub-override { flex: 1 1 260px; }
+  .pub-danger-btn { color: #b91c1c; }
+  .pub-group { margin-bottom: 1rem; }
+  .pub-group-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .45rem .2rem; }
+  .pub-group-head label { display: inline-flex; gap: .45rem; align-items: center; cursor: pointer; }
+  .pub-group-head span { font-size: .82rem; opacity: .8; }
+  .pub-rows { display: grid; gap: .45rem; }
+  .pub-row { display: grid; grid-template-columns: auto 1fr auto auto; gap: .8rem; align-items: center; padding: .65rem .8rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: 14px; }
+  .pub-row.published { border-color: color-mix(in srgb, #16a34a 45%, transparent); }
+  .pub-row.blocked { opacity: .82; border-style: dashed; }
+  .pub-check input { width: 20px; height: 20px; accent-color: #7c3aed; }
+  .pub-main { display: grid; gap: .25rem; min-width: 0; }
+  .pub-specs { display: flex; flex-wrap: wrap; gap: .7rem; font-size: .82rem; opacity: .88; }
+  .pub-specs span { display: inline-flex; gap: .25rem; align-items: center; }
+  .pub-block, .pub-warn { margin: 0; font-size: .82rem; display: flex; gap: .35rem; }
+  .pub-block { color: #b91c1c; font-weight: 600; }
+  .pub-warn { color: #b45309; }
+  .pub-price { display: grid; gap: .2rem; justify-items: end; }
+  .pub-price input { width: 140px; text-align: right; font-weight: 700; }
+  .pub-price small { opacity: .75; }
+  .pub-empty { display: flex; gap: .45rem; align-items: center; opacity: .85; }
+  .pub-waitlist { display: grid; gap: .45rem; }
+  .pub-wait-row { display: grid; grid-template-columns: auto 1fr auto; gap: .8rem; align-items: center; padding: .6rem .8rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: 14px; }
+  .pub-wait-row > div { display: grid; gap: .15rem; min-width: 0; }
+  .pub-wait-row span { font-size: .83rem; opacity: .88; }
+  .pub-pos { font-weight: 900; font-size: 1.05rem; color: #7c3aed; }
+  .pub-dialog { border: none; border-radius: 18px; padding: 1.4rem; max-width: min(520px, 92vw); }
+  .pub-dialog::backdrop { background: rgb(0 0 0 / .45); }
+  .pub-dialog ul { max-height: 240px; overflow: auto; margin: .6rem 0 1rem 1.1rem; }
+  .pub-dialog-actions { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: flex-end; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  @media (max-width: 760px) {
+    .pub-row { grid-template-columns: auto 1fr; }
+    .pub-price { grid-column: 2; justify-items: start; }
+    .pub-price input { width: 160px; }
+    .pub-row > .pub-badge { grid-column: 2; justify-self: start; }
+    .pub-wait-row { grid-template-columns: auto 1fr; }
+    .pub-wait-row > .pub-badge { grid-column: 2; justify-self: start; white-space: normal; }
+    .pub-actions > button { flex: 1 1 100%; }
+    .pub-config label { flex: 1 1 44%; }
+  }
+</style>
