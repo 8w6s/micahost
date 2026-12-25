@@ -3,6 +3,7 @@ import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
+import { startCodeAbuseScheduler } from './code-abuse';
 
 const apiHost = process.env.MICAHOST_API_HOST || '127.0.0.1';
 const apiPort = Number(process.env.MICAHOST_API_PORT ?? 3001);
@@ -118,6 +119,7 @@ rentalSweep();
 setInterval(rentalSweep, 60 * 1000);
 startProxmoxProvisionScheduler();
 startSleepScheduler();
+startCodeAbuseScheduler();
 /* Wake-on-join proxy: opt-in qua MICAHOST_WAKE_PROXY_PORT (chạy trên node). */
 startWakeProxyFromEnv();
 

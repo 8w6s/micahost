@@ -248,6 +248,38 @@ export function buildCodeContainerLimits(egg: MicaEgg, tier: CodeTier, appPort?:
   };
 }
 
+/** Shape Mica Agent accepts (agent/agent.ts ContainerLimits). Mapping here
+ *  keeps tier knowledge in one place; provisioning MUST pass this on the
+ *  agent path or the container falls back to game-server defaults
+ *  (root, added caps, writable rootfs) — bug-hunt H1. */
+export interface AgentContainerLimits {
+  user: string;
+  readonlyRootfs: true;
+  tmpfsMb: number;
+  pidsLimit: number;
+  capAdd: string[];
+  restartMaxRetry: number;
+  nofileSoft: number;
+  egressMbps: number;
+  egressQuotaGbPerMonth: number;
+  labels: Record<string, string>;
+}
+
+export function toAgentContainerLimits(limits: CodeContainerLimits, tier: CodeTier): AgentContainerLimits {
+  return {
+    user: limits.user,
+    readonlyRootfs: true,
+    tmpfsMb: tier.tmpfsMb,
+    pidsLimit: limits.pidsLimit,
+    capAdd: [],
+    restartMaxRetry: limits.restartPolicy.MaximumRetryCount,
+    nofileSoft: tier.nofileSoft,
+    egressMbps: limits.egress.rateMbps,
+    egressQuotaGbPerMonth: limits.egress.quotaGbPerMonth,
+    labels: { ...limits.labels },
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Egress quota + sustained-CPU (mining) evaluation hooks              */
 /* ------------------------------------------------------------------ */

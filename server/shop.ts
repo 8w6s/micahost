@@ -78,6 +78,8 @@ import {
   codeTier,
   eggAllowsInbound,
   seedCodeCatalogDrafts,
+  toAgentContainerLimits,
+  type AgentContainerLimits,
 } from './code-hosting';
 export * from './code-hosting';
 
@@ -3783,12 +3785,15 @@ export async function autoProvisionService(
        masked env store, and no published port for outbound-only eggs even if
        an admin left a port in the product config. */
     let codeHardening;
+    let codeAgentLimits: AgentContainerLimits | undefined;
     let exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
     if (row.panel_type === 'code') {
       const egg = codeEggById(cfg.codeEggId);
       if (!egg) throw new Error('Gói code/tool chưa gắn egg hợp lệ trong cấu hình cấp phát.');
-      const limits = buildCodeContainerLimits(egg, codeTier(cfg.codeTier), cfg.port);
+      const tier = codeTier(cfg.codeTier);
+      const limits = buildCodeContainerLimits(egg, tier, cfg.port);
       codeHardening = limits;
+      codeAgentLimits = toAgentContainerLimits(limits, tier);
       exposedPort = limits.publishPort ?? undefined;
       const storedEnv = codeEnvForProvision(row.id);
       for (const [key, value] of Object.entries(storedEnv)) {
@@ -3832,6 +3837,10 @@ export async function autoProvisionService(
         env: envRecord,
         resources: { cpu: Math.round(cores * 100), ramMb: memoryMb, diskMb },
         ports: exposedPort ? [{ containerPort: exposedPort }] : [],
+        // H1: without limits the agent uses game defaults (root + caps +
+        // writable rootfs). Code services must never provision that way;
+        // agent rejects invalid limits and provisioning fails closed.
+        ...(row.panel_type === 'code' ? { limits: codeAgentLimits } : {}),
       });
       created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort };
     } else {
