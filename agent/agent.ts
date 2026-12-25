@@ -12,10 +12,12 @@
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { connect as netConnect, type Socket } from 'node:net';
+import { createGunzip, createGzip } from 'node:zlib';
+import { Readable } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const AGENT_VERSION = 'mica-agent/0.2';
+export const AGENT_VERSION = 'mica-agent/0.3';
 export const MAX_LOG_BYTES = 256 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
 /** Panel file-upload cap (PUT .../files/content?upload=1). Editor writes
@@ -1542,6 +1544,609 @@ async function writeFile(server: ManagedServer, rel: string, req: Request, uploa
 }
 
 /* ------------------------------------------------------------------ */
+/* Backup archives (tar.gz of egg backup paths)                        */
+/*                                                                     */
+/* The panel owns scheduling/metadata/storage; the agent only turns    */
+/* the egg's backup paths into a tar.gz stream and extracts one back.  */
+/* Same fd-anchored, denylist-aware rules as the file API: symlinks    */
+/* are never followed or archived, .env* secret files are always       */
+/* skipped, and restore only accepts regular files/dirs whose paths    */
+/* stay inside the requested backup paths. Restore validates the whole */
+/* archive from a temp file BEFORE deleting the current paths, so a    */
+/* corrupt upload cannot wipe a server (the panel additionally takes   */
+/* a pre-restore backup and stops the container first).                */
+/* ------------------------------------------------------------------ */
+
+export const MAX_BACKUP_PATHS = 64;
+export const MAX_BACKUP_ENTRIES = 200_000;
+const DEFAULT_BACKUP_MAX_BYTES = 32 * 1024 * 1024 * 1024;
+
+export function backupMaxBytes(): number {
+  const raw = Number(process.env.MICA_AGENT_BACKUP_MAX_BYTES ?? 0);
+  return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_BACKUP_MAX_BYTES;
+}
+
+const SECRET_FILE_RE = /^\.env($|\.(?!example$|sample$|template$))/;
+
+/** Validate + canonicalize requested backup paths: relative, non-root,
+ *  deduped, nested duplicates dropped (parent covers child). */
+export function normalizeBackupPaths(raw: unknown): string[][] {
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_BACKUP_PATHS) {
+    throw new AgentError(400, `paths must be 1..${MAX_BACKUP_PATHS} relative paths`);
+  }
+  const seen = new Map<string, string[]>();
+  for (const entry of raw) {
+    if (typeof entry !== 'string' || entry.length > 512) {
+      throw new AgentError(400, 'backup path must be a short relative path');
+    }
+    const segments = canonicalSegments(entry);
+    if (!segments.length) throw new AgentError(400, 'backup path must not be the server root');
+    seen.set(segments.join('/'), segments);
+  }
+  const all = [...seen.values()].sort((a, b) => a.length - b.length);
+  return all.filter((segments, index) =>
+    !all.slice(0, index).some((parent) =>
+      parent.length < segments.length
+      && parent.every((segment, i) => segment === segments[i])));
+}
+
+interface ArchiveEntry {
+  segments: string[];
+  type: 'file' | 'dir';
+  size: number;
+  mode: number;
+  mtimeMs: number;
+}
+
+export interface BackupArchiveResult {
+  stream: ReadableStream<Uint8Array>;
+  included: string[];
+  skipped: string[];
+  entries: number;
+  totalBytes: number;
+}
+
+function collectArchiveEntries(
+  base: string,
+  pathSegments: string[][],
+  opts: FileOpOptions & { maxEntries?: number; maxBytes?: number },
+): { entries: ArchiveEntry[]; included: string[]; skipped: string[]; totalBytes: number } {
+  const maxEntries = opts.maxEntries ?? MAX_BACKUP_ENTRIES;
+  const maxBytes = opts.maxBytes ?? backupMaxBytes();
+  const entries: ArchiveEntry[] = [];
+  const included: string[] = [];
+  const skipped: string[] = [];
+  let totalBytes = 0;
+
+  const push = (entry: ArchiveEntry) => {
+    entries.push(entry);
+    totalBytes += entry.size;
+    if (entries.length > maxEntries) throw new AgentError(413, `backup exceeds ${maxEntries} entries`);
+    if (totalBytes > maxBytes) throw new AgentError(413, `backup exceeds ${maxBytes} bytes`);
+  };
+
+  const walk = (dir: AnchoredDir, segments: string[]) => {
+    for (const name of fs.readdirSync(dir.path).sort((a, b) => a.localeCompare(b))) {
+      const childSegments = [...segments, name];
+      if (SECRET_FILE_RE.test(name)) continue;
+      try {
+        assertNotDenied(opts.denylist, childSegments);
+      } catch {
+        continue; // denylisted subtree stays out of the archive
+      }
+      let lst: fs.Stats;
+      try {
+        lst = fs.lstatSync(`${dir.path}/${name}`);
+      } catch {
+        continue; // vanished mid-walk (live server)
+      }
+      if (lst.isSymbolicLink()) continue; // never follow or archive links
+      if (lst.isDirectory()) {
+        push({ segments: childSegments, type: 'dir', size: 0, mode: lst.mode & 0o777, mtimeMs: lst.mtimeMs });
+        const child = openDirAnchored(`${dir.path}/${name}`);
+        try {
+          walk(child, childSegments);
+        } finally {
+          child.close();
+        }
+      } else if (lst.isFile()) {
+        push({ segments: childSegments, type: 'file', size: lst.size, mode: lst.mode & 0o777, mtimeMs: lst.mtimeMs });
+      }
+      // sockets/fifos/devices are not archivable; skip silently
+    }
+  };
+
+  for (const segments of pathSegments) {
+    assertNotDenied(opts.denylist, segments);
+    if (SECRET_FILE_RE.test(segments[segments.length - 1])) {
+      skipped.push(segments.join('/'));
+      continue;
+    }
+    let parent: AnchoredDir;
+    try {
+      parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
+    } catch (error) {
+      if (error instanceof AgentError && error.status === 404) {
+        skipped.push(segments.join('/'));
+        continue;
+      }
+      throw error;
+    }
+    try {
+      const name = segments[segments.length - 1];
+      let lst: fs.Stats;
+      try {
+        lst = fs.lstatSync(`${parent.path}/${name}`);
+      } catch {
+        skipped.push(segments.join('/'));
+        continue;
+      }
+      if (lst.isSymbolicLink() || (!lst.isDirectory() && !lst.isFile())) {
+        skipped.push(segments.join('/'));
+        continue;
+      }
+      included.push(segments.join('/'));
+      if (lst.isFile()) {
+        push({ segments, type: 'file', size: lst.size, mode: lst.mode & 0o777, mtimeMs: lst.mtimeMs });
+      } else {
+        push({ segments, type: 'dir', size: 0, mode: lst.mode & 0o777, mtimeMs: lst.mtimeMs });
+        const dir = openDirAnchored(`${parent.path}/${name}`);
+        try {
+          walk(dir, segments);
+        } finally {
+          dir.close();
+        }
+      }
+    } finally {
+      parent.close();
+    }
+  }
+  return { entries, included, skipped, totalBytes };
+}
+
+/* --- minimal ustar writer (pax path for long names, base-256 size) --- */
+
+function tarOctal(buf: Buffer, offset: number, length: number, value: number) {
+  const text = Math.max(0, Math.trunc(value)).toString(8).padStart(length - 1, '0');
+  buf.write(text.slice(-(length - 1)), offset, length - 1, 'ascii');
+  buf[offset + length - 1] = 0;
+}
+
+function tarSize(buf: Buffer, offset: number, length: number, value: number) {
+  if (value < 0o77777777777) {
+    tarOctal(buf, offset, length, value);
+    return;
+  }
+  // GNU base-256: high bit of first byte set, big-endian magnitude.
+  buf.fill(0, offset, offset + length);
+  buf[offset] = 0x80;
+  let remaining = BigInt(value);
+  for (let i = offset + length - 1; i > offset && remaining > 0n; i--) {
+    buf[i] = Number(remaining & 0xffn);
+    remaining >>= 8n;
+  }
+}
+
+function tarHeader(name: string, size: number, mode: number, mtimeMs: number, typeflag: string): Buffer {
+  const buf = Buffer.alloc(512);
+  buf.write(name.slice(0, 100), 0, 100, 'utf8');
+  tarOctal(buf, 100, 8, mode || 0o644);
+  tarOctal(buf, 108, 8, 0); // uid
+  tarOctal(buf, 116, 8, 0); // gid
+  tarSize(buf, 124, 12, size);
+  tarOctal(buf, 136, 12, Math.floor(mtimeMs / 1000));
+  buf.fill(0x20, 148, 156); // checksum field counts as spaces
+  buf.write(typeflag, 156, 1, 'ascii');
+  buf.write('ustar\0', 257, 6, 'ascii');
+  buf.write('00', 263, 2, 'ascii');
+  let sum = 0;
+  for (const byte of buf) sum += byte;
+  buf.write(sum.toString(8).padStart(6, '0'), 148, 6, 'ascii');
+  buf[154] = 0;
+  buf[155] = 0x20;
+  return buf;
+}
+
+function paxPathHeader(name: string): Buffer[] {
+  const record = ` path=${name}\n`;
+  let length = record.length + String(record.length).length;
+  // Length prefix includes its own digits; iterate to a fixed point.
+  while (String(length).length + record.length !== length) {
+    length = String(length).length + record.length;
+  }
+  const data = Buffer.from(`${length}${record}`, 'utf8');
+  const header = tarHeader('pax-header', data.length, 0o644, 0, 'x');
+  const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512);
+  data.copy(padded);
+  return [header, padded];
+}
+
+const tarPad = (size: number) => Buffer.alloc((512 - (size % 512)) % 512);
+
+/**
+ * Stream a tar.gz of `paths` inside `base`. Throws before streaming when
+ * nothing exists (404) or caps are exceeded, so the panel never stores an
+ * empty/oversized artifact.
+ */
+export function createBackupArchiveWithin(
+  base: string,
+  rawPaths: unknown,
+  opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
+): BackupArchiveResult {
+  const pathSegments = normalizeBackupPaths(rawPaths);
+  const { entries, included, skipped, totalBytes } = collectArchiveEntries(base, pathSegments, opts);
+  if (!included.length) {
+    throw new AgentError(404, 'none of the backup paths exist on the server');
+  }
+  const gzip = createGzip({ level: 6 });
+  const produce = async () => {
+    const write = (chunk: Buffer) => new Promise<void>((resolveWrite, rejectWrite) => {
+      gzip.write(chunk, (error) => (error ? rejectWrite(error) : resolveWrite()));
+    });
+    for (const entry of entries) {
+      const name = entry.segments.join('/') + (entry.type === 'dir' ? '/' : '');
+      if (Buffer.byteLength(name) > 100) {
+        for (const chunk of paxPathHeader(name)) await write(chunk);
+      }
+      await write(tarHeader(name, entry.type === 'file' ? entry.size : 0, entry.mode, entry.mtimeMs, entry.type === 'dir' ? '5' : '0'));
+      if (entry.type !== 'file') continue;
+      // Re-anchor the parent and open O_NOFOLLOW: a directory swapped for
+      // a symlink since the walk cannot redirect the read outside.
+      const parent = anchorSegments(base, entry.segments.slice(0, -1), { containWithin: opts.containWithin });
+      let fd: number;
+      try {
+        fd = fs.openSync(`${parent.path}/${entry.segments[entry.segments.length - 1]}`,
+          fs.constants.O_RDONLY | O_NOFOLLOW);
+      } finally {
+        parent.close();
+      }
+      try {
+        let remaining = entry.size;
+        const chunk = Buffer.alloc(256 * 1024);
+        while (remaining > 0) {
+          const read = fs.readSync(fd, chunk, 0, Math.min(chunk.length, remaining), null);
+          if (read === 0) break; // file shrank mid-backup; pad below
+          await write(Buffer.from(chunk.subarray(0, read)));
+          remaining -= read;
+        }
+        if (remaining > 0) await write(Buffer.alloc(remaining));
+      } finally {
+        fs.closeSync(fd);
+      }
+      const pad = tarPad(entry.size);
+      if (pad.length) await write(pad);
+    }
+    await write(Buffer.alloc(1024)); // end-of-archive blocks
+    gzip.end();
+  };
+  produce().catch((error) => gzip.destroy(error instanceof Error ? error : new Error(String(error))));
+  return {
+    stream: Readable.toWeb(gzip) as unknown as ReadableStream<Uint8Array>,
+    included,
+    skipped,
+    entries: entries.length,
+    totalBytes,
+  };
+}
+
+/* --- tar.gz reader / restore --- */
+
+interface TarEntryHead {
+  name: string;
+  size: number;
+  mode: number;
+  typeflag: string;
+}
+
+function parseTarNumber(buf: Buffer, offset: number, length: number): number {
+  if (buf[offset] & 0x80) {
+    let value = 0n;
+    for (let i = offset; i < offset + length; i++) {
+      value = (value << 8n) | BigInt(i === offset ? buf[i] & 0x7f : buf[i]);
+    }
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new AgentError(400, 'archive entry too large');
+    return Number(value);
+  }
+  const text = buf.toString('ascii', offset, offset + length).replace(/\0.*$/, '').trim();
+  if (!text) return 0;
+  if (!/^[0-7]+$/.test(text)) throw new AgentError(400, 'corrupt archive header');
+  return Number.parseInt(text, 8);
+}
+
+/** Sequential tar reader over an already-gunzipped temp file. */
+class TarReader {
+  private offset = 0;
+  private pendingName: string | null = null;
+  constructor(private fd: number, private fileSize: number) {}
+
+  private readExact(length: number): Buffer {
+    if (this.offset + length > this.fileSize) throw new AgentError(400, 'truncated archive');
+    const buf = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const n = fs.readSync(this.fd, buf, read, length - read, this.offset + read);
+      if (n === 0) throw new AgentError(400, 'truncated archive');
+      read += n;
+    }
+    this.offset += length;
+    return buf;
+  }
+
+  /** Next entry head, or null at end-of-archive. Data follows via readData/skipData. */
+  next(): TarEntryHead | null {
+    for (;;) {
+      if (this.offset + 512 > this.fileSize) {
+        if (this.offset >= this.fileSize) return null;
+        throw new AgentError(400, 'truncated archive');
+      }
+      const header = this.readExact(512);
+      if (header.every((byte) => byte === 0)) return null;
+      let sum = 0;
+      for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 0x20 : header[i];
+      const stored = parseTarNumber(header, 148, 8);
+      if (sum !== stored) throw new AgentError(400, 'corrupt archive (bad header checksum)');
+      const name = header.toString('utf8', 0, 100).replace(/\0.*$/, '');
+      const prefix = header.toString('utf8', 345, 500).replace(/\0.*$/, '');
+      const size = parseTarNumber(header, 124, 12);
+      const mode = parseTarNumber(header, 100, 8) & 0o777;
+      const typeflag = String.fromCharCode(header[156] || 0x30);
+      if (typeflag === 'x' || typeflag === 'g' || typeflag === 'L') {
+        const data = this.readData(size);
+        if (typeflag === 'L') {
+          this.pendingName = data.toString('utf8').replace(/\0.*$/, '');
+        } else if (typeflag === 'x') {
+          const match = /(?:^|\n)\d+ path=([^\n]*)/.exec(data.toString('utf8'));
+          if (match) this.pendingName = match[1];
+        }
+        continue;
+      }
+      const fullName = this.pendingName ?? (prefix ? `${prefix}/${name}` : name);
+      this.pendingName = null;
+      return { name: fullName, size, mode, typeflag };
+    }
+  }
+
+  readData(size: number): Buffer {
+    const data = this.readExact(size);
+    const pad = (512 - (size % 512)) % 512;
+    if (pad) this.readExact(pad);
+    return data;
+  }
+
+  /** Stream entry data to `sink` in chunks (or discard when sink is null). */
+  copyData(size: number, sink: ((chunk: Buffer) => void) | null) {
+    let remaining = size;
+    while (remaining > 0) {
+      const chunk = this.readExact(Math.min(256 * 1024, remaining));
+      sink?.(chunk);
+      remaining -= chunk.length;
+    }
+    const pad = (512 - (size % 512)) % 512;
+    if (pad) this.readExact(pad);
+  }
+}
+
+function gunzipToTemp(archivePath: string, maxBytes: number): Promise<string> {
+  const tmp = `${archivePath}.tar`;
+  return new Promise<string>((resolveGunzip, rejectGunzip) => {
+    const input = fs.createReadStream(archivePath);
+    const output = fs.createWriteStream(tmp, { flags: 'wx' });
+    let written = 0;
+    const gunzip = createGunzip();
+    gunzip.on('data', (chunk: Buffer) => {
+      written += chunk.length;
+      if (written > maxBytes) {
+        input.destroy();
+        gunzip.destroy(new AgentError(413, `backup exceeds ${maxBytes} bytes`));
+      }
+    });
+    const fail = (error: Error) => {
+      output.destroy();
+      fs.rmSync(tmp, { force: true });
+      rejectGunzip(error);
+    };
+    input.on('error', fail);
+    gunzip.on('error', fail);
+    output.on('error', fail);
+    output.on('finish', () => resolveGunzip(tmp));
+    input.pipe(gunzip).pipe(output);
+  });
+}
+
+export interface RestoreArchiveResult {
+  files: number;
+  dirs: number;
+  bytes: number;
+  restoredPaths: string[];
+}
+
+/**
+ * Extract a tar.gz file into `base`, restricted to `rawPaths`.
+ * Pass 1 validates every entry (paths, types, caps) without touching the
+ * server directory; only then are the current backup paths removed and
+ * pass 2 extracts, so a bad archive never destroys live data.
+ */
+export async function restoreBackupArchiveFileWithin(
+  base: string,
+  archivePath: string,
+  rawPaths: unknown,
+  opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
+): Promise<RestoreArchiveResult> {
+  const allowed = normalizeBackupPaths(rawPaths);
+  for (const segments of allowed) assertNotDenied(opts.denylist, segments);
+  const maxEntries = opts.maxEntries ?? MAX_BACKUP_ENTRIES;
+  const maxBytes = opts.maxBytes ?? backupMaxBytes();
+  const tarPath = await gunzipToTemp(archivePath, maxBytes + 1024 * 1024);
+  try {
+    const validateEntry = (head: TarEntryHead): string[] => {
+      if (head.typeflag !== '0' && head.typeflag !== '\0' && head.typeflag !== '5') {
+        throw new AgentError(400, `archive entry type not allowed: ${head.name.slice(0, 80)}`);
+      }
+      const segments = canonicalSegments(head.name.replace(/\/$/, ''));
+      if (!segments.length) throw new AgentError(400, 'archive entry has empty path');
+      const inside = allowed.some((parent) =>
+        parent.length <= segments.length
+        && parent.every((segment, i) => segment === segments[i]));
+      if (!inside) throw new AgentError(400, `archive entry outside backup paths: ${head.name.slice(0, 80)}`);
+      assertNotDenied(opts.denylist, segments);
+      if (SECRET_FILE_RE.test(segments[segments.length - 1])) {
+        throw new AgentError(400, 'archive must not contain .env secret files');
+      }
+      return segments;
+    };
+
+    const tarSize = fs.statSync(tarPath).size;
+    let files = 0;
+    let dirs = 0;
+    let bytes = 0;
+    {
+      const fd = fs.openSync(tarPath, fs.constants.O_RDONLY);
+      try {
+        const reader = new TarReader(fd, tarSize);
+        let head: TarEntryHead | null;
+        let count = 0;
+        while ((head = reader.next()) !== null) {
+          validateEntry(head);
+          count += 1;
+          if (count > maxEntries) throw new AgentError(413, `backup exceeds ${maxEntries} entries`);
+          bytes += head.typeflag === '5' ? 0 : head.size;
+          if (bytes > maxBytes) throw new AgentError(413, `backup exceeds ${maxBytes} bytes`);
+          reader.copyData(head.size, null);
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+
+    // Archive is valid: clear current backup paths so files deleted since
+    // the backup do not linger, then extract.
+    for (const segments of allowed) {
+      try {
+        deleteWithin(base, segments.join('/'), opts);
+      } catch (error) {
+        if (!(error instanceof AgentError) || error.status !== 404) throw error;
+      }
+    }
+    const fd = fs.openSync(tarPath, fs.constants.O_RDONLY);
+    try {
+      const reader = new TarReader(fd, tarSize);
+      let head: TarEntryHead | null;
+      while ((head = reader.next()) !== null) {
+        const segments = validateEntry(head);
+        if (head.typeflag === '5') {
+          const dir = anchorSegments(base, segments, { create: true, containWithin: opts.containWithin });
+          dir.close();
+          dirs += 1;
+          reader.copyData(head.size, null);
+          continue;
+        }
+        const parent = anchorSegments(base, segments.slice(0, -1), {
+          create: true,
+          containWithin: opts.containWithin,
+        });
+        try {
+          const target = `${parent.path}/${segments[segments.length - 1]}`;
+          const outFd = fs.openSync(target,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | O_NOFOLLOW, 0o600);
+          try {
+            reader.copyData(head!.size, (chunk) => { fs.writeSync(outFd, chunk); });
+            fs.fchmodSync(outFd, (head.mode & 0o777) | 0o600);
+          } finally {
+            fs.closeSync(outFd);
+          }
+        } finally {
+          parent.close();
+        }
+        files += 1;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return { files, dirs, bytes, restoredPaths: allowed.map((s) => s.join('/')) };
+  } finally {
+    fs.rmSync(tarPath, { force: true });
+  }
+}
+
+/** Buffer convenience wrapper (tests / small archives). */
+export async function restoreBackupArchiveWithin(
+  base: string,
+  archive: Uint8Array,
+  rawPaths: unknown,
+  opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
+): Promise<RestoreArchiveResult> {
+  const tmpDir = path.join(path.dirname(base), '.backup-tmp');
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const tmp = path.join(tmpDir, `restore-${process.pid}-${randomBytes(6).toString('hex')}.tar.gz`);
+  try {
+    fs.writeFileSync(tmp, archive, { flag: 'wx' });
+    return await restoreBackupArchiveFileWithin(base, tmp, rawPaths, opts);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+async function createBackupArchive(server: ManagedServer, req: Request): Promise<Response> {
+  const body = record(await readJsonBody(req));
+  const result = createBackupArchiveWithin(server.dir, body.paths, fileOpts(server));
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  return new Response(result.stream, {
+    headers: {
+      'content-type': 'application/gzip',
+      'x-mica-backup-included': encode(result.included),
+      'x-mica-backup-skipped': encode(result.skipped),
+      'x-mica-backup-entries': String(result.entries),
+      'x-mica-backup-bytes': String(result.totalBytes),
+    },
+  });
+}
+
+async function restoreBackupArchive(server: ManagedServer, req: Request): Promise<Response> {
+  const state = record(server.inspect.State);
+  if (state.Running === true) {
+    throw new AgentError(409, 'server must be stopped before restore');
+  }
+  const header = req.headers.get('x-mica-backup-paths') ?? '';
+  let paths: unknown;
+  try {
+    paths = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
+  } catch {
+    throw new AgentError(400, 'x-mica-backup-paths header must be base64url JSON');
+  }
+  normalizeBackupPaths(paths); // fail fast before reading the body
+  const maxCompressed = Math.floor(backupMaxBytes() * 1.05) + 1024 * 1024;
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > maxCompressed) throw new AgentError(413, 'backup archive too large');
+  if (!req.body) throw new AgentError(400, 'archive body required');
+  const tmpDir = path.join(config.dataDir, '.backup-tmp');
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const tmp = path.join(tmpDir, `restore-${process.pid}-${randomBytes(6).toString('hex')}.tar.gz`);
+  try {
+    const out = fs.createWriteStream(tmp, { flags: 'wx' });
+    let written = 0;
+    const reader = req.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      written += value.length;
+      if (written > maxCompressed) {
+        out.destroy();
+        throw new AgentError(413, 'backup archive too large');
+      }
+      if (!out.write(value)) await new Promise<void>((resolveDrain) => out.once('drain', resolveDrain));
+    }
+    await new Promise<void>((resolveEnd, rejectEnd) => {
+      out.on('error', rejectEnd);
+      out.end(() => resolveEnd());
+    });
+    const result = await restoreBackupArchiveFileWithin(server.dir, tmp, paths, fileOpts(server));
+    return json({ ok: true, ...result });
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* HTTP plumbing                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -1681,6 +2286,12 @@ async function route(req: Request): Promise<Response> {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
       return json({ ok: true, ...deleteWithin(server.dir, str(body.path), fileOpts(server)) });
+    }
+    if (rest === '/backup/archive' && req.method === 'POST') {
+      return createBackupArchive(await resolveManaged(id), req);
+    }
+    if (rest === '/backup/restore' && req.method === 'POST') {
+      return restoreBackupArchive(await resolveManaged(id), req);
     }
     return json({ error: 'not found' }, 404);
   }

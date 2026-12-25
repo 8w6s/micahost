@@ -10,6 +10,9 @@ import {
   chmodWithin,
   directoryUsageBytes,
   computeStats,
+  createBackupArchiveWithin,
+  normalizeBackupPaths,
+  restoreBackupArchiveWithin,
   deleteWithin,
   demuxDockerLogs,
   listFilesWithin,
@@ -369,5 +372,104 @@ describe('medium bug-hunt fixes (agent)', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('backup archives (tar.gz)', () => {
+  function fixture() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mica-agent-backup-'));
+    const dataDir = path.join(root, 'servers');
+    const serverDir = path.join(dataDir, 'srv1');
+    fs.mkdirSync(path.join(serverDir, 'world', 'region'), { recursive: true });
+    fs.mkdirSync(path.join(serverDir, 'plugins'), { recursive: true });
+    fs.writeFileSync(path.join(serverDir, 'world', 'level.dat'), 'level-v1');
+    fs.writeFileSync(path.join(serverDir, 'world', 'region', 'r.0.0.mca'), Buffer.alloc(4096, 7));
+    fs.writeFileSync(path.join(serverDir, 'plugins', 'config.yml'), 'a: 1');
+    fs.writeFileSync(path.join(serverDir, 'world', '.env'), 'SECRET=1');
+    fs.writeFileSync(path.join(serverDir, 'server.properties'), 'motd=hi');
+    fs.symlinkSync('/etc', path.join(serverDir, 'world', 'escape'));
+    return { root, dataDir, serverDir, opts: { containWithin: dataDir } };
+  }
+  const collect = async (stream: ReadableStream<Uint8Array>) =>
+    new Uint8Array(await new Response(stream).arrayBuffer());
+
+  test('normalizeBackupPaths dedupes nested and rejects root/absolute', () => {
+    expect(normalizeBackupPaths(['world', 'world/region', 'plugins', 'world']))
+      .toEqual([['world'], ['plugins']]);
+    expect(() => normalizeBackupPaths(['.'])).toThrow(AgentError);
+    expect(() => normalizeBackupPaths(['/etc'])).toThrow(AgentError);
+    expect(() => normalizeBackupPaths([])).toThrow(AgentError);
+    expect(() => normalizeBackupPaths(['../outside'])).toThrow(AgentError);
+  });
+
+  test('archive round-trips, skips .env + symlinks + missing paths, restore clears stale files', async () => {
+    const f = fixture();
+    try {
+      const result = createBackupArchiveWithin(
+        f.serverDir, ['world', 'plugins', 'missing-dir'], f.opts);
+      expect(result.included).toEqual(['world', 'plugins']);
+      expect(result.skipped).toEqual(['missing-dir']);
+      const archive = await collect(result.stream);
+      expect(archive[0]).toBe(0x1f); // gzip magic
+      expect(archive[1]).toBe(0x8b);
+
+      // Mutate live data: change, delete, add stale file inside backup path.
+      fs.writeFileSync(path.join(f.serverDir, 'world', 'level.dat'), 'level-v2-corrupt');
+      fs.rmSync(path.join(f.serverDir, 'plugins', 'config.yml'));
+      fs.writeFileSync(path.join(f.serverDir, 'world', 'stale.txt'), 'stale');
+      fs.writeFileSync(path.join(f.serverDir, 'server.properties'), 'motd=changed');
+
+      const restored = await restoreBackupArchiveWithin(
+        f.serverDir, archive, ['world', 'plugins'], f.opts);
+      expect(restored.files).toBe(3);
+      expect(fs.readFileSync(path.join(f.serverDir, 'world', 'level.dat'), 'utf8')).toBe('level-v1');
+      expect(fs.readFileSync(path.join(f.serverDir, 'plugins', 'config.yml'), 'utf8')).toBe('a: 1');
+      expect(fs.existsSync(path.join(f.serverDir, 'world', 'stale.txt'))).toBe(false);
+      expect(fs.existsSync(path.join(f.serverDir, 'world', '.env'))).toBe(false);
+      expect(fs.existsSync(path.join(f.serverDir, 'world', 'escape'))).toBe(false);
+      // Paths outside the backup set are untouched.
+      expect(fs.readFileSync(path.join(f.serverDir, 'server.properties'), 'utf8')).toBe('motd=changed');
+    } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
+  });
+
+  test('archive of only missing paths is 404; byte cap enforced', () => {
+    const f = fixture();
+    try {
+      expect(() => createBackupArchiveWithin(f.serverDir, ['nope'], f.opts))
+        .toThrow(/none of the backup paths/);
+      expect(() => createBackupArchiveWithin(f.serverDir, ['world'], { ...f.opts, maxBytes: 1024 }))
+        .toThrow(/exceeds/);
+    } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
+  });
+
+  test('corrupt / out-of-scope archive is rejected before live data is touched', async () => {
+    const f = fixture();
+    try {
+      await expect(restoreBackupArchiveWithin(
+        f.serverDir, new TextEncoder().encode('not gzip'), ['world'], f.opts)).rejects.toThrow();
+      expect(fs.readFileSync(path.join(f.serverDir, 'world', 'level.dat'), 'utf8')).toBe('level-v1');
+
+      // Archive built for plugins must not restore into world-only scope.
+      const other = createBackupArchiveWithin(f.serverDir, ['plugins'], f.opts);
+      const archive = await collect(other.stream);
+      await expect(restoreBackupArchiveWithin(f.serverDir, archive, ['world'], f.opts))
+        .rejects.toThrow(/outside backup paths/);
+      expect(fs.readFileSync(path.join(f.serverDir, 'world', 'level.dat'), 'utf8')).toBe('level-v1');
+    } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
+  });
+
+  test('denylisted subtree is excluded from archive', async () => {
+    const f = fixture();
+    try {
+      fs.mkdirSync(path.join(f.serverDir, 'world', 'private'), { recursive: true });
+      fs.writeFileSync(path.join(f.serverDir, 'world', 'private', 'key.txt'), 'k');
+      const result = createBackupArchiveWithin(
+        f.serverDir, ['world'], { ...f.opts, denylist: ['world/private'] });
+      const archive = await collect(result.stream);
+      fs.rmSync(path.join(f.serverDir, 'world'), { recursive: true });
+      await restoreBackupArchiveWithin(f.serverDir, archive, ['world'], f.opts);
+      expect(fs.existsSync(path.join(f.serverDir, 'world', 'private'))).toBe(false);
+      expect(fs.readFileSync(path.join(f.serverDir, 'world', 'level.dat'), 'utf8')).toBe('level-v1');
+    } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
   });
 });
