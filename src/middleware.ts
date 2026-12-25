@@ -107,7 +107,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const panel = /^\/panel(?:\/|$)/.test(path);
   const publicPanelPreview = ['/panel/servers/demo', '/panel/demo', '/panel/game-servers/demo'].includes(path);
   const panelApi = path.startsWith('/api/panel/');
-  const customerApi = path.startsWith('/api/invoices/') || (path.startsWith('/api/payments/') && !isPaymentWebhook);
+  const customerApi = path.startsWith('/api/sessions/') || path === '/api/sessions' || path.startsWith('/api/invoices/') || (path.startsWith('/api/payments/') && !isPaymentWebhook);
   const authPage = ['/login', '/register', '/forgot-password', '/reset-password'].includes(path);
   const needsAccount = admin || customer || panel || panelApi || customerApi || authPage || path.startsWith('/api/auth/') || path.startsWith('/api/telemetry/');
   const publicPage = !path.startsWith('/api/') && !/\.[a-z0-9]+$/i.test(path);

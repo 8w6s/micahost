@@ -13,3 +13,12 @@ test('rejects destinations and query parameters outside checkout', () => {
   expect(safeCheckoutDestination('/customer/order/?return=https://attacker.test')).toBe('');
   expect(safeCheckoutDestination('/customer/order/?type=vps&loai=hosting')).toBe('');
 });
+
+test('keeps session invite links through login, rejects lookalikes', () => {
+  expect(safeCheckoutDestination('/customer/sessions/join/AB3K9XYZ/'))
+    .toBe('/customer/sessions/join/AB3K9XYZ/');
+  expect(safeCheckoutDestination('/customer/sessions/join/AB3K9XYZ')).toBe('/customer/sessions/join/AB3K9XYZ/');
+  expect(safeCheckoutDestination('/customer/sessions/join/AB3K9XYZ/?x=1')).toBe('');
+  expect(safeCheckoutDestination('/customer/sessions/join/../../admin/')).toBe('');
+  expect(safeCheckoutDestination('/customer/sessions/')).toBe('');
+});

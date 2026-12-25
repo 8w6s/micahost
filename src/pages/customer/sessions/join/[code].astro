@@ -1,0 +1,15 @@
+---
+import Workspace from '../../../../components/Workspace.astro';
+import SessionRental from '../../../../components/SessionRental.astro';
+
+export const prerender = false;
+const account = Astro.locals.account;
+if (!account) {
+  const next = encodeURIComponent(Astro.url.pathname);
+  return Astro.redirect(`/login/?next=${next}`, 303);
+}
+const inviteCode = String(Astro.params.code ?? '');
+---
+<Workspace area="customer" section="buoi-choi/join" account={account}>
+  <SessionRental account={account} mode="join" inviteCode={inviteCode} />
+</Workspace>

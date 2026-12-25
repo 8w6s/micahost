@@ -1,0 +1,556 @@
+---
+import Icon from './Icon.astro';
+import type { Account } from '../../server/accounts';
+import {
+  getInvitePreview,
+  getRentalSessionView,
+  listMyRentalSessions,
+  listSessionProducts,
+  sessionPriceVnd,
+  splitShares,
+  SESSION_MAX_HOURS,
+  SESSION_MAX_SPLIT,
+} from '../../server/session-rental';
+
+interface Props {
+  account: Account;
+  mode: 'list' | 'detail' | 'join';
+  sessionId?: string;
+  inviteCode?: string;
+}
+const { account, mode, sessionId = '', inviteCode = '' } = Astro.props;
+
+const products = mode === 'list' ? listSessionProducts() : [];
+const mySessions = mode === 'list' ? listMyRentalSessions(account.id) : [];
+const view = mode === 'detail' ? getRentalSessionView(sessionId, account.id) : null;
+const preview = mode === 'join' ? getInvitePreview(inviteCode, account.id) : null;
+
+const vnd = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
+const fmtTime = (ts: number | null) => ts
+  ? new Date(ts).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })
+  : '—';
+const statusLabel: Record<string, string> = {
+  collecting: 'Đang gom tiền',
+  active: 'Đang chơi',
+  ended: 'Đã hết buổi',
+  expired: 'Hết hạn gom tiền',
+  cancelled: 'Đã huỷ',
+};
+const statusTone: Record<string, string> = {
+  collecting: 'is-warn', active: 'is-ok', ended: '', expired: 'is-err', cancelled: 'is-err',
+};
+const memberLabel: Record<string, string> = {
+  unpaid: 'Chưa trả', paid: 'Đã trả', refunded: 'Đã hoàn ví', left: 'Đã rời',
+};
+const hourOptions = [1, 2, 3, 4, 5, 6, 8, 10, 12];
+const inviteUrl = view ? `${Astro.url.origin}/customer/sessions/join/${view.session.invite_code}/` : '';
+const progress = view && view.session.total_amount > 0
+  ? Math.min(100, Math.round((view.paid_total / view.session.total_amount) * 100))
+  : 0;
+const warn15 = view?.session.status === 'active' && view.session.ends_at
+  ? view.session.ends_at - Date.now() < 15 * 60 * 1000
+  : false;
+---
+
+{mode === 'list' && (
+  <div class="sr-stack">
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2><Icon name="users" /> Tạo buổi chơi mới</h2>
+          <p>Chọn gói game, số giờ và số người chia. Bạn trả phần của mình là server bật ngay; mỗi bạn trả thêm sẽ cộng thêm giờ chơi. Gửi link để bạn bè quét VietQR phần của họ.</p>
+        </div>
+      </div>
+      {products.length === 0 ? (
+        <p class="client-alert">Chưa có gói game nào mở thuê theo buổi. Khi admin bật gói game trong cửa hàng, buổi chơi sẽ tạo được tại đây.</p>
+      ) : (
+        <form class="sr-form" data-sr-create>
+          <label>Gói game
+            <select name="product_id" required data-sr-product>
+              {products.map((product) => (
+                <option value={product.id} data-monthly={product.monthly_price}>
+                  {product.name} · {product.cpu} · {product.ram} · {product.disk}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>Chơi bao lâu
+            <select name="duration_hours" data-sr-hours>
+              {hourOptions.map((hours) => <option value={hours} selected={hours === 3}>{hours} giờ</option>)}
+            </select>
+          </label>
+          <label>Chia cho mấy người (gồm bạn)
+            <select name="split_count" data-sr-split>
+              {Array.from({ length: SESSION_MAX_SPLIT }, (_, i) => i + 1).map((count) => (
+                <option value={count} selected={count === 4}>{count} người</option>
+              ))}
+            </select>
+          </label>
+          <label>Tên buổi (tuỳ chọn)
+            <input name="title" maxlength="80" placeholder="Vd: Tối nay sinh tồn" autocomplete="off" />
+          </label>
+          <div class="sr-price-box" aria-live="polite">
+            <div><span>Giá buổi</span><strong data-sr-total>—</strong></div>
+            <div><span>Bạn trả (gồm phần dư làm tròn)</span><strong data-sr-host>—</strong></div>
+            <div><span>Mỗi bạn còn lại</span><strong data-sr-friend>—</strong></div>
+          </div>
+          <p class="sr-error" data-sr-error role="alert" hidden></p>
+          <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> Tạo buổi &amp; lấy link chia tiền</button>
+          <small class="sr-note" data-sr-small-share hidden>Phần mỗi người khá nhỏ — quét QR sẽ nạp tối thiểu 10.000 ₫ vào ví, hệ thống trừ đúng phần chia, phần dư ở lại ví dùng cho buổi sau.</small>
+          <small class="sr-note">Tối đa {SESSION_MAX_HOURS} giờ/buổi. Nếu bạn chưa trả phần của mình trong 2 giờ, buổi hết hạn chờ và tiền bạn bè đã trả được hoàn về ví.</small>
+        </form>
+      )}
+      <form class="sr-join-row" data-sr-join>
+        <label class="sr-join-label" for="sr-join-code">Có mã mời của bạn bè?</label>
+        <input id="sr-join-code" name="code" maxlength="16" placeholder="Nhập mã mời, vd AB3K9XYZ" autocomplete="off" autocapitalize="characters" />
+        <button class="ws-secondary" type="submit">Vào buổi</button>
+      </form>
+    </section>
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2>Buổi của tôi <span class="ws-count">{mySessions.length}</span></h2>
+          <p>Buổi bạn tạo hoặc được mời tham gia.</p>
+        </div>
+      </div>
+      {mySessions.length === 0 ? (
+        <p class="client-alert">Chưa có buổi nào. Tạo buổi đầu tiên ở trên rồi gửi link cho nhóm bạn nhé.</p>
+      ) : (
+        <ul class="sr-session-list">
+          {mySessions.map((item) => (
+            <li>
+              <a class="sr-session-row" href={`/customer/sessions/${item.session.id}/`}>
+                <span class="sr-session-main">
+                  <strong>{item.session.title || item.session.product_name}</strong>
+                  <small>{item.session.product_name} · {item.session.duration_hours}h · {item.members.length}/{item.session.split_count} người · {item.is_host ? 'Bạn là chủ buổi' : 'Bạn được mời'}</small>
+                </span>
+                <span class="sr-session-side">
+                  <span class:list={['ws-status', statusTone[item.session.status]]}>{statusLabel[item.session.status]}</span>
+                  <small>{vnd(item.paid_total)} / {vnd(item.session.total_amount)}</small>
+                </span>
+                <Icon name="arrow-right" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  </div>
+)}
+
+{mode === 'detail' && !view && (
+  <section class="ws-card">
+    <h2>Không tìm thấy buổi chơi</h2>
+    <p>Buổi này không tồn tại hoặc bạn không phải thành viên. Nếu bạn có mã mời, hãy vào buổi bằng mã đó.</p>
+    <a class="ws-primary" href="/customer/sessions/">Về danh sách buổi chơi</a>
+  </section>
+)}
+
+{mode === 'detail' && view && (
+  <div class="sr-stack" data-sr-detail data-session-id={view.session.id} data-status={view.session.status}>
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <span class="client-kicker">BUỔI CHƠI · MÃ {view.session.invite_code}</span>
+          <h2>{view.session.title || view.session.product_name}</h2>
+          <p>{view.session.product_name} · {view.session.cpu} · {view.session.ram} · {view.session.disk}{view.session.location ? ` · ${view.session.location}` : ''} · {view.session.duration_hours} giờ</p>
+        </div>
+        <span class:list={['ws-status', statusTone[view.session.status]]}>{statusLabel[view.session.status]}</span>
+      </div>
+
+      {view.session.status === 'collecting' && (
+        <>
+          <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
+            <span style={`width:${progress}%`}></span>
+          </div>
+          <p class="sr-progress-label">Đã gom <strong>{vnd(view.paid_total)}</strong> / {vnd(view.session.total_amount)} · còn thiếu <strong>{vnd(view.remaining_amount)}</strong> · hạn gom tiền {fmtTime(view.session.collect_deadline_at)} (<span data-sr-countdown data-target={view.session.collect_deadline_at}>…</span>)</p>
+          <div class="sr-invite">
+            <input readonly value={inviteUrl} data-sr-invite-url aria-label="Link mời bạn bè" />
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> Sao chép link</button>
+          </div>
+          <small class="sr-note">Gửi link này cho bạn bè. Bạn trả phần của mình là server bật ngay — không cần chờ gom đủ. Bạn bè trả thêm sẽ cộng thêm giờ chơi.</small>
+        </>
+      )}
+      {view.session.status === 'active' && view.remaining_amount > 0 && (
+        <>
+          <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
+            <span style={`width:${progress}%`}></span>
+          </div>
+          <p class="sr-progress-label">Đã gom <strong>{vnd(view.paid_total)}</strong> / {vnd(view.session.total_amount)} · còn <strong>{vnd(view.remaining_amount)}</strong> nữa là đủ trọn buổi. Bạn bè trả thêm sẽ cộng giờ chơi.</p>
+          <div class="sr-invite">
+            <input readonly value={inviteUrl} data-sr-invite-url aria-label="Link mời bạn bè" />
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> Sao chép link</button>
+          </div>
+        </>
+      )}
+
+      {view.session.status === 'active' && view.session.ends_at && (
+        <>
+          <p class:list={['client-alert', { warn: warn15 }]}>
+            Server đang chạy{view.service_status === 'pending' ? ' (đang chờ cấp phát — chưa có node trống, admin sẽ xử lý)' : ''}.
+            Còn <strong data-sr-countdown data-target={view.session.ends_at}>…</strong> nữa là hết buổi ({fmtTime(view.session.ends_at)}).
+            {warn15 && ' Sắp hết giờ! Gia hạn thêm để chơi tiếp, world vẫn được giữ nguyên.'}
+          </p>
+          {view.session.service_id && (
+            <a class="ws-primary" href={`/panel/game-servers/${view.session.service_id}/`}><Icon name="play" /> Mở bảng điều khiển server</a>
+          )}
+          {view.is_host && (
+            <form class="sr-extend" data-sr-extend>
+              <label>Gia hạn thêm
+                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{h} giờ · {vnd(sessionPriceVnd(view.session.monthly_price, h))}</option>)}</select>
+              </label>
+              <button class="ws-secondary" type="submit">Gia hạn bằng ví</button>
+              <small>Số dư ví: {vnd(account.balance ?? 0)} · <a href="/customer/wallet/">Nạp ví bằng VietQR</a></small>
+            </form>
+          )}
+        </>
+      )}
+
+      {view.session.status === 'ended' && (
+        <p class="client-alert">Buổi chơi đã kết thúc, server đã tạm ngưng và world được giữ lại. Tạo buổi mới để chơi tiếp với nhóm.</p>
+      )}
+      {view.session.status === 'expired' && (
+        <p class="client-alert">Buổi hết hạn chờ gom tiền nên đã đóng. Phần tiền đã trả được hoàn về ví từng người.</p>
+      )}
+      {view.session.status === 'cancelled' && (
+        <p class="client-alert">Chủ buổi đã huỷ buổi này. Phần tiền đã trả được hoàn về ví từng người.</p>
+      )}
+      <p class="sr-error" data-sr-error role="alert" hidden></p>
+    </section>
+
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2><Icon name="users" /> Ai đã trả? <span class="ws-count">{view.members.filter((m) => m.status === 'paid').length}/{view.session.split_count}</span></h2>
+          <p>Chia đều {view.session.split_count} người; chủ buổi trả phần dư làm tròn nếu có.</p>
+        </div>
+      </div>
+      <ul class="sr-member-list">
+        {view.members.map((member) => (
+          <li class="sr-member-row">
+            <span class="sr-avatar" aria-hidden="true">{member.display_name.slice(0, 1).toUpperCase()}</span>
+            <span class="sr-member-main">
+              <strong>{member.display_name}{member.account_id === account.id ? ' (bạn)' : ''}</strong>
+              <small>{member.is_host === 1 ? 'Chủ buổi' : 'Bạn bè'} · phần {vnd(member.share_amount)}{member.paid_amount > member.share_amount ? ` · đã trả ${vnd(member.paid_amount)}` : ''}</small>
+            </span>
+            <span class:list={['ws-status', member.status === 'paid' ? 'is-ok' : member.status === 'unpaid' ? 'is-warn' : '']}>
+              {member.status === 'paid' && <Icon name="check" />}{memberLabel[member.status]}
+            </span>
+            {view.is_host && ['collecting', 'active'].includes(view.session.status) && member.is_host !== 1 && member.status === 'unpaid' && (
+              <button class="sr-kick" type="button" data-sr-kick={member.id} title="Mời ra khỏi buổi">Mời ra</button>
+            )}
+          </li>
+        ))}
+        {Array.from({ length: Math.max(0, view.session.split_count - view.members.length) }).map(() => (
+          <li class="sr-member-row is-empty">
+            <span class="sr-avatar" aria-hidden="true">?</span>
+            <span class="sr-member-main"><strong>Chỗ trống</strong><small>Chờ bạn bè vào bằng link mời</small></span>
+            <span class="ws-status">{vnd(splitShares(view.session.total_amount, view.session.split_count).friendShare)}</span>
+          </li>
+        ))}
+      </ul>
+
+      {['collecting', 'active'].includes(view.session.status) && view.my_member?.status === 'unpaid' && (
+        <div class="sr-pay-box">
+          <h3>Phần của bạn: {vnd(view.my_member.share_amount)}</h3>
+          <div class="sr-pay-actions">
+            <button class="ws-primary" type="button" data-sr-pay-wallet>
+              <Icon name="wallet" /> Trả bằng ví ({vnd(account.balance ?? 0)})
+            </button>
+            <button class="ws-secondary" type="button" data-sr-pay-qr>
+              <Icon name="qr" /> Quét VietQR
+            </button>
+          </div>
+          <div class="sr-qr" data-sr-qr-box hidden>
+            <img data-sr-qr-img alt="Mã VietQR trả phần chia buổi chơi" width="220" height="220" />
+            <dl>
+              <div><dt>Ngân hàng</dt><dd data-sr-qr-bank>—</dd></div>
+              <div><dt>Số tài khoản</dt><dd data-sr-qr-account>—</dd></div>
+              <div><dt>Chủ tài khoản</dt><dd data-sr-qr-name>—</dd></div>
+              <div><dt>Số tiền</dt><dd data-sr-qr-amount>—</dd></div>
+              <div><dt>Nội dung</dt><dd data-sr-qr-memo>—</dd></div>
+            </dl>
+            <small>QR nạp tối thiểu 10.000 ₫ vào ví; hệ thống trừ đúng phần chia của bạn, phần dư ở lại ví. Chuyển đúng số tiền + nội dung, trang này tự cập nhật khi ngân hàng báo về. Hoặc mở <a data-sr-qr-invoice href="#">hoá đơn</a> để xem trạng thái.</small>
+          </div>
+        </div>
+      )}
+      {view.session.status === 'collecting' && view.my_member?.status === 'paid' && (
+        <p class="client-alert">{view.is_host ? 'Bạn đã trả xong.' : 'Bạn đã trả xong phần của mình. Chủ buổi trả là server bật ngay.'}</p>
+      )}
+
+      {['collecting', 'active'].includes(view.session.status) && (
+        <div class="sr-manage">
+          {view.is_host && view.remaining_amount > 0 && (
+            <button class="ws-secondary" type="button" data-sr-cover>Trả nốt {vnd(view.remaining_amount)} còn thiếu{view.session.status === 'collecting' ? ' & bật server ngay' : ' để đủ trọn buổi'}</button>
+          )}
+          {view.is_host && view.session.status === 'collecting' && (
+            <button class="sr-danger" type="button" data-sr-cancel>Huỷ buổi (hoàn ví cho người đã trả)</button>
+          )}
+          {!view.is_host && view.my_member?.status === 'unpaid' && (
+            <button class="sr-danger" type="button" data-sr-leave>Rời buổi</button>
+          )}
+        </div>
+      )}
+    </section>
+  </div>
+)}
+
+{mode === 'join' && !preview && (
+  <section class="ws-card">
+    <h2>Mã mời không tồn tại</h2>
+    <p>Link mời có thể đã sai hoặc buổi đã bị xoá. Hỏi lại bạn bè mã mời mới nhé.</p>
+    <a class="ws-primary" href="/customer/sessions/">Về buổi chơi của tôi</a>
+  </section>
+)}
+
+{mode === 'join' && preview && (
+  <section class="ws-card sr-join-card" data-sr-join-card data-code={preview.session.invite_code}>
+    <span class="client-kicker">LỜI MỜI BUỔI CHƠI</span>
+    <h2>{preview.session.title || preview.session.product_name}</h2>
+    <p><strong>{preview.host_display_name}</strong> mời bạn chơi {preview.session.product_name} trong {preview.session.duration_hours} giờ, chia đều {preview.session.split_count} người.</p>
+    <dl class="sr-join-dl">
+      <div><dt>Giá buổi</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
+      <div><dt>Phần của bạn</dt><dd>{vnd(preview.friend_share)}</dd></div>
+      <div><dt>Đã có</dt><dd>{preview.member_count}/{preview.session.split_count} người · đã gom {vnd(preview.paid_total)}</dd></div>
+      <div><dt>Hạn gom tiền</dt><dd>{fmtTime(preview.session.collect_deadline_at)}</dd></div>
+    </dl>
+    <p class="sr-error" data-sr-error role="alert" hidden></p>
+    {preview.already_member ? (
+      <a class="ws-primary" href={`/customer/sessions/${preview.session.id}/`}>Bạn đã ở trong buổi — mở buổi chơi</a>
+    ) : !['collecting', 'active'].includes(preview.session.status) ? (
+      <p class="client-alert">Buổi này không còn nhận người mới ({statusLabel[preview.session.status]}).</p>
+    ) : preview.member_count >= preview.session.split_count ? (
+      <p class="client-alert">Buổi đã đủ người rồi.</p>
+    ) : (
+      <button class="ws-primary" type="button" data-sr-join-confirm><Icon name="users" /> Tham gia buổi (phần của bạn {vnd(preview.friend_share)})</button>
+    )}
+    <small class="sr-note">Tham gia chưa tốn tiền. Bạn trả phần của mình bằng ví hoặc VietQR ở bước sau — khoản trả của bạn cộng thêm giờ chơi cho cả nhóm. Nếu chủ buổi không bật buổi, tiền đã trả được hoàn về ví.</small>
+  </section>
+)}
+
+<style>
+  .sr-stack { display: grid; gap: 16px; }
+  .sr-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+  .sr-form label, .sr-extend label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
+  .sr-form select, .sr-form input, .sr-join-row input, .sr-invite input, .sr-extend select {
+    min-height: 42px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface-raised); color: inherit; font: inherit; font-size: 14px; width: 100%;
+  }
+  .sr-form select:hover, .sr-form input:hover, .sr-join-row input:hover { border-color: var(--brand-muted); }
+  .sr-price-box {
+    grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+    padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised);
+  }
+  .sr-price-box span { display: block; color: var(--dim); font-size: 12px; }
+  .sr-price-box strong { font-size: 18px; }
+  .sr-submit { grid-column: 1 / -1; }
+  .sr-note { grid-column: 1 / -1; color: var(--dim); font-size: 12px; }
+  .sr-error { grid-column: 1 / -1; margin: 0; padding: 11px 13px; border: 1px solid #6b3434; border-radius: 8px; background: #2a1717; color: #f3a8a8; font-size: 13px; }
+  .sr-join-row { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .sr-join-label { flex-basis: 100%; font-size: 13px; font-weight: 700; }
+  .sr-join-row input { flex: 1 1 220px; text-transform: uppercase; }
+  .sr-session-list, .sr-member-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
+  .sr-session-row {
+    display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--border);
+    border-radius: 12px; background: var(--surface-raised); color: inherit; text-decoration: none;
+    transition: border-color .14s ease, transform .14s ease;
+  }
+  .sr-session-row:hover { border-color: var(--brand-muted); transform: translateY(-1px); }
+  .sr-session-main { flex: 1; min-width: 0; display: grid; }
+  .sr-session-main small, .sr-member-main small { color: var(--dim); font-size: 12px; }
+  .sr-session-side { display: grid; justify-items: end; gap: 4px; }
+  .sr-session-side small { color: var(--dim); font-size: 12px; }
+  .sr-progress { height: 10px; margin-top: 18px; border-radius: 999px; background: var(--surface-raised); overflow: hidden; }
+  .sr-progress span { display: block; height: 100%; border-radius: 999px; background: #8ee0b2; transition: width .3s ease; }
+  .sr-progress-label { font-size: 13px; color: var(--dim); }
+  .sr-invite { display: flex; gap: 10px; margin-top: 12px; }
+  .sr-invite input { flex: 1; min-width: 0; }
+  .sr-member-row {
+    display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised);
+  }
+  .sr-member-row.is-empty { opacity: .55; border-style: dashed; }
+  .sr-avatar {
+    flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%;
+    background: var(--brand); color: #09090b; font-weight: 900;
+  }
+  .sr-member-main { flex: 1; min-width: 0; display: grid; }
+  .sr-kick, .sr-danger {
+    border: 1px solid var(--border); border-radius: 8px; background: transparent; color: #f3a8a8;
+    padding: 7px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .sr-kick:hover, .sr-danger:hover { border-color: #6b3434; background: #2a1717; }
+  .sr-pay-box { margin-top: 18px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+  .sr-pay-box h3 { margin: 0 0 12px; }
+  .sr-pay-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .sr-qr { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 16px; align-items: start; }
+  .sr-qr img { border-radius: 12px; background: #fff; padding: 8px; }
+  .sr-qr dl { display: grid; gap: 8px; margin: 0; }
+  .sr-qr dl div { display: flex; gap: 12px; font-size: 13px; }
+  .sr-qr dt { color: var(--dim); min-width: 110px; }
+  .sr-qr dd { margin: 0; font-weight: 700; }
+  .sr-qr small { flex-basis: 100%; color: var(--dim); }
+  .sr-manage { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .sr-extend { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 14px; }
+  .sr-extend small { flex-basis: 100%; color: var(--dim); }
+  .sr-join-card { display: grid; gap: 12px; justify-items: start; }
+  .sr-join-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; margin: 0; }
+  .sr-join-dl div { padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+  .sr-join-dl dt { color: var(--dim); font-size: 12px; }
+  .sr-join-dl dd { margin: 2px 0 0; font-weight: 800; }
+  @media (max-width: 720px) {
+    .sr-form { grid-template-columns: 1fr; }
+    .sr-price-box { grid-template-columns: 1fr; }
+    .sr-invite { flex-direction: column; }
+    .sr-pay-actions > * { flex: 1 1 100%; }
+    .sr-join-dl { grid-template-columns: 1fr; }
+    .sr-session-side small { display: none; }
+  }
+</style>
+
+<script>
+  const vnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)} ₫`;
+  const showError = (root: Element | null, message: string) => {
+    const el = root?.querySelector<HTMLElement>('[data-sr-error]');
+    if (el) { el.textContent = message; el.hidden = !message; }
+  };
+  async function postJson(url: string, body?: Record<string, unknown>): Promise<Record<string, any>> {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (!res.ok) throw new Error(String(data.error || 'Có lỗi xảy ra, thử lại sau.'));
+    return data;
+  }
+  const errText = (error: unknown) => (error instanceof Error ? error.message : 'Có lỗi xảy ra, thử lại sau.');
+
+  // Tạo buổi + xem trước giá (cùng công thức với server).
+  const createForm = document.querySelector<HTMLFormElement>('[data-sr-create]');
+  if (createForm) {
+    const product = createForm.querySelector<HTMLSelectElement>('[data-sr-product]')!;
+    const hours = createForm.querySelector<HTMLSelectElement>('[data-sr-hours]')!;
+    const split = createForm.querySelector<HTMLSelectElement>('[data-sr-split]')!;
+    const update = () => {
+      const monthly = Number(product.selectedOptions[0]?.dataset.monthly || 0);
+      const h = Number(hours.value); const count = Number(split.value);
+      const total = Math.max(3000, Math.ceil((monthly * h) / 240 / 1000) * 1000);
+      const friend = Math.floor(total / count);
+      createForm.querySelector('[data-sr-total]')!.textContent = vnd(total);
+      createForm.querySelector('[data-sr-host]')!.textContent = vnd(total - friend * (count - 1));
+      createForm.querySelector('[data-sr-friend]')!.textContent = count > 1 ? vnd(friend) : '—';
+      const note = createForm.querySelector<HTMLElement>('[data-sr-small-share]');
+      if (note) note.hidden = !(count > 1 && friend < 2000);
+    };
+    [product, hours, split].forEach((el) => el.addEventListener('change', update));
+    update();
+    createForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      showError(createForm, '');
+      const data = new FormData(createForm);
+      try {
+        const created = await postJson('/api/sessions/', {
+          product_id: String(data.get('product_id') ?? ''),
+          duration_hours: Number(data.get('duration_hours')),
+          split_count: Number(data.get('split_count')),
+          title: String(data.get('title') ?? ''),
+        });
+        location.href = `/customer/sessions/${created.id}/`;
+      } catch (error) { showError(createForm, errText(error)); }
+    });
+  }
+
+  const joinForm = document.querySelector<HTMLFormElement>('[data-sr-join]');
+  joinForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const code = String(new FormData(joinForm).get('code') || '').trim().toUpperCase();
+    if (code) location.href = `/customer/sessions/join/${encodeURIComponent(code)}/`;
+  });
+
+  const joinCard = document.querySelector<HTMLElement>('[data-sr-join-card]');
+  joinCard?.querySelector('[data-sr-join-confirm]')?.addEventListener('click', async () => {
+    try {
+      const joined = await postJson('/api/sessions/join/', { code: joinCard.dataset.code ?? '' });
+      location.href = `/customer/sessions/${joined.id}/`;
+    } catch (error) { showError(joinCard, errText(error)); }
+  });
+
+  // Chi tiết buổi: đếm ngược, sao chép link, trả tiền, quản lý, tự làm mới khi gom tiền.
+  const detail = document.querySelector<HTMLElement>('[data-sr-detail]');
+  if (detail) {
+    const sessionId = detail.dataset.sessionId ?? '';
+    const act = async (action: string, body?: Record<string, unknown>) => {
+      showError(detail, '');
+      try {
+        const result = await postJson(`/api/sessions/${sessionId}/${action}/`, body);
+        if (action !== 'pay-qr') location.reload();
+        return result;
+      } catch (error) { showError(detail, errText(error)); return null; }
+    };
+    detail.querySelector('[data-sr-copy]')?.addEventListener('click', async (event) => {
+      const input = detail.querySelector<HTMLInputElement>('[data-sr-invite-url]')!;
+      const btn = event.currentTarget as HTMLButtonElement;
+      try { await navigator.clipboard.writeText(input.value); btn.textContent = 'Đã sao chép!'; }
+      catch { input.select(); }
+    });
+    detail.querySelector('[data-sr-pay-wallet]')?.addEventListener('click', () => void act('pay-wallet'));
+    detail.querySelector('[data-sr-cover]')?.addEventListener('click', () => void act('cover'));
+    detail.querySelector('[data-sr-cancel]')?.addEventListener('click', () => {
+      if (confirm('Huỷ buổi này? Tiền người đã trả sẽ hoàn về ví của họ.')) void act('cancel');
+    });
+    detail.querySelector('[data-sr-leave]')?.addEventListener('click', () => void act('leave'));
+    detail.querySelectorAll<HTMLButtonElement>('[data-sr-kick]').forEach((btn) =>
+      btn.addEventListener('click', () => void act('kick', { member_id: btn.dataset.srKick ?? '' })));
+    detail.querySelector<HTMLFormElement>('[data-sr-extend]')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const form = event.currentTarget as HTMLFormElement;
+      void act('extend', { hours: Number(new FormData(form).get('hours')) });
+    });
+    detail.querySelector('[data-sr-pay-qr]')?.addEventListener('click', async () => {
+      const result = await act('pay-qr');
+      if (!result) return;
+      const box = detail.querySelector<HTMLElement>('[data-sr-qr-box]')!;
+      box.hidden = false;
+      const img = box.querySelector<HTMLImageElement>('[data-sr-qr-img]')!;
+      if (result.qr) { img.src = String(result.qr); img.hidden = false; } else { img.hidden = true; }
+      box.querySelector('[data-sr-qr-bank]')!.textContent = String(result.bank_name || '—');
+      box.querySelector('[data-sr-qr-account]')!.textContent = String(result.account_number || '—');
+      box.querySelector('[data-sr-qr-name]')!.textContent = String(result.account_name || '—');
+      box.querySelector('[data-sr-qr-amount]')!.textContent = vnd(Number(result.amount));
+      box.querySelector('[data-sr-qr-memo]')!.textContent = String(result.memo);
+      box.querySelector<HTMLAnchorElement>('[data-sr-qr-invoice]')!.href = `/customer/invoices/${result.invoice_id}/`;
+      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+
+    const tick = () => {
+      detail.querySelectorAll<HTMLElement>('[data-sr-countdown]').forEach((el) => {
+        const diff = Number(el.dataset.target) - Date.now();
+        if (diff <= 0) { el.textContent = 'đã hết hạn'; return; }
+        const h = Math.floor(diff / 3_600_000);
+        const m = Math.floor((diff % 3_600_000) / 60_000);
+        const s = Math.floor((diff % 60_000) / 1000);
+        el.textContent = h > 0 ? `${h} giờ ${m} phút` : m > 0 ? `${m} phút ${s} giây` : `${s} giây`;
+      });
+    };
+    tick();
+    setInterval(tick, 1000);
+
+    if (detail.dataset.status === 'collecting' || detail.dataset.status === 'active') {
+      setInterval(async () => {
+        try {
+          const res = await fetch(`/api/sessions/${sessionId}/`);
+          if (!res.ok) return;
+          const data = (await res.json()) as { status: string; members: Array<{ status: string }> };
+          const paidCount = data.members.filter((m) => m.status === 'paid').length;
+          const shown = detail.querySelectorAll('.sr-member-row .ws-status.is-ok').length;
+          if (data.status !== detail.dataset.status || paidCount !== shown
+            || data.members.length !== detail.querySelectorAll('.sr-member-row:not(.is-empty)').length) {
+            location.reload();
+          }
+        } catch { /* mất mạng tạm thời: lần poll sau thử lại */ }
+      }, 8000);
+    }
+  }
+</script>
