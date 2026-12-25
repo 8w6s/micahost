@@ -171,6 +171,18 @@ const reservedPct = quota.quotaRamGb > 0
                     {c.soldCount > 0 && <span><Icon name="mica-users" /> {fmt(t.soldCount, { count: c.soldCount })}</span>}
                     {c.waitlistCount > 0 && <span><Icon name="mica-clock" /> {fmt(t.waitCount, { count: c.waitlistCount })}</span>}
                   </span>
+                  {c.imagePin && (
+                    <p class:list={['pub-pin', c.imagePin.kind]} title={c.imagePin.ref}>
+                      <Icon name={c.imagePin.kind === 'floating' ? 'mica-unlock' : 'mica-pin'} />
+                      {c.imagePin.kind === 'digest'
+                        ? (c.imagePin.resolvedAt
+                          ? fmt(t.pinDigest, { date: fmtDate(Date.parse(c.imagePin.resolvedAt)) })
+                          : t.pinDigestNoDate)
+                        : c.imagePin.kind === 'version-tag'
+                          ? fmt(t.pinVersionTag, { image: c.imagePin.ref })
+                          : fmt(t.pinFloating, { image: c.imagePin.ref })}
+                    </p>
+                  )}
                   {c.blockReason && <p class="pub-block"><Icon name="mica-ban" /> {c.blockReason}</p>}
                   {!c.blockReason && c.warning && <p class="pub-warn"><Icon name="mica-warning" /> {c.warning}</p>}
                 </div>
@@ -387,6 +399,9 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-specs { display: flex; flex-wrap: wrap; gap: .7rem; font-size: .82rem; opacity: .88; }
   .pub-specs span { display: inline-flex; gap: .25rem; align-items: center; }
   .pub-block, .pub-warn { margin: 0; font-size: .82rem; display: flex; gap: .35rem; }
+  .pub-pin { margin: 0; font-size: .8rem; display: flex; gap: .35rem; align-items: center; opacity: .85; word-break: break-all; }
+  .pub-pin.digest { color: #15803d; }
+  .pub-pin.floating { color: #b91c1c; font-weight: 600; }
   .pub-block { color: #b91c1c; font-weight: 600; }
   .pub-warn { color: #b45309; }
   .pub-price { display: grid; gap: .2rem; justify-items: end; }

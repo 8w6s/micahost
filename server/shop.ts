@@ -610,6 +610,14 @@ export function seedGameDraftProducts() {
     UPDATE catalog_products SET monthly_price = ?
     WHERE id = ? AND monthly_price IS NULL AND enabled = 0 AND is_template = 1
   `);
+  // Nháp template chưa ai sửa (is_template=1, chưa mở bán; admin sửa
+  // qua catalog editor sẽ tắt is_template): đồng bộ provision_config
+  // theo egg hiện tại để đợt pin image (images:pin --write) tới được
+  // DB cũ. Giá/trạng thái không đụng.
+  const refreshDraft = db.query(`
+    UPDATE catalog_products SET provision_config = ?
+    WHERE id = ? AND enabled = 0 AND is_template = 1 AND provision_config IS NOT ?
+  `);
   const drafts = gameDraftProducts();
   for (const draft of drafts) {
     insert.run(draft.id, draft.name, draft.cpu, draft.ram, draft.disk, draft.useCase,
@@ -618,6 +626,8 @@ export function seedGameDraftProducts() {
     if (draft.suggestedMonthlyPriceVnd) {
       fillSuggested.run(draft.suggestedMonthlyPriceVnd, draft.id);
     }
+    const provisionJson = JSON.stringify(draft.provisionConfig);
+    refreshDraft.run(provisionJson, draft.id, provisionJson);
   }
   return drafts.length;
 }

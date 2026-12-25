@@ -30,7 +30,7 @@ function insertProduct(id: string, panelType: string, ram: string, price: number
     VALUES (?, 'hosting', ?, ?, '2 vCPU', ?, '40 GB NVMe', 'Gói kiểm thử xuất bản', ?, ?, ?, 1, ?, ?)`)
     .run(id, panelType, `Gói ${id}`, ram, price,
       enabled ? JSON.stringify([location]) : '[]', enabled,
-      JSON.stringify({ eggId: 'minecraft-paper', dockerImage: 'itzg/minecraft-server' }),
+      JSON.stringify({ eggId: 'minecraft-paper', dockerImage: 'itzg/minecraft-server:latest@sha256:' + 'a'.repeat(64) }),
       Date.now());
 }
 
@@ -318,4 +318,29 @@ test('gỡ xuất bản hàng loạt + audit; service đã bán giữ nguyên', 
     "SELECT detail FROM admin_audit_logs WHERE action = 'Gỡ xuất bản hàng loạt' ORDER BY id DESC").get();
   expect(audit!.detail).toContain('pub-game-16g');
   expect(pub.quotaState().soldRamGb).toBe(4);
+});
+
+test('pin gate: bulkPublish chặn image trôi, candidate hiện trạng thái pin', () => {
+  db.query(`INSERT INTO catalog_products
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations,
+     enabled, is_template, provision_config, updated_at)
+    VALUES ('pub-pin-floating', 'hosting', 'game', 'Gói pin trôi', '1 vCPU', '1 GB',
+      '10 GB NVMe', 'Pin gate test', 49000, '[]', 0, 1, ?, ?)`)
+    .run(JSON.stringify({ eggId: 'terraria', dockerImage: 'ghcr.io/parkervcp/yolks:debian' }), Date.now());
+  let gateError: { details?: string[] } | null = null;
+  try {
+    pub.bulkPublish(adminId, [{ id: 'pub-pin-floating' }],
+      { locations: [location], confirm: true });
+  } catch (error) { gateError = error as { details?: string[] }; }
+  expect(gateError?.details?.join(' ')).toContain('chưa pin');
+  const row = db.query<{ enabled: number }, []>(
+    "SELECT enabled FROM catalog_products WHERE id = 'pub-pin-floating'").get()!;
+  expect(row.enabled).toBe(0);
+  const candidates = pub.listPublishCandidates();
+  expect(candidates.find((c) => c.id === 'pub-pin-floating')?.imagePin?.kind).toBe('floating');
+  expect(candidates.find((c) => c.id === 'pub-game-4g')?.imagePin?.kind).toBe('digest');
+  // Nháp seed từ egg đã pin digest (code) hiện kind digest + ngày resolve.
+  const codeDraft = candidates.find((c) => c.line === 'code' && c.imagePin?.kind === 'digest');
+  expect(codeDraft).toBeDefined();
+  expect(codeDraft!.imagePin!.resolvedAt).toBeTruthy();
 });

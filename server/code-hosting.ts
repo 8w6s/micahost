@@ -585,9 +585,17 @@ export function seedCodeCatalogDrafts(db = database()) {
   const insert = db.query(`INSERT OR IGNORE INTO catalog_products
     (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
     VALUES (?, 'hosting', 'code', ?, ?, ?, ?, ?, ?, '[]', 0, 1, ?, ?)`);
+  // Như seed game: nháp template chưa sửa thì đồng bộ provision_config
+  // theo egg (đợt pin image tới được DB cũ), không đụng giá/trạng thái.
+  const refreshDraft = db.query(`
+    UPDATE catalog_products SET provision_config = ?
+    WHERE id = ? AND enabled = 0 AND is_template = 1 AND provision_config IS NOT ?
+  `);
   for (const p of codeDraftProducts()) {
+    const provisionJson = JSON.stringify(p.provisionConfig);
     insert.run(p.id, p.name, p.cpu, p.ram, p.disk, p.useCase, p.monthlyPriceVnd,
-      JSON.stringify(p.provisionConfig), Date.now());
+      provisionJson, Date.now());
+    refreshDraft.run(provisionJson, p.id, provisionJson);
   }
 }
 

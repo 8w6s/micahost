@@ -7,6 +7,8 @@ import {
   suggestedMonthlyPriceVnd,
 } from './pricing';
 import { recordAdminAudit } from './shop/coupons-audit';
+import { isPinnedDockerImage } from './games-catalog';
+import { imagePinStatus, type ImagePinStatus } from './image-pinning';
 import { emailCustomerBilingual } from './notifications';
 
 /**
@@ -298,6 +300,8 @@ export interface PublishCandidate {
   blockReason: string | null;
   waitlistCount: number;
   soldCount: number;
+  /** Trạng thái pin Docker image của gói (digest/tag/floating + ngày resolve). */
+  imagePin: ImagePinStatus | null;
 }
 
 interface CandidateRow {
@@ -376,6 +380,7 @@ export function listPublishCandidates(): PublishCandidate[] {
       blockReason: line === 'game' ? publishBlockReason(ramGb, config) : null,
       waitlistCount: waitlist.get(row.id) ?? 0,
       soldCount: sold.get(row.id) ?? 0,
+      imagePin: imagePinStatus(String(prov.dockerImage ?? prov.image ?? '')),
     };
   });
   return candidates.sort((a, b) =>
@@ -506,6 +511,15 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
       ).get(id);
       if (!row || !['game', 'code'].includes(row.panel_type)) {
         errors.push(`Không tìm thấy gói game/code: ${id}`);
+        continue;
+      }
+      // Cổng pin image (như shop.saveCatalogProduct): gói mở bán không
+      // được dùng tag trôi — runtime đổi dưới chân khách đã trả tiền.
+      let provCfg: Record<string, unknown> = {};
+      try { provCfg = JSON.parse(row.provision_config ?? '{}') ?? {}; } catch { provCfg = {}; }
+      const image = String(provCfg.dockerImage ?? provCfg.image ?? '');
+      if (image && !isPinnedDockerImage(image)) {
+        errors.push(`${row.name}: Docker image "${image}" chưa pin digest/phiên bản cụ thể — chạy bun run images:pin -- --write rồi seed lại nháp, hoặc sửa image của gói trước khi xuất bản.`);
         continue;
       }
       const editedPrice = priceById.get(id);
