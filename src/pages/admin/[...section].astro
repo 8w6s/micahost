@@ -1534,6 +1534,8 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent('Đã lưu cấu hình giá nguồn OVH.')}`, 303);
     }
     if (intent === 'create-ovh-provisioning') {
+      // H10: ordering infra spends real money — full admin only, not bit 2.
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const client = createOvhClient();
       const created = createProvisioning({
         planId: String(form.get('plan_id') ?? 'rise-game-1'),
@@ -1546,6 +1548,7 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       return Astro.redirect(`/admin/ovh-source/?ovh_flash=${encodeURIComponent(`Node ${done.nodeName}: ${done.state}${done.mock ? ' (mock, không tiêu tiền)' : ''}`)}`, 303);
     }
     if (intent === 'advance-ovh-provisioning') {
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const id = String(form.get('id') ?? '');
       const existing = getProvisioning(id);
       if (!existing) throw new Error('Không tìm thấy provisioning.');

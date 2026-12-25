@@ -429,6 +429,11 @@ export function ensureCodeEnvSchema(db = database()) {
   )`);
 }
 
+/** Authz check usable before any egg lookup (no oracle for non-owners). */
+export function assertCodeServiceAccess(serviceId: string, accountId: number, isAdmin: boolean) {
+  return assertServiceAccess(serviceId, accountId, isAdmin);
+}
+
 function assertServiceAccess(serviceId: string, accountId: number, isAdmin: boolean) {
   const svc = database().query<{ id: string; account_id: number; panel_type: string }, [string]>(
     'SELECT id, account_id, panel_type FROM services WHERE id = ?',

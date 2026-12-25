@@ -131,7 +131,7 @@ test('private recipes are invisible to others; hidden recipes are not installabl
 
   const pub = recipes.publishRecipe({ ownerAccountId: authorId, payload: payload('Bản bị ẩn') });
   recipes.setRecipeVisibility({
-    recipeId: pub.recipe.id, actor: { id: adminId, role: 'admin' }, visibility: 'hidden',
+    recipeId: pub.recipe.id, actor: { id: adminId, role: 'admin', isFullAdmin: true }, visibility: 'hidden',
   });
   expect(recipes.getRecipe(pub.recipe.id, null)).toBeNull();
   setBalance(friendId, 500_000);
@@ -147,7 +147,7 @@ test('private recipes are invisible to others; hidden recipes are not installabl
     recipeId: pub.recipe.id, actor: { id: authorId, role: 'customer' }, visibility: 'public',
   })).toThrow('recipe hidden');
   recipes.setRecipeVisibility({
-    recipeId: pub.recipe.id, actor: { id: adminId, role: 'admin' }, visibility: 'public',
+    recipeId: pub.recipe.id, actor: { id: adminId, role: 'admin', isFullAdmin: true }, visibility: 'public',
   });
   expect(recipes.getRecipe(pub.recipe.id, null)).not.toBeNull();
 });
@@ -291,4 +291,18 @@ test('H7: egg mismatch and provision failure charge nothing / refund fully', asy
     'SELECT status FROM egg_recipe_installs WHERE account_id = ? ORDER BY created_at DESC LIMIT 1',
   ).get(friendId);
   expect(failed?.status).toBe('failed');
+});
+
+test('H10: limited staff cannot moderate or view private recipes of others', () => {
+  const view = recipes.publishRecipe({ ownerAccountId: outsiderId, payload: payload('Bản kiểm duyệt') });
+  expect(() => recipes.setRecipeVisibility({
+    recipeId: view.recipe.id,
+    actor: { id: adminId, role: 'admin', isFullAdmin: false },
+    visibility: 'hidden',
+  })).toThrow('owner only');
+  const priv = recipes.publishRecipe({
+    ownerAccountId: outsiderId, payload: payload('Bản riêng kiểm duyệt'), visibility: 'private',
+  });
+  expect(recipes.getRecipe(priv.recipe.id, { id: adminId, role: 'admin' })).toBeNull();
+  expect(recipes.getRecipe(priv.recipe.id, { id: adminId, role: 'admin', isFullAdmin: true })).not.toBeNull();
 });

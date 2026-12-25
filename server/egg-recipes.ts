@@ -211,9 +211,10 @@ function toView(
 }
 
 /** Ai xem được: public = mọi người; private/hidden = chủ hoặc admin. */
-function canView(row: EggRecipeRow, viewer: { id: number; role: string } | null): boolean {
+function canView(row: EggRecipeRow, viewer: { id: number; role: string; isFullAdmin?: boolean } | null): boolean {
   if (row.visibility === 'public') return true;
-  return viewer !== null && (viewer.id === row.owner_account_id || viewer.role === 'admin');
+  // H10: private/hidden recipes of others are full-admin only.
+  return viewer !== null && (viewer.id === row.owner_account_id || viewer.isFullAdmin === true);
 }
 
 function insertRecipe(
@@ -315,7 +316,7 @@ export function updateRecipe(input: {
 
 export function getRecipe(
   recipeId: string,
-  viewer: { id: number; role: string } | null,
+  viewer: { id: number; role: string; isFullAdmin?: boolean } | null,
   version?: number,
 ): RecipeView | null {
   ensureEggRecipeTables();
@@ -467,7 +468,7 @@ export function importRecipe(input: {
 
 export function exportRecipe(
   recipeId: string,
-  viewer: { id: number; role: string } | null,
+  viewer: { id: number; role: string; isFullAdmin?: boolean } | null,
   version?: number,
 ): { shareCode: string; json: string; fileName: string } {
   const view = getRecipe(recipeId, viewer, version);
@@ -516,7 +517,7 @@ export function reportRecipe(input: {
 /** Ẩn/hiện lại: admin ẩn bất kỳ công thức; chủ tự ẩn công thức của mình. */
 export function setRecipeVisibility(input: {
   recipeId: string;
-  actor: { id: number; role: string };
+  actor: { id: number; role: string; isFullAdmin?: boolean };
   visibility: RecipeVisibility;
   now?: number;
 }): RecipeView {
@@ -527,7 +528,7 @@ export function setRecipeVisibility(input: {
     const row = getRecipeRow(db, input.recipeId);
     if (!row) throw new Error('recipe not found');
     const isOwner = row.owner_account_id === input.actor.id;
-    const isAdmin = input.actor.role === 'admin';
+    const isAdmin = input.actor.isFullAdmin === true;
     if (!isOwner && !isAdmin) throw new Error('owner only');
     if (row.visibility === 'hidden' && input.visibility !== 'hidden' && !isAdmin) {
       throw new Error('recipe hidden');
