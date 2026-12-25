@@ -2,6 +2,7 @@ import { defineMiddleware } from 'astro:middleware';
 import { dashboard, hasStaffPermission } from '../server/accounts';
 import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
+import { bodyCapForPath, withBodyCap } from '../server/http-body';
 
 const legacyPaths: Array<[string, string]> = [
   ['/khach-hang/ho-tro-moi', '/customer/support/new'],
@@ -59,18 +60,18 @@ export const onRequest = defineMiddleware(async (context, next) => {
      request: ordinary forms are small, the panel file upload and the
      admin .micaup package are the only legitimately large bodies. */
   if (!['GET', 'HEAD', 'OPTIONS'].includes(context.request.method)) {
+    const cap = bodyCapForPath(context.url.pathname);
     const declared = context.request.headers.get('content-length');
     if (declared !== null) {
       const length = Number(declared);
-      const pathname = context.url.pathname;
-      const cap = /^\/api\/panel\/[^/]+\/file-upload\/?$/.test(pathname)
-        ? 65 * 1024 * 1024
-        : pathname.startsWith('/admin')
-          ? 52 * 1024 * 1024
-          : 2 * 1024 * 1024;
       if (!Number.isSafeInteger(length) || length < 0 || length > cap) {
         return new Response('Request body too large', { status: 413 });
       }
+    }
+    // H11: chunked bodies (no Content-Length) get a streaming byte cap so
+    // formData()/json() cannot buffer unbounded input.
+    if (context.request.body) {
+      context.request = withBodyCap(context.request, cap);
     }
   }
 

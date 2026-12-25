@@ -126,3 +126,16 @@ test('publicCatalogProduct strips provision_config and internal fields', () => {
   expect('stock_limit' in result).toBe(false);
   expect(JSON.stringify(result)).not.toContain('secret-plan');
 });
+
+import { bodyCapForPath, withBodyCap } from './http-body';
+
+test('H11: chunked body without Content-Length is capped while streaming', async () => {
+  const encoder = new TextEncoder();
+  const over = streamRequest([encoder.encode('x'.repeat(40)), encoder.encode('y'.repeat(40))]);
+  const capped = withBodyCap(over, 64);
+  expect(await rejection(capped.text())).not.toBeNull();
+  const under = streamRequest([encoder.encode('hello ') , encoder.encode('world')]);
+  expect(await withBodyCap(under, 64).text()).toBe('hello world');
+  expect(bodyCapForPath('/api/panel/svc1/file-upload')).toBe(65 * 1024 * 1024);
+  expect(bodyCapForPath('/api/recipes')).toBe(2 * 1024 * 1024);
+});

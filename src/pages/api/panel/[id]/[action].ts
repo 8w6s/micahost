@@ -48,7 +48,7 @@ import {
   writeAgentFile,
   writeAgentFileBytes,
 } from '../../../../../server/mica-agent';
-import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
+import { BodyTooLargeError, readTextBody, withBodyCap } from '../../../../../server/http-body';
 import { RateLimiter } from '../../../../../server/rate-limit';
 import type { InfraNode } from '../../../../../server/shop';
 import { resolveLang } from '../../../../lib/i18n';
@@ -305,6 +305,20 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
   return json({ error: m.dockerUnsupported }, 409);
 }
 
+const uploadByteWindows = new Map<string, { start: number; bytes: number }>();
+function uploadBytesAllowed(accountId: number, serviceId: string, bytes: number): boolean {
+  const key = `${accountId}:${serviceId}`;
+  const now = Date.now();
+  const window = uploadByteWindows.get(key);
+  if (!window || now - window.start >= 10 * 60_000) {
+    uploadByteWindows.set(key, { start: now, bytes });
+    return bytes <= 256 * 1024 * 1024;
+  }
+  if (window.bytes + bytes > 256 * 1024 * 1024) return false;
+  window.bytes += bytes;
+  return true;
+}
+
 async function handleGameDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return json({ error: m.dockerNodeMissing }, 404);
@@ -318,19 +332,33 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     }
     let form: FormData;
     try {
-      form = await request.formData();
+      // H11: streaming cap also for chunked uploads (no Content-Length).
+      form = await withBodyCap(request, DOCKER_UPLOAD_CAP_BYTES + 1024 * 1024).formData();
     } catch {
-      return json({ error: m.uploadInvalid }, 400);
+      return json({ error: m.uploadTooLarge }, 413);
     }
     const uploaded = form.getAll('files').filter((entry): entry is File => entry instanceof File);
     if (!uploaded.length || uploaded.length > 20) return json({ error: m.uploadInvalid }, 400);
-    const saved: string[] = [];
+    // H11: validate EVERY file (name, per-file and TOTAL size) before
+    // writing any, so a bad later file leaves no partial upload behind.
+    const planned: Array<{ file: File; name: string }> = [];
+    let totalBytes = 0;
     for (const file of uploaded) {
       const name = file.name.split(/[\\/]/).pop()?.trim() ?? '';
       if (!name || name === '.' || name === '..' || name.length > 255 || /[\0<>]/.test(name)) {
         return json({ error: m.uploadInvalid }, 400);
       }
       if (file.size > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
+      totalBytes += file.size;
+      if (totalBytes > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
+      planned.push({ file, name });
+    }
+    // Byte quota per account+service: 256MB per 10 minutes.
+    if (!uploadBytesAllowed(actorId, service.id, totalBytes)) {
+      return json({ error: m.rateLimited }, 429);
+    }
+    const saved: string[] = [];
+    for (const { file, name } of planned) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (isAgentNode(node)) {
         await writeAgentFileBytes(node, containerId, toAgentGameRel(`${directory}/${name}`), bytes);
