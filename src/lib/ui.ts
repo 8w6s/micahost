@@ -80,8 +80,6 @@ export type IconName =
   | 'power'
   | 'restart'
   | 'check-double'
-  | 'eye'
-  | 'eye-off'
   | 'coupon'
   | 'wallet-plus'
   | 'trend-up'
