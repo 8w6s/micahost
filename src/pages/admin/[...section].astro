@@ -203,6 +203,8 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
     }
   } else if (intent === 'save-infra-node') {
     try {
+      const prevNodeId = String(form.get('node_id') ?? '').trim();
+      const prevNode = prevNodeId ? getInfraNode(prevNodeId) : null;
       const savedNode = saveInfraNode({
         id: String(form.get('node_id') ?? '').trim() || undefined,
         name: String(form.get('name') ?? ''),
@@ -221,13 +223,14 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
         natPortsPerVps: Number(form.get('nat_ports_per_vps') ?? 20),
         natInternalCidr: String(form.get('nat_internal_cidr') ?? '10.10.0.0/24'),
         enabled: form.has('enabled_present') ? form.get('enabled') === '1' : true,
+        actorId: account.id,
       });
       recordAdminAudit(
         account.id,
         'Lưu Node Hạ tầng',
         'infra_node',
         savedNode.id,
-        `${savedNode.name} (${savedNode.driver}) · ${savedNode.endpoint}`,
+        `${savedNode.name} (${savedNode.driver}) · ${prevNode && prevNode.endpoint !== savedNode.endpoint ? `${prevNode.endpoint} → ${savedNode.endpoint} (endpoint changed, token re-entered)` : savedNode.endpoint}`,
         account.email,
       );
       return Astro.redirect('/admin/infrastructure/?node_saved=1#infra-nodes', 303);
@@ -252,6 +255,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
         ramGb: existing.ram_gb,
         diskGb: existing.disk_gb,
         enabled: nextEnabled,
+        actorId: account.id,
       });
       recordAdminAudit(
         account.id,

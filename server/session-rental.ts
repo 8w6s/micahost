@@ -981,9 +981,16 @@ export interface InvitePreview {
   already_member: boolean;
 }
 
-export function getInvitePreview(code: string, accountId: number): InvitePreview | null {
+let lastPreviewSweepAt = 0;
+export function getInvitePreview(code: string, accountId: number, now = Date.now()): InvitePreview | null {
   ensureSessionRentalTables();
-  sweepRentalSessions();
+  // L5: preview is reachable anonymously; the multi-table sweep runs
+  // at most once a minute on this path (the scheduler sweeps anyway),
+  // so anon hits cannot amplify into repeated full scans/writes.
+  if (now - lastPreviewSweepAt >= 60_000) {
+    lastPreviewSweepAt = now;
+    sweepRentalSessions(now);
+  }
   const db = database();
   const session = db.query<RentalSession, [string]>(
     'SELECT * FROM rental_sessions WHERE invite_code = ?',
@@ -994,7 +1001,7 @@ export function getInvitePreview(code: string, accountId: number): InvitePreview
   // (collecting before deadline, or active) and existing members may preview.
   const alreadyMember = members.some((m) => m.account_id === accountId);
   const joinable = session.status === 'active'
-    || (session.status === 'collecting' && Date.now() <= session.collect_deadline_at);
+    || (session.status === 'collecting' && now <= session.collect_deadline_at);
   if (!alreadyMember && !joinable) return null;
   const host = members.find((m) => m.is_host === 1);
   return {

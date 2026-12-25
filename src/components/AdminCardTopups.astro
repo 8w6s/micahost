@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { getMessages, intlLocale, resolveLang } from '../lib/i18n';
-import type { AdminCardTopupRow, CardTopupSettings } from '../../server/card-topup';
+import { adminCardCreditBasis, type AdminCardTopupRow, type CardTopupSettings } from '../../server/card-topup';
 
 interface Props {
   rows: AdminCardTopupRow[];
@@ -54,7 +54,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
               <td class="tabular">{fmt(row.denomination_vnd)}
                 {row.actual_denomination_vnd && row.actual_denomination_vnd !== row.denomination_vnd
                   ? ` (${t.actual} ${fmt(row.actual_denomination_vnd)})` : ''}</td>
-              <td class="tabular"><strong>{fmt(row.credit_vnd)}</strong> ({row.credit_bps / 100}%)</td>
+              <td class="tabular"><strong>{adminCardCreditBasis(row).defaultVnd !== null ? fmt(adminCardCreditBasis(row).defaultVnd!) : '—'}</strong> ({row.credit_bps / 100}%{row.actual_denomination_vnd ? ` · ${t.actual}` : ''})</td>
               <td><span class:list={['ws-status', row.status === 'needs_review' ? 'is-warn' : 'is-info']}>
                 {statusLabel(row.status)}</span></td>
               <td>
@@ -63,7 +63,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
                     <input type="hidden" name="intent" value="card-resolve" />
                     <input type="hidden" name="card_id" value={row.id} />
                     <input name="note" type="text" required minlength="3" maxlength="200" placeholder={t.note} />
-                    <input name="credit_override" type="number" min="1" max={row.denomination_vnd} placeholder={t.override} />
+                    <input name="credit_override" type="number" min="1" max={adminCardCreditBasis(row).capVnd} placeholder={adminCardCreditBasis(row).requiresExplicit ? t.overrideRequired : `${t.override} · ${t.defaultCredit} ${fmt(adminCardCreditBasis(row).defaultVnd ?? 0)}`} />
                     <button class="ws-primary" type="submit" name="action" value="credit">{t.creditBtn}</button>
                     <button class="ws-secondary" type="submit" name="action" value="reject">{t.rejectBtn}</button>
                   </form>

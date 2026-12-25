@@ -20,7 +20,8 @@ export function apiErrorBody(
   errorOverride?: string,
 ): Record<string, unknown> {
   const message = errorsVi[code];
-  return { error: errorOverride ?? message, message, code, ...extra };
+  // L10: extra spreads FIRST so a caller can never override code/error.
+  return { ...extra, error: errorOverride ?? message, message, code };
 }
 
 export function apiError(

@@ -14,3 +14,11 @@ export function pathNeedsAccount(path: string, isPaymentWebhook = false): boolea
   if (path === '/api/health') return false;
   return path.startsWith('/api/');
 }
+
+/** Server-to-server payment callbacks exempt from the Origin check
+ *  (bughunt5 M1: card callback was missing, so middleware 403'd every
+ *  provider callback before its fail-closed HMAC check could run).
+ *  Signature verification stays in each handler. */
+export function isPaymentWebhookPath(path: string): boolean {
+  return /^\/api\/payments\/(?:(?:sepay|crypto|paypal)\/webhook|card\/callback)\/?$/.test(path);
+}

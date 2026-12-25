@@ -24,6 +24,7 @@ export const GET: APIRoute = async ({ locals, params }) => {
       : raw.includes('không có quyền') ? 'service forbidden'
       : raw.includes('không phải gói code/tool') ? 'not code service'
       : 'unknown';
-    return apiError(code, code === 'service not found' ? 404 : 403, {}, raw || undefined);
+    if (raw) console.error('[code usage]', raw);
+    return apiError(code, code === 'service not found' ? 404 : 403);
   }
 };

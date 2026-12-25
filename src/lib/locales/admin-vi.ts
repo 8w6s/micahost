@@ -1667,5 +1667,7 @@ export const adminVi = {
     fullAdminOnly: 'Chỉ quản trị tối cao mới duyệt thẻ hoặc đổi cấu hình cổng.',
     rate: 'Tỷ lệ ghi nhận vào ví: {rate}% mệnh giá (sửa ở Mã giảm giá & giá).',
     actual: 'thực tế',
+    overrideRequired: 'Nhập số ghi nhận ₫ (bắt buộc — chưa rõ mệnh giá thực tế)',
+    defaultCredit: 'mặc định',
   },
 } as const;

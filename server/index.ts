@@ -1,7 +1,7 @@
 import { Elysia } from 'elysia';
 import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
-import { sessionAccount } from './accounts';
+import { isFullAdmin, sessionAccount } from './accounts';
 import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
 import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
@@ -15,6 +15,7 @@ import { createLogger, enterRequestId, resolveRequestId } from './logger';
 import { metricsTokenMatches, normalizeRoute, recordHttpRequest, recordSchedulerRun } from './metrics';
 import { renderMetrics } from './observability';
 import { startAgentHealthScheduler } from './agent-health';
+import { startCardTopupScheduler } from './card-topup';
 
 const log = createLogger({ component: 'api' });
 
@@ -116,10 +117,11 @@ const app = new Elysia()
     else log.info('http.request', fields);
   })
   .get('/metrics', ({ set, headers, request, server }) => {
-    // Never public: Prometheus token or a signed-in admin session.
+    // Never public: Prometheus token or a signed-in FULL admin session
+    // (bughunt5 L4: limited staff must not read route labels).
     const presented = headers.authorization ?? headers['x-metrics-token'];
     const account = sessionAccount(sessionCookieValue(headers.cookie ?? null));
-    if (account?.role !== 'admin' && !metricsTokenMatches(presented)) {
+    if (!(account?.role === 'admin' && isFullAdmin(account.id)) && !metricsTokenMatches(presented)) {
       set.status = 401;
       set.headers['www-authenticate'] = 'Bearer';
       return 'unauthorized\n';
@@ -357,6 +359,7 @@ startSleepScheduler();
 startCodeAbuseScheduler();
 startBackupScheduler();
 startAgentHealthScheduler();
+startCardTopupScheduler();
 /* Wake-on-join proxy: opt-in qua MICAHOST_WAKE_PROXY_PORT (chạy trên node). */
 startWakeProxyFromEnv();
 

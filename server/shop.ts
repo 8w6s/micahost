@@ -4,13 +4,14 @@ import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { BANKS } from 'vietqr';
-import { database, getAccountBanStatus, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
+import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
 import { emailCustomerBilingual } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
+import { isRestoreInProgress } from './service-locks';
 
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -1480,7 +1481,8 @@ export async function syncServiceCorePower(
       const status = await inspectContainerCore(node, svc.docker_container_id!);
       if (mode === 'suspend' && status.state === 'running') {
         await runContainerCorePower(node, svc.docker_container_id!, 'stop');
-      } else if (mode === 'restore' && status.state !== 'running') {
+      } else if (mode === 'restore' && status.state !== 'running' && !isRestoreInProgress(serviceId)) {
+        // M4: never auto-start into a backup restore in progress.
         await runContainerCorePower(node, svc.docker_container_id!, 'start');
       }
     });
@@ -3637,6 +3639,52 @@ export function getInfraNode(id: string): InfraNode | null {
   return database().query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?').get(id) ?? null;
 }
 
+/** M7 (bughunt5): infra endpoints carry a bearer token with full
+ *  control of customer containers. Plain http is only for private /
+ *  loopback / internal names; userinfo, paths, query and cloud
+ *  metadata addresses are never valid node endpoints. */
+export function validateInfraEndpoint(driver: string, endpoint: string): void {
+  if (driver === 'docker' && /^(?:unix:\/\/|npipe:\/\/)/i.test(endpoint)) {
+    if (!/^(?:unix:\/\/\/[^\s?#]+|npipe:\/\/\/\.\/pipe\/[^\s?#]+)$/i.test(endpoint)) {
+      throw new Error('Docker endpoint requires http://, https://, unix:/// or npipe://');
+    }
+    return;
+  }
+  let url: URL | null = null;
+  try { url = new URL(endpoint); } catch { /* reported below */ }
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')
+    || url.username || url.password || url.search || url.hash
+    || (url.pathname !== '/' && url.pathname !== '')) {
+    throw new Error(driver === 'proxmox'
+      ? 'Proxmox endpoint requires https://host:port'
+      : driver === 'mica-agent'
+        ? 'Mica Agent endpoint requires http(s)://host:port'
+        : 'Docker endpoint requires http://, https://, unix:/// or npipe://');
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === '169.254.169.254' || host === 'fd00:ec2::254'
+    || host === 'metadata.google.internal' || host === 'metadata') {
+    throw new Error('Infra endpoint must not point at a cloud metadata address');
+  }
+  if (driver === 'proxmox' && url.protocol !== 'https:') {
+    throw new Error('Proxmox endpoint requires https://host:port');
+  }
+  if (url.protocol === 'http:') {
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    const privateV4 = v4 !== null && (
+      Number(v4[1]) === 10 || Number(v4[1]) === 127
+      || (Number(v4[1]) === 172 && Number(v4[2]) >= 16 && Number(v4[2]) <= 31)
+      || (Number(v4[1]) === 192 && Number(v4[2]) === 168)
+      || (Number(v4[1]) === 169 && Number(v4[2]) === 254));
+    const privateName = host === 'localhost' || host === '::1'
+      || /^f[cd]/.test(host) || /^fe[89ab]/.test(host)
+      || /\.(local|internal|lan|home\.arpa)$/.test(host);
+    if (!privateV4 && !privateName) {
+      throw new Error('Infra endpoint requires https:// (http only for private/loopback addresses)');
+    }
+  }
+}
+
 export function saveInfraNode(input: {
   id?: string;
   name: string;
@@ -3655,6 +3703,10 @@ export function saveInfraNode(input: {
   natPortsPerVps?: number;
   natInternalCidr?: string;
   enabled?: boolean;
+  /** Acting admin account (M7). Endpoint/driver/token CHANGES on an
+   *  existing node require full admin; omitted = trusted internal
+   *  caller (OVH provisioning registering a fresh disabled node). */
+  actorId?: number;
 }): InfraNode {
   const name = input.name.trim().replace(/\s+/g, ' ');
   const driver = input.driver.trim().toLowerCase() as InfraDriver;
@@ -3669,18 +3721,7 @@ export function saveInfraNode(input: {
   if (name.length < 2 || name.length > 64 || /[<>\r\n]/.test(name)) throw new Error('invalid infra node name');
   if (driver !== 'proxmox' && driver !== 'docker' && driver !== 'mica-agent') throw new Error('invalid infra driver');
   if (endpoint.length < 4 || endpoint.length > 512 || /[\r\n\0]/.test(endpoint)) throw new Error('invalid infra endpoint');
-  if (driver === 'proxmox') {
-    if (!/^https:\/\/[^/?#]+$/i.test(endpoint)) throw new Error('Proxmox endpoint requires https://host:port');
-  } else if (driver === 'mica-agent') {
-    // Mica Agent on the node (agent/agent.ts); Docker itself stays on the
-    // node's unix socket and is never exposed. https in production, http
-    // allowed for private-network / reverse-proxy setups.
-    if (!/^https?:\/\/[^/?#]+$/i.test(endpoint)) throw new Error('Mica Agent endpoint requires http(s)://host:port');
-  } else {
-    if (!/^(?:https?:\/\/[^/?#]+|unix:\/\/\/[^\s?#]+|npipe:\/\/\/\/\.\/pipe\/[^\s?#]+)$/i.test(endpoint)) {
-      throw new Error('Docker endpoint requires http://, https://, unix:/// or npipe://');
-    }
-  }
+  validateInfraEndpoint(driver, endpoint);
   if (defaultNode.length > 160 || /[\r\n\0]/.test(defaultNode)) throw new Error('invalid default node');
   if (location.length > 64 || /[<>\r\n]/.test(location)) throw new Error('invalid location');
   if (!Number.isInteger(cpuCores) || cpuCores < 1 || cpuCores > 1024) throw new Error('invalid cpu cores');
@@ -3693,6 +3734,22 @@ export function saveInfraNode(input: {
   const id = existing?.id ?? randomUUID();
   const rawToken = (input.authToken ?? '').trim();
   if (/[\r\n\0]/.test(rawToken) || rawToken.length > 1024) throw new Error('invalid auth token');
+  // M7: repointing an existing node (endpoint/driver) or rotating its
+  // token is full-admin only — staff bit 2 must not be able to aim the
+  // stored agent token (sent by the health probe within a minute) at
+  // an attacker server. A changed endpoint additionally requires the
+  // token to be re-entered explicitly: the stored token is never
+  // silently carried to a new endpoint.
+  const endpointChanged = Boolean(existing && existing.endpoint !== endpoint);
+  const sensitiveChange = Boolean(existing && (endpointChanged
+    || existing.driver !== driver
+    || (rawToken !== '' && rawToken !== existing.auth_token)));
+  if (sensitiveChange && input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+    throw new Error('Chỉ quản trị tối cao mới được đổi endpoint/driver/token của node hạ tầng.');
+  }
+  if (endpointChanged && !rawToken) {
+    throw new Error('Endpoint node đã thay đổi: hãy nhập lại auth token cho endpoint mới (token cũ không tự chuyển sang endpoint mới).');
+  }
   const tokenToSave = rawToken || existing?.auth_token || '';
   if (driver === 'mica-agent' && tokenToSave.length < 32) {
     throw new Error('Mica Agent token must be at least 32 characters');
@@ -3742,6 +3799,15 @@ export function saveInfraNode(input: {
     enabled, existing?.created_at ?? now, now,
   );
 
+  if (sensitiveChange || !existing) {
+    // L11: an endpoint/token fix must be probed immediately, not after
+    // up to 15 minutes of accumulated backoff.
+    try {
+      db.query(`UPDATE infra_nodes SET agent_status = 'unknown',
+          agent_consecutive_failures = 0, agent_last_error = NULL,
+          agent_next_probe_at = NULL WHERE id = ?`).run(id);
+    } catch { /* pre-health-columns DB */ }
+  }
   return getInfraNode(id)!;
 }
 

@@ -4,6 +4,7 @@ import { database } from '../accounts';
 import { recordHeartbeat, recordHeartbeatError } from '../heartbeat';
 import { createLogger } from '../logger';
 import { recordSchedulerRun, recordSleepTransition } from '../metrics';
+import { RESTORE_IN_PROGRESS_MESSAGE, isRestoreInProgress } from '../service-locks';
 
 const log = createLogger({ component: 'sleep' });
 import { bilingualEmail, emailCustomer } from '../notifications';
@@ -577,6 +578,11 @@ export function panelPowerGuard(
   signal: 'start' | 'stop' | 'restart' | 'kill' | 'shutdown' | 'reboot',
   now = Date.now(),
 ): { allowed: boolean; reason: string | null } {
+  // M4 (bughunt5): no power signal at all while a backup restore is
+  // extracting — start/restart would write into half-restored files.
+  if (isRestoreInProgress(serviceId)) {
+    return { allowed: false, reason: RESTORE_IN_PROGRESS_MESSAGE };
+  }
   if (signal !== 'start' && signal !== 'restart' && signal !== 'reboot') {
     return { allowed: true, reason: null };
   }
@@ -1196,6 +1202,7 @@ export async function wakeService(
   deps: SleepDeps = defaultDeps,
 ): Promise<SleepStatusView> {
   if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (isRestoreInProgress(serviceId)) throw new Error(RESTORE_IN_PROGRESS_MESSAGE);
   const db = database();
   const basics = loadServiceBasics(db, serviceId);
   if (!basics || basics.account_id !== accountId) throw new Error('Không tìm thấy máy chủ.');
@@ -1312,6 +1319,7 @@ export async function sleepServiceNow(
   deps: SleepDeps = defaultDeps,
 ): Promise<SleepStatusView> {
   if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  if (isRestoreInProgress(serviceId)) throw new Error(RESTORE_IN_PROGRESS_MESSAGE);
   const db = database();
   const basics = loadServiceBasics(db, serviceId);
   if (!basics || basics.account_id !== accountId) throw new Error('Không tìm thấy máy chủ.');

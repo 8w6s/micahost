@@ -1328,6 +1328,14 @@ function assertIpv4(ip: string): string {
  *  (IFNAMSIZ 15) and never contain caller-controlled text. */
 export function egressNameHash(name: string): string {
   if (!NAME_RE.test(name)) throw new AgentError(400, 'invalid server name');
+  // 44-bit (L9): 32-bit birthday collisions would share shaping between
+  // containers; 11 hex chars still fits IFNAMSIZ with the mifb prefix.
+  return createHash('sha256').update(name).digest('hex').slice(0, 11);
+}
+
+/** Pre-bughunt5 32-bit hash, only for cleaning up legacy IFB/nft names. */
+export function egressNameHashLegacy(name: string): string {
+  if (!NAME_RE.test(name)) throw new AgentError(400, 'invalid server name');
   return createHash('sha256').update(name).digest('hex').slice(0, 8);
 }
 
@@ -1365,7 +1373,7 @@ export function buildTcRemoveCommands(input: { veth?: string | null; ifb: string
 /** nft policer fallback. Per-container chain holds the limit rule; one
  *  jump rule (tagged with a comment for handle lookup on removal) in the
  *  shared forward chain matches the container IP. */
-export function buildNftApplyCommands(input: { name: string; ip: string; mbps: number }): string[][] {
+export function buildNftApplyCommands(input: { name: string; ip: string; ip6?: string | null; mbps: number }): string[][] {
   const chain = nftChainFor(input.name);
   const ip = assertIpv4(input.ip);
   const mbps = validateEgressMbps(input.mbps);
@@ -1380,10 +1388,16 @@ export function buildNftApplyCommands(input: { name: string; ip: string; mbps: n
     ['nft', 'add', 'rule', 'inet', 'mica_egress', chain,
       'limit', 'rate', 'over', `${bytesPerSec}`, 'bytes/second',
       'burst', `${burstBytes}`, 'bytes', 'drop'],
-    // Jump rule is (re)added by applyEgressShaping only when the comment
-    // lookup shows it missing, so re-apply never stacks duplicates.
+    // Jump rules are (re)added by applyEgressShaping only when the
+    // comment+address lookup shows them missing/stale, so re-apply
+    // never stacks duplicates and an IP change replaces the old rule.
     ['nft', 'add', 'rule', 'inet', 'mica_egress', 'forward',
       'ip', 'saddr', ip, 'jump', chain, 'comment', `"mica-egress:${egressNameHash(input.name)}"`],
+    ...(input.ip6 && /^[0-9a-fA-F:]+$/.test(input.ip6)
+      ? [['nft', 'add', 'rule', 'inet', 'mica_egress', 'forward',
+        'ip6', 'saddr', input.ip6, 'jump', chain,
+        'comment', `"mica-egress:${egressNameHash(input.name)}"`]]
+      : []),
   ];
 }
 
@@ -1401,15 +1415,29 @@ export function buildNftRemoveCommands(input: { name: string; jumpHandle?: numbe
   return commands;
 }
 
-/** Find our jump-rule handle in `nft -a list chain inet mica_egress forward`. */
-export function parseNftJumpHandle(listing: string, name: string): number | null {
-  const tag = `mica-egress:${egressNameHash(name)}`;
+/** All our jump rules in `nft -a list chain inet mica_egress forward`,
+ *  with the source address each matches (M8: a rule left over from a
+ *  previous container IP matches nothing and must be replaced). */
+export function parseNftJumpRules(
+  listing: string, name: string, legacy = false,
+): Array<{ handle: number; address: string | null }> {
+  // Closing quote matters: the legacy 8-char tag is a prefix of the
+  // current 11-char tag and must not match current rules.
+  const tag = `mica-egress:${legacy ? egressNameHashLegacy(name) : egressNameHash(name)}"`;
+  const rules: Array<{ handle: number; address: string | null }> = [];
   for (const line of listing.split('\n')) {
     if (!line.includes(tag)) continue;
-    const match = /# handle (\d+)/.exec(line);
-    if (match) return Number(match[1]);
+    const handle = /# handle (\d+)/.exec(line);
+    if (!handle) continue;
+    const address = /\bip6? saddr ([0-9a-fA-F.:]+)/.exec(line)?.[1] ?? null;
+    rules.push({ handle: Number(handle[1]), address });
   }
-  return null;
+  return rules;
+}
+
+/** Find our jump-rule handle in `nft -a list chain inet mica_egress forward`. */
+export function parseNftJumpHandle(listing: string, name: string): number | null {
+  return parseNftJumpRules(listing, name)[0]?.handle ?? null;
 }
 
 /** Container eth0 peer index from `nsenter -t <pid> -n ip -o link show dev eth0`
@@ -1438,7 +1466,27 @@ export interface EgressShapingStatus {
   reason: string;
   veth: string | null;
   ifb: string | null;
+  /** Container identity shaping was applied to (M3): a crash-restart
+   *  changes pid/IP/veth, which the sweep compares to detect that the
+   *  host rules now point at a dead veth / stale IP. Absent on state
+   *  files written before bughunt5 (treated as unknown -> re-apply). */
+  pid?: number | null;
+  ip?: string | null;
   updatedAt: number;
+}
+
+/** M3: does persisted shaping still describe the live container? */
+export function shapingNeedsReapply(
+  shaping: EgressShapingStatus,
+  identity: { pid: number | null; ip: string | null },
+  desiredMbps: number,
+): boolean {
+  if (!shaping.applied) return true;
+  if (shaping.rateMbps !== desiredMbps) return true;
+  if (!shaping.pid || shaping.pid !== identity.pid) return true;
+  if (shaping.ip && identity.ip && shaping.ip !== identity.ip) return true;
+  if (shaping.method === 'nft-limit' && shaping.ip !== identity.ip) return true;
+  return false;
 }
 
 export interface EgressState {
@@ -1522,8 +1570,10 @@ export function accumulateEgress(
       periodKey: period.key,
       periodStart: period.start,
       periodEnd: period.end,
-      txBytesPeriod: saturate((periodRolled ? 0 : prev.txBytesPeriod) + txDelta),
-      rxBytesPeriod: saturate((periodRolled ? 0 : prev.rxBytesPeriod) + rxDelta),
+      // L9: the delta since the last sample accrued (mostly) in the
+      // OLD period; do not attribute it to the new one.
+      txBytesPeriod: saturate(periodRolled ? 0 : prev.txBytesPeriod + txDelta),
+      rxBytesPeriod: saturate(periodRolled ? 0 : prev.rxBytesPeriod + rxDelta),
       lastTxCounter: Number.isFinite(sample.txBytes) ? sample.txBytes : prev.lastTxCounter,
       lastRxCounter: Number.isFinite(sample.rxBytes) ? sample.rxBytes : prev.lastRxCounter,
       lastSampleAt: now,
@@ -1551,18 +1601,22 @@ export function freshEgressState(input: {
     lastRxCounter: null,
     lastSampleAt: null,
     throttledMbps: null,
-    shaping: { applied: false, method: null, rateMbps: null, reason: 'not-applied', veth: null, ifb: null, updatedAt: input.now },
+    shaping: { applied: false, method: null, rateMbps: null, reason: 'not-applied', veth: null, ifb: null, pid: null, ip: null, updatedAt: input.now },
     updatedAt: input.now,
   };
 }
 
 const egressStatePath = (name: string) => path.join(config.dataDir, '.egress', `${name}.json`);
 
-export function readEgressStateFile(file: string): EgressState | null {
+export function readEgressStateFile(file: string, expectedName?: string): EgressState | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<EgressState>;
     if (!parsed || typeof parsed.name !== 'string' || !NAME_RE.test(parsed.name)
       || typeof parsed.txBytesPeriod !== 'number' || typeof parsed.periodKey !== 'string') return null;
+    // L9: a state file whose embedded name disagrees with the file it
+    // was read from must not be adopted (or written back) for another
+    // server.
+    if (expectedName !== undefined && parsed.name !== expectedName) return null;
     return parsed as EgressState;
   } catch {
     return null;
@@ -1588,7 +1642,7 @@ export function writeEgressStateFile(file: string, state: EgressState): void {
 }
 
 function readEgressState(name: string): EgressState | null {
-  return readEgressStateFile(egressStatePath(name));
+  return readEgressStateFile(egressStatePath(name), name);
 }
 
 function writeEgressState(state: EgressState): void {
@@ -1657,7 +1711,58 @@ async function runCommands(
 const tolerateExists = (_argv: string[], stderr: string) =>
   /file exists|already exists/i.test(stderr);
 const tolerateMissing = (_argv: string[], stderr: string) =>
-  /no such|not found|does not exist|cannot find/i.test(stderr);
+  /no such|not found|does not exist|cannot find|enoent|operation not permitted|permission denied/i.test(stderr);
+
+/** Remove the nft policer (jump rules incl. legacy-tagged + chains).
+ *  Attempted regardless of the capability flag (M8): rules left behind
+ *  by a previous method/flag state must not keep policing forever.
+ *  All failures tolerated — binary/chain may simply not exist. */
+async function removeNftShaping(exec: EgressExec, name: string): Promise<void> {
+  const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', 'forward'])
+    .catch(() => ({ code: 1, stdout: '', stderr: '' }));
+  const handles = listing.code === 0
+    ? [...parseNftJumpRules(listing.stdout, name), ...parseNftJumpRules(listing.stdout, name, true)]
+    : [];
+  for (const rule of handles) {
+    await runCommands(exec,
+      [['nft', 'delete', 'rule', 'inet', 'mica_egress', 'forward', 'handle', String(rule.handle)]],
+      tolerateMissing);
+  }
+  await runCommands(exec, buildNftRemoveCommands({ name, jumpHandle: null }), tolerateMissing);
+  const legacyChain = `c_${egressNameHashLegacy(name)}`;
+  await runCommands(exec, [
+    ['nft', 'flush', 'chain', 'inet', 'mica_egress', legacyChain],
+    ['nft', 'delete', 'chain', 'inet', 'mica_egress', legacyChain],
+  ], tolerateMissing);
+}
+
+/** Remove tc IFB redirect + IFB device (incl. legacy-named IFB),
+ *  regardless of capability flag (M8). */
+async function removeTcShaping(
+  exec: EgressExec, name: string, veth: string | null, deleteIfb = true,
+): Promise<void> {
+  if (veth) {
+    await runCommands(exec,
+      [['tc', 'qdisc', 'del', 'dev', veth, 'ingress']], tolerateMissing);
+  }
+  if (!deleteIfb) return;
+  await runCommands(exec,
+    [['ip', 'link', 'del', 'dev', ifbNameFor(name)]], tolerateMissing);
+  await runCommands(exec,
+    [['ip', 'link', 'del', 'dev', `mifb${egressNameHashLegacy(name)}`]], tolerateMissing);
+}
+
+/** Host veth for a container pid, or null (tools/pid unavailable). */
+async function discoverVeth(exec: EgressExec, pid: number | null): Promise<string | null> {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return null;
+  const eth0 = await exec(['nsenter', '-t', String(pid), '-n', 'ip', '-o', 'link', 'show', 'dev', 'eth0'])
+    .catch(() => ({ code: 1, stdout: '', stderr: '' }));
+  const ifLink = eth0.code === 0 ? parseEth0IfLink(eth0.stdout) : null;
+  if (ifLink === null) return null;
+  const links = await exec(['ip', '-o', 'link', 'show'])
+    .catch(() => ({ code: 1, stdout: '', stderr: '' }));
+  return links.code === 0 ? parseHostIfaceByIndex(links.stdout, ifLink) : null;
+}
 
 /** Apply shaping for one container at `mbps`. Never throws: returns the
  *  recorded status (applied or reason) for state/panel. Mocked-exec
@@ -1667,6 +1772,10 @@ export async function applyEgressShaping(input: {
   mbps: number;
   pid: number | null;
   ip: string | null;
+  ip6?: string | null;
+  /** Veth from the previously applied state, for tc cleanup when the
+   *  method switches to nft and discovery is unavailable. */
+  previousVeth?: string | null;
   capability: EgressCapability;
   exec?: EgressExec;
   now?: number;
@@ -1674,7 +1783,8 @@ export async function applyEgressShaping(input: {
   const now = input.now ?? Date.now();
   const base: EgressShapingStatus = {
     applied: false, method: null, rateMbps: null,
-    reason: input.capability.reason, veth: null, ifb: ifbNameFor(input.name), updatedAt: now,
+    reason: input.capability.reason, veth: null, ifb: ifbNameFor(input.name),
+    pid: input.pid, ip: input.ip, updatedAt: now,
   };
   if (!input.capability.available) return base;
   const exec = input.exec ?? defaultEgressExec;
@@ -1682,51 +1792,92 @@ export async function applyEgressShaping(input: {
 
   if (input.capability.tc) {
     if (!input.pid || !Number.isInteger(input.pid) || input.pid <= 0) {
-      return { ...base, reason: 'no-container-pid' };
+      // No pid: tc impossible, but nft may still police by IP.
+      if (!input.capability.nft) return { ...base, reason: 'no-container-pid' };
+      base.reason = 'no-container-pid';
+    } else {
+      const veth = await discoverVeth(exec, input.pid);
+      if (!veth) {
+        if (!input.capability.nft) return { ...base, reason: 'veth-not-found' };
+        base.reason = 'veth-not-found';
+      } else {
+        const result = await runCommands(
+          exec,
+          buildTcApplyCommands({ veth, ifb: base.ifb!, mbps }),
+          tolerateExists,
+        );
+        if (result.ok) {
+          // M8: tc is live now — remove any nft policer left from a
+          // previous method so its (possibly throttled) rate cannot
+          // keep applying underneath the restored tc rate.
+          await removeNftShaping(exec, input.name);
+          return {
+            applied: true, method: 'tc-htb', rateMbps: mbps, reason: '',
+            veth, ifb: base.ifb, pid: input.pid, ip: input.ip, updatedAt: now,
+          };
+        }
+        // tc failed (e.g. IFB module missing): fall through to nft if
+        // present, keeping the tc failure as the reason if nft cannot
+        // run either. Partial tc state is cleaned after nft succeeds.
+        base.reason = `tc-failed:${(result.stderr ?? '').trim().slice(0, 120) || 'unknown'}`;
+        base.veth = veth;
+        if (!input.capability.nft) return base;
+      }
     }
-    const eth0 = await exec(['nsenter', '-t', String(input.pid), '-n', 'ip', '-o', 'link', 'show', 'dev', 'eth0'])
-      .catch(() => ({ code: 1, stdout: '', stderr: 'nsenter failed' }));
-    const ifLink = eth0.code === 0 ? parseEth0IfLink(eth0.stdout) : null;
-    if (ifLink === null) return { ...base, reason: 'veth-not-found' };
-    const links = await exec(['ip', '-o', 'link', 'show'])
-      .catch(() => ({ code: 1, stdout: '', stderr: 'ip link failed' }));
-    const veth = links.code === 0 ? parseHostIfaceByIndex(links.stdout, ifLink) : null;
-    if (!veth) return { ...base, reason: 'veth-not-found' };
-    const result = await runCommands(
-      exec,
-      buildTcApplyCommands({ veth, ifb: base.ifb!, mbps }),
-      tolerateExists,
-    );
-    if (result.ok) {
-      return { applied: true, method: 'tc-htb', rateMbps: mbps, reason: '', veth, ifb: base.ifb, updatedAt: now };
-    }
-    // tc failed (e.g. IFB module missing): fall through to nft if present,
-    // keeping the tc failure as the reason if nft cannot run either.
-    base.reason = `tc-failed:${(result.stderr ?? '').trim().slice(0, 120) || 'unknown'}`;
-    base.veth = veth;
-    if (!input.capability.nft) return base;
   }
 
   if (input.capability.nft) {
     if (!input.ip || !IPV4_RE.test(input.ip)) return { ...base, reason: base.reason === 'ok' || base.reason === 'nft-only' ? 'no-container-ip' : base.reason };
-    const commands = buildNftApplyCommands({ name: input.name, ip: input.ip, mbps });
-    const jump = commands[commands.length - 1];
-    const setup = await runCommands(exec, commands.slice(0, -1), tolerateExists);
-    if (!setup.ok) return { ...base, reason: `nft-failed:${(setup.stderr ?? '').trim().slice(0, 120) || 'unknown'}` };
+    const commands = buildNftApplyCommands({ name: input.name, ip: input.ip, ip6: input.ip6, mbps });
+    const jumps = commands.filter((c) => c.includes('jump'));
+    const setup = commands.filter((c) => !c.includes('jump'));
+    const setupResult = await runCommands(exec, setup, tolerateExists);
+    if (!setupResult.ok) return { ...base, reason: `nft-failed:${(setupResult.stderr ?? '').trim().slice(0, 120) || 'unknown'}` };
     const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', 'forward'])
       .catch(() => ({ code: 1, stdout: '', stderr: '' }));
-    if (listing.code !== 0 || parseNftJumpHandle(listing.stdout, input.name) === null) {
+    const existing = listing.code === 0 ? parseNftJumpRules(listing.stdout, input.name) : [];
+    const legacy = listing.code === 0 ? parseNftJumpRules(listing.stdout, input.name, true) : [];
+    // M8: delete stale-IP / duplicate / legacy jump rules; keep at most
+    // one rule per current address.
+    const wanted = new Set([input.ip, ...(input.ip6 ? [input.ip6] : [])]);
+    const kept = new Set<string>();
+    for (const rule of [...existing, ...legacy]) {
+      const isLegacy = legacy.includes(rule);
+      if (!isLegacy && rule.address && wanted.has(rule.address) && !kept.has(rule.address)) {
+        kept.add(rule.address);
+        continue;
+      }
+      await runCommands(exec,
+        [['nft', 'delete', 'rule', 'inet', 'mica_egress', 'forward', 'handle', String(rule.handle)]],
+        tolerateMissing);
+    }
+    for (const jump of jumps) {
+      const address = jump[jump.indexOf('saddr') + 1];
+      if (kept.has(address)) continue;
       const added = await runCommands(exec, [jump], tolerateExists);
       if (!added.ok) return { ...base, reason: `nft-failed:${(added.stderr ?? '').trim().slice(0, 120) || 'unknown'}` };
     }
-    return { applied: true, method: 'nft-limit', rateMbps: mbps, reason: '', veth: base.veth, ifb: base.ifb, updatedAt: now };
+    // M8: nft is live now — remove any tc IFB redirect left from a
+    // previous method (or a partially-failed tc attempt above). The
+    // IFB device is only deleted once the redirect qdisc is known to
+    // be gone; deleting it under a live mirred redirect would
+    // blackhole the container's egress.
+    const cleanupVeth = base.veth ?? input.previousVeth ?? await discoverVeth(exec, input.pid);
+    await removeTcShaping(exec, input.name, cleanupVeth, cleanupVeth !== null);
+    return {
+      applied: true, method: 'nft-limit', rateMbps: mbps, reason: '',
+      veth: base.veth, ifb: base.ifb, pid: input.pid, ip: input.ip, updatedAt: now,
+    };
   }
 
   return base;
 }
 
 /** Remove shaping (stop/delete). Best-effort and tolerant: the veth is
- *  usually already gone with the container, the IFB/chain are ours. */
+ *  usually already gone with the container, the IFB/chain are ours.
+ *  M8: removal is attempted even when capability is unavailable (flag
+ *  turned off / CAP lost) so stale rules do not live forever; the
+ *  recorded reason still reports the capability state. */
 export async function removeEgressShaping(input: {
   name: string;
   veth?: string | null;
@@ -1738,31 +1889,28 @@ export async function removeEgressShaping(input: {
   const status: EgressShapingStatus = {
     applied: false, method: null, rateMbps: null,
     reason: input.capability.available ? 'removed' : input.capability.reason,
-    veth: null, ifb: ifbNameFor(input.name), updatedAt: now,
+    veth: null, ifb: ifbNameFor(input.name), pid: null, ip: null, updatedAt: now,
   };
-  if (!input.capability.available) return status;
   const exec = input.exec ?? defaultEgressExec;
-  if (input.capability.tc) {
-    await runCommands(exec, buildTcRemoveCommands({ veth: input.veth ?? null, ifb: status.ifb! }), tolerateMissing);
-  }
-  if (input.capability.nft) {
-    const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', 'forward'])
-      .catch(() => ({ code: 1, stdout: '', stderr: '' }));
-    const handle = listing.code === 0 ? parseNftJumpHandle(listing.stdout, input.name) : null;
-    await runCommands(exec, buildNftRemoveCommands({ name: input.name, jumpHandle: handle }), tolerateMissing);
-  }
+  await removeTcShaping(exec, input.name, input.veth ?? null);
+  await removeNftShaping(exec, input.name);
   return status;
 }
 
-function containerPidIp(inspect: Record<string, any>): { pid: number | null; ip: string | null } {
+function containerPidIp(
+  inspect: Record<string, any>,
+): { pid: number | null; ip: string | null; ip6: string | null } {
   const pid = Number(record(inspect.State).Pid ?? 0);
   const networks = record(record(inspect.NetworkSettings).Networks);
   let ip: string | null = null;
+  let ip6: string | null = null;
   for (const value of Object.values(networks)) {
     const candidate = str(record(value).IPAddress);
-    if (IPV4_RE.test(candidate)) { ip = candidate; break; }
+    if (!ip && IPV4_RE.test(candidate)) ip = candidate;
+    const candidate6 = str(record(value).GlobalIPv6Address);
+    if (!ip6 && /^[0-9a-fA-F:]+$/.test(candidate6) && candidate6.includes(':')) ip6 = candidate6;
   }
-  return { pid: Number.isInteger(pid) && pid > 0 ? pid : null, ip };
+  return { pid: Number.isInteger(pid) && pid > 0 ? pid : null, ip, ip6 };
 }
 
 /** Sample Docker counters into the persisted state (running containers
@@ -1817,18 +1965,18 @@ async function applyEgressForServer(server: ManagedServer, known?: EgressState):
       ...state,
       shaping: {
         applied: false, method: null, rateMbps: null, reason: capability.reason,
-        veth: null, ifb: ifbNameFor(server.name), updatedAt: Date.now(),
+        veth: null, ifb: ifbNameFor(server.name), pid: null, ip: null, updatedAt: Date.now(),
       },
       updatedAt: Date.now(),
     };
     writeEgressState(recorded);
     return recorded;
   }
-  const { pid, ip } = containerPidIp(server.inspect);
+  const { pid, ip, ip6 } = containerPidIp(server.inspect);
   const shaping = await applyEgressShaping({
     name: server.name,
     mbps: state.throttledMbps ?? state.mbps,
-    pid, ip, capability,
+    pid, ip, ip6, previousVeth: state.shaping.veth, capability,
   });
   const next = { ...state, shaping, updatedAt: Date.now() };
   writeEgressState(next);
@@ -1897,12 +2045,24 @@ async function setEgressThrottle(server: ManagedServer, raw: unknown): Promise<R
  *  containers (host qdiscs do not survive node reboot / agent restart
  *  is fine but container restart creates a fresh veth) and accumulate
  *  counters so a panel outage does not lose byte accounting. */
+let egressSweepCursor = 0;
+
 async function egressSweep(reconcile: boolean): Promise<void> {
   const filters = encodeURIComponent(JSON.stringify({ label: ['mica.managed=true', 'mica.line=code'] }));
   const containers = await dockerJson<Array<Record<string, any>>>(
     `/containers/json?all=1&filters=${filters}`, undefined, 15_000,
   ).catch(() => [] as Array<Record<string, any>>);
-  for (const entry of containers.slice(0, 500)) {
+  // L9: rotate the 500-container window so nodes with more code
+  // containers still sample/shape every one over successive sweeps
+  // instead of starving everything past the first 500 forever.
+  const windowSize = 500;
+  const start = containers.length > windowSize ? egressSweepCursor % containers.length : 0;
+  const window = containers.length > windowSize
+    ? [...containers.slice(start, start + windowSize),
+      ...containers.slice(0, Math.max(0, start + windowSize - containers.length))]
+    : containers;
+  egressSweepCursor = start + windowSize;
+  for (const entry of window) {
     const id = str(entry.Id);
     if (!id) continue;
     try {
@@ -1910,7 +2070,13 @@ async function egressSweep(reconcile: boolean): Promise<void> {
       const state = await sampleEgress(server);
       if (!state) continue;
       const running = record(server.inspect.State).Running === true;
-      if (running && (reconcile || !state.shaping.applied)) {
+      // M3: a crash-restart (RestartPolicy on-failure) creates a fresh
+      // veth/IP while persisted shaping still says applied=true. The
+      // sweep compares the live pid/IP against the identity shaping
+      // was applied to and re-applies on any change.
+      const identity = containerPidIp(server.inspect);
+      if (running && (reconcile
+        || shapingNeedsReapply(state.shaping, identity, state.throttledMbps ?? state.mbps))) {
         await applyEgressForServer(server, state);
       }
     } catch (error) {
@@ -2604,6 +2770,8 @@ async function writeFile(server: ManagedServer, rel: string, req: Request, uploa
 
 export const MAX_BACKUP_PATHS = 64;
 export const MAX_BACKUP_ENTRIES = 200_000;
+/** L6: walk/restore depth cap — recursion holds an fd per level. */
+export const MAX_BACKUP_DEPTH = 64;
 const DEFAULT_BACKUP_MAX_BYTES = 32 * 1024 * 1024 * 1024;
 
 export function backupMaxBytes(): number {
@@ -2671,6 +2839,9 @@ function collectArchiveEntries(
   };
 
   const walk = (dir: AnchoredDir, segments: string[]) => {
+    if (segments.length > MAX_BACKUP_DEPTH) {
+      throw new AgentError(413, `backup exceeds ${MAX_BACKUP_DEPTH} directory depth`);
+    }
     for (const name of fs.readdirSync(dir.path).sort((a, b) => a.localeCompare(b))) {
       const childSegments = [...segments, name];
       if (SECRET_FILE_RE.test(name)) continue;
@@ -2864,9 +3035,40 @@ export function createBackupArchiveWithin(
     await write(Buffer.alloc(1024)); // end-of-archive blocks
     gzip.end();
   };
-  produce().catch((error) => gzip.destroy(error instanceof Error ? error : new Error(String(error))));
+  // M5: pull-based — production starts on first pull and the gzip
+  // pauses whenever the consumer queue is full, so a slow panel cannot
+  // make the agent buffer the whole archive in RAM.
+  let started = false;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      gzip.on('data', (chunk: Buffer) => {
+        if (closed) return;
+        controller.enqueue(new Uint8Array(chunk));
+        if ((controller.desiredSize ?? 1) <= 0) gzip.pause();
+      });
+      gzip.on('end', () => {
+        if (!closed) { closed = true; controller.close(); }
+      });
+      gzip.on('error', (error) => {
+        if (!closed) { closed = true; controller.error(error); }
+      });
+      gzip.pause();
+    },
+    pull() {
+      if (!started) {
+        started = true;
+        produce().catch((error) => gzip.destroy(error instanceof Error ? error : new Error(String(error))));
+      }
+      gzip.resume();
+    },
+    cancel() {
+      closed = true;
+      gzip.destroy();
+    },
+  }, { highWaterMark: 1 });
   return {
-    stream: Readable.toWeb(gzip) as unknown as ReadableStream<Uint8Array>,
+    stream,
     included,
     skipped,
     entries: entries.length,
@@ -3050,8 +3252,26 @@ export async function restoreBackupArchiveFileWithin(
         const reader = new TarReader(fd, tarSize);
         let head: TarEntryHead | null;
         let count = 0;
+        // L6: detect file/dir path conflicts in pass 1 so pass 2 cannot
+        // fail halfway (partial state) on a tampered archive.
+        const seenTypes = new Map<string, 'file' | 'dir'>();
         while ((head = reader.next()) !== null) {
-          validateEntry(head);
+          const segments = validateEntry(head);
+          if (segments.length > MAX_BACKUP_DEPTH) {
+            throw new AgentError(413, `backup exceeds ${MAX_BACKUP_DEPTH} directory depth`);
+          }
+          const type = head.typeflag === '5' ? 'dir' : 'file';
+          const key = segments.join('/');
+          const prior = seenTypes.get(key);
+          if (prior && prior !== type) {
+            throw new AgentError(400, `archive path is both file and directory: ${key.slice(0, 80)}`);
+          }
+          for (let i = 1; i < segments.length; i++) {
+            if (seenTypes.get(segments.slice(0, i).join('/')) === 'file') {
+              throw new AgentError(400, `archive entry under a file path: ${key.slice(0, 80)}`);
+            }
+          }
+          seenTypes.set(key, type);
           count += 1;
           if (count > maxEntries) throw new AgentError(413, `backup exceeds ${maxEntries} entries`);
           bytes += head.typeflag === '5' ? 0 : head.size;
@@ -3159,7 +3379,13 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
     throw new AgentError(400, 'x-mica-backup-paths header must be base64url JSON');
   }
   normalizeBackupPaths(paths); // fail fast before reading the body
-  const maxCompressed = Math.floor(backupMaxBytes() * 1.05) + 1024 * 1024;
+  // L6: panel may tighten the uncompressed cap to the plan disk quota;
+  // never above the agent's own ceiling.
+  const requestedMax = Number(req.headers.get('x-mica-backup-max-bytes') ?? 0);
+  const maxBytes = Number.isSafeInteger(requestedMax) && requestedMax > 0
+    ? Math.min(requestedMax, backupMaxBytes())
+    : backupMaxBytes();
+  const maxCompressed = Math.floor(maxBytes * 1.05) + 1024 * 1024;
   const declared = Number(req.headers.get('content-length') ?? 0);
   if (declared > maxCompressed) throw new AgentError(413, 'backup archive too large');
   if (!req.body) throw new AgentError(400, 'archive body required');
@@ -3184,7 +3410,7 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
       out.on('error', rejectEnd);
       out.end(() => resolveEnd());
     });
-    const result = await restoreBackupArchiveFileWithin(server.dir, tmp, paths, fileOpts(server));
+    const result = await restoreBackupArchiveFileWithin(server.dir, tmp, paths, { ...fileOpts(server), maxBytes });
     return json({ ok: true, ...result });
   } finally {
     fs.rmSync(tmp, { force: true });
@@ -3412,9 +3638,11 @@ if (import.meta.main) {
   });
   console.log(`mica-agent listening on ${config.host}:${server.port}, data dir ${config.dataDir}`);
   // Egress: reconcile shaping for already-running code containers, then
-  // sample counters every minute so accounting survives panel outages.
+  // sample counters every 30s so accounting survives panel outages and
+  // a crash-restart's unshaped window (M3) / shed counter delta (L9)
+  // stay bounded to half a minute.
   void egressSweep(true).catch((error) => console.warn('mica-agent egress boot reconcile failed:', error));
   setInterval(() => {
     void egressSweep(false).catch((error) => console.warn('mica-agent egress sweep failed:', error));
-  }, 60_000);
+  }, 30_000);
 }

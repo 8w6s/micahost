@@ -4,6 +4,8 @@ import { isProductionEnv } from './env-validation';
 import { idempotencyFingerprint, requireIdempotencyKey, runIdempotent } from './idempotency';
 import { getPricingConfig } from './pricing';
 import { RateLimiter } from './rate-limit';
+import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
+import { recordSchedulerRun } from './metrics';
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 
 /**
@@ -231,6 +233,14 @@ export function resolveCardProviderConfig(
 
   if (wantsHttp) {
     if (!httpConfigured) return null;
+    // L7: env URL gets the same https rule as the settings path — PINs
+    // must never travel over plain http (loopback dev excepted), and
+    // userinfo/query/fragment have no business in a provider base URL.
+    let parsed: URL | null = null;
+    try { parsed = new URL(baseUrl); } catch { /* unavailable below */ }
+    const loopback = parsed && ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname);
+    if (!parsed || (parsed.protocol !== 'https:' && !loopback)
+      || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
     return { kind: 'http', baseUrl, partnerId, apiKey, callbackSecret };
   }
   if (envMock || settingsMock) {
@@ -311,8 +321,33 @@ export function mapChargingStatus(raw: unknown): CardProviderResult['status'] {
   const code = Number(raw);
   if (code === 1) return 'credited';
   if (code === 2) return 'wrong_amount';
-  if (code === 99) return 'pending';
-  return 'rejected';
+  if (code === 3) return 'rejected';
+  // L1: unknown/transient/non-numeric codes are NOT terminal. Mapping
+  // them to rejected would make a later genuine success callback a
+  // no-op; pending keeps poll/callback/admin rescue paths alive.
+  return 'pending';
+}
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    if (text.length > maxBytes) throw new Error('card provider response too large');
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error('card provider response too large');
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 export class HttpCardProvider implements CardProvider {
@@ -329,6 +364,8 @@ export class HttpCardProvider implements CardProvider {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
+        // L7: a 307/308 would forward the PIN body to another origin.
+        redirect: 'error',
         signal: AbortSignal.timeout(20_000),
       });
     } catch {
@@ -336,7 +373,9 @@ export class HttpCardProvider implements CardProvider {
       throw new Error('card provider unreachable');
     }
     if (!res.ok) throw new Error(`card provider http ${res.status}`);
-    const data = await res.json().catch(() => null) as Record<string, unknown> | null;
+    // L7: bounded response read (provider JSON is tiny).
+    const text = await readBoundedText(res, 64 * 1024).catch(() => null);
+    const data = (text ? JSON.parse(text) as Record<string, unknown> : null);
     if (!data || typeof data !== 'object') throw new Error('card provider bad response');
     return data;
   }
@@ -346,7 +385,7 @@ export class HttpCardProvider implements CardProvider {
     const actual = Number(data.amount ?? data.value ?? 0);
     return {
       status,
-      providerRef: String(data.trans_id ?? data.transaction_id ?? fallbackRef),
+      providerRef: String(data.trans_id ?? data.transaction_id ?? fallbackRef).slice(0, 128),
       actualDenominationVnd: Number.isSafeInteger(actual) && actual > 0 ? actual : undefined,
       reason: status === 'rejected' ? 'invalid_or_used' : undefined,
     };
@@ -463,7 +502,7 @@ export function applyCardProviderResult(
     if (row.status === 'credited' || row.status === 'rejected') {
       return { applied: false, status: row.status, creditedVnd: row.credited_vnd ?? 0 };
     }
-    const providerRef = result.providerRef || row.provider_ref;
+    const providerRef = (result.providerRef || row.provider_ref).slice(0, 128);
     if (result.status === 'pending') {
       db.query(`UPDATE card_topups SET provider_ref = ?, attempts = attempts + 1, updated_at = ?
         WHERE id = ? AND status IN ('pending', 'needs_review')`)
@@ -482,12 +521,21 @@ export function applyCardProviderResult(
     if (result.status === 'wrong_amount'
       || (result.actualDenominationVnd !== undefined
         && result.actualDenominationVnd !== row.denomination_vnd
+        && opts.creditVndOverride === undefined)
+      // L1: success without an amount must not credit the declared
+      // share blind — park in needs_review for a human / later poll.
+      || (result.status === 'credited'
+        && result.actualDenominationVnd === undefined
+        && row.actual_denomination_vnd === null
         && opts.creditVndOverride === undefined)) {
+      const reason = result.status === 'credited' && result.actualDenominationVnd === undefined
+        ? 'amount_missing' : 'wrong_amount';
       db.query(`UPDATE card_topups
-        SET status = 'needs_review', provider_ref = ?, actual_denomination_vnd = ?,
-            reject_reason = 'wrong_amount', attempts = attempts + 1, updated_at = ?
+        SET status = 'needs_review', provider_ref = ?,
+            actual_denomination_vnd = COALESCE(?, actual_denomination_vnd),
+            reject_reason = ?, attempts = attempts + 1, updated_at = ?
         WHERE id = ? AND status IN ('pending', 'needs_review')`)
-        .run(providerRef, result.actualDenominationVnd ?? null, now, topupId);
+        .run(providerRef, result.actualDenominationVnd ?? null, reason, now, topupId);
       return { applied: true, status: 'needs_review', creditedVnd: 0 };
     }
     const creditVnd = opts.creditVndOverride ?? row.credit_vnd;
@@ -720,14 +768,27 @@ export function processCardCallback(payload: CardCallbackPayload): {
 }
 
 /** Poll một thẻ pending qua provider (khách bấm kiểm tra / admin / cron). */
+export const CARD_CHECK_LIMIT_PER_CARD = 6;
+export const CARD_CHECK_LIMIT_PER_ACCOUNT = 20;
+export const CARD_CHECK_WINDOW_MS = 10 * 60_000;
+
 export async function reconcileCardTopup(
   topupId: string,
-  opts: { provider?: CardProvider | null; env?: Env } = {},
+  opts: { provider?: CardProvider | null; env?: Env; bypassRateLimit?: boolean; now?: number } = {},
 ): Promise<ApplyResultOutcome> {
   const row = getCardTopup(topupId);
   if (!row) throw new Error('card topup not found');
   if (row.status === 'credited' || row.status === 'rejected') {
     return { applied: false, status: row.status, creditedVnd: row.credited_vnd ?? 0 };
+  }
+  // L2: customer "check" clicks must not spam the provider. Scheduler /
+  // admin bulk polls bypass (they are already bounded by batch size).
+  if (!opts.bypassRateLimit) {
+    const now = opts.now ?? Date.now();
+    if (!limiter.allow(`card-check:card:${row.id}`, CARD_CHECK_LIMIT_PER_CARD, CARD_CHECK_WINDOW_MS, now)
+      || !limiter.allow(`card-check:account:${row.account_id}`, CARD_CHECK_LIMIT_PER_ACCOUNT, CARD_CHECK_WINDOW_MS, now)) {
+      throw new Error('card check rate limited');
+    }
   }
   const provider = opts.provider !== undefined ? opts.provider : createCardProvider(opts.env ?? process.env);
   if (!provider) throw new Error('card topup unavailable');
@@ -748,12 +809,40 @@ export async function reconcilePendingCardTopups(
   let rejected = 0;
   for (const row of rows) {
     try {
-      const outcome = await reconcileCardTopup(row.id, opts);
+      const outcome = await reconcileCardTopup(row.id, { ...opts, bypassRateLimit: true });
       if (outcome.applied && outcome.status === 'credited') credited += 1;
       if (outcome.applied && outcome.status === 'rejected') rejected += 1;
     } catch { /* một thẻ lỗi không chặn các thẻ còn lại */ }
   }
   return { checked: rows.length, credited, rejected };
+}
+
+let cardPollSchedulerStarted = false;
+/** L2: pending cards are auto-polled so a missed callback (or a
+ *  provider that never calls back) cannot strand a paid card until a
+ *  human notices. No-op while no provider is configured. */
+export function startCardTopupScheduler(intervalMs = 5 * 60_000): void {
+  if (cardPollSchedulerStarted) return;
+  cardPollSchedulerStarted = true;
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    recordHeartbeat('card-topup-poll', intervalMs);
+    const started = performance.now();
+    try {
+      if (createCardProvider()) await reconcilePendingCardTopups(50);
+      recordSchedulerRun('card-topup-poll', 'ok', (performance.now() - started) / 1000);
+    } catch (error) {
+      recordHeartbeatError('card-topup-poll', intervalMs);
+      recordSchedulerRun('card-topup-poll', 'error', (performance.now() - started) / 1000);
+      console.error('card topup poll scheduler failed:', error instanceof Error ? error.message : error);
+    } finally {
+      running = false;
+    }
+  };
+  void tick();
+  setInterval(() => void tick(), intervalMs).unref?.();
 }
 
 /* ------------------------------------------------------------------ */
@@ -783,10 +872,32 @@ export function listAdminCardTopups(
 }
 
 /**
+ * M6 (bughunt5): what an admin credit defaults to / is capped at.
+ * - Actual denomination known: default AND cap are
+ *   floor(actual × credit_bps) — never the declared snapshot, so a
+ *   10k card declared as 500k cannot one-click credit 410k.
+ * - Needs-review/rejected with actual unknown: no default at all; the
+ *   admin must type an explicit amount (capped at declared face).
+ * - Plain pending (no wrong-amount signal): snapshot default stands.
+ */
+export function adminCardCreditBasis(row: Pick<CardTopupRow,
+  'status' | 'denomination_vnd' | 'credit_bps' | 'credit_vnd' | 'actual_denomination_vnd'>,
+): { defaultVnd: number | null; capVnd: number; requiresExplicit: boolean } {
+  if (row.actual_denomination_vnd !== null && row.actual_denomination_vnd > 0) {
+    const actualCredit = Math.floor((row.actual_denomination_vnd * row.credit_bps) / 10_000);
+    return { defaultVnd: actualCredit, capVnd: actualCredit, requiresExplicit: false };
+  }
+  if (row.status !== 'pending') {
+    return { defaultVnd: null, capVnd: row.denomination_vnd, requiresExplicit: true };
+  }
+  return { defaultVnd: row.credit_vnd, capVnd: row.denomination_vnd, requiresExplicit: false };
+}
+
+/**
  * Admin duyệt tay thẻ pending/needs_review/rejected-sai-mệnh-giá:
- * credit (mặc định theo snapshot, override bị chặn ≤ mệnh giá khai báo)
- * hoặc reject. Chỉ quản trị tối cao (quyết định tiền, như cấu hình giá);
- * ghi audit trong cùng transaction với cộng ví.
+ * credit theo adminCardCreditBasis (M6) hoặc reject. Chỉ quản trị tối
+ * cao (quyết định tiền, như cấu hình giá); ghi audit trong cùng
+ * transaction với cộng ví.
  */
 export function resolveCardTopupByAdmin(input: {
   topupId: string;
@@ -820,9 +931,15 @@ export function resolveCardTopupByAdmin(input: {
     ).get(input.adminId);
     let creditedVnd = 0;
     if (input.action === 'credit') {
-      creditedVnd = input.creditVndOverride ?? row.credit_vnd;
-      if (!Number.isSafeInteger(creditedVnd) || creditedVnd <= 0 || creditedVnd > row.denomination_vnd) {
-        throw new Error('Số tiền ghi nhận không hợp lệ (tối đa bằng mệnh giá khai báo).');
+      const basis = adminCardCreditBasis(row);
+      if (basis.requiresExplicit && input.creditVndOverride === undefined) {
+        throw new Error('Thẻ sai mệnh giá/chưa rõ mệnh giá thực tế: hãy nhập số tiền ghi nhận cụ thể (không mặc định theo mệnh giá khai báo).');
+      }
+      creditedVnd = input.creditVndOverride ?? basis.defaultVnd ?? 0;
+      if (!Number.isSafeInteger(creditedVnd) || creditedVnd <= 0 || creditedVnd > basis.capVnd) {
+        throw new Error(row.actual_denomination_vnd
+          ? 'Số tiền ghi nhận không hợp lệ (tối đa bằng tỷ lệ ghi nhận của mệnh giá thực tế).'
+          : 'Số tiền ghi nhận không hợp lệ (tối đa bằng mệnh giá khai báo).');
       }
       const changed = db.query(`UPDATE card_topups
         SET status = 'credited', credited_vnd = ?, resolved_by = ?, resolved_at = ?,

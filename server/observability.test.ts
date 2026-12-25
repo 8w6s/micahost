@@ -67,7 +67,7 @@ test('request id correlation: context, validation, child fields', () => {
   log.info('outside');
   expect(JSON.parse(lines[0]).requestId).toBe('req-42');
   expect(JSON.parse(lines[1]).requestId).toBeUndefined();
-  expect(resolveRequestId('abc-123_OK.1')).toBe('abc-123_OK.1');
+  expect(resolveRequestId('abc-123_OK.1')).toBe('ext-abc-123_OK.1'); // namespaced (L3)
   expect(resolveRequestId('bad id with spaces')).not.toBe('bad id with spaces');
   expect(resolveRequestId(null)).toMatch(/^[0-9a-f-]{36}$/);
 });
@@ -100,9 +100,10 @@ test('metrics exposition: counters, histogram buckets, gauges, escaping', () => 
 
 test('normalizeRoute bounds cardinality', () => {
   expect(normalizeRoute('/api/health')).toBe('/api/health');
-  expect(normalizeRoute('/customer/services/42/?x=1')).toBe('/customer/services/:id/');
-  expect(normalizeRoute('/wake/0123456789abcdef0123456789abcdef')).toBe('/wake/:id');
-  expect(normalizeRoute('/panel/svc-abc/power')).toBe('/panel/svc-abc/power');
+  expect(normalizeRoute('/customer/services/42/?x=1')).toBe('/:other');
+  expect(normalizeRoute('/wake/0123456789abcdef0123456789abcdef')).toBe('/wake/:token');
+  expect(normalizeRoute('/panel/svc-abc/power')).toBe('/panel/:id/:other');
+  expect(normalizeRoute('/api/panel/svc-abc/power')).toBe('/api/panel/:id/power');
 });
 
 test('metrics gating: token required, Bearer accepted, health-token fallback', () => {
@@ -165,17 +166,19 @@ test('agent probe: up -> degraded -> down transitions, backoff, recovery', async
   expect(summary).toMatchObject({ probed: 1, degraded: 1 });
   expect(listAgentHealth(db, t0).get('node-1')!.status).toBe('degraded');
 
+  // L11: degraded accumulated a failure + backoff (next due t0+180s).
+  expect(listAgentHealth(db, t0).get('node-1')!.consecutiveFailures).toBe(1);
   behavior = 'down';
-  summary = await probeDueAgentNodes({ db, now: t0 + 120_000, intervalMs: 60_000, probe });
+  summary = await probeDueAgentNodes({ db, now: t0 + 180_000, intervalMs: 60_000, probe });
   expect(summary).toMatchObject({ probed: 1, down: 1 });
   row = listAgentHealth(db, t0).get('node-1')!;
   expect(row.status).toBe('down');
-  expect(row.consecutiveFailures).toBe(1);
+  expect(row.consecutiveFailures).toBe(2);
   expect(row.lastSeenAt).toBe(t0 + 60_000); // last successful sighting kept
-  expect(row.nextProbeAt).toBe(t0 + 120_000 + agentProbeBackoffMs(1, 60_000));
+  expect(row.nextProbeAt).toBe(t0 + 180_000 + agentProbeBackoffMs(2, 60_000));
 
   // Backoff: not due yet -> skipped, no probe, no crash.
-  summary = await probeDueAgentNodes({ db, now: t0 + 150_000, intervalMs: 60_000, probe });
+  summary = await probeDueAgentNodes({ db, now: t0 + 210_000, intervalMs: 60_000, probe });
   expect(summary).toMatchObject({ probed: 0, skippedBackoff: 1 });
 
   // Recovery after backoff resets failures.

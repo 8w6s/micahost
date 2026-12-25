@@ -72,6 +72,8 @@ async function agentFetch(
     return await fetch(`${endpoint}${path}`, {
       ...init,
       headers,
+      // M7: never follow a redirect with the agent bearer token.
+      redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -145,7 +147,7 @@ export async function probeAgentHealth(
   );
   return {
     ok: body?.ok === true,
-    version: typeof body?.agent === 'string' ? body.agent.slice(0, 64) : null,
+    version: typeof body?.agent === 'string' ? body.agent.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64) || null : null,
     latencyMs: Math.max(0, Math.round(performance.now() - started)),
   };
 }
@@ -678,6 +680,7 @@ export async function restoreAgentBackupArchive(
   containerId: string,
   paths: string[],
   archive: Uint8Array | ReadableStream<Uint8Array>,
+  maxBytes?: number,
 ): Promise<{ files: number; dirs: number; bytes: number }> {
   const result = await agentJson<{ files: number; dirs: number; bytes: number }>(
     node,
@@ -687,6 +690,8 @@ export async function restoreAgentBackupArchive(
       headers: {
         'Content-Type': 'application/gzip',
         'x-mica-backup-paths': Buffer.from(JSON.stringify(paths), 'utf8').toString('base64url'),
+        ...(maxBytes && Number.isSafeInteger(maxBytes) && maxBytes > 0
+          ? { 'x-mica-backup-max-bytes': String(maxBytes) } : {}),
       },
       body: archive as BodyInit,
       // Bun/undici need duplex for streaming request bodies.

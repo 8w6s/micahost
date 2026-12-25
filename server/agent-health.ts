@@ -215,13 +215,19 @@ export async function probeDueAgentNodes(deps: AgentProbeDeps = {}): Promise<Age
         const status: AgentNodeStatus = result.ok ? 'up' : 'degraded';
         summary[status] += 1;
         recordAgentProbe(status);
+        // L11: degraded is still a failure — it must accumulate toward
+        // backoff instead of resetting the counter every probe.
+        const failures = result.ok ? 0 : prevFailures + 1;
+        const version = result.version
+          ? result.version.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64) || null
+          : null;
         db.query(`UPDATE infra_nodes SET agent_status = ?, agent_last_seen_at = ?,
-            agent_last_probe_at = ?, agent_latency_ms = ?, agent_consecutive_failures = 0,
+            agent_last_probe_at = ?, agent_latency_ms = ?, agent_consecutive_failures = ?,
             agent_last_error = ?, agent_version = COALESCE(?, agent_version),
             agent_next_probe_at = ? WHERE id = ?`)
-          .run(status, now, now, result.latencyMs,
+          .run(status, now, now, result.latencyMs, failures,
             result.ok ? null : 'Agent reachable but Docker ping failed',
-            result.version, now + intervalMs, node.id);
+            version, now + agentProbeBackoffMs(failures, intervalMs), node.id);
         if (previous !== status) {
           log.info('agent-health.transition', {
             nodeId: node.id, nodeName: node.name, from: previous, to: status,
@@ -232,7 +238,7 @@ export async function probeDueAgentNodes(deps: AgentProbeDeps = {}): Promise<Age
         const failures = prevFailures + 1;
         summary.down += 1;
         recordAgentProbe('down');
-        const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+        const message = (error instanceof Error ? error.message : String(error)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300);
         try {
           db.query(`UPDATE infra_nodes SET agent_status = 'down', agent_last_probe_at = ?,
               agent_latency_ms = NULL, agent_consecutive_failures = ?,

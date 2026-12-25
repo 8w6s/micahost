@@ -182,7 +182,8 @@ export function publicHealthReport(report: HealthReport) {
       nodes: report.checks.nodes
         ? {
             ok: !report.checks.nodes.agents
-              || (report.checks.nodes.agents.down === 0 && report.checks.nodes.agents.degraded === 0),
+              || (report.checks.nodes.agents.down === 0 && report.checks.nodes.agents.degraded === 0
+              && report.checks.nodes.agents.stale === 0),
             agents: report.checks.nodes.agents,
           }
         : null,
