@@ -1,0 +1,146 @@
+{
+  "schema": "mica-egg/1",
+  "id": "core-keeper",
+  "name": "Core Keeper",
+  "author": "Micahost",
+  "description": "Core Keeper dedicated server nhẹ, tối đa 8 người. Mặc định join bằng Game ID qua Steam relay (không cần mở cổng); direct IP cần UDP 27015–27016. Linux cần xvfb + libxi6.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "xvfb-run -a ./CoreKeeperServer -batchmode -nographics",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 1963720 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 1963720 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Tên world",
+      "description": "worldName trong ServerConfig.json",
+      "envVariable": "WORLD_NAME",
+      "defaultValue": "MicahostWorld",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "maxNumberPlayers (tối đa 8)",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "8",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:8"
+    },
+    {
+      "name": "Mật khẩu server",
+      "description": "password (direct connect)",
+      "envVariable": "SERVER_PASSWORD",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "map",
+    "color": "#f59e0b",
+    "tags": [
+      "core-keeper",
+      "co-op",
+      "2d",
+      "game-id",
+      "genre:sandbox",
+      "players:2-8",
+      "sleep:log",
+      "session:yes",
+      "license:none",
+      "tier:second",
+      "steam:1963720"
+    ],
+    "runtime": {
+      "engine": "unity",
+      "versions": [
+        "linux-x64"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Nhóm nhỏ",
+        "cpu": 100,
+        "ramMb": 2048,
+        "diskMb": 10240
+      },
+      {
+        "name": "World đã khám phá",
+        "cpu": 200,
+        "ramMb": 4096,
+        "diskMb": 20480
+      },
+      {
+        "name": "Đủ 8 người/mod",
+        "cpu": 200,
+        "ramMb": 6144,
+        "diskMb": 30720
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game (direct IP)",
+        "protocol": "udp",
+        "primary": true,
+        "description": "Mặc định 27015/udp (Game ID relay thì không cần mở)"
+      },
+      {
+        "name": "Game phụ",
+        "protocol": "udp",
+        "description": "Mặc định 27016/udp"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Started server",
+        "Game ID"
+      ],
+      "timeoutSeconds": 600
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "CoreKeeperServer_Data",
+        "saves"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:1963720"
+    }
+  }
+}

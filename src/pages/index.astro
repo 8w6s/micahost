@@ -68,7 +68,7 @@ const questions = [
     <div class="container header-inner">
       <a class="brand" href="#top" aria-label={m.landing.brandTopAria}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
       <nav class="desktop-nav" aria-label={m.landing.mainNavAria}>
-        <a href="/services/">{m.common.services}</a><a href="#plans">{m.common.plans}</a><a href="#guide">{m.common.guide}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>
+        <a href="/services/">{m.common.services}</a><a href="/games/">{lang === 'en' ? 'Hot games' : 'Game hot'}</a><a href="#plans">{m.common.plans}</a><a href="#guide">{m.common.guide}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>
       </nav>
       <div class="header-auth">
         <LangToggle lang={lang} />
@@ -130,6 +130,7 @@ const questions = [
           <a href="/hosting/#cau-hinh">{m.landing.hostingTitle}</a>
           {vpsEnabled && <a href="/vps/#cau-hinh">{m.landing.vpsTitle}</a>}
           <a href="/game-server/#cau-hinh">{m.landing.gameTitle}</a>
+          <a href="/games/">{lang === 'en' ? 'Hot games catalog' : 'Catalog game hot'}</a>
           <a href="/services/">{m.common.plans}</a>
           <a href="/status/">{m.landing.footerStatus}</a>
         </div>

@@ -1,0 +1,123 @@
+---
+import GamesShell from '../../components/GamesShell.astro';
+import Icon from '../../components/Icon.astro';
+import type { IconName } from '../../lib/ui';
+import { gameBySlug } from '../../../server/games-catalog';
+import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
+
+export const prerender = false;
+
+const game = gameBySlug(Astro.params.slug ?? '');
+if (!game) Astro.response.status = 404;
+const products = game ? listCatalogProducts(false).filter((p) => p.provision_config?.eggId === game.egg.id) : [];
+const productForPreset = (presetName: string) =>
+  products.find((p) => p.name.endsWith(`— ${presetName}`));
+const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
+const fmtCpu = (cpu: number) => `${(cpu / 100).toString().replace(/\.0$/, '')} vCPU`;
+const features = game?.egg.mica.features;
+const featureLabels = features ? [
+  features.plugins && 'Plugin',
+  features.mods && 'Mod',
+  features.modpacks && 'Modpack',
+  features.databases && 'Database',
+  features.schedules && 'Lịch tự động (restart/backup)',
+].filter(Boolean) as string[] : [];
+---
+{game ? (
+<GamesShell title={`${game.title} — thuê server tại Micahost`} description={game.blurb}>
+  <section class="game-detail-hero" style={`--game-color:${game.egg.mica.color}`}><div class="container">
+    <p class="crumbs"><a href="/games/">Game hot</a> / {game.genreLabel}</p>
+    <div class="game-detail-head">
+      <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={38} /></span>
+      <div>
+        <h1>{game.title}</h1>
+        <p>{game.blurb}</p>
+        <div class="game-meta" style="margin-top:14px">
+          <span>{game.genreLabel}</span>
+          {game.playersLabel && <span>{game.playersLabel}</span>}
+          <span>{game.tier === 'top' ? 'Game hot' : 'Thêm lựa chọn'}</span>
+          {game.steamApp && <span>Steam app {game.steamApp}</span>}
+          <span>Cập nhật: {game.egg.mica.update.source}</span>
+        </div>
+      </div>
+    </div>
+  </div></section>
+
+  <section class="container"><div class="game-detail-grid" style={`--game-color:${game.egg.mica.color}`}>
+    <div>
+      <div class="game-panel">
+        <h2>Cấu hình gợi ý theo nhóm</h2>
+        <table class="game-table">
+          <thead><tr><th>Gói</th><th>CPU</th><th>RAM</th><th>Disk</th><th>Giá</th><th></th></tr></thead>
+          <tbody>
+            {game.egg.mica.resourcePresets.map((preset) => {
+              const product = productForPreset(preset.name);
+              const open = product && isCatalogProductOrderable(product) && (product.monthly_price ?? 0) > 0;
+              return (
+                <tr>
+                  <td><strong>{preset.name}</strong></td>
+                  <td class="num">{fmtCpu(preset.cpu)}</td>
+                  <td class="num">{fmtGb(preset.ramMb)}</td>
+                  <td class="num">{fmtGb(preset.diskMb)} NVMe</td>
+                  <td>{open ? <><strong>{fmtVnd(product.monthly_price ?? 0)}</strong>/tháng</> : <span class="game-badge">Sắp mở bán</span>}</td>
+                  <td>{open
+                    ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>Đặt ngay <Icon name="arrow-right" /></a>
+                    : <span class="game-badge">Đang duyệt giá</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <p>{game.egg.description}</p>
+      </div>
+
+      <div class="game-panel">
+        <h2>Cổng mạng</h2>
+        <table class="game-table">
+          <thead><tr><th>Cổng</th><th>Giao thức</th><th>Mặc định</th></tr></thead>
+          <tbody>
+            {game.egg.mica.ports.map((port) => (
+              <tr>
+                <td><strong>{port.name}</strong>{port.primary && <> <span class="game-badge open">Chính</span></>}</td>
+                <td class="num">{port.protocol.toUpperCase()}</td>
+                <td>{port.description?.replace(/^Mặc định /, '') ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h3>Backup mặc định</h3>
+        <p>{game.egg.mica.files.backupPaths.map((path) => <><code class="game-code">{path}</code>{' '}</>)}</p>
+        <h3>Tính năng panel</h3>
+        <div class="game-meta">{featureLabels.map((label) => <span>{label}</span>)}</div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="game-panel">
+        <h2>Trả theo cách chơi</h2>
+        <ul class="game-facts">
+          <li><Icon name="moon" /><span><strong>Tự ngủ:</strong> {game.sleepLabel}. Server trống người sẽ ngủ để không đốt tiền giờ chơi.</span></li>
+          <li><Icon name="users" /><span><strong>{game.sessionLabel}.</strong> Thuê một buổi, gửi link chia tiền VietQR cho cả nhóm.</span></li>
+          <li><Icon name="gauge" /><span><strong>Runtime:</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
+          {game.licenseLabel && <li><Icon name="key" /><span><strong>Lưu ý:</strong> {game.licenseLabel}.</span></li>}
+          <li><Icon name="backup" /><span><strong>Backup</strong> theo đường dẫn save của game, khôi phục ngay trong panel.</span></li>
+        </ul>
+      </div>
+      <div class="game-panel">
+        <h2>Chưa chắc chọn gói nào?</h2>
+        <p>Chọn gói giữa cho nhóm chơi đều mỗi tuần; gói nhỏ hợp nhóm ít người/map mới. Nâng cấp RAM giữ nguyên world và địa chỉ server.</p>
+        <a class="game-cta" href="/games/">Xem game khác <Icon name="arrow-right" /></a>
+      </div>
+    </aside>
+  </div></section>
+</GamesShell>
+) : (
+<GamesShell title="Không tìm thấy game — Micahost" description="Game này không có trong catalog Micahost.">
+  <section class="container" style="padding-block:72px">
+    <h1>Không tìm thấy game này</h1>
+    <p style="color:var(--muted)">Có thể game chưa được thêm vào catalog, hoặc đường dẫn đã đổi.</p>
+    <a class="button button-primary" href="/games/">Xem catalog game hot <Icon name="arrow-right" /></a>
+  </section>
+</GamesShell>
+)}

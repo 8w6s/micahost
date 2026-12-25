@@ -1,0 +1,179 @@
+{
+  "schema": "mica-egg/1",
+  "id": "palworld",
+  "name": "Palworld",
+  "author": "Micahost",
+  "description": "Palworld dedicated server. Pocketpair khuyến nghị 16GB RAM (8GB chạy được nhưng dễ crash OOM), SSD bắt buộc thực tế. REST API/RCON chỉ cho admin, không mở public.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./PalServer.sh -port={{SERVER_PORT}} -players={{MAX_PLAYERS}} -useperfthreads -NoAsyncLoadingThread -UseMultithreadForDS",
+  "stopCommand": "^C",
+  "configFiles": {
+    "Pal/Saved/Config/LinuxServer/PalWorldSettings.ini": {
+      "parser": "ini",
+      "find": {
+        "PublicPort": "{{server.build.default.port}}"
+      }
+    }
+  },
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 2394010 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 2394010 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Tên server",
+      "description": "ServerName trong PalWorldSettings.ini",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "Micahost Palworld",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:120"
+    },
+    {
+      "name": "Cổng game",
+      "description": "Mặc định 8211/udp",
+      "envVariable": "SERVER_PORT",
+      "defaultValue": "8211",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "players (tối đa 32)",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "16",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:32"
+    },
+    {
+      "name": "Mật khẩu admin",
+      "description": "AdminPassword cho REST API/RCON, bắt buộc đổi",
+      "envVariable": "ADMIN_PASSWORD",
+      "defaultValue": "doi-mat-khau-admin",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|min:8|max:64"
+    },
+    {
+      "name": "Mật khẩu vào server",
+      "description": "ServerPassword, để trống = public",
+      "envVariable": "SERVER_PASSWORD",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "players-online",
+    "color": "#2dd4bf",
+    "tags": [
+      "palworld",
+      "co-op",
+      "base-building",
+      "genre:survival",
+      "players:2-32",
+      "sleep:rest-api",
+      "session:caution",
+      "license:none",
+      "tier:top",
+      "steam:2394010"
+    ],
+    "runtime": {
+      "engine": "unreal",
+      "versions": [
+        "linux-x64"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Nhóm nhỏ (8GB, chật)",
+        "cpu": 200,
+        "ramMb": 8192,
+        "diskMb": 40960
+      },
+      {
+        "name": "Khuyến nghị Pocketpair",
+        "cpu": 400,
+        "ramMb": 16384,
+        "diskMb": 61440
+      },
+      {
+        "name": "Base lớn/đông",
+        "cpu": 600,
+        "ramMb": 32768,
+        "diskMb": 81920
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "udp",
+        "primary": true,
+        "description": "Mặc định 8211/udp"
+      },
+      {
+        "name": "Query",
+        "protocol": "udp",
+        "description": "Mặc định 27015/udp (community list, chưa chính thức)"
+      },
+      {
+        "name": "REST API",
+        "protocol": "tcp",
+        "description": "Mặc định 8212/tcp (chỉ admin/local)"
+      },
+      {
+        "name": "RCON",
+        "protocol": "tcp",
+        "description": "Mặc định 25575/tcp (deprecated, chỉ admin)"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Running Palworld dedicated server"
+      ],
+      "timeoutSeconds": 600
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "Pal/Saved/SaveGames",
+        "Pal/Saved/Config"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:2394010"
+    }
+  }
+}

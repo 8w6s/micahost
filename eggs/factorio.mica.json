@@ -1,0 +1,163 @@
+{
+  "schema": "mica-egg/1",
+  "id": "factorio",
+  "name": "Factorio",
+  "author": "Micahost",
+  "description": "Factorio headless tải trực tiếp từ factorio.com (không SteamCMD). Nhẹ RAM, nặng đơn nhân CPU (60 UPS). Người vào sau tải toàn bộ map từ server nên upload quan trọng.",
+  "dockerImages": {
+    "Debian 12": "debian:bookworm-slim"
+  },
+  "startup": "./bin/x64/factorio --start-server-load-latest --server-settings data/server-settings.json --port {{SERVER_PORT}} --rcon-port {{RCON_PORT}} --rcon-password {{RCON_PASSWORD}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\ncd /mnt/server\ncurl -fsSL -o factorio.tar.xz https://factorio.com/get-download/stable/headless/linux64\ntar -xJf factorio.tar.xz --strip-components=1 && rm factorio.tar.xz\nmkdir -p saves mods\n[ -f saves/world.zip ] || ./bin/x64/factorio --create saves/world.zip\n[ -f data/server-settings.json ] || cp data/server-settings.example.json data/server-settings.json",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Tên server",
+      "description": "name trong server-settings.json",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "Micahost Factorio",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:120"
+    },
+    {
+      "name": "Cổng game",
+      "description": "--port (udp)",
+      "envVariable": "SERVER_PORT",
+      "defaultValue": "34197",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Cổng RCON",
+      "description": "--rcon-port (tcp, chỉ admin)",
+      "envVariable": "RCON_PORT",
+      "defaultValue": "27015",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Mật khẩu RCON",
+      "description": "Bắt buộc đổi",
+      "envVariable": "RCON_PASSWORD",
+      "defaultValue": "doi-mat-khau-rcon",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|min:8|max:64"
+    },
+    {
+      "name": "Mật khẩu vào server",
+      "description": "game_password trong server-settings.json",
+      "envVariable": "SERVER_PASSWORD",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "cpu",
+    "color": "#eab308",
+    "tags": [
+      "factorio",
+      "factory",
+      "space-age",
+      "headless",
+      "genre:factory",
+      "players:2-16",
+      "sleep:rcon",
+      "session:yes",
+      "license:none",
+      "tier:second"
+    ],
+    "runtime": {
+      "engine": "native",
+      "versions": [
+        "headless-stable"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Map mới, nhóm nhỏ",
+        "cpu": 100,
+        "ramMb": 2048,
+        "diskMb": 10240
+      },
+      {
+        "name": "Mid-game/Space Age",
+        "cpu": 200,
+        "ramMb": 4096,
+        "diskMb": 20480
+      },
+      {
+        "name": "Megabase/modpack lớn",
+        "cpu": 300,
+        "ramMb": 8192,
+        "diskMb": 40960
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "udp",
+        "primary": true,
+        "description": "Mặc định 34197/udp"
+      },
+      {
+        "name": "RCON",
+        "protocol": "tcp",
+        "description": "Mặc định 27015/tcp (chỉ admin)"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Hosting game at IP ADDR"
+      ],
+      "timeoutSeconds": 300
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined the game",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left the game",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "saves",
+        "mods",
+        "data/server-settings.json"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": true,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "factorio.com headless stable"
+    }
+  }
+}

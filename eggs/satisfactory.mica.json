@@ -1,0 +1,136 @@
+{
+  "schema": "mica-egg/1",
+  "id": "satisfactory",
+  "name": "Satisfactory",
+  "author": "Micahost",
+  "description": "Satisfactory dedicated server: nhà máy chạy cả khi không ai online. Wiki: 8GB tối thiểu, 16GB cho save lớn/>4 người. Cổng 7777 không remap được; thiếu 8888 là kẹt loading.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./FactoryServer.sh -Port={{SERVER_PORT}} -ReliablePort={{RELIABLE_PORT}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 1690800 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 1690800 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Cổng game",
+      "description": "-Port, mặc định 7777 tcp+udp",
+      "envVariable": "SERVER_PORT",
+      "defaultValue": "7777",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Cổng reliable",
+      "description": "-ReliablePort, mặc định 8888/tcp",
+      "envVariable": "RELIABLE_PORT",
+      "defaultValue": "8888",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "cpu",
+    "color": "#f97316",
+    "tags": [
+      "satisfactory",
+      "factory",
+      "automation",
+      "genre:factory",
+      "players:2-8",
+      "sleep:https-api-caution",
+      "session:caution",
+      "license:none",
+      "tier:second",
+      "steam:1690800"
+    ],
+    "runtime": {
+      "engine": "unreal",
+      "versions": [
+        "linux-x64"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Nhà máy mới, ≤4 người",
+        "cpu": 300,
+        "ramMb": 8192,
+        "diskMb": 30720
+      },
+      {
+        "name": "Tier 5–7, tàu/drone",
+        "cpu": 400,
+        "ramMb": 12288,
+        "diskMb": 51200
+      },
+      {
+        "name": "Late-game/save lớn",
+        "cpu": 600,
+        "ramMb": 16384,
+        "diskMb": 81920
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "both",
+        "primary": true,
+        "description": "Mặc định 7777/tcp+udp"
+      },
+      {
+        "name": "Reliable messaging",
+        "protocol": "tcp",
+        "description": "Mặc định 8888/tcp"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Server ready",
+        "route_handler_not_found"
+      ],
+      "timeoutSeconds": 600
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "FactoryGame/Saved",
+        ".config/Epic/FactoryGame/Saved"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:1690800"
+    }
+  }
+}

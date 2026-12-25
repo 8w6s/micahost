@@ -1,0 +1,188 @@
+{
+  "schema": "mica-egg/1",
+  "id": "garrys-mod",
+  "name": "Garry's Mod",
+  "author": "Micahost",
+  "description": "GMod SRCDS: DarkRP/TTT/Prop Hunt/Sandbox. Bản 32-bit trần ~4GB RAM — addon nặng phải dùng branch x86-64. Cần GSLT (app 4000) để hiện server list. Tickrate 33 đủ cho DarkRP, 66 cho TTT.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./srcds_run -game garrysmod -console -port {{SERVER_PORT}} -tickrate {{TICKRATE}} +gamemode {{GAMEMODE}} +map {{MAP}} +maxplayers {{MAX_PLAYERS}} +host_workshop_collection {{WORKSHOP_COLLECTION}} +sv_setsteamaccount {{GSLT_TOKEN}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 4020 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 4020 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Gamemode",
+      "description": "sandbox | darkrp | terrortown...",
+      "envVariable": "GAMEMODE",
+      "defaultValue": "sandbox",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Map",
+      "description": "gm_construct, rp_downtown...",
+      "envVariable": "MAP",
+      "defaultValue": "gm_construct",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Tickrate",
+      "description": "33 DarkRP, 66 TTT",
+      "envVariable": "TICKRATE",
+      "defaultValue": "33",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:16|max:128"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "maxplayers",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "24",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:128"
+    },
+    {
+      "name": "Workshop collection",
+      "description": "ID collection addon",
+      "envVariable": "WORKSHOP_COLLECTION",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:32"
+    },
+    {
+      "name": "GSLT token",
+      "description": "Token cho app 4000",
+      "envVariable": "GSLT_TOKEN",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    },
+    {
+      "name": "Cổng game",
+      "description": "Mặc định 27015",
+      "envVariable": "SERVER_PORT",
+      "defaultValue": "27015",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "mod",
+    "color": "#60a5fa",
+    "tags": [
+      "gmod",
+      "darkrp",
+      "ttt",
+      "prop-hunt",
+      "workshop",
+      "genre:sandbox",
+      "players:2-64",
+      "sleep:query",
+      "session:yes",
+      "license:gslt",
+      "tier:second",
+      "steam:4020"
+    ],
+    "runtime": {
+      "engine": "source",
+      "versions": [
+        "x86-64-branch"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "TTT/Prop Hunt ít addon",
+        "cpu": 200,
+        "ramMb": 2048,
+        "diskMb": 30720
+      },
+      {
+        "name": "Sandbox/DarkRP vừa",
+        "cpu": 200,
+        "ramMb": 4096,
+        "diskMb": 61440
+      },
+      {
+        "name": "DarkRP collection lớn",
+        "cpu": 400,
+        "ramMb": 8192,
+        "diskMb": 102400
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "both",
+        "primary": true,
+        "description": "Mặc định 27015/udp+tcp"
+      },
+      {
+        "name": "Client",
+        "protocol": "udp",
+        "description": "Mặc định 27005/udp"
+      },
+      {
+        "name": "SourceTV",
+        "protocol": "udp",
+        "description": "Mặc định 27020/udp (tuỳ chọn)"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Connection to Steam servers successful"
+      ],
+      "timeoutSeconds": 600
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "garrysmod/cfg",
+        "garrysmod/data",
+        "garrysmod/addons"
+      ]
+    },
+    "features": {
+      "plugins": true,
+      "mods": true,
+      "modpacks": false,
+      "databases": true,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:4020"
+    }
+  }
+}

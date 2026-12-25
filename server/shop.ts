@@ -70,6 +70,7 @@ export {
   type OvhSubsidiary,
 };
 import { plans } from '../src/data/plans';
+import { gameDraftProducts } from './games-catalog';
 
 export const demoProductId = 'micahost-demo-vps';
 export const walletTopupProductId = '__wallet_topup__';
@@ -90,6 +91,8 @@ export interface ProductProvisionConfig {
   infraNodeId?: string;
   infraNode?: string;
   dockerImage?: string;
+  /* Mica Egg gắn với gói game (eggs/<eggId>.mica.json). */
+  eggId?: string;
   port?: number;
   env?: string;
   ovhPlanCode?: string;
@@ -512,7 +515,29 @@ export function seedCatalog() {
     insert.run(id, plan.kind, panelType, plan.name, plan.cpu, plan.ram, plan.disk, plan.use, Date.now());
     markTemplate.run(id);
   }
+  seedGameDraftProducts();
   seeded = true;
+}
+
+/**
+ * Seed sản phẩm game dạng nháp (is_template=1, enabled=0, chưa giá, chưa
+ * location) theo preset của từng Mica Egg. INSERT OR IGNORE: chạy lại
+ * không ghi đè giá/trạng thái admin đã duyệt. Trả về số dòng đã xét.
+ */
+export function seedGameDraftProducts() {
+  const db = database();
+  const insert = db.query(`
+    INSERT OR IGNORE INTO catalog_products
+      (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations,
+       ptero_databases, ptero_allocations, ptero_backups, enabled, is_template, provision_config, updated_at)
+    VALUES (?, 'hosting', 'game', ?, ?, ?, ?, ?, NULL, '[]', ?, ?, 3, 0, 1, ?, ?)
+  `);
+  const drafts = gameDraftProducts();
+  for (const draft of drafts) {
+    insert.run(draft.id, draft.name, draft.cpu, draft.ram, draft.disk, draft.useCase,
+      draft.databases, draft.allocations, JSON.stringify(draft.provisionConfig), Date.now());
+  }
+  return drafts.length;
 }
 
 function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
@@ -550,6 +575,7 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   if (infraNodeId && /^[0-9a-f-]{36}$/i.test(infraNodeId)) out.infraNodeId = infraNodeId;
   const infraNode = str(src.infraNode, 64); if (infraNode) out.infraNode = infraNode;
   const dockerImage = str(src.dockerImage, 240); if (dockerImage) out.dockerImage = dockerImage;
+  const eggId = str(src.eggId, 64); if (eggId && /^[a-z0-9-]+$/.test(eggId)) out.eggId = eggId;
   const port = posInt(src.port); if (port && port <= 65535) out.port = port;
   const env = str(src.env, 1000); if (env) out.env = env;
 

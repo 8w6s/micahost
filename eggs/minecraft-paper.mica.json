@@ -3,7 +3,7 @@
   "id": "minecraft-paper",
   "name": "Minecraft Paper",
   "author": "Micahost",
-  "description": "PaperMC server, tối ưu TPS, hỗ trợ plugin.",
+  "description": "PaperMC (plugin) tối ưu TPS; chọn Folia cho server rất đông nhiều core (chỉ plugin folia-supported) hoặc Purpur để chỉnh gameplay sâu. Thêm Geyser+Floodgate để Bedrock/điện thoại vào cùng world qua UDP 19132.",
   "dockerImages": {
     "Java 25": "ghcr.io/pterodactyl/yolks:java_25",
     "Java 21": "ghcr.io/pterodactyl/yolks:java_21"
@@ -15,7 +15,8 @@
       "parser": "properties",
       "find": {
         "server-port": "{{server.build.default.port}}",
-        "query.port": "{{server.build.default.port}}"
+        "query.port": "{{server.build.default.port}}",
+        "enable-query": "true"
       }
     }
   },
@@ -23,6 +24,15 @@
   "installContainer": "alpine:3.19",
   "installEntrypoint": "ash",
   "variables": [
+    {
+      "name": "Phần mềm server",
+      "description": "paper | folia | purpur",
+      "envVariable": "SERVER_SOFTWARE",
+      "defaultValue": "paper",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|in:paper,folia,purpur"
+    },
     {
       "name": "Minecraft Version",
       "description": "Phiên bản Minecraft",
@@ -50,8 +60,17 @@
     "tags": [
       "minecraft",
       "paper",
+      "folia",
+      "purpur",
       "plugin",
-      "smp"
+      "smp",
+      "geyser",
+      "genre:sandbox",
+      "players:2-50",
+      "sleep:query",
+      "session:yes",
+      "license:eula",
+      "tier:top"
     ],
     "runtime": {
       "engine": "java",
@@ -62,32 +81,45 @@
     },
     "resourcePresets": [
       {
-        "name": "SMP nhỏ",
-        "cpu": 100,
-        "ramMb": 2048,
-        "diskMb": 10240
+        "name": "SMP nhỏ 2–5 người",
+        "cpu": 200,
+        "ramMb": 3072,
+        "diskMb": 20480
       },
       {
-        "name": "SMP đông",
-        "cpu": 200,
-        "ramMb": 4096,
-        "diskMb": 20480
+        "name": "SMP vừa + plugin",
+        "cpu": 300,
+        "ramMb": 6144,
+        "diskMb": 40960
+      },
+      {
+        "name": "Cộng đồng đông",
+        "cpu": 400,
+        "ramMb": 12288,
+        "diskMb": 81920
       }
     ],
     "ports": [
       {
         "name": "Game",
         "protocol": "tcp",
-        "primary": true
+        "primary": true,
+        "description": "Mặc định 25565/tcp"
       },
       {
         "name": "Query",
-        "protocol": "udp"
+        "protocol": "udp",
+        "description": "Mặc định 25565/udp (enable-query)"
+      },
+      {
+        "name": "Geyser (Bedrock)",
+        "protocol": "udp",
+        "description": "Mặc định 19132/udp nếu cài Geyser+Floodgate"
       },
       {
         "name": "Dynmap",
         "protocol": "tcp",
-        "description": "Bản đồ web"
+        "description": "Mặc định 8123/tcp bản đồ web (tuỳ chọn)"
       }
     ],
     "health": {

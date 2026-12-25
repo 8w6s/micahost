@@ -27,6 +27,10 @@ startup, biến, script cài đặt) — tương thích hai chiều với egg Pt
 ## Egg mẫu
 - `eggs/minecraft-paper.mica.json` — PaperMC, plugin, 3 cổng, preset SMP.
 - `eggs/bun-bot.mica.json` — bot Discord/Telegram bằng Bun.
+- 19 egg game hot VN (Minecraft modded/Bedrock, Terraria, Rust, Palworld,
+  ARK, Valheim, Project Zomboid, CS2, FiveM + tier 2) — xem
+  `docs/games-catalog.md` cho bảng preset/cổng/nguồn research và quy ước
+  tag `genre:/players:/sleep:/session:/license:/tier:` trong `mica.tags`.
 
 ## Lộ trình
 1. Admin import/export egg JSON, gắn egg vào gói dịch vụ.

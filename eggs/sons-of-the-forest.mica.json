@@ -1,0 +1,153 @@
+{
+  "schema": "mica-egg/1",
+  "id": "sons-of-the-forest",
+  "name": "Sons of the Forest",
+  "author": "Micahost",
+  "description": "Sons of the Forest dedicated server tối đa 8 người, Windows-only, Linux qua Wine (image cộng đồng jammsen). Cần đủ 3 cổng UDP gồm BlobSync 9700, thiếu là kẹt join. Chưa kiểm chứng image tại Micahost.",
+  "dockerImages": {
+    "Wine (cộng đồng)": "jammsen/sons-of-the-forest-dedicated-server:latest"
+  },
+  "startup": "xvfb-run -a wine SonsOfTheForestDS.exe",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 2465200 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir /mnt/server +login anonymous +app_update 2465200 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Tên server",
+      "description": "ServerName trong dedicatedserver.cfg",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "Micahost Forest",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:120"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "MaxPlayers (tối đa 8)",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "8",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:8"
+    },
+    {
+      "name": "Mật khẩu server",
+      "description": "Password",
+      "envVariable": "SERVER_PASSWORD",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "world",
+    "color": "#16a34a",
+    "tags": [
+      "sotf",
+      "co-op",
+      "wine",
+      "horror",
+      "genre:survival",
+      "players:2-8",
+      "sleep:query",
+      "session:yes",
+      "license:none",
+      "tier:second",
+      "steam:2465200"
+    ],
+    "runtime": {
+      "engine": "wine",
+      "versions": [
+        "windows-build"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "2–4 người, đầu game",
+        "cpu": 200,
+        "ramMb": 8192,
+        "diskMb": 40960
+      },
+      {
+        "name": "Base đã xây",
+        "cpu": 300,
+        "ramMb": 12288,
+        "diskMb": 61440
+      },
+      {
+        "name": "Đủ 8 người, world lâu",
+        "cpu": 400,
+        "ramMb": 16384,
+        "diskMb": 81920
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "udp",
+        "primary": true,
+        "description": "Mặc định 8766/udp"
+      },
+      {
+        "name": "Query",
+        "protocol": "udp",
+        "description": "Mặc định 27016/udp"
+      },
+      {
+        "name": "BlobSync",
+        "protocol": "udp",
+        "description": "Mặc định 9700/udp"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Dedicated server is ready",
+        "Game server started"
+      ],
+      "timeoutSeconds": 900
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "dedicatedserver.cfg": "{\n  \"ServerName\": \"Micahost Forest\",\n  \"MaxPlayers\": 8,\n  \"Password\": \"\",\n  \"GamePort\": 8766,\n  \"QueryPort\": 27016,\n  \"BlobSyncPort\": 9700,\n  \"LanOnly\": false\n}\n"
+      },
+      "backupPaths": [
+        "userdata",
+        "dedicatedserver.cfg"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "manual",
+      "source": "steamcmd:2465200 (windows build + Wine)"
+    }
+  }
+}

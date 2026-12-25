@@ -1,0 +1,160 @@
+{
+  "schema": "mica-egg/1",
+  "id": "project-zomboid",
+  "name": "Project Zomboid",
+  "author": "Micahost",
+  "description": "Project Zomboid Build 42 (branch legacy41 cho Build 41). Server Java kèm runtime riêng; heap -Xmx phải chừa 2–4GB ngoài heap cho off-heap/OS. Wiki gợi ý ~3GB + 500MB/người chơi.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./start-server.sh -servername {{SERVER_NAME}} -adminpassword {{ADMIN_PASSWORD}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 380870 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 380870 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Tên server",
+      "description": "File cấu hình ~/Zomboid/Server/<tên>.ini",
+      "envVariable": "SERVER_NAME",
+      "defaultValue": "micahost",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Mật khẩu admin",
+      "description": "Đặt lần chạy đầu, bắt buộc đổi",
+      "envVariable": "ADMIN_PASSWORD",
+      "defaultValue": "doi-mat-khau-admin",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|min:8|max:64"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "MaxPlayers (trên 32 dễ desync)",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "16",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:100"
+    },
+    {
+      "name": "Workshop mods",
+      "description": "Danh sách Workshop ID cách nhau dấu ;",
+      "envVariable": "WORKSHOP_ITEMS",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:500"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "warning",
+    "color": "#a3a380",
+    "tags": [
+      "zomboid",
+      "build42",
+      "workshop",
+      "genre:survival",
+      "players:2-32",
+      "sleep:query-caution",
+      "session:caution",
+      "license:none",
+      "tier:top",
+      "steam:380870"
+    ],
+    "runtime": {
+      "engine": "java-bundled",
+      "versions": [
+        "build42",
+        "legacy41"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "2–6 người vanilla",
+        "cpu": 200,
+        "ramMb": 8192,
+        "diskMb": 30720
+      },
+      {
+        "name": "6–16 người, ít mod",
+        "cpu": 400,
+        "ramMb": 12288,
+        "diskMb": 51200
+      },
+      {
+        "name": "16+ người/mod nhiều",
+        "cpu": 400,
+        "ramMb": 16384,
+        "diskMb": 81920
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "udp",
+        "primary": true,
+        "description": "Mặc định 16261/udp (DefaultPort)"
+      },
+      {
+        "name": "Direct",
+        "protocol": "udp",
+        "description": "Mặc định 16262/udp (UDPPort)"
+      },
+      {
+        "name": "RCON",
+        "protocol": "tcp",
+        "description": "Mặc định 27015/tcp (chỉ khi đặt RCONPassword)"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "SERVER STARTED"
+      ],
+      "timeoutSeconds": 600
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "Zomboid/Saves",
+        "Zomboid/Server",
+        "Zomboid/db"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": true,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:380870"
+    }
+  }
+}

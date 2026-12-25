@@ -1,0 +1,153 @@
+{
+  "schema": "mica-egg/1",
+  "id": "terraria",
+  "name": "Terraria / tModLoader",
+  "author": "Micahost",
+  "description": "Terraria vanilla (Steam app 105600) hoặc tModLoader chơi mod Calamity/Thorium (app 1281930, cần .NET 8, x86-64). Mod của server và client phải khớp tuyệt đối.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./TerrariaServer.bin.x86_64 -config serverconfig.txt || ./start-tModLoaderServer.sh -config serverconfig.txt",
+  "stopCommand": "exit",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# MODE=vanilla -> app 105600; MODE=tmodloader -> app 1281930.\ncd /mnt/server\nmkdir -p steamcmd Worlds Mods\nif [ ! -x steamcmd/steamcmd.sh ]; then curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd; fi\nAPP=105600; [ \"${MODE}\" = \"tmodloader\" ] && APP=1281930\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update $APP validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Chế độ",
+      "description": "vanilla | tmodloader",
+      "envVariable": "MODE",
+      "defaultValue": "vanilla",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|in:vanilla,tmodloader"
+    },
+    {
+      "name": "Tên world",
+      "description": "worldname trong serverconfig.txt",
+      "envVariable": "WORLD_NAME",
+      "defaultValue": "MicahostWorld",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "maxplayers",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "8",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1|max:255"
+    },
+    {
+      "name": "Mật khẩu server",
+      "description": "Để trống = không mật khẩu (không khuyến nghị)",
+      "envVariable": "SERVER_PASSWORD",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "map",
+    "color": "#f472b6",
+    "tags": [
+      "terraria",
+      "tmodloader",
+      "calamity",
+      "2d",
+      "genre:sandbox",
+      "players:2-16",
+      "sleep:log",
+      "session:yes",
+      "license:none",
+      "tier:top",
+      "steam:105600/1281930"
+    ],
+    "runtime": {
+      "engine": "dotnet",
+      "versions": [
+        "8 (tModLoader)"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Vanilla nhóm nhỏ",
+        "cpu": 100,
+        "ramMb": 2048,
+        "diskMb": 10240
+      },
+      {
+        "name": "tModLoader mod vừa",
+        "cpu": 200,
+        "ramMb": 4096,
+        "diskMb": 20480
+      },
+      {
+        "name": "Calamity + đông người",
+        "cpu": 200,
+        "ramMb": 8192,
+        "diskMb": 30720
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Mặc định 7777/tcp"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Server started",
+        "Listening on port"
+      ],
+      "timeoutSeconds": 300
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined|connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left|disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "serverconfig.txt": "world=Worlds/MicahostWorld.wld\nautocreate=2\nworldname=MicahostWorld\nmaxplayers=8\nport=7777\npassword=\nmotd=Micahost\nsecure=1\nupnp=0\n"
+      },
+      "backupPaths": [
+        "Worlds",
+        "Mods",
+        "serverconfig.txt"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": true,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:105600/1281930"
+    }
+  }
+}

@@ -1,0 +1,164 @@
+{
+  "schema": "mica-egg/1",
+  "id": "cs2",
+  "name": "Counter-Strike 2",
+  "author": "Micahost",
+  "description": "CS2 dedicated server, tick cố định 64 + subtick (không có 128 tick). Cần GSLT token app 730 để hiện public/VAC. File server rất lớn (~65–71GB), CPU x86-64-v2, đơn nhân nhanh quan trọng nhất.",
+  "dockerImages": {
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+  },
+  "startup": "./game/cs2.sh -dedicated -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} +map {{MAP}} +sv_setsteamaccount {{GSLT_TOKEN}} +rcon_password {{RCON_PASSWORD}}",
+  "stopCommand": "^C",
+  "configFiles": {},
+  "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 730 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 730 validate +quit",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "GSLT token",
+      "description": "Game Server Login Token app 730 (steamcommunity.com/dev/managegameservers)",
+      "envVariable": "GSLT_TOKEN",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:64"
+    },
+    {
+      "name": "Cổng game",
+      "description": "Mặc định 27015 udp/tcp",
+      "envVariable": "SERVER_PORT",
+      "defaultValue": "27015",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:1024|max:65535"
+    },
+    {
+      "name": "Số người tối đa",
+      "description": "10 cho 5v5, 20+ cho casual/community",
+      "envVariable": "MAX_PLAYERS",
+      "defaultValue": "10",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|integer|min:2|max:64"
+    },
+    {
+      "name": "Map",
+      "description": "de_dust2, de_mirage...",
+      "envVariable": "MAP",
+      "defaultValue": "de_dust2",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Mật khẩu RCON",
+      "description": "rcon_password, bắt buộc đổi",
+      "envVariable": "RCON_PASSWORD",
+      "defaultValue": "doi-mat-khau-rcon",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|min:8|max:64"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "game",
+    "icon": "tps",
+    "color": "#facc15",
+    "tags": [
+      "cs2",
+      "fps",
+      "5v5",
+      "subtick",
+      "genre:fps",
+      "players:2-64",
+      "sleep:query",
+      "session:yes",
+      "license:gslt",
+      "tier:top",
+      "steam:730"
+    ],
+    "runtime": {
+      "engine": "source2",
+      "versions": [
+        "linux-x64-v2"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "5v5/practice",
+        "cpu": 200,
+        "ramMb": 4096,
+        "diskMb": 102400
+      },
+      {
+        "name": "Match + plugin",
+        "cpu": 300,
+        "ramMb": 6144,
+        "diskMb": 122880
+      },
+      {
+        "name": "Community 24+ slot",
+        "cpu": 400,
+        "ramMb": 8192,
+        "diskMb": 153600
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "both",
+        "primary": true,
+        "description": "Mặc định 27015/udp+tcp"
+      },
+      {
+        "name": "CSTV",
+        "protocol": "udp",
+        "description": "Mặc định 27020/udp (nếu bật)"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Server is hibernating",
+        "Host activate"
+      ],
+      "timeoutSeconds": 600
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "connected",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "disconnected",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {},
+      "backupPaths": [
+        "game/csgo/cfg",
+        "game/csgo/addons"
+      ]
+    },
+    "features": {
+      "plugins": true,
+      "mods": false,
+      "modpacks": false,
+      "databases": false,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "steamcmd:730"
+    }
+  }
+}

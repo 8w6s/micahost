@@ -1,0 +1,175 @@
+{
+  "schema": "mica-egg/1",
+  "id": "minecraft-modded",
+  "name": "Minecraft Modded (Fabric/Forge/NeoForge)",
+  "author": "Micahost",
+  "description": "Minecraft Java chạy mod/modpack: Fabric nhẹ, Forge cho pack cũ, NeoForge cho pack mới. Người chơi phải cài đúng loader + mod như server.",
+  "dockerImages": {
+    "Java 25": "ghcr.io/pterodactyl/yolks:java_25",
+    "Java 21": "ghcr.io/pterodactyl/yolks:java_21"
+  },
+  "startup": "java -Xms128M -XX:MaxRAMPercentage=90.0 @user_jvm_args.txt @libraries/net/minecraftforge/forge/unix_args.txt nogui || java -Xms128M -XX:MaxRAMPercentage=90.0 -jar {{SERVER_JARFILE}} nogui",
+  "stopCommand": "stop",
+  "configFiles": {
+    "server.properties": {
+      "parser": "properties",
+      "find": {
+        "server-port": "{{server.build.default.port}}",
+        "query.port": "{{server.build.default.port}}",
+        "enable-query": "true"
+      }
+    }
+  },
+  "installScript": "#!/bin/bash\n# Loader chọn bằng biến LOADER. Fabric: server launcher jar. Forge/NeoForge: installer --installServer tạo libraries/ + unix_args.txt.\ncd /mnt/server\necho \"LOADER=${LOADER} MC=${MINECRAFT_VERSION} — tải installer chính thức của loader tương ứng (fabricmc.net / files.minecraftforge.net / neoforged.net), chạy --installServer nếu là Forge/NeoForge.\"\necho eula=true > eula.txt\nmkdir -p mods config",
+  "installContainer": "debian:bookworm-slim",
+  "installEntrypoint": "bash",
+  "variables": [
+    {
+      "name": "Loader",
+      "description": "fabric | forge | neoforge (không trộn mod giữa các loader)",
+      "envVariable": "LOADER",
+      "defaultValue": "fabric",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|in:fabric,forge,neoforge"
+    },
+    {
+      "name": "Minecraft Version",
+      "description": "26.x cần Java 25; 1.20.5–1.21.11 cần Java 21",
+      "envVariable": "MINECRAFT_VERSION",
+      "defaultValue": "26.3",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:20"
+    },
+    {
+      "name": "Server Jar",
+      "description": "Jar chạy server (Fabric launcher); Forge/NeoForge dùng unix_args.txt",
+      "envVariable": "SERVER_JARFILE",
+      "defaultValue": "server.jar",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "Modpack",
+      "description": "Tên/link modpack dự định chạy (để admin đối chiếu RAM)",
+      "envVariable": "MODPACK",
+      "defaultValue": "",
+      "userViewable": true,
+      "userEditable": true,
+      "rules": "nullable|string|max:160"
+    }
+  ],
+  "fileDenylist": [],
+  "mica": {
+    "category": "minecraft",
+    "icon": "mod",
+    "color": "#a78bfa",
+    "tags": [
+      "minecraft",
+      "fabric",
+      "forge",
+      "neoforge",
+      "modpack",
+      "genre:sandbox",
+      "players:2-20",
+      "sleep:query",
+      "session:yes",
+      "license:eula",
+      "tier:top"
+    ],
+    "runtime": {
+      "engine": "java",
+      "versions": [
+        "21",
+        "25"
+      ]
+    },
+    "resourcePresets": [
+      {
+        "name": "Nhóm nhỏ, mod nhẹ",
+        "cpu": 200,
+        "ramMb": 6144,
+        "diskMb": 30720
+      },
+      {
+        "name": "Modpack vừa",
+        "cpu": 300,
+        "ramMb": 10240,
+        "diskMb": 61440
+      },
+      {
+        "name": "Modpack nặng",
+        "cpu": 400,
+        "ramMb": 16384,
+        "diskMb": 102400
+      }
+    ],
+    "ports": [
+      {
+        "name": "Game",
+        "protocol": "tcp",
+        "primary": true,
+        "description": "Mặc định 25565/tcp"
+      },
+      {
+        "name": "Query",
+        "protocol": "udp",
+        "description": "Mặc định 25565/udp (enable-query)"
+      },
+      {
+        "name": "Geyser (Bedrock)",
+        "protocol": "udp",
+        "description": "Mặc định 19132/udp nếu cài Geyser"
+      }
+    ],
+    "health": {
+      "type": "console",
+      "donePatterns": [
+        "Done ("
+      ],
+      "timeoutSeconds": 900
+    },
+    "console": {
+      "commandPrefix": "",
+      "colorRules": [
+        {
+          "pattern": "joined the game",
+          "color": "#4ade80"
+        },
+        {
+          "pattern": "left the game",
+          "color": "#fbbf24"
+        },
+        {
+          "pattern": "error|Error|ERROR",
+          "color": "#f87171"
+        }
+      ]
+    },
+    "files": {
+      "templates": {
+        "eula.txt": "eula=true\n"
+      },
+      "backupPaths": [
+        "world",
+        "world_nether",
+        "world_the_end",
+        "mods",
+        "config"
+      ]
+    },
+    "features": {
+      "plugins": false,
+      "mods": true,
+      "modpacks": true,
+      "databases": true,
+      "schedules": true
+    },
+    "update": {
+      "channel": "stable",
+      "source": "fabricmc/forge/neoforged (theo LOADER)"
+    }
+  }
+}
