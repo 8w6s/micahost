@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { collectHealthCached, healthHttpStatus, publicHealthReport } from '../../../server/health';
+import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealthReport } from '../../../server/health';
 import { RateLimiter } from '../../../server/rate-limit';
 
 export const prerender = false;
@@ -20,7 +20,7 @@ export const GET: APIRoute = (context) => {
   const report = collectHealthCached({ startedAt, heartbeats: null });
   const token = process.env.MICAHOST_HEALTH_TOKEN?.trim();
   const presented = context.request.headers.get('x-health-token')?.trim();
-  const detailed = Boolean(token && presented && presented === token);
+  const detailed = healthTokenMatches(presented, token);
   return Response.json(detailed ? { ok: report.status !== 'error', db: report.checks.db.ok ? 'ok' : 'error', ...report } : publicHealthReport(report), {
     status: healthHttpStatus(report),
     headers: { 'Cache-Control': 'no-store' },

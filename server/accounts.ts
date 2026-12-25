@@ -3,6 +3,8 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { RateLimiter } from './rate-limit';
+import { likeContains } from './like';
+import { DB_SCHEMA_VERSION } from './db-schema';
 
 export type Role = 'customer' | 'admin';
 export interface Account {
@@ -656,6 +658,9 @@ export function database() {
       PRAGMA foreign_keys = ON;
     `);
   }
+  // L8: stamp schema version so backup/restore can refuse newer files.
+  const userVersion = db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;
+  if (userVersion < DB_SCHEMA_VERSION) db.run(`PRAGMA user_version = ${DB_SCHEMA_VERSION}`);
   return db;
 }
 
@@ -739,20 +744,23 @@ export function listSupportTickets(accountId: number) {
   `).all(accountId);
 }
 
-export function listAllSupportTickets(status = 'all', query = '') {
+export function listAllSupportTickets(status = 'all', query = '', limit = 200) {
   const statusFilter = status === 'open' || status === 'closed' ? status : 'all';
-  const search = `%${query.trim()}%`;
-  return database().query<SupportTicketRow, [string, string, string, string, string, string, string]>(`
-    SELECT t.id, t.account_id, t.subject, t.department, t.body, t.status, t.created_at,
+  const search = likeContains(query.trim());
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(1000, Math.trunc(limit))) : 200;
+  // L1: bounded list, body preview only (full body via getSupportTicket).
+  return database().query<SupportTicketRow, [string, string, string, string, string, string, string, number]>(`
+    SELECT t.id, t.account_id, t.subject, t.department, substr(t.body, 1, 1000) AS body, t.status, t.created_at,
       s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
       a.email, (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count,
       COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) AS updated_at
     FROM support_tickets t JOIN accounts a ON a.id = t.account_id
     LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id LEFT JOIN services s ON s.id = ts.service_id
-    WHERE (? = 'all' OR t.status = ?) AND (a.email LIKE ? OR t.subject LIKE ? OR CAST(t.id AS TEXT) LIKE ? OR COALESCE(s.product_name, '') LIKE ? OR COALESCE(s.ip_address, '') LIKE ?)
+    WHERE (? = 'all' OR t.status = ?) AND (a.email LIKE ? ESCAPE '\\' OR t.subject LIKE ? ESCAPE '\\' OR CAST(t.id AS TEXT) LIKE ? ESCAPE '\\' OR COALESCE(s.product_name, '') LIKE ? ESCAPE '\\' OR COALESCE(s.ip_address, '') LIKE ? ESCAPE '\\')
     ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END,
       COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) DESC
-  `).all(statusFilter, statusFilter, search, search, search, search, search);
+    LIMIT ?
+  `).all(statusFilter, statusFilter, search, search, search, search, search, safeLimit);
 }
 
 export function getSupportTicket(ticketId: number, accountId?: number) {
@@ -972,11 +980,25 @@ function tokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
 
+/** L2 retention windows for append-only logs (days). */
+export const LOGIN_HISTORY_RETENTION_DAYS = 180;
+export const EMAIL_LOG_RETENTION_DAYS = 180;
+export const ADMIN_AUDIT_RETENTION_DAYS = 730;
+
 export function purgeExpiredAuthTokens(now = Date.now()) {
   const store = database();
   const sessions = store.query('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
   const resets = store.query('DELETE FROM password_reset_tokens WHERE expires_at <= ?').run(now).changes;
-  return sessions + resets;
+  // L2: login_history / email_logs / admin_audit_logs previously grew
+  // forever; prune past their retention windows on the same schedule.
+  const dayMs = 86_400_000;
+  const loginHistory = store.query('DELETE FROM login_history WHERE created_at < ?')
+    .run(now - LOGIN_HISTORY_RETENTION_DAYS * dayMs).changes;
+  const emailLogs = store.query('DELETE FROM email_logs WHERE created_at < ?')
+    .run(now - EMAIL_LOG_RETENTION_DAYS * dayMs).changes;
+  const auditLogs = store.query('DELETE FROM admin_audit_logs WHERE created_at < ?')
+    .run(now - ADMIN_AUDIT_RETENTION_DAYS * dayMs).changes;
+  return sessions + resets + loginHistory + emailLogs + auditLogs;
 }
 
 export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string }) {

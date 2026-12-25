@@ -1044,10 +1044,11 @@ const adminInvoiceFrom = `
     LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id`;
 const adminInvoiceSelect = `${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id`;
 
-export function listAdminInvoices() {
+export function listAdminInvoices(limit = 1000) {
   ensureGatewayLedger(database());
-  return database().query<InvoiceRow, []>(`${adminInvoiceSelect} ${adminInvoiceFrom}
-    ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at`).all();
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
+  return database().query<InvoiceRow, [number]>(`${adminInvoiceSelect} ${adminInvoiceFrom}
+    ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at LIMIT ?`).all(safeLimit);
 }
 
 /** L7: targeted lookup for payment webhooks — never scan every invoice. */
@@ -1147,11 +1148,14 @@ export function listInvoicePaymentAttempts(invoiceId: string, accountId?: number
     .all(invoiceId, accountId ?? null, accountId ?? null);
 }
 
-export function listAdminPaymentAttempts() {
-  return database().query<PaymentAttempt, []>(`SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
+export function listAdminPaymentAttempts(limit = 1000) {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
+  // Most recent attempts, presented oldest-first as before (L1 bound).
+  return database().query<PaymentAttempt, [number]>(`SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
     n.note AS review_note, reviewer.email AS reviewer_email
     FROM payments p LEFT JOIN payment_review_notes n ON n.payment_id = p.id
-    LEFT JOIN accounts reviewer ON reviewer.id = p.reviewed_by ORDER BY p.created_at, p.rowid`).all();
+    LEFT JOIN accounts reviewer ON reviewer.id = p.reviewed_by ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?`)
+    .all(safeLimit).reverse();
 }
 
 /* Abuse caps: unpaid orders reserve location stock and coupon uses, so an
@@ -2673,14 +2677,16 @@ export function setServiceAutoRenewal(serviceId: string, accountId: number, enab
   run.immediate();
 }
 
-export function listAdminServices() {
-  return database().query<ShopService, []>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
+export function listAdminServices(limit = 1000) {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
+  return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
     (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_status,
     (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_phase,
     (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_task_id,
     (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_error
     FROM services s JOIN accounts a ON a.id = s.account_id JOIN orders o ON o.id = s.order_id
-    ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at`).all();
+    ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at LIMIT ?`)
+    .all(safeLimit);
 }
 
 type ServiceConnectionInput = {

@@ -200,6 +200,7 @@ export function listCustomerOrders(accountId: number) {
   return database().query<ShopOrder, [number]>(`SELECT orders.*, (orders.product_id = '${demoProductId}' OR orders.product_name LIKE 'DEMO %') AS is_demo, services.status AS service_status FROM orders LEFT JOIN services ON services.order_id = orders.id WHERE orders.account_id = ? ORDER BY orders.created_at DESC`).all(accountId);
 }
 
-export function listAdminOrders() {
-  return database().query<ShopOrder, []>(`SELECT o.*, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, a.email FROM orders o JOIN accounts a ON a.id = o.account_id ORDER BY o.created_at DESC`).all();
+export function listAdminOrders(limit = 1000) {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
+  return database().query<ShopOrder, [number]>(`SELECT o.*, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, a.email FROM orders o JOIN accounts a ON a.id = o.account_id ORDER BY o.created_at DESC LIMIT ?`).all(safeLimit);
 }

@@ -1,4 +1,5 @@
 import { statfsSync, statSync } from 'node:fs';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import type { Database } from 'bun:sqlite';
 import { database } from './accounts';
@@ -19,6 +20,18 @@ import { getHeartbeats, type Heartbeat } from './heartbeat';
  */
 
 export type HealthStatus = 'ok' | 'degraded' | 'error';
+
+/** Timing-safe health-token compare (L7): hash both sides so length
+ *  differences do not short-circuit. */
+export function healthTokenMatches(
+  presented: string | null | undefined,
+  token: string | null | undefined,
+): boolean {
+  if (!presented || !token) return false;
+  const a = createHash('sha256').update(presented).digest();
+  const b = createHash('sha256').update(token).digest();
+  return timingSafeEqual(a, b);
+}
 
 export interface HealthReport {
   status: HealthStatus;

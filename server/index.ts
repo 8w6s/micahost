@@ -7,7 +7,8 @@ import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
-import { collectHealthCached, healthHttpStatus, publicHealthReport } from './health';
+import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealthReport } from './health';
+import { RateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 
 /* Fail fast on broken production config (missing origin/keys, demo flags,
@@ -72,17 +73,37 @@ function sessionCookieValue(cookieHeader: string | null): string | undefined {
 }
 
 const startedAt = Date.now();
+/* L7: the API process rate-limits health/catalog per client IP too
+   (the web health route already did); catalog hits SQLite per request. */
+const apiLimiter = new RateLimiter();
+const clientIp = (request: Request, server: { requestIP?: (req: Request) => { address: string } | null } | null | undefined) => {
+  try {
+    return server?.requestIP?.(request)?.address || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+};
 const app = new Elysia()
-  .get('/health', ({ set, headers }) => {
+  .get('/health', ({ set, headers, request, server }) => {
+    if (!apiLimiter.allow(`health:${clientIp(request, server)}`, 60, 60_000)) {
+      set.status = 429;
+      return { ok: false, status: 'error' };
+    }
     // L10: coarse public status; full report only with monitor token.
     const report = collectHealthCached({ startedAt });
     set.status = healthHttpStatus(report);
     set.headers['cache-control'] = 'no-store';
     const token = process.env.MICAHOST_HEALTH_TOKEN?.trim();
     const presented = headers['x-health-token']?.trim();
-    return token && presented === token ? report : publicHealthReport(report);
+    return healthTokenMatches(presented, token) ? report : publicHealthReport(report);
   })
-  .get('/api/catalog', () => ({ products: listCatalogProducts(true).map(publicCatalogProduct) }))
+  .get('/api/catalog', ({ set, request, server }) => {
+    if (!apiLimiter.allow(`catalog:${clientIp(request, server)}`, 120, 60_000)) {
+      set.status = 429;
+      return { error: 'rate limited' };
+    }
+    return { products: listCatalogProducts(true).map(publicCatalogProduct) };
+  })
   .ws('/ws/vnc', {
     open(ws) {
       const data = ws.data as unknown as {
