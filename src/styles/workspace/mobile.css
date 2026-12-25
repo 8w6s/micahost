@@ -552,3 +552,23 @@
     gap: 5px;
   }
 }
+
+/* Tab bars cuộn ngang trên mobile: mờ mép phải để biết còn tab phía sau,
+   thay vì chữ bị cắt cụt như lỗi layout. */
+@media (max-width: 800px) {
+  .client-filter-tabs,
+  .dash-feed-tabs,
+  .settings-tabs,
+  .gateway-anchor-nav {
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
+  /* Card head có tab lọc (vd lịch sử ví): tiêu đề và tab xuống dòng riêng,
+     không bóp tiêu đề thành 2 dòng cạnh tab bị cắt. */
+  .ws-card-head:has(> .client-filter-tabs) {
+    flex-wrap: wrap;
+  }
+  .ws-card-head:has(> .client-filter-tabs) > .client-filter-tabs {
+    flex-basis: 100%;
+  }
+}

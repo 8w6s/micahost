@@ -63,9 +63,11 @@ export const SESSION_WARN_BEFORE_MS = 15 * 60 * 1000;
 /* Hết buổi vẫn gia hạn/đánh thức được trong 24h (world + container giữ nguyên). */
 export const SESSION_WAKE_GRACE_MS = 24 * 60 * 60 * 1000;
 export const SESSION_MAX_ACTIVE_BUNDLES = 10;
-const SESSION_MIN_PRICE_VND = 3_000;
+export const SESSION_MIN_PRICE_VND = 20_000;
 /* Giá buổi prototype: giá tháng chia cho 240 giờ chơi/tháng (8h/ngày),
-   làm tròn lên nghìn đồng, tối thiểu 3.000 ₫. Admin chỉnh sau khi có số liệu. */
+   làm tròn lên nghìn đồng, tối thiểu 20.000 ₫/buổi để phần chia mỗi người
+   (mặc định 4 người = 5.000 ₫) không nhỏ tới mức vô lý so với QR nạp tối
+   thiểu 10.000 ₫. Admin chỉnh sau khi có số liệu. */
 const SESSION_HOURS_PER_MONTH = 240;
 
 export type RentalSessionStatus = 'collecting' | 'active' | 'ended' | 'expired' | 'cancelled';
