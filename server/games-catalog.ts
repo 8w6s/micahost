@@ -172,6 +172,31 @@ export function gameBySlug(slug: string): GameCatalogEntry | null {
   return gameCatalog().find((game) => game.slug === slug) ?? null;
 }
 
+/** L3: startup commands may legitimately exceed the old 500-char cap. */
+export const PROVISION_STARTUP_MAX_LENGTH = 2000;
+
+/**
+ * L3: an image is pinned only by digest or a specific version tag
+ * (major.minor or finer). Floating tags (`:latest`, `:debian`, `:java_25`,
+ * `:22-slim`, `:1`, no tag) can change under a sold product at any pull.
+ */
+export function isPinnedDockerImage(image: string): boolean {
+  const value = image.trim();
+  if (!value) return false;
+  if (/@sha256:[a-f0-9]{64}$/i.test(value)) return true;
+  const lastSlash = value.lastIndexOf('/');
+  const lastColon = value.lastIndexOf(':');
+  if (lastColon <= lastSlash) return false;
+  const tag = value.slice(lastColon + 1);
+  if (!tag || tag.toLowerCase() === 'latest') return false;
+  return /\d+\.\d+/.test(tag);
+}
+
+export function unpinnedImageWarning(image: string): string | null {
+  if (!image || isPinnedDockerImage(image)) return null;
+  return `Docker image "${image}" chưa pin digest/phiên bản cụ thể; hãy pin @sha256:… hoặc tag major.minor trước khi mở bán.`;
+}
+
 export interface GameDraftProduct {
   id: string;
   name: string;
@@ -209,6 +234,15 @@ export function gameDraftProducts(): GameDraftProduct[] {
     egg.mica.resourcePresets.map((preset) => {
       const primary = egg.mica.ports.find((port) => port.primary);
       const defaultPort = Number(primary?.description?.match(/(\d{2,5})/)?.[1]) || undefined;
+      const dockerImage = Object.values(egg.dockerImages)[0] ?? '';
+      const startupTooLong = egg.startup.length > PROVISION_STARTUP_MAX_LENGTH;
+      const warnings = [
+        monthlyPublishWarning(preset.ramMb / 1024, cfg),
+        unpinnedImageWarning(dockerImage),
+        startupTooLong
+          ? `Startup của egg dài ${egg.startup.length} ký tự, vượt giới hạn ${PROVISION_STARTUP_MAX_LENGTH}; rút gọn trước khi mở bán (không tự cắt).`
+          : null,
+      ].filter(Boolean);
       return {
         id: `game-${egg.id}-${slugify(preset.name)}`.slice(0, 60),
         name: `${title} — ${preset.name}`.slice(0, 80),
@@ -219,11 +253,11 @@ export function gameDraftProducts(): GameDraftProduct[] {
         allocations: egg.mica.ports.length,
         databases: egg.mica.features.databases ? 2 : 0,
         suggestedMonthlyPriceVnd: suggestedMonthlyPriceVnd(preset.ramMb / 1024, cfg, egg.id),
-        publishWarning: monthlyPublishWarning(preset.ramMb / 1024, cfg),
+        publishWarning: warnings.length ? warnings.join(' ') : null,
         provisionConfig: {
           eggId: egg.id,
-          dockerImage: Object.values(egg.dockerImages)[0] ?? '',
-          startup: egg.startup.slice(0, 500),
+          dockerImage,
+          startup: egg.startup.slice(0, PROVISION_STARTUP_MAX_LENGTH),
           ...(defaultPort ? { port: defaultPort } : {}),
         },
       };

@@ -45,14 +45,14 @@ test('custom game order inherits the configured game plan image and succeeds', (
     cpu: '1 vCPU', ram: '2 GB', disk: '15 GB', useCase: 'Minecraft server',
     price: 49_000, enabled: true, selectedLocations: [location],
     provisionConfig: {
-      dockerImage: 'itzg/minecraft-server', startup: 'java -jar server.jar nogui', port: 25565,
+      dockerImage: 'itzg/minecraft-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', startup: 'java -jar server.jar nogui', port: 25565,
     },
   });
   const order = shop.createCustomOrder(customerId, 'game', 2, 4, 30, location, 1);
   expect(order.created).toBe(true);
   expect(order.amount).toBeGreaterThan(0);
   const row = catalogRow('custom-game-2c-4g-30d');
-  expect(JSON.parse(row!.provision_config!).dockerImage).toBe('itzg/minecraft-server');
+  expect(JSON.parse(row!.provision_config!).dockerImage).toBe('itzg/minecraft-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
   // Generated custom products stay out of the public catalog.
   expect(shop.listCatalogProducts(true).some((item) => item.id.startsWith('custom-'))).toBe(false);
 });

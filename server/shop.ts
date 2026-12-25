@@ -79,7 +79,7 @@ import {
   topupBonusVnd,
 } from './pricing';
 export * from './pricing';
-import { gameDraftProducts } from './games-catalog';
+import { gameDraftProducts, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
 import {
   buildCodeContainerLimits,
   codeEggById,
@@ -626,7 +626,7 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   };
   /* Field thừa trong config cũ bị bỏ qua khi parse. */
   const image = str(src.image, 240); if (image) out.image = image;
-  const startup = str(src.startup, 500); if (startup) out.startup = startup;
+  const startup = str(src.startup, PROVISION_STARTUP_MAX_LENGTH); if (startup) out.startup = startup;
   const environmentJson = str(src.environmentJson, 12000);
   if (environmentJson) {
     try {
@@ -833,6 +833,20 @@ export function saveCatalogProduct(input: {
         const clean = sanitizeProvisionConfig(input.provisionConfig);
         return clean ? JSON.stringify(clean) : null;
       })();
+  // L3: publishing (enabled + priced + located) a game/code product with a
+  // floating Docker image lets the runtime change under paying customers.
+  // Drafts may keep floating images; opening for sale requires a pin.
+  if (visible && (panelType === 'game' || panelType === 'code')) {
+    let cfg: ProductProvisionConfig | null = null;
+    try { cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null; } catch { cfg = null; }
+    const image = cfg?.dockerImage || cfg?.image || '';
+    if (image && !isPinnedDockerImage(image)) {
+      throw new Error(`unpinned Docker image: ${image} — pin a digest (@sha256:…) or specific version tag before publishing`);
+    }
+    if (cfg?.startup && cfg.startup.length > PROVISION_STARTUP_MAX_LENGTH) {
+      throw new Error('startup command too long');
+    }
+  }
   const locationStockJson = input.locationStock === undefined
     ? (current?.location_stock ?? '{}')
     : JSON.stringify(parseLocationStock(input.locationStock));
