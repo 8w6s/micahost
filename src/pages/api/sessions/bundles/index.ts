@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { buySessionBundle, listMyBundles } from '../../../../../server/session-rental';
-import { idempotencyKeyFrom } from '../../../../../server/idempotency';
+import { requireIdempotencyKey } from '../../../../../server/idempotency';
 import {
   serializeBundle,
   sessionErrorResponse,
@@ -38,7 +38,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       sessionHours: Number(body.session_hours),
       sessions: Number(body.sessions),
       location: typeof body.location === 'string' ? body.location : '',
-      idempotencyKey: idempotencyKeyFrom(body, request),
+      idempotencyKey: requireIdempotencyKey(body, request),
     });
     return Response.json({ bundle: serializeBundle(bundle) }, { status: 201 });
   } catch (error) {

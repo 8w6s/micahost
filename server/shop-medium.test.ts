@@ -91,6 +91,10 @@ beforeAll(async () => {
   db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES
     ('bank_name', 'Test Bank', 0), ('account_number', '1234567890', 0), ('account_name', 'Test Account', 0),
     ('sepay_settings', '{"enabled":true,"account_number":"1234567890","memo_prefix":"MH"}', 0)`).run();
+  // H2: admin-direct/recipe/upgrade chịu quota tháng — fixture nới quota.
+  db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES ('publish_config_v1', ?, 0)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+    .run(JSON.stringify({ nodeRamGb: 256, hostReserveRamGb: 4, quotaPercent: 100, waitlistHoldHours: 48, waitlistNotifyMode: 'auto' }));
   const product = db.query(`INSERT INTO catalog_products
     (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
     VALUES (?, 'hosting', 'game', ?, '1 vCPU', '2 GB', '10 GB', '-', ?, '["Singapore, SG"]', 1, 0, ?, 0)`);

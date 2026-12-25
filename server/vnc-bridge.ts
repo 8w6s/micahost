@@ -199,7 +199,9 @@ export function isAllowedVncOrigin(
   } catch {
     return false;
   }
-  if (configuredOrigin && origin === configuredOrigin) return true;
+  // L8: when a public origin is configured it is the ONLY allowed origin;
+  // the Host-header fallback is for unconfigured dev only.
+  if (configuredOrigin) return origin === configuredOrigin;
   if (host && parsed.host === host) return true;
   const loopback = ['localhost', '127.0.0.1', '[::1]', '::1'];
   if (loopback.includes(parsed.hostname) && host) {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
 import { emailCustomer } from '../notifications';
+import { topupBonusVnd } from '../pricing';
 import {
   applyInvoicePaidTransition,
   assertTopupCreationCaps,
@@ -59,10 +60,12 @@ export function createWalletTopupInvoice(accountId: number, rawAmount: number) {
       (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
       VALUES (?, ?, ?, 'Nạp tiền vào Ví Micahost', 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
       .run(orderId, accountId, WALLET_TOPUP_PRODUCT_ID, amount, amount, now);
+    // L4: chốt bonus VietQR tại lúc tạo hoá đơn.
     db.query(`INSERT INTO invoices
-      (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end)
-      VALUES (?, ?, ?, ?, ?, 'unpaid', 'topup', 1, ?, ?, ?)`)
-      .run(invoiceId, orderId, accountId, number, amount, now + 24 * 60 * 60 * 1000, now, now + 30 * 86_400_000);
+      (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end, topup_bonus_vnd)
+      VALUES (?, ?, ?, ?, ?, 'unpaid', 'topup', 1, ?, ?, ?, ?)`)
+      .run(invoiceId, orderId, accountId, number, amount, now + 24 * 60 * 60 * 1000, now, now + 30 * 86_400_000,
+        topupBonusVnd(amount, 'vietqr'));
     snapshotInvoicePaymentDetails(db, invoiceId);
     return { orderId, invoiceId, number, amount };
   });
@@ -142,13 +145,19 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
       sourceLabel: 'Đã thanh toán tức thì bằng Số dư Ví; dịch vụ chờ cấp phát',
     });
 
+    const quotaBlocked = 'quotaBlocked' in transition && Boolean(transition.quotaBlocked);
     return {
       invoiceNumber: invoice.number,
       amount: invoice.amount,
-      balanceAfter,
+      // H1: quota đầy thì tiền quay lại ví ngay trong cùng transaction.
+      balanceAfter: quotaBlocked
+        ? db.query<{ balance: number }, [number]>('SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?')
+          .get(accountId)?.balance ?? balanceAfter
+        : balanceAfter,
       serviceId: transition.serviceId,
       isRenewal: transition.isRenewal,
       isUpgrade: transition.isUpgrade,
+      quotaBlocked,
       alreadyPaid: false,
     };
   });
@@ -160,8 +169,12 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
   }
   void emailCustomer(
     accountId,
-    `Đã thanh toán ${outcome.invoiceNumber} bằng Số dư Ví`,
-    `Số tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được trừ từ Ví Micahost. Số dư còn lại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
+    outcome.quotaBlocked
+      ? `Đã hoàn ví ${outcome.invoiceNumber} (quota gói tháng đã đầy)`
+      : `Đã thanh toán ${outcome.invoiceNumber} bằng Số dư Ví`,
+    outcome.quotaBlocked
+      ? `Quota gói tháng vừa đầy nên ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được cộng lại vào Ví Micahost và bạn đã vào danh sách chờ. Số dư hiện tại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`
+      : `Số tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được trừ từ Ví Micahost. Số dư còn lại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
     `/customer/invoices/${invoiceId}/`,
   );
   return outcome;

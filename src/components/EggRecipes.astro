@@ -570,22 +570,31 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok) {
-      const error = new Error(erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error')) as Error & { httpStatus?: number };
+      const error = new Error(erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error')) as Error & { httpStatus?: number; code?: string };
       error.httpStatus = res.status;
+      error.code = typeof data.code === 'string' ? data.code : undefined;
       throw error;
     }
     return data;
   }
+  // M8: keep the key on 409 in-progress and retry with the SAME key.
   const intentKeys = new Map<string, string>();
   async function sendMoney(intent: string, url: string, body?: Record<string, unknown>): Promise<Record<string, any>> {
     if (!intentKeys.has(intent)) intentKeys.set(intent, crypto.randomUUID());
-    try {
-      const result = await sendJson(url, 'POST', { ...(body ?? {}), idempotency_key: intentKeys.get(intent) });
-      intentKeys.delete(intent);
-      return result;
-    } catch (error) {
-      if ((error as { httpStatus?: number }).httpStatus) intentKeys.delete(intent);
-      throw error;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const result = await sendJson(url, 'POST', { ...(body ?? {}), idempotency_key: intentKeys.get(intent) });
+        intentKeys.delete(intent);
+        return result;
+      } catch (error) {
+        const e = error as { httpStatus?: number; code?: string };
+        if (e.code === 'idempotency in progress' && attempt < 10) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          continue;
+        }
+        if (e.httpStatus && e.code !== 'idempotency in progress') intentKeys.delete(intent);
+        throw error;
+      }
     }
   }
   const errText = (error: unknown) => (error instanceof Error ? error.message : erCopy.genericError || 'Error');

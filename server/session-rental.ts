@@ -123,6 +123,7 @@ export interface RentalSession {
   power_attempts: number;
   provisioned_at: number | null;
   provision_deadline_at: number | null;
+  is_promo?: number;
 }
 
 export type SessionBundleStatus = 'active' | 'exhausted' | 'expired' | 'refunded';
@@ -442,6 +443,8 @@ export function ensureSessionRentalTables() {
   addColumn('power_attempts', 'power_attempts INTEGER NOT NULL DEFAULT 0');
   addColumn('provisioned_at', 'provisioned_at INTEGER');
   addColumn('provision_deadline_at', 'provision_deadline_at INTEGER');
+  // M6: đánh dấu buổi giá promo để chỉ một buổi promo đang gom/tài khoản.
+  addColumn('is_promo', 'is_promo INTEGER NOT NULL DEFAULT 0');
   ensureGuestRefundHoldSchema(db);
   tablesReadyFor = db;
 }
@@ -877,7 +880,14 @@ export function createRentalSession(input: {
   title?: string;
   location?: string;
   now?: number;
+  idempotencyKey?: string;
 }): RentalSession {
+  // M6/M9: double-submit tạo buổi dùng chung một key, không tạo 2 buổi.
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.hostAccountId, action: 'session-create', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([input.productId, input.durationHours, input.splitCount, input.title ?? '', input.location ?? '']) },
+    () => createRentalSession({ ...input, idempotencyKey: undefined }),
+  );
   ensureSessionRentalTables();
   const db = database();
   const now = input.now ?? Date.now();
@@ -913,6 +923,7 @@ export function createRentalSession(input: {
        chưa từng trả tiền buổi nào (kể cả đổi gói buổi) — pricing mục 5. */
     const cfg = getPricingConfig();
     const ramGb = parseRamGb(product.ram);
+    let isPromo = 0;
     if (cfg.promo.firstSessionEnabled && input.durationHours === 3
       && ramGb !== null && ramGb <= 4 && totalAmount > cfg.promo.firstSessionVnd) {
       const paidBefore = db.query<{ n: number }, [number, number]>(`
@@ -922,7 +933,16 @@ export function createRentalSession(input: {
         UNION ALL SELECT COUNT(*) FROM session_bundles WHERE account_id = ?
       `).all(input.hostAccountId, input.hostAccountId)
         .reduce((sum, row) => sum + row.n, 0);
-      if (paidBefore === 0) totalAmount = cfg.promo.firstSessionVnd;
+      // M6: chỉ MỘT buổi promo đang gom tiền mỗi tài khoản — tạo 5 buổi
+      // promo trước khi trả không còn khóa được 5 lần giá 9k.
+      const promoCollecting = db.query<{ n: number }, [number]>(
+        `SELECT COUNT(*) AS n FROM rental_sessions
+         WHERE host_account_id = ? AND is_promo = 1 AND status = 'collecting'`,
+      ).get(input.hostAccountId)?.n ?? 0;
+      if (paidBefore === 0 && promoCollecting === 0) {
+        totalAmount = cfg.promo.firstSessionVnd;
+        isPromo = 1;
+      }
     }
     const shares = splitShares(totalAmount, input.splitCount);
     const sessionId = randomUUID();
@@ -937,12 +957,12 @@ export function createRentalSession(input: {
     db.query(`INSERT INTO rental_sessions
       (id, host_account_id, product_id, product_name, cpu, ram, disk, location, title,
        duration_hours, split_count, monthly_price, total_amount, status, invite_code,
-       collect_deadline_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting', ?, ?, ?, ?)`)
+       collect_deadline_at, created_at, updated_at, is_promo)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting', ?, ?, ?, ?, ?)`)
       .run(sessionId, input.hostAccountId, product.id, product.name, product.cpu, product.ram,
         product.disk, location, title, input.durationHours, input.splitCount,
         product.monthly_price, totalAmount, inviteCode,
-        now + SESSION_COLLECT_WINDOW_MS, now, now);
+        now + SESSION_COLLECT_WINDOW_MS, now, now, isPromo);
     db.query(`INSERT INTO rental_session_members
       (id, session_id, account_id, is_host, share_amount, joined_at)
       VALUES (?, ?, ?, 1, ?, ?)`)
@@ -1155,9 +1175,10 @@ export function createShareQrInvoice(sessionId: string, accountId: number, now =
       VALUES (?, ?, ?, ?, 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
       .run(orderId, accountId, walletTopupProductId,
         `Phần chia buổi chơi ${session.invite_code}`, topupAmount, topupAmount, now);
+    // L4: QR phần chia buổi không hưởng bonus nạp ví (snapshot 0).
     db.query(`INSERT INTO invoices
-      (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end)
-      VALUES (?, ?, ?, ?, ?, 'unpaid', 'topup', 1, ?, ?, ?)`)
+      (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end, topup_bonus_vnd)
+      VALUES (?, ?, ?, ?, ?, 'unpaid', 'topup', 1, ?, ?, ?, 0)`)
       .run(invoiceId, orderId, accountId, number, topupAmount,
         Math.max(session.collect_deadline_at, now + 2 * 3_600_000), now, now + 30 * 86_400_000);
     snapshotInvoicePaymentDetails(db, invoiceId);

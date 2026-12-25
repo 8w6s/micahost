@@ -1,5 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
+import { RateLimiter } from '../rate-limit';
 
 /**
  * Signed, revocable public wake links + Discord wake notifications.
@@ -104,12 +105,30 @@ export function wakeLinkPath(
   const secret = wakeLinkSecret(env);
   if (!secret || !db) return null;
   ensureWakeLinkSchema(db);
-  const row = db.query<{ jti: string; expires_at: number }, [string, number]>(
-    `SELECT jti, expires_at FROM wake_links
-     WHERE service_id = ? AND revoked_at IS NULL AND expires_at > ?
-     ORDER BY created_at DESC LIMIT 1`,
-  ).get(serviceId, now);
-  const link = row ? { jti: row.jti, expiresAt: row.expires_at } : insertWakeLink(db, serviceId, now);
+  // L7: claim/mint inside an immediate transaction — concurrent first
+  // views cannot mint two valid links; legacy duplicates are revoked
+  // keeping the newest. After expiry/revoke, viewing the panel does NOT
+  // silently mint a fresh link: the owner rotates explicitly.
+  const run = db.transaction((): { jti: string; expiresAt: number } | null => {
+    const active = db.query<{ jti: string; expires_at: number }, [string, number]>(
+      `SELECT jti, expires_at FROM wake_links
+       WHERE service_id = ? AND revoked_at IS NULL AND expires_at > ?
+       ORDER BY created_at DESC`,
+    ).all(serviceId, now);
+    if (active.length) {
+      for (const extra of active.slice(1)) {
+        db.query('UPDATE wake_links SET revoked_at = ? WHERE jti = ?').run(now, extra.jti);
+      }
+      return { jti: active[0].jti, expiresAt: active[0].expires_at };
+    }
+    const everExisted = db.query<{ jti: string }, [string]>(
+      'SELECT jti FROM wake_links WHERE service_id = ? LIMIT 1',
+    ).get(serviceId);
+    if (everExisted) return null;
+    return insertWakeLink(db, serviceId, now);
+  });
+  const link = run.immediate();
+  if (!link) return null;
   return `/wake/${tokenFor(serviceId, link.jti, link.expiresAt, secret)}/`;
 }
 
@@ -207,4 +226,11 @@ export async function sendDiscordWakeWebhook(
   } catch {
     return false;
   }
+}
+
+/** L7: shared per-IP limiter for the public wake page (module-level so it
+ *  survives across requests, unlike a limiter created in page frontmatter). */
+const wakePageLimiter = new RateLimiter();
+export function wakePageRateLimited(ip: string): boolean {
+  return !wakePageLimiter.allow(`wake-page:${ip || 'unknown'}`, 60, 60_000);
 }

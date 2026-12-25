@@ -3,6 +3,7 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { RateLimiter } from './rate-limit';
 import { database, recordEmailLog } from './accounts';
+import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 
 export interface SmtpPanelSettings {
   host: string;
@@ -166,13 +167,15 @@ function readSmtpPanelConfigRaw(): StoredSmtpConfig | null {
     ).get(SMTP_PANEL_SETTING_KEY);
     if (!row?.value) return null;
     const parsed = JSON.parse(row.value) as Record<string, unknown>;
+    // M11: mật khẩu SMTP mã hoá at-rest.
+    const { value } = decryptSettingSecrets(SMTP_PANEL_SETTING_KEY, parsed, ['password']);
     return validateSmtpFields({
-      host: typeof parsed.host === 'string' ? parsed.host : '',
-      port: typeof parsed.port === 'number' || typeof parsed.port === 'string' ? parsed.port : 587,
-      secure: Boolean(parsed.secure),
-      username: typeof parsed.username === 'string' ? parsed.username : '',
-      password: typeof parsed.password === 'string' ? parsed.password : '',
-      from: typeof parsed.from === 'string' ? parsed.from : '',
+      host: typeof value.host === 'string' ? value.host : '',
+      port: typeof value.port === 'number' || typeof value.port === 'string' ? value.port : 587,
+      secure: Boolean(value.secure),
+      username: typeof value.username === 'string' ? value.username : '',
+      password: typeof value.password === 'string' ? value.password : '',
+      from: typeof value.from === 'string' ? value.from : '',
     });
   } catch {
     return null;
@@ -279,7 +282,9 @@ export function saveSmtpPanelSettings(input: {
 
   database().query(
     'INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-  ).run(SMTP_PANEL_SETTING_KEY, JSON.stringify(validated), Date.now());
+  ).run(SMTP_PANEL_SETTING_KEY, JSON.stringify(
+    encryptSettingSecrets(SMTP_PANEL_SETTING_KEY, { ...validated }, ['password']),
+  ), Date.now());
 
   resetMailTransport();
   return getSmtpPanelSettings();

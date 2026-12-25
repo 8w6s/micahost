@@ -98,7 +98,10 @@ export function serializeBundle(bundle: SessionBundle) {
 export function sessionErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
   const mapped = ERROR_MESSAGES[message];
-  if (mapped) return Response.json({ error: mapped[1] }, { status: mapped[0] });
+  if (mapped) return Response.json(
+    { error: mapped[1], ...(message === 'idempotency in progress' ? { code: message } : {}) },
+    { status: mapped[0] },
+  );
   console.error('rental-session api error', error);
   return Response.json({ error: 'Có lỗi xảy ra, thử lại sau.' }, { status: 500 });
 }

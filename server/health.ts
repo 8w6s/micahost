@@ -2,6 +2,7 @@ import { statfsSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { Database } from 'bun:sqlite';
 import { database } from './accounts';
+import { isProductionEnv } from './env-validation';
 import { getHeartbeats, type Heartbeat } from './heartbeat';
 
 /**
@@ -22,7 +23,7 @@ export type HealthStatus = 'ok' | 'degraded' | 'error';
 export interface HealthReport {
   status: HealthStatus;
   uptimeSec: number;
-  mode: 'demo' | 'production';
+  mode: 'demo' | 'production' | 'development';
   checks: {
     db: { ok: boolean; latencyMs: number | null; sizeBytes: number | null; journalMode: string | null };
     disk: { ok: boolean; freeBytes: number | null; totalBytes: number | null; freePercent: number | null };
@@ -130,11 +131,47 @@ export function collectHealth(deps: HealthDeps = {}): HealthReport {
   return {
     status,
     uptimeSec: Math.max(0, Math.floor((now - (deps.startedAt ?? now)) / 1000)),
-    mode: env.MICAHOST_DEMO_MODE === '1' ? 'demo' : 'production',
+    mode: env.MICAHOST_DEMO_MODE === '1' ? 'demo' : isProductionEnv(env) ? 'production' : 'development',
     checks: { db: dbCheck, disk, schedulers, nodes },
   };
 }
 
 export function healthHttpStatus(report: HealthReport): number {
   return report.status === 'error' ? 503 : 200;
+}
+
+/**
+ * L10: public health view — status + coarse component flags only. DB size,
+ * disk bytes, scheduler names/errors and node topology stay admin-only
+ * (or behind MICAHOST_HEALTH_TOKEN for monitors).
+ */
+export function publicHealthReport(report: HealthReport) {
+  return {
+    ok: report.status !== 'error',
+    db: report.checks.db.ok ? 'ok' : 'error',
+    status: report.status,
+    mode: report.mode,
+    checks: {
+      db: { ok: report.checks.db.ok },
+      disk: { ok: report.checks.disk.ok },
+      schedulers: report.checks.schedulers
+        ? { ok: report.checks.schedulers.every((entry) => entry.ok) }
+        : null,
+      nodes: report.checks.nodes ? { ok: true } : null,
+    },
+  };
+}
+
+let healthCache: { at: number; key: string; report: HealthReport } | null = null;
+/** Cached collectHealth so unauthenticated polling cannot force a DB +
+ *  statfs sweep on every request. */
+export function collectHealthCached(deps: HealthDeps = {}, maxAgeMs = 5_000): HealthReport {
+  const now = Date.now();
+  const key = deps.heartbeats === null ? 'web' : 'api';
+  if (healthCache && healthCache.key === key && now - healthCache.at < maxAgeMs) {
+    return healthCache.report;
+  }
+  const report = collectHealth(deps);
+  healthCache = { at: now, key, report };
+  return report;
 }

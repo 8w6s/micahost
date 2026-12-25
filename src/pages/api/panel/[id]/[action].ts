@@ -121,7 +121,11 @@ function readableError(error: unknown, m: ApiMessages) {
      node names, endpoints, VMIDs and internal paths, so they are logged
      server-side and replaced with a generic message. */
   if (error instanceof DockerEngineError && error.status < 500) {
-    return { status: error.status, message: error.message };
+    // L9: Docker 4xx messages can carry host paths/node IPs — only pass
+    // short messages without path/IP-shaped content.
+    const safe = error.message.length <= 200
+      && !/(\/|\\|\b\d{1,3}(\.\d{1,3}){3}\b)/.test(error.message);
+    if (safe) return { status: error.status, message: error.message };
   }
   console.error('panel api error:', error instanceof Error ? error.message : error);
   return { status: 502, message: m.infraConnFailed };
@@ -714,7 +718,20 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
     }
     if (action === 'sleep-now') return json({ sleep: await sleepServiceNow(service.id, accountId) });
   } catch (error) {
-    return json({ error: error instanceof Error ? error.message : 'Thao tác tự ngủ thất bại.' }, 409);
+    // L9: sleep errors are whitelisted; internal messages never leak raw.
+    const raw = error instanceof Error ? error.message : '';
+    const known = [
+      'Chưa bật chế độ tự ngủ', 'Số dư ví', 'Dịch vụ đã hết hạn',
+      'Dịch vụ đang bị tạm ngưng', 'chưa được gắn máy chủ',
+      'không đủ số dư', 'đã đạt giới hạn', 'Chỉ chủ dịch vụ',
+      'Link đánh thức chưa được bật',
+    ];
+    console.error('[panel sleep]', raw);
+    return json({
+      error: known.some((part) => raw.includes(part))
+        ? raw
+        : 'Thao tác tự ngủ thất bại. Hãy thử lại sau ít phút.',
+    }, 409);
   }
   return json({ error: 'Không tìm thấy thao tác.' }, 404);
 }

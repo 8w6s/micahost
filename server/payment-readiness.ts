@@ -13,6 +13,7 @@ type CryptoPaymentSettings = {
 
 type PaypalPaymentSettings = {
   enabled?: boolean;
+  mode?: string;
   currency?: string;
   fx_rates?: Partial<Record<string, number>>;
   client_id?: string | null;
@@ -67,7 +68,13 @@ export function isCryptoPaymentReady(settings?: CryptoPaymentSettings | null) {
   return isCryptoDirectPaymentReady(settings) || isNowPaymentsReady(settings);
 }
 
-export function isPaypalPaymentReady(settings?: PaypalPaymentSettings | null) {
+export function isPaypalPaymentReady(
+  settings?: PaypalPaymentSettings | null,
+  env: Record<string, string | undefined> = process.env,
+) {
   const fiat = settings?.currency ?? '';
+  // H4: sandbox không hiện ở checkout production.
+  const production = env.NODE_ENV === 'production' || env.MICAHOST_ENV === 'production';
+  if (production && settings?.mode !== 'live') return false;
   return Boolean(settings?.enabled && settings.client_id?.trim() && settings.client_secret?.trim() && fiat && hasFxRate(settings.fx_rates, fiat));
 }

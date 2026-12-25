@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { database } from './accounts';
+import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 
 export type ProxmoxPowerAction = 'start' | 'shutdown' | 'reboot' | 'stop' | 'reset' | 'suspend' | 'resume';
 export type ProxmoxRrdTimeframe = 'hour' | 'day' | 'week';
@@ -204,10 +205,12 @@ function readPanelConfigRaw(): { url: string; tokenId: string; tokenSecret: stri
     ).get(PROXMOX_PANEL_SETTING_KEY);
     if (!row?.value) return null;
     const parsed = JSON.parse(row.value) as Record<string, unknown>;
+    // M11: token secret mã hoá at-rest; plaintext cũ đọc được và migrate khi lưu lại.
+    const { value } = decryptSettingSecrets(PROXMOX_PANEL_SETTING_KEY, parsed, ['tokenSecret']);
     return {
-      url: typeof parsed.url === 'string' ? parsed.url : '',
-      tokenId: typeof parsed.tokenId === 'string' ? parsed.tokenId : '',
-      tokenSecret: typeof parsed.tokenSecret === 'string' ? parsed.tokenSecret : '',
+      url: typeof value.url === 'string' ? value.url : '',
+      tokenId: typeof value.tokenId === 'string' ? value.tokenId : '',
+      tokenSecret: typeof value.tokenSecret === 'string' ? value.tokenSecret : '',
     };
   } catch {
     return null;
@@ -289,7 +292,11 @@ export function saveProxmoxPanelSettings(input: { url: string; tokenId: string; 
     'INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
   ).run(
     PROXMOX_PANEL_SETTING_KEY,
-    JSON.stringify({ url: validated.origin, tokenId: validated.tokenId, tokenSecret: validated.tokenSecret }),
+    JSON.stringify(encryptSettingSecrets(
+      PROXMOX_PANEL_SETTING_KEY,
+      { url: validated.origin, tokenId: validated.tokenId, tokenSecret: validated.tokenSecret },
+      ['tokenSecret'],
+    )),
     Date.now(),
   );
 

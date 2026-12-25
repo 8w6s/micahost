@@ -13,7 +13,12 @@ const couponErrEn = (err: string): string => {
   if (err.includes('hết lượt')) return 'This coupon code has reached its usage limit.';
   if (err.includes('tối thiểu')) return 'Order amount does not meet the minimum required for this coupon.';
   if (err.includes('không áp dụng')) return 'This coupon code does not apply to this service type.';
-  return err;
+  if (err.includes('chỉ dùng được một lần')) return 'This promo can be used once per account.';
+  if (err.includes('đơn đầu tiên')) return 'This promo is for your first order only.';
+  if (err.includes('Đăng nhập')) return 'Please sign in to use this coupon.';
+  if (err.includes('Code Mini') || err.includes('máy game')) return 'This promo does not apply to this product.';
+  // L9: never leak a raw Vietnamese server message to EN clients.
+  return 'This coupon cannot be applied.';
 };
 
 export const GET: APIRoute = async (context) => {

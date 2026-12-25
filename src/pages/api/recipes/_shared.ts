@@ -30,6 +30,7 @@ const ERROR_MESSAGES: Record<string, [number, string]> = {
   'invalid reason': [400, 'Lý do báo cáo không hợp lệ.'],
   'product unavailable': [400, 'Gói game này chưa mở bán.'],
   'insufficient balance': [402, 'Số dư ví không đủ cho tháng đầu. Nạp thêm vào ví rồi thử lại.'],
+  'monthly quota full': [409, 'Quota gói tháng đang đầy. Hãy vào danh sách chờ hoặc chơi theo buổi/pay-by-play.'],
   'idempotency conflict': [409, 'Yêu cầu trùng mã nhưng khác nội dung. Tải lại trang rồi thử lại.'],
   'idempotency in progress': [409, 'Yêu cầu trước đang được xử lý, chờ một chút rồi tải lại trang.'],
   'invalid idempotency key': [400, 'Dữ liệu không hợp lệ, tải lại trang rồi thử lại.'],
@@ -38,7 +39,10 @@ const ERROR_MESSAGES: Record<string, [number, string]> = {
 export function recipeErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
   const mapped = ERROR_MESSAGES[message];
-  if (mapped) return Response.json({ error: mapped[1] }, { status: mapped[0] });
+  if (mapped) return Response.json(
+    { error: mapped[1], ...(message === 'idempotency in progress' ? { code: message } : {}) },
+    { status: mapped[0] },
+  );
   if (message.startsWith('invalid recipe:') || message.startsWith('invalid share code:')) {
     return Response.json(
       { error: `Công thức không hợp lệ (${message.replace(/^invalid (recipe|share code): /, '')}). Kiểm tra lại egg gốc, nguồn plugin/mod và mã sha256.` },

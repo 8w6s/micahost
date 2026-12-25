@@ -76,6 +76,7 @@ import {
   PROMO_COUPON_CODE_MINI,
   PROMO_COUPON_FIRST_MONTH,
   getPricingConfig,
+  parseRamGb,
   topupBonusVnd,
 } from './pricing';
 export * from './pricing';
@@ -485,6 +486,7 @@ export function isCheckoutAvailable() {
     const paypal = values.paypal_settings ? JSON.parse(values.paypal_settings) : null;
     if (isPaypalPaymentReady({
       enabled: paypal?.enabled,
+      mode: paypal?.mode || process.env.PAYPAL_MODE || 'sandbox',
       currency: paypal?.currency || 'USD',
       fx_rates: fxRates,
       client_id: paypal?.client_id || process.env.PAYPAL_CLIENT_ID,
@@ -978,7 +980,14 @@ export function calculateTermCharge(monthlyPrice: number, months: number) {
 }
 
 import { recordAdminAudit } from "./shop/coupons-audit";
-import { notifyWaitlistIfSlotFree } from './publish';
+import { reverifyStaleServiceDomains } from './shop/domains';
+import {
+  enqueueWaitlistForQuotaBlock,
+  fulfillWaitlistForOrder,
+  monthlyQuotaFitsDelta,
+  notifyWaitlistIfSlotFree,
+  restoreWaitlistAfterOrderCancel,
+} from './publish';
 export * from './publish';
 export * from './shop/coupons-audit';
 
@@ -1358,6 +1367,9 @@ export function cancelUnpaidOrder(invoiceId: string, accountId: number) {
     releaseCouponReservation(db, invoice.order_id);
     db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(invoiceId);
     db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment'").run(invoice.order_id);
+    const ord = db.query<{ account_id: number; product_id: string }, [string]>(
+      'SELECT account_id, product_id FROM orders WHERE id = ?').get(invoice.order_id);
+    if (ord) restoreWaitlistAfterOrderCancel(ord.account_id, ord.product_id);
   });
   run.immediate();
 }
@@ -1374,6 +1386,9 @@ export function adminCancelUnpaidOrder(orderId: string) {
     releaseCouponReservation(db, orderId);
     db.query("UPDATE invoices SET status = 'cancelled' WHERE order_id = ? AND status = 'unpaid'").run(orderId);
     db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment'").run(orderId);
+    const ord = db.query<{ account_id: number; product_id: string }, [string]>(
+      'SELECT account_id, product_id FROM orders WHERE id = ?').get(orderId);
+    if (ord) restoreWaitlistAfterOrderCancel(ord.account_id, ord.product_id);
     return { orderId, productName: order.product_name };
   });
   return run.immediate();
@@ -1576,6 +1591,40 @@ export async function applyServiceCoreResources(
   return { applied, pendingManual, failures };
 }
 
+/** H1/H2: gói tháng game (không pay-by-play, không buổi) có tính quota không. */
+function isMonthlyGameOrder(
+  db: ReturnType<typeof database>,
+  order: { panel_type: string; product_id: string },
+  serviceId?: string,
+): boolean {
+  if (order.panel_type !== 'game') return false;
+  const cfgRow = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(order.product_id);
+  try {
+    const cfg = JSON.parse(cfgRow?.provision_config ?? '{}') as { billingType?: string };
+    if (cfg.billingType === 'pay_by_play') return false;
+  } catch { /* config hỏng: vẫn tính quota (fail closed) */ }
+  if (serviceId) {
+    const hasSleep = db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_sleep_settings'",
+    ).get();
+    if (hasSleep) {
+      const sleep = db.query<{ billing_type: string }, [string]>(
+        'SELECT billing_type FROM service_sleep_settings WHERE service_id = ?',
+      ).get(serviceId);
+      if (sleep?.billing_type === 'pay_by_play') return false;
+    }
+    const hasSessions = db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
+    ).get();
+    if (hasSessions && db.query<{ id: string }, [string]>(
+      'SELECT id FROM rental_sessions WHERE service_id = ?',
+    ).get(serviceId)) return false;
+  }
+  return true;
+}
+
 export function applyInvoicePaidTransition(
   db: ReturnType<typeof database>,
   input: {
@@ -1597,8 +1646,9 @@ export function applyInvoicePaidTransition(
     invoice_type: string | null;
     term_months: number | null;
     upgrade_target_product_id: string | null;
+    topup_bonus_vnd: number | null;
   }, [string]>(
-    'SELECT number, amount, period_start, period_end, invoice_type, term_months, upgrade_target_product_id FROM invoices WHERE id = ?'
+    'SELECT number, amount, period_start, period_end, invoice_type, term_months, upgrade_target_product_id, topup_bonus_vnd FROM invoices WHERE id = ?'
   ).get(invoiceId);
   if (!invoiceMeta || invoiceMeta.period_end <= invoiceMeta.period_start) throw new Error('invalid billing period');
 
@@ -1618,9 +1668,21 @@ export function applyInvoicePaidTransition(
        nạp ví thật qua kênh ngân hàng — không áp phần chia buổi chơi
        (invoice topup của session), crypto/PayPal hay thẻ cào sau này. */
     const isWalletTopup = order.product_id === walletTopupProductId || order.panel_type === 'wallet';
-    const bonus = isWalletTopup && input.paymentChannel === 'vietqr'
-      ? topupBonusVnd(invoiceMeta.amount, 'vietqr')
-      : 0;
+    // L4: QR phần chia buổi chơi (member) không được bonus nạp ví, và
+    // bonus chốt tại lúc tạo hoá đơn (topup_bonus_vnd) không đổi theo
+    // cấu hình tại thời điểm thanh toán. Hoá đơn cũ (NULL) tính như trước
+    // nhưng vẫn loại phần chia buổi.
+    const hasMembers = db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_session_members'",
+    ).get();
+    const isSessionShareTopup = Boolean(hasMembers && db.query<{ id: string }, [string]>(
+      'SELECT id FROM rental_session_members WHERE invoice_id = ?',
+    ).get(invoiceId));
+    const bonus = !isWalletTopup || isSessionShareTopup || input.paymentChannel !== 'vietqr'
+      ? 0
+      : invoiceMeta.topup_bonus_vnd !== null && invoiceMeta.topup_bonus_vnd !== undefined
+        ? Math.max(0, Math.trunc(invoiceMeta.topup_bonus_vnd))
+        : topupBonusVnd(invoiceMeta.amount, 'vietqr');
     let nextBalance = currentBal + invoiceMeta.amount;
     db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(nextBalance + bonus, order.account_id);
     db.query(`INSERT INTO wallet_transactions
@@ -1640,9 +1702,25 @@ export function applyInvoicePaidTransition(
   }
 
   db.query("UPDATE orders SET status = 'paid' WHERE id = ? AND status = 'pending_payment'").run(orderId);
-  const existing = db.query<{ id: string; product_name: string; status: string; expires_at: number }, [string]>(
-    'SELECT id, product_name, status, expires_at FROM services WHERE order_id = ?'
+  const existing = db.query<{ id: string; product_name: string; status: string; expires_at: number; ram: string }, [string]>(
+    'SELECT id, product_name, status, expires_at, ram FROM services WHERE order_id = ?'
   ).get(order.id);
+  // H1: tiền về nhưng quota tháng đầy -> cộng ví toàn bộ + vào waitlist,
+  // không cấp/gia hạn/nâng cấp vượt quota node.
+  const quotaBlocked = (ramGb: number, productId: string, productName: string) => {
+    creditWalletAmount(
+      db, order.account_id, invoiceMeta.amount,
+      `Cộng ví hóa đơn ${invoiceMeta.number} (quota gói tháng đã đầy khi thanh toán; đã đưa vào danh sách chờ)`,
+      invoiceId, now,
+    );
+    enqueueWaitlistForQuotaBlock({
+      accountId: order.account_id, productId, productName, ramGb, now,
+    });
+    return {
+      serviceId: existing?.id, isRenewal: false, isUpgrade: false, isTopup: false,
+      isSessionShare: false, creditedAmount: invoiceMeta.amount, quotaBlocked: true,
+    };
+  };
   if (existing && invoiceMeta.invoice_type === 'upgrade' && invoiceMeta.upgrade_target_product_id) {
     if (existing.status === 'terminated') throw new Error('service terminated');
     if (existing.status !== 'active' || existing.expires_at <= now) {
@@ -1675,6 +1753,26 @@ export function applyInvoicePaidTransition(
       'SELECT id, name, cpu, ram, disk, monthly_price, ptero_databases, ptero_allocations, ptero_backups FROM catalog_products WHERE id = ?'
     ).get(invoiceMeta.upgrade_target_product_id);
     if (!targetPlan || !targetPlan.monthly_price) throw new Error('target product missing');
+    // H2: nâng cấp chỉ kiểm phần RAM tăng thêm so với quota còn lại.
+    if (isMonthlyGameOrder(db, order, existing.id)) {
+      const targetRam = parseRamGb(targetPlan.ram);
+      const currentRam = parseRamGb(existing.ram) ?? 0;
+      if (targetRam === null
+        || !monthlyQuotaFitsDelta({
+          accountId: order.account_id,
+          deltaRamGb: targetRam - currentRam,
+          productId: targetPlan.id,
+          now,
+        })) {
+        const blocked = quotaBlocked(targetRam ?? 0, targetPlan.id, targetPlan.name);
+        recordServiceEvent(
+          db, existing.id, actorId, 'status', existing.status, existing.status,
+          `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì quota gói tháng đã đầy; khách đã vào danh sách chờ gói ${targetPlan.name}`,
+          now,
+        );
+        return blocked;
+      }
+    }
     db.query(`UPDATE orders
       SET product_id = ?, product_name = ?, cpu = ?, ram = ?, disk = ?, monthly_price = ?, ptero_databases = ?, ptero_allocations = ?, ptero_backups = ?
       WHERE id = ?`)
@@ -1709,6 +1807,23 @@ export function applyInvoicePaidTransition(
   }
   if (existing) {
     if (existing.status === 'terminated') throw new Error('service terminated');
+    // H1: gia hạn dịch vụ ĐÃ hết hạn là bán lại RAM vào quota (service hết
+    // hạn không còn tính sold) nên phải kiểm quota như đơn mới. Gia hạn
+    // khi còn hạn không đổi RAM đã bán.
+    if (existing.expires_at <= now && isMonthlyGameOrder(db, order, existing.id)) {
+      const ramGb = parseRamGb(existing.ram);
+      if (ramGb === null || !monthlyQuotaFitsDelta({
+        accountId: order.account_id, deltaRamGb: ramGb, productId: order.product_id, now,
+      })) {
+        const blocked = quotaBlocked(ramGb ?? 0, order.product_id, order.product_name);
+        recordServiceEvent(
+          db, existing.id, actorId, 'status', existing.status, existing.status,
+          `Hóa đơn gia hạn ${invoiceMeta.number} đã được cộng vào ví vì quota gói tháng đã đầy; khách đã vào danh sách chờ`,
+          now,
+        );
+        return blocked;
+      }
+    }
     const renewalMonths = invoiceMeta.term_months && invoiceMeta.term_months > 0 ? invoiceMeta.term_months : order.term_months;
     const expired = existing.expires_at <= now;
     const extensionStart = Math.max(existing.expires_at, now);
@@ -1736,6 +1851,16 @@ export function applyInvoicePaidTransition(
     recordServiceEvent(db, existing.id, actorId, 'renewal', existing.status, restored ? 'active' : existing.status, `Đã gia hạn ${renewalMonths} tháng${restored ? ' · khôi phục dịch vụ sau tạm ngưng quá hạn' : ''}`, now);
     return { serviceId: existing.id, isRenewal: true, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: 0, restored };
   }
+  // H1: kiểm quota ngay trước khi tạo service tháng game đầu tiên.
+  if (isMonthlyGameOrder(db, order)) {
+    const ramGb = parseRamGb(order.ram);
+    if (ramGb === null || !monthlyQuotaFitsDelta({
+      accountId: order.account_id, deltaRamGb: ramGb, productId: order.product_id, now,
+    })) {
+      db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'paid'").run(order.id);
+      return quotaBlocked(ramGb ?? 0, order.product_id, order.product_name);
+    }
+  }
   const periodStart = now;
   const periodEnd = addBillingMonths(periodStart, order.term_months, periodStart);
   if (periodEnd <= periodStart) throw new Error('invalid billing period');
@@ -1748,10 +1873,24 @@ export function applyInvoicePaidTransition(
     .run(serviceId, order.id, order.account_id, order.product_name, order.kind, order.panel_type, order.location, order.cpu, order.ram, order.disk, order.selected_os ?? null, now, periodEnd);
   recordServiceEvent(db, serviceId, actorId, 'created', null, 'pending', sourceLabel, now);
   db.query("UPDATE orders SET status = 'provisioning' WHERE id = ?").run(order.id);
+  // M5: thanh toán xong mới đóng entry waitlist của gói này.
+  fulfillWaitlistForOrder(order.account_id, order.product_id);
   return { serviceId, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: 0 };
 }
 
 export type PartialPaymentDisposition = 'settled' | 'credited_wallet';
+
+/** M1: hoá đơn phần chia khách mời (guest) gắn với invoice này, nếu có. */
+function guestPaymentForInvoice(db: ReturnType<typeof database>, invoiceId: string) {
+  const hasTable = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_session_payments'",
+  ).get();
+  if (!hasTable) return null;
+  return db.query<{ id: string; session_id: string; display_name: string }, [string]>(
+    `SELECT id, session_id, display_name FROM rental_session_payments
+     WHERE invoice_id = ? AND kind = 'guest_share' ORDER BY created_at DESC LIMIT 1`,
+  ).get(invoiceId) ?? null;
+}
 
 export function reviewPayment(
   invoiceId: string,
@@ -1802,15 +1941,29 @@ export function reviewPayment(
       paymentChannel: ['bank_transfer', 'bank', 'sepay', 'vietqr'].includes(payment.method) ? 'vietqr' : 'other',
     });
     if (partialPaidAmount > 0 && options.partialDisposition) {
-      if (options.partialDisposition === 'credited_wallet') {
-        creditWalletAmount(
-          db, payment.account_id, partialPaidAmount,
-          `Cộng ví khoản đã chuyển trước cho hóa đơn ${payment.number} (duyệt thủ công đủ số tiền)`,
-          invoiceId, now,
-        );
+      // M1: partial của khách mời không vào ví host — vào refund hold.
+      const guest = options.partialDisposition === 'credited_wallet'
+        ? guestPaymentForInvoice(db, invoiceId)
+        : null;
+      if (guest) {
+        recordGuestRefundHold(db, {
+          sessionId: guest.session_id, paymentId: guest.id, invoiceId,
+          hostAccountId: payment.account_id, displayName: guest.display_name,
+          amount: partialPaidAmount, reason: 'manual_review_partial', now,
+        });
+        db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND disposition = 'partial'")
+          .run(invoiceId);
+      } else {
+        if (options.partialDisposition === 'credited_wallet') {
+          creditWalletAmount(
+            db, payment.account_id, partialPaidAmount,
+            `Cộng ví khoản đã chuyển trước cho hóa đơn ${payment.number} (duyệt thủ công đủ số tiền)`,
+            invoiceId, now,
+          );
+        }
+        db.query('UPDATE gateway_payment_ledger SET disposition = ? WHERE invoice_id = ? AND disposition = \'partial\'')
+          .run(options.partialDisposition, invoiceId);
       }
-      db.query('UPDATE gateway_payment_ledger SET disposition = ? WHERE invoice_id = ? AND disposition = \'partial\'')
-        .run(options.partialDisposition, invoiceId);
     }
     return { accountId: payment.account_id, invoiceNumber: payment.number, amount: payment.amount, approved: true, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, partialPaidAmount, partialDisposition: options.partialDisposition };
   });
@@ -1883,6 +2036,18 @@ export function sweepStrandedPartialPayments(now = Date.now()): number {
       GROUP BY l.invoice_id, l.account_id, i.number
     `).all();
     for (const row of stranded) {
+      // M1: partial kẹt của khách mời vào refund hold, không vào ví host.
+      const guest = guestPaymentForInvoice(db, row.invoice_id);
+      if (guest) {
+        recordGuestRefundHold(db, {
+          sessionId: guest.session_id, paymentId: guest.id, invoiceId: row.invoice_id,
+          hostAccountId: row.account_id, displayName: guest.display_name,
+          amount: row.total, reason: 'stranded_partial', now,
+        });
+        db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND disposition = 'partial'")
+          .run(row.invoice_id);
+        continue;
+      }
       creditWalletAmount(
         db, row.account_id, row.total,
         `Cộng ví khoản đã chuyển cho hóa đơn ${row.number} (hóa đơn không còn chờ thanh toán)`,
@@ -1919,6 +2084,7 @@ export function settleInvoiceAutomatically(input: {
   isTopup?: boolean;
   isSessionShare?: boolean;
   creditedAmount?: number;
+  quotaBlocked?: boolean;
   overpaidAmount?: number;
   receivedAmount?: number;
   remainingAmount?: number;
@@ -1944,25 +2110,22 @@ export function settleInvoiceAutomatically(input: {
     if (!invoice) return { settled: false, reason: 'not_found' };
     // M2: guest-share invoices belong to a no-account guest; stray/overpaid
     // money for them goes to a refund hold, never the host wallet.
-    const hasGuestPayments = Boolean(db.query<{ name: string }, []>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_session_payments'",
-    ).get());
-    const guestPayment = hasGuestPayments
-      ? db.query<{ id: string; session_id: string; display_name: string }, [string]>(
-        `SELECT id, session_id, display_name FROM rental_session_payments
-         WHERE invoice_id = ? AND kind = 'guest_share' ORDER BY created_at DESC LIMIT 1`,
-      ).get(invoice.id) ?? null
-      : null;
+    const guestPayment = guestPaymentForInvoice(db, invoice.id);
     if (isLegacyDemoProduct(invoice.product_id, invoice.product_name) || /^DEMO-/i.test(input.reference)) {
       return { settled: false, reason: 'legacy_demo', accountId: invoice.account_id, invoiceNumber: invoice.number };
     }
     if (input.provider === 'paypal') {
       const paypalOrderId = input.paypalOrderId?.trim() ?? '';
       const checkout = paypalOrderId
-        ? db.query<{ invoice_id: string; account_id: number; invoice_amount: number; currency: string; status: string; capture_id: string | null; capture_value: string | null }, [string]>(
-          'SELECT invoice_id, account_id, invoice_amount, currency, status, capture_id, capture_value FROM paypal_checkout_orders WHERE paypal_order_id = ?'
+        ? db.query<{ invoice_id: string; account_id: number; invoice_amount: number; currency: string; status: string; capture_id: string | null; capture_value: string | null; mode: string }, [string]>(
+          'SELECT invoice_id, account_id, invoice_amount, currency, status, capture_id, capture_value, mode FROM paypal_checkout_orders WHERE paypal_order_id = ?'
         ).get(paypalOrderId)
         : undefined;
+      // H4: capture sandbox không settle hoá đơn production.
+      if (checkout?.mode === 'sandbox'
+        && (process.env.NODE_ENV === 'production' || process.env.MICAHOST_ENV === 'production')) {
+        return { settled: false, reason: 'paypal_sandbox_in_production', accountId: invoice.account_id, invoiceNumber: invoice.number };
+      }
       if (!checkout
         || checkout.invoice_id !== invoice.id
         || checkout.account_id !== invoice.account_id
@@ -2138,7 +2301,7 @@ export function settleInvoiceAutomatically(input: {
       sourceLabel: `Tự động xác nhận qua ${providerLabel}; dịch vụ chờ cấp phát`,
       paymentChannel: input.provider === 'sepay' ? 'vietqr' : 'other',
     });
-    return { settled: true, accountId: invoice.account_id, invoiceNumber: invoice.number, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, isSessionShare: transition.isSessionShare, creditedAmount: transition.creditedAmount, overpaidAmount };
+    return { settled: true, accountId: invoice.account_id, invoiceNumber: invoice.number, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, isSessionShare: transition.isSessionShare, creditedAmount: transition.creditedAmount, quotaBlocked: 'quotaBlocked' in transition ? transition.quotaBlocked : undefined, overpaidAmount };
   });
   const outcome = run.immediate();
   if (outcome.settled && outcome.serviceId && !outcome.isRenewal) {
@@ -2154,7 +2317,14 @@ export function settleInvoiceAutomatically(input: {
   }
   if (outcome.settled && outcome.accountId && outcome.invoiceNumber) {
     const providerLabel = input.provider === 'sepay' ? 'SePay' : input.provider === 'paypal' ? 'PayPal' : 'Crypto';
-    if (outcome.isTopup) {
+    if (outcome.quotaBlocked) {
+      void emailCustomer(
+        outcome.accountId,
+        `Đã cộng ví ${outcome.invoiceNumber} (quota gói tháng đã đầy)`,
+        `Hệ thống đã nhận thanh toán cho hóa đơn ${outcome.invoiceNumber}, nhưng quota gói tháng vừa đầy nên toàn bộ số tiền đã được cộng vào Ví Micahost và bạn đã vào danh sách chờ. Có slot trống, Micahost sẽ báo để bạn đặt lại bằng số dư ví.`,
+        '/customer/wallet/',
+      );
+    } else if (outcome.isTopup) {
       void emailCustomer(
         outcome.accountId,
         `Nạp ví thành công +${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫`,
@@ -2282,12 +2452,18 @@ export function cancelStaleInvoices(now = Date.now(), graceDays = 3) {
   const grace = Math.max(1, Math.min(14, graceDays)) * 24 * 60 * 60 * 1000;
   const db = database();
   const run = db.transaction(() => {
-    const stale = db.query<{ id: string; order_id: string; account_id: number; number: string }, [number]>(`
+    // L3: hoá đơn đơn-coupon hủy ngay khi quá due_at (2h) để nhả lượt
+    // coupon; hoá đơn thường giữ ân hạn graceDays như cũ.
+    const stale = db.query<{ id: string; order_id: string; account_id: number; number: string }, [number, number]>(`
       UPDATE invoices SET status = 'cancelled'
-      WHERE status = 'unpaid' AND due_at < ?
+      WHERE status = 'unpaid'
+        AND (due_at < ?
+          OR (due_at < ? AND EXISTS (
+            SELECT 1 FROM orders o WHERE o.id = invoices.order_id
+              AND o.coupon_code IS NOT NULL AND o.status = 'pending_payment')))
         AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.invoice_id = invoices.id AND payments.status = 'pending')
       RETURNING id, order_id, account_id, number
-    `).all(now - grace);
+    `).all(now - grace, now);
     return stale.map((invoice) => {
       const service = db.query<{ id: string }, [string]>(
         'SELECT id FROM services WHERE order_id = ?'
@@ -2296,6 +2472,9 @@ export function cancelStaleInvoices(now = Date.now(), graceDays = 3) {
         releaseCouponReservation(db, invoice.order_id);
         db.query(`UPDATE orders SET status = 'cancelled' WHERE id = ?
           AND NOT EXISTS (SELECT 1 FROM services WHERE services.order_id = orders.id)`).run(invoice.order_id);
+        const ord = db.query<{ product_id: string }, [string]>(
+          'SELECT product_id FROM orders WHERE id = ?').get(invoice.order_id);
+        if (ord) restoreWaitlistAfterOrderCancel(invoice.account_id, ord.product_id);
       }
       return { ...invoice, serviceId: service?.id ?? null };
     });
@@ -2328,8 +2507,13 @@ export function startShopScheduler() {
       const suspended = suspendExpiredServices(Date.now(), auto.suspendGraceHours);
       const expiredPending = expirePendingPayments();
       const sweptPartials = sweepStrandedPartialPayments();
+      // M5: slot trống do hết hạn/hủy/hold hết hạn cũng phải báo waitlist,
+      // không chỉ khi admin bấm tay hay chấm dứt dịch vụ.
+      const notifiedWaitlist = await notifyWaitlistIfSlotFree().catch(() => []);
+      // M13: tên miền verified quá 30 ngày được kiểm TXT lại định kỳ.
+      await reverifyStaleServiceDomains().catch(() => 0);
       const schedules = await runDueServerSchedules();
-      if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
+      if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending || notifiedWaitlist.length) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
     } catch (error) {
       recordHeartbeatError('billing', 15 * 60 * 1000);
       console.error('shop: renewal invoice run failed', error);
@@ -4316,6 +4500,18 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
     if (!service || service.status !== 'active' || service.expires_at <= now) {
       throw new Error('Chỉ có thể nâng cấp dịch vụ đang chạy và còn hạn.');
     }
+    // H2: báo sớm khi quota không đủ cho phần RAM tăng (kiểm lại lúc trả tiền).
+    const serviceOrder = db.query<{ product_id: string; panel_type: string }, [string]>(
+      'SELECT product_id, panel_type FROM orders WHERE id = ?').get(service.order_id);
+    if (serviceOrder && isMonthlyGameOrder(db, serviceOrder, serviceId)) {
+      const targetRam = parseRamGb(selected.ram);
+      const currentRam = parseRamGb(service.ram) ?? 0;
+      if (targetRam === null || !monthlyQuotaFitsDelta({
+        accountId, deltaRamGb: targetRam - currentRam, productId: selected.productId, now,
+      })) {
+        throw new Error('Quota gói tháng đang đầy, chưa nâng cấp lên gói lớn hơn được. Hãy vào danh sách chờ hoặc thử lại khi có slot trống.');
+      }
+    }
 
     const openUpgrade = db.query<{
       id: string;
@@ -4725,6 +4921,17 @@ export function adminCreateDirectService(
   const charge = monthlyPrice * months;
 
   const run = db.transaction(() => {
+    // H2: tạo trực tiếp (đã thanh toán/miễn phí) cũng tính quota tháng game;
+    // hoá đơn chưa trả sẽ được kiểm lại khi tiền về.
+    if (billingMode === 'paid_free'
+      && isMonthlyGameOrder(db, { panel_type: pkg.panel_type, product_id: pkg.id })) {
+      const ramGb = parseRamGb(pkg.ram);
+      if (ramGb === null || !monthlyQuotaFitsDelta({
+        accountId: customer.id, deltaRamGb: ramGb, productId: pkg.id, now,
+      })) {
+        throw new Error('Quota gói tháng đang đầy: không tạo trực tiếp thêm service tháng game được. Hãy nâng quota node (quản trị tối cao) hoặc chờ slot trống.');
+      }
+    }
     if (billingMode === 'unpaid_invoice') {
       db.query(`INSERT INTO orders
         (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, selected_os, ptero_databases, ptero_allocations, ptero_backups, term_months, monthly_price, amount, status, created_at)

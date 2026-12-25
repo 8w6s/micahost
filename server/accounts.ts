@@ -549,6 +549,8 @@ export function database() {
   addColumn('invoices', 'upgrade_target_product_id', 'upgrade_target_product_id TEXT');
   addColumn('invoices', 'refunded_at', 'refunded_at INTEGER');
   addColumn('invoices', 'refund_note', 'refund_note TEXT');
+  /* L4: bonus nạp ví chốt tại lúc tạo hoá đơn (NULL = hoá đơn cũ). */
+  addColumn('invoices', 'topup_bonus_vnd', 'topup_bonus_vnd INTEGER');
   addColumn('sessions', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
   addColumn('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'ip_address', "ip_address TEXT NOT NULL DEFAULT ''");
