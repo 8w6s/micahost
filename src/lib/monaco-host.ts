@@ -1,11 +1,24 @@
 export type MonacoInstance = {
-  getValue(): string;
-  setValue(value: string): void;
+  /** Value of the given file's model, or of the active model when omitted. */
+  getValue(path?: string): string;
+  setValue(value: string, path?: string): void;
   setLanguage(filename: string): void;
   setReadOnly(readOnly: boolean): void;
   layout(): void;
   focus(): void;
   dispose(): void;
+  // Multi-file tabs: one Monaco model per open file, so content, undo
+  // history, cursor and scroll (view state) survive tab switches.
+  hasFile(path: string): boolean;
+  /** Create a model for a newly opened file. No-op when already open. */
+  openFile(path: string, value: string, filename: string): void;
+  /** Swap the editor to another file's model, restoring its view state. */
+  activateFile(path: string): boolean;
+  /** Dispose a closed tab's model and saved view state. */
+  closeFile(path: string): void;
+  /** Re-key a model after rename/move; content and view state are kept. */
+  renameFile(fromPath: string, toPath: string, filename: string): void;
+  activePath(): string | null;
 };
 
 export function detectMonacoLanguage(filename: string): string {
@@ -84,9 +97,11 @@ export async function mountMonacoEditor(
   filename: string,
   options: {
     readOnly?: boolean;
+    /** Path key for the initial model (multi-file tabs). */
+    initialPath?: string;
     onSave?: () => void;
     onCursor?: (line: number, column: number) => void;
-    onChange?: (lineCount: number) => void;
+    onChange?: (path: string, lineCount: number) => void;
   } = {},
 ): Promise<MonacoInstance> {
   ensureMonacoWorkers();
@@ -110,9 +125,25 @@ export async function mountMonacoEditor(
     },
   });
 
-  const model = monaco.editor.createModel(initialValue, detectMonacoLanguage(filename));
+  type Model = ReturnType<typeof monaco.editor.createModel>;
+  type ViewState = ReturnType<ReturnType<typeof monaco.editor.create>['saveViewState']>;
+  const models = new Map<string, Model>();
+  const viewStates = new Map<string, ViewState>();
+  const changeListeners = new Map<string, { dispose(): void }>();
+  let currentPath: string | null = options.initialPath ?? null;
+
+  const trackModel = (path: string, model: Model) => {
+    models.set(path, model);
+    changeListeners.set(
+      path,
+      model.onDidChangeContent(() => options.onChange?.(path, model.getLineCount())),
+    );
+  };
+
+  const initialModel = monaco.editor.createModel(initialValue, detectMonacoLanguage(filename));
+  if (currentPath) trackModel(currentPath, initialModel);
   const editor = monaco.editor.create(container, {
-    model,
+    model: initialModel,
     theme: 'micapanel-dark',
     automaticLayout: true,
     readOnly: Boolean(options.readOnly),
@@ -146,15 +177,21 @@ export async function mountMonacoEditor(
       options.onCursor?.(ev.position.lineNumber, ev.position.column);
     });
   }
-  if (options.onChange) {
-    editor.onDidChangeModelContent(() => {
-      options.onChange?.(editor.getModel()?.getLineCount() ?? 1);
-    });
-  }
+  const saveCurrentViewState = () => {
+    if (currentPath && models.has(currentPath)) {
+      viewStates.set(currentPath, editor.saveViewState());
+    }
+  };
 
   return {
-    getValue: () => editor.getValue(),
-    setValue: (value: string) => editor.setValue(value),
+    getValue: (path?: string) => {
+      if (path && path !== currentPath) return models.get(path)?.getValue() ?? '';
+      return editor.getValue();
+    },
+    setValue: (value: string, path?: string) => {
+      if (path && path !== currentPath) models.get(path)?.setValue(value);
+      else editor.setValue(value);
+    },
     setLanguage: (name: string) => {
       const m = editor.getModel();
       if (m) monaco.editor.setModelLanguage(m, detectMonacoLanguage(name));
@@ -164,7 +201,65 @@ export async function mountMonacoEditor(
     focus: () => editor.focus(),
     dispose: () => {
       editor.dispose();
+      for (const listener of changeListeners.values()) listener.dispose();
+      for (const model of models.values()) model.dispose();
+      if (!currentPath || !models.has(currentPath)) initialModel.dispose();
+      models.clear();
+      viewStates.clear();
+      changeListeners.clear();
+    },
+    hasFile: (path: string) => models.has(path),
+    openFile: (path: string, value: string, name: string) => {
+      if (models.has(path)) return;
+      trackModel(path, monaco.editor.createModel(value, detectMonacoLanguage(name)));
+    },
+    activateFile: (path: string) => {
+      const model = models.get(path);
+      if (!model) return false;
+      if (path !== currentPath) {
+        saveCurrentViewState();
+        currentPath = path;
+        editor.setModel(model);
+        const viewState = viewStates.get(path);
+        if (viewState) editor.restoreViewState(viewState);
+      }
+      editor.layout();
+      return true;
+    },
+    closeFile: (path: string) => {
+      const model = models.get(path);
+      if (!model) return;
+      changeListeners.get(path)?.dispose();
+      changeListeners.delete(path);
+      viewStates.delete(path);
+      models.delete(path);
+      if (currentPath === path) {
+        currentPath = null;
+        editor.setModel(null);
+      }
       model.dispose();
     },
+    renameFile: (fromPath: string, toPath: string, name: string) => {
+      const model = models.get(fromPath);
+      if (!model || fromPath === toPath) return;
+      // A tab already open at the destination is overwritten by the move.
+      if (models.has(toPath)) {
+        changeListeners.get(toPath)?.dispose();
+        changeListeners.delete(toPath);
+        viewStates.delete(toPath);
+        models.get(toPath)?.dispose();
+        models.delete(toPath);
+      }
+      changeListeners.get(fromPath)?.dispose();
+      changeListeners.delete(fromPath);
+      models.delete(fromPath);
+      trackModel(toPath, model);
+      const viewState = viewStates.get(fromPath);
+      viewStates.delete(fromPath);
+      if (viewState) viewStates.set(toPath, viewState);
+      if (currentPath === fromPath) currentPath = toPath;
+      monaco.editor.setModelLanguage(model, detectMonacoLanguage(name));
+    },
+    activePath: () => currentPath,
   };
 }
