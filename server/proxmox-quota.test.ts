@@ -1,0 +1,105 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const dir = mkdtempSync(join(tmpdir(), 'micahost-pve-quota-'));
+process.env.MICAHOST_DB = join(dir, 'test.sqlite');
+process.env.MICAHOST_PROXMOX_URL = 'https://pve.example.test:8006';
+process.env.MICAHOST_PROXMOX_TOKEN_ID = 'micahost@pve!panel';
+process.env.MICAHOST_PROXMOX_TOKEN_SECRET = 'test-secret';
+
+const accounts = await import('./accounts');
+const proxmox = await import('./proxmox');
+accounts.database();
+
+const originalFetch = globalThis.fetch;
+let snapshots: Array<{ name: string; snaptime: number }> = [];
+let backups: Array<{ volid: string; ctime: number }> = [];
+const calls: Array<{ method: string; path: string; body: string }> = [];
+
+beforeAll(() => {
+  globalThis.fetch = (async (input: any, init: any = {}) => {
+    const url = new URL(String(input));
+    const method = init.method ?? 'GET';
+    calls.push({ method, path: url.pathname, body: String(init.body ?? '') });
+    const json = (data: unknown) => Response.json({ data });
+    if (url.pathname.endsWith('/snapshot') && method === 'GET') return json(snapshots);
+    if (url.pathname.endsWith('/snapshot') && method === 'POST') {
+      return json('UPID:pve1:00000001:00000001:00000001:qmsnapshot:101:micahost@pve:');
+    }
+    if (url.pathname.includes('/snapshot/') && method === 'DELETE') {
+      const name = decodeURIComponent(url.pathname.split('/snapshot/')[1]);
+      snapshots = snapshots.filter((snap) => snap.name !== name);
+      return json('UPID:pve1:00000002:00000002:00000002:qmdelsnapshot:101:micahost@pve:');
+    }
+    if (url.pathname.endsWith('/storage') && method === 'GET') {
+      return json([
+        { storage: 'local', type: 'dir', content: 'backup,iso', active: 1 },
+        { storage: 'images', type: 'lvmthin', content: 'images', active: 1 },
+      ]);
+    }
+    if (url.pathname.includes('/storage/local/content') && method === 'GET') return json(backups);
+    if (url.pathname.endsWith('/vzdump') && method === 'POST') {
+      return json('UPID:pve1:00000003:00000003:00000003:vzdump:101:micahost@pve:');
+    }
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+});
+
+afterAll(() => {
+  globalThis.fetch = originalFetch;
+  delete process.env.MICAHOST_PROXMOX_MAX_SNAPSHOTS;
+  delete process.env.MICAHOST_PROXMOX_MAX_BACKUPS;
+  delete process.env.MICAHOST_PROXMOX_SNAPSHOT_COOLDOWN_MS;
+  delete process.env.MICAHOST_PROXMOX_BACKUP_COOLDOWN_MS;
+  accounts.closeDatabase();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('snapshot cap blocks creation; scheduled prune removes oldest auto snapshot only', async () => {
+  process.env.MICAHOST_PROXMOX_MAX_SNAPSHOTS = '2';
+  process.env.MICAHOST_PROXMOX_SNAPSHOT_COOLDOWN_MS = '0';
+  snapshots = [
+    { name: 'manual-keep', snaptime: 100 },
+    { name: 'auto_20261220_0300', snaptime: 200 },
+  ];
+  await expect(proxmox.createProxmoxSnapshot('pve1', 101, 'another'))
+    .rejects.toThrow(/giới hạn 2 snapshot/);
+  expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+
+  const task = await proxmox.createProxmoxSnapshot(
+    'pve1', 101, 'auto_20261225_0300', 'Lịch', { pruneOldest: true },
+  );
+  expect(task.taskId).toStartWith('UPID:');
+  expect(snapshots.map((snap) => snap.name)).toEqual(['manual-keep']);
+});
+
+test('snapshot cooldown blocks rapid repeat creation', async () => {
+  process.env.MICAHOST_PROXMOX_SNAPSHOT_COOLDOWN_MS = '60000';
+  snapshots = [];
+  await proxmox.createProxmoxSnapshot('pve1', 102, 'first');
+  await expect(proxmox.createProxmoxSnapshot('pve1', 102, 'second'))
+    .rejects.toThrow(/chờ/);
+  process.env.MICAHOST_PROXMOX_SNAPSHOT_COOLDOWN_MS = '0';
+});
+
+test('backup cap, storage restriction, and scheduled retention', async () => {
+  process.env.MICAHOST_PROXMOX_MAX_BACKUPS = '2';
+  process.env.MICAHOST_PROXMOX_BACKUP_COOLDOWN_MS = '0';
+  backups = [
+    { volid: 'local:backup/vzdump-qemu-103-2026_12_20.vma.zst', ctime: 100 },
+    { volid: 'local:backup/vzdump-qemu-103-2026_12_21.vma.zst', ctime: 200 },
+  ];
+  await expect(proxmox.createProxmoxBackup('pve1', 103, 'local'))
+    .rejects.toThrow(/giới hạn 2 bản sao lưu/);
+  await expect(proxmox.createProxmoxBackup('pve1', 103, 'images'))
+    .rejects.toThrow(/Storage sao lưu không hợp lệ/);
+
+  const task = await proxmox.createProxmoxBackup(
+    'pve1', 103, undefined, 'micahost-test', { pruneOldest: true },
+  );
+  expect(task.taskId).toStartWith('UPID:');
+  const vzdump = calls.filter((c) => c.path.endsWith('/vzdump')).at(-1);
+  expect(decodeURIComponent(vzdump?.body ?? '')).toContain('prune-backups=keep-last=2');
+});

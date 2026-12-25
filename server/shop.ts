@@ -2636,9 +2636,9 @@ export async function runDueServerSchedules(now = Date.now()) {
       if (item.action === 'snapshot') {
         const localRunDate = new Date(scheduledAt + offset).toISOString().slice(0, 10).replaceAll('-', '');
         const snapName = `auto_${localRunDate}_${String(item.run_hour).padStart(2, '0')}${String(item.run_minute).padStart(2, '0')}`;
-        task = await createProxmoxSnapshot(item.proxmox_node, item.proxmox_vmid, snapName, `Lịch: ${item.name}`);
+        task = await createProxmoxSnapshot(item.proxmox_node, item.proxmox_vmid, snapName, `Lịch: ${item.name}`, { pruneOldest: true });
       } else if (item.action === 'backup') {
-        task = await createProxmoxBackup(item.proxmox_node, item.proxmox_vmid, undefined, `micahost-${item.service_id.slice(0, 8)}`);
+        task = await createProxmoxBackup(item.proxmox_node, item.proxmox_vmid, undefined, `micahost-${item.service_id.slice(0, 8)}`, { pruneOldest: true });
       } else {
         task = await runProxmoxPowerAction(item.proxmox_node, item.proxmox_vmid, item.action);
       }
