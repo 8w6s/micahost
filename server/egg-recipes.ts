@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { database } from './accounts';
 import { isBlockedCodeEnvKey } from './code-hosting';
@@ -51,6 +52,9 @@ import { autoProvisionService, getInfraNode } from './shop';
 export const RECIPE_REPORT_AUTO_HIDE = 3;
 export const RECIPE_MAX_PER_ACCOUNT = 50;
 export const RECIPE_PUBLISH_PER_HOUR = 10;
+export const RECIPE_MAX_VERSIONS = 20;
+/** M7: only reports from accounts at least this old count toward auto-hide. */
+export const RECIPE_REPORT_MIN_ACCOUNT_AGE_MS = 7 * 86_400_000;
 
 export type RecipeVisibility = 'public' | 'private' | 'hidden';
 
@@ -69,6 +73,7 @@ export interface EggRecipeRow {
   created_at: number;
   updated_at: number;
   author_name: string;
+  appeal_at?: number | null;
 }
 
 export interface RecipeVersionRow {
@@ -157,6 +162,10 @@ export function ensureEggRecipeTables() {
       PRIMARY KEY (service_id, key)
     );
   `);
+  const recipeColumns = new Set(
+    db.query<{ name: string }, []>('PRAGMA table_info(egg_recipes)').all().map((r) => r.name),
+  );
+  if (!recipeColumns.has('appeal_at')) db.run('ALTER TABLE egg_recipes ADD COLUMN appeal_at INTEGER');
   tablesReadyFor = db;
 }
 
@@ -228,6 +237,15 @@ function insertRecipe(
     now: number;
   },
 ): EggRecipeRow {
+  // M7: caps apply to publish, fork and import alike.
+  const total = db.query<{ n: number }, [number]>(
+    'SELECT COUNT(*) AS n FROM egg_recipes WHERE owner_account_id = ?',
+  ).get(input.ownerAccountId)?.n ?? 0;
+  if (total >= RECIPE_MAX_PER_ACCOUNT) throw new Error('too many recipes');
+  const recent = db.query<{ n: number }, [number, number]>(
+    'SELECT COUNT(*) AS n FROM egg_recipes WHERE owner_account_id = ? AND created_at > ?',
+  ).get(input.ownerAccountId, input.now - 3_600_000)?.n ?? 0;
+  if (recent >= RECIPE_PUBLISH_PER_HOUR) throw new Error('publish rate limited');
   const id = randomUUID();
   db.query(`INSERT INTO egg_recipes
     (id, owner_account_id, name, description, base_egg_id, tags, visibility,
@@ -255,14 +273,6 @@ export function publishRecipe(input: {
   const db = database();
   const now = input.now ?? Date.now();
   const run = db.transaction(() => {
-    const total = db.query<{ n: number }, [number]>(
-      'SELECT COUNT(*) AS n FROM egg_recipes WHERE owner_account_id = ?',
-    ).get(input.ownerAccountId)?.n ?? 0;
-    if (total >= RECIPE_MAX_PER_ACCOUNT) throw new Error('too many recipes');
-    const recent = db.query<{ n: number }, [number, number]>(
-      'SELECT COUNT(*) AS n FROM egg_recipes WHERE owner_account_id = ? AND created_at > ?',
-    ).get(input.ownerAccountId, now - 3_600_000)?.n ?? 0;
-    if (recent >= RECIPE_PUBLISH_PER_HOUR) throw new Error('publish rate limited');
     return insertRecipe(db, {
       ownerAccountId: input.ownerAccountId,
       payload,
@@ -295,19 +305,29 @@ export function updateRecipe(input: {
     const row = getRecipeRow(db, input.recipeId);
     if (!row) throw new Error('recipe not found');
     if (row.owner_account_id !== input.ownerAccountId) throw new Error('owner only');
-    if (row.visibility === 'hidden') throw new Error('recipe hidden');
+    // M7: owner may update a hidden recipe (appeal); it stays hidden until
+    // an admin unhides it — updating never republishes it.
     const version = row.current_version + 1;
     db.query(`INSERT INTO egg_recipe_versions
       (recipe_id, version, payload, share_code, content_hash, changelog, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run(row.id, version, JSON.stringify(payload), encodeShareCode(payload),
         recipeContentHash(payload), changelog || `Phiên bản ${version}`, now);
+    const nextVisibility = row.visibility === 'hidden' ? 'hidden' : (input.visibility ?? row.visibility);
     db.query(`UPDATE egg_recipes
       SET name = ?, description = ?, base_egg_id = ?, tags = ?, current_version = ?,
-          visibility = ?, updated_at = ?
+          visibility = ?, appeal_at = ?, updated_at = ?
       WHERE id = ?`)
       .run(payload.name, payload.description, payload.baseEggId, JSON.stringify(payload.tags),
-        version, input.visibility ?? row.visibility, now, row.id);
+        version, nextVisibility, row.visibility === 'hidden' ? now : (row.appeal_at ?? null), now, row.id);
+    // M7: prune old versions beyond the cap (never current, never installed).
+    db.query(`DELETE FROM egg_recipe_versions
+      WHERE recipe_id = ? AND version <> ?
+        AND version NOT IN (SELECT version FROM egg_recipe_installs WHERE recipe_id = ?)
+        AND version NOT IN (
+          SELECT version FROM egg_recipe_versions WHERE recipe_id = ?
+          ORDER BY version DESC LIMIT ?
+        )`).run(row.id, version, row.id, row.id, RECIPE_MAX_VERSIONS);
     return getRecipeRow(db, row.id)!;
   });
   const row = run.immediate();
@@ -342,43 +362,44 @@ export function listGallery(query: GalleryQuery = {}): Array<RecipeView> {
   const limit = Math.min(60, Math.max(1, query.limit ?? 30));
   const order = query.sort === 'newest'
     ? 'r.created_at DESC' : 'r.install_count DESC, r.updated_at DESC';
-  const rows = db.query<EggRecipeRow, []>(`
+  // L6: filter in SQL (tag via json_each, query via escaped LIKE) instead of
+  // scanning the first 200 rows in memory.
+  const where = ["r.visibility = 'public'"];
+  const params: Array<string | number> = [];
+  if (query.baseEggId) { where.push('r.base_egg_id = ?'); params.push(query.baseEggId); }
+  const tag = query.tag ? normalizeTag(query.tag) : '';
+  if (tag) {
+    where.push('EXISTS (SELECT 1 FROM json_each(r.tags) WHERE value = ?)');
+    params.push(tag);
+  }
+  const q = (query.q ?? '').trim().toLowerCase();
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    where.push(`(lower(r.name) LIKE ? ESCAPE '\\' OR lower(r.description) LIKE ? ESCAPE '\\'
+      OR lower(r.tags) LIKE ? ESCAPE '\\' OR lower(${AUTHOR_NAME_SQL}) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like);
+  }
+  const rows = db.query<EggRecipeRow, Array<string | number>>(`
     SELECT r.*, ${AUTHOR_NAME_SQL} AS author_name
     FROM egg_recipes r JOIN accounts a ON a.id = r.owner_account_id
-    WHERE r.visibility = 'public'
-    ORDER BY ${order} LIMIT 200
-  `).all();
-  const q = (query.q ?? '').trim().toLowerCase();
-  const tag = query.tag ? normalizeTag(query.tag) : '';
+    WHERE ${where.join(' AND ')}
+    ORDER BY ${order} LIMIT ?
+  `).all(...params, limit);
   return rows
-    .filter((row) => {
-      if (query.baseEggId && row.base_egg_id !== query.baseEggId) return false;
-      const tags = parseTags(row.tags);
-      if (tag && !tags.includes(tag)) return false;
-      if (q) {
-        const haystack = `${row.name} ${row.description} ${tags.join(' ')} ${row.author_name}`.toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    })
-    .slice(0, limit)
     .map((row) => toView(db, row, row.current_version, null))
     .filter((view): view is RecipeView => view !== null);
 }
 
 export function listGalleryTags(): Array<{ tag: string; count: number }> {
   ensureEggRecipeTables();
-  const rows = database().query<{ tags: string }, []>(
-    "SELECT tags FROM egg_recipes WHERE visibility = 'public'",
-  ).all();
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    for (const tag of parseTags(row.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([tag, count]) => ({ tag, count }))
-    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
-    .slice(0, 24);
+  return database().query<{ tag: string; count: number }, []>(`
+    SELECT je.value AS tag, COUNT(*) AS count
+    FROM egg_recipes r, json_each(r.tags) je
+    WHERE r.visibility = 'public'
+    GROUP BY je.value
+    ORDER BY count DESC, tag ASC
+    LIMIT 24
+  `).all();
 }
 
 export function listMyRecipes(accountId: number): RecipeView[] {
@@ -454,14 +475,20 @@ export function importRecipe(input: {
     : parseRecipe(JSON.parse(input.json ?? 'null'));
   const db = database();
   const now = input.now ?? Date.now();
-  const run = db.transaction(() => insertRecipe(db, {
+  const run = db.transaction(() => {
+    // L6: bogus forkedFromRecipeId must not FK-500; keep attribution
+    // snapshot, drop the dangling reference.
+    let forkedFromId = payload.attribution?.forkedFromRecipeId ?? null;
+    if (forkedFromId && !getRecipeRow(db, forkedFromId)) forkedFromId = null;
+    return insertRecipe(db, {
     ownerAccountId: input.accountId,
     payload,
     visibility: 'private',
-    forkedFromId: payload.attribution?.forkedFromRecipeId ?? null,
+    forkedFromId,
     changelog: 'Nhập từ mã chia sẻ',
     now,
-  }));
+    });
+  });
   const row = run.immediate();
   return toView(db, row, 1, input.accountId)!;
 }
@@ -506,7 +533,14 @@ export function reportRecipe(input: {
     const count = db.query<{ n: number }, [string]>(
       'SELECT COUNT(*) AS n FROM egg_recipe_reports WHERE recipe_id = ?',
     ).get(row.id)?.n ?? 0;
-    const hidden = count >= RECIPE_REPORT_AUTO_HIDE;
+    // M7: fresh throwaway accounts cannot auto-hide a recipe; their reports
+    // are recorded for admins but only aged accounts count toward the threshold.
+    const weighted = db.query<{ n: number }, [string, number]>(
+      `SELECT COUNT(*) AS n FROM egg_recipe_reports rep
+       JOIN accounts a ON a.id = rep.reporter_account_id
+       WHERE rep.recipe_id = ? AND a.created_at <= ?`,
+    ).get(row.id, now - RECIPE_REPORT_MIN_ACCOUNT_AGE_MS)?.n ?? 0;
+    const hidden = weighted >= RECIPE_REPORT_AUTO_HIDE;
     db.query('UPDATE egg_recipes SET report_count = ?, visibility = ?, updated_at = ? WHERE id = ?')
       .run(count, hidden ? 'hidden' : row.visibility, now, row.id);
     return { reportCount: count, hidden };
@@ -530,9 +564,11 @@ export function setRecipeVisibility(input: {
     const isOwner = row.owner_account_id === input.actor.id;
     const isAdmin = input.actor.isFullAdmin === true;
     if (!isOwner && !isAdmin) throw new Error('owner only');
-    if (row.visibility === 'hidden' && input.visibility !== 'hidden' && !isAdmin) {
+    if (row.visibility === 'hidden' && input.visibility === 'public' && !isAdmin) {
       throw new Error('recipe hidden');
     }
+    // Owner withdrawing a hidden recipe to private is the appeal path;
+    // republishing still needs an admin.
     db.query('UPDATE egg_recipes SET visibility = ?, updated_at = ? WHERE id = ?')
       .run(input.visibility, now, row.id);
     return getRecipeRow(db, row.id)!;
@@ -638,63 +674,91 @@ function isPrivateIp(ip: string): boolean {
   return isIP(host) === 6; // any other literal IPv6: refuse (recipes use DNS names)
 }
 
-async function assertPublicHttpsUrl(raw: string): Promise<URL> {
+/** Resolve + validate; returns the validated public IPs to pin (M6). */
+export async function resolvePublicHttpsTarget(raw: string): Promise<{ url: URL; addresses: string[] }> {
   const url = new URL(raw);
   if (url.protocol !== 'https:' || url.username || url.password
     || (url.port && url.port !== '443')) {
     throw new Error('Nguồn artifact phải là HTTPS cổng 443 công khai.');
   }
-  const host = url.hostname.toLowerCase();
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')
-    || host.endsWith('.lan') || host.endsWith('.home')) {
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
+    || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')) {
     throw new Error('Nguồn artifact trỏ tới host nội bộ.');
   }
   if (isIP(host)) {
     if (isPrivateIp(host)) throw new Error('Nguồn artifact trỏ tới IP nội bộ.');
-    return url;
+    return { url, addresses: [host] };
   }
   const addresses = await lookup(host, { all: true }).catch(() => []);
   if (!addresses.length || addresses.some((a) => isPrivateIp(a.address))) {
     throw new Error('Nguồn artifact phân giải tới địa chỉ nội bộ hoặc không phân giải được.');
   }
-  return url;
+  return { url, addresses: addresses.map((a) => a.address) };
+}
+
+interface PinnedResponse { status: number; location: string | null; body: Uint8Array }
+
+/**
+ * HTTPS GET with DNS pinned to the validated addresses (M6 anti-rebinding):
+ * the custom lookup returns only IPs that passed isPrivateIp, while TLS
+ * SNI / Host still use the original hostname.
+ */
+function fetchPinnedOnce(url: URL, addresses: string[], cap: number): Promise<PinnedResponse> {
+  return new Promise((resolvePromise, reject) => {
+    const req = httpsRequest(url, {
+      method: 'GET',
+      headers: { 'user-agent': 'Micahost recipe installer', 'accept-encoding': 'identity' },
+      timeout: 60_000,
+      lookup: ((_hostname: string, options: unknown, callback: unknown) => {
+        const cb = (typeof options === 'function' ? options : callback) as
+          (err: Error | null, address: string | Array<{ address: string; family: number }>, family?: number) => void;
+        const wantAll = typeof options === 'object' && options !== null
+          && (options as { all?: boolean }).all === true;
+        if (wantAll) {
+          cb(null, addresses.map((address) => ({ address, family: isIP(address) })));
+        } else {
+          cb(null, addresses[0], isIP(addresses[0]));
+        }
+      }) as never,
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > cap) {
+          req.destroy(new Error('Artifact vượt giới hạn 64MB.'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => resolvePromise({
+        status: res.statusCode ?? 0,
+        location: typeof res.headers.location === 'string' ? res.headers.location : null,
+        body: Buffer.concat(chunks),
+      }));
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('Tải artifact quá thời gian.')));
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 async function fetchCapped(url: string, cap: number): Promise<Uint8Array> {
   let current = url;
   for (let hop = 0; hop <= 3; hop++) {
-    await assertPublicHttpsUrl(current);
-    const res = await fetch(current, {
-      redirect: 'manual',
-      headers: { 'user-agent': 'Micahost recipe installer' },
-      signal: AbortSignal.timeout(60_000),
-    });
+    const target = await resolvePublicHttpsTarget(current);
+    const res = await fetchPinnedOnce(target.url, target.addresses, cap);
     if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get('location');
-      if (!location) throw new Error('Nguồn artifact chuyển hướng không hợp lệ.');
-      current = new URL(location, current).toString();
+      if (!res.location) throw new Error('Nguồn artifact chuyển hướng không hợp lệ.');
+      current = new URL(res.location, current).toString();
       continue;
     }
-    if (!res.ok || !res.body) throw new Error(`Không tải được artifact (HTTP ${res.status}).`);
-    const declared = Number(res.headers.get('content-length') ?? 0);
-    if (declared > cap) throw new Error('Artifact vượt giới hạn 64MB.');
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > cap) {
-        await reader.cancel().catch(() => {});
-        throw new Error('Artifact vượt giới hạn 64MB.');
-      }
-      chunks.push(value);
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Không tải được artifact (HTTP ${res.status}).`);
     }
-    const out = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }
-    return out;
+    return res.body;
   }
   throw new Error('Nguồn artifact chuyển hướng quá nhiều lần.');
 }

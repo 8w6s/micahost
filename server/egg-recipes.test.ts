@@ -306,3 +306,61 @@ test('H10: limited staff cannot moderate or view private recipes of others', () 
   expect(recipes.getRecipe(priv.recipe.id, { id: adminId, role: 'admin' })).toBeNull();
   expect(recipes.getRecipe(priv.recipe.id, { id: adminId, role: 'admin', isFullAdmin: true })).not.toBeNull();
 });
+
+
+test('M7/L6: fork/import caps, fresh-account reports, bogus fork import, version pruning', () => {
+  // Fresh accounts do not auto-hide.
+  const owner = Number(database().query(
+    "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('m7owner@example.test', 'test', 'customer', 'M7')",
+  ).run().lastInsertRowid);
+  const view = recipes.publishRecipe({ ownerAccountId: owner, payload: payload('Bản bị báo cáo mới') });
+  for (let i = 0; i < 3; i += 1) {
+    const fresh = Number(database().query(
+      "INSERT INTO accounts (email, password_hash, role, full_name, created_at) VALUES (?, 'test', 'customer', 'Mới', ?)",
+    ).run(`fresh${i}@example.test`, Date.now()).lastInsertRowid);
+    const result = recipes.reportRecipe({ recipeId: view.recipe.id, reporterAccountId: fresh });
+    expect(result.hidden).toBe(false);
+  }
+  expect(recipes.getRecipe(view.recipe.id, null)).not.toBeNull();
+  // Owner can update a hidden recipe (appeal) without republishing.
+  recipes.setRecipeVisibility({
+    recipeId: view.recipe.id, actor: { id: adminId, role: 'admin', isFullAdmin: true }, visibility: 'hidden',
+  });
+  const appealed = recipes.updateRecipe({
+    recipeId: view.recipe.id, ownerAccountId: owner, payload: payload('Bản đã sửa khi ẩn'),
+  });
+  expect(appealed.recipe.visibility).toBe('hidden');
+  expect(appealed.recipe.appeal_at).toBeTruthy();
+
+  // Import with bogus forkedFromRecipeId: no FK error, attribution kept.
+  const bogus = payload('Bản nhập fork lạ');
+  (bogus as Record<string, unknown>).attribution = {
+    forkedFromName: 'Gốc', forkedFromAuthor: 'Ai đó', forkedFromRecipeId: crypto.randomUUID(),
+  };
+  const imported = recipes.importRecipe({ accountId: friendId, json: JSON.stringify(bogus) });
+  expect(imported.recipe.forked_from_id).toBeNull();
+
+  // Fork respects the hourly creation cap.
+  const capper = Number(database().query(
+    "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('capper@example.test', 'test', 'customer', 'Cap')",
+  ).run().lastInsertRowid);
+  const publicSource = recipes.publishRecipe({ ownerAccountId: owner, payload: payload('Bản công khai để fork') });
+  for (let i = 0; i < recipes.RECIPE_PUBLISH_PER_HOUR; i += 1) {
+    recipes.forkRecipe({ recipeId: publicSource.recipe.id, accountId: capper });
+  }
+  expect(() => recipes.forkRecipe({ recipeId: publicSource.recipe.id, accountId: capper }))
+    .toThrow('publish rate limited');
+
+  // Version pruning keeps at most RECIPE_MAX_VERSIONS.
+  const versioned = recipes.publishRecipe({ ownerAccountId: owner, payload: payload('Bản nhiều version') });
+  for (let i = 0; i < recipes.RECIPE_MAX_VERSIONS + 5; i += 1) {
+    recipes.updateRecipe({
+      recipeId: versioned.recipe.id, ownerAccountId: owner,
+      payload: payload(`Bản nhiều version ${i}`),
+    });
+  }
+  const count = database().query<{ n: number }, [string]>(
+    'SELECT COUNT(*) AS n FROM egg_recipe_versions WHERE recipe_id = ?',
+  ).get(versioned.recipe.id)?.n;
+  expect(count).toBeLessThanOrEqual(recipes.RECIPE_MAX_VERSIONS);
+});

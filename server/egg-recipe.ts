@@ -127,6 +127,221 @@ export const BASE_EGGS = [
 ] as const;
 
 export type BaseEggId = (typeof BASE_EGGS)[number]['id'];
+/**
+ * M5: per-egg recipe-settable variables (subset of the base egg's
+ * userEditable variables, excluding secrets/passwords/tokens, loader keys,
+ * MAIN_FILE/CRON_COMMAND/SERVER_JARFILE, ports and download URLs).
+ * Generated from eggs/*.mica.json; a test asserts sync with the egg files.
+ */
+export const BASE_EGG_VARIABLES: Record<string, Record<string, string>> = {
+  "7-days-to-die": {
+    "MAX_PLAYERS": "required|integer|min:1|max:64",
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "ark-evolved": {
+    "MAP": "required|string|max:64",
+    "MAX_PLAYERS": "required|integer|min:1|max:200",
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "bun-bot": {},
+  "bun-worker": {},
+  "core-keeper": {
+    "MAX_PLAYERS": "required|integer|min:1|max:8",
+    "WORLD_NAME": "required|string|max:64"
+  },
+  "cron-runner": {},
+  "cs2": {
+    "MAP": "required|string|max:64",
+    "MAX_PLAYERS": "required|integer|min:2|max:64"
+  },
+  "dayz": {
+    "MAX_PLAYERS": "required|integer|min:1|max:127",
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "discord-bot-bun": {
+    "DISCORD_CLIENT_ID": "nullable|string|max:32"
+  },
+  "discord-bot-node": {
+    "DISCORD_CLIENT_ID": "nullable|string|max:32"
+  },
+  "discord-bot-python": {},
+  "factorio": {
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "fivem": {
+    "MAX_PLAYERS": "required|integer|min:1|max:1024",
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "garrys-mod": {
+    "GAMEMODE": "required|string|max:64",
+    "MAP": "required|string|max:64",
+    "MAX_PLAYERS": "required|integer|min:1|max:128",
+    "TICKRATE": "required|integer|min:16|max:128",
+    "WORKSHOP_COLLECTION": "nullable|string|max:32"
+  },
+  "minecraft-bedrock": {
+    "MAX_PLAYERS": "required|integer|min:1|max:100",
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "minecraft-modded": {
+    "LOADER": "required|string|in:fabric,forge,neoforge",
+    "MINECRAFT_VERSION": "required|string|max:20",
+    "MODPACK": "nullable|string|max:160"
+  },
+  "minecraft-paper": {
+    "MINECRAFT_VERSION": "required|string|max:20",
+    "SERVER_SOFTWARE": "required|string|in:paper,folia,purpur"
+  },
+  "node-worker": {},
+  "palworld": {
+    "MAX_PLAYERS": "required|integer|min:1|max:32",
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "project-zomboid": {
+    "MAX_PLAYERS": "required|integer|min:1|max:100",
+    "SERVER_NAME": "required|string|max:64",
+    "WORKSHOP_ITEMS": "nullable|string|max:500"
+  },
+  "python-worker": {},
+  "rust": {
+    "MAX_PLAYERS": "required|integer|min:1|max:500",
+    "SERVER_NAME": "nullable|string|max:120",
+    "WORLD_SEED": "required|integer",
+    "WORLD_SIZE": "required|integer|min:1000|max:6000"
+  },
+  "satisfactory": {},
+  "sons-of-the-forest": {
+    "MAX_PLAYERS": "required|integer|min:1|max:8",
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "telegram-bot-node": {},
+  "telegram-bot-python": {},
+  "terraria": {
+    "MAX_PLAYERS": "required|integer|min:1|max:255",
+    "MODE": "required|string|in:vanilla,tmodloader",
+    "WORLD_NAME": "required|string|max:64"
+  },
+  "v-rising": {
+    "MAX_PLAYERS": "required|integer|min:1|max:100",
+    "SAVE_NAME": "required|string|max:64",
+    "SERVER_NAME": "nullable|string|max:120"
+  },
+  "valheim": {
+    "SERVER_NAME": "nullable|string|max:120",
+    "WORLD_NAME": "required|string|max:64"
+  }
+};
+
+/** Config files declared by each base egg (eggs/*.mica.json configFiles). */
+export const BASE_EGG_CONFIG_FILES: Record<string, string[]> = {
+  "7-days-to-die": [],
+  "ark-evolved": [],
+  "bun-bot": [],
+  "bun-worker": [],
+  "core-keeper": [],
+  "cron-runner": [],
+  "cs2": [],
+  "dayz": [],
+  "discord-bot-bun": [],
+  "discord-bot-node": [],
+  "discord-bot-python": [],
+  "factorio": [],
+  "fivem": [],
+  "garrys-mod": [],
+  "minecraft-bedrock": [
+    "server.properties"
+  ],
+  "minecraft-modded": [
+    "server.properties"
+  ],
+  "minecraft-paper": [
+    "server.properties"
+  ],
+  "node-worker": [],
+  "palworld": [
+    "Pal/Saved/Config/LinuxServer/PalWorldSettings.ini"
+  ],
+  "project-zomboid": [],
+  "python-worker": [],
+  "rust": [],
+  "satisfactory": [],
+  "sons-of-the-forest": [],
+  "telegram-bot-node": [],
+  "telegram-bot-python": [],
+  "terraria": [],
+  "v-rising": [],
+  "valheim": []
+};
+
+const BLOCKED_RECIPE_VARIABLES = new Set([
+  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS', 'PYTHONPATH', 'PYTHONSTARTUP',
+  'RUBYOPT', 'PERL5OPT', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS',
+  'MAIN_FILE', 'CRON_COMMAND', 'CRON_EXPRESSION', 'SERVER_JARFILE', 'PORT',
+]);
+
+function validateVariableValue(key: string, value: string, rules: string): void {
+  const parts = rules.split('|');
+  const inRule = parts.find((r) => r.startsWith('in:'));
+  if (inRule && !inRule.slice(3).split(',').includes(value)) {
+    throw new Error(`invalid recipe: variable ${key} must be one of ${inRule.slice(3)}`);
+  }
+  if (parts.includes('integer')) {
+    if (!/^-?\d+$/.test(value)) throw new Error(`invalid recipe: variable ${key} must be an integer`);
+    const n = Number(value);
+    const min = parts.find((r) => r.startsWith('min:'));
+    const max = parts.find((r) => r.startsWith('max:'));
+    // For integer rules min/max bound the value (egg PORT-style max:5 length
+    // rules only occur on blocked port variables, never here).
+    if (min && n < Number(min.slice(4))) throw new Error(`invalid recipe: variable ${key} below minimum`);
+    if (max && Number(max.slice(4)) >= 10 && n > Number(max.slice(4))) {
+      throw new Error(`invalid recipe: variable ${key} above maximum`);
+    }
+  } else {
+    const max = parts.find((r) => r.startsWith('max:'));
+    if (max && value.length > Number(max.slice(4))) {
+      throw new Error(`invalid recipe: variable ${key} too long`);
+    }
+  }
+}
+
+const BLOCKED_CONFIG_BASENAMES = new Set([
+  'ops.json', 'whitelist.json', 'banned-players.json', 'banned-ips.json',
+  'eula.txt', 'usercache.json', 'permissions.json', 'server-icon.png',
+]);
+const MINECRAFT_CONFIGS = new Set([
+  'server.properties', 'bukkit.yml', 'spigot.yml', 'purpur.yml', 'pufferfish.yml',
+  'config/paper-global.yml', 'config/paper-world-defaults.yml',
+]);
+const PLUGIN_CONFIG_RE = /^plugins\/[A-Za-z0-9._-]+\/(config|settings|messages)\.(yml|yaml|json|toml)$/;
+const MOD_CONFIG_RE = /^config\/[A-Za-z0-9._-]+\.(toml|json|yml|yaml|cfg|conf)$/;
+
+function isAllowedConfigPath(baseEggId: string, path: string): boolean {
+  const egg = baseEggById(baseEggId);
+  if (!egg) return false;
+  const base = (path.split('/').pop() ?? path).toLowerCase();
+  if (BLOCKED_CONFIG_BASENAMES.has(base)) return false;
+  if ((BASE_EGG_CONFIG_FILES[baseEggId] ?? []).includes(path)) return true;
+  if (egg.category === 'minecraft' && egg.id !== 'minecraft-bedrock') {
+    if (MINECRAFT_CONFIGS.has(path)) return true;
+    if (egg.features.plugins && PLUGIN_CONFIG_RE.test(path)) return true;
+    if (egg.features.mods && MOD_CONFIG_RE.test(path)) return true;
+  }
+  if (egg.features.plugins && PLUGIN_CONFIG_RE.test(path)) return true;
+  if (egg.features.mods && MOD_CONFIG_RE.test(path)) return true;
+  return false;
+}
+
+const DANGEROUS_CONFIG_SEGMENTS = new Set([
+  'rcon', 'password', 'passwd', 'secret', 'token', 'admin', 'op', 'ops',
+  'whitelist', 'banned', 'sudo', 'root',
+]);
+function isDangerousConfigKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (['online-mode', 'server-port', 'query.port', 'publicport', 'enable-rcon',
+    'broadcast-rcon-to-ops', 'rcon.port', 'rcon.password'].includes(lower)) return true;
+  return lower.split(/[._\/-]+/).some((seg) => DANGEROUS_CONFIG_SEGMENTS.has(seg));
+}
+
 
 export function baseEggById(id: string) {
   return BASE_EGGS.find((egg) => egg.id === id) ?? null;
@@ -193,18 +408,25 @@ const FORBIDDEN_KEYS = new Set([
 ]);
 
 function findForbiddenKey(value: unknown, path: string): string | null {
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i += 1) {
-      const hit = findForbiddenKey(value[i], `${path}[${i}]`);
-      if (hit) return hit;
+  // L6: iterative with depth/node caps — deeply nested JSON must be a clean
+  // validation error, not a stack overflow.
+  const stack: Array<{ value: unknown; path: string; depth: number }> = [{ value, path, depth: 0 }];
+  let nodes = 0;
+  while (stack.length) {
+    const item = stack.pop()!;
+    nodes += 1;
+    if (nodes > 10_000 || item.depth > 32) {
+      throw new Error('invalid recipe: payload too deeply nested');
     }
-    return null;
-  }
-  if (value && typeof value === 'object') {
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (FORBIDDEN_KEYS.has(key.toLowerCase())) return `${path}.${key}`;
-      const hit = findForbiddenKey(child, `${path}.${key}`);
-      if (hit) return hit;
+    if (Array.isArray(item.value)) {
+      for (let i = item.value.length - 1; i >= 0; i -= 1) {
+        stack.push({ value: item.value[i], path: `${item.path}[${i}]`, depth: item.depth + 1 });
+      }
+    } else if (item.value && typeof item.value === 'object') {
+      for (const [key, child] of Object.entries(item.value as Record<string, unknown>)) {
+        if (FORBIDDEN_KEYS.has(key.toLowerCase())) return `${item.path}.${key}`;
+        stack.push({ value: child, path: `${item.path}.${key}`, depth: item.depth + 1 });
+      }
     }
   }
   return null;
@@ -216,12 +438,14 @@ const MODRINTH_ID_RE = /^[A-Za-z0-9_-]{2,64}$/;
 const HANGAR_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const TAG_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const CONFIG_PATH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*\.(properties|yml|yaml|json|toml|txt|cfg|conf)$/;
+const CONFIG_PATH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*\.(properties|yml|yaml|json|toml|txt|cfg|conf|ini)$/;
 
 function isPrivateHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
-    || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')) return true;
+    || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')
+    || host.endsWith('.')) return true;
+  if (host.includes(':')) return true; // IPv6 literal hosts: not allowed for artifacts
   if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') && host.includes(':')
     || host.startsWith('fd') && host.includes(':')) return true;
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -280,6 +504,15 @@ export function parseRecipe(raw: unknown): MicaRecipe {
     const source = record(a.source);
     const kind = str(a.kind) as ArtifactKind;
     if (!(kind in ARTIFACT_TARGET_DIRS)) throw new Error(`invalid recipe: artifact[${index}].kind`);
+    // M5: artifact kind must match the base egg's features.
+    const egg = baseEggById(baseEggId)!;
+    const kindAllowed = kind === 'plugin' ? egg.features.plugins
+      : kind === 'mod' ? egg.features.mods
+      : kind === 'datapack' ? egg.features.datapacks
+      : egg.category === 'minecraft';
+    if (!kindAllowed) {
+      throw new Error(`invalid recipe: artifact[${index}].kind ${kind} not supported by ${baseEggId}`);
+    }
     const artifactName = str(a.name).trim().replace(/\s+/g, ' ').slice(0, 80);
     if (!artifactName || /[<>]/.test(artifactName)) throw new Error(`invalid recipe: artifact[${index}].name`);
     const fileName = str(a.fileName ?? a.file_name).trim();
@@ -305,6 +538,7 @@ export function parseRecipe(raw: unknown): MicaRecipe {
       let parsed: URL;
       try { parsed = new URL(url); } catch { throw new Error(`invalid recipe: artifact[${index}].url`); }
       if (parsed.protocol !== 'https:' || parsed.username || parsed.password
+        || (parsed.port && parsed.port !== '443')
         || isPrivateHost(parsed.hostname) || url.length > 2048) {
         throw new Error(`invalid recipe: artifact[${index}].url`);
       }
@@ -328,13 +562,16 @@ export function parseRecipe(raw: unknown): MicaRecipe {
   if (configPaths.length > RECIPE_MAX_CONFIG_FILES) throw new Error('invalid recipe: too many config files');
   const configOverrides: MicaRecipe['configOverrides'] = {};
   for (const path of configPaths) {
-    if (!CONFIG_PATH_RE.test(path) || path.includes('..') || path.startsWith('/')) {
+    if (!CONFIG_PATH_RE.test(path) || path.includes('..') || path.startsWith('/')
+      || !isAllowedConfigPath(baseEggId, path)) {
       throw new Error(`invalid recipe: config path ${path}`);
     }
     const values = record(rawConfig[path]);
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(values).slice(0, 64)) {
-      if (!/^[A-Za-z0-9._-]{1,80}$/.test(key)) throw new Error(`invalid recipe: config key ${key}`);
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(key) || isDangerousConfigKey(key)) {
+        throw new Error(`invalid recipe: config key ${key}`);
+      }
       const text = typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
       if (text.length > 500 || /[\r\n<>]/.test(text)) throw new Error(`invalid recipe: config value ${key}`);
       clean[key] = text;
@@ -344,10 +581,16 @@ export function parseRecipe(raw: unknown): MicaRecipe {
 
   const rawVariables = record(input.variables);
   const variables: Record<string, string> = {};
+  const allowedVariables = BASE_EGG_VARIABLES[baseEggId] ?? {};
   for (const [key, value] of Object.entries(rawVariables).slice(0, 32)) {
-    if (!ENV_NAME_RE.test(key)) throw new Error(`invalid recipe: variable ${key}`);
+    if (!ENV_NAME_RE.test(key) || BLOCKED_RECIPE_VARIABLES.has(key)
+      || key.endsWith('_PORT') || key.endsWith('_DOWNLOAD_URL')
+      || !(key in allowedVariables)) {
+      throw new Error(`invalid recipe: variable ${key} not allowed for ${baseEggId}`);
+    }
     const text = str(value);
     if (text.length > 200 || /[\r\n]/.test(text)) throw new Error(`invalid recipe: variable value ${key}`);
+    validateVariableValue(key, text, allowedVariables[key]);
     variables[key] = text;
   }
 
