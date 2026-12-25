@@ -126,6 +126,17 @@ const requestedLocation = Astro.url.searchParams.get('location') ?? '';
 const requestedOs = (Astro.url.searchParams.get('os') ?? '').trim();
 const requestedCoupon = (Astro.url.searchParams.get('coupon') ?? '').trim().toUpperCase();
 const checkoutKey = randomUUID();
+// M2: map mã lỗi nạp ví sang câu localized + giữ số tiền đã nhập sau lỗi.
+const walletErrorText = walletError === 'topup-amount' ? c.wallet.topupAmountError
+  : walletError === 'topup-unavailable' ? `${c.wallet.topupUnavailableTitle}. ${c.wallet.topupUnavailableDesc}`
+  : walletError === 'topup' ? c.wallet.topupGenericError
+  : walletError.startsWith('card') ? ''
+  : walletError;
+const keptTopupAmount = (() => {
+  const raw = Number((Astro.url.searchParams.get('amount') ?? '').replace(/\D/g, ''));
+  return Number.isSafeInteger(raw) && raw > 0 && raw <= 999_999_999 ? raw : 200_000;
+})();
+const keptTopupAmountText = new Intl.NumberFormat('vi-VN').format(keptTopupAmount);
 const sepayMethodReady = isSepayPaymentReady(sepaySettings);
 const manualBankMethodReady = Boolean(paymentSettings.bank_name && paymentSettings.account_number && paymentSettings.account_name);
 const bankMethodReady = sepayMethodReady || manualBankMethodReady;
@@ -1487,19 +1498,21 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       </div>
     </div>
     {!checkoutAvailable && <Notice tone="warning" title={c.wallet.topupUnavailableTitle}>{c.wallet.topupUnavailableDesc}{' '}<a class="ticket-subject" style="margin-left:4px;white-space:nowrap;" href="/customer/support/">{c.wallet.topupUnavailableLink} <Icon name="arrow-right" /></a></Notice>}
-    {walletError && <p class="client-alert error" role="alert">{walletError}</p>}
-    <form class="wallet-topup-form" action="/customer/wallet/" method="post">
+    {walletErrorText && <p class="client-alert error" role="alert">{walletErrorText}</p>}
+    <form class="wallet-topup-form" action="/customer/wallet/" method="post" data-topup-amount-error={c.wallet.topupAmountError} novalidate>
       <input type="hidden" name="intent" value="topup" />
       <div class="wallet-presets" role="group" aria-label={c.wallet.presetsAria}>
         {[10_000, 50_000, 100_000, 200_000, 500_000, 1_000_000].map((preset) => (
-          <button type="button" class="ws-secondary wallet-preset-btn" data-topup-preset={String(preset)} aria-pressed={preset === 200_000 ? 'true' : 'false'} disabled={!checkoutAvailable}>{currency(preset)}</button>
+          <button type="button" class="ws-secondary wallet-preset-btn" data-topup-preset={String(preset)} aria-pressed={preset === keptTopupAmount ? 'true' : 'false'} disabled={!checkoutAvailable}>{currency(preset)}</button>
         ))}
       </div>
       <div class="wallet-topup-inputs">
         <label for="wallet-topup-amount">
           {c.wallet.amountLabel}
-          <input id="wallet-topup-amount" type="text" inputmode="numeric" autocomplete="off" value="200.000" required disabled={!checkoutAvailable} />
-          <input id="wallet-topup-amount-raw" name="amount" type="hidden" value="200000" disabled={!checkoutAvailable} />
+          <input id="wallet-topup-amount" type="text" inputmode="numeric" autocomplete="off" value={keptTopupAmountText} required disabled={!checkoutAvailable} aria-describedby="wallet-topup-hint wallet-topup-error" aria-invalid={walletError === 'topup-amount' ? 'true' : undefined} />
+          <input id="wallet-topup-amount-raw" name="amount" type="hidden" value={String(keptTopupAmount)} disabled={!checkoutAvailable} />
+          <small id="wallet-topup-hint" class="wallet-topup-hint">{c.wallet.amountHint}</small>
+          <small id="wallet-topup-error" class="wallet-topup-error" role="alert" hidden></small>
         </label>
         <button class="ws-primary" type="submit" disabled={!checkoutAvailable}><Icon name="wallet-plus" /> {c.wallet.createTopupBtn} <Icon name="arrow-right" /></button>
       </div>
@@ -1618,8 +1631,25 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         }
       });
     });
-    document.querySelector<HTMLFormElement>('.wallet-topup-form')?.addEventListener('submit', () => {
+    const topupForm = document.querySelector<HTMLFormElement>('.wallet-topup-form');
+    const topupErrorEl = document.querySelector<HTMLElement>('#wallet-topup-error');
+    const showTopupError = (message: string) => {
+      if (topupErrorEl) { topupErrorEl.textContent = message; topupErrorEl.hidden = !message; }
+      if (amountInput) {
+        if (message) amountInput.setAttribute('aria-invalid', 'true');
+        else amountInput.removeAttribute('aria-invalid');
+      }
+    };
+    amountInput?.addEventListener('input', () => showTopupError(''));
+    topupForm?.addEventListener('submit', (event) => {
       if (amountInput) syncTopupValue(amountInput.value);
+      const amount = Number(amountRawInput?.value || 0);
+      if (!Number.isSafeInteger(amount) || amount < 10_000 || amount > 100_000_000) {
+        event.preventDefault();
+        showTopupError(topupForm.dataset.topupAmountError || '');
+        amountInput?.focus();
+        amountInput?.select();
+      }
     });
   </script>
 </div>}

@@ -1263,7 +1263,9 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     const flashOk = flashParams.get('auto_saved') || flashParams.get('flash') || flashParams.get('saved');
     const flashErr = flashParams.get('auto_err') || flashParams.get('error');
     if (window.micaNotify) {
-      if (flashErr && flashErr.length > 2) {
+      // Mã lỗi dạng slug (vd 'topup-amount') đã có banner inline giải
+      // thích tại chỗ — toast chỉ hiện thông điệp người đọc được.
+      if (flashErr && flashErr.length > 2 && /\s/.test(flashErr)) {
         window.micaNotify?.({ tone: 'danger', message: flashErr, duration: 5000 });
       } else if (flashOk && flashOk.length > 2 && flashOk !== '1' && flashOk !== 'true' && flashOk !== 'security') {
         window.micaNotify?.({ tone: 'success', message: flashOk, duration: 4200 });
