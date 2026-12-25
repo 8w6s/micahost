@@ -1,4 +1,5 @@
 import { createAccount, database, normalizeEmail, validEmail } from './accounts';
+import { isProductionEnv } from './env-validation';
 
 /**
  * First-run admin bootstrap: `bun run admin:create -- you@example.com`
@@ -9,9 +10,10 @@ import { createAccount, database, normalizeEmail, validEmail } from './accounts'
  * Launch guards:
  * - Admin password must be 12–128 chars (stricter than the customer
  *   minimum of 8; this account can move money).
- * - If an admin already exists, creating ANOTHER one needs the explicit
- *   MICAHOST_ADMIN_CREATE_CONFIRM=1, so a stray rerun on the live host
- *   cannot silently mint a second full admin.
+ * - In production, if an admin already exists, creating ANOTHER one
+ *   needs the explicit MICAHOST_ADMIN_CREATE_CONFIRM=1, so a stray rerun
+ *   on the live host cannot silently mint a second full admin. Dev/test
+ *   seeding stays frictionless.
  * - The password is operator-chosen, so no forced change on first login;
  *   instead the success message reminds to unset the env var (env:check
  *   also warns while it lingers) and to rotate it if it ever sat in a
@@ -28,7 +30,7 @@ if (!validEmail(email) || password.length < 12 || password.length > 128) {
 const existingAdmins = database()
   .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'")
   .get()?.count ?? 0;
-if (existingAdmins > 0 && process.env.MICAHOST_ADMIN_CREATE_CONFIRM !== '1') {
+if (existingAdmins > 0 && isProductionEnv() && process.env.MICAHOST_ADMIN_CREATE_CONFIRM !== '1') {
   console.error(
     `Đã có ${existingAdmins} tài khoản quản trị. Tạo thêm quản trị tối cao cần đặt MICAHOST_ADMIN_CREATE_CONFIRM=1 để xác nhận có chủ đích.`,
   );

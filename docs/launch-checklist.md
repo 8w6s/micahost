@@ -92,8 +92,8 @@ bun -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
   ```
 
 - [ ] Xóa `MICAHOST_ADMIN_PASSWORD` khỏi môi trường/.env ngay sau đó
-  (env:check + checklist ra mắt sẽ cảnh báo nếu còn). Tạo thêm admin
-  sau này cần `MICAHOST_ADMIN_CREATE_CONFIRM=1` có chủ đích.
+  (env:check + checklist ra mắt sẽ cảnh báo nếu còn). Ở production,
+  tạo thêm admin sau này cần `MICAHOST_ADMIN_CREATE_CONFIRM=1` có chủ đích.
 - [ ] Đăng nhập thử, đổi mật khẩu trong Admin → Tài khoản nếu mật khẩu
   bootstrap từng nằm trong lịch sử shell.
 - [ ] Kiểm chứng demo đã khóa trên domain thật (không đăng nhập):
