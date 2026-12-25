@@ -18,6 +18,7 @@ import {
   SESSION_MIN_PRICE_VND,
 } from '../../server/session-rental';
 import { getPricingConfig } from '../../server/pricing';
+import { fmt, formatVndLang, getMessages, intlLocale, plural, resolveLang } from '../lib/i18n';
 
 interface Props {
   account: Account;
@@ -26,35 +27,51 @@ interface Props {
   inviteCode?: string;
 }
 const { account, mode, sessionId = '', inviteCode = '' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const messages = getMessages(lang).surfaces;
+const t = messages.sessions;
+const c = messages.common;
+const hoursLabel = (count: number) => fmt(plural(lang, count, c.hoursOne, c.hoursOther), { count });
+const peopleLabel = (count: number) => fmt(plural(lang, count, c.peopleOne, c.peopleOther), { count });
+const seatsLabel = (count: number) => fmt(plural(lang, count, c.seatsOne, c.seatsOther), { count });
 
 const products = mode === 'list' ? listSessionProducts() : [];
 const mySessions = mode === 'list' ? listMyRentalSessions(account.id) : [];
 const myBundles = mode === 'list' ? listMyBundles(account.id) : [];
 const notices = mode === 'list' || mode === 'detail' ? listSessionNotices(account.id) : [];
 const bundleStatusLabel: Record<string, string> = {
-  active: 'Đang dùng', exhausted: 'Đã dùng hết', expired: 'Hết hạn', refunded: 'Đã hoàn ví',
+  active: t.bundleActive, exhausted: t.bundleExhausted, expired: t.bundleExpired, refunded: t.bundleRefunded,
 };
 const view = mode === 'detail' ? getRentalSessionView(sessionId, account.id) : null;
 const preview = mode === 'join' ? getInvitePreview(inviteCode, account.id) : null;
 
-const vnd = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
+const vnd = (amount: number) => formatVndLang(amount, lang);
 const fmtTime = (ts: number | null) => ts
-  ? new Date(ts).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })
+  ? new Date(ts).toLocaleString(intlLocale(lang), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })
   : '—';
 const statusLabel: Record<string, string> = {
-  collecting: 'Đang gom tiền',
-  active: 'Đang chơi',
-  ended: 'Đã hết buổi',
-  expired: 'Hết hạn gom tiền',
-  cancelled: 'Đã huỷ',
+  collecting: t.statusCollecting,
+  active: t.statusActive,
+  ended: t.statusEnded,
+  expired: t.statusExpired,
+  cancelled: t.statusCancelled,
 };
 const statusTone: Record<string, string> = {
   collecting: 'is-warn', active: 'is-ok', ended: '', expired: 'is-err', cancelled: 'is-err',
 };
 const memberLabel: Record<string, string> = {
-  unpaid: 'Chưa trả', paid: 'Đã trả', refunded: 'Đã hoàn ví', left: 'Đã rời',
+  unpaid: t.memberUnpaid, paid: t.memberPaid, refunded: t.memberRefunded, left: t.memberLeft,
 };
 const hourOptions = [1, 2, 3, 4, 5, 6, 8, 10, 12];
+// Notice lưu ở server bằng tiếng Việt; kind đã biết thì render theo lang.
+const noticeCopy = (notice: { kind: string; title: string; body: string }) => {
+  if (notice.kind !== 'ending_soon') return notice;
+  const minutes = notice.title.match(/(\d+)/)?.[1] ?? '15';
+  return {
+    title: fmt(t.noticeEndingSoonTitle, { minutes }),
+    body: t.noticeEndingSoonBody,
+  };
+};
 const pricingCfg = getPricingConfig();
 const bundlePacks = sessionBundlePacks();
 // Link mời phải dùng origin công khai đã cấu hình (MICAHOST_ORIGIN), không
@@ -71,26 +88,39 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   ? Date.now() - view.session.ends_at <= SESSION_WAKE_GRACE_MS
   : false;
 ---
+<div hidden data-sr-i18n={JSON.stringify({
+  locale: intlLocale(lang),
+  genericError: c.genericError,
+  copied: c.copied,
+  bundlePerDetail: t.bundlePerDetail,
+  bundleRefundConfirm: t.bundleRefundConfirm,
+  cancelConfirm: t.cancelConfirm,
+  guestRevokeConfirm: t.guestRevokeConfirm,
+  countdownExpired: t.countdownExpired,
+  countdownHM: t.countdownHM,
+  countdownMS: t.countdownMS,
+  countdownS: t.countdownS,
+})}></div>
 
 {mode === 'list' && (
   <div class="sr-stack">
     {notices.map((notice) => (
       <p class="client-alert warn sr-notice" role="status">
-        <Icon name="bell" /> <strong>{notice.title}</strong> {notice.body}
-        <a href={`/customer/sessions/${notice.session_id}/`}>Mở buổi chơi</a>
-        <button type="button" class="sr-notice-dismiss" data-sr-notice-dismiss={notice.id}>Đã hiểu</button>
+        <Icon name="bell" /> <strong>{noticeCopy(notice).title}</strong> {noticeCopy(notice).body}
+        <a href={`/customer/sessions/${notice.session_id}/`}>{t.noticeOpen}</a>
+        <button type="button" class="sr-notice-dismiss" data-sr-notice-dismiss={notice.id}>{t.noticeDismiss}</button>
       </p>
     ))}
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
-          <h2><Icon name="layers" /> Gói buổi chơi — mua trước, chơi dần</h2>
-          <p>Mua gói 5/10/20 buổi bằng ví để được giảm 5–15% (giá buổi theo RAM: 3h từ 20.000 ₫ cho gói ≤4GB, 5h = 1,5×). Mỗi lần đổi 1 buổi từ gói, server bật ngay và bạn bè vào miễn phí theo số ghế — khỏi gom tiền từng buổi. Phần chưa dùng hoàn về ví bất cứ lúc nào trước hạn gói; quá hạn gói phần còn lại mất giá trị.</p>
+          <h2><Icon name="layers" /> {t.bundlesTitle}</h2>
+          <p>{t.bundlesLead}</p>
         </div>
       </div>
       {products.length > 0 && (
         <form class="sr-form" data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND}>
-          <label>Gói game
+          <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
                 <option value={product.id} data-session-3h={product.session_3h_vnd}>
@@ -99,28 +129,28 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               ))}
             </select>
           </label>
-          <label>Mỗi buổi chơi
+          <label>{t.bundleHours}
             <select name="session_hours" data-sr-bundle-hours>
-              {hourOptions.map((hours) => <option value={hours} selected={hours === 3}>{hours} giờ</option>)}
+              {hourOptions.map((hours) => <option value={hours} selected={hours === 3}>{hoursLabel(hours)}</option>)}
             </select>
           </label>
-          <label>Số buổi trong gói
+          <label>{t.bundleSessions}
             <select name="sessions" data-sr-bundle-sessions>
               {bundlePacks.map((pack) => (
                 <option value={pack.sessions} selected={pack.sessions === 10}>
-                  {pack.sessions} buổi · giảm {pack.discountBps / 100}% · hạn {pack.validDays} ngày
+                  {fmt(t.bundlePackOption, { sessions: pack.sessions, discount: pack.discountBps / 100, days: pack.validDays })}
                 </option>
               ))}
             </select>
           </label>
           <div class="sr-price-box" aria-live="polite">
-            <div><span>Giá gói (trả bằng ví)</span><strong data-sr-bundle-total>—</strong></div>
-            <div><span>Mỗi buổi</span><strong data-sr-bundle-per>—</strong></div>
-            <div><span>Tiết kiệm</span><strong data-sr-bundle-saved>—</strong></div>
+            <div><span>{t.bundlePrice}</span><strong data-sr-bundle-total>—</strong></div>
+            <div><span>{t.bundlePerSession}</span><strong data-sr-bundle-per>—</strong></div>
+            <div><span>{t.bundleSaved}</span><strong data-sr-bundle-saved>—</strong></div>
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
-          <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> Mua gói bằng ví ({vnd(account.balance ?? 0)})</button>
-          <small class="sr-note">Số dư ví không đủ? <a href="/customer/wallet/">Nạp ví bằng VietQR</a> trước nhé — nạp từ {vnd(pricingCfg.splitBillTopupPushVnd)} một lần dùng cho nhiều buổi, đỡ quét QR nhỏ lẻ; nạp từ {vnd(pricingCfg.topupBonusMinVnd)} còn được tặng thêm {pricingCfg.topupBonusBps / 100}% số dư. Giá gói chốt cố định lúc mua, đổi buổi không bị ảnh hưởng khi giá gói game thay đổi.</small>
+          <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> {fmt(t.bundleBuy, { balance: vnd(account.balance ?? 0) })}</button>
+          <small class="sr-note">{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[0]}<a href="/customer/wallet/">{t.bundleTopupLink}</a>{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[1]}</small>
         </form>
       )}
       {myBundles.length > 0 && (
@@ -128,11 +158,8 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           {myBundles.map((bundle) => (
             <li class="sr-bundle-row">
               <span class="sr-session-main">
-                <strong>{bundle.product_name} · {bundle.session_hours}h/buổi</strong>
-                <small>
-                  Còn {Math.max(0, bundle.sessions_total - bundle.sessions_used)}/{bundle.sessions_total} buổi ·
-                  {' '}{vnd(bundle.price_per_session)}/buổi · hạn dùng {fmtTime(bundle.expires_at)}
-                </small>
+                <strong>{fmt(t.bundleRowTitle, { name: bundle.product_name, hours: bundle.session_hours })}</strong>
+                <small>{fmt(t.bundleRowDetail, { left: Math.max(0, bundle.sessions_total - bundle.sessions_used), total: bundle.sessions_total, per: vnd(bundle.price_per_session), expiry: fmtTime(bundle.expires_at) })}</small>
                 <span class="sr-bundle-bar" aria-hidden="true">
                   <span style={`width:${bundle.sessions_total ? Math.round(((bundle.sessions_total - bundle.sessions_used) / bundle.sessions_total) * 100) : 0}%`}></span>
                 </span>
@@ -143,17 +170,17 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               {bundle.status === 'active' && bundle.sessions_used < bundle.sessions_total && (
                 <span class="sr-bundle-actions">
                   <form data-sr-bundle-redeem={bundle.id}>
-                    <label class="sr-sr-only" for={`sr-seats-${bundle.id}`}>Số ghế</label>
+                    <label class="sr-sr-only" for={`sr-seats-${bundle.id}`}>{t.seatsLabel}</label>
                     <select id={`sr-seats-${bundle.id}`} name="split_count">
                       {Array.from({ length: SESSION_MAX_SPLIT }, (_, i) => i + 1).map((count) => (
-                        <option value={count} selected={count === 4}>{count} ghế</option>
+                        <option value={count} selected={count === 4}>{seatsLabel(count)}</option>
                       ))}
                     </select>
-                    <button class="ws-primary" type="submit"><Icon name="play" /> Đổi 1 buổi &amp; bật server</button>
+                    <button class="ws-primary" type="submit"><Icon name="play" /> {t.bundleRedeem}</button>
                   </form>
                   <button class="sr-danger" type="button" data-sr-bundle-refund={bundle.id}
                     data-refund-amount={(bundle.sessions_total - bundle.sessions_used) * bundle.price_per_session}>
-                    Hoàn phần chưa dùng ({vnd((bundle.sessions_total - bundle.sessions_used) * bundle.price_per_session)})
+                    {fmt(t.bundleRefund, { amount: vnd((bundle.sessions_total - bundle.sessions_used) * bundle.price_per_session) })}
                   </button>
                 </span>
               )}
@@ -166,15 +193,15 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
-          <h2><Icon name="users" /> Tạo buổi chơi mới</h2>
-          <p>Chọn gói game, số giờ và số người chia. Giá buổi theo RAM (3h: ≤4GB {vnd(pricingCfg.session3hVnd.le4Gb)} · 6–8GB {vnd(pricingCfg.session3hVnd.gb6To8)} · 12GB {vnd(pricingCfg.session3hVnd.gb12)} · 16GB {vnd(pricingCfg.session3hVnd.gb16)}; buổi 5h = 1,5×). Buổi đầu tiên ≤4GB/3h chỉ {vnd(pricingCfg.promo.firstSessionVnd)} cho tài khoản mới. Bạn trả phần của mình là server bật ngay; mỗi bạn trả thêm sẽ cộng thêm giờ chơi. Gửi link để bạn bè quét VietQR phần của họ — hoặc nạp ví từ {vnd(pricingCfg.splitBillTopupPushVnd)} một lần rồi trả phần chia bằng ví cho gọn.</p>
+          <h2><Icon name="users" /> {t.createTitle}</h2>
+          <p>{fmt(t.createLead, { le4: vnd(pricingCfg.session3hVnd.le4Gb), gb6To8: vnd(pricingCfg.session3hVnd.gb6To8), gb12: vnd(pricingCfg.session3hVnd.gb12), gb16: vnd(pricingCfg.session3hVnd.gb16), promo: vnd(pricingCfg.promo.firstSessionVnd), push: vnd(pricingCfg.splitBillTopupPushVnd) })}</p>
         </div>
       </div>
       {products.length === 0 ? (
-        <p class="client-alert">Chưa có gói game nào mở thuê theo buổi. Khi admin bật gói game trong cửa hàng, buổi chơi sẽ tạo được tại đây.</p>
+        <p class="client-alert">{t.noProducts}</p>
       ) : (
         <form class="sr-form" data-sr-create data-sr-min-price={SESSION_MIN_PRICE_VND}>
-          <label>Gói game
+          <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
                 <option value={product.id} data-session-3h={product.session_3h_vnd}>
@@ -183,48 +210,48 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               ))}
             </select>
           </label>
-          <label>Chơi bao lâu
+          <label>{t.durationLabel}
             <select name="duration_hours" data-sr-hours>
-              {hourOptions.map((hours) => <option value={hours} selected={hours === 3}>{hours} giờ</option>)}
+              {hourOptions.map((hours) => <option value={hours} selected={hours === 3}>{hoursLabel(hours)}</option>)}
             </select>
           </label>
-          <label>Chia cho mấy người (gồm bạn)
+          <label>{t.splitLabel}
             <select name="split_count" data-sr-split>
               {Array.from({ length: SESSION_MAX_SPLIT }, (_, i) => i + 1).map((count) => (
-                <option value={count} selected={count === 4}>{count} người</option>
+                <option value={count} selected={count === 4}>{peopleLabel(count)}</option>
               ))}
             </select>
           </label>
-          <label>Tên buổi (tuỳ chọn)
-            <input name="title" maxlength="80" placeholder="Vd: Tối nay sinh tồn" autocomplete="off" />
+          <label>{t.titleLabel}
+            <input name="title" maxlength="80" placeholder={t.titlePlaceholder} autocomplete="off" />
           </label>
           <div class="sr-price-box" aria-live="polite">
-            <div><span>Giá buổi</span><strong data-sr-total>—</strong></div>
-            <div><span>Bạn trả (gồm phần dư làm tròn)</span><strong data-sr-host>—</strong></div>
-            <div><span>Mỗi bạn còn lại</span><strong data-sr-friend>—</strong></div>
+            <div><span>{t.priceTotal}</span><strong data-sr-total>—</strong></div>
+            <div><span>{t.priceHost}</span><strong data-sr-host>—</strong></div>
+            <div><span>{t.priceFriend}</span><strong data-sr-friend>—</strong></div>
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
-          <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> Tạo buổi &amp; lấy link chia tiền</button>
-          <small class="sr-note" data-sr-small-share hidden>Phần mỗi người dưới mức nạp QR tối thiểu — quét QR sẽ nạp tối thiểu 10.000 ₫ vào ví, hệ thống trừ đúng phần chia, phần dư ở lại ví dùng cho buổi sau.</small>
-          <small class="sr-note">Tối đa {SESSION_MAX_HOURS} giờ/buổi. Nếu bạn chưa trả phần của mình trong 2 giờ, buổi hết hạn chờ và tiền bạn bè đã trả được hoàn về ví.</small>
+          <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> {t.createSubmit}</button>
+          <small class="sr-note" data-sr-small-share hidden>{t.smallShareNote}</small>
+          <small class="sr-note">{fmt(t.createNote, { maxHours: SESSION_MAX_HOURS })}</small>
         </form>
       )}
       <form class="sr-join-row" data-sr-join>
-        <label class="sr-join-label" for="sr-join-code">Có mã mời của bạn bè?</label>
-        <input id="sr-join-code" name="code" maxlength="16" placeholder="Nhập mã mời, vd AB3K9XYZ" autocomplete="off" autocapitalize="characters" />
-        <button class="ws-secondary" type="submit">Vào buổi</button>
+        <label class="sr-join-label" for="sr-join-code">{t.joinLabel}</label>
+        <input id="sr-join-code" name="code" maxlength="16" placeholder={t.joinPlaceholder} autocomplete="off" autocapitalize="characters" />
+        <button class="ws-secondary" type="submit">{t.joinSubmit}</button>
       </form>
     </section>
 
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
-          <h2>Buổi của tôi <span class="ws-count">{mySessions.length}</span></h2>
-          <p>Buổi bạn tạo hoặc được mời tham gia.</p>
+          <h2>{t.myTitle} <span class="ws-count">{mySessions.length}</span></h2>
+          <p>{t.myLead}</p>
         </div>
       </div>
       {mySessions.length === 0 ? (
-        <p class="client-alert">Chưa có buổi nào. Tạo buổi đầu tiên ở trên rồi gửi link cho nhóm bạn nhé.</p>
+        <p class="client-alert">{t.myEmpty}</p>
       ) : (
         <ul class="sr-session-list">
           {mySessions.map((item) => (
@@ -232,7 +259,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               <a class="sr-session-row" href={`/customer/sessions/${item.session.id}/`}>
                 <span class="sr-session-main">
                   <strong>{item.session.title || item.session.product_name}</strong>
-                  <small>{item.session.product_name} · {item.session.duration_hours}h · {item.members.length}/{item.session.split_count} người · {item.is_host ? 'Bạn là chủ buổi' : 'Bạn được mời'}</small>
+                  <small>{fmt(t.myRowDetail, { name: item.session.product_name, hours: item.session.duration_hours, members: item.members.length, split: item.session.split_count, role: item.is_host ? t.roleHost : t.roleInvited })}</small>
                 </span>
                 <span class="sr-session-side">
                   <span class:list={['ws-status', statusTone[item.session.status]]}>{statusLabel[item.session.status]}</span>
@@ -250,9 +277,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 
 {mode === 'detail' && !view && (
   <section class="ws-card">
-    <h2>Không tìm thấy buổi chơi</h2>
-    <p>Buổi này không tồn tại hoặc bạn không phải thành viên. Nếu bạn có mã mời, hãy vào buổi bằng mã đó.</p>
-    <a class="ws-primary" href="/customer/sessions/">Về danh sách buổi chơi</a>
+    <h2>{t.notFoundTitle}</h2>
+    <p>{t.notFoundBody}</p>
+    <a class="ws-primary" href="/customer/sessions/">{t.backToList}</a>
   </section>
 )}
 
@@ -260,16 +287,16 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   <div class="sr-stack" data-sr-detail data-session-id={view.session.id} data-status={view.session.status} data-paid-total={view.paid_total} data-ends-at={view.session.ends_at ?? ''}>
     {notices.filter((notice) => notice.session_id === view.session.id).map((notice) => (
       <p class="client-alert warn sr-notice" role="status">
-        <Icon name="bell" /> <strong>{notice.title}</strong> {notice.body}
-        <button type="button" class="sr-notice-dismiss" data-sr-notice-dismiss={notice.id}>Đã hiểu</button>
+        <Icon name="bell" /> <strong>{noticeCopy(notice).title}</strong> {noticeCopy(notice).body}
+        <button type="button" class="sr-notice-dismiss" data-sr-notice-dismiss={notice.id}>{t.noticeDismiss}</button>
       </p>
     ))}
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
-          <span class="client-kicker">BUỔI CHƠI · MÃ {view.session.invite_code}</span>
+          <span class="client-kicker">{fmt(t.detailKicker, { code: view.session.invite_code })}</span>
           <h2>{view.session.title || view.session.product_name}</h2>
-          <p>{view.session.product_name} · {view.session.cpu} · {view.session.ram} · {view.session.disk}{view.session.location ? ` · ${view.session.location}` : ''} · {view.session.duration_hours} giờ</p>
+          <p>{fmt(t.detailMeta, { name: view.session.product_name, cpu: view.session.cpu, ram: view.session.ram, disk: view.session.disk, location: view.session.location ? ` · ${view.session.location}` : '', hours: view.session.duration_hours })}</p>
         </div>
         <span class:list={['ws-status', statusTone[view.session.status]]}>{statusLabel[view.session.status]}</span>
       </div>
@@ -279,12 +306,12 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
             <span style={`width:${progress}%`}></span>
           </div>
-          <p class="sr-progress-label">Đã gom <strong>{vnd(view.paid_total)}</strong> / {vnd(view.session.total_amount)} · còn thiếu <strong>{vnd(view.remaining_amount)}</strong> · hạn gom tiền {fmtTime(view.session.collect_deadline_at)} (<span data-sr-countdown data-target={view.session.collect_deadline_at}>…</span>)</p>
+          <p class="sr-progress-label">{fmt(t.progressCollecting, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount), deadline: fmtTime(view.session.collect_deadline_at)})} (<span data-sr-countdown data-target={view.session.collect_deadline_at}>…</span>)</p>
           <div class="sr-invite">
-            <input readonly value={inviteUrl} data-sr-invite-url aria-label="Link mời bạn bè" />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> Sao chép link</button>
+            <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button>
           </div>
-          <small class="sr-note">Gửi link này cho bạn bè. Bạn trả phần của mình là server bật ngay — không cần chờ gom đủ. Bạn bè trả thêm sẽ cộng thêm giờ chơi.</small>
+          <small class="sr-note">{t.inviteNote}</small>
         </>
       )}
       {view.session.status === 'active' && view.remaining_amount > 0 && (
@@ -292,35 +319,35 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
             <span style={`width:${progress}%`}></span>
           </div>
-          <p class="sr-progress-label">Đã gom <strong>{vnd(view.paid_total)}</strong> / {vnd(view.session.total_amount)} · còn <strong>{vnd(view.remaining_amount)}</strong> nữa là đủ trọn buổi. Bạn bè trả thêm sẽ cộng giờ chơi.</p>
+          <p class="sr-progress-label">{fmt(t.progressActive, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount) })}</p>
           <div class="sr-invite">
-            <input readonly value={inviteUrl} data-sr-invite-url aria-label="Link mời bạn bè" />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> Sao chép link</button>
+            <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button>
           </div>
         </>
       )}
 
       {view.is_host && !view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && (
         <div class="sr-guest-box">
-          <h3><Icon name="users" /> Link khách mời — bạn không cần tài khoản</h3>
-          <p>Bạn bè mở link, thấy ai đã trả và quét VietQR đúng phần chia cố định (tối thiểu {vnd(SESSION_GUEST_MIN_VND)}, trả hơn thành thêm giờ chơi). Khoản khách trả cộng giờ như thành viên. Tạo link mới sẽ thu hồi link cũ.</p>
+          <h3><Icon name="users" /> {t.guestBoxTitle}</h3>
+          <p>{fmt(t.guestBoxBody, { min: vnd(SESSION_GUEST_MIN_VND) })}</p>
           <div class="sr-invite">
-            <input readonly value="" placeholder={view.has_guest_link ? 'Đang có link khách mời hoạt động — tạo link mới để xem/sao chép' : 'Chưa có link khách mời'} data-sr-guest-url aria-label="Link khách mời" />
-            <button class="ws-secondary" type="button" data-sr-guest-create><Icon name="key" /> {view.has_guest_link ? 'Tạo link mới' : 'Tạo link khách mời'}</button>
-            <button class="ws-secondary" type="button" data-sr-guest-copy hidden><Icon name="copy" /> Sao chép</button>
+            <input readonly value="" placeholder={view.has_guest_link ? t.guestPlaceholderActive : t.guestPlaceholderNone} data-sr-guest-url aria-label={t.guestAria} />
+            <button class="ws-secondary" type="button" data-sr-guest-create><Icon name="key" /> {view.has_guest_link ? t.guestCreateNew : t.guestCreate}</button>
+            <button class="ws-secondary" type="button" data-sr-guest-copy hidden><Icon name="copy" /> {c.copy}</button>
             {view.has_guest_link && (
-              <button class="sr-danger" type="button" data-sr-guest-revoke>Thu hồi link</button>
+              <button class="sr-danger" type="button" data-sr-guest-revoke>{t.guestRevoke}</button>
             )}
           </div>
-          <small class="sr-note">Chỉ gửi link cho người bạn tin tưởng: ai có link cũng xem được tên người đã trả và quét QR trả phần chia.</small>
+          <small class="sr-note">{t.guestNote}</small>
         </div>
       )}
       {view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && (
         <>
-          <p class="client-alert">Buổi này đổi từ gói buổi — bạn đã bao trọn, bạn bè vào miễn phí theo số ghế bằng link mời.</p>
+          <p class="client-alert">{t.bundleSessionNote}</p>
           <div class="sr-invite">
-            <input readonly value={inviteUrl} data-sr-invite-url aria-label="Link mời bạn bè" />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> Sao chép link</button>
+            <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button>
           </div>
         </>
       )}
@@ -328,40 +355,38 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {view.session.status === 'active' && view.session.ends_at && (
         <>
           <p class:list={['client-alert', { warn: warn15 }]}>
-            Server đang chạy{view.service_status === 'pending' ? ' (đang chờ cấp phát — chưa có node trống, admin sẽ xử lý)' : ''}.
-            Còn <strong data-sr-countdown data-target={view.session.ends_at}>…</strong> nữa là hết buổi ({fmtTime(view.session.ends_at)}).
-            {warn15 && ' Sắp hết giờ! Gia hạn thêm để chơi tiếp, world vẫn được giữ nguyên.'}
+            {fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[0]}<strong data-sr-countdown data-target={view.session.ends_at}>…</strong>{fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[1]}
           </p>
           {view.session.service_id && (
-            <a class="ws-primary" href={`/panel/game-servers/${view.session.service_id}/`}><Icon name="play" /> Mở bảng điều khiển server</a>
+            <a class="ws-primary" href={`/panel/game-servers/${view.session.service_id}/`}><Icon name="play" /> {t.openPanel}</a>
           )}
           {view.is_host && (
             <form class="sr-extend" data-sr-extend>
-              <label>Gia hạn thêm
-                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{h} giờ · {vnd(sessionExtendVnd(view.session.ram, h))}</option>)}</select>
+              <label>{t.extendLabel}
+                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVnd(view.session.ram, h)) })}</option>)}</select>
               </label>
-              <button class="ws-secondary" type="submit">Gia hạn bằng ví</button>
-              <small>Số dư ví: {vnd(account.balance ?? 0)} · <a href="/customer/wallet/">Nạp ví bằng VietQR</a></small>
+              <button class="ws-secondary" type="submit">{t.extendWallet}</button>
+              <small>{fmt(t.walletBalance, { balance: vnd(account.balance ?? 0) })}<a href="/customer/wallet/">{t.topupLink}</a></small>
             </form>
           )}
           {view.is_host && (
             <div class="sr-extend-qr">
               <button class="ws-primary" type="button" data-sr-extend-qr="1">
-                <Icon name="qr" /> Gia hạn +1 giờ quét VietQR ({vnd(sessionExtendVnd(view.session.ram, 1))})
+                <Icon name="qr" /> {fmt(t.extendQr1, { price: vnd(sessionExtendVnd(view.session.ram, 1)) })}
               </button>
               <button class="ws-secondary" type="button" data-sr-extend-qr="3">
-                +3 giờ ({vnd(sessionExtendVnd(view.session.ram, 3))})
+                {fmt(t.extendQr3, { price: vnd(sessionExtendVnd(view.session.ram, 3)) })}
               </button>
               <div class="sr-qr" data-sr-extend-qr-box hidden>
-                <img data-sr-extend-qr-img alt="Mã VietQR gia hạn buổi chơi" width="220" height="220" />
+                <img data-sr-extend-qr-img alt={t.extendQrAlt} width="220" height="220" />
                 <dl>
-                  <div><dt>Ngân hàng</dt><dd data-sr-extend-qr-bank>—</dd></div>
-                  <div><dt>Số tài khoản</dt><dd data-sr-extend-qr-account>—</dd></div>
-                  <div><dt>Chủ tài khoản</dt><dd data-sr-extend-qr-name>—</dd></div>
-                  <div><dt>Số tiền</dt><dd data-sr-extend-qr-amount>—</dd></div>
-                  <div><dt>Nội dung</dt><dd data-sr-extend-qr-memo>—</dd></div>
+                  <div><dt>{c.qrBank}</dt><dd data-sr-extend-qr-bank>—</dd></div>
+                  <div><dt>{c.qrAccount}</dt><dd data-sr-extend-qr-account>—</dd></div>
+                  <div><dt>{c.qrAccountName}</dt><dd data-sr-extend-qr-name>—</dd></div>
+                  <div><dt>{c.qrAmount}</dt><dd data-sr-extend-qr-amount>—</dd></div>
+                  <div><dt>{c.qrMemo}</dt><dd data-sr-extend-qr-memo>—</dd></div>
                 </dl>
-                <small>Chuyển đúng số tiền + nội dung, giờ chơi tự cộng khi ngân hàng báo về. Mã QR hết hạn sau 30 phút.</small>
+                <small>{t.extendQrNote}</small>
               </div>
             </div>
           )}
@@ -370,43 +395,38 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 
       {view.session.status === 'ended' && (
         <>
-          <p class="client-alert">
-            Buổi chơi đã kết thúc, container server đã dừng và world được giữ nguyên.
-            {canWake
-              ? ' Gia hạn trong 24 giờ kể từ lúc hết buổi để đánh thức server chơi tiếp đúng world cũ.'
-              : ' Đã quá 24 giờ đánh thức — tạo buổi mới để chơi tiếp với nhóm.'}
-          </p>
+          <p class="client-alert">{t.endedNote}{canWake ? t.endedWake : t.endedTooLate}</p>
           {view.is_host && canWake && (
             <div class="sr-extend-qr">
               <button class="ws-primary" type="button" data-sr-extend-qr="1">
-                <Icon name="qr" /> Đánh thức +1 giờ quét VietQR ({vnd(sessionExtendVnd(view.session.ram, 1))})
+                <Icon name="qr" /> {fmt(t.wakeQr1, { price: vnd(sessionExtendVnd(view.session.ram, 1)) })}
               </button>
               <form class="sr-extend" data-sr-extend>
-                <label>Hoặc gia hạn bằng ví
-                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{h} giờ · {vnd(sessionExtendVnd(view.session.ram, h))}</option>)}</select>
+                <label>{t.wakeWalletLabel}
+                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVnd(view.session.ram, h)) })}</option>)}</select>
                 </label>
-                <button class="ws-secondary" type="submit">Đánh thức bằng ví ({vnd(account.balance ?? 0)})</button>
+                <button class="ws-secondary" type="submit">{fmt(t.wakeWallet, { balance: vnd(account.balance ?? 0) })}</button>
               </form>
               <div class="sr-qr" data-sr-extend-qr-box hidden>
-                <img data-sr-extend-qr-img alt="Mã VietQR đánh thức buổi chơi" width="220" height="220" />
+                <img data-sr-extend-qr-img alt={t.wakeQrAlt} width="220" height="220" />
                 <dl>
-                  <div><dt>Ngân hàng</dt><dd data-sr-extend-qr-bank>—</dd></div>
-                  <div><dt>Số tài khoản</dt><dd data-sr-extend-qr-account>—</dd></div>
-                  <div><dt>Chủ tài khoản</dt><dd data-sr-extend-qr-name>—</dd></div>
-                  <div><dt>Số tiền</dt><dd data-sr-extend-qr-amount>—</dd></div>
-                  <div><dt>Nội dung</dt><dd data-sr-extend-qr-memo>—</dd></div>
+                  <div><dt>{c.qrBank}</dt><dd data-sr-extend-qr-bank>—</dd></div>
+                  <div><dt>{c.qrAccount}</dt><dd data-sr-extend-qr-account>—</dd></div>
+                  <div><dt>{c.qrAccountName}</dt><dd data-sr-extend-qr-name>—</dd></div>
+                  <div><dt>{c.qrAmount}</dt><dd data-sr-extend-qr-amount>—</dd></div>
+                  <div><dt>{c.qrMemo}</dt><dd data-sr-extend-qr-memo>—</dd></div>
                 </dl>
-                <small>Chuyển đúng số tiền + nội dung, server tự bật lại khi ngân hàng báo về.</small>
+                <small>{t.wakeQrNote}</small>
               </div>
             </div>
           )}
         </>
       )}
       {view.session.status === 'expired' && (
-        <p class="client-alert">Buổi hết hạn chờ gom tiền nên đã đóng. Phần tiền đã trả được hoàn về ví từng người.</p>
+        <p class="client-alert">{t.expiredNote}</p>
       )}
       {view.session.status === 'cancelled' && (
-        <p class="client-alert">Chủ buổi đã huỷ buổi này. Phần tiền đã trả được hoàn về ví từng người.</p>
+        <p class="client-alert">{t.cancelledNote}</p>
       )}
       <p class="sr-error" data-sr-error role="alert" hidden></p>
     </section>
@@ -414,8 +434,8 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
-          <h2><Icon name="users" /> Ai đã trả? <span class="ws-count">{view.members.filter((m) => m.status === 'paid').length}/{view.session.split_count}</span></h2>
-          <p>Chia đều {view.session.split_count} người; chủ buổi trả phần dư làm tròn nếu có.</p>
+          <h2><Icon name="users" /> {t.whoPaidTitle} <span class="ws-count">{view.members.filter((m) => m.status === 'paid').length}/{view.session.split_count}</span></h2>
+          <p>{fmt(t.whoPaidLead, { split: view.session.split_count })}</p>
         </div>
       </div>
       <ul class="sr-member-list">
@@ -423,14 +443,14 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <li class="sr-member-row">
             <span class="sr-avatar" aria-hidden="true">{member.display_name.slice(0, 1).toUpperCase()}</span>
             <span class="sr-member-main">
-              <strong>{member.display_name}{member.account_id === account.id ? ' (bạn)' : ''}</strong>
-              <small>{member.is_host === 1 ? 'Chủ buổi' : 'Bạn bè'} · phần {vnd(member.share_amount)}{member.paid_amount > member.share_amount ? ` · đã trả ${vnd(member.paid_amount)}` : ''}</small>
+              <strong>{member.display_name}{member.account_id === account.id ? t.youSuffix : ''}</strong>
+              <small>{fmt(t.memberShare, { role: member.is_host === 1 ? t.hostLabel : t.friendLabel, share: vnd(member.share_amount), paidExtra: member.paid_amount > member.share_amount ? fmt(t.memberPaidExtra, { paid: vnd(member.paid_amount) }) : '' })}</small>
             </span>
             <span class:list={['ws-status', member.status === 'paid' ? 'is-ok' : member.status === 'unpaid' ? 'is-warn' : '']}>
               {member.status === 'paid' && <Icon name="check" />}{memberLabel[member.status]}
             </span>
             {view.is_host && ['collecting', 'active'].includes(view.session.status) && member.is_host !== 1 && member.status === 'unpaid' && (
-              <button class="sr-kick" type="button" data-sr-kick={member.id} title="Mời ra khỏi buổi">Mời ra</button>
+              <button class="sr-kick" type="button" data-sr-kick={member.id} title={t.kickTitle}>{t.kick}</button>
             )}
           </li>
         ))}
@@ -438,16 +458,16 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <li class="sr-member-row">
             <span class="sr-avatar is-guest" aria-hidden="true">{(payment.display_name || 'K').slice(0, 1).toUpperCase()}</span>
             <span class="sr-member-main">
-              <strong>{payment.display_name || 'Khách mời'}</strong>
-              <small>Khách mời qua link · đã trả {vnd(payment.amount)}</small>
+              <strong>{payment.display_name || t.guestName}</strong>
+              <small>{fmt(t.guestPaidDetail, { amount: vnd(payment.amount) })}</small>
             </span>
-            <span class="ws-status is-ok"><Icon name="check" />Đã trả</span>
+            <span class="ws-status is-ok"><Icon name="check" />{t.memberPaid}</span>
           </li>
         ))}
         {Array.from({ length: Math.max(0, view.session.split_count - view.members.length) }).map(() => (
           <li class="sr-member-row is-empty">
             <span class="sr-avatar" aria-hidden="true">?</span>
-            <span class="sr-member-main"><strong>Chỗ trống</strong><small>Chờ bạn bè vào bằng link mời</small></span>
+            <span class="sr-member-main"><strong>{t.emptySeat}</strong><small>{t.emptySeatNote}</small></span>
             <span class="ws-status">{vnd(splitShares(view.session.total_amount, view.session.split_count).friendShare)}</span>
           </li>
         ))}
@@ -455,42 +475,42 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 
       {['collecting', 'active'].includes(view.session.status) && view.my_member?.status === 'unpaid' && (
         <div class="sr-pay-box">
-          <h3>Phần của bạn: {vnd(view.my_member.share_amount)}</h3>
+          <h3>{fmt(t.yourShare, { amount: vnd(view.my_member.share_amount) })}</h3>
           <div class="sr-pay-actions">
             <button class="ws-primary" type="button" data-sr-pay-wallet>
-              <Icon name="wallet" /> Trả bằng ví ({vnd(account.balance ?? 0)})
+              <Icon name="wallet" /> {fmt(t.payWallet, { balance: vnd(account.balance ?? 0) })}
             </button>
             <button class="ws-secondary" type="button" data-sr-pay-qr>
-              <Icon name="qr" /> Quét VietQR
+              <Icon name="qr" /> {t.payQr}
             </button>
           </div>
           <div class="sr-qr" data-sr-qr-box hidden>
-            <img data-sr-qr-img alt="Mã VietQR trả phần chia buổi chơi" width="220" height="220" />
+            <img data-sr-qr-img alt={t.payQrAlt} width="220" height="220" />
             <dl>
-              <div><dt>Ngân hàng</dt><dd data-sr-qr-bank>—</dd></div>
-              <div><dt>Số tài khoản</dt><dd data-sr-qr-account>—</dd></div>
-              <div><dt>Chủ tài khoản</dt><dd data-sr-qr-name>—</dd></div>
-              <div><dt>Số tiền</dt><dd data-sr-qr-amount>—</dd></div>
-              <div><dt>Nội dung</dt><dd data-sr-qr-memo>—</dd></div>
+              <div><dt>{c.qrBank}</dt><dd data-sr-qr-bank>—</dd></div>
+              <div><dt>{c.qrAccount}</dt><dd data-sr-qr-account>—</dd></div>
+              <div><dt>{c.qrAccountName}</dt><dd data-sr-qr-name>—</dd></div>
+              <div><dt>{c.qrAmount}</dt><dd data-sr-qr-amount>—</dd></div>
+              <div><dt>{c.qrMemo}</dt><dd data-sr-qr-memo>—</dd></div>
             </dl>
-            <small>QR nạp tối thiểu 10.000 ₫ vào ví; hệ thống trừ đúng phần chia của bạn, phần dư ở lại ví. Chuyển đúng số tiền + nội dung, trang này tự cập nhật khi ngân hàng báo về. Hoặc mở <a data-sr-qr-invoice href="#">hoá đơn</a> để xem trạng thái.</small>
+            <small>{t.payQrNote.split(t.payQrInvoice)[0]}<a data-sr-qr-invoice href="#">{t.payQrInvoice}</a>{t.payQrNote.split(t.payQrInvoice)[1]}</small>
           </div>
         </div>
       )}
       {view.session.status === 'collecting' && view.my_member?.status === 'paid' && (
-        <p class="client-alert">{view.is_host ? 'Bạn đã trả xong.' : 'Bạn đã trả xong phần của mình. Chủ buổi trả là server bật ngay.'}</p>
+        <p class="client-alert">{view.is_host ? t.paidHost : t.paidFriend}</p>
       )}
 
       {['collecting', 'active'].includes(view.session.status) && (
         <div class="sr-manage">
           {view.is_host && view.remaining_amount > 0 && (
-            <button class="ws-secondary" type="button" data-sr-cover>Trả nốt {vnd(view.remaining_amount)} còn thiếu{view.session.status === 'collecting' ? ' & bật server ngay' : ' để đủ trọn buổi'}</button>
+            <button class="ws-secondary" type="button" data-sr-cover>{fmt(view.session.status === 'collecting' ? t.coverCollecting : t.coverActive, { amount: vnd(view.remaining_amount) })}</button>
           )}
           {view.is_host && view.session.status === 'collecting' && (
-            <button class="sr-danger" type="button" data-sr-cancel>Huỷ buổi (hoàn ví cho người đã trả)</button>
+            <button class="sr-danger" type="button" data-sr-cancel>{t.cancelSession}</button>
           )}
           {!view.is_host && view.my_member?.status === 'unpaid' && (
-            <button class="sr-danger" type="button" data-sr-leave>Rời buổi</button>
+            <button class="sr-danger" type="button" data-sr-leave>{t.leaveSession}</button>
           )}
         </div>
       )}
@@ -500,40 +520,40 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 
 {mode === 'join' && !preview && (
   <section class="ws-card">
-    <h2>Mã mời không tồn tại</h2>
-    <p>Link mời có thể đã sai hoặc buổi đã bị xoá. Hỏi lại bạn bè mã mời mới nhé.</p>
-    <a class="ws-primary" href="/customer/sessions/">Về buổi chơi của tôi</a>
+    <h2>{t.joinNotFoundTitle}</h2>
+    <p>{t.joinNotFoundBody}</p>
+    <a class="ws-primary" href="/customer/sessions/">{t.backToMine}</a>
   </section>
 )}
 
 {mode === 'join' && preview && (
   <section class="ws-card sr-join-card" data-sr-join-card data-code={preview.session.invite_code}>
-    <span class="client-kicker">LỜI MỜI BUỔI CHƠI</span>
+    <span class="client-kicker">{t.joinKicker}</span>
     <h2>{preview.session.title || preview.session.product_name}</h2>
-    <p><strong>{preview.host_display_name}</strong> mời bạn chơi {preview.session.product_name} trong {preview.session.duration_hours} giờ, chia đều {preview.session.split_count} người.</p>
+    <p>{fmt(t.joinLead, { host: preview.host_display_name, name: preview.session.product_name, hours: preview.session.duration_hours, split: preview.session.split_count })}</p>
     <dl class="sr-join-dl">
-      <div><dt>Giá buổi</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
-      <div><dt>Phần của bạn</dt><dd>{vnd(preview.friend_share)}</dd></div>
-      <div><dt>Đã có</dt><dd>{preview.member_count}/{preview.session.split_count} người · đã gom {vnd(preview.paid_total)}</dd></div>
+      <div><dt>{t.joinPrice}</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
+      <div><dt>{t.joinYourShare}</dt><dd>{vnd(preview.friend_share)}</dd></div>
+      <div><dt>{t.joinMembers}</dt><dd>{fmt(t.joinMembersValue, { count: preview.member_count, split: preview.session.split_count, paid: vnd(preview.paid_total) })}</dd></div>
       {preview.session.status === 'collecting' ? (
-        <div><dt>Hạn gom tiền</dt><dd>{fmtTime(preview.session.collect_deadline_at)}</dd></div>
+        <div><dt>{t.joinDeadline}</dt><dd>{fmtTime(preview.session.collect_deadline_at)}</dd></div>
       ) : preview.session.status === 'active' ? (
-        <div><dt>Đang chơi đến</dt><dd>{fmtTime(preview.session.ends_at)}</dd></div>
+        <div><dt>{t.joinPlayingUntil}</dt><dd>{fmtTime(preview.session.ends_at)}</dd></div>
       ) : (
-        <div><dt>Trạng thái</dt><dd>{statusLabel[preview.session.status]}</dd></div>
+        <div><dt>{t.joinStatus}</dt><dd>{statusLabel[preview.session.status]}</dd></div>
       )}
     </dl>
     <p class="sr-error" data-sr-error role="alert" hidden></p>
     {preview.already_member ? (
-      <a class="ws-primary" href={`/customer/sessions/${preview.session.id}/`}>Bạn đã ở trong buổi — mở buổi chơi</a>
+      <a class="ws-primary" href={`/customer/sessions/${preview.session.id}/`}>{t.joinAlready}</a>
     ) : !['collecting', 'active'].includes(preview.session.status) ? (
-      <p class="client-alert">Buổi này không còn nhận người mới ({statusLabel[preview.session.status]}).</p>
+      <p class="client-alert">{fmt(t.joinClosed, { status: statusLabel[preview.session.status] })}</p>
     ) : preview.member_count >= preview.session.split_count ? (
-      <p class="client-alert">Buổi đã đủ người rồi.</p>
+      <p class="client-alert">{t.joinFull}</p>
     ) : (
-      <button class="ws-primary" type="button" data-sr-join-confirm><Icon name="users" /> Tham gia buổi (phần của bạn {vnd(preview.friend_share)})</button>
+      <button class="ws-primary" type="button" data-sr-join-confirm><Icon name="users" /> {fmt(t.joinConfirm, { share: vnd(preview.friend_share) })}</button>
     )}
-    <small class="sr-note">Tham gia chưa tốn tiền. Bạn trả phần của mình bằng ví hoặc VietQR ở bước sau — khoản trả của bạn cộng thêm giờ chơi cho cả nhóm. Nếu chủ buổi không bật buổi, tiền đã trả được hoàn về ví.</small>
+    <small class="sr-note">{t.joinNote}</small>
   </section>
 )}
 
@@ -644,7 +664,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 </style>
 
 <script>
-  const vnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)} ₫`;
+  const srCopy = JSON.parse(document.querySelector<HTMLElement>('[data-sr-i18n]')?.dataset.srI18n || '{}') as Record<string, string>;
+  const fill = (template: string, vars: Record<string, string | number>) =>
+    template.replace(/\{(\w+)\}/g, (match, key: string) => (key in vars ? String(vars[key]) : match));
+  const vnd = (n: number) => `${new Intl.NumberFormat(srCopy.locale || 'vi-VN').format(n)} ₫`;
   const showError = (root: Element | null, message: string) => {
     const el = root?.querySelector<HTMLElement>('[data-sr-error]');
     if (el) { el.textContent = message; el.hidden = !message; }
@@ -656,10 +679,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       body: JSON.stringify(body ?? {}),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) throw new Error(String(data.error || 'Có lỗi xảy ra, thử lại sau.'));
+    if (!res.ok) throw new Error(srCopy.locale === 'en-US' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error'));
     return data;
   }
-  const errText = (error: unknown) => (error instanceof Error ? error.message : 'Có lỗi xảy ra, thử lại sau.');
+  const errText = (error: unknown) => (error instanceof Error ? error.message : srCopy.genericError || 'Error');
 
   // Tạo buổi + xem trước giá (cùng công thức với server).
   const createForm = document.querySelector<HTMLFormElement>('[data-sr-create]');
@@ -709,7 +732,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       const list = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? 1.5 : h / 3)) / 1000) * 1000;
       const per = Math.max(100, Math.floor((list * (10000 - (packs[count] ?? 0))) / 10000 / 100) * 100);
       bundleForm.querySelector('[data-sr-bundle-total]')!.textContent = vnd(per * count);
-      bundleForm.querySelector('[data-sr-bundle-per]')!.textContent = `${vnd(per)} (giá lẻ ${vnd(list)})`;
+      bundleForm.querySelector('[data-sr-bundle-per]')!.textContent = fill(srCopy.bundlePerDetail || '{per}', { per: vnd(per), list: vnd(list) });
       bundleForm.querySelector('[data-sr-bundle-saved]')!.textContent = vnd(list * count - per * count);
     };
     [product, hours, sessions].forEach((el) => el.addEventListener('change', updateBundle));
@@ -747,7 +770,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   document.querySelectorAll<HTMLButtonElement>('[data-sr-bundle-refund]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const amount = vnd(Number(btn.dataset.refundAmount || 0));
-      if (!confirm(`Hoàn phần gói chưa dùng về ví (${amount})? Gói sẽ đóng lại.`)) return;
+      if (!confirm(fill(srCopy.bundleRefundConfirm || '{amount}', { amount }))) return;
       bundleError('');
       try {
         await postJson(`/api/sessions/bundles/${btn.dataset.srBundleRefund}/refund/`, {});
@@ -794,13 +817,13 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     detail.querySelector('[data-sr-copy]')?.addEventListener('click', async (event) => {
       const input = detail.querySelector<HTMLInputElement>('[data-sr-invite-url]')!;
       const btn = event.currentTarget as HTMLButtonElement;
-      try { await navigator.clipboard.writeText(input.value); btn.textContent = 'Đã sao chép!'; }
+      try { await navigator.clipboard.writeText(input.value); btn.textContent = srCopy.copied || 'Copied!'; }
       catch { input.select(); }
     });
     detail.querySelector('[data-sr-pay-wallet]')?.addEventListener('click', () => void act('pay-wallet'));
     detail.querySelector('[data-sr-cover]')?.addEventListener('click', () => void act('cover'));
     detail.querySelector('[data-sr-cancel]')?.addEventListener('click', () => {
-      if (confirm('Huỷ buổi này? Tiền người đã trả sẽ hoàn về ví của họ.')) void act('cancel');
+      if (confirm(srCopy.cancelConfirm || '')) void act('cancel');
     });
     detail.querySelector('[data-sr-leave]')?.addEventListener('click', () => void act('leave'));
     detail.querySelectorAll<HTMLButtonElement>('[data-sr-kick]').forEach((btn) =>
@@ -838,11 +861,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     detail.querySelector('[data-sr-guest-copy]')?.addEventListener('click', async (event) => {
       const input = detail.querySelector<HTMLInputElement>('[data-sr-guest-url]')!;
       const btn = event.currentTarget as HTMLButtonElement;
-      try { await navigator.clipboard.writeText(input.value); btn.textContent = 'Đã sao chép!'; }
+      try { await navigator.clipboard.writeText(input.value); btn.textContent = srCopy.copied || 'Copied!'; }
       catch { input.select(); }
     });
     detail.querySelector('[data-sr-guest-revoke]')?.addEventListener('click', () => {
-      if (confirm('Thu hồi link khách mời? Bạn bè đang giữ link sẽ không vào được nữa.')) {
+      if (confirm(srCopy.guestRevokeConfirm || '')) {
         void act('guest-link-revoke');
       }
     });
@@ -866,11 +889,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     const tick = () => {
       detail.querySelectorAll<HTMLElement>('[data-sr-countdown]').forEach((el) => {
         const diff = Number(el.dataset.target) - Date.now();
-        if (diff <= 0) { el.textContent = 'đã hết hạn'; return; }
+        if (diff <= 0) { el.textContent = srCopy.countdownExpired || ''; return; }
         const h = Math.floor(diff / 3_600_000);
         const m = Math.floor((diff % 3_600_000) / 60_000);
         const s = Math.floor((diff % 60_000) / 1000);
-        el.textContent = h > 0 ? `${h} giờ ${m} phút` : m > 0 ? `${m} phút ${s} giây` : `${s} giây`;
+        el.textContent = h > 0 ? fill(srCopy.countdownHM || '', { h, m }) : m > 0 ? fill(srCopy.countdownMS || '', { m, s }) : fill(srCopy.countdownS || '', { s });
       });
     };
     tick();

@@ -5,53 +5,56 @@ import type { IconName } from '../../lib/ui';
 import { gameCatalog } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { getPricingConfig, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
+import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
 
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).surfaces.games;
 const games = gameCatalog();
 const products = listCatalogProducts(false);
 const priceFor = (eggId: string) => {
   const open = products.filter((p) => p.provision_config?.eggId === eggId && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0);
   return open.length ? Math.min(...open.map((p) => p.monthly_price ?? 0)) : 0;
 };
-const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+const fmtVnd = (n: number) => formatVndLang(n, lang);
 const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
-const genres = [...new Map(games.map((g) => [g.genre, g.genreLabel])).entries()];
+const genres = [...new Map(games.map((g) => [g.genre, t.genreLabels[g.genre as keyof typeof t.genreLabels] || g.genreLabel])).entries()];
 const openCount = games.filter((g) => priceFor(g.egg.id) > 0).length;
 const pricingCfg = getPricingConfig();
 const suggestedFor = (eggId: string, ramMb: number) =>
   suggestedMonthlyPriceVnd(ramMb / 1024, pricingCfg, eggId);
 ---
-<GamesShell title="Game hot thuê server — Micahost" description="Thuê server Minecraft, Terraria, Palworld, Rust, ARK, Valheim, CS2, FiveM và nhiều game hot tại Việt Nam: cấu hình gợi ý theo nhóm bạn, tự ngủ trả theo giờ chơi, thuê theo buổi chia tiền.">
+<GamesShell title={t.title} description={t.description}>
   <section class="games-hero"><div class="container">
-    <p class="eyebrow">Game Server · Catalog game hot</p>
-    <h1>Server riêng cho <span>game hội bạn đang chơi</span></h1>
-    <p class="lead">Mỗi game có cấu hình gợi ý theo quy mô nhóm, cổng/query/RCON và đường dẫn backup đã cấu hình sẵn trong Mica Egg. Game nào hợp tự ngủ trả theo giờ chơi hay thuê theo buổi chia tiền đều ghi rõ trên thẻ.</p>
+    <p class="eyebrow">{t.eyebrow}</p>
+    <h1>{t.headingPre}<span>{t.headingAccent}</span></h1>
+    <p class="lead">{t.lead}</p>
     <div class="games-stats">
-      <span><strong>{games.length}</strong> game tự host được</span>
-      <span><strong>{games.filter((g) => g.tier === 'top').length}</strong> game hot nhất</span>
-      <span>{openCount > 0 ? <><strong>{openCount}</strong> game đang mở bán</> : 'Giá dự kiến theo RAM, đang duyệt trước khi mở bán'}</span>
-      <span>Buổi 3h từ {fmtVnd(pricingCfg.session3hVnd.le4Gb)} · chia tiền VietQR</span>
-      <span>Trả theo giờ chơi {fmtVnd(pricingCfg.payByPlayPerGbHourVnd)}/GB-giờ · tự ngủ khi trống</span>
+      <span><strong>{games.length}</strong> {t.statGames}</span>
+      <span><strong>{games.filter((g) => g.tier === 'top').length}</strong> {t.statHot}</span>
+      <span>{openCount > 0 ? <><strong>{openCount}</strong> {t.statOpen}</> : t.statDraft}</span>
+      <span>{fmt(t.statSession, { price: fmtVnd(pricingCfg.session3hVnd.le4Gb) })}</span>
+      <span>{fmt(t.statPayByPlay, { price: fmtVnd(pricingCfg.payByPlayPerGbHourVnd) })}</span>
     </div>
   </div></section>
 
   <section class="container">
     <div class="games-toolbar">
-      <div class="games-filters" role="group" aria-label="Lọc theo thể loại">
-        <button type="button" data-genre="all" aria-pressed="true">Tất cả</button>
+      <div class="games-filters" role="group" aria-label={t.filterGenreAria}>
+        <button type="button" data-genre="all" aria-pressed="true">{t.filterAll}</button>
         {genres.map(([slug, label]) => <button type="button" data-genre={slug} aria-pressed="false">{label}</button>)}
       </div>
-      <label>Nhóm
-        <select data-players aria-label="Lọc theo số người chơi tối đa">
-          <option value="0">Mọi quy mô</option>
-          <option value="8">Tối đa 8 người</option>
-          <option value="16">Tối đa 16 người</option>
-          <option value="999">Đông hơn 16 người</option>
+      <label>{t.groupLabel}
+        <select data-players aria-label={t.filterPlayersAria}>
+          <option value="0">{t.playersAny}</option>
+          <option value="8">{t.playersMax8}</option>
+          <option value="16">{t.playersMax16}</option>
+          <option value="999">{t.playersMore16}</option>
         </select>
       </label>
-      <input type="search" data-search placeholder="Tìm game…" aria-label="Tìm game" />
-      <span class="games-count" data-count role="status"></span>
+      <input type="search" data-search placeholder={t.searchPlaceholder} aria-label={t.searchAria} />
+      <span class="games-count" data-count data-count-label={t.countLabel} role="status"></span>
     </div>
 
     <div class="games-grid" data-grid>
@@ -65,33 +68,33 @@ const suggestedFor = (eggId: string, ramMb: number) =>
             data-search={`${game.title} ${game.egg.name} ${game.genreLabel}`.toLowerCase()}>
             <div class="game-card-top">
               <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={28} /></span>
-              <span class={`game-tier ${game.tier}`}>{game.tier === 'top' ? 'Hot' : 'Thêm lựa chọn'}</span>
+              <span class={`game-tier ${game.tier}`}>{game.tier === 'top' ? t.tierTop : t.tierSecond}</span>
             </div>
             <h2>{game.title}</h2>
-            <p>{game.blurb}</p>
+            <p>{t.blurbs[game.slug as keyof typeof t.blurbs] || game.blurb}</p>
             <div class="game-meta">
-              <span>{game.genreLabel}</span>
-              {game.playersLabel && <span>{game.playersLabel}</span>}
-              <span>{game.sessionLabel}</span>
-              {game.licenseLabel && <span>{game.licenseLabel}</span>}
+              <span>{t.genreLabels[game.genre as keyof typeof t.genreLabels] || game.genreLabel}</span>
+              {game.playersLabel && <span>{game.playersLabel.replace(/người$/, t.playersSuffix)}</span>}
+              <span>{t.sessionLabels[game.session as keyof typeof t.sessionLabels] || game.sessionLabel}</span>
+              {game.licenseLabel && <span>{t.licenseLabels[game.license as keyof typeof t.licenseLabels] || game.licenseLabel}</span>}
             </div>
             <dl class="game-specs">
-              <div><dt>RAM từ</dt><dd>{fmtGb(small.ramMb)}</dd></div>
-              <div><dt>Gợi ý</dt><dd>{fmtGb(recommended.ramMb)} RAM</dd></div>
-              <div><dt>Disk</dt><dd>{fmtGb(recommended.diskMb)} NVMe</dd></div>
+              <div><dt>{t.ramFrom}</dt><dd>{fmtGb(small.ramMb)}</dd></div>
+              <div><dt>{t.recommended}</dt><dd>{fmt(t.recommendedRam, { size: fmtGb(recommended.ramMb) })}</dd></div>
+              <div><dt>{t.disk}</dt><dd>{fmtGb(recommended.diskMb)} NVMe</dd></div>
             </dl>
             <div class="game-card-foot">
               <span class="game-price">{price > 0
-                ? <>từ <strong>{fmtVnd(price)}</strong>/tháng</>
+                ? fmt(t.priceFrom, { price: fmtVnd(price) })
                 : suggestedFor(game.egg.id, small.ramMb)
-                  ? <>dự kiến từ <strong>{fmtVnd(suggestedFor(game.egg.id, small.ramMb) ?? 0)}</strong>/tháng · buổi 3h {fmtVnd(sessionPriceForRamVnd(small.ramMb / 1024, 3, pricingCfg))}</>
-                  : <span class="soon">Sắp mở bán</span>}</span>
-              <a class="game-cta" href={`/games/${game.slug}/`} aria-label={`Xem cấu hình ${game.title}`}>Xem cấu hình <Icon name="arrow-right" /></a>
+                  ? fmt(t.priceDraft, { price: fmtVnd(suggestedFor(game.egg.id, small.ramMb) ?? 0), sessionPrice: fmtVnd(sessionPriceForRamVnd(small.ramMb / 1024, 3, pricingCfg)) })
+                  : <span class="soon">{t.priceSoon}</span>}</span>
+              <a class="game-cta" href={`/games/${game.slug}/`} aria-label={fmt(t.viewConfigAria, { title: game.title })}>{t.viewConfig} <Icon name="arrow-right" /></a>
             </div>
           </article>
         );
       })}
-      <div class="games-empty" data-empty hidden>Không có game nào khớp bộ lọc. Thử bỏ bớt điều kiện nhé.</div>
+      <div class="games-empty" data-empty hidden>{t.emptyFilter}</div>
     </div>
   </section>
 
@@ -118,7 +121,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
         if (ok) visible += 1;
       });
       if (empty) empty.hidden = visible > 0;
-      if (count) count.textContent = `${visible}/${cards.length} game`;
+      if (count) count.textContent = (count.dataset.countLabel || '{visible}/{total}').replace('{visible}', String(visible)).replace('{total}', String(cards.length));
     }
     genreButtons.forEach((button) => button.addEventListener('click', () => {
       genre = button.dataset.genre ?? 'all';

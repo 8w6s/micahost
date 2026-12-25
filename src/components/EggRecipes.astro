@@ -11,6 +11,7 @@ import {
   listMyRecipes,
   listRecipeProducts,
 } from '../../server/egg-recipes';
+import { fmt, formatVndLang, getMessages, intlLocale, plural, resolveLang } from '../lib/i18n';
 
 interface Props {
   mode: 'gallery' | 'detail' | 'mine';
@@ -22,6 +23,11 @@ interface Props {
   sort?: 'popular' | 'newest';
 }
 const { mode, account = null, recipeId = '', version, query = '', tag = '', sort = 'popular' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const messages = getMessages(lang).surfaces;
+const t = messages.recipes;
+const c = messages.common;
+const installsLabel = (count: number) => fmt(plural(lang, count, t.installsOne, t.installsOther), { count });
 
 const viewer = account ? { id: account.id, role: account.role } : null;
 const gallery = mode === 'gallery' ? listGallery({ q: query, tag, sort }) : [];
@@ -30,31 +36,46 @@ const detail = mode === 'detail' ? getRecipe(recipeId, viewer, version) : null;
 const mine = mode === 'mine' && account ? listMyRecipes(account.id) : [];
 const installs = mode === 'mine' && account ? listMyInstalls(account.id) : [];
 const products = mode === 'detail' && detail ? listRecipeProducts(detail.payload.baseEggId) : [];
-const vnd = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
-const fmtDate = (ts: number) => new Date(ts).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+const vnd = (amount: number) => formatVndLang(amount, lang);
+const fmtDate = (ts: number) => new Date(ts).toLocaleDateString(intlLocale(lang), { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
 const kindLabel: Record<string, string> = { plugin: 'Plugin', mod: 'Mod', datapack: 'Datapack', resourcepack: 'Resource pack' };
 const kindIcon: Record<string, 'plugin' | 'mod' | 'modpack' | 'box'> = { plugin: 'plugin', mod: 'mod', datapack: 'modpack', resourcepack: 'box' };
-const visibilityLabel: Record<string, string> = { public: 'Công khai', private: 'Riêng tư', hidden: 'Đang ẩn (kiểm duyệt)' };
+const visibilityLabel: Record<string, string> = { public: t.visibilityPublic, private: t.visibilityPrivate, hidden: t.visibilityHidden };
 const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '';
 ---
+<div hidden data-er-i18n={JSON.stringify({
+  locale: intlLocale(lang),
+  genericError: c.genericError,
+  copiedCheck: t.copiedCheck,
+  reportPrompt: t.reportPrompt,
+  reportHidden: t.reportHidden,
+  reportRecorded: t.reportRecorded,
+  configJsonError: t.configJsonError,
+  editTitle: t.editTitle,
+  publishTitle: t.publishTitle,
+  editSubmit: t.editSubmit,
+  publishSubmit: t.publishSubmit,
+  importEmpty: t.importEmpty,
+  makePublic: t.makePublic,
+})}></div>
 
 {mode === 'gallery' && (
   <div class="er-stack">
     <form class="er-search" method="get" action="/recipes/" role="search">
       <label class="er-search-box">
         <Icon name="search" />
-        <input name="q" value={query} placeholder="Tìm công thức, plugin, tác giả… vd: sinh tồn, LuckPerms" autocomplete="off" />
+        <input name="q" value={query} placeholder={t.searchPlaceholder} autocomplete="off" />
       </label>
       {tag && <input type="hidden" name="tag" value={tag} />}
-      <select name="sort" aria-label="Sắp xếp">
-        <option value="popular" selected={sort === 'popular'}>Nhiều lượt dùng nhất</option>
-        <option value="newest" selected={sort === 'newest'}>Mới nhất</option>
+      <select name="sort" aria-label={t.sortAria}>
+        <option value="popular" selected={sort === 'popular'}>{t.sortPopular}</option>
+        <option value="newest" selected={sort === 'newest'}>{t.sortNewest}</option>
       </select>
-      <button class="er-primary" type="submit">Tìm</button>
+      <button class="er-primary" type="submit">{t.search}</button>
     </form>
     {galleryTags.length > 0 && (
-      <nav class="er-tags" aria-label="Thẻ công thức">
-        <a class:list={['er-chip', { 'is-active': !tag }]} href="/recipes/">Tất cả</a>
+      <nav class="er-tags" aria-label={t.tagsAria}>
+        <a class:list={['er-chip', { 'is-active': !tag }]} href="/recipes/">{t.tagAll}</a>
         {galleryTags.map((item) => (
           <a class:list={['er-chip', { 'is-active': tag === item.tag }]} href={`/recipes/?tag=${encodeURIComponent(item.tag)}`}>
             #{item.tag} <span>{item.count}</span>
@@ -65,11 +86,9 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     {gallery.length === 0 ? (
       <section class="er-empty">
         <span class="er-empty-icon"><Icon name="layers" /></span>
-        <h2>{query || tag ? 'Không tìm thấy công thức nào khớp' : 'Thư viện công thức đang trống'}</h2>
-        <p>{query || tag
-          ? 'Thử từ khoá ngắn hơn hoặc bỏ bộ lọc thẻ. Công thức mới được đăng mỗi ngày bởi cộng đồng.'
-          : 'Chưa ai đăng công thức công khai. Hãy là người đầu tiên chia sẻ bộ plugin + cấu hình server của bạn cho bạn bè dựng lại trong một chạm.'}</p>
-        <a class="er-primary" href={account ? '/customer/recipes/' : '/login/'}><Icon name="plus" /> Đăng công thức của bạn</a>
+        <h2>{query || tag ? t.emptyFilteredTitle : t.emptyTitle}</h2>
+        <p>{query || tag ? t.emptyFilteredBody : t.emptyBody}</p>
+        <a class="er-primary" href={account ? '/customer/recipes/' : '/login/'}><Icon name="plus" /> {t.publishYours}</a>
       </section>
     ) : (
       <div class="er-grid">
@@ -81,35 +100,35 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
                 <span class="er-egg-badge" style={`--egg:${base?.color ?? '#38bdf8'}`}><Icon name={(base?.icon ?? 'world') as IconName} /></span>
                 <div>
                   <h3><a href={`/recipes/${view.recipe.id}/`}>{view.recipe.name}</a></h3>
-                  <p>{base?.name} · v{view.recipe.current_version} · bởi {view.recipe.author_name}</p>
+                  <p>{fmt(t.cardBy, { base: base?.name ?? '', version: view.recipe.current_version, author: view.recipe.author_name })}</p>
                 </div>
               </div>
-              <p class="er-card-desc">{view.recipe.description || 'Công thức egg lai do cộng đồng chia sẻ.'}</p>
+              <p class="er-card-desc">{view.recipe.description || t.cardDescFallback}</p>
               <div class="er-card-meta">
-                <span><Icon name="plugin" /> {view.payload.artifacts.length} plugin/mod ghim phiên bản</span>
-                <span><Icon name="download" /> {view.recipe.install_count} lượt dùng</span>
+                <span><Icon name="plugin" /> {fmt(plural(lang, view.payload.artifacts.length, t.cardArtifactsOne, t.cardArtifactsOther), { count: view.payload.artifacts.length })}</span>
+                <span><Icon name="download" /> {installsLabel(view.recipe.install_count)}</span>
               </div>
               {view.tags.length > 0 && (
                 <div class="er-card-tags">
                   {view.tags.map((t) => <a href={`/recipes/?tag=${encodeURIComponent(t)}`}>#{t}</a>)}
                 </div>
               )}
-              <a class="er-card-link" href={`/recipes/${view.recipe.id}/`}>Xem công thức <Icon name="arrow-right" /></a>
+              <a class="er-card-link" href={`/recipes/${view.recipe.id}/`}>{t.viewRecipe} <Icon name="arrow-right" /></a>
             </article>
           );
         })}
       </div>
     )}
-    <p class="er-note"><Icon name="shield" /> Công thức chỉ gồm egg gốc trong danh sách Micahost + plugin/mod ghim đúng phiên bản kèm mã sha256 + cấu hình. Không script tự do: khi cài, node kiểm tra hash từng file trước khi đặt vào server.</p>
+    <p class="er-note"><Icon name="shield" /> {t.safetyNote}</p>
   </div>
 )}
 
 {mode === 'detail' && !detail && (
   <section class="er-empty">
     <span class="er-empty-icon"><Icon name="search" /></span>
-    <h2>Không tìm thấy công thức</h2>
-    <p>Công thức có thể đã bị ẩn chờ kiểm duyệt, đặt riêng tư, hoặc đường dẫn chưa đúng.</p>
-    <a class="er-primary" href="/recipes/">Về thư viện công thức</a>
+    <h2>{t.notFoundTitle}</h2>
+    <p>{t.notFoundBody}</p>
+    <a class="er-primary" href="/recipes/">{t.backToLibrary}</a>
   </section>
 )}
 
@@ -122,15 +141,9 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         </span>
         <div class="er-detail-title">
           <h2>{detail.recipe.name}</h2>
-          <p>
-            {baseEggById(detail.recipe.base_egg_id)?.name}
-            {detail.payload.runtimeVersion && <> · phiên bản {detail.payload.runtimeVersion}</>}
-            {' '}· công thức v{detail.version}{detail.version !== detail.recipe.current_version && <> (mới nhất v{detail.recipe.current_version})</>}
-            {' '}· bởi {detail.recipe.author_name} · {fmtDate(detail.recipe.updated_at)}
-          </p>
+          <p>{fmt(t.detailMeta, { base: baseEggById(detail.recipe.base_egg_id)?.name ?? '', runtime: detail.payload.runtimeVersion ? fmt(t.detailRuntime, { version: detail.payload.runtimeVersion }) : '', version: detail.version, latest: detail.version !== detail.recipe.current_version ? fmt(t.detailLatest, { version: detail.recipe.current_version }) : '', author: detail.recipe.author_name, date: fmtDate(detail.recipe.updated_at) })}</p>
           {detail.payload.attribution && (
-            <p class="er-attribution"><Icon name="layers" /> Remix từ “{detail.payload.attribution.forkedFromName}” của {detail.payload.attribution.forkedFromAuthor}
-              {detail.payload.attribution.forkedFromVersion && <> (v{detail.payload.attribution.forkedFromVersion})</>}</p>
+            <p class="er-attribution"><Icon name="layers" /> {fmt(t.remixFrom, { name: detail.payload.attribution.forkedFromName, author: detail.payload.attribution.forkedFromAuthor, version: detail.payload.attribution.forkedFromVersion ? ` (v${detail.payload.attribution.forkedFromVersion})` : '' })}</p>
           )}
         </div>
         <span class:list={['er-status', { 'is-ok': detail.recipe.visibility === 'public', 'is-warn': detail.recipe.visibility !== 'public' }]}>
@@ -142,25 +155,25 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         <div class="er-card-tags">{detail.tags.map((t) => <a href={`/recipes/?tag=${encodeURIComponent(t)}`}>#{t}</a>)}</div>
       )}
       <div class="er-share">
-        <label>Mã chia sẻ v{detail.version} — gửi cho bạn bè nhập vào Micahost là dựng server giống hệt
+        <label>{fmt(t.shareLabel, { version: detail.version })}
           <span class="er-share-row">
             <input readonly value={detail.share_code} data-er-share-code />
-            <button class="er-secondary" type="button" data-er-copy><Icon name="copy" /> Sao chép mã</button>
-            <button class="er-secondary" type="button" data-er-copy-link data-link={shareUrl}><Icon name="copy" /> Sao chép link</button>
-            <a class="er-secondary" href={`/api/recipes/${detail.recipe.id}/?export=json&version=${detail.version}`}><Icon name="download" /> Tải JSON</a>
+            <button class="er-secondary" type="button" data-er-copy><Icon name="copy" /> {t.copyCode}</button>
+            <button class="er-secondary" type="button" data-er-copy-link data-link={shareUrl}><Icon name="copy" /> {t.copyLink}</button>
+            <a class="er-secondary" href={`/api/recipes/${detail.recipe.id}/?export=json&version=${detail.version}`}><Icon name="download" /> {t.downloadJson}</a>
           </span>
         </label>
-        <small>Hash nội dung: <code>{detail.content_hash.slice(0, 16)}…</code> · {detail.recipe.install_count} lượt dùng</small>
+        <small>{fmt(t.shareMeta, { hash: detail.content_hash.slice(0, 16), installs: detail.recipe.install_count })}</small>
       </div>
     </section>
 
     <section class="er-panel">
-      <h3><Icon name="plugin" /> Plugin / mod ghim phiên bản ({detail.payload.artifacts.length})</h3>
+      <h3><Icon name="plugin" /> {fmt(t.artifactsTitle, { count: detail.payload.artifacts.length })}</h3>
       {detail.payload.artifacts.length === 0 ? (
-        <p class="er-muted">Công thức này không kèm plugin/mod — chỉ egg gốc + cấu hình bên dưới.</p>
+        <p class="er-muted">{t.artifactsEmpty}</p>
       ) : (
         <div class="er-table-wrap"><table class="er-table">
-          <thead><tr><th>Thành phần</th><th>Nguồn</th><th>File đích</th><th>sha256</th></tr></thead>
+          <thead><tr><th>{t.colComponent}</th><th>{t.colSource}</th><th>{t.colTargetFile}</th><th>sha256</th></tr></thead>
           <tbody>
             {detail.payload.artifacts.map((artifact) => (
               <tr>
@@ -175,12 +188,12 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
           </tbody>
         </table></div>
       )}
-      <p class="er-note"><Icon name="shield" /> Khi cài, node tải đúng phiên bản trên và đối chiếu sha256 — file lệch hash sẽ bị từ chối. Công thức không chứa script; chỉ install script của egg gốc Micahost được chạy.</p>
+      <p class="er-note"><Icon name="shield" /> {t.artifactsNote}</p>
     </section>
 
     {(Object.keys(detail.payload.configOverrides).length > 0 || Object.keys(detail.payload.variables).length > 0) && (
       <section class="er-panel">
-        <h3><Icon name="sliders" /> Cấu hình &amp; biến</h3>
+        <h3><Icon name="sliders" /> {t.configTitle}</h3>
         {Object.entries(detail.payload.configOverrides).map(([path, values]) => (
           <div class="er-config">
             <code>{path}</code>
@@ -189,7 +202,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         ))}
         {Object.keys(detail.payload.variables).length > 0 && (
           <div class="er-config">
-            <code>Biến egg gốc</code>
+            <code>{t.baseVariables}</code>
             <dl>{Object.entries(detail.payload.variables).map(([key, value]) => <div><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
           </div>
         )}
@@ -197,35 +210,35 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     )}
 
     <section class="er-panel er-use">
-      <h3><Icon name="rocket" /> Dùng công thức này</h3>
+      <h3><Icon name="rocket" /> {t.useTitle}</h3>
       {!account ? (
         <>
-          <p class="er-muted">Đăng nhập rồi chọn gói game — server sẽ dựng đúng egg gốc + plugin/mod + cấu hình ở trên, ghim công thức v{detail.version}.</p>
-          <a class="er-primary" href="/login/">Đăng nhập để dựng server</a>
+          <p class="er-muted">{fmt(t.useLoginBody, { version: detail.version })}</p>
+          <a class="er-primary" href="/login/">{t.useLogin}</a>
         </>
       ) : products.length === 0 ? (
-        <p class="er-muted">Chưa có gói game nào khớp egg gốc của công thức đang mở bán. Khi admin bật gói đúng egg, nút dựng server sẽ hiện tại đây.</p>
+        <p class="er-muted">{t.useNoProducts}</p>
       ) : (
         <form data-er-use>
-          <label>Gói game (trả tháng đầu bằng ví)
+          <label>{t.usePlanLabel}
             <select name="product_id" required>
               {products.map((product) => (
-                <option value={product.id}>{product.name} · {product.cpu} · {product.ram} · {product.disk} — {vnd(product.monthly_price)}/tháng</option>
+                <option value={product.id}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })}</option>
               ))}
             </select>
           </label>
           <p class="er-error" data-er-error role="alert" hidden></p>
-          <button class="er-primary" type="submit"><Icon name="rocket" /> Dựng server từ công thức v{detail.version}</button>
-          <small class="er-muted">Số dư ví hiện tại: {vnd(account.balance)}. Artifact được tải + kiểm tra sha256 trước khi trừ ví; nếu cấp phát/cài đặt thất bại, tiền được hoàn tự động vào ví.</small>
+          <button class="er-primary" type="submit"><Icon name="rocket" /> {fmt(t.useSubmit, { version: detail.version })}</button>
+          <small class="er-muted">{fmt(t.useWalletNote, { balance: vnd(account.balance) })}</small>
         </form>
       )}
       {account && (
         <div class="er-actions">
-          <button class="er-secondary" type="button" data-er-fork><Icon name="layers" /> Fork / remix công thức</button>
+          <button class="er-secondary" type="button" data-er-fork><Icon name="layers" /> {t.fork}</button>
           {!detail.is_owner && detail.recipe.visibility === 'public' && (
-            <button class="er-ghost-danger" type="button" data-er-report>Báo cáo công thức</button>
+            <button class="er-ghost-danger" type="button" data-er-report>{t.report}</button>
           )}
-          {detail.is_owner && <a class="er-secondary" href="/customer/recipes/"><Icon name="edit" /> Quản lý trong “Công thức của tôi”</a>}
+          {detail.is_owner && <a class="er-secondary" href="/customer/recipes/"><Icon name="edit" /> {t.manageMine}</a>}
         </div>
       )}
       <p class="er-error" data-er-action-error role="alert" hidden></p>
@@ -233,13 +246,13 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 
     {detail.versions.length > 1 && (
       <section class="er-panel">
-        <h3><Icon name="history" /> Lịch sử phiên bản</h3>
+        <h3><Icon name="history" /> {t.versionsTitle}</h3>
         <ul class="er-versions">
           {detail.versions.map((item) => (
             <li>
               <a href={`/recipes/${detail.recipe.id}/?version=${item.version}`}>v{item.version}</a>
               <span>{item.changelog || '—'}</span>
-              <small>{fmtDate(item.created_at)} · hash {item.content_hash.slice(0, 8)}…</small>
+              <small>{fmt(t.versionMeta, { date: fmtDate(item.created_at), hash: item.content_hash.slice(0, 8) })}</small>
             </li>
           ))}
         </ul>
@@ -253,78 +266,78 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     <section class="er-panel">
       <div class="er-panel-head">
         <div>
-          <h2><Icon name="layers" /> <span data-er-form-title>Đăng công thức egg lai</span></h2>
-          <p>Ghép egg gốc + plugin/mod ghim đúng phiên bản (kèm sha256) + cấu hình thành công thức chia sẻ cho bạn bè. Không script tự do — đó là lý do công thức an toàn để cài một chạm.</p>
+          <h2><Icon name="layers" /> <span data-er-form-title>{t.publishTitle}</span></h2>
+          <p>{t.publishLead}</p>
         </div>
       </div>
       <form class="er-form" data-er-publish>
         <input type="hidden" name="editing_id" value="" />
-        <label>Tên công thức
-          <input name="name" required minlength="3" maxlength="80" placeholder="Vd: SMP sinh tồn cho nhóm bạn" autocomplete="off" />
+        <label>{t.fieldName}
+          <input name="name" required minlength="3" maxlength="80" placeholder={t.fieldNamePlaceholder} autocomplete="off" />
         </label>
-        <label>Egg gốc
+        <label>{t.fieldBaseEgg}
           <select name="baseEggId" required>
-            {BASE_EGGS.map((egg) => <option value={egg.id}>{egg.name} — {egg.description}</option>)}
+            {BASE_EGGS.map((egg) => <option value={egg.id}>{fmt(t.baseEggOption, { name: egg.name, description: t.baseEggDescriptions[egg.id as keyof typeof t.baseEggDescriptions] || egg.description })}</option>)}
           </select>
         </label>
-        <label class="er-span">Mô tả
-          <textarea name="description" rows="2" maxlength="1000" placeholder="Server này có gì hay? Chơi kiểu gì, bao nhiêu người thì mượt…"></textarea>
+        <label class="er-span">{t.fieldDescription}
+          <textarea name="description" rows="2" maxlength="1000" placeholder={t.fieldDescriptionPlaceholder}></textarea>
         </label>
-        <label>Phiên bản runtime (tuỳ chọn)
-          <input name="runtimeVersion" maxlength="20" placeholder="Vd: 26.3" autocomplete="off" />
+        <label>{t.fieldRuntime}
+          <input name="runtimeVersion" maxlength="20" placeholder={t.fieldRuntimePlaceholder} autocomplete="off" />
         </label>
-        <label>Thẻ (cách nhau bằng dấu phẩy, tối đa 8)
-          <input name="tags" placeholder="smp, sinh-ton, plugin" autocomplete="off" />
+        <label>{t.fieldTags}
+          <input name="tags" placeholder={t.fieldTagsPlaceholder} autocomplete="off" />
         </label>
         <fieldset class="er-span er-artifacts">
-          <legend>Plugin / mod / datapack ghim phiên bản</legend>
+          <legend>{t.artifactsLegend}</legend>
           <div data-er-artifact-rows></div>
-          <button class="er-secondary" type="button" data-er-add-artifact><Icon name="plus" /> Thêm thành phần</button>
-          <small class="er-muted">Lấy sha256 từ trang Modrinth/Hangar của đúng file phiên bản đó (mục Files). Nguồn URL phải là HTTPS công khai. Khi cài, node đối chiếu hash trước khi đặt file.</small>
+          <button class="er-secondary" type="button" data-er-add-artifact><Icon name="plus" /> {t.addArtifact}</button>
+          <small class="er-muted">{t.artifactsHint}</small>
         </fieldset>
-        <label class="er-span">Ghi đè cấu hình (JSON, tuỳ chọn)
+        <label class="er-span">{t.fieldConfig}
           <textarea name="configOverrides" rows="3" spellcheck="false" placeholder={'{"server.properties": {"motd": "Server nhóm mình", "max-players": "20"}}'}></textarea>
         </label>
-        <label class="er-span">Biến egg gốc (mỗi dòng KEY=value, tuỳ chọn)
+        <label class="er-span">{t.fieldVariables}
           <textarea name="variables" rows="2" spellcheck="false" placeholder="MINECRAFT_VERSION=26.3"></textarea>
         </label>
-        <label>Hiển thị
+        <label>{t.fieldVisibility}
           <select name="visibility">
-            <option value="public">Công khai trong thư viện</option>
-            <option value="private">Riêng tư (chỉ mình xem)</option>
+            <option value="public">{t.visibilityPublicOption}</option>
+            <option value="private">{t.visibilityPrivateOption}</option>
           </select>
         </label>
-        <label data-er-changelog-wrap hidden>Ghi chú phiên bản mới
-          <input name="changelog" maxlength="200" placeholder="Vd: Cập nhật LuckPerms, thêm Dynmap" autocomplete="off" />
+        <label data-er-changelog-wrap hidden>{t.fieldChangelog}
+          <input name="changelog" maxlength="200" placeholder={t.fieldChangelogPlaceholder} autocomplete="off" />
         </label>
         <p class="er-error er-span" data-er-error role="alert" hidden></p>
         <div class="er-span er-form-actions">
-          <button class="er-primary" type="submit" data-er-submit><Icon name="plus" /> Đăng công thức</button>
-          <button class="er-secondary" type="button" data-er-cancel-edit hidden>Huỷ sửa</button>
+          <button class="er-primary" type="submit" data-er-submit><Icon name="plus" /> {t.publishSubmit}</button>
+          <button class="er-secondary" type="button" data-er-cancel-edit hidden>{t.cancelEdit}</button>
         </div>
       </form>
       <form class="er-import" data-er-import>
-        <label>Có mã chia sẻ của bạn bè?
-          <textarea name="share_code" rows="2" placeholder="Dán mã MICA1.… vào đây để nhập thành công thức riêng tư của bạn" spellcheck="false"></textarea>
+        <label>{t.importLabel}
+          <textarea name="share_code" rows="2" placeholder={t.importPlaceholder} spellcheck="false"></textarea>
         </label>
         <p class="er-error" data-er-import-error role="alert" hidden></p>
-        <button class="er-secondary" type="submit"><Icon name="download" /> Nhập mã chia sẻ</button>
+        <button class="er-secondary" type="submit"><Icon name="download" /> {t.importSubmit}</button>
       </form>
     </section>
 
     <section class="er-panel">
       <div class="er-panel-head">
         <div>
-          <h2>Công thức của tôi <span class="er-count">{mine.length}</span></h2>
-          <p>Sửa công thức sẽ ra phiên bản mới — server đã dựng từ bản cũ vẫn ghim đúng bản cũ.</p>
+          <h2>{t.mineTitle} <span class="er-count">{mine.length}</span></h2>
+          <p>{t.mineLead}</p>
         </div>
-        <a class="er-secondary" href="/recipes/">Xem thư viện công khai</a>
+        <a class="er-secondary" href="/recipes/">{t.viewLibrary}</a>
       </div>
       {mine.length === 0 ? (
         <div class="er-empty is-inline">
           <span class="er-empty-icon"><Icon name="layers" /></span>
-          <h3>Chưa có công thức nào</h3>
-          <p>Đăng công thức đầu tiên ở trên, hoặc nhập mã chia sẻ của bạn bè để remix lại theo ý mình.</p>
+          <h3>{t.mineEmptyTitle}</h3>
+          <p>{t.mineEmptyBody}</p>
         </div>
       ) : (
         <ul class="er-mine-list">
@@ -333,19 +346,18 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
               <div class="er-mine-main">
                 <strong><a href={`/recipes/${view.recipe.id}/`}>{view.recipe.name}</a></strong>
                 <small>
-                  {baseEggById(view.recipe.base_egg_id)?.name} · v{view.recipe.current_version} · {view.payload.artifacts.length} thành phần · {view.recipe.install_count} lượt dùng
-                  {view.payload.attribution && <> · remix từ “{view.payload.attribution.forkedFromName}” của {view.payload.attribution.forkedFromAuthor}</>}
+                  {fmt(t.mineRowDetail, { base: baseEggById(view.recipe.base_egg_id)?.name ?? '', version: view.recipe.current_version, artifacts: view.payload.artifacts.length, installs: view.recipe.install_count })}{view.payload.attribution && fmt(t.mineRemix, { name: view.payload.attribution.forkedFromName, author: view.payload.attribution.forkedFromAuthor })}
                 </small>
               </div>
               <span class:list={['er-status', { 'is-ok': view.recipe.visibility === 'public', 'is-warn': view.recipe.visibility !== 'public' }]}>
                 {visibilityLabel[view.recipe.visibility]}
               </span>
               <div class="er-mine-actions">
-                <button class="er-secondary" type="button" data-er-edit data-payload={JSON.stringify(view.payload)} data-recipe-id={view.recipe.id} data-visibility={view.recipe.visibility}><Icon name="edit" /> Ra phiên bản mới</button>
-                <button class="er-secondary" type="button" data-er-copy-code data-code={view.share_code}><Icon name="copy" /> Mã chia sẻ</button>
+                <button class="er-secondary" type="button" data-er-edit data-payload={JSON.stringify(view.payload)} data-recipe-id={view.recipe.id} data-visibility={view.recipe.visibility}><Icon name="edit" /> {t.newVersion}</button>
+                <button class="er-secondary" type="button" data-er-copy-code data-code={view.share_code}><Icon name="copy" /> {t.shareCode}</button>
                 {view.recipe.visibility !== 'hidden' && (
                   <button class="er-ghost-danger" type="button" data-er-hide data-recipe-id={view.recipe.id}>
-                    {view.recipe.visibility === 'public' ? 'Ẩn khỏi thư viện' : 'Đăng công khai'}
+                    {view.recipe.visibility === 'public' ? t.hideFromLibrary : t.makePublic}
                   </button>
                 )}
               </div>
@@ -355,15 +367,15 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       )}
       {installs.length > 0 && (
         <>
-          <h3 class="er-subhead">Server đã dựng từ công thức</h3>
+          <h3 class="er-subhead">{t.installsTitle}</h3>
           <ul class="er-mine-list">
             {installs.map((install) => (
               <li>
                 <div class="er-mine-main">
                   <strong>{install.recipe_name} v{install.version}</strong>
-                  <small>{fmtDate(install.created_at)} · trạng thái {install.status === 'pending' ? 'chờ cấp phát' : install.status}</small>
+                  <small>{fmt(t.installDetail, { date: fmtDate(install.created_at), status: install.status === 'pending' ? t.installPending : install.status })}</small>
                 </div>
-                {install.service_id && <a class="er-secondary" href={`/panel/game-servers/${install.service_id}/`}>Mở panel</a>}
+                {install.service_id && <a class="er-secondary" href={`/panel/game-servers/${install.service_id}/`}>{t.openPanel}</a>}
               </li>
             ))}
           </ul>
@@ -375,7 +387,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 
 <template data-er-artifact-template>
   <div class="er-artifact-row">
-    <label>Loại
+    <label>{t.artifactKind}
       <select data-field="kind">
         <option value="plugin">Plugin</option>
         <option value="mod">Mod</option>
@@ -383,32 +395,32 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         <option value="resourcepack">Resource pack</option>
       </select>
     </label>
-    <label>Tên
+    <label>{t.artifactName}
       <input data-field="name" placeholder="LuckPerms" autocomplete="off" />
     </label>
-    <label>Nguồn
+    <label>{t.artifactSource}
       <select data-field="sourceType">
         <option value="modrinth">Modrinth</option>
         <option value="hangar">Hangar</option>
         <option value="url">URL HTTPS</option>
       </select>
     </label>
-    <label>Project ID / slug
+    <label>{t.artifactProject}
       <input data-field="projectId" placeholder="luckperms" autocomplete="off" />
     </label>
-    <label>Phiên bản ghim
+    <label>{t.artifactVersion}
       <input data-field="versionId" placeholder="5.4.141" autocomplete="off" />
     </label>
-    <label>URL (nếu nguồn URL)
+    <label>{t.artifactUrl}
       <input data-field="url" placeholder="https://…" autocomplete="off" />
     </label>
-    <label>Tên file
+    <label>{t.artifactName} file
       <input data-field="fileName" placeholder="LuckPerms-Bukkit.jar" autocomplete="off" />
     </label>
-    <label class="er-span">sha256 của file (64 ký tự hex)
+    <label class="er-span">{t.artifactSha}
       <input data-field="sha256" placeholder="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" autocomplete="off" spellcheck="false" />
     </label>
-    <button class="er-ghost-danger" type="button" data-er-remove-artifact>Xoá thành phần</button>
+    <button class="er-ghost-danger" type="button" data-er-remove-artifact>{t.removeArtifact}</button>
   </div>
 </template>
 
@@ -545,6 +557,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 </style>
 
 <script>
+  const erCopy = JSON.parse(document.querySelector<HTMLElement>('[data-er-i18n]')?.dataset.erI18n || '{}') as Record<string, string>;
   const showError = (root: Element | null, selector: string, message: string) => {
     const el = root?.querySelector<HTMLElement>(selector);
     if (el) { el.textContent = message; el.hidden = !message; }
@@ -556,15 +569,15 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       body: JSON.stringify(body ?? {}),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) throw new Error(String(data.error || 'Có lỗi xảy ra, thử lại sau.'));
+    if (!res.ok) throw new Error(erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error'));
     return data;
   }
-  const errText = (error: unknown) => (error instanceof Error ? error.message : 'Có lỗi xảy ra, thử lại sau.');
+  const errText = (error: unknown) => (error instanceof Error ? error.message : erCopy.genericError || 'Error');
   const copyText = async (text: string, button: HTMLElement) => {
     try {
       await navigator.clipboard.writeText(text);
       const old = button.textContent;
-      button.textContent = 'Đã sao chép ✓';
+      button.textContent = erCopy.copiedCheck || 'Copied ✓';
       setTimeout(() => { button.textContent = old; }, 1600);
     } catch { /* clipboard bị chặn: người dùng tự bôi đen sao chép */ }
   };
@@ -590,14 +603,14 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       } catch (error) { showError(detailRoot, '[data-er-action-error]', errText(error)); }
     });
     detailRoot.querySelector('[data-er-report]')?.addEventListener('click', async () => {
-      const reason = prompt('Lý do báo cáo công thức này (vd: plugin độc, nội dung không phù hợp):') ?? '';
+      const reason = prompt(erCopy.reportPrompt || '') ?? '';
       if (!reason.trim()) return;
       showError(detailRoot, '[data-er-action-error]', '');
       try {
         const result = await sendJson(`/api/recipes/${recipeId}/report/`, 'POST', { reason });
         alert(result.hidden
-          ? 'Cảm ơn bạn. Công thức đã đủ báo cáo và tạm ẩn chờ kiểm duyệt.'
-          : 'Cảm ơn bạn, báo cáo đã được ghi nhận để kiểm duyệt.');
+          ? erCopy.reportHidden
+          : erCopy.reportRecorded);
         location.href = '/recipes/';
       } catch (error) { showError(detailRoot, '[data-er-action-error]', errText(error)); }
     });
@@ -661,7 +674,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       const configText = String(data.get('configOverrides') ?? '').trim();
       if (configText) {
         try { configOverrides = JSON.parse(configText) as Record<string, unknown>; }
-        catch { throw new Error('Ghi đè cấu hình chưa đúng JSON. Vd: {"server.properties": {"max-players": "20"}}'); }
+        catch { throw new Error(erCopy.configJsonError || 'Invalid JSON'); }
       }
       const variables: Record<string, string> = {};
       for (const line of String(data.get('variables') ?? '').split('\n')) {
@@ -684,9 +697,9 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     const setEditing = (recipeId: string, payload?: Record<string, any>, visibility?: string) => {
       (form.elements.namedItem('editing_id') as HTMLInputElement).value = recipeId;
       mineRoot.querySelector('[data-er-form-title]')!.textContent =
-        recipeId ? 'Ra phiên bản mới cho công thức' : 'Đăng công thức egg lai';
+        recipeId ? erCopy.editTitle : erCopy.publishTitle;
       (form.querySelector('[data-er-submit]') as HTMLElement).textContent =
-        recipeId ? 'Đăng phiên bản mới' : 'Đăng công thức';
+        recipeId ? erCopy.editSubmit : erCopy.publishSubmit;
       (form.querySelector('[data-er-cancel-edit]') as HTMLElement).hidden = !recipeId;
       (form.querySelector('[data-er-changelog-wrap]') as HTMLElement).hidden = !recipeId;
       rowsBox.innerHTML = '';
@@ -738,7 +751,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       event.preventDefault();
       showError(importForm, '[data-er-import-error]', '');
       const code = String(new FormData(importForm).get('share_code') ?? '').trim();
-      if (!code) { showError(importForm, '[data-er-import-error]', 'Dán mã chia sẻ MICA1.… vào trước đã.'); return; }
+      if (!code) { showError(importForm, '[data-er-import-error]', erCopy.importEmpty || ''); return; }
       try {
         await sendJson('/api/recipes/', 'POST', { import: { share_code: code } });
         location.reload();
@@ -757,7 +770,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     });
     mineRoot.querySelectorAll<HTMLElement>('[data-er-hide]').forEach((button) => {
       button.addEventListener('click', async () => {
-        const makePublic = button.textContent?.includes('công khai');
+        const makePublic = Boolean(erCopy.makePublic && button.textContent?.includes(erCopy.makePublic));
         try {
           await sendJson(`/api/recipes/${button.dataset.recipeId}/`, 'PATCH', {
             visibility: makePublic ? 'public' : 'private',

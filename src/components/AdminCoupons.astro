@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { ShopCoupon } from '../../server/shop';
-import { getMessages, resolveLang } from '../lib/i18n';
+import { fmt, getMessages, resolveLang } from '../lib/i18n';
 import { getPricingConfig } from '../../server/pricing';
 
 interface Props {
@@ -13,6 +13,7 @@ interface Props {
 const { coupons, saved, errorMessage = '' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.coupons;
+const pricingCopy = getMessages(lang).surfaces.pricingAdmin;
 const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
 const fmtMoney = (v: number) => new Intl.NumberFormat(intlLocale).format(v) + ' ₫';
 const fmtDate = (ts: number) => new Date(ts).toLocaleString(intlLocale, { timeZone: 'Asia/Ho_Chi_Minh' });
@@ -123,7 +124,7 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
               <tr>
                 <th scope="row">
                   <strong>{item.code}</strong>
-                  {item.description && <small style="display:block;color:var(--dim);font-weight:400">{item.description}</small>}
+                  {item.description && <small style="display:block;color:var(--dim);font-weight:400">{item.code === 'THANGDAU25' && pricingCopy.couponDescFirstMonth ? pricingCopy.couponDescFirstMonth : item.code === 'CODEMINI9K' && pricingCopy.couponDescCodeMini ? pricingCopy.couponDescCodeMini : item.description}</small>}
                 </th>
                 <td>
                   {item.discount_type === 'percent' ? `${m.discountPrefix} ${item.discount_value}%` : `${m.discountPrefix} ${fmtMoney(item.discount_value)}`}
@@ -166,45 +167,45 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
   <section class="ws-card">
     <div class="ws-card-head">
       <div>
-        <h2><Icon name="wallet" /> Cấu hình giá session / pay-by-play / promo</h2>
-        <p>Mặc định theo nghiên cứu giá 2026-12-26 (node OVH 32GB ~2,07tr ₫/tháng: gói tháng là dòng phụ premium quota ≤{pricing.monthlyQuotaPercentOfNode}% RAM node + waitlist, session gánh node, pay-by-play/code là filler). Override từng gói nằm ở trang sửa gói. Thẻ cào chưa mở: khi mở ghi nhận {pricing.cardTopupCreditBps / 100}% mệnh giá vào ví, hiển thị trước khi nạp.</p>
+        <h2><Icon name="wallet" /> {pricingCopy.title}</h2>
+        <p>{fmt(pricingCopy.lead, { quota: pricing.monthlyQuotaPercentOfNode, cardCredit: pricing.cardTopupCreditBps / 100 })}</p>
       </div>
     </div>
     <form class="admin-settings-form" action="/admin/coupons/" method="post">
       <input type="hidden" name="intent" value="save-pricing-config" />
       <div class="gateway-grid-3">
-        <label>Buổi 3h ≤4GB (sàn)<input name="session_3h_le4" type="number" min="1000" step="1000" value={pricing.session3hVnd.le4Gb} /></label>
-        <label>Buổi 3h 6–8GB<input name="session_3h_6_8" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb6To8} /></label>
-        <label>Buổi 3h 12GB<input name="session_3h_12" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb12} /></label>
-        <label>Buổi 3h 16GB<input name="session_3h_16" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb16} /></label>
-        <label>Gia hạn/giờ ≤4GB<input name="extend_le4" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.le4Gb} /></label>
-        <label>Gia hạn/giờ 6–8GB<input name="extend_6_8" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb6To8} /></label>
-        <label>Gia hạn/giờ 12GB<input name="extend_12" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb12} /></label>
-        <label>Gia hạn/giờ 16GB<input name="extend_16" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb16} /></label>
-        <label>Giảm gói 5 buổi (%)<input name="bundle5_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions5 / 100} /></label>
-        <label>Giảm gói 10 buổi (%)<input name="bundle10_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions10 / 100} /></label>
-        <label>Giảm gói 20 buổi (%)<input name="bundle20_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions20 / 100} /></label>
-        <label>Pay-by-play (₫/GB-giờ)<input name="paybyplay_per_gb_hour" type="number" min="1" step="10" value={pricing.payByPlayPerGbHourVnd} /></label>
-        <label>Phí đĩa nền (₫/tháng)<input name="disk_base" type="number" min="0" step="500" value={pricing.diskFeeBaseMonthlyVnd} /></label>
-        <label>Phí đĩa theo GB (₫/GB-tháng)<input name="disk_per_gb" type="number" min="0" step="500" value={pricing.diskFeePerGbMonthlyVnd} /></label>
-        <label>Miễn phí đĩa khi thức ≥ (giờ/30 ngày)<input name="disk_waiver_hours" type="number" min="0" max="744" step="1" value={pricing.diskWaiverAwakeHoursMonthly} /></label>
-        <label>Quota RAM gói tháng (% node)<input name="monthly_quota_percent" type="number" min="1" max="100" step="1" value={pricing.monthlyQuotaPercentOfNode} /></label>
-        <label>Bonus nạp VietQR từ (₫)<input name="topup_bonus_min" type="number" min="0" step="10000" value={pricing.topupBonusMinVnd} /></label>
-        <label>Bonus nạp VietQR (%)<input name="topup_bonus_percent" type="number" min="0" max="50" step="0.5" value={pricing.topupBonusBps / 100} /></label>
-        <label>Thẻ cào ghi nhận (% mệnh giá)<input name="card_credit_percent" type="number" min="1" max="100" step="1" value={pricing.cardTopupCreditBps / 100} /></label>
-        <label>Gợi ý nạp ví chia tiền từ (₫)<input name="split_topup_push" type="number" min="0" step="10000" value={pricing.splitBillTopupPushVnd} /></label>
-        <label>Buổi đầu ≤4GB/3h (₫)<input name="promo_first_session" type="number" min="1000" step="1000" value={pricing.promo.firstSessionVnd} /></label>
-        <label>Tháng đầu game giảm (%) — mã THANGDAU25<input name="promo_first_month_percent" type="number" min="1" max="90" step="1" value={pricing.promo.firstMonthDiscountPercent} /></label>
-        <label>Code Mini tháng đầu (₫) — mã CODEMINI9K<input name="promo_code_mini" type="number" min="1000" step="1000" value={pricing.promo.codeMiniFirstMonthVnd} /></label>
-        <label>Code Mini trial (ngày)<input name="promo_code_trial_days" type="number" min="0" max="90" step="1" value={pricing.promo.codeMiniTrialDays} /></label>
-        <label>Hoàn tiền đơn đầu (giờ)<input name="promo_refund_hours" type="number" min="1" step="1" value={pricing.promo.refundWindowHours} /></label>
+        <label>{pricingCopy.session3hLe4}<input name="session_3h_le4" type="number" min="1000" step="1000" value={pricing.session3hVnd.le4Gb} /></label>
+        <label>{pricingCopy.session3h68}<input name="session_3h_6_8" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb6To8} /></label>
+        <label>{pricingCopy.session3h12}<input name="session_3h_12" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb12} /></label>
+        <label>{pricingCopy.session3h16}<input name="session_3h_16" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb16} /></label>
+        <label>{pricingCopy.extendLe4}<input name="extend_le4" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.le4Gb} /></label>
+        <label>{pricingCopy.extend68}<input name="extend_6_8" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb6To8} /></label>
+        <label>{pricingCopy.extend12}<input name="extend_12" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb12} /></label>
+        <label>{pricingCopy.extend16}<input name="extend_16" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb16} /></label>
+        <label>{pricingCopy.bundle5}<input name="bundle5_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions5 / 100} /></label>
+        <label>{pricingCopy.bundle10}<input name="bundle10_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions10 / 100} /></label>
+        <label>{pricingCopy.bundle20}<input name="bundle20_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions20 / 100} /></label>
+        <label>{pricingCopy.payByPlay}<input name="paybyplay_per_gb_hour" type="number" min="1" step="10" value={pricing.payByPlayPerGbHourVnd} /></label>
+        <label>{pricingCopy.diskBase}<input name="disk_base" type="number" min="0" step="500" value={pricing.diskFeeBaseMonthlyVnd} /></label>
+        <label>{pricingCopy.diskPerGb}<input name="disk_per_gb" type="number" min="0" step="500" value={pricing.diskFeePerGbMonthlyVnd} /></label>
+        <label>{pricingCopy.diskWaiver}<input name="disk_waiver_hours" type="number" min="0" max="744" step="1" value={pricing.diskWaiverAwakeHoursMonthly} /></label>
+        <label>{pricingCopy.monthlyQuota}<input name="monthly_quota_percent" type="number" min="1" max="100" step="1" value={pricing.monthlyQuotaPercentOfNode} /></label>
+        <label>{pricingCopy.topupBonusMin}<input name="topup_bonus_min" type="number" min="0" step="10000" value={pricing.topupBonusMinVnd} /></label>
+        <label>{pricingCopy.topupBonusPercent}<input name="topup_bonus_percent" type="number" min="0" max="50" step="0.5" value={pricing.topupBonusBps / 100} /></label>
+        <label>{pricingCopy.cardCredit}<input name="card_credit_percent" type="number" min="1" max="100" step="1" value={pricing.cardTopupCreditBps / 100} /></label>
+        <label>{pricingCopy.splitTopupPush}<input name="split_topup_push" type="number" min="0" step="10000" value={pricing.splitBillTopupPushVnd} /></label>
+        <label>{pricingCopy.promoFirstSession}<input name="promo_first_session" type="number" min="1000" step="1000" value={pricing.promo.firstSessionVnd} /></label>
+        <label>{pricingCopy.promoFirstMonth}<input name="promo_first_month_percent" type="number" min="1" max="90" step="1" value={pricing.promo.firstMonthDiscountPercent} /></label>
+        <label>{pricingCopy.promoCodeMini}<input name="promo_code_mini" type="number" min="1000" step="1000" value={pricing.promo.codeMiniFirstMonthVnd} /></label>
+        <label>{pricingCopy.promoCodeTrial}<input name="promo_code_trial_days" type="number" min="0" max="90" step="1" value={pricing.promo.codeMiniTrialDays} /></label>
+        <label>{pricingCopy.promoRefund}<input name="promo_refund_hours" type="number" min="1" step="1" value={pricing.promo.refundWindowHours} /></label>
       </div>
       <label class="gateway-wallet-toggle">
         <input type="checkbox" name="promo_first_session_enabled" value="1" checked={pricing.promo.firstSessionEnabled} />
-        <span>Bật promo buổi đầu cho tài khoản chưa từng trả tiền buổi</span>
+        <span>{pricingCopy.promoFirstSessionToggle}</span>
       </label>
       <div class="admin-modal-footer">
-        <button class="ws-primary" type="submit">Lưu cấu hình giá</button>
+        <button class="ws-primary" type="submit">{pricingCopy.save}</button>
       </div>
     </form>
   </section>

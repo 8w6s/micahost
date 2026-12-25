@@ -78,6 +78,7 @@ interface Props {
 const { section, tickets, ticketStatus, ticketQuery, ticketCreated, ticketError, ticket, replies, account, replyError, replySent, catalog, gameUnavailable = false, invoices, orders, services, service, ticketService, invoice, paymentAttempts, paymentSettings, paymentQr, paymentMemo, shopError, paymentPending, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, selectedFiat = 'USD', sshKeys = [], savedState = '', walletTransactions = [], spendingSeries = [], recentActivity = [], upgradeOptions = [], walletError = '', paidBalance = false, serviceErrorDetail = '', serviceDomains = [], serviceEvents = [] } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const c = getMessages(lang).customer;
+const promoCopy = getMessages(lang).surfaces.promo;
 const vpsEnabled = isVpsEnabled();
 const panelMessages = getMessages(lang).panel.vps;
 const activityDetail = (act: CustomerActivityItem) => {
@@ -817,14 +818,14 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     </a>
     <a data-tab-kind="code" aria-pressed={planType === 'code' ? 'true' : 'false'} class:list={['zy-kind-card', { active: planType === 'code' }]} href="#code">
       <span class="zy-kind-icon"><Icon name="mica-code" /></span>
-      <span class="zy-kind-copy"><strong>Code / Bot Hosting</strong><small>Bot Discord/Telegram, worker, cron — có giới hạn rõ ràng</small></span>
+      <span class="zy-kind-copy"><strong>{promoCopy.codeCardTitle}</strong><small>{promoCopy.codeCardDesc}</small></span>
     </a>
   </nav>
   <div class:list={['client-order-layout', { 'client-order-layout-empty': plansForType.length === 0 }]}><div class="zy-order-left"><section class:list={['ws-card', 'zy-catalog-card', { 'client-order-empty-card': plansForType.length === 0 }]}>
     <div class="ws-card-head">
       <div>
         <h2>{planType === 'vps' ? c.order.vpsHeaderTitle : planType === 'game' ? c.order.gameHeaderTitle : planType === 'code' ? 'Code / Bot Hosting' : c.order.hostingHeaderTitle}</h2>
-        <p>{planType === 'vps' ? c.order.vpsHeaderSub : planType === 'game' ? (gameUnavailable ? c.order.gamePausedShort : c.order.gameHeaderSub) : c.order.hostingHeaderSub}</p>
+        <p>{planType === 'vps' ? c.order.vpsHeaderSub : planType === 'game' ? (gameUnavailable ? c.order.gamePausedShort : c.order.gameHeaderSub) : planType === 'code' ? promoCopy.codeHeaderSub : c.order.hostingHeaderSub}</p>
       </div>
       <div class="zy-catalog-tools">
         {catalog.length > 0 && (!['hosting', 'game', 'vps'].includes(requestedPlanType) || Astro.url.searchParams.get('compare') === '1') && <a class="ws-secondary" href="#bang-so-sanh-goi"><Icon name="compare" /> {c.order.compareBtn}</a>}
@@ -886,7 +887,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       return (
         <details class="zy-custom-builder" data-custom-builder data-custom-kind={planType} data-custom-cfg={JSON.stringify(customCfg)}>
           <summary>
-            <span class="zy-custom-title"><strong>Tự chọn cấu hình</strong><small>Giá tính theo CPU, RAM và Disk</small></span>
+            <span class="zy-custom-title"><strong>{promoCopy.customConfigTitle}</strong><small>{promoCopy.customConfigDesc}</small></span>
             <strong class="zy-custom-price" data-custom-preview-price>{currency(initPrice)}{c.common.perMonth}</strong>
           </summary>
           <div class="zy-custom-controls">

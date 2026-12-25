@@ -1,13 +1,13 @@
 ---
 import Icon from './Icon.astro';
-import { getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
+import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
 import { deriveDiskFeeMonthlyVnd, deriveHourlyPriceVnd, diskDailyVnd, type CatalogProduct } from '../../server/shop';
 
 interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).planCard;
-const currency = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
+const currency = (amount: number) => formatVndLang(amount, lang);
 const payByPlay = plan.provision_config?.billingType === 'pay_by_play';
 const hourlyPrice = plan.provision_config?.hourlyPriceVnd
   ?? deriveHourlyPriceVnd(plan.ram);
