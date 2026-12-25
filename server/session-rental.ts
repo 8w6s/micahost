@@ -1,5 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { database } from './accounts';
+import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refund-holds';
+export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { emailCustomer } from './notifications';
 import {
   getPricingConfig,
@@ -433,6 +435,7 @@ export function ensureSessionRentalTables() {
   addColumn('power_attempts', 'power_attempts INTEGER NOT NULL DEFAULT 0');
   addColumn('provisioned_at', 'provisioned_at INTEGER');
   addColumn('provision_deadline_at', 'provision_deadline_at INTEGER');
+  ensureGuestRefundHoldSchema(db);
   tablesReadyFor = db;
 }
 
@@ -543,6 +546,44 @@ function creditWallet(db: ReturnType<typeof database>, accountId: number, amount
 }
 
 /**
+ * M2: cancel pending guest QRs (revoke/rotate/close) so a revoked link's
+ * QR can no longer be paid into the session; any partial amount already
+ * received for such an invoice goes to a refund hold, never the host wallet.
+ */
+function cancelPendingGuestPayments(
+  db: ReturnType<typeof database>,
+  session: RentalSession,
+  now: number,
+  reason: string,
+): void {
+  const pending = listSessionPayments(db, session.id)
+    .filter((payment) => payment.kind === 'guest_share' && payment.status === 'pending');
+  for (const payment of pending) {
+    if (payment.invoice_id) {
+      const partial = db.query<{ total: number }, [string]>(
+        `SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger
+         WHERE invoice_id = ? AND disposition = 'partial'`,
+      ).get(payment.invoice_id)?.total ?? 0;
+      if (partial > 0) {
+        recordGuestRefundHold(db, {
+          sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+          hostAccountId: session.host_account_id, displayName: payment.display_name,
+          amount: partial, reason: `${reason}:partial`, now,
+        });
+        db.query(`UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold'
+          WHERE invoice_id = ? AND disposition = 'partial'`).run(payment.invoice_id);
+      }
+      db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'")
+        .run(payment.invoice_id);
+      db.query("UPDATE payments SET status = 'rejected', reviewed_at = ? WHERE invoice_id = ? AND status = 'pending'")
+        .run(now, payment.invoice_id);
+    }
+    db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ? AND status = 'pending'")
+      .run(payment.id);
+  }
+}
+
+/**
  * Hoàn tiền các phần đã trả về ví và đóng buổi. Dùng cho huỷ/hết hạn chờ.
  * Chạy trong transaction của caller.
  */
@@ -565,21 +606,21 @@ function refundAndClose(
     }
   }
   /*
-   * Khách mời không có tài khoản/ví để hoàn tự động: khoản khách đã ghi nhận
-   * được cộng vào ví chủ buổi kèm ghi chú rõ ràng trong sổ ví, chủ buổi hoàn
-   * lại cho bạn mình ngoài hệ thống (giới hạn đã ghi ở trang khách mời).
-   * QR khách/gia hạn chưa trả bị huỷ để tiền về muộn không ghi nhận nhầm;
-   * nếu tiền vẫn về sau khi hoá đơn huỷ, settleInvoiceAutomatically cộng
-   * vào ví chủ hoá đơn (chủ buổi) như mọi hoá đơn đã huỷ khác.
+   * M2: guest money goes to an escrow refund hold (admin/manual refund),
+   * NEVER the host's spendable wallet. Pending guest QRs are cancelled so
+   * late money cannot credit a closed session (settle path also holds it).
    */
+  cancelPendingGuestPayments(db, session, now, `session_${status}`);
   const guestPayments = listSessionPayments(db, session.id);
   for (const payment of guestPayments) {
     if (payment.kind === 'guest_share' && payment.status === 'credited') {
-      const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
-      walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
-        `Giữ hộ khoản khách mời ${payment.display_name || 'khách mời'} buổi ${session.invite_code} để hoàn lại (buổi ${status === 'expired' ? 'hết hạn chờ' : 'đã huỷ'})`, now);
+      recordGuestRefundHold(db, {
+        sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+        hostAccountId: session.host_account_id, displayName: payment.display_name,
+        amount: payment.amount, reason: `session_${status}`, now,
+      });
       db.query("UPDATE rental_session_payments SET status = 'refunded' WHERE id = ?").run(payment.id);
-    } else if (payment.status === 'pending') {
+    } else if (payment.kind === 'extend' && payment.status === 'pending') {
       if (payment.invoice_id) {
         db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(payment.invoice_id);
       }
@@ -1774,6 +1815,8 @@ export function createGuestLink(sessionId: string, accountId: number, now = Date
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (session.bundle_id) throw new Error('bundle session covered');
+    // M2: rotating the link cancels QRs issued under the old link.
+    cancelPendingGuestPayments(db, session, now, 'guest_link_rotated');
     db.query('UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL')
       .run(now, session.id);
     const jti = randomBytes(16).toString('hex');
@@ -1792,6 +1835,8 @@ export function revokeGuestLink(sessionId: string, accountId: number, now = Date
   const run = db.transaction(() => {
     const { session } = requireMemberSession(db, sessionId, accountId);
     if (session.host_account_id !== accountId) throw new Error('host only');
+    // M2: revoking also cancels pending guest QR invoices.
+    cancelPendingGuestPayments(db, session, now, 'guest_link_revoked');
     db.query('UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL')
       .run(now, session.id);
     return { revoked: true };
@@ -2113,8 +2158,17 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
       };
       if (payment.kind === 'guest_share') {
         if (!['collecting', 'active'].includes(session.status)) {
-          return creditToHostWallet(
-            `Giữ hộ khoản khách mời ${payment.display_name || 'khách mời'} buổi ${session.invite_code} để hoàn lại (buổi đã đóng trước khi ghi nhận)`);
+          // M2: escrow hold, not host wallet.
+          const claimed = db.query(
+            "UPDATE rental_session_payments SET status = 'refunded', credited_at = ? WHERE id = ? AND status = 'pending'",
+          ).run(now, payment.id);
+          if (claimed.changes !== 1) return null;
+          recordGuestRefundHold(db, {
+            sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+            hostAccountId: session.host_account_id, displayName: payment.display_name,
+            amount: payment.amount, reason: 'session_closed_before_credit', now,
+          });
+          return { serviceId: null as string | null, wokeServiceId: null as string | null };
         }
         const claimed = db.query(
           "UPDATE rental_session_payments SET status = 'credited', credited_at = ? WHERE id = ? AND status = 'pending'",

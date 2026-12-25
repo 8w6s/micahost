@@ -300,7 +300,7 @@ test('guest VietQR: fixed amount, idempotent key, credit adds time like member p
   expect(guestView.paid_total).toBe(15_000);
 });
 
-test('guest pays while collecting; host activation counts guest money; cancel holds guest refund in host wallet', () => {
+test('guest pays while collecting; host activation counts guest money; cancel escrows guest refund (M2)', () => {
   setBalance(hostId, 50_000);
   const session = rental.createRentalSession({
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
@@ -322,7 +322,7 @@ test('guest pays while collecting; host activation counts guest money; cancel ho
   expect(view.session.status).toBe('active');
   expect(view.session.ends_at! - view.session.starts_at!).toBe(5 * 3_600_000);
 
-  // Huỷ buổi đang gom: khoản khách đã ghi nhận vào ví host để hoàn lại.
+  // Huỷ buổi đang gom: khoản khách vào escrow hold, KHÔNG vào ví host.
   const session2 = rental.createRentalSession({
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
   });
@@ -334,7 +334,12 @@ test('guest pays while collecting; host activation counts guest money; cancel ho
   rental.syncSessionPayments(session2.id);
   const before = balanceOf(hostId);
   rental.cancelRentalSession(session2.id, hostId);
-  expect(balanceOf(hostId)).toBe(before + payment2.amount);
+  expect(balanceOf(hostId)).toBe(before);
+  const holds = rental.listGuestRefundHolds('pending_refund')
+    .filter((h) => h.session_id === session2.id);
+  expect(holds).toHaveLength(1);
+  expect(holds[0].amount).toBe(payment2.amount);
+  expect(holds[0].display_name).toBe('Khách Bị Huỷ');
   const row = database().query<{ status: string }, [string]>(
     'SELECT status FROM rental_session_payments WHERE id = ?',
   ).get(payment2.paymentId);
@@ -560,4 +565,51 @@ test('H6: unprovisioned session auto-refunds shares after deadline; clock shifts
   const after = rental.getRentalSessionView(s2.id, hostId)!.session;
   expect(after.starts_at).toBe(provisionedAt);
   expect(after.ends_at! - after.starts_at!).toBe(duration);
+});
+
+
+test('M2: revoke guest link cancels pending QR; late money held, not host wallet', () => {
+  setBalance(hostId, 50_000);
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
+  });
+  const { token } = rental.createGuestLink(session.id, hostId);
+  const payment = rental.createGuestQrPayment(token, {
+    displayName: 'Khách Thu Hồi', guestKey: 'guest-key-revoke-1',
+  });
+  rental.revokeGuestLink(session.id, hostId);
+  const invoice = database().query<{ status: string }, [string]>(
+    'SELECT status FROM invoices WHERE id = ?',
+  ).get(payment.invoiceId!);
+  expect(invoice?.status).toBe('cancelled');
+  const before = balanceOf(hostId);
+  const outcome = settleInvoice(payment.invoiceId!, payment.amount, 'sepay-guest-revoked-late');
+  expect(outcome.reason).toBe('guest_refund_hold');
+  expect(balanceOf(hostId)).toBe(before);
+  const holds = rental.listGuestRefundHolds('pending_refund')
+    .filter((h) => h.session_id === session.id);
+  expect(holds.some((h) => h.amount === payment.amount)).toBe(true);
+  rental.cancelRentalSession(session.id, hostId);
+});
+
+test('M2: guest overpay goes to refund hold, not host wallet', () => {
+  setBalance(hostId, 50_000);
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 2,
+  });
+  const { token } = rental.createGuestLink(session.id, hostId);
+  const payment = rental.createGuestQrPayment(token, {
+    displayName: 'Khách Trả Thừa', guestKey: 'guest-key-overpay-1',
+  });
+  const before = balanceOf(hostId);
+  const outcome = settleInvoice(payment.invoiceId!, payment.amount + 7_000, 'sepay-guest-overpay');
+  expect(outcome.settled).toBe(true);
+  expect(outcome.overpaidAmount).toBe(7_000);
+  expect(balanceOf(hostId)).toBe(before);
+  const holds = rental.listGuestRefundHolds('pending_refund')
+    .filter((h) => h.session_id === session.id && h.reason === 'guest_overpay');
+  expect(holds).toHaveLength(1);
+  expect(holds[0].amount).toBe(7_000);
+  rental.syncSessionPayments(session.id);
+  rental.cancelRentalSession(session.id, hostId);
 });

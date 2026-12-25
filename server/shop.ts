@@ -7,6 +7,7 @@ import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
 import { emailCustomer } from './notifications';
+import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
 import { isVpsProvisioned } from '../src/lib/service-state';
@@ -1902,6 +1903,17 @@ export function settleInvoiceAutomatically(input: {
       'SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, o.product_id, o.product_name FROM invoices i JOIN orders o ON o.id = i.order_id WHERE i.id = ?'
     ).get(input.invoiceId);
     if (!invoice) return { settled: false, reason: 'not_found' };
+    // M2: guest-share invoices belong to a no-account guest; stray/overpaid
+    // money for them goes to a refund hold, never the host wallet.
+    const hasGuestPayments = Boolean(db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_session_payments'",
+    ).get());
+    const guestPayment = hasGuestPayments
+      ? db.query<{ id: string; session_id: string; display_name: string }, [string]>(
+        `SELECT id, session_id, display_name FROM rental_session_payments
+         WHERE invoice_id = ? AND kind = 'guest_share' ORDER BY created_at DESC LIMIT 1`,
+      ).get(invoice.id) ?? null
+      : null;
     if (isLegacyDemoProduct(invoice.product_id, invoice.product_name) || /^DEMO-/i.test(input.reference)) {
       return { settled: false, reason: 'legacy_demo', accountId: invoice.account_id, invoiceNumber: invoice.number };
     }
@@ -1955,8 +1967,32 @@ export function settleInvoiceAutomatically(input: {
        (kèm các khoản trả thiếu trước đó) thay vì lờ đi. */
     if (invoice.status !== 'unpaid') {
       recordGatewayTx();
-      recordLedger('credited_wallet');
       const credited = input.amountVnd + priorPartial;
+      if (guestPayment) {
+        recordLedger('guest_refund_hold');
+        recordGuestRefundHold(db, {
+          sessionId: guestPayment.session_id, paymentId: guestPayment.id, invoiceId: invoice.id,
+          hostAccountId: invoice.account_id, displayName: guestPayment.display_name,
+          amount: credited, reason: `invoice_${invoice.status}`, now,
+        });
+        if (priorPartial > 0) {
+          db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND disposition = 'partial'")
+            .run(invoice.id);
+        }
+        db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, metadata, status, created_at, reviewed_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)`)
+          .run(randomUUID(), invoice.id, invoice.account_id, input.reference.slice(0, 120), input.provider,
+            input.metadata ? JSON.stringify(input.metadata) : null, now, now);
+        return {
+          settled: false,
+          reason: 'guest_refund_hold',
+          accountId: invoice.account_id,
+          invoiceNumber: invoice.number,
+          creditedAmount: credited,
+          isSessionShare: true,
+        };
+      }
+      recordLedger('credited_wallet');
       creditWalletAmount(
         db, invoice.account_id, credited,
         `Cộng ví khoản chuyển cho hóa đơn ${invoice.number} (${invoice.status === 'paid' ? 'đã thanh toán trước đó' : 'đã hủy'})`,
@@ -2002,7 +2038,13 @@ export function settleInvoiceAutomatically(input: {
     }
     /* Trả thừa: phần dư cộng vào ví, không mất im lặng. */
     const overpaidAmount = receivedTotal - invoice.amount;
-    if (overpaidAmount > 0) {
+    if (overpaidAmount > 0 && guestPayment) {
+      recordGuestRefundHold(db, {
+        sessionId: guestPayment.session_id, paymentId: guestPayment.id, invoiceId: invoice.id,
+        hostAccountId: invoice.account_id, displayName: guestPayment.display_name,
+        amount: overpaidAmount, reason: 'guest_overpay', now,
+      });
+    } else if (overpaidAmount > 0) {
       creditWalletAmount(
         db, invoice.account_id, overpaidAmount,
         `Cộng ví phần chuyển thừa cho hóa đơn ${invoice.number}`,
@@ -2084,7 +2126,7 @@ export function settleInvoiceAutomatically(input: {
       void emailCustomer(
         outcome.accountId,
         `Đã nhận khoản buổi chơi (${outcome.invoiceNumber})`,
-        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho buổi chơi của bạn và ghi nhận vào buổi (cộng giờ chơi/gia hạn).${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ đã được cộng vào Ví.` : ''}`,
+        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho buổi chơi của bạn và ghi nhận vào buổi (cộng giờ chơi/gia hạn).${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ được giữ để hoàn lại cho người chuyển.` : ''}`,
         '/customer/sessions/',
       );
     } else if (outcome.isUpgrade && outcome.serviceId) {
