@@ -1,5 +1,6 @@
 ---
 import Icon from './Icon.astro';
+import type { IconName } from '../lib/ui';
 import type { Account } from '../../server/accounts';
 import { ARTIFACT_TARGET_DIRS, BASE_EGGS, baseEggById } from '../../server/egg-recipe';
 import {
@@ -77,7 +78,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
           return (
             <article class="er-card">
               <div class="er-card-top">
-                <span class="er-egg-badge" style={`--egg:${base?.color ?? '#38bdf8'}`}><Icon name={base?.icon === 'bot' ? 'bot' : 'world'} /></span>
+                <span class="er-egg-badge" style={`--egg:${base?.color ?? '#38bdf8'}`}><Icon name={(base?.icon ?? 'world') as IconName} /></span>
                 <div>
                   <h3><a href={`/recipes/${view.recipe.id}/`}>{view.recipe.name}</a></h3>
                   <p>{base?.name} · v{view.recipe.current_version} · bởi {view.recipe.author_name}</p>
@@ -117,7 +118,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     <section class="er-panel">
       <div class="er-detail-head">
         <span class="er-egg-badge is-big" style={`--egg:${baseEggById(detail.recipe.base_egg_id)?.color ?? '#38bdf8'}`}>
-          <Icon name={detail.recipe.base_egg_id === 'bun-bot' ? 'bot' : 'world'} />
+          <Icon name={(baseEggById(detail.recipe.base_egg_id)?.icon ?? 'world') as IconName} />
         </span>
         <div class="er-detail-title">
           <h2>{detail.recipe.name}</h2>

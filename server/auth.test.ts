@@ -15,7 +15,29 @@ const publicOrigin = 'https://micahost.example.test';
 // MICAHOST_ENABLE_INFRA); this E2E server opts in so the legacy VPS/IPAM/
 // Proxmox flows stay covered. The default-hidden gate itself is covered by
 // src/lib/features.test.ts.
-const env = { ...process.env, HOST: '127.0.0.1', PORT: port, MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1' };
+// Hermetic server env: this E2E configures gateways/nodes through the admin
+// UI + DB and asserts the *unconfigured* behaviour (Proxmox not configured ->
+// infra_error redirect, auto-provision fails fast, infra page renders without
+// a 15s Proxmox timeout). Inheriting process.env wholesale breaks that when
+// another test file ran first in the same process (proxmox-*.test.ts set
+// MICAHOST_PROXMOX_* at top level) or the developer shell has real
+// credentials — and would point the test server at a real PVE. Strip every
+// external-integration variable; keep only the ambient runtime env.
+const EXTERNAL_ENV_PREFIXES = ['MICAHOST_PROXMOX_', 'OVH_', 'SEPAY_', 'NOWPAYMENTS_', 'PAYPAL_', 'TURNSTILE_', 'MICAHOST_DIRECTADMIN_', 'MICA_AGENT_', 'MICA_DOCKER_'];
+const EXTERNAL_ENV_KEYS = new Set([
+  'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET',
+  'MICAHOST_SMTP_URL', 'MICAHOST_EMAIL_FROM', 'MICAHOST_ALLOW_PRIVATE_SMTP',
+  'MICAHOST_DEMO_MODE', 'TEST_MODE', 'MICAHOST_SESSION_SECRET', 'MICAHOST_CONFIG_ENCRYPTION_KEY',
+  'MICAHOST_CUSTOM_GAME_IMAGE', 'MICAHOST_CUSTOM_GAME_STARTUP', 'MICAHOST_CUSTOM_VPS_IMAGE',
+  'MICAHOST_CUSTOM_VPS_PVE_NODE', 'MICAHOST_CUSTOM_VPS_TEMPLATE_VMID', 'MICAHOST_CUSTOM_WEB_IMAGE',
+  'MICAHOST_NAT_PUBLIC_HOST', 'MICAHOST_SERVER_PANEL_URL', 'MICAHOST_VNC_WS_URL',
+  'MICAHOST_UPDATE_PRIVATE_KEY', 'MICAHOST_UPDATE_PUBLIC_KEY',
+]);
+const ambientEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) =>
+    !EXTERNAL_ENV_KEYS.has(key) && !EXTERNAL_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))),
+);
+const env = { ...ambientEnv, HOST: '127.0.0.1', PORT: port, MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1' };
 const password = 'test-only-pw-12345';
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let closeDatabase: typeof import('./accounts').closeDatabase | undefined;

@@ -4,6 +4,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'micahost-rebuild-'));
+// Save/restore env: bun test runs every file in one process, so leaking
+// MICAHOST_PROXMOX_* would make later files (auth E2E) believe Proxmox is
+// configured and call the fake pve.example.test (15s timeouts).
+const savedEnv = Object.fromEntries(
+  ['MICAHOST_DB', 'MICAHOST_PROXMOX_URL', 'MICAHOST_PROXMOX_TOKEN_ID', 'MICAHOST_PROXMOX_TOKEN_SECRET',
+   'MICAHOST_PROXMOX_MAX_SNAPSHOTS', 'MICAHOST_PROXMOX_MAX_BACKUPS',
+   'MICAHOST_PROXMOX_SNAPSHOT_COOLDOWN_MS', 'MICAHOST_PROXMOX_BACKUP_COOLDOWN_MS']
+    .map((key) => [key, process.env[key]]),
+);
+function restoreEnv() {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
 process.env.MICAHOST_DB = join(dir, 'test.sqlite');
 process.env.MICAHOST_PROXMOX_URL = 'https://pve.example.test:8006';
 process.env.MICAHOST_PROXMOX_TOKEN_ID = 'root@pam!micahost';
@@ -53,6 +68,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch;
 
 afterAll(() => {
+  restoreEnv();
   globalThis.fetch = realFetch;
   accounts.closeDatabase();
   rmSync(dir, { recursive: true, force: true });
