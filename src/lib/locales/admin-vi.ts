@@ -62,6 +62,7 @@ export const adminVi = {
     statSupTitle: 'Hỗ trợ & Shop',
     statSupOpenSuffix: 'ticket mở',
     statSupPkgSuffix: 'gói mở bán',
+    statSupPkgDraftSuffix: 'bản nháp chưa mở',
     statSupPveOk: 'Proxmox OK',
     statSupPveNo: 'Chưa nối Proxmox',
     shortcutsAria: 'Lối tắt quản trị',

@@ -466,12 +466,47 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .plain-link { min-height: 44px; display: inline-flex; align-items: center; gap: 12px; padding: 10px 18px; border: 1px solid #3a3f4a; border-radius: 8px; color: var(--ink); font-size: 14px; font-weight: 700; }
 .plain-link:hover { border-color: var(--brand-muted); }
 .hero-art { position: relative; min-width: 0; height: 400px; display: grid; place-items: center; }
-#network-globe { position: absolute; inset: 0; }
+#network-globe { position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease; }
 #network-globe canvas { display: block; }
-.globe-loading { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; pointer-events: none; transition: opacity .2s ease, visibility .2s ease; }
-.globe-loading picture, .globe-loading img { display: block; width: 58px; height: 58px; object-fit: contain; }
-.hero-art[data-globe-ready='true'] .globe-loading { opacity: 0; visibility: hidden; }
-@media (prefers-reduced-motion: reduce) { .globe-loading { transition: none; } }
+.hero-art[data-globe-ready='true'] #network-globe { opacity: 1; }
+/* Static status-card fallback: visible from first paint, fades out only
+   when the globe has actually rendered (data-globe-ready). */
+.hero-fallback { position: relative; z-index: 1; width: min(480px, 100%); min-width: 0; overflow: hidden; padding: 18px; border: 1px solid #232936; border-radius: 16px; background: linear-gradient(160deg, #10131b, #0a0c11 60%); box-shadow: 0 24px 60px rgb(0 0 0 / 45%), inset 0 1px 0 rgb(255 255 255 / 5%); transition: opacity .6s ease, visibility .6s ease; }
+.hero-art[data-globe-ready='true'] .hero-fallback { opacity: 0; visibility: hidden; pointer-events: none; }
+.hero-fallback-head { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid #1d222d; }
+.hero-fallback-dots { display: inline-flex; gap: 6px; }
+.hero-fallback-dots i { width: 10px; height: 10px; border-radius: 50%; background: #2b3242; }
+.hero-fallback-dots i:first-child { background: #f87171; }
+.hero-fallback-dots i:nth-child(2) { background: #fbbf24; }
+.hero-fallback-dots i:last-child { background: #34d399; }
+.hero-fallback-title { display: inline-flex; align-items: center; gap: 7px; color: #c7d2e0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; font-weight: 600; }
+.hero-fallback-online { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid rgb(52 211 153 / 35%); border-radius: 999px; color: #34d399; font-size: 11.5px; font-weight: 700; }
+.hero-fallback-online i { width: 7px; height: 7px; border-radius: 50%; background: #34d399; }
+.hero-fallback-server { display: flex; align-items: center; gap: 13px; padding: 16px 0 14px; }
+.hero-fallback-server-icon { display: grid; place-items: center; width: 46px; height: 46px; flex: none; border: 1px solid #263145; border-radius: 12px; background: #121a2a; color: #7db4f5; }
+.hero-fallback-server-meta { display: grid; gap: 2px; min-width: 0; }
+.hero-fallback-server-meta strong { color: #f4f5f7; font-size: 16px; }
+.hero-fallback-server-meta small { color: #7e8798; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.hero-fallback-tps { margin-left: auto; display: grid; justify-items: end; }
+.hero-fallback-tps strong { color: #34d399; font-size: 20px; font-variant-numeric: tabular-nums; }
+.hero-fallback-tps small { color: #7e8798; font-size: 10.5px; font-weight: 700; letter-spacing: .12em; }
+.hero-fallback-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.hero-fallback-stats > div { display: grid; gap: 5px; padding: 11px 12px; border: 1px solid #1d222d; border-radius: 10px; background: #0d0f14; }
+.hero-fallback-stats span { display: inline-flex; align-items: center; gap: 6px; color: #7e8798; font-size: 11.5px; font-weight: 600; }
+.hero-fallback-stats strong { color: #eef2f8; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.hero-fallback-bar { display: block; height: 5px; border-radius: 99px; background: #1e2531; overflow: hidden; }
+.hero-fallback-bar b { display: block; height: 100%; border-radius: 99px; background: #a78bfa; }
+.hero-fallback-bar.is-cpu b { background: #38bdf8; }
+.hero-fallback-log { margin-top: 12px; padding: 12px 14px; border: 1px solid #1a1f29; border-radius: 10px; background: #05070a; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; line-height: 1.75; color: #aeb9ca; overflow: hidden; }
+.hero-fallback-log p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-fallback-log span { color: #5f6b7d; }
+.hero-fallback-log .is-ok { color: #6ee7b7; }
+.hero-fallback-log .is-ok span { color: #34d399; }
+.hero-fallback-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.hero-fallback .icon { width: auto; height: auto; }
+.hero-fallback .icon svg { display: block; flex: none; }
+.hero-fallback-chips span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 1px solid #232936; border-radius: 999px; background: #10131b; color: #c7d2e0; font-size: 12px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { #network-globe, .hero-fallback { transition: none; } }
 .globe-caption { position: absolute; bottom: 12px; color: #A5A5A5; font-size: 10px; font-weight: 700; letter-spacing: .16em; }
 .section { padding-block: 72px; }
 .section-intro { display: flex; justify-content: space-between; align-items: end; gap: 32px; margin-bottom: 24px; }
@@ -877,7 +912,10 @@ html, body { overflow-x: clip; }
   .hero h1 { font-size: clamp(32px, 8.5vw, 44px); }
   .hero h1 span { color: #7db4f5; }
   .hero-description { font-size: 15px; }
-  .hero-art { display: none; }
+  /* Mobile keeps the static status card (no WebGL cost); globe stays off. */
+  .hero-art { height: auto; margin-top: 28px; }
+  #network-globe { display: none; }
+  .hero-fallback { width: 100%; }
   .hero-actions { gap: 8px; margin-top: 20px; }
   .section { padding-block: 56px; }
   .section-intro { display: block; }

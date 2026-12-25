@@ -227,7 +227,7 @@
   border: 1px solid #1f1f1f;
   background: #000000;
   min-width: 0;
-  min-height: 468px;
+  min-height: clamp(320px, 46vh, 440px);
 }
 .zy-terminal-card .zy-terminal-screen {
   flex: 1 1 0;
@@ -341,7 +341,8 @@
 
 @media (max-width: 1080px) {
   .gp-workspace-grid { grid-template-columns: 1fr; }
-  .zy-terminal-card, .zy-terminal-screen { min-height: 320px; }
+  .zy-terminal-card { min-height: clamp(280px, 42vh, 360px); }
+  .zy-terminal-screen { min-height: 0; }
   .zy-stat-stack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gp-chart-grid { grid-template-columns: 1fr; }
 }
@@ -392,7 +393,20 @@
 .game-card-heading > a svg { width: 15px; height: 15px; }
 .game-panel-eyebrow { color: #8591a2; font-size: 11px; letter-spacing: .1em; }
 .game-console-screen { display: flex; flex-direction: column; gap: 4px; min-height: 180px; max-height: 250px; overflow: auto; padding: 13px 15px; border: 1px solid #222933; border-radius: 7px; background: #080a0d; color: #c3cedd; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; line-height: 1.6; }
-.game-console-placeholder { margin: 0; color: #707b89; }
+.game-console-placeholder { margin: 0; color: #9aa6b8; font-family: inherit; }
+.game-console-empty { margin: auto; display: grid; justify-items: center; gap: 8px; max-width: 440px; padding: 24px 16px; text-align: center; }
+.game-console-empty-icon { display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid #263145; border-radius: 12px; background: #101623; color: #7db4f5; }
+.game-console-empty-hint { margin: 0; color: #707b89; font-family: inherit; font-size: 12px; line-height: 1.6; }
+/* Bottom-anchor log lines like a real terminal; margin-top:auto keeps
+   overflow scrollable (unlike justify-content:flex-end). */
+.zy-terminal-screen > :first-child, .game-console-full > :first-child { margin-top: auto; }
+.game-quick-commands { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 10px 14px; border-top: 1px solid #1c212b; background: #090b0f; }
+.game-tab-card .game-quick-commands { margin-top: 12px; padding: 0; border-top: 0; background: transparent; }
+.game-quick-commands > span { color: #707b89; font-size: 11.5px; font-weight: 600; }
+.game-quick-commands button { padding: 5px 11px; border: 1px solid #2a3242; border-radius: 999px; background: #11151d; color: #c7d2e0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; cursor: pointer; transition: border-color .14s ease, background .14s ease, color .14s ease; }
+.game-quick-commands button:hover:not(:disabled) { border-color: #3d5a85; background: #16202f; color: #fff; }
+.game-quick-commands button:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+.game-quick-commands button:disabled { opacity: .45; cursor: not-allowed; }
 .game-console-preview { padding-bottom: 14px; }
 .game-console-preview .game-console-screen { margin: 0 14px; }
 .game-server-info dl { display: grid; gap: 0; margin: 0; padding: 0 18px 13px; }
@@ -437,7 +451,7 @@
 .game-panel-card.gp-danger-row > button { flex: 0 0 auto; }
 .game-panel-card.gp-danger-row h2 { margin: 0 0 5px; font-size: 15px; font-weight: 600; color: #f4f5f7; }
 .game-panel-card.gp-danger-row p { margin: 0; font-size: 12.5px; line-height: 1.5; color: #9aa3b2; max-width: 68ch; }
-.game-console-full { min-height: min(56vh, 520px); max-height: 60vh; }
+.game-console-full { min-height: clamp(280px, 44vh, 440px); max-height: 58vh; }
 .game-command-form { display: grid; gap: 8px; margin-top: 14px; }
 .game-command-form > label { color: #adb7c5; font-size: 11px; }
 .game-command-form > div { display: flex; gap: 8px; }
@@ -913,7 +927,10 @@
   display: flex;
   flex-direction: column;
   width: min(980px, calc(100vw - 32px));
-  height: min(82vh, 740px);
+  /* Height follows the file (--mp-editor-h set on open); the dialog
+     itself never exceeds the viewport. */
+  height: fit-content;
+  max-height: min(88dvh, 780px);
   gap: 12px;
   padding: 18px 20px;
   border: 1px solid #2b3240;
@@ -939,14 +956,15 @@
   background: rgba(239, 68, 68, 0.16);
   border-color: rgba(239, 68, 68, 0.45);
 }
-.game-file-editor textarea { flex: 1 1 0; width: 100%; height: 100%; min-width: 0; max-width: 100%; min-height: 0; max-height: none; box-sizing: border-box; resize: none; padding: 14px 16px; border: 1px solid #262626; border-radius: 8px; background: #000000; color: #e2e8f0; font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.game-file-editor textarea { flex: none; width: 100%; height: var(--mp-editor-h, 320px); max-height: calc(88dvh - 170px); min-width: 0; max-width: 100%; min-height: 0; max-height: none; box-sizing: border-box; resize: none; padding: 14px 16px; border: 1px solid #262626; border-radius: 8px; background: #000000; color: #e2e8f0; font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .game-file-editor textarea:focus { outline: none; border-color: #475569; }
 .game-file-editor > button[type="submit"] { flex: none; align-self: flex-end; min-width: 120px; }
 .mp-monaco-host {
   display: block;
-  flex: 1 1 0;
-  height: 100%;
-  min-height: 240px;
+  flex: none;
+  height: var(--mp-editor-h, 320px);
+  max-height: calc(88dvh - 170px);
+  min-height: 200px;
   width: 100%;
   border: 1px solid #222938;
   border-radius: 8px;
@@ -1307,7 +1325,11 @@
     position: fixed;
     z-index: 1000;
     inset: 0;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    width: 100%;
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
     align-content: stretch;
     gap: 12px;
     overflow: hidden;
@@ -1316,9 +1338,12 @@
     overscroll-behavior: contain;
   }
 
-  .game-file-editor:not([hidden]) textarea {
+  .game-file-editor:not([hidden]) textarea,
+  .game-file-editor:not([hidden]) .mp-monaco-host {
+    flex: 1 1 0;
     min-height: 0;
-    height: 100%;
+    height: auto;
+    max-height: none;
     resize: none;
   }
 }

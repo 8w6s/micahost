@@ -92,7 +92,40 @@ const questions = [
           <p class="hero-description">{vpsEnabled ? m.landing.heroDesc : (lang === 'en' ? 'From Discord bots and websites to Game Servers — transparent specs, instant VietQR or Crypto checkout, and one clean dashboard.' : 'Từ bot Discord, website đến Game Server — chọn cấu hình minh bạch, thanh toán QR hoặc Crypto và quản lý tập trung.')}</p>
           <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
         </div>
-        <div class="hero-art" aria-hidden="true"><div id="network-globe"></div><span class="globe-loading"><picture><source media="(prefers-reduced-motion: reduce)" srcset="/micahost-logo.png" /><img src="/assets/micahost_loading.svg" alt="" width="58" height="58" /></picture></span></div>
+        <div class="hero-art" aria-hidden="true">
+          <div id="network-globe"></div>
+          {/* Static fallback, rendered server-side and visible immediately.
+              The WebGL globe fades in over it only once it actually paints;
+              if WebGL is unavailable/slow or the user prefers reduced
+              motion, this card is the hero visual and never looks broken. */}
+          <div class="hero-fallback">
+            <div class="hero-fallback-head">
+              <span class="hero-fallback-dots"><i></i><i></i><i></i></span>
+              <span class="hero-fallback-title"><Icon name="mica-console" size={15} /> mica-agent · Singapore</span>
+              <span class="hero-fallback-online"><i></i>Online</span>
+            </div>
+            <div class="hero-fallback-server">
+              <span class="hero-fallback-server-icon"><Icon name="mica-gamepad" size={20} /></span>
+              <span class="hero-fallback-server-meta"><strong>Survival SMP</strong><small>Paper 1.21 · play.micahost</small></span>
+              <span class="hero-fallback-tps"><strong>20.0</strong><small>TPS</small></span>
+            </div>
+            <div class="hero-fallback-stats">
+              <div><span><Icon name="mica-users" size={14} /> {lang === 'en' ? 'Players' : 'Người chơi'}</span><strong>12/40</strong></div>
+              <div><span><Icon name="mica-ram" size={14} /> RAM</span><strong>3.1 / 8 GB</strong><i class="hero-fallback-bar"><b style="width:39%"></b></i></div>
+              <div><span><Icon name="mica-cpu" size={14} /> CPU</span><strong>24%</strong><i class="hero-fallback-bar is-cpu"><b style="width:24%"></b></i></div>
+            </div>
+            <div class="hero-fallback-log">
+              <p><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</p>
+              <p><span>[23:08:40 INFO]:</span> Player01 joined the game</p>
+              <p class="is-ok"><span>[mica]:</span> {lang === 'en' ? 'Backup saved · auto-sleep armed' : 'Đã lưu backup · sẵn sàng tự ngủ khi vắng người'}</p>
+            </div>
+            <div class="hero-fallback-chips">
+              <span><Icon name="mica-qr" size={14} /> {lang === 'en' ? 'Split-bill VietQR' : 'Chia tiền VietQR'}</span>
+              <span><Icon name="mica-clock" size={14} /> {lang === 'en' ? 'Billed by play hours' : 'Tính tiền theo giờ chơi'}</span>
+              <span><Icon name="mica-shield-check" size={14} /> Anti-DDoS</span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
     <section class="services container section" id="services">

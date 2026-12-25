@@ -742,6 +742,8 @@ export const panelEn = {
     conDemoWarn: 'Example commands: "say Maintenance in 5 minutes" or "whitelist add Player02"',
     conWaitWs: 'Connecting WebSocket…',
     conNoConn: 'Console not connected.',
+    conEmptyHint: 'Server log will stream here. Type commands without the / — try a quick command below, or press Start if the server is off.',
+    conQuickLabel: 'Quick commands:',
     conLabelPrefix: 'Example:',
     conLabelExample: 'say Server maintenance in 5 minutes',
     conLabelSuffix: '· press Enter or click Send',

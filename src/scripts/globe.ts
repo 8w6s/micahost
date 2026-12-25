@@ -15,8 +15,26 @@ const nodes = [
   { text: 'Hong Kong', lat: 22.32, lng: 114.17 },
 ];
 
+const webglAvailable = () => {
+  try {
+    const probe = document.createElement('canvas');
+    return Boolean(probe.getContext('webgl2') || probe.getContext('webgl'));
+  } catch {
+    return false;
+  }
+};
+
 if (container) {
   const element = container;
+  const art = element.parentElement;
+  // The static status card in the markup is the default hero visual.
+  // Only replace it with the WebGL globe when motion is welcome, the
+  // viewport actually shows the globe (hidden on mobile), and WebGL
+  // works — otherwise skip the heavy globe.gl import entirely.
+  const globeWanted = !matchMedia('(prefers-reduced-motion: reduce)').matches
+    && matchMedia('(min-width: 801px)').matches
+    && webglAvailable();
+  if (!globeWanted && art) art.dataset.globeState = 'fallback';
   const links = [[0, 1], [0, 2], [0, 10], [1, 9], [1, 5], [2, 6], [2, 7], [7, 8], [8, 3], [8, 4], [4, 5]];
   const routes = links.map(([from, to], index) => ({
     startLat: nodes[from].lat, startLng: nodes[from].lng,
@@ -77,13 +95,33 @@ if (container) {
     new ResizeObserver(resize).observe(element);
     resize();
     globe.resumeAnimation();
-    if (element.parentElement) element.parentElement.dataset.globeReady = 'true';
+    if (art) {
+      art.dataset.globeReady = 'true';
+      art.dataset.globeState = 'ready';
+    }
+    // Don't burn GPU rendering a hero nobody is looking at.
+    new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) globe.resumeAnimation();
+      else globe.pauseAnimation();
+    }).observe(element);
   }
 
-  const observer = new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting) return;
-    observer.disconnect();
-    start().catch((error) => console.error('globe:', error));
-  }, { rootMargin: '200px' });
-  observer.observe(element);
+  if (globeWanted) {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      // Slow load: the fallback card is already showing; just record the
+      // state. If the globe does arrive later it still fades in.
+      const slowTimer = window.setTimeout(() => {
+        if (art && art.dataset.globeReady !== 'true') art.dataset.globeState = 'slow';
+      }, 5000);
+      start()
+        .catch((error) => {
+          console.error('globe:', error);
+          if (art) art.dataset.globeState = 'fallback';
+        })
+        .finally(() => window.clearTimeout(slowTimer));
+    }, { rootMargin: '200px' });
+    observer.observe(element);
+  }
 }
