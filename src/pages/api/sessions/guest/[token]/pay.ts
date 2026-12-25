@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError } from '../../../../../lib/api-error';
 import { createGuestQrPayment } from '../../../../../../server/session-rental';
 import {
   createPaymentQr,
@@ -21,16 +22,13 @@ export const prerender = false;
 export const POST: APIRoute = async (context) => {
   const ip = guestClientIp(context, context.request);
   if (guestRateLimited(ip, 'pay')) {
-    return Response.json(
-      { error: 'Bạn tạo mã QR quá nhanh, chờ một lúc rồi thử lại.' },
-      { status: 429 },
-    );
+    return apiError('guest pay rate limited', 429);
   }
   let body: Record<string, unknown>;
   try {
     body = (await context.request.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+    return apiError('invalid data', 400);
   }
   try {
     const payment = createGuestQrPayment(String(context.params.token ?? ''), {

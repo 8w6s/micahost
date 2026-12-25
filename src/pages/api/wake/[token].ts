@@ -8,6 +8,7 @@ import {
 } from '../../../../server/shop';
 import { database } from '../../../../server/accounts';
 import { RateLimiter } from '../../../../server/rate-limit';
+import { apiErrorBody } from '../../../lib/api-error';
 
 export const prerender = false;
 
@@ -48,13 +49,13 @@ function resolveService(token: string) {
   return { serviceId: verified.serviceId, productName: row.product_name };
 }
 
-const INVALID = { error: 'Link đánh thức không hợp lệ hoặc đã hết hạn.' };
+const INVALID = apiErrorBody('wake link invalid');
 
 export const GET: APIRoute = async (context) => {
   const token = String(context.params.token ?? '');
   const service = resolveService(token);
   if (rateLimited(clientIp(context), service?.serviceId ?? null, 'get')) {
-    return json({ error: 'Thử quá nhiều lần, vui lòng chờ một phút.' }, 429);
+    return json(apiErrorBody('wake rate limited'), 429);
   }
   if (!service) return json(INVALID, 404);
   const status = getSleepStatus(service.serviceId);
@@ -70,13 +71,13 @@ export const POST: APIRoute = async (context) => {
   const token = String(context.params.token ?? '');
   const service = resolveService(token);
   if (rateLimited(clientIp(context), service?.serviceId ?? null, 'post')) {
-    return json({ error: 'Thử quá nhiều lần, vui lòng chờ một phút.' }, 429);
+    return json(apiErrorBody('wake rate limited'), 429);
   }
   if (!service) return json(INVALID, 404);
   // L7: per-service daily wake budget for link holders (owner panel wake
   // is unaffected), so a leaked link cannot drain pay-by-play balance.
   if (!limiter.allow(`wake:day:svc:${service.serviceId}`, 30, 86_400_000)) {
-    return json({ error: 'Link đánh thức đã dùng quá nhiều lần hôm nay. Nhờ chủ server kiểm tra trong panel Micahost nhé.' }, 429);
+    return json(apiErrorBody('wake daily limit'), 429);
   }
   const result = await requestWakeOnJoin(service.serviceId, 'public_page');
   return json({
@@ -86,5 +87,6 @@ export const POST: APIRoute = async (context) => {
     etaSeconds: result.accepted ? result.etaSeconds : null,
     // Generic refusal: never disclose wallet/cap/suspension specifics.
     reason: result.accepted ? null : 'Chưa đánh thức được lúc này. Nhờ chủ server kiểm tra trong panel Micahost nhé.',
+    reason_code: result.accepted ? null : 'wake refused',
   }, result.accepted ? 200 : 409);
 };

@@ -9,7 +9,8 @@ export const prerender = false;
 const token = String(Astro.params.token ?? '');
 const view = getGuestSessionView(token);
 const lang = resolveLang(Astro.cookies, Astro.url);
-const messages = getMessages(lang).surfaces;
+const allMessages = getMessages(lang);
+const messages = allMessages.surfaces;
 const t = messages.guest;
 const c = messages.common;
 const vnd = (amount: number) => formatVndLang(amount, lang);
@@ -38,7 +39,7 @@ const statusLabel: Record<string, string> = {
   <title>{view ? t.title : t.titleFallback}</title>
 </head>
 <body>
-  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang) })}>
+  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors })}>
     <header class="guest-brand">
       <span class="guest-logo"><Icon name="gamepad" /></span>
       <span><strong>Micahost</strong><small>{t.brandSub}</small></span>
@@ -200,7 +201,7 @@ const statusLabel: Record<string, string> = {
 
   <script>
     const wrap = document.querySelector<HTMLElement>('[data-guest-token]');
-    const guestCopy = JSON.parse(wrap?.dataset.guestI18n || '{}') as { genericError?: string; locale?: string };
+    const guestCopy = JSON.parse(wrap?.dataset.guestI18n || '{}') as { genericError?: string; locale?: string; errors?: Record<string, string> };
     const token = wrap?.dataset.guestToken ?? '';
     const vnd = (n: number) => `${new Intl.NumberFormat(guestCopy.locale || 'vi-VN').format(n)} ₫`;
     const payBtn = document.querySelector<HTMLButtonElement>('[data-guest-pay]');
@@ -237,7 +238,7 @@ const statusLabel: Record<string, string> = {
             body: JSON.stringify({ display_name: nameInput.value, guest_key: guestKey }),
           });
           const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-          if (!res.ok) throw new Error(guestCopy.locale === 'en-US' ? guestCopy.genericError || 'Error' : String(data.error || guestCopy.genericError || 'Error'));
+          if (!res.ok) throw new Error((typeof data.code === 'string' && guestCopy.errors?.[data.code]) || (guestCopy.locale === 'en-US' ? guestCopy.genericError || 'Error' : String(data.error || guestCopy.genericError || 'Error')));
           if (data.already_credited) { markDone(); return; }
           paymentId = String(data.payment_id ?? '');
           const box = document.querySelector<HTMLElement>('[data-guest-qr-box]')!;

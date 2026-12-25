@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError } from '../../../lib/api-error';
 import { getInvitePreview, joinRentalSession } from '../../../../server/session-rental';
 import { guestClientIp, sessionErrorResponse, sessionRateLimited } from './_shared';
 
@@ -8,13 +9,13 @@ export const prerender = false;
 export const GET: APIRoute = async (context) => {
   const { locals, url } = context;
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   // M4: preview is rate-limited per account and per IP (code-guessing oracle).
   if (sessionRateLimited(account.id, 'preview') || sessionRateLimited(0, `preview-ip:${guestClientIp(context, context.request)}`)) {
-    return Response.json({ error: 'Thử mã mời quá nhiều lần, chờ một lúc rồi thử lại.' }, { status: 429 });
+    return apiError('invite rate limited', 429);
   }
   const preview = getInvitePreview(url.searchParams.get('code') ?? '', account.id);
-  if (!preview) return Response.json({ error: 'Mã mời không tồn tại.' }, { status: 404 });
+  if (!preview) return apiError('invite not found', 404);
   const { session } = preview;
   return Response.json({
     id: session.id,
@@ -35,15 +36,15 @@ export const GET: APIRoute = async (context) => {
 
 export const POST: APIRoute = async ({ locals, request }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   if (sessionRateLimited(account.id, 'join')) {
-    return Response.json({ error: 'Thử mã mời quá nhiều lần, chờ một lúc rồi thử lại.' }, { status: 429 });
+    return apiError('invite rate limited', 429);
   }
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+    return apiError('invalid data', 400);
   }
   try {
     const session = joinRentalSession(String(body.code ?? ''), account.id);

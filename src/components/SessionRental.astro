@@ -28,7 +28,8 @@ interface Props {
 }
 const { account, mode, sessionId = '', inviteCode = '' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
-const messages = getMessages(lang).surfaces;
+const allMessages = getMessages(lang);
+const messages = allMessages.surfaces;
 const t = messages.sessions;
 const c = messages.common;
 const hoursLabel = (count: number) => fmt(plural(lang, count, c.hoursOne, c.hoursOther), { count });
@@ -100,6 +101,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   countdownHM: t.countdownHM,
   countdownMS: t.countdownMS,
   countdownS: t.countdownS,
+  errors: allMessages.errors,
 })}></div>
 
 {mode === 'list' && (
@@ -664,7 +666,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 </style>
 
 <script>
-  const srCopy = JSON.parse(document.querySelector<HTMLElement>('[data-sr-i18n]')?.dataset.srI18n || '{}') as Record<string, string>;
+  const srCopy = JSON.parse(document.querySelector<HTMLElement>('[data-sr-i18n]')?.dataset.srI18n || '{}') as Record<string, any>;
+  // Map stable API error code -> locale string; EN never shows raw VI.
+  const apiErrText = (data: Record<string, any>) => (typeof data.code === 'string' && srCopy.errors?.[data.code]) || (srCopy.locale === 'en-US' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error'));
   const fill = (template: string, vars: Record<string, string | number>) =>
     template.replace(/\{(\w+)\}/g, (match, key: string) => (key in vars ? String(vars[key]) : match));
   const vnd = (n: number) => `${new Intl.NumberFormat(srCopy.locale || 'vi-VN').format(n)} ₫`;
@@ -680,7 +684,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok) {
-      const error = new Error(srCopy.locale === 'en-US' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error')) as Error & { httpStatus?: number; code?: string };
+      const error = new Error(apiErrText(data)) as Error & { httpStatus?: number; code?: string };
       error.httpStatus = res.status;
       error.code = typeof data.code === 'string' ? data.code : undefined;
       throw error;

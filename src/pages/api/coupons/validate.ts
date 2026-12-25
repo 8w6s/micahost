@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { calculateCustomPlanMonthlyPrice, calculateTermCharge, evaluateCoupon, isCatalogProductOrderable, listCatalogProducts } from '../../../../server/shop';
 import { resolveLang } from '../../../lib/i18n';
 import { RateLimiter } from '../../../../server/rate-limit';
+import { apiErrorMessage, type ApiErrorCode } from '../../../lib/api-error';
 
 const couponLimiter = new RateLimiter();
 
@@ -21,6 +22,13 @@ const couponErrEn = (err: string): string => {
   return 'This coupon cannot be applied.';
 };
 
+const couponError = (code: ApiErrorCode, lang: 'vi' | 'en') => ({
+  valid: false,
+  error: apiErrorMessage(code, lang),
+  message: apiErrorMessage(code, 'vi'),
+  code,
+});
+
 export const GET: APIRoute = async (context) => {
   const lang = resolveLang(context.cookies, context.url);
   /* Coupon codes are guessable: throttle probing per IP/account. */
@@ -31,10 +39,7 @@ export const GET: APIRoute = async (context) => {
   const accountId = context.locals.account?.id;
   const key = accountId ? `coupon:account:${accountId}` : `coupon:ip:${ip}`;
   if (!couponLimiter.allow(key, 30, 60_000)) {
-    return new Response(JSON.stringify({
-      valid: false,
-      error: lang === 'en' ? 'Too many attempts. Please wait a moment.' : 'Thử quá nhiều lần. Vui lòng chờ một chút.',
-    }), {
+    return new Response(JSON.stringify(couponError('coupon rate limited', lang)), {
       status: 429,
       headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
     });
@@ -43,14 +48,14 @@ export const GET: APIRoute = async (context) => {
   const productId = String(context.url.searchParams.get('product_id') ?? '');
   const term = Number(context.url.searchParams.get('term') ?? 1);
   if (![1, 3, 6, 12].includes(term)) {
-    return new Response(JSON.stringify({ valid: false, error: lang === 'en' ? 'Invalid billing cycle.' : 'Chu kỳ thanh toán không hợp lệ.' }), {
+    return new Response(JSON.stringify(couponError('coupon invalid term', lang)), {
       status: 400,
       headers: { 'content-type': 'application/json; charset=utf-8' },
     });
   }
   const product = listCatalogProducts(true).filter(isCatalogProductOrderable).find((item) => item.id === productId);
   if (!product || !product.monthly_price) {
-    return new Response(JSON.stringify({ valid: false, error: lang === 'en' ? 'Service plan is unavailable.' : 'Gói dịch vụ không khả dụng.' }), {
+    return new Response(JSON.stringify(couponError('coupon plan unavailable', lang)), {
       status: 404,
       headers: { 'content-type': 'application/json; charset=utf-8' },
     });
@@ -61,7 +66,7 @@ export const GET: APIRoute = async (context) => {
     const kind = String(context.url.searchParams.get('custom_kind') ?? '');
     const expectedPanel = kind === 'hosting' ? 'web' : kind;
     if (!['hosting', 'vps', 'game'].includes(kind) || product.panel_type !== expectedPanel) {
-      return new Response(JSON.stringify({ valid: false, error: lang === 'en' ? 'Service plan is unavailable.' : 'Gói dịch vụ không khả dụng.' }), {
+      return new Response(JSON.stringify(couponError('coupon plan unavailable', lang)), {
         status: 404,
         headers: { 'content-type': 'application/json; charset=utf-8' },
       });
@@ -73,7 +78,7 @@ export const GET: APIRoute = async (context) => {
       Number(context.url.searchParams.get('custom_disk') ?? 20)
     );
     if (!custom.cfg.enabled) {
-      return new Response(JSON.stringify({ valid: false, error: lang === 'en' ? 'Custom plans are unavailable.' : 'Cấu hình tự chọn hiện không khả dụng.' }), {
+      return new Response(JSON.stringify(couponError('coupon custom unavailable', lang)), {
         status: 400,
         headers: { 'content-type': 'application/json; charset=utf-8' },
       });
@@ -87,10 +92,17 @@ export const GET: APIRoute = async (context) => {
      endpoint is not an oracle for which codes exist/expired/exhausted.
      Signed-in customers keep the specific reason. */
   const shaped = !result.valid && !accountId
-    ? { valid: false, error: 'Mã giảm giá không hợp lệ hoặc không áp dụng được cho đơn này.' }
+    ? { valid: false, error: 'Mã giảm giá không hợp lệ hoặc không áp dụng được cho đơn này.', message: 'Mã giảm giá không hợp lệ hoặc không áp dụng được cho đơn này.', code: 'coupon invalid' }
     : result;
-  const localizedResult = !shaped.valid && lang === 'en' && shaped.error
-    ? { ...shaped, error: accountId ? couponErrEn(shaped.error) : 'This coupon code is invalid or does not apply to this order.' }
+  const localizedResult = !shaped.valid && shaped.error
+    ? {
+        ...shaped,
+        message: shaped.error,
+        code: 'code' in shaped && shaped.code ? shaped.code : 'coupon invalid',
+        error: lang === 'en'
+          ? (accountId ? couponErrEn(shaped.error) : 'This coupon code is invalid or does not apply to this order.')
+          : shaped.error,
+      }
     : shaped;
   return new Response(JSON.stringify({ ...localizedResult, subtotal: termCalc.finalSubtotal, grossSubtotal: termCalc.grossSubtotal, termDiscount: termCalc.termDiscount }), {
     status: shaped.valid ? 200 : 400,

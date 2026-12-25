@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { RateLimiter } from '../../../../server/rate-limit';
 import type { RentalSessionView, SessionBundle } from '../../../../server/session-rental';
+import { apiError, type ApiErrorCode } from '../../../lib/api-error';
 
 const limiter = new RateLimiter();
 
@@ -17,41 +18,41 @@ export function sessionRateLimited(accountId: number, action: string): boolean {
   return !limiter.allow(`rental-session:${action}:${accountId}`, limit, windowMs);
 }
 
-const ERROR_MESSAGES: Record<string, [number, string]> = {
-  'session not found': [404, 'Không tìm thấy buổi chơi.'],
-  'invite not found': [404, 'Mã mời không tồn tại.'],
-  'host only': [403, 'Chỉ chủ buổi mới làm được việc này.'],
-  'session not collecting': [409, 'Buổi chơi không còn trong giai đoạn gom tiền.'],
-  'session not active': [409, 'Buổi chơi chưa bắt đầu hoặc đã kết thúc.'],
-  'session full': [409, 'Buổi chơi đã đủ người.'],
-  'already paid': [409, 'Bạn đã trả phần của mình rồi.'],
-  'payment syncing': [409, 'Khoản chuyển khoản đang được xác nhận, chờ một chút rồi tải lại trang.'],
-  'member not payable': [409, 'Phần chia này không còn thanh toán được.'],
-  'member not found': [404, 'Không tìm thấy thành viên.'],
-  'host cannot leave': [409, 'Chủ buổi không rời buổi được, hãy huỷ buổi thay thế.'],
-  'paid member cannot leave': [409, 'Đã trả tiền thì không rời buổi được.'],
-  'insufficient balance': [402, 'Số dư ví không đủ. Nạp thêm vào ví hoặc quét VietQR phần của bạn.'],
-  'checkout unavailable': [503, 'Thanh toán VietQR chưa sẵn sàng, hãy trả bằng số dư ví.'],
-  'product unavailable': [400, 'Gói game này chưa mở thuê theo buổi.'],
-  'too many collecting sessions': [429, 'Bạn đang có quá nhiều buổi chờ gom tiền. Huỷ bớt rồi tạo lại.'],
-  'too many active sessions': [429, 'Bạn đang có quá nhiều buổi đang chạy cùng lúc. Chờ buổi hiện tại kết thúc rồi thử lại.'],
-  'idempotency conflict': [409, 'Yêu cầu trùng mã nhưng khác nội dung. Tải lại trang rồi thử lại.'],
-  'idempotency in progress': [409, 'Yêu cầu trước đang được xử lý, chờ một chút rồi tải lại trang.'],
-  'invalid idempotency key': [400, 'Dữ liệu không hợp lệ, tải lại trang rồi thử lại.'],
-  'invalid duration': [400, 'Số giờ chơi phải từ 1 đến 12.'],
-  'invalid split count': [400, 'Số người chia phải từ 1 đến 10.'],
-  'invalid title': [400, 'Tên buổi chơi không hợp lệ.'],
-  'invalid bundle pack': [400, 'Gói buổi không hợp lệ. Chọn gói 5, 10 hoặc 20 buổi.'],
-  'bundle not found': [404, 'Không tìm thấy gói buổi.'],
-  'bundle not active': [409, 'Gói buổi đã hết hạn hoặc đã hoàn tiền.'],
-  'bundle exhausted': [409, 'Gói buổi đã dùng hết số buổi.'],
-  'too many bundles': [429, 'Bạn đang có quá nhiều gói buổi đang hoạt động.'],
-  'bundle session covered': [409, 'Buổi đổi từ gói đã được chủ buổi bao trọn, không cần link khách mời.'],
-  'guest link invalid': [404, 'Link khách mời không tồn tại hoặc đã hết hạn.'],
-  'invalid guest name': [400, 'Hãy nhập tên của bạn (2–40 ký tự) để chủ buổi biết ai đã trả.'],
-  'invalid guest key': [400, 'Dữ liệu không hợp lệ, tải lại trang rồi thử lại.'],
-  'guest payment limit': [429, 'Buổi này đang có quá nhiều khoản khách mời chờ xử lý. Thử lại sau ít phút.'],
-  'session fully paid': [409, 'Buổi này đã gom đủ tiền rồi, không cần trả thêm.'],
+const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
+  'session not found': [404, 'session not found'],
+  'invite not found': [404, 'invite not found'],
+  'host only': [403, 'host only'],
+  'session not collecting': [409, 'session not collecting'],
+  'session not active': [409, 'session not active'],
+  'session full': [409, 'session full'],
+  'already paid': [409, 'already paid'],
+  'payment syncing': [409, 'payment syncing'],
+  'member not payable': [409, 'member not payable'],
+  'member not found': [404, 'member not found'],
+  'host cannot leave': [409, 'host cannot leave'],
+  'paid member cannot leave': [409, 'paid member cannot leave'],
+  'insufficient balance': [402, 'insufficient balance'],
+  'checkout unavailable': [503, 'checkout unavailable'],
+  'product unavailable': [400, 'session product unavailable'],
+  'too many collecting sessions': [429, 'too many collecting sessions'],
+  'too many active sessions': [429, 'too many active sessions'],
+  'idempotency conflict': [409, 'idempotency conflict'],
+  'idempotency in progress': [409, 'idempotency in progress'],
+  'invalid idempotency key': [400, 'invalid idempotency key'],
+  'invalid duration': [400, 'invalid duration'],
+  'invalid split count': [400, 'invalid split count'],
+  'invalid title': [400, 'invalid title'],
+  'invalid bundle pack': [400, 'invalid bundle pack'],
+  'bundle not found': [404, 'bundle not found'],
+  'bundle not active': [409, 'bundle not active'],
+  'bundle exhausted': [409, 'bundle exhausted'],
+  'too many bundles': [429, 'too many bundles'],
+  'bundle session covered': [409, 'bundle session covered'],
+  'guest link invalid': [404, 'guest link invalid'],
+  'invalid guest name': [400, 'invalid guest name'],
+  'invalid guest key': [400, 'invalid guest key'],
+  'guest payment limit': [429, 'guest payment limit'],
+  'session fully paid': [409, 'session fully paid'],
 };
 
 /** IP khách cho rate-limit trang công khai (chỉ tin cf-connecting-ip khi cấu hình). */
@@ -98,12 +99,9 @@ export function serializeBundle(bundle: SessionBundle) {
 export function sessionErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
   const mapped = ERROR_MESSAGES[message];
-  if (mapped) return Response.json(
-    { error: mapped[1], ...(message === 'idempotency in progress' ? { code: message } : {}) },
-    { status: mapped[0] },
-  );
+  if (mapped) return apiError(mapped[1], mapped[0]);
   console.error('rental-session api error', error);
-  return Response.json({ error: 'Có lỗi xảy ra, thử lại sau.' }, { status: 500 });
+  return apiError('generic', 500);
 }
 
 export function serializeSessionView(view: RentalSessionView) {

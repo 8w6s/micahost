@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { apiError } from '../../../../lib/api-error';
 import { forkRecipe, reportRecipe, useRecipe } from '../../../../../server/egg-recipes';
 import { requireIdempotencyKey } from '../../../../../server/idempotency';
 import { recipeErrorResponse, recipeRateLimited, serializeRecipeView } from '../_shared';
@@ -10,19 +11,19 @@ const ACTIONS = new Set(['fork', 'report', 'use']);
 /** fork = remix giữ ghi nguồn; report = báo cáo kiểm duyệt; use = dựng server từ công thức. */
 export const POST: APIRoute = async ({ locals, params, request }) => {
   const account = locals.account;
-  if (!account) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  if (!account) return apiError('unauthorized', 401, {}, 'unauthorized');
   const recipeId = String(params.id ?? '');
   const action = String(params.action ?? '');
-  if (!ACTIONS.has(action)) return Response.json({ error: 'not_found' }, { status: 404 });
+  if (!ACTIONS.has(action)) return apiError('not_found', 404, {}, 'not_found');
   if (recipeRateLimited(account.id, action)) {
-    return Response.json({ error: 'Thao tác quá nhanh, chờ một lúc rồi thử lại.' }, { status: 429 });
+    return apiError('rate limited', 429);
   }
   let body: Record<string, unknown> = {};
   try {
     const text = await request.text();
     if (text) body = JSON.parse(text) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+    return apiError('invalid data', 400);
   }
   const version = Number.isSafeInteger(body.version) && Number(body.version) >= 1
     ? Number(body.version) : undefined;
@@ -59,7 +60,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         }, { status: 201 });
       }
       default:
-        return Response.json({ error: 'not_found' }, { status: 404 });
+        return apiError('not_found', 404, {}, 'not_found');
     }
   } catch (error) {
     return recipeErrorResponse(error);

@@ -24,7 +24,8 @@ interface Props {
 }
 const { mode, account = null, recipeId = '', version, query = '', tag = '', sort = 'popular' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
-const messages = getMessages(lang).surfaces;
+const allMessages = getMessages(lang);
+const messages = allMessages.surfaces;
 const t = messages.recipes;
 const c = messages.common;
 const installsLabel = (count: number) => fmt(plural(lang, count, t.installsOne, t.installsOther), { count });
@@ -57,6 +58,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   publishSubmit: t.publishSubmit,
   importEmpty: t.importEmpty,
   makePublic: t.makePublic,
+  errors: allMessages.errors,
 })}></div>
 
 {mode === 'gallery' && (
@@ -557,7 +559,8 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 </style>
 
 <script>
-  const erCopy = JSON.parse(document.querySelector<HTMLElement>('[data-er-i18n]')?.dataset.erI18n || '{}') as Record<string, string>;
+  const erCopy = JSON.parse(document.querySelector<HTMLElement>('[data-er-i18n]')?.dataset.erI18n || '{}') as Record<string, any>;
+  const apiErrText = (data: Record<string, any>) => (typeof data.code === 'string' && erCopy.errors?.[data.code]) || (erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error'));
   const showError = (root: Element | null, selector: string, message: string) => {
     const el = root?.querySelector<HTMLElement>(selector);
     if (el) { el.textContent = message; el.hidden = !message; }
@@ -570,7 +573,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok) {
-      const error = new Error(erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error')) as Error & { httpStatus?: number; code?: string };
+      const error = new Error(apiErrText(data)) as Error & { httpStatus?: number; code?: string };
       error.httpStatus = res.status;
       error.code = typeof data.code === 'string' ? data.code : undefined;
       throw error;
