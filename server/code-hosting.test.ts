@@ -285,6 +285,25 @@ describe('catalog drafts + env secrets authz', () => {
     expect(code.eggForCodeService(serviceId)?.id).toBe('discord-bot-node');
   });
 
+  test('M12: secret encrypted at rest, required var undeletable, foreign egg rejected', () => {
+    const stored = database().query<{ value: string }, [string]>(
+      'SELECT value FROM service_code_env WHERE service_id = ? AND key = \'DISCORD_TOKEN\'',
+    ).get(serviceId)!;
+    expect(stored.value).toStartWith('enc:v1:');
+    expect(stored.value).not.toContain('fake-token-for-test');
+    expect(() => code.deleteCodeEnv(serviceId, ownerId, 'DISCORD_TOKEN')).toThrow('bắt buộc');
+    const foreignEgg = codeEggById('telegram-bot-node')!;
+    expect(() => code.setCodeEnv({
+      serviceId, accountId: ownerId, egg: foreignEgg, key: 'TELEGRAM_TOKEN', value: 'x',
+    })).toThrow('không khớp');
+    // Non-required var can be set + deleted.
+    const egg = codeEggById('discord-bot-node')!;
+    code.setCodeEnv({ serviceId, accountId: ownerId, egg, key: 'DISCORD_CLIENT_ID', value: '123' });
+    expect(code.codeEnvForProvision(serviceId).DISCORD_CLIENT_ID).toBe('123');
+    code.deleteCodeEnv(serviceId, ownerId, 'DISCORD_CLIENT_ID');
+    expect(code.codeEnvForProvision(serviceId).DISCORD_CLIENT_ID).toBeUndefined();
+  });
+
   test('env validation: unknown/blocked keys and oversize values rejected', () => {
     const egg = codeEggById('discord-bot-node')!;
     expect(() => code.setCodeEnv({ serviceId, accountId: ownerId, egg, key: 'LD_PRELOAD', value: '/tmp/x.so' })).toThrow();
