@@ -3,6 +3,8 @@ import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
 import { database } from '../../../server/accounts';
 import { getSleepStatus, verifyWakeToken, wakeLinkSecret } from '../../../server/shop';
+import { fmt, getMessages, resolveLang } from '../../lib/i18n';
+import LangToggle from '../../components/LangToggle.astro';
 
 export const prerender = false;
 
@@ -21,44 +23,46 @@ if (verified) {
 }
 if (!productName) Astro.response.status = 404;
 const awake = state === 'awake' || state === 'idle_warning';
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).surfaces.wake;
 ---
 
 <!doctype html>
-<html lang="vi">
+<html lang={lang}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
     <link rel="icon" type="image/png" href="/micahost-logo.png" />
-    <title>{productName ? `Đánh thức ${productName} · Micahost` : 'Link đánh thức · Micahost'}</title>
+    <title>{productName ? fmt(t.title, { name: productName }) : t.titleFallback}</title>
   </head>
   <body>
     <main class="wake-page">
-      <section class="wake-card" aria-label="Đánh thức server">
+      <div class="wake-lang"><LangToggle lang={lang} /></div>
+      <section class="wake-card" aria-label={t.aria}>
         <span class="wake-icon" aria-hidden="true"><Icon name="mica-moon" size={30} /></span>
         {productName ? (
           <>
             <h1>{productName}</h1>
             <p class="wake-state" data-wake-state>
-              {awake
-                ? 'Server đang thức, vào game thôi!'
-                : 'Server đang ngủ để tiết kiệm tiền giờ chơi. Bấm nút dưới để đánh thức, chờ vài giây rồi vào game.'}
+              {awake ? t.awake : t.sleeping}
             </p>
             <button type="button" class="wake-button" data-wake-button disabled={awake}>
-              <Icon name="mica-play" size={16} /> Đánh thức server
+              <Icon name="mica-play" size={16} /> {t.wakeButton}
             </button>
-            <p class="wake-note">Link này chỉ đánh thức được server này. Tiền giờ chơi tính vào ví của chủ server theo trần họ đã đặt.</p>
+            <p class="wake-note">{t.note}</p>
           </>
         ) : (
           <>
-            <h1>Link không còn dùng được</h1>
-            <p class="wake-state">Link đánh thức không hợp lệ hoặc đã hết hạn. Nhờ chủ server gửi link mới trong panel Micahost nhé.</p>
+            <h1>{t.invalidHeading}</h1>
+            <p class="wake-state">{t.invalidBody}</p>
           </>
         )}
       </section>
     </main>
     <style>
-      .wake-page { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+      .wake-page { min-height: 100dvh; display: grid; place-items: center; padding: 24px; position: relative; }
+      .wake-lang { position: absolute; top: 16px; right: 16px; }
       .wake-card {
         max-width: 430px; width: 100%; text-align: center; display: grid; gap: 14px;
         justify-items: center; padding: 36px 28px; border-radius: 20px;
@@ -80,23 +84,23 @@ const awake = state === 'awake' || state === 'idle_warning';
       .wake-button:disabled { opacity: .55; cursor: default; }
       .wake-note { margin: 0; font-size: 12.5px; color: var(--muted, #94a3b8); line-height: 1.5; }
     </style>
-    <script define:vars={{ token }}>
+    <script define:vars={{ token, wakeCopy: t }}>
       const button = document.querySelector('[data-wake-button]');
       const stateEl = document.querySelector('[data-wake-state]');
       button?.addEventListener('click', async () => {
         button.disabled = true;
-        if (stateEl) stateEl.textContent = 'Đang đánh thức server… chờ vài giây nhé.';
+        if (stateEl) stateEl.textContent = wakeCopy.waking;
         try {
           const response = await fetch(`/api/wake/${token}/`, { method: 'POST' });
           const result = await response.json();
           if (result.accepted) {
-            if (stateEl) stateEl.textContent = 'Server đang thức dậy! Chờ khoảng 10–25 giây rồi vào game.';
+            if (stateEl) stateEl.textContent = wakeCopy.awakeNow;
           } else {
-            if (stateEl) stateEl.textContent = result.reason || result.error || 'Chưa đánh thức được, thử lại sau ít phút.';
+            if (stateEl) stateEl.textContent = wakeCopy.wakeFailed;
             button.disabled = false;
           }
         } catch {
-          if (stateEl) stateEl.textContent = 'Mất kết nối, thử lại nhé.';
+          if (stateEl) stateEl.textContent = wakeCopy.offline;
           button.disabled = false;
         }
       });

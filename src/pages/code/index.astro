@@ -2,7 +2,7 @@
 import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
 import LangToggle from '../../components/LangToggle.astro';
-import { getMessages, resolveLang } from '../../lib/i18n';
+import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 import { isVpsEnabled } from '../../lib/features';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../../server/shop';
 import {
@@ -16,11 +16,12 @@ import {
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
+const t = m.surfaces.code;
 const vpsEnabled = isVpsEnabled();
 const eggs = loadCodeEggs().map(publicCodeEgg);
 const published = listCatalogProducts(true).filter((p) => p.panel_type === 'code' && isCatalogProductOrderable(p));
 const checkoutAvailable = isCheckoutAvailable();
-const fmt = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+const fmtVnd = (n: number) => formatVndLang(n, lang);
 const eggIcon = (icon: string): 'mica-bot' | 'mica-clock' | 'mica-code' => (icon === 'bot' ? 'mica-bot' : icon === 'clock' ? 'mica-clock' : 'mica-code');
 const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
 ---
@@ -31,7 +32,7 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
   <meta charset="utf-8" />
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Thuê chạy code/tool có giới hạn tại Micahost: bot Discord/Telegram, worker Node/Bun/Python, cron tool. CPU/RAM/egress rõ ràng theo gói, không root, token được che." />
+  <meta name="description" content={t.metaDescription} />
   <title>Code / Bot Hosting — Micahost</title>
 </head>
 <body>
@@ -45,116 +46,116 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
     <section class="product-hero"><div class="container product-hero-grid">
       <div>
         <a href="/" class="breadcrumb">{m.common.home}</a><span class="breadcrumb-separator"> / </span><span class="breadcrumb-current">Code / Bot Hosting</span>
-        <p class="eyebrow">Chạy thuê code/tool — có giới hạn rõ ràng</p>
-        <h1>Bot, worker và tool của bạn, chạy 24/7 trong khung an toàn.</h1>
-        <p class="product-lead">Chọn egg (Discord, Telegram, Node/Bun/Python worker, cron), chọn gói Mini/Standard/Pro, dán token trong panel là chạy. CPU, RAM, disk, băng thông và số tiến trình đều có trần cứng theo gói — không root, không đào coin, không spam.</p>
+        <p class="eyebrow">{t.eyebrow}</p>
+        <h1>{t.heading}</h1>
+        <p class="product-lead">{t.lead}</p>
         <div class="hero-actions">
           {published.length && checkoutAvailable
-            ? <a class="button button-primary" href="/order/?type=code">Triển khai ngay <Icon name="arrow-right" /></a>
-            : <a class="button button-primary" href="#goi">Xem gói & giới hạn <Icon name="arrow-right" /></a>}
-          <a class="plain-link" href="#quy-dinh">Quy định sử dụng</a>
+            ? <a class="button button-primary" href="/order/?type=code">{t.deployNow} <Icon name="arrow-right" /></a>
+            : <a class="button button-primary" href="#goi">{t.viewTiers} <Icon name="arrow-right" /></a>}
+          <a class="plain-link" href="#quy-dinh">{t.rulesLink}</a>
         </div>
-        {!published.length && <p class="catalog-order-note" role="status">Dòng Code/Bot đang chuẩn bị mở bán — giá dưới đây là giá dự kiến, gói sẽ hiện trong trang đặt hàng khi admin bật.</p>}
+        {!published.length && <p class="catalog-order-note" role="status">{t.notOpenNote}</p>}
       </div>
-      <aside class="product-summary" aria-label="Tóm tắt giới hạn">
-        <div class="summary-title"><span class="summary-icon"><Icon name="mica-shield" /></span><span class="summary-kicker">Giới hạn cứng theo gói</span></div>
+      <aside class="product-summary" aria-label={t.summaryAria}>
+        <div class="summary-title"><span class="summary-icon"><Icon name="mica-shield" /></span><span class="summary-kicker">{t.summaryKicker}</span></div>
         <div class="summary-main">
-          <span>Từ {fmt(CODE_TIERS[0].monthlyPriceVnd)}/tháng</span>
+          <span>{fmt(t.summaryFrom, { price: fmtVnd(CODE_TIERS[0].monthlyPriceVnd) })}</span>
           <h2>Mini · Standard · Pro</h2>
-          <p>0.25–1 vCPU · 256 MB–1 GB RAM · egress 5–25 Mbps, quota 50–300 GB/tháng. Bot chỉ kết nối ra ngoài; app mở đúng 1 cổng HTTP.</p>
+          <p>{t.summaryBody}</p>
         </div>
-        <div class="summary-tags"><span>Không root</span><span>Token che ••••</span><span>Auto-sleep trả theo giờ</span></div>
-        <a href="#goi" class="summary-action">Bảng giới hạn chi tiết <Icon name="arrow-right" /></a>
+        <div class="summary-tags"><span>{t.tagNoRoot}</span><span>{t.tagTokenMasked}</span><span>{t.tagAutoSleep}</span></div>
+        <a href="#goi" class="summary-action">{t.summaryAction} <Icon name="arrow-right" /></a>
       </aside>
     </div></section>
 
     <section class="section container" id="egg">
-      <div class="section-intro"><div><p class="eyebrow">Egg có sẵn</p><h2>Chọn loại code bạn muốn chạy</h2></div><p>Mỗi egg là một công thức Mica Egg: image, lệnh khởi động, biến môi trường, health check và file mẫu. Cùng chuẩn với game server, xuất/nhập được định dạng PTDL_v2.</p></div>
+      <div class="section-intro"><div><p class="eyebrow">{t.eggsEyebrow}</p><h2>{t.eggsHeading}</h2></div><p>{t.eggsLead}</p></div>
       <div class="code-egg-grid">
         {eggs.map((egg) => (
           <article class="code-egg-card">
             <div class="code-egg-head">
               <span class="code-egg-icon" style={`--egg-color:${egg.color}`}><Icon name={eggIcon(egg.icon)} size={22} /></span>
-              <span class:list={['code-badge', egg.inbound ? 'is-inbound' : 'is-outbound']}>{egg.inbound ? '1 cổng HTTP vào' : 'Chỉ kết nối ra'}</span>
+              <span class:list={['code-badge', egg.inbound ? 'is-inbound' : 'is-outbound']}>{egg.inbound ? t.badgeInbound : t.badgeOutbound}</span>
             </div>
             <h3>{egg.name}</h3>
-            <p>{egg.description}</p>
+            <p>{t.eggDescriptions[egg.id as keyof typeof t.eggDescriptions] || egg.description}</p>
             <p class="code-egg-meta">{egg.runtime.engine} {egg.runtime.versions.join(' / ')} · health: {egg.health.type}</p>
             {published.some((p) => p.provision_config?.codeEggId === egg.id)
-              ? <a class="plain-link" href={`/order/?type=code&plan=code-${egg.id}-standard`}>Triển khai egg này <Icon name="arrow-right" /></a>
-              : <span class="code-egg-soon">Sắp mở bán</span>}
+              ? <a class="plain-link" href={`/order/?type=code&plan=code-${egg.id}-standard`}>{t.deployEgg} <Icon name="arrow-right" /></a>
+              : <span class="code-egg-soon">{t.eggSoon}</span>}
           </article>
         ))}
       </div>
     </section>
 
     <section class="section container" id="goi">
-      <div class="section-intro"><div><p class="eyebrow">Gói & giới hạn</p><h2>Trần tài nguyên cứng, không mập mờ</h2></div><p>Mọi giới hạn dưới đây được áp thẳng vào container khi cấp phát (CPU/RAM/pids/capability/rootfs chỉ đọc). Vượt trần thì tiến trình bị giới hạn, không ảnh hưởng khách khác.</p></div>
+      <div class="section-intro"><div><p class="eyebrow">{t.tiersEyebrow}</p><h2>{t.tiersHeading}</h2></div><p>{t.tiersLead}</p></div>
       <div class="code-tier-grid">
         {CODE_TIERS.map((tier) => {
           const billing = codeBillingOptions(tier);
           return (
             <article class:list={['code-tier-card', { 'is-featured': tier.id === 'standard' }]}>
               <h3>{tier.name}</h3>
-              <p class="code-tier-price"><strong>{fmt(tier.monthlyPriceVnd)}</strong><span>/tháng dự kiến</span></p>
-              <p>{tier.blurb}</p>
+              <p class="code-tier-price"><strong>{fmtVnd(tier.monthlyPriceVnd)}</strong><span>{t.tierPriceSuffix}</span></p>
+              <p>{t.tierBlurbs[tier.id as keyof typeof t.tierBlurbs] || tier.blurb}</p>
               <ul>
-                <li><Icon name="mica-cpu" size={15} /> {tier.cpuPercent / 100} vCPU (trần {tier.cpuPercent}%)</li>
-                <li><Icon name="mica-ram" size={15} /> {tier.ramMb >= 1024 ? `${tier.ramMb / 1024} GB` : `${tier.ramMb} MB`} RAM, không swap</li>
+                <li><Icon name="mica-cpu" size={15} /> {fmt(t.tierCpu, { vcpu: tier.cpuPercent / 100, percent: tier.cpuPercent })}</li>
+                <li><Icon name="mica-ram" size={15} /> {fmt(t.tierRam, { size: tier.ramMb >= 1024 ? `${tier.ramMb / 1024} GB` : `${tier.ramMb} MB` })}</li>
                 <li><Icon name="mica-disk" size={15} /> {tier.diskMb >= 1024 ? `${tier.diskMb / 1024} GB` : `${tier.diskMb} MB`} disk</li>
-                <li><Icon name="mica-network" size={15} /> Egress {tier.egressMbps} Mbps · {tier.egressQuotaGbPerMonth} GB/tháng</li>
-                <li><Icon name="mica-layers" size={15} /> Tối đa {tier.pidsLimit} tiến trình</li>
+                <li><Icon name="mica-network" size={15} /> {fmt(t.tierEgress, { mbps: tier.egressMbps, quota: tier.egressQuotaGbPerMonth })}</li>
+                <li><Icon name="mica-layers" size={15} /> {fmt(t.tierPids, { count: tier.pidsLimit })}</li>
               </ul>
-              <p class="code-tier-sleep">Auto-sleep: {fmt(billing.sleepBlockPriceVnd)}/block 15 phút thức ({fmt(billing.hourlyPriceVnd)}/giờ), trừ ví.</p>
+              <p class="code-tier-sleep">{fmt(t.tierSleep, { block: fmtVnd(billing.sleepBlockPriceVnd), hourly: fmtVnd(billing.hourlyPriceVnd) })}</p>
             </article>
           );
         })}
       </div>
       <div class="code-table-wrap">
         <table class="code-table">
-          <caption class="visually-hidden">Bảng giới hạn chi tiết theo gói</caption>
-          <thead><tr><th scope="col">Giới hạn</th>{CODE_TIERS.map((t) => <th scope="col">{t.name}</th>)}</tr></thead>
+          <caption class="visually-hidden">{t.tableCaption}</caption>
+          <thead><tr><th scope="col">{t.colLimit}</th>{CODE_TIERS.map((tier) => <th scope="col">{tier.name}</th>)}</tr></thead>
           <tbody>
-            <tr><th scope="row">CPU</th>{CODE_TIERS.map((t) => <td>{t.cpuPercent / 100} vCPU</td>)}</tr>
-            <tr><th scope="row">RAM</th>{CODE_TIERS.map((t) => <td>{t.ramMb} MB</td>)}</tr>
-            <tr><th scope="row">Disk</th>{CODE_TIERS.map((t) => <td>{t.diskMb >= 1024 ? `${t.diskMb / 1024} GB` : `${t.diskMb} MB`}</td>)}</tr>
-            <tr><th scope="row">Tiến trình tối đa (pids)</th>{CODE_TIERS.map((t) => <td>{t.pidsLimit}</td>)}</tr>
-            <tr><th scope="row">Egress tối đa</th>{CODE_TIERS.map((t) => <td>{t.egressMbps} Mbps</td>)}</tr>
-            <tr><th scope="row">Quota egress/tháng</th>{CODE_TIERS.map((t) => <td>{t.egressQuotaGbPerMonth} GB</td>)}</tr>
-            <tr><th scope="row">Cổng vào</th><td colspan="3">Bot/cron: không mở · App/worker: đúng 1 cổng HTTP có tên</td></tr>
-            <tr><th scope="row">Quyền chạy</th><td colspan="3">User thường (không root), bỏ mọi capability, rootfs chỉ đọc, /tmp giới hạn</td></tr>
-            <tr><th scope="row">Crash-loop</th>{CODE_TIERS.map((t) => <td>Tự restart tối đa {t.restartMaxRetry} lần, chờ tăng dần rồi giữ dừng</td>)}</tr>
+            <tr><th scope="row">CPU</th>{CODE_TIERS.map((tier) => <td>{tier.cpuPercent / 100} vCPU</td>)}</tr>
+            <tr><th scope="row">RAM</th>{CODE_TIERS.map((tier) => <td>{tier.ramMb} MB</td>)}</tr>
+            <tr><th scope="row">Disk</th>{CODE_TIERS.map((tier) => <td>{tier.diskMb >= 1024 ? `${tier.diskMb / 1024} GB` : `${tier.diskMb} MB`}</td>)}</tr>
+            <tr><th scope="row">{t.rowPids}</th>{CODE_TIERS.map((tier) => <td>{tier.pidsLimit}</td>)}</tr>
+            <tr><th scope="row">{t.rowEgressMax}</th>{CODE_TIERS.map((tier) => <td>{tier.egressMbps} Mbps</td>)}</tr>
+            <tr><th scope="row">{t.rowEgressQuota}</th>{CODE_TIERS.map((tier) => <td>{tier.egressQuotaGbPerMonth} GB</td>)}</tr>
+            <tr><th scope="row">{t.rowInbound}</th><td colspan="3">{t.inboundValue}</td></tr>
+            <tr><th scope="row">{t.rowPrivileges}</th><td colspan="3">{t.privilegesValue}</td></tr>
+            <tr><th scope="row">{t.rowCrashLoop}</th>{CODE_TIERS.map((tier) => <td>{fmt(t.crashLoopValue, { count: tier.restartMaxRetry })}</td>)}</tr>
           </tbody>
         </table>
       </div>
     </section>
 
     <section class="section container" id="token">
-      <div class="section-intro"><div><p class="eyebrow">Token & biến môi trường</p><h2>Dán token trong panel, hiển thị dạng ••••</h2></div><p>Sau khi tạo dịch vụ, bạn nhập token/API key ngay trong panel. Trường bí mật luôn bị che, không ghi vào log hay backup, và chỉ chủ dịch vụ (hoặc admin khi hỗ trợ) mới sửa được.</p></div>
-      <div class="code-env-card" aria-label="Ví dụ form nhập biến môi trường">
-        <p class="code-env-title"><Icon name="mica-key" size={16} /> Biến môi trường — {discordEgg.name} <span>(ví dụ giao diện)</span></p>
+      <div class="section-intro"><div><p class="eyebrow">{t.tokenEyebrow}</p><h2>{t.tokenHeading}</h2></div><p>{t.tokenLead}</p></div>
+      <div class="code-env-card" aria-label={t.envCardAria}>
+        <p class="code-env-title"><Icon name="mica-key" size={16} /> {fmt(t.envTitle, { name: discordEgg.name })} <span>{t.envExample}</span></p>
         {discordEgg.variables.map((v) => (
           <label class="code-env-field">
-            <span>{v.name} <code>{v.envVariable}</code>{v.required && <em> bắt buộc</em>}</span>
+            <span>{v.name} <code>{v.envVariable}</code>{v.required && <em> {t.envRequired}</em>}</span>
             <input type={v.secret ? 'password' : 'text'} value={v.secret ? '' : v.defaultValue} placeholder={v.secret ? '••••••••' : ''} autocomplete="off" disabled />
-            <small>{v.description}</small>
+            <small>{t.envDescriptions[v.envVariable as keyof typeof t.envDescriptions] || v.description}</small>
           </label>
         ))}
-        <p class="code-env-note">Form thật nằm trong panel của dịch vụ sau khi triển khai; trang này không thu thập token.</p>
+        <p class="code-env-note">{t.envNote}</p>
       </div>
     </section>
 
     <section class="section container" id="quy-dinh">
-      <div class="section-intro"><div><p class="eyebrow">Chống lạm dụng</p><h2>Quy định sử dụng Code/Bot Hosting</h2></div><p>Giới hạn kỹ thuật đi kèm quy định rõ ràng. Hệ thống gắn cờ tự động (CPU ghim liên tục, vượt quota egress), admin là người quyết định xử lý.</p></div>
+      <div class="section-intro"><div><p class="eyebrow">{t.rulesEyebrow}</p><h2>{t.rulesHeading}</h2></div><p>{t.rulesLead}</p></div>
       <div class="code-rules-grid">
-        {CODE_TOS_RULES_VI.map((rule) => (
-          <article class="code-rule-card"><h3><Icon name="mica-shield" size={16} /> {rule.title}</h3><p>{rule.body}</p></article>
+        {CODE_TOS_RULES_VI.map((rule, index) => (
+          <article class="code-rule-card"><h3><Icon name="mica-shield" size={16} /> {t.rules[index]?.title || rule.title}</h3><p>{t.rules[index]?.body || rule.body}</p></article>
         ))}
       </div>
-      <p class="code-billing-note"><Icon name="mica-wallet" size={16} /> Thanh toán: thuê tháng bằng VietQR/ví như gói thường (Mini tháng đầu còn 9.000 ₫ với mã <strong>CODEMINI9K</strong>, hoặc dùng thử Mini 7 ngày khi mở bán), hoặc bật <strong>auto-sleep</strong> để bot/tool ngủ khi không có sự kiện và trả theo block 15 phút thức (Mini 50 ₫/giờ · Standard 100 ₫/giờ · Pro 200 ₫/giờ, trần 30 ngày bằng giá tháng) — cùng ví và sổ cái với game server. Cron tool ngủ giữa các lần chạy theo lịch. Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư.</p>
+      <p class="code-billing-note"><Icon name="mica-wallet" size={16} /> {t.billingNote}</p>
     </section>
   </main>
-  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>Hosting, Game Server và Code/Bot Hosting có giới hạn.</p></div><div class="footer-links"><a href="/hosting/">Hosting</a><a href="/game-server/">Game Server</a><a href="/code/">Code / Bot</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/privacy/">{lang === 'en' ? 'Privacy' : 'Bảo mật'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{t.footerTagline}</p></div><div class="footer-links"><a href="/hosting/">Hosting</a><a href="/game-server/">Game Server</a><a href="/code/">Code / Bot</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/privacy/">{lang === 'en' ? 'Privacy' : 'Bảo mật'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
   <script>
     const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
     const menu = document.querySelector<HTMLElement>('#product-mobile-nav');

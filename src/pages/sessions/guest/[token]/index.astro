@@ -2,73 +2,76 @@
 import Icon from '../../../../components/Icon.astro';
 import { getGuestSessionView } from '../../../../../server/session-rental';
 import '../../../../styles/global.css';
+import LangToggle from '../../../../components/LangToggle.astro';
+import { fmt, formatVndLang, getMessages, intlLocale, resolveLang } from '../../../../lib/i18n';
 
 export const prerender = false;
 const token = String(Astro.params.token ?? '');
 const view = getGuestSessionView(token);
-const vnd = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const messages = getMessages(lang).surfaces;
+const t = messages.guest;
+const c = messages.common;
+const vnd = (amount: number) => formatVndLang(amount, lang);
 const fmtTime = (ts: number | null) => ts
-  ? new Date(ts).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })
+  ? new Date(ts).toLocaleString(intlLocale(lang), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })
   : '—';
 const progress = view && view.total_amount > 0
   ? Math.min(100, Math.round((view.paid_total / view.total_amount) * 100))
   : 0;
 const canPay = Boolean(view && ['collecting', 'active'].includes(view.status) && view.guest_amount > 0);
 const statusLabel: Record<string, string> = {
-  collecting: 'Đang gom tiền',
-  active: 'Đang chơi',
-  ended: 'Đã hết buổi',
-  expired: 'Hết hạn gom tiền',
-  cancelled: 'Đã huỷ',
+  collecting: messages.sessions.statusCollecting,
+  active: messages.sessions.statusActive,
+  ended: messages.sessions.statusEnded,
+  expired: messages.sessions.statusExpired,
+  cancelled: messages.sessions.statusCancelled,
 };
 ---
 
 <!doctype html>
-<html lang="vi">
+<html lang={lang}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>{view ? `Chia tiền buổi chơi · Micahost` : 'Link khách mời · Micahost'}</title>
+  <title>{view ? t.title : t.titleFallback}</title>
 </head>
 <body>
-  <main class="guest-wrap" data-guest-token={token}>
+  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang) })}>
     <header class="guest-brand">
       <span class="guest-logo"><Icon name="gamepad" /></span>
-      <span><strong>Micahost</strong><small>Buổi chơi chia tiền cùng bạn bè</small></span>
+      <span><strong>Micahost</strong><small>{t.brandSub}</small></span>
+    <span class="guest-lang"><LangToggle lang={lang} /></span>
     </header>
 
     {!view && (
       <section class="guest-card">
-        <h1>Link khách mời không còn dùng được</h1>
-        <p>Link có thể đã hết hạn, bị chủ buổi thu hồi, hoặc buổi chơi đã đóng. Hỏi lại bạn bè link mới nhé.</p>
-        <a class="guest-btn" href="/">Về trang chủ Micahost</a>
+        <h1>{t.invalidHeading}</h1>
+        <p>{t.invalidBody}</p>
+        <a class="guest-btn" href="/">{t.backHome}</a>
       </section>
     )}
 
     {view && (
       <section class="guest-card">
-        <span class="guest-kicker">LỜI MỜI CHIA TIỀN · {statusLabel[view.status]}</span>
+        <span class="guest-kicker">{fmt(t.kicker, { status: statusLabel[view.status] })}</span>
         <h1>{view.title || view.product_name}</h1>
-        <p class="guest-sub">
-          <strong>{view.host_display_name}</strong> mời bạn chơi {view.product_name} trong {view.duration_hours} giờ,
-          chia đều {view.split_count} người. Bạn không cần tài khoản — quét VietQR phần của mình là xong,
-          khoản trả của bạn cộng thêm giờ chơi cho cả nhóm.
-        </p>
+        <p class="guest-sub">{fmt(t.lead, { host: view.host_display_name, name: view.product_name, hours: view.duration_hours, split: view.split_count })}</p>
 
         <div class="guest-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
           <span style={`width:${progress}%`}></span>
         </div>
         <p class="guest-progress-label">
-          Đã gom <strong>{vnd(view.paid_total)}</strong> / {vnd(view.total_amount)}
+          {fmt(t.progress, { paid: vnd(view.paid_total), total: vnd(view.total_amount) })}
           {view.remaining_amount > 0
-            ? <> · còn thiếu <strong>{vnd(view.remaining_amount)}</strong></>
-            : <> · đã đủ trọn buổi</>}
-          {view.status === 'collecting' && <> · hạn gom tiền {fmtTime(view.collect_deadline_at)}</>}
-          {view.status === 'active' && view.ends_at && <> · chơi đến {fmtTime(view.ends_at)}</>}
+            ? fmt(t.progressRemaining, { remaining: vnd(view.remaining_amount) })
+            : t.progressFull}
+          {view.status === 'collecting' && fmt(t.progressDeadline, { deadline: fmtTime(view.collect_deadline_at) })}
+          {view.status === 'active' && view.ends_at && fmt(t.progressUntil, { endsAt: fmtTime(view.ends_at) })}
         </p>
 
-        <h2><Icon name="users" /> Ai đã trả?</h2>
+        <h2><Icon name="users" /> {t.whoPaid}</h2>
         <ul class="guest-payers">
           {view.payers.map((payer) => (
             <li>
@@ -77,10 +80,10 @@ const statusLabel: Record<string, string> = {
               </span>
               <span class="guest-payer-main">
                 <strong>{payer.display_name}</strong>
-                <small>{payer.is_host ? 'Chủ buổi' : payer.is_guest ? 'Khách mời' : 'Bạn bè'} · {vnd(payer.amount)}</small>
+                <small>{payer.is_host ? t.hostLabel : payer.is_guest ? t.guestLabel : t.friendLabel} · {vnd(payer.amount)}</small>
               </span>
               <span class:list={['guest-status', payer.paid ? 'is-ok' : 'is-warn']}>
-                {payer.paid ? 'Đã trả' : 'Chưa trả'}
+                {payer.paid ? t.paid : t.unpaid}
               </span>
             </li>
           ))}
@@ -88,46 +91,39 @@ const statusLabel: Record<string, string> = {
 
         {canPay ? (
           <div class="guest-pay">
-            <h2>Phần của bạn: {vnd(view.guest_amount)}</h2>
-            <label>Tên của bạn (để nhóm biết ai đã trả)
-              <input data-guest-name maxlength="40" placeholder="Vd: Minh Anh" autocomplete="name" />
+            <h2>{fmt(t.yourShare, { amount: vnd(view.guest_amount) })}</h2>
+            <label>{t.nameLabel}
+              <input data-guest-name maxlength="40" placeholder={t.namePlaceholder} autocomplete="name" />
             </label>
             <p class="guest-error" data-guest-error role="alert" hidden></p>
             <button class="guest-btn" type="button" data-guest-pay>
-              <Icon name="qr" /> Hiện mã VietQR {vnd(view.guest_amount)}
+              <Icon name="qr" /> {fmt(t.showQr, { amount: vnd(view.guest_amount) })}
             </button>
             <div class="guest-qr" data-guest-qr-box hidden>
-              <img data-guest-qr-img alt="Mã VietQR trả phần chia buổi chơi" width="240" height="240" />
+              <img data-guest-qr-img alt={t.qrAlt} width="240" height="240" />
               <dl>
-                <div><dt>Ngân hàng</dt><dd data-guest-qr-bank>—</dd></div>
-                <div><dt>Số tài khoản</dt><dd data-guest-qr-account>—</dd></div>
-                <div><dt>Chủ tài khoản</dt><dd data-guest-qr-name>—</dd></div>
-                <div><dt>Số tiền</dt><dd data-guest-qr-amount>—</dd></div>
-                <div><dt>Nội dung</dt><dd data-guest-qr-memo>—</dd></div>
+                <div><dt>{c.qrBank}</dt><dd data-guest-qr-bank>—</dd></div>
+                <div><dt>{c.qrAccount}</dt><dd data-guest-qr-account>—</dd></div>
+                <div><dt>{c.qrAccountName}</dt><dd data-guest-qr-name>—</dd></div>
+                <div><dt>{c.qrAmount}</dt><dd data-guest-qr-amount>—</dd></div>
+                <div><dt>{c.qrMemo}</dt><dd data-guest-qr-memo>—</dd></div>
               </dl>
-              <small>
-                Chuyển đúng số tiền + nội dung, trang này tự cập nhật khi ngân hàng báo về (thường vài giây).
-                Mã QR hết hạn sau 30 phút. Nếu buổi bị huỷ trước khi ghi nhận, khoản của bạn được giữ ở ví
-                chủ buổi để bạn ấy hoàn lại cho bạn.
-              </small>
+              <small>{t.qrNote}</small>
             </div>
             <p class="guest-done" data-guest-done hidden>
-              <Icon name="check" /> Đã ghi nhận khoản của bạn — cảm ơn bạn, giờ chơi đã được cộng cho cả nhóm!
+              <Icon name="check" /> {t.done}
             </p>
           </div>
         ) : (
           <p class="guest-alert">
             {view.status === 'ended'
-              ? 'Buổi chơi đã kết thúc. Hẹn bạn buổi sau nhé!'
+              ? t.ended
               : view.remaining_amount <= 0
-                ? 'Buổi này đã gom đủ tiền rồi — bạn cứ vào chơi cùng nhóm nhé!'
-                : 'Buổi này không còn nhận khoản chia nữa.'}
+                ? t.full
+                : t.closed}
           </p>
         )}
-        <small class="guest-note">
-          Muốn tự tạo buổi chơi cho nhóm mình? <a href="/register/">Đăng ký Micahost</a> — thuê theo buổi,
-          chia tiền VietQR, không cần thuê cả tháng.
-        </small>
+        <small class="guest-note">{t.registerNote.split(t.registerLink)[0]}<a href="/register/">{t.registerLink}</a>{t.registerNote.split(t.registerLink)[1]}</small>
       </section>
     )}
   </main>
@@ -136,6 +132,7 @@ const statusLabel: Record<string, string> = {
     body { margin: 0; background: var(--bg); color: var(--ink); font-family: inherit; }
     .guest-wrap { max-width: 640px; margin: 0 auto; padding: 28px 16px 48px; display: grid; gap: 18px; }
     .guest-brand { display: flex; align-items: center; gap: 12px; }
+    .guest-lang { margin-left: auto; }
     .guest-brand small { display: block; color: var(--dim); }
     .guest-logo {
       width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px;
@@ -203,8 +200,9 @@ const statusLabel: Record<string, string> = {
 
   <script>
     const wrap = document.querySelector<HTMLElement>('[data-guest-token]');
+    const guestCopy = JSON.parse(wrap?.dataset.guestI18n || '{}') as { genericError?: string; locale?: string };
     const token = wrap?.dataset.guestToken ?? '';
-    const vnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)} ₫`;
+    const vnd = (n: number) => `${new Intl.NumberFormat(guestCopy.locale || 'vi-VN').format(n)} ₫`;
     const payBtn = document.querySelector<HTMLButtonElement>('[data-guest-pay]');
     if (wrap && payBtn) {
       const nameInput = document.querySelector<HTMLInputElement>('[data-guest-name]')!;
@@ -235,7 +233,7 @@ const statusLabel: Record<string, string> = {
             body: JSON.stringify({ display_name: nameInput.value, guest_key: guestKey }),
           });
           const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-          if (!res.ok) throw new Error(String(data.error || 'Có lỗi xảy ra, thử lại sau.'));
+          if (!res.ok) throw new Error(guestCopy.genericError || 'Error');
           if (data.already_credited) { markDone(); return; }
           paymentId = String(data.payment_id ?? '');
           const box = document.querySelector<HTMLElement>('[data-guest-qr-box]')!;
@@ -261,7 +259,7 @@ const statusLabel: Record<string, string> = {
             } catch { /* mất mạng tạm thời: lần poll sau thử lại */ }
           }, 5000);
         } catch (error) {
-          showError(error instanceof Error ? error.message : 'Có lỗi xảy ra, thử lại sau.');
+          showError(guestCopy.genericError || 'Error');
           payBtn.disabled = false;
         }
       });
