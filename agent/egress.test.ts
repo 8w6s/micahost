@@ -246,7 +246,7 @@ describe('monthly accounting', () => {
     const next = Date.UTC(2026, 11, 20); // past the 15th anchor
     const r = accumulateEgress(state, { txBytes: 60 * 1024 ** 3 + 1234, rxBytes: 0 }, next);
     expect(r.periodRolled).toBe(true);
-    expect(r.state.txBytesPeriod).toBe(1234);
+    expect(r.state.txBytesPeriod).toBe(0); // L9: pre-rollover delta not attributed to new period
     expect(r.state.throttledMbps).toBeNull();
     expect(r.state.periodKey).toBe('2026-12-15');
   });
