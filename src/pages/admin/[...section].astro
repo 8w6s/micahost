@@ -1015,7 +1015,7 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
       return Astro.redirect('/admin/services/?saved=expiry', 303);
     }
     if (intent === 'resize-specs') {
-      adminResizeServiceSpecs(
+      await adminResizeServiceSpecs(
         id,
         {
           cpu: String(form.get('cpu') ?? ''),
@@ -1029,7 +1029,7 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
     }
     if (intent === 'reassign-ip') {
       const targetIp = String(form.get('custom_ip') ?? '').trim() || String(form.get('ip_pool_id') ?? '').trim() || String(form.get('new_ip') ?? '').trim();
-      adminReassignServiceIp(id, targetIp, account.id);
+      await adminReassignServiceIp(id, targetIp, account.id);
       return Astro.redirect('/admin/services/?saved=ip-reassigned', 303);
     }
     if (intent === 'proxmox-service-provision') {

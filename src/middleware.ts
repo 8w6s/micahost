@@ -55,6 +55,25 @@ function remapPath(path: string, aliases: Array<[string, string]>) {
 }
 
 export const onRequest = defineMiddleware(async (context, next) => {
+  /* Body-size caps before any formData()/json() parsing buffers the
+     request: ordinary forms are small, the panel file upload and the
+     admin .micaup package are the only legitimately large bodies. */
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(context.request.method)) {
+    const declared = context.request.headers.get('content-length');
+    if (declared !== null) {
+      const length = Number(declared);
+      const pathname = context.url.pathname;
+      const cap = /^\/api\/panel\/[^/]+\/file-upload\/?$/.test(pathname)
+        ? 65 * 1024 * 1024
+        : pathname.startsWith('/admin')
+          ? 52 * 1024 * 1024
+          : 2 * 1024 * 1024;
+      if (!Number.isSafeInteger(length) || length < 0 || length > cap) {
+        return new Response('Request body too large', { status: 413 });
+      }
+    }
+  }
+
   /*
    * Tunnel ghi đè Host thành địa chỉ loopback. Kiểm tra form theo origin
    * công khai đã cấu hình, không lấy origin từ header proxy do client gửi.

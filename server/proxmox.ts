@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { database } from './accounts';
 
@@ -1428,36 +1428,80 @@ function getVncHmacSecret(): string {
 
 export interface VncWsPayload {
   serviceId: string;
+  accountId?: number;
   node: string;
   vmid: number;
   port: string;
   ticket: string;
   exp: number;
+  jti: string;
 }
 
-export function createVncWsToken(payload: Omit<VncWsPayload, 'exp'>, ttlMs = 60_000): string {
-  const full: VncWsPayload = { ...payload, exp: Date.now() + ttlMs };
-  const body = Buffer.from(JSON.stringify(full), 'utf8').toString('base64url');
-  const sig = createHmac('sha256', getVncHmacSecret()).update(body).digest('base64url');
-  return `${body}.${sig}`;
+/* Single-use registry: a VNC token may open exactly one WebSocket bridge.
+   Entries expire with the token; pruned opportunistically. */
+const usedVncJtis = new Map<string, number>();
+
+function vncTokenKey(): Buffer {
+  return createHash('sha256').update(getVncHmacSecret()).digest();
 }
 
-export function verifyVncWsToken(token: string): VncWsPayload | null {
+/** Mint a VNC bridge token. The payload (which contains the Proxmox VNC
+ *  ticket) is AES-256-GCM encrypted, not just signed base64, so holding
+ *  the token does not reveal the ticket for direct Proxmox use. Short
+ *  TTL (30s) + single-use jti + account binding limit replay value. */
+export function createVncWsToken(
+  payload: Omit<VncWsPayload, 'exp' | 'jti'>,
+  ttlMs = 30_000,
+): string {
+  const full: VncWsPayload = { ...payload, exp: Date.now() + ttlMs, jti: randomUUID() };
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', vncTokenKey(), iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify(full), 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return [
+    'v2',
+    iv.toString('base64url'),
+    ciphertext.toString('base64url'),
+    tag.toString('base64url'),
+  ].join('.');
+}
+
+export function verifyVncWsToken(
+  token: string,
+  options: { consume?: boolean; accountId?: number } = {},
+): VncWsPayload | null {
   const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [body, sig] = parts;
-  if (!body || !sig) return null;
-  const expected = createHmac('sha256', getVncHmacSecret()).update(body).digest('base64url');
-  const a = Buffer.from(sig, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  if (parts.length !== 4 || parts[0] !== 'v2') return null;
+  const [, ivB64, ciphertextB64, tagB64] = parts;
+  if (!ivB64 || !ciphertextB64 || !tagB64) return null;
+  let parsed: VncWsPayload;
   try {
-    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as VncWsPayload;
-    if (!parsed || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
-    if (!parsed.node || !parsed.vmid || !parsed.port || !parsed.ticket) return null;
-    return parsed;
+    const decipher = createDecipheriv(
+      'aes-256-gcm',
+      vncTokenKey(),
+      Buffer.from(ivB64, 'base64url'),
+    );
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(ciphertextB64, 'base64url')),
+      decipher.final(),
+    ]);
+    parsed = JSON.parse(plain.toString('utf8')) as VncWsPayload;
   } catch {
     return null;
   }
+  if (!parsed || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
+  if (!parsed.node || !parsed.vmid || !parsed.port || !parsed.ticket || !parsed.jti) return null;
+  if (options.accountId !== undefined && parsed.accountId !== options.accountId) return null;
+  const now = Date.now();
+  for (const [jti, exp] of usedVncJtis) {
+    if (exp < now) usedVncJtis.delete(jti);
+  }
+  if (usedVncJtis.has(parsed.jti)) return null;
+  if (options.consume !== false) usedVncJtis.set(parsed.jti, parsed.exp);
+  return parsed;
 }
 

@@ -8,6 +8,9 @@ import {
   parseStorageOptMb,
   resolveDiskQuotaMb,
   updateDockerContainerLimits,
+  provisionDockerContainer,
+  SYMLINK_GUARD_SCRIPT,
+  SSH_KEY_SYNC_SCRIPT,
   DockerEngineError,
 } from './docker';
 import type { InfraNode } from './shop';
@@ -134,5 +137,106 @@ describe('container limit update (paid upgrade)', () => {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+
+describe('provision idempotency + isolation (medium #16/#29)', () => {
+  function mockDaemon(handlers: Record<string, (req: Request) => Response | Promise<Response>>) {
+    const calls: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        calls.push(`${req.method} ${url.pathname}`);
+        const key = `${req.method} ${url.pathname}`;
+        if (handlers[key]) return handlers[key](req);
+        if (url.pathname === '/info') return Response.json({ Driver: 'vfs' });
+        if (url.pathname.startsWith('/images/create')) return new Response('{}');
+        if (url.pathname.endsWith('/start')) return new Response(null, { status: 204 });
+        if (url.pathname.endsWith('/json')) {
+          return Response.json({
+            Id: 'c-new', Name: '/mica-srv1', State: { Status: 'running', Running: true },
+            Config: { Image: 'alpine', Labels: { 'mica.managed': 'true' } },
+            HostConfig: { Memory: 0 }, NetworkSettings: { IPAddress: '172.20.0.2', Ports: {}, Networks: {} },
+          });
+        }
+        if (url.pathname.endsWith('/stats')) {
+          return Response.json({ cpu_stats: {}, precpu_stats: {}, memory_stats: {}, networks: {} });
+        }
+        return Response.json({ message: 'unhandled ' + key }, { status: 404 });
+      },
+    });
+    const node = {
+      id: 'n1', name: 'test', driver: 'docker',
+      endpoint: `http://127.0.0.1:${server.port}`, auth_token: '',
+    } as unknown as InfraNode;
+    return { server, node, calls };
+  }
+
+  test('network 409 is reused; container name conflict removes orphan and recreates', async () => {
+    let createAttempts = 0;
+    const { server, node, calls } = mockDaemon({
+      'POST /networks/create': () => Response.json({ message: 'already exists' }, { status: 409 }),
+      'POST /containers/create': () => {
+        createAttempts++;
+        return createAttempts === 1
+          ? Response.json({ message: 'name conflict' }, { status: 409 })
+          : Response.json({ Id: 'c-new' }, { status: 201 });
+      },
+      'DELETE /containers/c-new': () => new Response(null, { status: 204 }),
+    });
+    try {
+      const result = await provisionDockerContainer(node, {
+        name: 'mica-srv1', image: 'alpine', memoryMb: 512, nanoCpus: 1e9, diskMb: 10240,
+      });
+      expect(result.containerId).toBe('c-new');
+      /* vfs driver cannot enforce StorageOpt: reported, not silent. */
+      expect(result.diskQuotaEnforced).toBe(false);
+      expect(createAttempts).toBe(2);
+      expect(calls).toContain('DELETE /containers/c-new');
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('network failure aborts instead of falling back to shared bridge', async () => {
+    const { server, node } = mockDaemon({
+      'POST /networks/create': () => Response.json({ message: 'daemon exploded' }, { status: 500 }),
+    });
+    try {
+      await expect(provisionDockerContainer(node, {
+        name: 'mica-srv2', image: 'alpine', memoryMb: 512, nanoCpus: 1e9,
+      })).rejects.toThrow(DockerEngineError);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('symlink guard script flags symlinked components, passes clean paths', async () => {
+    const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const root = mkdtempSync(join(tmpdir(), 'mica-guard-'));
+    try {
+      mkdirSync(join(root, 'app', 'world'), { recursive: true });
+      writeFileSync(join(root, 'app', 'world', 'level.dat'), 'x');
+      symlinkSync('/etc', join(root, 'app', 'link'));
+      const run = (target: string) => {
+        const proc = Bun.spawnSync(['/bin/sh', '-c', SYMLINK_GUARD_SCRIPT, 'sh', target, join(root, 'app')]);
+        return new TextDecoder().decode(proc.stdout);
+      };
+      expect(run(join(root, 'app', 'world', 'level.dat'))).toContain('__OK__');
+      expect(run(join(root, 'app', 'link', 'passwd'))).toContain('__SYMLINK__');
+      expect(run('/etc/passwd')).toContain('__ESCAPE__');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('ssh sync script uses a managed block and argv keys, never appends blindly', () => {
+    expect(SSH_KEY_SYNC_SCRIPT).toContain('mica managed ssh key');
+    expect(SSH_KEY_SYNC_SCRIPT).not.toContain('>> /root/.ssh/authorized_keys');
+    expect(SSH_KEY_SYNC_SCRIPT).toContain('base64 -d');
   });
 });

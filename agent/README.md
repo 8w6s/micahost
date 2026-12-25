@@ -11,8 +11,8 @@ Agent là một file duy nhất (`agent.ts`, chạy bằng Bun) — node chỉ c
 file này + Docker. Nó thực thi **Mica Egg** (`docs/mica-egg.md`): pull
 image của egg, tạo container với startup đã thay biến `{{VAR}}`, quota
 RAM/CPU/pids, `CapDrop ALL` + cap tối thiểu, `no-new-privileges`, log
-rotation 10m×3, network riêng `mica-<name>` (fallback bridge mặc định
-nếu daemon không hỗ trợ networks API), thư mục server riêng bind-mount
+rotation 10m×3, network riêng `mica-<name>` (lỗi tạo network thì dừng cấp phát,
+không fallback bridge chung; network đã có thì dùng lại), thư mục server riêng bind-mount
 vào `/home/container`, file template của egg (vd `eula.txt`) tạo sẵn
 nếu chưa có.
 
@@ -43,11 +43,12 @@ nếu chưa có.
 | GET | `/v1/servers/:id/stats` | CPU %, RAM, network, pids (rút gọn) |
 | GET | `/v1/servers/:id/files?path=.` | Liệt kê thư mục trong server |
 | GET | `/v1/servers/:id/files/content?path=...` | Đọc file (cap 1MB) |
-| PUT | `/v1/servers/:id/files/content?path=...` | Ghi file raw body (cap 1MB, atomic) |
+| PUT | `/v1/servers/:id/files/content?path=...` | Ghi file raw body (cap 1MB, atomic; `&upload=1` cap 64MB + kiểm quota đĩa thư mục server) |
+| POST | `/v1/servers/:id/files/chmod` | `{path, mode}` chmod bát phân, từ chối symlink |
 
 Endpoint cũ `/v1/containers/:id/{start,stop,restart,kill,logs}` và
-`GET /v1/containers/:id` vẫn giữ để tương thích; code mới dùng
-`/v1/servers/*`.
+`GET /v1/containers/:id` vẫn giữ để tương thích nhưng chỉ thấy container
+managed (`mica.managed`); code mới dùng `/v1/servers/*`.
 
 Tạo server:
 
@@ -101,12 +102,16 @@ bun agent/smoke-test.ts             # e2e với mock Docker (xem đầu file)
 - Startup chạy qua `/bin/sh -c` (entrypoint của image bị bỏ qua, biến
   `$STARTUP` vẫn được đặt). Image yolk Pterodactyl chạy được nhưng
   không có bước chuyển user của entrypoint yolk.
-- Chưa chạy install script của egg, chưa có console-command qua stdin
-  (container đã mở OpenStdin/AttachStdin sẵn), chưa backup/health-check.
+- Install script của egg chạy một lần lúc tạo (marker `.mica-installed`)
+  trong container installer riêng, thư mục server tại `/mnt/server`;
+  `configFiles` áp dụng dạng `key=value`/`key: value` cho file đã có
+  (parser json/xml đầy đủ của PTDL chưa hỗ trợ). Stop/restart gửi
+  `stopCommand` của egg qua stdin trước, chờ tối đa 10s rồi mới Docker
+  stop. Chưa backup/health-check.
 - Agent nghe HTTP thuần: production phải đặt sau HTTPS (reverse proxy)
   hoặc mạng riêng; token là lớp xác thực duy nhất.
 
 ## Lộ trình
 1. Agent chủ động kết nối về Mica (node sau NAT không cần mở cổng).
-2. Install script + health check + backup paths của egg.
+2. Health check + backup paths của egg.
 3. Ký số egg + cập nhật agent tự động có xác minh.

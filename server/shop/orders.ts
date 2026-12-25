@@ -3,6 +3,7 @@ import { database } from '../accounts';
 import {
   addBillingMonths,
   applyInvoicePaidTransition,
+  assertOrderCreationCaps,
   autoProvisionService,
   calculateTermCharge,
   demoProductId,
@@ -85,6 +86,7 @@ export function createOrder(
   const run = db.transaction(() => {
     const existingInTx = findExistingOrderByIdempotencyKey(db, accountId, idempotencyKey, expected);
     if (existingInTx) return existingInTx;
+    assertOrderCreationCaps(db, accountId, now);
     const current = db.query<CatalogRow, [string, string, string]>(
       "SELECT * FROM catalog_products WHERE id = ? AND id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0"
     ).get(productId, demoProductId, walletTopupProductId);

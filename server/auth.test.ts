@@ -1847,7 +1847,9 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   expect(actionQueueHtml).toContain('Thanh toán chờ đối soát');
   expect(actionQueueHtml).toContain('Dịch vụ lỗi cấp phát hoặc chờ cấp');
 
-  const adminServicesHtml = await (await get('/admin/services/', adminCookie)).text();
+  /* Abuse suspension requires an active service (medium #19: no phantom
+     'actioned' report for pending services), so pick from the active tab. */
+  const adminServicesHtml = await (await get('/admin/services/?status=active', adminCookie)).text();
   const svcIdMatch = adminServicesHtml.match(/name="service_id" value="([0-9a-f-]+)"/);
   expect(svcIdMatch).toBeTruthy();
   const createAbuseRes = await fetch(origin + '/admin/abuse/', {

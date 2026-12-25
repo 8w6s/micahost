@@ -895,11 +895,19 @@ export async function createAccount(email: string, password: string, role: Role,
     if (taken) return null;
   }
   const hash = await hashPassword(password);
-  return db.query<Account, [string, string, string, Role, string, number]>(`
-    INSERT INTO accounts (email, username, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(email) DO NOTHING
-    RETURNING id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name, COALESCE(created_at, 0) AS created_at
-  `).get(email, cleanUsername, hash, role, cleanName, Date.now());
+  try {
+    return db.query<Account, [string, string, string, Role, string, number]>(`
+      INSERT INTO accounts (email, username, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(email) DO NOTHING
+      RETURNING id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name, COALESCE(created_at, 0) AS created_at
+    `).get(email, cleanUsername, hash, role, cleanName, Date.now()) ?? null;
+  } catch (error) {
+    /* Concurrent registration with the same username (different email)
+       hits the LOWER(username) unique index, which ON CONFLICT(email)
+       does not cover. Report unavailable instead of an unhandled 500. */
+    if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) return null;
+    throw error;
+  }
 }
 
 export async function authenticate(identifier: string, password: string): Promise<Account | null> {

@@ -3,6 +3,7 @@ import { database } from '../accounts';
 import { emailCustomer } from '../notifications';
 import {
   applyInvoicePaidTransition,
+  assertTopupCreationCaps,
   autoProvisionService,
   canStartInvoicePayment,
   isCheckoutAvailable,
@@ -52,6 +53,7 @@ export function createWalletTopupInvoice(accountId: number, rawAmount: number) {
   const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
 
   const run = db.transaction(() => {
+    assertTopupCreationCaps(db, accountId);
     ensureWalletTopupCatalog(db, now);
     db.query(`INSERT INTO orders
       (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)

@@ -195,7 +195,7 @@ export async function provisionDockerContainer(
     diskMb?: number;
     hardening?: DockerHardening;
   },
-): Promise<{ containerId: string; ipAddress: string; hostPort?: number }> {
+): Promise<{ containerId: string; ipAddress: string; hostPort?: number; diskQuotaEnforced: boolean }> {
   const image = input.image.trim();
   if (!image) throw new DockerEngineError('Thiếu tên Docker image.', 400);
 
@@ -238,20 +238,23 @@ export async function provisionDockerContainer(
   }
 
   /* Dedicated bridge per container so customers cannot see each other on
-     the shared default bridge (H2). Best-effort: daemons/mocks without the
-     networks API fall back to the default bridge. */
-  let networkName: string | undefined;
+     the shared default bridge (H2). A 409 means a previous attempt already
+     created it — reuse it. Any other failure aborts provisioning: silently
+     falling back to the shared default bridge would drop per-customer
+     network isolation without anyone noticing. */
+  const networkName = `mica-${input.name}`.slice(0, 64);
   try {
-    const net = await dockerJson<{ Id: string }>(node, '/networks/create', {
+    await dockerJson<{ Id: string }>(node, '/networks/create', {
       method: 'POST',
       body: JSON.stringify({
-        Name: `mica-${input.name}`.slice(0, 64),
+        Name: networkName,
         Driver: 'bridge',
         Labels: { 'mica.managed': 'true' },
       }),
     }, 10_000);
-    if (net?.Id) networkName = `mica-${input.name}`.slice(0, 64);
-  } catch {}
+  } catch (error) {
+    if (!(error instanceof DockerEngineError) || error.status !== 409) throw error;
+  }
 
   const createContainer = async (withQuota: boolean) => {
     return dockerJson<{ Id: string }>(node, `/containers/create?name=${encodeURIComponent(input.name)}`, {
@@ -268,7 +271,8 @@ export async function provisionDockerContainer(
         AttachStdin: true,
         StdinOnce: false,
         Tty: false,
-        ...(input.hardening ? { User: input.hardening.user, Labels: input.hardening.labels } : {}),
+        ...(input.hardening ? { User: input.hardening.user } : {}),
+        Labels: { 'mica.managed': 'true', 'mica.name': input.name, ...(input.hardening?.labels ?? {}) },
         HostConfig: {
           Memory: memoryBytes,
           /* No extra swap beyond the RAM limit. */
@@ -290,40 +294,69 @@ export async function provisionDockerContainer(
           LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
           Ulimits: input.hardening?.ulimits ?? [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
           ...(withQuota && diskMb > 0 ? { StorageOpt: { size: `${diskMb}m` } } : {}),
-          ...(networkName ? { NetworkMode: networkName } : {}),
+          NetworkMode: networkName,
           PortBindings: portBindings,
           RestartPolicy: input.hardening?.restartPolicy ?? { Name: 'unless-stopped' },
         },
-        ...(networkName
-          ? { NetworkingConfig: { EndpointsConfig: { [networkName]: {} } } }
-          : {}),
+        NetworkingConfig: { EndpointsConfig: { [networkName]: {} } },
       }),
     });
   };
   let created: { Id: string };
+  let quotaApplied = diskMb > 0;
+  const createWithQuotaFallback = async (): Promise<{ Id: string }> => {
+    try {
+      return await createContainer(true);
+    } catch (error) {
+      // overlay2 on xfs without the pquota mount option passes the /info
+      // check but the daemon rejects StorageOpt.size at create time. Retry
+      // once without the quota instead of failing the whole provision —
+      // but report diskQuotaEnforced=false so the caller can surface it.
+      const message = error instanceof Error ? error.message.toLowerCase() : '';
+      if (diskMb <= 0 || !/(storage|quota|pquota|size)/.test(message)) throw error;
+      console.warn(`docker: daemon rejected disk quota on ${node.name} (${error instanceof Error ? error.message : 'unknown'}); retrying without quota`);
+      quotaApplied = false;
+      return createContainer(false);
+    }
+  };
   try {
-    created = await createContainer(true);
+    created = await createWithQuotaFallback();
   } catch (error) {
-    // overlay2 on xfs without the pquota mount option passes the /info
-    // check but the daemon rejects StorageOpt.size at create time. Retry
-    // once without the quota instead of failing the whole provision.
-    const message = error instanceof Error ? error.message.toLowerCase() : '';
-    if (diskMb <= 0 || !/(storage|quota|pquota|size)/.test(message)) throw error;
-    console.warn(`docker: daemon rejected disk quota on ${node.name} (${error instanceof Error ? error.message : 'unknown'}); retrying without quota`);
-    created = await createContainer(false);
+    /* Idempotent retry: the deterministic name conflicts with an orphan
+       from a previous partial attempt. Remove that container (only when
+       it carries our managed label, or is a legacy unlabeled container
+       with exactly our deterministic name) and create fresh. */
+    if (!(error instanceof DockerEngineError) || error.status !== 409) throw error;
+    const existing = await dockerJson<Record<string, any>>(
+      node, `/containers/${encodeURIComponent(input.name)}/json`, {}, 10_000,
+    ).catch(() => null);
+    const labels = existing?.Config?.Labels ?? {};
+    if (!existing?.Id || (labels['mica.managed'] !== 'true' && String(existing.Name ?? '').replace(/^\/+/, '') !== input.name)) {
+      throw error;
+    }
+    await dockerJson(node, `/containers/${encodeURIComponent(existing.Id)}?force=1&v=0`, { method: 'DELETE' }, 30_000);
+    created = await createWithQuotaFallback();
   }
   if (!created?.Id) throw new DockerEngineError('Docker daemon không trả về container ID.', 502);
 
-  await dockerJson(node, `/containers/${encodeURIComponent(created.Id)}/start`, { method: 'POST' });
-  const rawInfo = await dockerJson<Record<string, any>>(node, `/containers/${encodeURIComponent(created.Id)}/json`);
-  const inspect = await inspectDockerContainer(node, created.Id);
-  let hostPort: number | undefined;
-  if (input.port) {
-    const portKey = `${input.port}/tcp`;
-    const mapped = rawInfo?.NetworkSettings?.Ports?.[portKey]?.[0]?.HostPort;
-    if (mapped && /^\d+$/.test(String(mapped))) hostPort = Number(mapped);
+  try {
+    await dockerJson(node, `/containers/${encodeURIComponent(created.Id)}/start`, { method: 'POST' });
+    const rawInfo = await dockerJson<Record<string, any>>(node, `/containers/${encodeURIComponent(created.Id)}/json`);
+    const inspect = await inspectDockerContainer(node, created.Id);
+    let hostPort: number | undefined;
+    if (input.port) {
+      const portKey = `${input.port}/tcp`;
+      const mapped = rawInfo?.NetworkSettings?.Ports?.[portKey]?.[0]?.HostPort;
+      if (mapped && /^\d+$/.test(String(mapped))) hostPort = Number(mapped);
+    }
+    return { containerId: created.Id, ipAddress: inspect.ipAddress, hostPort, diskQuotaEnforced: quotaApplied };
+  } catch (error) {
+    /* Partial failure must not leave an orphan that dead-ends the retry
+       on a name conflict. */
+    await dockerJson(node, `/containers/${encodeURIComponent(created.Id)}?force=1&v=0`, { method: 'DELETE' }, 30_000)
+      .catch(() => {});
+    throw error;
   }
-  return { containerId: created.Id, ipAddress: inspect.ipAddress, hostPort };
 }
 
 export async function inspectDockerContainer(node: InfraNode, containerId: string): Promise<DockerContainerStatus> {
@@ -696,6 +729,61 @@ export function cleanContainerPath(rawPath: string, fallback = '/root'): string 
   return '/' + parts.join('/');
 }
 
+export const DOCKER_UPLOAD_CAP_BYTES = 64 * 1024 * 1024;
+
+export interface DockerFileOpOptions {
+  /** When set (game panel: '/app'), the path must stay under this root and
+   *  no component below the root may be a symlink — otherwise a customer
+   *  could plant `link -> /etc` inside /app and read/write outside it via
+   *  the file API (they have no shell by design). */
+  confineRoot?: string;
+  maxBytes?: number;
+}
+
+/** Fixed argv script: walks each component of $1 below $2 (the confine
+ *  root) and prints __SYMLINK__ if any is a symlink. `set -f` stops glob
+ *  expansion of file names containing * or ?. */
+export const SYMLINK_GUARD_SCRIPT = [
+  'set -f',
+  'p="$1"; root="$2"',
+  'case "$p" in "$root"|"$root"/*) ;; *) echo __ESCAPE__; exit 0;; esac',
+  'rest="${p#$root}"; cur="$root"',
+  'oldIFS="$IFS"; IFS=/',
+  'for part in $rest; do',
+  '  IFS="$oldIFS"',
+  '  [ -z "$part" ] && continue',
+  '  cur="$cur/$part"',
+  '  if [ -L "$cur" ]; then echo __SYMLINK__; exit 0; fi',
+  '  IFS=/',
+  'done',
+  'IFS="$oldIFS"; echo __OK__',
+].join('\n');
+
+async function assertConfinedNoSymlink(
+  node: InfraNode,
+  containerId: string,
+  cleanPath: string,
+  opts: DockerFileOpOptions | undefined,
+  includeSelf = true,
+): Promise<void> {
+  const root = opts?.confineRoot ? cleanContainerPath(opts.confineRoot) : '';
+  if (!root) return;
+  if (cleanPath !== root && !cleanPath.startsWith(`${root}/`)) {
+    throw new DockerEngineError('Đường dẫn nằm ngoài thư mục máy chủ.', 403);
+  }
+  const target = includeSelf ? cleanPath : (cleanPath.slice(0, cleanPath.lastIndexOf('/')) || root);
+  if (target === root) return;
+  const { output } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c', SYMLINK_GUARD_SCRIPT, 'sh', target, root,
+  ]);
+  if (output.includes('__SYMLINK__') || output.includes('__ESCAPE__')) {
+    throw new DockerEngineError('Không thể thao tác qua liên kết tượng trưng (symlink) ra ngoài thư mục máy chủ.', 403);
+  }
+  if (!output.includes('__OK__')) {
+    throw new DockerEngineError('Không kiểm tra được đường dẫn trong container.', 502);
+  }
+}
+
 export interface DockerFileEntry {
   name: string;
   isDir: boolean;
@@ -708,8 +796,10 @@ export async function listDockerFiles(
   node: InfraNode,
   containerId: string,
   dirPath: string,
+  opts?: DockerFileOpOptions,
 ): Promise<{ path: string; entries: DockerFileEntry[] }> {
   const cleanDir = cleanContainerPath(dirPath, '/root');
+  await assertConfinedNoSymlink(node, containerId, cleanDir, opts);
   const { output } = await execDockerArgv(node, containerId, [
     '/bin/sh', '-c',
     'if [ -d "$1" ]; then ls -la --time-style=full-iso "$1" 2>/dev/null || ls -la "$1"; else echo "__NOT_DIR__"; fi',
@@ -788,8 +878,9 @@ export function parseTarFirstFile(archive: Uint8Array): Uint8Array | null {
   return null;
 }
 
-export async function readDockerFile(node: InfraNode, containerId: string, filePath: string): Promise<{ path: string; content: string }> {
+export async function readDockerFile(node: InfraNode, containerId: string, filePath: string, opts?: DockerFileOpOptions): Promise<{ path: string; content: string }> {
   const clean = cleanContainerPath(filePath);
+  await assertConfinedNoSymlink(node, containerId, clean, opts);
   /* Archive API first: exact bytes up to the 1MB editor cap, no shell. */
   const response = await dockerFetch(
     node,
@@ -823,13 +914,20 @@ export async function readDockerFile(node: InfraNode, containerId: string, fileP
   return { path: clean, content: output };
 }
 
-export async function writeDockerFile(node: InfraNode, containerId: string, filePath: string, content: string): Promise<{ path: string }> {
+export async function writeDockerFile(node: InfraNode, containerId: string, filePath: string, content: string, opts?: DockerFileOpOptions): Promise<{ path: string }> {
+  return writeDockerFileBytes(node, containerId, filePath, new TextEncoder().encode(content), opts);
+}
+
+export async function writeDockerFileBytes(node: InfraNode, containerId: string, filePath: string, bytes: Uint8Array, opts?: DockerFileOpOptions): Promise<{ path: string }> {
   const clean = cleanContainerPath(filePath);
   if (clean === '/') throw new DockerEngineError('Đường dẫn tệp không hợp lệ.', 400);
-  const bytes = new TextEncoder().encode(content);
-  if (bytes.length > DOCKER_FILE_CAP_BYTES) {
-    throw new DockerEngineError('Tệp vượt quá 1MB.', 413);
+  const maxBytes = opts?.maxBytes ?? DOCKER_FILE_CAP_BYTES;
+  if (bytes.length > maxBytes) {
+    throw new DockerEngineError(`Tệp vượt quá giới hạn ${Math.round(maxBytes / (1024 * 1024))}MB.`, 413);
   }
+  /* Parent components and an existing destination must not be symlinks;
+     a not-yet-existing destination passes (test -L is false). */
+  await assertConfinedNoSymlink(node, containerId, clean, opts);
   const parent = clean.slice(0, clean.lastIndexOf('/')) || '/';
   const fileName = clean.slice(clean.lastIndexOf('/') + 1);
   await execDockerArgv(node, containerId, ['mkdir', '-p', '--', parent]);
@@ -843,7 +941,7 @@ export async function writeDockerFile(node: InfraNode, containerId: string, file
       headers: { 'Content-Type': 'application/x-tar' },
       body: buildTarArchive(fileName, bytes) as BodyInit,
     },
-    30_000,
+    bytes.length > DOCKER_FILE_CAP_BYTES ? 180_000 : 30_000,
   );
   if (response.ok) {
     await drainResponse(response).catch(() => {});
@@ -869,26 +967,108 @@ export async function writeDockerFile(node: InfraNode, containerId: string, file
   return { path: clean };
 }
 
-export async function mkdirDockerPath(node: InfraNode, containerId: string, dirPath: string): Promise<{ path: string }> {
+export async function mkdirDockerPath(node: InfraNode, containerId: string, dirPath: string, opts?: DockerFileOpOptions): Promise<{ path: string }> {
   const clean = cleanContainerPath(dirPath);
   if (clean === '/') throw new DockerEngineError('Đường dẫn thư mục không hợp lệ.', 400);
+  await assertConfinedNoSymlink(node, containerId, clean, opts, false);
   await execDockerArgv(node, containerId, ['mkdir', '-p', '--', clean]);
   return { path: clean };
 }
 
-export async function renameDockerPath(node: InfraNode, containerId: string, fromPath: string, toPath: string): Promise<{ renamed: true }> {
+export async function renameDockerPath(node: InfraNode, containerId: string, fromPath: string, toPath: string, opts?: DockerFileOpOptions): Promise<{ renamed: true }> {
   const from = cleanContainerPath(fromPath);
   const to = cleanContainerPath(toPath);
   if (from === '/' || to === '/') throw new DockerEngineError('Đường dẫn không hợp lệ.', 400);
+  /* Moving a symlink itself is fine; moving through a symlinked parent is not. */
+  await assertConfinedNoSymlink(node, containerId, from, opts, false);
+  await assertConfinedNoSymlink(node, containerId, to, opts, false);
   await execDockerArgv(node, containerId, ['mv', '--', from, to]);
   return { renamed: true };
 }
 
-export async function deleteDockerPath(node: InfraNode, containerId: string, targetPath: string): Promise<{ deleted: true }> {
+export async function deleteDockerPath(node: InfraNode, containerId: string, targetPath: string, opts?: DockerFileOpOptions): Promise<{ deleted: true }> {
   const clean = cleanContainerPath(targetPath);
   if (clean === '/' || clean === '/root' || clean === '/app' || clean.split('/').filter(Boolean).length < 1) {
     throw new DockerEngineError('Không thể xóa thư mục gốc hệ thống.', 400);
   }
+  /* rm -rf on a symlink unlinks the link; a symlinked parent would redirect it. */
+  await assertConfinedNoSymlink(node, containerId, clean, opts, false);
   await execDockerArgv(node, containerId, ['rm', '-rf', '--', clean]);
   return { deleted: true };
+}
+
+/** Octal chmod (e.g. "755", "0644") inside the container, symlink-guarded. */
+export async function chmodDockerPath(
+  node: InfraNode,
+  containerId: string,
+  targetPath: string,
+  mode: string,
+  opts?: DockerFileOpOptions,
+): Promise<{ path: string; mode: string }> {
+  const clean = cleanContainerPath(targetPath);
+  if (clean === '/' || !/^[0-7]{3,4}$/.test(mode)) {
+    throw new DockerEngineError('Quyền tệp (chmod) cần dạng bát phân như 644 hoặc 755.', 400);
+  }
+  await assertConfinedNoSymlink(node, containerId, clean, opts);
+  const { output } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c',
+    'if [ -e "$1" ]; then chmod "$2" -- "$1" && echo __OK__; else echo __NOT_FOUND__; fi',
+    'sh', clean, mode,
+  ]);
+  if (output.includes('__NOT_FOUND__')) throw new DockerEngineError('Tệp không tồn tại.', 404);
+  if (!output.includes('__OK__')) throw new DockerEngineError('Không đổi được quyền tệp trong container.', 502);
+  return { path: clean, mode };
+}
+
+export const SSH_KEY_BLOCK_BEGIN = '# >>> mica managed ssh key >>>';
+export const SSH_KEY_BLOCK_END = '# <<< mica managed ssh key <<<';
+
+/** Fixed script: rewrites /root/.ssh/authorized_keys removing the managed
+ *  block plus any exact copies of the previous/new key (legacy appends),
+ *  then appends the new key inside the managed block. Atomic tmp+rename.
+ *  Keys arrive base64-encoded as argv, never interpolated into the script.
+ *  $1 = new key b64 ('' to clear), $2 = previous key b64 ('' if none). */
+export const SSH_KEY_SYNC_SCRIPT = [
+  'set -eu',
+  'mkdir -p /root/.ssh && chmod 700 /root/.ssh',
+  'f=/root/.ssh/authorized_keys; touch "$f"',
+  'new_key=""; old_key=""',
+  '[ -n "$1" ] && new_key="$(printf %s "$1" | base64 -d)"',
+  '[ -n "$2" ] && old_key="$(printf %s "$2" | base64 -d)"',
+  'tmp="$(mktemp /root/.ssh/.authorized_keys.XXXXXX)"',
+  'trap \'rm -f "$tmp"\' EXIT',
+  'awk -v begin="# >>> mica managed ssh key >>>" -v end="# <<< mica managed ssh key <<<" -v newk="$new_key" -v oldk="$old_key" \'',
+  '  $0 == begin { skip = 1; next }',
+  '  $0 == end { skip = 0; next }',
+  '  skip { next }',
+  '  newk != "" && $0 == newk { next }',
+  '  oldk != "" && $0 == oldk { next }',
+  '  { print }',
+  '\' "$f" > "$tmp"',
+  'if [ -n "$new_key" ]; then',
+  '  printf "%s\\n%s\\n%s\\n" "# >>> mica managed ssh key >>>" "$new_key" "# <<< mica managed ssh key <<<" >> "$tmp"',
+  'fi',
+  'chmod 600 "$tmp" && mv "$tmp" "$f" && chmod 600 "$f"',
+  'trap - EXIT',
+  'echo __OK__',
+].join('\n');
+
+/** Replace (or clear, when key is empty) the panel-managed SSH key in the
+ *  container. Rotating/clearing actually revokes the old key instead of
+ *  appending duplicates forever. */
+export async function syncDockerSshAuthorizedKey(
+  node: InfraNode,
+  containerId: string,
+  newKey: string,
+  previousKey = '',
+): Promise<void> {
+  const b64 = (value: string) => value.trim()
+    ? Buffer.from(value.trim(), 'utf8').toString('base64')
+    : '';
+  const { output } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c', SSH_KEY_SYNC_SCRIPT, 'sh', b64(newKey), b64(previousKey),
+  ], { timeoutMs: 30_000 });
+  if (!output.includes('__OK__')) {
+    throw new DockerEngineError('Không đồng bộ được SSH key vào container.', 502);
+  }
 }

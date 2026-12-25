@@ -16,6 +16,7 @@ import type { InfraNode } from './shop';
 
 const AGENT_JSON_CAP_BYTES = 2 * 1024 * 1024;
 const AGENT_FILE_CAP_BYTES = 1024 * 1024;
+export const AGENT_UPLOAD_CAP_BYTES = 64 * 1024 * 1024;
 
 export interface AgentServerStatus {
   id: string;
@@ -129,12 +130,13 @@ export async function provisionAgentServer(
     ports?: Array<{ containerPort: number; protocol?: 'tcp' | 'udp' }>;
     start?: boolean;
   },
-): Promise<{ containerId: string; hostPort?: number; ports: AgentServerStatus['ports'] }> {
+): Promise<{ containerId: string; hostPort?: number; ports: AgentServerStatus['ports']; diskQuotaEnforced: boolean }> {
   // Image pull on a fresh node can take minutes; match the agent's own
   // pull timeout instead of failing provisioning early.
   const created = await agentJson<{
     id: string;
     ports?: AgentServerStatus['ports'];
+    diskQuotaEnforced?: boolean;
   }>(node, '/v1/servers', {
     method: 'POST',
     body: JSON.stringify({
@@ -150,7 +152,7 @@ export async function provisionAgentServer(
   if (!created?.id) throw new DockerEngineError('Mica Agent không trả về container ID.', 502);
   const ports = created.ports ?? [];
   const hostPort = ports.find((p) => p.hostPort)?.hostPort;
-  return { containerId: created.id, hostPort, ports };
+  return { containerId: created.id, hostPort, ports, diskQuotaEnforced: created.diskQuotaEnforced === true };
 }
 
 export async function getAgentServerStatus(
@@ -263,6 +265,40 @@ export async function writeAgentFile(
     30_000,
   );
   return { path: result.path ?? relPath };
+}
+
+export async function writeAgentFileBytes(
+  node: InfraNode,
+  containerId: string,
+  relPath: string,
+  bytes: Uint8Array,
+): Promise<{ path: string }> {
+  if (bytes.length > AGENT_UPLOAD_CAP_BYTES) {
+    throw new DockerEngineError('Tệp vượt quá giới hạn tải lên 64MB.', 413);
+  }
+  const result = await agentJson<{ path: string }>(
+    node,
+    serverPath(containerId, `/files/content?upload=1&path=${encodeURIComponent(relPath)}`),
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: bytes as BodyInit,
+    },
+    180_000,
+  );
+  return { path: result.path ?? relPath };
+}
+
+export async function chmodAgentPath(
+  node: InfraNode,
+  containerId: string,
+  relPath: string,
+  mode: string,
+): Promise<{ path: string; mode: string }> {
+  return agentJson(node, serverPath(containerId, '/files/chmod'), {
+    method: 'POST',
+    body: JSON.stringify({ path: relPath, mode }),
+  }, 15_000);
 }
 
 export async function mkdirAgentPath(

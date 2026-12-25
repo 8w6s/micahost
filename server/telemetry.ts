@@ -1,4 +1,11 @@
 import { database } from './accounts';
+import { RateLimiter } from './rate-limit';
+
+/* Unauthenticated endpoint: bound writes per IP (and per account when
+   signed in) and prune old rows so the table cannot grow unbounded. */
+const telemetryLimiter = new RateLimiter();
+export const TELEMETRY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+export const TELEMETRY_MAX_ROWS = 100_000;
 
 export interface DeviceTelemetryInput {
   accountId?: number | null;
@@ -75,6 +82,9 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
   const ip = String(input.ip || '').slice(0, 80);
   const now = Date.now();
 
+  if (!telemetryLimiter.allow(`telemetry:ip:${ip || 'unknown'}`, 60, 60_000, now)) return;
+  if (input.accountId && !telemetryLimiter.allow(`telemetry:account:${input.accountId}`, 120, 60_000, now)) return;
+
   const db = ensureTable();
   const recent = db
     .query<{ id: number }, [string, number, number, string, number]>(
@@ -92,6 +102,17 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
       dpr, max_touch, orientation, path, user_agent, ip, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(input.accountId ?? null, vw, vh, sw, sh, dpr, maxTouch, orientation, path, ua, ip, now);
+
+  /* Retention: drop rows past the window; hard row cap as backstop. */
+  db.query('DELETE FROM device_telemetry WHERE created_at < ?').run(now - TELEMETRY_RETENTION_MS);
+  const count = db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM device_telemetry').get()?.n ?? 0;
+  if (count > TELEMETRY_MAX_ROWS) {
+    db.query(
+      `DELETE FROM device_telemetry WHERE id IN (
+         SELECT id FROM device_telemetry ORDER BY created_at ASC LIMIT ?
+       )`,
+    ).run(count - TELEMETRY_MAX_ROWS);
+  }
 }
 
 export function listDeviceTelemetry(limit = 50): DeviceTelemetryRow[] {
