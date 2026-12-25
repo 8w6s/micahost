@@ -40,7 +40,7 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
   <header class="product-header"><div class="container product-header-inner">
     <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
-    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/">Hosting</a>{vpsEnabled && <a href="/vps/">Cloud VPS</a>}<a href="/game-server/">Game Server</a><a href="/code/" aria-current="page">Code / Bot</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} /><a class="product-home" href={Astro.locals.account?.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account?.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a></div></nav>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/">Hosting</a>{vpsEnabled && <a href="/vps/">Cloud VPS</a>}<a href="/game-server/">Game Server</a><a href="/code/" aria-current="page">Code / Bot</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} />{Astro.locals.account ? <a class="product-home" href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a> : <><a class="product-home" href="/login/">{m.common.signIn}</a><a class="product-home" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}</div></nav>
   </div></header>
   <main id="main">
     <section class="product-hero"><div class="container product-hero-grid">
@@ -205,7 +205,23 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
     .code-rule-card h3 { display: flex; align-items: center; gap: 8px; margin-top: 0; }
     .code-billing-note { color: var(--muted); font-size: 14px; margin-top: 20px; }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-    @media (max-width: 640px) { .code-egg-grid, .code-tier-grid, .code-rules-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 640px) {
+      .code-egg-grid, .code-tier-grid, .code-rules-grid { grid-template-columns: 1fr; }
+      /* Minor 8: bảng giới hạn cuộn ngang có gợi ý mép + cột đầu dính. */
+      .code-table-wrap {
+        mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+        padding-right: 36px;
+      }
+      .code-table { min-width: 520px; }
+      .code-table th, .code-table td { padding: 10px 12px; }
+      .code-table thead th:first-child,
+      .code-table tbody th {
+        position: sticky; left: 0; z-index: 1;
+        background: var(--surface); box-shadow: 8px 0 12px -8px rgba(0, 0, 0, .55);
+      }
+      .code-table thead th:first-child { background: var(--surface-raised); }
+    }
   </style>
 </body>
 </html>

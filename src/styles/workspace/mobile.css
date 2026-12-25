@@ -572,3 +572,48 @@
     flex-basis: 100%;
   }
 }
+
+/* UX audit 2026-12-26 (M3, minor 7): bảng thường (chưa có data-label để
+   thành thẻ) phải cuộn được trong khung của nó kèm gợi ý mép phải, thay
+   vì bị cắt cụt bởi overflow-x: clip của .ws-main. */
+@media (max-width: 800px) {
+  .ws-main > *,
+  .ws-card,
+  .ws-overview-grid > *,
+  .client-overview > * {
+    min-width: 0;
+  }
+  .ws-table-wrap {
+    max-width: 100%;
+  }
+  .ws-table-wrap:has(> .ws-table:not(:has(td[data-label]))):not(:has(.admin-ovh-table)) {
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    padding-right: 36px;
+  }
+  /* Dải tab cuộn ngang: mờ mép rõ hơn + chừa đệm để tab cuối không bị
+     hiểu là chữ cắt cụt. */
+  .client-filter-tabs,
+  .dash-feed-tabs,
+  .settings-tabs,
+  .gateway-anchor-nav,
+  [data-product-tabs] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    padding-right: 36px;
+    scroll-padding-right: 36px;
+  }
+  .dash-service-table .ws-item-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .dash-service-table .ws-btn-sm {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 14px;
+  }
+}

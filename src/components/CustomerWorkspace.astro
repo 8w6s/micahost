@@ -436,13 +436,13 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
             <tbody>
               {serviceDomains.map((item) => (
                 <tr>
-                  <td><code>{item.domain}</code>{item.verification_status === 'pending' && <div class="ws-cell-sub">{lang === 'en' ? 'Ownership not verified. Add TXT record' : 'Chưa xác minh sở hữu. Thêm bản ghi TXT'} <code>_micahost-verify.{item.domain}</code> = <code>{item.verification_token}</code></div>}</td>
-                  <td>
+                  <th scope="row"><code>{item.domain}</code>{item.verification_status === 'pending' && <div class="ws-cell-sub">{lang === 'en' ? 'Ownership not verified. Add TXT record' : 'Chưa xác minh sở hữu. Thêm bản ghi TXT'} <code>_micahost-verify.{item.domain}</code> = <code>{item.verification_token}</code></div>}</th>
+                  <td data-label={c.domains.colServicePort}>
                     <div class="ws-cell-main">{item.service_label}</div>
                     <div class="ws-cell-sub">Port <code>:{item.target_port}</code>{serviceDomainIp(item) ? ` · IP ${serviceDomainIp(item)}` : ''}</div>
                   </td>
-                  <td><span class:list={['ws-badge', domainSslClass[item.ssl_status]]}>{domainSslLabels[item.ssl_status]}</span></td>
-                  <td>
+                  <td data-label={c.domains.colSsl}><span class:list={['ws-badge', domainSslClass[item.ssl_status]]}>{domainSslLabels[item.ssl_status]}</span></td>
+                  <td data-label={c.domains.colActions}>
                     {item.verification_status === 'pending' && <form method="post" action="/customer/domains/"><input type="hidden" name="intent" value="verify-domain" /><input type="hidden" name="id" value={item.id} /><button type="submit" class="ws-btn is-sm">{lang === 'en' ? 'Verify DNS' : 'Xác minh DNS'}</button></form>}
                     <form method="post" action="/customer/domains/" data-confirm={c.domains.deleteConfirm} data-confirm-title={c.domains.deleteConfirmTitle} data-confirm-label={c.domains.deleteConfirmLabel}>
                       <input type="hidden" name="intent" value="delete-domain" />
@@ -569,16 +569,16 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <div><h2><Icon name="server" /> {c.overview.feedActiveServicesTitle} <span class="ws-count">{activeServicesList.length}</span></h2><p>{c.overview.feedActiveServicesSub}</p></div>
         <a href="/customer/services/">{c.common.viewAll} <Icon name="arrow-right" /></a>
       </div>
-      <div class="ws-table-wrap">
-        <table class="ws-table">
+      <div class="ws-table-wrap dash-service-table-wrap">
+        <table class="ws-table dash-service-table">
           <thead><tr><th>{c.services.colService}</th><th>{c.services.colRegion}</th><th>{c.services.colExpires}</th><th>{c.services.colStatus}</th></tr></thead>
           <tbody>
             {activeServicesList.slice(0, 5).map((item) => (
               <tr>
                 <th scope="row"><a class="ticket-subject" href={`/customer/services/${item.id}/`}>{item.display_name || item.product_name}<small class="admin-subline">{serviceTypeLabel(item)} · {item.cpu} / {item.ram}</small></a></th>
-                <td>{item.location}</td>
-                <td class="tabular">{money(item.expires_at)}</td>
-                <td>
+                <td data-label={c.services.colRegion}>{item.location}</td>
+                <td class="tabular" data-label={c.services.colExpires}>{money(item.expires_at)}</td>
+                <td data-label={c.services.colStatus}>
                   <div class="ws-item-actions">
                     <span class:list={['ws-status', serviceTone(item)]}>{serviceLabel(item)}</span>
                     <a class="ws-btn-sm primary" href={servicePanelHref(item)}>{c.common.openPanel}</a>
