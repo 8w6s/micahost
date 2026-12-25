@@ -2629,7 +2629,7 @@ export function attachDockerProvisionedContainer(
     const service = db.query<{ status: string; kind: string; panel_type: string; order_id: string; product_name: string; activated_at: number | null }, [string]>(
       'SELECT status, kind, panel_type, order_id, product_name, activated_at FROM services WHERE id = ?'
     ).get(serviceId);
-    if (!service || (service.kind !== 'vps' && service.panel_type !== 'web') || !['pending', 'provisioning', 'failed'].includes(service.status)) {
+    if (!service || (service.kind !== 'vps' && service.panel_type !== 'web' && service.panel_type !== 'game') || !['pending', 'provisioning', 'failed'].includes(service.status)) {
       throw new Error('service unavailable');
     }
     const now = Date.now();

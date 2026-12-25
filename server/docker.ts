@@ -20,6 +20,8 @@ export interface DockerContainerStatus {
   memoryLimitBytes: number;
   netRxBytes: number;
   netTxBytes: number;
+  hostPort?: number;
+  containerPort?: number;
 }
 
 async function dockerFetch(node: InfraNode, path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<Response> {
@@ -183,7 +185,21 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
     } catch {}
   }
 
+  let hostPort: number | undefined;
+  let containerPort: number | undefined;
+  const portMap = netSettings.Ports && typeof netSettings.Ports === 'object' ? netSettings.Ports : {};
+  for (const [key, bindings] of Object.entries(portMap as Record<string, Array<{ HostPort?: string }> | null>)) {
+    const mapped = bindings?.[0]?.HostPort;
+    if (mapped && /^\d+$/.test(String(mapped))) {
+      hostPort = Number(mapped);
+      containerPort = Number.parseInt(key, 10) || undefined;
+      break;
+    }
+  }
+
   return {
+    hostPort,
+    containerPort,
     id: String(info?.Id ?? containerId),
     name: String(info?.Name ?? '').replace(/^\/+/, ''),
     state: (stateObj.Status as DockerContainerStatus['state']) || 'unknown',
@@ -291,6 +307,7 @@ export interface DockerFileEntry {
   isDir: boolean;
   size: string;
   perms: string;
+  modified?: string;
 }
 
 export async function listDockerFiles(
@@ -303,7 +320,7 @@ export async function listDockerFiles(
   const { output } = await execDockerContainerCommand(
     node,
     containerId,
-    `if [ -d ${q} ]; then ls -la ${q}; else echo "__NOT_DIR__"; fi`,
+    `if [ -d ${q} ]; then ls -la --time-style=full-iso ${q} 2>/dev/null || ls -la ${q}; else echo "__NOT_DIR__"; fi`,
   );
   if (output.includes('__NOT_DIR__')) {
     throw new DockerEngineError('Thư mục không tồn tại.', 404);
@@ -312,9 +329,12 @@ export async function listDockerFiles(
   for (const rawLine of output.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('total ')) continue;
-    const match = line.match(/^([dlrwxstST-]{10,})\s+\d+\s+\S+\s+\S+\s+(\S+)\s+\S+\s+\S+\s+\S+\s+(.+)$/);
+    const match = line.match(/^([dlrwxstST-]{10,})\s+\d+\s+\S+\s+\S+\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+\S+\s+(.+)$/)
+      ?? line.match(/^([dlrwxstST-]{10,})\s+\d+\s+\S+\s+\S+\s+(\S+)\s+\S+\s+\S+\s+\S+\s+(.+)$/);
     if (!match) continue;
-    const [, perms, size, rawName] = match;
+    const perms = match[1]; const size = match[2];
+    const modified = match.length > 5 ? `${match[3]}T${match[4]}` : undefined;
+    const rawName = match[match.length - 1];
     const name = rawName.split(' -> ')[0].trim();
     if (name === '.' || name === '..') continue;
     entries.push({
@@ -322,6 +342,7 @@ export async function listDockerFiles(
       isDir: perms.startsWith('d'),
       size,
       perms,
+      modified,
     });
   }
   entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));

@@ -720,7 +720,7 @@ export const adminVi = {
     displayNamePlaceholder: 'Ví dụ: Nguyễn Minh Anh',
     loginEmailLabel: 'Email đăng nhập',
     newPasswordLabel: 'Mật khẩu mới (bỏ trống nếu không đổi)',
-    newPasswordPlaceholder: '5–20 ký tự; tự đăng xuất phiên cũ nếu đổi',
+    newPasswordPlaceholder: '5–128 ký tự; tự đăng xuất phiên cũ nếu đổi',
     editPasswordHint: 'Nếu đặt mật khẩu mới, toàn bộ phiên đang đăng nhập của khách hàng sẽ bị thu hồi để đảm bảo an toàn.',
     cancelBtn: 'Hủy',
     saveChangesBtn: 'Lưu thay đổi',

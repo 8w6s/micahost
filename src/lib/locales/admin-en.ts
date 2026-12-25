@@ -720,7 +720,7 @@ export const adminEn = {
     displayNamePlaceholder: 'e.g. Alex Nguyen',
     loginEmailLabel: 'Login Email',
     newPasswordLabel: 'New Password (leave blank to keep unchanged)',
-    newPasswordPlaceholder: '5–20 chars; revokes old sessions if changed',
+    newPasswordPlaceholder: '5–128 chars; revokes old sessions if changed',
     editPasswordHint: 'Setting a new password immediately revokes all active sessions for security.',
     cancelBtn: 'Cancel',
     saveChangesBtn: 'Save Changes',

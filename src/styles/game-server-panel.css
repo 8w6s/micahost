@@ -1696,3 +1696,26 @@
   .game-panel-power-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .game-panel-power-actions .game-power-button { min-width: 0; white-space: nowrap; }
 }
+
+.gp-log-ts { color: #5b6b7f; }
+.gp-log-ok { color: #34d399; font-weight: 600; }
+.gp-log-warn-text { color: #fbbf24; }
+.gp-log-metric { color: #38bdf8; }
+
+.gp-chart-axis { position: absolute; left: 0; right: 0; bottom: -16px; display: flex; justify-content: space-between; font-size: 9.5px; color: #5b6b7f; }
+.gp-chart-plot { margin-bottom: 18px; }
+
+.gp-crumb { background: none; border: 0; padding: 2px 4px; color: #8da9ef; font: inherit; cursor: pointer; border-radius: 4px; }
+.gp-crumb:hover:not(:disabled) { background: #1a2233; color: #c7d7f5; }
+.gp-crumb.is-current { color: #e6edf3; cursor: default; }
+.gp-crumb-sep { color: #4b5a6e; }
+@media (max-width: 720px) {
+  .game-file-row-actions { flex-wrap: nowrap !important; }
+  .game-file-row-actions .gp-file-icon-btn { min-height: 32px; padding: 5px; }
+}
+
+.gp-marquee { position: fixed; z-index: 90; border: 1px solid rgba(56,189,248,.8); background: rgba(56,189,248,.14); pointer-events: none; }
+.mp-file-list tbody tr:hover { background: #141a26; }
+.mp-file-list tbody tr.is-selected { background: rgba(56,189,248,.13); box-shadow: inset 2px 0 0 #38bdf8; }
+[data-files] { user-select: none; }
+[data-files] input, [data-files] textarea { user-select: text; }

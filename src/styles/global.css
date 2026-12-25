@@ -1085,3 +1085,7 @@ html, body { overflow-x: clip; }
 }
 
 astro-dev-toolbar { display: none !important; }
+.client-compare-details > summary, .admin-service-status-details > summary { cursor: pointer; color: #8da9ef; font-size: 13px; padding: 6px 0; list-style: none; }
+.client-compare-details > summary::-webkit-details-marker, .admin-service-status-details > summary::-webkit-details-marker { display: none; }
+.client-compare-details > summary::before, .admin-service-status-details > summary::before { content: '▸ '; }
+.client-compare-details[open] > summary::before, .admin-service-status-details[open] > summary::before { content: '▾ '; }

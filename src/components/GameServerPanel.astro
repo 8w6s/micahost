@@ -77,6 +77,7 @@ const bytesUsed = (bytes: number, max: number) => max > 0 ? `${formatBytes(bytes
 const serviceLabel = service?.status === 'active' ? g.svcActive : service?.status === 'pending' ? g.svcPending : service?.status === 'provisioning' ? g.svcProvisioning : service?.status === 'suspended' ? g.svcSuspended : service?.status === 'failed' ? g.svcFailed : service?.status === 'terminated' ? g.svcTerminated : g.svcNotReady;
 const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() ? g.rtExpired : service.status !== 'active' ? serviceLabel : !service.pterodactyl_identifier ? g.rtUnlinked : !hasConfig ? g.rtMissingKey : g.rtUnverified;
 
+const isDockerCore = !preview && Boolean(service?.docker_container_id) && !service?.pterodactyl_identifier;
 const groups = [
   { label: g.grpManage, items: [
     { id: 'overview', label: g.tabConsole, icon: 'console' as const },
@@ -91,6 +92,12 @@ const groups = [
     { id: 'activity', label: lang === 'en' ? 'Activity' : 'Hoạt động', icon: 'activity' as const },
   ] },
 ];
+if (isDockerCore) {
+  // Tabs backed by Pterodactyl-only features stay hidden on Docker core
+  // instead of opening into errors.
+  const dockerTabs = new Set(['overview', 'files', 'settings']);
+  groups[0].items = groups[0].items.filter((item) => dockerTabs.has(item.id));
+}
 const tabHref = (value: string) => `${preview ? '/panel/demo/' : `/panel/${serverId}/`}${value === 'overview' ? '' : `?tab=${value}`}`;
 const infraNetwork = getInfraNetworkConfig();
 const externalPanelUrl = !preview ? (service?.management_url || infraNetwork.serverPanelUrl || '') : '';
@@ -169,10 +176,10 @@ const expiresLabel = expiresTimestamp > 0
               {liveAppUrl && !connected && (
                 <a class="game-power-button start" href={liveAppUrl} target="_blank" rel="noreferrer noopener"><Icon name="globe" /> {lang === 'en' ? 'Open App' : 'Mở ứng dụng'}</a>
               )}
-              <button class="game-power-button start" type="button" data-power="start" disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> Start</button>
-              <button class="game-power-button" type="button" data-power="restart" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> Restart</button>
-              <button class="game-power-button stop" type="button" data-power="stop" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> Stop</button>
-              <button class="game-power-button stop gp-kill-btn" type="button" data-power="kill" title={lang === 'en' ? 'Force kill' : 'Ép dừng (Kill)'} aria-label="Kill" disabled={preview || !connected || !operable || (liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping')}>Kill</button>
+              <button class="game-power-button start" type="button" data-power="start" disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> {lang === 'en' ? 'Start' : 'Bật'}</button>
+              <button class="game-power-button" type="button" data-power="restart" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> {lang === 'en' ? 'Restart' : 'Khởi động lại'}</button>
+              <button class="game-power-button stop" type="button" data-power="stop" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> {lang === 'en' ? 'Stop' : 'Tắt'}</button>
+              <button class="game-power-button stop gp-kill-btn" type="button" data-power="kill" title={lang === 'en' ? 'Force kill' : 'Ép dừng (Kill)'} aria-label="Kill" disabled={preview || !connected || !operable || (liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping')}>{lang === 'en' ? 'Kill' : 'Ép dừng'}</button>
             </div>
           </div>
         </header>
@@ -217,10 +224,6 @@ const expiresLabel = expiresTimestamp > 0
                   <span>{g.infoAddress}</span>
                   {hasRevealableAddress && (
                     <div class="zy-ip-actions">
-                      <button type="button" class="zy-mini-btn" data-toggle-ip aria-label={lang === 'en' ? 'Show or hide address' : 'Hiện hoặc ẩn địa chỉ'} aria-pressed="false" title={lang === 'en' ? 'Show/Hide' : 'Hiện/Ẩn'}>
-                        <span data-eye-open><Icon name="eye" size={13} /></span>
-                        <span data-eye-closed hidden><Icon name="eye-off" size={13} /></span>
-                      </button>
                       <button type="button" class="zy-mini-btn" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy} title={g.copyBtn}>
                         <Icon name="copy" size={13} />
                         <span class="visually-hidden" data-copy-label>{g.copyBtn}</span>
@@ -228,7 +231,7 @@ const expiresLabel = expiresTimestamp > 0
                     </div>
                   )}
                 </div>
-                <strong class="zy-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress ? '••••••••••••••' : g.infoUnassigned}</strong>
+                <strong class="zy-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress ? effectiveAddress : g.infoUnassigned}</strong>
               </div>
             </article>
 
@@ -249,34 +252,10 @@ const expiresLabel = expiresTimestamp > 0
             </article>
 
             <article class="zy-stat-card">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="cpu" size={16} /></span>
-              <div class="zy-stat-body">
-                <span class="zy-stat-label">{g.metricCpu}</span>
-                <strong class="zy-stat-val" data-metric-slot="cpu">{connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : `— / ${service?.cpu || '1 vCPU'}`}</strong>
-              </div>
-            </article>
-
-            <article class="zy-stat-card">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="ram" size={16} /></span>
-              <div class="zy-stat-body">
-                <span class="zy-stat-label">{g.metricMemory}</span>
-                <strong class="zy-stat-val" data-metric-slot="memory">{connected ? bytesUsed(memory, memoryMax) : `— / ${service?.ram || '2 GB'}`}</strong>
-              </div>
-            </article>
-
-            <article class="zy-stat-card">
               <span class="zy-stat-icon" aria-hidden="true"><Icon name="disk" size={16} /></span>
               <div class="zy-stat-body">
                 <span class="zy-stat-label">{g.metricDisk}</span>
                 <strong class="zy-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `0 Bytes / ${service?.disk || '20 GB'}`}</strong>
-              </div>
-            </article>
-
-            <article class="zy-stat-card">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="network" size={16} /></span>
-              <div class="zy-stat-body">
-                <span class="zy-stat-label">{lang === 'en' ? 'Network' : 'Mạng'}</span>
-                <strong class="zy-stat-val" data-metric-slot="network">{connected ? `${formatBytes(usage.network_rx_bytes)} / ${formatBytes(usage.network_tx_bytes)}` : '—'}</strong>
               </div>
             </article>
           </aside>
@@ -298,6 +277,7 @@ const expiresLabel = expiresTimestamp > 0
                 <path class="gp-chart-area-path" data-chart-area="cpu" d={preview ? 'M0,48 L0,36 L24,33 L48,38 L72,26 L96,29 L120,21 L144,24 L168,18 L192,27 L216,22 L240,29 L240,48 Z' : ''} />
                 <path class="gp-chart-line-path" data-chart-line="cpu" d={preview ? 'M0,36 L24,33 L48,38 L72,26 L96,29 L120,21 L144,24 L168,18 L192,27 L216,22 L240,29' : ''} />
               </svg>
+              <span class="gp-chart-axis"><span>-5m</span><span>-4m</span><span>-3m</span><span>-2m</span><span>-1m</span><span>{lang === 'en' ? 'now' : 'nay'}</span></span>
             </div>
           </article>
 
@@ -316,6 +296,7 @@ const expiresLabel = expiresTimestamp > 0
                 <path class="gp-chart-area-path" data-chart-area="ram" d={preview ? 'M0,48 L0,20 L24,19 L48,20 L72,18 L96,17 L120,18 L144,16 L168,17 L192,16 L216,17 L240,16 L240,48 Z' : ''} />
                 <path class="gp-chart-line-path" data-chart-line="ram" d={preview ? 'M0,20 L24,19 L48,20 L72,18 L96,17 L120,18 L144,16 L168,17 L192,16 L216,17 L240,16' : ''} />
               </svg>
+              <span class="gp-chart-axis"><span>-5m</span><span>-4m</span><span>-3m</span><span>-2m</span><span>-1m</span><span>{lang === 'en' ? 'now' : 'nay'}</span></span>
             </div>
           </article>
 
@@ -339,6 +320,7 @@ const expiresLabel = expiresTimestamp > 0
                 <path class="gp-chart-line-path" data-chart-line="net" d={preview ? 'M0,39 L24,35 L48,37 L72,29 L96,34 L120,25 L144,32 L168,28 L192,35 L216,30 L240,33' : ''} />
                 <path class="gp-chart-line-tx" data-chart-line="net-tx" d={preview ? 'M0,44 L24,42 L48,43 L72,38 L96,40 L120,37 L144,39 L168,38 L192,41 L216,39 L240,40' : ''} />
               </svg>
+              <span class="gp-chart-axis"><span>-5m</span><span>-4m</span><span>-3m</span><span>-2m</span><span>-1m</span><span>{lang === 'en' ? 'now' : 'nay'}</span></span>
             </div>
           </article>
         </section>
@@ -944,9 +926,63 @@ const expiresLabel = expiresTimestamp > 0
         void connectConsole();
       }, delay);
     };
+    // Lines carrying their own ANSI colors (Minecraft plugins etc.) are
+    // rendered faithfully and never recolored by the panel.
+    const ANSI_COLORS = ['#3f3f46','#f87171','#4ade80','#facc15','#60a5fa','#e879f9','#22d3ee','#e5e7eb'];
+    const renderAnsi = (row: HTMLElement, line: string) => {
+      const parts = line.split(/(\u001b\[[0-9;]*m)/g);
+      let color = ''; let bg = ''; let bold = false; let italic = false; let underline = false;
+      for (const part of parts) {
+        const m = part.match(/^\u001b\[([0-9;]*)m$/);
+        if (m) {
+          const codes = (m[1] === '' ? [0] : m[1].split(';').map(Number));
+          for (let i = 0; i < codes.length; i++) {
+            const c = codes[i];
+            if (c === 0) { color = ''; bg = ''; bold = italic = underline = false; }
+            else if (c === 1) bold = true;
+            else if (c === 3) italic = true;
+            else if (c === 4) underline = true;
+            else if (c === 22) bold = false;
+            else if (c === 23) italic = false;
+            else if (c === 24) underline = false;
+            else if (c >= 30 && c <= 37) color = ANSI_COLORS[c - 30];
+            else if (c === 39) color = '';
+            else if (c >= 40 && c <= 47) bg = ANSI_COLORS[c - 40];
+            else if (c === 49) bg = '';
+            else if (c >= 90 && c <= 97) color = ANSI_COLORS[c - 90];
+            else if (c >= 100 && c <= 107) bg = ANSI_COLORS[c - 100];
+            else if ((c === 38 || c === 48) && codes[i + 1] === 2) {
+              const rgb = `rgb(${codes[i + 2] || 0},${codes[i + 3] || 0},${codes[i + 4] || 0})`;
+              if (c === 38) color = rgb; else bg = rgb;
+              i += 4;
+            } else if ((c === 38 || c === 48) && codes[i + 1] === 5) {
+              const n = codes[i + 2] || 0;
+              const rgb = n < 16 ? ANSI_COLORS[n % 8]
+                : n >= 232 ? `rgb(${8 + (n - 232) * 10},${8 + (n - 232) * 10},${8 + (n - 232) * 10})`
+                : (() => { const v = n - 16; const r = Math.floor(v / 36), g = Math.floor((v % 36) / 6), b = v % 6;
+                    const f = (x: number) => x === 0 ? 0 : 55 + x * 40; return `rgb(${f(r)},${f(g)},${f(b)})`; })();
+              if (c === 38) color = rgb; else bg = rgb;
+              i += 2;
+            }
+          }
+          continue;
+        }
+        if (!part) continue;
+        const span = document.createElement('span');
+        if (color) span.style.color = color;
+        if (bg) span.style.backgroundColor = bg;
+        if (bold) span.style.fontWeight = '700';
+        if (italic) span.style.fontStyle = 'italic';
+        if (underline) span.style.textDecoration = 'underline';
+        span.textContent = part;
+        row.append(span);
+      }
+      return row;
+    };
     const createConsoleRow = (line: string) => {
       const row = document.createElement('div');
       row.className = 'gp-log-line';
+      if (/\u001b\[[0-9;]*m/.test(line)) return renderAnsi(row, line);
 
       const sysMatch = line.match(/^(\[(?:MicaPanel|Micahost)\])\s*(.*)$/i);
       if (sysMatch) {
@@ -1000,7 +1036,45 @@ const expiresLabel = expiresTimestamp > 0
         return row;
       }
 
-      row.textContent = line;
+      // Generic game-server log line: optional ISO/[time] prefix, [tag],
+      // then body with keyword highlighting (Done, errors, joins...).
+      const clean = line;
+      const prefix = clean.match(/^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\[\d{2}:\d{2}:\d{2}\])\s+(.*)$/);
+      const rest = prefix ? prefix[2] : clean;
+      if (prefix) {
+        const ts = document.createElement('span');
+        ts.className = 'gp-log-ts';
+        ts.textContent = prefix[1].replace('T', ' ').replace(/\.\d+Z?$/, '');
+        row.append(ts, document.createTextNode(' '));
+      }
+      const tagMatch = rest.match(/^(\[[^\]]{1,48}\]):?\s*(.*)$/);
+      const body = tagMatch ? tagMatch[2] : rest;
+      if (tagMatch) {
+        const tagText = tagMatch[1];
+        const tone = /error|fatal|severe/i.test(tagText) ? 'is-error'
+          : /warn/i.test(tagText) ? 'is-warn'
+          : /debug|trace/i.test(tagText) ? 'is-debug' : 'is-info';
+        const tag = document.createElement('span');
+        tag.className = `gp-log-tag ${tone}`;
+        tag.textContent = tagText;
+        row.append(tag, document.createTextNode(' '));
+      }
+      const bodyTone = /\b(error|exception|failed|fatal|crash(?:ed)?)\b/i.test(body) ? 'is-error'
+        : /\b(warn(?:ing)?|deprecated)\b/i.test(body) ? 'is-warn' : '';
+      if (bodyTone) row.classList.add(bodyTone);
+      const keywords = /(Done!|Listening on [^\s]+|joined the game|left the game|logged in|Starting minecraft server[^\n]*|Stopping the server|Saved the game|tps=[\d.]+)/g;
+      let last = 0;
+      for (const m of body.matchAll(keywords)) {
+        if (m.index > last) row.append(document.createTextNode(body.slice(last, m.index)));
+        const span = document.createElement('span');
+        span.className = /tps=/.test(m[0]) ? 'gp-log-metric'
+          : /left the game|Stopping/.test(m[0]) ? 'gp-log-warn-text' : 'gp-log-ok';
+        span.textContent = m[0];
+        row.append(span);
+        last = m.index + m[0].length;
+      }
+      if (last < body.length) row.append(document.createTextNode(body.slice(last)));
+      if (!row.childNodes.length) row.textContent = clean;
       return row;
     };
     const appendConsole = (line: string) => {
@@ -1359,7 +1433,25 @@ const expiresLabel = expiresTimestamp > 0
     };
     const renderDemoFiles = () => {
       if (!fileRows) return;
-      if (filePath) filePath.textContent = directory;
+      if (filePath) {
+        filePath.replaceChildren();
+        const parts = directory.split('/').filter(Boolean);
+        const crumb = (label: string, target: string, last: boolean) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = last ? 'gp-crumb is-current' : 'gp-crumb';
+          btn.textContent = label;
+          btn.disabled = last;
+          btn.addEventListener('click', () => { directory = target; void loadFiles(); });
+          return btn;
+        };
+        filePath.append(crumb('/', '/', parts.length === 0));
+        parts.forEach((part, i) => {
+          const sep = document.createElement('span');
+          sep.className = 'gp-crumb-sep'; sep.textContent = '/';
+          filePath.append(sep, crumb(part, `/${parts.slice(0, i + 1).join('/')}`, i === parts.length - 1));
+        });
+      }
       const parent = root.querySelector<HTMLButtonElement>('[data-file-up]');
       if (parent) parent.disabled = directory === '/';
       const query = fileQuery.trim().toLowerCase();
@@ -1444,11 +1536,70 @@ const expiresLabel = expiresTimestamp > 0
       fileNameInput.focus();
       fileNameInput.select();
     };
+    // Rubber-band (marquee) selection like Windows Explorer: hold mouse on
+    // empty space in the file list and drag a translucent box over rows.
+    const filesShell = root.querySelector<HTMLElement>('[data-files]');
+    if (filesShell && fileRows) {
+      filesShell.addEventListener('mousedown', (event) => {
+        if (event.button !== 0) return;
+        const target = event.target as HTMLElement;
+        if (target.closest('button, input, a, tr, .mp-files-head, form')) return;
+        const startX = event.clientX; const startY = event.clientY;
+        const additive = event.ctrlKey || event.metaKey;
+        const box = document.createElement('div');
+        box.className = 'gp-marquee';
+        box.hidden = true;
+        document.body.append(box);
+        const rows = Array.from(fileRows.querySelectorAll<HTMLTableRowElement>('tr[data-file-name]'));
+        const wasSelected = new Set(rows.filter((r) => r.classList.contains('is-selected')));
+        let moved = false;
+        const onMove = (ev: MouseEvent) => {
+          const x1 = Math.min(startX, ev.clientX); const x2 = Math.max(startX, ev.clientX);
+          const y1 = Math.min(startY, ev.clientY); const y2 = Math.max(startY, ev.clientY);
+          if (!moved && x2 - x1 < 4 && y2 - y1 < 4) return;
+          moved = true;
+          box.hidden = false;
+          box.style.left = `${x1}px`; box.style.top = `${y1}px`;
+          box.style.width = `${x2 - x1}px`; box.style.height = `${y2 - y1}px`;
+          for (const rowEl of rows) {
+            const r = rowEl.getBoundingClientRect();
+            const hit = r.left < x2 && r.right > x1 && r.top < y2 && r.bottom > y1;
+            rowEl.classList.toggle('is-selected', hit || (additive && wasSelected.has(rowEl)));
+          }
+        };
+        const onUp = () => {
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+          box.remove();
+          if (!moved && !additive) rows.forEach((r) => r.classList.remove('is-selected'));
+        };
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+    }
     const loadFiles = async () => {
       if (!fileRows) return;
       if (preview) { renderDemoFiles(); return; }
       if (!connected) return;
-      if (filePath) filePath.textContent = directory;
+      if (filePath) {
+        filePath.replaceChildren();
+        const parts = directory.split('/').filter(Boolean);
+        const crumb = (label: string, target: string, last: boolean) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = last ? 'gp-crumb is-current' : 'gp-crumb';
+          btn.textContent = label;
+          btn.disabled = last;
+          btn.addEventListener('click', () => { directory = target; void loadFiles(); });
+          return btn;
+        };
+        filePath.append(crumb('/', '/', parts.length === 0));
+        parts.forEach((part, i) => {
+          const sep = document.createElement('span');
+          sep.className = 'gp-crumb-sep'; sep.textContent = '/';
+          filePath.append(sep, crumb(part, `/${parts.slice(0, i + 1).join('/')}`, i === parts.length - 1));
+        });
+      }
       const parent = root.querySelector<HTMLButtonElement>('[data-file-up]');
       if (parent) parent.disabled = directory === '/';
       fileRows.setAttribute('aria-busy', 'true');

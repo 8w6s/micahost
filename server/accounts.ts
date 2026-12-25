@@ -18,6 +18,34 @@ export interface Account {
 
 const sessionSeconds = 7 * 24 * 60 * 60;
 const hashOptions = { algorithm: 'argon2id', memoryCost: 65536, timeCost: 2 } as const;
+
+// Argon2id at memoryCost 65536 allocates ~64MB per hash/verify, and its cost
+// does not depend on password length. Cap how many run at once so a burst of
+// auth requests cannot exhaust RAM; extra callers queue instead of allocating.
+const maxConcurrentHashes = 4;
+let activeHashes = 0;
+const hashWaiters: Array<() => void> = [];
+
+async function withHashSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (activeHashes >= maxConcurrentHashes) {
+    await new Promise<void>((resolveWait) => hashWaiters.push(resolveWait));
+  }
+  activeHashes += 1;
+  try {
+    return await run();
+  } finally {
+    activeHashes -= 1;
+    hashWaiters.shift()?.();
+  }
+}
+
+function hashPassword(password: string) {
+  return withHashSlot(() => Bun.password.hash(password, hashOptions));
+}
+
+function verifyPassword(password: string, hash: string) {
+  return withHashSlot(() => Bun.password.verify(password, hash));
+}
 let db: Database | undefined;
 let dummyHash: Promise<string> | undefined;
 
@@ -731,7 +759,7 @@ export function validEmail(email: string) {
 }
 
 export function validNewPassword(password: string) {
-  return password.length >= 5 && password.length <= 32;
+  return password.length >= 5 && password.length <= 128;
 }
 
 export function createPasswordReset(email: string) {
@@ -761,7 +789,7 @@ export async function resetPassword(token: string, password: string) {
     'SELECT account_id FROM password_reset_tokens WHERE token_hash = ? AND expires_at > ?'
   ).get(hash, Date.now());
   if (!candidate) return false;
-  const passwordHash = await Bun.password.hash(password, hashOptions);
+  const passwordHash = await hashPassword(password);
   const now = Date.now();
   const run = db.transaction(() => {
     const current = db.query<{ account_id: number }, [string, number]>(
@@ -797,7 +825,7 @@ export async function createAccount(email: string, password: string, role: Role,
     const taken = db.query<{ id: number }, [string]>('SELECT id FROM accounts WHERE LOWER(username) = ?').get(cleanUsername);
     if (taken) return null;
   }
-  const hash = await Bun.password.hash(password, hashOptions);
+  const hash = await hashPassword(password);
   return db.query<Account, [string, string, string, Role, string, number]>(`
     INSERT INTO accounts (email, username, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(email) DO NOTHING
@@ -813,8 +841,8 @@ export async function authenticate(identifier: string, password: string): Promis
       COALESCE(created_at, 0) AS created_at, banned_at, password_hash
     FROM accounts WHERE ${byEmail ? 'email = ?' : "LOWER(username) = ? AND username <> ''"}
   `).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
-  const hash = row?.password_hash ?? await (dummyHash ??= Bun.password.hash(randomBytes(32).toString('hex'), hashOptions));
-  if (!await Bun.password.verify(password, hash) || !row || (row.banned_at !== null && row.banned_at > 0)) return null;
+  const hash = row?.password_hash ?? await (dummyHash ??= hashPassword(randomBytes(32).toString('hex')));
+  if (!await verifyPassword(password, hash) || !row || (row.banned_at !== null && row.banned_at > 0)) return null;
   return {
     id: row.id,
     email: row.email,
@@ -832,8 +860,8 @@ export async function changePassword(accountId: number, sessionToken: string | u
   const account = database().query<{ password_hash: string }, [number]>(
     'SELECT password_hash FROM accounts WHERE id = ?'
   ).get(accountId);
-  if (!account || !await Bun.password.verify(currentPassword, account.password_hash)) throw new Error('invalid password');
-  const hash = await Bun.password.hash(nextPassword, hashOptions);
+  if (!account || !await verifyPassword(currentPassword, account.password_hash)) throw new Error('invalid password');
+  const hash = await hashPassword(nextPassword);
   const db = database();
   const run = db.transaction(() => {
     db.query('UPDATE accounts SET password_hash = ? WHERE id = ?').run(hash, accountId);
@@ -1062,9 +1090,9 @@ export async function adminUpdateCustomerAccount(
 
   const nextPassword = input.newPassword ?? '';
   if (nextPassword && !validNewPassword(nextPassword)) {
-    throw new Error('Mật khẩu mới phải dài từ 5 đến 32 ký tự.');
+    throw new Error('Mật khẩu mới phải dài từ 5 đến 128 ký tự.');
   }
-  const nextHash = nextPassword ? await Bun.password.hash(nextPassword, hashOptions) : null;
+  const nextHash = nextPassword ? await hashPassword(nextPassword) : null;
 
   const db = database();
   const run = db.transaction(() => {

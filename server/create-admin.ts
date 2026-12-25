@@ -3,7 +3,7 @@ import { createAccount, normalizeEmail, validEmail, validNewPassword } from './a
 const email = normalizeEmail(process.argv[2] ?? '');
 const password = process.env.MICAHOST_ADMIN_PASSWORD ?? '';
 if (!validEmail(email) || !validNewPassword(password)) {
-  console.error('Cần email hợp lệ và MICAHOST_ADMIN_PASSWORD dài 5–20 ký tự.');
+  console.error('Cần email hợp lệ và MICAHOST_ADMIN_PASSWORD dài 5–128 ký tự.');
   process.exit(1);
 }
 

@@ -117,7 +117,10 @@ const allAccessibleServices = preview
         .filter((item) => item.is_demo !== 1 && !item.product_name.startsWith('DEMO '))
     : [];
 
-const isGame = ((service.panel_type === 'game' || service.panel_type === 'web') || Boolean(service.pterodactyl_identifier)) && !(service.docker_container_id && service.infra_node_id);
+// Game services always use the Micahost game panel, whether the core
+// underneath is Pterodactyl or a Docker container.
+const isGame = service.panel_type === 'game' || Boolean(service.pterodactyl_identifier)
+  || (service.panel_type === 'web' && !(service.docker_container_id && service.infra_node_id));
 const requestedTab = Astro.url.searchParams.get('tab') ?? 'overview';
 const tfParam = Astro.url.searchParams.get('timeframe');
 const timeframe: ProxmoxRrdTimeframe = tfParam === 'day' || tfParam === 'week' ? tfParam : 'hour';
@@ -341,6 +344,44 @@ if (isGame) {
         },
       },
     };
+  } else if (service.docker_container_id && service.infra_node_id) {
+    try {
+      const node = getInfraNode(service.infra_node_id);
+      if (node) {
+        const status = await inspectDockerContainer(node, service.docker_container_id);
+        const host = service.ip_address || node.nat_public_host || status.ipAddress;
+        gameServerInfo = {
+          attributes: {
+            identifier: service.docker_container_id.slice(0, 8),
+            name: service.display_name || service.product_name,
+            node: node.name,
+            limits: { cpu: 100, memory: Math.round(status.memoryLimitBytes / 1048576), disk: 0, databases: 0, allocations: 1, backups: 0 },
+            relationships: {
+              allocations: {
+                data: status.hostPort ? [{ attributes: { ip: host, ip_alias: '', port: status.hostPort, is_default: true } }] : [],
+              },
+            },
+          },
+        };
+        gameResources = {
+          attributes: {
+            current_state: status.state === 'running' ? 'running' : 'offline',
+            resources: {
+              cpu_absolute: status.cpuPercent,
+              memory_bytes: status.memoryUsedBytes,
+              memory_limit_bytes: status.memoryLimitBytes,
+              disk_bytes: 0,
+              network_rx_bytes: status.netRxBytes,
+              network_tx_bytes: status.netTxBytes,
+              uptime: status.startedAt ? Math.max(0, Date.now() - Date.parse(status.startedAt)) : 0,
+            },
+          },
+        };
+        gameConnected = true;
+      }
+    } catch {
+      gameConnectionError = pId.errPterodactyl;
+    }
   } else if (service.pterodactyl_identifier && hasPterodactylConfig) {
     try {
       const [info, res] = await Promise.all([
@@ -440,7 +481,7 @@ const pageTitle = service.display_name || service.product_name;
         preview={preview}
         active={gameActive}
         connected={preview || gameConnected}
-        hasConfig={preview || hasPterodactylConfig}
+        hasConfig={preview || hasPterodactylConfig || Boolean(service.docker_container_id && service.infra_node_id)}
         resources={gameResources}
         serverInfo={gameServerInfo}
         connectionError={gameConnectionError}

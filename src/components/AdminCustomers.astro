@@ -289,7 +289,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
       </label>
       <label>
         <span>{m.newPasswordLabel}</span>
-        <input type="password" name="new_password" id="admin-account-edit-password" minlength="5" maxlength="20" autocomplete="new-password" placeholder={m.newPasswordPlaceholder} />
+        <input type="password" name="new_password" id="admin-account-edit-password" minlength="5" maxlength="128" autocomplete="new-password" placeholder={m.newPasswordPlaceholder} />
       </label>
       <small class="admin-edit-hint">{m.editPasswordHint}</small>
       <div class="admin-wallet-modal-actions">

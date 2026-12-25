@@ -218,6 +218,126 @@ async function serverWriteLock(id: string, m: ApiMessages) {
   return null;
 }
 
+
+/*
+ * Game panel adapter for Docker-core game servers.
+ * The Micahost game panel speaks one action vocabulary (the Pterodactyl
+ * client shape); when the core underneath is a Docker container instead of
+ * Pterodactyl, translate those actions onto the Docker engine here so the
+ * panel UI stays identical regardless of core.
+ */
+const gameRoot = '/app';
+const toContainerPath = (raw: string) => {
+  const clean = `/${String(raw || '/').replace(/\\/g, '/').split('/').filter((part) => part && part !== '.' && part !== '..').join('/')}`;
+  return clean === '/' ? gameRoot : `${gameRoot}${clean}`;
+};
+
+async function handleGameDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
+  const node = getInfraNode(service.infra_node_id!);
+  if (!node) return json({ error: m.dockerNodeMissing }, 404);
+  const containerId = service.docker_container_id!;
+  if (action === 'status') return json({ installing: false, failed: false, ready: true });
+  if (action === 'resources') {
+    const status = await inspectDockerContainer(node, containerId);
+    return json({
+      attributes: {
+        current_state: status.state === 'running' ? 'running' : 'offline',
+        resources: {
+          cpu_absolute: status.cpuPercent,
+          memory_bytes: status.memoryUsedBytes,
+          memory_limit_bytes: status.memoryLimitBytes,
+          disk_bytes: 0,
+          network_rx_bytes: status.netRxBytes,
+          network_tx_bytes: status.netTxBytes,
+          uptime: status.startedAt ? Math.max(0, Date.now() - Date.parse(status.startedAt)) : 0,
+        },
+      },
+    });
+  }
+  if (action === 'console') return json({ mode: 'agent' });
+  if (action === 'logs') {
+    const logs = await getDockerContainerLogs(node, containerId, 300);
+    return json({ lines: logs.split(/\r?\n/).filter(Boolean) });
+  }
+  if (action === 'files') {
+    const directory = url.searchParams.get('directory') ?? '/';
+    const { entries } = await listDockerFiles(node, containerId, toContainerPath(directory));
+    return json({
+      data: entries.map((entry) => ({
+        attributes: {
+          name: entry.name,
+          is_file: !entry.isDir,
+          size: Number.parseInt(entry.size, 10) || 0,
+          mode: entry.perms,
+          mimetype: entry.isDir ? 'inode/directory' : 'application/octet-stream',
+          modified_at: entry.modified ?? null,
+        },
+      })),
+    });
+  }
+  if (action === 'file') {
+    const file = url.searchParams.get('file') ?? '';
+    const { content } = await readDockerFile(node, containerId, toContainerPath(file));
+    return json({ contents: content });
+  }
+  return json({ error: m.dockerUnsupported }, 409);
+}
+
+async function handleGameDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
+  const node = getInfraNode(service.infra_node_id!);
+  if (!node) return json({ error: m.dockerNodeMissing }, 404);
+  const containerId = service.docker_container_id!;
+  const body = await payload(request);
+  if (action === 'power') {
+    const signal = body?.signal;
+    if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return json({ error: m.powerInvalid }, 400);
+    await runDockerContainerPower(node, containerId, signal);
+    return json({ accepted: true });
+  }
+  if (action === 'command') {
+    const command = typeof body?.command === 'string' ? body.command.trim() : '';
+    if (!command || command.length > 500) return json({ error: m.cmdLength }, 400);
+    const { output } = await execDockerContainerCommand(node, containerId, command);
+    return json({ accepted: true, output });
+  }
+  if (action === 'file') {
+    const file = typeof body?.file === 'string' ? body.file : '';
+    const contents = typeof body?.contents === 'string' ? body.contents : null;
+    if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return json({ error: m.fileLimit }, 413);
+    await writeDockerFile(node, containerId, toContainerPath(file), contents);
+    return json({ saved: true });
+  }
+  if (action === 'file-folder') {
+    const directory = typeof body?.directory === 'string' ? body.directory : '';
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    if (!directory || !name) return json({ error: m.folderParams }, 400);
+    await mkdirDockerPath(node, containerId, toContainerPath(`${directory}/${name}`));
+    return json({ created: true });
+  }
+  if (action === 'file-rename') {
+    const directory = typeof body?.directory === 'string' ? body.directory : '';
+    const from = typeof body?.from === 'string' ? body.from.trim() : '';
+    const to = typeof body?.to === 'string' ? body.to.trim() : '';
+    if (!directory || !from || !to) return json({ error: m.renameParams }, 400);
+    const src = toContainerPath(`${directory}/${from}`);
+    const dst = toContainerPath(`${directory}/${to}`);
+    await execDockerContainerCommand(node, containerId, `mv '${src.replace(/'/g, `'\\''`)}' '${dst.replace(/'/g, `'\\''`)}'`);
+    return json({ renamed: true });
+  }
+  if (action === 'file-delete') {
+    const directory = typeof body?.directory === 'string' ? body.directory : '';
+    const files = Array.isArray(body?.files) ? body.files : [];
+    if (!directory || !files.length || files.length > 100 || files.some((file) => typeof file !== 'string')) {
+      return json({ error: m.deleteSelect }, 400);
+    }
+    for (const file of files as string[]) {
+      await deleteDockerPath(node, containerId, toContainerPath(`${directory}/${file}`));
+    }
+    return json({ deleted: true });
+  }
+  return json({ error: m.dockerUnsupported }, 409);
+}
+
 async function handleGameGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
   const id = service.pterodactyl_identifier;
   if (!id) return json({ error: m.pteroUnlinked }, 409);
@@ -727,6 +847,7 @@ export const GET: APIRoute = async (context) => {
   const { service } = result;
   const action = context.params.action;
   try {
+    if (service.panel_type === 'game' && service.docker_container_id && service.infra_node_id) return await handleGameDockerGet(service, action, url, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerGet(service, action, url, m);
     if (service.pterodactyl_identifier || service.panel_type === 'game') return await handleGameGet(service, action, url, m);
     if (service.panel_type === 'vps') return await handleVpsGet(service, action, url, m);
@@ -748,12 +869,24 @@ export const POST: APIRoute = async (context) => {
     /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(origin) &&
     (url.hostname === origin.slice(8) || ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname));
   const sameSiteNull = origin === 'null' && (localDevOrigin || secFetchSite === 'same-origin');
-  if (!origin || (origin !== url.origin && origin !== process.env.MICAHOST_ORIGIN && !isTryCloudflareDev && !sameSiteNull)) return json({ error: m.invalidOrigin }, 403);
+  const loopbackHosts = ['localhost', '127.0.0.1', '[::1]', '::1'];
+  let sameLoopbackOrigin = false;
+  if (!process.env.MICAHOST_ORIGIN && origin) {
+    try {
+      const req = new URL(origin);
+      sameLoopbackOrigin = loopbackHosts.includes(req.hostname)
+        && loopbackHosts.includes(url.hostname)
+        && req.port === url.port
+        && req.protocol === url.protocol;
+    } catch {}
+  }
+  if (!origin || (origin !== url.origin && origin !== process.env.MICAHOST_ORIGIN && !sameLoopbackOrigin && !isTryCloudflareDev && !sameSiteNull)) return json({ error: m.invalidOrigin }, 403);
   const result = await serviceForRequest(context, m);
   if (result.response) return result.response;
   const { service } = result;
   const action = context.params.action;
   try {
+    if (service.panel_type === 'game' && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
     if (service.pterodactyl_identifier || service.panel_type === 'game') return await handleGamePost(service, action, context.request, m);
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m);

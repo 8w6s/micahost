@@ -384,11 +384,11 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             {actionError && shopError !== 'ssh-key' && shopError !== 'profile' && <p class="client-alert error" role="alert">{wt.account.passwordError}</p>}
             <form action={`${base}account/`} method="post">
               <label for="current-password">{wt.account.currentPasswordLabel}</label>
-              <PasswordInput id="current-password" name="current_password" autocomplete="current-password" maxLength={20} required />
+              <PasswordInput id="current-password" name="current_password" autocomplete="current-password" maxLength={128} required />
               <label for="new-password">{wt.account.newPasswordLabel}</label>
-              <PasswordInput id="new-password" name="new_password" autocomplete="new-password" minLength={5} maxLength={20} required />
+              <PasswordInput id="new-password" name="new_password" autocomplete="new-password" minLength={5} maxLength={128} required />
               <label for="confirm-password">{wt.account.confirmPasswordLabel}</label>
-              <PasswordInput id="confirm-password" name="confirm_password" autocomplete="new-password" minLength={5} maxLength={20} required />
+              <PasswordInput id="confirm-password" name="confirm_password" autocomplete="new-password" minLength={5} maxLength={128} required />
               <div class="client-form-foot"><small>{wt.account.logoutOthersHint}</small><button class="ws-primary" type="submit">{wt.account.updatePasswordBtn}</button></div>
             </form>
           </section>

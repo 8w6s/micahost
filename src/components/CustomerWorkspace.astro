@@ -913,6 +913,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         </div>
         <span class="ws-count" data-client-compare-count>{catalog.length}{' '}{c.order.planCountUnit}</span>
       </div>
+      <details class="client-compare-details">
+        <summary>{lang === 'en' ? 'Show comparison table' : 'Mở bảng so sánh'}</summary>
       <div class="client-compare-tools">
         <div class="client-filter-tabs" role="group" aria-label={c.order.filterKindAria}>
           <button type="button" class="active" data-compare-kind="all" aria-pressed="true">{c.common.all} ({catalog.length})</button>
@@ -984,6 +986,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         </table>
       </div>
       <p class="client-alert" data-client-compare-empty hidden>{c.order.compareEmpty}</p>
+      </details>
     </section>
   )}
   <section class="ws-card zy-sla-card" aria-label={c.order.slaAria}>

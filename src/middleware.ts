@@ -76,7 +76,21 @@ export const onRequest = defineMiddleware(async (context, next) => {
     );
     const secFetchSite = context.request.headers.get('sec-fetch-site');
     const sameSiteNullOrigin = requestOrigin === 'null' && secFetchSite === 'same-origin';
-    if (requestOrigin !== origin && !sameLocalOrigin && !isTryCloudflareDev && !sameSiteNullOrigin && !(localDevOrigin && requestOrigin === 'null')) {
+    // Production server reports its own origin as localhost even when reached
+    // via 127.0.0.1/[::1]; treat loopback spellings on the same port as one
+    // origin when no public origin is configured.
+    const loopbackHosts = ['localhost', '127.0.0.1', '[::1]', '::1'];
+    let sameLoopbackOrigin = false;
+    if (!process.env.MICAHOST_ORIGIN && requestOrigin) {
+      try {
+        const req = new URL(requestOrigin);
+        sameLoopbackOrigin = loopbackHosts.includes(req.hostname)
+          && loopbackHosts.includes(context.url.hostname)
+          && req.port === context.url.port
+          && req.protocol === context.url.protocol;
+      } catch {}
+    }
+    if (requestOrigin !== origin && !sameLocalOrigin && !sameLoopbackOrigin && !isTryCloudflareDev && !sameSiteNullOrigin && !(localDevOrigin && requestOrigin === 'null')) {
       return new Response('Forbidden', { status: 403 });
     }
   }
