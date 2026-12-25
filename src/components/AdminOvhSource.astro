@@ -45,7 +45,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
               <td>{plan.cpu}</td>
               <td>{plan.ramGb}–{plan.ramMaxGb} GB</td>
               <td>{plan.storage}</td>
-              <td>{plan.apacTrafficTb ? fmt(t.bandwidthApac, { mbps: plan.bandwidthMbps, tb: plan.apacTrafficTb }) : fmt(t.bandwidthUnknown, { mbps: plan.bandwidthMbps })}</td>
+              <td>{plan.apacTrafficTb ? fmt(t.bandwidthApac, { mbps: plan.bandwidthMbps, tb: plan.apacTrafficTb ?? '' }) : fmt(t.bandwidthUnknown, { mbps: plan.bandwidthMbps })}</td>
               <td>US${plan.monthlyUsd}</td>
               <td>US${plan.setupUsd}</td>
               <td>{fmt(t.costPerMonth, { cost: formatVnd(planMonthlyCostVnd(plan, cfg)) })}</td>
@@ -55,7 +55,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
         </tbody>
       </table>
     </div>
-    <p><small>{fmt(t.vpsFallback, { plans: OVH_VPS_PLANS.map((plan) => fmt(t.vpsFallbackPlan, { name: plan.name, ram: plan.ramGb, price: plan.monthlyUsd, tb: plan.apacTrafficTb })).join(' · ') })}</small></p>
+    <p><small>{fmt(t.vpsFallback, { plans: OVH_VPS_PLANS.map((plan) => fmt(t.vpsFallbackPlan, { name: plan.name, ram: plan.ramGb, price: plan.monthlyUsd, tb: plan.apacTrafficTb ?? '' })).join(' · ') })}</small></p>
   </section>
 
   <section class="ws-card">
