@@ -380,6 +380,9 @@ test('M13: resolver fails closed on duplicate hostname, uses persisted port', as
     const nodeId = crypto.randomUUID();
     db.query(`INSERT INTO infra_nodes (id, name, driver, endpoint, created_at, updated_at)
       VALUES (?, 'test-node', 'docker', 'http://127.0.0.1:1', 0, 0)`).run(nodeId);
+    db.query(`INSERT OR IGNORE INTO catalog_products
+      (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
+      VALUES ('p1', 'hosting', 'game', 'Minecraft', '1', '2 GB', '10 GB', 'Chơi', 49000, '[]', 1, 0, 0)`).run();
     const insertService = (hostname: string, publishedPort: number | null) => {
       const orderId = crypto.randomUUID();
       const serviceId = crypto.randomUUID();
