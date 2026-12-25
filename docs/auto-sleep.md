@@ -197,3 +197,122 @@ chênh lệch). Tối thiểu mỗi lần thức vẫn là 15 phút. Ledger vẫ
 đơn vị (từng phút là một dòng), giao dịch ví gộp theo đợt trừ để lịch sử ví
 không bị spam. Đổi đơn vị giữa buổi: buổi hiện tại quyết toán theo đơn vị cũ
 rồi bắt đầu buổi mới theo đơn vị mới.
+
+---
+
+# Vòng 3 (2026-12-26): wake proxy trên node cạnh Mica Agent
+
+Trước vòng này wake proxy phải chạy trên panel host vì nó đọc DB panel để
+route hostname + chạy guard tiền bạc — traffic Minecraft hairpin qua panel
+(Oracle free tier băng thông thấp là điểm nghẽn). Vòng 3 chuyển proxy
+xuống node, panel vẫn là **authority duy nhất** quyết định đánh thức:
+
+```
+Người chơi ──TCP 25565 (SRV hostname)──> Wake proxy trong Mica Agent (node)
+                                            │  ping: trả MOTD ngủ tại chỗ
+                                            │  login khi ngủ: giữ kết nối ≤25s
+                                            ▼
+                              POST /api/agent/wake (ký HMAC, xem dưới)
+                                            │
+Panel: requestWakeOnJoin (mọi guard ví/trần/hết hạn/suspend) ──> power start qua agent
+                                            │
+Agent poll cổng backend (127.0.0.1:<published>) ──> replay bytes + splice
+```
+
+## Chọn mode (`MICAHOST_WAKE_MODE`)
+
+| Mode | Proxy chạy ở | Ghi chú |
+|---|---|---|
+| `node` | Trên từng node game, trong Mica Agent (`agent/wake-proxy.ts`) | Khuyến nghị. Node phải opt-in `MICA_AGENT_WAKE_PROXY=1`, mở firewall cổng nghe, SRV hostname trỏ về node |
+| `panel` | Panel host (`server/shop/wake-proxy.ts`, unit `micahost-wake-proxy`) | Fallback cũ; cần `MICAHOST_WAKE_PROXY_PORT`; traffic qua panel |
+| `off` | Không proxy | Chỉ nút Đánh thức trong panel + link `/wake/<token>` |
+| (không đặt) | `panel` nếu có `MICAHOST_WAKE_PROXY_PORT`, ngược lại `off` | Tương thích ngược |
+
+Chỉ một mode chạy tại một thời điểm. Đổi mode = đổi env + restart API
+(panel) / agent (node) + đổi DNS SRV; không đổi dữ liệu.
+
+## Đồng bộ config panel → agent
+
+- Panel đẩy **snapshot đầy đủ** mỗi 60 giây và ngay sau mỗi lần agent xin
+  đánh thức: `POST /v1/wake/config` (bearer token từng node như mọi API
+  agent). Snapshot gồm: `version` đơn điệu tăng (push cũ bị agent từ
+  chối), `nodeId`, `panelCallbackUrl` (`<MICAHOST_ORIGIN>/api/agent/wake`),
+  `listenPort` (mặc định 25565, `MICAHOST_WAKE_NODE_PORT`), và danh sách
+  service tự ngủ trên node đó: hostname, MOTD, trạng thái
+  (`awake`/`sleeping`/`unavailable`), cổng backend đã publish.
+- Chỉ service bật tự ngủ + có hostname + có container mới được route.
+  Trùng hostname trên cùng node → **cả hai bị loại** (không đoán tenant,
+  M13), log cảnh báo để admin sửa. Service suspended đẩy dạng
+  `unavailable`; terminated không đẩy.
+- Agent validate snapshot chặt (≤512 service, backend chỉ loopback/RFC1918
+  — không thành open TCP relay, callback URL https hoặc http loopback,
+  MOTD/hostname có cap) và giữ config cũ nếu snapshot hỏng. Config được
+  lưu bền trên node (`.wake-config.json`, không chứa secret) để MOTD +
+  kick rõ ràng vẫn hoạt động khi agent restart giữa lúc panel down.
+- Một listener cho mỗi `listenPort`, multiplex theo hostname trong
+  handshake (như mode panel). Service có thể mang `listenPort` riêng
+  (listener riêng, vào bằng IP:port không cần hostname) — panel hiện chưa
+  cấp cổng riêng, cơ chế sẵn sàng phía agent.
+- `GET /v1/wake/status` + trường `wake` trong `/v1/health`: listener,
+  số service đang ngủ, tuổi config, thống kê wake/kick/lỗi để panel/admin
+  kiểm chứng. Node chưa bật `MICA_AGENT_WAKE_PROXY=1` trả 409 khi nhận
+  config (panel log cảnh báo mỗi tick, không crash).
+
+## Callback agent → panel (ký + chống replay + rate limit)
+
+Login vào service đang ngủ: agent **không tự start container**. Nó gọi
+`POST /api/agent/wake` với body `{v, nodeId, serviceId, playerIp, hostname}`
+và header ký:
+
+- Khóa = `SHA256("mica-wake-callback-v1\0" + token agent của node)`
+  (domain-separated, không dùng token trực tiếp); chữ ký
+  `HMAC-SHA256(key, "mica-wake-v1\n<timestampMs>\n<nonce>\n<sha256(body)>")`.
+- Panel kiểm: cửa sổ timestamp ±120s, HMAC hằng-thời-gian, nonce chưa
+  dùng (cache replay theo node, có cap, đầy thì fail-closed), service
+  **thuộc đúng node ký** (node A không đánh thức được service node B dù
+  ký đúng cho A), token node ≥32 ký tự.
+- Rate limit phía panel: 60/phút/node, 20/phút/service, 10/phút/service+IP
+  người chơi. Phía agent: login đồng thời vào cùng service gộp thành
+  **một** callback (dedupe), kết quả accepted cache 30s / denied cache
+  10s để flood login không đập panel.
+- Panel chạy `requestWakeOnJoin(serviceId, 'agent_proxy')` — dùng chung
+  mọi guard với nút Đánh thức (suspended/hết hạn/ví rỗng/chạm trần đều
+  từ chối kèm lý do tiếng Việt, agent gửi lý do đó trong gói kick).
+  Đánh thức thành công vẫn bắn Discord webhook như mode panel.
+
+## Fail-closed khi panel không liên lạc được
+
+- **Ping server-list**: vẫn trả MOTD ngủ từ config gần nhất — danh sách
+  server trông còn sống, không tính tiền, không đánh thức.
+- **Login khi ngủ**: callback lỗi/timeout/401 → kick với thông điệp rõ
+  ("chưa liên lạc được với hệ thống Micahost để đánh thức…"), container
+  **không** được start. Không có đường nào agent tự ý thức dậy server.
+- **Login khi đang thức** (theo config gần nhất): splice thẳng vào
+  backend như thường — panel down không cắt người chơi của server đang
+  chạy (container độc lập với panel, đúng nguyên tắc vận hành cũ).
+- Config cũ (panel down dài): trạng thái có thể lệch thực tế, nhưng mọi
+  lần đánh thức vẫn phải qua panel nên guard tiền bạc không bị bypass;
+  service đã xóa/suspend thì backend không nhận TCP hoặc panel từ chối.
+
+## Parity hardening với proxy panel (bughunt2/3)
+
+Cùng cap: 512 kết nối đồng thời, 32/IP, 64 login giữ/service, buffer
+handshake ≤64KB, buffer login khi giữ ≤64KB, handshake timeout 10s, giữ
+login ≤25s, không bao giờ connect cổng đoán (backendPort null = giữ rồi
+kick "đang thức dậy"), hostname lạ bị drop, response callback cap 16KB,
+config push response cap 64KB. Test: `agent/wake-proxy.test.ts` +
+`server/shop/wake-node.test.ts` (gồm e2e mock panel+agent: push config →
+MOTD → login → callback ký → wake → replay bytes + splice).
+
+## Giới hạn còn lại
+
+- Cổng game đã publish của container vẫn public khi server thức: vào
+  thẳng cổng đó không đánh thức được (container đang dừng) và không
+  bypass tính tiền (tính theo thời gian thức), nhưng bỏ qua MOTD/proxy.
+  Muốn kín hẳn cần bind backend loopback-only lúc tạo container (đổi
+  port binding = recreate) hoặc firewall dải ephemeral chỉ cho phép qua
+  proxy — việc để vòng sau, ghi trong checklist verify node.
+- Chưa có UI admin chọn mode (env là quyết định vận hành kèm firewall/DNS;
+  trạng thái xem qua `/v1/health` của agent + log panel).
+- Bedrock UDP vẫn ngoài phạm vi; modpack/Forge handshake + thời gian khởi
+  động >25s vẫn cần verify với client thật trên node thật.
