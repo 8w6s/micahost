@@ -71,6 +71,8 @@
 .game-table .num { font-weight: 700; white-space: nowrap; }
 .game-badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
 .game-badge.open { color: #09090b; background: #4ade80; border-color: transparent; }
+.game-price-note { color: var(--dim); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.game-panel { overflow-x: auto; }
 .game-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .game-facts li { display: flex; gap: 10px; align-items: flex-start; }
 .game-facts .icon { flex: none; margin-top: 2px; color: var(--game-color, #38bdf8); }
@@ -84,9 +86,15 @@ code.game-code { background: var(--surface-raised); border: 1px solid var(--bord
 @media (max-width: 640px) {
   .container { width: calc(100% - 40px); }
   .product-header-inner { flex-wrap: wrap; gap: 8px 18px; padding-block: 10px; }
-  .product-header nav { order: 3; width: 100%; overflow-x: auto; gap: 20px; }
+  .product-header nav {
+    order: 3; width: 100%; overflow-x: auto; gap: 20px; scrollbar-width: none;
+    -webkit-overflow-scrolling: touch; padding-right: 28px;
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
+  .product-header nav::-webkit-scrollbar { display: none; }
   .product-header .header-auth { margin-left: auto; }
-  .product-header .lang-toggle { display: none; }
+  .product-header .lang-toggle { height: 32px; padding: 0 8px; font-size: 11px; }
   .games-grid { grid-template-columns: 1fr; }
   .games-toolbar input[type='search'] { min-width: 0; flex: 1; }
   .games-count { margin-left: 0; width: 100%; }

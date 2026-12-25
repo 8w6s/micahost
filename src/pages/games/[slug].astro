@@ -5,15 +5,20 @@ import type { IconName } from '../../lib/ui';
 import { gameBySlug } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { diskFeeMonthlyForRamVnd, getPricingConfig, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
+import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
 
+const lang = resolveLang(Astro.cookies, Astro.url);
+const messages = getMessages(lang).surfaces;
+const t = messages.gameDetail;
+const g = messages.games;
 const game = gameBySlug(Astro.params.slug ?? '');
 if (!game) Astro.response.status = 404;
 const products = game ? listCatalogProducts(false).filter((p) => p.provision_config?.eggId === game.egg.id) : [];
 const productForPreset = (presetName: string) =>
   products.find((p) => p.name.endsWith(`— ${presetName}`));
-const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+const fmtVnd = (n: number) => formatVndLang(n, lang);
 const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
 const fmtCpu = (cpu: number) => `${(cpu / 100).toString().replace(/\.0$/, '')} vCPU`;
 const pricingCfg = getPricingConfig();
@@ -23,24 +28,29 @@ const featureLabels = features ? [
   features.mods && 'Mod',
   features.modpacks && 'Modpack',
   features.databases && 'Database',
-  features.schedules && 'Lịch tự động (restart/backup)',
+  features.schedules && t.featureSchedules,
 ].filter(Boolean) as string[] : [];
+const genreLabel = game ? (g.genreLabels[game.genre as keyof typeof g.genreLabels] || game.genreLabel) : '';
+const sleepLabel = game ? (g.sleepLabels[game.sleep as keyof typeof g.sleepLabels] || game.sleepLabel) : '';
+const sessionLabel = game ? (g.sessionLabels[game.session as keyof typeof g.sessionLabels] || game.sessionLabel) : '';
+const licenseLabel = game?.licenseLabel ? (g.licenseLabels[game.license as keyof typeof g.licenseLabels] || game.licenseLabel) : null;
+const blurb = game ? (g.blurbs[game.slug as keyof typeof g.blurbs] || game.blurb) : '';
+const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.eggDescriptions] || game.egg.description) : '';
 ---
 {game ? (
-<GamesShell title={`${game.title} — thuê server tại Micahost`} description={game.blurb}>
+<GamesShell title={`${game.title} — ${t.titleSuffix}`} description={blurb}>
   <section class="game-detail-hero" style={`--game-color:${game.egg.mica.color}`}><div class="container">
-    <p class="crumbs"><a href="/games/">Game hot</a> / {game.genreLabel}</p>
+    <p class="crumbs"><a href="/games/">{t.hotGames}</a> / {genreLabel}</p>
     <div class="game-detail-head">
       <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={38} /></span>
       <div>
         <h1>{game.title}</h1>
-        <p>{game.blurb}</p>
+        <p>{blurb}</p>
         <div class="game-meta" style="margin-top:14px">
-          <span>{game.genreLabel}</span>
-          {game.playersLabel && <span>{game.playersLabel}</span>}
-          <span>{game.tier === 'top' ? 'Game hot' : 'Thêm lựa chọn'}</span>
-          {game.steamApp && <span>Steam app {game.steamApp}</span>}
-          <span>Cập nhật: {game.egg.mica.update.source}</span>
+          {game.playersLabel && <span>{game.playersLabel.replace(/người$/, g.playersSuffix)}</span>}
+          {game.tier !== 'top' && <span>{t.tierSecond}</span>}
+          {game.steamApp && <span>{fmt(t.steamApp, { id: game.steamApp })}</span>}
+          <span>{fmt(t.updateSource, { source: game.egg.mica.update.source })}</span>
         </div>
       </div>
     </div>
@@ -49,9 +59,9 @@ const featureLabels = features ? [
   <section class="container"><div class="game-detail-grid" style={`--game-color:${game.egg.mica.color}`}>
     <div>
       <div class="game-panel">
-        <h2>Cấu hình gợi ý theo nhóm</h2>
+        <h2>{t.presetsTitle}</h2>
         <table class="game-table">
-          <thead><tr><th>Gói</th><th>CPU</th><th>RAM</th><th>Disk</th><th>Giá</th><th></th></tr></thead>
+          <thead><tr><th>{t.colPlan}</th><th>CPU</th><th>RAM</th><th>Disk</th><th>{t.colPrice}</th><th></th></tr></thead>
           <tbody>
             {game.egg.mica.resourcePresets.map((preset) => {
               const product = productForPreset(preset.name);
@@ -63,67 +73,67 @@ const featureLabels = features ? [
                   <td class="num">{fmtGb(preset.ramMb)}</td>
                   <td class="num">{fmtGb(preset.diskMb)} NVMe</td>
                   <td>{open
-                    ? <><strong>{fmtVnd(product.monthly_price ?? 0)}</strong>/tháng</>
+                    ? <strong>{fmt(t.priceMonthly, { price: fmtVnd(product.monthly_price ?? 0) })}</strong>
                     : suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id)
-                      ? <><strong>{fmtVnd(suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id) ?? 0)}</strong>/tháng dự kiến</>
-                      : <span class="game-badge">Chỉ thuê buổi/giờ</span>}</td>
+                      ? <strong>{fmt(t.priceDraft, { price: fmtVnd(suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id) ?? 0) })}</strong>
+                      : fmt(t.priceSessionOnly, { price: fmtVnd(sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)), hourly: fmtVnd(payByPlayHourlyVnd(preset.ramMb / 1024, pricingCfg)) })}</td>
                   <td>{open
-                    ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>Đặt ngay <Icon name="arrow-right" /></a>
-                    : <span class="game-badge">Đang duyệt giá</span>}</td>
+                    ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
+                    : <span class="game-price-note">{t.priceReview}</span>}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-        <p>{game.egg.description}</p>
+        <p>{eggDescription}</p>
       </div>
 
       <div class="game-panel">
-        <h2>Cổng mạng</h2>
+        <h2>{t.portsTitle}</h2>
         <table class="game-table">
-          <thead><tr><th>Cổng</th><th>Giao thức</th><th>Mặc định</th></tr></thead>
+          <thead><tr><th>{t.colPort}</th><th>{t.colProtocol}</th><th>{t.colDefault}</th></tr></thead>
           <tbody>
             {game.egg.mica.ports.map((port) => (
               <tr>
-                <td><strong>{port.name}</strong>{port.primary && <> <span class="game-badge open">Chính</span></>}</td>
+                <td><strong>{port.name}</strong>{port.primary && <> <span class="game-badge open">{t.portPrimary}</span></>}</td>
                 <td class="num">{port.protocol.toUpperCase()}</td>
-                <td>{port.description?.replace(/^Mặc định /, '') ?? '—'}</td>
+                <td>{port.description?.replace(new RegExp(`^${t.portDefaultPrefix}`), '') ?? '—'}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <h3>Backup mặc định</h3>
+        <h3>{t.backupTitle}</h3>
         <p>{game.egg.mica.files.backupPaths.map((path) => <><code class="game-code">{path}</code>{' '}</>)}</p>
-        <h3>Tính năng panel</h3>
+        <h3>{t.panelFeatures}</h3>
         <div class="game-meta">{featureLabels.map((label) => <span>{label}</span>)}</div>
       </div>
     </div>
 
     <aside>
       <div class="game-panel">
-        <h2>Trả theo cách chơi</h2>
+        <h2>{t.payTitle}</h2>
         <ul class="game-facts">
-          <li><Icon name="moon" /><span><strong>Tự ngủ / trả theo giờ:</strong> {game.sleepLabel}. {fmtVnd(pricingCfg.payByPlayPerGbHourVnd)}/GB-giờ thức (gói gợi ý {fmtVnd(payByPlayHourlyVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg))}/giờ), phí giữ world {fmtVnd(diskFeeMonthlyForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg))}/tháng khi ngủ — miễn nếu thức ≥{pricingCfg.diskWaiverAwakeHoursMonthly}h/tháng.</span></li>
-          <li><Icon name="users" /><span><strong>{game.sessionLabel}.</strong> Buổi 3h gói gợi ý {fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg))}, gửi link chia tiền VietQR cho cả nhóm. Buổi đầu ≤4GB chỉ {fmtVnd(pricingCfg.promo.firstSessionVnd)}.</span></li>
-          <li><Icon name="gauge" /><span><strong>Runtime:</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
-          {game.licenseLabel && <li><Icon name="key" /><span><strong>Lưu ý:</strong> {game.licenseLabel}.</span></li>}
-          <li><Icon name="backup" /><span><strong>Backup</strong> theo đường dẫn save của game, khôi phục ngay trong panel.</span></li>
+          <li><Icon name="moon" /><span>{fmt(t.sleepFact, { sleep: sleepLabel, perGbHour: fmtVnd(pricingCfg.payByPlayPerGbHourVnd), hourly: fmtVnd(payByPlayHourlyVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), diskFee: fmtVnd(diskFeeMonthlyForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly })}</span></li>
+          <li><Icon name="users" /><span>{fmt(t.sessionFact, { session: sessionLabel, price: fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)), promo: fmtVnd(pricingCfg.promo.firstSessionVnd) })}</span></li>
+          <li><Icon name="gauge" /><span><strong>{t.runtimeLabel}</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
+          {licenseLabel && <li><Icon name="key" /><span><strong>{t.noteLabel}</strong> {licenseLabel}.</span></li>}
+          <li><Icon name="backup" /><span>{t.backupFact}</span></li>
         </ul>
       </div>
       <div class="game-panel">
-        <h2>Chưa chắc chọn gói nào?</h2>
-        <p>Chọn gói giữa cho nhóm chơi đều mỗi tuần; gói nhỏ hợp nhóm ít người/map mới. Nâng cấp RAM giữ nguyên world và địa chỉ server.</p>
-        <a class="game-cta" href="/games/">Xem game khác <Icon name="arrow-right" /></a>
+        <h2>{t.unsureTitle}</h2>
+        <p>{t.unsureBody}</p>
+        <a class="game-cta" href="/games/">{t.otherGames} <Icon name="arrow-right" /></a>
       </div>
     </aside>
   </div></section>
 </GamesShell>
 ) : (
-<GamesShell title="Không tìm thấy game — Micahost" description="Game này không có trong catalog Micahost.">
+<GamesShell title={t.notFoundTitle} description={t.notFoundDescription}>
   <section class="container" style="padding-block:72px">
-    <h1>Không tìm thấy game này</h1>
-    <p style="color:var(--muted)">Có thể game chưa được thêm vào catalog, hoặc đường dẫn đã đổi.</p>
-    <a class="button button-primary" href="/games/">Xem catalog game hot <Icon name="arrow-right" /></a>
+    <h1>{t.notFoundHeading}</h1>
+    <p style="color:var(--muted)">{t.notFoundBody}</p>
+    <a class="button button-primary" href="/games/">{t.notFoundCta} <Icon name="arrow-right" /></a>
   </section>
 </GamesShell>
 )}

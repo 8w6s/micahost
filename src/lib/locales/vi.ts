@@ -2,6 +2,7 @@ import { customerVi } from './customer-vi';
 import { panelVi } from './panel-vi';
 import { uiVi } from './ui-vi';
 import { adminVi } from './admin-vi';
+import { surfacesVi } from './surfaces-vi';
 
 export const vi = {
   common: {
@@ -602,4 +603,5 @@ export const vi = {
   panel: panelVi,
   ui: uiVi,
   admin: adminVi,
+  surfaces: surfacesVi,
 } as const;

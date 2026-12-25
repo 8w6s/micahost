@@ -48,3 +48,25 @@ export function localizePaymentCopy(value: string, lang: Lang): string {
 export function getMessages(lang: Lang): Messages {
   return dictionaries[lang];
 }
+
+/** Locale BCP-47 cho Intl theo ngôn ngữ giao diện (số/ngày). */
+export function intlLocale(lang: Lang): string {
+  return lang === 'en' ? 'en-US' : 'vi-VN';
+}
+
+/** Tiền VND: vi-VN dùng dấu chấm ngăn nghìn, en-US dùng dấu phẩy. */
+export function formatVndLang(amount: number, lang: Lang): string {
+  if (!Number.isFinite(amount)) return '—';
+  return `${new Intl.NumberFormat(intlLocale(lang), { maximumFractionDigits: 0 }).format(amount)} ₫`;
+}
+
+/** Thay {key} trong chuỗi locale bằng giá trị; thiếu key thì giữ nguyên. */
+export function fmt(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    Object.hasOwn(vars, key) ? String(vars[key]) : match);
+}
+
+/** Số nhiều EN (1 hour / 2 hours); VI không biến đổi theo số. */
+export function plural(lang: Lang, count: number, one: string, other: string): string {
+  return lang === 'en' && count !== 1 ? other : one;
+}

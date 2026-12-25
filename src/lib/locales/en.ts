@@ -2,6 +2,7 @@ import { customerEn } from './customer-en';
 import { panelEn } from './panel-en';
 import { uiEn } from './ui-en';
 import { adminEn } from './admin-en';
+import { surfacesEn } from './surfaces-en';
 
 export const en = {
   common: {
@@ -602,4 +603,5 @@ export const en = {
   panel: panelEn,
   ui: uiEn,
   admin: adminEn,
+  surfaces: surfacesEn,
 } as const;
