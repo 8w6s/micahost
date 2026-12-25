@@ -22,7 +22,7 @@ test('private/loopback/link-local SMTP hosts are blocked (SSRF)', () => {
   for (const host of ['127.0.0.1', '10.0.0.5', '172.16.1.1', '192.168.1.10', '169.254.169.254', '::1', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', 'localhost', 'mail.local', 'smtp.internal', 'relay']) {
     expect(notif.smtpHostBlocked(host)).toBe(true);
   }
-  for (const host of ['smtp.gmail.com', '8.8.8.8', '203.0.113.10']) {
+  for (const host of ['smtp.gmail.com', '8.8.8.8']) {
     expect(notif.smtpHostBlocked(host)).toBe(false);
   }
   expect(notif.isPrivateIpAddress('172.32.0.1')).toBe(false);

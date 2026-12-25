@@ -33,6 +33,7 @@ import {
 } from './proxmox';
 import { provisionDockerContainer, updateDockerContainerLimits } from './docker';
 import {
+  buildAgentEggProvision,
   inspectContainerCore,
   provisionAgentServer,
   runContainerCorePower,
@@ -80,7 +81,8 @@ import {
   topupBonusVnd,
 } from './pricing';
 export * from './pricing';
-import { gameDraftProducts, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
+import { gameDraftProducts, gameEggById, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
+import { hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
 import {
   buildCodeContainerLimits,
   codeEggById,
@@ -1042,10 +1044,11 @@ const adminInvoiceFrom = `
     LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id`;
 const adminInvoiceSelect = `${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id`;
 
-export function listAdminInvoices() {
+export function listAdminInvoices(limit = 1000) {
   ensureGatewayLedger(database());
-  return database().query<InvoiceRow, []>(`${adminInvoiceSelect} ${adminInvoiceFrom}
-    ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at`).all();
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
+  return database().query<InvoiceRow, [number]>(`${adminInvoiceSelect} ${adminInvoiceFrom}
+    ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at LIMIT ?`).all(safeLimit);
 }
 
 /** L7: targeted lookup for payment webhooks — never scan every invoice. */
@@ -1145,11 +1148,14 @@ export function listInvoicePaymentAttempts(invoiceId: string, accountId?: number
     .all(invoiceId, accountId ?? null, accountId ?? null);
 }
 
-export function listAdminPaymentAttempts() {
-  return database().query<PaymentAttempt, []>(`SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
+export function listAdminPaymentAttempts(limit = 1000) {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
+  // Most recent attempts, presented oldest-first as before (L1 bound).
+  return database().query<PaymentAttempt, [number]>(`SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
     n.note AS review_note, reviewer.email AS reviewer_email
     FROM payments p LEFT JOIN payment_review_notes n ON n.payment_id = p.id
-    LEFT JOIN accounts reviewer ON reviewer.id = p.reviewed_by ORDER BY p.created_at, p.rowid`).all();
+    LEFT JOIN accounts reviewer ON reviewer.id = p.reviewed_by ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?`)
+    .all(safeLimit).reverse();
 }
 
 /* Abuse caps: unpaid orders reserve location stock and coupon uses, so an
@@ -2539,6 +2545,18 @@ export function isValidServiceId(serviceId: string): boolean {
   return SERVICE_ID_RE.test(serviceId);
 }
 
+/** Service hostname with 64 bits of the service id (M10): the old
+ *  8-hex (32-bit) form birthday-collides around ~65k services, and the
+ *  wake-proxy unique index then made provisioning fail identically on
+ *  every retry. Deterministic per service so retries keep the name. */
+export function serviceHostname(prefix: string, serviceId: string, domain = 'micahost.local'): string {
+  const hex = serviceId.replace(/[^a-f0-9]/gi, '').toLowerCase();
+  const slug = hex.length >= 16
+    ? hex.slice(0, 16)
+    : createHash('sha256').update(serviceId).digest('hex').slice(0, 16);
+  return `${prefix}-${slug}.${domain}`;
+}
+
 export function getCustomerService(serviceId: string, accountId: number, isAdmin = false) {
   if (!isValidServiceId(serviceId)) return null;
   return database().query<ShopService, [string, number, number, string]>(`SELECT s.*, o.ssh_public_key FROM services s JOIN orders o ON o.id = s.order_id
@@ -2659,14 +2677,16 @@ export function setServiceAutoRenewal(serviceId: string, accountId: number, enab
   run.immediate();
 }
 
-export function listAdminServices() {
-  return database().query<ShopService, []>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
+export function listAdminServices(limit = 1000) {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
+  return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
     (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_status,
     (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_phase,
     (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_task_id,
     (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_error
     FROM services s JOIN accounts a ON a.id = s.account_id JOIN orders o ON o.id = s.order_id
-    ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at`).all();
+    ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at LIMIT ?`)
+    .all(safeLimit);
 }
 
 type ServiceConnectionInput = {
@@ -3499,6 +3519,21 @@ export async function runDueServerSchedules(now = Date.now()) {
     /* Cho phép thử lại trong cửa sổ 30 phút nhưng giới hạn số lần để lỗi kéo dài không gọi Proxmox liên tục. */
     const attempts = item.last_attempt_at !== null && item.last_attempt_at >= scheduledAt ? item.attempt_count : 0;
     if (attempts >= maxScheduleAttempts) continue;
+    /* M6: atomic claim before awaiting Proxmox. The UPDATE only lands
+       when the row still matches what we read and no other runner holds
+       a fresh claim (last_status marker + 5-minute lease), so scheduler
+       + admin maintenance (or two API processes) cannot double-fire.
+       The claim itself counts as the attempt; failures keep it. */
+    const claim = db.query(`
+      UPDATE server_schedules
+      SET last_attempt_at = ?, attempt_count = ?, last_status = 'Đang gửi task…'
+      WHERE id = ? AND enabled = 1
+        AND (last_run_at IS NULL OR last_run_at < ?)
+        AND attempt_count = ?
+        AND last_attempt_at IS ?
+        AND (COALESCE(last_status, '') <> 'Đang gửi task…' OR COALESCE(last_attempt_at, 0) <= ?)
+    `).run(now, attempts + 1, item.id, scheduledAt, item.attempt_count, item.last_attempt_at, now - 5 * 60_000);
+    if (!claim.changes) continue;
 
     let sent = false;
     let statusText = 'Đã gửi task; chưa xác nhận kết quả';
@@ -3509,7 +3544,7 @@ export async function runDueServerSchedules(now = Date.now()) {
         const snapName = `auto_${localRunDate}_${String(item.run_hour).padStart(2, '0')}${String(item.run_minute).padStart(2, '0')}`;
         task = await createProxmoxSnapshot(item.proxmox_node, item.proxmox_vmid, snapName, `Lịch: ${item.name}`, { pruneOldest: true });
       } else if (item.action === 'backup') {
-        task = await createProxmoxBackup(item.proxmox_node, item.proxmox_vmid, undefined, `micahost-${item.service_id.slice(0, 8)}`, { pruneOldest: true });
+        task = await createProxmoxBackup(item.proxmox_node, item.proxmox_vmid, undefined, `micahost-auto-${item.service_id.slice(0, 12)}`, { pruneOldest: true });
       } else {
         task = await runProxmoxPowerAction(item.proxmox_node, item.proxmox_vmid, item.action);
       }
@@ -3524,8 +3559,9 @@ export async function runDueServerSchedules(now = Date.now()) {
       db.query('UPDATE server_schedules SET last_run_at = ?, last_attempt_at = ?, attempt_count = 0, last_status = ? WHERE id = ?')
         .run(now, now, statusText, item.id);
     } else {
-      db.query('UPDATE server_schedules SET last_attempt_at = ?, attempt_count = ?, last_status = ? WHERE id = ?')
-        .run(now, attempts + 1, statusText, item.id);
+      // Attempt already counted by the claim; only record the outcome.
+      db.query('UPDATE server_schedules SET last_status = ? WHERE id = ?')
+        .run(statusText, item.id);
     }
   }
   return submitted;
@@ -4062,7 +4098,7 @@ export async function autoProvisionService(
       }
       const newVmid = await getNextProxmoxVmid();
       if (!newVmid) throw new Error('Không lấy được VMID kế tiếp từ Proxmox cluster.');
-      const hostname = `vps-${row.id.slice(0, 8)}.micahost.local`;
+      const hostname = serviceHostname('vps', row.id);
       const diskGb = Math.max(10, Math.round(diskMb / 1024));
       const allocatedIp = allocateIpFromPool(db, {
         serviceId: row.id,
@@ -4158,7 +4194,10 @@ export async function autoProvisionService(
           'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
         ).all(row.id);
         for (const { key, value } of overrides) {
-          if (!/^[A-Z][A-Z0-9_]*$/.test(key) || key === 'STARTUP' || isBlockedCodeEnvKey(key)) continue;
+          // H1 defense in depth: a legacy/malicious override carrying
+          // shell metacharacters never reaches the container env.
+          if (!/^[A-Z][A-Z0-9_]*$/.test(key) || key === 'STARTUP' || isBlockedCodeEnvKey(key)
+            || hasShellMetacharacters(value)) continue;
           const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
           if (idx >= 0) envList[idx] = `${key}=${value}`;
           else envList.push(`${key}=${value}`);
@@ -4170,10 +4209,12 @@ export async function autoProvisionService(
        an admin left a port in the product config. */
     let codeHardening;
     let codeAgentLimits: AgentContainerLimits | undefined;
+    let codeEgg = null as ReturnType<typeof codeEggById>;
     let exposedPort = cfg.port || (row.panel_type === 'web' ? 80 : undefined);
     if (row.panel_type === 'code') {
       const egg = codeEggById(cfg.codeEggId);
       if (!egg) throw new Error('Gói code/tool chưa gắn egg hợp lệ trong cấu hình cấp phát.');
+      codeEgg = egg;
       const tier = codeTier(cfg.codeTier);
       const limits = buildCodeContainerLimits(egg, tier, cfg.port);
       codeHardening = limits;
@@ -4189,13 +4230,26 @@ export async function autoProvisionService(
         envList.push('MICA_OUTBOUND_ONLY=1');
       }
     }
+    /* H3: full egg for agent provisioning (install/variables/ports/
+       denylist/stop); Docker-direct seeds the same variable defaults. */
+    const fullEgg = row.panel_type === 'code' ? codeEgg : gameEggById(cfg.eggId);
+    if (fullEgg) {
+      const existingKeys = new Set(envList.map((entry) => entry.split('=')[0]));
+      for (const variable of fullEgg.variables) {
+        if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable) && !existingKeys.has(variable.envVariable)) {
+          envList.push(`${variable.envVariable}=${variable.defaultValue}`);
+        }
+      }
+    }
     let created: { containerId: string; ipAddress: string; hostPort?: number };
     if (targetNode.driver === 'mica-agent') {
-      /* Synthesize a minimal Mica Egg from the product provision config:
-         the agent only runs images named by the egg, substitutes
-         {{VAR}} in the startup command from env, and bind-mounts the
-         server directory at /home/container. Without a startup command
-         the image default entrypoint runs (web/VPS-style images). */
+      /* Full Mica Egg from the product's eggId/codeEggId (H3): the agent
+         runs the install script, substitutes {{VAR}} in the startup
+         command from env (shell-quoted, H1), applies the file denylist
+         and stop command, and bind-mounts the server directory at
+         /home/container. Products without an egg keep the synthesized
+         minimal egg; without a startup command the image default
+         entrypoint runs (web/VPS-style images). */
       const envRecord: Record<string, string> = {};
       for (const entry of envList) {
         const eq = entry.indexOf('=');
@@ -4206,21 +4260,27 @@ export async function autoProvisionService(
         if (key === 'STARTUP' || !/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
         envRecord[key] = entry.slice(eq + 1);
       }
-      const agentCreated = await provisionAgentServer(targetNode, {
-        name: `srv-${row.id.slice(0, 12)}`,
-        egg: {
-          schema: 'mica-egg/1',
+      const provision = buildAgentEggProvision({
+        fullEgg,
+        fallback: {
           id: `micahost-${row.panel_type}`,
           name: row.product_name,
-          dockerImages: { default: dockerImage },
+          image: dockerImage,
           startup: cfg.startup ?? '',
-          variables: [],
-          fileDenylist: [],
         },
         image: dockerImage,
+        startupOverride: cfg.startup,
         env: envRecord,
+        exposedPort,
+        allowInbound: row.panel_type !== 'code' || (fullEgg ? eggAllowsInbound(fullEgg) : false),
+      });
+      const agentCreated = await provisionAgentServer(targetNode, {
+        name: `srv-${row.id.slice(0, 12)}`,
+        egg: provision.egg,
+        image: dockerImage,
+        env: provision.env,
         resources: { cpu: Math.round(cores * 100), ramMb: memoryMb, diskMb },
-        ports: exposedPort ? [{ containerPort: exposedPort }] : [],
+        ports: provision.ports,
         // H1: without limits the agent uses game defaults (root + caps +
         // writable rootfs). Code services must never provision that way;
         // agent rejects invalid limits and provisioning fails closed.
@@ -4228,6 +4288,20 @@ export async function autoProvisionService(
       });
       created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort };
     } else {
+      /* H1 Docker-direct: pre-substitute STARTUP with shell-quoted values
+         so the image entrypoint's eval can never turn a recipe/env value
+         into shell syntax. Unknown placeholders stay for the entrypoint. */
+      const startupIndex = envList.findIndex((entry) => entry.startsWith('STARTUP='));
+      if (startupIndex >= 0) {
+        const envMap: Record<string, string> = {};
+        for (const entry of envList) {
+          const eq = entry.indexOf('=');
+          if (eq > 0) envMap[entry.slice(0, eq)] = entry.slice(eq + 1);
+        }
+        envList[startupIndex] = `STARTUP=${substituteStartupCommand(
+          envList[startupIndex].slice('STARTUP='.length), envMap, { primaryPort: exposedPort },
+        )}`;
+      }
       created = await provisionDockerContainer(targetNode, {
         name: `mica-${row.id.slice(0, 12)}`,
         image: dockerImage,
@@ -4255,7 +4329,7 @@ export async function autoProvisionService(
       infraNodeId: targetNode.id,
       containerId: created.containerId,
       image: dockerImage,
-      hostname: `srv-${row.id.slice(0, 8)}.micahost.local`,
+      hostname: serviceHostname('srv', row.id),
       ipAddress: publicHost || undefined,
       workspaceRoot: targetNode.driver === 'mica-agent' ? '/home/container' : '/app',
       driver: targetNode.driver === 'mica-agent' ? 'mica-agent' : 'docker',
@@ -4819,7 +4893,7 @@ export async function quickProvisionVpsFromPool(
     throw new Error('Kho IP không còn địa chỉ trống phù hợp. Hãy thêm IP tại mục Hạ tầng -> Kho IP hoặc nhập IP thủ công.');
   }
 
-  const cleanHost = (options?.hostname ?? '').trim().toLowerCase() || row.hostname || `vps-${serviceId.slice(0, 8)}.micahost.vn`;
+  const cleanHost = (options?.hostname ?? '').trim().toLowerCase() || row.hostname || serviceHostname('vps', serviceId, 'micahost.vn');
   try {
     if (targetOs && row.kind === 'vps') {
       db.query('UPDATE services SET selected_os = ? WHERE id = ?').run(targetOs, serviceId);
@@ -4972,7 +5046,7 @@ export function adminCreateDirectService(
       }
     }
 
-    const finalHostname = customHost || (provisionMode === 'auto_pool' ? `vps-${serviceId.slice(0, 8)}.micahost.vn` : '');
+    const finalHostname = customHost || (provisionMode === 'auto_pool' ? serviceHostname('vps', serviceId, 'micahost.vn') : '');
     /* Only a VPS with a real allocated IP can be active immediately (an
        existing VM behind that IP). Game/hosting/code services need a
        container provisioned first, and a hostname alone is not a server:
@@ -5851,7 +5925,7 @@ export async function adminReinstallServiceOs(
       : null;
 
     const specs = parseServiceSpecNumbers(svc.cpu, svc.ram, svc.disk);
-    const hostname = svc.hostname || `vps-${serviceId.slice(0, 8)}.micahost.vn`;
+    const hostname = svc.hostname || serviceHostname('vps', serviceId, 'micahost.vn');
     const prefix = ipRow?.cidr_prefix ?? (svc.ip_address && isIP(svc.ip_address) === 6 ? 64 : 24);
     const task = await queueProxmoxProvision(
       serviceId,

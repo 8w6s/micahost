@@ -168,6 +168,13 @@ export function gameCatalog(): GameCatalogEntry[] {
   });
 }
 
+/** Full egg JSON by id for provisioning (install script, variables,
+ *  ports, denylist, stop command — bughunt4 H3). */
+export function gameEggById(id: string | null | undefined): MicaEgg | null {
+  if (!id) return null;
+  return loadGameEggs().find((egg) => egg.id === id) ?? null;
+}
+
 export function gameBySlug(slug: string): GameCatalogEntry | null {
   return gameCatalog().find((game) => game.slug === slug) ?? null;
 }

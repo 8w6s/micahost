@@ -52,6 +52,13 @@ function replyError(body: string) {
   return error === null || error !== '0';
 }
 
+export function directAdminUsername(serviceId: string): string {
+  const hash = createHash('sha256').update(serviceId).digest();
+  let value = 0n;
+  for (const byte of hash.subarray(0, 8)) value = (value << 8n) | BigInt(byte);
+  return `m${value.toString(36).padStart(7, '0').slice(-7)}`;
+}
+
 export async function createDirectAdminAccount(input: {
   serviceId: string;
   customerEmail: string;
@@ -65,8 +72,11 @@ export async function createDirectAdminAccount(input: {
     throw new DirectAdminError('Email khách hàng hoặc tên package DirectAdmin chưa hợp lệ.', 400);
   }
 
-  /* DirectAdmin user names max out at eight characters; this stays tied to the service on retries. */
-  const username = `m${createHash('sha256').update(input.serviceId).digest('hex').slice(0, 7)}`;
+  /* DirectAdmin user names max out at eight characters; this stays tied
+     to the service on retries. M10: base36 packs ~36 bits into the seven
+     characters (vs 28 for hex), pushing birthday collisions from ~16k
+     to ~300k services. */
+  const username = directAdminUsername(input.serviceId);
   const password = randomBytes(24).toString('base64url');
   const fields = new URLSearchParams({
     action: 'create',

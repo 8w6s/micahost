@@ -1,60 +1,131 @@
 /**
- * In-memory fixed-window rate limiter with per-key buckets.
+ * In-memory sliding-window rate limiter with per-key buckets.
  *
  * There is deliberately NO shared/global bucket: one attacker must never be
  * able to exhaust a counter that locks out unrelated users (auth M1). Callers
  * key buckets by flow + IP and/or flow + account/email so limits stay scoped
  * to the actor being throttled.
+ *
+ * Bughunt4 M8: the old fixed window allowed a 2x burst across the boundary,
+ * and at the key cap it evicted the oldest LIVE buckets — an attacker who
+ * could mint keys (per-email auth buckets) evicted their own login bucket
+ * and reset the limit. Now hits are timestamps in a sliding window, and
+ * eviction only ever removes expired buckets or near-empty ones (<= 2
+ * hits, i.e. flood-minted keys); a bucket with real history is never
+ * evicted. When every bucket is live and protected, new keys fail closed
+ * instead of resetting someone else's limit.
  */
+
+interface Bucket {
+  hits: number[];
+  windowMs: number;
+}
+
+const MAX_STORED_HITS = 1000;
+const EVICTABLE_MAX_HITS = 2;
+const EVICTION_SCAN_LIMIT = 1024;
+
 export class RateLimiter {
-  private buckets = new Map<string, { count: number; resetAt: number }>();
+  private buckets = new Map<string, Bucket>();
 
   constructor(private readonly maxKeys = 50_000) {}
 
   /** Count one attempt; returns false when `key` already hit `limit` in the window. */
   allow(key: string, limit: number, windowMs: number, now = Date.now()): boolean {
-    const bucket = this.buckets.get(key);
-    if (!bucket || bucket.resetAt <= now) {
-      this.prune(now);
-      this.buckets.set(key, { count: 1, resetAt: now + windowMs });
+    const bucket = this.liveBucket(key, windowMs, now);
+    if (!bucket) {
+      if (!this.makeRoom(now)) return false;
+      this.buckets.set(key, { hits: [now], windowMs });
       return true;
     }
-    if (bucket.count >= limit) return false;
-    bucket.count += 1;
+    if (bucket.hits.length >= limit) return false;
+    bucket.hits.push(now);
     return true;
   }
 
   /** True when `key` has already reached `limit` (without counting). */
   exhausted(key: string, limit: number, now = Date.now()): boolean {
     const bucket = this.buckets.get(key);
-    return Boolean(bucket && bucket.resetAt > now && bucket.count >= limit);
+    if (!bucket) return false;
+    this.pruneHits(bucket, now);
+    if (!bucket.hits.length) {
+      this.buckets.delete(key);
+      return false;
+    }
+    return bucket.hits.length >= limit;
   }
 
   /** Record an attempt without a limit check (e.g. only failures count). */
   record(key: string, windowMs: number, now = Date.now()): void {
-    const bucket = this.buckets.get(key);
-    if (!bucket || bucket.resetAt <= now) {
-      this.prune(now);
-      this.buckets.set(key, { count: 1, resetAt: now + windowMs });
+    const bucket = this.liveBucket(key, windowMs, now);
+    if (!bucket) {
+      if (!this.makeRoom(now)) return;
+      this.buckets.set(key, { hits: [now], windowMs });
       return;
     }
-    bucket.count += 1;
+    bucket.hits.push(now);
+    if (bucket.hits.length > MAX_STORED_HITS) {
+      bucket.hits.splice(0, bucket.hits.length - MAX_STORED_HITS);
+    }
   }
 
   clear(key: string): void {
     this.buckets.delete(key);
   }
 
-  private prune(now: number): void {
-    if (this.buckets.size < this.maxKeys) return;
+  private pruneHits(bucket: Bucket, now: number): void {
+    const cutoff = now - bucket.windowMs;
+    let drop = 0;
+    while (drop < bucket.hits.length && bucket.hits[drop] <= cutoff) drop++;
+    if (drop) bucket.hits.splice(0, drop);
+  }
+
+  private liveBucket(key: string, windowMs: number, now: number): Bucket | null {
+    const bucket = this.buckets.get(key);
+    if (!bucket) return null;
+    bucket.windowMs = windowMs;
+    this.pruneHits(bucket, now);
+    if (!bucket.hits.length) {
+      this.buckets.delete(key);
+      return null;
+    }
+    return bucket;
+  }
+
+  /**
+   * Ensure a slot for a new key. Scans a bounded slice of the oldest
+   * buckets (rotating survivors to the back so later calls scan other
+   * slices), deleting expired ones and evicting at most one near-empty
+   * bucket. Returns false — fail closed — when everything scanned is a
+   * live bucket with real history.
+   */
+  private makeRoom(now: number): boolean {
+    if (this.buckets.size < this.maxKeys) return true;
+    let scanned = 0;
+    let evictKey: string | null = null;
+    let evictHits = Number.POSITIVE_INFINITY;
     for (const [key, bucket] of this.buckets) {
-      if (bucket.resetAt <= now) this.buckets.delete(key);
+      if (scanned++ >= EVICTION_SCAN_LIMIT) break;
+      this.pruneHits(bucket, now);
+      if (!bucket.hits.length) {
+        this.buckets.delete(key);
+        if (this.buckets.size < this.maxKeys) return true;
+        continue;
+      }
+      if (bucket.hits.length <= EVICTABLE_MAX_HITS && bucket.hits.length < evictHits) {
+        evictKey = key;
+        evictHits = bucket.hits.length;
+        if (evictHits === 1) break;
+      }
+      // Rotate survivors so the next scan sees a different slice.
+      this.buckets.delete(key);
+      this.buckets.set(key, bucket);
     }
-    // Still full of live buckets: drop oldest-inserted to bound memory.
-    while (this.buckets.size >= this.maxKeys) {
-      const oldest = this.buckets.keys().next().value;
-      if (oldest === undefined) break;
-      this.buckets.delete(oldest);
+    if (this.buckets.size < this.maxKeys) return true;
+    if (evictKey !== null) {
+      this.buckets.delete(evictKey);
+      return true;
     }
+    return false;
   }
 }

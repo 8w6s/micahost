@@ -347,7 +347,7 @@ test('mica-agent node provisions game service and applies upgrade limits', async
     expect(create?.body.egg.dockerImages.default).toBe('itzg/minecraft-server');
     expect(create?.body.env).toEqual({ SERVER_JARFILE: 'server.jar', EULA: 'TRUE' });
     expect(create?.body.resources).toEqual({ cpu: 100, ramMb: 2048, diskMb: 10240 });
-    expect(create?.body.ports).toEqual([{ containerPort: 25565 }]);
+    expect(create?.body.ports).toEqual([{ containerPort: 25565, protocol: 'tcp' }]);
 
     database().query("UPDATE services SET cpu = '2 vCPU', ram = '4 GB' WHERE id = ?").run(serviceId);
     const upgraded = await shop.applyServiceCoreResources(serviceId);

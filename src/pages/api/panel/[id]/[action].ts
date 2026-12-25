@@ -50,6 +50,7 @@ import {
 } from '../../../../../server/mica-agent';
 import { BodyTooLargeError, readTextBody, withBodyCap } from '../../../../../server/http-body';
 import { RateLimiter } from '../../../../../server/rate-limit';
+import { panelAuditDetail, panelAuditNote, shouldAuditPanelAction } from '../../../../../server/panel-audit';
 import type { InfraNode } from '../../../../../server/shop';
 import { resolveLang } from '../../../../lib/i18n';
 import {
@@ -325,6 +326,12 @@ const uploadByteWindows = new Map<string, { start: number; bytes: number }>();
 function uploadBytesAllowed(accountId: number, serviceId: string, bytes: number): boolean {
   const key = `${accountId}:${serviceId}`;
   const now = Date.now();
+  // L6: expired windows are pruned so the map cannot grow per service forever.
+  if (uploadByteWindows.size > 1000) {
+    for (const [k, w] of uploadByteWindows) {
+      if (now - w.start >= 10 * 60_000) uploadByteWindows.delete(k);
+    }
+  }
   const window = uploadByteWindows.get(key);
   if (!window || now - window.start >= 10 * 60_000) {
     uploadByteWindows.set(key, { start: now, bytes });
@@ -358,12 +365,19 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     // H11: validate EVERY file (name, per-file and TOTAL size) before
     // writing any, so a bad later file leaves no partial upload behind.
     const planned: Array<{ file: File; name: string }> = [];
+    const seenNames = new Set<string>();
     let totalBytes = 0;
     for (const file of uploaded) {
       const name = file.name.split(/[\\/]/).pop()?.trim() ?? '';
-      if (!name || name === '.' || name === '..' || name.length > 255 || /[\0<>]/.test(name)) {
+      // L3: control chars corrupt tar headers; duplicate names in one
+      // multi-upload would silently overwrite each other.
+      if (!name || name === '.' || name === '..' || name.length > 255
+        || new TextEncoder().encode(name).byteLength > 255
+        || /[\u0000-\u001f\u007f<>]/.test(name)
+        || seenNames.has(name.toLowerCase())) {
         return json({ error: m.uploadInvalid }, 400);
       }
+      seenNames.add(name.toLowerCase());
       if (file.size > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
       totalBytes += file.size;
       if (totalBytes > DOCKER_UPLOAD_CAP_BYTES) return json({ error: m.uploadTooLarge }, 413);
@@ -396,7 +410,6 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     if (!guard.allowed) return json({ error: guard.reason }, 409);
     await runContainerCorePower(node, containerId, signal);
     noteExternalPower(service.id, signal);
-    if (actorId !== service.account_id) recordPanelOperation(service.id, actorId, `Panel power ${signal} bởi nhân sự #${actorId}`);
     return json({ accepted: true });
   }
   if (action === 'command') {
@@ -447,11 +460,21 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     if (!directory || !files.length || files.length > 100 || files.some((file) => typeof file !== 'string')) {
       return json({ error: m.deleteSelect }, 400);
     }
+    // L3: report partial failure with what actually completed instead
+    // of a generic 502 after some entries are already gone.
+    const completed: string[] = [];
+    const failed: string[] = [];
     for (const file of files as string[]) {
-      if (isAgentNode(node)) await deleteAgentPath(node, containerId, toAgentGameRel(`${directory}/${file}`));
-      else await deleteDockerPath(node, containerId, toContainerPath(`${directory}/${file}`), gameFileOpts);
+      try {
+        if (isAgentNode(node)) await deleteAgentPath(node, containerId, toAgentGameRel(`${directory}/${file}`));
+        else await deleteDockerPath(node, containerId, toContainerPath(`${directory}/${file}`), gameFileOpts);
+        completed.push(file);
+      } catch {
+        failed.push(file);
+      }
     }
-    return json({ deleted: true });
+    if (failed.length) return json({ error: m.infraConnFailed, completed, failed }, 502);
+    return json({ deleted: true, completed });
   }
   if (action === 'file-chmod') {
     const directory = typeof body?.directory === 'string' ? body.directory : '';
@@ -459,18 +482,31 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     if (!directory || !files.length || files.length > 100) {
       return json({ error: m.chmodInvalid }, 400);
     }
+    // L3: validate every entry before applying any, then report partials.
+    const plannedChmod: Array<{ file: string; mode: string }> = [];
     for (const entry of files) {
       const record = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {};
       const file = typeof record.file === 'string' ? record.file.trim() : '';
       const mode = typeof record.mode === 'string' ? record.mode.trim() : '';
       if (!file || !/^[0-7]{3,4}$/.test(mode)) return json({ error: m.chmodInvalid }, 400);
-      if (isAgentNode(node)) {
-        await chmodAgentPath(node, containerId, toAgentGameRel(`${directory}/${file}`), mode);
-      } else {
-        await chmodDockerPath(node, containerId, toContainerPath(`${directory}/${file}`), mode, gameFileOpts);
+      plannedChmod.push({ file, mode });
+    }
+    const completed: string[] = [];
+    const failed: string[] = [];
+    for (const { file, mode } of plannedChmod) {
+      try {
+        if (isAgentNode(node)) {
+          await chmodAgentPath(node, containerId, toAgentGameRel(`${directory}/${file}`), mode);
+        } else {
+          await chmodDockerPath(node, containerId, toContainerPath(`${directory}/${file}`), mode, gameFileOpts);
+        }
+        completed.push(file);
+      } catch {
+        failed.push(file);
       }
     }
-    return json({ chmodded: true });
+    if (failed.length) return json({ error: m.infraConnFailed, completed, failed }, 502);
+    return json({ chmodded: true, completed });
   }
   return json({ error: m.dockerUnsupported }, 409);
 }
@@ -606,7 +642,7 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
   return json({ error: m.containerActionNotFound }, 404);
 }
 
-async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
+async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return json({ error: m.dockerNodeMissing }, 404);
   const body = await payload(request);
@@ -620,7 +656,6 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (!guard.allowed) return json({ error: guard.reason }, 409);
     await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
     noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    if (actorId !== service.account_id) recordPanelOperation(service.id, actorId, `Panel power ${mapped} bởi nhân sự #${actorId}`);
     return json({ accepted: true });
   }
   if (action === 'exec') {
@@ -683,7 +718,7 @@ async function handleWebPost(service: ShopService, action: string | undefined, r
   if (!service.docker_container_id || !service.infra_node_id) {
     return json({ error: m.dockerUnlinked }, 409);
   }
-  return handleDockerPost(service, action, request, m, actorId);
+  return handleDockerPost(service, action, request, m);
 }
 
 async function handleSleepGet(service: ShopService) {
@@ -869,6 +904,15 @@ export const GET: APIRoute = async (context) => {
   if (panelRateLimited(account.id, service.id, String(action ?? ''))) {
     return json({ error: m.rateLimited }, 429);
   }
+  // M1: staff reading customer files/logs leaves an audit trail.
+  if (shouldAuditPanelAction('GET', String(action ?? ''), account.id, service.account_id)) {
+    try {
+      recordPanelOperation(service.id, account.id, panelAuditNote(
+        String(action), account.id, service.account_id,
+        panelAuditDetail(String(action), null, url),
+      ));
+    } catch (error) { console.error('panel audit failed:', error); }
+  }
   try {
     if (action === 'sleep') return await handleSleepGet(service);
     if (BACKUP_ACTIONS.has(String(action))) {
@@ -917,6 +961,21 @@ export const POST: APIRoute = async (context) => {
   if (panelRateLimited(account.id, service.id, String(action ?? ''))) {
     return json({ error: m.rateLimited }, 429);
   }
+  // M1: audit every non-owner POST action BEFORE it runs (a partial
+  // failure still leaves a trail). Sleep actions audit inside their
+  // handler; multipart uploads audit the target directory only.
+  if (shouldAuditPanelAction('POST', String(action ?? ''), account.id, service.account_id)) {
+    let auditBody: Record<string, unknown> | null = null;
+    if ((context.request.headers.get('content-type') ?? '').includes('application/json')) {
+      auditBody = await payload(context.request.clone()).catch(() => null);
+    }
+    try {
+      recordPanelOperation(service.id, account.id, panelAuditNote(
+        String(action), account.id, service.account_id,
+        panelAuditDetail(String(action), auditBody, url),
+      ));
+    } catch (error) { console.error('panel audit failed:', error); }
+  }
   try {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert' || action === 'sleep-link-rotate' || action === 'sleep-link-revoke') {
       return await handleSleepPost(service, service.account_id, action, context.request, account.id);
@@ -925,7 +984,7 @@ export const POST: APIRoute = async (context) => {
       return await handleBackupPost(service, String(action), context.request, account.id, resolveLang(context.cookies, url) === 'en');
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m, account.id);
-    if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m, account.id);
+    if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
     if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return json({ error: m.legacyCore }, 409);
     if ((service.panel_type === 'game' || service.panel_type === 'code')) return json({ error: m.dockerUnlinked }, 409);
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m, account.id);

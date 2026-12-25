@@ -8,7 +8,8 @@ import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-re
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
 import { startBackupScheduler } from './service-backups';
-import { collectHealthCached, healthHttpStatus, publicHealthReport } from './health';
+import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealthReport } from './health';
+import { RateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 
 /* Fail fast on broken production config (missing origin/keys, demo flags,
@@ -73,17 +74,37 @@ function sessionCookieValue(cookieHeader: string | null): string | undefined {
 }
 
 const startedAt = Date.now();
+/* L7: the API process rate-limits health/catalog per client IP too
+   (the web health route already did); catalog hits SQLite per request. */
+const apiLimiter = new RateLimiter();
+const clientIp = (request: Request, server: { requestIP?: (req: Request) => { address: string } | null } | null | undefined) => {
+  try {
+    return server?.requestIP?.(request)?.address || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+};
 const app = new Elysia()
-  .get('/health', ({ set, headers }) => {
+  .get('/health', ({ set, headers, request, server }) => {
+    if (!apiLimiter.allow(`health:${clientIp(request, server)}`, 60, 60_000)) {
+      set.status = 429;
+      return { ok: false, status: 'error' };
+    }
     // L10: coarse public status; full report only with monitor token.
     const report = collectHealthCached({ startedAt });
     set.status = healthHttpStatus(report);
     set.headers['cache-control'] = 'no-store';
     const token = process.env.MICAHOST_HEALTH_TOKEN?.trim();
     const presented = headers['x-health-token']?.trim();
-    return token && presented === token ? report : publicHealthReport(report);
+    return healthTokenMatches(presented, token) ? report : publicHealthReport(report);
   })
-  .get('/api/catalog', () => ({ products: listCatalogProducts(true).map(publicCatalogProduct) }))
+  .get('/api/catalog', ({ set, request, server }) => {
+    if (!apiLimiter.allow(`catalog:${clientIp(request, server)}`, 120, 60_000)) {
+      set.status = 429;
+      return { error: 'rate limited' };
+    }
+    return { products: listCatalogProducts(true).map(publicCatalogProduct) };
+  })
   .ws('/ws/vnc', {
     open(ws) {
       const data = ws.data as unknown as {
@@ -256,17 +277,24 @@ setInterval(() => {
 startShopScheduler();
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
    Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */
+let rentalSweepRunning = false;
 const rentalSweep = () => {
+  // M6: a sweep lasting >60s must not overlap the next tick.
+  if (rentalSweepRunning) return;
+  rentalSweepRunning = true;
   recordHeartbeat('rental-sweep', 60 * 1000);
   /* Gồm: đồng bộ QR thành viên/khách/gia hạn, hoàn ví hết hạn gom tiền,
      cảnh báo 15 phút (email + thông báo), dừng container khi hết buổi. */
   try {
     syncSessionSharePayments();
-    void sweepRentalSessionsAsync().catch((error) => {
-      recordHeartbeatError('rental-sweep', 60 * 1000);
-      console.error('rental-session sweep failed', error);
-    });
+    void sweepRentalSessionsAsync()
+      .catch((error) => {
+        recordHeartbeatError('rental-sweep', 60 * 1000);
+        console.error('rental-session sweep failed', error);
+      })
+      .finally(() => { rentalSweepRunning = false; });
   } catch (error) {
+    rentalSweepRunning = false;
     recordHeartbeatError('rental-sweep', 60 * 1000);
     console.error('rental-session sweep failed', error);
   }

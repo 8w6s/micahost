@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { hasShellMetacharacters } from './startup-quote';
+import { isNonPublicIpAddress } from './ip-ranges';
 
 /**
  * Egg lai / công thức cộng đồng (docs/unique-roadmap.md mục 3, docs/egg-recipes.md).
@@ -301,6 +303,13 @@ function validateVariableValue(key: string, value: string, rules: string): void 
     if (max && value.length > Number(max.slice(4))) {
       throw new Error(`invalid recipe: variable ${key} too long`);
     }
+    // H1: string variables land in the victim's startup command. Reject
+    // shell metacharacters at publish/import/use time (the quoting layer
+    // in substituteStartup is the second line of defense). Spaces,
+    // unicode and apostrophes stay legal for server names.
+    if (hasShellMetacharacters(value)) {
+      throw new Error(`invalid recipe: variable ${key} contains shell metacharacters`);
+    }
   }
 }
 
@@ -446,15 +455,7 @@ function isPrivateHost(hostname: string): boolean {
     || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home')
     || host.endsWith('.')) return true;
   if (host.includes(':')) return true; // IPv6 literal hosts: not allowed for artifacts
-  if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') && host.includes(':')
-    || host.startsWith('fd') && host.includes(':')) return true;
-  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-    if (a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224) return true;
-  }
-  return false;
+  return isNonPublicIpAddress(host);
 }
 
 /** Chuẩn hoá tag: bỏ dấu tiếng Việt, thường hoá, gạch nối. */

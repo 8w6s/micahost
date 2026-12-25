@@ -4,6 +4,7 @@ import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { database } from './accounts';
 import { isBlockedCodeEnvKey } from './code-hosting';
+import { isNonPublicIpAddress } from './ip-ranges';
 import {
   mkdirDockerPath,
   readDockerFile,
@@ -667,19 +668,9 @@ export function setRecipeInstallDepsForTests(deps: RecipeInstallDeps | null) {
 
 function isPrivateIp(ip: string): boolean {
   const host = ip.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') && host.includes(':')
-    || host.startsWith('fd') && host.includes(':') || host.startsWith('::ffff:')) {
-    // ::ffff:a.b.c.d mapped forms: check the embedded IPv4 below.
-    if (!host.startsWith('::ffff:')) return true;
-  }
-  const v4 = host.replace(/^::ffff:/, '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224
-      || (a === 100 && b >= 64 && b <= 127);
-  }
-  return isIP(host) === 6; // any other literal IPv6: refuse (recipes use DNS names)
+  // M9: shared non-public range check; any other literal IPv6 is also
+  // refused (recipes use DNS names).
+  return isNonPublicIpAddress(host) || isIP(host) === 6;
 }
 
 /** Resolve + validate; returns the validated public IPs to pin (M6). */

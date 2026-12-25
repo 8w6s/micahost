@@ -1,4 +1,5 @@
 import { database } from '../accounts';
+import { likeContains } from '../like';
 import { PROMO_COUPON_CODE_MINI, PROMO_COUPON_FIRST_MONTH } from '../pricing';
 
 export interface ShopCoupon {
@@ -58,16 +59,19 @@ export function listAdminAuditLogs(limit = 120, query = ''): AdminAuditLog[] {
       'SELECT * FROM admin_audit_logs ORDER BY created_at DESC, id DESC LIMIT ?'
     ).all(safeLimit);
   }
-  const like = `%${q}%`;
+  const like = likeContains(q);
   return database().query<AdminAuditLog, [string, string, string, string, number]>(
     `SELECT * FROM admin_audit_logs
-     WHERE lower(actor_email) LIKE ? OR lower(action) LIKE ? OR lower(target_id) LIKE ? OR lower(detail) LIKE ?
+     WHERE lower(actor_email) LIKE ? ESCAPE '\\' OR lower(action) LIKE ? ESCAPE '\\' OR lower(target_id) LIKE ? ESCAPE '\\' OR lower(detail) LIKE ? ESCAPE '\\'
      ORDER BY created_at DESC, id DESC LIMIT ?`
   ).all(like, like, like, like, safeLimit);
 }
 
-export function listAdminCoupons(): ShopCoupon[] {
-  return database().query<ShopCoupon, []>('SELECT * FROM coupons ORDER BY created_at DESC, code ASC').all();
+export function listAdminCoupons(limit = 500): ShopCoupon[] {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(2000, Math.trunc(limit))) : 500;
+  return database().query<ShopCoupon, [number]>(
+    'SELECT * FROM coupons ORDER BY created_at DESC, code ASC LIMIT ?',
+  ).all(safeLimit);
 }
 
 export function saveAdminCoupon(input: {
