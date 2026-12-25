@@ -138,8 +138,27 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
 </html>
 
 <script>
+  // Keep the typed email/username across a failed sign-in redirect so a
+  // wrong password does not clear it. sessionStorage only (tab-scoped,
+  // never in the URL, never the password); restored only into an empty
+  // identifier field, then focus moves to the password field on error.
+  const AUTH_ID_KEY = 'micahost:auth-identifier';
+  const identifierInput = document.querySelector<HTMLInputElement>('.auth-card form input[name="email"]');
+  try {
+    const saved = sessionStorage.getItem(AUTH_ID_KEY);
+    if (identifierInput && saved && !identifierInput.value) {
+      identifierInput.value = saved.slice(0, 254);
+      if (new URLSearchParams(location.search).get('error') === 'invalid') {
+        document.querySelector<HTMLInputElement>('.auth-card form input[name="password"]')?.focus();
+      }
+    }
+  } catch { /* storage unavailable: form still works */ }
   document.querySelectorAll<HTMLFormElement>('.auth-card form').forEach((form) => {
     form.addEventListener('submit', () => {
+      try {
+        const identifier = form.querySelector<HTMLInputElement>('input[name="email"]')?.value.trim();
+        if (identifier) sessionStorage.setItem(AUTH_ID_KEY, identifier.slice(0, 254));
+      } catch { /* ignore */ }
       const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
       if (!button || button.disabled) return;
       button.disabled = true;

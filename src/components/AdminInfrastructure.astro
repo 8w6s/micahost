@@ -98,6 +98,7 @@ const counts = {
 };
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.infrastructure;
+const ovhCopy = getMessages(lang).surfaces.adminInfra;
 const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
 
 const statusLabels: Record<ShopService['status'], string> = {
@@ -135,6 +136,14 @@ const clientI18n = {
 ---
 
 <div class="infra-page" data-infra-i18n={JSON.stringify(clientI18n)}>
+  <section class="infra-connection configured" aria-label={ovhCopy.ovhPrimaryTitle}>
+    <span class="infra-connection-icon"><Icon name="mica-cloud" /></span>
+    <div>
+      <strong>{ovhCopy.ovhPrimaryTitle}</strong>
+      <p>{ovhCopy.ovhPrimaryBody}</p>
+    </div>
+    <a class="infra-button" href="/admin/ovh-source/">{ovhCopy.ovhPrimaryLink}</a>
+  </section>
   <section class:list={['infra-connection', connectionResult]} aria-live="polite">
     <span class="infra-connection-icon"><Icon name={connectionResult === 'connected' ? 'check' : 'info'} /></span>
     <div>

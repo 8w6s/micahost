@@ -1,22 +1,25 @@
 ---
 import Icon from './Icon.astro';
-import { formatVnd } from '../lib/ui';
+import { fmt, formatVndLang, getMessages, resolveLang } from '../lib/i18n';
 import {
   GAME_TIER_RAM_GB, OVH_CATALOG_VERIFIED_AT, OVH_DEDICATED_PLANS, OVH_VPS_PLANS,
   getOvhPricingConfig, listProvisionings, planMonthlyCostVnd, readOvhApiConfig,
   suggestTierPrice,
 } from '../../server/ovh';
 
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).surfaces.ovh;
+const formatVnd = (amount: number) => formatVndLang(amount, lang);
 const cfg = getOvhPricingConfig();
 const apiConfig = readOvhApiConfig();
 const provisionings = listProvisionings(20);
 const flash = Astro.url.searchParams.get('ovh_flash') ?? '';
 const error = Astro.url.searchParams.get('ovh_error') ?? '';
 const stateLabels: Record<string, string> = {
-  selected: 'Đã chọn gói', cart_created: 'Đã tạo giỏ', ordered: 'Đã đặt hàng',
-  awaiting_delivery: 'Chờ OVH giao máy', installing_os: 'Đang cài OS',
-  bootstrapping_agent: 'Đang cài Mica Agent', registering_node: 'Đang đăng ký node',
-  health_check: 'Kiểm tra sức khỏe', ready: 'Sẵn sàng', failed: 'Lỗi — có thể thử lại',
+  selected: t.stateSelected, cart_created: t.stateCartCreated, ordered: t.stateOrdered,
+  awaiting_delivery: t.stateAwaitingDelivery, installing_os: t.stateInstallingOs,
+  bootstrapping_agent: t.stateBootstrapping, registering_node: t.stateRegistering,
+  health_check: t.stateHealthCheck, ready: t.stateReady, failed: t.stateFailed,
 };
 const focusPlan = OVH_DEDICATED_PLANS[0];
 ---
@@ -26,100 +29,93 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
   {error && <p class="client-alert error" role="alert">{error}</p>}
 
   <section class="ws-card">
-    <h2><Icon name="mica-cloud" /> Nguồn hạ tầng OVHcloud</h2>
-    <p>
-      Micahost thuê dedicated server OVHcloud (ưu tiên Singapore) làm node chạy Mica Agent.
-      Giá dưới đây kiểm chứng ngày {OVH_CATALOG_VERIFIED_AT} từ trang chính thức OVHcloud/Kimsufi,
-      chưa gồm thuế; chi tiết nguồn trong <code>docs/ovh-source.md</code>.
-      {apiConfig
-        ? ' API thật đã cấu hình qua biến môi trường; đặt hàng thật vẫn khóa trừ khi bật MICAHOST_OVH_ALLOW_ORDER=1.'
-        : ' Chưa có API key thật (MICAHOST_OVH_APP_KEY/SECRET/CONSUMER_KEY) — mọi provisioning ở đây chạy mock, không tiêu tiền.'}
-    </p>
+    <h2><Icon name="mica-cloud" /> {t.sourceTitle}</h2>
+    <p>{fmt(t.sourceBody, { date: OVH_CATALOG_VERIFIED_AT })}{apiConfig ? t.sourceApiConfigured : t.sourceApiMissing}</p>
   </section>
 
   <section class="ws-card">
-    <h3>Bảng gói dedicated game</h3>
+    <h3>{t.dedicatedTitle}</h3>
     <div class="ws-table-wrap">
-      <table class="ws-table">
-        <thead><tr><th>Gói</th><th>CPU</th><th>RAM</th><th>Lưu trữ</th><th>Băng thông</th><th>Giá nguồn/tháng</th><th>Phí cài đặt</th><th>Chi phí quy đổi</th><th>Trạng thái</th></tr></thead>
+      <table class="ws-table ovh-table">
+        <thead><tr><th>{t.colPlan}</th><th>CPU</th><th>RAM</th><th>{t.colStorage}</th><th>{t.colBandwidth}</th><th>{t.colSourcePrice}</th><th>{t.colSetupFee}</th><th>{t.colConvertedCost}</th><th>{t.colStatus}</th></tr></thead>
         <tbody>
           {OVH_DEDICATED_PLANS.map((plan) => (
             <tr>
-              <td><strong>{plan.name}</strong><br /><small>{plan.noteVi}</small></td>
+              <td><strong>{plan.name}</strong><br /><small>{t.planNotes[plan.id as keyof typeof t.planNotes] || plan.noteVi}</small></td>
               <td>{plan.cpu}</td>
               <td>{plan.ramGb}–{plan.ramMaxGb} GB</td>
               <td>{plan.storage}</td>
-              <td>{plan.bandwidthMbps} Mbps{plan.apacTrafficTb ? ` · APAC ${plan.apacTrafficTb} TB ra` : ' · quota APAC chưa rõ'}</td>
+              <td>{plan.apacTrafficTb ? fmt(t.bandwidthApac, { mbps: plan.bandwidthMbps, tb: plan.apacTrafficTb }) : fmt(t.bandwidthUnknown, { mbps: plan.bandwidthMbps })}</td>
               <td>US${plan.monthlyUsd}</td>
               <td>US${plan.setupUsd}</td>
-              <td>{formatVnd(planMonthlyCostVnd(plan, cfg))}/tháng</td>
-              <td><span class:list={['ws-status', plan.verified ? 'is-ok' : 'is-warn']}>{plan.verified ? 'Đã kiểm chứng' : 'Chưa kiểm chứng APAC'}</span></td>
+              <td>{fmt(t.costPerMonth, { cost: formatVnd(planMonthlyCostVnd(plan, cfg)) })}</td>
+              <td><span class:list={['ws-status', plan.verified ? 'is-ok' : 'is-warn']}>{plan.verified ? t.verified : t.unverifiedApac}</span></td>
             </tr>
           ))}
         </tbody>
       </table>
     </div>
-    <p><small>VPS thay thế để test rẻ: {OVH_VPS_PLANS.map((p) => `${p.name} ${p.ramGb}GB từ US$${p.monthlyUsd} (quota APAC ${p.apacTrafficTb} TB rồi bóp 10 Mbps)`).join(' · ')}.</small></p>
+    <p><small>{fmt(t.vpsFallback, { plans: OVH_VPS_PLANS.map((plan) => fmt(t.vpsFallbackPlan, { name: plan.name, ram: plan.ramGb, price: plan.monthlyUsd, tb: plan.apacTrafficTb })).join(' · ') })}</small></p>
   </section>
 
   <section class="ws-card">
-    <h3>Máy tính biên lợi nhuận — {focusPlan.name}</h3>
+    <h3>{fmt(t.marginTitle, { plan: focusPlan.name })}</h3>
     <form method="post" class="admin-settings-form">
       <input type="hidden" name="intent" value="save-ovh-pricing" />
-      <label>Tỷ giá USD→VND<input name="usd_vnd_rate" type="number" min="1000" step="100" value={cfg.usdVndRate} /></label>
-      <label>Biên cộng (%)<input name="margin_percent" type="number" min="-50" max="1000" step="5" value={cfg.marginPercent} /></label>
-      <label>Phân bổ phí cài đặt (tháng)<input name="setup_months" type="number" min="1" max="60" value={cfg.setupAmortizationMonths} /></label>
-      <label>Lấp đầy giả định (%)<input name="occupancy_percent" type="number" min="5" max="100" step="5" value={Math.round(cfg.occupancy * 100)} /></label>
-      <label>RAM dự phòng host (GB)<input name="host_reserve_gb" type="number" min="0" max="64" step="1" value={cfg.hostReserveRamGb} /></label>
-      <label>Oversell RAM (nhờ server ngủ)<input name="ram_oversell" type="number" min="1" max="4" step="0.1" value={cfg.ramOversell} /></label>
-      <button type="submit" class="ws-primary">Lưu cấu hình giá</button>
+      <label>{t.fieldRate}<input name="usd_vnd_rate" type="number" min="1000" step="100" value={cfg.usdVndRate} /></label>
+      <label>{t.fieldMargin}<input name="margin_percent" type="number" min="-50" max="1000" step="5" value={cfg.marginPercent} /></label>
+      <label>{t.fieldSetupMonths}<input name="setup_months" type="number" min="1" max="60" value={cfg.setupAmortizationMonths} /></label>
+      <label>{t.fieldOccupancy}<input name="occupancy_percent" type="number" min="5" max="100" step="5" value={Math.round(cfg.occupancy * 100)} /></label>
+      <label>{t.fieldHostReserve}<input name="host_reserve_gb" type="number" min="0" max="64" step="1" value={cfg.hostReserveRamGb} /></label>
+      <label>{t.fieldOversell}<input name="ram_oversell" type="number" min="1" max="4" step="0.1" value={cfg.ramOversell} /></label>
+      <button type="submit" class="ws-primary">{t.savePricing}</button>
     </form>
     <div class="ws-table-wrap">
-      <table class="ws-table">
-        <thead><tr><th>Gói game</th><th>Số server/node</th><th>Chi phí/slot</th><th>Giá gợi ý/tháng</th><th>Lãi ở mức lấp đầy giả định</th></tr></thead>
+      <table class="ws-table ovh-table">
+        <thead><tr><th>{t.colGamePlan}</th><th>{t.colServersPerNode}</th><th>{t.colCostPerSlot}</th><th>{t.colSuggestedPrice}</th><th>{t.colProfit}</th></tr></thead>
         <tbody>
           {GAME_TIER_RAM_GB.map((ram) => {
             const tier = suggestTierPrice(focusPlan, cfg, ram);
             return (
               <tr>
-                <td>{ram} GB RAM</td>
+                <td>{fmt(t.ramTier, { ram })}</td>
                 <td>{tier.capacityPerNode}</td>
                 <td>{formatVnd(tier.costPerSlotVnd)}</td>
                 <td><strong>{formatVnd(tier.suggestedPriceVnd)}</strong></td>
-                <td>{formatVnd(tier.profitAtOccupancyVnd)}/node/tháng</td>
+                <td>{fmt(t.profitPerNode, { profit: formatVnd(tier.profitAtOccupancyVnd) })}</td>
               </tr>
             );
           })}
         </tbody>
       </table>
     </div>
-    <p><small>Giá gợi ý chỉ để admin tham khảo — shop khách không đổi cho tới khi admin tự xuất bản gói.</small></p>
-    <p><small><strong>Quota gói tháng:</strong> node 32GB tốn ~2,07tr ₫/tháng (73,8k/GB khi đầy) nên gói tháng 24/7 lỗ ở mọi giá bán được tại VN — chỉ bán premium giới hạn ≤30% RAM node (≈8GB trên node 32GB, ≈18GB trên node 64GB), hết slot thì waitlist + gợi ý thuê buổi/pay-by-play. Preset 32GB không xuất bản gói tháng trên node 32GB; 16GB chỉ mở khi có node 64GB hoặc slot tháng trống thật. Session là dòng gánh node (hòa vốn ~49% slot-đêm ở 20k/buổi), pay-by-play/code là giữ chân + filler. Chi tiết: nghiên cứu giá 2026-12-26, mặc định sửa ở Admin &gt; Mã giảm giá &amp; giá.</small></p>
+    <p><small>{t.marginNote}</small></p>
+    <p><small><strong>{t.quotaNoteLabel}</strong> {t.quotaNote.replace(t.quotaNoteLabel, '').trim()}</small></p>
   </section>
 
   <section class="ws-card">
-    <h3>Cấp phát node (provisioning)</h3>
+    <h3>{t.provisioningTitle}</h3>
     <form method="post" class="admin-settings-form">
       <input type="hidden" name="intent" value="create-ovh-provisioning" />
-      <label>Gói OVH
-        <select name="plan_id">{OVH_DEDICATED_PLANS.map((p) => <option value={p.id}>{p.name} — US${p.monthlyUsd}/tháng</option>)}</select>
+      <label>{t.fieldOvhPlan}
+        <select name="plan_id">{OVH_DEDICATED_PLANS.map((plan) => <option value={plan.id}>{fmt(t.ovhPlanOption, { name: plan.name, price: plan.monthlyUsd })}</option>)}</select>
       </label>
-      <label>Region
+      <label>{t.fieldRegion}
         <select name="region">
-          <option value="sgp">Singapore (SGP) — gần VN nhất</option>
+          <option value="sgp">{t.regionSgp}</option>
           <option value="syd">Sydney (SYD)</option>
           <option value="ynm">Mumbai (YNM)</option>
         </select>
       </label>
-      <label>Tên node<input name="node_name" placeholder="ovh-sgp-1" required /></label>
-      <button type="submit" class="ws-primary">{apiConfig ? 'Bắt đầu cấp phát' : 'Tạo provisioning mẫu (mock)'}</button>
+      <label>{t.fieldNodeName}<input name="node_name" placeholder="ovh-sgp-1" required /></label>
+      <button type="submit" class="ws-primary">{apiConfig ? t.startProvisioning : t.createMock}</button>
     </form>
     {provisionings.length === 0
-      ? <p>Chưa có provisioning nào.</p>
+      ? <p>{t.noProvisionings}</p>
       : (
         <div class="ws-table-wrap">
-          <table class="ws-table">
-            <thead><tr><th>Node</th><th>Gói / Region</th><th>Trạng thái</th><th>IP</th><th></th></tr></thead>
+          <table class="ws-table ovh-table">
+            <thead><tr><th>{t.colNode}</th><th>{t.colPlanRegion}</th><th>{t.colStatus}</th><th>IP</th><th></th></tr></thead>
             <tbody>
               {provisionings.map((p) => (
                 <tr>
@@ -132,7 +128,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
                       <form method="post">
                         <input type="hidden" name="intent" value="advance-ovh-provisioning" />
                         <input type="hidden" name="id" value={p.id} />
-                        <button type="submit" class="ws-primary">{p.state === 'failed' ? 'Thử lại' : 'Chạy tiếp'}</button>
+                        <button type="submit" class="ws-primary">{p.state === 'failed' ? t.retry : t.advance}</button>
                       </form>
                     )}
                   </td>
@@ -144,3 +140,16 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
       )}
   </section>
 </div>
+
+<style>
+  /* OVH admin tables: keep columns readable on mobile by scrolling with
+     a sensible min-width instead of crushing cells; env var names in the
+     intro copy wrap instead of overflowing. */
+  .ovh-table { min-width: 720px; }
+  .ovh-table td, .ovh-table th { overflow-wrap: anywhere; }
+  .ws-card p { overflow-wrap: anywhere; }
+  @media (max-width: 720px) {
+    .ovh-table { min-width: 640px; }
+    .ovh-table th, .ovh-table td { padding: 8px; font-size: 12.5px; }
+  }
+</style>

@@ -118,7 +118,7 @@ const navAll = admin ? [
   { label: wt.navAdmin.invoices, path: 'invoices/', section: 'hoa-don', group: wt.groups.store, icon: 'invoice' as const, badge: 0 },
   { label: wt.navAdmin.services, path: 'services/', section: 'dich-vu', group: wt.groups.ops, icon: 'server' as const, badge: 0 },
   ...(infraEnabled ? [{ label: wt.navAdmin.infrastructure, path: 'infrastructure/', section: 'ha-tang', group: wt.groups.ops, icon: 'infrastructure' as const, badge: 0 }] : []),
-  ...(infraEnabled ? [{ label: 'Nguồn OVHcloud', path: 'ovh-source/', section: 'nguon-ovh', group: wt.groups.ops, icon: 'cloud' as const, badge: 0 }] : []),
+  ...(infraEnabled ? [{ label: wsLang === 'en' ? 'OVHcloud Source' : 'Nguồn OVHcloud', path: 'ovh-source/', section: 'nguon-ovh', group: wt.groups.ops, icon: 'cloud' as const, badge: 0 }] : []),
   { label: wt.navAdmin.customers, path: 'customers/', section: 'khach-hang', group: wt.groups.ops, icon: 'users' as const, badge: 0 },
   { label: wt.navAdmin.support, path: 'support/', section: 'ho-tro', group: wt.groups.ops, icon: 'support' as const, badge: 0 },
   { label: wt.navAdmin.abuse, path: 'abuse/', section: 'vi-pham', group: wt.groups.ops, icon: 'shield' as const, badge: pendingAbuseCount },
