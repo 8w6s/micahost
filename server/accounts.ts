@@ -417,7 +417,7 @@ export function database() {
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-      domain TEXT NOT NULL UNIQUE,
+      domain TEXT NOT NULL,
       target_port INTEGER NOT NULL DEFAULT 3000 CHECK (target_port BETWEEN 1 AND 65535),
       ssl_status TEXT NOT NULL DEFAULT 'pending' CHECK (ssl_status IN ('pending', 'active', 'error')),
       created_at INTEGER NOT NULL,
