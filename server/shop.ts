@@ -9,6 +9,10 @@ export { getAccountBanStatus, setAccountBanStatus };
 import { emailCustomerBilingual } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
+import { createLogger } from './logger';
+import { recordSchedulerRun } from './metrics';
+
+const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
 import { isVpsProvisioned } from '../src/lib/service-state';
 import {
@@ -1492,7 +1496,7 @@ export async function syncServiceCorePower(
   }
 
   if (failures.length) {
-    console.warn(`shop: core ${mode} failed for ${serviceId}: ${failures.join('; ')}`);
+    log.warn('provisioning.core_failed', { mode, serviceId, failures: failures.join('; ') });
     try {
       recordServiceEvent(
         db, serviceId, null, 'status', svc.status, svc.status,
@@ -1588,7 +1592,7 @@ export async function applyServiceCoreResources(
       pendingManual.length ? `cần admin áp dụng giới hạn tài nguyên thủ công ở core: ${pendingManual.join(', ')}` : '',
       failures.length ? `áp dụng thất bại: ${failures.join('; ')}` : '',
     ].filter(Boolean).join(' · ');
-    console.warn(`shop: upgrade core apply pending for ${serviceId}: ${detail}`);
+    log.warn('provisioning.upgrade_pending', { serviceId, detail });
     try {
       recordServiceEvent(db, serviceId, null, 'status', svc.status, svc.status,
         `Nâng cấp gói: cấu hình mới (${svc.cpu} · ${svc.ram} · ${svc.disk}) ${detail}`.slice(0, 400), Date.now());
@@ -2520,6 +2524,7 @@ export function startShopScheduler() {
     if (running) return;
     running = true;
     recordHeartbeat('billing', 15 * 60 * 1000);
+    const billingStarted = performance.now();
     try {
       const auto = getAutomationSettings();
       const authRecords = purgeExpiredAuthTokens();
@@ -2534,17 +2539,19 @@ export function startShopScheduler() {
       // M13: tên miền verified quá 30 ngày được kiểm TXT lại định kỳ.
       await reverifyStaleServiceDomains().catch(() => 0);
       const schedules = await runDueServerSchedules();
-      if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending || notifiedWaitlist.length) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
+      recordSchedulerRun('billing', 'ok', (performance.now() - billingStarted) / 1000);
+      if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending || notifiedWaitlist.length) log.info('billing.run', { issued, cancelled, suspended, schedules, authRecords, expiredPending, sweptPartials, waitlistNotified: notifiedWaitlist.length });
     } catch (error) {
       recordHeartbeatError('billing', 15 * 60 * 1000);
-      console.error('shop: renewal invoice run failed', error);
+      recordSchedulerRun('billing', 'error', (performance.now() - billingStarted) / 1000);
+      log.error('billing.run_failed', { err: error });
     } finally {
       running = false;
     }
   };
   void run();
   scheduler = setInterval(() => void run(), 15 * 60 * 1000);
-  console.info('shop: billing scheduler started');
+  log.info('billing.scheduler_started');
 }
 
 export function listCustomerServices(accountId: number) {
@@ -3263,7 +3270,7 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
     } else {
       database().query("UPDATE proxmox_provision_jobs SET error = ?, updated_at = ? WHERE id = ? AND status = 'running'")
         .run(message.slice(0, 240), Date.now(), job.id);
-      console.error(`proxmox: không đọc được task ${job.task_id}`, error);
+      log.error('proxmox.task_read_failed', { taskId: job.task_id, err: error });
     }
     return;
   }
@@ -3360,11 +3367,14 @@ export function startProxmoxProvisionScheduler() {
   if (proxmoxProvisionTimer) return;
   const run = async () => {
     recordHeartbeat('proxmox-provision', 5000);
+    const provisionStarted = performance.now();
     try {
       await processProxmoxProvisionJobsOnce();
+      recordSchedulerRun('proxmox-provision', 'ok', (performance.now() - provisionStarted) / 1000);
     } catch (error) {
       recordHeartbeatError('proxmox-provision', 5000);
-      console.error('proxmox: provisioning queue failed', error);
+      recordSchedulerRun('proxmox-provision', 'error', (performance.now() - provisionStarted) / 1000);
+      log.error('proxmox.provision_queue_failed', { err: error });
     }
   };
   void run();
@@ -3604,6 +3614,15 @@ export interface InfraNode {
   enabled: number;
   created_at: number;
   updated_at: number;
+  /* Live agent health (server/agent-health.ts); absent on old rows. */
+  agent_status?: string | null;
+  agent_last_seen_at?: number | null;
+  agent_last_probe_at?: number | null;
+  agent_latency_ms?: number | null;
+  agent_consecutive_failures?: number | null;
+  agent_last_error?: string | null;
+  agent_version?: string | null;
+  agent_next_probe_at?: number | null;
 }
 
 export function listInfraNodes(): InfraNode[] {

@@ -4,6 +4,9 @@ import { database } from './accounts';
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
 import { recordPaymentReconciliationHold } from './payment-reconciliation';
 import { isProductionEnv } from './env-validation';
+import { createLogger } from './logger';
+
+const log = createLogger({ component: 'payments' });
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import {
   findAdminInvoicesByNumbers,
@@ -388,9 +391,10 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
       'multiple_invoices',
       distinctInvoices.map((inv) => inv.number),
     );
-    console.warn(
-      `sepay: transfer memo matches ${distinctInvoices.length} invoices (${distinctInvoices.map((inv) => inv.number).join(', ')}); holding for manual reconciliation`,
-    );
+    log.warn('sepay.multiple_invoices_hold', {
+      invoiceCount: distinctInvoices.length,
+      invoiceNumbers: distinctInvoices.map((inv) => inv.number),
+    });
     return {
       ok: true,
       status: 200,

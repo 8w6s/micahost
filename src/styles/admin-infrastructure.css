@@ -183,6 +183,7 @@
 .infra-node-meta > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
 .infra-node-meta span { color: var(--dim); font-size: 11px; flex-shrink: 0; }
 .infra-node-meta strong { color: var(--ink); font-size: 12px; text-align: right; overflow-wrap: anywhere; }
+.infra-node-meta > .infra-banner { justify-content: flex-start; align-items: center; }
 
 @media (max-width: 960px) {
   .infra-ip-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -5,13 +5,17 @@ import { currentAccount } from './lib/session';
 import { pathNeedsAccount } from './lib/middleware-account';
 import { bodyCapForPath, withBodyCap } from '../server/http-body';
 import { assertProductionEnv } from '../server/env-validation';
+import { createLogger, resolveRequestId, runWithRequestId } from '../server/logger';
+import { normalizeRoute, recordHttpRequest } from '../server/metrics';
+
+const log = createLogger({ component: 'web' });
 
 /* M12: web process asserts production env too (not only the API process /
    systemd ExecStartPre). Skipped during `astro build`, which imports
    middleware without production secrets present. */
 if (!process.argv.some((arg) => arg === 'build' || arg.endsWith('astro'))) {
   for (const warning of assertProductionEnv()) {
-    console.warn(`env-check warning: ${warning}`);
+    log.warn('env-check.warning', { warning });
   }
 }
 
@@ -76,7 +80,7 @@ function applyTokenHeaders(pathname: string, response: Response): Response {
   return response;
 }
 
-export const onRequest = defineMiddleware(async (context, next) => {
+const handleRequest = defineMiddleware(async (context, next) => {
   /* Body-size caps before any formData()/json() parsing buffers the
      request: ordinary forms are small, the panel file upload and the
      admin .micaup package are the only legitimately large bodies. */
@@ -193,4 +197,48 @@ export const onRequest = defineMiddleware(async (context, next) => {
     response.headers.set('Strict-Transport-Security', 'max-age=86400');
   }
   return applyTokenHeaders(context.url.pathname, response);
+});
+
+/**
+ * Observability wrapper: request-id correlation (echoed as
+ * x-request-id, present on every log line emitted while handling the
+ * request) plus HTTP metrics + a structured access log for API routes.
+ * Page routes only get the id header — access-logging every page view
+ * would drown the signal; health/metrics polls log at debug.
+ */
+export const onRequest = defineMiddleware(async (context, next) => {
+  const requestId = resolveRequestId(context.request.headers.get('x-request-id'));
+  const started = performance.now();
+  return runWithRequestId(requestId, async () => {
+    let response: Response;
+    try {
+      response = (await handleRequest(context, next)) as Response;
+    } catch (error) {
+      log.error('http.request_failed', {
+        method: context.request.method,
+        route: normalizeRoute(context.url.pathname),
+        durationMs: Math.round(performance.now() - started),
+        err: error,
+      });
+      throw error;
+    }
+    try { response.headers.set('x-request-id', requestId); } catch { /* immutable headers */ }
+    if (context.url.pathname.startsWith('/api/')) {
+      const durationMs = performance.now() - started;
+      recordHttpRequest('web', context.url.pathname, context.request.method,
+        response.status, durationMs / 1000);
+      const fields = {
+        method: context.request.method,
+        route: normalizeRoute(context.url.pathname),
+        status: response.status,
+        durationMs: Math.round(durationMs),
+      };
+      if (response.status >= 500) log.error('http.request', fields);
+      else if (response.status >= 400) log.warn('http.request', fields);
+      else if (context.url.pathname === '/api/health' || context.url.pathname === '/api/metrics') {
+        log.debug('http.request', fields);
+      } else log.info('http.request', fields);
+    }
+    return response;
+  });
 });

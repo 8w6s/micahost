@@ -2,6 +2,10 @@ import { createSocket } from 'node:dgram';
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
 import { recordHeartbeat, recordHeartbeatError } from '../heartbeat';
+import { createLogger } from '../logger';
+import { recordSchedulerRun, recordSleepTransition } from '../metrics';
+
+const log = createLogger({ component: 'sleep' });
 import { bilingualEmail, emailCustomer } from '../notifications';
 import {
   getDockerContainerLogs,
@@ -809,6 +813,8 @@ function markSleeping(db: ReturnType<typeof database>, ctx: ServiceCtx, now: num
   ctx.disk_charged_days = 0;
   ctx.last_sleep_at = now;
   ctx.sleep_reason = reason;
+  recordSleepTransition('sleep', reason);
+  log.info('sleep.transition', { serviceId: ctx.service_id, to: 'sleeping', reason });
 }
 
 function markAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, awakeSince: number, now: number) {
@@ -824,6 +830,8 @@ function markAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, awakeSince:
   ctx.charged_blocks = 0;
   ctx.last_activity_at = now;
   ctx.last_wake_at = now;
+  recordSleepTransition('wake');
+  log.info('sleep.transition', { serviceId: ctx.service_id, to: 'awake' });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1172,6 +1180,8 @@ async function wakeInternal(
   } catch (error) {
     db.query("UPDATE service_sleep_settings SET state = 'sleeping', updated_at = ? WHERE service_id = ? AND state = 'waking'")
       .run(Date.now(), ctx.service_id);
+    recordSleepTransition('wake_failed');
+    log.warn('sleep.wake_failed', { serviceId: ctx.service_id, err: error });
     throw error instanceof Error ? error : new Error('Không đánh thức được server.');
   }
   // Idle clock starts at wake: the owner gets the full idle window to join.
@@ -1276,6 +1286,8 @@ async function performSleep(
       .run(Date.now(), ctx.service_id);
     ctx.state = 'idle_warning';
     recordSleepEvent(db, ctx, `Chưa ngủ được server: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300), now);
+    recordSleepTransition('sleep_failed', reason);
+    log.warn('sleep.sleep_failed', { serviceId: ctx.service_id, reason, err: error });
     return false;
   }
   finalizeSession(db, ctx, now, now, `Giờ chơi (server ngủ: ${reason})`);
@@ -1570,7 +1582,7 @@ export async function runSleepTick(now = Date.now(), deps: SleepDeps = defaultDe
       await tickOne(db, ctx, now, deps, summary);
     } catch (error) {
       summary.errors++;
-      console.warn(`sleep: tick failed for ${ctx.service_id}: ${error instanceof Error ? error.message : String(error)}`);
+      log.warn('sleep.tick_failed', { serviceId: ctx.service_id, err: error });
     }
   }
   return summary;
@@ -1585,19 +1597,22 @@ export function startSleepScheduler() {
     if (running) return;
     running = true;
     recordHeartbeat('auto-sleep', 60_000);
+    const sleepStarted = performance.now();
     try {
       const summary = await runSleepTick();
+      recordSchedulerRun('auto-sleep', summary.errors > 0 ? 'error' : 'ok', (performance.now() - sleepStarted) / 1000);
       if (summary.slept || summary.warned || summary.chargedVnd || summary.forcedSleep) {
-        console.info(`sleep: checked ${summary.checked}, slept ${summary.slept}, warned ${summary.warned}, charged ${summary.chargedVnd} VND, forced ${summary.forcedSleep}`);
+        log.info('sleep.tick', { checked: summary.checked, slept: summary.slept, warned: summary.warned, chargedVnd: summary.chargedVnd, forcedSleep: summary.forcedSleep, errors: summary.errors });
       }
     } catch (error) {
       recordHeartbeatError('auto-sleep', 60_000);
-      console.error('sleep: scheduler run failed', error);
+      recordSchedulerRun('auto-sleep', 'error', (performance.now() - sleepStarted) / 1000);
+      log.error('sleep.scheduler_failed', { err: error });
     } finally {
       running = false;
     }
   };
   void run();
   sleepScheduler = setInterval(() => void run(), 60_000);
-  console.info('sleep: auto-sleep scheduler started');
+  log.info('sleep.scheduler_started');
 }

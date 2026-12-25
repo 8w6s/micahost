@@ -17,6 +17,11 @@ micahost.space, www.micahost.space {
   handle /health {
     reverse_proxy 127.0.0.1:3001
   }
+  # Prometheus metrics (API process); token/admin-gated in the app,
+  # never public. Web process metrics live at /api/metrics.
+  handle /metrics {
+    reverse_proxy 127.0.0.1:3001
+  }
   handle /api/catalog {
     reverse_proxy 127.0.0.1:3001
   }

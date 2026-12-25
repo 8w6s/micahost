@@ -236,6 +236,25 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
       errors.push(`${key} must be a non-negative integer (got "${raw}").`);
     }
   }
+  /* ---- Observability ---- */
+  const logFormat = get(env, 'MICAHOST_LOG_FORMAT').toLowerCase();
+  if (logFormat && !['json', 'text'].includes(logFormat)) {
+    errors.push('MICAHOST_LOG_FORMAT must be "json" or "text" when set.');
+  }
+  const logLevel = get(env, 'MICAHOST_LOG_LEVEL').toLowerCase();
+  if (logLevel && !['debug', 'info', 'warn', 'error'].includes(logLevel)) {
+    errors.push('MICAHOST_LOG_LEVEL must be debug, info, warn or error when set.');
+  }
+  for (const key of ['MICAHOST_METRICS_TOKEN', 'MICAHOST_HEALTH_TOKEN']) {
+    const value = get(env, key);
+    if (value && value.length < 16) {
+      warnings.push(`${key} is shorter than 16 chars; use a random 32+ char token (it gates /metrics and detailed /health).`);
+    }
+  }
+  if (!get(env, 'MICAHOST_METRICS_TOKEN') && !get(env, 'MICAHOST_HEALTH_TOKEN')) {
+    warnings.push('MICAHOST_METRICS_TOKEN/MICAHOST_HEALTH_TOKEN unset: /metrics is admin-session-only and detailed /health is unavailable to monitors.');
+  }
+
   if (!get(env, 'MICAHOST_BACKUP_OFFSITE_CMD')) {
     warnings.push('MICAHOST_BACKUP_OFFSITE_CMD unset: game file backups stay on the panel disk only (no offsite copy). See docs/deploy.md section 5 for rclone/restic hook examples.');
   }
