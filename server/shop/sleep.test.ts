@@ -1,0 +1,353 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const dbPath = join(tmpdir(), `micahost-sleep-${crypto.randomUUID()}.sqlite`);
+const originalDbPath = process.env.MICAHOST_DB;
+
+let database: typeof import('../accounts').database;
+let closeDatabase: typeof import('../accounts').closeDatabase;
+let sleep: typeof import('./sleep');
+let accountId: number;
+let nodeId: string;
+
+const T0 = Date.UTC(2026, 0, 15, 12, 0, 0);
+const MIN = 60_000;
+
+/* Fake Docker core: container state per container id. */
+const containers = new Map<string, { state: string; startedAt: string; net: number }>();
+const powerCalls: string[] = [];
+const sentCommands: string[] = [];
+const notifications: string[] = [];
+let fakeLogs = '';
+let fakePlayers: number | null = null;
+
+function fakeDeps(): import('./sleep').SleepDeps {
+  return {
+    inspect: async (_node, containerId) => {
+      const c = containers.get(containerId) ?? { state: 'exited', startedAt: '', net: 0 };
+      return {
+        id: containerId, name: containerId, state: c.state as never, statusText: c.state,
+        startedAt: c.startedAt, image: 'test', ipAddress: '', cpuPercent: 1,
+        memoryUsedBytes: 0, memoryLimitBytes: 0, netRxBytes: c.net, netTxBytes: 0,
+        hostPort: 25565, containerPort: 25565,
+      };
+    },
+    power: async (_node, containerId, action) => {
+      powerCalls.push(`${containerId}:${action}`);
+      const c = containers.get(containerId) ?? { state: 'exited', startedAt: '', net: 0 };
+      c.state = action === 'start' ? 'running' : 'exited';
+      if (action === 'start') c.startedAt = new Date().toISOString();
+      containers.set(containerId, c);
+    },
+    logs: async () => fakeLogs,
+    queryPlayers: async () => fakePlayers,
+    sendCommand: async (_node, _id, command) => { sentCommands.push(command); },
+    notify: (_accountId, subject) => { notifications.push(subject); },
+  };
+}
+
+function insertService(opts: { balance?: number; monthly?: number; status?: string; expiresAt?: number; running?: boolean } = {}) {
+  const db = database();
+  // Isolate tests: the tick scans every enabled service on the shared account.
+  try { db.query('UPDATE service_sleep_settings SET enabled = 0').run(); } catch {}
+  const orderId = crypto.randomUUID();
+  const serviceId = crypto.randomUUID();
+  const containerId = `ctr-${serviceId.slice(0, 8)}`;
+  db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(opts.balance ?? 100_000, accountId);
+  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+    VALUES (?, ?, 'sleep-test', 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', 1, ?, ?, 'active', ?)`)
+    .run(orderId, accountId, opts.monthly ?? 72_000, opts.monthly ?? 72_000, T0);
+  db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
+    VALUES (?, ?, ?, 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, '127.0.0.1')`)
+    .run(serviceId, orderId, accountId, opts.status ?? 'active', T0, opts.expiresAt ?? T0 + 30 * 86_400_000, containerId, nodeId);
+  containers.set(containerId, {
+    state: opts.running === false ? 'exited' : 'running',
+    startedAt: new Date(T0).toISOString(), net: 0,
+  });
+  return { serviceId, containerId };
+}
+
+const balance = () => database().query<{ balance: number }, [number]>(
+  'SELECT balance FROM accounts WHERE id = ?').get(accountId)!.balance;
+const ledger = (serviceId: string) => database().query<{ amount_vnd: number; idempotency_key: string }, [string]>(
+  'SELECT amount_vnd, idempotency_key FROM service_usage_ledger WHERE service_id = ? ORDER BY period_start').all(serviceId);
+
+beforeAll(async () => {
+  process.env.MICAHOST_DB = dbPath;
+  ({ database, closeDatabase } = await import('../accounts'));
+  sleep = await import('./sleep');
+  const db = database();
+  accountId = Number(db.query("INSERT INTO accounts (email, password_hash, role, balance) VALUES (?, 'test', 'customer', 100000)")
+    .run('sleep@example.test').lastInsertRowid);
+  db.query(`INSERT INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
+    VALUES ('sleep-test', 'hosting', 'game', 'Minecraft Test', '-', '-', '-', '-', 72000, '[]', 0, 0, 0)`).run();
+  nodeId = crypto.randomUUID();
+  db.query(`INSERT INTO infra_nodes (id, name, driver, endpoint, enabled, created_at, updated_at)
+    VALUES (?, 'test-node', 'docker', 'unix:///tmp/docker.sock', 1, 0, 0)`).run(nodeId);
+});
+
+afterAll(() => {
+  closeDatabase();
+  for (const suffix of ['', '-shm', '-wal']) rmSync(`${dbPath}${suffix}`, { force: true });
+  if (originalDbPath === undefined) delete process.env.MICAHOST_DB;
+  else process.env.MICAHOST_DB = originalDbPath;
+});
+
+test('pricing math: hourly derived from monthly, 15-minute blocks', () => {
+  expect(sleep.deriveHourlyPriceVnd(72_000)).toBe(100); // 72000/720 = 100/h
+  expect(sleep.deriveHourlyPriceVnd(150_000)).toBe(300); // 208.3 -> ceil to 300
+  expect(sleep.deriveHourlyPriceVnd(0)).toBe(100);
+  expect(sleep.blockPriceVnd(100)).toBe(25);
+  expect(sleep.blockPriceVnd(300)).toBe(75);
+  expect(sleep.completedBlocks(T0, T0 + 14 * MIN)).toBe(0);
+  expect(sleep.completedBlocks(T0, T0 + 15 * MIN)).toBe(1);
+  expect(sleep.completedBlocks(T0, T0 + 61 * MIN)).toBe(4);
+  expect(sleep.finalBlocks(T0, T0 + 1 * MIN)).toBe(1); // minimum one started block
+  expect(sleep.finalBlocks(T0, T0 + 16 * MIN)).toBe(2);
+  expect(sleep.finalBlocks(T0, T0 + 60 * MIN)).toBe(4);
+});
+
+test('log scan parses join/leave/list with docker timestamps', () => {
+  const logs = [
+    '2026-01-15T12:01:00.000000000Z [12:01:00 INFO]: Steve joined the game',
+    '2026-01-15T12:02:00.000000000Z [12:02:00 INFO]: Alex joined the game',
+    '2026-01-15T12:03:00.000000000Z [12:03:00 INFO]: Steve left the game',
+    '2026-01-15T12:04:00.000000000Z [12:04:00 INFO]: <Alex> hello joined the game lol',
+  ].join('\n');
+  // Chat line mentioning the phrase must not count as a join.
+  const scan = sleep.scanPlayerLogEvents(logs, 0);
+  expect(scan.joins).toBe(2);
+  expect(scan.leaves).toBe(1);
+  const since = sleep.scanPlayerLogEvents(logs, Date.parse('2026-01-15T12:02:30Z'));
+  expect(since.joins).toBe(0);
+  expect(since.leaves).toBe(1);
+  const list = sleep.scanPlayerLogEvents('[INFO]: There are 3 of a max of 20 players online: a, b, c');
+  expect(list.absolute).toBe(3);
+});
+
+test('minecraft query basic-stat parser', () => {
+  const payload = ['A Minecraft Server', 'SMP', 'world', '2', '20'].join('\0') + '\0';
+  const buf = new Uint8Array(5 + payload.length + 3);
+  buf[0] = 0x00;
+  buf.set(new TextEncoder().encode(payload), 5);
+  expect(sleep.parseMinecraftQueryBasic(buf)).toBe(2);
+  expect(sleep.parseMinecraftQueryBasic(new Uint8Array([0x09, 1, 2]))).toBeNull();
+  expect(sleep.parseMinecraftQueryBasic(new Uint8Array(0))).toBeNull();
+});
+
+test('idle lifecycle: awake -> warning -> sleeping, activity resets', async () => {
+  fakePlayers = 0; fakeLogs = '';
+  const { serviceId, containerId } = insertService();
+  const deps = fakeDeps();
+  const on = await sleep.setSleepSettings(serviceId, accountId, { enabled: true, idleMinutes: 15 }, T0, deps);
+  expect(on.state).toBe('awake');
+  expect(on.hourlyPriceVnd).toBe(100);
+  expect(on.blockPriceVnd).toBe(25);
+
+  // 9 min idle: still awake, no warning yet (warning window = last 5 min).
+  await sleep.runSleepTick(T0 + 9 * MIN, deps);
+  expect(sleep.getSleepStatus(serviceId, T0 + 9 * MIN)!.state).toBe('awake');
+
+  // 11 min idle: warning state + console say, countdown running.
+  await sleep.runSleepTick(T0 + 11 * MIN, deps);
+  const warned = sleep.getSleepStatus(serviceId, T0 + 11 * MIN)!;
+  expect(warned.state).toBe('idle_warning');
+  expect(warned.countdownSeconds).toBe(4 * 60);
+  expect(sentCommands.some((c) => c.startsWith('say [Micahost]'))).toBe(true);
+
+  // A player joins: back to awake, idle clock resets.
+  fakePlayers = 1;
+  await sleep.runSleepTick(T0 + 12 * MIN, deps);
+  expect(sleep.getSleepStatus(serviceId, T0 + 12 * MIN)!.state).toBe('awake');
+  fakePlayers = 0;
+  await sleep.runSleepTick(T0 + 20 * MIN, deps); // 8 min since activity
+  expect(sleep.getSleepStatus(serviceId, T0 + 20 * MIN)!.state).toBe('awake');
+
+  // 15 min after last activity (T0+12): sleeps, container stopped, billed
+  // for started blocks: session T0..T0+27 = 2 blocks (1 completed at +15
+  // charged by tick, final partial at sleep) = 50 VND.
+  const before = balance();
+  await sleep.runSleepTick(T0 + 27 * MIN, deps);
+  const slept = sleep.getSleepStatus(serviceId, T0 + 27 * MIN)!;
+  expect(slept.state).toBe('sleeping');
+  expect(slept.sleepReason).toBe('idle');
+  expect(containers.get(containerId)!.state).toBe('exited');
+  expect(before - balance()).toBe(25); // only final block here; first was charged at +15 tick... see below
+  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([25, 25]);
+  expect(slept.totalCostVnd).toBe(50);
+});
+
+test('wake from panel, metering idempotent across repeated ticks (restart-safe)', async () => {
+  fakePlayers = 2; fakeLogs = '';
+  const { serviceId } = insertService({ running: false });
+  const deps = fakeDeps();
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true, idleMinutes: 15 }, T0, deps);
+  expect(sleep.getSleepStatus(serviceId, T0)!.state).toBe('sleeping');
+
+  const woke = await sleep.wakeService(serviceId, accountId, T0 + MIN, deps);
+  expect(woke.state).toBe('awake');
+
+  const startBalance = balance();
+  // Tick at +16 (1 completed block), then repeat the same tick and an
+  // earlier tick: no double charge.
+  await sleep.runSleepTick(T0 + 16 * MIN, deps);
+  await sleep.runSleepTick(T0 + 16 * MIN, deps);
+  await sleep.runSleepTick(T0 + 17 * MIN, deps);
+  expect(startBalance - balance()).toBe(25);
+  expect(ledger(serviceId)).toHaveLength(1);
+
+  // Sleep manually at +20: final partial block charged once.
+  const slept = await sleep.sleepServiceNow(serviceId, accountId, T0 + 20 * MIN, deps);
+  expect(slept.state).toBe('sleeping');
+  expect(startBalance - balance()).toBe(50);
+  expect(ledger(serviceId)).toHaveLength(2);
+  // Sleeping again is a no-op, no extra charge.
+  await sleep.sleepServiceNow(serviceId, accountId, T0 + 21 * MIN, deps);
+  expect(startBalance - balance()).toBe(50);
+});
+
+test('never wakes when suspended or expired; tick force-sleeps them', async () => {
+  fakePlayers = 5; fakeLogs = '';
+  const deps = fakeDeps();
+  const suspended = insertService({ status: 'suspended', running: false });
+  database().query("INSERT INTO service_sleep_settings (service_id, enabled, state, updated_at) VALUES (?, 1, 'sleeping', ?)")
+    .run(suspended.serviceId, T0);
+  await expect(sleep.wakeService(suspended.serviceId, accountId, T0, deps)).rejects.toThrow('tạm ngưng');
+  expect(powerCalls.some((c) => c === `${suspended.containerId}:start`)).toBe(false);
+
+  const expired = insertService({ expiresAt: T0 + 10 * MIN });
+  await sleep.setSleepSettings(expired.serviceId, accountId, { enabled: true }, T0, deps);
+  // Past expiry while container still running: tick stops it, bills only
+  // up to expiry (10 min = 1 started block), state sleeping.
+  const before = balance();
+  await sleep.runSleepTick(T0 + 40 * MIN, deps);
+  const st = sleep.getSleepStatus(expired.serviceId, T0 + 40 * MIN)!;
+  expect(st.state).toBe('sleeping');
+  expect(st.sleepReason).toBe('expired');
+  expect(containers.get(expired.containerId)!.state).toBe('exited');
+  expect(before - balance()).toBe(25);
+  await expect(sleep.wakeService(expired.serviceId, accountId, T0 + 41 * MIN, deps)).rejects.toThrow('hết hạn');
+});
+
+test('low balance: warns, then sleeps instead of going negative; wake blocked until top-up', async () => {
+  fakePlayers = 1; fakeLogs = '';
+  const deps = fakeDeps();
+  // Balance covers exactly one 25 VND block.
+  const { serviceId } = insertService({ balance: 25, running: false });
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  await sleep.wakeService(serviceId, accountId, T0, deps);
+  const notesBefore = notifications.length;
+  await sleep.runSleepTick(T0 + 15 * MIN, deps); // block 1 charged, balance 0, warn
+  expect(balance()).toBe(0);
+  expect(notifications.length).toBeGreaterThan(notesBefore);
+  expect(sleep.getSleepStatus(serviceId, T0 + 15 * MIN)!.state).toBe('awake');
+  await sleep.runSleepTick(T0 + 30 * MIN, deps); // block 2 unaffordable -> sleep
+  const st = sleep.getSleepStatus(serviceId, T0 + 30 * MIN)!;
+  expect(st.state).toBe('sleeping');
+  expect(st.sleepReason).toBe('low_balance');
+  expect(balance()).toBe(0); // never negative
+  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([25, 0]); // forgiven block recorded
+  await expect(sleep.wakeService(serviceId, accountId, T0 + 31 * MIN, deps)).rejects.toThrow('Ví cần tối thiểu');
+  database().query('UPDATE accounts SET balance = 5000 WHERE id = ?').run(accountId);
+  const woke = await sleep.wakeService(serviceId, accountId, T0 + 32 * MIN, deps);
+  expect(woke.state).toBe('awake');
+});
+
+test('external panel stop/start reconciles; disabling finalizes metering', async () => {
+  fakePlayers = 1; fakeLogs = '';
+  const deps = fakeDeps();
+  const { serviceId, containerId } = insertService();
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  const before = balance();
+  // Owner presses Stop in the panel (container stops outside sleep flow).
+  containers.get(containerId)!.state = 'exited';
+  await sleep.runSleepTick(T0 + 5 * MIN, deps);
+  expect(sleep.getSleepStatus(serviceId, T0 + 5 * MIN)!.state).toBe('sleeping');
+  expect(before - balance()).toBe(25); // minimum one block
+
+  // Owner presses Start: tick adopts the session and meters from start.
+  const c = containers.get(containerId)!;
+  c.state = 'running';
+  c.startedAt = new Date(T0 + 10 * MIN).toISOString();
+  await sleep.runSleepTick(T0 + 11 * MIN, deps);
+  expect(sleep.getSleepStatus(serviceId, T0 + 11 * MIN)!.state).toBe('awake');
+
+  const off = await sleep.setSleepSettings(serviceId, accountId, { enabled: false }, T0 + 12 * MIN, deps);
+  expect(off.enabled).toBe(false);
+  expect(before - balance()).toBe(50); // second session minimum block
+});
+
+test('catch-up cap: long downtime does not produce a shock bill', async () => {
+  fakePlayers = 1; fakeLogs = '';
+  const deps = fakeDeps();
+  const { serviceId } = insertService({ balance: 10_000_000 });
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  const before = balance();
+  // Scheduler down for 7 days while container kept running.
+  await sleep.runSleepTick(T0 + 7 * 24 * 60 * MIN, deps);
+  expect(before - balance()).toBe(sleep.SLEEP_MAX_CATCHUP_BLOCKS * 25);
+});
+
+test('settings validation', async () => {
+  const { serviceId } = insertService();
+  const deps = fakeDeps();
+  await expect(sleep.setSleepSettings(serviceId, accountId, { enabled: true, idleMinutes: 1 }, T0, deps)).rejects.toThrow('Thời gian chờ ngủ');
+  await expect(sleep.setSleepSettings(serviceId, accountId, { enabled: true, idleMinutes: 999 }, T0, deps)).rejects.toThrow('Thời gian chờ ngủ');
+  await expect(sleep.setSleepSettings(serviceId, accountId + 999, { enabled: true }, T0, deps)).rejects.toThrow('Không tìm thấy');
+});
+
+test('spending cap: default = monthly price, custom cap sleeps and blocks wake', async () => {
+  fakePlayers = 1; fakeLogs = '';
+  const deps = fakeDeps();
+  // Default cap equals monthly price (72_000) — never more than the plan.
+  const def = insertService({ balance: 500_000 });
+  const on = await sleep.setSleepSettings(def.serviceId, accountId, { enabled: true }, T0, deps);
+  expect(on.spendingCapVnd).toBe(72_000);
+  expect(on.spendingCapSetting).toBeNull();
+  await sleep.setSleepSettings(def.serviceId, accountId, { enabled: false }, T0, deps);
+
+  // Custom cap of exactly one block: second block is forgiven, server
+  // sleeps with spending_cap reason despite a healthy wallet.
+  const { serviceId } = insertService({ balance: 500_000, running: false });
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true, spendingCapVnd: 25 }, T0, deps);
+  await sleep.wakeService(serviceId, accountId, T0, deps);
+  await sleep.runSleepTick(T0 + 15 * MIN, deps); // block 1 charged, cap reached
+  expect(sleep.getSleepStatus(serviceId, T0 + 15 * MIN)!.capRemainingVnd).toBe(0);
+  await sleep.runSleepTick(T0 + 30 * MIN, deps); // block 2 cap-blocked -> sleep
+  const st = sleep.getSleepStatus(serviceId, T0 + 30 * MIN)!;
+  expect(st.state).toBe('sleeping');
+  expect(st.sleepReason).toBe('spending_cap');
+  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([25, 0]);
+  await expect(sleep.wakeService(serviceId, accountId, T0 + 31 * MIN, deps)).rejects.toThrow('trần chi tiêu');
+  // Raising the cap unblocks wake.
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true, spendingCapVnd: 0 }, T0 + 31 * MIN, deps);
+  const woke = await sleep.wakeService(serviceId, accountId, T0 + 32 * MIN, deps);
+  expect(woke.state).toBe('awake');
+  expect(woke.spendingCapVnd).toBe(0); // unlimited
+});
+
+test('wake-on-join hook: wakes sleeping, no-ops awake, never wakes suspended', async () => {
+  fakePlayers = 0; fakeLogs = '';
+  const deps = fakeDeps();
+  const { serviceId, containerId } = insertService({ balance: 50_000, running: false });
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  const joined = await sleep.requestWakeOnJoin(serviceId, 'proxy', T0 + MIN, deps);
+  expect(joined.accepted).toBe(true);
+  expect(joined.state).toBe('awake');
+  expect(joined.etaSeconds).toBe(25);
+  expect(joined.motd).toContain('đang ngủ');
+  expect(containers.get(containerId)!.state).toBe('running');
+  const again = await sleep.requestWakeOnJoin(serviceId, 'proxy', T0 + 2 * MIN, deps);
+  expect(again.accepted).toBe(true);
+  expect(again.etaSeconds).toBe(0);
+
+  const suspended = insertService({ status: 'suspended', running: false });
+  database().query("INSERT INTO service_sleep_settings (service_id, enabled, state, updated_at) VALUES (?, 1, 'sleeping', ?)")
+    .run(suspended.serviceId, T0);
+  const blocked = await sleep.requestWakeOnJoin(suspended.serviceId, 'public_page', T0, deps);
+  expect(blocked.accepted).toBe(false);
+  expect(powerCalls.some((c) => c === `${suspended.containerId}:start`)).toBe(false);
+  expect(sleep.sleepingMotd('SMP', 'en')).toContain('is sleeping');
+});

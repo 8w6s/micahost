@@ -1,0 +1,1050 @@
+import { createSocket } from 'node:dgram';
+import { randomUUID } from 'node:crypto';
+import { database } from '../accounts';
+import { emailCustomer } from '../notifications';
+import {
+  getDockerContainerLogs,
+  inspectDockerContainer,
+  runDockerContainerPower,
+  sendDockerConsoleCommand,
+  type DockerContainerStatus,
+} from '../docker';
+import { getInfraNode, isLegacyDemoProduct, isValidServiceId, type InfraNode } from '../shop';
+
+/**
+ * Auto-sleep + pay-by-play-hours (unique-roadmap #2).
+ *
+ * Model: orthogonal to services.status. A service stays 'active' while its
+ * container sleeps; sleep state lives in service_sleep_settings so expiry /
+ * suspension logic is untouched. Suspended, expired or terminated services
+ * are forced to sleep and can never wake from here.
+ *
+ * State machine:
+ *   awake -> idle_warning -> stopping -> sleeping -> waking -> awake
+ *   (activity in idle_warning returns to awake; a failed stop returns to
+ *    idle_warning and retries next tick; a failed wake returns to sleeping;
+ *    stale waking/stopping claims are recovered by the tick after 5 min.)
+ *
+ * Billing unit: started 15-minute blocks of awake time, integer VND, debited
+ * from the wallet. Completed blocks are charged by the scheduler tick; the
+ * final partial block is charged when the server sleeps/stops (minimum one
+ * block per wake, which also blunts wake/sleep toggle abuse). Hourly price
+ * is derived from the plan's monthly price (monthly / 720h, rounded up to
+ * the nearest 100 VND, min 100) unless an admin override is stored.
+ * Charging is idempotent: every block has a UNIQUE ledger key
+ * sleep:<service>:<awakeSince>:<blockIndex> and the debit + ledger row +
+ * charged_blocks cursor commit in one transaction, so a restart recomputes
+ * due blocks from persisted timestamps without double-charging. Catch-up
+ * after downtime is capped at MAX_CATCHUP_BLOCKS per tick (the rest is
+ * forgiven) and the wallet never goes negative: unaffordable blocks are
+ * forgiven, the server sleeps, and waking requires balance >= one block.
+ *
+ * Idle signals, in order of authority:
+ *   1. Minecraft GameSpy4 UDP query (when host/port are known and the egg
+ *      enables query) — authoritative player count.
+ *   2. Console log join/leave events (Docker logs with timestamps).
+ *   3. Container network-byte delta from inspect/stats, only when the
+ *      player count is unknown (server-list pings also move bytes, so net
+ *      traffic never overrides a known zero-player count).
+ * CPU is deliberately not an idle signal: an empty Minecraft server still
+ * burns CPU on chunk ticking.
+ */
+
+export const SLEEP_DEFAULT_IDLE_MINUTES = 15;
+export const SLEEP_MIN_IDLE_MINUTES = 5;
+export const SLEEP_MAX_IDLE_MINUTES = 120;
+export const SLEEP_WARNING_MINUTES = 5;
+export const SLEEP_BLOCK_MINUTES = 15;
+export const SLEEP_WAKE_COOLDOWN_MS = 30_000;
+export const SLEEP_MAX_CATCHUP_BLOCKS = 96; // 24h of blocks per tick
+export const SLEEP_NET_ACTIVITY_BYTES = 64 * 1024;
+const CLAIM_STALE_MS = 5 * 60_000;
+const BLOCK_MS = SLEEP_BLOCK_MINUTES * 60_000;
+
+export type SleepState = 'awake' | 'idle_warning' | 'stopping' | 'sleeping' | 'waking';
+
+export interface SleepDeps {
+  inspect: (node: InfraNode, containerId: string) => Promise<DockerContainerStatus>;
+  power: (node: InfraNode, containerId: string, action: 'start' | 'stop') => Promise<void>;
+  logs: (node: InfraNode, containerId: string) => Promise<string>;
+  queryPlayers: (host: string, port: number) => Promise<number | null>;
+  sendCommand: (node: InfraNode, containerId: string, command: string) => Promise<void>;
+  notify: (accountId: number, subject: string, body: string, path: string) => void;
+}
+
+const defaultDeps: SleepDeps = {
+  inspect: inspectDockerContainer,
+  power: (node, containerId, action) => runDockerContainerPower(node, containerId, action),
+  logs: (node, containerId) => getDockerContainerLogs(node, containerId, 300),
+  queryPlayers: probeMinecraftPlayers,
+  sendCommand: sendDockerConsoleCommand,
+  notify: (accountId, subject, body, path) => { void emailCustomer(accountId, subject, body, path); },
+};
+
+/* ------------------------------------------------------------------ */
+/* Pure helpers (unit-tested)                                          */
+/* ------------------------------------------------------------------ */
+
+export function deriveHourlyPriceVnd(monthlyPriceVnd: number): number {
+  if (!Number.isFinite(monthlyPriceVnd) || monthlyPriceVnd <= 0) return 100;
+  return Math.max(100, Math.ceil(monthlyPriceVnd / 720 / 100) * 100);
+}
+
+export function blockPriceVnd(hourlyPriceVnd: number): number {
+  return Math.max(1, Math.ceil(hourlyPriceVnd / (60 / SLEEP_BLOCK_MINUTES)));
+}
+
+/** Blocks fully elapsed while awake (charged by the tick). */
+export function completedBlocks(awakeSince: number, now: number): number {
+  if (now <= awakeSince) return 0;
+  return Math.floor((now - awakeSince) / BLOCK_MS);
+}
+
+/** Blocks owed when a session ends: started blocks, minimum one. */
+export function finalBlocks(awakeSince: number, end: number): number {
+  if (end <= awakeSince) return 1;
+  return Math.max(1, Math.ceil((end - awakeSince) / BLOCK_MS));
+}
+
+export function warningWindowMs(idleMinutes: number): number {
+  return Math.min(SLEEP_WARNING_MINUTES, Math.max(1, Math.floor(idleMinutes / 3))) * 60_000;
+}
+
+export interface PlayerLogScan {
+  joins: number;
+  leaves: number;
+  /** Absolute count from a "There are N of a max..." line, if seen. */
+  absolute: number | null;
+  lastEventAt: number | null;
+}
+
+/* Anchor on "]: <name> joined" (or bare "<name> joined") so player chat
+   containing the phrase ("<Alex> lol joined the game") is not counted. */
+const JOIN_RE = /(?:^|\]:\s*)[A-Za-z0-9_]{1,16} joined the game\b/;
+const LEAVE_RE = /(?:^|\]:\s*)[A-Za-z0-9_]{1,16} left the game\b/;
+const LIST_RE = /There are (\d+) of a max of \d+ players online/;
+
+/**
+ * Scan Docker log lines (each optionally prefixed with an RFC3339
+ * timestamp, as getDockerContainerLogs requests timestamps=true) for
+ * Minecraft join/leave/list events after `sinceMs`.
+ */
+export function scanPlayerLogEvents(logText: string, sinceMs = 0): PlayerLogScan {
+  const scan: PlayerLogScan = { joins: 0, leaves: 0, absolute: null, lastEventAt: null };
+  for (const line of logText.split(/\r?\n/)) {
+    if (!line) continue;
+    let at: number | null = null;
+    const ts = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s/.exec(line);
+    if (ts) {
+      const parsed = Date.parse(ts[1]);
+      if (Number.isFinite(parsed)) at = parsed;
+    }
+    if (at !== null && at <= sinceMs) continue;
+    const list = LIST_RE.exec(line);
+    if (list) {
+      scan.absolute = Number(list[1]);
+      scan.joins = 0;
+      scan.leaves = 0;
+    } else if (JOIN_RE.test(line)) scan.joins++;
+    else if (LEAVE_RE.test(line)) scan.leaves++;
+    else continue;
+    if (at !== null) scan.lastEventAt = Math.max(scan.lastEventAt ?? 0, at);
+  }
+  return scan;
+}
+
+/** Parse a GameSpy4 basic-stat response; returns numplayers or null. */
+export function parseMinecraftQueryBasic(buf: Uint8Array): number | null {
+  // Response: 0x00, session id (4 bytes), then NUL-separated strings:
+  // motd, gametype, map, numplayers, maxplayers, hostport(LE short), hostip.
+  if (buf.length < 6 || buf[0] !== 0x00) return null;
+  const parts = new TextDecoder().decode(buf.subarray(5)).split('\0');
+  if (parts.length < 5) return null;
+  const num = Number(parts[3]);
+  return Number.isInteger(num) && num >= 0 && num <= 100_000 ? num : null;
+}
+
+/**
+ * Minecraft GameSpy4 UDP query (handshake + basic stat). Best-effort:
+ * resolves null on timeout/error (query disabled in server.properties,
+ * wrong port, non-Minecraft egg, ...). Never throws.
+ */
+export function probeMinecraftPlayers(host: string, port: number, timeoutMs = 1500): Promise<number | null> {
+  return new Promise((resolve) => {
+    if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return resolve(null);
+    const socket = createSocket('udp4');
+    const sessionId = 0x01020304;
+    let settled = false;
+    const done = (value: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { socket.close(); } catch {}
+      resolve(value);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    socket.on('error', () => done(null));
+    socket.on('message', (msg) => {
+      if (msg[0] === 0x09) {
+        // Handshake reply: 0x09 + session id + challenge token (ASCII, NUL-term).
+        const token = Number.parseInt(new TextDecoder().decode(msg.subarray(5)).split('\0')[0], 10);
+        if (!Number.isInteger(token)) return done(null);
+        const stat = Buffer.alloc(11);
+        stat[0] = 0xfe; stat[1] = 0xfd; stat[2] = 0x00;
+        stat.writeInt32BE(sessionId, 3);
+        stat.writeInt32BE(token, 7);
+        socket.send(stat, port, host, (err) => { if (err) done(null); });
+      } else if (msg[0] === 0x00) {
+        done(parseMinecraftQueryBasic(msg));
+      }
+    });
+    const handshake = Buffer.alloc(7);
+    handshake[0] = 0xfe; handshake[1] = 0xfd; handshake[2] = 0x09;
+    handshake.writeInt32BE(sessionId, 3);
+    socket.send(handshake, port, host, (err) => { if (err) done(null); });
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Schema + row access                                                 */
+/* ------------------------------------------------------------------ */
+
+interface SleepRow {
+  service_id: string;
+  enabled: number;
+  idle_minutes: number;
+  hourly_price_vnd: number | null;
+  spending_cap_vnd: number | null;
+  state: SleepState;
+  last_activity_at: number | null;
+  awake_since_at: number | null;
+  charged_blocks: number;
+  last_players: number | null;
+  last_log_scan_at: number | null;
+  last_net_bytes: number | null;
+  warning_sent_at: number | null;
+  low_balance_warned_at: number | null;
+  last_sleep_at: number | null;
+  last_wake_at: number | null;
+  sleep_reason: string | null;
+  updated_at: number;
+}
+
+interface ServiceCtx extends SleepRow {
+  account_id: number;
+  status: string;
+  expires_at: number;
+  panel_type: string;
+  product_name: string;
+  product_id: string;
+  monthly_price: number;
+  docker_container_id: string | null;
+  infra_node_id: string | null;
+  hostname: string | null;
+  ip_address: string | null;
+  nat_public_host: string | null;
+  balance: number;
+}
+
+let schemaReady = false;
+export function ensureSleepSchema(db: ReturnType<typeof database>) {
+  if (schemaReady) return;
+  db.run(`
+    CREATE TABLE IF NOT EXISTS service_sleep_settings (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+      idle_minutes INTEGER NOT NULL DEFAULT ${SLEEP_DEFAULT_IDLE_MINUTES},
+      hourly_price_vnd INTEGER,
+      spending_cap_vnd INTEGER,
+      state TEXT NOT NULL DEFAULT 'awake' CHECK (state IN ('awake', 'idle_warning', 'stopping', 'sleeping', 'waking')),
+      last_activity_at INTEGER,
+      awake_since_at INTEGER,
+      charged_blocks INTEGER NOT NULL DEFAULT 0,
+      last_players INTEGER,
+      last_log_scan_at INTEGER,
+      last_net_bytes INTEGER,
+      warning_sent_at INTEGER,
+      low_balance_warned_at INTEGER,
+      last_sleep_at INTEGER,
+      last_wake_at INTEGER,
+      sleep_reason TEXT,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS service_usage_ledger (
+      id TEXT PRIMARY KEY,
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      period_start INTEGER NOT NULL,
+      period_end INTEGER NOT NULL,
+      awake_seconds INTEGER NOT NULL,
+      amount_vnd INTEGER NOT NULL CHECK (amount_vnd >= 0),
+      idempotency_key TEXT NOT NULL UNIQUE,
+      wallet_tx_id TEXT,
+      note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS service_usage_ledger_service ON service_usage_ledger(service_id, created_at DESC);
+  `);
+  const cols = db.query<{ name: string }, []>('PRAGMA table_info(service_sleep_settings)').all();
+  if (!cols.some((c) => c.name === 'spending_cap_vnd')) {
+    db.run('ALTER TABLE service_sleep_settings ADD COLUMN spending_cap_vnd INTEGER');
+  }
+  schemaReady = true;
+}
+
+const CTX_SELECT = `
+  SELECT ss.*, s.account_id, s.status, s.expires_at, s.panel_type, s.product_name,
+    s.docker_container_id, s.infra_node_id, s.hostname, s.ip_address, s.nat_public_host,
+    o.product_id, o.monthly_price, COALESCE(a.balance, 0) AS balance
+  FROM service_sleep_settings ss
+  JOIN services s ON s.id = ss.service_id
+  JOIN orders o ON o.id = s.order_id
+  JOIN accounts a ON a.id = s.account_id`;
+
+function getCtx(db: ReturnType<typeof database>, serviceId: string): ServiceCtx | null {
+  ensureSleepSchema(db);
+  return db.query<ServiceCtx, [string]>(`${CTX_SELECT} WHERE ss.service_id = ?`).get(serviceId) ?? null;
+}
+
+function ensureRow(db: ReturnType<typeof database>, serviceId: string, now: number) {
+  ensureSleepSchema(db);
+  db.query('INSERT OR IGNORE INTO service_sleep_settings (service_id, updated_at) VALUES (?, ?)').run(serviceId, now);
+}
+
+function hourlyPrice(ctx: ServiceCtx): number {
+  return ctx.hourly_price_vnd && ctx.hourly_price_vnd > 0
+    ? ctx.hourly_price_vnd
+    : deriveHourlyPriceVnd(ctx.monthly_price);
+}
+
+/** Rolling-30-day spending cap. NULL setting = default cap at the monthly
+ * plan price (pay-by-play can never cost more than the monthly plan);
+ * 0 = unlimited; >0 = custom cap. Competitor parity (KingHost cap) plus
+ * the fixed-price reassurance students asked for. */
+export function effectiveSpendingCapVnd(ctx: { spending_cap_vnd: number | null; monthly_price: number }): number {
+  if (ctx.spending_cap_vnd === null || ctx.spending_cap_vnd === undefined) {
+    return Math.max(0, Math.trunc(ctx.monthly_price) || 0);
+  }
+  return Math.max(0, Math.trunc(ctx.spending_cap_vnd));
+}
+
+function usage30dCost(db: ReturnType<typeof database>, serviceId: string, now: number): number {
+  return db.query<{ total: number }, [string, number]>(
+    'SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM service_usage_ledger WHERE service_id = ? AND created_at >= ?',
+  ).get(serviceId, now - 30 * 86_400_000)?.total ?? 0;
+}
+
+function isOperable(ctx: ServiceCtx, now: number): boolean {
+  return ctx.status === 'active' && ctx.expires_at > now
+    && !isLegacyDemoProduct(ctx.product_id, ctx.product_name);
+}
+
+function recordSleepEvent(db: ReturnType<typeof database>, ctx: ServiceCtx, note: string, now: number) {
+  try {
+    db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
+      VALUES (?, NULL, 'status', ?, ?, ?, ?)`).run(ctx.service_id, ctx.status, ctx.status, note.slice(0, 400), now);
+  } catch {}
+}
+
+const fmtVnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)} ₫`;
+
+/* ------------------------------------------------------------------ */
+/* Metering / charging                                                 */
+/* ------------------------------------------------------------------ */
+
+interface ChargeResult { chargedBlocks: number; amountVnd: number; forgivenBlocks: number; capForgivenBlocks: number; balanceAfter: number }
+
+/**
+ * Charge blocks [charged_blocks, targetBlocks) of the current awake
+ * session. Must be called inside a transaction. Affordable blocks are
+ * debited; the rest are forgiven (cursor still advances) so the wallet
+ * never goes negative and a block is never charged twice.
+ */
+function chargeUpTo(
+  db: ReturnType<typeof database>, ctx: ServiceCtx, targetBlocks: number, sessionEnd: number, now: number, note: string,
+): ChargeResult {
+  const price = blockPriceVnd(hourlyPrice(ctx));
+  const awakeSince = ctx.awake_since_at ?? now;
+  let balance = db.query<{ balance: number }, [number]>(
+    'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+  ).get(ctx.account_id)?.balance ?? 0;
+  let charged = 0;
+  let amount = 0;
+  let forgiven = 0;
+  let capForgiven = 0;
+  const cap = effectiveSpendingCapVnd(ctx);
+  let capUsed = cap > 0 ? usage30dCost(db, ctx.service_id, now) : 0;
+  for (let i = ctx.charged_blocks; i < targetBlocks; i++) {
+    const periodStart = awakeSince + i * BLOCK_MS;
+    const periodEnd = Math.min(periodStart + BLOCK_MS, Math.max(sessionEnd, periodStart + 1));
+    const capBlocked = cap > 0 && capUsed + price > cap;
+    const affordable = balance >= price && !capBlocked;
+    const blockAmount = affordable ? price : 0;
+    let walletTxId: string | null = null;
+    if (affordable) {
+      const debited = db.query(
+        'UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?',
+      ).run(price, ctx.account_id, price);
+      if (debited.changes !== 1) throw new Error('sleep charge debit failed');
+      balance -= price;
+      walletTxId = randomUUID();
+      db.query(`INSERT INTO wallet_transactions
+        (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+        VALUES (?, ?, 'payment', ?, ?, 'sleep_usage', ?, ?, ?)`)
+        .run(walletTxId, ctx.account_id, -price, balance, ctx.service_id,
+          `Giờ chơi ${ctx.product_name}: block 15 phút (${fmtVnd(price)})`, now);
+    }
+    const inserted = db.query(`INSERT OR IGNORE INTO service_usage_ledger
+      (id, service_id, account_id, period_start, period_end, awake_seconds, amount_vnd, idempotency_key, wallet_tx_id, note, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(randomUUID(), ctx.service_id, ctx.account_id, periodStart, periodEnd,
+        Math.max(0, Math.round((periodEnd - periodStart) / 1000)), blockAmount,
+        `sleep:${ctx.service_id}:${awakeSince}:${i}`, walletTxId,
+        affordable ? note : capBlocked ? `${note} · miễn phí do chạm trần chi tiêu 30 ngày` : `${note} · miễn phí do ví không đủ số dư`, now);
+    if (inserted.changes === 1) {
+      if (affordable) { charged++; amount += price; capUsed += price; }
+      else { forgiven++; if (capBlocked) capForgiven++; }
+    } else if (affordable) {
+      // Ledger row already existed (should not happen: cursor + debit commit
+      // together). Refund the debit we just made to stay idempotent.
+      db.query('UPDATE accounts SET balance = COALESCE(balance, 0) + ? WHERE id = ?').run(price, ctx.account_id);
+      db.query('DELETE FROM wallet_transactions WHERE id = ?').run(walletTxId);
+      balance += price;
+    }
+  }
+  if (targetBlocks > ctx.charged_blocks) {
+    db.query('UPDATE service_sleep_settings SET charged_blocks = ?, updated_at = ? WHERE service_id = ?')
+      .run(targetBlocks, now, ctx.service_id);
+    ctx.charged_blocks = targetBlocks;
+  }
+  ctx.balance = balance;
+  return { chargedBlocks: charged, amountVnd: amount, forgivenBlocks: forgiven, capForgivenBlocks: capForgiven, balanceAfter: balance };
+}
+
+/** Charge completed blocks while awake. Returns low-balance flag. */
+function meterAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, now: number): { lowBalance: boolean; result: ChargeResult | null } {
+  if (!ctx.awake_since_at) return { lowBalance: false, result: null };
+  const due = completedBlocks(ctx.awake_since_at, now);
+  const price = blockPriceVnd(hourlyPrice(ctx));
+  if (due <= ctx.charged_blocks) {
+    return { lowBalance: ctx.balance < price && due >= 1, result: null };
+  }
+  const cappedTarget = Math.min(due, ctx.charged_blocks + SLEEP_MAX_CATCHUP_BLOCKS);
+  const run = db.transaction(() => chargeUpTo(db, ctx, cappedTarget, now, now, 'Giờ chơi (block hoàn thành)'));
+  const result = run.immediate();
+  if (cappedTarget < due) {
+    // Forgive the backlog beyond the catch-up cap: advance the cursor so
+    // downtime (API/scheduler outage) cannot produce a shock bill.
+    db.query('UPDATE service_sleep_settings SET charged_blocks = ?, updated_at = ? WHERE service_id = ?')
+      .run(due, now, ctx.service_id);
+    ctx.charged_blocks = due;
+    recordSleepEvent(db, ctx, `Giờ chơi: bỏ qua ${due - cappedTarget} block truy thu vượt giới hạn sau thời gian hệ thống gián đoạn`, now);
+  }
+  return { lowBalance: result.forgivenBlocks > 0 || result.balanceAfter < price, result };
+}
+
+/** Final charge for a session ending at `end` (sleep/stop/disable/expire). */
+function finalizeSession(db: ReturnType<typeof database>, ctx: ServiceCtx, end: number, now: number, note: string): ChargeResult | null {
+  if (!ctx.awake_since_at) return null;
+  const target = finalBlocks(ctx.awake_since_at, end);
+  if (target <= ctx.charged_blocks) return null;
+  const run = db.transaction(() => chargeUpTo(db, ctx, target, end, now, note));
+  return run.immediate();
+}
+
+function markSleeping(db: ReturnType<typeof database>, ctx: ServiceCtx, now: number, reason: string) {
+  db.query(`UPDATE service_sleep_settings SET state = 'sleeping', awake_since_at = NULL, charged_blocks = 0,
+    last_players = NULL, last_net_bytes = NULL, warning_sent_at = NULL, low_balance_warned_at = NULL,
+    last_sleep_at = ?, sleep_reason = ?, updated_at = ? WHERE service_id = ?`)
+    .run(now, reason, now, ctx.service_id);
+  ctx.state = 'sleeping';
+  ctx.awake_since_at = null;
+  ctx.charged_blocks = 0;
+  ctx.last_sleep_at = now;
+  ctx.sleep_reason = reason;
+}
+
+function markAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, awakeSince: number, now: number) {
+  db.query(`UPDATE service_sleep_settings SET state = 'awake', awake_since_at = ?, charged_blocks = 0,
+    last_activity_at = ?, last_players = NULL, last_net_bytes = NULL, warning_sent_at = NULL,
+    low_balance_warned_at = NULL, last_wake_at = ?, sleep_reason = NULL, updated_at = ? WHERE service_id = ?`)
+    .run(awakeSince, now, now, now, ctx.service_id);
+  ctx.state = 'awake';
+  ctx.awake_since_at = awakeSince;
+  ctx.charged_blocks = 0;
+  ctx.last_activity_at = now;
+  ctx.last_wake_at = now;
+}
+
+/* ------------------------------------------------------------------ */
+/* Public status / settings                                            */
+/* ------------------------------------------------------------------ */
+
+export interface SleepStatusView {
+  supported: boolean;
+  enabled: boolean;
+  state: SleepState;
+  idleMinutes: number;
+  hourlyPriceVnd: number;
+  blockMinutes: number;
+  blockPriceVnd: number;
+  balanceVnd: number;
+  players: number | null;
+  awakeSinceAt: number | null;
+  lastActivityAt: number | null;
+  sleepAt: number | null;
+  countdownSeconds: number | null;
+  sessionSeconds: number;
+  sessionCostVnd: number;
+  usage30dSeconds: number;
+  usage30dCostVnd: number;
+  totalCostVnd: number;
+  spendingCapVnd: number;
+  spendingCapSetting: number | null;
+  capRemainingVnd: number | null;
+  canWake: boolean;
+  wakeBlockedReason: string | null;
+  sleepReason: string | null;
+  serviceStatus: string;
+  expiresAt: number;
+}
+
+function loadServiceBasics(db: ReturnType<typeof database>, serviceId: string) {
+  return db.query<{
+    account_id: number; status: string; expires_at: number; panel_type: string; product_name: string;
+    docker_container_id: string | null; infra_node_id: string | null; product_id: string; monthly_price: number; balance: number;
+  }, [string]>(`
+    SELECT s.account_id, s.status, s.expires_at, s.panel_type, s.product_name,
+      s.docker_container_id, s.infra_node_id, o.product_id, o.monthly_price, COALESCE(a.balance, 0) AS balance
+    FROM services s JOIN orders o ON o.id = s.order_id JOIN accounts a ON a.id = s.account_id
+    WHERE s.id = ?`).get(serviceId) ?? null;
+}
+
+export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatusView | null {
+  if (!isValidServiceId(serviceId)) return null;
+  const db = database();
+  const basics = loadServiceBasics(db, serviceId);
+  if (!basics) return null;
+  ensureRow(db, serviceId, now);
+  const ctx = getCtx(db, serviceId)!;
+  const hourly = hourlyPrice(ctx);
+  const price = blockPriceVnd(hourly);
+  const supported = Boolean(ctx.docker_container_id && ctx.infra_node_id)
+    && !isLegacyDemoProduct(ctx.product_id, ctx.product_name);
+  const usageRow = db.query<{ sec30: number; cost30: number; total: number }, [number, number, string]>(`
+    SELECT COALESCE(SUM(CASE WHEN created_at >= ? THEN awake_seconds ELSE 0 END), 0) AS sec30,
+      COALESCE(SUM(CASE WHEN created_at >= ? THEN amount_vnd ELSE 0 END), 0) AS cost30,
+      COALESCE(SUM(amount_vnd), 0) AS total
+    FROM service_usage_ledger WHERE service_id = ?`).get(now - 30 * 86_400_000, now - 30 * 86_400_000, serviceId);
+  const awake = (ctx.state === 'awake' || ctx.state === 'idle_warning') && ctx.awake_since_at;
+  const sessionSeconds = awake ? Math.max(0, Math.floor((now - ctx.awake_since_at!) / 1000)) : 0;
+  const sessionBlocks = awake ? finalBlocks(ctx.awake_since_at!, now) : 0;
+  const sleepAt = ctx.enabled && awake && ctx.last_activity_at
+    ? ctx.last_activity_at + ctx.idle_minutes * 60_000 : null;
+  let wakeBlockedReason: string | null = null;
+  if (!supported) wakeBlockedReason = 'Server chưa gắn Docker core nên chưa dùng được tự ngủ.';
+  else if (!ctx.enabled) wakeBlockedReason = 'Chưa bật chế độ tự ngủ / trả theo giờ chơi.';
+  else if (ctx.status !== 'active') wakeBlockedReason = 'Dịch vụ đang tạm ngưng hoặc đã chấm dứt nên không thể đánh thức.';
+  else if (ctx.expires_at <= now) wakeBlockedReason = 'Dịch vụ đã hết hạn, cần gia hạn trước khi đánh thức.';
+  else if (ctx.balance < price) wakeBlockedReason = `Ví cần tối thiểu ${fmtVnd(price)} (1 block 15 phút) để đánh thức.`;
+  else if (effectiveSpendingCapVnd(ctx) > 0 && (usageRow?.cost30 ?? 0) + price > effectiveSpendingCapVnd(ctx)) {
+    wakeBlockedReason = `Đã chạm trần chi tiêu giờ chơi 30 ngày (${fmtVnd(effectiveSpendingCapVnd(ctx))}). Nâng trần trong cài đặt tự ngủ để chơi tiếp.`;
+  }
+  else if (ctx.state !== 'sleeping') wakeBlockedReason = 'Server đang thức.';
+  return {
+    supported,
+    enabled: ctx.enabled === 1,
+    state: ctx.state,
+    idleMinutes: ctx.idle_minutes,
+    hourlyPriceVnd: hourly,
+    blockMinutes: SLEEP_BLOCK_MINUTES,
+    blockPriceVnd: price,
+    balanceVnd: ctx.balance,
+    players: ctx.last_players,
+    awakeSinceAt: ctx.awake_since_at,
+    lastActivityAt: ctx.last_activity_at,
+    sleepAt,
+    countdownSeconds: sleepAt ? Math.max(0, Math.ceil((sleepAt - now) / 1000)) : null,
+    sessionSeconds,
+    sessionCostVnd: sessionBlocks * price,
+    usage30dSeconds: usageRow?.sec30 ?? 0,
+    usage30dCostVnd: usageRow?.cost30 ?? 0,
+    totalCostVnd: usageRow?.total ?? 0,
+    spendingCapVnd: effectiveSpendingCapVnd(ctx),
+    spendingCapSetting: ctx.spending_cap_vnd,
+    capRemainingVnd: effectiveSpendingCapVnd(ctx) > 0
+      ? Math.max(0, effectiveSpendingCapVnd(ctx) - (usageRow?.cost30 ?? 0)) : null,
+    canWake: wakeBlockedReason === null,
+    wakeBlockedReason,
+    sleepReason: ctx.sleep_reason,
+    serviceStatus: ctx.status,
+    expiresAt: ctx.expires_at,
+  };
+}
+
+export async function setSleepSettings(
+  serviceId: string,
+  accountId: number,
+  input: { enabled: boolean; idleMinutes?: number; spendingCapVnd?: number | null },
+  now = Date.now(),
+  deps: SleepDeps = defaultDeps,
+): Promise<SleepStatusView> {
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  const db = database();
+  const basics = loadServiceBasics(db, serviceId);
+  if (!basics || basics.account_id !== accountId) throw new Error('Không tìm thấy máy chủ.');
+  ensureRow(db, serviceId, now);
+  const ctx = getCtx(db, serviceId)!;
+  const idleMinutes = input.idleMinutes === undefined
+    ? ctx.idle_minutes
+    : Math.trunc(Number(input.idleMinutes));
+  if (!Number.isInteger(idleMinutes) || idleMinutes < SLEEP_MIN_IDLE_MINUTES || idleMinutes > SLEEP_MAX_IDLE_MINUTES) {
+    throw new Error(`Thời gian chờ ngủ cần từ ${SLEEP_MIN_IDLE_MINUTES} đến ${SLEEP_MAX_IDLE_MINUTES} phút.`);
+  }
+  if (input.spendingCapVnd !== undefined) {
+    const cap = input.spendingCapVnd;
+    if (cap !== null && (!Number.isSafeInteger(cap) || cap < 0 || cap > 100_000_000)) {
+      throw new Error('Trần chi tiêu không hợp lệ.');
+    }
+    db.query('UPDATE service_sleep_settings SET spending_cap_vnd = ?, updated_at = ? WHERE service_id = ?')
+      .run(cap, now, serviceId);
+    ctx.spending_cap_vnd = cap;
+  }
+  if (input.enabled) {
+    if (!ctx.docker_container_id || !ctx.infra_node_id) throw new Error('Server chưa gắn Docker core nên chưa bật được tự ngủ.');
+    if (!isOperable(ctx, now)) throw new Error('Dịch vụ chưa hoạt động hoặc đã hết hạn nên chưa bật được tự ngủ.');
+    // Metering starts at enable time (never retroactive). If the container
+    // is already running the session is awake from now; if stopped it is
+    // sleeping and the owner wakes it from the panel.
+    let running = false;
+    try {
+      const node = getInfraNode(ctx.infra_node_id);
+      if (node) running = (await deps.inspect(node, ctx.docker_container_id)).state === 'running';
+    } catch { running = ctx.state === 'awake' || ctx.state === 'idle_warning'; }
+    db.query('UPDATE service_sleep_settings SET enabled = 1, idle_minutes = ?, updated_at = ? WHERE service_id = ?')
+      .run(idleMinutes, now, serviceId);
+    ctx.enabled = 1;
+    ctx.idle_minutes = idleMinutes;
+    if (running) {
+      if (!ctx.awake_since_at) markAwake(db, ctx, now, now);
+      else db.query("UPDATE service_sleep_settings SET state = 'awake', last_activity_at = ?, updated_at = ? WHERE service_id = ?").run(now, now, serviceId);
+    } else {
+      markSleeping(db, ctx, now, 'enabled_while_stopped');
+    }
+    recordSleepEvent(db, ctx, `Đã bật tự ngủ / trả theo giờ chơi (ngủ sau ${idleMinutes} phút không người, ${fmtVnd(hourlyPrice(ctx))}/giờ)`, now);
+  } else {
+    if (ctx.awake_since_at) finalizeSession(db, ctx, now, now, 'Giờ chơi (tắt chế độ tự ngủ)');
+    db.query(`UPDATE service_sleep_settings SET enabled = 0, idle_minutes = ?, state = 'awake',
+      awake_since_at = NULL, charged_blocks = 0, warning_sent_at = NULL, updated_at = ? WHERE service_id = ?`)
+      .run(idleMinutes, now, serviceId);
+    recordSleepEvent(db, ctx, 'Đã tắt tự ngủ / trả theo giờ chơi', now);
+  }
+  return getSleepStatus(serviceId, now)!;
+}
+
+/* ------------------------------------------------------------------ */
+/* Wake / sleep actions                                                */
+/* ------------------------------------------------------------------ */
+
+function claimState(db: ReturnType<typeof database>, serviceId: string, from: SleepState[], to: SleepState, now: number): boolean {
+  const placeholders = from.map(() => '?').join(', ');
+  const result = db.query(
+    `UPDATE service_sleep_settings SET state = ?, updated_at = ? WHERE service_id = ? AND state IN (${placeholders})`,
+  ).run(to, now, serviceId, ...from);
+  return result.changes === 1;
+}
+
+async function wakeInternal(
+  db: ReturnType<typeof database>, ctx: ServiceCtx, now: number, deps: SleepDeps,
+): Promise<void> {
+  const status = getSleepStatus(ctx.service_id, now)!;
+  if (!status.canWake) throw new Error(status.wakeBlockedReason ?? 'Không thể đánh thức server lúc này.');
+  if (ctx.last_sleep_at && ctx.sleep_reason !== 'enabled_while_stopped' && now - ctx.last_sleep_at < SLEEP_WAKE_COOLDOWN_MS) {
+    throw new Error('Server vừa ngủ, vui lòng chờ vài giây rồi đánh thức lại.');
+  }
+  const node = getInfraNode(ctx.infra_node_id!);
+  if (!node) throw new Error('Node hạ tầng không còn tồn tại.');
+  if (!claimState(db, ctx.service_id, ['sleeping'], 'waking', now)) {
+    throw new Error('Server đang thức hoặc đang được đánh thức.');
+  }
+  try {
+    const before = await deps.inspect(node, ctx.docker_container_id!);
+    if (before.state !== 'running') await deps.power(node, ctx.docker_container_id!, 'start');
+  } catch (error) {
+    db.query("UPDATE service_sleep_settings SET state = 'sleeping', updated_at = ? WHERE service_id = ? AND state = 'waking'")
+      .run(Date.now(), ctx.service_id);
+    throw error instanceof Error ? error : new Error('Không đánh thức được server.');
+  }
+  // Idle clock starts at wake: the owner gets the full idle window to join.
+  markAwake(db, ctx, now, now);
+  recordSleepEvent(db, ctx, 'Đã đánh thức server (tính tiền theo giờ chơi)', now);
+}
+
+export async function wakeService(
+  serviceId: string,
+  accountId: number,
+  now = Date.now(),
+  deps: SleepDeps = defaultDeps,
+): Promise<SleepStatusView> {
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  const db = database();
+  const basics = loadServiceBasics(db, serviceId);
+  if (!basics || basics.account_id !== accountId) throw new Error('Không tìm thấy máy chủ.');
+  ensureRow(db, serviceId, now);
+  const ctx = getCtx(db, serviceId)!;
+  await wakeInternal(db, ctx, now, deps);
+  return getSleepStatus(serviceId, now)!;
+}
+
+/* ------------------------------------------------------------------ */
+/* Wake-on-join hook (lazymc pattern; proxy itself is out of scope)    */
+/* ------------------------------------------------------------------ */
+
+/** Two-line MOTD a wake proxy shows in the server list while sleeping. */
+export function sleepingMotd(productName: string, lang: 'vi' | 'en' = 'vi'): string {
+  return lang === 'en'
+    ? `\u00a7e${productName} is sleeping\n\u00a77Join to wake it up (takes a few seconds)`
+    : `\u00a7e${productName} \u0111ang ng\u1ee7\n\u00a77V\u00e0o game \u0111\u1ec3 \u0111\u00e1nh th\u1ee9c (ch\u1edd v\u00e0i gi\u00e2y)`;
+}
+
+export interface WakeOnJoinResult {
+  accepted: boolean;
+  state: SleepState | 'unavailable';
+  /** Seconds the proxy should hold the login before retrying upstream. */
+  etaSeconds: number;
+  motd: string;
+  reason: string | null;
+}
+
+/**
+ * Internal hook for a future wake proxy / public start page. The proxy
+ * holds the Minecraft login (lazymc pattern, <=25s), calls this, then
+ * forwards to the container once awake. Callers MUST authenticate the
+ * request first (signed per-service start link for the public page; the
+ * proxy runs on the node with the agent token) — this hook deliberately
+ * has no account check but reuses every wake guard: suspended/expired,
+ * empty wallet and spending-cap services are never woken.
+ */
+export async function requestWakeOnJoin(
+  serviceId: string,
+  source: 'proxy' | 'public_page' | 'api',
+  now = Date.now(),
+  deps: SleepDeps = defaultDeps,
+): Promise<WakeOnJoinResult> {
+  const db = database();
+  const basics = isValidServiceId(serviceId) ? loadServiceBasics(db, serviceId) : null;
+  if (!basics) return { accepted: false, state: 'unavailable', etaSeconds: 0, motd: '', reason: 'Không tìm thấy máy chủ.' };
+  const motd = sleepingMotd(basics.product_name);
+  ensureRow(db, serviceId, now);
+  const ctx = getCtx(db, serviceId)!;
+  if (!ctx.enabled) return { accepted: false, state: ctx.state, etaSeconds: 0, motd, reason: 'Chưa bật chế độ tự ngủ.' };
+  if (ctx.state === 'awake' || ctx.state === 'idle_warning') {
+    return { accepted: true, state: ctx.state, etaSeconds: 0, motd, reason: null };
+  }
+  if (ctx.state === 'waking') {
+    return { accepted: true, state: 'waking', etaSeconds: 25, motd, reason: null };
+  }
+  try {
+    await wakeInternal(db, ctx, now, deps);
+    recordSleepEvent(db, ctx, `Đánh thức qua wake-on-join (${source})`, now);
+    return { accepted: true, state: 'awake', etaSeconds: 25, motd, reason: null };
+  } catch (error) {
+    return {
+      accepted: false, state: 'sleeping', etaSeconds: 0, motd,
+      reason: error instanceof Error ? error.message : 'Không đánh thức được server.',
+    };
+  }
+}
+
+async function performSleep(
+  db: ReturnType<typeof database>, ctx: ServiceCtx, now: number, reason: string, deps: SleepDeps,
+): Promise<boolean> {
+  if (!claimState(db, ctx.service_id, ['awake', 'idle_warning'], 'stopping', now)) return false;
+  ctx.state = 'stopping';
+  const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
+  try {
+    if (node && ctx.docker_container_id) {
+      const before = await deps.inspect(node, ctx.docker_container_id);
+      if (before.state === 'running') await deps.power(node, ctx.docker_container_id, 'stop');
+    }
+  } catch (error) {
+    db.query("UPDATE service_sleep_settings SET state = 'idle_warning', updated_at = ? WHERE service_id = ? AND state = 'stopping'")
+      .run(Date.now(), ctx.service_id);
+    ctx.state = 'idle_warning';
+    recordSleepEvent(db, ctx, `Chưa ngủ được server: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300), now);
+    return false;
+  }
+  finalizeSession(db, ctx, now, now, `Giờ chơi (server ngủ: ${reason})`);
+  markSleeping(db, ctx, now, reason);
+  const labels: Record<string, string> = {
+    idle: 'không còn người chơi',
+    manual: 'chủ server bấm ngủ ngay',
+    low_balance: 'ví không đủ số dư cho block tiếp theo',
+    expired: 'dịch vụ hết hạn',
+    suspended: 'dịch vụ bị tạm ngưng',
+    external_stop: 'server được tắt từ panel',
+    spending_cap: 'chạm trần chi tiêu giờ chơi',
+  };
+  recordSleepEvent(db, ctx, `Server đã ngủ (${labels[reason] ?? reason}); dữ liệu được giữ nguyên`, now);
+  return true;
+}
+
+export async function sleepServiceNow(
+  serviceId: string,
+  accountId: number,
+  now = Date.now(),
+  deps: SleepDeps = defaultDeps,
+): Promise<SleepStatusView> {
+  if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ không hợp lệ.');
+  const db = database();
+  const basics = loadServiceBasics(db, serviceId);
+  if (!basics || basics.account_id !== accountId) throw new Error('Không tìm thấy máy chủ.');
+  ensureRow(db, serviceId, now);
+  const ctx = getCtx(db, serviceId)!;
+  if (!ctx.enabled) throw new Error('Chưa bật chế độ tự ngủ / trả theo giờ chơi.');
+  if (ctx.state === 'sleeping') return getSleepStatus(serviceId, now)!;
+  const slept = await performSleep(db, ctx, now, 'manual', deps);
+  if (!slept) throw new Error('Chưa ngủ được server, vui lòng thử lại.');
+  return getSleepStatus(serviceId, now)!;
+}
+
+/**
+ * Keep sleep state in sync when the owner uses the normal panel power
+ * buttons instead of wake/sleep. Best-effort; the tick also reconciles.
+ */
+export function noteExternalPower(serviceId: string, signal: 'start' | 'stop' | 'restart' | 'kill', now = Date.now()) {
+  try {
+    const db = database();
+    ensureRow(db, serviceId, now);
+    const ctx = getCtx(db, serviceId);
+    if (!ctx || !ctx.enabled) return;
+    if (signal === 'start' && ctx.state === 'sleeping' && isOperable(ctx, now)) {
+      markAwake(db, ctx, now, now);
+    } else if ((signal === 'stop' || signal === 'kill') && (ctx.state === 'awake' || ctx.state === 'idle_warning')) {
+      finalizeSession(db, ctx, now, now, 'Giờ chơi (tắt từ panel)');
+      markSleeping(db, ctx, now, 'external_stop');
+    }
+  } catch {}
+}
+
+/* ------------------------------------------------------------------ */
+/* Scheduler tick                                                      */
+/* ------------------------------------------------------------------ */
+
+export interface SleepTickSummary {
+  checked: number;
+  slept: number;
+  warned: number;
+  chargedVnd: number;
+  forcedSleep: number;
+  errors: number;
+}
+
+async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: number, deps: SleepDeps, summary: SleepTickSummary) {
+  summary.checked++;
+  // Recover stale claims from a crashed process.
+  if ((ctx.state === 'waking' || ctx.state === 'stopping') && now - ctx.updated_at > CLAIM_STALE_MS) {
+    const recovered: SleepState = ctx.state === 'waking' ? 'sleeping' : 'idle_warning';
+    db.query('UPDATE service_sleep_settings SET state = ?, updated_at = ? WHERE service_id = ? AND state = ?')
+      .run(recovered, now, ctx.service_id, ctx.state);
+    ctx.state = recovered;
+  }
+  if (ctx.state === 'waking' || ctx.state === 'stopping') return;
+
+  const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
+  if (!node || !ctx.docker_container_id) return;
+
+  // Suspended / expired / terminated: force sleep, never wake. Expiry stops
+  // the container here even inside the renewal grace window: pay-by-play
+  // services only run while paid up. Metering ends at expiry, not later.
+  if (!isOperable(ctx, now)) {
+    if (ctx.state !== 'sleeping' || ctx.awake_since_at) {
+      const end = ctx.expires_at <= now ? Math.min(now, ctx.expires_at) : now;
+      const reason = ctx.status !== 'active' ? 'suspended' : 'expired';
+      try {
+        const before = await deps.inspect(node, ctx.docker_container_id);
+        if (before.state === 'running') await deps.power(node, ctx.docker_container_id, 'stop');
+      } catch { /* existing suspend sync also retries the core stop */ }
+      finalizeSession(db, ctx, Math.max(end, ctx.awake_since_at ?? end), now, `Giờ chơi (kết thúc do ${reason})`);
+      markSleeping(db, ctx, now, reason);
+      summary.forcedSleep++;
+    }
+    return;
+  }
+
+  const inspect = await deps.inspect(node, ctx.docker_container_id);
+  const running = inspect.state === 'running';
+
+  if (!running) {
+    if (ctx.state !== 'sleeping') {
+      finalizeSession(db, ctx, now, now, 'Giờ chơi (server đã tắt)');
+      markSleeping(db, ctx, now, 'external_stop');
+      summary.slept++;
+    }
+    return;
+  }
+
+  if (ctx.state === 'sleeping') {
+    // Started outside the wake flow (panel Start, schedule, admin): adopt
+    // the session. Billing starts at container start (catch-up capped);
+    // the idle clock gets a fresh window from detection time.
+    const startedAt = Date.parse(inspect.startedAt);
+    const awakeSince = Number.isFinite(startedAt) && startedAt > 0 && startedAt <= now ? startedAt : now;
+    markAwake(db, ctx, awakeSince, now);
+  }
+
+  // Meter completed blocks; sleep if the wallet cannot cover the next one.
+  const metered = meterAwake(db, ctx, now);
+  if (metered.result) summary.chargedVnd += metered.result.amountVnd;
+  const price = blockPriceVnd(hourlyPrice(ctx));
+  if (metered.lowBalance && (ctx.balance < price || (metered.result?.capForgivenBlocks ?? 0) > 0)) {
+    const due = ctx.awake_since_at ? completedBlocks(ctx.awake_since_at, now) : 0;
+    if (due >= 1 && (metered.result?.forgivenBlocks ?? 0) > 0) {
+      const capHit = (metered.result?.capForgivenBlocks ?? 0) > 0;
+      if (await performSleep(db, ctx, now, capHit ? 'spending_cap' : 'low_balance', deps)) {
+        summary.slept++;
+        if (capHit) {
+          deps.notify(ctx.account_id, `Server ${ctx.product_name} đã ngủ do chạm trần chi tiêu`,
+            `Giờ chơi 30 ngày qua đã chạm trần ${fmtVnd(effectiveSpendingCapVnd(ctx))} nên server đã ngủ (dữ liệu giữ nguyên). Nâng trần trong panel nếu muốn chơi tiếp.`,
+            `/panel/${ctx.service_id}/`);
+        } else {
+          deps.notify(ctx.account_id, `Server ${ctx.product_name} đã ngủ do ví hết số dư`,
+            `Ví Micahost không đủ ${fmtVnd(price)} cho block giờ chơi tiếp theo nên server đã ngủ (dữ liệu giữ nguyên). Nạp ví rồi bấm Đánh thức trong panel để chơi tiếp.`,
+            `/panel/${ctx.service_id}/`);
+        }
+      }
+      return;
+    }
+    if (!ctx.low_balance_warned_at) {
+      db.query('UPDATE service_sleep_settings SET low_balance_warned_at = ?, updated_at = ? WHERE service_id = ?')
+        .run(now, now, ctx.service_id);
+      ctx.low_balance_warned_at = now;
+      deps.notify(ctx.account_id, `Ví sắp hết tiền giờ chơi cho ${ctx.product_name}`,
+        `Số dư ví (${fmtVnd(ctx.balance)}) không đủ cho block 15 phút tiếp theo (${fmtVnd(price)}). Nạp thêm để server không bị ngủ giữa buổi chơi.`,
+        '/customer/wallet/');
+    }
+  }
+
+  /* Idle detection */
+  let players: number | null = null;
+  let source: 'query' | 'logs' | 'unknown' = 'unknown';
+  const host = (ctx.nat_public_host || ctx.ip_address || ctx.hostname || '').trim();
+  if (host && inspect.hostPort) {
+    players = await deps.queryPlayers(host, inspect.hostPort).catch(() => null);
+    if (players !== null) source = 'query';
+  }
+  if (players === null) {
+    try {
+      const logs = await deps.logs(node, ctx.docker_container_id);
+      const scan = scanPlayerLogEvents(logs, ctx.last_log_scan_at ?? 0);
+      if (scan.absolute !== null) players = scan.absolute;
+      else if (scan.joins || scan.leaves) {
+        players = Math.max(0, (ctx.last_players ?? 0) + scan.joins - scan.leaves);
+      } else if (ctx.last_players !== null) players = ctx.last_players;
+      if (players !== null) source = 'logs';
+      db.query('UPDATE service_sleep_settings SET last_players = ?, last_log_scan_at = ?, updated_at = ? WHERE service_id = ?')
+        .run(players, scan.lastEventAt ?? ctx.last_log_scan_at, now, ctx.service_id);
+      ctx.last_players = players;
+      if (scan.lastEventAt) ctx.last_log_scan_at = scan.lastEventAt;
+    } catch { /* logs unavailable: fall through to net-delta / unknown */ }
+  } else {
+    db.query('UPDATE service_sleep_settings SET last_players = ?, updated_at = ? WHERE service_id = ?')
+      .run(players, now, ctx.service_id);
+    ctx.last_players = players;
+  }
+
+  const netBytes = inspect.netRxBytes + inspect.netTxBytes;
+  const netDelta = ctx.last_net_bytes === null ? 0 : Math.max(0, netBytes - ctx.last_net_bytes);
+  db.query('UPDATE service_sleep_settings SET last_net_bytes = ?, updated_at = ? WHERE service_id = ?')
+    .run(netBytes, now, ctx.service_id);
+  ctx.last_net_bytes = netBytes;
+
+  const activeSignal = (players !== null && players > 0)
+    || (players === null && netDelta > SLEEP_NET_ACTIVITY_BYTES);
+  void source;
+
+  if (activeSignal) {
+    if (ctx.state !== 'awake' || !ctx.last_activity_at || now - ctx.last_activity_at > 60_000) {
+      db.query(`UPDATE service_sleep_settings SET state = 'awake', last_activity_at = ?,
+        warning_sent_at = NULL, updated_at = ? WHERE service_id = ?`).run(now, now, ctx.service_id);
+      ctx.state = 'awake';
+      ctx.last_activity_at = now;
+      ctx.warning_sent_at = null;
+    }
+    return;
+  }
+
+  const lastActivity = ctx.last_activity_at ?? ctx.awake_since_at ?? now;
+  if (!ctx.last_activity_at) {
+    db.query('UPDATE service_sleep_settings SET last_activity_at = ?, updated_at = ? WHERE service_id = ?')
+      .run(lastActivity, now, ctx.service_id);
+    ctx.last_activity_at = lastActivity;
+  }
+  const sleepAt = lastActivity + ctx.idle_minutes * 60_000;
+  if (now >= sleepAt) {
+    if (await performSleep(db, ctx, now, 'idle', deps)) summary.slept++;
+    return;
+  }
+  if (now >= sleepAt - warningWindowMs(ctx.idle_minutes)) {
+    if (ctx.state !== 'idle_warning') {
+      db.query("UPDATE service_sleep_settings SET state = 'idle_warning', updated_at = ? WHERE service_id = ?")
+        .run(now, ctx.service_id);
+      ctx.state = 'idle_warning';
+      summary.warned++;
+    }
+    if (!ctx.warning_sent_at || ctx.warning_sent_at < lastActivity) {
+      const minutesLeft = Math.max(1, Math.ceil((sleepAt - now) / 60_000));
+      try {
+        await deps.sendCommand(node, ctx.docker_container_id,
+          `say [Micahost] Server se ngu sau ${minutesLeft} phut vi khong co nguoi choi. Vao game de giu server thuc.`);
+      } catch {}
+      db.query('UPDATE service_sleep_settings SET warning_sent_at = ?, updated_at = ? WHERE service_id = ?')
+        .run(now, now, ctx.service_id);
+      ctx.warning_sent_at = now;
+    }
+  } else if (ctx.state !== 'awake') {
+    db.query("UPDATE service_sleep_settings SET state = 'awake', updated_at = ? WHERE service_id = ?")
+      .run(now, ctx.service_id);
+    ctx.state = 'awake';
+  }
+}
+
+export async function runSleepTick(now = Date.now(), deps: SleepDeps = defaultDeps): Promise<SleepTickSummary> {
+  const db = database();
+  ensureSleepSchema(db);
+  const summary: SleepTickSummary = { checked: 0, slept: 0, warned: 0, chargedVnd: 0, forcedSleep: 0, errors: 0 };
+  const rows = db.query<ServiceCtx, []>(`${CTX_SELECT} WHERE ss.enabled = 1`).all();
+  for (const ctx of rows) {
+    try {
+      await tickOne(db, ctx, now, deps, summary);
+    } catch (error) {
+      summary.errors++;
+      console.warn(`sleep: tick failed for ${ctx.service_id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return summary;
+}
+
+let sleepScheduler: ReturnType<typeof setInterval> | undefined;
+
+export function startSleepScheduler() {
+  if (sleepScheduler) return;
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const summary = await runSleepTick();
+      if (summary.slept || summary.warned || summary.chargedVnd || summary.forcedSleep) {
+        console.info(`sleep: checked ${summary.checked}, slept ${summary.slept}, warned ${summary.warned}, charged ${summary.chargedVnd} VND, forced ${summary.forcedSleep}`);
+      }
+    } catch (error) {
+      console.error('sleep: scheduler run failed', error);
+    } finally {
+      running = false;
+    }
+  };
+  void run();
+  sleepScheduler = setInterval(() => void run(), 60_000);
+  console.info('sleep: auto-sleep scheduler started');
+}
