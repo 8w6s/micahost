@@ -181,7 +181,7 @@ export interface InvoiceRow {
   number: string;
   amount: number;
   status: 'unpaid' | 'paid' | 'cancelled';
-  invoice_type?: 'service' | 'topup' | 'upgrade';
+  invoice_type?: 'service' | 'topup' | 'upgrade' | 'session_share';
   upgrade_target_product_id?: string | null;
   upgrade_target_product_name?: string | null;
   refunded_at?: number | null;
@@ -1338,6 +1338,13 @@ export function applyInvoicePaidTransition(
   ).get(invoiceId);
   if (!invoiceMeta || invoiceMeta.period_end <= invoiceMeta.period_start) throw new Error('invalid billing period');
 
+  /* Hoá đơn phần chia khách mời / gia hạn buổi chơi: tiền không vào ví ai,
+     session-rental sync ghi nhận thẳng vào buổi. Chỉ chốt hoá đơn/order. */
+  if (invoiceMeta.invoice_type === 'session_share') {
+    db.query("UPDATE orders SET status = 'active' WHERE id = ? AND status = 'pending_payment'").run(orderId);
+    return { serviceId: undefined as string | undefined, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: true, creditedAmount: 0 };
+  }
+
   if (invoiceMeta.invoice_type === 'topup' || order.product_id === walletTopupProductId || order.panel_type === 'wallet') {
     db.query("UPDATE orders SET status = 'active' WHERE id = ? AND status = 'pending_payment'").run(orderId);
     const currentBal = db.query<{ balance: number }, [number]>(
@@ -1349,7 +1356,7 @@ export function applyInvoicePaidTransition(
       (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
       VALUES (?, ?, 'topup', ?, ?, 'invoice', ?, ?, ?)`)
       .run(randomUUID(), order.account_id, invoiceMeta.amount, nextBalance, invoiceId, `Nạp ví qua hóa đơn ${invoiceMeta.number}`, now);
-    return { serviceId: undefined as string | undefined, isRenewal: false, isUpgrade: false, isTopup: true, creditedAmount: invoiceMeta.amount };
+    return { serviceId: undefined as string | undefined, isRenewal: false, isUpgrade: false, isTopup: true, isSessionShare: false, creditedAmount: invoiceMeta.amount };
   }
 
   db.query("UPDATE orders SET status = 'paid' WHERE id = ? AND status = 'pending_payment'").run(orderId);
@@ -1402,7 +1409,7 @@ export function applyInvoicePaidTransition(
       now,
     );
     setTimeout(() => { void applyServiceCoreResources(existing.id); }, 0);
-    return { serviceId: existing.id, isRenewal: true, isUpgrade: true, isTopup: false, creditedAmount: 0 };
+    return { serviceId: existing.id, isRenewal: true, isUpgrade: true, isTopup: false, isSessionShare: false, creditedAmount: 0 };
   }
   if (existing) {
     if (existing.status === 'terminated') throw new Error('service terminated');
@@ -1431,7 +1438,7 @@ export function applyInvoicePaidTransition(
       db.query('UPDATE orders SET billing_anchor_at = ? WHERE id = ?').run(anchor, order.id);
     }
     recordServiceEvent(db, existing.id, actorId, 'renewal', existing.status, restored ? 'active' : existing.status, `Đã gia hạn ${renewalMonths} tháng${restored ? ' · khôi phục dịch vụ sau tạm ngưng quá hạn' : ''}`, now);
-    return { serviceId: existing.id, isRenewal: true, isUpgrade: false, isTopup: false, creditedAmount: 0, restored };
+    return { serviceId: existing.id, isRenewal: true, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: 0, restored };
   }
   const periodStart = now;
   const periodEnd = addBillingMonths(periodStart, order.term_months, periodStart);
@@ -1445,7 +1452,7 @@ export function applyInvoicePaidTransition(
     .run(serviceId, order.id, order.account_id, order.product_name, order.kind, order.panel_type, order.location, order.cpu, order.ram, order.disk, order.selected_os ?? null, now, periodEnd);
   recordServiceEvent(db, serviceId, actorId, 'created', null, 'pending', sourceLabel, now);
   db.query("UPDATE orders SET status = 'provisioning' WHERE id = ?").run(order.id);
-  return { serviceId, isRenewal: false, isUpgrade: false, isTopup: false, creditedAmount: 0 };
+  return { serviceId, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: 0 };
 }
 
 export type PartialPaymentDisposition = 'settled' | 'credited_wallet';
@@ -1611,6 +1618,7 @@ export function settleInvoiceAutomatically(input: {
   isRenewal?: boolean;
   isUpgrade?: boolean;
   isTopup?: boolean;
+  isSessionShare?: boolean;
   creditedAmount?: number;
   overpaidAmount?: number;
   receivedAmount?: number;
@@ -1789,7 +1797,7 @@ export function settleInvoiceAutomatically(input: {
       now,
       sourceLabel: `Tự động xác nhận qua ${providerLabel}; dịch vụ chờ cấp phát`,
     });
-    return { settled: true, accountId: invoice.account_id, invoiceNumber: invoice.number, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, creditedAmount: transition.creditedAmount, overpaidAmount };
+    return { settled: true, accountId: invoice.account_id, invoiceNumber: invoice.number, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, isSessionShare: transition.isSessionShare, creditedAmount: transition.creditedAmount, overpaidAmount };
   });
   const outcome = run.immediate();
   if (outcome.settled && outcome.serviceId && !outcome.isRenewal) {
@@ -1811,6 +1819,13 @@ export function settleInvoiceAutomatically(input: {
         `Nạp ví thành công +${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫`,
         `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber} và cộng tiền trực tiếp vào Ví Micahost.`,
         '/customer/wallet/',
+      );
+    } else if (outcome.isSessionShare) {
+      void emailCustomer(
+        outcome.accountId,
+        `Đã nhận khoản buổi chơi (${outcome.invoiceNumber})`,
+        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho buổi chơi của bạn và ghi nhận vào buổi (cộng giờ chơi/gia hạn).${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ đã được cộng vào Ví.` : ''}`,
+        '/customer/sessions/',
       );
     } else if (outcome.isUpgrade && outcome.serviceId) {
       void emailCustomer(

@@ -4,12 +4,16 @@ import type { Account } from '../../server/accounts';
 import {
   getInvitePreview,
   getRentalSessionView,
+  listMyBundles,
   listMyRentalSessions,
+  listSessionNotices,
   listSessionProducts,
   sessionPriceVnd,
   splitShares,
+  SESSION_BUNDLE_PACKS,
   SESSION_MAX_HOURS,
   SESSION_MAX_SPLIT,
+  SESSION_WAKE_GRACE_MS,
 } from '../../server/session-rental';
 
 interface Props {
@@ -22,6 +26,11 @@ const { account, mode, sessionId = '', inviteCode = '' } = Astro.props;
 
 const products = mode === 'list' ? listSessionProducts() : [];
 const mySessions = mode === 'list' ? listMyRentalSessions(account.id) : [];
+const myBundles = mode === 'list' ? listMyBundles(account.id) : [];
+const notices = mode === 'list' || mode === 'detail' ? listSessionNotices(account.id) : [];
+const bundleStatusLabel: Record<string, string> = {
+  active: 'Đang dùng', exhausted: 'Đã dùng hết', expired: 'Hết hạn', refunded: 'Đã hoàn ví',
+};
 const view = mode === 'detail' ? getRentalSessionView(sessionId, account.id) : null;
 const preview = mode === 'join' ? getInvitePreview(inviteCode, account.id) : null;
 
@@ -50,10 +59,102 @@ const progress = view && view.session.total_amount > 0
 const warn15 = view?.session.status === 'active' && view.session.ends_at
   ? view.session.ends_at - Date.now() < 15 * 60 * 1000
   : false;
+const canWake = view?.session.status === 'ended' && view.session.ends_at
+  ? Date.now() - view.session.ends_at <= SESSION_WAKE_GRACE_MS
+  : false;
 ---
 
 {mode === 'list' && (
   <div class="sr-stack">
+    {notices.map((notice) => (
+      <p class="client-alert warn sr-notice" role="status">
+        <Icon name="bell" /> <strong>{notice.title}</strong> {notice.body}
+        <a href={`/customer/sessions/${notice.session_id}/`}>Mở buổi chơi</a>
+        <button type="button" class="sr-notice-dismiss" data-sr-notice-dismiss={notice.id}>Đã hiểu</button>
+      </p>
+    ))}
+    <section class="ws-card">
+      <div class="ws-card-head">
+        <div>
+          <h2><Icon name="layers" /> Gói buổi chơi — mua trước, chơi dần</h2>
+          <p>Mua gói 5/10/20 buổi bằng ví để được giảm 10–30%. Mỗi lần đổi 1 buổi từ gói, server bật ngay và bạn bè vào miễn phí theo số ghế — khỏi gom tiền từng buổi. Phần chưa dùng hoàn về ví bất cứ lúc nào trước hạn gói; quá hạn gói phần còn lại mất giá trị.</p>
+        </div>
+      </div>
+      {products.length > 0 && (
+        <form class="sr-form" data-sr-bundle-buy>
+          <label>Gói game
+            <select name="product_id" required data-sr-bundle-product>
+              {products.map((product) => (
+                <option value={product.id} data-monthly={product.monthly_price}>
+                  {product.name} · {product.cpu} · {product.ram} · {product.disk}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>Mỗi buổi chơi
+            <select name="session_hours" data-sr-bundle-hours>
+              {hourOptions.map((hours) => <option value={hours} selected={hours === 3}>{hours} giờ</option>)}
+            </select>
+          </label>
+          <label>Số buổi trong gói
+            <select name="sessions" data-sr-bundle-sessions>
+              {SESSION_BUNDLE_PACKS.map((pack) => (
+                <option value={pack.sessions} selected={pack.sessions === 10}>
+                  {pack.sessions} buổi · giảm {pack.discountBps / 100}% · hạn {pack.validDays} ngày
+                </option>
+              ))}
+            </select>
+          </label>
+          <div class="sr-price-box" aria-live="polite">
+            <div><span>Giá gói (trả bằng ví)</span><strong data-sr-bundle-total>—</strong></div>
+            <div><span>Mỗi buổi</span><strong data-sr-bundle-per>—</strong></div>
+            <div><span>Tiết kiệm</span><strong data-sr-bundle-saved>—</strong></div>
+          </div>
+          <p class="sr-error" data-sr-error role="alert" hidden></p>
+          <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> Mua gói bằng ví ({vnd(account.balance ?? 0)})</button>
+          <small class="sr-note">Số dư ví không đủ? <a href="/customer/wallet/">Nạp ví bằng VietQR</a> trước nhé. Giá gói chốt cố định lúc mua, đổi buổi không bị ảnh hưởng khi giá gói game thay đổi.</small>
+        </form>
+      )}
+      {myBundles.length > 0 && (
+        <ul class="sr-bundle-list">
+          {myBundles.map((bundle) => (
+            <li class="sr-bundle-row">
+              <span class="sr-session-main">
+                <strong>{bundle.product_name} · {bundle.session_hours}h/buổi</strong>
+                <small>
+                  Còn {Math.max(0, bundle.sessions_total - bundle.sessions_used)}/{bundle.sessions_total} buổi ·
+                  {' '}{vnd(bundle.price_per_session)}/buổi · hạn dùng {fmtTime(bundle.expires_at)}
+                </small>
+                <span class="sr-bundle-bar" aria-hidden="true">
+                  <span style={`width:${bundle.sessions_total ? Math.round(((bundle.sessions_total - bundle.sessions_used) / bundle.sessions_total) * 100) : 0}%`}></span>
+                </span>
+              </span>
+              <span class:list={['ws-status', bundle.status === 'active' ? 'is-ok' : bundle.status === 'expired' ? 'is-err' : '']}>
+                {bundleStatusLabel[bundle.status]}
+              </span>
+              {bundle.status === 'active' && bundle.sessions_used < bundle.sessions_total && (
+                <span class="sr-bundle-actions">
+                  <form data-sr-bundle-redeem={bundle.id}>
+                    <label class="sr-sr-only" for={`sr-seats-${bundle.id}`}>Số ghế</label>
+                    <select id={`sr-seats-${bundle.id}`} name="split_count">
+                      {Array.from({ length: SESSION_MAX_SPLIT }, (_, i) => i + 1).map((count) => (
+                        <option value={count} selected={count === 4}>{count} ghế</option>
+                      ))}
+                    </select>
+                    <button class="ws-primary" type="submit"><Icon name="play" /> Đổi 1 buổi &amp; bật server</button>
+                  </form>
+                  <button class="sr-danger" type="button" data-sr-bundle-refund={bundle.id}
+                    data-refund-amount={(bundle.sessions_total - bundle.sessions_used) * bundle.price_per_session}>
+                    Hoàn phần chưa dùng ({vnd((bundle.sessions_total - bundle.sessions_used) * bundle.price_per_session)})
+                  </button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p class="sr-error" data-sr-bundle-error role="alert" hidden></p>
+    </section>
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
@@ -148,7 +249,13 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
 )}
 
 {mode === 'detail' && view && (
-  <div class="sr-stack" data-sr-detail data-session-id={view.session.id} data-status={view.session.status}>
+  <div class="sr-stack" data-sr-detail data-session-id={view.session.id} data-status={view.session.status} data-paid-total={view.paid_total} data-ends-at={view.session.ends_at ?? ''}>
+    {notices.filter((notice) => notice.session_id === view.session.id).map((notice) => (
+      <p class="client-alert warn sr-notice" role="status">
+        <Icon name="bell" /> <strong>{notice.title}</strong> {notice.body}
+        <button type="button" class="sr-notice-dismiss" data-sr-notice-dismiss={notice.id}>Đã hiểu</button>
+      </p>
+    ))}
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
@@ -185,6 +292,31 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
         </>
       )}
 
+      {view.is_host && !view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && (
+        <div class="sr-guest-box">
+          <h3><Icon name="users" /> Link khách mời — bạn không cần tài khoản</h3>
+          <p>Bạn bè mở link, thấy ai đã trả và quét VietQR đúng phần chia cố định (tối thiểu 2.000 ₫, trả hơn thành thêm giờ chơi). Khoản khách trả cộng giờ như thành viên. Tạo link mới sẽ thu hồi link cũ.</p>
+          <div class="sr-invite">
+            <input readonly value="" placeholder={view.has_guest_link ? 'Đang có link khách mời hoạt động — tạo link mới để xem/sao chép' : 'Chưa có link khách mời'} data-sr-guest-url aria-label="Link khách mời" />
+            <button class="ws-secondary" type="button" data-sr-guest-create><Icon name="key" /> {view.has_guest_link ? 'Tạo link mới' : 'Tạo link khách mời'}</button>
+            <button class="ws-secondary" type="button" data-sr-guest-copy hidden><Icon name="copy" /> Sao chép</button>
+            {view.has_guest_link && (
+              <button class="sr-danger" type="button" data-sr-guest-revoke>Thu hồi link</button>
+            )}
+          </div>
+          <small class="sr-note">Chỉ gửi link cho người bạn tin tưởng: ai có link cũng xem được tên người đã trả và quét QR trả phần chia.</small>
+        </div>
+      )}
+      {view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && (
+        <>
+          <p class="client-alert">Buổi này đổi từ gói buổi — bạn đã bao trọn, bạn bè vào miễn phí theo số ghế bằng link mời.</p>
+          <div class="sr-invite">
+            <input readonly value={inviteUrl} data-sr-invite-url aria-label="Link mời bạn bè" />
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> Sao chép link</button>
+          </div>
+        </>
+      )}
+
       {view.session.status === 'active' && view.session.ends_at && (
         <>
           <p class:list={['client-alert', { warn: warn15 }]}>
@@ -204,11 +336,63 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
               <small>Số dư ví: {vnd(account.balance ?? 0)} · <a href="/customer/wallet/">Nạp ví bằng VietQR</a></small>
             </form>
           )}
+          {view.is_host && (
+            <div class="sr-extend-qr">
+              <button class="ws-primary" type="button" data-sr-extend-qr="1">
+                <Icon name="qr" /> Gia hạn +1 giờ quét VietQR ({vnd(sessionPriceVnd(view.session.monthly_price, 1))})
+              </button>
+              <button class="ws-secondary" type="button" data-sr-extend-qr="3">
+                +3 giờ ({vnd(sessionPriceVnd(view.session.monthly_price, 3))})
+              </button>
+              <div class="sr-qr" data-sr-extend-qr-box hidden>
+                <img data-sr-extend-qr-img alt="Mã VietQR gia hạn buổi chơi" width="220" height="220" />
+                <dl>
+                  <div><dt>Ngân hàng</dt><dd data-sr-extend-qr-bank>—</dd></div>
+                  <div><dt>Số tài khoản</dt><dd data-sr-extend-qr-account>—</dd></div>
+                  <div><dt>Chủ tài khoản</dt><dd data-sr-extend-qr-name>—</dd></div>
+                  <div><dt>Số tiền</dt><dd data-sr-extend-qr-amount>—</dd></div>
+                  <div><dt>Nội dung</dt><dd data-sr-extend-qr-memo>—</dd></div>
+                </dl>
+                <small>Chuyển đúng số tiền + nội dung, giờ chơi tự cộng khi ngân hàng báo về. Mã QR hết hạn sau 30 phút.</small>
+              </div>
+            </div>
+          )}
         </>
       )}
 
       {view.session.status === 'ended' && (
-        <p class="client-alert">Buổi chơi đã kết thúc, server đã tạm ngưng và world được giữ lại. Tạo buổi mới để chơi tiếp với nhóm.</p>
+        <>
+          <p class="client-alert">
+            Buổi chơi đã kết thúc, container server đã dừng và world được giữ nguyên.
+            {canWake
+              ? ' Gia hạn trong 24 giờ kể từ lúc hết buổi để đánh thức server chơi tiếp đúng world cũ.'
+              : ' Đã quá 24 giờ đánh thức — tạo buổi mới để chơi tiếp với nhóm.'}
+          </p>
+          {view.is_host && canWake && (
+            <div class="sr-extend-qr">
+              <button class="ws-primary" type="button" data-sr-extend-qr="1">
+                <Icon name="qr" /> Đánh thức +1 giờ quét VietQR ({vnd(sessionPriceVnd(view.session.monthly_price, 1))})
+              </button>
+              <form class="sr-extend" data-sr-extend>
+                <label>Hoặc gia hạn bằng ví
+                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{h} giờ · {vnd(sessionPriceVnd(view.session.monthly_price, h))}</option>)}</select>
+                </label>
+                <button class="ws-secondary" type="submit">Đánh thức bằng ví ({vnd(account.balance ?? 0)})</button>
+              </form>
+              <div class="sr-qr" data-sr-extend-qr-box hidden>
+                <img data-sr-extend-qr-img alt="Mã VietQR đánh thức buổi chơi" width="220" height="220" />
+                <dl>
+                  <div><dt>Ngân hàng</dt><dd data-sr-extend-qr-bank>—</dd></div>
+                  <div><dt>Số tài khoản</dt><dd data-sr-extend-qr-account>—</dd></div>
+                  <div><dt>Chủ tài khoản</dt><dd data-sr-extend-qr-name>—</dd></div>
+                  <div><dt>Số tiền</dt><dd data-sr-extend-qr-amount>—</dd></div>
+                  <div><dt>Nội dung</dt><dd data-sr-extend-qr-memo>—</dd></div>
+                </dl>
+                <small>Chuyển đúng số tiền + nội dung, server tự bật lại khi ngân hàng báo về.</small>
+              </div>
+            </div>
+          )}
+        </>
       )}
       {view.session.status === 'expired' && (
         <p class="client-alert">Buổi hết hạn chờ gom tiền nên đã đóng. Phần tiền đã trả được hoàn về ví từng người.</p>
@@ -240,6 +424,16 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
             {view.is_host && ['collecting', 'active'].includes(view.session.status) && member.is_host !== 1 && member.status === 'unpaid' && (
               <button class="sr-kick" type="button" data-sr-kick={member.id} title="Mời ra khỏi buổi">Mời ra</button>
             )}
+          </li>
+        ))}
+        {view.guest_payments.map((payment) => (
+          <li class="sr-member-row">
+            <span class="sr-avatar is-guest" aria-hidden="true">{(payment.display_name || 'K').slice(0, 1).toUpperCase()}</span>
+            <span class="sr-member-main">
+              <strong>{payment.display_name || 'Khách mời'}</strong>
+              <small>Khách mời qua link · đã trả {vnd(payment.amount)}</small>
+            </span>
+            <span class="ws-status is-ok"><Icon name="check" />Đã trả</span>
           </li>
         ))}
         {Array.from({ length: Math.max(0, view.session.split_count - view.members.length) }).map(() => (
@@ -399,6 +593,32 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
   .sr-join-dl div { padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
   .sr-join-dl dt { color: var(--dim); font-size: 12px; }
   .sr-join-dl dd { margin: 2px 0 0; font-weight: 800; }
+  .sr-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .sr-notice-dismiss {
+    margin-left: auto; border: 1px solid var(--border); border-radius: 8px; background: transparent;
+    color: inherit; padding: 6px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .sr-notice-dismiss:hover { border-color: var(--brand-muted); }
+  .sr-bundle-list { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 8px; }
+  .sr-bundle-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised);
+  }
+  .sr-bundle-bar { display: block; height: 6px; margin-top: 8px; border-radius: 999px; background: var(--border); overflow: hidden; max-width: 320px; }
+  .sr-bundle-bar span { display: block; height: 100%; background: #8ee0b2; border-radius: 999px; }
+  .sr-bundle-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex-basis: 100%; }
+  .sr-bundle-actions form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .sr-bundle-actions select {
+    min-height: 42px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface-raised); color: inherit; font: inherit; font-size: 14px;
+  }
+  .sr-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sr-guest-box { margin-top: 18px; padding: 16px; border: 1px dashed var(--border); border-radius: 12px; }
+  .sr-guest-box h3 { margin: 0 0 6px; font-size: 15px; }
+  .sr-guest-box p { margin: 0; color: var(--dim); font-size: 13px; }
+  .sr-avatar.is-guest { background: var(--surface-raised); color: inherit; border: 1px dashed var(--brand-muted); }
+  .sr-extend-qr { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: start; }
+  .sr-extend-qr .sr-qr { flex-basis: 100%; }
   @media (max-width: 720px) {
     .sr-form { grid-template-columns: 1fr; }
     .sr-price-box { grid-template-columns: 1fr; }
@@ -462,6 +682,74 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
     });
   }
 
+  // Gói buổi: xem trước giá (cùng công thức server), mua/đổi/hoàn.
+  const bundleForm = document.querySelector<HTMLFormElement>('[data-sr-bundle-buy]');
+  if (bundleForm) {
+    const product = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-product]')!;
+    const hours = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-hours]')!;
+    const sessions = bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-sessions]')!;
+    const packs: Record<number, number> = { 5: 1000, 10: 2000, 20: 3000 };
+    const updateBundle = () => {
+      const monthly = Number(product.selectedOptions[0]?.dataset.monthly || 0);
+      const h = Number(hours.value); const count = Number(sessions.value);
+      const list = Math.max(3000, Math.ceil((monthly * h) / 240 / 1000) * 1000);
+      const per = Math.max(100, Math.floor((list * (10000 - (packs[count] ?? 0))) / 10000 / 100) * 100);
+      bundleForm.querySelector('[data-sr-bundle-total]')!.textContent = vnd(per * count);
+      bundleForm.querySelector('[data-sr-bundle-per]')!.textContent = `${vnd(per)} (giá lẻ ${vnd(list)})`;
+      bundleForm.querySelector('[data-sr-bundle-saved]')!.textContent = vnd(list * count - per * count);
+    };
+    [product, hours, sessions].forEach((el) => el.addEventListener('change', updateBundle));
+    updateBundle();
+    bundleForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      showError(bundleForm, '');
+      const data = new FormData(bundleForm);
+      try {
+        await postJson('/api/sessions/bundles/', {
+          product_id: String(data.get('product_id') ?? ''),
+          session_hours: Number(data.get('session_hours')),
+          sessions: Number(data.get('sessions')),
+        });
+        location.reload();
+      } catch (error) { showError(bundleForm, errText(error)); }
+    });
+  }
+  const bundleError = (message: string) => {
+    const el = document.querySelector<HTMLElement>('[data-sr-bundle-error]');
+    if (el) { el.textContent = message; el.hidden = !message; }
+  };
+  document.querySelectorAll<HTMLFormElement>('[data-sr-bundle-redeem]').forEach((form) => {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      bundleError('');
+      try {
+        const created = await postJson(`/api/sessions/bundles/${form.dataset.srBundleRedeem}/redeem/`, {
+          split_count: Number(new FormData(form).get('split_count')),
+        });
+        location.href = `/customer/sessions/${created.id}/`;
+      } catch (error) { bundleError(errText(error)); }
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-sr-bundle-refund]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const amount = vnd(Number(btn.dataset.refundAmount || 0));
+      if (!confirm(`Hoàn phần gói chưa dùng về ví (${amount})? Gói sẽ đóng lại.`)) return;
+      bundleError('');
+      try {
+        await postJson(`/api/sessions/bundles/${btn.dataset.srBundleRefund}/refund/`, {});
+        location.reload();
+      } catch (error) { bundleError(errText(error)); }
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-sr-notice-dismiss]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await postJson(`/api/sessions/notices/${btn.dataset.srNoticeDismiss}/read/`, {});
+        btn.closest('.sr-notice')?.remove();
+      } catch { /* thông báo vẫn còn, lần sau đóng lại */ }
+    });
+  });
+
   const joinForm = document.querySelector<HTMLFormElement>('[data-sr-join]');
   joinForm?.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -485,7 +773,7 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
       showError(detail, '');
       try {
         const result = await postJson(`/api/sessions/${sessionId}/${action}/`, body);
-        if (action !== 'pay-qr') location.reload();
+        if (!['pay-qr', 'extend-qr', 'guest-link'].includes(action)) location.reload();
         return result;
       } catch (error) { showError(detail, errText(error)); return null; }
     };
@@ -524,6 +812,43 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
 
+    detail.querySelector('[data-sr-guest-create]')?.addEventListener('click', async () => {
+      const result = await act('guest-link');
+      if (!result?.guest_token) return;
+      const input = detail.querySelector<HTMLInputElement>('[data-sr-guest-url]')!;
+      input.value = `${location.origin}/sessions/guest/${result.guest_token}/`;
+      const copyBtn = detail.querySelector<HTMLButtonElement>('[data-sr-guest-copy]');
+      if (copyBtn) copyBtn.hidden = false;
+      input.select();
+    });
+    detail.querySelector('[data-sr-guest-copy]')?.addEventListener('click', async (event) => {
+      const input = detail.querySelector<HTMLInputElement>('[data-sr-guest-url]')!;
+      const btn = event.currentTarget as HTMLButtonElement;
+      try { await navigator.clipboard.writeText(input.value); btn.textContent = 'Đã sao chép!'; }
+      catch { input.select(); }
+    });
+    detail.querySelector('[data-sr-guest-revoke]')?.addEventListener('click', () => {
+      if (confirm('Thu hồi link khách mời? Bạn bè đang giữ link sẽ không vào được nữa.')) {
+        void act('guest-link-revoke');
+      }
+    });
+    detail.querySelectorAll<HTMLButtonElement>('[data-sr-extend-qr]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const result = await act('extend-qr', { hours: Number(btn.dataset.srExtendQr) });
+        if (!result) return;
+        const box = detail.querySelector<HTMLElement>('[data-sr-extend-qr-box]')!;
+        box.hidden = false;
+        const img = box.querySelector<HTMLImageElement>('[data-sr-extend-qr-img]')!;
+        if (result.qr) { img.src = String(result.qr); img.hidden = false; } else { img.hidden = true; }
+        box.querySelector('[data-sr-extend-qr-bank]')!.textContent = String(result.bank_name || '—');
+        box.querySelector('[data-sr-extend-qr-account]')!.textContent = String(result.account_number || '—');
+        box.querySelector('[data-sr-extend-qr-name]')!.textContent = String(result.account_name || '—');
+        box.querySelector('[data-sr-extend-qr-amount]')!.textContent = vnd(Number(result.amount));
+        box.querySelector('[data-sr-extend-qr-memo]')!.textContent = String(result.memo);
+        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    });
+
     const tick = () => {
       detail.querySelectorAll<HTMLElement>('[data-sr-countdown]').forEach((el) => {
         const diff = Number(el.dataset.target) - Date.now();
@@ -542,10 +867,12 @@ const warn15 = view?.session.status === 'active' && view.session.ends_at
         try {
           const res = await fetch(`/api/sessions/${sessionId}/`);
           if (!res.ok) return;
-          const data = (await res.json()) as { status: string; members: Array<{ status: string }> };
+          const data = (await res.json()) as { status: string; paid_total: number; ends_at: number | null; members: Array<{ status: string }> };
           const paidCount = data.members.filter((m) => m.status === 'paid').length;
           const shown = detail.querySelectorAll('.sr-member-row .ws-status.is-ok').length;
           if (data.status !== detail.dataset.status || paidCount !== shown
+            || data.paid_total !== Number(detail.dataset.paidTotal || -1)
+            || String(data.ends_at ?? '') !== (detail.dataset.endsAt ?? '')
             || data.members.length !== detail.querySelectorAll('.sr-member-row:not(.is-empty)').length) {
             location.reload();
           }

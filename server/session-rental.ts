@@ -1,9 +1,11 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { database } from './accounts';
+import { emailCustomer } from './notifications';
 import {
   autoProvisionService,
   isCheckoutAvailable,
   snapshotInvoicePaymentDetails,
+  syncServiceCorePower,
   walletTopupProductId,
 } from './shop';
 
@@ -32,6 +34,16 @@ import {
  * Tiền: số nguyên VND. Chia đều: phần bạn bè = floor(tổng / số người);
  * host trả phần còn lại (tổng - phần bạn bè * (số người - 1)) nên host hấp
  * thụ phần dư làm tròn, tổng các phần luôn bằng đúng giá buổi.
+ *
+ * Round 2:
+ * - Gói buổi (bundle): mua trước N buổi cùng gói/giờ bằng ví, giá cố định
+ *   chiết khấu theo số buổi; đổi 1 credit = 1 buổi host bao trọn (bạn bè vào
+ *   miễn phí theo số ghế). Phần chưa dùng hoàn về ví theo giá/buổi đã trả
+ *   bất cứ lúc nào trước hạn; quá hạn credit mất giá trị (ghi rõ ở UI).
+ * - Link khách mời: bạn không cần tài khoản vẫn quét VietQR trả phần chia.
+ * - Cảnh báo trước 15 phút (email + thông báo trong app), gia hạn QR 1 chạm.
+ * - Hết buổi dừng container thật qua Docker/Mica Agent (stop, giữ world);
+ *   gia hạn trong 24h sau khi hết buổi sẽ đánh thức container lại.
  */
 
 export const SESSION_MIN_HOURS = 1;
@@ -40,6 +52,17 @@ export const SESSION_MAX_SPLIT = 10;
 export const SESSION_COLLECT_WINDOW_MS = 2 * 60 * 60 * 1000;
 export const SESSION_MAX_COLLECTING_PER_HOST = 5;
 export const SESSION_QR_MIN_TOPUP_VND = 10_000;
+/* Khách mời không có ví nên QR đúng số tiền cố định phía server; tối thiểu
+   2.000 ₫ để tránh phần chia vài trăm đồng (nghiên cứu đối thủ mục 6),
+   phần trả hơn phần chia được tính thành thêm giờ chơi. */
+export const SESSION_GUEST_MIN_VND = 2_000;
+export const SESSION_GUEST_QR_TTL_MS = 30 * 60 * 1000;
+export const SESSION_GUEST_MAX_PAYMENTS_PER_SESSION = 20;
+export const SESSION_GUEST_MAX_PENDING_PER_SESSION = 10;
+export const SESSION_WARN_BEFORE_MS = 15 * 60 * 1000;
+/* Hết buổi vẫn gia hạn/đánh thức được trong 24h (world + container giữ nguyên). */
+export const SESSION_WAKE_GRACE_MS = 24 * 60 * 60 * 1000;
+export const SESSION_MAX_ACTIVE_BUNDLES = 10;
 const SESSION_MIN_PRICE_VND = 3_000;
 /* Giá buổi prototype: giá tháng chia cho 240 giờ chơi/tháng (8h/ngày),
    làm tròn lên nghìn đồng, tối thiểu 3.000 ₫. Admin chỉnh sau khi có số liệu. */
@@ -71,6 +94,62 @@ export interface RentalSession {
   ends_at: number | null;
   created_at: number;
   updated_at: number;
+  bundle_id: string | null;
+  warned_15m_at: number | null;
+  power_synced_at: number | null;
+  power_attempts: number;
+}
+
+export type SessionBundleStatus = 'active' | 'exhausted' | 'expired' | 'refunded';
+
+export interface SessionBundle {
+  id: string;
+  account_id: number;
+  product_id: string;
+  product_name: string;
+  cpu: string;
+  ram: string;
+  disk: string;
+  location: string;
+  monthly_price: number;
+  session_hours: number;
+  sessions_total: number;
+  sessions_used: number;
+  list_per_session: number;
+  price_per_session: number;
+  price_paid: number;
+  status: SessionBundleStatus;
+  expires_at: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export type SessionPaymentKind = 'guest_share' | 'extend';
+export type SessionPaymentStatus = 'pending' | 'credited' | 'wallet_credited' | 'refunded' | 'expired';
+
+export interface RentalSessionPayment {
+  id: string;
+  session_id: string;
+  kind: SessionPaymentKind;
+  account_id: number | null;
+  display_name: string;
+  amount: number;
+  extend_hours: number | null;
+  invoice_id: string | null;
+  status: SessionPaymentStatus;
+  created_at: number;
+  credited_at: number | null;
+}
+
+export interface RentalSessionNotice {
+  id: string;
+  account_id: number;
+  session_id: string;
+  kind: string;
+  title: string;
+  body: string;
+  created_at: number;
+  read_at: number | null;
 }
 
 export interface RentalMember {
@@ -90,11 +169,15 @@ export interface RentalMember {
 export interface RentalSessionView {
   session: RentalSession;
   members: RentalMember[];
+  /** Đã gom gồm cả khoản khách mời đã ghi nhận. */
   paid_total: number;
+  guest_paid_total: number;
+  guest_payments: RentalSessionPayment[];
   remaining_amount: number;
   is_host: boolean;
   my_member: RentalMember | null;
   service_status: string | null;
+  has_guest_link: boolean;
 }
 
 export function sessionPriceVnd(monthlyPrice: number, hours: number): number {
@@ -116,10 +199,50 @@ export function splitShares(totalAmount: number, splitCount: number): { friendSh
   return { friendShare, hostShare: totalAmount - friendShare * (splitCount - 1) };
 }
 
-let tablesReady = false;
+/** Các gói buổi bán sẵn: mua càng nhiều buổi chiết khấu càng sâu, hạn càng dài. */
+export const SESSION_BUNDLE_PACKS = [
+  { sessions: 5, discountBps: 1_000, validDays: 90 },
+  { sessions: 10, discountBps: 2_000, validDays: 180 },
+  { sessions: 20, discountBps: 3_000, validDays: 365 },
+] as const;
+
+export interface BundlePrice {
+  sessions: number;
+  discountBps: number;
+  validDays: number;
+  listPerSession: number;
+  pricePerSession: number;
+  total: number;
+  saved: number;
+}
+
+/**
+ * Giá gói buổi cố định tại thời điểm mua. Giá/buổi làm tròn XUỐNG tới 100 ₫
+ * nên tổng = giá/buổi × số buổi chia hết, hoàn phần chưa dùng không lẻ tiền.
+ */
+export function bundlePriceVnd(monthlyPrice: number, hours: number, sessions: number): BundlePrice {
+  const pack = SESSION_BUNDLE_PACKS.find((p) => p.sessions === sessions);
+  if (!pack) throw new Error('invalid bundle pack');
+  const listPerSession = sessionPriceVnd(monthlyPrice, hours);
+  const pricePerSession = Math.max(100, Math.floor((listPerSession * (10_000 - pack.discountBps)) / 10_000 / 100) * 100);
+  const total = pricePerSession * sessions;
+  return {
+    sessions,
+    discountBps: pack.discountBps,
+    validDays: pack.validDays,
+    listPerSession,
+    pricePerSession,
+    total,
+    saved: listPerSession * sessions - total,
+  };
+}
+
+/* Khoá theo instance DB: test đổi MICAHOST_DB + closeDatabase trong cùng
+   process thì DB mới vẫn được tạo bảng, không kẹt cờ boolean cũ. */
+let tablesReadyFor: ReturnType<typeof database> | null = null;
 export function ensureSessionRentalTables() {
-  if (tablesReady) return;
   const db = database();
+  if (tablesReadyFor === db) return;
   db.run(`
     CREATE TABLE IF NOT EXISTS rental_sessions (
       id TEXT PRIMARY KEY,
@@ -164,8 +287,82 @@ export function ensureSessionRentalTables() {
     );
     CREATE INDEX IF NOT EXISTS rental_members_account ON rental_session_members(account_id, joined_at DESC);
     CREATE INDEX IF NOT EXISTS rental_members_session ON rental_session_members(session_id, joined_at);
+    CREATE TABLE IF NOT EXISTS session_bundles (
+      id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      product_id TEXT NOT NULL REFERENCES catalog_products(id),
+      product_name TEXT NOT NULL,
+      cpu TEXT NOT NULL,
+      ram TEXT NOT NULL,
+      disk TEXT NOT NULL,
+      location TEXT NOT NULL DEFAULT '',
+      monthly_price INTEGER NOT NULL CHECK (monthly_price > 0),
+      session_hours INTEGER NOT NULL CHECK (session_hours BETWEEN 1 AND 12),
+      sessions_total INTEGER NOT NULL CHECK (sessions_total > 0),
+      sessions_used INTEGER NOT NULL DEFAULT 0 CHECK (sessions_used >= 0),
+      list_per_session INTEGER NOT NULL CHECK (list_per_session > 0),
+      price_per_session INTEGER NOT NULL CHECK (price_per_session > 0),
+      price_paid INTEGER NOT NULL CHECK (price_paid > 0),
+      status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'exhausted', 'expired', 'refunded')),
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS session_bundles_account ON session_bundles(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS rental_guest_links (
+      jti TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,
+      created_by INTEGER NOT NULL REFERENCES accounts(id),
+      expires_at INTEGER NOT NULL,
+      revoked_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS rental_guest_links_session ON rental_guest_links(session_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS rental_session_payments (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('guest_share', 'extend')),
+      account_id INTEGER REFERENCES accounts(id),
+      display_name TEXT NOT NULL DEFAULT '',
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      extend_hours INTEGER,
+      invoice_id TEXT REFERENCES invoices(id),
+      link_jti TEXT,
+      guest_key_hash TEXT,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'credited', 'wallet_credited', 'refunded', 'expired')),
+      created_at INTEGER NOT NULL,
+      credited_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS rental_payments_session ON rental_session_payments(session_id, created_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS rental_payments_guest_key
+      ON rental_session_payments(link_jti, guest_key_hash)
+      WHERE kind = 'guest_share' AND guest_key_hash IS NOT NULL AND status IN ('pending', 'credited');
+    CREATE TABLE IF NOT EXISTS rental_session_notices (
+      id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      read_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS rental_notices_account ON rental_session_notices(account_id, read_at, created_at DESC);
   `);
-  tablesReady = true;
+  /* Cột round 2 cho DB đã có từ prototype (CREATE TABLE ở trên không thêm cột). */
+  const columns = new Set(
+    db.query<{ name: string }, []>('PRAGMA table_info(rental_sessions)').all().map((row) => row.name),
+  );
+  const addColumn = (name: string, ddl: string) => {
+    if (!columns.has(name)) db.run(`ALTER TABLE rental_sessions ADD COLUMN ${ddl}`);
+  };
+  addColumn('bundle_id', 'bundle_id TEXT');
+  addColumn('warned_15m_at', 'warned_15m_at INTEGER');
+  addColumn('power_synced_at', 'power_synced_at INTEGER');
+  addColumn('power_attempts', 'power_attempts INTEGER NOT NULL DEFAULT 0');
+  tablesReadyFor = db;
 }
 
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -201,6 +398,37 @@ function paidTotal(members: RentalMember[]): number {
   return members.filter((m) => m.status === 'paid').reduce((sum, m) => sum + m.paid_amount, 0);
 }
 
+/** Tổng khoản khách mời đã ghi nhận vào buổi (không qua ví thành viên nào). */
+function guestCreditedTotal(db: ReturnType<typeof database>, sessionId: string): number {
+  return db.query<{ total: number }, [string]>(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM rental_session_payments
+     WHERE session_id = ? AND kind = 'guest_share' AND status = 'credited'`,
+  ).get(sessionId)?.total ?? 0;
+}
+
+function listSessionPayments(db: ReturnType<typeof database>, sessionId: string): RentalSessionPayment[] {
+  return db.query<RentalSessionPayment, [string]>(
+    'SELECT * FROM rental_session_payments WHERE session_id = ? ORDER BY created_at ASC',
+  ).all(sessionId);
+}
+
+/*
+ * Điểm tiêm phụ thuộc cho test: dừng/mở container thật và gửi email.
+ * Mặc định dùng syncServiceCorePower (Docker/Mica Agent/Proxmox) và
+ * emailCustomer (SMTP hiện có) — test thay bằng bản ghi lại lời gọi để
+ * kiểm chứng đường đi mà không cần Docker/SMTP thật.
+ */
+type PowerSyncFn = (serviceId: string, mode: 'suspend' | 'restore') => Promise<{ attempted: string[]; failures: string[] }>;
+type SessionMailerFn = (accountId: number, subject: string, body: string, path?: string) => Promise<boolean>;
+let powerSyncImpl: PowerSyncFn = syncServiceCorePower;
+let sessionMailerImpl: SessionMailerFn = emailCustomer;
+export function setSessionPowerSyncForTests(fn: PowerSyncFn | null) {
+  powerSyncImpl = fn ?? syncServiceCorePower;
+}
+export function setSessionMailerForTests(fn: SessionMailerFn | null) {
+  sessionMailerImpl = fn ?? emailCustomer;
+}
+
 function walletLedger(
   db: ReturnType<typeof database>,
   accountId: number,
@@ -210,11 +438,12 @@ function walletLedger(
   sessionId: string,
   note: string,
   now: number,
+  referenceType = 'rental_session',
 ) {
   db.query(`INSERT INTO wallet_transactions
     (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
-    VALUES (?, ?, ?, ?, ?, 'rental_session', ?, ?, ?)`)
-    .run(randomUUID(), accountId, type, amount, balanceAfter, sessionId, note, now);
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(randomUUID(), accountId, type, amount, balanceAfter, referenceType, sessionId, note, now);
 }
 
 /** Trừ ví; trả số dư sau khi trừ. Ném lỗi nếu không đủ. Chạy trong transaction của caller. */
@@ -254,6 +483,30 @@ function refundAndClose(
       db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(member.invoice_id);
     }
   }
+  /*
+   * Khách mời không có tài khoản/ví để hoàn tự động: khoản khách đã ghi nhận
+   * được cộng vào ví chủ buổi kèm ghi chú rõ ràng trong sổ ví, chủ buổi hoàn
+   * lại cho bạn mình ngoài hệ thống (giới hạn đã ghi ở trang khách mời).
+   * QR khách/gia hạn chưa trả bị huỷ để tiền về muộn không ghi nhận nhầm;
+   * nếu tiền vẫn về sau khi hoá đơn huỷ, settleInvoiceAutomatically cộng
+   * vào ví chủ hoá đơn (chủ buổi) như mọi hoá đơn đã huỷ khác.
+   */
+  const guestPayments = listSessionPayments(db, session.id);
+  for (const payment of guestPayments) {
+    if (payment.kind === 'guest_share' && payment.status === 'credited') {
+      const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
+      walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
+        `Giữ hộ khoản khách mời ${payment.display_name || 'khách mời'} buổi ${session.invite_code} để hoàn lại (buổi ${status === 'expired' ? 'hết hạn chờ' : 'đã huỷ'})`, now);
+      db.query("UPDATE rental_session_payments SET status = 'refunded' WHERE id = ?").run(payment.id);
+    } else if (payment.status === 'pending') {
+      if (payment.invoice_id) {
+        db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(payment.invoice_id);
+      }
+      db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ?").run(payment.id);
+    }
+  }
+  db.query("UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL")
+    .run(now, session.id);
   db.query('UPDATE rental_sessions SET status = ?, updated_at = ? WHERE id = ?').run(status, now, session.id);
 }
 
@@ -265,8 +518,10 @@ function refundAndClose(
 function activateSession(db: ReturnType<typeof database>, session: RentalSession, now: number, paidAmount: number): string {
   const startsAt = now;
   /* Giờ chơi tỉ lệ tiền đã gom: host trả trước thì chơi trước phần giờ đó,
-     bạn bè trả thêm sẽ cộng giờ (xem afterSharePayment). */
-  const endsAt = now + Math.round(session.duration_hours * 3_600_000 * Math.min(1, paidAmount / session.total_amount));
+     bạn bè trả thêm sẽ cộng giờ (xem afterSharePayment). Khách mời trả hơn
+     phần chia (QR tối thiểu 2.000 ₫) thì phần hơn cũng thành giờ chơi nên
+     không chặn trần ở duration_hours. */
+  const endsAt = now + Math.round(session.duration_hours * 3_600_000 * (paidAmount / session.total_amount));
   const orderId = randomUUID();
   const invoiceId = randomUUID();
   const serviceId = randomUUID();
@@ -320,14 +575,18 @@ function afterSharePayment(
   if (fresh.status === 'collecting') {
     const host = members.find((m) => m.is_host === 1);
     if (!host || host.status !== 'paid') return null;
-    return activateSession(db, fresh, now, paidTotal(members));
+    return activateSession(db, fresh, now, paidTotal(members) + guestCreditedTotal(db, fresh.id));
   }
   if (fresh.status === 'active' && fresh.ends_at && fresh.service_id) {
     const extraMs = Math.round(fresh.duration_hours * 3_600_000 * (amountJustPaid / fresh.total_amount));
     if (extraMs > 0) {
       const newEndsAt = fresh.ends_at + extraMs;
-      db.query('UPDATE rental_sessions SET ends_at = ?, updated_at = ? WHERE id = ?')
-        .run(newEndsAt, now, fresh.id);
+      /* Cộng giờ đẩy buổi ra khỏi vùng cảnh báo 15 phút thì xoá dấu đã cảnh
+         báo để lần sắp hết giờ tiếp theo lại được nhắc. */
+      const clearWarn = newEndsAt - now > SESSION_WARN_BEFORE_MS;
+      db.query(`UPDATE rental_sessions SET ends_at = ?, updated_at = ?,
+        warned_15m_at = CASE WHEN ? = 1 THEN NULL ELSE warned_15m_at END WHERE id = ?`)
+        .run(newEndsAt, now, clearWarn ? 1 : 0, fresh.id);
       db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(newEndsAt, fresh.service_id);
     }
   }
@@ -481,20 +740,25 @@ export function joinRentalSession(code: string, accountId: number, now = Date.no
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (session.status === 'collecting' && now > session.collect_deadline_at) throw new Error('session not collecting');
     if (members.length >= session.split_count) throw new Error('session full');
-    const { friendShare } = splitShares(session.total_amount, session.split_count);
+    /* Buổi đổi từ gói: chủ buổi đã bao trọn, bạn vào theo ghế không phải trả. */
+    const friendShare = session.bundle_id
+      ? 0
+      : splitShares(session.total_amount, session.split_count).friendShare;
+    const memberStatus = session.bundle_id ? 'paid' : 'unpaid';
     /* Người từng rời buổi quay lại: hồi sinh dòng member cũ (UNIQUE session+account). */
     const left = db.query<{ id: string }, [string, number]>(
       "SELECT id FROM rental_session_members WHERE session_id = ? AND account_id = ? AND status = 'left'",
     ).get(session.id, accountId);
     if (left) {
       db.query(`UPDATE rental_session_members
-        SET status = 'unpaid', share_amount = ?, paid_amount = 0, invoice_id = NULL, paid_at = NULL, joined_at = ?
-        WHERE id = ?`).run(friendShare, now, left.id);
+        SET status = ?, share_amount = ?, paid_amount = 0, invoice_id = NULL, paid_at = ?, joined_at = ?
+        WHERE id = ?`).run(memberStatus, friendShare, session.bundle_id ? now : null, now, left.id);
     } else {
       db.query(`INSERT INTO rental_session_members
-        (id, session_id, account_id, is_host, share_amount, joined_at)
-        VALUES (?, ?, ?, 0, ?, ?)`)
-        .run(randomUUID(), session.id, accountId, friendShare, now);
+        (id, session_id, account_id, is_host, share_amount, status, paid_at, joined_at)
+        VALUES (?, ?, ?, 0, ?, ?, ?, ?)`)
+        .run(randomUUID(), session.id, accountId, friendShare, memberStatus,
+          session.bundle_id ? now : null, now);
     }
     db.query('UPDATE rental_sessions SET updated_at = ? WHERE id = ?').run(now, session.id);
     return session;
@@ -525,19 +789,27 @@ export function getRentalSessionView(sessionId: string, accountId: number): Rent
   const members = listMembers(db, session.id);
   const me = members.find((m) => m.account_id === accountId) ?? null;
   if (!me) return null;
-  const paid = paidTotal(members);
+  const guestPaid = guestCreditedTotal(db, session.id);
+  const paid = paidTotal(members) + guestPaid;
   const serviceStatus = session.service_id
     ? db.query<{ status: string }, [string]>('SELECT status FROM services WHERE id = ?')
       .get(session.service_id)?.status ?? null
     : null;
+  const hasGuestLink = Boolean(db.query<{ jti: string }, [string, number]>(
+    `SELECT jti FROM rental_guest_links
+     WHERE session_id = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1`,
+  ).get(session.id, Date.now()));
   return {
     session,
     members,
     paid_total: paid,
+    guest_paid_total: guestPaid,
+    guest_payments: listSessionPayments(db, session.id).filter((p) => p.kind === 'guest_share'),
     remaining_amount: Math.max(0, session.total_amount - paid),
     is_host: session.host_account_id === accountId,
     my_member: me,
     service_status: serviceStatus,
+    has_guest_link: hasGuestLink,
   };
 }
 
@@ -673,7 +945,8 @@ export function syncSessionSharePayments(sessionId?: string, now = Date.now()): 
       /* Ví không đủ (member đã tiêu tiền nạp): để nguyên unpaid, lần sync sau thử lại. */
     }
   }
-  return synced;
+  /* Khoản khách mời/gia hạn QR đi cùng vòng đồng bộ này. */
+  return synced + syncSessionPayments(sessionId, now);
 }
 
 /** Host trả nốt phần còn thiếu (vd bạn bè chưa đủ người) bằng ví. */
@@ -686,7 +959,7 @@ export function coverRemainingWithWallet(sessionId: string, accountId: number, n
     const { session, members, me } = requireMemberSession(db, sessionId, accountId);
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
-    const remaining = session.total_amount - paidTotal(members);
+    const remaining = session.total_amount - paidTotal(members) - guestCreditedTotal(db, session.id);
     if (remaining <= 0) return { covered: 0, activatedServiceId: afterSharePayment(db, session, 0, now) };
     const balanceAfter = debitWallet(db, accountId, remaining);
     walletLedger(db, accountId, 'payment', -remaining, balanceAfter, session.id,
@@ -748,7 +1021,52 @@ export function leaveRentalSession(
   return run.immediate();
 }
 
-/** Gia hạn buổi đang chạy thêm giờ, host trả bằng ví (nạp QR vào ví trước nếu thiếu). */
+/**
+ * Áp gia hạn vào buổi đang chạy, hoặc ĐÁNH THỨC buổi vừa hết giờ trong
+ * 24h: buổi quay lại active, service hết suspended, caller mở container lại
+ * qua power sync restore (world giữ nguyên vì lúc hết buổi chỉ stop).
+ * Trong transaction của caller.
+ */
+function applyExtension(
+  db: ReturnType<typeof database>,
+  session: RentalSession,
+  extraHours: number,
+  price: number,
+  now: number,
+  sourceLabel: string,
+): { endsAt: number; woke: boolean; serviceId: string } {
+  if (!session.ends_at || !session.service_id || !session.order_id) {
+    throw new Error('session not active');
+  }
+  const woke = session.status === 'ended';
+  if (woke && now - session.ends_at > SESSION_WAKE_GRACE_MS) throw new Error('session not active');
+  if (!woke && session.status !== 'active') throw new Error('session not active');
+  const periodStart = woke ? now : session.ends_at;
+  const newEndsAt = periodStart + extraHours * 3_600_000;
+  db.query(`UPDATE rental_sessions
+    SET status = 'active', ends_at = ?, updated_at = ?, power_synced_at = NULL, power_attempts = 0,
+      warned_15m_at = CASE WHEN ? - ? > ${SESSION_WARN_BEFORE_MS} THEN NULL ELSE warned_15m_at END
+    WHERE id = ?`)
+    .run(newEndsAt, now, newEndsAt, now, session.id);
+  db.query(`UPDATE services SET expires_at = ?,
+      status = CASE WHEN status = 'suspended' THEN 'active' ELSE status END,
+      status_note = CASE WHEN status = 'suspended' THEN NULL ELSE status_note END
+    WHERE id = ?`).run(newEndsAt, session.service_id);
+  db.query('UPDATE orders SET amount = amount + ? WHERE id = ?').run(price, session.order_id);
+  db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
+    SELECT id, ?, 'renewal', status, status, ?, ? FROM services WHERE id = ?`)
+    .run(session.host_account_id,
+      `${woke ? 'Đánh thức buổi chơi' : 'Gia hạn buổi chơi'} thêm ${extraHours}h (${price} ₫ ${sourceLabel})`,
+      now, session.service_id);
+  return { endsAt: newEndsAt, woke, serviceId: session.service_id };
+}
+
+function restorePowerInBackground(serviceId: string | null) {
+  if (!serviceId) return;
+  void powerSyncImpl(serviceId, 'restore').catch(() => undefined);
+}
+
+/** Gia hạn buổi đang chạy (hoặc đánh thức buổi vừa hết) — host trả bằng ví. */
 export function extendRentalSession(
   sessionId: string,
   accountId: number,
@@ -761,38 +1079,142 @@ export function extendRentalSession(
   const run = db.transaction(() => {
     const { session } = requireMemberSession(db, sessionId, accountId);
     if (session.host_account_id !== accountId) throw new Error('host only');
-    if (session.status !== 'active' || !session.ends_at || !session.service_id || !session.order_id) {
-      throw new Error('session not active');
-    }
+    if (!['active', 'ended'].includes(session.status)) throw new Error('session not active');
     const price = sessionPriceVnd(session.monthly_price, extraHours);
     const balanceAfter = debitWallet(db, accountId, price);
     walletLedger(db, accountId, 'payment', -price, balanceAfter, session.id,
       `Gia hạn buổi chơi ${session.invite_code} thêm ${extraHours}h`, now);
-    const newEndsAt = session.ends_at + extraHours * 3_600_000;
-    db.query('UPDATE rental_sessions SET ends_at = ?, updated_at = ? WHERE id = ?')
-      .run(newEndsAt, now, session.id);
-    db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(newEndsAt, session.service_id);
-    db.query('UPDATE orders SET amount = amount + ? WHERE id = ?').run(price, session.order_id);
+    const applied = applyExtension(db, session, extraHours, price, now, 'từ ví');
     const invoiceId = randomUUID();
     const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, paid_at, period_start, period_end)
       VALUES (?, ?, ?, ?, ?, 'paid', 'service', 1, ?, ?, ?, ?)`)
-      .run(invoiceId, session.order_id, accountId, number, price, now, now, session.ends_at, newEndsAt);
-    db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
-      SELECT id, ?, 'renewal', status, status, ?, ? FROM services WHERE id = ?`)
-      .run(accountId, `Gia hạn buổi chơi thêm ${extraHours}h (${price} ₫ từ ví)`, now, session.service_id);
-    return { price, endsAt: newEndsAt };
+      .run(invoiceId, session.order_id, accountId, number, price, now, now,
+        applied.woke ? now : session.ends_at, applied.endsAt);
+    return { price, endsAt: applied.endsAt, woke: applied.woke, serviceId: applied.serviceId };
   });
-  return run.immediate();
+  const outcome = run.immediate();
+  if (outcome.woke) restorePowerInBackground(outcome.serviceId);
+  return outcome;
+}
+
+/**
+ * Cảnh báo sắp hết buổi: buổi active còn <=15 phút và chưa cảnh báo cho
+ * mốc ends_at hiện tại -> claim nguyên tử bằng warned_15m_at (sweep chạy
+ * song song từ web + API process không gửi trùng), tạo thông báo trong app
+ * cho chủ buổi + thành viên đã trả, trả danh sách email để caller gửi.
+ * Gia hạn đẩy ends_at ra khỏi vùng 15 phút sẽ xoá dấu claim (applyExtension
+ * / afterSharePayment) nên mốc hết giờ mới lại được cảnh báo.
+ */
+function claimEndingWarnings(
+  db: ReturnType<typeof database>,
+  now: number,
+): Array<{ accountId: number; subject: string; body: string; path: string }> {
+  const due = db.query<RentalSession, [number, number]>(
+    `SELECT * FROM rental_sessions
+     WHERE status = 'active' AND ends_at IS NOT NULL AND ends_at > ? AND ends_at <= ?
+       AND warned_15m_at IS NULL`,
+  ).all(now, now + SESSION_WARN_BEFORE_MS);
+  const emails: Array<{ accountId: number; subject: string; body: string; path: string }> = [];
+  for (const session of due) {
+    const run = db.transaction(() => {
+      const claimed = db.query(
+        `UPDATE rental_sessions SET warned_15m_at = ?
+         WHERE id = ? AND status = 'active' AND warned_15m_at IS NULL
+           AND ends_at IS NOT NULL AND ends_at > ? AND ends_at <= ?`,
+      ).run(now, session.id, now, now + SESSION_WARN_BEFORE_MS);
+      if (claimed.changes !== 1) return [] as typeof emails;
+      const minutesLeft = Math.max(1, Math.ceil(((session.ends_at ?? now) - now) / 60_000));
+      const title = `Buổi chơi sắp hết giờ (còn ~${minutesLeft} phút)`;
+      const body = `Buổi "${session.title || session.product_name}" (${session.invite_code}) còn khoảng ${minutesLeft} phút nữa là hết giờ. Gia hạn thêm bằng ví hoặc quét VietQR ngay trên trang buổi chơi để chơi tiếp — world được giữ nguyên. Hết giờ server sẽ dừng nhưng vẫn đánh thức lại được trong 24 giờ.`;
+      const recipients = listMembers(db, session.id)
+        .filter((m) => m.is_host === 1 || m.status === 'paid');
+      const jobs: typeof emails = [];
+      for (const member of recipients) {
+        db.query(`INSERT INTO rental_session_notices
+          (id, account_id, session_id, kind, title, body, created_at)
+          VALUES (?, ?, ?, 'ending_soon', ?, ?, ?)`)
+          .run(randomUUID(), member.account_id, session.id, title, body, now);
+        jobs.push({
+          accountId: member.account_id,
+          subject: title,
+          body,
+          path: `/customer/sessions/${session.id}/`,
+        });
+      }
+      return jobs;
+    });
+    emails.push(...run.immediate());
+  }
+  return emails;
+}
+
+async function sendWarningEmails(
+  jobs: Array<{ accountId: number; subject: string; body: string; path: string }>,
+): Promise<number> {
+  let sent = 0;
+  for (const job of jobs) {
+    try {
+      if (await sessionMailerImpl(job.accountId, job.subject, job.body, job.path)) sent += 1;
+    } catch { /* SMTP lỗi: thông báo trong app đã có, không chặn sweep. */ }
+  }
+  return sent;
+}
+
+/**
+ * Dừng container thật cho các buổi đã ended mà chưa đồng bộ nguồn.
+ * syncServiceCorePower tự kiểm tra trạng thái container trước khi stop
+ * (idempotent, chỉ stop — không xoá container/volume nên world còn nguyên)
+ * và ghi service_event khi lỗi. Service chưa gắn container/node (pending,
+ * chưa cấp phát) thì không có gì để dừng: đánh dấu đã đồng bộ luôn.
+ * Lỗi thật (node sập...) để power_synced_at trống, sweep sau thử lại,
+ * tối đa 30 lần (~30 phút với vòng quét 1 phút) rồi thôi để admin xử lý.
+ */
+async function stopEndedSessionContainers(now: number): Promise<number> {
+  const db = database();
+  const rows = db.query<RentalSession & { docker_container_id: string | null; infra_node_id: string | null; proxmox_node: string | null; proxmox_vmid: number | null }, [number]>(
+    `SELECT s.*, sv.docker_container_id, sv.infra_node_id, sv.proxmox_node, sv.proxmox_vmid
+     FROM rental_sessions s
+     LEFT JOIN services sv ON sv.id = s.service_id
+     WHERE s.status = 'ended' AND s.power_synced_at IS NULL AND s.power_attempts < 30
+       AND s.ends_at IS NOT NULL AND s.ends_at > ?`,
+  ).all(now - 7 * 86_400_000);
+  let stopped = 0;
+  for (const row of rows) {
+    const hasCore = Boolean((row.docker_container_id && row.infra_node_id)
+      || (row.proxmox_node && row.proxmox_vmid));
+    if (!row.service_id || !hasCore) {
+      db.query('UPDATE rental_sessions SET power_synced_at = ? WHERE id = ? AND status = ?')
+        .run(now, row.id, 'ended');
+      stopped += 1;
+      continue;
+    }
+    db.query('UPDATE rental_sessions SET power_attempts = power_attempts + 1 WHERE id = ?').run(row.id);
+    try {
+      const result = await powerSyncImpl(row.service_id, 'suspend');
+      if (result.failures.length === 0) {
+        db.query('UPDATE rental_sessions SET power_synced_at = ? WHERE id = ? AND status = ?')
+          .run(now, row.id, 'ended');
+        stopped += 1;
+      }
+    } catch { /* Lần sweep sau thử lại (power_attempts đã tăng). */ }
+  }
+  return stopped;
 }
 
 /**
  * Dọn trạng thái theo thời gian: hết hạn chờ gom tiền -> hoàn ví + expired;
- * hết giờ chơi -> ended và tạm ngưng service (giữ file/world cho buổi sau).
- * Gọi lười khi truy cập + định kỳ từ API process. Idempotent.
+ * hết giờ chơi -> ended, tạm ngưng service và DỪNG container thật (giữ
+ * world); sắp hết giờ -> cảnh báo 15 phút; gói buổi hết hạn; QR khách/gia
+ * hạn quá hạn -> huỷ hoá đơn. Gọi lười khi truy cập + định kỳ từ API
+ * process. Phần async (email, dừng container) chạy nền ở bản sync này;
+ * sweepRentalSessionsAsync chờ xong cho scheduler/test. Idempotent.
  */
-export function sweepRentalSessions(now = Date.now()): { expired: number; ended: number } {
+export function sweepRentalSessions(now = Date.now()): {
+  expired: number; ended: number; warned: number; bundlesExpired: number;
+  _followUp?: Promise<{ emailsSent: number; containersStopped: number }>;
+} {
   ensureSessionRentalTables();
   const db = database();
   const stale = db.query<RentalSession, [number]>(
@@ -816,23 +1238,704 @@ export function sweepRentalSessions(now = Date.now()): { expired: number; ended:
     const run = db.transaction(() => {
       const fresh = getSessionRow(db, session.id);
       if (!fresh || fresh.status !== 'active' || !fresh.ends_at || fresh.ends_at > now) return false;
-      db.query("UPDATE rental_sessions SET status = 'ended', updated_at = ? WHERE id = ?")
-        .run(now, fresh.id);
+      db.query(`UPDATE rental_sessions
+        SET status = 'ended', updated_at = ?, power_synced_at = NULL, power_attempts = 0
+        WHERE id = ?`).run(now, fresh.id);
       if (fresh.service_id) {
-        /* Tạm ngưng thay vì xoá: world/file được giữ để buổi sau chơi tiếp.
-           Container thật sẽ được scheduler power-sync của shop dừng theo
-           trạng thái suspended; prototype không gọi Docker trực tiếp ở đây. */
+        /* Tạm ngưng thay vì xoá: world/file được giữ. Container thật được
+           stop ở stopEndedSessionContainers ngay sau khi transaction này
+           commit (syncServiceCorePower chỉ tác động khi DB đã suspended). */
         db.query(`UPDATE services SET status = 'suspended',
-          status_note = 'Hết buổi chơi — world được giữ để buổi sau chơi tiếp'
+          status_note = 'Hết buổi chơi — world được giữ, gia hạn trong 24h để chơi tiếp'
           WHERE id = ? AND status IN ('pending', 'provisioning', 'active')`)
           .run(fresh.service_id);
         db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
-          VALUES (?, NULL, 'status', 'active', 'suspended', 'Hết giờ buổi chơi, tạm ngưng và giữ world', ?)`)
+          VALUES (?, NULL, 'status', 'active', 'suspended', 'Hết giờ buổi chơi, dừng container và giữ world', ?)`)
           .run(fresh.service_id, now);
       }
       return true;
     });
     if (run.immediate()) ended += 1;
   }
-  return { expired, ended };
+  const bundlesExpired = db.query(
+    "UPDATE session_bundles SET status = 'expired', updated_at = ? WHERE status = 'active' AND expires_at <= ?",
+  ).run(now, now).changes;
+  /* QR khách/gia hạn quá hạn chờ: huỷ hoá đơn để link QR cũ không còn dùng
+     được; tiền về muộn vẫn được cộng ví chủ buổi bởi settle path chung. */
+  const stalePayments = db.query<{ id: string; invoice_id: string | null }, [number]>(
+    `SELECT p.id, p.invoice_id FROM rental_session_payments p
+     JOIN invoices i ON i.id = p.invoice_id
+     WHERE p.status = 'pending' AND i.status = 'unpaid' AND i.due_at < ?`,
+  ).all(now);
+  for (const payment of stalePayments) {
+    if (payment.invoice_id) {
+      db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'")
+        .run(payment.invoice_id);
+    }
+    db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ? AND status = 'pending'")
+      .run(payment.id);
+  }
+  const warningJobs = claimEndingWarnings(db, now);
+  const followUp = (async () => {
+    const emailsSent = await sendWarningEmails(warningJobs);
+    const containersStopped = await stopEndedSessionContainers(now);
+    return { emailsSent, containersStopped };
+  })();
+  void followUp.catch(() => undefined);
+  return {
+    expired,
+    ended,
+    warned: warningJobs.length,
+    bundlesExpired,
+    _followUp: followUp,
+  };
+}
+
+/** Bản sweep chờ email cảnh báo + dừng container xong (scheduler/test). */
+export async function sweepRentalSessionsAsync(now = Date.now()) {
+  const result = sweepRentalSessions(now);
+  const followUp = await result._followUp;
+  return { ...result, emailsSent: followUp?.emailsSent ?? 0, containersStopped: followUp?.containersStopped ?? 0 };
+}
+
+/* ------------------------------------------------------------------ */
+/* Gói buổi (bundle)                                                   */
+/* ------------------------------------------------------------------ */
+
+function getBundleRow(db: ReturnType<typeof database>, bundleId: string): SessionBundle | null {
+  return db.query<SessionBundle, [string]>('SELECT * FROM session_bundles WHERE id = ?').get(bundleId) ?? null;
+}
+
+/**
+ * Mua gói buổi bằng số dư ví. Giá cố định chốt tại lúc mua (snapshot gói
+ * game + giá tháng); đổi buổi sau này không bị ảnh hưởng giá gói thay đổi.
+ */
+export function buySessionBundle(input: {
+  accountId: number;
+  productId: string;
+  sessionHours: number;
+  sessions: number;
+  location?: string;
+  now?: number;
+}): SessionBundle {
+  ensureSessionRentalTables();
+  const now = input.now ?? Date.now();
+  sweepRentalSessions(now);
+  const db = database();
+  const run = db.transaction(() => {
+    const active = db.query<{ n: number }, [number]>(
+      "SELECT COUNT(*) AS n FROM session_bundles WHERE account_id = ? AND status = 'active'",
+    ).get(input.accountId)?.n ?? 0;
+    if (active >= SESSION_MAX_ACTIVE_BUNDLES) throw new Error('too many bundles');
+    const product = db.query<{
+      id: string; name: string; cpu: string; ram: string; disk: string;
+      monthly_price: number | null; locations: string;
+    }, [string]>(`
+      SELECT id, name, cpu, ram, disk, monthly_price, locations FROM catalog_products
+      WHERE id = ? AND panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
+    `).get(input.productId);
+    if (!product || !product.monthly_price) throw new Error('product unavailable');
+    const price = bundlePriceVnd(product.monthly_price, input.sessionHours, input.sessions);
+    let locations: string[] = [];
+    try {
+      const parsed = JSON.parse(product.locations) as unknown;
+      if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
+    } catch { /* bỏ qua */ }
+    const location = input.location && locations.includes(input.location)
+      ? input.location
+      : locations[0] ?? '';
+    const balanceAfter = debitWallet(db, input.accountId, price.total);
+    const bundleId = randomUUID();
+    db.query(`INSERT INTO session_bundles
+      (id, account_id, product_id, product_name, cpu, ram, disk, location, monthly_price,
+       session_hours, sessions_total, list_per_session, price_per_session, price_paid,
+       expires_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(bundleId, input.accountId, product.id, product.name, product.cpu, product.ram,
+        product.disk, location, product.monthly_price, input.sessionHours, price.sessions,
+        price.listPerSession, price.pricePerSession, price.total,
+        now + price.validDays * 86_400_000, now, now);
+    walletLedger(db, input.accountId, 'payment', -price.total, balanceAfter, bundleId,
+      `Mua gói ${price.sessions} buổi ${product.name} ${input.sessionHours}h/buổi`, now, 'session_bundle');
+    return getBundleRow(db, bundleId)!;
+  });
+  return run.immediate();
+}
+
+export function listMyBundles(accountId: number, now = Date.now()): SessionBundle[] {
+  ensureSessionRentalTables();
+  sweepRentalSessions(now);
+  return database().query<SessionBundle, [number]>(
+    'SELECT * FROM session_bundles WHERE account_id = ? ORDER BY created_at DESC LIMIT 50',
+  ).all(accountId);
+}
+
+/**
+ * Đổi 1 credit gói thành buổi chơi bật ngay: chủ buổi bao trọn giá buổi
+ * (theo giá lẻ snapshot), bạn bè vào miễn phí theo số ghế splitCount.
+ * Trừ credit nguyên tử (sessions_used < sessions_total) nên đổi song song
+ * không vượt số buổi đã mua.
+ */
+export function redeemSessionBundle(input: {
+  bundleId: string;
+  accountId: number;
+  splitCount?: number;
+  title?: string;
+  now?: number;
+}): RentalSession {
+  ensureSessionRentalTables();
+  const now = input.now ?? Date.now();
+  sweepRentalSessions(now);
+  const splitCount = input.splitCount ?? 4;
+  splitShares(1_000_000, splitCount); // validate 1..10
+  const title = (input.title ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (/[<>]/.test(title)) throw new Error('invalid title');
+  const db = database();
+  const run = db.transaction(() => {
+    const bundle = getBundleRow(db, input.bundleId);
+    if (!bundle || bundle.account_id !== input.accountId) throw new Error('bundle not found');
+    if (bundle.status !== 'active' || bundle.expires_at <= now) throw new Error('bundle not active');
+    if (bundle.sessions_used >= bundle.sessions_total) throw new Error('bundle exhausted');
+    const debited = db.query(
+      `UPDATE session_bundles
+       SET sessions_used = sessions_used + 1, updated_at = ?,
+         status = CASE WHEN sessions_used + 1 >= sessions_total THEN 'exhausted' ELSE status END
+       WHERE id = ? AND status = 'active' AND sessions_used < sessions_total AND expires_at > ?`,
+    ).run(now, bundle.id, now);
+    if (debited.changes !== 1) throw new Error('bundle exhausted');
+    const sessionId = randomUUID();
+    let inviteCode = newInviteCode();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const clash = db.query<{ id: string }, [string]>(
+        'SELECT id FROM rental_sessions WHERE invite_code = ?',
+      ).get(inviteCode);
+      if (!clash) break;
+      inviteCode = newInviteCode();
+    }
+    db.query(`INSERT INTO rental_sessions
+      (id, host_account_id, product_id, product_name, cpu, ram, disk, location, title,
+       duration_hours, split_count, monthly_price, total_amount, status, invite_code,
+       collect_deadline_at, created_at, updated_at, bundle_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting', ?, ?, ?, ?, ?)`)
+      .run(sessionId, input.accountId, bundle.product_id, bundle.product_name, bundle.cpu,
+        bundle.ram, bundle.disk, bundle.location, title, bundle.session_hours, splitCount,
+        bundle.monthly_price, bundle.list_per_session, inviteCode,
+        now + SESSION_COLLECT_WINDOW_MS, now, now, bundle.id);
+    db.query(`INSERT INTO rental_session_members
+      (id, session_id, account_id, is_host, share_amount, paid_amount, status, paid_at, joined_at)
+      VALUES (?, ?, ?, 1, ?, ?, 'paid', ?, ?)`)
+      .run(randomUUID(), sessionId, input.accountId,
+        bundle.list_per_session, bundle.list_per_session, now, now);
+    const session = getSessionRow(db, sessionId)!;
+    const serviceId = afterSharePayment(db, session, bundle.list_per_session, now);
+    return { session: getSessionRow(db, sessionId)!, serviceId };
+  });
+  const outcome = run.immediate();
+  provisionInBackground(outcome.serviceId, input.accountId);
+  return outcome.session;
+}
+
+/**
+ * Hoàn phần gói chưa dùng về ví theo đúng giá/buổi đã trả. Chỉ trước hạn
+ * gói; quá hạn credit mất giá trị (sweep đánh expired, không hoàn nữa).
+ */
+export function refundSessionBundle(bundleId: string, accountId: number, now = Date.now()) {
+  ensureSessionRentalTables();
+  sweepRentalSessions(now);
+  const db = database();
+  const run = db.transaction(() => {
+    const bundle = getBundleRow(db, bundleId);
+    if (!bundle || bundle.account_id !== accountId) throw new Error('bundle not found');
+    if (bundle.status !== 'active' || bundle.expires_at <= now) throw new Error('bundle not active');
+    const remaining = bundle.sessions_total - bundle.sessions_used;
+    if (remaining <= 0) throw new Error('bundle exhausted');
+    const claimed = db.query(
+      "UPDATE session_bundles SET status = 'refunded', updated_at = ? WHERE id = ? AND status = 'active'",
+    ).run(now, bundle.id);
+    if (claimed.changes !== 1) throw new Error('bundle not active');
+    const refundAmount = remaining * bundle.price_per_session;
+    const balanceAfter = creditWallet(db, accountId, refundAmount);
+    walletLedger(db, accountId, 'refund', refundAmount, balanceAfter, bundle.id,
+      `Hoàn ${remaining} buổi chưa dùng của gói ${bundle.product_name} ${bundle.session_hours}h/buổi`,
+      now, 'session_bundle');
+    return { refundedSessions: remaining, refundAmount, balanceAfter };
+  });
+  return run.immediate();
+}
+
+/* ------------------------------------------------------------------ */
+/* Link khách mời trả VietQR không cần tài khoản                       */
+/*                                                                     */
+/* Rà soát bảo mật thiết kế:                                           */
+/* - Token = base64url({v,sid,jti,exp}) + HMAC-SHA256(secret máy chủ). */
+/*   Secret lấy từ MICAHOST_SESSION_SECRET hoặc sinh 32 byte lưu       */
+/*   shop_settings (cùng mẫu VNC token). jti ngẫu nhiên 128-bit + chữ  */
+/*   ký khiến không đoán/liệt kê được link của buổi khác; sửa payload  */
+/*   (đổi sid/exp) làm chữ ký sai, so sánh timingSafeEqual.            */
+/* - Token còn phải khớp dòng rental_guest_links chưa thu hồi/hết hạn  */
+/*   nên chủ buổi thu hồi được ngay; tạo link mới thu hồi link cũ.     */
+/* - Số tiền KHÔNG nhận từ client: server tự tính phần chia cố định    */
+/*   lúc tạo hoá đơn; guest_key chỉ để chống tạo QR trùng khi bấm lại. */
+/* - Trang khách chỉ lộ: tên buổi/gói/giờ, tên hiển thị + trạng thái   */
+/*   đã trả của thành viên/khách, số tiền còn thiếu. Không email,      */
+/*   không mã mời, không id tài khoản, không thông tin server.         */
+/* - Chống lạm dụng: giới hạn số khoản khách/buổi + số QR đang chờ,    */
+/*   QR hết hạn 30 phút, rate-limit theo IP/link ở tầng API, tên hiển  */
+/*   thị cắt 40 ký tự và chặn ký tự HTML.                              */
+/* - Ghi nhận tiền idempotent: claim nguyên tử pending -> credited;    */
+/*   webhook SePay trùng đã bị settleInvoiceAutomatically chặn theo    */
+/*   external_id, sync chạy lại không cộng giờ hai lần.                */
+/* ------------------------------------------------------------------ */
+
+const GUEST_LINK_HMAC_KEY = 'internal_guest_link_hmac_secret';
+
+function guestLinkSecret(): string {
+  const envSecret = (process.env.MICAHOST_SESSION_SECRET ?? '').trim();
+  if (envSecret.length >= 16) return envSecret;
+  const db = database();
+  const row = db.query<{ value: string }, [string]>(
+    'SELECT value FROM shop_settings WHERE key = ?',
+  ).get(GUEST_LINK_HMAC_KEY);
+  if (row?.value && row.value.length >= 32) return row.value;
+  const generated = randomBytes(32).toString('hex');
+  db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO NOTHING`).run(GUEST_LINK_HMAC_KEY, generated, Date.now());
+  return db.query<{ value: string }, [string]>(
+    'SELECT value FROM shop_settings WHERE key = ?',
+  ).get(GUEST_LINK_HMAC_KEY)?.value || generated;
+}
+
+interface GuestTokenPayload { v: 1; sid: string; jti: string; exp: number }
+
+function signGuestToken(payload: GuestTokenPayload): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = createHmac('sha256', guestLinkSecret()).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function parseGuestToken(token: string): GuestTokenPayload | null {
+  if (typeof token !== 'string' || token.length > 512) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const expected = createHmac('sha256', guestLinkSecret()).update(parts[0]).digest('base64url');
+  const given = Buffer.from(parts[1], 'utf8');
+  const wanted = Buffer.from(expected, 'utf8');
+  if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as GuestTokenPayload;
+    if (parsed?.v !== 1 || typeof parsed.sid !== 'string' || typeof parsed.jti !== 'string'
+      || typeof parsed.exp !== 'number') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Chủ buổi tạo link khách mời (thu hồi link cũ). Chỉ khi buổi còn nhận tiền. */
+export function createGuestLink(sessionId: string, accountId: number, now = Date.now()) {
+  ensureSessionRentalTables();
+  sweepRentalSessions(now);
+  const db = database();
+  const run = db.transaction(() => {
+    const { session } = requireMemberSession(db, sessionId, accountId);
+    if (session.host_account_id !== accountId) throw new Error('host only');
+    if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
+    if (session.bundle_id) throw new Error('bundle session covered');
+    db.query('UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL')
+      .run(now, session.id);
+    const jti = randomBytes(16).toString('hex');
+    const sessionEnd = Math.max(session.collect_deadline_at, session.ends_at ?? 0);
+    const expiresAt = Math.min(now + 7 * 86_400_000, Math.max(now + 60 * 60 * 1000, sessionEnd + 2 * 3_600_000));
+    db.query(`INSERT INTO rental_guest_links (jti, session_id, created_by, expires_at, created_at)
+      VALUES (?, ?, ?, ?, ?)`).run(jti, session.id, accountId, expiresAt, now);
+    return { token: signGuestToken({ v: 1, sid: session.id, jti, exp: expiresAt }), expiresAt };
+  });
+  return run.immediate();
+}
+
+export function revokeGuestLink(sessionId: string, accountId: number, now = Date.now()) {
+  ensureSessionRentalTables();
+  const db = database();
+  const run = db.transaction(() => {
+    const { session } = requireMemberSession(db, sessionId, accountId);
+    if (session.host_account_id !== accountId) throw new Error('host only');
+    db.query('UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL')
+      .run(now, session.id);
+    return { revoked: true };
+  });
+  return run.immediate();
+}
+
+function verifyGuestToken(
+  token: string,
+  now = Date.now(),
+): { session: RentalSession; jti: string } | null {
+  ensureSessionRentalTables();
+  const payload = parseGuestToken(token);
+  if (!payload || payload.exp <= now) return null;
+  const db = database();
+  const link = db.query<{ session_id: string; expires_at: number; revoked_at: number | null }, [string]>(
+    'SELECT session_id, expires_at, revoked_at FROM rental_guest_links WHERE jti = ?',
+  ).get(payload.jti);
+  if (!link || link.revoked_at || link.expires_at <= now || link.session_id !== payload.sid) return null;
+  const session = getSessionRow(db, payload.sid);
+  if (!session) return null;
+  return { session, jti: payload.jti };
+}
+
+/** Số tiền QR khách mời cố định phía server (xem SESSION_GUEST_MIN_VND). */
+export function guestShareAmountVnd(session: RentalSession, paidTotalAmount: number): number {
+  const remaining = session.total_amount - paidTotalAmount;
+  if (remaining <= 0) return 0;
+  const { friendShare } = splitShares(session.total_amount, session.split_count);
+  if (remaining < friendShare) return remaining;
+  return Math.max(friendShare, Math.min(SESSION_GUEST_MIN_VND, remaining));
+}
+
+export interface GuestSessionView {
+  title: string;
+  product_name: string;
+  duration_hours: number;
+  split_count: number;
+  total_amount: number;
+  paid_total: number;
+  remaining_amount: number;
+  guest_amount: number;
+  status: RentalSessionStatus;
+  collect_deadline_at: number;
+  ends_at: number | null;
+  host_display_name: string;
+  payers: Array<{ display_name: string; is_host: boolean; is_guest: boolean; paid: boolean; amount: number }>;
+}
+
+export function getGuestSessionView(token: string, now = Date.now()): GuestSessionView | null {
+  sweepRentalSessions(now);
+  syncSessionPayments(undefined, now);
+  const verified = verifyGuestToken(token, now);
+  if (!verified) return null;
+  const db = database();
+  const session = getSessionRow(db, verified.session.id) ?? verified.session;
+  const members = listMembers(db, session.id);
+  const guestPayments = listSessionPayments(db, session.id)
+    .filter((p) => p.kind === 'guest_share' && p.status === 'credited');
+  const paid = paidTotal(members) + guestPayments.reduce((sum, p) => sum + p.amount, 0);
+  const host = members.find((m) => m.is_host === 1);
+  return {
+    title: session.title,
+    product_name: session.product_name,
+    duration_hours: session.duration_hours,
+    split_count: session.split_count,
+    total_amount: session.total_amount,
+    paid_total: paid,
+    remaining_amount: Math.max(0, session.total_amount - paid),
+    guest_amount: guestShareAmountVnd(session, paid),
+    status: session.status,
+    collect_deadline_at: session.collect_deadline_at,
+    ends_at: session.ends_at,
+    host_display_name: host?.display_name ?? 'Chủ buổi',
+    payers: [
+      ...members.map((m) => ({
+        display_name: m.display_name,
+        is_host: m.is_host === 1,
+        is_guest: false,
+        paid: m.status === 'paid',
+        amount: m.status === 'paid' ? m.paid_amount : m.share_amount,
+      })),
+      ...guestPayments.map((p) => ({
+        display_name: p.display_name || 'Khách mời',
+        is_host: false,
+        is_guest: true,
+        paid: true,
+        amount: p.amount,
+      })),
+    ],
+  };
+}
+
+/**
+ * Tạo hoá đơn VietQR cho khách mời. Hoá đơn thuộc tài khoản chủ buổi với
+ * invoice_type 'session_share': tiền về không vào ví ai, syncSessionPayments
+ * ghi nhận thẳng vào buổi (cộng giờ như thành viên trả). guest_key do trình
+ * duyệt sinh ngẫu nhiên giúp bấm lại/tải lại trang không sinh QR trùng.
+ */
+export function createGuestQrPayment(
+  token: string,
+  input: { displayName?: string; guestKey?: string; now?: number },
+) {
+  ensureSessionRentalTables();
+  const now = input.now ?? Date.now();
+  sweepRentalSessions(now);
+  if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
+  const verified = verifyGuestToken(token, now);
+  if (!verified) throw new Error('guest link invalid');
+  const displayName = (input.displayName ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (displayName.length < 2 || /[<>]/.test(displayName)) throw new Error('invalid guest name');
+  const guestKey = (input.guestKey ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(guestKey)) throw new Error('invalid guest key');
+  const guestKeyHash = createHash('sha256').update(guestKey).digest('hex');
+  const db = database();
+  const run = db.transaction(() => {
+    const session = getSessionRow(db, verified.session.id);
+    if (!session || !['collecting', 'active'].includes(session.status)) {
+      throw new Error('session not collecting');
+    }
+    const existing = db.query<RentalSessionPayment, [string, string]>(
+      `SELECT * FROM rental_session_payments
+       WHERE link_jti = ? AND guest_key_hash = ? AND status IN ('pending', 'credited')
+       ORDER BY created_at DESC LIMIT 1`,
+    ).get(verified.jti, guestKeyHash);
+    if (existing) {
+      const invoice = existing.invoice_id
+        ? db.query<{ id: string; number: string; amount: number; status: string }, [string]>(
+          'SELECT id, number, amount, status FROM invoices WHERE id = ?',
+        ).get(existing.invoice_id)
+        : null;
+      return {
+        paymentId: existing.id,
+        invoiceId: existing.invoice_id,
+        number: invoice?.number ?? '',
+        amount: existing.amount,
+        status: existing.status,
+        reused: true,
+      };
+    }
+    const payments = listSessionPayments(db, session.id).filter((p) => p.kind === 'guest_share');
+    if (payments.filter((p) => p.status !== 'expired').length >= SESSION_GUEST_MAX_PAYMENTS_PER_SESSION) {
+      throw new Error('guest payment limit');
+    }
+    if (payments.filter((p) => p.status === 'pending').length >= SESSION_GUEST_MAX_PENDING_PER_SESSION) {
+      throw new Error('guest payment limit');
+    }
+    const members = listMembers(db, session.id);
+    const paid = paidTotal(members) + guestCreditedTotal(db, session.id);
+    const amount = guestShareAmountVnd(session, paid);
+    if (amount <= 0) throw new Error('session fully paid');
+    const invoice = insertSessionPaymentInvoice(db, {
+      hostAccountId: session.host_account_id,
+      productId: session.product_id,
+      productName: `Khách mời ${displayName} · buổi chơi ${session.invite_code}`,
+      amount,
+      dueAt: now + SESSION_GUEST_QR_TTL_MS,
+      now,
+    });
+    const paymentId = randomUUID();
+    db.query(`INSERT INTO rental_session_payments
+      (id, session_id, kind, account_id, display_name, amount, invoice_id, link_jti, guest_key_hash, created_at)
+      VALUES (?, ?, 'guest_share', NULL, ?, ?, ?, ?, ?, ?)`)
+      .run(paymentId, session.id, displayName, amount, invoice.invoiceId, verified.jti, guestKeyHash, now);
+    return {
+      paymentId,
+      invoiceId: invoice.invoiceId,
+      number: invoice.number,
+      amount,
+      status: 'pending' as SessionPaymentStatus,
+      reused: false,
+    };
+  });
+  return run.immediate();
+}
+
+/** Trạng thái khoản khách mời cho trang khách tự cập nhật (chỉ qua token). */
+export function getGuestPaymentStatus(token: string, paymentId: string, now = Date.now()) {
+  syncSessionPayments(undefined, now);
+  const verified = verifyGuestToken(token, now);
+  if (!verified) return null;
+  const payment = database().query<RentalSessionPayment, [string, string]>(
+    'SELECT * FROM rental_session_payments WHERE id = ? AND session_id = ?',
+  ).get(paymentId, verified.session.id);
+  if (!payment) return null;
+  return { status: payment.status, amount: payment.amount };
+}
+
+/* ------------------------------------------------------------------ */
+/* Gia hạn quét QR một chạm + đồng bộ khoản khách/gia hạn              */
+/* ------------------------------------------------------------------ */
+
+function insertSessionPaymentInvoice(
+  db: ReturnType<typeof database>,
+  input: {
+    hostAccountId: number;
+    productId: string;
+    productName: string;
+    amount: number;
+    dueAt: number;
+    now: number;
+  },
+): { invoiceId: string; number: string } {
+  const orderId = randomUUID();
+  const invoiceId = randomUUID();
+  const number = `MICA-${new Date(input.now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+  db.query(`INSERT INTO orders
+    (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+    VALUES (?, ?, ?, ?, 'hosting', 'game', 'Buổi chơi', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
+    .run(orderId, input.hostAccountId, input.productId, input.productName.slice(0, 160),
+      input.amount, input.amount, input.now);
+  db.query(`INSERT INTO invoices
+    (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end)
+    VALUES (?, ?, ?, ?, ?, 'unpaid', 'session_share', 1, ?, ?, ?)`)
+    .run(invoiceId, orderId, input.hostAccountId, number, input.amount,
+      input.dueAt, input.now, input.now + 86_400_000);
+  snapshotInvoicePaymentDetails(db, invoiceId);
+  return { invoiceId, number };
+}
+
+/**
+ * QR gia hạn một chạm cho chủ buổi (đang chạy hoặc vừa hết giờ trong 24h).
+ * Bấm lại cùng số giờ dùng lại QR đang chờ, không sinh hoá đơn trùng.
+ */
+export function createExtendQrInvoice(
+  sessionId: string,
+  accountId: number,
+  extraHours: number,
+  now = Date.now(),
+) {
+  ensureSessionRentalTables();
+  sweepRentalSessions(now);
+  if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
+  const db = database();
+  const run = db.transaction(() => {
+    const { session } = requireMemberSession(db, sessionId, accountId);
+    if (session.host_account_id !== accountId) throw new Error('host only');
+    if (session.status === 'ended' && session.ends_at && now - session.ends_at > SESSION_WAKE_GRACE_MS) {
+      throw new Error('session not active');
+    }
+    if (!['active', 'ended'].includes(session.status)) throw new Error('session not active');
+    const price = sessionPriceVnd(session.monthly_price, extraHours);
+    const existing = db.query<RentalSessionPayment, [string, number]>(
+      `SELECT * FROM rental_session_payments
+       WHERE session_id = ? AND kind = 'extend' AND extend_hours = ? AND status = 'pending'
+       ORDER BY created_at DESC LIMIT 1`,
+    ).get(session.id, extraHours);
+    if (existing?.invoice_id) {
+      const invoice = db.query<{ number: string; status: string }, [string]>(
+        'SELECT number, status FROM invoices WHERE id = ?',
+      ).get(existing.invoice_id);
+      if (invoice?.status === 'unpaid') {
+        return {
+          paymentId: existing.id, invoiceId: existing.invoice_id,
+          number: invoice.number, amount: existing.amount, hours: extraHours, reused: true,
+        };
+      }
+    }
+    const invoice = insertSessionPaymentInvoice(db, {
+      hostAccountId: accountId,
+      productId: session.product_id,
+      productName: `Gia hạn buổi chơi ${session.invite_code} thêm ${extraHours}h`,
+      amount: price,
+      dueAt: now + SESSION_GUEST_QR_TTL_MS,
+      now,
+    });
+    const paymentId = randomUUID();
+    db.query(`INSERT INTO rental_session_payments
+      (id, session_id, kind, account_id, display_name, amount, extend_hours, invoice_id, created_at)
+      VALUES (?, ?, 'extend', ?, '', ?, ?, ?, ?)`)
+      .run(paymentId, session.id, accountId, price, extraHours, invoice.invoiceId, now);
+    return {
+      paymentId, invoiceId: invoice.invoiceId, number: invoice.number,
+      amount: price, hours: extraHours, reused: false,
+    };
+  });
+  return run.immediate();
+}
+
+/**
+ * Hoá đơn khách mời/gia hạn đã được xác nhận -> ghi nhận vào buổi.
+ * Claim nguyên tử pending -> credited/wallet_credited nên chạy lại,
+ * webhook trùng, hay web+API sweep song song đều không cộng hai lần.
+ * Buổi đã đóng/quá hạn đánh thức: tiền vào ví chủ buổi kèm ghi chú rõ
+ * (khách không có ví; chủ buổi hoàn lại cho bạn mình).
+ */
+export function syncSessionPayments(sessionId?: string, now = Date.now()): number {
+  ensureSessionRentalTables();
+  const db = database();
+  const pending = db.query<{ id: string; session_id: string }, [string | null, string | null]>(`
+    SELECT p.id, p.session_id FROM rental_session_payments p
+    JOIN invoices i ON i.id = p.invoice_id
+    WHERE p.status = 'pending' AND i.status = 'paid'
+      AND (? IS NULL OR p.session_id = ?)
+  `).all(sessionId ?? null, sessionId ?? null);
+  let synced = 0;
+  for (const row of pending) {
+    const run = db.transaction(() => {
+      const payment = db.query<RentalSessionPayment, [string]>(
+        'SELECT * FROM rental_session_payments WHERE id = ?',
+      ).get(row.id);
+      const session = getSessionRow(db, row.session_id);
+      if (!payment || payment.status !== 'pending' || !session) return null;
+      const creditToHostWallet = (reason: string) => {
+        const claimed = db.query(
+          "UPDATE rental_session_payments SET status = 'wallet_credited', credited_at = ? WHERE id = ? AND status = 'pending'",
+        ).run(now, payment.id);
+        if (claimed.changes !== 1) return null;
+        const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
+        walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
+          reason, now);
+        return { serviceId: null as string | null, wokeServiceId: null as string | null };
+      };
+      if (payment.kind === 'guest_share') {
+        if (!['collecting', 'active'].includes(session.status)) {
+          return creditToHostWallet(
+            `Giữ hộ khoản khách mời ${payment.display_name || 'khách mời'} buổi ${session.invite_code} để hoàn lại (buổi đã đóng trước khi ghi nhận)`);
+        }
+        const claimed = db.query(
+          "UPDATE rental_session_payments SET status = 'credited', credited_at = ? WHERE id = ? AND status = 'pending'",
+        ).run(now, payment.id);
+        if (claimed.changes !== 1) return null;
+        db.query('UPDATE rental_sessions SET updated_at = ? WHERE id = ?').run(now, session.id);
+        return {
+          serviceId: afterSharePayment(db, session, payment.amount, now),
+          wokeServiceId: null as string | null,
+        };
+      }
+      /* extend */
+      const extraHours = payment.extend_hours ?? 0;
+      const canExtend = session.status === 'active'
+        || (session.status === 'ended' && session.ends_at !== null
+          && now - session.ends_at <= SESSION_WAKE_GRACE_MS);
+      if (!canExtend || extraHours <= 0) {
+        return creditToHostWallet(
+          `Hoàn ví khoản gia hạn QR buổi ${session.invite_code} (buổi đã đóng/quá hạn đánh thức)`);
+      }
+      const claimed = db.query(
+        "UPDATE rental_session_payments SET status = 'credited', credited_at = ? WHERE id = ? AND status = 'pending'",
+      ).run(now, payment.id);
+      if (claimed.changes !== 1) return null;
+      const applied = applyExtension(db, session, extraHours, payment.amount, now, 'qua VietQR');
+      return {
+        serviceId: null as string | null,
+        wokeServiceId: applied.woke ? applied.serviceId : null,
+      };
+    });
+    const outcome = run.immediate();
+    if (outcome) {
+      synced += 1;
+      provisionInBackground(outcome.serviceId, database()
+        .query<{ host_account_id: number }, [string]>(
+          'SELECT host_account_id FROM rental_sessions WHERE id = ?',
+        ).get(row.session_id)?.host_account_id ?? 0);
+      restorePowerInBackground(outcome.wokeServiceId);
+    }
+  }
+  return synced;
+}
+
+/* ------------------------------------------------------------------ */
+/* Thông báo trong app                                                 */
+/* ------------------------------------------------------------------ */
+
+export function listSessionNotices(accountId: number, limit = 20): RentalSessionNotice[] {
+  ensureSessionRentalTables();
+  return database().query<RentalSessionNotice, [number, number]>(
+    `SELECT * FROM rental_session_notices
+     WHERE account_id = ? AND read_at IS NULL
+     ORDER BY created_at DESC LIMIT ?`,
+  ).all(accountId, Math.max(1, Math.min(50, limit)));
+}
+
+export function markSessionNoticeRead(noticeId: string, accountId: number, now = Date.now()): boolean {
+  ensureSessionRentalTables();
+  const changed = database().query(
+    'UPDATE rental_session_notices SET read_at = ? WHERE id = ? AND account_id = ? AND read_at IS NULL',
+  ).run(now, noticeId, accountId);
+  return changed.changes === 1;
 }

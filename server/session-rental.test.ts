@@ -247,7 +247,12 @@ test('extend active session charges host wallet and pushes service expiry; end s
   view = rental.getRentalSessionView(session.id, hostId)!;
   expect(view.session.status).toBe('ended');
   expect(view.service_status).toBe('suspended');
-  expect(() => rental.extendRentalSession(session.id, hostId, 1)).toThrow('session not active');
+  // Round 2: gia hạn trong 24h sau khi hết buổi đánh thức lại buổi + service.
+  const woke = rental.extendRentalSession(session.id, hostId, 1, extended.endsAt + 2000);
+  expect(woke.woke).toBe(true);
+  view = rental.getRentalSessionView(session.id, hostId)!;
+  expect(view.session.status).toBe('active');
+  expect(view.service_status).toBe('active');
 });
 
 test('insufficient wallet balance rejects payment without side effects', () => {

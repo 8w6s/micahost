@@ -2,18 +2,21 @@ import type { APIRoute } from 'astro';
 import {
   cancelRentalSession,
   coverRemainingWithWallet,
+  createExtendQrInvoice,
+  createGuestLink,
   createShareQrInvoice,
   extendRentalSession,
   getRentalSessionView,
   leaveRentalSession,
   payShareWithWallet,
+  revokeGuestLink,
 } from '../../../../../server/session-rental';
 import { createPaymentQr, getPaymentSettings, paymentMemo } from '../../../../../server/shop';
 import { serializeSessionView, sessionErrorResponse, sessionRateLimited } from '../_shared';
 
 export const prerender = false;
 
-const ACTIONS = new Set(['pay-wallet', 'pay-qr', 'cover', 'cancel', 'leave', 'kick', 'extend']);
+const ACTIONS = new Set(['pay-wallet', 'pay-qr', 'cover', 'cancel', 'leave', 'kick', 'extend', 'extend-qr', 'guest-link', 'guest-link-revoke']);
 
 export const POST: APIRoute = async ({ locals, params, request }) => {
   const account = locals.account;
@@ -71,6 +74,34 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         break;
       case 'extend':
         extra = { ...extendRentalSession(sessionId, account.id, Number(body.hours)) };
+        break;
+      case 'extend-qr': {
+        const invoice = createExtendQrInvoice(sessionId, account.id, Number(body.hours));
+        const settings = getPaymentSettings();
+        const qr = await createPaymentQr(
+          { number: invoice.number, amount: invoice.amount },
+          settings,
+        );
+        extra = {
+          invoice_id: invoice.invoiceId,
+          invoice_number: invoice.number,
+          amount: invoice.amount,
+          hours: invoice.hours,
+          memo: paymentMemo(invoice.number),
+          qr,
+          bank_name: settings.bank_name,
+          account_number: settings.account_number,
+          account_name: settings.account_name,
+        };
+        break;
+      }
+      case 'guest-link': {
+        const link = createGuestLink(sessionId, account.id);
+        extra = { guest_token: link.token, guest_expires_at: link.expiresAt };
+        break;
+      }
+      case 'guest-link-revoke':
+        revokeGuestLink(sessionId, account.id);
         break;
     }
     const view = getRentalSessionView(sessionId, account.id);

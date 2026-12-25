@@ -1,0 +1,61 @@
+import type { APIRoute } from 'astro';
+import { createGuestQrPayment } from '../../../../../../server/session-rental';
+import {
+  createPaymentQr,
+  getPaymentSettings,
+  paymentMemo,
+} from '../../../../../../server/shop';
+import {
+  guestClientIp,
+  guestRateLimited,
+  sessionErrorResponse,
+} from '../../_shared';
+
+export const prerender = false;
+
+/**
+ * Khách mời tạo QR trả phần chia. Số tiền cố định phía server (client chỉ
+ * gửi tên hiển thị + guest_key chống trùng); rate-limit chặt theo IP.
+ * CSRF origin check của middleware vẫn áp dụng cho POST này.
+ */
+export const POST: APIRoute = async (context) => {
+  const ip = guestClientIp(context, context.request);
+  if (guestRateLimited(ip, 'pay')) {
+    return Response.json(
+      { error: 'Bạn tạo mã QR quá nhanh, chờ một lúc rồi thử lại.' },
+      { status: 429 },
+    );
+  }
+  let body: Record<string, unknown>;
+  try {
+    body = (await context.request.json()) as Record<string, unknown>;
+  } catch {
+    return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
+  }
+  try {
+    const payment = createGuestQrPayment(String(context.params.token ?? ''), {
+      displayName: typeof body.display_name === 'string' ? body.display_name : '',
+      guestKey: typeof body.guest_key === 'string' ? body.guest_key : '',
+    });
+    if (payment.status === 'credited') {
+      return Response.json({ ok: true, already_credited: true, ...payment });
+    }
+    const settings = getPaymentSettings();
+    const qr = await createPaymentQr(
+      { number: payment.number, amount: payment.amount },
+      settings,
+    );
+    return Response.json({
+      ok: true,
+      payment_id: payment.paymentId,
+      amount: payment.amount,
+      memo: paymentMemo(payment.number),
+      qr,
+      bank_name: settings.bank_name,
+      account_number: settings.account_number,
+      account_name: settings.account_name,
+    });
+  } catch (error) {
+    return sessionErrorResponse(error);
+  }
+};

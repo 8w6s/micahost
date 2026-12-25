@@ -40,9 +40,17 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
   Hết buổi: tạm ngưng service, giữ world; host gia hạn thêm giờ bằng ví.
 - Giá buổi prototype: giá tháng / 240 giờ, làm tròn lên 1.000 ₫, tối thiểu
   3.000 ₫. Phần chia bạn bè = floor(tổng/số người), host trả phần dư.
-- Chưa làm (bước sau): gói nhiều buổi (bundle) cho kinh tế số tiền nhỏ,
-  link trả tiền không cần tài khoản, cảnh báo chủ động trước 15 phút
-  (hiện chỉ hiện trên trang buổi), dừng container thật khi hết buổi.
+- Round 2 (nhánh loop/session2): gói buổi 5/10/20 buổi mua bằng ví giảm
+  10/20/30% (hạn 90/180/365 ngày, đổi 1 credit bật ngay buổi host bao trọn,
+  bạn vào miễn phí theo ghế, phần chưa dùng hoàn ví trước hạn); link khách
+  mời ký HMAC + thu hồi được, bạn không cần tài khoản quét VietQR đúng phần
+  chia cố định phía server (tối thiểu 2.000 ₫, hơn thành thêm giờ); cảnh báo
+  chủ động trước 15 phút qua email + thông báo trong app; gia hạn QR một
+  chạm; hết buổi dừng container thật qua Docker/Mica Agent (stop, giữ
+  world), gia hạn trong 24h đánh thức lại.
+- Chưa làm (bước sau): hoàn tự động cho khách mời không tài khoản (hiện giữ
+  ở ví chủ buổi để hoàn tay), nhắc sắp hết hạn gói buổi, gia hạn bằng credit
+  gói, trả hộ phần của bạn cụ thể qua link khách.
 
 ## Trạng thái mục 3 (prototype, nhánh loop/eggs)
 - Đã dựng end-to-end: định dạng công thức `mica-recipe/1` (egg gốc allowlist
