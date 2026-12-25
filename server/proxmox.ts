@@ -1359,6 +1359,23 @@ export async function getProxmoxVmAgentIp(node: string, vmid: number | string): 
   }
 }
 
+/** Destroy a VM and its unreferenced disks. Callers must stop the VM
+ *  first and only call this for VMs they own (rebuild cleanup). */
+export async function deleteProxmoxVm(
+  node: string,
+  vmid: number | string,
+): Promise<ProxmoxPowerTask> {
+  const safeNode = validateNode(node);
+  const safeVmid = validateVmid(vmid);
+  const data = await request(
+    'DELETE',
+    `nodes/${safeNode}/qemu/${safeVmid}?purge=1&destroy-unreferenced-disks=1`,
+    undefined,
+    node,
+  );
+  return { taskId: assertUpid(data) };
+}
+
 export async function getProxmoxTaskStatus(node: string, upid: string): Promise<{ status: 'running' | 'stopped'; exitstatus?: string }> {
   const safeUpid = assertUpid(upid);
   const data = await request('GET', `nodes/${validateNode(node)}/tasks/${encodeURIComponent(safeUpid)}/status`, undefined, node);

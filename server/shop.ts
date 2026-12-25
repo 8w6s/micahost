@@ -12,6 +12,7 @@ import { isVpsProvisioned } from '../src/lib/service-state';
 import {
   configureProxmoxVmFromTemplate,
   createProxmoxBackup,
+  deleteProxmoxVm,
   createProxmoxSnapshot,
   getNextProxmoxVmid,
   getProxmoxTaskStatus,
@@ -2294,6 +2295,79 @@ export function recordPanelOperation(serviceId: string, accountId: number, note:
   recordServiceEvent(db, serviceId, accountId, 'status', existing.status, existing.status, cleanNote, Date.now());
 }
 
+
+/**
+ * Transactional rebuild context, stored in the provision job's input_json.
+ * A rebuild clones a NEW VMID while the old VM keeps running with the
+ * service IP/hostname. The old VM is stopped only just before the new VM
+ * starts (no IP conflict window), deleted only after the new VM is up,
+ * and restored (status + VM + power) if anything fails — previously the
+ * old VM was orphaned running and a failed clone marked a working
+ * service 'failed'.
+ */
+interface ProxmoxRebuildContext {
+  prevStatus: string;
+  prevOrderStatus: string;
+  prevNode: string;
+  prevVmid: number;
+  prevHostname: string | null;
+  prevIp: string | null;
+  oldStopped?: boolean;
+  createdNewVm?: boolean;
+}
+
+function parseRebuildContext(inputJson: string): ProxmoxRebuildContext | null {
+  try {
+    const parsed = JSON.parse(inputJson) as { __rebuild?: ProxmoxRebuildContext };
+    const ctx = parsed.__rebuild;
+    if (!ctx || typeof ctx.prevVmid !== 'number' || typeof ctx.prevNode !== 'string') return null;
+    return ctx;
+  } catch {
+    return null;
+  }
+}
+
+function patchRebuildContext(jobId: string, patch: Partial<ProxmoxRebuildContext>) {
+  const db = database();
+  const row = db.query<{ input_json: string }, [string]>(
+    'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',
+  ).get(jobId);
+  if (!row) return;
+  try {
+    const parsed = JSON.parse(row.input_json) as Record<string, unknown>;
+    parsed.__rebuild = { ...(parsed.__rebuild as object ?? {}), ...patch };
+    db.query('UPDATE proxmox_provision_jobs SET input_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(parsed), Date.now(), jobId);
+  } catch { /* context patch is best-effort */ }
+}
+
+async function waitForProxmoxTask(node: string, taskId: string, timeoutMs = 120_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const task = await getProxmoxTaskStatus(node, taskId);
+    if (task.status === 'stopped') {
+      if (task.exitstatus !== 'OK') {
+        throw new Error(`Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`);
+      }
+      return;
+    }
+    if (Date.now() > deadline) throw new Error('Task Proxmox quá thời gian chờ.');
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+}
+
+/** Stop (if running) and destroy a VM we own, waiting for each task. */
+async function destroyProxmoxVm(node: string, vmid: number): Promise<void> {
+  const status = await getProxmoxVmStatus(node, vmid).catch(() => null);
+  if (!status) return; // already gone
+  if (status.status === 'running') {
+    const stop = await runProxmoxPowerAction(node, vmid, 'stop');
+    await waitForProxmoxTask(node, stop.taskId);
+  }
+  const destroy = await deleteProxmoxVm(node, vmid);
+  await waitForProxmoxTask(node, destroy.taskId);
+}
+
 export async function queueProxmoxProvision(
   serviceId: string,
   adminId: number,
@@ -2310,9 +2384,15 @@ export async function queueProxmoxProvision(
     ? ['pending', 'failed', 'active', 'suspended']
     : claimedProvision ? ['provisioning'] : ['pending', 'failed'];
   const reserve = db.transaction(() => {
-    const service = db.query<{ status: ShopService['status']; kind: string; order_id: string; account_id: number }, [string]>(
-      'SELECT status, kind, order_id, account_id FROM services WHERE id = ?'
-    ).get(serviceId);
+    const service = db.query<{
+      status: ShopService['status']; kind: string; order_id: string; account_id: number;
+      hostname: string | null; ip_address: string | null;
+      proxmox_node: string | null; proxmox_vmid: number | null; order_status: string;
+    }, [string]>(`
+      SELECT s.status, s.kind, s.order_id, s.account_id, s.hostname, s.ip_address,
+             s.proxmox_node, s.proxmox_vmid, o.status AS order_status
+      FROM services s JOIN orders o ON o.id = s.order_id WHERE s.id = ?
+    `).get(serviceId);
     if (!service || service.kind !== 'vps' || !allowedStatuses.includes(service.status)) {
       throw new Error('Dịch vụ không còn chờ cấp phát.');
     }
@@ -2321,13 +2401,33 @@ export async function queueProxmoxProvision(
     ).get(serviceId);
     if (current) throw new Error('Dịch vụ này đã có task Proxmox đang xử lý.');
 
+    /* Rebuild of a service that already has a VM: keep the old VM as the
+       service identity until the new one is up (see ProxmoxRebuildContext). */
+    const rebuild: ProxmoxRebuildContext | null = allowRebuild
+      && service.proxmox_node && service.proxmox_vmid
+      && service.proxmox_vmid !== Number(safeInput.newVmid)
+      ? {
+          prevStatus: service.status,
+          prevOrderStatus: service.order_status,
+          prevNode: service.proxmox_node,
+          prevVmid: service.proxmox_vmid,
+          prevHostname: service.hostname,
+          prevIp: service.ip_address,
+        }
+      : null;
+
     db.query(`INSERT INTO proxmox_provision_jobs
       (id, service_id, actor_account_id, node, vmid, phase, task_id, input_json, status, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, 'clone', NULL, ?, 'starting', ?, ?)`)
-      .run(jobId, serviceId, adminId, safeInput.node, safeInput.newVmid, JSON.stringify(safeInput), now, now);
-    db.query(`UPDATE services SET status = 'provisioning', hostname = ?, ip_address = CASE WHEN ? = 1 THEN ip_address ELSE NULL END,
-      ssh_username = ?, ssh_port = COALESCE(ssh_port, 22), proxmox_node = ?, proxmox_vmid = ? WHERE id = ?`)
-      .run(safeInput.hostname, allowRebuild ? 1 : 0, safeInput.sshUsername ?? null, safeInput.node, safeInput.newVmid, serviceId);
+      .run(jobId, serviceId, adminId, safeInput.node, safeInput.newVmid,
+        JSON.stringify(rebuild ? { ...safeInput, __rebuild: rebuild } : safeInput), now, now);
+    if (rebuild) {
+      db.query("UPDATE services SET status = 'provisioning' WHERE id = ?").run(serviceId);
+    } else {
+      db.query(`UPDATE services SET status = 'provisioning', hostname = ?, ip_address = CASE WHEN ? = 1 THEN ip_address ELSE NULL END,
+        ssh_username = ?, ssh_port = COALESCE(ssh_port, 22), proxmox_node = ?, proxmox_vmid = ? WHERE id = ?`)
+        .run(safeInput.hostname, allowRebuild ? 1 : 0, safeInput.sshUsername ?? null, safeInput.node, safeInput.newVmid, serviceId);
+    }
     db.query("UPDATE orders SET status = 'provisioning' WHERE id = ?").run(service.order_id);
     recordServiceEvent(
       db,
@@ -2336,7 +2436,9 @@ export async function queueProxmoxProvision(
       'status',
       service.status,
       'provisioning',
-      `Đã gửi yêu cầu clone VM Proxmox ${safeInput.node} · VMID ${safeInput.newVmid}`,
+      rebuild
+        ? `Đã gửi yêu cầu rebuild VM Proxmox ${safeInput.node} · VMID mới ${safeInput.newVmid} (VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid} giữ nguyên tới khi VM mới sẵn sàng)`
+        : `Đã gửi yêu cầu clone VM Proxmox ${safeInput.node} · VMID ${safeInput.newVmid}`,
       now,
     );
   });
@@ -2367,6 +2469,28 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
       'SELECT status, order_id FROM services WHERE id = ?'
     ).get(job.service_id);
     if (!service || service.status !== 'provisioning') return;
+    const rebuild = parseRebuildContext(job.input_json);
+    if (rebuild && ['active', 'suspended', 'pending', 'failed'].includes(rebuild.prevStatus)) {
+      /* Failed rebuild of a working service: restore the previous state
+         and VM identity instead of marking the service failed. */
+      db.query(`UPDATE services SET status = ?, hostname = ?, ip_address = ?,
+          proxmox_node = ?, proxmox_vmid = ? WHERE id = ?`)
+        .run(rebuild.prevStatus, rebuild.prevHostname, rebuild.prevIp,
+          rebuild.prevNode, rebuild.prevVmid, job.service_id);
+      db.query('UPDATE orders SET status = ? WHERE id = ?')
+        .run(rebuild.prevOrderStatus, service.order_id);
+      recordServiceEvent(
+        db,
+        job.service_id,
+        job.actor_account_id,
+        'status',
+        'provisioning',
+        rebuild.prevStatus,
+        `Rebuild Proxmox thất bại · ${note} · đã khôi phục VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid}`,
+        Date.now(),
+      );
+      return;
+    }
     db.query("UPDATE services SET status = 'failed' WHERE id = ?").run(job.service_id);
     db.query("UPDATE orders SET status = 'failed' WHERE id = ?").run(service.order_id);
     recordServiceEvent(
@@ -2381,6 +2505,27 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
     );
   });
   run.immediate();
+}
+
+/** Best-effort rebuild cleanup on failure: destroy the half-built new VM
+ *  (only if we know the clone created it) and restart the old VM if we
+ *  stopped it, then fail the job (which restores DB state). */
+async function failProxmoxJobWithCleanup(job: ProxmoxProvisionJob, reason: string) {
+  /* Re-read input_json: createdNewVm/oldStopped flags are patched into
+     the DB row during processing, the in-memory job may be stale. */
+  const fresh = database().query<{ input_json: string }, [string]>(
+    'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',
+  ).get(job.id);
+  const rebuild = parseRebuildContext(fresh?.input_json ?? job.input_json);
+  if (rebuild) {
+    if (rebuild.createdNewVm) {
+      await destroyProxmoxVm(job.node, job.vmid).catch(() => {});
+    }
+    if (rebuild.oldStopped) {
+      await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'start').catch(() => {});
+    }
+  }
+  failProxmoxProvisionJob(job.id, reason);
 }
 
 async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
@@ -2409,15 +2554,27 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
     .run(Date.now(), job.id);
   if (task.status === 'running') return;
   if (task.exitstatus !== 'OK') {
-    failProxmoxProvisionJob(job.id, `Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`);
+    await failProxmoxJobWithCleanup(job, `Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`);
     return;
   }
 
   try {
     const input = validateProxmoxProvisionInput(JSON.parse(job.input_json) as ProvisionProxmoxVmInput);
+    const rebuild = parseRebuildContext(job.input_json);
     if (job.phase === 'clone') {
+      if (rebuild) patchRebuildContext(job.id, { createdNewVm: true });
       await configureProxmoxVmFromTemplate(input);
       if (input.startAfterCreate) {
+        if (rebuild) {
+          /* Quarantine the old VM only now: stop it before the new VM
+             starts with the same IP/hostname, delete it after success. */
+          const oldStatus = await getProxmoxVmStatus(rebuild.prevNode, rebuild.prevVmid).catch(() => null);
+          if (oldStatus?.status === 'running') {
+            const stop = await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'stop');
+            patchRebuildContext(job.id, { oldStopped: true });
+            await waitForProxmoxTask(rebuild.prevNode, stop.taskId);
+          }
+        }
         database().query("UPDATE proxmox_provision_jobs SET phase = 'start', task_id = NULL, status = 'starting', updated_at = ? WHERE id = ? AND status = 'running'")
           .run(Date.now(), job.id);
         const startTask = await runProxmoxPowerAction(job.node, job.vmid, 'start');
@@ -2439,28 +2596,56 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
       sshUsername: input.sshUsername,
       started: input.startAfterCreate,
     }, job.id);
+    if (rebuild && input.startAfterCreate) {
+      /* New VM is up and attached: only now destroy the old VM so it
+         cannot keep running with the same IP/hostname. */
+      try {
+        await destroyProxmoxVm(rebuild.prevNode, rebuild.prevVmid);
+        recordServiceEvent(
+          database(), job.service_id, job.actor_account_id, 'status', 'active', 'active',
+          `Rebuild hoàn tất: đã xóa VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid}`,
+          Date.now(),
+        );
+      } catch (error) {
+        recordServiceEvent(
+          database(), job.service_id, job.actor_account_id, 'status', 'active', 'active',
+          `Rebuild hoàn tất nhưng chưa xóa được VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid} (đang tắt, cần admin xóa thủ công): ${error instanceof Error ? error.message.slice(0, 160) : 'lỗi không rõ'}`,
+          Date.now(),
+        );
+      }
+    }
   } catch (error) {
-    failProxmoxProvisionJob(job.id, error instanceof Error ? error.message : 'Không hoàn tất được cấu hình Proxmox.');
+    await failProxmoxJobWithCleanup(
+      job,
+      error instanceof Error ? error.message : 'Không hoàn tất được cấu hình Proxmox.',
+    );
   }
 }
 
 let proxmoxProvisionTimer: ReturnType<typeof setInterval> | undefined;
 let processingProxmoxJobs = false;
 
+/** Process pending Proxmox provision jobs once (scheduler + tests). */
+export async function processProxmoxProvisionJobsOnce(): Promise<void> {
+  if (processingProxmoxJobs || !proxmoxConfigured()) return;
+  processingProxmoxJobs = true;
+  try {
+    const jobs = database().query<ProxmoxProvisionJob, []>(
+      "SELECT * FROM proxmox_provision_jobs WHERE status IN ('starting', 'running') ORDER BY created_at LIMIT 20"
+    ).all();
+    for (const job of jobs) await processProxmoxProvisionJob(job);
+  } finally {
+    processingProxmoxJobs = false;
+  }
+}
+
 export function startProxmoxProvisionScheduler() {
   if (proxmoxProvisionTimer) return;
   const run = async () => {
-    if (processingProxmoxJobs || !proxmoxConfigured()) return;
-    processingProxmoxJobs = true;
     try {
-      const jobs = database().query<ProxmoxProvisionJob, []>(
-        "SELECT * FROM proxmox_provision_jobs WHERE status IN ('starting', 'running') ORDER BY created_at LIMIT 20"
-      ).all();
-      for (const job of jobs) await processProxmoxProvisionJob(job);
+      await processProxmoxProvisionJobsOnce();
     } catch (error) {
       console.error('proxmox: provisioning queue failed', error);
-    } finally {
-      processingProxmoxJobs = false;
     }
   };
   void run();
@@ -3400,7 +3585,8 @@ export async function requestVpsOsReinstall(
     recordServiceEvent(db, serviceId, accountId, 'status', service.status, service.status, noteParts.join(' · '), now);
   });
   run.immediate();
-  return { targetOs, appliedToProxmox };
+  /* Preferred-OS profile update only; this does not reinstall the VM. */
+  return { targetOs, appliedToProxmox, reinstalled: false };
 }
 
 export * from './shop/analytics';
@@ -4650,6 +4836,12 @@ export async function adminReinstallServiceOs(
   if (input.sshPublicKey?.trim() && !normalizedSshKey) {
     throw new Error('SSH public key không hợp lệ.');
   }
+  const tplVmid = input.templateVmid === undefined || input.templateVmid === null
+    ? undefined
+    : Math.trunc(Number(input.templateVmid));
+  if (tplVmid !== undefined && (!Number.isSafeInteger(tplVmid) || tplVmid < 100)) {
+    throw new Error('Template VMID không hợp lệ.');
+  }
 
   const db = database();
   const svc = db.query<{
@@ -4667,12 +4859,13 @@ export async function adminReinstallServiceOs(
     ip_address: string | null;
     ssh_username: string | null;
     proxmox_node: string | null;
+    proxmox_vmid: number | null;
     ssh_public_key: string | null;
     product_id: string;
   }, [string]>(`
     SELECT s.id, s.order_id, s.account_id, s.product_name, s.kind, s.status, s.location,
            s.cpu, s.ram, s.disk, s.hostname, s.ip_address, s.ssh_username, s.proxmox_node,
-           o.ssh_public_key, o.product_id
+           s.proxmox_vmid, o.ssh_public_key, o.product_id
     FROM services s JOIN orders o ON o.id = s.order_id
     WHERE s.id = ?
   `).get(serviceId);
@@ -4680,41 +4873,21 @@ export async function adminReinstallServiceOs(
     throw new Error('Dịch vụ không thể cài lại hệ điều hành.');
   }
 
-  const now = Date.now();
-  const updateTx = db.transaction(() => {
-    db.query('UPDATE services SET selected_os = ? WHERE id = ?').run(selectedOs, serviceId);
-    db.query('UPDATE orders SET selected_os = ?, ssh_public_key = COALESCE(?, ssh_public_key) WHERE id = ?')
-      .run(selectedOs, normalizedSshKey ?? null, svc.order_id);
-    recordServiceEvent(
-      db,
-      serviceId,
-      adminId,
-      'status',
-      svc.status,
-      svc.status,
-      `Cài lại hệ điều hành: ${selectedOs}`,
-      now,
-    );
-  });
-  updateTx.immediate();
-
-  recordAdminAudit(
-    adminId,
-    'Cài lại OS / Rebuild VPS',
-    'service',
-    serviceId,
-    `${svc.product_name} -> ${selectedOs}${input.templateVmid ? ` (Template ${input.templateVmid})` : ''}`,
-  );
-
+  /* Validate the rebuild target and queue the clone BEFORE recording the
+     new OS, so a validation/queue failure changes nothing. The queue
+     itself is transactional: the old VM is kept until the new VM is up
+     and restored on failure (see ProxmoxRebuildContext). */
   let taskId: string | undefined;
-  const tplVmid = input.templateVmid ? Math.trunc(Number(input.templateVmid)) : undefined;
-  if (tplVmid && tplVmid >= 100) {
+  if (tplVmid !== undefined) {
     if (!svc.proxmox_node) throw new Error('Cần gắn Proxmox Node cho VPS trước khi clone lại từ Template.');
     if (!proxmoxConfigured(svc.proxmox_node)) {
       throw new Error(`Chưa cấu hình kết nối Proxmox API cho node ${svc.proxmox_node}.`);
     }
     const nextVmid = await getNextProxmoxVmid(svc.proxmox_node);
     if (!nextVmid) throw new Error('Không lấy được VMID trống tiếp theo từ Proxmox.');
+    if (nextVmid === svc.proxmox_vmid || nextVmid === tplVmid) {
+      throw new Error('VMID trống tiếp theo trùng với VM hiện tại hoặc template.');
+    }
 
     const ipRow = svc.ip_address
       ? db.query<{ cidr_prefix: number; gateway: string; bridge: string }, [string]>(
@@ -4749,7 +4922,35 @@ export async function adminReinstallServiceOs(
     taskId = task.taskId;
   }
 
-  return { selectedOs, taskId };
+  const now = Date.now();
+  const updateTx = db.transaction(() => {
+    db.query('UPDATE services SET selected_os = ? WHERE id = ?').run(selectedOs, serviceId);
+    db.query('UPDATE orders SET selected_os = ?, ssh_public_key = COALESCE(?, ssh_public_key) WHERE id = ?')
+      .run(selectedOs, normalizedSshKey ?? null, svc.order_id);
+    recordServiceEvent(
+      db,
+      serviceId,
+      adminId,
+      'status',
+      svc.status,
+      taskId ? 'provisioning' : svc.status,
+      taskId
+        ? `Cài lại hệ điều hành: ${selectedOs} (đã gửi task rebuild ${taskId})`
+        : `Đã lưu OS ưu tiên ${selectedOs} (chưa cài lại; cần Template VMID để rebuild)`,
+      now,
+    );
+  });
+  updateTx.immediate();
+
+  recordAdminAudit(
+    adminId,
+    taskId ? 'Cài lại OS / Rebuild VPS' : 'Lưu OS ưu tiên VPS',
+    'service',
+    serviceId,
+    `${svc.product_name} -> ${selectedOs}${tplVmid ? ` (Template ${tplVmid})` : ''}`,
+  );
+
+  return { selectedOs, taskId, reinstalled: Boolean(taskId) };
 }
 
 export interface OvhSyncItemResult {
