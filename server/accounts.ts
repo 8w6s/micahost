@@ -1393,6 +1393,21 @@ export function staffPermissionMask(accountId: number): bigint | null {
   return row.permissions_mask ? BigInt(row.permissions_mask) : 0n;
 }
 
+/** Privilege-escalation guard: a non-full-admin staff actor may only grant,
+ *  modify, or revoke permission masks that are a subset of their own mask.
+ *  Full admins (mask === null) are unrestricted. */
+function assertMaskWithinActor(actorAccountId: number, mask: bigint, message = 'Không thể cấp quyền mà chính bạn không có.') {
+  const actorMask = staffPermissionMask(actorAccountId);
+  if (actorMask === null) return;
+  if ((mask & ~actorMask) !== 0n) throw new Error(message);
+}
+
+function staffRoleMask(roleId: string): bigint | null {
+  const row = database().query<{ permissions_mask: string }, [string]>(
+    'SELECT permissions_mask FROM staff_roles WHERE id = ?').get(roleId);
+  return row ? BigInt(row.permissions_mask || '0') : null;
+}
+
 export function saveStaffRole(input: { id?: string; name: string; description?: string; bits: number[]; actorAccountId: number }): StaffRoleRow {
   if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
   const actorMask = staffPermissionMask(input.actorAccountId);
@@ -1405,6 +1420,13 @@ export function saveStaffRole(input: { id?: string; name: string; description?: 
     for (const bit of input.bits) {
       if (Number.isInteger(bit) && bit >= 0 && bit <= 30 && (actorMask & (1n << BigInt(bit))) === 0n) {
         throw new Error('Không thể cấp quyền mà chính bạn không có.');
+      }
+    }
+    if (input.id?.trim()) {
+      const existingMask = staffRoleMask(input.id.trim());
+      if (existingMask !== null) {
+        assertMaskWithinActor(input.actorAccountId, existingMask,
+          'Không thể sửa nhóm quyền có quyền rộng hơn quyền của chính bạn.');
       }
     }
   }
@@ -1436,6 +1458,13 @@ export function deleteStaffRole(roleId: string, actorAccountId?: number) {
   const id = roleId.trim();
   if (!id) throw new Error('Thiếu mã vai trò.');
   const db = database();
+  if (actorAccountId !== undefined) {
+    const mask = staffRoleMask(id);
+    if (mask !== null) {
+      assertMaskWithinActor(actorAccountId, mask,
+        'Không thể xóa nhóm quyền có quyền rộng hơn quyền của chính bạn.');
+    }
+  }
   const members = db.query<{ count: number }, [string]>('SELECT COUNT(*) AS count FROM accounts WHERE staff_role_id = ?').get(id)?.count ?? 0;
   if (members > 0) {
     throw new Error('Không thể xóa nhóm quyền đang có thành viên. Hãy chuyển hoặc thu hồi quyền thành viên trước.');
@@ -1468,9 +1497,23 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
   if ((!cleanRoleId || isFullAdmin(target.id)) && !isFullAdmin(input.actorAccountId)) {
     throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
   }
+  /* A staff manager must not hand out (or strip) permissions broader than
+     their own: assigning an existing all-permissions role to a second
+     account they control was a full-admin escalation, and reassigning a
+     broader-permission colleague is a demotion attack. */
+  const targetMask = staffPermissionMask(target.id);
+  if (targetMask === null && !isFullAdmin(input.actorAccountId)) {
+    throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
+  }
+  if (targetMask !== null && targetMask !== 0n) {
+    assertMaskWithinActor(input.actorAccountId, targetMask,
+      'Không thể thay đổi nhân sự có quyền rộng hơn quyền của chính bạn.');
+  }
   if (cleanRoleId) {
-    const roleRow = db.query<{ name: string }, [string]>('SELECT name FROM staff_roles WHERE id = ?').get(cleanRoleId);
+    const roleRow = db.query<{ name: string; permissions_mask: string }, [string]>(
+      'SELECT name, permissions_mask FROM staff_roles WHERE id = ?').get(cleanRoleId);
     if (!roleRow) throw new Error('Vai trò không tồn tại.');
+    assertMaskWithinActor(input.actorAccountId, BigInt(roleRow.permissions_mask || '0'));
     roleName = roleRow.name;
   }
   db.query("UPDATE accounts SET role = 'admin', staff_role_id = ? WHERE id = ?").run(cleanRoleId, target.id);
@@ -1486,6 +1529,11 @@ export function revokeStaffMember(input: { targetAccountId: number; actorAccount
   const db = database();
   const target = db.query<{ id: number; email: string; role: Role }, [number]>('SELECT id, email, role FROM accounts WHERE id = ?').get(input.targetAccountId);
   if (!target || target.role !== 'admin') throw new Error('Nhân sự không tồn tại.');
+  const targetMask = staffPermissionMask(target.id);
+  if (targetMask !== null) {
+    assertMaskWithinActor(input.actorAccountId, targetMask,
+      'Không thể thu hồi quyền của nhân sự có quyền rộng hơn quyền của chính bạn.');
+  }
   db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
   db.query('DELETE FROM sessions WHERE account_id = ?').run(target.id);
   return { email: target.email };
