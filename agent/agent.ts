@@ -1732,7 +1732,13 @@ export function directoryUsageBytes(base: string, maxEntries = 100_000): number 
 export function fileSizeWithin(base: string, rel: string, opts: FileOpOptions = {}): number {
   const segments = fileSegments(rel);
   assertNotDenied(opts.denylist, segments);
-  const parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
+  let parent: AnchoredDir;
+  try {
+    parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
+  } catch (error) {
+    if (error instanceof AgentError && error.status === 404) return 0;
+    throw error;
+  }
   try {
     try {
       const lst = fs.lstatSync(`${parent.path}/${segments[segments.length - 1]}`);

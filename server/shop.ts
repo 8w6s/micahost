@@ -3531,7 +3531,7 @@ export async function runDueServerSchedules(now = Date.now()) {
         AND (last_run_at IS NULL OR last_run_at < ?)
         AND attempt_count = ?
         AND last_attempt_at IS ?
-        AND NOT (last_status = 'Đang gửi task…' AND last_attempt_at > ?)
+        AND (COALESCE(last_status, '') <> 'Đang gửi task…' OR COALESCE(last_attempt_at, 0) <= ?)
     `).run(now, attempts + 1, item.id, scheduledAt, item.attempt_count, item.last_attempt_at, now - 5 * 60_000);
     if (!claim.changes) continue;
 
