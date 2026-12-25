@@ -486,6 +486,48 @@ function isOperable(ctx: ServiceCtx, now: number): boolean {
   return ctx.expires_at > now;
 }
 
+/** H4: pay-by-play services have no monthly expiry — panel gates must ask
+ *  billing type, not expires_at, or owners get locked out after the
+ *  original 30 days while the disk fee keeps accruing. */
+export function isPayByPlayService(serviceId: string): boolean {
+  if (!isValidServiceId(serviceId)) return false;
+  const db = database();
+  ensureSleepSchema(db);
+  const row = db.query<{ billing_type: string | null; provision_config: string | null }, [string]>(`
+    SELECT ss.billing_type, cp.provision_config
+    FROM services s JOIN orders o ON o.id = s.order_id
+    LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE s.id = ?`).get(serviceId);
+  if (!row) return false;
+  return row.billing_type === 'pay_by_play'
+    || parseProductBilling(row.provision_config).billingType === 'pay_by_play';
+}
+
+/** H3: panel Start/Restart on a sleeping sleep-enabled service is a wake
+ *  and must pass the same wallet/cap/operable guards as wakeService —
+ *  otherwise empty-wallet owners get a free forgiven block per cycle. */
+export function panelPowerGuard(
+  serviceId: string,
+  signal: 'start' | 'stop' | 'restart' | 'kill' | 'shutdown' | 'reboot',
+  now = Date.now(),
+): { allowed: boolean; reason: string | null } {
+  if (signal !== 'start' && signal !== 'restart' && signal !== 'reboot') {
+    return { allowed: true, reason: null };
+  }
+  const status = getSleepStatus(serviceId, now);
+  if (!status || !status.enabled) return { allowed: true, reason: null };
+  if (status.state === 'sleeping') {
+    return status.canWake
+      ? { allowed: true, reason: null }
+      : { allowed: false, reason: status.wakeBlockedReason ?? 'Không thể đánh thức server lúc này.' };
+  }
+  if (status.state === 'waking' || status.state === 'stopping') {
+    return { allowed: false, reason: 'Server đang chuyển trạng thái ngủ/thức, vui lòng chờ vài giây.' };
+  }
+  return { allowed: true, reason: null };
+}
+
 function recordSleepEvent(db: ReturnType<typeof database>, ctx: ServiceCtx, note: string, now: number) {
   try {
     db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
@@ -574,7 +616,7 @@ function meterAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numbe
   const due = completedBlocks(ctx.awake_since_at, now, unit);
   const price = unitPriceVnd(hourlyPrice(ctx), unit);
   if (due <= ctx.charged_blocks) {
-    return { lowBalance: ctx.balance < price && due >= 1, result: null };
+    return { lowBalance: ctx.balance < price, result: null };
   }
   const catchupUnits = SLEEP_MAX_CATCHUP_BLOCKS * (SLEEP_BLOCK_MINUTES / unit);
   const cappedTarget = Math.min(due, ctx.charged_blocks + catchupUnits);
@@ -1182,7 +1224,8 @@ export function noteExternalPower(serviceId: string, signal: 'start' | 'stop' | 
     ensureRow(db, serviceId, now);
     const ctx = getCtx(db, serviceId);
     if (!ctx || !ctx.enabled) return;
-    if (signal === 'start' && ctx.state === 'sleeping' && isOperable(ctx, now)) {
+    if ((signal === 'start' || signal === 'restart') && ctx.state === 'sleeping'
+      && panelPowerGuard(serviceId, signal, now).allowed) {
       markAwake(db, ctx, now, now);
     } else if ((signal === 'stop' || signal === 'kill') && (ctx.state === 'awake' || ctx.state === 'idle_warning')) {
       finalizeSession(db, ctx, now, now, 'Giờ chơi (tắt từ panel)');
@@ -1264,9 +1307,17 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
   }
 
   if (ctx.state === 'sleeping') {
-    // Started outside the wake flow (panel Start, schedule, admin): adopt
-    // the session. Billing starts at container start (catch-up capped);
-    // the idle clock gets a fresh window from detection time.
+    // Started outside the wake flow (panel Start, schedule, admin). H3:
+    // adoption must pass the wake guards — an empty-wallet / cap-exhausted
+    // container started externally is stopped again, not adopted into a
+    // free forgiven block.
+    const guard = panelPowerGuard(ctx.service_id, 'start', now);
+    if (!guard.allowed) {
+      try { await deps.power(node, ctx.docker_container_id, 'stop'); } catch { /* retry next tick */ }
+      recordSleepEvent(db, ctx, `Server bị dừng lại vì chưa đủ điều kiện đánh thức: ${guard.reason}`, now);
+      summary.forcedSleep++;
+      return;
+    }
     const startedAt = Date.parse(inspect.startedAt);
     const awakeSince = Number.isFinite(startedAt) && startedAt > 0 && startedAt <= now ? startedAt : now;
     markAwake(db, ctx, awakeSince, now);
@@ -1277,10 +1328,16 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
   if (metered.result) summary.chargedVnd += metered.result.amountVnd;
   const unit = meteringMinutes(ctx);
   const price = unitPriceVnd(hourlyPrice(ctx), unit);
-  if (metered.lowBalance && (ctx.balance < price || (metered.result?.capForgivenBlocks ?? 0) > 0)) {
-    const due = ctx.awake_since_at ? completedBlocks(ctx.awake_since_at, now, unit) : 0;
-    if (due >= 1 && (metered.result?.forgivenBlocks ?? 0) > 0) {
-      const capHit = (metered.result?.capForgivenBlocks ?? 0) > 0;
+  const capRemaining = effectiveSpendingCapVnd(ctx) > 0
+    ? effectiveSpendingCapVnd(ctx) - usage30dCost(db, ctx.service_id, now) : null;
+  const cannotAffordNext = ctx.balance < price || (capRemaining !== null && capRemaining < price);
+  if (cannotAffordNext || (metered.lowBalance && (metered.result?.capForgivenBlocks ?? 0) > 0)) {
+    // H3: sleep as soon as the next unit is unaffordable (short grace for
+    // the wake/start transition), instead of running a full forgiven
+    // block first. Finalize still charges the partial session minimum.
+    const sessionAgeMs = ctx.awake_since_at ? now - ctx.awake_since_at : 0;
+    if (sessionAgeMs >= 60_000) {
+      const capHit = (metered.result?.capForgivenBlocks ?? 0) > 0 || (ctx.balance >= price && capRemaining !== null && capRemaining < price);
       if (await performSleep(db, ctx, now, capHit ? 'spending_cap' : 'low_balance', deps)) {
         summary.slept++;
         if (capHit) {

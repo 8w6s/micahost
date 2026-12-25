@@ -242,16 +242,16 @@ test('low balance: warns, then sleeps instead of going negative; wake blocked un
   await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
   await sleep.wakeService(serviceId, accountId, T0, deps);
   const notesBefore = notifications.length;
-  await sleep.runSleepTick(T0 + 15 * MIN, deps); // block 1 charged, balance 0, warn
+  // H3: as soon as the next block is unaffordable the tick sleeps — no
+  // extra forgiven 15-minute block.
+  await sleep.runSleepTick(T0 + 15 * MIN, deps); // block 1 charged, balance 0 -> sleep
   expect(balance()).toBe(0);
   expect(notifications.length).toBeGreaterThan(notesBefore);
-  expect(sleep.getSleepStatus(serviceId, T0 + 15 * MIN)!.state).toBe('awake');
-  await sleep.runSleepTick(T0 + 30 * MIN, deps); // block 2 unaffordable -> sleep
-  const st = sleep.getSleepStatus(serviceId, T0 + 30 * MIN)!;
+  const st = sleep.getSleepStatus(serviceId, T0 + 15 * MIN)!;
   expect(st.state).toBe('sleeping');
   expect(st.sleepReason).toBe('low_balance');
   expect(balance()).toBe(0); // never negative
-  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([25, 0]); // forgiven block recorded
+  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([25]);
   await expect(sleep.wakeService(serviceId, accountId, T0 + 31 * MIN, deps)).rejects.toThrow('Ví cần tối thiểu');
   database().query('UPDATE accounts SET balance = 5000 WHERE id = ?').run(accountId);
   const woke = await sleep.wakeService(serviceId, accountId, T0 + 32 * MIN, deps);
@@ -316,13 +316,12 @@ test('spending cap: default = monthly price, custom cap sleeps and blocks wake',
   const { serviceId } = insertService({ balance: 500_000, running: false });
   await sleep.setSleepSettings(serviceId, accountId, { enabled: true, spendingCapVnd: 25 }, T0, deps);
   await sleep.wakeService(serviceId, accountId, T0, deps);
-  await sleep.runSleepTick(T0 + 15 * MIN, deps); // block 1 charged, cap reached
-  expect(sleep.getSleepStatus(serviceId, T0 + 15 * MIN)!.capRemainingVnd).toBe(0);
-  await sleep.runSleepTick(T0 + 30 * MIN, deps); // block 2 cap-blocked -> sleep
-  const st = sleep.getSleepStatus(serviceId, T0 + 30 * MIN)!;
+  await sleep.runSleepTick(T0 + 15 * MIN, deps); // block 1 charged, cap reached -> sleep (H3)
+  const st = sleep.getSleepStatus(serviceId, T0 + 15 * MIN)!;
+  expect(st.capRemainingVnd).toBe(0);
   expect(st.state).toBe('sleeping');
   expect(st.sleepReason).toBe('spending_cap');
-  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([25, 0]);
+  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([25]);
   await expect(sleep.wakeService(serviceId, accountId, T0 + 31 * MIN, deps)).rejects.toThrow('trần chi tiêu');
   // Raising the cap unblocks wake.
   await sleep.setSleepSettings(serviceId, accountId, { enabled: true, spendingCapVnd: 0 }, T0 + 31 * MIN, deps);
@@ -543,4 +542,37 @@ test('wake-on-join fires the Discord hook only on a real wake', async () => {
   // Already awake: no duplicate notification.
   await sleep.requestWakeOnJoin(serviceId, 'public_page', T0 + 2 * MIN, deps);
   expect(discordWakes.length).toBe(1);
+});
+
+
+test('H3: panel power guard blocks empty-wallet start; tick stops externally started container', async () => {
+  fakePlayers = 1; fakeLogs = '';
+  const deps = fakeDeps();
+  const { serviceId, containerId } = insertService({ balance: 0, running: false });
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  expect(sleep.getSleepStatus(serviceId, T0)!.state).toBe('sleeping');
+  const guard = sleep.panelPowerGuard(serviceId, 'start', T0);
+  expect(guard.allowed).toBe(false);
+  expect(guard.reason).toContain('Ví cần tối thiểu');
+  expect(sleep.panelPowerGuard(serviceId, 'stop', T0).allowed).toBe(true);
+  // Even if something starts the container directly, the tick stops it
+  // instead of adopting a free session.
+  containers.get(containerId)!.state = 'running';
+  containers.get(containerId)!.startedAt = new Date(T0).toISOString();
+  await sleep.runSleepTick(T0 + MIN, deps);
+  expect(containers.get(containerId)!.state).toBe('exited');
+  expect(sleep.getSleepStatus(serviceId, T0 + MIN)!.state).toBe('sleeping');
+  // Top up: guard opens.
+  database().query('UPDATE accounts SET balance = 5000 WHERE id = ?').run(accountId);
+  expect(sleep.panelPowerGuard(serviceId, 'start', T0 + 2 * MIN).allowed).toBe(true);
+});
+
+test('H4: isPayByPlayService true after conversion and for pay-by-play products', async () => {
+  const deps = fakeDeps();
+  const { serviceId } = insertService({ balance: 50_000, expiresAt: T0 - 86_400_000, running: false });
+  expect(sleep.isPayByPlayService(serviceId)).toBe(false);
+  database().query("INSERT INTO service_sleep_settings (service_id, enabled, state, billing_type, updated_at) VALUES (?, 1, 'sleeping', 'pay_by_play', ?)")
+    .run(serviceId, T0);
+  expect(sleep.isPayByPlayService(serviceId)).toBe(true);
+  void deps;
 });

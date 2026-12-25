@@ -13,7 +13,9 @@ import {
   listAdminServices,
   listCustomerServiceEvents,
   listCustomerServices,
+  isPayByPlayService,
   listServerSchedules,
+  panelPowerGuard,
   recordPanelOperation,
   toggleServerSchedule,
   updateServiceDisplayName,
@@ -123,7 +125,7 @@ const isGame = service.panel_type === 'game' || service.panel_type === 'code' ||
 const requestedTab = Astro.url.searchParams.get('tab') ?? 'overview';
 const tfParam = Astro.url.searchParams.get('timeframe');
 const timeframe: ProxmoxRrdTimeframe = tfParam === 'day' || tfParam === 'week' ? tfParam : 'hour';
-const isExpired = !preview && service.status === 'active' && service.expires_at <= Date.now();
+const isExpired = !preview && service.status === 'active' && service.expires_at <= Date.now() && !isPayByPlayService(service.id);
 const hasProxmox = Boolean(!preview && service.panel_type === 'vps' && service.proxmox_node && service.proxmox_vmid && proxmoxConfigured(service.proxmox_node));
 
 if (!isGame && !preview && Astro.request.method === 'POST' && account) {
@@ -163,6 +165,8 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
         const node = getInfraNode(service.infra_node_id);
         if (!node) throw new Error(pId.errNoDockerNode);
         const mapped = powerAction === 'shutdown' ? 'stop' : powerAction === 'reboot' ? 'restart' : powerAction === 'stop' ? 'kill' : 'start';
+        const guard = panelPowerGuard(service.id, mapped);
+        if (!guard.allowed) throw new Error(guard.reason ?? pId.errInactive);
         await runContainerCorePower(node, service.docker_container_id, mapped);
         recordPanelOperation(service.id, account.id, `${pId.opDockerPowerPrefix} ${mapped}`);
         return redirectWith(`${pId.sentPowerPrefix} "${mapped}" ${pId.sentPowerDockerSuffix}`);
@@ -313,7 +317,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
 /* Game Server Control Panel state (Docker core) */
 const validGameTabs = ['overview', 'console', 'files', 'settings'];
 const gameTab = requestedTab === 'sftp' ? 'settings' : requestedTab === 'console' ? 'overview' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
-const gameActive = preview || (service.status === 'active' && service.expires_at > Date.now());
+const gameActive = preview || (service.status === 'active' && (service.expires_at > Date.now() || isPayByPlayService(service.id)));
 let gameConnected = false;
 let gameResources: Record<string, unknown> | null = null;
 let gameServerInfo: Record<string, unknown> | null = null;

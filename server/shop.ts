@@ -2606,9 +2606,11 @@ export function recordPanelOperation(serviceId: string, accountId: number, note:
   const cleanNote = note.trim().slice(0, 240);
   if (!cleanNote) return;
   const db = database();
-  const existing = db.query<{ status: string }, [string, number]>(
-    'SELECT status FROM services WHERE id = ? AND account_id = ?'
-  ).get(serviceId, accountId);
+  // H10 audit: actor may be staff acting on a customer service; the event
+  // must still record who did it (previously dropped unless actor=owner).
+  const existing = db.query<{ status: string }, [string]>(
+    'SELECT status FROM services WHERE id = ?'
+  ).get(serviceId);
   if (!existing) return;
   recordServiceEvent(db, serviceId, accountId, 'status', existing.status, existing.status, cleanNote, Date.now());
 }

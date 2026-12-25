@@ -71,7 +71,7 @@ const operable = active;
 const liveStateLabel = liveState === 'running' ? g.stateRunning : liveState === 'starting' ? g.stateStarting : liveState === 'stopping' ? g.stateStopping : liveState === 'offline' ? g.stateOffline : g.stateNoData;
 const bytesUsed = (bytes: number, max: number) => max > 0 ? `${formatBytes(bytes)} / ${formatBytes(max)}` : formatBytes(bytes);
 const serviceLabel = service?.status === 'active' ? g.svcActive : service?.status === 'pending' ? g.svcPending : service?.status === 'provisioning' ? g.svcProvisioning : service?.status === 'suspended' ? g.svcSuspended : service?.status === 'failed' ? g.svcFailed : service?.status === 'terminated' ? g.svcTerminated : g.svcNotReady;
-const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() ? g.rtExpired : service.status !== 'active' ? serviceLabel : g.rtUnlinked;
+const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() && !active ? g.rtExpired : service.status !== 'active' ? serviceLabel : g.rtUnlinked;
 const quickCommands = ['help', 'list', 'tps', 'say Xin chào mọi người!'];
 
 const groups = [
@@ -89,7 +89,7 @@ const candidateHost = (service?.hostname?.trim() || '').replace(/^https?:\/\//i,
 const liveAppUrl = (
   !preview
   && service?.status === 'active'
-  && service.expires_at > Date.now()
+  && (service.expires_at > Date.now() || active)
   && candidateHost
   && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(candidateHost)
   && !/\.(internal|local)$/i.test(candidateHost)
