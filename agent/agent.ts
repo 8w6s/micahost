@@ -10,7 +10,8 @@
  * only needs this file + Bun. Egg validation here is a minimal mirror of
  * server/mica-egg.ts validateMicaEgg().
  */
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { connect as netConnect, type Socket } from 'node:net';
 import { createGunzip, createGzip } from 'node:zlib';
 import { Readable } from 'node:stream';
@@ -37,6 +38,12 @@ const config = {
   // StorageOpt size quotas only work on overlay2+xfs(pquota); opt-in so
   // creating a server never fails on nodes without quota support.
   diskQuota: process.env.MICA_AGENT_DISK_QUOTA === '1',
+  // Egress shaping (tc HTB via IFB, nft policer fallback) touches host
+  // networking and needs CAP_NET_ADMIN + iproute2/nftables on the node.
+  // Default OFF until the node is verified (see docs/code-hosting.md);
+  // accounting runs regardless, and the panel's reactive sampler stays
+  // the enforcement fallback while shaping is off/unavailable.
+  egressShaping: process.env.MICA_AGENT_EGRESS_SHAPING === '1',
   pullTimeoutMs: Number(process.env.MICA_AGENT_PULL_TIMEOUT_MS ?? 600_000),
 };
 
@@ -75,6 +82,9 @@ export interface ContainerLimits {
   nofileSoft: number;
   egressMbps: number;
   egressQuotaGbPerMonth: number;
+  /** Day of month (1..28, Asia/Ho_Chi_Minh) the monthly egress period
+   *  resets, anchored to the service billing cycle. */
+  egressCycleAnchorDay: number;
   labels: Record<string, string>;
 }
 
@@ -118,6 +128,7 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
   }
   const egressMbps = clampInt(input.egressMbps ?? 5, 1, 1000, 'egressMbps');
   const egressQuotaGbPerMonth = clampInt(input.egressQuotaGbPerMonth ?? 50, 1, 100000, 'egressQuotaGbPerMonth');
+  const egressCycleAnchorDay = clampInt(input.egressCycleAnchorDay ?? 1, 1, 28, 'egressCycleAnchorDay');
   const labels: Record<string, string> = {};
   for (const [key, value] of Object.entries(record(input.labels)).slice(0, 16)) {
     if (LIMIT_LABEL_RE.test(key) && typeof value === 'string' && value.length <= 64) labels[key] = value;
@@ -132,6 +143,7 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
     nofileSoft: clampInt(input.nofileSoft ?? 1024, 64, 16384, 'nofileSoft'),
     egressMbps,
     egressQuotaGbPerMonth,
+    egressCycleAnchorDay,
     // Egress labels are authoritative from validated fields, not caller text:
     // the panel abuse sampler reads tier policy from its own DB, and these
     // labels let node-side tooling (tc/nft) shape per container.
@@ -580,6 +592,9 @@ interface ServerMeta {
   fileDenylist: string[];
   stopCommand?: string;
   createdAt: number;
+  /** Code/tool egress policy snapshot so boot reconcile can re-apply
+   *  shaping/accounting without asking the panel. */
+  egress?: { mbps: number; quotaGb: number; cycleAnchorDay: number };
 }
 
 const serverDir = (name: string) => path.join(config.dataDir, name);
@@ -950,6 +965,13 @@ async function createServer(raw: unknown): Promise<Response> {
     fileDenylist: n.fileDenylist,
     stopCommand: n.stopCommand,
     createdAt: existingMeta?.createdAt ?? Date.now(),
+    ...(n.limits ? {
+      egress: {
+        mbps: n.limits.egressMbps,
+        quotaGb: n.limits.egressQuotaGbPerMonth,
+        cycleAnchorDay: n.limits.egressCycleAnchorDay,
+      },
+    } : {}),
   });
 
   // Dedicated bridge per server so customers cannot see each other.
@@ -1026,6 +1048,18 @@ async function createServer(raw: unknown): Promise<Response> {
 
   const inspect = await dockerJson<Record<string, any>>(`/containers/${encodeURIComponent(containerId)}/json`)
     .catch(() => ({} as Record<string, any>));
+  // Code/tool: seed accounting + apply egress shaping (best-effort; a
+  // shaping failure is recorded in state, never fails provisioning).
+  let egress: ReturnType<typeof egressReport> | null = null;
+  if (n.limits) {
+    const managed: ManagedServer = {
+      id: containerId, name: n.name, dir, meta: readMeta(n.name), inspect,
+    };
+    const state = running
+      ? await applyEgressForServer(managed).catch(() => null)
+      : loadOrCreateEgressState(managed);
+    if (state) egress = egressReport(state);
+  }
   return json({
     id: containerId,
     name: n.name,
@@ -1035,6 +1069,7 @@ async function createServer(raw: unknown): Promise<Response> {
     network,
     resources: n.resources,
     diskQuotaEnforced: config.diskQuota && n.resources.diskMb > 0,
+    egress,
     // Requested order (primary first), not numeric: the panel picks the
     // first published host port as the service's main port.
     ports: (() => {
@@ -1060,12 +1095,17 @@ async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Respo
   }
   const name = server?.name ?? idOrName;
   if (server) {
+    // Final counter sample before the container (and its counters) go
+    // away; the .egress state file is kept across delete/recreate so a
+    // reinstall cannot reset the monthly quota meter.
+    await sampleEgress(server).catch(() => null);
     await docker(`/containers/${encodeURIComponent(server.id)}/stop?t=10`, { method: 'POST' }, 20_000).catch(() => {});
     await dockerJson(`/containers/${encodeURIComponent(server.id)}?force=1&v=0`, { method: 'DELETE' })
       .catch((error: unknown) => {
         if (!(error instanceof AgentError) || error.status !== 404) throw error;
       });
   }
+  if (server) await removeEgressForServer(server).catch(() => {});
   await docker(`/networks/${encodeURIComponent(`mica-${name}`)}`, { method: 'DELETE' }).catch(() => {});
   if (!keepFiles) {
     fs.rmSync(serverDir(name), { recursive: true, force: true });
@@ -1095,11 +1135,26 @@ async function powerServer(server: ManagedServer, action: string): Promise<Respo
       }
     } catch { /* fall through to Docker stop */ }
   }
+  if (action === 'stop' || action === 'kill' || action === 'restart') {
+    await sampleEgress(server).catch(() => null);
+  }
   if (action === 'restart') {
     await powerContainer(server.id, 'stop').catch(() => {});
-    return powerContainer(server.id, 'start');
+    const started = await powerContainer(server.id, 'start');
+    await reapplyEgressAfterStart(server.id);
+    return started;
   }
-  return powerContainer(server.id, action);
+  const result = await powerContainer(server.id, action);
+  if (action === 'start') await reapplyEgressAfterStart(server.id);
+  if (action === 'stop' || action === 'kill') await removeEgressForServer(server).catch(() => {});
+  return result;
+}
+
+async function reapplyEgressAfterStart(id: string): Promise<void> {
+  try {
+    const fresh = await resolveManaged(id);
+    if (record(fresh.inspect.State).Running === true) await applyEgressForServer(fresh);
+  } catch { /* shaping is best-effort; sweep reconciles within a minute */ }
 }
 
 async function powerContainer(id: string, action: string): Promise<Response> {
@@ -1143,6 +1198,711 @@ async function serverStats(server: ManagedServer): Promise<Response> {
   return json({ running: true, ...computeStats(raw) });
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Egress shaping + monthly byte accounting (code/tool line)           */
+/*                                                                     */
+/* Shaping: container egress arrives on the host veth as ingress, so   */
+/* HTB cannot queue it there directly. Primary path redirects veth     */
+/* ingress to a per-container IFB device and shapes with HTB+fq_codel  */
+/* on the IFB (real queueing, burst = 100ms of rate). Fallback when    */
+/* tc/IFB is unavailable: nftables `limit rate over … drop` policer    */
+/* per container IP in the forward chain (drops instead of queues).    */
+/* Both need host privileges, so shaping is behind                     */
+/* MICA_AGENT_EGRESS_SHAPING=1 (default off) + capability detection;   */
+/* every failure is a recorded no-op reason, never a lifecycle error,  */
+/* and the panel's reactive sampler remains the fallback enforcer.     */
+/*                                                                     */
+/* Accounting: Docker stats TX/RX counters are sampled (lifecycle,     */
+/* 60s sweep, on-read) and accumulated into a per-server state file    */
+/* under .egress/, surviving container recreate + agent restart. The   */
+/* monthly period is anchored to the service cycle day (1..28,         */
+/* Asia/Ho_Chi_Minh). The panel pulls GET /v1/servers/:id/egress and   */
+/* pushes throttle/restore via POST …/egress.                          */
+/*                                                                     */
+/* All host commands are argv arrays via execFile — no shell anywhere. */
+/* Every interpolated value (iface, ip, rate, pid, name) is validated  */
+/* against a strict pattern/range before it can reach a command.       */
+/* ------------------------------------------------------------------ */
+
+export type EgressExec = (argv: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+const defaultEgressExec: EgressExec = (argv) => new Promise((resolve) => {
+  execFile(argv[0], argv.slice(1), { timeout: 5_000, maxBuffer: 256 * 1024 }, (error, stdout, stderr) => {
+    const code = error && typeof (error as { code?: unknown }).code === 'number'
+      ? (error as { code: number }).code
+      : error ? 1 : 0;
+    resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? (error?.message ?? '')) });
+  });
+});
+
+export interface EgressCapability {
+  /** Shaping can be attempted (flag on + tools + CAP_NET_ADMIN). */
+  available: boolean;
+  /** 'ok' | 'disabled' | 'missing-tc' | 'missing-ip' | 'missing-nsenter' |
+   *  'no-cap-net-admin' | 'nft-only' — recorded verbatim in state/panel. */
+  reason: string;
+  tc: boolean;
+  nft: boolean;
+}
+
+const CAP_NET_ADMIN_BIT = 12n;
+
+export function hasCapNetAdmin(capEffHex: string): boolean {
+  try {
+    return (BigInt(`0x${capEffHex.trim() || '0'}`) & (1n << CAP_NET_ADMIN_BIT)) !== 0n;
+  } catch {
+    return false;
+  }
+}
+
+function readCapEff(): string {
+  try {
+    const status = fs.readFileSync('/proc/self/status', 'utf8');
+    return /^CapEff:\s*([0-9a-fA-F]+)/m.exec(status)?.[1] ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** Capability detection with injected exec/capability for tests. tc path
+ *  needs tc+ip+nsenter (veth discovery); nft path needs nft only, so a
+ *  node without iproute2 can still police via nft ('nft-only'). */
+export async function detectEgressCapability(deps: {
+  enabled: boolean;
+  exec?: EgressExec;
+  capEffHex?: string;
+}): Promise<EgressCapability> {
+  if (!deps.enabled) return { available: false, reason: 'disabled', tc: false, nft: false };
+  const exec = deps.exec ?? defaultEgressExec;
+  if (!hasCapNetAdmin(deps.capEffHex ?? readCapEff())) {
+    return { available: false, reason: 'no-cap-net-admin', tc: false, nft: false };
+  }
+  const probe = async (argv: string[]) => {
+    try { return (await exec(argv)).code === 0; } catch { return false; }
+  };
+  const [tc, ip, nsenter, nft] = await Promise.all([
+    probe(['tc', '-Version']),
+    probe(['ip', '-Version']),
+    probe(['nsenter', '--version']),
+    probe(['nft', '--version']),
+  ]);
+  if (tc && ip && nsenter) return { available: true, reason: 'ok', tc: true, nft };
+  if (nft) return { available: true, reason: 'nft-only', tc: false, nft: true };
+  const reason = !tc ? 'missing-tc' : !ip ? 'missing-ip' : 'missing-nsenter';
+  return { available: false, reason, tc, nft };
+}
+
+let capabilityCache: { at: number; value: EgressCapability } | null = null;
+async function egressCapability(): Promise<EgressCapability> {
+  if (capabilityCache && Date.now() - capabilityCache.at < 60_000) return capabilityCache.value;
+  const value = await detectEgressCapability({ enabled: config.egressShaping });
+  capabilityCache = { at: Date.now(), value };
+  return value;
+}
+
+const IFACE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$/;
+const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+
+export function validateEgressMbps(value: unknown, max = 1000): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    throw new AgentError(400, `egress mbps must be an integer 1..${max}`);
+  }
+  return n;
+}
+
+function assertIface(iface: string): string {
+  if (!IFACE_RE.test(iface)) throw new AgentError(400, `invalid interface name: ${iface.slice(0, 32)}`);
+  return iface;
+}
+
+function assertIpv4(ip: string): string {
+  if (!IPV4_RE.test(ip) || ip.split('.').some((o) => Number(o) > 255)) {
+    throw new AgentError(400, `invalid IPv4 address: ${ip.slice(0, 32)}`);
+  }
+  return ip;
+}
+
+/** Stable short hash so IFB/chain names stay within kernel limits
+ *  (IFNAMSIZ 15) and never contain caller-controlled text. */
+export function egressNameHash(name: string): string {
+  if (!NAME_RE.test(name)) throw new AgentError(400, 'invalid server name');
+  return createHash('sha256').update(name).digest('hex').slice(0, 8);
+}
+
+export const ifbNameFor = (name: string) => `mifb${egressNameHash(name)}`;
+export const nftChainFor = (name: string) => `c_${egressNameHash(name)}`;
+
+/** tc HTB command sequence for one container. Burst/cburst = 100ms of
+ *  rate (min 32kbit) so short bot bursts are not strangled. */
+export function buildTcApplyCommands(input: { veth: string; ifb: string; mbps: number }): string[][] {
+  const veth = assertIface(input.veth);
+  const ifb = assertIface(input.ifb);
+  const mbps = validateEgressMbps(input.mbps);
+  const burstKbit = Math.max(32, Math.round(mbps * 100));
+  return [
+    ['ip', 'link', 'add', 'dev', ifb, 'type', 'ifb'],
+    ['ip', 'link', 'set', 'dev', ifb, 'up'],
+    ['tc', 'qdisc', 'replace', 'dev', veth, 'handle', 'ffff:', 'ingress'],
+    ['tc', 'filter', 'replace', 'dev', veth, 'parent', 'ffff:', 'protocol', 'all',
+      'u32', 'match', 'u32', '0', '0', 'action', 'mirred', 'egress', 'redirect', 'dev', ifb],
+    ['tc', 'qdisc', 'replace', 'dev', ifb, 'root', 'handle', '1:', 'htb', 'default', '10'],
+    ['tc', 'class', 'replace', 'dev', ifb, 'parent', '1:', 'classid', '1:10', 'htb',
+      'rate', `${mbps}mbit`, 'ceil', `${mbps}mbit`, 'burst', `${burstKbit}kbit`, 'cburst', `${burstKbit}kbit`],
+    ['tc', 'qdisc', 'replace', 'dev', ifb, 'parent', '1:10', 'handle', '10:', 'fq_codel'],
+  ];
+}
+
+export function buildTcRemoveCommands(input: { veth?: string | null; ifb: string }): string[][] {
+  const ifb = assertIface(input.ifb);
+  const commands: string[][] = [];
+  if (input.veth) commands.push(['tc', 'qdisc', 'del', 'dev', assertIface(input.veth), 'ingress']);
+  commands.push(['ip', 'link', 'del', 'dev', ifb]);
+  return commands;
+}
+
+/** nft policer fallback. Per-container chain holds the limit rule; one
+ *  jump rule (tagged with a comment for handle lookup on removal) in the
+ *  shared forward chain matches the container IP. */
+export function buildNftApplyCommands(input: { name: string; ip: string; mbps: number }): string[][] {
+  const chain = nftChainFor(input.name);
+  const ip = assertIpv4(input.ip);
+  const mbps = validateEgressMbps(input.mbps);
+  const bytesPerSec = Math.round((mbps * 1_000_000) / 8);
+  const burstBytes = Math.max(16_384, Math.round(bytesPerSec / 10));
+  return [
+    ['nft', 'add', 'table', 'inet', 'mica_egress'],
+    ['nft', 'add', 'chain', 'inet', 'mica_egress', 'forward',
+      '{', 'type', 'filter', 'hook', 'forward', 'priority', '-10', ';', 'policy', 'accept', ';', '}'],
+    ['nft', 'add', 'chain', 'inet', 'mica_egress', chain],
+    ['nft', 'flush', 'chain', 'inet', 'mica_egress', chain],
+    ['nft', 'add', 'rule', 'inet', 'mica_egress', chain,
+      'limit', 'rate', 'over', `${bytesPerSec}`, 'bytes/second',
+      'burst', `${burstBytes}`, 'bytes', 'drop'],
+    // Jump rule is (re)added by applyEgressShaping only when the comment
+    // lookup shows it missing, so re-apply never stacks duplicates.
+    ['nft', 'add', 'rule', 'inet', 'mica_egress', 'forward',
+      'ip', 'saddr', ip, 'jump', chain, 'comment', `"mica-egress:${egressNameHash(input.name)}"`],
+  ];
+}
+
+export function buildNftRemoveCommands(input: { name: string; jumpHandle?: number | null }): string[][] {
+  const chain = nftChainFor(input.name);
+  const commands: string[][] = [];
+  if (input.jumpHandle !== null && input.jumpHandle !== undefined) {
+    if (!Number.isInteger(input.jumpHandle) || input.jumpHandle < 0) {
+      throw new AgentError(400, 'invalid nft rule handle');
+    }
+    commands.push(['nft', 'delete', 'rule', 'inet', 'mica_egress', 'forward', 'handle', String(input.jumpHandle)]);
+  }
+  commands.push(['nft', 'flush', 'chain', 'inet', 'mica_egress', chain]);
+  commands.push(['nft', 'delete', 'chain', 'inet', 'mica_egress', chain]);
+  return commands;
+}
+
+/** Find our jump-rule handle in `nft -a list chain inet mica_egress forward`. */
+export function parseNftJumpHandle(listing: string, name: string): number | null {
+  const tag = `mica-egress:${egressNameHash(name)}`;
+  for (const line of listing.split('\n')) {
+    if (!line.includes(tag)) continue;
+    const match = /# handle (\d+)/.exec(line);
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+/** Container eth0 peer index from `nsenter -t <pid> -n ip -o link show dev eth0`
+ *  ("2: eth0@if7: <BROADCAST,…>"), then the host veth name for that index
+ *  from `ip -o link show` ("7: vethabc123@if2: …"). */
+export function parseEth0IfLink(output: string): number | null {
+  const match = /^\d+:\s+eth0@if(\d+):/m.exec(output);
+  return match ? Number(match[1]) : null;
+}
+
+export function parseHostIfaceByIndex(output: string, ifindex: number): string | null {
+  if (!Number.isInteger(ifindex) || ifindex <= 0) return null;
+  for (const line of output.split('\n')) {
+    const match = /^(\d+):\s+([a-zA-Z0-9_.-]+)(?:@\S+)?:/.exec(line.trim());
+    if (match && Number(match[1]) === ifindex && IFACE_RE.test(match[2])) return match[2];
+  }
+  return null;
+}
+
+export interface EgressShapingStatus {
+  applied: boolean;
+  /** 'tc-htb' | 'nft-limit' | null */
+  method: string | null;
+  rateMbps: number | null;
+  /** Why shaping is not applied (capability/failure reason), '' when applied. */
+  reason: string;
+  veth: string | null;
+  ifb: string | null;
+  updatedAt: number;
+}
+
+export interface EgressState {
+  name: string;
+  mbps: number;
+  quotaGb: number;
+  cycleAnchorDay: number;
+  periodKey: string;
+  periodStart: number;
+  periodEnd: number;
+  txBytesPeriod: number;
+  rxBytesPeriod: number;
+  lastTxCounter: number | null;
+  lastRxCounter: number | null;
+  lastSampleAt: number | null;
+  /** Desired throttle rate (1 = quota exceeded) or null for full tier rate.
+   *  Kept even when shaping is unavailable so enabling the flag later
+   *  reconciles to the throttled rate, not the full rate. */
+  throttledMbps: number | null;
+  shaping: EgressShapingStatus;
+  updatedAt: number;
+}
+
+const VN_TZ = 'Asia/Ho_Chi_Minh';
+
+/** Monthly period anchored to the service cycle day, in Vietnam time.
+ *  Anchor is clamped to 1..28 so every month has the day. Key is the
+ *  period start date (YYYY-MM-DD); panel uses the identical function. */
+export function egressPeriodFor(now: number, anchorDay: number): { key: string; start: number; end: number } {
+  const anchor = Math.min(28, Math.max(1, Math.floor(anchorDay) || 1));
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: VN_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date(now));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  let year = get('year');
+  let month = get('month');
+  const day = get('day');
+  if (day < anchor) {
+    month -= 1;
+    if (month < 1) { month = 12; year -= 1; }
+  }
+  // Asia/Ho_Chi_Minh is UTC+7 year-round (no DST), so period bounds are
+  // exact UTC arithmetic once the VN calendar date is known.
+  const start = Date.UTC(year, month - 1, anchor) - 7 * 3_600_000;
+  const endMonth = month === 12 ? 1 : month + 1;
+  const endYear = month === 12 ? year + 1 : year;
+  const end = Date.UTC(endYear, endMonth - 1, anchor) - 7 * 3_600_000;
+  const key = `${year}-${String(month).padStart(2, '0')}-${String(anchor).padStart(2, '0')}`;
+  return { key, start, end };
+}
+
+const MAX_COUNTER_DELTA = 1024 ** 4; // 1 TiB per sample sanity cap
+
+function counterDelta(current: number, previous: number | null): number {
+  if (previous === null || !Number.isFinite(current) || current < 0) return 0;
+  // Counter reset (container recreated / iface rebuilt): the current
+  // counter is the delta. A genuine 64-bit wrap is indistinguishable and
+  // handled the same way; the sanity cap bounds any bogus jump.
+  const delta = current >= previous ? current - previous : current;
+  return Math.min(delta, MAX_COUNTER_DELTA);
+}
+
+/** Pure accumulation step: period rollover resets totals + throttle,
+ *  counter resets count from zero, totals saturate instead of wrapping. */
+export function accumulateEgress(
+  prev: EgressState,
+  sample: { txBytes: number; rxBytes: number },
+  now: number,
+): { state: EgressState; periodRolled: boolean; txDelta: number; rxDelta: number } {
+  const period = egressPeriodFor(now, prev.cycleAnchorDay);
+  const periodRolled = period.key !== prev.periodKey;
+  const txDelta = counterDelta(sample.txBytes, prev.lastTxCounter);
+  const rxDelta = counterDelta(sample.rxBytes, prev.lastRxCounter);
+  const saturate = (value: number) => Math.min(value, Number.MAX_SAFE_INTEGER);
+  return {
+    periodRolled,
+    txDelta,
+    rxDelta,
+    state: {
+      ...prev,
+      periodKey: period.key,
+      periodStart: period.start,
+      periodEnd: period.end,
+      txBytesPeriod: saturate((periodRolled ? 0 : prev.txBytesPeriod) + txDelta),
+      rxBytesPeriod: saturate((periodRolled ? 0 : prev.rxBytesPeriod) + rxDelta),
+      lastTxCounter: Number.isFinite(sample.txBytes) ? sample.txBytes : prev.lastTxCounter,
+      lastRxCounter: Number.isFinite(sample.rxBytes) ? sample.rxBytes : prev.lastRxCounter,
+      lastSampleAt: now,
+      throttledMbps: periodRolled ? null : prev.throttledMbps,
+      updatedAt: now,
+    },
+  };
+}
+
+export function freshEgressState(input: {
+  name: string; mbps: number; quotaGb: number; cycleAnchorDay: number; now: number;
+}): EgressState {
+  const period = egressPeriodFor(input.now, input.cycleAnchorDay);
+  return {
+    name: input.name,
+    mbps: validateEgressMbps(input.mbps),
+    quotaGb: Math.min(100_000, Math.max(1, Math.floor(input.quotaGb) || 50)),
+    cycleAnchorDay: Math.min(28, Math.max(1, Math.floor(input.cycleAnchorDay) || 1)),
+    periodKey: period.key,
+    periodStart: period.start,
+    periodEnd: period.end,
+    txBytesPeriod: 0,
+    rxBytesPeriod: 0,
+    lastTxCounter: null,
+    lastRxCounter: null,
+    lastSampleAt: null,
+    throttledMbps: null,
+    shaping: { applied: false, method: null, rateMbps: null, reason: 'not-applied', veth: null, ifb: null, updatedAt: input.now },
+    updatedAt: input.now,
+  };
+}
+
+const egressStatePath = (name: string) => path.join(config.dataDir, '.egress', `${name}.json`);
+
+export function readEgressStateFile(file: string): EgressState | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<EgressState>;
+    if (!parsed || typeof parsed.name !== 'string' || !NAME_RE.test(parsed.name)
+      || typeof parsed.txBytesPeriod !== 'number' || typeof parsed.periodKey !== 'string') return null;
+    return parsed as EgressState;
+  } catch {
+    return null;
+  }
+}
+
+export function writeEgressStateFile(file: string, state: EgressState): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+  try {
+    const fd = fs.openSync(tmp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(state, null, 2));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+function readEgressState(name: string): EgressState | null {
+  return readEgressStateFile(egressStatePath(name));
+}
+
+function writeEgressState(state: EgressState): void {
+  try {
+    writeEgressStateFile(egressStatePath(state.name), state);
+  } catch (error) {
+    console.warn(`mica-agent egress: cannot persist state for ${state.name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Egress policy for a managed server: meta snapshot first, container
+ *  labels as fallback (containers created before meta carried egress). */
+function egressPolicyOf(server: ManagedServer): { mbps: number; quotaGb: number; cycleAnchorDay: number } | null {
+  if (server.meta?.egress) return server.meta.egress;
+  const labels = record(record(server.inspect.Config).Labels);
+  if (labels['mica.line'] !== 'code') return null;
+  const mbps = Number(labels['mica.egress-mbps']);
+  const quotaGb = Number(labels['mica.egress-quota-gb']);
+  return {
+    mbps: Number.isInteger(mbps) && mbps >= 1 && mbps <= 1000 ? mbps : 5,
+    quotaGb: Number.isInteger(quotaGb) && quotaGb >= 1 ? quotaGb : 50,
+    cycleAnchorDay: 1,
+  };
+}
+
+function loadOrCreateEgressState(server: ManagedServer, now = Date.now()): EgressState | null {
+  const policy = egressPolicyOf(server);
+  if (!policy) return null;
+  const existing = readEgressState(server.name);
+  if (!existing) {
+    const fresh = freshEgressState({ name: server.name, ...policy, now });
+    writeEgressState(fresh);
+    return fresh;
+  }
+  // Policy may change on tier upgrade/recreate: adopt the new caps while
+  // keeping accumulated bytes (an upgrade must not reset the quota meter,
+  // a downgrade must not grant a fresh period either).
+  if (existing.mbps !== policy.mbps || existing.quotaGb !== policy.quotaGb
+    || existing.cycleAnchorDay !== policy.cycleAnchorDay) {
+    const updated = { ...existing, ...policy, updatedAt: now };
+    writeEgressState(updated);
+    return updated;
+  }
+  return existing;
+}
+
+async function runCommands(
+  exec: EgressExec,
+  commands: string[][],
+  tolerate: (argv: string[], stderr: string) => boolean = () => false,
+): Promise<{ ok: boolean; failedAt?: string[]; stderr?: string }> {
+  for (const argv of commands) {
+    let result: { code: number; stdout: string; stderr: string };
+    try {
+      result = await exec(argv);
+    } catch (error) {
+      return { ok: false, failedAt: argv, stderr: error instanceof Error ? error.message : String(error) };
+    }
+    if (result.code !== 0 && !tolerate(argv, result.stderr)) {
+      return { ok: false, failedAt: argv, stderr: result.stderr.slice(0, 200) };
+    }
+  }
+  return { ok: true };
+}
+
+const tolerateExists = (_argv: string[], stderr: string) =>
+  /file exists|already exists/i.test(stderr);
+const tolerateMissing = (_argv: string[], stderr: string) =>
+  /no such|not found|does not exist|cannot find/i.test(stderr);
+
+/** Apply shaping for one container at `mbps`. Never throws: returns the
+ *  recorded status (applied or reason) for state/panel. Mocked-exec
+ *  unit tests cover command order, fallback and failure recording. */
+export async function applyEgressShaping(input: {
+  name: string;
+  mbps: number;
+  pid: number | null;
+  ip: string | null;
+  capability: EgressCapability;
+  exec?: EgressExec;
+  now?: number;
+}): Promise<EgressShapingStatus> {
+  const now = input.now ?? Date.now();
+  const base: EgressShapingStatus = {
+    applied: false, method: null, rateMbps: null,
+    reason: input.capability.reason, veth: null, ifb: ifbNameFor(input.name), updatedAt: now,
+  };
+  if (!input.capability.available) return base;
+  const exec = input.exec ?? defaultEgressExec;
+  const mbps = validateEgressMbps(input.mbps);
+
+  if (input.capability.tc) {
+    if (!input.pid || !Number.isInteger(input.pid) || input.pid <= 0) {
+      return { ...base, reason: 'no-container-pid' };
+    }
+    const eth0 = await exec(['nsenter', '-t', String(input.pid), '-n', 'ip', '-o', 'link', 'show', 'dev', 'eth0'])
+      .catch(() => ({ code: 1, stdout: '', stderr: 'nsenter failed' }));
+    const ifLink = eth0.code === 0 ? parseEth0IfLink(eth0.stdout) : null;
+    if (ifLink === null) return { ...base, reason: 'veth-not-found' };
+    const links = await exec(['ip', '-o', 'link', 'show'])
+      .catch(() => ({ code: 1, stdout: '', stderr: 'ip link failed' }));
+    const veth = links.code === 0 ? parseHostIfaceByIndex(links.stdout, ifLink) : null;
+    if (!veth) return { ...base, reason: 'veth-not-found' };
+    const result = await runCommands(
+      exec,
+      buildTcApplyCommands({ veth, ifb: base.ifb!, mbps }),
+      tolerateExists,
+    );
+    if (result.ok) {
+      return { applied: true, method: 'tc-htb', rateMbps: mbps, reason: '', veth, ifb: base.ifb, updatedAt: now };
+    }
+    // tc failed (e.g. IFB module missing): fall through to nft if present,
+    // keeping the tc failure as the reason if nft cannot run either.
+    base.reason = `tc-failed:${(result.stderr ?? '').trim().slice(0, 120) || 'unknown'}`;
+    base.veth = veth;
+    if (!input.capability.nft) return base;
+  }
+
+  if (input.capability.nft) {
+    if (!input.ip || !IPV4_RE.test(input.ip)) return { ...base, reason: base.reason === 'ok' || base.reason === 'nft-only' ? 'no-container-ip' : base.reason };
+    const commands = buildNftApplyCommands({ name: input.name, ip: input.ip, mbps });
+    const jump = commands[commands.length - 1];
+    const setup = await runCommands(exec, commands.slice(0, -1), tolerateExists);
+    if (!setup.ok) return { ...base, reason: `nft-failed:${(setup.stderr ?? '').trim().slice(0, 120) || 'unknown'}` };
+    const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', 'forward'])
+      .catch(() => ({ code: 1, stdout: '', stderr: '' }));
+    if (listing.code !== 0 || parseNftJumpHandle(listing.stdout, input.name) === null) {
+      const added = await runCommands(exec, [jump], tolerateExists);
+      if (!added.ok) return { ...base, reason: `nft-failed:${(added.stderr ?? '').trim().slice(0, 120) || 'unknown'}` };
+    }
+    return { applied: true, method: 'nft-limit', rateMbps: mbps, reason: '', veth: base.veth, ifb: base.ifb, updatedAt: now };
+  }
+
+  return base;
+}
+
+/** Remove shaping (stop/delete). Best-effort and tolerant: the veth is
+ *  usually already gone with the container, the IFB/chain are ours. */
+export async function removeEgressShaping(input: {
+  name: string;
+  veth?: string | null;
+  capability: EgressCapability;
+  exec?: EgressExec;
+  now?: number;
+}): Promise<EgressShapingStatus> {
+  const now = input.now ?? Date.now();
+  const status: EgressShapingStatus = {
+    applied: false, method: null, rateMbps: null,
+    reason: input.capability.available ? 'removed' : input.capability.reason,
+    veth: null, ifb: ifbNameFor(input.name), updatedAt: now,
+  };
+  if (!input.capability.available) return status;
+  const exec = input.exec ?? defaultEgressExec;
+  if (input.capability.tc) {
+    await runCommands(exec, buildTcRemoveCommands({ veth: input.veth ?? null, ifb: status.ifb! }), tolerateMissing);
+  }
+  if (input.capability.nft) {
+    const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', 'forward'])
+      .catch(() => ({ code: 1, stdout: '', stderr: '' }));
+    const handle = listing.code === 0 ? parseNftJumpHandle(listing.stdout, input.name) : null;
+    await runCommands(exec, buildNftRemoveCommands({ name: input.name, jumpHandle: handle }), tolerateMissing);
+  }
+  return status;
+}
+
+function containerPidIp(inspect: Record<string, any>): { pid: number | null; ip: string | null } {
+  const pid = Number(record(inspect.State).Pid ?? 0);
+  const networks = record(record(inspect.NetworkSettings).Networks);
+  let ip: string | null = null;
+  for (const value of Object.values(networks)) {
+    const candidate = str(record(value).IPAddress);
+    if (IPV4_RE.test(candidate)) { ip = candidate; break; }
+  }
+  return { pid: Number.isInteger(pid) && pid > 0 ? pid : null, ip };
+}
+
+/** Sample Docker counters into the persisted state (running containers
+ *  only; a stopped container's counters are gone, the last sample stands). */
+async function sampleEgress(server: ManagedServer, now = Date.now()): Promise<EgressState | null> {
+  let state = loadOrCreateEgressState(server, now);
+  if (!state) return null;
+  if (record(server.inspect.State).Running !== true) {
+    // Still roll the period over so a stopped service's meter resets and
+    // a stale throttle does not survive into the new cycle.
+    const period = egressPeriodFor(now, state.cycleAnchorDay);
+    if (period.key !== state.periodKey) {
+      state = {
+        ...state, periodKey: period.key, periodStart: period.start, periodEnd: period.end,
+        txBytesPeriod: 0, rxBytesPeriod: 0, throttledMbps: null, updatedAt: now,
+      };
+      writeEgressState(state);
+    }
+    return state;
+  }
+  try {
+    const raw = await dockerJson<Record<string, any>>(
+      `/containers/${encodeURIComponent(server.id)}/stats?stream=false`, undefined, 10_000,
+    );
+    const stats = computeStats(raw);
+    const { state: next, periodRolled } = accumulateEgress(state, {
+      txBytes: Number(stats.networkTxBytes ?? 0),
+      rxBytes: Number(stats.networkRxBytes ?? 0),
+    }, now);
+    state = next;
+    writeEgressState(state);
+    if (periodRolled && state.shaping.applied && state.shaping.rateMbps !== state.mbps) {
+      // New cycle: restore the full tier rate automatically.
+      await applyEgressForServer(server, state);
+    }
+  } catch {
+    // Stats hiccup: keep the last persisted totals, next sweep retries.
+  }
+  return readEgressState(server.name) ?? state;
+}
+
+/** Apply shaping at the state's effective rate (throttle or tier). */
+async function applyEgressForServer(server: ManagedServer, known?: EgressState): Promise<EgressState | null> {
+  const state = known ?? loadOrCreateEgressState(server);
+  if (!state) return null;
+  const capability = await egressCapability();
+  const { pid, ip } = containerPidIp(server.inspect);
+  const shaping = await applyEgressShaping({
+    name: server.name,
+    mbps: state.throttledMbps ?? state.mbps,
+    pid, ip, capability,
+  });
+  const next = { ...state, shaping, updatedAt: Date.now() };
+  writeEgressState(next);
+  return next;
+}
+
+async function removeEgressForServer(server: ManagedServer): Promise<void> {
+  const state = readEgressState(server.name);
+  if (!state) return;
+  const capability = await egressCapability();
+  const shaping = await removeEgressShaping({
+    name: server.name, veth: state.shaping.veth, capability,
+  });
+  writeEgressState({ ...state, shaping, updatedAt: Date.now() });
+}
+
+function egressReport(state: EgressState) {
+  const quotaBytes = state.quotaGb * 1024 ** 3;
+  const percent = quotaBytes > 0 ? Math.round((state.txBytesPeriod / quotaBytes) * 1000) / 10 : 0;
+  return {
+    name: state.name,
+    mbps: state.mbps,
+    quotaGb: state.quotaGb,
+    cycleAnchorDay: state.cycleAnchorDay,
+    periodKey: state.periodKey,
+    periodStart: state.periodStart,
+    periodEnd: state.periodEnd,
+    txBytesPeriod: state.txBytesPeriod,
+    rxBytesPeriod: state.rxBytesPeriod,
+    quotaBytes,
+    percent,
+    verdict: percent >= 100 ? 'exceeded' : percent >= 80 ? 'warn' : 'ok',
+    throttledMbps: state.throttledMbps,
+    shaping: state.shaping,
+    lastSampleAt: state.lastSampleAt,
+    updatedAt: state.updatedAt,
+  };
+}
+
+async function getEgress(server: ManagedServer): Promise<Response> {
+  const state = await sampleEgress(server);
+  if (!state) throw new AgentError(404, 'egress accounting is only for code/tool servers');
+  return json(egressReport(state));
+}
+
+/** Panel policy push: throttle to `mbps` (quota exceeded) or restore the
+ *  tier rate. Records the desired rate even when shaping is unavailable
+ *  and reports applied=false so the panel can fall back to stopping. */
+async function setEgressThrottle(server: ManagedServer, raw: unknown): Promise<Response> {
+  const input = record(raw);
+  let state = await sampleEgress(server);
+  if (!state) throw new AgentError(404, 'egress accounting is only for code/tool servers');
+  if (input.action === 'restore') {
+    state = { ...state, throttledMbps: null, updatedAt: Date.now() };
+  } else {
+    const mbps = validateEgressMbps(input.mbps, state.mbps);
+    state = { ...state, throttledMbps: mbps, updatedAt: Date.now() };
+  }
+  writeEgressState(state);
+  const running = record(server.inspect.State).Running === true;
+  const applied = running ? await applyEgressForServer(server, state) : state;
+  return json(egressReport(applied ?? state));
+}
+
+/** Boot reconcile + periodic sweep: re-apply shaping for running code
+ *  containers (host qdiscs do not survive node reboot / agent restart
+ *  is fine but container restart creates a fresh veth) and accumulate
+ *  counters so a panel outage does not lose byte accounting. */
+async function egressSweep(reconcile: boolean): Promise<void> {
+  const filters = encodeURIComponent(JSON.stringify({ label: ['mica.managed=true', 'mica.line=code'] }));
+  const containers = await dockerJson<Array<Record<string, any>>>(
+    `/containers/json?all=1&filters=${filters}`, undefined, 15_000,
+  ).catch(() => [] as Array<Record<string, any>>);
+  for (const entry of containers.slice(0, 500)) {
+    const id = str(entry.Id);
+    if (!id) continue;
+    try {
+      const server = await resolveManaged(id);
+      const state = await sampleEgress(server);
+      if (!state) continue;
+      const running = record(server.inspect.State).Running === true;
+      if (running && (reconcile || !state.shaping.applied)) {
+        await applyEgressForServer(server, state);
+      }
+    } catch (error) {
+      console.warn(`mica-agent egress sweep: ${id.slice(0, 12)}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
 
 /** Send one line to the server process stdin via the Docker attach
  *  endpoint (HTTP hijack). Customer input is data on stdin, never a shell
@@ -2474,7 +3234,13 @@ async function route(req: Request): Promise<Response> {
 
   if (pathname === '/v1/health' && req.method === 'GET') {
     const ping = await docker('/_ping').then((r) => r.ok).catch(() => false);
-    return json({ ok: ping, agent: AGENT_VERSION, diskQuotaEnforced: config.diskQuota, maxUploadBytes: MAX_UPLOAD_BYTES, ...(await hostStats()) });
+    const capability = await egressCapability().catch(() => null);
+    return json({
+      ok: ping, agent: AGENT_VERSION, diskQuotaEnforced: config.diskQuota,
+      egressShaping: config.egressShaping,
+      egressCapability: capability ? { available: capability.available, reason: capability.reason, tc: capability.tc, nft: capability.nft } : null,
+      maxUploadBytes: MAX_UPLOAD_BYTES, ...(await hostStats()),
+    });
   }
 
   if (pathname === '/v1/servers' && req.method === 'POST') {
@@ -2517,6 +3283,14 @@ async function route(req: Request): Promise<Response> {
     }
     if (rest === '/stats' && req.method === 'GET') {
       return serverStats(await resolveManaged(id));
+    }
+    if (rest === '/egress' && req.method === 'GET') {
+      return getEgress(await resolveManaged(id));
+    }
+    if (rest === '/egress' && req.method === 'POST') {
+      const known = await resolveManaged(id);
+      const body = await readJsonBody(req);
+      return withServerLock(known.name, async () => setEgressThrottle(await resolveManaged(id), body));
     }
     if (rest === '/files' && req.method === 'GET') {
       return listFiles(await resolveManaged(id), url.searchParams.get('path') ?? '.');
@@ -2622,4 +3396,10 @@ if (import.meta.main) {
     },
   });
   console.log(`mica-agent listening on ${config.host}:${server.port}, data dir ${config.dataDir}`);
+  // Egress: reconcile shaping for already-running code containers, then
+  // sample counters every minute so accounting survives panel outages.
+  void egressSweep(true).catch((error) => console.warn('mica-agent egress boot reconcile failed:', error));
+  setInterval(() => {
+    void egressSweep(false).catch((error) => console.warn('mica-agent egress sweep failed:', error));
+  }, 60_000);
 }
