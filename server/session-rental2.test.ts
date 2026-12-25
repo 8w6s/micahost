@@ -304,7 +304,7 @@ test('guest VietQR: fixed amount, idempotent key, credit adds time like member p
 
   // Trang khách thấy khách đã trả trong danh sách ai đã trả.
   const guestView = rental.getGuestSessionView(token)!;
-  expect(guestView.payers.some((p) => p.is_guest && p.display_name === 'Minh' && p.paid)).toBe(true);
+  expect(guestView.payers.some((p) => p.is_guest && p.display_name === 'Minh Anh' && p.paid)).toBe(true); // họ + tên gọi, không cắt còn một từ
   expect(guestView.paid_total).toBe(15_000);
 });
 
