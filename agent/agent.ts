@@ -1421,7 +1421,9 @@ export function buildNftRemoveCommands(input: { name: string; jumpHandle?: numbe
 export function parseNftJumpRules(
   listing: string, name: string, legacy = false,
 ): Array<{ handle: number; address: string | null }> {
-  const tag = `mica-egress:${legacy ? egressNameHashLegacy(name) : egressNameHash(name)}`;
+  // Closing quote matters: the legacy 8-char tag is a prefix of the
+  // current 11-char tag and must not match current rules.
+  const tag = `mica-egress:${legacy ? egressNameHashLegacy(name) : egressNameHash(name)}"`;
   const rules: Array<{ handle: number; address: string | null }> = [];
   for (const line of listing.split('\n')) {
     if (!line.includes(tag)) continue;
