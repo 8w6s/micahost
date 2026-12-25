@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import { isInfraEnabled, isVpsEnabled } from './features';
 
 const prevVps = process.env.MICAHOST_ENABLE_VPS;

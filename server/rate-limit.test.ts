@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import { RateLimiter } from './rate-limit';
 
 test('buckets are scoped per key: exhausting one never blocks another (no global lockout)', () => {

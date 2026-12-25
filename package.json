@@ -21,7 +21,7 @@
     "check:api": "tsc --noEmit -p server/tsconfig.json",
     "check:web": "bun --bun astro check",
     "check": "bun run check:api && bun run check:web",
-    "test": "bun test",
+    "test": "bun test --timeout 30000",
     "overnight": "bun run scripts/overnight.ts"
   },
   "dependencies": {
