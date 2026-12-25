@@ -76,28 +76,32 @@ const rows: Row[] = [];
 let failures = 0;
 
 if (mode === 'check') {
-  const unique = [...new Map(refs.map((r) => [r.image, r])).values()];
-  for (const ref of unique) {
-    const parsed = parseImageReference(ref.image);
-    if (!hasDigestPin(ref.image)) {
+  const byImage = new Map<string, EggImageRef[]>();
+  for (const ref of refs) {
+    const uses = byImage.get(ref.image) ?? [];
+    uses.push(ref);
+    byImage.set(ref.image, uses);
+  }
+  for (const [image, uses] of byImage) {
+    const parsed = parseImageReference(image);
+    let status: string;
+    if (!hasDigestPin(image)) {
       failures++;
-      rows.push({
-        egg: ref.eggId, field: ref.field, image: ref.image,
-        tag: parsed?.tag ?? '—', digest: null, resolvedAt: null,
-        status: 'UNPINNED (chưa pin digest)',
-      });
-      continue;
-    }
-    const checked = await client.checkDigest(ref.image);
-    if (checked.exists !== true) failures++;
-    rows.push({
-      egg: ref.eggId, field: ref.field, image: ref.image,
-      tag: parsed?.tag ?? '—', digest: parsed?.digest ?? null,
-      resolvedAt: null,
-      status: checked.exists === true ? 'OK'
+      status = 'UNPINNED (chưa pin digest)';
+    } else {
+      const checked = await client.checkDigest(image);
+      if (checked.exists !== true) failures++;
+      status = checked.exists === true ? 'OK'
         : checked.exists === false ? `MISSING (${checked.detail})`
-        : `UNKNOWN (${checked.failure}: ${checked.detail})`,
-    });
+        : `UNKNOWN (${checked.failure}: ${checked.detail})`;
+    }
+    for (const use of uses) {
+      rows.push({
+        egg: use.eggId, field: use.field, image,
+        tag: parsed?.tag ?? '—', digest: parsed?.digest ?? null,
+        resolvedAt: null, status,
+      });
+    }
   }
 } else {
   // Dedupe theo repo:tag — 13 image duy nhất phục vụ 29 egg.
