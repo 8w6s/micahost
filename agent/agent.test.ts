@@ -247,6 +247,9 @@ describe('fd-anchored file operations (symlink race)', () => {
     const spec = buildContainerSpec(n, { serverDir: '/data/web-1', networkName: null, diskQuota: false }) as any;
     expect(spec.Entrypoint).toBeUndefined();
     expect(spec.Cmd).toBeUndefined();
+  });
+});
+
 describe('code/tool container limits', () => {
   const limits = {
     user: '10001:10001', readonlyRootfs: true, tmpfsMb: 64, pidsLimit: 64,
