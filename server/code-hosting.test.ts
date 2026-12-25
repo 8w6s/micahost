@@ -231,11 +231,17 @@ describe('egress, mining, crash-loop policy', () => {
 });
 
 describe('billing hooks', () => {
-  test('monthly + auto-sleep block pricing derives from tier price', () => {
+  test('monthly + pay-by-run pricing explicit per tier (19/39/69k, 50/100/200 per hour)', () => {
     const billing = codeBillingOptions(codeTier('standard'));
     expect(billing.monthlyPriceVnd).toBe(39_000);
     expect(billing.hourlyPriceVnd).toBe(100);
     expect(billing.sleepBlockPriceVnd).toBe(25);
+    expect(codeBillingOptions(codeTier('mini'))).toMatchObject({
+      monthlyPriceVnd: 19_000, hourlyPriceVnd: 50,
+    });
+    expect(codeBillingOptions(codeTier('pro'))).toMatchObject({
+      monthlyPriceVnd: 69_000, hourlyPriceVnd: 200,
+    });
   });
 
   test('bot idle = no recent event and negligible net delta', () => {

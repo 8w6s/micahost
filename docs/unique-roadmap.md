@@ -38,11 +38,12 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
   tiền đã gom; mỗi bạn trả thêm cộng thêm giờ, không chờ gom đủ mới chơi.
 - Chủ chưa trả mà hết hạn chờ 2h (hoặc huỷ trước khi bật): hoàn ví người đã trả.
   Hết buổi: tạm ngưng service, giữ world; host gia hạn thêm giờ bằng ví.
-- Giá buổi prototype: giá tháng / 240 giờ, làm tròn lên 1.000 ₫, tối thiểu
-  20.000 ₫ (chia mặc định 4 người = 5.000 ₫/người). Phần chia bạn bè =
-  floor(tổng/số người), host trả phần dư.
+- Giá buổi theo RAM (nghiên cứu giá 2026-12-26, `docs/pricing.md`): buổi
+  3h ≤4GB 20.000 ₫ sàn / 6–8GB 25.000 / 12GB 35.000 / 16GB 45.000, buổi
+  5h = 1,5×; gia hạn +1h 5–13k theo RAM (không chạm sàn buổi). Phần chia
+  bạn bè = floor(tổng/số người), host trả phần dư.
 - Round 2 (nhánh loop/session2): gói buổi 5/10/20 buổi mua bằng ví giảm
-  10/20/30% (hạn 90/180/365 ngày, đổi 1 credit bật ngay buổi host bao trọn,
+  5/10/15% (hạn 90/180/365 ngày, đổi 1 credit bật ngay buổi host bao trọn,
   bạn vào miễn phí theo ghế, phần chưa dùng hoàn ví trước hạn); link khách
   mời ký HMAC + thu hồi được, bạn không cần tài khoản quét VietQR đúng phần
   chia cố định phía server (tối thiểu 2.000 ₫, hơn thành thêm giờ); cảnh báo

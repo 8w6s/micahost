@@ -1501,6 +1501,9 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <button class="ws-primary" type="submit" disabled={!checkoutAvailable}><Icon name="wallet-plus" /> {c.wallet.createTopupBtn} <Icon name="arrow-right" /></button>
       </div>
     </form>
+    <p class="client-alert" role="note">{lang === 'en'
+      ? 'VietQR top-ups from 100,000 ₫ earn +2% bonus balance. Topping up 50,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups (when enabled) credit 82% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits 16,400 ₫.'
+      : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 50.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào (khi mở) ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 19.000 ₫ nên nạp VietQR 20.000 ₫ hoặc thẻ 50.000 ₫.'}</p>
   </section>
 
   <section class="ws-card" data-wallet-history>

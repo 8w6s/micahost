@@ -2,6 +2,12 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { database } from './accounts';
 import { emailCustomer } from './notifications';
 import {
+  getPricingConfig,
+  parseRamGb,
+  sessionExtendPriceVnd,
+  sessionPriceForRamVnd,
+} from './pricing';
+import {
   autoProvisionService,
   isCheckoutAvailable,
   snapshotInvoicePaymentDetails,
@@ -14,7 +20,9 @@ import {
  *
  * Mô hình:
  * - Host tạo "buổi chơi" từ một gói game đang bật: chọn số giờ (1–12) và số
- *   người chia (1–10, gồm host). Giá buổi cố định tính từ giá tháng của gói.
+ *   người chia (1–10, gồm host). Giá buổi cố định theo RAM của gói (server/pricing.ts, nghiên cứu 2026-12-26:
+ *   buổi 3h ≤4GB 20k sàn / 6–8GB 25k / 12GB 35k / 16GB 45k, 5h = 1,5×;
+ *   override theo sản phẩm trong provision_config thắng mặc định).
  * - Host nhận mã mời/link chia sẻ; bạn bè đăng nhập rồi tham gia bằng mã.
  * - Mỗi người trả phần của mình bằng ví, hoặc quét VietQR: QR nạp đúng số
  *   tiền phần chia vào ví qua hoá đơn topup (SePay/manual review như luồng
@@ -66,11 +74,10 @@ export const SESSION_WARN_BEFORE_MS = 15 * 60 * 1000;
 export const SESSION_WAKE_GRACE_MS = 24 * 60 * 60 * 1000;
 export const SESSION_MAX_ACTIVE_BUNDLES = 10;
 export const SESSION_MIN_PRICE_VND = 20_000;
-/* Giá buổi prototype: giá tháng chia cho 240 giờ chơi/tháng (8h/ngày),
-   làm tròn lên nghìn đồng, tối thiểu 20.000 ₫/buổi để phần chia mỗi người
-   (mặc định 4 người = 5.000 ₫) không nhỏ tới mức vô lý so với QR nạp tối
-   thiểu 10.000 ₫. Admin chỉnh sau khi có số liệu. */
-const SESSION_HOURS_PER_MONTH = 240;
+/* Sàn buổi 20.000 ₫ (tier ≤4GB, 3h): chia mặc định 4 người = 5.000 ₫/người,
+   không nhỏ tới mức vô lý so với phí QR. Giá theo RAM ở server/pricing.ts,
+   admin sửa trong Admin > Mã giảm giá & giá; override từng gói qua
+   provision_config.session3hPriceVnd / sessionExtendHourlyVnd. */
 
 export type RentalSessionStatus = 'collecting' | 'active' | 'ended' | 'expired' | 'cancelled';
 export type RentalMemberStatus = 'unpaid' | 'paid' | 'refunded' | 'left';
@@ -184,13 +191,52 @@ export interface RentalSessionView {
   has_guest_link: boolean;
 }
 
-export function sessionPriceVnd(monthlyPrice: number, hours: number): number {
-  if (!Number.isSafeInteger(monthlyPrice) || monthlyPrice <= 0) throw new Error('invalid monthly price');
+/**
+ * Giá buổi theo RAM gói (không còn suy từ giá tháng/240: công thức cũ cho
+ * buổi rẻ hơn chi phí node và phá giá session — pricing-2026-12-26 mục 4.3).
+ * `ram` là chuỗi spec ("4 GB") hoặc số GB; override3hVnd là giá buổi 3h
+ * admin đặt riêng cho sản phẩm.
+ */
+export function sessionPriceVnd(
+  ram: string | number,
+  hours: number,
+  override3hVnd?: number | null,
+): number {
   if (!Number.isSafeInteger(hours) || hours < SESSION_MIN_HOURS || hours > SESSION_MAX_HOURS) {
     throw new Error('invalid duration');
   }
-  const raw = (monthlyPrice * hours) / SESSION_HOURS_PER_MONTH;
-  return Math.max(SESSION_MIN_PRICE_VND, Math.ceil(raw / 1000) * 1000);
+  return sessionPriceForRamVnd(ram, hours, getPricingConfig(), override3hVnd);
+}
+
+/** Gia hạn +N giờ trong buổi: 5–13k/giờ theo RAM, không chạm sàn buổi. */
+export function sessionExtendVnd(
+  ram: string | number,
+  extraHours: number,
+  overrideHourlyVnd?: number | null,
+): number {
+  if (!Number.isSafeInteger(extraHours) || extraHours < SESSION_MIN_HOURS || extraHours > SESSION_MAX_HOURS) {
+    throw new Error('invalid duration');
+  }
+  return sessionExtendPriceVnd(ram, extraHours, getPricingConfig(), overrideHourlyVnd);
+}
+
+/** Override giá buổi admin đặt trên sản phẩm (provision_config JSON). */
+export function sessionPriceOverrides(provisionConfig: string | null | undefined): {
+  session3hPriceVnd: number | null;
+  sessionExtendHourlyVnd: number | null;
+} {
+  const out = { session3hPriceVnd: null as number | null, sessionExtendHourlyVnd: null as number | null };
+  if (!provisionConfig) return out;
+  try {
+    const raw = JSON.parse(provisionConfig) as Record<string, unknown>;
+    const pos = (v: unknown) => {
+      const n = Number(v);
+      return Number.isSafeInteger(n) && n > 0 && n <= 100_000_000 ? n : null;
+    };
+    out.session3hPriceVnd = pos(raw.session3hPriceVnd);
+    out.sessionExtendHourlyVnd = pos(raw.sessionExtendHourlyVnd);
+  } catch { /* config hỏng -> giá mặc định theo RAM */ }
+  return out;
 }
 
 /** Phần của bạn bè và của host; host hấp thụ dư làm tròn. */
@@ -204,11 +250,20 @@ export function splitShares(totalAmount: number, splitCount: number): { friendSh
 }
 
 /** Các gói buổi bán sẵn: mua càng nhiều buổi chiết khấu càng sâu, hạn càng dài. */
+/* Chiết khấu gói buổi -5/-10/-15% (giảm từ -10/-20/-30%: bundle-20 ở -30%
+   = 14k/buổi cần ~70% slot-đêm mới hòa vốn node — pricing mục 4.3).
+   discountBps ở đây là mặc định hiển thị; giá thật đọc config admin. */
 export const SESSION_BUNDLE_PACKS = [
-  { sessions: 5, discountBps: 1_000, validDays: 90 },
-  { sessions: 10, discountBps: 2_000, validDays: 180 },
-  { sessions: 20, discountBps: 3_000, validDays: 365 },
+  { sessions: 5, discountBps: 500, validDays: 90 },
+  { sessions: 10, discountBps: 1_000, validDays: 180 },
+  { sessions: 20, discountBps: 1_500, validDays: 365 },
 ] as const;
+
+export function sessionBundlePacks() {
+  const cfg = getPricingConfig();
+  const bps = [cfg.bundleDiscountBps.sessions5, cfg.bundleDiscountBps.sessions10, cfg.bundleDiscountBps.sessions20];
+  return SESSION_BUNDLE_PACKS.map((pack, i) => ({ ...pack, discountBps: bps[i] }));
+}
 
 export interface BundlePrice {
   sessions: number;
@@ -224,10 +279,15 @@ export interface BundlePrice {
  * Giá gói buổi cố định tại thời điểm mua. Giá/buổi làm tròn XUỐNG tới 100 ₫
  * nên tổng = giá/buổi × số buổi chia hết, hoàn phần chưa dùng không lẻ tiền.
  */
-export function bundlePriceVnd(monthlyPrice: number, hours: number, sessions: number): BundlePrice {
-  const pack = SESSION_BUNDLE_PACKS.find((p) => p.sessions === sessions);
+export function bundlePriceVnd(
+  ram: string | number,
+  hours: number,
+  sessions: number,
+  override3hVnd?: number | null,
+): BundlePrice {
+  const pack = sessionBundlePacks().find((p) => p.sessions === sessions);
   if (!pack) throw new Error('invalid bundle pack');
-  const listPerSession = sessionPriceVnd(monthlyPrice, hours);
+  const listPerSession = sessionPriceVnd(ram, hours, override3hVnd);
   const pricePerSession = Math.max(100, Math.floor((listPerSession * (10_000 - pack.discountBps)) / 10_000 / 100) * 100);
   const total = pricePerSession * sessions;
   return {
@@ -612,15 +672,19 @@ export interface SessionProductOption {
   disk: string;
   monthly_price: number;
   locations: string[];
+  /** Giá buổi 3h/5h + gia hạn/giờ theo RAM (đã gồm override admin). */
+  session_3h_vnd: number;
+  session_5h_vnd: number;
+  session_extend_hourly_vnd: number;
 }
 
 export function listSessionProducts(): SessionProductOption[] {
   ensureSessionRentalTables();
   const rows = database().query<{
     id: string; name: string; cpu: string; ram: string; disk: string;
-    monthly_price: number; locations: string;
+    monthly_price: number; locations: string; provision_config: string | null;
   }, []>(`
-    SELECT id, name, cpu, ram, disk, monthly_price, locations FROM catalog_products
+    SELECT id, name, cpu, ram, disk, monthly_price, locations, provision_config FROM catalog_products
     WHERE panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     ORDER BY monthly_price ASC, name ASC
   `).all();
@@ -630,7 +694,15 @@ export function listSessionProducts(): SessionProductOption[] {
       const parsed = JSON.parse(row.locations) as unknown;
       if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
     } catch { /* locations hỏng -> danh sách rỗng */ }
-    return { ...row, locations };
+    const overrides = sessionPriceOverrides(row.provision_config);
+    const { provision_config: _ignored, ...rest } = row;
+    return {
+      ...rest,
+      locations,
+      session_3h_vnd: sessionPriceVnd(row.ram, 3, overrides.session3hPriceVnd),
+      session_5h_vnd: sessionPriceVnd(row.ram, 5, overrides.session3hPriceVnd),
+      session_extend_hourly_vnd: sessionExtendVnd(row.ram, 1, overrides.sessionExtendHourlyVnd),
+    };
   });
 }
 
@@ -648,7 +720,7 @@ export function createRentalSession(input: {
   const now = input.now ?? Date.now();
   const title = (input.title ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
   if (/[<>]/.test(title)) throw new Error('invalid title');
-  sessionPriceVnd(240_000, input.durationHours); // validate duration range
+  sessionPriceVnd(4, input.durationHours); // validate duration range
   splitShares(1_000_000, input.splitCount); // validate split range
 
   const run = db.transaction(() => {
@@ -658,9 +730,9 @@ export function createRentalSession(input: {
     if (collecting >= SESSION_MAX_COLLECTING_PER_HOST) throw new Error('too many collecting sessions');
     const product = db.query<{
       id: string; name: string; cpu: string; ram: string; disk: string;
-      monthly_price: number | null; locations: string;
+      monthly_price: number | null; locations: string; provision_config: string | null;
     }, [string]>(`
-      SELECT id, name, cpu, ram, disk, monthly_price, locations FROM catalog_products
+      SELECT id, name, cpu, ram, disk, monthly_price, locations, provision_config FROM catalog_products
       WHERE id = ? AND panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     `).get(input.productId);
     if (!product || !product.monthly_price) throw new Error('product unavailable');
@@ -672,7 +744,23 @@ export function createRentalSession(input: {
     const location = input.location && locations.includes(input.location)
       ? input.location
       : locations[0] ?? '';
-    const totalAmount = sessionPriceVnd(product.monthly_price, input.durationHours);
+    const overrides = sessionPriceOverrides(product.provision_config);
+    let totalAmount = sessionPriceVnd(product.ram, input.durationHours, overrides.session3hPriceVnd);
+    /* Promo buổi đầu 9.000 ₫ (≤4GB, 3h, một lần/tài khoản): chỉ khi host
+       chưa từng trả tiền buổi nào (kể cả đổi gói buổi) — pricing mục 5. */
+    const cfg = getPricingConfig();
+    const ramGb = parseRamGb(product.ram);
+    if (cfg.promo.firstSessionEnabled && input.durationHours === 3
+      && ramGb !== null && ramGb <= 4 && totalAmount > cfg.promo.firstSessionVnd) {
+      const paidBefore = db.query<{ n: number }, [number, number]>(`
+        SELECT COUNT(*) AS n FROM rental_session_members m
+        JOIN rental_sessions s ON s.id = m.session_id
+        WHERE m.account_id = ? AND m.is_host = 1 AND m.status = 'paid'
+        UNION ALL SELECT COUNT(*) FROM session_bundles WHERE account_id = ?
+      `).all(input.hostAccountId, input.hostAccountId)
+        .reduce((sum, row) => sum + row.n, 0);
+      if (paidBefore === 0) totalAmount = cfg.promo.firstSessionVnd;
+    }
     const shares = splitShares(totalAmount, input.splitCount);
     const sessionId = randomUUID();
     let inviteCode = newInviteCode();
@@ -1070,6 +1158,13 @@ function restorePowerInBackground(serviceId: string | null) {
   void powerSyncImpl(serviceId, 'restore').catch(() => undefined);
 }
 
+function extendOverrideFor(db: ReturnType<typeof database>, productId: string): number | null {
+  const row = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(productId);
+  return sessionPriceOverrides(row?.provision_config).sessionExtendHourlyVnd;
+}
+
 /** Gia hạn buổi đang chạy (hoặc đánh thức buổi vừa hết) — host trả bằng ví. */
 export function extendRentalSession(
   sessionId: string,
@@ -1093,7 +1188,7 @@ export function extendRentalSession(
     if (session.status === 'ended' && now - session.ends_at > SESSION_WAKE_GRACE_MS) {
       throw new Error('session not active');
     }
-    const price = sessionPriceVnd(session.monthly_price, extraHours);
+    const price = sessionExtendVnd(session.ram, extraHours, extendOverrideFor(db, session.product_id));
     const balanceAfter = debitWallet(db, accountId, price);
     walletLedger(db, accountId, 'payment', -price, balanceAfter, session.id,
       `Gia hạn buổi chơi ${session.invite_code} thêm ${extraHours}h`, now);
@@ -1342,13 +1437,16 @@ export function buySessionBundle(input: {
     if (active >= SESSION_MAX_ACTIVE_BUNDLES) throw new Error('too many bundles');
     const product = db.query<{
       id: string; name: string; cpu: string; ram: string; disk: string;
-      monthly_price: number | null; locations: string;
+      monthly_price: number | null; locations: string; provision_config: string | null;
     }, [string]>(`
-      SELECT id, name, cpu, ram, disk, monthly_price, locations FROM catalog_products
+      SELECT id, name, cpu, ram, disk, monthly_price, locations, provision_config FROM catalog_products
       WHERE id = ? AND panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     `).get(input.productId);
     if (!product || !product.monthly_price) throw new Error('product unavailable');
-    const price = bundlePriceVnd(product.monthly_price, input.sessionHours, input.sessions);
+    const price = bundlePriceVnd(
+      product.ram, input.sessionHours, input.sessions,
+      sessionPriceOverrides(product.provision_config).session3hPriceVnd,
+    );
     let locations: string[] = [];
     try {
       const parsed = JSON.parse(product.locations) as unknown;
@@ -1813,7 +1911,7 @@ export function createExtendQrInvoice(
       throw new Error('session not active');
     }
     if (!['active', 'ended'].includes(session.status)) throw new Error('session not active');
-    const price = sessionPriceVnd(session.monthly_price, extraHours);
+    const price = sessionExtendVnd(session.ram, extraHours, extendOverrideFor(db, session.product_id));
     const existing = db.query<RentalSessionPayment, [string, number]>(
       `SELECT * FROM rental_session_payments
        WHERE session_id = ? AND kind = 'extend' AND extend_hours = ? AND status = 'pending'

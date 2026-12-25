@@ -14,6 +14,7 @@ import { deleteEnvEntry, readEnvEntries, upsertEnvEntry, type EnvEntry } from '.
 import { getMessages, resolveLang } from '../../lib/i18n';
 import { isInfraEnabled } from '../../lib/features';
 import { MockOvhClient, createOvhClient, createProvisioning, getProvisioning, retryProvisioning, runProvisioning, saveOvhPricingConfig, type OvhRegion } from '../../../server/ovh';
+import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -614,6 +615,8 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
           diskFeeMonthlyVnd: Number(form.get('prov_disk_fee') ?? 0) || undefined,
           hourlyPriceVnd: Number(form.get('prov_hourly_price') ?? 0) || undefined,
           meteringMinutes: form.get('prov_metering') === '1' ? 1 : form.has('prov_metering') ? 15 : undefined,
+          session3hPriceVnd: Number(form.get('prov_session_3h') ?? 0) || undefined,
+          sessionExtendHourlyVnd: Number(form.get('prov_session_extend') ?? 0) || undefined,
         }
       : undefined;
     const selectedLocations = form.getAll('location').map(String);
@@ -1337,6 +1340,36 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? '');
   try {
+    if (intent === 'save-pricing-config') {
+      const num = (name: string) => Number(form.get(name) ?? 0);
+      const current = getPricingConfig();
+      savePricingConfig({
+        ...current,
+        session3hVnd: { le4Gb: num('session_3h_le4'), gb6To8: num('session_3h_6_8'), gb12: num('session_3h_12'), gb16: num('session_3h_16') },
+        sessionExtendHourlyVnd: { le4Gb: num('extend_le4'), gb6To8: num('extend_6_8'), gb12: num('extend_12'), gb16: num('extend_16') },
+        bundleDiscountBps: { sessions5: num('bundle5_percent') * 100, sessions10: num('bundle10_percent') * 100, sessions20: num('bundle20_percent') * 100 },
+        payByPlayPerGbHourVnd: num('paybyplay_per_gb_hour'),
+        diskFeeBaseMonthlyVnd: num('disk_base'),
+        diskFeePerGbMonthlyVnd: num('disk_per_gb'),
+        diskWaiverAwakeHoursMonthly: num('disk_waiver_hours'),
+        monthlyQuotaPercentOfNode: num('monthly_quota_percent'),
+        topupBonusMinVnd: num('topup_bonus_min'),
+        topupBonusBps: num('topup_bonus_percent') * 100,
+        cardTopupCreditBps: num('card_credit_percent') * 100,
+        splitBillTopupPushVnd: num('split_topup_push'),
+        promo: {
+          ...current.promo,
+          firstSessionEnabled: form.get('promo_first_session_enabled') === '1',
+          firstSessionVnd: num('promo_first_session'),
+          firstMonthDiscountPercent: num('promo_first_month_percent'),
+          codeMiniFirstMonthVnd: num('promo_code_mini'),
+          codeMiniTrialDays: num('promo_code_trial_days'),
+          refundWindowHours: num('promo_refund_hours'),
+        },
+      });
+      recordAdminAudit(account.id, 'Lưu cấu hình giá (session/pay-by-play/promo)', 'setting', 'pricing_config_v1', '', account.email);
+      return Astro.redirect('/admin/coupons/?saved=1', 303);
+    }
     if (intent === 'save-coupon') {
       const expiresDaysRaw = Number(form.get('expires_days') ?? 0);
       const expiresAt = Number.isFinite(expiresDaysRaw) && expiresDaysRaw > 0

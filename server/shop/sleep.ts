@@ -11,6 +11,12 @@ import {
 } from '../docker';
 import { getInfraNode, isLegacyDemoProduct, isValidServiceId, type InfraNode } from '../shop';
 import { discordWakeWebhookUrl, sendDiscordWakeWebhook, wakeLinkPath, type DiscordWakeInfo } from './wake-link';
+import {
+  diskFeeMonthlyForRamVnd,
+  getPricingConfig,
+  parseRamGb,
+  payByPlayHourlyVnd,
+} from '../pricing';
 
 /**
  * Auto-sleep + pay-by-play-hours (unique-roadmap #2).
@@ -55,8 +61,9 @@ import { discordWakeWebhookUrl, sendDiscordWakeWebhook, wakeLinkPath, type Disco
  *     charges on top (double-billing warning in the panel, conversion offer).
  *   - 'pay_by_play': NO monthly fee and no renewal invoices. The owner pays
  *     play time while awake plus a disk-only fee for each day asleep
- *     (derived as 10% of the monthly reference price per month, min
- *     1.000 VND, unless the product/admin overrides it). Converting a
+ *     (1.000 + 1.000/GB per month, 4GB = 5.000, unless the product/admin
+ *     overrides it; waived for days charged while trailing-30-day awake
+ *     time is >= 30h). Converting a
  *     monthly service credits the unused remainder of the paid period to
  *     the wallet pro-rata by day and cancels unpaid renewal invoices, so
  *     the same time is never billed twice. Pay-by-play services do not
@@ -114,9 +121,10 @@ const defaultDeps: SleepDeps = {
 /* Pure helpers (unit-tested)                                          */
 /* ------------------------------------------------------------------ */
 
-export function deriveHourlyPriceVnd(monthlyPriceVnd: number): number {
-  if (!Number.isFinite(monthlyPriceVnd) || monthlyPriceVnd <= 0) return 100;
-  return Math.max(100, Math.ceil(monthlyPriceVnd / 720 / 100) * 100);
+/** Giá giờ thức mặc định theo RAM: 200 ₫/GB-giờ (4GB = 800 ₫/giờ).
+ *  RAM không đọc được -> coi như 4GB (tier session chuẩn). */
+export function deriveHourlyPriceVnd(ram: string | number): number {
+  return payByPlayHourlyVnd(parseRamGb(ram) ?? 4, getPricingConfig());
 }
 
 export function blockPriceVnd(hourlyPriceVnd: number): number {
@@ -149,11 +157,15 @@ export function finalBlocks(awakeSince: number, end: number, unitMinutes: number
   return Math.max(minSessionUnits(unit), Math.ceil((end - awakeSince) / (unit * 60_000)));
 }
 
-/** Disk-only fee while asleep, per month: 10% of the monthly reference
- *  price rounded up to the nearest 1.000 VND, minimum 1.000 VND. */
-export function deriveDiskFeeMonthlyVnd(monthlyPriceVnd: number): number {
-  if (!Number.isFinite(monthlyPriceVnd) || monthlyPriceVnd <= 0) return 1000;
-  return Math.max(1000, Math.ceil((monthlyPriceVnd * 0.1) / 1000) * 1000);
+/** Phí đĩa khi ngủ/tháng theo RAM: 1k nền + 1k/GB (4GB = 5.000 ₫).
+ *  RAM không đọc được -> coi như 4GB. */
+export function deriveDiskFeeMonthlyVnd(ram: string | number): number {
+  return diskFeeMonthlyForRamVnd(parseRamGb(ram) ?? 4, getPricingConfig());
+}
+
+/** Miễn phí đĩa khi đã thức đủ giờ trong 30 ngày lăn (mặc định 30h). */
+export function diskFeeWaived(awakeSeconds30d: number): boolean {
+  return awakeSeconds30d >= getPricingConfig().diskWaiverAwakeHoursMonthly * 3600;
 }
 
 export function diskDailyVnd(diskFeeMonthlyVnd: number): number {
@@ -317,6 +329,7 @@ interface ServiceCtx extends SleepRow {
   product_name: string;
   product_id: string;
   monthly_price: number;
+  ram: string;
   docker_container_id: string | null;
   infra_node_id: string | null;
   hostname: string | null;
@@ -392,7 +405,7 @@ export function ensureSleepSchema(db: ReturnType<typeof database>) {
 const CTX_SELECT = `
   SELECT ss.*, s.account_id, s.status, s.expires_at, s.panel_type, s.product_name,
     s.docker_container_id, s.infra_node_id, s.hostname, s.ip_address, s.nat_public_host,
-    o.id AS order_id, o.product_id, o.monthly_price, COALESCE(a.balance, 0) AS balance,
+    o.id AS order_id, o.product_id, o.monthly_price, o.ram, COALESCE(a.balance, 0) AS balance,
     cp.provision_config
   FROM service_sleep_settings ss
   JOIN services s ON s.id = ss.service_id
@@ -439,7 +452,7 @@ function billingType(ctx: ServiceCtx): SleepBillingType {
 function diskFeeMonthly(ctx: ServiceCtx): number {
   return ctx.disk_fee_monthly_vnd && ctx.disk_fee_monthly_vnd > 0
     ? ctx.disk_fee_monthly_vnd
-    : productBilling(ctx).diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.monthly_price);
+    : productBilling(ctx).diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram);
 }
 
 function meteringMinutes(ctx: ServiceCtx): number {
@@ -458,7 +471,7 @@ function ensureRow(db: ReturnType<typeof database>, serviceId: string, now: numb
 
 function hourlyPrice(ctx: ServiceCtx): number {
   if (ctx.hourly_price_vnd && ctx.hourly_price_vnd > 0) return ctx.hourly_price_vnd;
-  return productBilling(ctx).hourlyPriceVnd ?? deriveHourlyPriceVnd(ctx.monthly_price);
+  return productBilling(ctx).hourlyPriceVnd ?? deriveHourlyPriceVnd(ctx.ram);
 }
 
 /** Rolling-30-day spending cap. NULL setting = default cap at the monthly
@@ -616,7 +629,14 @@ function chargeDiskDays(
   const sleepSince = ctx.last_sleep_at;
   const due = Math.min(diskDaysDue(sleepSince, end, final), ctx.disk_charged_days + 62); // catch-up cap ~2 months
   if (due <= ctx.disk_charged_days) return none;
-  const daily = diskDailyVnd(diskFeeMonthly(ctx));
+  /* Miễn phí đĩa khi thức >= 30h trong 30 ngày lăn (pricing mục 4.4:
+     chơi thật thì không thấy phí giữ world). Đánh giá tại thời điểm tính
+     phí; ngày đã tính trước khi đạt mốc không hoàn lại. */
+  const awake30d = db.query<{ sec: number }, [string, number]>(
+    "SELECT COALESCE(SUM(awake_seconds), 0) AS sec FROM service_usage_ledger WHERE service_id = ? AND kind = 'play' AND created_at >= ?",
+  ).get(ctx.service_id, end - 30 * DAY_MS)?.sec ?? 0;
+  const waived = diskFeeWaived(awake30d);
+  const daily = waived ? 0 : diskDailyVnd(diskFeeMonthly(ctx));
   const run = db.transaction(() => {
     let balance = db.query<{ balance: number }, [number]>(
       'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
@@ -628,19 +648,21 @@ function chargeDiskDays(
     for (let i = ctx.disk_charged_days; i < due; i++) {
       const periodStart = sleepSince + i * DAY_MS;
       const periodEnd = Math.min(periodStart + DAY_MS, Math.max(end, periodStart + 1));
-      const affordable = balance >= daily;
+      const affordable = waived || balance >= daily;
       const inserted = db.query(`INSERT OR IGNORE INTO service_usage_ledger
         (id, service_id, account_id, period_start, period_end, awake_seconds, kind, amount_vnd, idempotency_key, wallet_tx_id, note, created_at)
         VALUES (?, ?, ?, ?, ?, 0, 'disk', ?, ?, ?, ?, ?)`)
         .run(randomUUID(), ctx.service_id, ctx.account_id, periodStart, periodEnd,
           affordable ? daily : 0, `disk:${ctx.service_id}:${sleepSince}:${i}`,
           affordable ? walletTxId : null,
-          affordable
-            ? `Phí đĩa khi ngủ ${ctx.product_name} (${fmtVnd(daily)}/ngày)`
-            : `Phí đĩa khi ngủ ${ctx.product_name} · miễn phí do ví không đủ số dư`,
+          waived
+            ? `Phí đĩa khi ngủ ${ctx.product_name} · miễn phí (thức ≥${getPricingConfig().diskWaiverAwakeHoursMonthly}h/30 ngày)`
+            : affordable
+              ? `Phí đĩa khi ngủ ${ctx.product_name} (${fmtVnd(daily)}/ngày)`
+              : `Phí đĩa khi ngủ ${ctx.product_name} · miễn phí do ví không đủ số dư`,
           now);
       if (inserted.changes === 1) {
-        if (affordable) { chargedDays++; amountVnd += daily; balance -= daily; }
+        if (affordable) { if (!waived) chargedDays++; amountVnd += daily; balance -= daily; }
         else forgivenDays++;
       }
     }
@@ -734,6 +756,9 @@ export interface SleepStatusView {
   conversionCreditVnd: number;
   diskFeeMonthlyVnd: number;
   diskDailyVnd: number;
+  /** Phí đĩa đang được miễn vì thức đủ giờ/30 ngày. */
+  diskFeeWaived: boolean;
+  diskWaiverAwakeHoursMonthly: number;
   disk30dCostVnd: number;
   sleepingSinceAt: number | null;
   meteringMinutes: number;
@@ -825,6 +850,8 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
       ? conversionCreditVnd(ctx.monthly_price, ctx.expires_at, now) : 0,
     diskFeeMonthlyVnd: diskFeeMonthly(ctx),
     diskDailyVnd: diskDailyVnd(diskFeeMonthly(ctx)),
+    diskFeeWaived: diskFeeWaived(usageRow?.sec30 ?? 0),
+    diskWaiverAwakeHoursMonthly: getPricingConfig().diskWaiverAwakeHoursMonthly,
     disk30dCostVnd: usageRow?.disk30 ?? 0,
     sleepingSinceAt: ctx.state === 'sleeping' ? ctx.last_sleep_at : null,
     meteringMinutes: unit,
@@ -855,7 +882,7 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
     // credit twice.
     const claimed = db.query(
       "UPDATE service_sleep_settings SET billing_type = 'pay_by_play', converted_at = ?, disk_fee_monthly_vnd = COALESCE(disk_fee_monthly_vnd, ?), metering_minutes = ?, updated_at = ? WHERE service_id = ? AND billing_type = 'monthly'",
-    ).run(now, product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.monthly_price),
+    ).run(now, product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram),
       product.meteringMinutes ?? meteringMinutes(ctx), now, ctx.service_id);
     if (claimed.changes !== 1) throw new Error('Dịch vụ đã ở gói trả theo giờ chơi rồi.');
     if (credit > 0) {
@@ -880,7 +907,7 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
   run.immediate();
   ctx.billing_type = 'pay_by_play';
   ctx.converted_at = now;
-  if (!ctx.disk_fee_monthly_vnd) ctx.disk_fee_monthly_vnd = product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.monthly_price);
+  if (!ctx.disk_fee_monthly_vnd) ctx.disk_fee_monthly_vnd = product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram);
   if (product.meteringMinutes) ctx.metering_minutes = product.meteringMinutes;
   recordSleepEvent(db, ctx,
     `Đã chuyển sang gói trả theo giờ chơi: hoàn ${fmtVnd(credit)} phí tháng còn lại vào ví, từ nay chỉ tính giờ chơi + phí đĩa khi ngủ (${fmtVnd(diskDailyVnd(diskFeeMonthly(ctx)))}/ngày)`,

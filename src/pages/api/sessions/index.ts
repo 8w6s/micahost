@@ -7,7 +7,7 @@ import {
   listSessionNotices,
   listSessionProducts,
   sessionPriceVnd,
-  SESSION_BUNDLE_PACKS,
+  sessionBundlePacks,
 } from '../../../../server/session-rental';
 import {
   serializeBundle,
@@ -25,16 +25,16 @@ export const GET: APIRoute = async ({ locals }) => {
     sessions: listMyRentalSessions(account.id).map(serializeSessionView),
     bundles: listMyBundles(account.id).map(serializeBundle),
     notices: listSessionNotices(account.id),
-    bundle_packs: SESSION_BUNDLE_PACKS,
+    bundle_packs: sessionBundlePacks(),
     products: listSessionProducts().map((product) => ({
       ...product,
       session_prices: Object.fromEntries(
-        [1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => [hours, sessionPriceVnd(product.monthly_price, hours)]),
+        [1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => [hours, sessionPriceVnd(product.ram, hours, product.session_3h_vnd)]),
       ),
       bundle_prices: Object.fromEntries(
         [1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => [
           hours,
-          SESSION_BUNDLE_PACKS.map((pack) => bundlePriceVnd(product.monthly_price, hours, pack.sessions)),
+          sessionBundlePacks().map((pack) => bundlePriceVnd(product.ram, hours, pack.sessions, product.session_3h_vnd)),
         ]),
       ),
     })),

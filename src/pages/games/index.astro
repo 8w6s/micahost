@@ -4,6 +4,7 @@ import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameCatalog } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
+import { getPricingConfig, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 
 export const prerender = false;
 
@@ -17,6 +18,9 @@ const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
 const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
 const genres = [...new Map(games.map((g) => [g.genre, g.genreLabel])).entries()];
 const openCount = games.filter((g) => priceFor(g.egg.id) > 0).length;
+const pricingCfg = getPricingConfig();
+const suggestedFor = (eggId: string, ramMb: number) =>
+  suggestedMonthlyPriceVnd(ramMb / 1024, pricingCfg, eggId);
 ---
 <GamesShell title="Game hot thuê server — Micahost" description="Thuê server Minecraft, Terraria, Palworld, Rust, ARK, Valheim, CS2, FiveM và nhiều game hot tại Việt Nam: cấu hình gợi ý theo nhóm bạn, tự ngủ trả theo giờ chơi, thuê theo buổi chia tiền.">
   <section class="games-hero"><div class="container">
@@ -26,8 +30,9 @@ const openCount = games.filter((g) => priceFor(g.egg.id) > 0).length;
     <div class="games-stats">
       <span><strong>{games.length}</strong> game tự host được</span>
       <span><strong>{games.filter((g) => g.tier === 'top').length}</strong> game hot nhất</span>
-      <span>{openCount > 0 ? <><strong>{openCount}</strong> game đang mở bán</> : 'Giá đang được duyệt trước khi mở bán'}</span>
-      <span>Thanh toán VietQR · chia tiền theo buổi</span>
+      <span>{openCount > 0 ? <><strong>{openCount}</strong> game đang mở bán</> : 'Giá dự kiến theo RAM, đang duyệt trước khi mở bán'}</span>
+      <span>Buổi 3h từ {fmtVnd(pricingCfg.session3hVnd.le4Gb)} · chia tiền VietQR</span>
+      <span>Trả theo giờ chơi {fmtVnd(pricingCfg.payByPlayPerGbHourVnd)}/GB-giờ · tự ngủ khi trống</span>
     </div>
   </div></section>
 
@@ -78,7 +83,9 @@ const openCount = games.filter((g) => priceFor(g.egg.id) > 0).length;
             <div class="game-card-foot">
               <span class="game-price">{price > 0
                 ? <>từ <strong>{fmtVnd(price)}</strong>/tháng</>
-                : <span class="soon">Sắp mở bán</span>}</span>
+                : suggestedFor(game.egg.id, small.ramMb)
+                  ? <>dự kiến từ <strong>{fmtVnd(suggestedFor(game.egg.id, small.ramMb) ?? 0)}</strong>/tháng · buổi 3h {fmtVnd(sessionPriceForRamVnd(small.ramMb / 1024, 3, pricingCfg))}</>
+                  : <span class="soon">Sắp mở bán</span>}</span>
               <a class="game-cta" href={`/games/${game.slug}/`} aria-label={`Xem cấu hình ${game.title}`}>Xem cấu hình <Icon name="arrow-right" /></a>
             </div>
           </article>

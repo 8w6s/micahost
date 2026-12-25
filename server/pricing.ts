@@ -1,0 +1,346 @@
+import { database } from './accounts';
+
+/**
+ * Định giá mặc định theo nghiên cứu thị trường VN + margin node OVH
+ * (micahost-review/pricing-2026-12-26.md, chốt 2026-12-26).
+ *
+ * Kinh tế cốt lõi: node Rise-Game-1 32GB ~2.067tr ₫/tháng, RAM bán được
+ * 28GB -> chi phí 73,8k/GB-tháng khi đầy 100%, trong khi thị trường VN bán
+ * gói tháng 7,5–28k/GB. Gói tháng 24/7 vì thế là dòng phụ giá premium +
+ * giới hạn quota; session (buổi + chia tiền) là dòng gánh node; pay-by-play
+ * giữ chân/lấp giờ thấp điểm; code là filler lấp RAM lúc game ngủ.
+ *
+ * Mọi số ở đây là MẶC ĐỊNH admin sửa được (shop_settings key
+ * `pricing_config_v1`, form ở Admin > Mã giảm giá & giá). Tiền: số nguyên
+ * VND. Override theo từng sản phẩm (provision_config) luôn thắng mặc định.
+ */
+
+export interface PricingConfig {
+  /** Giá buổi 3h theo RAM (sàn 20k cho tier nhỏ nhất). */
+  session3hVnd: { le4Gb: number; gb6To8: number; gb12: number; gb16: number };
+  /** Buổi 5h = hệ số này × buổi 3h (làm tròn lên nghìn). */
+  session5hFactor: number;
+  /** Gia hạn +1h trong buổi theo RAM — KHÔNG chạm sàn buổi 20k. */
+  sessionExtendHourlyVnd: { le4Gb: number; gb6To8: number; gb12: number; gb16: number };
+  /** Chiết khấu gói buổi (bps): 5/10/20 buổi. */
+  bundleDiscountBps: { sessions5: number; sessions10: number; sessions20: number };
+  /** Pay-by-play: ₫/GB-giờ thức (4GB = 800 ₫/giờ). */
+  payByPlayPerGbHourVnd: number;
+  /** Phí giữ đĩa/world khi ngủ: nền + theo GB (4GB = 5.000 ₫/tháng). */
+  diskFeeBaseMonthlyVnd: number;
+  diskFeePerGbMonthlyVnd: number;
+  /** Miễn phí đĩa nếu tháng (30 ngày lăn) thức >= số giờ này. */
+  diskWaiverAwakeHoursMonthly: number;
+  /** Thang giá tháng premium gợi ý theo RAM GB (draft, admin duyệt). */
+  monthlyLadderVnd: Record<string, number>;
+  /** Phụ phí disk CS2 (100GB+/server) cộng vào giá tháng. */
+  cs2DiskSurchargeMonthlyVnd: number;
+  /** RAM tối đa còn bán gói tháng trên node 32GB; trên mức này không xuất bản tháng. */
+  monthlyMaxRamGb: number;
+  /** Quota RAM gói tháng tối đa theo % RAM node (hết slot -> waitlist). */
+  monthlyQuotaPercentOfNode: number;
+  /** Nạp ví VietQR từ mức này được tặng thêm % số dư. */
+  topupBonusMinVnd: number;
+  topupBonusBps: number;
+  /** Thẻ cào (khi mở): ghi nhận % mệnh giá vào ví (chiết khấu cổng ~18%). */
+  cardTopupCreditBps: number;
+  /** Mốc nạp ví gợi ý trong UI chia tiền (một QR thay vì nhiều QR nhỏ). */
+  splitBillTopupPushVnd: number;
+  promo: {
+    firstSessionEnabled: boolean;
+    /** Buổi đầu (<=4GB, 3h) giá này, một lần/tài khoản. */
+    firstSessionVnd: number;
+    /** Mã tháng đầu gói game -% (coupon THANGDAU25, một lần/tài khoản). */
+    firstMonthDiscountPercent: number;
+    /** Code Mini tháng đầu (coupon CODEMINI9K -> còn giá này) / trial. */
+    codeMiniFirstMonthVnd: number;
+    codeMiniTrialDays: number;
+    /** Hoàn tiền đơn đầu trong số giờ này về ví. */
+    refundWindowHours: number;
+  };
+}
+
+export const DEFAULT_PRICING_CONFIG: PricingConfig = {
+  session3hVnd: { le4Gb: 20_000, gb6To8: 25_000, gb12: 35_000, gb16: 45_000 },
+  session5hFactor: 1.5,
+  sessionExtendHourlyVnd: { le4Gb: 5_000, gb6To8: 7_000, gb12: 10_000, gb16: 13_000 },
+  bundleDiscountBps: { sessions5: 500, sessions10: 1_000, sessions20: 1_500 },
+  payByPlayPerGbHourVnd: 200,
+  diskFeeBaseMonthlyVnd: 1_000,
+  diskFeePerGbMonthlyVnd: 1_000,
+  diskWaiverAwakeHoursMonthly: 30,
+  monthlyLadderVnd: {
+    '2': 79_000, '3': 115_000, '4': 149_000, '6': 219_000,
+    '8': 289_000, '10': 359_000, '12': 429_000, '16': 569_000,
+  },
+  cs2DiskSurchargeMonthlyVnd: 50_000,
+  monthlyMaxRamGb: 16,
+  monthlyQuotaPercentOfNode: 30,
+  topupBonusMinVnd: 100_000,
+  topupBonusBps: 200,
+  cardTopupCreditBps: 8_200,
+  splitBillTopupPushVnd: 50_000,
+  promo: {
+    firstSessionEnabled: true,
+    firstSessionVnd: 9_000,
+    firstMonthDiscountPercent: 25,
+    codeMiniFirstMonthVnd: 9_000,
+    codeMiniTrialDays: 7,
+    refundWindowHours: 72,
+  },
+};
+
+export const PRICING_CONFIG_KEY = 'pricing_config_v1';
+
+/** Mã coupon promo seed sẵn (admin bật/tắt trong trang mã giảm giá). */
+export const PROMO_COUPON_FIRST_MONTH = 'THANGDAU25';
+export const PROMO_COUPON_CODE_MINI = 'CODEMINI9K';
+export const PROMO_COUPON_CODES = [PROMO_COUPON_FIRST_MONTH, PROMO_COUPON_CODE_MINI] as const;
+
+const posInt = (value: unknown, fallback: number, max = 100_000_000) => {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 && n <= max ? n : fallback;
+};
+const nonNegInt = (value: unknown, fallback: number, max = 100_000_000) => {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 && n <= max ? n : fallback;
+};
+
+/** Gộp config admin lưu (JSON từng phần) lên mặc định, validate từng số. */
+export function mergePricingConfig(raw: unknown): PricingConfig {
+  const d = DEFAULT_PRICING_CONFIG;
+  if (!raw || typeof raw !== 'object') return structuredClone(d);
+  const src = raw as Record<string, any>;
+  const tier = (v: any, fb: PricingConfig['session3hVnd']) => ({
+    le4Gb: posInt(v?.le4Gb, fb.le4Gb),
+    gb6To8: posInt(v?.gb6To8, fb.gb6To8),
+    gb12: posInt(v?.gb12, fb.gb12),
+    gb16: posInt(v?.gb16, fb.gb16),
+  });
+  const ladder: Record<string, number> = { ...d.monthlyLadderVnd };
+  if (src.monthlyLadderVnd && typeof src.monthlyLadderVnd === 'object') {
+    for (const [gb, price] of Object.entries(src.monthlyLadderVnd)) {
+      if (/^\d{1,2}$/.test(gb)) ladder[gb] = posInt(price, ladder[gb] ?? 0) || ladder[gb];
+    }
+  }
+  const factor = Number(src.session5hFactor);
+  return {
+    session3hVnd: tier(src.session3hVnd, d.session3hVnd),
+    session5hFactor: Number.isFinite(factor) && factor >= 1 && factor <= 3 ? factor : d.session5hFactor,
+    sessionExtendHourlyVnd: tier(src.sessionExtendHourlyVnd, d.sessionExtendHourlyVnd),
+    bundleDiscountBps: {
+      sessions5: nonNegInt(src.bundleDiscountBps?.sessions5, d.bundleDiscountBps.sessions5, 9_000),
+      sessions10: nonNegInt(src.bundleDiscountBps?.sessions10, d.bundleDiscountBps.sessions10, 9_000),
+      sessions20: nonNegInt(src.bundleDiscountBps?.sessions20, d.bundleDiscountBps.sessions20, 9_000),
+    },
+    payByPlayPerGbHourVnd: posInt(src.payByPlayPerGbHourVnd, d.payByPlayPerGbHourVnd, 100_000),
+    diskFeeBaseMonthlyVnd: nonNegInt(src.diskFeeBaseMonthlyVnd, d.diskFeeBaseMonthlyVnd),
+    diskFeePerGbMonthlyVnd: nonNegInt(src.diskFeePerGbMonthlyVnd, d.diskFeePerGbMonthlyVnd),
+    diskWaiverAwakeHoursMonthly: nonNegInt(
+      src.diskWaiverAwakeHoursMonthly, d.diskWaiverAwakeHoursMonthly, 744),
+    monthlyLadderVnd: ladder,
+    cs2DiskSurchargeMonthlyVnd: nonNegInt(src.cs2DiskSurchargeMonthlyVnd, d.cs2DiskSurchargeMonthlyVnd),
+    monthlyMaxRamGb: posInt(src.monthlyMaxRamGb, d.monthlyMaxRamGb, 128),
+    monthlyQuotaPercentOfNode: posInt(src.monthlyQuotaPercentOfNode, d.monthlyQuotaPercentOfNode, 100),
+    topupBonusMinVnd: nonNegInt(src.topupBonusMinVnd, d.topupBonusMinVnd),
+    topupBonusBps: nonNegInt(src.topupBonusBps, d.topupBonusBps, 5_000),
+    cardTopupCreditBps: posInt(src.cardTopupCreditBps, d.cardTopupCreditBps, 10_000),
+    splitBillTopupPushVnd: nonNegInt(src.splitBillTopupPushVnd, d.splitBillTopupPushVnd),
+    promo: {
+      firstSessionEnabled: src.promo?.firstSessionEnabled !== false,
+      firstSessionVnd: posInt(src.promo?.firstSessionVnd, d.promo.firstSessionVnd),
+      firstMonthDiscountPercent: posInt(
+        src.promo?.firstMonthDiscountPercent, d.promo.firstMonthDiscountPercent, 90),
+      codeMiniFirstMonthVnd: posInt(src.promo?.codeMiniFirstMonthVnd, d.promo.codeMiniFirstMonthVnd),
+      codeMiniTrialDays: nonNegInt(src.promo?.codeMiniTrialDays, d.promo.codeMiniTrialDays, 90),
+      refundWindowHours: posInt(src.promo?.refundWindowHours, d.promo.refundWindowHours, 24 * 30),
+    },
+  };
+}
+
+export function getPricingConfig(): PricingConfig {
+  try {
+    const row = database().query<{ value: string }, [string]>(
+      'SELECT value FROM shop_settings WHERE key = ?',
+    ).get(PRICING_CONFIG_KEY);
+    return mergePricingConfig(row ? JSON.parse(row.value) : null);
+  } catch {
+    return structuredClone(DEFAULT_PRICING_CONFIG);
+  }
+}
+
+export function savePricingConfig(input: unknown): PricingConfig {
+  const cfg = mergePricingConfig(input);
+  database().query(
+    'INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+  ).run(PRICING_CONFIG_KEY, JSON.stringify(cfg), Date.now());
+  return cfg;
+}
+
+/**
+ * RAM của gói -> GB (số thực). Nhận chuỗi spec ("4 GB", "512 MB", "1GB")
+ * hoặc số GB. Không đọc được -> null (caller quyết định fallback).
+ */
+export function parseRamGb(ram: string | number | null | undefined): number | null {
+  if (typeof ram === 'number') return Number.isFinite(ram) && ram > 0 ? ram : null;
+  if (!ram) return null;
+  const match = /([\d]+(?:[.,]\d+)?)\s*(GB|MB|G|M)\b/i.exec(ram);
+  if (!match) return null;
+  const value = Number(match[1].replace(',', '.'));
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return /^m/i.test(match[2]) ? value / 1024 : value;
+}
+
+function tierPrice(tiers: PricingConfig['session3hVnd'], ramGb: number): number {
+  if (ramGb <= 4) return tiers.le4Gb;
+  if (ramGb <= 8) return tiers.gb6To8;
+  if (ramGb <= 12) return tiers.gb12;
+  if (ramGb <= 16) return tiers.gb16;
+  // Trên 16GB (vd preset 32GB): cộng thêm mỗi 4GB một bậc 12GB->16GB,
+  // chỉ bán theo buổi/pay-by-play có admission, không bán tháng.
+  const step = Math.max(1_000, tiers.gb16 - tiers.gb12);
+  return tiers.gb16 + Math.ceil((ramGb - 16) / 4) * step;
+}
+
+/** Giá buổi 3h theo RAM. Override admin theo sản phẩm thắng mặc định. */
+export function session3hPriceVnd(
+  ram: string | number,
+  cfg: PricingConfig = getPricingConfig(),
+  override3hVnd?: number | null,
+): number {
+  if (override3hVnd && Number.isSafeInteger(override3hVnd) && override3hVnd > 0) {
+    return override3hVnd;
+  }
+  const ramGb = parseRamGb(ram);
+  if (ramGb === null) throw new Error('invalid ram');
+  return tierPrice(cfg.session3hVnd, ramGb);
+}
+
+/**
+ * Giá buổi theo RAM + số giờ: block 3h là chuẩn, 5h = 1,5× (25k -> 38k,
+ * 35k -> 53k, 45k -> 68k sau làm tròn lên nghìn). Giờ khác tỉ lệ theo
+ * block 3h, tối thiểu một block (không bán buổi 1h rẻ hơn sàn).
+ */
+export function sessionPriceForRamVnd(
+  ram: string | number,
+  hours: number,
+  cfg: PricingConfig = getPricingConfig(),
+  override3hVnd?: number | null,
+): number {
+  if (!Number.isSafeInteger(hours) || hours < 1 || hours > 12) {
+    throw new Error('invalid duration');
+  }
+  const base = session3hPriceVnd(ram, cfg, override3hVnd);
+  if (hours <= 3) return base;
+  const factor = hours === 5 ? cfg.session5hFactor : hours / 3;
+  return Math.ceil((base * factor) / 1000) * 1000;
+}
+
+/** Gia hạn trong buổi: giá/giờ theo RAM (5–13k), không chạm sàn buổi. */
+export function sessionExtendPriceVnd(
+  ram: string | number,
+  extraHours: number,
+  cfg: PricingConfig = getPricingConfig(),
+  overrideHourlyVnd?: number | null,
+): number {
+  if (!Number.isSafeInteger(extraHours) || extraHours < 1 || extraHours > 12) {
+    throw new Error('invalid duration');
+  }
+  if (overrideHourlyVnd && Number.isSafeInteger(overrideHourlyVnd) && overrideHourlyVnd > 0) {
+    return overrideHourlyVnd * extraHours;
+  }
+  const ramGb = parseRamGb(ram);
+  if (ramGb === null) throw new Error('invalid ram');
+  return tierPrice(cfg.sessionExtendHourlyVnd, ramGb) * extraHours;
+}
+
+/** Pay-by-play: 200 ₫/GB-giờ (256MB=50, 512MB=100, 1GB=200, 4GB=800). */
+export function payByPlayHourlyVnd(
+  ram: string | number,
+  cfg: PricingConfig = getPricingConfig(),
+): number {
+  const ramGb = parseRamGb(ram);
+  if (ramGb === null) throw new Error('invalid ram');
+  return Math.max(1, Math.round(cfg.payByPlayPerGbHourVnd * ramGb));
+}
+
+/**
+ * Phí đĩa/world khi ngủ mỗi tháng: 1k nền + 1k/GB
+ * (2GB=3k, 4GB=5k, 6GB=7k, 8GB=9k, 12GB=13k, 16GB=17k).
+ * Miễn khi thức >= diskWaiverAwakeHoursMonthly giờ/30 ngày (sleep.ts).
+ */
+export function diskFeeMonthlyForRamVnd(
+  ram: string | number,
+  cfg: PricingConfig = getPricingConfig(),
+): number {
+  const ramGb = parseRamGb(ram);
+  if (ramGb === null) throw new Error('invalid ram');
+  return cfg.diskFeeBaseMonthlyVnd + Math.round(cfg.diskFeePerGbMonthlyVnd * ramGb);
+}
+
+/**
+ * Giá tháng premium gợi ý theo thang RAM; RAM giữa các bậc nội suy tuyến
+ * tính làm tròn lên nghìn. Trên monthlyMaxRamGb (16GB) trả null: preset
+ * 32GB không xuất bản gói tháng trên node 32GB. CS2 cộng phụ phí disk.
+ */
+export function suggestedMonthlyPriceVnd(
+  ram: string | number,
+  cfg: PricingConfig = getPricingConfig(),
+  eggId?: string | null,
+): number | null {
+  const ramGb = parseRamGb(ram);
+  if (ramGb === null || ramGb > cfg.monthlyMaxRamGb) return null;
+  const points = Object.entries(cfg.monthlyLadderVnd)
+    .map(([gb, price]) => [Number(gb), price] as const)
+    .sort((a, b) => a[0] - b[0]);
+  let price: number;
+  if (ramGb <= points[0][0]) {
+    price = points[0][1];
+  } else if (ramGb >= points[points.length - 1][0]) {
+    price = points[points.length - 1][1];
+  } else {
+    const hi = points.findIndex(([gb]) => gb >= ramGb);
+    const [gbLo, priceLo] = points[hi - 1];
+    const [gbHi, priceHi] = points[hi];
+    price = Math.ceil((priceLo + ((priceHi - priceLo) * (ramGb - gbLo)) / (gbHi - gbLo)) / 1000) * 1000;
+  }
+  if (eggId === 'cs2') price += cfg.cs2DiskSurchargeMonthlyVnd;
+  return price;
+}
+
+/** Cảnh báo admin khi gói tháng vượt khả năng node (32GB preset, quota). */
+export function monthlyPublishWarning(
+  ram: string | number,
+  cfg: PricingConfig = getPricingConfig(),
+  nodeRamGb = 32,
+): string | null {
+  const ramGb = parseRamGb(ram);
+  if (ramGb === null) return null;
+  if (ramGb > cfg.monthlyMaxRamGb) {
+    return `RAM ${ramGb}GB vượt trần gói tháng ${cfg.monthlyMaxRamGb}GB: không xuất bản gói tháng trên node ${nodeRamGb}GB (chiếm toàn bộ node) — chỉ bán theo buổi/pay-by-play có kiểm soát slot, hoặc báo giá riêng.`;
+  }
+  if (ramGb > nodeRamGb / 2) {
+    return `Gói ${ramGb}GB chiếm hơn nửa node ${nodeRamGb}GB: chỉ mở khi có node 64GB hoặc slot tháng còn trống thật (quota tháng ≤${cfg.monthlyQuotaPercentOfNode}% RAM node, hết slot thì waitlist + gợi ý buổi/pay-by-play).`;
+  }
+  return null;
+}
+
+/** Tặng thêm số dư khi nạp ví VietQR đạt mốc (mặc định +2% từ 100k). */
+export function topupBonusVnd(
+  amountVnd: number,
+  channel: string,
+  cfg: PricingConfig = getPricingConfig(),
+): number {
+  if (channel !== 'vietqr') return 0;
+  if (!Number.isSafeInteger(amountVnd) || amountVnd < cfg.topupBonusMinVnd) return 0;
+  return Math.floor((amountVnd * cfg.topupBonusBps) / 10_000);
+}
+
+/** Thẻ cào: số ghi nhận vào ví = 82% mệnh giá (hiển thị trước khi nạp). */
+export function cardTopupCreditVnd(
+  faceValueVnd: number,
+  cfg: PricingConfig = getPricingConfig(),
+): number {
+  if (!Number.isSafeInteger(faceValueVnd) || faceValueVnd <= 0) return 0;
+  return Math.floor((faceValueVnd * cfg.cardTopupCreditBps) / 10_000);
+}

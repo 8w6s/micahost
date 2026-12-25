@@ -115,7 +115,7 @@ export function createOrder(
     let discountAmount = 0;
     let charge = baseCharge + setupFee;
     if (normalizedCoupon) {
-      const evaluated = evaluateCoupon(normalizedCoupon, baseCharge, latest.panel_type);
+      const evaluated = evaluateCoupon(normalizedCoupon, baseCharge, latest.panel_type, { accountId, termMonths: months, productId: latest.id });
       if (!evaluated.valid) throw new Error('invalid coupon: ' + evaluated.error);
       const bumped = db.query('UPDATE coupons SET used_count = used_count + 1 WHERE code = ? AND enabled = 1 AND (max_uses = 0 OR used_count < max_uses)').run(evaluated.code);
       if (bumped.changes !== 1) throw new Error('invalid coupon');

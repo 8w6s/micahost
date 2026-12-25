@@ -79,6 +79,20 @@ test('catalog đủ top tier + second tier, slug duy nhất', () => {
   expect(gameBySlug('lien-quan')).toBeNull();
 });
 
+test('giá gợi ý draft: thang premium theo RAM, CS2 +50k disk, 32GB không bán tháng', () => {
+  const drafts = gameDraftProducts();
+  const byEggRam = (eggId: string, ram: string) =>
+    drafts.find((d) => d.provisionConfig.eggId === eggId && d.ram === ram);
+  expect(byEggRam('minecraft-paper', '3 GB')?.suggestedMonthlyPriceVnd).toBe(115_000);
+  expect(byEggRam('minecraft-paper', '6 GB')?.suggestedMonthlyPriceVnd).toBe(219_000);
+  expect(byEggRam('cs2', '4 GB')?.suggestedMonthlyPriceVnd).toBe(149_000 + 50_000);
+  expect(byEggRam('cs2', '8 GB')?.suggestedMonthlyPriceVnd).toBe(289_000 + 50_000);
+  const pal32 = byEggRam('palworld', '32 GB');
+  expect(pal32?.suggestedMonthlyPriceVnd).toBeNull();
+  expect(pal32?.publishWarning).toContain('không xuất bản');
+  expect(drafts.every((d) => d.suggestedMonthlyPriceVnd === null || d.suggestedMonthlyPriceVnd > 0)).toBe(true);
+});
+
 test('sản phẩm nháp: một dòng mỗi preset, id duy nhất, gắn eggId', () => {
   const drafts = gameDraftProducts();
   expect(drafts.length).toBe(gameEggs.length * 3);
@@ -126,11 +140,11 @@ test('seed draft game idempotent và không ghi đè giá admin đã đặt', ()
 
   const draft = database()
     .query<{ id: string; enabled: number; is_template: number; monthly_price: number | null; provision_config: string }, []>(
-      "SELECT id, enabled, is_template, monthly_price, provision_config FROM catalog_products WHERE id LIKE 'game-%' LIMIT 1")
+      "SELECT id, enabled, is_template, monthly_price, provision_config FROM catalog_products WHERE id LIKE 'game-%' AND monthly_price IS NOT NULL LIMIT 1")
     .get()!;
-  expect(draft.enabled).toBe(0);
+  expect(draft.enabled).toBe(0); // draft chưa mở bán dù đã có giá gợi ý
   expect(draft.is_template).toBe(1);
-  expect(draft.monthly_price).toBeNull();
+  expect(draft.monthly_price).toBeGreaterThan(0); // giá tháng premium gợi ý
   expect(JSON.parse(draft.provision_config).eggId).toBeTruthy();
 
   database().query('UPDATE catalog_products SET monthly_price = 99000 WHERE id = ?').run(draft.id);
