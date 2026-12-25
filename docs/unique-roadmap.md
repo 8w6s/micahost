@@ -29,3 +29,17 @@ Khách mục tiêu: học sinh VN, ít tiền, chơi theo nhóm bạn.
 ## Thứ tự thực thi
 Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
 1 -> 2 -> 3. Mỗi phần xong gửi ảnh demo như thường lệ.
+
+## Trạng thái mục 1 (prototype, nhánh loop/session)
+- Đã dựng end-to-end: tạo buổi từ gói game đang bật (1–12h, chia 1–10 người),
+  link/mã mời, trang nhóm xem ai đã trả, trả bằng ví hoặc VietQR
+  (nạp tối thiểu 10.000 ₫ vào ví, trừ đúng phần chia, dư ở lại ví).
+- Theo mô hình GamezServers: chủ buổi trả là server bật ngay với giờ tỉ lệ
+  tiền đã gom; mỗi bạn trả thêm cộng thêm giờ, không chờ gom đủ mới chơi.
+- Chủ chưa trả mà hết hạn chờ 2h (hoặc huỷ trước khi bật): hoàn ví người đã trả.
+  Hết buổi: tạm ngưng service, giữ world; host gia hạn thêm giờ bằng ví.
+- Giá buổi prototype: giá tháng / 240 giờ, làm tròn lên 1.000 ₫, tối thiểu
+  3.000 ₫. Phần chia bạn bè = floor(tổng/số người), host trả phần dư.
+- Chưa làm (bước sau): gói nhiều buổi (bundle) cho kinh tế số tiền nhỏ,
+  link trả tiền không cần tài khoản, cảnh báo chủ động trước 15 phút
+  (hiện chỉ hiện trên trang buổi), dừng container thật khi hết buổi.

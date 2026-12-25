@@ -1,0 +1,12 @@
+---
+import Workspace from '../../../components/Workspace.astro';
+import SessionRental from '../../../components/SessionRental.astro';
+
+export const prerender = false;
+const account = Astro.locals.account;
+if (!account) return Astro.redirect('/login/', 303);
+const sessionId = String(Astro.params.id ?? '');
+---
+<Workspace area="customer" section="buoi-choi/detail" account={account}>
+  <SessionRental account={account} mode="detail" sessionId={sessionId} />
+</Workspace>

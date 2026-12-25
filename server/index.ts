@@ -2,6 +2,7 @@ import { Elysia } from 'elysia';
 import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler } from './shop';
+import { sweepRentalSessions, syncSessionSharePayments } from './session-rental';
 
 const apiHost = process.env.MICAHOST_API_HOST || '127.0.0.1';
 const apiPort = Number(process.env.MICAHOST_API_PORT ?? 3001);
@@ -99,6 +100,18 @@ if (process.env.NODE_ENV === 'production') {
   }
 }
 startShopScheduler();
+/* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
+   Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */
+const rentalSweep = () => {
+  try {
+    syncSessionSharePayments();
+    sweepRentalSessions();
+  } catch (error) {
+    console.error('rental-session sweep failed', error);
+  }
+};
+rentalSweep();
+setInterval(rentalSweep, 60 * 1000);
 startProxmoxProvisionScheduler();
 startSleepScheduler();
 

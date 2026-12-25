@@ -10,6 +10,10 @@ export function safeCheckoutDestination(value: string) {
     return '';
   }
 
+  /* Link mời buổi chơi: chỉ đúng dạng /customer/sessions/join/<MÃ>/, không query/hash. */
+  if (/^\/customer\/sessions\/join\/[A-Z0-9]{8}\/?$/.test(target.pathname) && !target.search && !target.hash) {
+    return `${target.pathname.replace(/\/?$/, '/')}`;
+  }
   const checkoutPaths = ['/customer/order', '/customer/order/', '/khach-hang/mua-server', '/khach-hang/mua-server/'];
   if (target.origin !== checkoutOrigin || !checkoutPaths.includes(target.pathname) || target.hash) return '';
 
