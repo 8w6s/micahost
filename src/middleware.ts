@@ -1,5 +1,6 @@
 import { defineMiddleware } from 'astro:middleware';
-import { dashboard, hasStaffPermission } from '../server/accounts';
+import { dashboard, hasStaffPermission, isFullAdmin } from '../server/accounts';
+import { demoPreviewBlocked } from '../server/demo-guard';
 import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
 import { isPaymentWebhookPath, pathNeedsAccount } from './lib/middleware-account';
@@ -170,6 +171,18 @@ const handleRequest = defineMiddleware(async (context, next) => {
 
   const account = currentAccount(context);
   if (account) context.locals.account = account;
+  // Launch guard: demo panel previews + /ui-kit/ render fabricated data.
+  // In production they answer 404 to everyone except a full admin
+  // (server/demo-guard.ts); dev/demo hosts keep them open.
+  if (demoPreviewBlocked(path, {
+    role: account?.role ?? null,
+    fullAdmin: account?.role === 'admin' ? isFullAdmin(account.id) : false,
+  })) {
+    return applyTokenHeaders(context.url.pathname, new Response('Not found', {
+      status: 404,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' },
+    }));
+  }
   if (!needsAccount) {
     const response = await next();
     if (account) response.headers.set('Cache-Control', 'private, no-store');

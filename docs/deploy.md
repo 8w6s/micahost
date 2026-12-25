@@ -38,7 +38,7 @@ bun -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 | Core | `NODE_ENV=production`, `MICAHOST_ORIGIN` (https, không `/` cuối), `MICAHOST_CONFIG_ENCRYPTION_KEY` (64 hex) | **Có** — thiếu là không boot |
 | Core | `MICAHOST_DB` (đường dẫn tuyệt đối, đĩa bền), `HOST/PORT`, `MICAHOST_API_HOST/PORT` | Có (template đã điền) |
 | Core | `MICAHOST_SESSION_SECRET` (32+), `MICAHOST_WAKE_LINK_SECRET`, `MICAHOST_WAKE_MODE` (`node`/`panel`/`off`) + `MICAHOST_WAKE_NODE_PORT`/`MICAHOST_WAKE_PROXY_PORT`, `MICAHOST_DISCORD_WAKE_WEBHOOK_URL` | Nên có / tùy tính năng |
-| Cấm ở prod | `MICAHOST_DEMO_MODE`, `TEST_MODE`, `MICAHOST_ALLOW_SEPAY_TEST` phải tắt; `MICAHOST_ADMIN_PASSWORD` xóa sau khi tạo admin | env:check chặn |
+| Cấm ở prod | `MICAHOST_DEMO_MODE`, `TEST_MODE`, `MICAHOST_ALLOW_SEPAY_TEST`, `MICAHOST_CARD_MOCK` phải tắt; `MICAHOST_ADMIN_PASSWORD` xóa sau khi tạo admin | env:check chặn |
 | Thanh toán | `SEPAY_*` (bank/account/token 16+), `PAYPAL_*`, `NOWPAYMENTS_*` | Tùy kênh; mỗi nhóm đủ-hoặc-không |
 | Auth | `TURNSTILE_*`, `GOOGLE_*`, `DISCORD_*` (từng cặp) | Nên có Turnstile |
 | Email | `MICAHOST_SMTP_URL` + `MICAHOST_EMAIL_FROM` | Cần cho quên mật khẩu |
@@ -100,7 +100,9 @@ PayPal/NOWPayments webhook theo Admin → Payments.
 Kiểm tra sau deploy (chạy từ máy bất kỳ):
 
 ```sh
-bun run smoke -- https://micahost.space   # /health, /api/health, catalog, /login/, trang chủ
+bun run smoke -- https://micahost.space   # health, catalog (không DEMO), login/register, metrics khóa, wake/demo 404
+# Checklist mở bán lần đầu theo thứ tự: docs/launch-checklist.md
+# (trạng thái sống trong Admin → Checklist ra mắt, /admin/launch/)
 ```
 
 ## 3. Node game OVH → Mica Agent

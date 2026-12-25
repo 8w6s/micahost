@@ -227,7 +227,10 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     warnings.push('MICAHOST_CARD_CALLBACK_SECRET unset: card-gateway callbacks are refused in production (fail closed); set it or rely on polling/admin review.');
   }
   if (isOn(env, 'MICAHOST_CARD_MOCK')) {
-    warnings.push('MICAHOST_CARD_MOCK=1: mock scratch-card provider is ENABLED in production — demo cards mint wallet balance. Turn it off outside a demo.');
+    // Launch guard: this was a warning, but mock cards mint real wallet
+    // balance — exactly the demo-money hole a first deployment must not
+    // ship with. Refuse to boot like the other demo flags above.
+    errors.push('MICAHOST_CARD_MOCK must be off in production (mock scratch cards mint wallet balance).');
   }
 
   /* ---- Update signing: private key does not belong on the panel ---- */
