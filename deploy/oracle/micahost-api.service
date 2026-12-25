@@ -10,6 +10,7 @@ Group=micahost
 WorkingDirectory=/opt/micahost/app
 EnvironmentFile=/opt/micahost/app/.env
 Environment=NODE_ENV=production
+ExecStartPre=/usr/local/bin/bun run scripts/check-env.ts
 ExecStart=/usr/local/bin/bun run server/index.ts
 Restart=always
 RestartSec=3

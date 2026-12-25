@@ -1,26 +1,26 @@
 import type { APIRoute } from 'astro';
-import { database } from '../../../server/accounts';
+import { collectHealth, healthHttpStatus } from '../../../server/health';
 
 export const prerender = false;
 
 const startedAt = Date.now();
 
+/**
+ * Web-process health. Schedulers run in the API process, so they are
+ * reported by the API `/health` instead (schedulers: null here). The
+ * legacy `ok`/`db` fields stay for existing monitors.
+ */
 export const GET: APIRoute = () => {
-  try {
-    database().query('SELECT 1 AS ok').get();
-    return Response.json(
-      {
-        ok: true,
-        db: 'ok',
-        uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
-        mode: process.env.MICAHOST_DEMO_MODE === '1' ? 'demo' : 'production',
-      },
-      { headers: { 'Cache-Control': 'no-store' } },
-    );
-  } catch {
-    return Response.json(
-      { ok: false, db: 'error' },
-      { status: 503, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
+  const report = collectHealth({ startedAt, heartbeats: null });
+  return Response.json(
+    {
+      ok: report.status !== 'error',
+      db: report.checks.db.ok ? 'ok' : 'error',
+      ...report,
+    },
+    {
+      status: healthHttpStatus(report),
+      headers: { 'Cache-Control': 'no-store' },
+    },
+  );
 };

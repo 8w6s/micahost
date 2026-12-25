@@ -1,0 +1,140 @@
+import { statfsSync, statSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import type { Database } from 'bun:sqlite';
+import { database } from './accounts';
+import { getHeartbeats, type Heartbeat } from './heartbeat';
+
+/**
+ * Deep health for uptime monitoring (API `/health`, web `/api/health`).
+ *
+ * Public endpoint, so it must never leak secrets, endpoints, tokens, node
+ * names, or filesystem paths — only aggregate counts and coarse states.
+ *
+ * Status semantics:
+ *  - `error` (HTTP 503): DB unreachable, or disk critically full — page now.
+ *  - `degraded` (HTTP 200): disk low or a scheduler heartbeat is stale —
+ *    alert, but the shop still serves.
+ *  - `ok` (HTTP 200).
+ */
+
+export type HealthStatus = 'ok' | 'degraded' | 'error';
+
+export interface HealthReport {
+  status: HealthStatus;
+  uptimeSec: number;
+  mode: 'demo' | 'production';
+  checks: {
+    db: { ok: boolean; latencyMs: number | null; sizeBytes: number | null; journalMode: string | null };
+    disk: { ok: boolean; freeBytes: number | null; totalBytes: number | null; freePercent: number | null };
+    schedulers: Array<{ name: string; ok: boolean; ageSec: number; intervalSec: number; lastErrorAgeSec: number | null }> | null;
+    nodes: { total: number; enabled: number; byDriver: Record<string, number> } | null;
+  };
+}
+
+const DISK_LOW_FREE_PERCENT = 10;
+const DISK_LOW_FREE_BYTES = 2 * 1024 ** 3;
+const DISK_CRITICAL_FREE_PERCENT = 3;
+const DISK_CRITICAL_FREE_BYTES = 512 * 1024 ** 2;
+/** A scheduler is stale after 3 missed intervals (+60s slack). */
+const STALE_FACTOR = 3;
+const STALE_SLACK_MS = 60_000;
+
+export interface HealthDeps {
+  db?: () => Database;
+  dbPath?: string;
+  now?: number;
+  startedAt?: number;
+  /** null = this process does not run schedulers (web); omit from verdict. */
+  heartbeats?: Heartbeat[] | null;
+  statfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
+  env?: Record<string, string | undefined>;
+}
+
+export function collectHealth(deps: HealthDeps = {}): HealthReport {
+  const now = deps.now ?? Date.now();
+  const env = deps.env ?? process.env;
+  const dbPath = deps.dbPath ?? env.MICAHOST_DB ?? resolve('data', 'micahost.sqlite');
+  let status: HealthStatus = 'ok';
+  const degrade = () => { if (status === 'ok') status = 'degraded'; };
+
+  /* ---- DB ---- */
+  const dbCheck: HealthReport['checks']['db'] = { ok: false, latencyMs: null, sizeBytes: null, journalMode: null };
+  let nodes: HealthReport['checks']['nodes'] = null;
+  try {
+    const db = (deps.db ?? database)();
+    const started = performance.now();
+    db.query('SELECT 1 AS ok').get();
+    dbCheck.latencyMs = Math.round((performance.now() - started) * 10) / 10;
+    dbCheck.ok = true;
+    try {
+      const row = db.query<{ journal_mode: string }, []>('PRAGMA journal_mode').get();
+      dbCheck.journalMode = row ? String(row.journal_mode).toLowerCase() : null;
+    } catch { /* non-fatal */ }
+    if (dbPath !== ':memory:') {
+      try { dbCheck.sizeBytes = statSync(dbPath).size; } catch { /* non-fatal */ }
+    }
+    try {
+      const rows = db.query<{ driver: string; enabled: number; n: number }, []>(
+        'SELECT driver, enabled, COUNT(*) AS n FROM infra_nodes GROUP BY driver, enabled',
+      ).all();
+      nodes = { total: 0, enabled: 0, byDriver: {} };
+      for (const row of rows) {
+        nodes.total += row.n;
+        if (row.enabled) nodes.enabled += row.n;
+        nodes.byDriver[row.driver] = (nodes.byDriver[row.driver] ?? 0) + row.n;
+      }
+    } catch { /* infra_nodes missing on a very old DB: report null */ }
+  } catch {
+    status = 'error';
+  }
+
+  /* ---- Disk (filesystem holding the DB) ---- */
+  const disk: HealthReport['checks']['disk'] = { ok: false, freeBytes: null, totalBytes: null, freePercent: null };
+  try {
+    const target = dbPath === ':memory:' ? resolve('.') : dirname(resolve(dbPath));
+    const stat = (deps.statfs ?? statfsSync)(target);
+    disk.freeBytes = stat.bavail * stat.bsize;
+    disk.totalBytes = stat.blocks * stat.bsize;
+    disk.freePercent = disk.totalBytes > 0
+      ? Math.round((disk.freeBytes / disk.totalBytes) * 1000) / 10
+      : null;
+    const critical = disk.freeBytes < DISK_CRITICAL_FREE_BYTES
+      || (disk.freePercent !== null && disk.freePercent < DISK_CRITICAL_FREE_PERCENT);
+    const low = disk.freeBytes < DISK_LOW_FREE_BYTES
+      || (disk.freePercent !== null && disk.freePercent < DISK_LOW_FREE_PERCENT);
+    disk.ok = !low;
+    if (critical) status = 'error';
+    else if (low) degrade();
+  } catch {
+    degrade();
+  }
+
+  /* ---- Scheduler heartbeats ---- */
+  let schedulers: HealthReport['checks']['schedulers'] = null;
+  if (deps.heartbeats !== null) {
+    const beats = deps.heartbeats ?? getHeartbeats();
+    schedulers = beats.map((beat) => {
+      const ageMs = Math.max(0, now - beat.lastRunAt);
+      const ok = ageMs <= beat.intervalMs * STALE_FACTOR + STALE_SLACK_MS;
+      if (!ok) degrade();
+      return {
+        name: beat.name,
+        ok,
+        ageSec: Math.floor(ageMs / 1000),
+        intervalSec: Math.round(beat.intervalMs / 1000),
+        lastErrorAgeSec: beat.lastErrorAt ? Math.floor(Math.max(0, now - beat.lastErrorAt) / 1000) : null,
+      };
+    });
+  }
+
+  return {
+    status,
+    uptimeSec: Math.max(0, Math.floor((now - (deps.startedAt ?? now)) / 1000)),
+    mode: env.MICAHOST_DEMO_MODE === '1' ? 'demo' : 'production',
+    checks: { db: dbCheck, disk, schedulers, nodes },
+  };
+}
+
+export function healthHttpStatus(report: HealthReport): number {
+  return report.status === 'error' ? 503 : 200;
+}

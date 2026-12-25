@@ -1,5 +1,7 @@
 # Triển khai Micahost Production trên Oracle Cloud VPS (`micahost.space`)
 
+Runbook đầy đủ (env checklist, node OVH, firewall, backup/restore, sự cố): `docs/deploy.md`. File này là bản tóm tắt riêng cho panel host Oracle.
+
 Hỗ trợ cả **Ubuntu 22.04/24.04 ARM64 (Ampere A1 Free Tier)** và **x86_64 (AMD)**.
 
 ## 1. Mở cổng Oracle Cloud & Firewall Ubuntu
@@ -22,13 +24,13 @@ Hỗ trợ cả **Ubuntu 22.04/24.04 ARM64 (Ampere A1 Free Tier)** và **x86_64 
 ```bash
 # Trên máy local: build & tạo gói release (không kèm node_modules, .env, data)
 bun run build
-tar -czf micahost-release.tar.gz package.json bun.lock astro.config.mjs tsconfig.json dist server src public deploy
+tar -czf micahost-release.tar.gz package.json bun.lock astro.config.mjs tsconfig.json dist server src public scripts eggs deploy
 
 # Upload lên Oracle VPS rồi cài đặt
 scp micahost-release.tar.gz ubuntu@<VPS_IP>:/tmp/
 ssh ubuntu@<VPS_IP> "sudo mkdir -p /opt/micahost/app && sudo tar -xzf /tmp/micahost-release.tar.gz -C /opt/micahost/app && sudo cp /opt/micahost/app/deploy/oracle/.env.production.example /opt/micahost/app/.env && sudo chmod 600 /opt/micahost/app/.env"
 ```
-Điền đủ biến trong `/opt/micahost/app/.env` (đặc biệt `MICAHOST_CONFIG_ENCRYPTION_KEY`, `SEPAY_*`, `TURNSTILE_*`, `GOOGLE_*`, `DISCORD_*`), sau đó:
+Điền đủ biến trong `/opt/micahost/app/.env` (đặc biệt `MICAHOST_CONFIG_ENCRYPTION_KEY`, `MICAHOST_SESSION_SECRET`, `SEPAY_*`, `TURNSTILE_*`, `GOOGLE_*`, `DISCORD_*`; checklist: `docs/deploy.md` mục 1), sau đó:
 ```bash
 sudo bash /opt/micahost/app/deploy/oracle/deploy.sh /tmp/micahost-release.tar.gz
 sudo cp /opt/micahost/app/deploy/oracle/Caddyfile /etc/caddy/Caddyfile
@@ -41,8 +43,9 @@ sudo systemctl reload caddy
 ```
 
 ## 5. Kiểm tra & Webhook sau khi lên live
-- `curl https://micahost.space/api/health` → `{"ok":true,"db":"ok","mode":"production",...}`
-- `curl https://micahost.space/health` → `{"status":"ok","uptimeSec":...}`
+- `curl https://micahost.space/health` → deep health API: `{"status":"ok","checks":{"db":...,"disk":...,"schedulers":[...],"nodes":{...}}}`
+- `curl https://micahost.space/api/health` → health web process (DB + đĩa)
+- `bun run smoke -- https://micahost.space` → smoke test toàn diện (health/catalog/login/trang chủ)
 - **SePay**: `https://micahost.space/api/payments/sepay/webhook` (`Authorization: Apikey <SEPAY_WEBHOOK_TOKEN>`)
 - **Google OAuth**: `https://micahost.space/api/auth/oauth/google/callback`
 - **Discord OAuth**: `https://micahost.space/api/auth/oauth/discord/callback`

@@ -1,0 +1,103 @@
+/**
+ * Production smoke test: `bun run smoke -- https://micahost.space`
+ * (or SMOKE_BASE_URL=https://... bun run smoke). Exit 0 = all checks pass,
+ * 1 = a check failed, 2 = usage error. Read-only GETs, no credentials.
+ *
+ * Checks, through the public reverse proxy exactly as a visitor hits them:
+ *   GET /health       API deep health (status ok|degraded, db ok)
+ *   GET /api/health   web process health (db ok)
+ *   GET /api/catalog  public catalog JSON (products array)
+ *   GET /login/       login page renders a password field
+ *   GET /             storefront renders
+ */
+
+const baseArg = process.argv.slice(2).find((arg) => arg !== '--') ?? process.env.SMOKE_BASE_URL;
+if (!baseArg) {
+  console.error('Usage: bun run smoke -- <base-url>   e.g. bun run smoke -- https://micahost.space');
+  process.exit(2);
+}
+let base: URL;
+try {
+  base = new URL(baseArg);
+} catch {
+  console.error(`Invalid base URL: ${baseArg}`);
+  process.exit(2);
+}
+const timeoutMs = Number(process.env.SMOKE_TIMEOUT_MS ?? 10_000);
+
+interface CheckResult { name: string; ok: boolean; detail: string }
+
+async function fetchCheck(
+  name: string,
+  path: string,
+  validate: (response: Response, body: string) => string | null,
+): Promise<CheckResult> {
+  const url = new URL(path, base).toString();
+  try {
+    const response = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'user-agent': 'micahost-smoke/1.0' },
+    });
+    const body = await response.text();
+    const problem = validate(response, body);
+    return problem
+      ? { name, ok: false, detail: `${url} -> ${problem}` }
+      : { name, ok: true, detail: `${url} -> HTTP ${response.status}` };
+  } catch (error) {
+    return { name, ok: false, detail: `${url} -> ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+function jsonField(body: string, field: string): unknown {
+  try {
+    return (JSON.parse(body) as Record<string, unknown>)[field];
+  } catch {
+    return undefined;
+  }
+}
+
+const checks: Array<Promise<CheckResult>> = [
+  fetchCheck('api-health', '/health', (response, body) => {
+    if (response.status !== 200) return `HTTP ${response.status} (body: ${body.slice(0, 200)})`;
+    const status = jsonField(body, 'status');
+    if (status !== 'ok' && status !== 'degraded') return `status=${String(status)}`;
+    const db = (jsonField(body, 'checks') as { db?: { ok?: boolean } } | undefined)?.db;
+    if (db && db.ok !== true) return 'db check not ok';
+    return null;
+  }),
+  fetchCheck('web-health', '/api/health', (response, body) => {
+    if (response.status !== 200) return `HTTP ${response.status} (body: ${body.slice(0, 200)})`;
+    const status = jsonField(body, 'status');
+    const ok = jsonField(body, 'ok');
+    if (status !== 'ok' && status !== 'degraded' && ok !== true) return `status=${String(status)} ok=${String(ok)}`;
+    return null;
+  }),
+  fetchCheck('catalog', '/api/catalog', (response, body) => {
+    if (response.status !== 200) return `HTTP ${response.status}`;
+    const products = jsonField(body, 'products');
+    if (!Array.isArray(products)) return 'products is not an array';
+    return null;
+  }),
+  fetchCheck('login-page', '/login/', (response, body) => {
+    if (response.status !== 200) return `HTTP ${response.status}`;
+    if (!/type=["']password["']/.test(body)) return 'no password field in HTML';
+    return null;
+  }),
+  fetchCheck('storefront', '/', (response, body) => {
+    if (response.status !== 200) return `HTTP ${response.status}`;
+    if (body.length < 500) return `suspiciously small HTML (${body.length} bytes)`;
+    return null;
+  }),
+];
+
+const results = await Promise.all(checks);
+let failed = 0;
+for (const result of results) {
+  console.log(`${result.ok ? 'PASS' : 'FAIL'} ${result.name}: ${result.detail}`);
+  if (!result.ok) failed += 1;
+}
+console.log(failed ? `smoke FAILED: ${failed}/${results.length} check(s) failed` : `smoke ok: ${results.length}/${results.length} checks passed`);
+process.exit(failed ? 1 : 0);
+
+export {};

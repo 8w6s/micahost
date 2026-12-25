@@ -7,6 +7,7 @@ import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
 import { emailCustomer } from './notifications';
+import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
 import { isVpsProvisioned } from '../src/lib/service-state';
 import {
@@ -2145,6 +2146,7 @@ export function startShopScheduler() {
   const run = async () => {
     if (running) return;
     running = true;
+    recordHeartbeat('billing', 15 * 60 * 1000);
     try {
       const auto = getAutomationSettings();
       const authRecords = purgeExpiredAuthTokens();
@@ -2156,6 +2158,7 @@ export function startShopScheduler() {
       const schedules = await runDueServerSchedules();
       if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending) console.info(`shop: ${issued} renewal invoice(s), ${cancelled} expired invoice(s), ${suspended} suspended service(s), ${schedules} schedule(s), ${authRecords} expired auth record(s)`);
     } catch (error) {
+      recordHeartbeatError('billing', 15 * 60 * 1000);
       console.error('shop: renewal invoice run failed', error);
     } finally {
       running = false;
@@ -2958,9 +2961,11 @@ export async function processProxmoxProvisionJobsOnce(): Promise<void> {
 export function startProxmoxProvisionScheduler() {
   if (proxmoxProvisionTimer) return;
   const run = async () => {
+    recordHeartbeat('proxmox-provision', 5000);
     try {
       await processProxmoxProvisionJobsOnce();
     } catch (error) {
+      recordHeartbeatError('proxmox-provision', 5000);
       console.error('proxmox: provisioning queue failed', error);
     }
   };

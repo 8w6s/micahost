@@ -3,6 +3,16 @@ import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
+import { assertProductionEnv } from './env-validation';
+import { collectHealth, healthHttpStatus } from './health';
+import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
+
+/* Fail fast on broken production config (missing origin/keys, demo flags,
+   half-configured payment groups) instead of booting insecure. The web
+   unit gets the same check via systemd ExecStartPre (bun run env:check). */
+for (const warning of assertProductionEnv()) {
+  console.warn(`env-check warning: ${warning}`);
+}
 
 const apiHost = process.env.MICAHOST_API_HOST || '127.0.0.1';
 const apiPort = Number(process.env.MICAHOST_API_PORT ?? 3001);
@@ -19,7 +29,12 @@ const vncBridges = new Map<string, VncBridgeState>();
 
 const startedAt = Date.now();
 const app = new Elysia()
-  .get('/health', () => ({ status: 'ok', uptimeSec: Math.floor((Date.now() - startedAt) / 1000) }))
+  .get('/health', ({ set }) => {
+    const report = collectHealth({ startedAt });
+    set.status = healthHttpStatus(report);
+    set.headers['cache-control'] = 'no-store';
+    return report;
+  })
   .get('/api/catalog', () => ({ products: listCatalogProducts(true).map(publicCatalogProduct) }))
   .ws('/ws/vnc', {
     open(ws) {
@@ -88,29 +103,21 @@ const app = new Elysia()
   .listen({ hostname: apiHost, port: apiPort });
 
 console.log(`API listening on http://${app.server?.hostname}:${app.server?.port}`);
-if (process.env.NODE_ENV === 'production') {
-  if (!process.env.MICAHOST_ORIGIN?.startsWith('https://')) {
-    console.warn('prod-check: MICAHOST_ORIGIN should be set to your exact https:// domain for Secure cookies and CSRF checks.');
-  }
-  if (!/^[a-f0-9]{64}$/i.test(process.env.MICAHOST_CONFIG_ENCRYPTION_KEY?.trim() ?? '')) {
-    console.warn('prod-check: MICAHOST_CONFIG_ENCRYPTION_KEY is missing or not a 64-char hex string.');
-  }
-  if (process.env.MICAHOST_DEMO_MODE === '1') {
-    console.warn('prod-check: MICAHOST_DEMO_MODE=1 is active in production mode.');
-  }
-}
 startShopScheduler();
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
    Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */
 const rentalSweep = () => {
+  recordHeartbeat('rental-sweep', 60 * 1000);
   /* Gồm: đồng bộ QR thành viên/khách/gia hạn, hoàn ví hết hạn gom tiền,
      cảnh báo 15 phút (email + thông báo), dừng container khi hết buổi. */
   try {
     syncSessionSharePayments();
     void sweepRentalSessionsAsync().catch((error) => {
+      recordHeartbeatError('rental-sweep', 60 * 1000);
       console.error('rental-session sweep failed', error);
     });
   } catch (error) {
+    recordHeartbeatError('rental-sweep', 60 * 1000);
     console.error('rental-session sweep failed', error);
   }
 };

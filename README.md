@@ -38,7 +38,7 @@ $stamp = Get-Date -Format yyyyMMdd-HHmmss
 bun run db:backup -- ".\backups\micahost-$stamp.sqlite"
 ```
 
-The command creates the target directory if needed, refuses to overwrite existing files, and verifies snapshot integrity.
+The command creates the target directory if needed, refuses to overwrite existing files, and verifies snapshot integrity. Restore with `bun run db:restore -- <backup.sqlite> [--force] [--verify-only]` (stop the services first; `--force` keeps a pre-restore snapshot).
 
 ## Creating an Admin Account
 
@@ -55,7 +55,8 @@ After running `bun run build`, start both services with `bun run start` on a per
 - Default API bind address: `127.0.0.1:3001` (override with `MICAHOST_API_HOST` and `MICAHOST_API_PORT`, e.g., `0.0.0.0` inside containers).
 - Behind an HTTPS reverse proxy, set `MICAHOST_ORIGIN` to the exact public origin (no trailing slash) to enable `Secure` cookies and strict `Origin` checks.
 - Set `MICAHOST_TRUST_CLOUDFLARE=1` **only** when all public traffic goes exclusively through Cloudflare.
-- Deployment templates for Oracle Cloud (Caddy, systemd, automated backups) are available in `deploy/oracle/`.
+- Deployment templates for Oracle Cloud (Caddy, systemd, automated backups, rollback) are available in `deploy/oracle/`.
+- Full production runbook (env checklist, OVH node bootstrap, firewall, backup/restore, monitoring, incidents): `docs/deploy.md`. Validate config with `bun run env:check` (production boot fails fast on invalid env) and verify a deploy with `bun run smoke -- https://micahost.space`.
 
 ## Catalog & Billing Flow
 

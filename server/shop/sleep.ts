@@ -1,6 +1,7 @@
 import { createSocket } from 'node:dgram';
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
+import { recordHeartbeat, recordHeartbeatError } from '../heartbeat';
 import { emailCustomer } from '../notifications';
 import {
   getDockerContainerLogs,
@@ -1413,12 +1414,14 @@ export function startSleepScheduler() {
   const run = async () => {
     if (running) return;
     running = true;
+    recordHeartbeat('auto-sleep', 60_000);
     try {
       const summary = await runSleepTick();
       if (summary.slept || summary.warned || summary.chargedVnd || summary.forcedSleep) {
         console.info(`sleep: checked ${summary.checked}, slept ${summary.slept}, warned ${summary.warned}, charged ${summary.chargedVnd} VND, forced ${summary.forcedSleep}`);
       }
     } catch (error) {
+      recordHeartbeatError('auto-sleep', 60_000);
       console.error('sleep: scheduler run failed', error);
     } finally {
       running = false;

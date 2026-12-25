@@ -1,0 +1,113 @@
+import { expect, test } from 'bun:test';
+import { assertProductionEnv, validateProductionEnv } from './env-validation';
+
+const validProd = {
+  NODE_ENV: 'production',
+  MICAHOST_ORIGIN: 'https://micahost.space',
+  MICAHOST_CONFIG_ENCRYPTION_KEY: 'a'.repeat(64),
+  MICAHOST_DB: '/opt/micahost/data/micahost.sqlite',
+  MICAHOST_SESSION_SECRET: 's'.repeat(48),
+  SEPAY_BANK_CODE: 'ICB',
+  SEPAY_ACCOUNT_NUMBER: '123456789',
+  SEPAY_WEBHOOK_TOKEN: 't'.repeat(32),
+  TURNSTILE_SITE_KEY: 'site',
+  TURNSTILE_SECRET_KEY: 'secret',
+  MICAHOST_SMTP_URL: 'smtps://user:pass@smtp.example.com:465',
+  MICAHOST_EMAIL_FROM: 'Micahost <no-reply@micahost.space>',
+};
+
+test('non-production enforces nothing', () => {
+  const result = validateProductionEnv({ NODE_ENV: 'development' });
+  expect(result.production).toBe(false);
+  expect(result.errors).toEqual([]);
+  expect(assertProductionEnv({})).toEqual([]);
+});
+
+test('valid production env passes with no errors', () => {
+  const result = validateProductionEnv(validProd);
+  expect(result.errors).toEqual([]);
+});
+
+test('missing origin and encryption key are boot-blocking errors', () => {
+  const result = validateProductionEnv({ NODE_ENV: 'production' });
+  expect(result.errors.some((e) => e.includes('MICAHOST_ORIGIN'))).toBe(true);
+  expect(result.errors.some((e) => e.includes('MICAHOST_CONFIG_ENCRYPTION_KEY'))).toBe(true);
+  expect(() => assertProductionEnv({ NODE_ENV: 'production' })).toThrow(/Invalid production environment/);
+});
+
+test('origin must be https without trailing slash or path', () => {
+  for (const origin of ['http://micahost.space', 'https://micahost.space/', 'https://micahost.space/app', 'not a url']) {
+    const result = validateProductionEnv({ ...validProd, MICAHOST_ORIGIN: origin });
+    expect(result.errors.some((e) => e.includes('MICAHOST_ORIGIN'))).toBe(true);
+  }
+});
+
+test('demo/test flags and in-memory DB are errors in production', () => {
+  const result = validateProductionEnv({
+    ...validProd,
+    MICAHOST_DEMO_MODE: '1',
+    TEST_MODE: '1',
+    MICAHOST_DB: ':memory:',
+    MICAHOST_ALLOW_SEPAY_TEST: '1',
+  });
+  expect(result.errors.length).toBeGreaterThanOrEqual(4);
+});
+
+test('half-configured feature groups are errors, absent groups are warnings', () => {
+  const partial = validateProductionEnv({
+    ...validProd,
+    GOOGLE_CLIENT_ID: 'only-id',
+    TURNSTILE_SECRET_KEY: '',
+    SEPAY_ACCOUNT_NUMBER: '',
+  });
+  expect(partial.errors.some((e) => e.includes('Google OAuth'))).toBe(true);
+  expect(partial.errors.some((e) => e.includes('Turnstile'))).toBe(true);
+  expect(partial.errors.some((e) => e.includes('SePay'))).toBe(true);
+
+  const absent = validateProductionEnv({
+    NODE_ENV: 'production',
+    MICAHOST_ORIGIN: validProd.MICAHOST_ORIGIN,
+    MICAHOST_CONFIG_ENCRYPTION_KEY: validProd.MICAHOST_CONFIG_ENCRYPTION_KEY,
+  });
+  expect(absent.errors).toEqual([]);
+  expect(absent.warnings.some((w) => w.includes('SePay'))).toBe(true);
+  expect(absent.warnings.some((w) => w.includes('SMTP'))).toBe(true);
+});
+
+test('short secrets that would silently disable features are errors', () => {
+  const result = validateProductionEnv({
+    ...validProd,
+    MICAHOST_SESSION_SECRET: 'short',
+    MICAHOST_WAKE_LINK_SECRET: 'short',
+    SEPAY_WEBHOOK_TOKEN: 'short',
+  });
+  expect(result.errors.some((e) => e.includes('MICAHOST_SESSION_SECRET'))).toBe(true);
+  expect(result.errors.some((e) => e.includes('MICAHOST_WAKE_LINK_SECRET'))).toBe(true);
+  expect(result.errors.some((e) => e.includes('SEPAY_WEBHOOK_TOKEN'))).toBe(true);
+});
+
+test('OVH order unlock warns loudly; bad plan-codes JSON errors', () => {
+  const unlocked = validateProductionEnv({
+    ...validProd,
+    MICAHOST_OVH_APP_KEY: 'k',
+    MICAHOST_OVH_APP_SECRET: 's',
+    MICAHOST_OVH_CONSUMER_KEY: 'c',
+    MICAHOST_OVH_ALLOW_ORDER: '1',
+  });
+  expect(unlocked.errors).toEqual([]);
+  expect(unlocked.warnings.some((w) => w.includes('UNLOCKED'))).toBe(true);
+
+  const badJson = validateProductionEnv({ ...validProd, MICAHOST_OVH_PLAN_CODES: '{oops' });
+  expect(badJson.errors.some((e) => e.includes('MICAHOST_OVH_PLAN_CODES'))).toBe(true);
+});
+
+test('error messages never contain secret values', () => {
+  const result = validateProductionEnv({
+    ...validProd,
+    MICAHOST_SESSION_SECRET: 'super-secret-value',
+    SEPAY_WEBHOOK_TOKEN: 'another-secret',
+  });
+  const text = [...result.errors, ...result.warnings].join('\n');
+  expect(text).not.toContain('super-secret-value');
+  expect(text).not.toContain('another-secret');
+});
