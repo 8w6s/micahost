@@ -108,6 +108,7 @@ const ovhEnabled = Boolean(ovhSettings?.enabled);
 const summary: AdminCommerceSummary = commerceSummary ?? {
   catalogTotal: commerce.catalog.length, catalogEnabledOrderable: 0,
   ordersTotal: commerce.orders.length, ordersPendingPayment: 0,
+  invoicesTotal: commerce.invoices.length,
   invoicesPendingPaymentCount: 0, invoicesPendingPaymentAmount: 0,
   invoicesPaidCount: 0, invoicesPaidRevenue: 0, invoicesOverdueCount: 0,
   servicesTotal: commerce.services.length, servicesActive: 0, servicesFailed: 0,
