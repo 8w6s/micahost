@@ -1154,16 +1154,32 @@ const invoiceSelect = `SELECT i.*, COALESCE(i.invoice_type, 'service') AS invoic
   COALESCE((SELECT SUM(amount_vnd) FROM gateway_payment_ledger
             WHERE invoice_id = i.id AND disposition = 'partial'), 0) AS partial_paid_amount`;
 
-export function listCustomerInvoices(accountId: number) {
+/**
+ * Customer invoice list, bounded (perf3 2026-12-27): previously every
+ * invoice the account ever had loaded on every customer page (a
+ * 5,087-invoice account: ~20ms fn, 7MB of row objects, and the
+ * invoices page rendered all of them). Now the `limit` most recent
+ * by due date PLUS every unpaid invoice regardless of age — unpaid
+ * rows drive wallet shortfall, pay-now banners and sidebar counts
+ * and must never fall out of the window (creation caps keep unpaid
+ * <= 20 for new accounts; legacy rows are still all returned).
+ * Settled history beyond the window stays reachable by direct
+ * invoice link (getCustomerInvoice is unbounded by id).
+ */
+export const CUSTOMER_INVOICE_LIST_LIMIT = 500;
+export function listCustomerInvoices(accountId: number, limit = CUSTOMER_INVOICE_LIST_LIMIT) {
   ensureGatewayLedger(database());
-  return database().query<InvoiceRow, [number]>(`${invoiceSelect}
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : CUSTOMER_INVOICE_LIST_LIMIT;
+  return database().query<InvoiceRow, [number, number, number]>(`${invoiceSelect}
     FROM invoices i JOIN orders o ON o.id = i.order_id
     LEFT JOIN catalog_products ucp ON ucp.id = i.upgrade_target_product_id
     LEFT JOIN services s ON s.order_id = o.id
     LEFT JOIN payments p ON p.id = (SELECT id FROM payments WHERE invoice_id = i.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
     LEFT JOIN payment_review_notes pr ON pr.payment_id = p.id
     LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id
-    WHERE i.account_id = ? ORDER BY i.due_at DESC`).all(accountId);
+    WHERE i.account_id = ? AND (i.status = 'unpaid' OR i.id IN (
+      SELECT id FROM invoices WHERE account_id = ? ORDER BY due_at DESC LIMIT ?
+    )) ORDER BY i.due_at DESC`).all(accountId, accountId, safeLimit);
 }
 
 const adminInvoiceFrom = `
