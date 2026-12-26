@@ -312,6 +312,12 @@ bun run smoke -- https://micahost.space
 
 Không có `--force` thì restore từ chối ghi đè DB đang có. Backup hỏng/
 không phải DB Micahost bị từ chối trước khi chạm vào DB thật.
+Đường Docker Compose: backup/cron/restore/update/rollback ở
+`docs/production-deploy.md` mục 3 bước 5 (script
+`deploy/docker/backup.sh`, restore bằng one-off container khi panel
+đã dừng). Migration forward-only/cộng dồn; DB stamp `user_version`
+mới hơn bản build bị từ chối boot (rollback code không chạy
+migration cũ lên schema mới) — backup trước mỗi update.
 
 ## 6. Health, log, metrics, cảnh báo
 
@@ -337,7 +343,10 @@ không phải DB Micahost bị từ chối trước khi chạm vào DB thật.
   trễ >3 chu kỳ, hoặc có agent node down/degraded/stale) · `error` 503
   (DB chết hoặc đĩa <3%/<512MB).
 
-Uptime monitor (UptimeRobot/Better Stack/…): check `https://micahost.space/health`
+Ba alert tối thiểu + lệnh kiểm tra chính xác (health down, đĩa đầy,
+backup DB quá 26 giờ): `docs/production-deploy.md` mục 3 bước 6.
+Checklist ra mắt cảnh báo khi backup service thành công gần nhất quá
+48 giờ. Uptime monitor (UptimeRobot/Better Stack/…): check `https://micahost.space/health`
 mỗi 1–5', alert khi non-200 **hoặc** body chứa `"status":"degraded"`;
 check riêng trang chủ. Alert về Telegram/Discord của chủ shop; thử
 alert mỗi tháng.

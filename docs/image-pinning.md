@@ -104,3 +104,38 @@ Kiểm chứng trên node thật trước đợt bán đầu: pull thử một r
 panel/agent gọi Docker Engine `/images/create?fromImage=<ref>` nguyên
 văn — ref dạng `tag@digest` là chuẩn Docker nhưng cần xác nhận trên
 phiên bản Docker của node OVH.
+
+## Quyết định image Wine (V Rising / Sons of the Forest, 2026-12-26)
+
+Cả hai game chỉ có dedicated server Windows; trên Linux chạy qua
+Wine trong image cộng đồng đã pin digest. Pin khóa phiên bản, không
+tạo niềm tin — đây là brief để chủ shop chốt giữ/hold, chưa build
+image riêng trong đợt freeze.
+
+| | `trueosiris/vrising:latest` (V Rising) | `jammsen/sons-of-the-forest-dedicated-server:latest` (Sons) |
+|---|---|---|
+| Bảo trì | Docker Hub cập nhật lần cuối ~7 tháng trước (kiểm tra 2026-12-26); README ghi đã test V Rising 1.1. Base Ubuntu 22.04, Wine dòng cũ (bản `winehq` riêng cho lỗi assertion). | Còn bảo trì tích cực: refactor lớn 01/2025 (bỏ root, PUID/PGID), changelog 01/2026 (healthcheck, lọc log, CI test cổng), base `cm2network/steamcmd:root` + WineHQ + Xvfb, `ALWAYS_UPDATE_ON_START`. |
+| Rủi ro vận hành | Server passworded join qua Steam có thể không được (README upstream); khởi động có thể tới ~10 phút; log spam fixme Wine; game update lớn (1.2+) có thể vỡ tới khi maintainer cập nhật — mà nhịp cập nhật đang chậm. | RAM thật cao (tối thiểu 8GB, khuyến nghị 16GB cho 4 người) so với preset 8/12/16GB hiện tại; breaking change theo đợt refactor của upstream. |
+| Trạng thái bán | Trong subset xuất bản được (6GB). | Đã hold vì license/điều khoản thương mại, không liên quan image. |
+
+**Khuyến nghị:** Sons giữ hold như hiện tại (image tốt không gỡ được
+cổng license). V Rising **không bán ở đợt đầu tiên**: giữ nháp tới
+khi (a) dựng thử trên node thật qua một chu kỳ update game, hoặc
+(b) có image Wine riêng của Micahost. Lý do: đây là image duy nhất
+trong subset bán được mà upstream đã ~7 tháng không cập nhật, base
+OS/Wine cũ, và lỗi join-server-passworded chạm thẳng trải nghiệm
+khách trả tiền; 27 gói game còn lại đủ mở bán. Nếu chủ shop vẫn muốn
+bán sớm: gắn nhãn "Wine/thử nghiệm" trên trang gói, giới hạn số
+lượng, giá buổi thay vì tháng, và ghi rõ thời gian khởi động dài.
+
+**Build image riêng khi nào:** khi V Rising (hoặc Sons, nếu gỡ được
+license) chứng minh có nhu cầu trả tiền. Phạm vi: base Debian slim
+pin digest + WineHQ + SteamCMD + Xvfb, entrypoint tự update server
+khi start, chạy non-root, healthcheck theo console pattern của egg;
+chi phí thật là bảo trì hằng tháng (re-pin base/Wine, test sau mỗi
+game update) chứ không phải lần build đầu. Tới lúc đó image cộng
+đồng đã pin vẫn là đường lui an toàn vì digest không trôi.
+
+Nguồn (truy cập 2026-12-26): https://hub.docker.com/r/trueosiris/vrising ·
+https://deepwiki.com/jammsen/docker-sons-of-the-forest-dedicated-server ·
+https://servernewshub.com/best-vps-for-sons-of-the-forest-server-2026/

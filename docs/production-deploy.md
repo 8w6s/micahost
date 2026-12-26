@@ -168,35 +168,79 @@ khách kiểm tra giá + đặt thử tới bước thanh toán.
 
 ### Bước 5 — Backup/restore drill + update/rollback
 
+Backup DB hằng ngày bằng script host (cron), không gõ tay: nó snapshot
+trong container (VACUUM INTO, panel đang chạy vẫn an toàn), copy ra
+host + manifest sha256, chạy hook offsite trên bản host, prune 14 ngày
+cả host lẫn volume:
+
 ```sh
-# Backup DB từ volume (chạy trong container, ghi vào /data/backups):
-docker compose exec micahost bun run server/backup.ts \
-  /data/backups/micahost-$(date -u +%Y%m%d-%H%M%S).sqlite
-# Diễn tập restore vào DB tạm + verify (bắt buộc trước mở bán):
-docker compose exec micahost bun run server/restore.ts \
-  /data/backups/<file>.sqlite --verify-only
+# crontab host: 15 3 * * * cd /opt/micahost && deploy/docker/backup.sh >> /var/log/micahost-backup.log 2>&1
+deploy/docker/backup.sh   # chạy tay lần đầu, kiểm tra file + offsite
+# Verify một bản bất kỳ (không chạm DB thật):
+docker compose run --rm --no-deps -v "$PWD/backups:/restore-in:ro" micahost \
+  bun run server/restore.ts /restore-in/<file>.sqlite --verify-only
 ```
 
-Cron host hằng ngày: backup DB như trên + copy volume `micahost-data`
-ra offsite (rclone/restic; `MICAHOST_BACKUP_OFFSITE_CMD` cho artifact
-file game — `docs/deploy.md` mục 5). `.env` sao lưu mã hóa riêng
-(age/gpg), không chung tarball thường. Giữ 14 ngày local + 8 tuần/6
-tháng offsite.
+Restore thật (DB hỏng / volume mới): **dừng panel trước** — restore
+dưới panel đang chạy để lại handle SQLite trỏ vào file cũ. Entrypoint
+cho lệnh one-off đi qua nguyên vẹn (không boot panel), nên:
 
-Update: `git pull` (hoặc tarball mới) → `MICAHOST_IMAGE_TAG=<sha mới>
-docker compose build` → backup DB → `docker compose up -d` → smoke.
-Rollback code: `MICAHOST_IMAGE_TAG=<sha cũ> docker compose up -d`
-(image cũ còn trên host; giữ ít nhất 2 tag gần nhất, đừng prune vội).
-Rollback không rollback DB — đơn/thanh toán phát sinh giữ nguyên; chỉ
-restore DB khi hỏng thật, theo `docs/deploy.md` mục 5.
+```sh
+docker compose stop micahost
+docker compose run --rm --no-deps -v "$PWD/backups:/restore-in:ro" micahost \
+  bun run server/restore.ts /restore-in/<file>.sqlite --force
+docker compose up -d && bun run smoke -- https://<domain>
+```
+
+`--force` tự snapshot DB hiện tại thành `<db>.pre-restore-<stamp>`
+trên volume; volume trắng tinh thì bỏ `--force`. Ba thứ phải đi cùng
+bản backup DB mới khôi phục được shop: (1) `.env` **cùng**
+`MICAHOST_CONFIG_ENCRYPTION_KEY` (settings/token đã mã hóa trong DB
+chỉ mở bằng khóa đó — sao lưu `.env` mã hóa riêng age/gpg, không chung
+tarball thường), (2) artifact file game/code ở `/data/backups/files`
+trên volume (hook offsite của scheduler lo phần này; mất volume mà
+chưa offsite là mất artifact), (3) image tag tương ứng. Giữ 14 ngày
+local + 8 tuần/6 tháng offsite (`docs/deploy.md` mục 5).
+
+Update: backup DB trước (`deploy/docker/backup.sh`) → `git pull`
+(hoặc tarball mới) → `MICAHOST_IMAGE_TAG=<sha mới> docker compose
+build` → `docker compose up -d` → smoke. Rollback code:
+`MICAHOST_IMAGE_TAG=<sha cũ> docker compose up -d` (giữ ít nhất 2 tag
+gần nhất, đừng prune vội). Migration là **forward-only, cộng dồn**
+(thêm bảng/cột, không đổi nghĩa cột cũ) nên rollback code trên DB đã
+migrate giữ nguyên đơn/thanh toán phát sinh; chỉ restore DB khi hỏng
+thật. Ngoại lệ có chủ đích: khi một bản phát hành bump
+`DB_SCHEMA_VERSION` (schema mà code cũ không đọc được), code cũ
+**từ chối boot** trên DB đó thay vì chạy migration cũ lên schema mới
+— lúc đó hoặc deploy lại bản mới, hoặc restore bản backup
+pre-update. Vì vậy backup trước update là bắt buộc, không phải tùy chọn.
 
 ### Bước 6 — Monitor/log
 
 Uptime monitor ngoài trỏ `https://<domain>/health` (alert non-200 hoặc
 `"status":"degraded"`), scrape `/metrics` bằng `MICAHOST_METRICS_TOKEN`
-nếu có Prometheus (`docs/deploy.md` mục 6). Log JSON ra stdout →
-`docker compose logs`; rotation đã đặt trong compose. Alert tối thiểu:
-node agent down >5 phút, backup/webhook thất bại, 5xx tăng.
+nếu có Prometheus (`docs/deploy.md` mục 6). Log JSON một dòng/object ra
+stdout → `docker compose logs`; rotation 20m×5 đã đặt cho cả hai
+service trong compose. Ba alert tối thiểu phải đặt trước mở bán
+(lệnh kiểm tra chính xác; ngưỡng chi tiết ở `docs/deploy.md` mục 6):
+
+```sh
+# 1) Health down/degraded (monitor ngoài mỗi 1-5 phút, alert non-200
+#    hoặc body chứa "status":"degraded"; degraded gồm đĩa thấp,
+#    scheduler trễ, node agent down/degraded/stale):
+curl -fsS https://<domain>/health
+# 2) Đĩa panel sắp đầy (health tự degraded <10%/<2GB, error 503
+#    <3%/<512MB; kiểm tra tay trên host):
+df -h / && docker system df
+# 3) Backup DB cũ quá 26 giờ (cron hằng ngày hỏng im lặng) — chạy
+#    trên host, exit khác 0 = alert:
+find backups -name 'micahost-*.sqlite' -mmin -1560 | grep -q . \
+  || echo 'ALERT: no fresh DB backup in 26h'
+```
+
+Thêm nếu có Prometheus: node agent down >5 phút, backup/webhook thất
+bại, 5xx tăng (PromQL mẫu ở `docs/deploy.md` mục 6). Checklist ra mắt
+cũng tự cảnh báo khi backup service thành công gần nhất quá 48 giờ.
 
 ## 4. Trạng thái sellable trên DB trống (smoke 2026-12-26)
 
@@ -298,3 +342,40 @@ từng bước ở mục 3 + `docs/launch-checklist.md`, không lặp lại):
    khoản khách của mình → webhook kích hoạt → server dựng trên node
    → vào game được → hoàn tiền vào ví. Xanh hết mới công khai link;
    bán thử nhóm nhỏ/waitlist trước (launch-checklist mục 10).
+
+## 8. Diễn tập deploy/ops (prod3, 2026-12-26)
+
+Chạy đúng entrypoint production ngoài container (VM dev không có
+Docker) trên DB/volume throwaway, env production, cổng web 14321/API
+13001. Seed: admin + khách đăng ký qua HTTP, xuất bản thật bằng
+`bulkPublish` 28 game ≤8GB + 10 code (catalog công khai hiện 36 —
+2 gói code Free giá 0 không vào `/api/catalog`), ví 250.000₫, 1 đơn
++ hóa đơn + service active.
+
+| Diễn tập | Kết quả | Thời gian |
+|---|---|---|
+| Boot volume trống (env:check → web+API healthy) | health `ok` mode production | 5,3s |
+| Backup DB lúc panel đang chạy (`server/backup.ts`) | 729.088 byte, integrity ok, 49 bảng | 0,13s |
+| Restore vào volume trắng + boot + verify | admin/khách đăng nhập được, catalog 36, đơn/service/ví nguyên vẹn, integrity ok | restore 0,18s, boot 0,65s |
+| Update → rollback code trên cùng volume | bản trước (2412e5d) boot trên DB bản mới: login + catalog 36 + đơn nguyên vẹn; quay lại bản mới OK; DB stamp schema mới hơn bị code cũ từ chối boot | boot ~1,2s mỗi chiều |
+| Agent handshake local (không Docker) | 401 khi thiếu token; có token trả `mica-agent/0.5`, protocol 1, features đủ, `ok:false` đúng vì Docker socket vắng; RSS ~32MB | — |
+| Monitoring | `/health` public chỉ số đếm, token mở deep check (DB/disk/8 scheduler ok); `/metrics` + `/api/metrics` 401 không token, 200 có token; log JSON; rotation compose 20m×5 cả hai service | — |
+
+Gap tìm thấy và đã sửa trong vòng này: entrypoint nuốt mọi argument
+nên `docker compose run … restore` sẽ boot panel thay vì restore
+(giờ one-off command đi qua nguyên vẹn, SIGTERM thoát 0); chưa có
+script backup/cron cho đường compose (thêm `deploy/docker/backup.sh`,
+test bằng stub docker: exec → cp ra host → manifest → offsite hook →
+prune); bootstrap node chỉ tải `agent.ts` mà thiếu `wake-proxy.ts`
+(agent crash-loop), health check một phát dễ báo lỗi giả, chạy lại
+script không restart agent nên token mới không nạp, token ghi file
+trước khi chmod (giờ umask 077 + validate token + restart + retry
+health 30s + comment firewall/cổng); boot không chặn DB schema mới
+hơn bản build (giờ fail-closed); checklist backup-success xanh vĩnh
+viễn sau một lần thành công (giờ cảnh báo khi quá 48 giờ).
+
+Chưa diễn tập được trên VM này (cần máy có Docker/node thật, trước
+mở bán): build image + `docker compose up` thật, Caddy TLS thật,
+bootstrap script trên node OVH thật (mới kiểm tra tĩnh `bash -n`,
+không có shellcheck trên VM), dựng server game thật trên node.
+Quyết định Wine (V Rising/Sons): `docs/image-pinning.md` mục cuối.

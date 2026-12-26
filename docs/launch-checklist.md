@@ -207,7 +207,9 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
 
 ## 8. Backup + diễn tập restore
 
-- [ ] Bật backup tự động DB hằng ngày + retention (deploy.md mục 5),
+- [ ] Bật backup tự động DB hằng ngày + retention (deploy.md mục 5;
+  đường compose: cron host chạy `deploy/docker/backup.sh`,
+  production-deploy.md mục 3 bước 5),
   đặt `MICAHOST_BACKUP_DIR` trên đĩa bền, thư mục ghi được
   (checklist **chặn** nếu không ghi được).
 - [ ] Cài hook offsite `MICAHOST_BACKUP_OFFSITE_CMD` (rclone/restic)
