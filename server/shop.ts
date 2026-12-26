@@ -6285,12 +6285,83 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       svc.account_id,
       `Dịch vụ ${svc.product_name} đã bị tạm ngưng do quá hạn`,
       `Service ${svc.product_name} suspended for non-payment`,
-      `Dịch vụ ${svc.product_name} đã hết hạn thanh toán và vừa được chuyển sang trạng thái tạm ngưng. Vui lòng gia hạn để khôi phục hoạt động.`,
-      `Service ${svc.product_name} passed its payment deadline and has been suspended. Please renew to restore it.`,
+      `Dịch vụ ${svc.product_name} đã hết hạn thanh toán và vừa được chuyển sang trạng thái tạm ngưng. Gia hạn để khôi phục, hoặc tải bản chụp .micasnap trong mục Sao lưu của panel trong vòng 7 ngày kể từ ngày hết hạn — sau đó dịch vụ sẽ bị chấm dứt.`,
+      `Service ${svc.product_name} passed its payment deadline and has been suspended. Renew to restore it, or download a .micasnap snapshot from the panel Backups tab within 7 days of expiry — after that the service is terminated.`,
       `/customer/services/${svc.id}/`,
     );
   }
   return expiredRows.length;
+}
+
+/**
+ * .micasnap download window (docs/micasnap.md): a monthly game/code
+ * service suspended for non-payment keeps its data for `windowMs`
+ * after expiry so the owner can export a portable snapshot; past the
+ * deadline it is terminated through the same lifecycle as a manual
+ * termination (order cancelled, unpaid invoices/payments cancelled,
+ * IP + subdomain released, core stopped). Only expiry suspensions are
+ * eligible — admin/abuse suspensions, pay-by-play, session-rental,
+ * demo and still-paid/active services are never touched here.
+ * Returns how many services were terminated.
+ */
+export function terminateExpiredDownloadWindowServices(now = Date.now(), windowMs = 7 * 86_400_000): number {
+  const db = database();
+  const cutoff = now - Math.max(0, windowMs);
+  const rows = db.query<{ id: string; account_id: number; product_name: string; order_id: string }, [number, string]>(`
+    SELECT s.id, s.account_id, s.product_name, s.order_id
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    WHERE s.status = 'suspended'
+      AND s.panel_type IN ('game', 'code')
+      AND s.expires_at <= ?
+      AND COALESCE(s.status_note, '') LIKE '%quá hạn%'
+      AND o.product_id <> ?
+      AND o.product_name NOT LIKE 'DEMO %'
+      ${payByPlayExclusion('s')}
+      ${sessionServiceExclusion('s')}
+  `).all(cutoff, demoProductId);
+  if (!rows.length) return 0;
+  const windowDays = Math.max(1, Math.round(windowMs / 86_400_000));
+  const terminated: typeof rows = [];
+  const run = db.transaction(() => {
+    for (const svc of rows) {
+      /* CAS on status + expiry so a renewal landing mid-tick wins. */
+      const changed = db.query(
+        `UPDATE services SET status = 'terminated',
+           status_note = 'Chấm dứt sau ${windowDays} ngày hết hạn (hết hạn tải bản chụp .micasnap)'
+         WHERE id = ? AND status = 'suspended' AND expires_at <= ?`,
+      ).run(svc.id, cutoff);
+      if (!changed.changes) continue;
+      db.query("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(svc.order_id);
+      syncServiceIpAssignment(db, svc.id, null);
+      db.query(`UPDATE payments SET status = 'rejected', reviewed_at = ?, reviewed_by = NULL
+        WHERE status = 'pending' AND invoice_id IN (SELECT id FROM invoices WHERE order_id = ? AND status = 'unpaid')`)
+        .run(now, svc.order_id);
+      db.query("UPDATE invoices SET status = 'cancelled' WHERE order_id = ? AND status = 'unpaid'").run(svc.order_id);
+      recordServiceEvent(db, svc.id, null, 'status', 'suspended', 'terminated',
+        `${svc.product_name}: chấm dứt sau ${windowDays} ngày hết hạn, hết thời gian tải bản chụp .micasnap`, now);
+      terminated.push(svc);
+    }
+  });
+  run.immediate();
+  for (const svc of terminated) {
+    void syncServiceCorePower(svc.id, 'suspend').catch(() => {});
+    try {
+      releaseSubdomainForTerminatedService(svc.id);
+    } catch (error) {
+      log.warn('subdomain.release_on_window_terminate_failed', { serviceId: svc.id, err: error });
+    }
+    void emailCustomerBilingual(
+      svc.account_id,
+      `Dịch vụ ${svc.product_name} đã chấm dứt sau ${windowDays} ngày hết hạn`,
+      `Service ${svc.product_name} terminated ${windowDays} days after expiry`,
+      `Dịch vụ ${svc.product_name} đã hết hạn hơn ${windowDays} ngày và vừa được chấm dứt. Thời gian tải bản chụp .micasnap đã kết thúc.`,
+      `Service ${svc.product_name} expired more than ${windowDays} days ago and has now been terminated. The .micasnap download window has ended.`,
+      `/customer/services/${svc.id}/`,
+    );
+  }
+  if (terminated.length) void notifyWaitlistIfSlotFree().catch(() => {});
+  return terminated.length;
 }
 
 export function runAdminMaintenanceTasks(adminId: number) {

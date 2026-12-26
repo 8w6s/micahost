@@ -23,7 +23,8 @@
  */
 
 export type OpProgressKind =
-  | 'addon' | 'modpack' | 'backup-create' | 'backup-restore';
+  | 'addon' | 'modpack' | 'backup-create' | 'backup-restore'
+  | 'snap-export' | 'snap-import';
 
 export interface OpProgressRecord {
   /** Unique per op instance; watchers match outcomes by id. */

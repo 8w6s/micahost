@@ -1,0 +1,472 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000);
+import { createHash } from 'node:crypto';
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+/**
+ * .micasnap round-trip: export a seeded service through the real agent
+ * archive code, import into a fresh service through the real agent
+ * restore code, and verify files, manifest artifacts, secret absence,
+ * tamper/traversal/oversize rejection, and the 7-day window lifecycle.
+ */
+
+const dbPath = join(tmpdir(), `micahost-snap-${crypto.randomUUID()}.sqlite`);
+const backupDir = mkdtempSync(join(tmpdir(), 'micahost-snap-backups-'));
+const workDir = mkdtempSync(join(tmpdir(), 'micahost-snap-work-'));
+const originalEnv = { ...process.env };
+
+let database: typeof import('./accounts').database;
+let closeDatabase: typeof import('./accounts').closeDatabase;
+let snap: typeof import('./micasnap');
+let format: typeof import('./micasnap-format');
+let agent: typeof import('../agent/agent');
+let accountId: number;
+let otherAccountId: number;
+let nodeId: string;
+
+const T0 = Date.UTC(2026, 0, 15, 12, 0, 0);
+const DAY = 86_400_000;
+
+/** containerId -> server directory on "the node". */
+const serverDirs = new Map<string, string>();
+let running = true;
+const powerCalls: string[] = [];
+const installedArtifacts: string[] = [];
+
+const sha256 = (data: string | Uint8Array) =>
+  createHash('sha256').update(data).digest('hex');
+
+function seedFiles(dir: string, files: Record<string, string>) {
+  for (const [rel, content] of Object.entries(files)) {
+    const target = join(dir, rel);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+}
+
+function readTree(dir: string, rel: string): string | null {
+  const target = join(dir, rel);
+  return existsSync(target) ? readFileSync(target, 'utf8') : null;
+}
+
+function fakeDeps(): import('./micasnap').SnapDeps {
+  return {
+    archive: async (_node, containerId, paths) => {
+      const result = agent.createBackupArchiveWithin(
+        serverDirs.get(containerId)!, paths, {});
+      return {
+        stream: result.stream, included: result.included,
+        skipped: result.skipped, entries: result.entries,
+      };
+    },
+    restore: async (_node, containerId, paths, stream) => {
+      const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      const result = await agent.restoreBackupArchiveWithin(
+        serverDirs.get(containerId)!, bytes, paths, {});
+      return { files: result.files, dirs: result.dirs, bytes: result.bytes };
+    },
+    inspectRunning: async () => running,
+    power: async (_node, containerId, action) => {
+      powerCalls.push(`${containerId}:${action}`);
+      running = action === 'start';
+    },
+    consoleCommand: async () => {},
+    sleep: async () => {},
+    safetyBackup: async (serviceId, ownerId) => {
+      /* Real safety path needs the agent HTTP API; emulate the stored
+         artifact with the same agent archive code + a backup row. */
+      const backups = await import('./service-backups');
+      const ctx = database().query<{ docker_container_id: string }, [string]>(
+        'SELECT docker_container_id FROM services WHERE id = ?',
+      ).get(serviceId)!;
+      const paths = ['world', 'world_nether', 'world_the_end', 'plugins',
+        'server.properties', 'bukkit.yml', 'spigot.yml', 'ops.json',
+        'whitelist.json', 'banned-players.json', 'banned-ips.json',
+        'usercache.json', 'config'];
+      const archive = agent.createBackupArchiveWithin(
+        serverDirs.get(ctx.docker_container_id)!, paths, {});
+      const bytes = new Uint8Array(await new Response(archive.stream).arrayBuffer());
+      const id = crypto.randomUUID();
+      const dir = join(backupDir, serviceId);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, `${id}.tar.gz`), bytes);
+      backups.ensureBackupSchema(database());
+      database().query(`INSERT INTO service_backups
+        (id, service_id, account_id, kind, status, size_bytes, sha256,
+         paths_json, included_json, skipped_json, entries, created_at, completed_at)
+        VALUES (?, ?, ?, 'pre-restore', 'ready', ?, ?, ?, ?, '[]', ?, ?, ?)`)
+        .run(id, serviceId, ownerId, bytes.length, sha256(bytes),
+          JSON.stringify(paths), JSON.stringify(archive.included),
+          archive.entries, T0, T0);
+      return backups.listServiceBackups(serviceId).find((b) => b.id === id)!;
+    },
+    installAddon: async (ctx, artifact) => {
+      installedArtifacts.push(`${artifact.projectId}@${artifact.versionId}`);
+      const dir = serverDirs.get(ctx.containerId!)!;
+      seedFiles(dir, {
+        [`${artifact.targetDir}/${artifact.fileName}`]: `jar-bytes-${artifact.projectId}`,
+      });
+      const id = crypto.randomUUID();
+      database().query(`INSERT INTO service_addons
+        (id, service_id, source, kind, project_id, project_slug, project_name,
+         version_id, version_name, file_name, target_dir, sha256, size_bytes,
+         installed_by, installed_at, updated_at)
+        VALUES (?, ?, 'modrinth', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, ctx.serviceId, artifact.kind, artifact.projectId,
+          artifact.projectSlug, artifact.projectName, artifact.versionId,
+          artifact.versionName, artifact.fileName, artifact.targetDir,
+          artifact.sha256, artifact.sizeBytes, ctx.accountId, T0, T0);
+      const row = database().query<import('./modpack-installer').InstalledAddon, [string]>(
+        'SELECT * FROM service_addons WHERE id = ?').get(id)!;
+      return { addon: row };
+    },
+    installModpack: async () => { throw new Error('no modpack in this test'); },
+  };
+}
+
+function insertService(opts: {
+  status?: string; expiresAt?: number; account?: number; statusNote?: string;
+  files?: Record<string, string>;
+} = {}) {
+  const db = database();
+  const orderId = crypto.randomUUID();
+  const serviceId = crypto.randomUUID();
+  const containerId = `ctr-${serviceId.slice(0, 8)}`;
+  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+    VALUES (?, ?, 'snap-test-product', 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', 1, 72000, 72000, 'active', ?)`)
+    .run(orderId, opts.account ?? accountId, T0);
+  db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, status_note, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
+    VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, ?, '127.0.0.1')`)
+    .run(serviceId, orderId, opts.account ?? accountId,
+      opts.status ?? 'active', opts.statusNote ?? null, T0,
+      opts.expiresAt ?? T0 + 30 * DAY, containerId, nodeId);
+  const dir = join(workDir, containerId);
+  mkdirSync(dir, { recursive: true });
+  serverDirs.set(containerId, dir);
+  if (opts.files) seedFiles(dir, opts.files);
+  return { serviceId, containerId, dir };
+}
+
+const SOURCE_FILES: Record<string, string> = {
+  'world/level.dat': 'level-data-v1',
+  'world/region/r.0.0.mca': 'region-bytes',
+  'world_nether/DIM-1/data.dat': 'nether-data',
+  'plugins/Essentials/config.yml': 'essentials-config',
+  'plugins/Essentials.jar': 'jar-bytes-essentials',
+  'plugins/Unmanaged.jar': 'unmanaged-jar',
+  'plugins/forwarding.secret': 'super-secret-value',
+  '.env': 'TOKEN=do-not-leak',
+  'server.properties': 'level-name=world\nmotd=hello\n',
+  'ops.json': '[{"name":"owner"}]',
+  'paper-global.yml': 'proxies:\n  velocity:\n    secret: velocity-secret\n',
+};
+
+function seedAddonRow(serviceId: string) {
+  const installer = database();
+  installer.run(`CREATE TABLE IF NOT EXISTS service_addons (
+    id TEXT PRIMARY KEY, service_id TEXT NOT NULL, source TEXT NOT NULL,
+    kind TEXT NOT NULL, project_id TEXT NOT NULL, project_slug TEXT NOT NULL DEFAULT '',
+    project_name TEXT NOT NULL DEFAULT '', version_id TEXT NOT NULL,
+    version_name TEXT NOT NULL DEFAULT '', version_published_at INTEGER,
+    file_name TEXT NOT NULL, target_dir TEXT NOT NULL, sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0, installed_by INTEGER,
+    installed_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    last_checked_at INTEGER, icon_url TEXT, color INTEGER,
+    artwork_checked_at INTEGER)`);
+  installer.query(`INSERT INTO service_addons
+    (id, service_id, source, kind, project_id, project_slug, project_name,
+     version_id, version_name, file_name, target_dir, sha256, size_bytes,
+     installed_by, installed_at, updated_at)
+    VALUES (?, ?, 'modrinth', 'plugin', 'essentialsx', 'essentialsx',
+     'EssentialsX', 'v2210', '2.21.0', 'Essentials.jar', 'plugins', ?, ?, ?, ?, ?)`)
+    .run(crypto.randomUUID(), serviceId, sha256('jar-bytes-essentials'),
+      'jar-bytes-essentials'.length, accountId, T0, T0);
+}
+
+beforeAll(async () => {
+  process.env.MICAHOST_DB = dbPath;
+  process.env.MICAHOST_BACKUP_DIR = backupDir;
+  delete process.env.MICAHOST_SNAP_MAX_BYTES;
+  delete process.env.MICAHOST_SNAP_WINDOW_DELETE;
+  ({ database, closeDatabase } = await import('./accounts'));
+  snap = await import('./micasnap');
+  format = await import('./micasnap-format');
+  agent = await import('../agent/agent');
+  const db = database();
+  accountId = Number(db.query("INSERT INTO accounts (email, password_hash, role) VALUES (?, 'test', 'customer')")
+    .run('snap-owner@example.test').lastInsertRowid);
+  otherAccountId = Number(db.query("INSERT INTO accounts (email, password_hash, role) VALUES (?, 'test', 'customer')")
+    .run('snap-other@example.test').lastInsertRowid);
+  nodeId = crypto.randomUUID();
+  db.query(`INSERT INTO infra_nodes (id, name, driver, endpoint, auth_token, enabled, created_at, updated_at)
+    VALUES (?, 'agent-1', 'mica-agent', 'http://127.0.0.1:9710', 'x', 1, ?, ?)`)
+    .run(nodeId, T0, T0);
+  db.query(`INSERT INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, ptero_backups, provision_config, enabled, is_template, updated_at)
+    VALUES ('snap-test-product', 'hosting', 'game', 'Minecraft Paper', '2 vCPU', '4 GB', '20 GB', 'game', 72000, '[]', 2, ?, 1, 0, ?)`)
+    .run(JSON.stringify({
+      eggId: 'minecraft-paper',
+      environmentJson: JSON.stringify({ MINECRAFT_VERSION: '1.21.4' }),
+    }), T0);
+});
+
+afterAll(() => {
+  closeDatabase();
+  for (const suffix of ['', '-shm', '-wal']) rmSync(`${dbPath}${suffix}`, { force: true });
+  rmSync(backupDir, { recursive: true, force: true });
+  rmSync(workDir, { recursive: true, force: true });
+  for (const key of Object.keys(process.env)) {
+    if (!(key in originalEnv)) delete process.env[key];
+  }
+  Object.assign(process.env, originalEnv);
+});
+
+test('export -> import round-trip: files identical, artifacts resolved, secrets absent', async () => {
+  const source = insertService({ files: SOURCE_FILES });
+  seedAddonRow(source.serviceId);
+  running = true;
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  expect(exported.fileName).toEndWith('.micasnap');
+  const raw = readFileSync(exported.filePath);
+  expect(raw.subarray(0, 8).toString('ascii')).toBe('MICASNAP');
+  expect(raw.includes('super-secret-value')).toBe(false);
+  expect(raw.includes('do-not-leak')).toBe(false);
+  expect(raw.includes('velocity-secret')).toBe(false);
+  expect(raw.includes('jar-bytes-essentials')).toBe(false);
+  expect(raw.includes('unmanaged-jar')).toBe(false);
+
+  const manifest = exported.manifest;
+  expect(manifest.egg.id).toBe('minecraft-paper');
+  expect(manifest.game).toEqual({ version: '1.21.4', loader: 'paper' });
+  expect(manifest.worldIncluded).toBe(true);
+  expect(manifest.artifacts).toHaveLength(1);
+  expect(manifest.artifacts[0].projectId).toBe('essentialsx');
+  expect(manifest.artifacts[0].sha256).toBe(sha256('jar-bytes-essentials'));
+  expect(manifest.excluded.unmanagedJars).toContain('Unmanaged.jar');
+  expect(manifest.excluded.secretFiles).toBeGreaterThanOrEqual(1);
+  expect(manifest.variables.MINECRAFT_VERSION).toBe('1.21.4');
+  const level = manifest.files.find((f) => f.path === 'world/level.dat');
+  expect(level?.sha256).toBe(sha256('level-data-v1'));
+
+  const target = insertService({
+    files: { 'world/level.dat': 'old-level', 'plugins/Stale.jar': 'stale' },
+  });
+  running = true;
+  powerCalls.length = 0;
+  installedArtifacts.length = 0;
+  const imported = await snap.importSnapshot(target.serviceId, exported.filePath, {
+    accountId, actorId: accountId, now: T0, deps: fakeDeps(),
+  });
+  expect(imported.artifactsInstalled).toBe(1);
+  expect(installedArtifacts).toEqual(['essentialsx@v2210']);
+  expect(imported.wasRunning).toBe(true);
+  expect(powerCalls).toContain(`${target.containerId}:stop`);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('level-data-v1');
+  expect(readTree(target.dir, 'world/region/r.0.0.mca')).toBe('region-bytes');
+  expect(readTree(target.dir, 'world_nether/DIM-1/data.dat')).toBe('nether-data');
+  expect(readTree(target.dir, 'plugins/Essentials/config.yml')).toBe('essentials-config');
+  expect(readTree(target.dir, 'plugins/Essentials.jar')).toBe('jar-bytes-essentialsx');
+  expect(readTree(target.dir, 'server.properties')).toContain('motd=hello');
+  expect(readTree(target.dir, 'ops.json')).toContain('owner');
+  /* Secrets and unmanaged/stale jars never come back. */
+  expect(readTree(target.dir, 'plugins/forwarding.secret')).toBeNull();
+  expect(readTree(target.dir, '.env')).toBeNull();
+  expect(readTree(target.dir, 'plugins/Unmanaged.jar')).toBeNull();
+  expect(readTree(target.dir, 'plugins/Stale.jar')).toBeNull();
+  expect(imported.preImportBackupId).toBeTruthy();
+  rmSync(exported.filePath, { force: true });
+});
+
+test('export works while suspended inside the window, not after it', async () => {
+  const svc = insertService({
+    status: 'suspended',
+    statusNote: 'Tự động tạm ngưng do quá hạn gia hạn',
+    expiresAt: T0 - 2 * DAY,
+    files: { 'world/level.dat': 'suspended-level' },
+  });
+  const status = snap.getSnapshotStatus(svc.serviceId, T0)!;
+  expect(status.window.state).toBe('download');
+  expect(status.window.daysLeft).toBe(5);
+  expect(status.canExport).toBe(true);
+  expect(status.canImport).toBe(false);
+  const exported = await snap.exportSnapshot(svc.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  expect(exported.sizeBytes).toBeGreaterThan(0);
+  rmSync(exported.filePath, { force: true });
+
+  const after = T0 + 6 * DAY;
+  expect(snap.getSnapshotStatus(svc.serviceId, after)!.window.state).toBe('closed');
+  await expect(snap.exportSnapshot(svc.serviceId, {
+    accountId, now: after, deps: fakeDeps(),
+  })).rejects.toThrow(/hết 7 ngày/);
+});
+
+test('export/import are owner-only', async () => {
+  const svc = insertService({ files: { 'world/level.dat': 'x' } });
+  await expect(snap.exportSnapshot(svc.serviceId, {
+    accountId: otherAccountId, now: T0, deps: fakeDeps(),
+  })).rejects.toThrow(/tài khoản khác/);
+});
+
+test('tampered, traversal and oversize snapshots are rejected untouched', async () => {
+  const source = insertService({ files: SOURCE_FILES });
+  seedAddonRow(source.serviceId);
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const target = insertService({ files: { 'world/level.dat': 'keep-me' } });
+
+  /* Tamper: flip a payload byte. */
+  const tamperedPath = join(workDir, 'tampered.micasnap');
+  const bytes = Buffer.from(readFileSync(exported.filePath));
+  bytes[bytes.length - 40] ^= 0xff;
+  writeFileSync(tamperedPath, bytes);
+  await expect(snap.importSnapshot(target.serviceId, tamperedPath, {
+    accountId, now: T0, deps: fakeDeps(),
+  })).rejects.toThrow(/checksum/);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('keep-me');
+
+  /* Traversal: hand-build a payload with ../ entry + matching manifest. */
+  const evilDir = join(workDir, 'evil-src');
+  seedFiles(evilDir, { 'world/level.dat': 'evil' });
+  const evilArchive = agent.createBackupArchiveWithin(evilDir, ['world'], {});
+  const evilRaw = join(workDir, 'evil-raw.tar.gz');
+  writeFileSync(evilRaw, new Uint8Array(
+    await new Response(evilArchive.stream).arrayBuffer()));
+  const caps = { ...format.DEFAULT_SNAP_CAPS };
+  const filtered = await format.filterTarGz(
+    evilRaw, join(workDir, 'evil-payload.tar.gz'), () => true, caps);
+  const evilManifest = {
+    format: 'micasnap' as const, version: 1 as const,
+    createdAt: new Date(T0).toISOString(),
+    egg: { id: 'minecraft-paper', category: 'minecraft' },
+    game: { version: '1.21.4', loader: 'paper' },
+    variables: {}, paths: ['../outside'], includedPaths: [],
+    worldIncluded: false,
+    files: filtered.entries.map(({ mtimeMs: _m, ...e }) => e),
+    artifacts: [], modpack: null,
+    excluded: { secretFiles: 0, unmanagedJars: [] },
+    payload: {
+      codec: 'tar+gzip' as const, entries: filtered.entries.length,
+      totalBytes: filtered.totalBytes,
+    },
+    service: { panelType: 'game', productName: 'Minecraft Paper' },
+  };
+  const evilSnap = join(workDir, 'evil.micasnap');
+  await format.buildSnapFile(
+    join(workDir, 'evil-payload.tar.gz'), evilManifest, evilSnap, caps);
+  await expect(snap.importSnapshot(target.serviceId, evilSnap, {
+    accountId, now: T0, deps: fakeDeps(),
+  })).rejects.toThrow(/không hợp lệ|không an toàn/);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('keep-me');
+
+  /* Oversize: cap below the file size. */
+  process.env.MICAHOST_SNAP_MAX_BYTES = String(1024 * 1024);
+  try {
+    const bigPath = join(workDir, 'big.micasnap');
+    writeFileSync(bigPath, Buffer.alloc(2 * 1024 * 1024, 1));
+    await expect(snap.importSnapshot(target.serviceId, bigPath, {
+      accountId, now: T0, deps: fakeDeps(),
+    })).rejects.toThrow(/giới hạn dung lượng/);
+  } finally {
+    delete process.env.MICAHOST_SNAP_MAX_BYTES;
+  }
+  expect(readTree(target.dir, 'world/level.dat')).toBe('keep-me');
+  rmSync(exported.filePath, { force: true });
+});
+
+test('payload jar in a hand-built snapshot is rejected', async () => {
+  const srcDir = join(workDir, 'jar-src');
+  seedFiles(srcDir, {
+    'world/level.dat': 'x', 'plugins/Evil.jar': 'evil-jar',
+  });
+  const archive = agent.createBackupArchiveWithin(srcDir, ['world', 'plugins'], {});
+  const rawPath = join(workDir, 'jar-raw.tar.gz');
+  writeFileSync(rawPath, new Uint8Array(
+    await new Response(archive.stream).arrayBuffer()));
+  const caps = { ...format.DEFAULT_SNAP_CAPS };
+  const payloadPath = join(workDir, 'jar-payload.tar.gz');
+  const filtered = await format.filterTarGz(rawPath, payloadPath, () => true, caps);
+  const snapPath = join(workDir, 'jar.micasnap');
+  await format.buildSnapFile(payloadPath, {
+    format: 'micasnap', version: 1,
+    createdAt: new Date(T0).toISOString(),
+    egg: { id: 'minecraft-paper', category: 'minecraft' },
+    game: { version: '1.21.4', loader: 'paper' },
+    variables: {}, paths: ['world', 'plugins'],
+    includedPaths: ['world', 'plugins'], worldIncluded: true,
+    files: filtered.entries.map(({ mtimeMs: _m, ...e }) => e),
+    artifacts: [], modpack: null,
+    excluded: { secretFiles: 0, unmanagedJars: [] },
+    payload: {
+      codec: 'tar+gzip', entries: filtered.entries.length,
+      totalBytes: filtered.totalBytes,
+    },
+    service: { panelType: 'game', productName: 'Minecraft Paper' },
+  }, snapPath, caps);
+  const target = insertService({ files: { 'world/level.dat': 'keep-me' } });
+  await expect(snap.importSnapshot(target.serviceId, snapPath, {
+    accountId, now: T0, deps: fakeDeps(),
+  })).rejects.toThrow(/jar/);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('keep-me');
+  expect(readTree(target.dir, 'plugins/Evil.jar')).toBeNull();
+});
+
+test('artifact failure after write rolls back to the safety backup', async () => {
+  const source = insertService({ files: SOURCE_FILES });
+  seedAddonRow(source.serviceId);
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const target = insertService({
+    files: { 'world/level.dat': 'before-import', 'plugins/Old.jar': 'old' },
+  });
+  const deps = fakeDeps();
+  deps.installAddon = async () => { throw new Error('modrinth down'); };
+  await expect(snap.importSnapshot(target.serviceId, exported.filePath, {
+    accountId, now: T0, deps,
+  })).rejects.toThrow(/đã được khôi phục/);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('before-import');
+  rmSync(exported.filePath, { force: true });
+});
+
+test('window scheduler terminates only expiry-suspended past deadline', () => {
+  const past = insertService({
+    status: 'suspended',
+    statusNote: 'Tự động tạm ngưng do quá hạn gia hạn',
+    expiresAt: T0 - 8 * DAY,
+  });
+  const inside = insertService({
+    status: 'suspended',
+    statusNote: 'Tự động tạm ngưng do quá hạn gia hạn',
+    expiresAt: T0 - 3 * DAY,
+  });
+  const abuse = insertService({
+    status: 'suspended',
+    statusNote: 'Tạm ngưng do vi phạm chính sách',
+    expiresAt: T0 - 30 * DAY,
+  });
+  const paid = insertService({ status: 'active', expiresAt: T0 + 10 * DAY });
+  const result = snap.runSnapshotWindowTick(T0);
+  expect(result.terminated).toBe(1);
+  const statusOf = (id: string) => database().query<{ status: string }, [string]>(
+    'SELECT status FROM services WHERE id = ?').get(id)!.status;
+  expect(statusOf(past.serviceId)).toBe('terminated');
+  expect(statusOf(inside.serviceId)).toBe('suspended');
+  expect(statusOf(abuse.serviceId)).toBe('suspended');
+  expect(statusOf(paid.serviceId)).toBe('active');
+  /* Kill switch: no deletion when disabled. */
+  process.env.MICAHOST_SNAP_WINDOW_DELETE = '0';
+  try {
+    expect(snap.runSnapshotWindowTick(T0 + 30 * DAY).terminated).toBe(0);
+    expect(statusOf(inside.serviceId)).toBe('suspended');
+  } finally {
+    delete process.env.MICAHOST_SNAP_WINDOW_DELETE;
+  }
+});

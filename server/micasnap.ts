@@ -1,0 +1,979 @@
+import { randomUUID } from 'node:crypto';
+import {
+  createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+import { database } from './accounts';
+import {
+  getInfraNode, isValidServiceId, terminateExpiredDownloadWindowServices,
+  type InfraNode,
+} from './shop';
+import { isPayByPlayService, noteExternalPower } from './shop/sleep';
+import { loadGameEggs } from './games-catalog';
+import { codeEggById } from './code-hosting';
+import type { MicaEgg } from './mica-egg';
+import {
+  createAgentBackupArchive, getAgentServerStatus, restoreAgentBackupArchive,
+  runAgentPower, sendAgentConsoleCommand,
+} from './mica-agent';
+import {
+  backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
+  parseDiskBytes, resolveBackupDownload, type ServiceBackup,
+} from './service-backups';
+import {
+  getInstalledModpack, getInstallerContext, installAddon, installModpack,
+  isServiceInstallBusy, listInstalledAddons, listModpackFiles,
+  type InstalledAddon, type InstallerContext,
+} from './modpack-installer';
+import { withOpProgress, type OpProgressHandle } from './op-progress';
+import {
+  acquireRestoreLock, isRestoreInProgress, releaseRestoreLock,
+  RESTORE_IN_PROGRESS_MESSAGE,
+} from './service-locks';
+import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
+import { recordSchedulerRun } from './metrics';
+import { createLogger } from './logger';
+import {
+  DEFAULT_SNAP_CAPS, SnapError, buildSnapFile, extractSnapPayload,
+  filterTarGz, isAddonJarPath, isForbiddenPayloadPath, isSecretSnapPath,
+  parseSnapFile, type SnapArtifact, type SnapCaps, type SnapManifest,
+} from './micasnap-format';
+
+export { SnapError } from './micasnap-format';
+export type { SnapManifest } from './micasnap-format';
+
+const log = createLogger({ component: 'micasnap' });
+
+/**
+ * .micasnap portable snapshot service wiring (docs/micasnap.md).
+ *
+ * Export reuses the agent backup archive (egg backupPaths + known
+ * Minecraft config files), filters secrets/jars/managed addon binaries
+ * out of the payload at the panel, and records Modrinth artifacts in
+ * the manifest. Import validates the whole file first, takes the same
+ * pre-restore safety backup as backup restore, writes the payload via
+ * the agent restore API, then re-downloads artifacts/modpack through
+ * the existing installer (hash-verified); any failure after the write
+ * rolls back to the safety backup. Suspended/expired services can
+ * export during the 7-day download window; the scheduler terminates
+ * expiry-suspended services past the window via shop lifecycle.
+ */
+
+export interface SnapConfig {
+  maxBytes: number;
+  windowDays: number;
+  deleteAfterWindow: boolean;
+  tmpDir: string;
+}
+
+const envInt = (name: string, fallback: number, min: number, max: number) => {
+  const raw = Number(process.env[name] ?? Number.NaN);
+  return Number.isFinite(raw) ? Math.min(max, Math.max(min, Math.trunc(raw))) : fallback;
+};
+
+export function snapConfig(): SnapConfig {
+  return {
+    maxBytes: envInt('MICAHOST_SNAP_MAX_BYTES', DEFAULT_SNAP_CAPS.maxFileBytes,
+      1024 * 1024, 64 * 1024 ** 3),
+    windowDays: envInt('MICAHOST_SNAP_WINDOW_DAYS', 7, 1, 90),
+    deleteAfterWindow: process.env.MICAHOST_SNAP_WINDOW_DELETE !== '0',
+    tmpDir: resolve(process.env.MICAHOST_SNAP_TMP_DIR?.trim()
+      || join(backupConfig().dir, 'snap-tmp')),
+  };
+}
+
+function capsFor(cfg: SnapConfig, disk: string): SnapCaps {
+  const diskBytes = parseDiskBytes(disk);
+  return {
+    ...DEFAULT_SNAP_CAPS,
+    maxFileBytes: cfg.maxBytes,
+    maxTotalBytes: Math.min(200 * 1024 ** 3,
+      Math.max(4 * 1024 ** 3, diskBytes || 0)),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Service context                                                     */
+/* ------------------------------------------------------------------ */
+
+interface SnapCtx {
+  id: string;
+  account_id: number;
+  status: string;
+  status_note: string | null;
+  panel_type: string;
+  product_name: string;
+  disk: string;
+  expires_at: number;
+  docker_container_id: string | null;
+  infra_node_id: string | null;
+  provision_config: string | null;
+}
+
+function serviceCtx(serviceId: string): SnapCtx | null {
+  if (!isValidServiceId(serviceId)) return null;
+  return database().query<SnapCtx, [string]>(`
+    SELECT s.id, s.account_id, s.status, s.status_note, s.panel_type,
+      s.product_name, s.disk, s.expires_at, s.docker_container_id,
+      s.infra_node_id, cp.provision_config
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE s.id = ?`).get(serviceId) ?? null;
+}
+
+function eggForCtx(ctx: SnapCtx): { egg: MicaEgg | null; eggId: string | null } {
+  const { eggId } = eggBackupPaths(ctx);
+  if (!eggId) return { egg: null, eggId: null };
+  const egg = loadGameEggs().find((e) => e.id === eggId)
+    ?? codeEggById(eggId) ?? null;
+  return { egg, eggId };
+}
+
+/** Minecraft root config files that ride along with the egg backup
+ *  paths (paper-global.yml / velocity.toml stay out: proxy secrets). */
+export const SNAP_MINECRAFT_CONFIG_PATHS = [
+  'server.properties', 'bukkit.yml', 'spigot.yml', 'ops.json',
+  'whitelist.json', 'banned-players.json', 'banned-ips.json',
+  'usercache.json', 'config',
+];
+
+export function snapshotPaths(ctx: SnapCtx): {
+  eggId: string | null; category: string | null; paths: string[];
+} {
+  const { eggId, category, paths } = eggBackupPaths(ctx);
+  const out = [...paths];
+  if (category === 'minecraft') {
+    for (const extra of SNAP_MINECRAFT_CONFIG_PATHS) {
+      if (!out.includes(extra)) out.push(extra);
+    }
+  }
+  return { eggId, category, paths: out };
+}
+
+interface Support {
+  supported: boolean;
+  reason: 'ok' | 'not-game' | 'unlinked' | 'node-missing' | 'node-disabled'
+    | 'not-agent' | 'no-egg-paths';
+  node: InfraNode | null;
+  eggId: string | null;
+  category: string | null;
+  paths: string[];
+}
+
+function supportInfo(ctx: SnapCtx): Support {
+  const { eggId, category, paths } = snapshotPaths(ctx);
+  const base = { node: null, eggId, category, paths };
+  if (ctx.panel_type !== 'game' && ctx.panel_type !== 'code') {
+    return { ...base, supported: false, reason: 'not-game' };
+  }
+  if (!ctx.docker_container_id || !ctx.infra_node_id) {
+    return { ...base, supported: false, reason: 'unlinked' };
+  }
+  const node = getInfraNode(ctx.infra_node_id);
+  if (!node) return { ...base, supported: false, reason: 'node-missing' };
+  if (!node.enabled) return { ...base, node, supported: false, reason: 'node-disabled' };
+  if (node.driver !== 'mica-agent') return { ...base, node, supported: false, reason: 'not-agent' };
+  if (!paths.length) return { ...base, node, supported: false, reason: 'no-egg-paths' };
+  return { ...base, node, supported: true, reason: 'ok' };
+}
+
+const expired = (ctx: SnapCtx, now: number) =>
+  ctx.expires_at <= now && !isPayByPlayService(ctx.id);
+const operable = (ctx: SnapCtx, now: number) =>
+  ctx.status === 'active' && !expired(ctx, now);
+
+/* ------------------------------------------------------------------ */
+/* Download window                                                     */
+/* ------------------------------------------------------------------ */
+
+export interface SnapshotWindow {
+  /** active = paid/running; download = expired/suspended inside the
+   *  window; closed = past deadline; none = not a monthly service. */
+  state: 'active' | 'download' | 'closed' | 'none';
+  deadline: number | null;
+  daysLeft: number | null;
+  windowDays: number;
+}
+
+export function snapshotWindow(
+  ctx: Pick<SnapCtx, 'id' | 'status' | 'expires_at' | 'panel_type'>,
+  now = Date.now(),
+  cfg = snapConfig(),
+): SnapshotWindow {
+  const base = { windowDays: cfg.windowDays };
+  if ((ctx.panel_type !== 'game' && ctx.panel_type !== 'code')
+    || isPayByPlayService(ctx.id)
+    || !['active', 'suspended'].includes(ctx.status)) {
+    return { ...base, state: 'none', deadline: null, daysLeft: null };
+  }
+  const deadline = ctx.expires_at + cfg.windowDays * 86_400_000;
+  if (ctx.status === 'active' && ctx.expires_at > now) {
+    return { ...base, state: 'active', deadline, daysLeft: null };
+  }
+  if (now < deadline) {
+    return {
+      ...base, state: 'download', deadline,
+      daysLeft: Math.max(0, Math.ceil((deadline - now) / 86_400_000)),
+    };
+  }
+  return { ...base, state: 'closed', deadline, daysLeft: 0 };
+}
+
+export interface SnapshotStatus {
+  supported: boolean;
+  reason: Support['reason'];
+  eggId: string | null;
+  paths: string[];
+  canExport: boolean;
+  canImport: boolean;
+  window: SnapshotWindow;
+  maxBytes: number;
+}
+
+export function getSnapshotStatus(serviceId: string, now = Date.now()): SnapshotStatus | null {
+  const ctx = serviceCtx(serviceId);
+  if (!ctx) return null;
+  const cfg = snapConfig();
+  const support = supportInfo(ctx);
+  const window = snapshotWindow(ctx, now, cfg);
+  return {
+    supported: support.supported,
+    reason: support.reason,
+    eggId: support.eggId,
+    paths: support.paths,
+    canExport: support.supported
+      && ['active', 'suspended'].includes(ctx.status)
+      && window.state !== 'closed',
+    canImport: support.supported && operable(ctx, now),
+    window,
+    maxBytes: cfg.maxBytes,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Variables (non-secret only)                                         */
+/* ------------------------------------------------------------------ */
+
+const SECRET_KEY_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE)/i;
+const SHELL_META_RE = /[;&|`$<>\n\r\\'"]/;
+
+function resolvedEnv(ctx: SnapCtx, egg: MicaEgg | null): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const variable of egg?.variables ?? []) {
+    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)) {
+      env[variable.envVariable] = variable.defaultValue;
+    }
+  }
+  try {
+    const cfg = JSON.parse(ctx.provision_config ?? '{}') as Record<string, unknown>;
+    if (typeof cfg.env === 'string') {
+      for (const entry of cfg.env.split(/[\r\n,;]+/)) {
+        const eq = entry.indexOf('=');
+        if (eq > 0 && /^[A-Z][A-Z0-9_]*$/.test(entry.slice(0, eq).trim())) {
+          env[entry.slice(0, eq).trim()] = entry.slice(eq + 1).trim();
+        }
+      }
+    }
+    if (typeof cfg.environmentJson === 'string') {
+      const parsed = JSON.parse(cfg.environmentJson) as Record<string, unknown>;
+      for (const [key, value] of Object.entries(parsed)) {
+        if (/^[A-Z][A-Z0-9_]*$/.test(key)
+          && (typeof value === 'string' || typeof value === 'number')) {
+          env[key] = String(value);
+        }
+      }
+    }
+  } catch { /* malformed product config: egg defaults only */ }
+  try {
+    const db = database();
+    const hasOverrides = db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_env_overrides'",
+    ).get();
+    if (hasOverrides) {
+      for (const row of db.query<{ key: string; value: string }, [string]>(
+        'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
+      ).all(ctx.id)) {
+        if (/^[A-Z][A-Z0-9_]*$/.test(row.key)) env[row.key] = row.value;
+      }
+    }
+  } catch { /* overrides best-effort */ }
+  return env;
+}
+
+/** Egg variables safe to carry in a portable file. Code/tool eggs keep
+ *  their bot tokens in the masked env store, never here: only
+ *  userViewable egg variables with non-secret names/values pass. */
+export function snapshotVariables(
+  ctx: SnapCtx, egg: MicaEgg | null,
+): Record<string, string> {
+  if (!egg) return {};
+  const env = resolvedEnv(ctx, egg);
+  const out: Record<string, string> = {};
+  for (const variable of egg.variables) {
+    const key = variable.envVariable;
+    if (!variable.userViewable || SECRET_KEY_RE.test(key)) continue;
+    const value = env[key];
+    if (typeof value !== 'string' || value.length > 512
+      || SHELL_META_RE.test(value) || /[\0-\x1f\x7f]/.test(value)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+function gameInfo(ctx: SnapCtx): SnapManifest['game'] {
+  const profile = getInstallerContext(ctx.id)?.profile;
+  return profile ? { version: profile.mcVersion, loader: profile.loader } : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dependencies (injectable for tests, same pattern as backups)        */
+/* ------------------------------------------------------------------ */
+
+export interface SnapDeps {
+  archive: (node: InfraNode, containerId: string, paths: string[]) => Promise<{
+    stream: ReadableStream<Uint8Array>; included: string[]; skipped: string[]; entries: number;
+  }>;
+  restore: (node: InfraNode, containerId: string, paths: string[],
+    archive: ReadableStream<Uint8Array>, maxBytes?: number) => Promise<{ files: number; dirs: number; bytes: number }>;
+  inspectRunning: (node: InfraNode, containerId: string) => Promise<boolean>;
+  power: (node: InfraNode, containerId: string, action: 'start' | 'stop') => Promise<void>;
+  consoleCommand: (node: InfraNode, containerId: string, command: string) => Promise<void>;
+  sleep: (ms: number) => Promise<void>;
+  safetyBackup: (serviceId: string, accountId: number) => Promise<ServiceBackup>;
+  installAddon: (ctx: InstallerContext, artifact: SnapArtifact, actorId: number)
+    => Promise<{ addon: InstalledAddon }>;
+  installModpack: (ctx: InstallerContext, pack: NonNullable<SnapManifest['modpack']>, actorId: number)
+    => Promise<unknown>;
+}
+
+const defaultDeps: SnapDeps = {
+  archive: createAgentBackupArchive,
+  restore: restoreAgentBackupArchive,
+  inspectRunning: async (node, containerId) =>
+    (await getAgentServerStatus(node, containerId)).running,
+  power: (node, containerId, action) => runAgentPower(node, containerId, action),
+  consoleCommand: sendAgentConsoleCommand,
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  safetyBackup: (serviceId, accountId) => createServiceBackup(
+    serviceId, 'pre-restore',
+    { accountId, bypassLimits: true, fromRestore: true }),
+  installAddon: (ctx, artifact, actorId) => installAddon(ctx, {
+    source: 'modrinth', kind: artifact.kind,
+    projectId: artifact.projectId, versionId: artifact.versionId,
+    projectName: artifact.projectName || undefined,
+    projectSlug: artifact.projectSlug || undefined,
+    overwrite: true, actorId,
+  }),
+  installModpack: (ctx, pack, actorId) => installModpack(ctx, {
+    projectId: pack.projectId, versionId: pack.versionId,
+    projectName: pack.projectName || undefined,
+    projectSlug: pack.projectSlug || undefined,
+    actorId,
+  }),
+};
+
+function recordSnapEvent(ctx: SnapCtx, note: string, now: number) {
+  try {
+    database().query(`INSERT INTO service_events
+      (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
+      VALUES (?, NULL, 'status', ?, ?, ?, ?)`)
+      .run(ctx.id, ctx.status, ctx.status, note.slice(0, 400), now);
+  } catch { /* events are best-effort */ }
+}
+
+function tmpPath(cfg: SnapConfig, suffix: string): string {
+  mkdirSync(cfg.tmpDir, { recursive: true });
+  return join(cfg.tmpDir, `${randomUUID()}${suffix}`);
+}
+
+async function streamToFile(
+  stream: ReadableStream<Uint8Array>,
+  filePath: string,
+  maxBytes: number,
+  onBytes?: (bytes: number) => void,
+): Promise<number> {
+  const out = createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
+  let size = 0;
+  try {
+    const reader = stream.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      onBytes?.(size);
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new SnapError('too-large',
+          'Dữ liệu server vượt quá giới hạn xuất .micasnap.', 413);
+      }
+      if (!out.write(value)) await new Promise<void>((r) => out.once('drain', r));
+    }
+    await new Promise<void>((resolveEnd, rejectEnd) => {
+      out.on('error', rejectEnd);
+      out.end(() => resolveEnd());
+    });
+    return size;
+  } catch (error) {
+    out.destroy();
+    rmSync(filePath, { force: true });
+    throw error;
+  }
+}
+
+/** Stream a built snapshot to the client, deleting the temp file when
+ *  the stream ends or the client disconnects. */
+export function streamSnapshotFile(filePath: string): ReadableStream<Uint8Array> {
+  const inner = fileReadableStream(filePath);
+  const reader = inner.getReader();
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    rmSync(filePath, { force: true });
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) { cleanup(); controller.close(); return; }
+        controller.enqueue(value);
+      } catch (error) {
+        cleanup();
+        controller.error(error);
+      }
+    },
+    async cancel() {
+      await reader.cancel().catch(() => {});
+      cleanup();
+    },
+  });
+}
+
+const inFlight = new Set<string>();
+
+function assertOwner(ctx: SnapCtx, accountId: number | undefined) {
+  if (accountId !== undefined && accountId !== ctx.account_id) {
+    throw new SnapError('forbidden', 'Bản chụp thuộc về tài khoản khác.', 403);
+  }
+}
+
+function assertSupported(ctx: SnapCtx): Support & { node: InfraNode } {
+  const support = supportInfo(ctx);
+  if (!support.supported || !support.node || !ctx.docker_container_id) {
+    throw new SnapError('unsupported',
+      'Bản chụp .micasnap cần server trên node Mica Agent với egg có đường dẫn sao lưu.', 409);
+  }
+  return support as Support & { node: InfraNode };
+}
+
+/* ------------------------------------------------------------------ */
+/* Export                                                              */
+/* ------------------------------------------------------------------ */
+
+export interface ExportResult {
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  manifest: SnapManifest;
+}
+
+export async function exportSnapshot(
+  serviceId: string,
+  options: { accountId?: number; now?: number; deps?: SnapDeps } = {},
+): Promise<ExportResult> {
+  return withOpProgress(serviceId,
+    { kind: 'snap-export', phase: 'snap-archive' },
+    (progress) => exportSnapshotInner(serviceId, options, progress),
+    { deferUntilUpdate: true });
+}
+
+async function exportSnapshotInner(
+  serviceId: string,
+  options: { accountId?: number; now?: number; deps?: SnapDeps },
+  progress: OpProgressHandle,
+): Promise<ExportResult> {
+  const now = options.now ?? Date.now();
+  const deps = options.deps ?? defaultDeps;
+  const cfg = snapConfig();
+  const ctx = serviceCtx(serviceId);
+  if (!ctx) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
+  assertOwner(ctx, options.accountId);
+  if (!['active', 'suspended'].includes(ctx.status)) {
+    throw new SnapError('inactive',
+      'Chỉ xuất được bản chụp khi dịch vụ đang hoạt động hoặc tạm ngưng.', 423);
+  }
+  const window = snapshotWindow(ctx, now, cfg);
+  if (window.state === 'closed') {
+    throw new SnapError('inactive',
+      `Đã hết ${cfg.windowDays} ngày tải bản chụp kể từ ngày hết hạn.`, 423);
+  }
+  const support = assertSupported(ctx);
+  if (isRestoreInProgress(serviceId)) {
+    throw new SnapError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
+  }
+  if (isServiceInstallBusy(serviceId)) {
+    throw new SnapError('conflict',
+      'Đang cài/gỡ plugin/mod trên server này, chờ xong rồi xuất bản chụp.', 409);
+  }
+  if (inFlight.has(serviceId)) {
+    throw new SnapError('conflict', 'Đang có một lượt xuất/nhập bản chụp chạy cho server này.', 409);
+  }
+  inFlight.add(serviceId);
+  const rawPath = tmpPath(cfg, '.raw.tar.gz');
+  const payloadPath = tmpPath(cfg, '.payload.tar.gz');
+  const snapPath = tmpPath(cfg, '.micasnap');
+  try {
+    if (support.category === 'minecraft') {
+      progress.update({ phase: 'snap-flush' });
+      const running = await deps.inspectRunning(support.node, ctx.docker_container_id!)
+        .catch(() => false);
+      if (running) {
+        await deps.consoleCommand(support.node, ctx.docker_container_id!, 'save-all flush')
+          .catch(() => {});
+        await deps.sleep(2_000);
+      }
+    }
+    progress.update({ phase: 'snap-archive', bytesDone: 0 });
+    const archive = await deps.archive(
+      support.node, ctx.docker_container_id!, support.paths);
+    await streamToFile(archive.stream, rawPath, cfg.maxBytes,
+      (bytes) => progress.update({ bytesDone: bytes }));
+
+    /* Managed binaries never ride in the payload: addons + modpack
+       files are re-downloaded from Modrinth on import. */
+    const addons = listInstalledAddons(serviceId);
+    const managedPaths = new Set<string>();
+    const artifacts: SnapArtifact[] = [];
+    const unmanagedJars: string[] = [];
+    for (const addon of addons) {
+      managedPaths.add(`${addon.target_dir}/${addon.file_name}`);
+      if (addon.source === 'modrinth') {
+        artifacts.push({
+          source: 'modrinth', kind: addon.kind,
+          projectId: addon.project_id, projectSlug: addon.project_slug,
+          projectName: addon.project_name, versionId: addon.version_id,
+          versionName: addon.version_name, fileName: addon.file_name,
+          targetDir: addon.target_dir, sha256: addon.sha256,
+          sha512: null, sizeBytes: addon.size_bytes,
+        });
+      } else {
+        unmanagedJars.push(addon.file_name);
+      }
+    }
+    const pack = getInstalledModpack(serviceId);
+    if (pack) {
+      for (const file of listModpackFiles(serviceId)) {
+        managedPaths.add(file.rel_path);
+      }
+    }
+
+    progress.update({ phase: 'snap-pack', bytesDone: undefined });
+    let secretFiles = 0;
+    const filtered = await filterTarGz(rawPath, payloadPath, ({ path, type }) => {
+      if (type === 'file' && isSecretSnapPath(path)) { secretFiles += 1; return false; }
+      if (managedPaths.has(path)) return false;
+      if (type === 'file' && isForbiddenPayloadPath(path)) {
+        if (isAddonJarPath(path)) {
+          const name = path.split('/').pop()!;
+          if (!unmanagedJars.includes(name)) unmanagedJars.push(name);
+        }
+        return false;
+      }
+      return true;
+    }, capsFor(cfg, ctx.disk));
+    if (!filtered.entries.some((e) => e.type === 'file')) {
+      throw new SnapError('failed',
+        'Server chưa có dữ liệu nào trong các đường dẫn sao lưu để xuất.', 409);
+    }
+    const includedPaths = support.paths.filter((p) =>
+      filtered.entries.some((e) => e.path === p || e.path.startsWith(`${p}/`)));
+    const { egg } = eggForCtx(ctx);
+    const built = await buildSnapFile(payloadPath, {
+      format: 'micasnap',
+      version: 1,
+      createdAt: new Date(now).toISOString(),
+      egg: { id: support.eggId ?? 'unknown', category: support.category },
+      game: gameInfo(ctx),
+      variables: snapshotVariables(ctx, egg),
+      paths: support.paths,
+      includedPaths,
+      worldIncluded: includedPaths.some((p) =>
+        /(^|\/)(world|world_nether|world_the_end|save|saves|savegames?)(\/|$)/i.test(p)),
+      files: filtered.entries.map(({ mtimeMs: _mtime, ...entry }) => entry),
+      artifacts,
+      modpack: pack ? {
+        source: 'modrinth', projectId: pack.project_id,
+        projectSlug: pack.project_slug, projectName: pack.project_name,
+        versionId: pack.version_id, versionName: pack.version_name,
+      } : null,
+      excluded: { secretFiles, unmanagedJars: unmanagedJars.slice(0, 200) },
+      payload: {
+        codec: 'tar+gzip',
+        entries: filtered.entries.length,
+        totalBytes: filtered.totalBytes,
+      },
+      service: { panelType: ctx.panel_type, productName: ctx.product_name },
+    }, snapPath, capsFor(cfg, ctx.disk));
+
+    const stamp = new Date(now).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    recordSnapEvent(ctx,
+      `Đã xuất bản chụp .micasnap (${built.sizeBytes} bytes, ${filtered.entries.length} mục, sha256 ${built.sha256.slice(0, 12)}…)`,
+      now);
+    log.info('snap.exported', {
+      serviceId, sizeBytes: built.sizeBytes, entries: filtered.entries.length,
+    });
+    return {
+      filePath: snapPath,
+      fileName: `micahost-${(support.eggId ?? 'server')}-${stamp}.micasnap`,
+      sizeBytes: built.sizeBytes,
+      sha256: built.sha256,
+      manifest: built.manifest,
+    };
+  } catch (error) {
+    rmSync(snapPath, { force: true });
+    if (error instanceof SnapError) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new SnapError('failed', `Xuất bản chụp thất bại: ${message.slice(0, 200)}`, 502);
+  } finally {
+    rmSync(rawPath, { force: true });
+    rmSync(payloadPath, { force: true });
+    inFlight.delete(serviceId);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Import                                                              */
+/* ------------------------------------------------------------------ */
+
+export interface ImportResult {
+  files: number;
+  artifactsInstalled: number;
+  modpackInstalled: boolean;
+  variablesApplied: string[];
+  preImportBackupId: string;
+  wasRunning: boolean;
+  manifest: SnapManifest;
+}
+
+export async function importSnapshot(
+  serviceId: string,
+  snapPath: string,
+  options: { accountId?: number; actorId?: number; now?: number; deps?: SnapDeps } = {},
+): Promise<ImportResult> {
+  return withOpProgress(serviceId,
+    { kind: 'snap-import', phase: 'snap-verify' },
+    (progress) => importSnapshotInner(serviceId, snapPath, options, progress));
+}
+
+async function importSnapshotInner(
+  serviceId: string,
+  snapPath: string,
+  options: { accountId?: number; actorId?: number; now?: number; deps?: SnapDeps },
+  progress: OpProgressHandle,
+): Promise<ImportResult> {
+  const now = options.now ?? Date.now();
+  const deps = options.deps ?? defaultDeps;
+  const cfg = snapConfig();
+  const ctx = serviceCtx(serviceId);
+  if (!ctx) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
+  assertOwner(ctx, options.accountId);
+  if (!operable(ctx, now)) {
+    throw new SnapError('inactive',
+      'Chỉ nhập bản chụp khi dịch vụ đang hoạt động và chưa hết hạn. Gia hạn trước nếu đã hết hạn.', 423);
+  }
+  const support = assertSupported(ctx);
+  if (inFlight.has(serviceId)) {
+    throw new SnapError('conflict', 'Đang có một lượt xuất/nhập bản chụp chạy cho server này.', 409);
+  }
+  if (isServiceInstallBusy(serviceId)) {
+    throw new SnapError('conflict',
+      'Đang cài/gỡ plugin/mod trên server này, chờ xong rồi nhập bản chụp.', 409);
+  }
+
+  /* Phase 1: validate everything before touching the target. */
+  progress.update({ phase: 'snap-verify' });
+  const parsed = await parseSnapFile(snapPath, capsFor(cfg, ctx.disk));
+  const { manifest } = parsed;
+  if (manifest.egg.id !== support.eggId) {
+    throw new SnapError('egg-mismatch',
+      `Bản chụp thuộc egg ${manifest.egg.id}, server này dùng egg ${support.eggId ?? 'khác'}. Chỉ nhập vào server cùng loại.`, 409);
+  }
+  const allowedPaths = new Set(support.paths);
+  for (const path of manifest.paths) {
+    if (!allowedPaths.has(path)) {
+      throw new SnapError('invalid',
+        `Bản chụp chứa đường dẫn ${path.slice(0, 80)} không thuộc egg của server này.`, 400);
+    }
+  }
+  for (const file of manifest.files) {
+    const inside = manifest.paths.some(
+      (p) => file.path === p || file.path.startsWith(`${p}/`));
+    if (!inside) {
+      throw new SnapError('invalid',
+        `Bản chụp chứa tệp ngoài các đường dẫn đã khai báo: ${file.path.slice(0, 80)}`, 400);
+    }
+  }
+  const installerCtx = getInstallerContext(serviceId, now);
+  if (manifest.artifacts.length || manifest.modpack) {
+    const profile = installerCtx?.profile;
+    if (!profile || !manifest.game
+      || profile.mcVersion !== manifest.game.version
+      || profile.loader !== manifest.game.loader) {
+      throw new SnapError('egg-mismatch',
+        'Phiên bản Minecraft/loader của server không khớp bản chụp nên không cài lại được plugin/mod. Đổi server về đúng phiên bản trong bản chụp trước.', 409);
+    }
+  }
+
+  if (!acquireRestoreLock(serviceId)) {
+    throw new SnapError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
+  }
+  inFlight.add(serviceId);
+  const payloadPath = tmpPath(cfg, '.payload.tar.gz');
+  let safety: ServiceBackup | null = null;
+  let wroteFiles = false;
+  const oldAddons = listInstalledAddons(serviceId);
+  const oldPack = getInstalledModpack(serviceId);
+  try {
+    progress.update({ phase: 'snap-safety' });
+    safety = await deps.safetyBackup(serviceId, ctx.account_id);
+
+    progress.update({ phase: 'snap-stop' });
+    const wasRunning = await deps.inspectRunning(support.node, ctx.docker_container_id!)
+      .catch(() => false);
+    if (wasRunning) {
+      await deps.power(support.node, ctx.docker_container_id!, 'stop');
+      noteExternalPower(serviceId, 'stop', now);
+    }
+
+    progress.update({ phase: 'snap-extract' });
+    await extractSnapPayload(snapPath, parsed, payloadPath);
+    const maxRestoreBytes = capsFor(cfg, ctx.disk).maxTotalBytes;
+    wroteFiles = true;
+    const restored = await deps.restore(
+      support.node, ctx.docker_container_id!, manifest.paths,
+      fileReadableStream(payloadPath), maxRestoreBytes);
+
+    /* Payload replaced the addon dirs; old rows no longer describe
+       disk. Clear them, then re-download the manifest set. */
+    const db = database();
+    db.query('DELETE FROM service_addons WHERE service_id = ?').run(serviceId);
+    db.query('DELETE FROM service_modpacks WHERE service_id = ?').run(serviceId);
+
+    progress.update({
+      phase: 'snap-addons', filesDone: 0,
+      filesTotal: manifest.artifacts.length + (manifest.modpack ? 1 : 0),
+    });
+    const actorId = options.actorId ?? ctx.account_id;
+    let installed = 0;
+    if (manifest.modpack) {
+      await deps.installModpack(installerCtx!, manifest.modpack, actorId);
+      const packNow = getInstalledModpack(serviceId);
+      if (!packNow || packNow.project_id !== manifest.modpack.projectId
+        || packNow.version_id !== manifest.modpack.versionId) {
+        throw new SnapError('failed',
+          'Modpack cài lại không khớp bản chụp.', 502);
+      }
+      installed += 1;
+      progress.update({ filesDone: installed });
+    }
+    for (const artifact of manifest.artifacts) {
+      const { addon } = await deps.installAddon(installerCtx!, artifact, actorId);
+      if (addon.sha256 !== artifact.sha256) {
+        throw new SnapError('checksum',
+          `Plugin/mod ${artifact.projectName || artifact.projectId} tải lại không khớp checksum trong bản chụp.`, 502);
+      }
+      installed += 1;
+      progress.update({ filesDone: installed });
+    }
+
+    const variablesApplied = applySnapshotVariables(ctx, manifest);
+    recordSnapEvent(ctx,
+      `Đã nhập bản chụp .micasnap (${restored.files} tệp, ${manifest.artifacts.length} plugin/mod${manifest.modpack ? ' + modpack' : ''}); server đang dừng, bản an toàn trước nhập: ${safety.id.slice(0, 8)}`,
+      options.now ?? Date.now());
+    log.info('snap.imported', { serviceId, files: restored.files, installed });
+    return {
+      files: restored.files,
+      artifactsInstalled: manifest.artifacts.length,
+      modpackInstalled: Boolean(manifest.modpack),
+      variablesApplied,
+      preImportBackupId: safety.id,
+      wasRunning,
+      manifest,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (wroteFiles && safety) {
+      /* Roll back to the pre-import safety backup, files + addon rows. */
+      try {
+        progress.update({ phase: 'snap-rollback' });
+        const safetyFile = resolveBackupDownload(serviceId, safety.id, ctx.account_id);
+        await deps.restore(
+          support.node, ctx.docker_container_id!,
+          safety.paths.length ? safety.paths : support.paths,
+          fileReadableStream(safetyFile.filePath),
+          capsFor(cfg, ctx.disk).maxTotalBytes);
+        restoreAddonRows(serviceId, oldAddons, oldPack?.id ?? null);
+        recordSnapEvent(ctx,
+          `Nhập bản chụp thất bại (${message.slice(0, 160)}); đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,
+          options.now ?? Date.now());
+        throw new SnapError('failed',
+          `Nhập bản chụp thất bại: ${message.slice(0, 200)}. Dữ liệu trước nhập đã được khôi phục từ bản an toàn ${safety.id.slice(0, 8)}.`,
+          502);
+      } catch (rollbackError) {
+        if (rollbackError instanceof SnapError
+          && rollbackError.message.includes('đã được khôi phục')) {
+          throw rollbackError;
+        }
+        recordSnapEvent(ctx,
+          `Nhập bản chụp thất bại (${message.slice(0, 140)}) và khôi phục an toàn cũng lỗi; bản an toàn: ${safety.id.slice(0, 8)}`,
+          options.now ?? Date.now());
+        throw new SnapError('failed',
+          `Nhập bản chụp thất bại: ${message.slice(0, 160)}. Khôi phục tự động không xong — dữ liệu trước nhập nằm ở bản sao lưu an toàn ${safety.id.slice(0, 8)}, hãy khôi phục bản đó trong mục Sao lưu.`,
+          502);
+      }
+    }
+    if (error instanceof SnapError) throw error;
+    throw new SnapError('failed', `Nhập bản chụp thất bại: ${message.slice(0, 200)}`, 502);
+  } finally {
+    rmSync(payloadPath, { force: true });
+    inFlight.delete(serviceId);
+    releaseRestoreLock(serviceId);
+  }
+}
+
+function restoreAddonRows(
+  serviceId: string,
+  oldAddons: InstalledAddon[],
+  _oldPackId: string | null,
+) {
+  const db = database();
+  try {
+    db.query('DELETE FROM service_addons WHERE service_id = ?').run(serviceId);
+    db.query('DELETE FROM service_modpacks WHERE service_id = ?').run(serviceId);
+    for (const addon of oldAddons) {
+      db.query(`INSERT OR IGNORE INTO service_addons
+        (id, service_id, source, kind, project_id, project_slug, project_name,
+         version_id, version_name, version_published_at, file_name, target_dir,
+         sha256, size_bytes, installed_by, installed_at, updated_at,
+         last_checked_at, icon_url, color, artwork_checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(addon.id, serviceId, addon.source, addon.kind, addon.project_id,
+          addon.project_slug, addon.project_name, addon.version_id,
+          addon.version_name, addon.version_published_at, addon.file_name,
+          addon.target_dir, addon.sha256, addon.size_bytes,
+          addon.installed_by, addon.installed_at, addon.updated_at,
+          addon.last_checked_at, addon.icon_url, addon.color,
+          addon.artwork_checked_at);
+    }
+    /* Modpack row is not resurrected: its manifest files were restored
+       with the payload, but pack bookkeeping (prev snapshot) may not
+       match; the owner can reinstall the pack from the addons tab. */
+  } catch { /* rollback of rows is best-effort; files already restored */ }
+}
+
+function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] {
+  const { egg } = eggForCtx(ctx);
+  if (!egg) return [];
+  const editable = new Set(egg.variables
+    .filter((v) => v.userEditable && v.userViewable)
+    .map((v) => v.envVariable));
+  const applied: string[] = [];
+  const db = database();
+  try {
+    db.run(`CREATE TABLE IF NOT EXISTS service_env_overrides (
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (service_id, key))`);
+    for (const [key, value] of Object.entries(manifest.variables)) {
+      if (!editable.has(key) || SECRET_KEY_RE.test(key)
+        || SHELL_META_RE.test(value)) continue;
+      db.query('INSERT OR REPLACE INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')
+        .run(ctx.id, key, value);
+      applied.push(key);
+    }
+  } catch { /* variables are best-effort; files already restored */ }
+  return applied;
+}
+
+/** Receive an uploaded .micasnap body into a temp file (capped). */
+export async function receiveSnapshotUpload(
+  body: ReadableStream<Uint8Array> | null,
+  cfg = snapConfig(),
+): Promise<string> {
+  if (!body) {
+    throw new SnapError('invalid', 'Chưa nhận được file .micasnap.', 400);
+  }
+  const filePath = tmpPath(cfg, '.upload.micasnap');
+  try {
+    const size = await streamToFile(body, filePath, cfg.maxBytes);
+    if (size === 0) {
+      rmSync(filePath, { force: true });
+      throw new SnapError('invalid', 'File .micasnap rỗng.', 400);
+    }
+    return filePath;
+  } catch (error) {
+    rmSync(filePath, { force: true });
+    if (error instanceof SnapError) throw error;
+    throw new SnapError('failed', 'Tải file .micasnap lên thất bại.', 502);
+  }
+}
+
+export function discardSnapshotUpload(filePath: string) {
+  rmSync(filePath, { force: true });
+}
+
+/* ------------------------------------------------------------------ */
+/* Window scheduler                                                    */
+/* ------------------------------------------------------------------ */
+
+export function sweepSnapTmp(now = Date.now(), cfg = snapConfig()): number {
+  if (!existsSync(cfg.tmpDir)) return 0;
+  let removed = 0;
+  for (const entry of readdirSync(cfg.tmpDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const filePath = join(cfg.tmpDir, entry.name);
+    try {
+      if (now - statSync(filePath).mtimeMs > 24 * 3_600_000) {
+        rmSync(filePath, { force: true });
+        removed += 1;
+      }
+    } catch { /* vanished mid-sweep */ }
+  }
+  return removed;
+}
+
+export function runSnapshotWindowTick(now = Date.now()): { terminated: number } {
+  const cfg = snapConfig();
+  try { sweepSnapTmp(now, cfg); } catch (error) {
+    log.error('snap.tmp_sweep_failed', { err: error });
+  }
+  if (!cfg.deleteAfterWindow) return { terminated: 0 };
+  const terminated = terminateExpiredDownloadWindowServices(
+    now, cfg.windowDays * 86_400_000);
+  if (terminated) log.info('snap.window_terminated', { terminated });
+  return { terminated };
+}
+
+let schedulerStarted = false;
+export function startSnapshotScheduler(intervalMs = 15 * 60_000) {
+  if (schedulerStarted) return;
+  schedulerStarted = true;
+  const tick = () => {
+    recordHeartbeat('micasnap-window', intervalMs);
+    const started = performance.now();
+    try {
+      runSnapshotWindowTick();
+      recordSchedulerRun('micasnap-window', 'ok',
+        (performance.now() - started) / 1000);
+    } catch (error) {
+      recordHeartbeatError('micasnap-window', intervalMs);
+      recordSchedulerRun('micasnap-window', 'error',
+        (performance.now() - started) / 1000);
+      log.error('snap.window_tick_failed', { err: error });
+    }
+  };
+  tick();
+  setInterval(tick, intervalMs).unref?.();
+}
