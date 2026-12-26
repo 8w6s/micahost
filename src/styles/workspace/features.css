@@ -41,7 +41,18 @@
 .invoice-wait-status { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink); font-size: 13px; font-weight: 600; }
 .invoice-spinner { width: 15px; height: 15px; border: 2px solid var(--border); border-top-color: var(--brand); border-radius: 50%; animation: mica-spin 0.8s linear infinite; flex-shrink: 0; }
 @keyframes mica-spin { to { transform: rotate(360deg); } }
-.invoice-checkout-methods { display: grid; gap: 12px; min-width: 0; align-content: start; }
+/* QR first when the wallet cannot pay: the insufficient-wallet box and
+   step chrome must not push the QR below the fold on desktop either
+   (mobile already reordered). Wallet-enough keeps its one-tap box first. */
+.invoice-checkout-methods { display: flex; flex-direction: column; gap: 12px; min-width: 0; align-content: start; }
+.invoice-checkout-methods .gateway-method-tabs { order: 1; }
+.invoice-checkout-methods .gateway-panel { order: 2; }
+.invoice-checkout-methods .wallet-pay-box.wallet-short { order: 3; }
+.invoice-checkout-methods .gp-checkout-steps { display: none; }
+.invoice-wait-status { flex-wrap: wrap; }
+.invoice-check-paid { flex-basis: 100%; min-height: 44px; justify-content: center; }
+.invoice-check-feedback { flex-basis: 100%; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.5; }
+.invoice-check-feedback:empty { display: none; }
 .gateway-method-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .gateway-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .gateway-tab.is-disabled, .gateway-tab:disabled { opacity: .48; cursor: not-allowed; }

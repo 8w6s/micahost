@@ -1018,6 +1018,10 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           if (!value || !navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
           await navigator.clipboard.writeText(value);
           if (status) status.textContent = bodyDs.copied || 'Copied.';
+          // Feedback on the button itself, where the thumb already is.
+          const label = copy.textContent;
+          copy.textContent = bodyDs.copied || 'Copied.';
+          window.setTimeout(() => { copy.textContent = label; }, 1600);
         } catch {
           if (status) status.textContent = bodyDs.copyFailed || 'Cannot copy.';
         }

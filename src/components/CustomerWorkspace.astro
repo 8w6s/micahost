@@ -1970,11 +1970,13 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   <div class="invoice-wait-status" data-invoice-wait-status role="status">
                     <span class="invoice-spinner" aria-hidden="true"></span>
                     <span>{lang === 'en' ? 'Waiting for payment...' : 'Đang chờ thanh toán'}</span>
+                    <button class="ws-secondary invoice-check-paid" type="button" data-invoice-check-paid data-checking-label={c.invoices.checkPaidChecking} data-not-yet-label={c.invoices.checkPaidNotYet}>{c.invoices.checkPaidBtn}</button>
+                    <small class="invoice-check-feedback" data-invoice-check-feedback aria-live="polite"></small>
                   </div>
                 </aside>
                 <div class="invoice-checkout-methods">
                 {invoice.invoice_type !== 'topup' && (
-                  <div class="wallet-pay-box">
+                  <div class:list={['wallet-pay-box', { 'wallet-short': (account.balance ?? 0) < invoice.amount }]}>
                     <div class="wallet-pay-info">
                       <img src="/assets/pay-wallet.svg" alt="" width="44" height="44" />
                       <div>
@@ -2198,8 +2200,11 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       let inFlight = false;
       let retryDelay = 4_000;
       let timer: number | undefined;
-      const pollInvoice = async () => {
-        if (stopped || document.hidden || inFlight || countdownExpired) return;
+      const checkBtn = liveInvoiceSection.querySelector<HTMLButtonElement>('[data-invoice-check-paid]');
+      const checkFeedback = liveInvoiceSection.querySelector<HTMLElement>('[data-invoice-check-feedback]');
+      const pollInvoice = async (manual = false) => {
+        if (stopped || inFlight) return;
+        if (!manual && (document.hidden || countdownExpired)) return;
         inFlight = true;
         try {
           const res = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}/status`, {
@@ -2208,6 +2213,9 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           });
           if (!res.ok) {
             retryDelay = Math.min(retryDelay * 2, 30_000);
+            if (manual && checkFeedback && checkBtn) {
+              checkFeedback.textContent = checkBtn.dataset.notYetLabel || '';
+            }
             return;
           }
           const data = (await res.json()) as {
@@ -2241,9 +2249,14 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
             window.setTimeout(() => { window.location.href = targetHref; }, 3000);
           } else if (data.status && data.status !== 'unpaid') {
             stopped = true;
+          } else if (manual && checkFeedback && checkBtn) {
+            checkFeedback.textContent = checkBtn.dataset.notYetLabel || '';
           }
         } catch {
           retryDelay = Math.min(retryDelay * 2, 30_000);
+          if (manual && checkFeedback && checkBtn) {
+            checkFeedback.textContent = checkBtn.dataset.notYetLabel || '';
+          }
         } finally {
           inFlight = false;
           if (!stopped && !document.hidden && !countdownExpired) {
@@ -2263,6 +2276,20 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         void pollInvoice();
       };
       document.addEventListener('visibilitychange', handleVisibilityChange);
+      // Explicit recovery: after paying in a banking app the user can ask
+      // for a check now instead of reloading or transferring again.
+      checkBtn?.addEventListener('click', async () => {
+        if (checkBtn.disabled) return;
+        const label = checkBtn.textContent;
+        checkBtn.disabled = true;
+        checkBtn.textContent = checkBtn.dataset.checkingLabel || label;
+        if (checkFeedback) checkFeedback.textContent = '';
+        await pollInvoice(true);
+        if (!stopped) {
+          checkBtn.disabled = false;
+          checkBtn.textContent = label;
+        }
+      });
       void pollInvoice();
     }
   }
