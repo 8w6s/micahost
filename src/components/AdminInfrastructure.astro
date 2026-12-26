@@ -233,7 +233,7 @@ const clientI18n = {
       </form>
     )}
     <details style="margin-top: 10px;">
-      <summary style="font-size: 12px; color: var(--dim); cursor: pointer;">{m.pveEnvSummary}</summary>
+      <summary class="u-dim">{m.pveEnvSummary}</summary>
       <pre><code>MICAHOST_PROXMOX_URL=https://pve.example:8006
 MICAHOST_PROXMOX_TOKEN_ID=micahost@pve!api
 MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
@@ -1054,7 +1054,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
           </label>
         </div>
         <div class="infra-ip-form-foot">
-          <small style="color:var(--muted);">{lang === 'en' ? 'Automatically assigns internal LAN IP, 1 SSH port, and non-overlapping port-forward range on the selected Node.' : 'Hệ thống sẽ tự cấp IP LAN, 1 port SSH và dải port forward không trùng trên Node đã chọn.'}</small>
+          <small class="u-muted">{lang === 'en' ? 'Automatically assigns internal LAN IP, 1 SSH port, and non-overlapping port-forward range on the selected Node.' : 'Hệ thống sẽ tự cấp IP LAN, 1 port SSH và dải port forward không trùng trên Node đã chọn.'}</small>
           <button type="submit" class="ws-primary">{lang === 'en' ? 'Allocate NAT Node & Ports' : 'Cấp phát Node & Port NAT'}</button>
         </div>
       </form>

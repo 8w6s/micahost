@@ -32,7 +32,6 @@ const suggestedFor = (eggId: string, ramMb: number) =>
     <p class="lead">{t.lead}</p>
     <div class="games-stats">
       <span><strong>{games.length}</strong> {t.statGames}</span>
-      <span><strong>{games.filter((g) => g.tier === 'top').length}</strong> {t.statHot}</span>
       <span>{openCount > 0 ? <><strong>{openCount}</strong> {t.statOpen}</> : t.statDraft}</span>
       <span>{fmt(t.statSession, { price: fmtVnd(pricingCfg.session3hVnd.le4Gb) })}</span>
       <span>{fmt(t.statPayByPlay, { price: fmtVnd(pricingCfg.payByPlayPerGbHourVnd) })}</span>
@@ -68,7 +67,6 @@ const suggestedFor = (eggId: string, ramMb: number) =>
             data-search={`${game.title} ${game.egg.name} ${game.genreLabel}`.toLowerCase()}>
             <div class="game-card-top">
               <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={28} /></span>
-              <span class={`game-tier ${game.tier}`}>{game.tier === 'top' ? t.tierTop : t.tierSecond}</span>
             </div>
             <h2>{game.title}</h2>
             <p>{t.blurbs[game.slug as keyof typeof t.blurbs] || game.blurb}</p>

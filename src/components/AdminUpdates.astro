@@ -54,7 +54,7 @@ const fmtTime = (ts: number) =>
     </form>
 
     <div class="ws-inline-actions" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); justify-content: space-between;">
-      <small style="color: var(--muted);">
+      <small class="u-muted">
         {isEn
           ? 'UI/UX modular config applies immediately. For production builds after component/logic patches, run Rebuild.'
           : 'Cấu hình UI/UX modular áp dụng ngay lập tức. Nếu gói có sửa component/logic ở bản production, bấm Build lại.'}
@@ -72,7 +72,7 @@ const fmtTime = (ts: number) =>
     </div>
 
     {buildOutput && (
-      <pre style="margin-top: 12px; padding: 12px; border-radius: 8px; background: #0b0e14; border: 1px solid var(--border); color: #c4cedc; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap;">{buildOutput}</pre>
+      <pre class="u-pre">{buildOutput}</pre>
     )}
   </section>
 

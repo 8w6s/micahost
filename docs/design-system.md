@@ -29,6 +29,11 @@ new UI must use these tokens/patterns instead of inventing values.
 | `--warning` | `#fbbf24` | pending/warning |
 | `--danger` / `--danger-solid` | `#f87171` / `#b53b43` | error text / danger button |
 | `--violet` | `#a78bfa` | pay-by-play / RAM accents only |
+| `--success-soft` / `--success-border` | `rgba(52,211,153,.14)` / `.4` | success badge/status tint pair (text = `--success`) |
+| `--warning-soft` / `--warning-border` | `rgba(251,191,36,.14)` / `.4` | warning tint pair (text = `--warning`) |
+| `--danger-soft` / `--danger-border` | `rgba(248,113,113,.14)` / `.4` | danger tint pair (text = `--danger`) |
+| `--accent-soft` / `--accent-border` | `rgba(56,189,248,.12)` / `.4` | info tint pair (text = `--accent`) |
+| `--violet-soft` / `--violet-border` | `rgba(167,139,250,.14)` / `.4` | violet tint pair (text = `--violet`) |
 | `--radius-sm` / `--radius` / `--radius-lg` / `--radius-pill` | `8px` / `12px` / `16px` / `999px` | controls / cards / hero+dialogs / badges+chips only |
 | `--shadow-card` | `0 12px 32px rgb(0 0 0 / 45%)` | floating cards/menus |
 | `--shadow-pop` | `0 18px 44px rgb(0 0 0 / 55%)` | dropdowns/dialogs |
@@ -127,6 +132,12 @@ global.css; all disabled under `prefers-reduced-motion`.
 
 - Game/egg identity colors and chart series stay as data colors.
 - Monaco/console theme colors inside the editor stay editor-local.
-- Some component-local one-offs in admin surfaces remain where a token
-  swap would change meaning (status tint pairs); migrate opportunistically
-  when touching those files, using this doc.
+- Admin status tint pairs migrated in loop/slop2 (2026-12-26): the old
+  dark-text-on-dark pairs (`#15803d`/`#b45309`/`#b91c1c`/`#1d4ed8` text,
+  `#16a34a`/`#dc2626`/`#d97706`/`#2563eb`/`#7c3aed` color-mix tints in
+  AdminLaunch/AdminPublish, badge hex in ui-components/workspace
+  `.ws-status`) now use the soft/border/text token pairs above; admin
+  inline `style=` colors became `.u-dim`/`.u-muted`/`.u-danger`/
+  `.u-input`/`.u-pre` utilities in global.css. Remaining admin hex is
+  only the brand-color config placeholders in AdminUpdates (data).
+  Panel/workspace/game-panel one-off clusters are still follow-up.

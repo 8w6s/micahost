@@ -68,10 +68,10 @@
 }
 
 .mica-ui-badge-neutral { border-color: var(--border-strong); background: var(--surface-raised); color: var(--muted); }
-.mica-ui-badge-info { border-color: #294779; background: #14294b; color: var(--muted); }
-.mica-ui-badge-success { border-color: #1e5943; background: #12372c; color: var(--success); }
-.mica-ui-badge-warning { border-color: #66502b; background: #3a2d18; color: var(--warning); }
-.mica-ui-badge-danger { border-color: #69353b; background: #3b2025; color: var(--danger); }
+.mica-ui-badge-info { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+.mica-ui-badge-success { border-color: var(--success-border); background: var(--success-soft); color: var(--success); }
+.mica-ui-badge-warning { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning); }
+.mica-ui-badge-danger { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
 
 .mica-ui-metric {
   display: grid;

@@ -372,7 +372,7 @@
   box-shadow: 0 14px 34px rgba(0, 0, 0, .5);
 }
 [data-server-dropdown].is-open > .ws-panel-switcher-menu { display: grid; }
-.ws-panel-switcher-check { margin-left: auto; flex: none; color: #8ee0b2; }
+.ws-panel-switcher-check { margin-left: auto; flex: none; color: var(--success); }
 /* Foot account menu (⋮) trong panel sidebar */
 .ws-foot-menu-wrap { position: relative; flex: none; margin-left: auto; }
 .ws-foot-more-btn {

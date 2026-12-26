@@ -81,7 +81,7 @@ const questions = [
     <div class="container header-inner">
       <a class="brand" href="#top" aria-label={m.landing.brandTopAria}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
       <nav class="desktop-nav" aria-label={m.landing.mainNavAria}>
-        <a href="/services/">{m.common.services}</a><a href="/games/">{lang === 'en' ? 'Hot games' : 'Game hot'}</a><a href="#plans">{m.common.plans}</a><a href="#guide">{m.common.guide}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>
+        <a href="/services/">{m.common.services}</a><a href="/games/">{lang === 'en' ? 'Hot games' : 'Game hot'}</a><a href="#plans">{m.common.plans}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>
       </nav>
       <div class="header-auth">
         <LangToggle lang={lang} />
@@ -92,7 +92,7 @@ const questions = [
       <button type="button" class="menu-button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /> <span data-menu-label>{m.workspace.openMenu}</span></button>
     </div>
     <nav class="mobile-nav container" id="mobile-nav" aria-label={m.landing.mobileNavAria}>
-      <a href="/services/">{m.common.services}</a><a href="/games/">{lang === 'en' ? 'Hot games' : 'Game hot'}</a><a href="#plans">{m.common.plans}</a><a href="#guide">{m.common.guide}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>{Astro.locals.account ? <a href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea}</a> : <><a href="/login/">{m.common.signIn}</a><a href="/register/">{m.common.signUp}</a></>}
+      <a href="/services/">{m.common.services}</a><a href="/games/">{lang === 'en' ? 'Hot games' : 'Game hot'}</a><a href="#plans">{m.common.plans}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>{Astro.locals.account ? <a href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea}</a> : <><a href="/login/">{m.common.signIn}</a><a href="/register/">{m.common.signUp}</a></>}
       <div style="padding-top:6px;"><LangToggle lang={lang} /></div>
     </nav>
   </header>
@@ -171,7 +171,6 @@ const questions = [
       <PaymentMethodStrip copy={{ vietqrTitle: m.landing.payVietqrTitle, vietqrDesc: m.landing.payVietqrDesc, walletTitle: m.landing.payWalletTitle, walletDesc: m.landing.payWalletDesc, cryptoTitle: m.landing.payCryptoTitle, cryptoDesc: m.landing.payCryptoDesc, paypalTitle: m.landing.payPaypalTitle, paypalDesc: m.landing.payPaypalDesc }} available={paymentAvailability} />
       <OrderFlowDiagram plans={plans} paymentAvailability={paymentAvailability} lang={lang} />
     </div></section>
-    <section class="guide container section" id="guide"><div class="section-intro"><div><p class="eyebrow">{m.landing.guideEyebrow}</p><h2>{vpsEnabled ? m.landing.guideHeading : (lang === 'en' ? 'Start with Hosting' : 'Bắt đầu với Hosting')}</h2></div><p>{m.landing.guideSub}</p></div><div class="choice-grid"><article><span class="choice-label">{m.landing.choiceFastTag}</span><h3>{m.landing.choiceFastTitle}</h3><p>{m.landing.choiceFastDesc}</p><a href={hostingPath}>{m.landing.choiceFastCta} <Icon name="arrow-right" /></a></article>{vpsEnabled && <article><span class="choice-label">{m.landing.choiceVpsTag}</span><h3>{m.landing.choiceVpsTitle}</h3><p>{m.landing.choiceVpsDesc}</p><a href={vpsPath}>{m.landing.choiceVpsCta} <Icon name="arrow-right" /></a></article>}<div class="choice-tip"><span>{m.landing.choiceNoteLabel}</span><p>{m.landing.choiceNoteDesc}</p></div></div></section>
     <section class="faq-section section" id="faq"><div class="container faq-layout"><div><p class="eyebrow">{m.landing.faqEyebrow}</p><h2>{m.landing.faqHeading}</h2><p class="faq-intro">{m.landing.faqIntro}</p></div><div class="faq-list">{questions.map(([question, answer]) => <details><summary>{question}<Icon name="plus" class="faq-icon" /></summary><p>{answer}</p></details>)}</div></div></section>
   </main>
   <footer>
@@ -214,7 +213,6 @@ const questions = [
           <a href="/sla/">SLA</a>
           <a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a>
           <a href="#faq">{m.landing.footerFaq}</a>
-          <a href="#guide">{m.landing.footerGuide}</a>
         </div>
       </div>
     </div>
