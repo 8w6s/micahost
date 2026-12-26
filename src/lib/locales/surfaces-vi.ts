@@ -680,6 +680,8 @@ export const surfacesVi = {
     usePlanOption: '{name} · {cpu} · {ram} · {disk} — {price}/tháng',
     useSubmit: 'Dựng server từ công thức v{version}',
     useWalletNote: 'Số dư ví hiện tại: {balance}. Artifact được tải + kiểm tra sha256 trước khi trừ ví; nếu cấp phát/cài đặt thất bại, tiền được hoàn tự động vào ví.',
+    useWorking: 'Đang dựng server từ công thức…',
+    useWorkingNote: 'Đã chạy {elapsed}. Việc này gồm tải artifact, trừ ví, cấp phát server và cài tệp; pack lớn có thể mất vài phút. Giữ trang này mở cho tới khi xong.',
     fork: 'Fork / remix công thức',
     report: 'Báo cáo công thức',
     reportPrompt: 'Lý do báo cáo công thức này (vd: plugin độc, nội dung không phù hợp):',

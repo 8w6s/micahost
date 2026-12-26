@@ -1346,6 +1346,14 @@ import { slugifySubdomain } from '../lib/addon-ux';
       if (save) {
         save.hidden = record.demo;
         save.disabled = editorSaving || !connected;
+        /* Label state, not a tray: saving is seconds-scale and the
+           context is the editor chrome. Icon node stays untouched. */
+        const labelNode = [...save.childNodes]
+          .find((node) => node.nodeType === Node.TEXT_NODE);
+        if (labelNode) {
+          labelNode.textContent = editorSaving ? g.ttSaving : g.saveFileBtn;
+        }
+        save.setAttribute('aria-busy', String(editorSaving));
       }
       if (editorLangEl) editorLangEl.textContent = detectMonacoLanguage(record.name);
       if (editorCursorEl) {

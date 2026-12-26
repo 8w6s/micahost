@@ -63,6 +63,8 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   artifactMissingFields: t.artifactMissingFields,
   artifactBadSha: t.artifactBadSha,
   artifactBadFileName: t.artifactBadFileName,
+  useWorking: t.useWorking,
+  useWorkingNote: t.useWorkingNote,
 })}></div>
 
 {mode === 'gallery' && (
@@ -249,7 +251,8 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
             </select>
           </label>
           <p class="er-error" data-er-error role="alert" hidden></p>
-          <button class="er-primary" type="submit"><Icon name="rocket" /> {fmt(t.useSubmit, { version: detail.version })}</button>
+          <p class="er-muted" data-er-use-status role="status" hidden></p>
+          <button class="er-primary" type="submit" data-er-use-submit><Icon name="rocket" /> {fmt(t.useSubmit, { version: detail.version })}</button>
           <small class="er-muted">{fmt(t.useWalletNote, { balance: vnd(account.balance) })}</small>
         </form>
       )}
@@ -693,14 +696,46 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     usePlanSelect?.addEventListener('change', () => {
       try { localStorage.setItem(recipePlanKey, wrapRemembered(usePlanSelect.value)); } catch {}
     });
+    let useBusy = false;
     useForm?.addEventListener('submit', async (event) => {
       event.preventDefault();
+      if (useBusy) return;
+      useBusy = true;
       showError(useForm, '[data-er-error]', '');
       const productId = String(new FormData(useForm).get('product_id') ?? '');
+      const submitBtn = useForm.querySelector<HTMLButtonElement>('[data-er-use-submit]');
+      const statusEl = useForm.querySelector<HTMLElement>('[data-er-use-status]');
+      const originalSubmit = submitBtn?.innerHTML ?? '';
+      const startedAt = Date.now();
+      const elapsedText = () => {
+        const total = Math.floor((Date.now() - startedAt) / 1000);
+        return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+      };
+      const renderWorking = () => {
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.innerHTML = `<span class="checkout-spinner" aria-hidden="true"></span> ${erCopy.useWorking || ''}`;
+        }
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.textContent = String(erCopy.useWorkingNote || '')
+            .replace('{elapsed}', elapsedText());
+        }
+      };
+      if (usePlanSelect) usePlanSelect.disabled = true;
+      renderWorking();
+      const ticker = window.setInterval(renderWorking, 1000);
       try {
         const result = await sendMoney(`recipe-use:${recipeId}:${productId}:${version ?? ''}`, `/api/recipes/${recipeId}/use/`, { product_id: productId, version });
         location.href = result.service_id ? `/panel/${result.service_id}/` : '/customer/services/';
-      } catch (error) { showError(useForm, '[data-er-error]', errText(error)); }
+      } catch (error) {
+        window.clearInterval(ticker);
+        useBusy = false;
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = originalSubmit; }
+        if (usePlanSelect) usePlanSelect.disabled = false;
+        if (statusEl) statusEl.hidden = true;
+        showError(useForm, '[data-er-error]', errText(error));
+      }
     });
   }
 

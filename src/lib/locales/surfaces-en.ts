@@ -747,6 +747,8 @@ export const surfacesEn = {
     usePlanOption: '{name} · {cpu} · {ram} · {disk} — {price}/month',
     useSubmit: 'Build server from recipe v{version}',
     useWalletNote: 'Current wallet balance: {balance}. Artifacts are downloaded and sha256-checked before your wallet is charged; if provisioning/install fails, you are refunded automatically.',
+    useWorking: 'Building your server from the recipe…',
+    useWorkingNote: 'Running for {elapsed}. This downloads artifacts, charges your wallet, provisions the server and installs files; big packs can take a few minutes. Keep this page open until it finishes.',
     fork: 'Fork / remix recipe',
     report: 'Report recipe',
     reportPrompt: 'Reason for reporting this recipe (e.g. malicious plugin, inappropriate content):',
