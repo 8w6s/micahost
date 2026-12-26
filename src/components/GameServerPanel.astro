@@ -3438,7 +3438,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             ? (isEn ? 'Pay by running hours' : 'Trả theo giờ máy chạy')
             : (isEn ? 'Auto-sleep \u00b7 Pay by play hours' : 'T\u1ef1 ng\u1ee7 \u00b7 Tr\u1ea3 theo gi\u1edd ch\u01a1i');
           const descEl = card.querySelector<HTMLElement>('[data-sleep-desc]');
-          if (descEl && card.closest('[data-game-panel]')?.dataset.preview !== 'true') descEl.textContent = noAutoSleep
+          if (descEl && card.closest<HTMLElement>('[data-game-panel]')?.dataset.preview !== 'true') descEl.textContent = noAutoSleep
             ? (isEn ? 'This game does not auto-sleep (raids and wipes continue while you are offline). You pay for running time from your wallet; stop the server in the panel when nobody plays to stop the meter.' : 'Game n\u00e0y kh\u00f4ng t\u1ef1 ng\u1ee7 (raid/wipe v\u1eabn di\u1ec5n ra khi b\u1ea1n offline). B\u1ea1n tr\u1ea3 theo gi\u1edd m\u00e1y ch\u1ea1y t\u1eeb v\u00ed; t\u1eafc m\u00e1y trong panel khi kh\u00f4ng ch\u01a1i \u0111\u1ec3 ng\u1eebng t\u00ednh gi\u1edd.')
             : (isEn ? 'Sleeps when nobody is playing; you only pay for awake time from your wallet.' : 'Server t\u1ef1 ng\u1ee7 khi kh\u00f4ng c\u00f2n ng\u01b0\u1eddi ch\u01a1i; b\u1ea1n ch\u1ec9 tr\u1ea3 ti\u1ec1n th\u1eddi gian server th\u1ee9c t\u1eeb v\u00ed.');
           const toggleLabel = card.querySelector<HTMLElement>('[data-sleep-toggle-label]');
