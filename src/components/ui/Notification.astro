@@ -34,7 +34,7 @@ const {
   <article class:list={['mica-notify-item', `is-${tone}`, className]} data-mica-notify-card role={tone === 'danger' ? 'alert' : 'status'}>
     <span class="mica-notify-accent" aria-hidden="true"></span>
     <span class="mica-notify-icon" aria-hidden="true">
-      {tone === 'success' ? <Icon name="mica-check-circle" size={16} /> : tone === 'warning' ? <Icon name="mica-warning" size={16} /> : tone === 'danger' ? <Icon name="mica-x-circle" size={16} /> : <Icon name="mica-bell" size={16} />}
+      {tone === 'success' ? <Icon name="check-circle" size={16} /> : tone === 'warning' ? <Icon name="mica-warning" size={16} /> : tone === 'danger' ? <Icon name="x-circle" size={16} /> : <Icon name="mica-bell" size={16} />}
     </span>
     <div class="mica-notify-body">
       <div class="mica-notify-head">
@@ -296,7 +296,7 @@ const {
       close.className = 'mica-notify-close';
       close.setAttribute('data-mica-notify-close', '');
       close.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Close notification' : 'Đóng thông báo');
-      close.innerHTML = '<Icon name="mica-close" size={14} />';
+      close.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>';
 
       card.append(accent, icon, body, close);
 

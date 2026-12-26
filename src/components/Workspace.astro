@@ -241,7 +241,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
                 <strong>Micahost</strong>
                 <small>{admin ? (wsLang === 'en' ? 'Admin Workspace' : 'Quản trị hệ thống') : (wsLang === 'en' ? 'Client Portal' : 'Cổng khách hàng')}</small>
               </span>
-              <Icon name="mica-sort" size={14} class="ws-beta-chev" />
+              <Icon name="sort" size={14} class="ws-beta-chev" />
             </button>
             <div class="ws-beta-switcher-menu" data-ws-switcher-menu role="menu" hidden>
               {account.role === 'admin' && <a class:list={['ws-beta-switcher-item', { active: admin }]} href="/admin/" role="menuitem"><Icon name="dashboard" size={15} /><span>{wsLang === 'en' ? 'Admin Workspace' : 'Trang quản trị'}</span></a>}
@@ -250,7 +250,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             </div>
           </div>
           <button type="button" class="ws-collapse-btn ws-beta-panel-btn" data-toggle-sidebar aria-label={wt.toggleSidebar} title={wt.collapseSidebarTitle}>
-            <Icon name="mica-sidebar" size={16} />
+            <Icon name="sidebar" size={16} />
           </button>
           <button type="button" class="ws-mobile-close-btn" data-mobile-close-sidebar aria-label={wt.closeMenu}>
             <Icon name="mica-close" size={16} />
@@ -294,7 +294,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
               <p class="ws-nav-label">
                 <span>{group}</span>
                 <button type="button" class="ws-nav-group-toggle" data-nav-group-toggle aria-expanded={hasActive ? 'true' : 'false'} aria-label={group}>
-                  <Icon name="mica-chevron-right" size={14} />
+                  <Icon name="chevron-right" size={14} />
                 </button>
               </p>
               <div class="ws-nav-group-items">
@@ -314,7 +314,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           <div class="ws-email-row"><small data-sidebar-email data-raw-email={account.email} data-masked-email={(() => { const [local, domain = ''] = account.email.split('@'); if (!domain) return account.email; if (local.length <= 2) return `${local[0] ?? '*'}***@${domain}`; return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`; })()} title={account.email}>{account.email}</small><button type="button" class="ws-email-toggle" data-toggle-email-mask aria-label={wt.toggleEmailMask} title={wt.toggleEmailMask}><span data-eye-show><Icon name="eye" /></span><span data-eye-hide hidden><Icon name="eye-off" /></span></button></div>
         </div>
         <button type="button" class="ws-user-menu-btn" data-user-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label={wsLang === 'en' ? 'Account menu' : 'Menu tài khoản'}>
-          <Icon name="mica-more-vertical" size={16} />
+          <Icon name="more-vertical" size={16} />
         </button>
         <div class="ws-user-menu" data-user-menu role="menu" hidden>
           <div class="ws-user-menu-head">
