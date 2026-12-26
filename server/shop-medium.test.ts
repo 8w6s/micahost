@@ -59,12 +59,22 @@ function seedInvoice(orderId: string, opts: {
   const now = Date.now();
   seq += 1;
   const invoiceId = crypto.randomUUID();
+  /* invoices has UNIQUE(order_id, period_start). Defaulting period_start to
+     the call-time millisecond collides when two invoices for one order are
+     seeded inside the same ms (fast CI runner, run 51950726457: #18's
+     renewal + upgrade seeds). Mirror production invoice creation
+     (createPlanUpgradeInvoice / createExpiredRenewalInvoice), which starts
+     a new period after the order's latest one. */
+  const latest = db.query<{ period_start: number | null }, [string]>(
+    'SELECT MAX(period_start) AS period_start FROM invoices WHERE order_id = ?',
+  ).get(orderId);
+  const periodStart = opts.periodStart ?? Math.max(now, (latest?.period_start ?? 0) + 1);
   db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, invoice_type, term_months, upgrade_target_product_id, due_at, period_start, period_end)
     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`)
     .run(invoiceId, orderId, opts.accountId ?? customerId, opts.number ?? `MICA-20261226-T${seq}`,
       opts.amount ?? 49_000, opts.status ?? 'unpaid', opts.type ?? 'service',
       opts.upgradeTarget ?? null, opts.dueAt ?? now + DAY,
-      opts.periodStart ?? now, opts.periodEnd ?? now + 30 * DAY);
+      periodStart, opts.periodEnd ?? periodStart + 30 * DAY);
   return invoiceId;
 }
 
