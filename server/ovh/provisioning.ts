@@ -329,6 +329,19 @@ export function buildBootstrapScript(
   // agent.ts imports ./wake-proxy — fetching only agent.ts leaves a
   // node that crash-loops on boot. Derive the sibling URL when the
   // source URL names agent.ts; otherwise both files are a TODO.
+  // L1 (bughunt15): the source URL lands in a root shell script.
+  // JSON.stringify double-quoting does NOT stop $(...) substitution,
+  // so only accept a plain https URL with shell-safe characters and
+  // emit it single-quoted below.
+  if (agentSourceUrl) {
+    let parsed: URL | null = null;
+    try { parsed = new URL(agentSourceUrl); } catch { parsed = null; }
+    if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password
+      || !/^[A-Za-z0-9._~:/?#@!$&()*+,;=%-]+$/.test(agentSourceUrl)
+      || /[$`\\'"]/.test(agentSourceUrl)) {
+      throw new Error('agent source URL không hợp lệ để ghi vào bootstrap script');
+    }
+  }
   const wakeSourceUrl = /\/agent\.ts($|\?)/.test(agentSourceUrl)
     ? agentSourceUrl.replace(/\/agent\.ts($|\?)/, '/wake-proxy.ts$1')
     : '';
@@ -350,8 +363,8 @@ export function buildBootstrapScript(
     'install -d -m 750 /opt/mica-agent /var/lib/mica-agent/servers',
     ...(agentSourceUrl && wakeSourceUrl
       ? [
-        `curl -fsSL ${JSON.stringify(agentSourceUrl)} -o /opt/mica-agent/agent.ts`,
-        `curl -fsSL ${JSON.stringify(wakeSourceUrl)} -o /opt/mica-agent/wake-proxy.ts`,
+        `curl -fsSL '${agentSourceUrl}' -o /opt/mica-agent/agent.ts`,
+        `curl -fsSL '${wakeSourceUrl}' -o /opt/mica-agent/wake-proxy.ts`,
       ]
       : [
         '# TODO: copy CẢ HAI file agent/agent.ts + agent/wake-proxy.ts từ repo micahost',
