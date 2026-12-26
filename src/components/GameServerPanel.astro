@@ -239,7 +239,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </div>
             <form class="zy-terminal-cmd" data-console-command>
               <span class="zy-cmd-prefix" aria-hidden="true">&gt;</span>
-              <input id="game-command" name="command" maxlength="500" autocomplete="off" placeholder={lang === 'en' ? 'Type a command...' : 'Nhập một command...'} disabled={preview || !connected} aria-label={g.conSendBtn} />
+              <input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={lang === 'en' ? 'Type a command...' : 'Nhập một command...'} disabled={preview || !connected} aria-label={g.conSendBtn} />
               <button class="zy-cmd-send" type="submit" disabled={preview || !connected} aria-label={g.conSendBtn}><Icon name="arrow-right" size={15} /></button>
             </form>
           </section>
@@ -498,7 +498,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <span>{g.conQuickLabel}</span>
           {quickCommands.map((cmd) => <button type="button" data-quick-command={cmd} disabled={preview || !connected}>{cmd}</button>)}
         </div>
-        <form class="game-command-form" data-console-command><label for="game-command">{g.conLabelPrefix} <code>{g.conLabelExample}</code> {g.conLabelSuffix}</label><div><input id="game-command" name="command" maxlength="500" autocomplete="off" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} /><button class="game-power-button start" type="submit" disabled={preview || !connected}>{g.conSendBtn} <Icon name="arrow-right" /></button></div></form>
+        <form class="game-command-form" data-console-command><label for="game-command">{g.conLabelPrefix} <code>{g.conLabelExample}</code> {g.conLabelSuffix}</label><div><input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} /><button class="game-power-button start" type="submit" disabled={preview || !connected}>{g.conSendBtn} <Icon name="arrow-right" /></button></div></form>
       </section>}
 
       {tab === 'files' && <section class="mp-files-shell" data-files>
@@ -508,7 +508,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <code class="ide-path" data-file-path>/</code>
           </div>
           <div class="game-file-search mp-files-search">
-            <input type="search" placeholder={g.fileSearchPlaceholder} aria-label={g.fileSearchPlaceholder} data-file-search data-demo-interactive="true" disabled={!preview && !connected} />
+            <input type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" placeholder={g.fileSearchPlaceholder} aria-label={g.fileSearchPlaceholder} data-file-search data-demo-interactive="true" disabled={!preview && !connected} />
           </div>
           <div class="game-file-actions">
             <button type="button" class="ide-icon-btn" data-files-refresh title={g.refreshBtn} aria-label={g.refreshBtn} disabled={preview || !connected}><Icon name="refresh" size={14} /></button>
@@ -525,7 +525,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <button class="game-power-button start" type="submit" disabled={preview || !connected}>{lang === 'en' ? 'Pull' : 'Tải vào thư mục'}</button>
           <button class="game-power-button" type="button" data-file-pull-cancel disabled={preview || !connected}>{g.cancelBtn}</button>
         </form>
-        {preview ? <details class="game-upload-sample" open>
+        {preview ? <details class="game-upload-sample">
           <summary><span>{g.uploadSampleTitle}</span><span>{g.uploadSampleBadge}</span></summary>
           <FileUploadProgress preview={preview} fileName="world-backup-2026-11-12.zip" percent={60} detail={g.uploadSampleDetail} />
         </details> : <FileUploadProgress preview={preview} />}
@@ -2010,7 +2010,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
         open.dataset.demoName = name;
         open.dataset.demoDirectory = String(isDirectory);
         open.setAttribute('aria-label', isDirectory ? `${g.jsDemoOpenFolderAria} ${name}` : canOpen ? `${g.jsDemoOpenFileAria} ${name}` : `${g.jsDemoNoPreviewAria} ${name}`);
-        open.textContent = name;
+        const openName = document.createElement('span');
+        openName.className = 'game-file-open-name';
+        openName.textContent = name;
+        open.append(openName);
         open.disabled = !canOpen;
         open.title = canOpen ? `${isDirectory ? g.jsDemoOpenFolderTitle : g.jsDemoOpenFileTitle}: ${name}` : `${g.jsDemoNoPreviewAria} ${name}`;
         nameWrap.append(icon, open);
@@ -2020,7 +2023,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         const modified = formatGameFileModified(entry.modified, locale);
         const size = formatGameFileSize(entry.size, locale);
         mobileMeta.textContent = isDirectory ? `${g.jsFolderWord} · ${modified}` : `${size} · ${modified}`;
-        nameWrap.append(mobileMeta);
+        open.append(mobileMeta);
         nameCell.append(nameWrap);
         const sizeCell = document.createElement('td');
         sizeCell.textContent = size;
@@ -2241,7 +2244,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
           const open = document.createElement('button');
           open.type = 'button';
           open.className = 'game-file-open';
-          open.textContent = name;
+          const openName = document.createElement('span');
+          openName.className = 'game-file-open-name';
+          openName.textContent = name;
+          open.append(openName);
           open.disabled = !editable;
           if (!editable) open.title = g.jsTextLimitTip;
 
@@ -2432,7 +2438,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const mobileMeta = document.createElement('span');
       mobileMeta.className = 'game-file-mobile-meta';
       mobileMeta.textContent = isDirectory ? `${g.jsFolderWord} · ${timeCell.textContent}` : `${sizeCell.textContent} · ${timeCell.textContent}`;
-      nameWrap.append(mobileMeta);
+      open.append(mobileMeta);
           const actionCell = document.createElement('td');
           actionCell.className = 'game-file-row-actions';
           const iconPaths: Record<string, string> = {

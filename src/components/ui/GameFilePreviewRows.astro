@@ -36,8 +36,7 @@ const files = [...getGameFileDemoEntries('/')].sort((a, b) => Number(Boolean(b.d
           <span class="game-file-icon" data-kind={visual.icon} style={`color: ${visual.color}`}>
             <Icon name={visual.icon.startsWith('lang-') ? (visual.icon === 'lang-log' || visual.icon === 'lang-md' ? 'text' : 'code') : visual.icon as any} size={18} />
           </span>
-          <button class="game-file-open" type="button" {...openAttrs} disabled={!canOpen} title={canOpen ? (file.directory ? g.jsDemoOpenFolderTitle : g.jsDemoOpenFileTitle) : `${g.jsDemoNoPreviewAria} ${file.name}`}>{file.name}</button>
-          <span class="game-file-mobile-meta">{file.directory ? `${g.jsFolderWord} · ${modified}` : `${size} · ${modified}`}</span>
+          <button class="game-file-open" type="button" {...openAttrs} disabled={!canOpen} title={canOpen ? (file.directory ? g.jsDemoOpenFolderTitle : g.jsDemoOpenFileTitle) : `${g.jsDemoNoPreviewAria} ${file.name}`}><span class="game-file-open-name">{file.name}</span><span class="game-file-mobile-meta">{file.directory ? `${g.jsFolderWord} · ${modified}` : `${size} · ${modified}`}</span></button>
         </div>
       </td>
       <td>{size}</td>

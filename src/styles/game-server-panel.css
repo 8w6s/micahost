@@ -2279,3 +2279,49 @@
   .gp-addon-feedback-action { min-height: 44px; }
   .gp-addon-profile { white-space: normal; }
 }
+
+/* Mobile UX 2026-12-26 (M4, minor 11/12/13): full-row file taps,
+   44px panel controls, console keyboard, editor status wrap. */
+@media (max-width: 800px) {
+  /* Files: the whole name cell is the button, meta included. */
+  .mp-file-list td { padding: 6px 10px; }
+  .game-file-name-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .game-file-open {
+    display: grid; gap: 2px; flex: 1; min-width: 0; min-height: 52px;
+    align-content: center; padding: 6px 4px; text-align: left;
+  }
+  .game-file-open-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .game-file-mobile-meta { display: block; color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.35; }
+  .game-file-row-actions .gp-file-icon-btn {
+    width: 44px; height: 44px; min-height: 44px; padding: 8px;
+  }
+  .gp-file-more-menu button { min-height: 44px; }
+  .mp-files-head .game-power-button, .mp-files-head .ide-icon-btn { min-height: 44px; min-width: 44px; }
+  .mp-files-search input { min-height: 48px; font-size: 16px; }
+  .game-upload-sample > summary { min-height: 44px; display: flex; align-items: center; }
+  .gp-crumb { min-height: 44px; padding-inline: 8px; }
+  /* Console: taller output, real input target, no Gboard autocorrect. */
+  .game-console-screen { min-height: 220px; max-height: min(340px, 46dvh); overscroll-behavior: contain; }
+  .zy-terminal-card { min-height: min(400px, 54dvh); }
+  .zy-terminal-card .zy-terminal-screen { min-height: 220px; }
+  .zy-terminal-cmd input, .game-command-form input { min-height: 48px; font-size: 16px; }
+  .zy-cmd-send { width: 48px; height: 48px; min-width: 48px; }
+  .game-command-form .game-power-button { min-height: 48px; }
+  .game-quick-commands button { min-height: 44px; padding: 8px 14px; }
+  .zy-mini-btn { width: 44px; height: 44px; flex-basis: 44px; }
+  .game-panel-power-actions .game-power-button { min-height: 48px; }
+  /* Editor: status wraps instead of truncating; tab close is tappable. */
+  .mp-editor-status { flex-wrap: wrap; row-gap: 4px; }
+  .mp-editor-tab { min-height: 44px; }
+  .mp-editor-tab button, .mp-editor-close { min-width: 44px; min-height: 44px; }
+  .mp-editor-foot .game-power-button { min-height: 48px; }
+  /* Backups / settings / addons. */
+  .gp-backup-actions .game-power-button, .gp-sleep-actions .game-power-button, .gp-backup-card .game-power-button { min-height: 44px; }
+  .gp-settings-form input, .gp-settings-form select, .gp-settings-stack input:not([type="checkbox"]):not([type="radio"]) {
+    min-height: 48px; font-size: 16px;
+  }
+  .gp-settings-stack .game-power-button { min-height: 44px; }
+  .ws-panel-id-copy, .ws-email-toggle { min-width: 44px; min-height: 44px; }
+  .gp-addon-search input { min-height: 48px; font-size: 16px; }
+  .gp-addon-search .game-power-button, .gp-addon-card .game-power-button { min-height: 44px; }
+}
