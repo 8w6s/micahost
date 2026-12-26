@@ -701,7 +701,8 @@ export function rateLimitWaitMs(error: unknown): number | null {
   return Math.min(60_000, Math.max(1_000, Math.ceil(seconds * 1000)));
 }
 
-const sleepMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleepMs = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * One retry after a 429, waiting out X-Ratelimit-Reset (clamped).

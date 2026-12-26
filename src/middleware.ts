@@ -176,7 +176,11 @@ const handleRequest = defineMiddleware(async (context, next) => {
   } else {
     response = await next();
   }
-  response.headers.set('Cache-Control', 'private, no-store');
+  /* Modrinth artwork proxy sets its own private cache headers
+     (immutable hash-named images); everything else stays no-store. */
+  if (path !== '/api/addon-image') {
+    response.headers.set('Cache-Control', 'private, no-store');
+  }
   response.headers.set('X-Frame-Options', 'DENY');
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
