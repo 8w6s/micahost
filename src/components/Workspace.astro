@@ -241,7 +241,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
                 <strong>Micahost</strong>
                 <small>{admin ? (wsLang === 'en' ? 'Admin Workspace' : 'Quản trị hệ thống') : (wsLang === 'en' ? 'Client Portal' : 'Cổng khách hàng')}</small>
               </span>
-              <svg class="ws-beta-chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3"/></svg>
+              <Icon name="mica-sort" size={14} class="ws-beta-chev" />
             </button>
             <div class="ws-beta-switcher-menu" data-ws-switcher-menu role="menu" hidden>
               {account.role === 'admin' && <a class:list={['ws-beta-switcher-item', { active: admin }]} href="/admin/" role="menuitem"><Icon name="dashboard" size={15} /><span>{wsLang === 'en' ? 'Admin Workspace' : 'Trang quản trị'}</span></a>}
@@ -250,10 +250,10 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             </div>
           </div>
           <button type="button" class="ws-collapse-btn ws-beta-panel-btn" data-toggle-sidebar aria-label={wt.toggleSidebar} title={wt.collapseSidebarTitle}>
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/></svg>
+            <Icon name="mica-sidebar" size={16} />
           </button>
           <button type="button" class="ws-mobile-close-btn" data-mobile-close-sidebar aria-label={wt.closeMenu}>
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
+            <Icon name="mica-close" size={16} />
           </button>
         </div>
       ) : (
@@ -294,7 +294,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
               <p class="ws-nav-label">
                 <span>{group}</span>
                 <button type="button" class="ws-nav-group-toggle" data-nav-group-toggle aria-expanded={hasActive ? 'true' : 'false'} aria-label={group}>
-                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
+                  <Icon name="mica-chevron-right" size={14} />
                 </button>
               </p>
               <div class="ws-nav-group-items">
@@ -314,7 +314,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           <div class="ws-email-row"><small data-sidebar-email data-raw-email={account.email} data-masked-email={(() => { const [local, domain = ''] = account.email.split('@'); if (!domain) return account.email; if (local.length <= 2) return `${local[0] ?? '*'}***@${domain}`; return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`; })()} title={account.email}>{account.email}</small><button type="button" class="ws-email-toggle" data-toggle-email-mask aria-label={wt.toggleEmailMask} title={wt.toggleEmailMask}><span data-eye-show><Icon name="eye" /></span><span data-eye-hide hidden><Icon name="eye-off" /></span></button></div>
         </div>
         <button type="button" class="ws-user-menu-btn" data-user-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label={wsLang === 'en' ? 'Account menu' : 'Menu tài khoản'}>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="18.5" r="1.5"/></svg>
+          <Icon name="mica-more-vertical" size={16} />
         </button>
         <div class="ws-user-menu" data-user-menu role="menu" hidden>
           <div class="ws-user-menu-head">

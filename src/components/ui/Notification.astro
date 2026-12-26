@@ -1,4 +1,5 @@
 ---
+import Icon from '../Icon.astro';
 export type NotificationTone = 'info' | 'success' | 'warning' | 'danger';
 
 interface Props {
@@ -33,15 +34,7 @@ const {
   <article class:list={['mica-notify-item', `is-${tone}`, className]} data-mica-notify-card role={tone === 'danger' ? 'alert' : 'status'}>
     <span class="mica-notify-accent" aria-hidden="true"></span>
     <span class="mica-notify-icon" aria-hidden="true">
-      {tone === 'success' ? (
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>
-      ) : tone === 'warning' ? (
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5l7 12.5H3L10 3.5Z"/><path d="M10 8.2v3.3M10 13.8h.01"/></svg>
-      ) : tone === 'danger' ? (
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M12.5 7.5l-5 5M7.5 7.5l5 5"/></svg>
-      ) : (
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5a5 5 0 0 0-5 5v2.6c0 .7-.2 1.4-.7 2l-.6.7c-.3.4 0 1 .5 1h11.6c.5 0 .8-.6.5-1l-.6-.7c-.5-.6-.7-1.3-.7-2V8.5a5 5 0 0 0-5-5Z"/><path d="M8.3 16.5a2 2 0 0 0 3.4 0"/></svg>
-      )}
+      {tone === 'success' ? <Icon name="mica-check-circle" size={16} /> : tone === 'warning' ? <Icon name="mica-warning" size={16} /> : tone === 'danger' ? <Icon name="mica-x-circle" size={16} /> : <Icon name="mica-bell" size={16} />}
     </span>
     <div class="mica-notify-body">
       <div class="mica-notify-head">
@@ -55,7 +48,7 @@ const {
     </div>
     {dismissible && (
       <button type="button" class="mica-notify-close" data-mica-notify-close aria-label="Close notification">
-        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        <Icon name="mica-close" size={14} />
       </button>
     )}
   </article>
@@ -240,10 +233,10 @@ const {
     });
 
     const icons = {
-      success: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>',
-      warning: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5l7 12.5H3L10 3.5Z"/><path d="M10 8.2v3.3M10 13.8h.01"/></svg>',
-      danger: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M12.5 7.5l-5 5M7.5 7.5l5 5"/></svg>',
-      info: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5a5 5 0 0 0-5 5v2.6c0 .7-.2 1.4-.7 2l-.6.7c-.3.4 0 1 .5 1h11.6c.5 0 .8-.6.5-1l-.6-.7c-.5-.6-.7-1.3-.7-2V8.5a5 5 0 0 0-5-5Z"/><path d="M8.3 16.5a2 2 0 0 0 3.4 0"/></svg>',
+      success: '<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx="12" cy="12" r="8.5" /><path d="m8.5 12.2 2.3 2.3 4.7-4.8" /></svg>',
+      warning: '<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d="M10.4 4.8 3.8 16.5a1.8 1.8 0 0 0 1.6 2.7h13.2a1.8 1.8 0 0 0 1.6-2.7L13.6 4.8a1.8 1.8 0 0 0-3.2 0Z" /><path d="M12 9.5v4M12 16.25h.01" /></svg>',
+      danger: '<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx="12" cy="12" r="8.5" /><path d="m9.5 9.5 5 5M14.5 9.5l-5 5" /></svg>',
+      info: '<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d="M6 15.5V10a6 6 0 1 1 12 0v5.5l1.5 2H4.5l1.5-2Z" /><path d="M10 17.5a2 2 0 0 0 4 0" /></svg>',
     };
 
     window.micaNotify = (opts = {}) => {
@@ -303,7 +296,7 @@ const {
       close.className = 'mica-notify-close';
       close.setAttribute('data-mica-notify-close', '');
       close.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Close notification' : 'Đóng thông báo');
-      close.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+      close.innerHTML = '<Icon name="mica-close" size={14} />';
 
       card.append(accent, icon, body, close);
 
