@@ -1,7 +1,7 @@
 ---
 import Workspace from '../../components/Workspace.astro';
-import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, isFullAdmin, listAccountSessions, listAccountsWithStats, countOpenSupportTickets, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
-import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminPaymentAttempts, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
+import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, isFullAdmin, listAccountSessions, listAccountsWithStats, listAdminAccountOptions, countOpenSupportTickets, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
+import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, countPendingAbuseReports, adminCommerceSummary, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminPaymentAttempts, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
 import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
 import { currentSessionToken } from '../../lib/session';
@@ -19,11 +19,11 @@ import { probeAgentHealth } from '../../../server/mica-agent';
 import { beginTokenRotation, cancelTokenRotation, completeTokenRotation, confirmTokenRotation } from '../../../server/agent-rotation';
 import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
 import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listInterestQueue, listPublishCandidates, listWaitlistQueue, notifyInterestIfSalesOpen, notifyWaitlistIfSlotFree, precommitGateState, quotaState, savePublishConfig } from '../../../server/publish';
-import { listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/guest-refund-holds';
-import { listPaymentReconciliationHolds, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
+import { guestRefundHoldSummary, listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/guest-refund-holds';
+import { listPaymentReconciliationHolds, paymentReconciliationHoldSummary, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
 import { resolveHoldsBulk } from '../../../server/payment-holds-bulk';
 import { cardTopupAvailability, getCardTopupSettings, listAdminCardTopups, reconcilePendingCardTopups, resolveCardTopupByAdmin, resolveCardTopupsBulkByAdmin, saveCardTopupSettings } from '../../../server/card-topup';
-import { collectLaunchReadiness } from '../../../server/launch-readiness';
+import { collectLaunchReadiness, collectLaunchReadinessCached } from '../../../server/launch-readiness';
 import { ovhMockAllowed } from '../../../server/demo-guard';
 import { envFlagOn, isProductionEnv } from '../../../server/env-validation';
 
@@ -1362,13 +1362,22 @@ const openTicketCount = canTickets ? countOpenSupportTickets() : 0;
 const replies = ticket ? listSupportReplies(ticket.id) : [];
 const ticketError = Astro.url.searchParams.has('error') ? rm.ticketUpdateErr : '';
 const canCatalog = hasStaffPermission(account.id, 0);
+// Perf 2026-12-27: load each commerce dataset only on sections that
+// render it (dashboard gets 5 recent rows; badges/stats come from
+// adminCommerceSummary COUNT/SUM aggregates). L14 bit gating kept.
+const sectionRootName = section.split('/')[0] ?? '';
 const commerce = {
-  // L14: load each dataset only for staff bits that can see it.
-  catalog: canCatalog || canBilling || canServices ? listCatalogProducts() : [],
-  orders: canBilling ? listAdminOrders() : [],
-  invoices: canBilling ? listAdminInvoices() : [],
-  paymentAttempts: canBilling ? listAdminPaymentAttempts() : [], // L14: billing data only for billing bit
-  services: canServices ? listAdminServices() : [],
+  catalog: (canCatalog || canBilling || canServices)
+    && ['goi-dich-vu', 'dich-vu', 'nguon-gia', ''].includes(sectionRootName)
+    ? listCatalogProducts() : [],
+  orders: canBilling && ['don-hang', ''].includes(sectionRootName)
+    ? listAdminOrders(sectionRootName === '' ? 5 : 1000) : [],
+  invoices: canBilling && ['hoa-don', 'can-xu-ly', ''].includes(sectionRootName)
+    ? listAdminInvoices(sectionRootName === '' ? 5 : 1000) : [],
+  paymentAttempts: canBilling && sectionRootName === 'hoa-don'
+    ? listAdminPaymentAttempts() : [], // L14: billing data only for billing bit
+  services: canServices && ['dich-vu', 'can-xu-ly', 'vi-pham', 'ha-tang', ''].includes(sectionRootName)
+    ? listAdminServices(sectionRootName === '' ? 5 : 1000) : [],
   // Payment-gateway settings (incl. masked secrets) load only for
   // full admins; other staff get empty shapes.
   paymentSettings: fullAdmin ? getPaymentSettings() : ({} as ReturnType<typeof getPaymentSettings>),
@@ -1379,6 +1388,12 @@ const commerce = {
   checkoutAvailable: isCheckoutAvailable(),
   directAdminConfigured: directAdminConfigured(),
 };
+
+const commerceSummary = adminCommerceSummary(Date.now(), {
+  catalog: canCatalog || canBilling || canServices,
+  billing: canBilling,
+  services: canServices,
+});
 
 let infraCluster: {
   nodes: ProxmoxNode[];
@@ -1966,7 +1981,13 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
   }
 }
 
-const adminAccounts: AdminAccountRow[] = (section === 'khach-hang' || section === 'dich-vu') ? listAccountsWithStats() : [];
+const adminAccounts: AdminAccountRow[] = section === 'khach-hang'
+  ? listAccountsWithStats()
+  : section === 'dich-vu'
+    // Direct-create picker only needs id/email/name; full stats
+    // aggregates are for the customers page (perf 2026-12-27).
+    ? listAdminAccountOptions() as AdminAccountRow[]
+    : [];
 const ipPool: IpPoolRow[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listIpPool() : [];
 const infraNodes: InfraNode[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listInfraNodes().map((n) => ({ ...n, auth_token: '' })) : []; // M7: tokens never enter page props
 const customerRole = Astro.url.searchParams.get('role') ?? 'all';
@@ -1988,7 +2009,9 @@ const couponError = Astro.url.searchParams.get('coupon_error') ?? '';
 // L3 (bughunt6): collect for every full-admin admin page so the sidebar
 // blocker badge is live everywhere, not only on the launch section
 // itself (where it was previously always 0 elsewhere).
-const launchReadiness = fullAdmin ? collectLaunchReadiness() : null;
+const launchReadiness = fullAdmin
+  ? (section === '' || section === 'ra-mat' ? collectLaunchReadiness() : collectLaunchReadinessCached())
+  : null;
 const auditQuery = Astro.url.searchParams.get('q') ?? '';
 const auditLogs = section === 'nhat-ky' ? listAdminAuditLogs(150, auditQuery) : [];
 const analyticsSeries = section === '' ? getAdminAnalyticsSeries(14) : null;
@@ -2013,10 +2036,11 @@ const nodeSaved = Astro.url.searchParams.get('node_saved') ?? '';
 const serviceErrorDetail = Astro.url.searchParams.get('service_error') ?? '';
 const opsSummary = Astro.url.searchParams.get('ops_summary') ?? '';
 const abuseStatus = Astro.url.searchParams.get('status') ?? 'all';
-const allAbuseReports = canAbuse ? listAbuseReports() : [];
+const allAbuseReports = canAbuse && ['vi-pham', 'can-xu-ly'].includes(section) ? listAbuseReports() : [];
 const abuseReports = section === 'vi-pham' && ['pending', 'actioned', 'resolved'].includes(abuseStatus)
   ? allAbuseReports.filter((r) => r.status === abuseStatus)
   : allAbuseReports;
+const pendingAbuseCount = canAbuse ? countPendingAbuseReports() : 0;
 const queueFlash = Astro.url.searchParams.get('queue_flash') ?? '';
 // M2: holds chứa tên/số tiền/mã giao dịch — chỉ staff bit 1 (thanh toán)
 // mới thấy, dù hàng đợi can-xu-ly mở cho nhiều vai trò khác.
@@ -2027,8 +2051,8 @@ const reconciliationHolds = canSeePaymentHolds ? listPaymentReconciliationHolds(
 // dashboard money line identical on every admin page (details stay on
 // the queue page itself).
 const moneyHoldSummary = hasStaffPermission(account.id, 1)
-  ? [...listGuestRefundHolds(), ...listPaymentReconciliationHolds()]
-      .reduce((acc, hold) => ({ count: acc.count + 1, amount: acc.amount + hold.amount }), { count: 0, amount: 0 })
+  ? [guestRefundHoldSummary(), paymentReconciliationHoldSummary()]
+      .reduce((acc, hold) => ({ count: acc.count + hold.count, amount: acc.amount + hold.amount }), { count: 0, amount: 0 })
   : { count: 0, amount: 0 };
 const adminCardTopups = canSeePaymentHolds ? {
   rows: listAdminCardTopups('open', 100),
@@ -2129,4 +2153,4 @@ const updateFlash = updateInlineFlash || (Astro.url.searchParams.get('update_fla
 const updateError = updateInlineError || (Astro.url.searchParams.get('update_error') ?? '');
 const emailErr = Astro.url.searchParams.get('email_err') ?? '';
 ---
-<Workspace area="admin" section={section} account={account} adminTickets={tickets} openTicketCount={openTicketCount} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticket={ticket} replies={replies} replyError={ticketError} replySent={Astro.url.searchParams.has('updated')} commerce={commerce} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} accountSessions={accountSessions} loginHistory={loginHistory} actionError={Astro.url.searchParams.has('error')} emailStatus={Astro.url.searchParams.get('email') ?? ''} smtpSettings={smtpSettings} smtpSaved={smtpSaved} smtpVerify={smtpVerify} smtpLatency={smtpLatency} smtpErr={smtpErr} emailTo={emailTo} emailErr={emailErr} connectionConfigured={connectionConfigured} connectionTest={connectionTest} proxmoxPanelSettings={proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={infraCluster} infraProvisioned={infraProvisioned} infraError={infraError} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} adminAccounts={adminAccounts} customerRole={customerRole} customerQuery={customerQuery} customerError={customerError} coupons={coupons} couponError={couponError} auditLogs={auditLogs} auditQuery={auditQuery} analyticsSeries={analyticsSeries} ovhSettings={ovhSettings} ovhCatalog={ovhCatalog} ovhConnectionTest={ovhConnectionTest} ovhSyncReport={ovhSyncReport} ovhActionMessage={ovhActionMessage} ovhActionError={ovhActionError} financialReport={financialReport} analytics30={analytics30} automationSettings={automationSettings} adminSchedules={adminSchedules} systemHealth={systemHealth} automationMessage={automationMessage} automationError={automationError} abuseReports={abuseReports} abuseStatus={abuseStatus} guestRefundHolds={guestRefundHolds} reconciliationHolds={reconciliationHolds} adminCardTopups={adminCardTopups} queueFlash={queueFlash} queueError={queueError} staffRoles={staffRoles} staffMembers={staffMembers} serviceDomains={serviceDomains} systemUpdates={systemUpdates} modularUiConfig={modularUiConfig} updateFlash={updateFlash} updateError={updateError} updateBuildOutput={updateBuildOutput} envEntries={envEntries} envError={envError} publishData={publishData} launchReadiness={launchReadiness} moneyHoldSummary={moneyHoldSummary} ovhBootstrap={ovhBootstrap} rotationSnippet={rotationSnippet} />
+<Workspace area="admin" section={section} account={account} adminTickets={tickets} openTicketCount={openTicketCount} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticket={ticket} replies={replies} replyError={ticketError} replySent={Astro.url.searchParams.has('updated')} commerce={commerce} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} accountSessions={accountSessions} loginHistory={loginHistory} actionError={Astro.url.searchParams.has('error')} emailStatus={Astro.url.searchParams.get('email') ?? ''} smtpSettings={smtpSettings} smtpSaved={smtpSaved} smtpVerify={smtpVerify} smtpLatency={smtpLatency} smtpErr={smtpErr} emailTo={emailTo} emailErr={emailErr} connectionConfigured={connectionConfigured} connectionTest={connectionTest} proxmoxPanelSettings={proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={infraCluster} infraProvisioned={infraProvisioned} infraError={infraError} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} adminAccounts={adminAccounts} customerRole={customerRole} customerQuery={customerQuery} customerError={customerError} coupons={coupons} couponError={couponError} auditLogs={auditLogs} auditQuery={auditQuery} analyticsSeries={analyticsSeries} ovhSettings={ovhSettings} ovhCatalog={ovhCatalog} ovhConnectionTest={ovhConnectionTest} ovhSyncReport={ovhSyncReport} ovhActionMessage={ovhActionMessage} ovhActionError={ovhActionError} financialReport={financialReport} analytics30={analytics30} automationSettings={automationSettings} adminSchedules={adminSchedules} systemHealth={systemHealth} automationMessage={automationMessage} automationError={automationError} abuseReports={abuseReports} abuseStatus={abuseStatus} guestRefundHolds={guestRefundHolds} reconciliationHolds={reconciliationHolds} adminCardTopups={adminCardTopups} queueFlash={queueFlash} queueError={queueError} staffRoles={staffRoles} staffMembers={staffMembers} serviceDomains={serviceDomains} systemUpdates={systemUpdates} modularUiConfig={modularUiConfig} updateFlash={updateFlash} updateError={updateError} updateBuildOutput={updateBuildOutput} envEntries={envEntries} envError={envError} publishData={publishData} launchReadiness={launchReadiness} moneyHoldSummary={moneyHoldSummary} commerceSummary={commerceSummary} pendingAbuseCount={pendingAbuseCount} ovhBootstrap={ovhBootstrap} rotationSnippet={rotationSnippet} />

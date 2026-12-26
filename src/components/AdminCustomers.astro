@@ -57,6 +57,15 @@ const totalAdmins = liveAccounts.filter((item) => item.role === 'admin').length;
 const bannedCount = accounts.filter((item) => Boolean(item.banned_at)).length;
 const demoAccounts = accounts.length - liveAccounts.length;
 const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sessions, 0);
+// Perf 2026-12-27: rendering every account was 10.4MB HTML at 2k
+// accounts. Render the first 100 matches (badges above use the full
+// list); search/filter/export narrow or dump the rest.
+const rendered = filtered.slice(0, 100);
+const capNote = filtered.length > rendered.length
+  ? (lang === 'en'
+    ? `Showing the first ${rendered.length} of ${filtered.length} — search or filter to narrow the list, or export CSV for all rows.`
+    : `Đang hiển thị ${rendered.length} mục đầu trong ${filtered.length} mục — tìm kiếm/lọc để thu hẹp, hoặc xuất CSV để lấy tất cả.`)
+  : '';
 ---
 
 <section class="ws-card admin-customers-card">
@@ -103,7 +112,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
 
   {filtered.length ? (
     <>
-      
+      {capNote && <p class="client-alert">{capNote}</p>}
       <div class="ws-table-wrap admin-customers-table-wrap">
       <table class="ws-table admin-customers-table">
         <thead>
@@ -118,7 +127,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
           </tr>
         </thead>
         <tbody>
-          {filtered.map((row) => {
+          {rendered.map((row) => {
             const isSelf = row.id === currentAccountId;
             const isBanned = Boolean(row.banned_at);
             const nextRole = row.role === 'admin' ? 'customer' : 'admin';

@@ -94,6 +94,16 @@ export function recordGuestRefundHold(
   return null;
 }
 
+/** Count+total for badges/dashboard (perf 2026-12-27). */
+export function guestRefundHoldSummary(): { count: number; amount: number } {
+  const db = database();
+  ensureGuestRefundHoldSchema(db);
+  const row = db.query<{ count: number; amount: number }, []>(
+    "SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount FROM rental_guest_refund_holds WHERE status = 'pending_refund'",
+  ).get();
+  return { count: row?.count ?? 0, amount: row?.amount ?? 0 };
+}
+
 export function listGuestRefundHolds(status: 'pending_refund' | 'resolved' | 'all' = 'pending_refund', limit = 100): GuestRefundHold[] {
   const db = database();
   ensureGuestRefundHoldSchema(db);

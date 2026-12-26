@@ -3282,6 +3282,170 @@ export function setServiceAutoRenewal(serviceId: string, accountId: number, enab
   run.immediate();
 }
 
+export interface AdminCommerceSummary {
+  catalogTotal: number;
+  catalogEnabledOrderable: number;
+  ordersTotal: number;
+  ordersPendingPayment: number;
+  invoicesTotal: number;
+  invoicesPendingPaymentCount: number;
+  invoicesPendingPaymentAmount: number;
+  invoicesPaidCount: number;
+  invoicesPaidRevenue: number;
+  invoicesOverdueCount: number;
+  servicesTotal: number;
+  servicesActive: number;
+  servicesFailed: number;
+  servicesPending: number;
+  servicesProvisioning: number;
+  servicesExpiredActive: number;
+  servicesGame: number;
+  servicesHosting: number;
+  servicesVps: number;
+  servicesActionBadge: number;
+}
+
+/**
+ * COUNT/SUM aggregates for the admin sidebar badge + dashboard stats
+ * (perf 2026-12-27). Previously every admin section loaded the full
+ * commerce datasets (orders/invoices/attempts/services, 1,000 rows
+ * each) just to derive these numbers in Workspace.astro. Definitions
+ * mirror those derivations exactly (non-demo rows; invoice
+ * payment_status = latest payment), except counts are no longer
+ * capped by the 1,000-row list limit. Staff-bit gating is the
+ * caller's job: pass false for datasets the staff member cannot see
+ * and those fields stay zero, as with the old empty lists.
+ */
+export function adminCommerceSummary(
+  now = Date.now(),
+  access: { catalog?: boolean; billing?: boolean; services?: boolean } = { catalog: true, billing: true, services: true },
+): AdminCommerceSummary {
+  const db = database();
+  const summary: AdminCommerceSummary = {
+    catalogTotal: 0, catalogEnabledOrderable: 0,
+    ordersTotal: 0, ordersPendingPayment: 0,
+    invoicesTotal: 0, invoicesPendingPaymentCount: 0, invoicesPendingPaymentAmount: 0,
+    invoicesPaidCount: 0, invoicesPaidRevenue: 0, invoicesOverdueCount: 0,
+    servicesTotal: 0, servicesActive: 0, servicesFailed: 0, servicesPending: 0,
+    servicesProvisioning: 0, servicesExpiredActive: 0, servicesGame: 0,
+    servicesHosting: 0, servicesVps: 0, servicesActionBadge: 0,
+  };
+  const nonDemoOrder = `(o.product_id <> '${demoProductId}' AND o.product_name NOT LIKE 'DEMO %')`;
+  if (access.catalog) {
+    const rows = db.query<CatalogRow, [string, string]>(
+      "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %'",
+    ).all(demoProductId, walletTopupProductId);
+    summary.catalogTotal = rows.length;
+    summary.catalogEnabledOrderable = rows
+      .map((row) => product(row))
+      .filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)
+        && item.monthly_price !== null && item.monthly_price > 0 && item.locations.length > 0)
+      .length;
+  }
+  if (access.billing) {
+    const orders = db.query<{ total: number; pending: number }, []>(`
+      SELECT COUNT(*) AS total,
+        COALESCE(SUM(CASE WHEN o.status = 'pending_payment' THEN 1 ELSE 0 END), 0) AS pending
+      FROM orders o WHERE ${nonDemoOrder}`).get();
+    summary.ordersTotal = orders?.total ?? 0;
+    summary.ordersPendingPayment = orders?.pending ?? 0;
+    const latestPayment = `(SELECT p.status FROM payments p WHERE p.invoice_id = i.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1)`;
+    const invoices = db.query<{
+      total: number; pending_count: number; pending_amount: number; paid_count: number;
+      paid_revenue: number; overdue_count: number;
+    }, [number]>(`
+      SELECT COUNT(*) AS total,
+        COALESCE(SUM(CASE WHEN ${latestPayment} = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
+        COALESCE(SUM(CASE WHEN ${latestPayment} = 'pending' THEN i.amount ELSE 0 END), 0) AS pending_amount,
+        COALESCE(SUM(CASE WHEN i.status = 'paid' AND i.refunded_at IS NULL THEN 1 ELSE 0 END), 0) AS paid_count,
+        COALESCE(SUM(CASE WHEN i.status = 'paid' AND i.refunded_at IS NULL THEN i.amount ELSE 0 END), 0) AS paid_revenue,
+        COALESCE(SUM(CASE WHEN i.status = 'unpaid' AND COALESCE(${latestPayment}, '') <> 'pending' AND i.due_at < ? THEN 1 ELSE 0 END), 0) AS overdue_count
+      FROM invoices i JOIN orders o ON o.id = i.order_id
+      WHERE ${nonDemoOrder}`).get(now);
+    summary.invoicesTotal = invoices?.total ?? 0;
+    summary.invoicesPendingPaymentCount = invoices?.pending_count ?? 0;
+    summary.invoicesPendingPaymentAmount = invoices?.pending_amount ?? 0;
+    summary.invoicesPaidCount = invoices?.paid_count ?? 0;
+    summary.invoicesPaidRevenue = invoices?.paid_revenue ?? 0;
+    summary.invoicesOverdueCount = invoices?.overdue_count ?? 0;
+  }
+  if (access.services) {
+    const services = db.query<{
+      total: number; active: number; failed: number; pending: number;
+      provisioning: number; expired_active: number; game: number;
+      hosting: number; vps: number; action_badge: number;
+    }, [number, number]>(`
+      SELECT COUNT(*) AS total,
+        COALESCE(SUM(CASE WHEN s.status = 'active' AND s.expires_at > ? THEN 1 ELSE 0 END), 0) AS active,
+        COALESCE(SUM(CASE WHEN s.status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+        COALESCE(SUM(CASE WHEN s.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
+        COALESCE(SUM(CASE WHEN s.status = 'provisioning' THEN 1 ELSE 0 END), 0) AS provisioning,
+        COALESCE(SUM(CASE WHEN s.status = 'active' AND s.expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired_active,
+        COALESCE(SUM(CASE WHEN s.panel_type = 'game' THEN 1 ELSE 0 END), 0) AS game,
+        COALESCE(SUM(CASE WHEN s.panel_type = 'web' THEN 1 ELSE 0 END), 0) AS hosting,
+        COALESCE(SUM(CASE WHEN s.kind = 'vps' THEN 1 ELSE 0 END), 0) AS vps,
+        COALESCE(SUM(CASE WHEN s.status IN ('failed', 'pending', 'provisioning') THEN 1 ELSE 0 END), 0) AS action_badge
+      FROM services s JOIN orders o ON o.id = s.order_id
+      WHERE ${nonDemoOrder}`).get(now, now);
+    summary.servicesTotal = services?.total ?? 0;
+    summary.servicesActive = services?.active ?? 0;
+    summary.servicesFailed = services?.failed ?? 0;
+    summary.servicesPending = services?.pending ?? 0;
+    summary.servicesProvisioning = services?.provisioning ?? 0;
+    summary.servicesExpiredActive = services?.expired_active ?? 0;
+    summary.servicesGame = services?.game ?? 0;
+    summary.servicesHosting = services?.hosting ?? 0;
+    summary.servicesVps = services?.vps ?? 0;
+    summary.servicesActionBadge = services?.action_badge ?? 0;
+  }
+  return summary;
+}
+
+/**
+ * Recent service-event history for the admin services page, batched
+ * (perf 2026-12-27): previously one listAdminServiceEvents query per
+ * service (1,000 queries) and every service with events rendered.
+ * Returns the most recently active `limitServices` services with up
+ * to 6 events each, newest activity first.
+ */
+export function listRecentAdminServiceHistory(limitServices = 20) {
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limitServices) || 20));
+  const rows = database().query<{
+    service_id: string; product_name: string; location: string; email: string;
+    is_demo: number; event_type: string; note: string; created_at: number;
+    actor_role: string | null;
+  }, [number]>(`
+    SELECT s.id AS service_id, s.product_name, s.location, a.email,
+      (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
+      e.event_type, e.note, e.created_at, actor.role AS actor_role
+    FROM service_events e
+    JOIN services s ON s.id = e.service_id
+    JOIN orders o ON o.id = s.order_id
+    JOIN accounts a ON a.id = s.account_id
+    LEFT JOIN accounts actor ON actor.id = e.actor_account_id
+    ORDER BY e.created_at DESC, e.id DESC
+    LIMIT ?`).all(safeLimit * 60);
+  const byService = new Map<string, {
+    serviceId: string; productName: string; location: string; email: string;
+    isDemo: boolean; events: { note: string; createdAt: number; actorRole: string | null }[];
+  }>();
+  for (const row of rows) {
+    let entry = byService.get(row.service_id);
+    if (!entry) {
+      if (byService.size >= safeLimit) continue;
+      entry = {
+        serviceId: row.service_id, productName: row.product_name,
+        location: row.location, email: row.email, isDemo: row.is_demo === 1, events: [],
+      };
+      byService.set(row.service_id, entry);
+    }
+    if (entry.events.length < 6) {
+      entry.events.push({ note: row.note, createdAt: row.created_at, actorRole: row.actor_role });
+    }
+  }
+  return [...byService.values()];
+}
+
 export function listAdminServices(limit = 1000) {
   const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
   return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,

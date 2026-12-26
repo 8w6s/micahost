@@ -1319,6 +1319,17 @@ export function listAccountsWithStats(): AdminAccountRow[] {
     .all(Date.now());
 }
 
+/** Light account list for admin selects (perf 2026-12-27): the
+ *  services page only needs id/email/name for the direct-create
+ *  picker, not listAccountsWithStats' per-account aggregates. */
+export function listAdminAccountOptions(): Pick<AdminAccountRow, 'id' | 'email' | 'username' | 'full_name' | 'role'>[] {
+  return database().query(
+    `SELECT id, email, COALESCE(username, '') AS username,
+       COALESCE(full_name, '') AS full_name, role
+     FROM accounts ORDER BY id DESC`,
+  ).all() as Pick<AdminAccountRow, 'id' | 'email' | 'username' | 'full_name' | 'role'>[];
+}
+
 export function updateAccountSelfProfile(accountId: number, fullName: string) {
   if (!Number.isSafeInteger(accountId) || accountId < 1) throw new Error('Tài khoản không hợp lệ.');
   const cleanName = fullName.replace(/[\r\n\0]/g, ' ').trim();

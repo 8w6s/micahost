@@ -46,7 +46,7 @@ import { formatClientIp, parseUserAgent } from '../lib/user-agent';
 import { isCatalogProductOrderable } from '../../server/shop';
 import type { GuestRefundHold } from '../../server/guest-refund-holds';
 import type { PaymentReconciliationHold } from '../../server/payment-reconciliation';
-import type { AbuseReportRow, AdminAnalyticsSeries, AdminAuditLog, AdminFinancialReport, AdminServerScheduleRow, AutomationSettings, CatalogProduct, CustomerActivityItem, CustomerSshKey, DailyRevenuePoint, InfraNode, InvoiceRow, IpPoolRow, OvhSyncReport, PaymentAttempt, PaymentSettings, ServiceDomainRow, ServiceEvent, ShopCoupon, ShopOrder, ShopService, SystemHealthDiagnostics, UpgradePlanOption, WalletTransaction } from '../../server/shop';
+import type { AbuseReportRow, AdminAnalyticsSeries, AdminCommerceSummary, AdminAuditLog, AdminFinancialReport, AdminServerScheduleRow, AutomationSettings, CatalogProduct, CustomerActivityItem, CustomerSshKey, DailyRevenuePoint, InfraNode, InvoiceRow, IpPoolRow, OvhSyncReport, PaymentAttempt, PaymentSettings, ServiceDomainRow, ServiceEvent, ShopCoupon, ShopOrder, ShopService, SystemHealthDiagnostics, UpgradePlanOption, WalletTransaction } from '../../server/shop';
 import type { CryptoQuote, CryptoSettings, FiatCode, PaypalSettings, SepaySettings } from '../../server/payments';
 import type { SmtpPanelSettings } from '../../server/notifications';
 import type { OvhCatalogPlan, OvhCloudSettings, OvhConnectionResult } from '../../server/ovhcloud';
@@ -72,8 +72,8 @@ interface PaypalQuoteSummary {
   feePercent: number;
 }
 
-interface Props { area: 'customer' | 'admin'; section: string; account: Account; tickets?: SupportTicket[]; adminTickets?: SupportTicketRow[]; openTicketCount?: number; ticketStatus?: string; ticketQuery?: string; ticketCreated?: boolean; ticketError?: boolean; ticket?: SupportTicketRow | null; replies?: SupportReply[]; replyError?: string; replySent?: boolean; catalog?: CatalogProduct[]; gameUnavailable?: boolean; customerInvoices?: InvoiceRow[]; customerOrders?: ShopOrder[]; customerServices?: ShopService[]; sshKeys?: CustomerSshKey[]; savedState?: string; service?: ShopService | null; ticketService?: SupportTicket | ShopService | null; invoice?: InvoiceRow | null; paymentAttempts?: PaymentAttempt[]; paymentSettings?: PaymentSettings; paymentQr?: string | null; paymentMemo?: string; shopError?: string; paymentPending?: boolean; sepaySettings?: SepaySettings; sepayCode?: string; sepayQr?: string | null; cryptoSettings?: CryptoSettings; cryptoQuote?: CryptoQuote | null; paypalSettings?: PaypalSettings; paypalQuote?: PaypalQuoteSummary | null; fxRates?: Record<FiatCode, number>; selectedFiat?: FiatCode; commerce?: { catalog: CatalogProduct[]; orders: ShopOrder[]; invoices: InvoiceRow[]; paymentAttempts: PaymentAttempt[]; services: ShopService[]; paymentSettings: PaymentSettings; sepaySettings?: SepaySettings; cryptoSettings?: CryptoSettings; paypalSettings?: PaypalSettings; fxRates?: Record<FiatCode, number>; checkoutAvailable: boolean }; actionSaved?: boolean; actionError?: boolean; emailStatus?: string; connectionConfigured?: boolean; connectionTest?: ProxmoxConnectionResult; infraCluster?: InfraClusterState; infraProvisioned?: string; infraError?: string; adminAccounts?: AdminAccountRow[]; customerRole?: string; customerQuery?: string; customerError?: string; coupons?: ShopCoupon[]; couponError?: string; auditLogs?: AdminAuditLog[]; auditQuery?: string; walletTransactions?: WalletTransaction[]; spendingSeries?: DailyRevenuePoint[]; walletError?: string; paidBalance?: boolean; serviceErrorDetail?: string; opsSummary?: string; ipPool?: IpPoolRow[]; infraNodes?: InfraNode[]; ipSaved?: string; nodeSaved?: string; analyticsSeries?: AdminAnalyticsSeries | null; recentActivity?: CustomerActivityItem[]; upgradeOptions?: UpgradePlanOption[]; accountSessions?: AccountSessionRow[]; loginHistory?: LoginHistoryRow[]; ovhSettings?: OvhCloudSettings | null; ovhCatalog?: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; warning?: string; fetchedAt?: number } | null; ovhConnectionTest?: OvhConnectionResult | null; ovhSyncReport?: OvhSyncReport | null; ovhActionMessage?: string; ovhActionError?: string; financialReport?: AdminFinancialReport | null; analytics30?: AdminAnalyticsSeries | null; automationSettings?: AutomationSettings | null; adminSchedules?: AdminServerScheduleRow[]; systemHealth?: SystemHealthDiagnostics | null; automationMessage?: string; automationError?: string; abuseReports?: AbuseReportRow[]; abuseStatus?: string; guestRefundHolds?: GuestRefundHold[]; reconciliationHolds?: PaymentReconciliationHold[]; queueFlash?: string; queueError?: string; proxmoxPanelSettings?: ProxmoxPanelSettings; proxmoxSaved?: string; staffRoles?: StaffRoleRow[]; staffMembers?: StaffMemberRow[]; serviceDomains?: ServiceDomainRow[]; serviceEvents?: ServiceEvent[]; smtpSettings?: SmtpPanelSettings; smtpSaved?: string; smtpVerify?: string; smtpLatency?: string; smtpErr?: string; emailTo?: string; emailErr?: string; systemUpdates?: SystemUpdateRow[]; modularUiConfig?: ModularUiConfig; updateFlash?: string; updateError?: string; updateBuildOutput?: string; envEntries?: Pick<EnvEntry, 'key' | 'masked'>[]; envError?: string; adminCardTopups?: { rows: import('../../server/card-topup').AdminCardTopupRow[]; settings: import('../../server/card-topup').CardTopupSettings; providerKind: 'mock' | 'http' | null; creditBps: number; fullAdmin: boolean }; cardTopup?: { available: boolean; kind: 'mock' | 'http' | null; creditBps: number; history: import('../../server/card-topup').CardTopupRow[]; flash: string; error: string }; publishData?: { candidates: PublishCandidate[]; quota: QuotaState; waitlist: WaitlistEntry[]; interest: import('../../server/publish').InterestEntry[]; gate: import('../../server/publish').PrecommitGateState; locations: string[]; flash: string; error: string; errorDetails: string[] } | null; launchReadiness?: LaunchReadiness | null; moneyHoldSummary?: { count: number; amount: number }; ovhBootstrap?: { nodeName: string; script: string } | null; rotationSnippet?: { nodeName: string; snippet: string } | null; }
-const { area, section, account, tickets = [], adminTickets = [], openTicketCount = undefined, ticketStatus = 'all', ticketQuery = '', ticketCreated = false, ticketError = false, ticket = null, replies = [], replyError = '', replySent = false, catalog = [], gameUnavailable = false, customerInvoices = [], customerOrders = [], customerServices = [], sshKeys = [], savedState = '', service = null, ticketService = null, invoice = null, paymentAttempts = [], paymentSettings = { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, paymentQr = null, paymentMemo = '', shopError = '', paymentPending = false, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, fxRates, selectedFiat = 'USD', commerce = { catalog: [], orders: [], invoices: [], paymentAttempts: [], services: [], paymentSettings: { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, checkoutAvailable: false }, actionSaved = false, actionError = false, emailStatus = '', smtpSettings, smtpSaved = '', smtpVerify = '', smtpLatency = '', smtpErr = '', emailTo = '', emailErr = '', connectionConfigured = false, adminAccounts = [], customerRole = 'all', customerQuery = '', customerError = '', coupons = [], couponError = '', auditLogs = [], auditQuery = '', walletTransactions = [], spendingSeries = [], walletError = '', paidBalance = false, serviceErrorDetail = '', opsSummary = '', ipPool = [], infraNodes = [], ipSaved = '', nodeSaved = '', analyticsSeries = null, recentActivity = [], upgradeOptions = [], accountSessions = [], loginHistory = [], ovhSettings = null, ovhCatalog = null, ovhConnectionTest = null, ovhSyncReport = null, ovhActionMessage = '', ovhActionError = '', financialReport = null, analytics30 = null, automationSettings = null, adminSchedules = [], systemHealth = null, automationMessage = '', automationError = '', abuseReports = [], abuseStatus = 'all', guestRefundHolds = [], reconciliationHolds = [], queueFlash = '', queueError = '', proxmoxSaved = '', staffRoles = [], staffMembers = [], serviceDomains = [], serviceEvents = [], systemUpdates = [], modularUiConfig, updateFlash = '', updateError = '', updateBuildOutput = '', envEntries = [], envError = '', publishData = null, launchReadiness = null, moneyHoldSummary = { count: 0, amount: 0 }, cardTopup = undefined, adminCardTopups = undefined } = Astro.props;
+interface Props { area: 'customer' | 'admin'; section: string; account: Account; tickets?: SupportTicket[]; adminTickets?: SupportTicketRow[]; openTicketCount?: number; ticketStatus?: string; ticketQuery?: string; ticketCreated?: boolean; ticketError?: boolean; ticket?: SupportTicketRow | null; replies?: SupportReply[]; replyError?: string; replySent?: boolean; catalog?: CatalogProduct[]; gameUnavailable?: boolean; customerInvoices?: InvoiceRow[]; customerOrders?: ShopOrder[]; customerServices?: ShopService[]; sshKeys?: CustomerSshKey[]; savedState?: string; service?: ShopService | null; ticketService?: SupportTicket | ShopService | null; invoice?: InvoiceRow | null; paymentAttempts?: PaymentAttempt[]; paymentSettings?: PaymentSettings; paymentQr?: string | null; paymentMemo?: string; shopError?: string; paymentPending?: boolean; sepaySettings?: SepaySettings; sepayCode?: string; sepayQr?: string | null; cryptoSettings?: CryptoSettings; cryptoQuote?: CryptoQuote | null; paypalSettings?: PaypalSettings; paypalQuote?: PaypalQuoteSummary | null; fxRates?: Record<FiatCode, number>; selectedFiat?: FiatCode; commerce?: { catalog: CatalogProduct[]; orders: ShopOrder[]; invoices: InvoiceRow[]; paymentAttempts: PaymentAttempt[]; services: ShopService[]; paymentSettings: PaymentSettings; sepaySettings?: SepaySettings; cryptoSettings?: CryptoSettings; paypalSettings?: PaypalSettings; fxRates?: Record<FiatCode, number>; checkoutAvailable: boolean }; actionSaved?: boolean; actionError?: boolean; emailStatus?: string; connectionConfigured?: boolean; connectionTest?: ProxmoxConnectionResult; infraCluster?: InfraClusterState; infraProvisioned?: string; infraError?: string; adminAccounts?: AdminAccountRow[]; customerRole?: string; customerQuery?: string; customerError?: string; coupons?: ShopCoupon[]; couponError?: string; auditLogs?: AdminAuditLog[]; auditQuery?: string; walletTransactions?: WalletTransaction[]; spendingSeries?: DailyRevenuePoint[]; walletError?: string; paidBalance?: boolean; serviceErrorDetail?: string; opsSummary?: string; ipPool?: IpPoolRow[]; infraNodes?: InfraNode[]; ipSaved?: string; nodeSaved?: string; analyticsSeries?: AdminAnalyticsSeries | null; recentActivity?: CustomerActivityItem[]; upgradeOptions?: UpgradePlanOption[]; accountSessions?: AccountSessionRow[]; loginHistory?: LoginHistoryRow[]; ovhSettings?: OvhCloudSettings | null; ovhCatalog?: { plans: OvhCatalogPlan[]; source: 'live' | 'cache' | 'curated'; warning?: string; fetchedAt?: number } | null; ovhConnectionTest?: OvhConnectionResult | null; ovhSyncReport?: OvhSyncReport | null; ovhActionMessage?: string; ovhActionError?: string; financialReport?: AdminFinancialReport | null; analytics30?: AdminAnalyticsSeries | null; automationSettings?: AutomationSettings | null; adminSchedules?: AdminServerScheduleRow[]; systemHealth?: SystemHealthDiagnostics | null; automationMessage?: string; automationError?: string; abuseReports?: AbuseReportRow[]; abuseStatus?: string; guestRefundHolds?: GuestRefundHold[]; reconciliationHolds?: PaymentReconciliationHold[]; queueFlash?: string; queueError?: string; proxmoxPanelSettings?: ProxmoxPanelSettings; proxmoxSaved?: string; staffRoles?: StaffRoleRow[]; staffMembers?: StaffMemberRow[]; serviceDomains?: ServiceDomainRow[]; serviceEvents?: ServiceEvent[]; smtpSettings?: SmtpPanelSettings; smtpSaved?: string; smtpVerify?: string; smtpLatency?: string; smtpErr?: string; emailTo?: string; emailErr?: string; systemUpdates?: SystemUpdateRow[]; modularUiConfig?: ModularUiConfig; updateFlash?: string; updateError?: string; updateBuildOutput?: string; envEntries?: Pick<EnvEntry, 'key' | 'masked'>[]; envError?: string; adminCardTopups?: { rows: import('../../server/card-topup').AdminCardTopupRow[]; settings: import('../../server/card-topup').CardTopupSettings; providerKind: 'mock' | 'http' | null; creditBps: number; fullAdmin: boolean }; cardTopup?: { available: boolean; kind: 'mock' | 'http' | null; creditBps: number; history: import('../../server/card-topup').CardTopupRow[]; flash: string; error: string }; publishData?: { candidates: PublishCandidate[]; quota: QuotaState; waitlist: WaitlistEntry[]; interest: import('../../server/publish').InterestEntry[]; gate: import('../../server/publish').PrecommitGateState; locations: string[]; flash: string; error: string; errorDetails: string[] } | null; launchReadiness?: LaunchReadiness | null; moneyHoldSummary?: { count: number; amount: number }; commerceSummary?: AdminCommerceSummary; pendingAbuseCount?: number; ovhBootstrap?: { nodeName: string; script: string } | null; rotationSnippet?: { nodeName: string; snippet: string } | null; }
+const { area, section, account, tickets = [], adminTickets = [], openTicketCount = undefined, ticketStatus = 'all', ticketQuery = '', ticketCreated = false, ticketError = false, ticket = null, replies = [], replyError = '', replySent = false, catalog = [], gameUnavailable = false, customerInvoices = [], customerOrders = [], customerServices = [], sshKeys = [], savedState = '', service = null, ticketService = null, invoice = null, paymentAttempts = [], paymentSettings = { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, paymentQr = null, paymentMemo = '', shopError = '', paymentPending = false, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, fxRates, selectedFiat = 'USD', commerce = { catalog: [], orders: [], invoices: [], paymentAttempts: [], services: [], paymentSettings: { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' }, checkoutAvailable: false }, actionSaved = false, actionError = false, emailStatus = '', smtpSettings, smtpSaved = '', smtpVerify = '', smtpLatency = '', smtpErr = '', emailTo = '', emailErr = '', connectionConfigured = false, adminAccounts = [], customerRole = 'all', customerQuery = '', customerError = '', coupons = [], couponError = '', auditLogs = [], auditQuery = '', walletTransactions = [], spendingSeries = [], walletError = '', paidBalance = false, serviceErrorDetail = '', opsSummary = '', ipPool = [], infraNodes = [], ipSaved = '', nodeSaved = '', analyticsSeries = null, recentActivity = [], upgradeOptions = [], accountSessions = [], loginHistory = [], ovhSettings = null, ovhCatalog = null, ovhConnectionTest = null, ovhSyncReport = null, ovhActionMessage = '', ovhActionError = '', financialReport = null, analytics30 = null, automationSettings = null, adminSchedules = [], systemHealth = null, automationMessage = '', automationError = '', abuseReports = [], abuseStatus = 'all', guestRefundHolds = [], reconciliationHolds = [], queueFlash = '', queueError = '', proxmoxSaved = '', staffRoles = [], staffMembers = [], serviceDomains = [], serviceEvents = [], systemUpdates = [], modularUiConfig, updateFlash = '', updateError = '', updateBuildOutput = '', envEntries = [], envError = '', publishData = null, launchReadiness = null, moneyHoldSummary = { count: 0, amount: 0 }, commerceSummary = undefined, pendingAbuseCount = undefined, cardTopup = undefined, adminCardTopups = undefined } = Astro.props;
 const activeModularUiConfig = modularUiConfig ?? getModularUiConfig();
 const modularUiCss = renderModularUiCss();
 const wsLang = resolveLang(Astro.cookies, Astro.url);
@@ -102,13 +102,23 @@ const customerServiceInvoiceSummary = [
 const admin = area === 'admin';
 const base = admin ? '/admin/' : '/customer/';
 const ovhEnabled = Boolean(ovhSettings?.enabled);
-const nonDemoServicesPre = commerce.services.filter((item) => item.is_demo !== 1);
-const nonDemoInvoicesPre = commerce.invoices.filter((item) => item.is_demo !== 1);
-const pendingAbuseCount = abuseReports.filter((item) => item.status === 'pending').length;
-const sidebarActionBadge = nonDemoInvoicesPre.filter((item) => item.payment_status === 'pending').length
-  + nonDemoServicesPre.filter((item) => ['failed', 'pending', 'provisioning'].includes(item.status)).length
+// Perf 2026-12-27: badge/stats come from COUNT/SUM aggregates
+// (commerceSummary) so admin sections no longer load every commerce
+// dataset. Fallbacks keep customer-area rendering unchanged.
+const summary: AdminCommerceSummary = commerceSummary ?? {
+  catalogTotal: commerce.catalog.length, catalogEnabledOrderable: 0,
+  ordersTotal: commerce.orders.length, ordersPendingPayment: 0,
+  invoicesPendingPaymentCount: 0, invoicesPendingPaymentAmount: 0,
+  invoicesPaidCount: 0, invoicesPaidRevenue: 0, invoicesOverdueCount: 0,
+  servicesTotal: commerce.services.length, servicesActive: 0, servicesFailed: 0,
+  servicesPending: 0, servicesProvisioning: 0, servicesExpiredActive: 0,
+  servicesGame: 0, servicesHosting: 0, servicesVps: 0, servicesActionBadge: 0,
+};
+const pendingAbuse = pendingAbuseCount ?? abuseReports.filter((item) => item.status === 'pending').length;
+const sidebarActionBadge = summary.invoicesPendingPaymentCount
+  + summary.servicesActionBadge
   + (openTicketCount ?? adminTickets.filter((item) => item.status === 'open').length)
-  + pendingAbuseCount + Math.max(guestRefundHolds.length + reconciliationHolds.length, moneyHoldSummary.count);
+  + pendingAbuse + Math.max(guestRefundHolds.length + reconciliationHolds.length, moneyHoldSummary.count);
 const domainsEnabled = process.env.MICAHOST_ENABLE_DOMAINS === '1';
 const vpsEnabled = isVpsEnabled();
 const infraEnabled = isInfraEnabled();
@@ -131,7 +141,7 @@ const navAll = admin ? [
   ...(infraEnabled ? [{ label: wsLang === 'en' ? 'OVHcloud Source' : 'Nguồn OVHcloud', path: 'ovh-source/', section: 'nguon-ovh', group: wt.groups.ops, icon: 'cloud' as const, badge: 0 }] : []),
   { label: wt.navAdmin.customers, path: 'customers/', section: 'khach-hang', group: wt.groups.ops, icon: 'users' as const, badge: 0 },
   { label: wt.navAdmin.support, path: 'support/', section: 'ho-tro', group: wt.groups.ops, icon: 'support' as const, badge: openTicketCount ?? adminTickets.filter((item) => item.status === 'open').length },
-  { label: wt.navAdmin.abuse, path: 'abuse/', section: 'vi-pham', group: wt.groups.ops, icon: 'shield' as const, badge: pendingAbuseCount },
+  { label: wt.navAdmin.abuse, path: 'abuse/', section: 'vi-pham', group: wt.groups.ops, icon: 'shield' as const, badge: pendingAbuse },
   ...(domainsEnabled || section === 'ten-mien-khach'
     ? [{ label: wt.navAdmin.domains, path: 'domains/', section: 'ten-mien-khach', group: wt.groups.ops, icon: 'globe' as const, badge: 0 }]
     : []),
@@ -170,44 +180,43 @@ const nav = navAll.filter((item) => {
 });
 const sectionLabels: Record<string, string> = { 'ho-tro-moi': wt.sectionLabels.newSupport, 'nguon-gia': wt.sectionLabels.ovhPricing };
 const current = nav.find((item) => item.section === section) ?? (sectionLabels[section] ? { label: sectionLabels[section], path: '', icon: 'support' as const } : section.startsWith('ho-tro/') ? { label: wt.sectionLabels.ticketDetail, path: '', icon: 'support' as const } : section.startsWith('hoa-don/') ? { label: wt.sectionLabels.invoiceDetail, path: '', icon: 'invoice' as const } : section.startsWith('buoi-choi') ? { label: wsLang === 'en' ? 'Play sessions' : 'Buổi chơi nhóm', path: 'sessions/', icon: 'users' as const } : section.startsWith('cong-thuc-egg') ? { label: wsLang === 'en' ? 'Egg recipes' : 'Công thức egg', path: 'recipes/', icon: 'layers' as const } : section.startsWith('dich-vu/') ? { label: wt.sectionLabels.serviceDetail, path: '', icon: 'server' as const } : section.startsWith('goi-dich-vu/') ? { label: wt.navAdmin.products, path: 'products/', icon: 'catalog' as const } : nav[0]);
-const catalogReady = commerce.catalog.some((item) => item.enabled === 1 && isCatalogProductOrderable(item) && item.monthly_price !== null && item.monthly_price > 0 && item.locations.length > 0);
+const catalogReady = summary.catalogEnabledOrderable > 0;
 const bankReady = Boolean(commerce.paymentSettings.bank_name && commerce.paymentSettings.account_number && commerce.paymentSettings.account_name);
 const paymentReady = commerce.checkoutAvailable;
 const readinessCount = Number(catalogReady) + Number(paymentReady);
-const nonDemoServices = commerce.services.filter((item) => item.is_demo !== 1);
-const nonDemoOrders = commerce.orders.filter((item) => item.is_demo !== 1);
-const nonDemoInvoices = commerce.invoices.filter((item) => item.is_demo !== 1);
+const nonDemoServicesCount = summary.servicesTotal;
+const nonDemoOrdersCount = summary.ordersTotal;
 const aw = wsMsg.admin.workspace;
 const adminFormatVnd = (amount: number) => `${new Intl.NumberFormat(aw.locale).format(amount)} ₫`;
-const pendingPayInvoices = nonDemoInvoices.filter((item) => item.payment_status === 'pending');
+const pendingPayCount = summary.invoicesPendingPaymentCount;
 const adminActionItems = [
   ...(moneyHoldSummary.count > 0 ? [{ label: wsLang === 'en' ? 'Money holds to refund / reconcile' : 'Khoản tiền giữ chờ hoàn / đối soát', detail: `${adminFormatVnd(moneyHoldSummary.amount)} · ${wsLang === 'en' ? 'refund or reconcile outside Micahost, then mark resolved' : 'hoàn/đối soát bên ngoài Micahost rồi đánh dấu đã xử lý'}`, href: '/admin/action-required/#money-holds', count: moneyHoldSummary.count }] : []),
-  { label: aw.actPendingPay, detail: pendingPayInvoices.length ? `${adminFormatVnd(pendingPayInvoices.reduce((sum, item) => sum + item.amount, 0))} · ${aw.actPendingPayDetail}` : aw.actPendingPayDetail, href: '/admin/invoices/?status=pending', count: pendingPayInvoices.length },
-  { label: aw.actFailedSrv, detail: aw.actFailedSrvDetail, href: '/admin/services/?status=failed', count: nonDemoServices.filter((item) => item.status === 'failed').length },
-  { label: aw.actPendingSrv, detail: aw.actPendingSrvDetail, href: '/admin/services/?status=pending', count: nonDemoServices.filter((item) => item.status === 'pending').length },
+  { label: aw.actPendingPay, detail: pendingPayCount ? `${adminFormatVnd(summary.invoicesPendingPaymentAmount)} · ${aw.actPendingPayDetail}` : aw.actPendingPayDetail, href: '/admin/invoices/?status=pending', count: pendingPayCount },
+  { label: aw.actFailedSrv, detail: aw.actFailedSrvDetail, href: '/admin/services/?status=failed', count: summary.servicesFailed },
+  { label: aw.actPendingSrv, detail: aw.actPendingSrvDetail, href: '/admin/services/?status=pending', count: summary.servicesPending },
   { label: aw.actOpenTicket, detail: aw.actOpenTicketDetail, href: '/admin/support/?status=open', count: adminTickets.length },
-  { label: aw.actOverdueInv, detail: aw.actOverdueInvDetail, href: '/admin/invoices/?status=overdue', count: nonDemoInvoices.filter((item) => item.status === 'unpaid' && item.payment_status !== 'pending' && item.due_at < Date.now()).length },
-  { label: aw.actExpiredSrv, detail: aw.actExpiredSrvDetail, href: '/admin/services/?status=expired', count: nonDemoServices.filter((item) => item.status === 'active' && item.expires_at <= Date.now()).length },
-  { label: aw.actProvSrv, detail: aw.actProvSrvDetail, href: '/admin/services/?status=provisioning', count: nonDemoServices.filter((item) => item.status === 'provisioning').length },
+  { label: aw.actOverdueInv, detail: aw.actOverdueInvDetail, href: '/admin/invoices/?status=overdue', count: summary.invoicesOverdueCount },
+  { label: aw.actExpiredSrv, detail: aw.actExpiredSrvDetail, href: '/admin/services/?status=expired', count: summary.servicesExpiredActive },
+  { label: aw.actProvSrv, detail: aw.actProvSrvDetail, href: '/admin/services/?status=provisioning', count: summary.servicesProvisioning },
 ].filter((item) => item.count > 0);
 const adminActionCount = adminActionItems.reduce((sum, item) => sum + item.count, 0);
 const orderStatusLabel: Record<string, string> = { pending_payment: aw.orderPendingPay, paid: aw.orderPaid, provisioning: aw.orderProv, active: aw.orderActive, failed: aw.orderFailed, cancelled: aw.orderCancelled };
 const adminFormatDate = (ts: number) => new Date(ts).toLocaleDateString(aw.locale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
 const initialClockLabel = new Intl.DateTimeFormat(dateLocale, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-const paidInvoices = nonDemoInvoices.filter((item) => item.status === 'paid' && !item.refunded_at);
-const paidRevenue = paidInvoices.reduce((sum, item) => sum + item.amount, 0);
-const pendingVerifyInvoices = nonDemoInvoices.filter((item) => item.payment_status === 'pending');
-const activeServices = nonDemoServices.filter((item) => item.status === 'active' && item.expires_at > Date.now());
-const vpsServicesCount = nonDemoServices.filter((item) => item.kind === 'vps').length;
-const hostingServicesCount = nonDemoServices.filter((item) => item.panel_type === 'web').length;
-const pendingProvisionCount = nonDemoServices.filter((item) => ['pending', 'provisioning'].includes(item.status)).length;
-const pendingOrdersCount = nonDemoOrders.filter((item) => item.status === 'pending_payment').length;
-const enabledCatalogCount = commerce.catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item) && item.monthly_price !== null && item.monthly_price > 0 && item.locations.length > 0).length;
+const paidInvoicesCount = summary.invoicesPaidCount;
+const paidRevenue = summary.invoicesPaidRevenue;
+const pendingVerifyCount = summary.invoicesPendingPaymentCount;
+const activeServicesCount = summary.servicesActive;
+const vpsServicesCount = summary.servicesVps;
+const hostingServicesCount = summary.servicesHosting;
+const pendingProvisionCount = summary.servicesPending + summary.servicesProvisioning;
+const pendingOrdersCount = summary.ordersPendingPayment;
+const enabledCatalogCount = summary.catalogEnabledOrderable;
 // Everything not actually orderable is a draft/template — never present it
 // as the denominator of "plans for sale" (that read as 6/12 open when the
 // other 6 were unpublished templates).
-const draftCatalogCount = commerce.catalog.length - enabledCatalogCount;
-const gameServicesCount = nonDemoServices.filter((item) => item.panel_type === 'game').length;
+const draftCatalogCount = summary.catalogTotal - enabledCatalogCount;
+const gameServicesCount = summary.servicesGame;
 const adminServiceLabel = (item: ShopService) => item.is_demo === 1 ? aw.srvDemo : item.status === 'active' && item.expires_at <= Date.now() ? aw.srvExpired : item.status === 'active' ? aw.srvActive : item.status === 'pending' ? aw.srvPending : item.status === 'provisioning' ? aw.srvProv : item.status === 'failed' ? aw.srvFailed : item.status === 'suspended' ? aw.srvSuspended : item.status === 'terminated' ? aw.srvTerminated : item.status;
 const adminServiceTone = (item: ShopService) => item.is_demo === 1 ? '' : item.status === 'failed' ? 'is-err' : item.status === 'active' && item.expires_at > Date.now() ? 'is-ok' : '';
 const adminInvoiceLabel = (item: InvoiceRow) => item.refunded_at ? aw.invRefunded : item.status === 'paid' ? aw.invPaid : item.status === 'cancelled' ? aw.invCancelled : item.payment_status === 'rejected' ? aw.invRejected : item.payment_status === 'pending' ? aw.invPending : item.due_at < Date.now() ? aw.invOverdue : aw.invUnpaid;
@@ -593,7 +602,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       {admin && section === 'nhat-ky' && <AdminAuditLogs logs={auditLogs} query={auditQuery} />}
       {admin && section === 'ha-tang' && <AdminInfrastructure services={commerce.services} connectionConfigured={Astro.props.connectionConfigured ?? false} connectionTest={Astro.props.connectionTest} proxmoxPanelSettings={Astro.props.proxmoxPanelSettings} proxmoxSaved={proxmoxSaved} infraCluster={Astro.props.infraCluster} infraProvisioned={Astro.props.infraProvisioned ?? ''} infraError={Astro.props.infraError ?? ''} ipPool={ipPool} infraNodes={infraNodes} ipSaved={ipSaved} nodeSaved={nodeSaved} rotationSnippet={Astro.props.rotationSnippet ?? null} />}
       {admin && section === 'nguon-ovh' && infraEnabled && <AdminOvhSource bootstrap={Astro.props.ovhBootstrap ?? null} />}
-      {admin && section === 'dich-vu' && <AdminServiceHistory services={commerce.services} />}
+      {admin && section === 'dich-vu' && <AdminServiceHistory />}
       {admin && section === 'nguon-gia' && ovhSettings && ovhCatalog && (
         <AdminOvhPricing
           settings={ovhSettings}
@@ -683,16 +692,16 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           <a class="ws-stat" href="/admin/invoices/">
             <div class="ws-stat-top"><span>{aw.statRevTitle}</span><Icon name="chart" /></div>
             <strong>{adminFormatVnd(paidRevenue)}</strong>
-            <small>{paidInvoices.length} {aw.statRevPaidSuffix} · {pendingVerifyInvoices.length} {aw.statRevPendingSuffix}</small>
+            <small>{paidInvoicesCount} {aw.statRevPaidSuffix} · {pendingVerifyCount} {aw.statRevPendingSuffix}</small>
           </a>
           <a class="ws-stat" href="/admin/services/">
             <div class="ws-stat-top"><span>{aw.statSrvTitle}</span><Icon name="server" /></div>
-            <strong>{activeServices.length} / {nonDemoServices.length}</strong>
+            <strong>{activeServicesCount} / {nonDemoServicesCount}</strong>
             <small>{gameServicesCount} Game Server · {hostingServicesCount} Hosting{vpsEnabled ? ` · ${vpsServicesCount} VPS` : ''} · {pendingProvisionCount} {aw.statSrvPendingSuffix}</small>
           </a>
           <a class="ws-stat" href="/admin/orders/">
             <div class="ws-stat-top"><span>{aw.statOrdTitle}</span><Icon name="order" /></div>
-            <strong>{nonDemoOrders.length}</strong>
+            <strong>{nonDemoOrdersCount}</strong>
             <small>{pendingOrdersCount} {aw.statOrdPendingSuffix}</small>
           </a>
           <a class="ws-stat" href="/admin/support/">
@@ -711,7 +720,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           <a class="ws-shortcut" href="/admin/invoices/?status=pending">
             <span class="ws-shortcut-icon"><Icon name="invoice" /></span>
             <span class="ws-shortcut-copy"><strong>{aw.scInvTitle}</strong><small>{aw.scInvDesc}</small></span>
-            {pendingVerifyInvoices.length > 0 && <span class="ws-shortcut-badge">{pendingVerifyInvoices.length}</span>}
+            {pendingVerifyCount > 0 && <span class="ws-shortcut-badge">{pendingVerifyCount}</span>}
           </a>
           <a class="ws-shortcut" href="/admin/products/">
             <span class="ws-shortcut-icon"><Icon name="catalog" /></span>
@@ -795,7 +804,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         <div class="ws-overview-grid ws-dashboard-grid-even ws-dashboard-row">
           <section class="ws-card">
             <div class="ws-card-head">
-              <div><h2><Icon name="server" /> {aw.recentSrvTitle} <span class="ws-count">{commerce.services.length}</span></h2><p>{aw.recentSrvDesc}</p></div>
+              <div><h2><Icon name="server" /> {aw.recentSrvTitle} <span class="ws-count">{summary.servicesTotal}</span></h2><p>{aw.recentSrvDesc}</p></div>
               <a href="/admin/services/">{aw.viewAllLink} <Icon name="arrow-right" /></a>
             </div>
             {commerce.services.length ? (
@@ -823,7 +832,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
 
           <section class="ws-card">
             <div class="ws-card-head">
-              <div><h2><Icon name="catalog" /> {aw.shopPlansTitle} <span class="ws-count">{commerce.catalog.length}</span></h2><p>{aw.shopPlansDesc}</p></div>
+              <div><h2><Icon name="catalog" /> {aw.shopPlansTitle} <span class="ws-count">{summary.catalogTotal}</span></h2><p>{aw.shopPlansDesc}</p></div>
               <a href="/admin/products/">{aw.manageLink} <Icon name="arrow-right" /></a>
             </div>
             {commerce.catalog.length ? (
@@ -856,7 +865,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         <div class="ws-overview-grid ws-dashboard-grid-even ws-dashboard-row">
           <section class="ws-card">
             <div class="ws-card-head">
-              <div><h2><Icon name="order" /> {aw.recentOrdTitle} <span class="ws-count">{commerce.orders.length}</span></h2><p>{aw.recentOrdDesc}</p></div>
+              <div><h2><Icon name="order" /> {aw.recentOrdTitle} <span class="ws-count">{summary.ordersTotal}</span></h2><p>{aw.recentOrdDesc}</p></div>
               <a href="/admin/orders/">{aw.viewAllLink} <Icon name="arrow-right" /></a>
             </div>
             {commerce.orders.length ? (
@@ -887,7 +896,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
 
           <section class="ws-card">
             <div class="ws-card-head">
-              <div><h2><Icon name="invoice" /> {aw.recentInvTitle} <span class="ws-count">{commerce.invoices.length}</span></h2><p>{aw.recentInvDesc}</p></div>
+              <div><h2><Icon name="invoice" /> {aw.recentInvTitle} <span class="ws-count">{summary.invoicesTotal}</span></h2><p>{aw.recentInvDesc}</p></div>
               <a href="/admin/invoices/">{aw.viewAllLink} <Icon name="arrow-right" /></a>
             </div>
             {commerce.invoices.length ? (

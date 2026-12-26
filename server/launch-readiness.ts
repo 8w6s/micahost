@@ -729,3 +729,21 @@ export function collectLaunchReadiness(
       'Could not collect checklist data (DB/config error). Check the panel log and DB, then reload.')], production);
   }
 }
+
+/**
+ * TTL-cached readiness for the sidebar blocker badge on admin
+ * sections other than dashboard/launch (perf 2026-12-27): full
+ * collection re-reads publish candidates + quota (~25ms seeded) on
+ * every full-admin page. The badge may lag an admin fix by up to
+ * the TTL; dashboard and launch sections collect fresh.
+ */
+let launchReadinessCache: { at: number; value: LaunchReadiness } | null = null;
+export function collectLaunchReadinessCached(ttlMs = 30_000): LaunchReadiness {
+  const now = Date.now();
+  if (launchReadinessCache && now - launchReadinessCache.at < ttlMs) {
+    return launchReadinessCache.value;
+  }
+  const value = collectLaunchReadiness();
+  launchReadinessCache = { at: now, value };
+  return value;
+}

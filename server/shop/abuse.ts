@@ -85,6 +85,15 @@ export function listAbuseReports(statusFilter?: string, limit = 200): AbuseRepor
   return cleanFilter ? stmt.all(cleanFilter, safeLimit) : stmt.all(safeLimit);
 }
 
+/** Pending-report count for the admin sidebar badge (perf 2026-12-27):
+ *  avoids loading the report list on every admin section. */
+export function countPendingAbuseReports(): number {
+  const db = ensureAbuseColumns();
+  return db.query<{ n: number }, []>(
+    "SELECT COUNT(*) AS n FROM abuse_reports WHERE status = 'pending'",
+  ).get()?.n ?? 0;
+}
+
 export function createAbuseReport(input: {
   serviceId: string;
   category: AbuseCategory;

@@ -73,6 +73,16 @@ export function recordPaymentReconciliationHold(input: {
   return existing?.id ?? null;
 }
 
+/** Count+total for badges/dashboard (perf 2026-12-27). */
+export function paymentReconciliationHoldSummary(): { count: number; amount: number } {
+  const db = database();
+  ensurePaymentReconciliationSchema(db);
+  const row = db.query<{ count: number; amount: number }, []>(
+    "SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount FROM payment_reconciliation_holds WHERE status = 'pending'",
+  ).get();
+  return { count: row?.count ?? 0, amount: row?.amount ?? 0 };
+}
+
 export function listPaymentReconciliationHolds(
   status: 'pending' | 'resolved' | 'all' = 'pending',
   limit = 100,
