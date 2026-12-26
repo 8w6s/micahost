@@ -36,6 +36,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
       <span>{fmt(t.statSession, { price: fmtVnd(pricingCfg.session3hVnd.le4Gb) })}</span>
       <span>{fmt(t.statPayByPlay, { price: fmtVnd(payByPlayHourlyVnd(4, pricingCfg)) })}</span>
     </div>
+    <p class="games-location-note">{getMessages(lang).surfaces.pricingCompare.pingShort}</p>
   </div></section>
 
   <section class="container">

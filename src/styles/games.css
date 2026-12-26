@@ -6,6 +6,7 @@
 .games-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
 .games-stats span { border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius-pill); padding: 7px 14px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .games-stats strong { color: var(--ink); }
+.games-location-note { margin: 12px 0 0; font-size: 13px; color: var(--dim); max-width: 640px; }
 
 .games-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-block: 28px 20px; }
 .games-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }

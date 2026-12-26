@@ -10,6 +10,12 @@ import {
   sessionPriceForRamVnd,
   suggestedMonthlyPriceVnd,
 } from '../../server/pricing';
+import {
+  estimateSessionCost,
+  ESTIMATOR_DEFAULT_SESSIONS_PER_WEEK,
+  ESTIMATOR_MAX_SESSIONS_PER_WEEK,
+  ESTIMATOR_MIN_SESSIONS_PER_WEEK,
+} from '../lib/session-estimator';
 
 /**
  * Giờ chơi có trần / buổi / tháng comparison from the approved pricing
@@ -36,6 +42,47 @@ const firstMonth = Math.round((monthly * (100 - cfg.promo.firstMonthDiscountPerc
 const ladder = Object.entries(cfg.hourlyLadderVnd)
   .map(([gb, price]) => ({ gb: Number(gb), price, cap: monthlyCapVnd(Number(gb), cfg) }))
   .sort((a, b) => a.gb - b.gb);
+// Sessions/week → 30-day estimate, same config values as the cards above.
+// Rendered server-side at the default rhythm; the slider script recomputes
+// with the same pure function (src/lib/session-estimator.ts).
+const estimateInput = {
+  sessionHours: 3,
+  sessionPriceVnd: session,
+  hourlyVnd: hourly,
+  capVnd: cap,
+  monthlyVnd: monthly,
+  diskFeeVnd: disk,
+  diskWaiverAwakeHours: cfg.diskWaiverAwakeHoursMonthly,
+};
+const est = estimateSessionCost({
+  ...estimateInput,
+  sessionsPerWeek: ESTIMATOR_DEFAULT_SESSIONS_PER_WEEK,
+});
+const dec1 = (n: number) => new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN', {
+  minimumFractionDigits: 1, maximumFractionDigits: 1,
+}).format(n);
+const estSummary = fmt(t.estimatorSummary, {
+  sessions: est.sessionsPerWeek,
+  sessions30: dec1(est.sessionsPer30Days),
+  hours: dec1(est.playHoursPer30Days),
+});
+const estHourlySub = fmt(t.estimatorRowHourlySub, {
+  hours: dec1(est.playHoursPer30Days),
+  price: vnd(hourly),
+  diskPart: est.diskWaived
+    ? fmt(t.estimatorDiskWaived, { waiver: cfg.diskWaiverAwakeHoursMonthly })
+    : fmt(t.estimatorDiskCharged, { disk: vnd(est.diskFeeChargedVnd) }),
+  cap: vnd(cap),
+});
+const estVerdict = est.monthlyMinusHourlyVnd > 0
+  ? fmt(t.estimatorVerdict, {
+      hourly: vnd(est.hourlyCostVnd), monthly: vnd(monthly),
+      diff: vnd(est.monthlyMinusHourlyVnd), session: vnd(est.sessionCostVnd),
+    })
+  : fmt(t.estimatorVerdictMonthly, {
+      hourly: vnd(est.hourlyCostVnd), monthly: vnd(monthly),
+      session: vnd(est.sessionCostVnd),
+    });
 ---
 
 <section class="section container pricing-compare" id="cach-tra">
@@ -76,6 +123,65 @@ const ladder = Object.entries(cfg.hourlyLadderVnd)
       <a class="plain-link" href="/game-server/#cau-hinh">{t.ctaPlans} <Icon name="arrow-right" /></a>
     </article>
   </div>
+  <div class="pc-estimator" data-estimator
+    data-lang={lang}
+    data-session-hours={estimateInput.sessionHours}
+    data-session-price={estimateInput.sessionPriceVnd}
+    data-hourly={estimateInput.hourlyVnd}
+    data-cap={estimateInput.capVnd}
+    data-monthly={estimateInput.monthlyVnd}
+    data-disk-fee={estimateInput.diskFeeVnd}
+    data-disk-waiver={estimateInput.diskWaiverAwakeHours}
+    data-tpl-unit={t.estimatorUnit}
+    data-tpl-summary={t.estimatorSummary}
+    data-tpl-hourly-sub={t.estimatorRowHourlySub}
+    data-tpl-disk-charged={t.estimatorDiskCharged}
+    data-tpl-disk-waived={t.estimatorDiskWaived}
+    data-tpl-verdict={t.estimatorVerdict}
+    data-tpl-verdict-monthly={t.estimatorVerdictMonthly}>
+    <div class="pc-estimator-controls">
+      <h3><Icon name="mica-sliders" size={18} /> {t.estimatorTitle}</h3>
+      <p class="pc-estimator-lead">{t.estimatorLead}</p>
+      <label class="pc-estimator-label" for="pc-estimator-range">{t.estimatorLabel}</label>
+      <div class="pc-estimator-stepper">
+        <button type="button" class="pc-estimator-btn" data-estimator-dec aria-label={t.estimatorDecrease}>−</button>
+        <output class="pc-estimator-output" for="pc-estimator-range" data-estimator-output aria-live="polite">{fmt(t.estimatorUnit, { count: est.sessionsPerWeek })}</output>
+        <button type="button" class="pc-estimator-btn" data-estimator-inc aria-label={t.estimatorIncrease}>+</button>
+      </div>
+      <input id="pc-estimator-range" class="pc-estimator-range" type="range"
+        min={ESTIMATOR_MIN_SESSIONS_PER_WEEK} max={ESTIMATOR_MAX_SESSIONS_PER_WEEK} step="1"
+        value={est.sessionsPerWeek} data-estimator-range
+        aria-label={t.estimatorLabel} aria-describedby="pc-estimator-summary" />
+      <div class="pc-estimator-ticks" aria-hidden="true">
+        {Array.from({ length: ESTIMATOR_MAX_SESSIONS_PER_WEEK }, (_, i) => <span>{i + 1}</span>)}
+      </div>
+      <p class="pc-estimator-summary" id="pc-estimator-summary" data-estimator-summary>{estSummary}</p>
+    </div>
+    <div class="pc-estimator-rows">
+      <div class="pc-estimator-row">
+        <div>
+          <p class="pc-estimator-row-title">{t.estimatorRowHourly}</p>
+          <p class="pc-estimator-row-sub" data-estimator-hourly-sub>{estHourlySub}</p>
+        </div>
+        <p class="pc-estimator-amount"><span data-estimator-hourly>{vnd(est.hourlyCostVnd)}</span><small>{t.estimatorPer30}</small></p>
+      </div>
+      <div class="pc-estimator-row">
+        <div>
+          <p class="pc-estimator-row-title">{t.estimatorRowSession}</p>
+          <p class="pc-estimator-row-sub">{fmt(t.estimatorRowSessionSub, { price: vnd(session) })}</p>
+        </div>
+        <p class="pc-estimator-amount"><span data-estimator-session>{vnd(est.sessionCostVnd)}</span><small>{t.estimatorPer30}</small></p>
+      </div>
+      <div class="pc-estimator-row">
+        <div>
+          <p class="pc-estimator-row-title">{t.estimatorRowMonthly}</p>
+          <p class="pc-estimator-row-sub">{t.estimatorRowMonthlySub}</p>
+        </div>
+        <p class="pc-estimator-amount"><span data-estimator-monthly>{vnd(monthly)}</span><small>{t.estimatorPer30}</small></p>
+      </div>
+      <p class="pc-estimator-verdict" data-estimator-verdict>{estVerdict}</p>
+    </div>
+  </div>
   <p class="pc-ladder"><span>{t.ladderLabel}</span>
     {ladder.map((step) => <span class="pc-ladder-item">{fmt(t.ladderItem, { ram: step.gb, price: vnd(step.price), cap: vnd(step.cap) })}</span>)}
   </p>
@@ -87,6 +193,11 @@ const ladder = Object.entries(cfg.hourlyLadderVnd)
     <article>
       <h3><Icon name="mica-network" size={16} /> {t.pingTitle}</h3>
       <p>{t.pingBody}</p>
+    </article>
+    <article>
+      <h3><Icon name="mica-refund" size={16} /> {t.refundTitle}</h3>
+      <p>{t.refundBody}</p>
+      <p><a class="plain-link" href="/refund/">{t.refundLink} <Icon name="arrow-right" /></a></p>
     </article>
   </div>
 </section>
@@ -106,5 +217,108 @@ const ladder = Object.entries(cfg.hourlyLadderVnd)
   .pc-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 16px; }
   .pc-notes article { border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
   .pc-notes p { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
-  @media (max-width: 640px) { .pc-grid, .pc-notes { grid-template-columns: 1fr; } }
+  .pc-estimator { display: grid; grid-template-columns: minmax(260px, 5fr) 7fr; gap: 24px; margin-top: 16px; border: 1px solid var(--accent-border); border-radius: var(--radius); background: var(--surface); padding: 18px; }
+  .pc-estimator-controls h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .pc-estimator-lead { margin: 8px 0 16px; font-size: 13px; color: var(--dim); }
+  .pc-estimator-label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
+  .pc-estimator-stepper { display: flex; align-items: center; gap: 12px; }
+  .pc-estimator-btn { width: 44px; height: 44px; flex: none; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font-size: 20px; font-weight: 700; cursor: pointer; }
+  .pc-estimator-btn:hover { background: var(--surface-hover); }
+  .pc-estimator-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  .pc-estimator-btn:disabled { opacity: .48; cursor: not-allowed; }
+  .pc-estimator-output { font-size: 22px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; min-width: 9ch; text-align: center; }
+  /* 44px touch height, 6px visible track (global range paints its bg). */
+  .pc-estimator-range { height: 44px; min-height: 44px; margin-top: 4px; background: transparent; }
+  .pc-estimator-range::-webkit-slider-runnable-track { height: 6px; border-radius: var(--radius-pill); background: linear-gradient(to right, var(--ink) 0%, var(--ink) var(--range-pct, 0%), var(--surface-hover) var(--range-pct, 0%), var(--surface-hover) 100%); }
+  .pc-estimator-range::-moz-range-track { height: 6px; border-radius: var(--radius-pill); background: var(--surface-hover); }
+  .pc-estimator-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; padding-inline: 2px; }
+  .pc-estimator-summary { margin: 12px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pc-estimator-rows { display: grid; align-content: start; }
+  .pc-estimator-row { display: flex; justify-content: space-between; align-items: start; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .pc-estimator-row:first-child { padding-top: 0; }
+  .pc-estimator-row-title { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+  .pc-estimator-row-sub { margin: 4px 0 0; font-size: 13px; color: var(--dim); max-width: 52ch; }
+  .pc-estimator-amount { margin: 0; font-size: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  .pc-estimator-amount small { display: block; font-size: 11px; font-weight: 600; color: var(--dim); }
+  .pc-estimator-verdict { margin: 12px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  @media (max-width: 800px) { .pc-estimator { grid-template-columns: 1fr; gap: 16px; } }
+  @media (max-width: 640px) { .pc-grid, .pc-notes { grid-template-columns: 1fr; } .pc-estimator-amount { font-size: 18px; } }
 </style>
+
+<script>
+  import { estimateSessionCost } from '../lib/session-estimator';
+
+  const fill = (tpl: string, vars: Record<string, string | number>) =>
+    tpl.replace(/\{(\w+)\}/g, (match, key: string) =>
+      Object.hasOwn(vars, key) ? String(vars[key]) : match);
+
+  document.querySelectorAll<HTMLElement>('[data-estimator]').forEach((root) => {
+    const range = root.querySelector<HTMLInputElement>('[data-estimator-range]');
+    const output = root.querySelector<HTMLElement>('[data-estimator-output]');
+    const dec = root.querySelector<HTMLButtonElement>('[data-estimator-dec]');
+    const inc = root.querySelector<HTMLButtonElement>('[data-estimator-inc]');
+    if (!range || !output) return;
+    const lang = root.dataset.lang === 'en' ? 'en-US' : 'vi-VN';
+    const vnd = (n: number) =>
+      `${new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(n)} ₫`;
+    const dec1 = (n: number) => new Intl.NumberFormat(lang, {
+      minimumFractionDigits: 1, maximumFractionDigits: 1,
+    }).format(n);
+    const num = (key: string) => Number(root.dataset[key] ?? 0);
+    const tpl = (key: string) => root.dataset[key] ?? '';
+    const setText = (selector: string, text: string) => {
+      const el = root.querySelector<HTMLElement>(selector);
+      if (el) el.textContent = text;
+    };
+
+    const render = () => {
+      const est = estimateSessionCost({
+        sessionsPerWeek: Number(range.value),
+        sessionHours: num('sessionHours'),
+        sessionPriceVnd: num('sessionPrice'),
+        hourlyVnd: num('hourly'),
+        capVnd: num('cap'),
+        monthlyVnd: num('monthly'),
+        diskFeeVnd: num('diskFee'),
+        diskWaiverAwakeHours: num('diskWaiver'),
+      });
+      range.value = String(est.sessionsPerWeek);
+      const pct = ((est.sessionsPerWeek - Number(range.min))
+        / (Number(range.max) - Number(range.min))) * 100;
+      range.style.setProperty('--range-pct', `${pct}%`);
+      output.textContent = fill(tpl('tplUnit'), { count: est.sessionsPerWeek });
+      if (dec) dec.disabled = est.sessionsPerWeek <= Number(range.min);
+      if (inc) inc.disabled = est.sessionsPerWeek >= Number(range.max);
+      setText('[data-estimator-summary]', fill(tpl('tplSummary'), {
+        sessions: est.sessionsPerWeek,
+        sessions30: dec1(est.sessionsPer30Days),
+        hours: dec1(est.playHoursPer30Days),
+      }));
+      setText('[data-estimator-hourly-sub]', fill(tpl('tplHourlySub'), {
+        hours: dec1(est.playHoursPer30Days),
+        price: vnd(num('hourly')),
+        diskPart: est.diskWaived
+          ? fill(tpl('tplDiskWaived'), { waiver: num('diskWaiver') })
+          : fill(tpl('tplDiskCharged'), { disk: vnd(est.diskFeeChargedVnd) }),
+        cap: vnd(num('cap')),
+      }));
+      setText('[data-estimator-hourly]', vnd(est.hourlyCostVnd));
+      setText('[data-estimator-session]', vnd(est.sessionCostVnd));
+      setText('[data-estimator-monthly]', vnd(est.monthlyVnd));
+      setText('[data-estimator-verdict]', est.monthlyMinusHourlyVnd > 0
+        ? fill(tpl('tplVerdict'), {
+            hourly: vnd(est.hourlyCostVnd), monthly: vnd(est.monthlyVnd),
+            diff: vnd(est.monthlyMinusHourlyVnd), session: vnd(est.sessionCostVnd),
+          })
+        : fill(tpl('tplVerdictMonthly'), {
+            hourly: vnd(est.hourlyCostVnd), monthly: vnd(est.monthlyVnd),
+            session: vnd(est.sessionCostVnd),
+          }));
+    };
+
+    range.addEventListener('input', render);
+    dec?.addEventListener('click', () => { range.value = String(Number(range.value) - 1); render(); });
+    inc?.addEventListener('click', () => { range.value = String(Number(range.value) + 1); render(); });
+    render();
+  });
+</script>

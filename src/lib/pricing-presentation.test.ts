@@ -57,3 +57,23 @@ test('code page positioning uses real tier prices', () => {
   expect(src).toContain('positionBody');
   expect(src).toContain('CODE_TIERS[0].monthlyPriceVnd');
 });
+
+test('estimator + refund surface read config and link the refund policy', () => {
+  const src = readFileSync('src/components/PricingCompare.astro', 'utf8');
+  expect(src).toContain('estimateSessionCost');
+  expect(src).toContain('data-estimator-range');
+  expect(src).toContain('href="/refund/"');
+  // Order surface carries the same refund wording + Singapore estimate.
+  const order = readFileSync('src/pages/order/index.astro', 'utf8');
+  expect(order).toContain('pc.refundBody');
+  expect(order).toContain('pc.pingShort');
+  expect(order).toContain('href="/refund/"');
+});
+
+test('code scratch-card copy is gated on a real provider, not mock', () => {
+  const src = readFileSync('src/pages/code/index.astro', 'utf8');
+  expect(src).toContain('cardTopupAvailability()');
+  expect(src).toContain("cardTopup.kind === 'http'");
+  expect(src).toContain('t.cardClosedNote');
+  expect(src).toContain('FREE_CODE_TIER.ramMb');
+});

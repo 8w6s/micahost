@@ -18,6 +18,7 @@ export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
 const wl = m.surfaces.orderWaitlist;
+const pc = m.surfaces.pricingCompare;
 const c = m.customer;
 const vpsEnabled = isVpsEnabled();
 const currency = (amount: number) => formatVndLang(amount, lang);
@@ -387,6 +388,11 @@ if (Astro.request.method === 'POST') {
                 </div>
               </div>
 
+              <div class="public-trust-note">
+                <p><Icon name="mica-refund" size={15} /> <span><strong>{pc.refundTitle}.</strong> {pc.refundBody} <a href="/refund/">{pc.refundLink}</a></span></p>
+                {(planType === 'game' || planType === 'code') && <p><Icon name="mica-network" size={15} /> <span>{pc.pingShort}</span></p>}
+              </div>
+
               <div class="public-quota-block" data-pub-quota-block hidden={!quotaFullForPlan}>
                 <p role="status">
                   <strong>{lang === 'en' ? 'Monthly places for this plan are full.' : 'Gói tháng của cấu hình này tạm hết chỗ.'}</strong>
@@ -535,6 +541,11 @@ if (Astro.request.method === 'POST') {
     .public-quota-session-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 13px; font-weight: 700; color: var(--ink); }
     .public-quota-session-link:hover { text-decoration: underline; text-underline-offset: 3px; }
     .public-note { color: var(--muted); font-size: 12px; text-align: center; }
+    .public-trust-note { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
+    .public-trust-note p { display: flex; gap: 8px; margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
+    .public-trust-note p > svg { flex: none; margin-top: 2px; color: var(--dim); }
+    .public-trust-note strong { color: var(--ink); }
+    .public-trust-note a { color: var(--accent); font-weight: 700; }
     @media (max-width: 860px) {
       .public-order-grid { grid-template-columns: 1fr; }
       .public-summary-card { position: static; }

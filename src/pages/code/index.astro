@@ -8,6 +8,7 @@ import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../../server/shop';
 import { PublishError, hasEnabledInfraNode, freePoolState, myInterests, registerInterest, withdrawInterest } from '../../../server/publish';
 import InterestBox from '../../components/InterestBox.astro';
+import { cardTopupAvailability } from '../../../server/card-topup';
 import {
   CODE_TIERS,
   FREE_CODE_TIER,
@@ -69,6 +70,14 @@ if (Astro.request.method === 'POST') {
 }
 const eggIcon = (icon: string): 'mica-bot' | 'mica-clock' | 'mica-code' => (icon === 'bot' ? 'mica-bot' : icon === 'clock' ? 'mica-clock' : 'mica-code');
 const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
+// Scratch-card top-up copy is gated on a real provider: a mock provider is
+// a demo, so publicly it still reads as not open yet.
+const cardTopup = cardTopupAvailability();
+const cardTopupOpen = cardTopup.available && cardTopup.kind === 'http';
+const cardCreditPercent = cardTopup.creditBps / 100;
+const freeVcpu = lang === 'en'
+  ? String(FREE_CODE_TIER.cpuPercent / 100)
+  : String(FREE_CODE_TIER.cpuPercent / 100).replace('.', ',');
 ---
 
 <!doctype html>
@@ -137,6 +146,26 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
 
     <section class="section container" id="goi">
       <div class="section-intro"><div><p class="eyebrow">{t.tiersEyebrow}</p><h2>{t.tiersHeading}</h2></div><p>{t.tiersLead}</p></div>
+      <div class="code-position-grid">
+        <article>
+          <h3><Icon name="mica-bot" size={16} /> {t.addonTitle}</h3>
+          <p>{t.addonBody}</p>
+        </article>
+        <article>
+          <h3><Icon name="mica-shield" size={16} /> {t.sandboxTitle}</h3>
+          <p>{fmt(t.sandboxBody, { tmpFree: FREE_CODE_TIER.tmpfsMb, tmpPro: CODE_TIERS[CODE_TIERS.length - 1].tmpfsMb })}</p>
+        </article>
+        <article>
+          <h3><Icon name="mica-tag" size={16} /> {t.freeLimitsTitle}</h3>
+          <p>{fmt(t.freeLimitsBody, {
+            ram: FREE_CODE_TIER.ramMb, vcpu: freeVcpu, disk: FREE_CODE_TIER.diskMb,
+            mbps: FREE_CODE_TIER.egressMbps, quota: FREE_CODE_TIER.egressQuotaGbPerMonth,
+            pids: FREE_CODE_TIER.pidsLimit,
+          })}</p>
+        </article>
+      </div>
+      <p class="code-payment-note"><Icon name="mica-card" size={15} /> <span>{fmt(cardTopupOpen ? t.cardOpenNote : t.cardClosedNote, { percent: cardCreditPercent })}</span></p>
+      <p class="code-payment-note"><Icon name="mica-network" size={15} /> <span>{t.locationNote}</span></p>
       <div class="code-tier-grid">
         <article class="code-tier-card">
           <h3>{FREE_CODE_TIER.name}</h3>
@@ -262,7 +291,13 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
     .code-egg-card p, .code-tier-card p, .code-rule-card p { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
     .code-egg-meta { font-size: 12px; color: var(--dim); }
     .code-egg-soon { font-size: 13px; font-weight: 700; color: var(--dim); }
-    .code-tier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 20px; }
+    .code-position-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .code-position-grid article { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 18px; }
+    .code-position-grid h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 16px; }
+    .code-position-grid p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .code-payment-note { display: flex; gap: 8px; align-items: start; margin: 0 0 10px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+    .code-payment-note > svg { flex: none; margin-top: 2px; color: var(--dim); }
+    .code-tier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 20px; margin-top: 20px; }
     .code-tier-card.is-featured { border-color: rgba(255,255,255,.35); background: var(--surface-raised); }
     .code-tier-price strong { font-size: 28px; color: var(--ink); }
     .code-tier-price span { color: var(--dim); font-size: 13px; margin-left: 6px; }
