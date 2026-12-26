@@ -365,7 +365,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
         await confirmTokenRotation(nodeId, { actor });
         return Astro.redirect('/admin/infrastructure/?node_saved=1#infra-nodes', 303);
       } else if (intent === 'rotate-token-complete') {
-        completeTokenRotation(nodeId, { actor });
+        await completeTokenRotation(nodeId, { actor, force: form.get('force') === '1' });
         return Astro.redirect('/admin/infrastructure/?node_saved=1#infra-nodes', 303);
       } else if (intent === 'rotate-token-cancel') {
         cancelTokenRotation(nodeId, { actor });

@@ -876,6 +876,9 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
                                   <input type="hidden" name="intent" value="rotate-token-complete" />
                                   <input type="hidden" name="node_id" value={node.id} />
                                   <button type="submit" class="ws-secondary">{ovhCopy.rotateComplete}</button>
+                                  <label class="ws-check-inline">
+                                    <input type="checkbox" name="force" value="1" /> {ovhCopy.rotateCompleteForce}
+                                  </label>
                                 </form>
                               </>
                             )}
