@@ -74,7 +74,12 @@ const reservedPct = quota.quotaRamGb > 0
       {gate.gateReached
         ? (lang === 'en' ? `reached — committed ${num(gate.committedMonthlyVnd)} ₫/month (${gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 0 })}% of node cost)` : `đã đạt — cam kết ${num(gate.committedMonthlyVnd)} ₫/tháng (${gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 0 })}% chi phí node)`)
         : (lang === 'en' ? `not yet — committed ${num(gate.committedMonthlyVnd)} ₫/month, short ${num(gate.shortfallToGateLowVnd)} ₫ to the 60% gate` : `chưa đạt — cam kết ${num(gate.committedMonthlyVnd)} ₫/tháng, còn thiếu ${num(gate.shortfallToGateLowVnd)} ₫ tới cổng 60%`)}
-      <a href="#pub-waitlist-title">{lang === 'en' ? 'Waitlist & interest detail' : 'Chi tiết waitlist & quan tâm'} <Icon name="mica-arrow-right" size={14} /></a>
+      {gate.interestMonthlyVnd > 0 && (
+        <span>{lang === 'en'
+          ? `Interest adds ${num(gate.interestMonthlyVnd)} ₫/month equivalent (${gate.interestEntryCount} signup(s)) — not a commitment, not counted toward the gate.`
+          : `Quan tâm quy đổi thêm ${num(gate.interestMonthlyVnd)} ₫/tháng (${gate.interestEntryCount} lượt) — chưa phải cam kết, không tính vào cổng.`}</span>
+      )}
+      <a href="#pub-waitlist">{lang === 'en' ? 'Waitlist & interest detail' : 'Chi tiết waitlist & quan tâm'} <Icon name="mica-arrow-right" size={14} /></a>
     </p>
     <div class="pub-meter" role="img" aria-label={fmt(t.meterAria, { used: fmtGb(quota.usedRamGb), quota: fmtGb(quota.quotaRamGb) })}>
       <span class="pub-meter-sold" style={`width:${soldPct}%`}></span>
@@ -211,8 +216,18 @@ const reservedPct = quota.quotaRamGb > 0
                           : fmt(t.pinFloating, { image: c.imagePin.ref })}
                     </p>
                   )}
-                  {c.blockReason && <p class="pub-block"><Icon name="mica-ban" /> {c.blockReason}</p>}
-                  {!c.blockReason && c.warning && <p class="pub-warn"><Icon name="mica-warning" /> {c.warning}</p>}
+                  {c.blockReason && (
+                    <details class="pub-block-details">
+                      <summary><Icon name="mica-ban" /> {lang === 'en' ? 'Publish blocked — why' : 'Chặn xuất bản — lý do'}</summary>
+                      <p class="pub-block">{c.blockReason}</p>
+                    </details>
+                  )}
+                  {!c.blockReason && c.warning && (
+                    <details class="pub-block-details warn">
+                      <summary><Icon name="mica-warning" /> {lang === 'en' ? 'Selling conditions — read before publishing' : 'Điều kiện bán — đọc trước khi xuất bản'}</summary>
+                      <p class="pub-warn">{c.warning}</p>
+                    </details>
+                  )}
                 </div>
                 <div class="pub-price">
                   <label>
@@ -450,7 +465,12 @@ const reservedPct = quota.quotaRamGb > 0
           dialogList.innerHTML = '';
           chosen.slice(0, 12).forEach((check) => {
             const li = document.createElement('li');
-            li.textContent = check.dataset.name ?? check.value;
+            const priceInput = check.closest('[data-pub-row]')
+              ?.querySelector<HTMLInputElement>('[data-pub-price]');
+            const price = priceInput?.value.trim();
+            li.textContent = price
+              ? `${check.dataset.name ?? check.value} — ${Number(price).toLocaleString(pubCopy.locale || undefined)} ₫`
+              : (check.dataset.name ?? check.value);
             dialogList.appendChild(li);
           });
           if (chosen.length > 12) {
@@ -540,7 +560,9 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-main { display: grid; gap: .25rem; min-width: 0; }
   .pub-specs { display: flex; flex-wrap: wrap; gap: .7rem; font-size: .82rem; opacity: .88; }
   .pub-specs span { display: inline-flex; gap: .25rem; align-items: center; }
-  .pub-block, .pub-warn { margin: 0; font-size: .82rem; display: flex; gap: .35rem; }
+  .pub-block, .pub-warn { margin: .35rem 0 0; font-size: .82rem; }
+  .pub-block-details summary { cursor: pointer; font-size: .82rem; font-weight: 700; color: var(--danger); min-height: 44px; display: flex; align-items: center; gap: .35rem; }
+  .pub-block-details.warn summary { color: var(--warning); }
   .pub-pin { margin: 0; font-size: .8rem; display: flex; gap: .35rem; align-items: center; opacity: .85; word-break: break-all; }
   .pub-pin.digest { color: var(--success); }
   .pub-pin.floating { color: var(--danger); font-weight: 600; }

@@ -351,6 +351,23 @@ const dashStatusItems = [
 ];
 const dashStatusReadyCount = dashStatusItems.filter((item) => item.ok).length;
 const myInterestEntries = section === '' ? myInterests(account.id) : [];
+// Ux6: three different promises — notified+enabled is orderable now,
+// normal interest gets a launch notice, demand-only (licensing) may
+// never open and must not be promised one.
+const interestOpen = myInterestEntries.filter((e) => e.status === 'notified' && e.productEnabled && !e.demandOnly);
+const interestWaiting = myInterestEntries.filter((e) => !interestOpen.includes(e) && !e.demandOnly);
+const interestDemandOnly = myInterestEntries.filter((e) => e.demandOnly);
+const interestLine = [
+  interestOpen.length ? (lang === 'en'
+    ? `Now on sale: ${interestOpen.map((e) => e.product_name).join(' · ')} — you registered interest, order when ready.`
+    : `Đã mở bán: ${interestOpen.map((e) => e.product_name).join(' · ')} — bạn đã đăng ký quan tâm, đặt khi sẵn sàng.`) : '',
+  interestWaiting.length ? (lang === 'en'
+    ? `Interest registered: ${interestWaiting.map((e) => e.product_name).join(' · ')} — Micahost will notify you here and by email when it opens. Nothing charged yet.`
+    : `Đã đăng ký quan tâm: ${interestWaiting.map((e) => e.product_name).join(' · ')} — Micahost sẽ báo tại đây và qua email khi mở bán. Chưa thu tiền.`) : '',
+  interestDemandOnly.length ? (lang === 'en'
+    ? `Demand only: ${interestDemandOnly.map((e) => e.product_name).join(' · ')} — Micahost has not confirmed it may sell these, so there may be no launch; we will only notify if it can be sold later. Nothing charged.`
+    : `Chỉ ghi nhận nhu cầu: ${interestDemandOnly.map((e) => e.product_name).join(' · ')} — Micahost chưa xác nhận được quyền bán nên có thể không mở bán; chỉ báo nếu sau này bán được. Chưa thu tiền.`) : '',
+].filter(Boolean).join(' ');
 const accountSummary = [
   totalActiveServices ? `${totalActiveServices} ${totalActiveServices === 1 ? c.overview.runningSummaryOne : c.overview.runningSummary}` : '',
   pendingServiceCount ? `${pendingServiceCount} ${pendingServiceCount === 1 ? c.overview.waitingSummaryOne : c.overview.waitingSummary}` : '',
@@ -515,9 +532,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           ? `Next: ${expiringSoon.display_name || expiringSoon.product_name} ${expiryText(expiringSoon.expires_at)} — renew before ${money(expiringSoon.expires_at)}`
           : `Việc tiếp theo: ${expiringSoon.display_name || expiringSoon.product_name} ${expiryText(expiringSoon.expires_at)} — gia hạn trước ${money(expiringSoon.expires_at)}`}</p>
       ) : myInterestEntries.length ? (
-        <p class="next-action-line">{lang === 'en'
-          ? `Interest registered: ${myInterestEntries.map((e) => e.product_name).join(' · ')} — Micahost will notify you here and by email when it opens. Nothing charged yet.`
-          : `Đã đăng ký quan tâm: ${myInterestEntries.map((e) => e.product_name).join(' · ')} — Micahost sẽ báo tại đây và qua email khi mở bán. Chưa thu tiền.`}</p>
+        <p class="next-action-line">{interestLine}</p>
       ) : null}
     </div>
     <div class="ws-welcome-actions">
@@ -525,6 +540,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <a class="ws-primary" href={`/customer/invoices/${earliestUnpaid.id}/`}><Icon name="invoice" /> {lang === 'en' ? `Pay ${currency(earliestUnpaid.amount)}` : `Trả ${currency(earliestUnpaid.amount)}`}</a>
       ) : expiringSoon ? (
         <a class="ws-primary" href={`/customer/services/${expiringSoon.id}/#gia-han`}><Icon name="renew" /> {lang === 'en' ? 'Renew now' : 'Gia hạn ngay'}</a>
+      ) : interestOpen.length ? (
+        <a class="ws-primary" href={`/order/?type=${interestOpen[0].panel_type}&plan=${encodeURIComponent(interestOpen[0].product_id)}`}><Icon name="plus" /> {lang === 'en' ? `Order ${interestOpen[0].product_name}` : `Đặt ${interestOpen[0].product_name}`}</a>
       ) : (
         <a class="ws-primary" href="/customer/order/"><Icon name="plus" /> {c.common.orderNow}</a>
       )}

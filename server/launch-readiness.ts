@@ -98,6 +98,7 @@ export interface LaunchSnapshot {
   now?: number;
   nodeCoverageOk?: boolean;
   nodeCoverageDetail?: string;
+  nodeCoverageDetailVi?: string;
 }
 
 export interface LaunchReadiness {
@@ -446,12 +447,18 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       `MICAHOST_WAKE_MODE=${s.wakeMode}.`,
       `MICAHOST_WAKE_MODE=${s.wakeMode}.`));
   }
-  if (s.nodeCoverageOk === false) {
+  // Ux6: when there is no Mica Agent node at all, the 'node' blocker
+  // above already names the root cause and the fix — a second coverage
+  // blocker for the same missing node double-counts it and (with infra
+  // off) linked to a hidden page that redirects home. Coverage only
+  // adds information once a node exists but misses location/RAM.
+  const hasAgentNode = Boolean(s.agents && s.agents.total > 0);
+  if (s.nodeCoverageOk === false && hasAgentNode) {
     checks.push(check('node-coverage', 'infra', 'block',
-      'Node khớp gói đang bán', 'Node coverage for published plans',
-      `Node Mica Agent đang bật không phủ được gói game đang xuất bản: ${s.nodeCoverageDetail ?? ''}.`,
+      'Node khớp gói đang xuất bản', 'Node coverage for published plans',
+      `Node Mica Agent đang bật không phủ được gói game đã xuất bản: ${s.nodeCoverageDetailVi ?? s.nodeCoverageDetail ?? ''}.`,
       `Enabled Mica Agent nodes do not cover published game plans: ${s.nodeCoverageDetail ?? ''}.`,
-      '/admin/infrastructure/'));
+      s.infraEnabled ? '/admin/infrastructure/' : '/admin/env/'));
   }
   if (s.lastSuccessfulBackupAt !== undefined) {
     // Stale = 2 missed daily cycles (default interval 24h). Before
@@ -601,12 +608,12 @@ const isOn = (env: Record<string, string | undefined>, key: string) =>
 
 /** L5: healthy-agent presence is not enough — enabled mica-agent nodes
  *  must cover the locations and RAM of published game plans. */
-function nodeCoverage(errors: string[], all?: ReturnType<typeof listPublishCandidates>): { nodeCoverageOk: boolean; nodeCoverageDetail: string } {
+function nodeCoverage(errors: string[], all?: ReturnType<typeof listPublishCandidates>): { nodeCoverageOk: boolean; nodeCoverageDetail: string; nodeCoverageDetailVi: string } {
   try {
     const published = (all ?? listPublishCandidates()).filter((c) => c.line === 'game' && c.enabled
       && !c.isTemplate && c.priceVnd !== null && c.priceVnd > 0 && c.locations.length > 0
       && c.imagePin !== null && c.imagePin.kind !== 'floating' && !c.blockReason);
-    if (!published.length) return { nodeCoverageOk: true, nodeCoverageDetail: '' };
+    if (!published.length) return { nodeCoverageOk: true, nodeCoverageDetail: '', nodeCoverageDetailVi: '' };
     const nodes = database().query<{ location: string; ram_gb: number }, []>(
       "SELECT location, ram_gb FROM infra_nodes WHERE enabled = 1 AND driver = 'mica-agent'",
     ).all();
@@ -620,17 +627,26 @@ function nodeCoverage(errors: string[], all?: ReturnType<typeof listPublishCandi
       .filter((loc) => !locations.has(norm(loc)));
     const maxPlanRam = Math.max(0, ...published.map((c) => c.ramGb ?? 0));
     const problems: string[] = [];
-    if (!nodes.length) problems.push('no enabled mica-agent node');
-    if (missing.length) problems.push(`no node in: ${missing.join(', ')}`);
+    const problemsVi: string[] = [];
+    if (!nodes.length) {
+      problems.push('no enabled mica-agent node');
+      problemsVi.push('chưa có node Mica Agent nào đang bật');
+    }
+    if (missing.length) {
+      problems.push(`no node in: ${missing.join(', ')}`);
+      problemsVi.push(`chưa có node ở: ${missing.join(', ')}`);
+    }
     if (maxPlanRam > 0 && maxNodeRam <= 0) {
       problems.push('enabled mica-agent node RAM is unknown (0GB)');
+      problemsVi.push('chưa biết RAM của node Mica Agent đang bật (0GB)');
     } else if (maxPlanRam > maxNodeRam) {
       problems.push(`largest published plan ${maxPlanRam}GB > largest node ${maxNodeRam}GB`);
+      problemsVi.push(`gói đã xuất bản lớn nhất ${maxPlanRam}GB > node lớn nhất ${maxNodeRam}GB`);
     }
-    return { nodeCoverageOk: problems.length === 0, nodeCoverageDetail: problems.join('; ') };
+    return { nodeCoverageOk: problems.length === 0, nodeCoverageDetail: problems.join('; '), nodeCoverageDetailVi: problemsVi.join('; ') };
   } catch {
     errors.push('node coverage');
-    return { nodeCoverageOk: false, nodeCoverageDetail: 'unreadable' };
+    return { nodeCoverageOk: false, nodeCoverageDetail: 'unreadable', nodeCoverageDetailVi: 'không đọc được dữ liệu node' };
   }
 }
 
