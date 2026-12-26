@@ -3,9 +3,15 @@ import Icon from './Icon.astro';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../lib/i18n';
 import {
   GAME_TIER_RAM_GB, OVH_CATALOG_VERIFIED_AT, OVH_DEDICATED_PLANS, OVH_VPS_PLANS,
-  getOvhPricingConfig, listProvisionings, planMonthlyCostVnd, readOvhApiConfig,
-  suggestTierPrice,
+  getOvhPricingConfig, listProvisionings, planMonthlyCostVnd, provisioningGuidance,
+  readOvhApiConfig, suggestTierPrice,
 } from '../../server/ovh';
+import { listProviderDescriptors } from '../../server/providers';
+
+interface Props {
+  bootstrap?: { nodeName: string; script: string } | null;
+}
+const { bootstrap = null } = Astro.props;
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).surfaces.ovh;
@@ -20,7 +26,14 @@ const stateLabels: Record<string, string> = {
   awaiting_delivery: t.stateAwaitingDelivery, installing_os: t.stateInstallingOs,
   bootstrapping_agent: t.stateBootstrapping, registering_node: t.stateRegistering,
   health_check: t.stateHealthCheck, ready: t.stateReady, failed: t.stateFailed,
+  cancelled: t.stateCancelled,
 };
+const guidanceLabels: Record<string, string> = {
+  Mock: t.guidanceMock, BeforeOrder: t.guidanceBeforeOrder,
+  CheckoutAmbiguous: t.guidanceCheckoutAmbiguous, BillingActive: t.guidanceBillingActive,
+  ReadyDisabled: t.guidanceReadyDisabled, Cancelled: t.guidanceCancelled,
+};
+const providerCaps = new Map(listProviderDescriptors().map((d) => [d.id, d.capabilities]));
 const focusPlan = OVH_DEDICATED_PLANS[0];
 ---
 
@@ -94,9 +107,28 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
   </section>
 
   <section class="ws-card">
+    <h3>{t.lifecycleTitle}</h3>
+    <p>{t.lifecycleBody}</p>
+    {bootstrap && (
+      <div class="ovh-bootstrap">
+        <strong>{fmt(t.bootstrapTitle, { node: bootstrap.nodeName })}</strong>
+        <p class="client-alert error" role="alert">{t.bootstrapWarning}</p>
+        <pre>{bootstrap.script}</pre>
+      </div>
+    )}
+  </section>
+
+  <section class="ws-card">
     <h3>{t.provisioningTitle}</h3>
     <form method="post" class="admin-settings-form">
       <input type="hidden" name="intent" value="create-ovh-provisioning" />
+      <label>{t.fieldProvider}
+        <select name="provider_id">
+          <option value="ovh">{t.providerOvh}</option>
+          <option value="mock">{t.providerMock}</option>
+          <option value="manual">{t.providerManual}</option>
+        </select>
+      </label>
       <label>{t.fieldOvhPlan}
         <select name="plan_id">{OVH_DEDICATED_PLANS.map((plan) => <option value={plan.id}>{fmt(t.ovhPlanOption, { name: plan.name, price: plan.monthlyUsd })}</option>)}</select>
       </label>
@@ -108,6 +140,8 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
         </select>
       </label>
       <label>{t.fieldNodeName}<input name="node_name" placeholder="ovh-sgp-1" required /></label>
+      <label>{t.fieldMachineId}<input name="machine_id" placeholder="ns123.example" /></label>
+      <label>{t.fieldMachineIp}<input name="machine_ip" placeholder="203.0.113.10" /></label>
       <button type="submit" class="ws-primary">{apiConfig ? t.startProvisioning : t.createMock}</button>
     </form>
     {provisionings.length === 0
@@ -115,25 +149,118 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
       : (
         <div class="ws-table-wrap">
           <table class="ws-table ovh-table">
-            <thead><tr><th>{t.colNode}</th><th>{t.colPlanRegion}</th><th>{t.colStatus}</th><th>IP</th><th></th></tr></thead>
+            <thead><tr><th>{t.colNode}</th><th>{t.colProvider}</th><th>{t.colPlanRegion}</th><th>{t.colStatus}</th><th>IP</th><th></th></tr></thead>
             <tbody>
-              {provisionings.map((p) => (
-                <tr>
-                  <td><strong>{p.nodeName}</strong>{p.mock && <> <span class="ws-status is-warn">mock</span></>}<br /><small>{p.error}</small></td>
-                  <td>{p.planId} · {p.region.toUpperCase()}</td>
-                  <td><span class:list={['ws-status', p.state === 'ready' ? 'is-ok' : p.state === 'failed' ? 'is-error' : 'is-info']}>{stateLabels[p.state] ?? p.state}</span></td>
-                  <td>{p.ip || '—'}</td>
-                  <td>
-                    {p.state !== 'ready' && (
-                      <form method="post">
-                        <input type="hidden" name="intent" value="advance-ovh-provisioning" />
-                        <input type="hidden" name="id" value={p.id} />
-                        <button type="submit" class="ws-primary">{p.state === 'failed' ? t.retry : t.advance}</button>
-                      </form>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {provisionings.map((p) => {
+                const guidance = provisioningGuidance(p);
+                const caps = providerCaps.get(p.providerId);
+                return (
+                  <>
+                    <tr>
+                      <td><strong>{p.nodeName}</strong>{p.mock && <> <span class="ws-status is-warn">mock</span></>}<br /><small>{p.error}</small></td>
+                      <td>{p.providerId}</td>
+                      <td>{p.planId} · {p.region.toUpperCase()}</td>
+                      <td><span class:list={['ws-status', p.state === 'ready' ? 'is-ok' : p.state === 'failed' ? 'is-error' : 'is-info']}>{stateLabels[p.state] ?? p.state}</span></td>
+                      <td>{p.ip || '—'}</td>
+                      <td>
+                        {p.state !== 'ready' && p.state !== 'cancelled' && (
+                          <form method="post" class="ovh-inline-form">
+                            <input type="hidden" name="intent" value="advance-ovh-provisioning" />
+                            <input type="hidden" name="id" value={p.id} />
+                            {p.providerId === 'manual' && !p.serviceName && (
+                              <>
+                                <input name="machine_id" placeholder={t.fieldMachineId} aria-label={t.fieldMachineId} />
+                                <input name="machine_ip" placeholder={t.fieldMachineIp} aria-label={t.fieldMachineIp} />
+                              </>
+                            )}
+                            <button type="submit" class="ws-primary">{p.state === 'failed' ? t.retry : t.advance}</button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                    <tr class="ovh-lifecycle-row">
+                      <td colspan="6">
+                        <p class:list={['ovh-guidance', guidance.billing === 'active' || guidance.billing === 'possible' ? 'is-billing' : '']} role={guidance.billing === 'active' || guidance.billing === 'possible' ? 'alert' : undefined}>
+                          {guidanceLabels[guidance.code]}
+                          {p.quoteMonthlyUsd !== null && <> · {fmt(t.quoteSnapshot, { monthly: p.quoteMonthlyUsd, setup: p.quoteSetupUsd ?? 0 })}</>}
+                          {p.serviceName && <> · {p.serviceName}</>}
+                          {p.orderRef && <> · #{p.orderRef}</>}
+                        </p>
+                        <p><small>{t.portsLabel}: {t.agentPortNote}</small></p>
+                        {p.lastOp && <p><small>{t.lastOp}: {p.lastOp} — {p.lastOpDetail}</small></p>}
+                        <div class="ovh-ops">
+                          <form method="post">
+                            <input type="hidden" name="intent" value="show-bootstrap" />
+                            <input type="hidden" name="id" value={p.id} />
+                            <button type="submit" class="ws-secondary">{t.showBootstrap}</button>
+                          </form>
+                          {p.state === 'ready' && !p.mock && (
+                            <form method="post">
+                              <input type="hidden" name="intent" value="enable-provisioned-node" />
+                              <input type="hidden" name="id" value={p.id} />
+                              <button type="submit" class="ws-primary">{t.enableNode}</button>
+                            </form>
+                          )}
+                          {p.serviceName && p.state !== 'cancelled' && (
+                            <>
+                              <form method="post">
+                                <input type="hidden" name="intent" value="node-op" />
+                                <input type="hidden" name="id" value={p.id} />
+                                <input type="hidden" name="op" value="health" />
+                                <button type="submit" class="ws-secondary">{t.opHealth}</button>
+                              </form>
+                              <form method="post">
+                                <input type="hidden" name="intent" value="node-op" />
+                                <input type="hidden" name="id" value={p.id} />
+                                <input type="hidden" name="op" value="ips" />
+                                <button type="submit" class="ws-secondary">{t.opIps}</button>
+                              </form>
+                              {(['reboot', 'start', 'stop'] as const).map((op) => (
+                                <form method="post" class="ovh-op-form">
+                                  <input type="hidden" name="intent" value="node-op" />
+                                  <input type="hidden" name="id" value={p.id} />
+                                  <input type="hidden" name="op" value={op} />
+                                  <label class="ovh-confirm">
+                                    <input type="checkbox" name="confirm" value="1" required disabled={!caps?.[op]} />
+                                    {t.opConfirmPower}
+                                  </label>
+                                  <button type="submit" class="ws-secondary" disabled={!caps?.[op]} title={!caps?.[op] ? t.opUnsupported : undefined}>
+                                    {op === 'reboot' ? t.opReboot : op === 'start' ? t.opStart : t.opStop}
+                                  </button>
+                                </form>
+                              ))}
+                              {(['reinstall', 'terminate'] as const).map((op) => (
+                                <form method="post" class="ovh-op-form">
+                                  <input type="hidden" name="intent" value="node-op" />
+                                  <input type="hidden" name="id" value={p.id} />
+                                  <input type="hidden" name="op" value={op} />
+                                  <input name="confirm_text" placeholder={t.opConfirmTextLabel} aria-label={t.opConfirmTextLabel} required disabled={op === 'terminate' && !caps?.terminate} />
+                                  <button type="submit" class="ws-secondary is-danger" disabled={op === 'terminate' && !caps?.terminate} title={op === 'terminate' && !caps?.terminate ? t.opUnsupported : undefined}>
+                                    {op === 'reinstall' ? t.opReinstall : t.opTerminate}
+                                  </button>
+                                </form>
+                              ))}
+                            </>
+                          )}
+                          {p.state !== 'cancelled' && (
+                            <form method="post" class="ovh-op-form">
+                              <input type="hidden" name="intent" value="cancel-provisioning" />
+                              <input type="hidden" name="id" value={p.id} />
+                              {guidance.cancelNeedsBillingAck && (
+                                <label class="ovh-confirm">
+                                  <input type="checkbox" name="acknowledge_billing" value="1" required />
+                                  {t.cancelAck}
+                                </label>
+                              )}
+                              <button type="submit" class="ws-secondary is-danger">{t.cancelProvisioning}</button>
+                            </form>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  </>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -149,6 +276,13 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
   .ovh-table td:first-child { min-width: 190px; }
   .ovh-table td small { overflow-wrap: anywhere; }
   .ws-card p { overflow-wrap: anywhere; }
+  .ovh-bootstrap pre { overflow: auto; max-height: 420px; padding: 12px; border: 1px solid var(--border, #ddd); border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ovh-lifecycle-row td { background: rgba(127, 127, 127, 0.06); }
+  .ovh-guidance.is-billing { font-weight: 600; }
+  .ovh-ops { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 8px; }
+  .ovh-op-form { display: flex; flex-direction: column; gap: 4px; max-width: 260px; }
+  .ovh-confirm { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; }
+  .ovh-inline-form { display: flex; flex-wrap: wrap; gap: 6px; }
   @media (max-width: 720px) {
     .ovh-table { min-width: 640px; }
     .ovh-table th, .ovh-table td { padding: 8px; font-size: 12.5px; }

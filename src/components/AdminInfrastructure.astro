@@ -2,6 +2,8 @@
 import Icon from './Icon.astro';
 import { getInfraNetworkConfig, getInfraNodeNatStats, listLocations, type InfraNode, type IpPoolRow, type ShopService } from '../../server/shop';
 import { listAgentHealth } from '../../server/agent-health';
+import { getTokenRotation } from '../../server/agent-rotation';
+import { assessAgentVersion } from '../../server/agent-version';
 import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../server/proxmox';
 import { getMessages, resolveLang } from '../lib/i18n';
 import '../styles/admin-infrastructure.css';
@@ -30,6 +32,7 @@ interface Props {
   infraNodes?: InfraNode[];
   ipSaved?: string;
   nodeSaved?: string;
+  rotationSnippet?: { nodeName: string; snippet: string } | null;
 }
 
 const {
@@ -45,6 +48,7 @@ const {
   infraNodes = [],
   ipSaved = '',
   nodeSaved = '',
+  rotationSnippet = null,
 } = Astro.props;
 const locations = listLocations();
 const infraNetwork = getInfraNetworkConfig();
@@ -160,6 +164,13 @@ const clientI18n = {
     </div>
     <a class="infra-button" href="/admin/ovh-source/">{ovhCopy.ovhPrimaryLink}</a>
   </section>
+  {rotationSnippet && (
+    <section class="ws-card" aria-live="polite">
+      <h3>{ovhCopy.rotateSnippetTitle.replace('{node}', rotationSnippet.nodeName)}</h3>
+      <p class="infra-banner err" role="alert"><Icon name="info" /><span>{ovhCopy.rotateWarning}</span></p>
+      <pre style="overflow:auto;padding:12px;border:1px solid var(--border);border-radius:8px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;">{rotationSnippet.snippet}</pre>
+    </section>
+  )}
   <section class:list={['infra-connection', connectionResult]} aria-live="polite">
     <span class="infra-connection-icon"><Icon name={connectionResult === 'connected' ? 'check' : 'info'} /></span>
     <div>
@@ -819,6 +830,58 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
                       {health?.lastError && status !== 'up' && (
                         <div><span>{m.nodeHealthError}</span><strong>{health.lastError}</strong></div>
                       )}
+                      {(() => {
+                        const skew = assessAgentVersion(health?.version);
+                        const skewLabel = skew === 'ok' ? ovhCopy.skewOk
+                          : skew === 'outdated' ? ovhCopy.skewOutdated
+                          : skew === 'unsupported' ? ovhCopy.skewUnsupported
+                          : skew === 'newer' ? ovhCopy.skewNewer : ovhCopy.skewUnknown;
+                        return (
+                          <div>
+                            <span>{ovhCopy.rotateTitle}</span>
+                            <strong><span class:list={['ws-status', skew === 'ok' ? 'is-ok' : skew === 'unsupported' ? 'is-err' : skew === 'unknown' ? '' : 'is-warn']}>{skewLabel}</span></strong>
+                          </div>
+                        );
+                      })()}
+                      {(() => {
+                        const rotation = getTokenRotation(node.id);
+                        return (
+                          <div class="infra-row-actions" style="flex-wrap:wrap;">
+                            {!rotation && (
+                              <form action="/admin/infrastructure/" method="post">
+                                <input type="hidden" name="intent" value="rotate-token-begin" />
+                                <input type="hidden" name="node_id" value={node.id} />
+                                <button type="submit" class="ws-secondary">{ovhCopy.rotateBegin}</button>
+                              </form>
+                            )}
+                            {rotation?.state === 'pending' && (
+                              <>
+                                <span class="ws-status is-warn">{ovhCopy.rotatePending}</span>
+                                <form action="/admin/infrastructure/" method="post">
+                                  <input type="hidden" name="intent" value="rotate-token-confirm" />
+                                  <input type="hidden" name="node_id" value={node.id} />
+                                  <button type="submit" class="ws-secondary">{ovhCopy.rotateConfirm}</button>
+                                </form>
+                                <form action="/admin/infrastructure/" method="post">
+                                  <input type="hidden" name="intent" value="rotate-token-cancel" />
+                                  <input type="hidden" name="node_id" value={node.id} />
+                                  <button type="submit" class="ws-secondary">{ovhCopy.rotateCancel}</button>
+                                </form>
+                              </>
+                            )}
+                            {rotation?.state === 'grace' && (
+                              <>
+                                <span class="ws-status is-warn">{ovhCopy.rotateGrace.replace('{until}', rotation.graceExpiresAt ? new Date(rotation.graceExpiresAt).toLocaleString(intlLocale, { timeZone: 'Asia/Ho_Chi_Minh' }) : '')}</span>
+                                <form action="/admin/infrastructure/" method="post">
+                                  <input type="hidden" name="intent" value="rotate-token-complete" />
+                                  <input type="hidden" name="node_id" value={node.id} />
+                                  <button type="submit" class="ws-secondary">{ovhCopy.rotateComplete}</button>
+                                </form>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </>
                   );
                 })()}

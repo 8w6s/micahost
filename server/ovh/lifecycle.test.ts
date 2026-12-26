@@ -253,3 +253,23 @@ test('manual provider provisioning: no order, no install, registers disabled nod
   expect(shop.getInfraNode(done.infraNodeId)!.enabled).toBe(0);
   expect(prov.getProvisioningByNodeId(done.infraNodeId)!.id).toBe(p.id);
 });
+
+test('admin gating: every lifecycle/rotation intent is full-admin only in the route', async () => {
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('../../src/pages/admin/[...section].astro', import.meta.url), 'utf8');
+  for (const intent of [
+    'create-ovh-provisioning', 'advance-ovh-provisioning', 'node-op',
+    'cancel-provisioning', 'enable-provisioned-node', 'show-bootstrap',
+  ]) {
+    const at = page.indexOf(`intent === '${intent}'`);
+    expect(at).toBeGreaterThan(-1);
+    // The fullAdmin guard sits in the first lines of each handler.
+    expect(page.slice(at, at + 400)).toContain('if (!fullAdmin)');
+  }
+  const rotationAt = page.indexOf("intent.startsWith('rotate-token-')");
+  expect(rotationAt).toBeGreaterThan(-1);
+  expect(page.slice(rotationAt, rotationAt + 400)).toContain('if (!fullAdmin)');
+  // Secrets render once in-response, never via redirect query params.
+  expect(page).not.toContain('ovh_flash=${encodeURIComponent(bootstrap');
+  expect(page).not.toContain('rotationSnippet.snippet)}');
+});
