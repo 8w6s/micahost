@@ -509,6 +509,7 @@ export function setModpackDepsForTests(next: ModpackDeps | null) {
   jsonCacheBytes = 0;
   throttleState.clear();
   hostCooldownUntil.clear();
+  backfillAttemptAt.clear();
   installLocks.clear();
   downloadActiveByLane.single = 0;
   downloadActiveByLane.pack = 0;
@@ -2026,7 +2027,12 @@ export interface InstalledAddonView extends InstalledAddon {
  * listing). Legacy Hangar rows are skipped — they keep the letter
  * tile until removed/reinstalled from Modrinth.
  */
+const backfillAttemptAt = new Map<string, number>();
 async function backfillArtwork(serviceId: string): Promise<void> {
+  /* A down upstream must not stall every installed-list load:
+     retry a failed/empty backfill at most every 10 minutes. */
+  const lastAttempt = backfillAttemptAt.get(serviceId) ?? 0;
+  if (nowMs() - lastAttempt < 600_000) return;
   const db = database();
   const missingAddons = db.query<{ id: string; project_id: string }, [string]>(
     `SELECT id, project_id FROM service_addons
@@ -2039,6 +2045,7 @@ async function backfillArtwork(serviceId: string): Promise<void> {
     ...(packMissing ? [packMissing.project_id] : []),
   ])];
   if (!ids.length) return;
+  backfillAttemptAt.set(serviceId, nowMs());
   try {
     const byId = new Map<string, { iconUrl: string | null; color: number | null }>();
     for (let i = 0; i < ids.length; i += 50) {

@@ -103,6 +103,9 @@ test('gallery cap is 2MB; non-image or sniff mismatch falls back + negative-cach
   }));
   const result = await images.getModrinthImage(gallery);
   expect(result.fallback).toBe(true);
+  /* Gallery failures are 404 so the UI hides the element instead of
+     showing the fallback tile stretched as a banner. */
+  expect(result.status).toBe(404);
   expect(result.contentType).toBe('image/svg+xml');
   expect(fetchCalls[0].cap).toBe(images.MODRINTH_GALLERY_MAX_BYTES);
   const again = await images.getModrinthImage(gallery);

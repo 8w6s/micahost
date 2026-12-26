@@ -1105,7 +1105,12 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} modpack ${result.modpack.project_name} ${result.modpack.version_name} từ Modrinth (${result.modpack.file_count} file, snapshot cũ: ${result.prevSnapshotPath ?? 'không có'}) bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      return json({ ...result, addons: await addonState(service) });
+      const { icon_url: _packIconUrl, ...modpack } = result.modpack;
+      return json({
+        ...result,
+        modpack: { ...modpack, iconUrl: modrinthImageProxyUrl(result.modpack.icon_url) },
+        addons: await addonState(service),
+      });
     }
     if (action === 'addons-modpack-remove') {
       if (body?.confirm !== true) return errJson(m, 'addonsRemoveConfirm', 400);

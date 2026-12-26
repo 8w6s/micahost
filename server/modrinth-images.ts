@@ -87,8 +87,10 @@ export const MICA_IMAGE_FALLBACK_SVG =
   + '</svg>';
 
 export interface ModrinthImageResult {
-  /** 200 = image bytes (real or fallback); 400 = not a Modrinth image URL. */
-  status: 200 | 400;
+  /** 200 = image bytes (real, or fallback tile for icons);
+   *  404 = gallery image unavailable (UI hides the element);
+   *  400 = not a Modrinth image URL. */
+  status: 200 | 400 | 404;
   bytes: Uint8Array;
   contentType: string;
   cacheControl: string;
@@ -302,11 +304,17 @@ export async function getModrinthImage(rawUrl: string): Promise<ModrinthImageRes
   ).get(urlHash) ?? null;
   const now = nowMs();
   if (row && row.expires_at > now) {
-    return row.negative ? fallbackResult() : serveRow(row, url);
+    if (!row.negative) return serveRow(row, url);
+    const fallback = fallbackResult();
+    return isGalleryPath(url) ? { ...fallback, status: 404 } : fallback;
   }
   const pending = inFlight.get(urlHash);
   if (pending) return pending;
-  const promise = loadImage(url, row).finally(() => inFlight.delete(urlHash));
+  const promise = loadImage(url, row)
+    .then((result) => (result.fallback && isGalleryPath(url)
+      ? { ...result, status: 404 as const }
+      : result))
+    .finally(() => inFlight.delete(urlHash));
   inFlight.set(urlHash, promise);
   return promise;
 }
