@@ -202,30 +202,3 @@ export function actOnAbuseReport(input: {
     .run(note, input.adminId, now, now, report.id);
   recordAdminAudit(input.adminId, 'Giải quyết báo cáo vi phạm', 'service', report.service_id, note, input.adminEmail);
 }
-
-/**
- * Code/tool anti-abuse hook: sustained-CPU (mining suspect) and egress-quota
- * verdicts from server/code-hosting.ts become abuse reports here so they land
- * in the existing admin queue with audit logging. Detection never auto-bans;
- * an admin suspends via actOnAbuseReport (or suspendNow for clear cases).
- */
-export function flagCodeAbuse(input: {
-  serviceId: string;
-  kind: 'mining-suspect' | 'egress-exceeded' | 'crash-loop';
-  summary: string;
-  adminId: number;
-  adminEmail: string;
-  suspendNow?: boolean;
-}): AbuseReportRow {
-  const category: AbuseCategory = input.kind === 'mining-suspect' ? 'mining' : 'resource_abuse';
-  const severity: AbuseSeverity = input.kind === 'crash-loop' ? 'low' : 'high';
-  return createAbuseReport({
-    serviceId: input.serviceId,
-    category,
-    severity,
-    summary: input.summary,
-    suspendNow: input.suspendNow ?? false,
-    adminId: input.adminId,
-    adminEmail: input.adminEmail,
-  });
-}

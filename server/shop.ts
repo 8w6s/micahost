@@ -2599,12 +2599,6 @@ export function getCustomerService(serviceId: string, accountId: number, isAdmin
     WHERE s.id = ? AND (? = 1 OR s.account_id = ?) AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'`).get(serviceId, isAdmin ? 1 : 0, accountId, demoProductId) ?? null;
 }
 
-export function getGameServerService(serviceId: string, accountId: number, isAdmin = false) {
-  if (!isValidServiceId(serviceId)) return null;
-  return database().query<ShopService, [string, number, number, string]>(`SELECT s.* FROM services s JOIN orders o ON o.id = s.order_id
-    WHERE s.id = ? AND s.panel_type IN ('game', 'code') AND (? = 1 OR s.account_id = ?) AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'`).get(serviceId, isAdmin ? 1 : 0, accountId, demoProductId) ?? null;
-}
-
 export function listCustomerServiceEvents(serviceId: string, accountId: number) {
   if (!isValidServiceId(serviceId)) return [];
   return database().query<ServiceEvent, [string, number]>(`

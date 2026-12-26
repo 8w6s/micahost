@@ -1143,10 +1143,6 @@ export function getAdminBackupSummary(now = Date.now()): AdminBackupSummary {
   };
 }
 
-export function backupDirForDocs(): string {
-  return backupConfig().dir;
-}
-
 export function backupArtifactExists(serviceId: string, backupId: string): boolean {
   const cfg = backupConfig();
   const filePath = artifactPath(cfg, serviceId, backupId);

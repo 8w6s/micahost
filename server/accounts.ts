@@ -1135,12 +1135,6 @@ export function sessionAccount(token: string | undefined) {
   `).get(tokenHash(token), Date.now());
 }
 
-export function getAccountBalance(accountId: number): number {
-  return database().query<{ balance: number }, [number]>(
-    'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
-  ).get(accountId)?.balance ?? 0;
-}
-
 export function endSession(token: string | undefined) {
   if (token && /^[a-f0-9]{64}$/.test(token)) {
     database().query('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash(token));
