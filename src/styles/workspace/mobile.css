@@ -804,3 +804,29 @@ html.ws-drawer-open body { overscroll-behavior: none; }
   }
   .ws-card .client-table-tools form button { min-height: 48px; }
 }
+
+
+/* Mobile UX 2026-12-26 (minor 14 + polish 6 cheap wins): workspace/admin
+   controls keep thumb size; admin publish layout itself stays out of scope. */
+@media (max-width: 800px) {
+  .ws-main button,
+  .ws-main summary {
+    min-height: 44px;
+  }
+  .ws-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+  .ws-main select,
+  .ws-main textarea {
+    min-height: 44px;
+  }
+  .ws-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+  .ws-main textarea {
+    font-size: 16px;
+  }
+  .ws-stat-top, .ws-stat > small, .panel-tabbar a, .panel-tabbar button {
+    font-size: max(12px, 0.75rem);
+  }
+}
+
+@media (max-width: 800px) {
+  .ws-page-head .ws-home-store { min-height: 44px; }
+}

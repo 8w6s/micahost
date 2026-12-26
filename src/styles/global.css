@@ -1258,3 +1258,14 @@ astro-dev-toolbar { display: none !important; }
   .menu-button, .product-menu-button { min-height: 48px; padding: 8px 12px; }
   .hero-actions .button, .hero-actions .plain-link { min-height: 48px; }
 }
+
+
+/* Mobile UX 2026-12-26 (minor 14): let system text scaling reach body/meta
+   text on phones and lift dim text for sunlight. Component px sizes remain
+   the design standard; this is the safe partial step in the freeze. */
+@media (max-width: 800px) {
+  :root { --dim: #8f8f9a; }
+  body { font-size: 1rem; }
+  small { font-size: max(12px, 0.75rem); }
+  .preview-notice, .footer-note { font-size: max(12px, 0.75rem); }
+}

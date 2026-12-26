@@ -537,6 +537,8 @@ if (Astro.request.method === 'POST') {
       .public-sticky-total strong { font-size: 18px; }
       .public-sticky-btn { flex: 1; justify-content: center; min-height: 52px; }
       .public-sticky-btn:disabled { opacity: .55; }
+      .public-sticky-bar { transition: transform .18s ease; }
+      html.pub-keyboard-open .public-sticky-bar { transform: translateY(calc(100% + 12px)); }
     }
   </style>
 
@@ -558,6 +560,8 @@ if (Astro.request.method === 'POST') {
       const locSingleText = root.querySelector<HTMLElement>('[data-pub-loc-single-text]');
       const osSelect = root.querySelector<HTMLSelectElement>('[data-pub-os]');
       const couponInput = root.querySelector<HTMLInputElement>('[data-pub-coupon]');
+      couponInput?.addEventListener('focus', () => document.documentElement.classList.add('pub-keyboard-open'));
+      couponInput?.addEventListener('blur', () => document.documentElement.classList.remove('pub-keyboard-open'));
       const applyCouponBtn = root.querySelector<HTMLButtonElement>('[data-pub-apply-coupon]');
       const couponMsg = root.querySelector<HTMLElement>('[data-pub-coupon-msg]');
       const summaryName = root.querySelector<HTMLElement>('[data-pub-summary-name]');

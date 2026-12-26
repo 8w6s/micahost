@@ -337,7 +337,9 @@ const maskedEmail = (() => {
   /* Bottom tab bar yields to the on-screen keyboard (console input). */
   const syncKeyboard = () => {
     const vv = window.visualViewport;
-    const keyboard = Boolean(vv && vv.height < window.innerHeight * 0.78);
+    const active = document.activeElement;
+    const editing = active instanceof HTMLElement && Boolean(active.closest('input, textarea, [contenteditable]'));
+    const keyboard = editing || Boolean(vv && vv.height < window.innerHeight * 0.78);
     document.documentElement.classList.toggle('ws-keyboard-open', keyboard);
   };
   window.visualViewport?.addEventListener('resize', syncKeyboard);
