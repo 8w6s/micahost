@@ -877,7 +877,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         if (advanced && ((payload.artifacts ?? []).length
           || Object.keys(payload.configOverrides ?? {}).length
           || Object.keys(payload.variables ?? {}).length)) advanced.open = true;
-        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        form.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
       }
     };
     form.querySelector('[data-er-cancel-edit]')?.addEventListener('click', () => { form.reset(); setEditing(''); });
@@ -886,7 +886,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       // Lỗi ngay cạnh nút bấm thay vì chỉ bong bóng trình duyệt ở đầu form.
       if (!form.checkValidity()) {
         showError(form, '[data-er-error]', erCopy.nameRequiredError || '');
-        form.querySelector<HTMLElement>(':invalid')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        form.querySelector<HTMLElement>(':invalid')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
       }
     });
     form.addEventListener('submit', async (event) => {

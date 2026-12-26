@@ -1273,3 +1273,20 @@ astro-dev-toolbar { display: none !important; }
 
 /* ADHD/unslop pass 2: price/availability line on /services/ choice cards. */
 .service-card-status { margin-top: 14px !important; color: var(--ink) !important; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* A11y reduced motion (2026-12-27 audit): per-component RM blocks only
+   covered a handful of selectors; 13-81 elements per audited page still
+   transitioned under prefers-reduced-motion. One global kill-switch:
+   near-zero durations keep end states + transitionend/animationend
+   firing (nav-group collapse, toast timer) without visible motion.
+   Toast progress bar is exempted in JS (setTimeout under RM) because
+   its animation IS the dismiss timer. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  html { scroll-behavior: auto !important; }
+}

@@ -1583,7 +1583,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           radio.checked = true;
           syncOrderSummary();
           renewCheckoutKey();
-          summary.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          summary.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
         });
       });
     }

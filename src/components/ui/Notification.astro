@@ -188,7 +188,8 @@ const {
   .mica-notify-item.is-success .mica-notify-progress { background: var(--success); }
   .mica-notify-item.is-warning .mica-notify-progress { background: var(--warning); }
   .mica-notify-item.is-danger .mica-notify-progress { background: var(--danger); }
-  .mica-notify-item:hover .mica-notify-progress {
+  .mica-notify-item:hover .mica-notify-progress,
+  .mica-notify-item:focus-within .mica-notify-progress {
     animation-play-state: paused;
   }
 
@@ -303,11 +304,18 @@ const {
       card.append(accent, icon, body, close);
 
       if (duration > 0) {
-        const bar = document.createElement('span');
-        bar.className = 'mica-notify-progress';
-        bar.style.animationDuration = `${duration}ms`;
-        card.appendChild(bar);
-        bar.addEventListener('animationend', () => dismissCard(card));
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          /* The progress animation is the dismiss timer; under reduced
+             motion the global kill-switch would end it instantly and
+             the toast would vanish before it can be read. */
+          setTimeout(() => dismissCard(card), duration);
+        } else {
+          const bar = document.createElement('span');
+          bar.className = 'mica-notify-progress';
+          bar.style.animationDuration = `${duration}ms`;
+          card.appendChild(bar);
+          bar.addEventListener('animationend', () => dismissCard(card));
+        }
       }
 
       stack.prepend(card);

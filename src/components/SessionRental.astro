@@ -975,7 +975,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       box.querySelector('[data-sr-qr-amount]')!.textContent = vnd(Number(result.amount));
       box.querySelector('[data-sr-qr-memo]')!.textContent = String(result.memo);
       box.querySelector<HTMLAnchorElement>('[data-sr-qr-invoice]')!.href = `/customer/invoices/${result.invoice_id}/`;
-      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      box.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
     });
 
     detail.querySelector('[data-sr-guest-create]')?.addEventListener('click', async () => {
@@ -1011,7 +1011,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         box.querySelector('[data-sr-extend-qr-name]')!.textContent = String(result.account_name || '—');
         box.querySelector('[data-sr-extend-qr-amount]')!.textContent = vnd(Number(result.amount));
         box.querySelector('[data-sr-extend-qr-memo]')!.textContent = String(result.memo);
-        box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        box.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
       });
     });
 

@@ -1224,7 +1224,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
       if (nodeFormDetails) nodeFormDetails.open = true;
       if (nodeFormSummary) nodeFormSummary.textContent = `${infraI18n.nodeEditingPrefix} ${btn.dataset.nodeName ?? ''}`;
       if (nodeFormReset) nodeFormReset.hidden = false;
-      nodeFormDetails?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      nodeFormDetails?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
     });
   });
 </script>

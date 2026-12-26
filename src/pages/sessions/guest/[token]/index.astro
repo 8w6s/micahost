@@ -400,7 +400,7 @@ const statusLabel: Record<string, string> = {
           box.querySelector('[data-guest-qr-memo]')!.textContent = String(data.memo);
           const saveLink = box.querySelector<HTMLAnchorElement>('[data-guest-qr-save]')!;
           if (data.qr) saveLink.href = String(data.qr);
-          box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          box.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
           /* QR state is unambiguous: name locked to this QR, button
              says it is shown and stays disabled until expiry. */
           nameInput.disabled = true;
