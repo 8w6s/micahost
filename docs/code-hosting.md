@@ -3,7 +3,7 @@
 Dòng dịch vụ chạy code/tool (bot Discord/Telegram, worker/app Node/Bun/Python,
 cron tool) cạnh game hosting. Cùng chuẩn **Mica Egg** (`eggs/*.mica.json`,
 `mica.*`, round-trip PTDL_v2) — không format mới. Giới hạn nằm ở resource
-preset của egg (Mini/Standard/Pro) + tag/cờ:
+preset của egg (Free/Mini/Standard/Plus/Pro) + tag/cờ:
 
 - tag `outbound-only`: bot/cron — **không mở cổng vào**, chỉ kết nối ra.
 - tag `inbound-port`: app/worker — mở đúng **1 cổng HTTP có tên** (>1024).
@@ -26,20 +26,21 @@ và backup path không chứa `.env`.
 
 ## Gói giới hạn (tier)
 
-| | Mini | Standard | Pro |
-|---|---|---|---|
-| Giá dự kiến/tháng | 19.000 ₫ | 39.000 ₫ | 69.000 ₫ |
-| Pay-by-run (cron ngủ được) | 50 ₫/giờ | 100 ₫/giờ | 200 ₫/giờ |
-| CPU | 0.25 vCPU | 0.5 vCPU | 1 vCPU |
-| RAM (không swap) | 256 MB | 512 MB | 1 GB |
-| Disk | 1 GB | 2 GB | 5 GB |
-| Pids tối đa | 64 | 128 | 256 |
-| Egress | 5 Mbps · 50 GB/tháng | 10 Mbps · 100 GB/tháng | 25 Mbps · 300 GB/tháng |
-| Restart crash-loop | on-failure ×5 | ×5 | ×10 |
+| | Free | Mini | Standard | Plus | Pro |
+|---|---|---|---|---|---|
+| Giá/tháng (đã duyệt 2026-12-26) | 0 | 9.000 ₫ | 19.000 ₫ | 39.000 ₫ | 69.000 ₫ |
+| Pay-by-run (cron ngủ được) | — | 25 ₫/giờ | 50 ₫/giờ | 100 ₫/giờ | 175 ₫/giờ |
+| CPU | 0.1 vCPU | 0.25 vCPU | 0.5 vCPU | 1 vCPU | 2 vCPU |
+| RAM (không swap) | 256 MB | 512 MB | 1 GB | 2 GB | 4 GB |
+| Disk | 512 MB | 2 GB | 5 GB | 10 GB | 20 GB |
+| Pids tối đa | 32 | 64 | 128 | 256 | 512 |
+| Egress | 2 Mbps · 10 GB/tháng | 5 Mbps · 50 GB/tháng | 10 Mbps · 100 GB/tháng | 25 Mbps · 300 GB/tháng | 50 Mbps · 600 GB/tháng |
+| Restart crash-loop | on-failure ×3 | ×5 | ×5 | ×10 | ×10 |
 
 Sản phẩm draft `code-<egg>-<tier>` được seed tắt (`enabled=0`, template) vào
-catalog; admin đặt địa điểm + bật là bán được qua order/provisioning sẵn có
-(`panel_type='code'`, kind hosting). Giá là giá dự kiến để admin duyệt.
+catalog; admin xuất bản là bán được qua order/provisioning sẵn có
+(`panel_type='code'`, kind hosting). Free lấy từ pool ~5% RAM node, một
+dịch vụ còn hạn mỗi tài khoản, kỳ hạn 1 tháng (`docs/pricing.md`).
 
 ## Điểm thực thi giới hạn (enforcement)
 

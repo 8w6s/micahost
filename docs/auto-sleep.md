@@ -59,9 +59,10 @@ chờ để vào game.
 - Đơn vị: **block 15 phút đã bắt đầu**, VND nguyên, trừ ví. Block hoàn
   thành được tick trừ; block dở cuối buổi trừ khi ngủ/tắt. Tối thiểu 1
   block mỗi lần thức (chống bật/tắt lạm dụng như roadmap yêu cầu).
-- Đơn giá giờ tường minh theo RAM: **200 ₫/GB-giờ** (4GB → 800 ₫/giờ →
-  200 ₫/block; nghiên cứu giá 2026-12-26, `docs/pricing.md`). Có cột
-  override `hourly_price_vnd` + override theo sản phẩm cho admin chỉnh.
+- Đơn giá giờ theo thang RAM đã duyệt 2026-12-26 (`docs/pricing.md`):
+  4GB → **360 ₫/giờ → 90 ₫/block**, 8GB 680 ₫/giờ, 16GB 1.240 ₫/giờ.
+  Có cột override `hourly_price_vnd` + override theo sản phẩm cho admin
+  chỉnh.
 - **Chống trừ trùng**: mỗi block có khóa duy nhất
   `sleep:<service>:<awakeSince>:<blockIndex>`; trừ ví + dòng ledger + con
   trỏ `charged_blocks` commit cùng transaction. Restart tính lại block đến
@@ -69,11 +70,14 @@ chờ để vào game.
 - **Giới hạn truy thu**: tick chỉ trừ tối đa 96 block (24 giờ) mỗi lần;
   phần backlog do hệ thống gián đoạn được miễn, tránh hóa đơn sốc.
 - **Ví không bao giờ âm**: block không đủ tiền được ghi ledger 0 ₫ (miễn),
-  server ngủ, đánh thức cần ví đủ tối thiểu 1 block. Cảnh báo ví sắp hết
-  qua email một lần mỗi buổi.
-- **Trần chi tiêu 30 ngày trượt**: mặc định bằng giá tháng, chỉnh được
-  (50k/100k/200k/không giới hạn) trong panel. Chạm trần → ngủ + email,
-  không đánh thức được tới khi nâng trần hoặc cửa sổ 30 ngày trượt qua.
+  server ngủ, đánh thức cần ví đủ tối thiểu 1 block (trừ khi đã chạm
+  trần mặc định — giờ chơi đang miễn phí). Cảnh báo ví sắp hết qua
+  email một lần mỗi buổi.
+- **Trần 30 ngày lăn** (giờ chơi + phí đĩa): mặc định theo RAM
+  (4GB = 95.000 ₫). Chạm trần mặc định → ngừng tính tiền, **chơi tiếp
+  miễn phí** tới khi cửa sổ trượt qua. Trần khách tự đặt trong panel
+  (50k/100k/200k) là ngân sách cứng: chạm trần → ngủ + email, không
+  đánh thức được tới khi nâng trần. "Không giới hạn" bỏ trần mặc định.
 
 ### Lệch so với đối thủ / việc để sau
 

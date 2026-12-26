@@ -38,18 +38,16 @@ thuật làm được ngay khi quyết định tương ứng đã chốt.
   (US$72 + US$72 cài đặt, chưa thuế), không cam kết 12 tháng; chỉ đặt
   khi waitlist/pre-commit đạt ~60–70% chi phí node. *Hoãn:* catalog vẫn
   nháp, checklist chặn ở mục Node; mọi thứ khác chuẩn bị tiếp được.
-- [ ] 🟡 **Giá bán + định vị dòng code**: giá mặc định trong code
-  (`docs/pricing.md`: buổi 20–45k, pay-by-play 200₫/GB-giờ, tháng
-  79–569k, code 19/39/69k, coupon `THANGDAU25`/`CODEMINI9K` đang bật)
-  **chưa phải giá đã duyệt** — đề xuất định giá lại (game 4GB
-  350–400₫/giờ chơi thật trần 89–99k/tháng, 8GB 650–700 trần
-  159–179k, 16GB 1.200–1.300 trần 299–349k; code 512MB–4GB
-  9/19/39/69k) đang chờ chốt, và dòng code mở ngay hay chờ RAM trống.
-  *Khuyến nghị:* chốt thang giá trước khi xuất bản bất kỳ gói nào, mở
-  game trước, code khi node còn RAM ngoài quota. *Hoãn:* không xuất bản
-  được (xuất bản = hứa giá với khách); đổi giá sau khi có khách khó hơn
-  nhiều. Lưu cấu hình đã chốt ở Admin → Mã giảm giá & giá để checklist
-  hết cảnh báo "giá mặc định".
+- [x] ✅ **Giá bán đã duyệt 2026-12-26** (`docs/pricing.md`): giờ chơi
+  thật + trần 30 ngày lăn (4GB 360₫/h trần 95k, 8GB 680₫/h trần 169k,
+  16GB 1.240₫/h trần 319k; chạm trần ngừng tính tiền, chơi tiếp),
+  buổi nhóm 8–26k, code 512MB–4GB 9/19/39/69k + free pool 5% node,
+  coupon `THANGDAU25`/`CODEMINI50`. Còn lại là **bước xuất bản**:
+  lưu cấu hình giá ở Admin → Mã giảm giá & giá (DB cũ dùng preset
+  "Giá đã duyệt 26/12/2026"), rà giá draft rồi xuất bản ở Admin →
+  Xuất bản & quota. *Khuyến nghị:* mở game trước, code khi node còn
+  RAM ngoài quota tháng. *Hoãn xuất bản:* catalog vẫn nháp, chưa hứa
+  giá với khách.
 - [ ] 🟡 **Kênh thanh toán + cổng thẻ cào**: SePay đủ cho đợt đầu hay mở
   thêm crypto/PayPal; thẻ cào cần hợp đồng gateway thật
   (`docs/card-topup.md`, ghi nhận 82% mệnh giá). *Khuyến nghị:* SePay
