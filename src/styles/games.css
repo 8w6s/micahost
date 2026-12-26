@@ -161,7 +161,8 @@ code.game-code { background: var(--surface-raised); border: 1px solid var(--bord
     background: color-mix(in srgb, var(--surface) 96%, transparent);
     backdrop-filter: blur(14px);
   }
-  .game-sticky-cta > span { display: grid; font-weight: 800; white-space: nowrap; }
+  .game-sticky-cta > span { display: grid; font-weight: 800; min-width: 0; }
+  .game-sticky-cta > span small { overflow-wrap: anywhere; }
   .game-sticky-cta > span small { color: var(--dim); font-size: 11px; font-weight: 600; }
   .game-sticky-cta .button { flex: 1; justify-content: center; min-height: 48px; }
   .game-table .game-preset-price strong { white-space: normal; line-height: 1.45; }

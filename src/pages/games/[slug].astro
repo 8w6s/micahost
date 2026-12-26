@@ -94,7 +94,7 @@ const sessionProducts = gspSellable ? products.filter((p) => p.enabled === 1 && 
 const cheapestOpen = openProducts.length ? openProducts.reduce((a, b) => ((a.monthly_price ?? 0) <= (b.monthly_price ?? 0) ? a : b)) : null;
 const cheapestSession = sessionProducts.length ? sessionProducts.reduce((a, b) => (sessionPriceOf(a) <= sessionPriceOf(b) ? a : b)) : null;
 const ctaState = !gspSellable ? 'license' : cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft';
-const registerHref = game ? `/register/?next=${encodeURIComponent(`/games/${game.slug}/`)}` : '/register/';
+const registerHref = game ? `/register/?next=${encodeURIComponent(`/games/${game.slug}/#presets`)}` : '/register/';
 const sessionFrom = cheapestSession
   ? fmtVnd(sessionPriceOf(cheapestSession))
   : game ? fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)) : '';
@@ -162,6 +162,7 @@ const heroPrice = ctaState === 'license'
     <div>
       <div class="game-panel" id="presets">
         <h2>{t.presetsTitle}</h2>
+        {ctaState === 'license' && <p class="game-cta-note" role="status">{game.gspStatus === 'held' ? t.heldFact : t.demandOnlyFact}</p>}
         {interestFlash && (
           <p class="game-cta-note" role="status">
             {interestFlash === 'registered' ? `${it.registered}. ${it.registeredNote}`
@@ -196,7 +197,6 @@ const heroPrice = ctaState === 'license'
                     ? <InterestBox productId={product.id} panelType="game" signedIn={Boolean(account)}
                         entry={interestByProduct.get(product.id) ?? null}
                         actionPath={`/games/${game.slug}/`} compact
-                        note={!gspSellable ? (gspNotice ?? '') : ''}
                         monthlyAllowed={suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id) !== null} />
                     : open
                       ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
@@ -234,31 +234,35 @@ const heroPrice = ctaState === 'license'
 
     <aside>
       <div class="game-panel">
-        <h2>{t.payTitle}</h2>
+        <h2>{ctaState === 'license' ? t.notForSaleTitle : t.payTitle}</h2>
         <ul class="game-facts">
-          <li><Icon name="moon" /><span>{(() => { const preset = game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]; const product = productForPreset(preset); return fmt(t.sleepFact, { sleep: sleepLabel, cap: fmtVnd(capOf(preset.ramMb / 1024, product)), hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)), diskFee: fmtVnd(diskFeeOf(preset.ramMb / 1024, product)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly }); })()}</span></li>
-          <li><Icon name="users" /><span>{fmt(t.sessionFact, { session: sessionLabel, price: fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)), promo: fmtVnd(pricingCfg.promo.firstSessionVnd) })}</span></li>
+          {ctaState !== 'license' && <li><Icon name="moon" /><span>{(() => { const preset = game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]; const product = productForPreset(preset); return fmt(t.sleepFact, { sleep: sleepLabel, cap: fmtVnd(capOf(preset.ramMb / 1024, product)), hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)), diskFee: fmtVnd(diskFeeOf(preset.ramMb / 1024, product)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly }); })()}</span></li>}
+          {ctaState !== 'license' && <li><Icon name="users" /><span>{fmt(t.sessionFact, { session: sessionLabel, price: fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)), promo: fmtVnd(pricingCfg.promo.firstSessionVnd) })}</span></li>}
           <li><Icon name="gauge" /><span><strong>{t.runtimeLabel}</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
           {licenseLabel && <li><Icon name="key" /><span><strong>{t.noteLabel}</strong> {licenseLabel}.</span></li>}
-          {gspNotice && <li><Icon name="shield-check" /><span><strong>{t.noteLabel}</strong> {gspNotice}</span></li>}
-          <li><Icon name="backup" /><span>{t.backupFact}</span></li>
+          {ctaState === 'license'
+            ? <li><Icon name="shield-check" /><span>{game.gspStatus === 'held' ? t.heldFact : t.demandOnlyFact}</span></li>
+            : gspNotice && <li><Icon name="shield-check" /><span><strong>{t.noteLabel}</strong> {gspNotice}</span></li>}
+          {ctaState !== 'license' && <li><Icon name="backup" /><span>{t.backupFact}</span></li>}
         </ul>
       </div>
+      {ctaState !== 'license' && (
       <div class="game-panel">
         <h2>{t.unsureTitle}</h2>
         <p>{t.unsureBody}</p>
         <a class="game-cta" href="/games/">{t.otherGames} <Icon name="arrow-right" /></a>
       </div>
+      )}
     </aside>
   </div></section>
   <div class="game-sticky-cta">
     <span>{ctaState === 'license'
-      ? (gspLabel ?? t.stateDraft)
+      ? t.stateDraft
       : ctaState === 'open' && cheapestOpen
       ? fmt(t.stickyFrom, { price: `${fmtVnd(cheapestOpen.monthly_price ?? 0)}${lang === 'en' ? '/month' : '/tháng'}` })
       : ctaState === 'session'
         ? fmt(t.stickyFrom, { price: sessionFrom })
-        : t.stateDraft}<small>{ctaState === 'license' ? g.gspPriceHeld : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}</small></span>
+        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}</small></span>
     {ctaState === 'license' && game.gspStatus === 'held'
       ? <a class="button button-primary" href="/games/">{t.otherGames}</a>
       : ctaState === 'open' && cheapestOpen

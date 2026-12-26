@@ -89,8 +89,10 @@ const questions = [
           <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'Game servers, code/bot, hosting, Cloud VPS' : 'Server game, code/bot, hosting, Cloud VPS') : (lang === 'en' ? 'Game servers, code/bot, hosting' : 'Server game, code/bot, hosting')}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{heroDesc}</p>
-          <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{m.landing.heroGames} <Icon name="mica-gamepad" /></a></div>
-          <p class="hero-price-line">{m.landing.heroPreviewSessionPrice}</p>
+          {hasPublishedPlans
+            ? <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{m.landing.heroGames} <Icon name="mica-gamepad" /></a></div>
+            : <div class="hero-actions"><a class="button button-primary" href="/games/">{m.landing.heroGamesInterest} <Icon name="mica-gamepad" /></a><a class="plain-link" href="#services">{m.landing.servicesHeading} <Icon name="mica-server" /></a></div>}
+          <p class="hero-price-line">{hasPublishedPlans ? m.landing.heroPreviewSessionPrice : m.landing.heroPreviewSessionPriceDraft}</p>
         </div>
         <div class="hero-art">
           <div id="network-globe" aria-hidden="true"></div>

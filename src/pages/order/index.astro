@@ -214,7 +214,9 @@ if (Astro.request.method === 'POST') {
         <p>{quotaFullForPlan
           ? (lang === 'en' ? 'Monthly places are full — pick a plan and join the waitlist.' : 'Gói tháng tạm hết chỗ — chọn gói và vào danh sách chờ.')
           : plansForType.length === 0
-            ? (lang === 'en' ? 'This category is not on sale yet — register interest and Micahost will notify you.' : 'Danh mục này chưa mở bán — đăng ký quan tâm để Micahost báo khi mở.')
+            ? (planType === 'hosting'
+              ? (lang === 'en' ? 'Hosting is not on sale yet. See the hosting page for what will be offered.' : 'Hosting chưa mở bán. Xem trang hosting để biết dịch vụ sẽ mở.')
+              : lang === 'en' ? 'This category is not on sale yet — register interest and Micahost will notify you.' : 'Danh mục này chưa mở bán — đăng ký quan tâm để Micahost báo khi mở.')
             : (lang === 'en' ? 'Choose a plan and billing cycle.' : 'Chọn gói và chu kỳ thanh toán.')}</p>
       </div>
 
@@ -492,9 +494,9 @@ if (Astro.request.method === 'POST') {
           {planType === 'code' ? (
             <a class="waitlist-btn" href="/code/#egg"><Icon name="mica-bell" /> {it.registerBtn} <Icon name="arrow-right" /></a>
           ) : planType === 'game' ? (
-            <a class="waitlist-btn" href="/games/"><Icon name="mica-bell" /> {it.registerBtn} <Icon name="arrow-right" /></a>
+            <a class="waitlist-btn" href="/games/"><Icon name="mica-bell" /> {lang === 'en' ? 'See games to register interest' : 'Xem game để đăng ký quan tâm'} <Icon name="arrow-right" /></a>
           ) : (
-            <a class="waitlist-btn" href="/games/"><Icon name="mica-bell" /> {it.registerBtn} <Icon name="arrow-right" /></a>
+            <a class="waitlist-btn" href="/hosting/#cau-hinh"><Icon name="arrow-right" /> {lang === 'en' ? 'See hosting' : 'Xem hosting'}</a>
           )}
         </div>
       )}
