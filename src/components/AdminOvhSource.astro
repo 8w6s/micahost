@@ -6,12 +6,16 @@ import {
   getOvhPricingConfig, listProvisionings, planMonthlyCostVnd, readOvhApiConfig,
   suggestTierPrice,
 } from '../../server/ovh';
+import { ovhMockAllowed } from '../../server/demo-guard';
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).surfaces.ovh;
 const formatVnd = (amount: number) => formatVndLang(amount, lang);
 const cfg = getOvhPricingConfig();
 const apiConfig = readOvhApiConfig();
+// Real-logic R1: mock provisioning needs an explicit operator flag in
+// production; without it the create button is disabled, not fake-ready.
+const mockAllowed = ovhMockAllowed();
 const provisionings = listProvisionings(20);
 const flash = Astro.url.searchParams.get('ovh_flash') ?? '';
 const error = Astro.url.searchParams.get('ovh_error') ?? '';
@@ -31,6 +35,8 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
   <section class="ws-card">
     <h2><Icon name="mica-cloud" /> {t.sourceTitle}</h2>
     <p>{fmt(t.sourceBody, { date: OVH_CATALOG_VERIFIED_AT })}{apiConfig ? t.sourceApiConfigured : t.sourceApiMissing}</p>
+    {!apiConfig && <p class="client-alert error" role="alert">{t.mockBanner}</p>}
+    {!apiConfig && !mockAllowed && <p class="client-alert" role="note">{t.mockBlockedProd}</p>}
   </section>
 
   <section class="ws-card">
@@ -108,7 +114,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
         </select>
       </label>
       <label>{t.fieldNodeName}<input name="node_name" placeholder="ovh-sgp-1" required /></label>
-      <button type="submit" class="ws-primary">{apiConfig ? t.startProvisioning : t.createMock}</button>
+      <button type="submit" class="ws-primary" disabled={!apiConfig && !mockAllowed}>{apiConfig ? t.startProvisioning : t.createMock}</button>
     </form>
     {provisionings.length === 0
       ? <p>{t.noProvisionings}</p>
@@ -128,7 +134,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
                       <form method="post">
                         <input type="hidden" name="intent" value="advance-ovh-provisioning" />
                         <input type="hidden" name="id" value={p.id} />
-                        <button type="submit" class="ws-primary">{p.state === 'failed' ? t.retry : t.advance}</button>
+                        <button type="submit" class="ws-primary" disabled={p.mock && !mockAllowed}>{p.state === 'failed' ? t.retry : t.advance}</button>
                       </form>
                     )}
                   </td>

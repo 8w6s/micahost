@@ -46,3 +46,19 @@ export function demoPreviewAllowed(context: DemoPreviewContext = {}): boolean {
 export function demoPreviewBlocked(pathname: string, context: DemoPreviewContext = {}): boolean {
   return isDemoPreviewPath(pathname) && !demoPreviewAllowed(context);
 }
+
+/**
+ * Mock provider guard (real-logic audit R1). The card mock is stricter
+ * (production boot refuses MICAHOST_CARD_MOCK outright, because mock
+ * cards mint wallet balance). The OVH mock spends nothing and registers
+ * its node disabled, but creating/advancing mock provisionings on the
+ * live host still pollutes infra state and can be screenshotted as a
+ * real node — so in production it needs the explicit operator flag
+ * MICAHOST_OVH_MOCK=1, and the admin source page banners mock mode
+ * whenever it is reachable. Outside production mock stays open for
+ * dev/test.
+ */
+export function ovhMockAllowed(env: Record<string, string | undefined> = process.env): boolean {
+  if (!isProductionEnv(env)) return true;
+  return ['1', 'true', 'yes'].includes((env.MICAHOST_OVH_MOCK ?? '').trim().toLowerCase());
+}
