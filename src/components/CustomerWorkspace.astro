@@ -582,18 +582,18 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     <div class="ws-card-head">
       <div><h2>{c.overview.feedTitle}</h2><p>{c.overview.feedSub}</p></div>
       <div class="dash-feed-tabs" role="tablist" aria-label={c.overview.feedTitle}>
-        <button type="button" role="tab" aria-selected={siteNoticeText ? 'true' : 'false'} class:list={['dash-feed-tab', { active: Boolean(siteNoticeText) }]} data-feed-tab="notices">
+        <button type="button" role="tab" id="dash-feed-tab-notices" aria-controls="dash-feed-panel-notices" tabindex={siteNoticeText ? 0 : -1} aria-selected={siteNoticeText ? 'true' : 'false'} class:list={['dash-feed-tab', { active: Boolean(siteNoticeText) }]} data-feed-tab="notices">
           <Icon name="bell" /> {c.overview.feedTabNotices}{siteNoticeText && <span class="dash-feed-count">1</span>}
         </button>
-        <button type="button" role="tab" aria-selected={!siteNoticeText ? 'true' : 'false'} class:list={['dash-feed-tab', { active: !siteNoticeText }]} data-feed-tab="status">
+        <button type="button" role="tab" id="dash-feed-tab-status" aria-controls="dash-feed-panel-status" tabindex={!siteNoticeText ? 0 : -1} aria-selected={!siteNoticeText ? 'true' : 'false'} class:list={['dash-feed-tab', { active: !siteNoticeText }]} data-feed-tab="status">
           <Icon name="pulse" /> {c.overview.feedTabStatus}<span class="dash-feed-count">{dashStatusReadyCount}/{dashStatusItems.length}</span>
         </button>
-        <button type="button" role="tab" aria-selected="false" class="dash-feed-tab" data-feed-tab="activity">
+        <button type="button" role="tab" id="dash-feed-tab-activity" aria-controls="dash-feed-panel-activity" tabindex="-1" aria-selected="false" class="dash-feed-tab" data-feed-tab="activity">
           <Icon name="activity" /> {c.overview.feedTabActivity}{recentActivity.length > 0 && <span class="dash-feed-count">{Math.min(recentActivity.length, 6)}</span>}
         </button>
       </div>
     </div>
-    <div class="dash-feed-panel" data-feed-panel="notices" hidden={!siteNoticeText}>
+    <div class="dash-feed-panel" role="tabpanel" id="dash-feed-panel-notices" aria-labelledby="dash-feed-tab-notices" tabindex="0" data-feed-panel="notices" hidden={!siteNoticeText}>
       {siteNoticeText ? (
         <div class="dash-notice-item">
           <span class="dash-notice-icon"><Icon name="info" /></span>
@@ -605,7 +605,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         </EmptyState>
       )}
     </div>
-    <div class="dash-feed-panel" data-feed-panel="status" hidden={Boolean(siteNoticeText)}>
+    <div class="dash-feed-panel" role="tabpanel" id="dash-feed-panel-status" aria-labelledby="dash-feed-tab-status" tabindex="0" data-feed-panel="status" hidden={Boolean(siteNoticeText)}>
       <div class="dash-status-grid">
         {dashStatusItems.map((st) => (
           <div class="dash-status-item">
@@ -618,7 +618,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <a href="/status/">{c.overview.feedStatusLink} <Icon name="arrow-right" /></a>
       </div>
     </div>
-    <div class="dash-feed-panel" data-feed-panel="activity" hidden>
+    <div class="dash-feed-panel" role="tabpanel" id="dash-feed-panel-activity" aria-labelledby="dash-feed-tab-activity" tabindex="0" data-feed-panel="activity" hidden>
       {recentActivity.length > 0 ? (
         <>
           <div class="dash-feed-subhead">
@@ -660,15 +660,26 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     if (feedCard) {
       const tabs = [...feedCard.querySelectorAll<HTMLButtonElement>('[data-feed-tab]')];
       const panels = [...feedCard.querySelectorAll<HTMLElement>('[data-feed-panel]')];
-      tabs.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const target = btn.dataset.feedTab;
-          tabs.forEach((t) => {
-            const on = t === btn;
-            t.classList.toggle('active', on);
-            t.setAttribute('aria-selected', String(on));
-          });
-          panels.forEach((p) => { p.hidden = p.dataset.feedPanel !== target; });
+      const selectFeedTab = (btn: HTMLButtonElement, focus = false) => {
+        const target = btn.dataset.feedTab;
+        tabs.forEach((t) => {
+          const on = t === btn;
+          t.classList.toggle('active', on);
+          t.setAttribute('aria-selected', String(on));
+          t.tabIndex = on ? 0 : -1;
+        });
+        panels.forEach((p) => { p.hidden = p.dataset.feedPanel !== target; });
+        if (focus) btn.focus();
+      };
+      tabs.forEach((btn, index) => {
+        btn.addEventListener('click', () => selectFeedTab(btn));
+        btn.addEventListener('keydown', (event) => {
+          if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          const next = event.key === 'Home' ? 0
+            : event.key === 'End' ? tabs.length - 1
+            : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+          selectFeedTab(tabs[next], true);
         });
       });
     }
@@ -2057,13 +2068,13 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                 </ol>
                 {([bankMethodReady, cryptoMethodReady, paypalMethodReady].filter(Boolean).length > 1) && (
                 <div class="gateway-method-tabs" role="tablist" aria-label={c.invoices.selectGatewayAria}>
-                  {bankMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'bank' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'bank' }]} data-gw-tab="bank"><Icon name="qr" /> {sepayMethodReady ? c.invoices.tabSepay : c.invoices.tabBank}</button>}
-                  {cryptoMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'crypto' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'crypto' }]} data-gw-tab="crypto"><Icon name="crypto" /> {c.invoices.tabCrypto}</button>}
-                  {paypalMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'paypal' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'paypal' }]} data-gw-tab="paypal"><Icon name="paypal" /> PayPal{paypalSettings?.currency ? ` (${paypalSettings.currency})` : ''}</button>}
+                  {bankMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'bank' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'bank' }]} data-gw-tab="bank" id="gw-tab-bank" aria-controls="gw-panel-bank" tabindex={defaultPayTab === 'bank' ? 0 : -1}><Icon name="qr" /> {sepayMethodReady ? c.invoices.tabSepay : c.invoices.tabBank}</button>}
+                  {cryptoMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'crypto' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'crypto' }]} data-gw-tab="crypto" id="gw-tab-crypto" aria-controls="pay-crypto" tabindex={defaultPayTab === 'crypto' ? 0 : -1}><Icon name="crypto" /> {c.invoices.tabCrypto}</button>}
+                  {paypalMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'paypal' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'paypal' }]} data-gw-tab="paypal" id="gw-tab-paypal" aria-controls="gw-panel-paypal" tabindex={defaultPayTab === 'paypal' ? 0 : -1}><Icon name="paypal" /> PayPal{paypalSettings?.currency ? ` (${paypalSettings.currency})` : ''}</button>}
                 </div>
                 )}
 
-                {bankMethodReady && <div class="gateway-panel" data-gw-panel="bank" hidden={defaultPayTab !== 'bank'}>
+                {bankMethodReady && <div class="gateway-panel" role="tabpanel" id="gw-panel-bank" aria-labelledby="gw-tab-bank" tabindex="0" data-gw-panel="bank" hidden={defaultPayTab !== 'bank'}>
                   <div class="gateway-mini-steps">
                     <span><strong>1.</strong>{' '}{c.invoices.bankStep1}</span>
                     <span><strong>2.</strong>{' '}{c.invoices.bankStep2}</span>
@@ -2108,7 +2119,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   </form>
                 </div>}
 
-                {cryptoMethodReady && <div id="pay-crypto" class="gateway-panel" data-gw-panel="crypto" hidden={defaultPayTab !== 'crypto'}>
+                {cryptoMethodReady && <div id="pay-crypto" class="gateway-panel" role="tabpanel" aria-labelledby="gw-tab-crypto" tabindex="0" data-gw-panel="crypto" hidden={defaultPayTab !== 'crypto'}>
                   <div class="gateway-mini-steps">
                     <span><strong>1.</strong> {c.invoices.cryptoStep1}</span>
                     <span><strong>2.</strong> {c.invoices.cryptoStep2}</span>
@@ -2177,7 +2188,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   )}
                 </div>}
 
-                {paypalMethodReady && paypalQuote && <div class="gateway-panel" data-gw-panel="paypal" hidden={defaultPayTab !== 'paypal'}>
+                {paypalMethodReady && paypalQuote && <div class="gateway-panel" role="tabpanel" id="gw-panel-paypal" aria-labelledby="gw-tab-paypal" tabindex="0" data-gw-panel="paypal" hidden={defaultPayTab !== 'paypal'}>
                   <div class="gateway-quote-banner">
                     <div><span>{c.invoices.invoiceValue}</span><strong>{currency(invoice.amount)}</strong></div>
                     <div><span>{c.invoices.gatewayFee}</span><strong>{paypalQuote.feePercent}%</strong></div>
@@ -2197,17 +2208,29 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   document.querySelectorAll<HTMLElement>('[data-gateway-checkout]').forEach((root) => {
     const tabs = root.querySelectorAll<HTMLButtonElement>('[data-gw-tab]');
     const panels = root.querySelectorAll<HTMLElement>('[data-gw-panel]');
-    tabs.forEach((tab) => {
-      tab.addEventListener('click', () => {
-        const target = tab.dataset.gwTab;
-        tabs.forEach((btn) => {
-          const active = btn.dataset.gwTab === target;
-          btn.classList.toggle('active', active);
-          btn.setAttribute('aria-selected', String(active));
-        });
-        panels.forEach((panel) => {
-          panel.hidden = panel.dataset.gwPanel !== target;
-        });
+    const tabList = [...tabs];
+    const selectGwTab = (tab: HTMLButtonElement, focus = false) => {
+      const target = tab.dataset.gwTab;
+      tabList.forEach((btn) => {
+        const active = btn.dataset.gwTab === target;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.gwPanel !== target;
+      });
+      if (focus) tab.focus();
+    };
+    tabList.forEach((tab, index) => {
+      tab.addEventListener('click', () => selectGwTab(tab));
+      tab.addEventListener('keydown', (event) => {
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0
+          : event.key === 'End' ? tabList.length - 1
+          : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabList.length) % tabList.length;
+        selectGwTab(tabList[next], true);
       });
     });
   });

@@ -72,7 +72,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     <form class="er-search" method="get" action="/recipes/" role="search">
       <label class="er-search-box">
         <Icon name="search" />
-        <input name="q" value={query} placeholder={t.searchPlaceholder} autocomplete="off" />
+        <input name="q" type="search" value={query} placeholder={t.searchPlaceholder} aria-label={t.searchPlaceholder} autocomplete="off" />
       </label>
       {tag && <input type="hidden" name="tag" value={tag} />}
       <select name="sort" aria-label={t.sortAria}>

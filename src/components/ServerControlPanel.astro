@@ -652,7 +652,7 @@ const activityItems = [
                     </div>
                   </div>
 
-                  <div class="discord-log-stream" role="log" aria-label={pv.logsAria} data-docker-logs={hasDockerContainer ? service.id : undefined}>
+                  <div class="discord-log-stream" role="log" aria-live="off" aria-label={pv.logsAria} data-docker-logs={hasDockerContainer ? service.id : undefined}>
                   {hasDockerContainer ? (
                       <div class="log-row"><span class="log-lvl info">[DOCKER]</span> {pv.dockerLoadingLogs}</div>
                     ) : overviewLogs.length ? (

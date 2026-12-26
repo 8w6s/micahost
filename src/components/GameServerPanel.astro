@@ -237,7 +237,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       {tab === 'overview' && <>
         <div class="gp-workspace-grid">
           <section class="game-panel-card gp-terminal-card">
-            <div class="game-console-screen gp-terminal-screen" data-console-output aria-live="polite">
+            <div class="game-console-screen gp-terminal-screen" data-console-output role="log" aria-live="off" aria-label={lang === 'en' ? 'Server console output' : 'Đầu ra console máy chủ'}>
               {preview ? (
                 <>
                   <div class="game-demo-log-line"><span class="gp-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
@@ -497,7 +497,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       {tab === 'console' && <section class="game-panel-card game-tab-card">
         <div class="game-card-heading"><div><span class="game-panel-eyebrow">{preview ? g.conSampleEyebrow : g.conLiveEyebrow}</span><h2>{g.tabConsole}</h2><p>{g.conDesc}</p></div>{!preview && <Badge tone={connected ? 'success' : 'neutral'} dot>{connected ? g.conBadgeConnected : g.conBadgeDisconnected}</Badge>}</div>
         {preview && <Notice tone="info" title={g.conSampleNoticeTitle}>{g.conSampleNoticeDesc}</Notice>}
-        <div class="game-console-screen game-console-full" data-console-output aria-live="polite">
+        <div class="game-console-screen game-console-full" data-console-output role="log" aria-live="off" aria-label={lang === 'en' ? 'Server console output' : 'Đầu ra console máy chủ'}>
           {preview ? (
             <>
               <div class="game-demo-log-tag">{g.demoLogTagFull}</div>
@@ -594,7 +594,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         </div>
         <div class="gp-backup-quota-bar" aria-hidden="true"><span data-backup-quota-fill></span></div>
         <p class="gp-backup-cooldown" data-backup-cooldown hidden></p>
-        <div class="gp-backup-list" data-backup-list aria-live="polite">
+        <div class="gp-backup-list" data-backup-list>
           <p class="gp-backup-empty">{g.bkLoading}</p>
         </div>
         <div class="gp-msnap" data-msnap>
