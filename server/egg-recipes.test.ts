@@ -435,8 +435,7 @@ function hangarPayload(name: string, overrides: Record<string, unknown> = {}) {
 async function seedLegacyHangarRecipe(
   ownerAccountId: number, payloadObj: ReturnType<typeof hangarPayload>,
 ) {
-  const { parseRecipe, encodeShareCode, recipeContentHash } =
-    await import('./egg-recipe');
+  const { parseRecipe, recipeContentHash } = await import('./egg-recipe');
   const payload = parseRecipe(payloadObj, { allowLegacyHangar: true });
   recipes.ensureEggRecipeTables();
   const db = database();
@@ -451,7 +450,9 @@ async function seedLegacyHangarRecipe(
   db.query(`INSERT INTO egg_recipe_versions
     (recipe_id, version, payload, share_code, content_hash, changelog, created_at)
     VALUES (?, 1, ?, ?, ?, 'legacy seed', ?)`)
-    .run(id, JSON.stringify(payload), encodeShareCode(payload),
+    /* Pre-retirement rows carry a share code encoded back then;
+       views must no longer surface it (bughunt10 L3). */
+    .run(id, JSON.stringify(payload), 'MICA1.legacy-seed.00000000',
       recipeContentHash(payload), now);
   return recipes.getRecipe(id, null)!;
 }
@@ -840,9 +841,11 @@ test('new hangar recipes rejected: publish/update/import/fork, clear error', asy
   expect(() => recipes.importRecipe({
     accountId: owner, json: JSON.stringify(hangarPayload('Bản Hangar nhập')),
   })).toThrow('hangar source retired');
-  expect(() => recipes.importRecipe({
-    accountId: owner, shareCode: legacy.share_code,
-  })).toThrow('hangar source retired');
+  /* L3: legacy view surfaces no share code, and export refuses
+     instead of emitting an un-importable artifact. */
+  expect(legacy.share_code).toBe('');
+  expect(() => recipes.exportRecipe(legacy.recipe.id, null))
+    .toThrow('hangar source retired');
 
   /* API mapping: stable code with VI/EN copy, not a generic 500. */
   const { recipeErrorResponse } = await import('../src/pages/api/recipes/_shared');

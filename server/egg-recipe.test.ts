@@ -13,6 +13,7 @@ import {
   importRecipeJson,
   parseRecipe,
   recipeContentHash,
+  validateRecipe,
   verifyArtifactBytes,
   type MicaRecipe,
 } from './egg-recipe';
@@ -30,12 +31,12 @@ function sampleRecipe(): MicaRecipe {
     artifacts: [
       {
         kind: 'plugin', name: 'LuckPerms',
-        source: { type: 'modrinth', projectId: 'luckperms', versionId: '5.4.141' },
+        source: { type: 'modrinth', projectId: 'luckperms', versionId: 'AbC123xY' },
         fileName: 'LuckPerms-Bukkit-5.4.141.jar', sha256: sha('luckperms-jar'),
       },
       {
         kind: 'plugin', name: 'Dynmap',
-        source: { type: 'modrinth', projectId: 'dynmap', versionId: '3.7' },
+        source: { type: 'modrinth', projectId: 'dynmap', versionId: 'XyZ789aB' },
         fileName: 'Dynmap-3.7.jar', sha256: sha('dynmap-jar'),
       },
       {
@@ -199,7 +200,7 @@ test('M5/L6: variables/config/kind subset checks and deep-nesting guard', () => 
   }
 });
 
-test('hangar artifacts: creation rejected, legacy read/export/plan allowed', () => {
+test('hangar artifacts: creation rejected, legacy read/plan allowed, share/export refused (L3)', () => {
   const legacyRaw = {
     schema: 'mica-recipe/1', name: 'SMP Hangar cũ', description: '',
     baseEggId: 'minecraft-paper', tags: ['smp'],
@@ -213,14 +214,44 @@ test('hangar artifacts: creation rejected, legacy read/export/plan allowed', () 
   expect(() => parseRecipe(legacyRaw)).toThrow('hangar source retired');
   const legacy = parseRecipe(legacyRaw, { allowLegacyHangar: true });
   expect(legacy.artifacts[0].source.type).toBe('hangar');
-  /* Already-published legacy recipe stays exportable/hashable/plannable. */
-  expect(exportRecipeJson(legacy)).toContain('"hangar"');
+  /* Already-published legacy recipe stays hashable/plannable and
+     installs in place; validateRecipe knows the legacy context. */
   expect(recipeContentHash(legacy)).toHaveLength(64);
   expect(buildInstallPlan(legacy).some((step) => step.type === 'download-artifact'))
     .toBe(true);
-  /* But importing it back (JSON or share code) is creation: rejected. */
-  expect(() => importRecipeJson(exportRecipeJson(legacy)))
-    .toThrow('hangar source retired');
-  expect(() => decodeShareCode(encodeShareCode(legacy)))
-    .toThrow('hangar source retired');
+  expect(validateRecipe(legacy, { allowLegacyHangar: true })).toEqual([]);
+  expect(validateRecipe(legacy)).not.toEqual([]);
+  /* Bughunt10 L3: export/share must not emit artifacts import
+     would reject — they refuse up front with the same stable error. */
+  expect(() => exportRecipeJson(legacy)).toThrow('hangar source retired');
+  expect(() => encodeShareCode(legacy)).toThrow('hangar source retired');
+});
+
+test('L4: new recipes cannot pin Hangar via URL source; legacy URL pins still read', () => {
+  const base = {
+    schema: 'mica-recipe/1', name: 'SMP URL Hangar', description: '',
+    baseEggId: 'minecraft-paper', tags: [],
+    configOverrides: {}, variables: {},
+  };
+  for (const url of [
+    'https://hangarcdn.papermc.io/plugins/ViaVersion/versions/5.9.0/PAPER/ViaVersion.jar',
+    'https://hangar.papermc.io/api/v1/projects/ViaVersion/versions/5.9.0/PAPER/download',
+  ]) {
+    const raw = { ...base, artifacts: [{
+      kind: 'plugin', name: 'ViaVersion',
+      source: { type: 'url', url },
+      fileName: 'ViaVersion.jar', sha256: sha('viaversion-jar'),
+    }] };
+    expect(() => parseRecipe(raw)).toThrow('hangar source retired');
+    const legacy = parseRecipe(raw, { allowLegacyHangar: true });
+    expect(legacy.artifacts[0].source.type).toBe('url');
+    expect(() => exportRecipeJson(legacy)).toThrow('hangar source retired');
+  }
+  /* Non-Hangar public HTTPS URL pins stay allowed. */
+  const ok = parseRecipe({ ...base, artifacts: [{
+    kind: 'plugin', name: 'ViaVersion',
+    source: { type: 'url', url: 'https://cdn.example.com/ViaVersion.jar' },
+    fileName: 'ViaVersion.jar', sha256: sha('viaversion-jar'),
+  }] });
+  expect(ok.artifacts[0].source.type).toBe('url');
 });

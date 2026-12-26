@@ -1371,7 +1371,7 @@ function markInstalled(serviceId: string, hits: AddonSearchHit[]): AddonSearchHi
      for the same project must mark the Modrinth hit installed —
      otherwise the natural search->install path duplicates the jar.
      Slug match is same-kind only; installing then migrates. */
-  const legacyBySlug = new Map(installed
+  const legacyBySlug = new Map<string, string>(installed
     .filter((row) => row.source === 'hangar')
     .flatMap((row) => [row.project_id, row.project_slug]
       .filter(Boolean)

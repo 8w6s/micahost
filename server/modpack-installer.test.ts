@@ -680,8 +680,8 @@ test('UX M3: upstream DNS failure maps to human copy, no fetcher jargon', async 
   }
 });
 
-test('modrinth rate limit: >=200ms spacing, 429 reset honoured with one retry', async () => {
-  expect(addons.MODRINTH_SPACING_MS).toBeGreaterThanOrEqual(200);
+test('modrinth rate limit: 240ms spacing (margin under 300/min), 429 reset honoured with one retry', async () => {
+  expect(addons.MODRINTH_SPACING_MS).toBe(240);
   expect(addons.upstreamSpacingMs('api.modrinth.com')).toBe(addons.MODRINTH_SPACING_MS);
   const serviceId = insertService('paper-1214');
   const ctx = addons.getInstallerContext(serviceId, T0)!;

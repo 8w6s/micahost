@@ -15,6 +15,12 @@ Paper tải nhiều nhất trên Hangar có bản cài được trên Modrinth).
 từ Hangar trước đây (`service_addons.source='hangar'`, giữ nguyên
 CHECK trong DB) và gỡ (không phụ thuộc nguồn). Cài/cập nhật tự động
 từ Hangar bị từ chối rõ ràng; giao diện gắn nhãn "Hangar · nguồn cũ".
+Tìm kiếm đánh dấu bản ghi legacy cùng slug là **đã cài**
+(`installedViaLegacy`), và cài bản Modrinth của cùng plugin sẽ
+**tự di trú/thay thế** bản ghi + jar Hangar cũ trong cùng luồng
+(bughunt10 M4) — không bao giờ để hai jar trùng plugin; gỡ một bản
+ghi dùng chung đường dẫn với bản ghi khác chỉ xoá bản ghi, không
+xoá jar của bản ghi còn lại.
 Khoảng trống đã biết — **ProtocolLib, Floodgate bản Paper, BetterRTP**
 (chưa có bản Paper trên Modrinth) — đi qua tải jar thủ công trong mục
 Tệp, giao diện nói rõ điều này thay vì để người dùng tưởng panel hỏng.
@@ -86,22 +92,42 @@ kiếm, danh sách đã cài và thẻ modpack hiện icon dự án; ảnh
 (không bao giờ trong danh sách — ảnh gallery nặng); màu dự án
 (`color`) làm viền nhấn + nền ô chữ cái dự phòng. Lúc cài (đơn lẻ +
 modpack), `icon_url`/`color` được ghim vào bản ghi từ metadata dự
-án Modrinth; bản ghi cũ được backfill một lần qua bulk
-`/v2/projects?ids=` khi liệt kê. Bản ghi Hangar cũ giữ ô chữ cái.
+án Modrinth (fetch song song với tải file, chờ tối đa 3 giây trong
+khóa cài — ảnh là trang trí, không chặn hoàn tất cài). Bản ghi cũ
+được backfill qua bulk `/v2/projects?ids=` **ở nền** khi liệt kê
+(không chặn danh sách đã cài); câu trả lời bulk thành công là
+trạng thái cuối cho từng bản ghi (`artwork_checked_at`) nên dự án
+không có icon không bị hỏi lại mãi, và màu được backfill độc lập
+với icon (bughunt10 M6). Bản ghi Hangar cũ giữ ô chữ cái.
 
 Mọi ảnh đi qua `GET /api/addon-image?u=…` (đăng nhập, rate-limit
 600/phút/tài khoản) → `server/modrinth-images.ts`: allowlist đúng
-một host `cdn.modrinth.com` + đường dẫn `/data/…` ảnh, tải qua
-fetcher DNS-pinned như artifact (kiểm cả redirect), trần icon
-512KB / gallery 2MB, kiểm `Content-Type: image/*` **và** magic
-bytes khớp nhau, SVG phục vụ kèm `Content-Security-Policy: sandbox`
-+ `nosniff`. Cache trong DB (`modrinth_image_cache`): URL chứa hash
-nội dung là bất biến → TTL 30 ngày (`immutable`), tên mutable kiểu
-`icon.png` → 1 ngày + revalidate ETag (`If-None-Match`/304),
-stale-if-error 7 ngày, 404/ảnh không hợp lệ negative-cache 1 giờ,
-trần dung lượng LRU 256MB, lỗi bất kỳ → ô dự phòng mica tự vẽ.
-Nhờ vậy CSP `img-src` giữ nguyên `'self'`, IP/referer của khách
-không lộ sang bên thứ ba, và CDN Modrinth sập không làm vỡ panel.
+một host `cdn.modrinth.com` + đường dẫn `/data/…` ảnh (kiểm lại
+đường dẫn ở **mọi** redirect hop), tải qua fetcher DNS-pinned như
+artifact, trần icon 512KB / gallery 2MB, kiểm
+`Content-Type: image/*` **và** magic bytes khớp nhau, **trần kích
+thước canvas** đọc từ header PNG/JPEG/WebP/GIF/SVG (icon ≤2048px/
+4MP, gallery ≤8192px/25MP — chặn decode bomb file nhỏ khai
+100000×100000), SVG chứa script/event handler bị từ chối, SVG còn
+lại phục vụ kèm `Content-Security-Policy: sandbox` + `nosniff`.
+Cache dương trong DB (`modrinth_image_cache`): tên file đúng dạng
+hash 40-hex (neo toàn tên) là bất biến → TTL 30 ngày
+(`immutable`), tên mutable kiểu `icon.png` → 1 ngày + revalidate
+ETag (`If-None-Match`/304), stale-if-error 7 ngày (phục vụ với
+`max-age` ngắn, không gia hạn TTL trình duyệt), trần LRU theo cả
+**byte (256MB gồm overhead/bản ghi) lẫn số bản ghi**, kế toán tăng
+dần trong bộ nhớ (không quét SUM toàn bảng mỗi lần ghi). Kết quả
+âm (404/không hợp lệ, 1 giờ) và lỗi tạm thời (5xx/429/timeout,
+backoff 60 giây, kể cả đường stale-if-error) chỉ nằm trong map bộ
+nhớ có trần số lượng — liệt kê URL tuỳ ý không tạo bản ghi DB
+không giới hạn hay ghi SQLite đồng bộ mỗi request (bughunt10
+M1/M2). Fetch ảnh upstream qua spacing/cooldown dùng chung theo
+host (CDN 50ms) + trần đồng thời toàn hệ thống; CDN trả 429 thì
+toàn host nguội theo `X-Ratelimit-Reset`. Lỗi bất kỳ → ô dự phòng
+mica tự vẽ. IP/referer của khách không lộ sang bên thứ ba, và CDN
+Modrinth sập không làm vỡ panel. (Panel chưa gửi CSP toàn trang;
+chính CSP sandbox của response proxy chứa SVG bên thứ ba — nếu sau
+này thêm CSP panel thì `img-src 'self'` là đủ nhờ proxy này.)
 Ghi nhãn nguồn bằng chữ thường "Modrinth" (không dùng logo —
 thương hiệu của Rinth, Inc.).
 
@@ -116,11 +142,16 @@ thương hiệu của Rinth, Inc.).
   trạng thái được kiểm tra lại sau khi tải xong, trước khi ghi.
 - Rate limit theo tài khoản+dịch vụ+thao tác: search/versions
   60/phút, install 10/10 phút, remove 20/10 phút, update-check
-  6/10 phút. Upstream còn được throttle theo host (Modrinth
-  **≥200ms** khoảng cách bắt đầu — giới hạn 300 request/phút/IP của
-  Modrinth tính theo IP egress chung của cả fleet; legacy Hangar
-  260ms), tôn trọng `429` + `X-Ratelimit-Reset` (cooldown toàn host
-  + thử lại một lần khi chờ ngắn), hàng đợi có trần, deadline
+  6/10 phút. Upstream còn được throttle theo host qua ngân sách
+  dùng chung `server/upstream-throttle.ts` cho cả trình cài đặt,
+  resolve công thức và proxy ảnh (Modrinth API **240ms** khoảng
+  cách bắt đầu = 250/phút, chừa biên dưới giới hạn 300
+  request/phút/IP tính theo IP egress chung của cả fleet; legacy
+  Hangar 260ms; CDN ảnh 50ms), tôn trọng `429` +
+  `X-Ratelimit-Reset` (cooldown toàn host áp cả cho caller đã xếp
+  hàng trước khi 429 tới — kiểm lại sau giấc ngủ slot rồi xếp lại
+  sau cooldown — + thử lại một lần khi chờ ngắn), hàng đợi có trần,
+  deadline
   tổng 15 giây cho metadata; tải artifact tối đa 4 luồng đồng thời
   toàn hệ thống — modpack dùng tối đa một nửa số luồng (lane riêng)
   để cài đơn lẻ luôn còn chỗ, hàng đợi chờ có ngân sách riêng và

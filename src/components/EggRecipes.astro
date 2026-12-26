@@ -161,14 +161,26 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         <div class="er-card-tags">{detail.tags.map((t) => <a href={`/recipes/?tag=${encodeURIComponent(t)}`}>#{t}</a>)}</div>
       )}
       <div class="er-share">
-        <label>{fmt(t.shareLabel, { version: detail.version })}
-          <span class="er-share-row">
-            <input readonly value={detail.share_code} data-er-share-code />
-            <button class="er-secondary" type="button" data-er-copy><Icon name="copy" /> {t.copyCode}</button>
-            <button class="er-secondary" type="button" data-er-copy-link data-link={shareUrl}><Icon name="copy" /> {t.copyLink}</button>
-            <a class="er-secondary" href={`/api/recipes/${detail.recipe.id}/?export=json&version=${detail.version}`}><Icon name="download" /> {t.downloadJson}</a>
-          </span>
-        </label>
+        {detail.share_code ? (
+          <label>{fmt(t.shareLabel, { version: detail.version })}
+            <span class="er-share-row">
+              <input readonly value={detail.share_code} data-er-share-code />
+              <button class="er-secondary" type="button" data-er-copy><Icon name="copy" /> {t.copyCode}</button>
+              <button class="er-secondary" type="button" data-er-copy-link data-link={shareUrl}><Icon name="copy" /> {t.copyLink}</button>
+              <a class="er-secondary" href={`/api/recipes/${detail.recipe.id}/?export=json&version=${detail.version}`}><Icon name="download" /> {t.downloadJson}</a>
+            </span>
+          </label>
+        ) : (
+          /* Legacy Hangar recipe: no importable share code/export
+             exists (bughunt10 L3) — say so instead of handing out
+             a code import would reject. Link sharing still works. */
+          <>
+            <p class="er-note"><Icon name="shield" /> {t.legacyShareNote}</p>
+            <span class="er-share-row">
+              <button class="er-secondary" type="button" data-er-copy-link data-link={shareUrl}><Icon name="copy" /> {t.copyLink}</button>
+            </span>
+          </>
+        )}
         <small>{fmt(t.shareMeta, { hash: detail.content_hash.slice(0, 16), installs: detail.recipe.install_count })}</small>
       </div>
     </section>
@@ -369,7 +381,9 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
               </span>
               <div class="er-mine-actions">
                 <button class="er-secondary" type="button" data-er-edit data-payload={JSON.stringify(view.payload)} data-recipe-id={view.recipe.id} data-visibility={view.recipe.visibility}><Icon name="edit" /> {t.newVersion}</button>
-                <button class="er-secondary" type="button" data-er-copy-code data-code={view.share_code}><Icon name="copy" /> {t.shareCode}</button>
+                {view.share_code && (
+                  <button class="er-secondary" type="button" data-er-copy-code data-code={view.share_code}><Icon name="copy" /> {t.shareCode}</button>
+                )}
                 {view.recipe.visibility !== 'hidden' && (
                   <button class="er-ghost-danger" type="button" data-er-hide data-recipe-id={view.recipe.id}>
                     {view.recipe.visibility === 'public' ? t.hideFromLibrary : t.makePublic}
@@ -423,8 +437,10 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       <input data-field="projectId" name="artifact_project_id" placeholder="luckperms" autocomplete="off" />
     </label>
     <label data-er-registry-field>{t.artifactVersion}
-      <input data-field="versionId" name="artifact_version_id" placeholder="5.4.141" autocomplete="off" />
+      <input data-field="versionId" name="artifact_version_id" placeholder="AbC123xY" autocomplete="off" />
+      <small class="er-muted">{t.artifactVersionHint}</small>
     </label>
+    <p class="er-note er-span" data-er-legacy-warn hidden><Icon name="shield" /> {t.legacyEditWarn}</p>
     <label data-er-url-field hidden>{t.artifactUrl}
       <input data-field="url" name="artifact_url" placeholder="https://…" autocomplete="off" />
     </label>
@@ -704,13 +720,17 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         };
         set('kind', artifact.kind);
         set('name', artifact.name);
-        /* Legacy Hangar artifacts open as Modrinth for editing: the
-           author verifies slug/version/sha256 on Modrinth (or picks
-           URL) before saving — server rejects new Hangar pins. */
-        set('sourceType', artifact.source?.type === 'hangar'
-          ? 'modrinth' : artifact.source?.type);
+        /* Legacy Hangar artifacts open as Modrinth for editing, but
+           never silently re-labelled (bughunt10 L3): warn in the
+           row and clear the Hangar version name — Modrinth needs
+           its opaque version id, and sha256 must be re-checked.
+           The slug stays as a starting point only. */
+        const legacyHangar = artifact.source?.type === 'hangar';
+        set('sourceType', legacyHangar ? 'modrinth' : artifact.source?.type);
         set('projectId', artifact.source?.projectId);
-        set('versionId', artifact.source?.versionId);
+        set('versionId', legacyHangar ? '' : artifact.source?.versionId);
+        const warn = node.querySelector<HTMLElement>('[data-er-legacy-warn]');
+        if (warn) warn.hidden = !legacyHangar;
         set('url', artifact.source?.url);
         set('fileName', artifact.fileName);
         set('sha256', artifact.sha256);

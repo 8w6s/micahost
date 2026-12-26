@@ -450,6 +450,15 @@ const TAG_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const CONFIG_PATH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*\.(properties|yml|yaml|json|toml|txt|cfg|conf|ini)$/;
 
+/** Hangar hosts retired for new recipes, including via URL source
+ *  (bughunt10 L4): a public-HTTPS pin at hangarcdn must not reopen
+ *  the Hangar dependence Modrinth-canonical removed. Already-
+ *  published recipes keep reading/installing via allowLegacyHangar. */
+export function isHangarHost(hostname: string): boolean {
+  return /(^|\.)hangar(cdn)?\.papermc\.io$/i.test(
+    hostname.toLowerCase().replace(/\.$/, ''));
+}
+
 function isPrivateHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
@@ -560,6 +569,9 @@ export function parseRecipe(
         || isPrivateHost(parsed.hostname) || url.length > 2048) {
         throw new Error(`invalid recipe: artifact[${index}].url`);
       }
+      if (!opts.allowLegacyHangar && isHangarHost(parsed.hostname)) {
+        throw new Error('invalid recipe: hangar source retired');
+      }
       cleanSource.url = url;
     } else {
       throw new Error(`invalid recipe: artifact[${index}].source.type`);
@@ -642,13 +654,27 @@ export function parseRecipe(
 }
 
 /** Validate một MicaRecipe đã parse (dùng lại parseRecipe làm nguồn sự thật). */
-export function validateRecipe(recipe: MicaRecipe): string[] {
+export function validateRecipe(
+  recipe: MicaRecipe, opts: ParseRecipeOptions = {},
+): string[] {
   try {
-    parseRecipe(recipe);
+    parseRecipe(recipe, opts);
     return [];
   } catch (error) {
     return [error instanceof Error ? error.message : 'invalid recipe'];
   }
+}
+
+/** True when a published recipe still pins legacy Hangar artifacts
+ *  (typed source, or a pre-gate URL pin at a Hangar host). */
+export function hasLegacyHangarArtifacts(recipe: MicaRecipe): boolean {
+  return recipe.artifacts.some((artifact) =>
+    artifact.source.type === 'hangar'
+    || (artifact.source.type === 'url' && artifact.source.url
+      && (() => {
+        try { return isHangarHost(new URL(artifact.source.url).hostname); }
+        catch { return false; }
+      })()));
 }
 
 /** JSON chuẩn hoá (khóa sắp xếp) để hash/checksum ổn định giữa các lần export. */
@@ -674,7 +700,14 @@ export function recipeContentHash(recipe: MicaRecipe): string {
 
 /** Export file JSON chia sẻ (*.mica-recipe.json). */
 export function exportRecipeJson(recipe: MicaRecipe): string {
-  return `${JSON.stringify(parseRecipe(recipe, { allowLegacyHangar: true }), null, 2)}\n`;
+  const clean = parseRecipe(recipe, { allowLegacyHangar: true });
+  /* Bughunt10 L3: never emit an export/share artifact that import
+     would reject — legacy Hangar recipes install in place, but
+     sharing them requires migrating artifacts to Modrinth/URL. */
+  if (hasLegacyHangarArtifacts(clean)) {
+    throw new Error('invalid recipe: hangar source retired');
+  }
+  return `${JSON.stringify(clean, null, 2)}\n`;
 }
 
 export function importRecipeJson(text: string): MicaRecipe {
@@ -689,6 +722,10 @@ export function importRecipeJson(text: string): MicaRecipe {
  * Checksum bắt lỗi copy thiếu ký tự trước khi parse; validator bắt phần còn lại.
  */
 export function encodeShareCode(recipe: MicaRecipe): string {
+  if (hasLegacyHangarArtifacts(
+    parseRecipe(recipe, { allowLegacyHangar: true }))) {
+    throw new Error('invalid recipe: hangar source retired');
+  }
   const json = canonicalRecipeJson(recipe);
   const payload = deflateRawSync(Buffer.from(json, 'utf8'), { level: 9 }).toString('base64url');
   const checksum = createHash('sha256').update(json).digest('hex').slice(0, 8);

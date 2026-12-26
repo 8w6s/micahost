@@ -17,6 +17,7 @@ import {
   decodeShareCode,
   encodeShareCode,
   exportRecipeJson,
+  hasLegacyHangarArtifacts,
   normalizeTag,
   parseRecipe,
   recipeContentHash,
@@ -218,12 +219,16 @@ function toView(
   const versions = db.query<{ version: number; changelog: string; created_at: number; content_hash: string }, [string]>(
     'SELECT version, changelog, created_at, content_hash FROM egg_recipe_versions WHERE recipe_id = ? ORDER BY version DESC',
   ).all(row.id);
+  const payload = parseRecipe(
+    JSON.parse(versionRow.payload), { allowLegacyHangar: true });
   return {
     recipe: row,
     tags: parseTags(row.tags),
     version,
-    payload: parseRecipe(JSON.parse(versionRow.payload), { allowLegacyHangar: true }),
-    share_code: versionRow.share_code,
+    payload,
+    /* Legacy Hangar recipes have no importable share code (L3):
+       surface none instead of a code import would reject. */
+    share_code: hasLegacyHangarArtifacts(payload) ? '' : versionRow.share_code,
     content_hash: versionRow.content_hash,
     versions,
     is_owner: viewerAccountId !== null && viewerAccountId === row.owner_account_id,
@@ -522,6 +527,9 @@ export function exportRecipe(
 ): { shareCode: string; json: string; fileName: string } {
   const view = getRecipe(recipeId, viewer, version);
   if (!view) throw new Error('recipe not found');
+  if (hasLegacyHangarArtifacts(view.payload)) {
+    throw new Error('invalid recipe: hangar source retired');
+  }
   const slug = view.payload.name.toLowerCase().normalize('NFD')
     .replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'recipe';
@@ -1184,20 +1192,37 @@ async function downloadArtifactDefault(
     return fetchHttp(artifact.source.url!, ARTIFACT_MAX_BYTES, undefined, deadlineAt);
   }
   if (artifact.source.type === 'modrinth') {
-    const meta = await fetchWithRateLimitBackoff(
-      fetchHttp,
-      `https://api.modrinth.com/v2/version/${encodeURIComponent(artifact.source.versionId!)}`,
-      1024 * 1024,
-      MODRINTH_API_HOSTS,
-      deadlineAt,
-      sleepMs,
-      { spacingMs: recipeInstallDeps.upstreamSpacingMs },
-    );
-    let parsed: { files?: Array<{ url?: string; primary?: boolean; filename?: string }> };
+    let meta: Uint8Array;
+    try {
+      meta = await fetchWithRateLimitBackoff(
+        fetchHttp,
+        `https://api.modrinth.com/v2/version/${encodeURIComponent(artifact.source.versionId!)}`,
+        1024 * 1024,
+        MODRINTH_API_HOSTS,
+        deadlineAt,
+        sleepMs,
+        { spacingMs: recipeInstallDeps.upstreamSpacingMs },
+      );
+    } catch (error) {
+      const why = error instanceof Error ? error.message : 'lỗi không xác định';
+      throw new RecipeArtifactError(
+        `Không tra được artifact ${artifact.name} trên Modrinth `
+        + `(versionId "${artifact.source.versionId}" phải là mã phiên bản Modrinth `
+        + `dạng AbC123xY, không phải tên phiên bản): ${why} Chưa trừ tiền.`);
+    }
+    let parsed: {
+      id?: string;
+      files?: Array<{ url?: string; primary?: boolean; filename?: string }>;
+    };
     try {
       parsed = JSON.parse(new TextDecoder().decode(meta)) as typeof parsed;
     } catch {
       throw new RecipeArtifactError(`Artifact ${artifact.name} từ Modrinth: phản hồi không phải JSON; chưa trừ tiền.`);
+    }
+    if (parsed.id !== artifact.source.versionId) {
+      throw new RecipeArtifactError(
+        `Artifact ${artifact.name} từ Modrinth: mã phiên bản không khớp bản ghim `
+        + '(versionId phải là mã phiên bản Modrinth, không phải tên phiên bản như 5.4.141); chưa trừ tiền.');
     }
     const file = parsed.files?.find((f) => f.primary) ?? parsed.files?.[0];
     if (!file?.url) {

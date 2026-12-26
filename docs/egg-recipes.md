@@ -18,7 +18,10 @@ bằng mã/link để bạn bè dựng server giống hệt trong một chạm.
   "artifacts": [{
     "kind": "plugin",                     // plugin|mod|datapack|resourcepack
     "name": "LuckPerms",
-    "source": { "type": "modrinth", "projectId": "luckperms", "versionId": "5.4.141" },
+    "source": { "type": "modrinth", "projectId": "luckperms", "versionId": "AbC123xY" },
+    // versionId = MÃ phiên bản Modrinth (opaque id trên trang phiên
+    // bản, dạng AbC123xY) — KHÔNG phải tên phiên bản như "5.4.141";
+    // resolver gọi GET /v2/version/<id> và lỗi sẽ nhắc rõ điều này.
     // hoặc { "type": "url", "url": "https://…" }  (chỉ HTTPS công khai)
     // "hangar" đã ngừng cho công thức mới/sửa/nhập/fork (2026-12-26);
     // chỉ công thức đã đăng trước đó còn đọc/cài được (legacy).
@@ -57,8 +60,13 @@ Chia sẻ hai cách, cùng một validator khi nhập:
   trọng `429` + `X-Ratelimit-Reset`. Plugin chưa có trên Modrinth
   (vd ProtocolLib, Floodgate bản Paper, BetterRTP) dùng nguồn URL
   HTTPS công khai. Host Hangar
-  (`hangar.papermc.io`/`hangarcdn.papermc.io`) chỉ còn trong đường
-  legacy cài công thức đã đăng.
+  (`hangar.papermc.io`/`hangarcdn.papermc.io`) bị chặn cả ở nguồn
+  URL cho công thức mới/sửa/nhập (bughunt10 L4) — không mở lại
+  phụ thuộc Hangar qua cửa URL; chỉ còn trong đường legacy cài
+  công thức đã đăng. Resolve artifact Modrinth/Hangar đi qua
+  ngân sách spacing/cooldown dùng chung với trình cài đặt
+  (`server/upstream-throttle.ts`: Modrinth 240ms, Hangar 260ms,
+  cooldown 429 áp cho cả hàng đợi đang chờ).
 - **Trước khi trừ ví**: mọi artifact được resolve + tải + đối chiếu sha256
   ghim; bất kỳ lỗi nào (không tìm thấy phiên bản, lệch hash, host lạ) đều
   huỷ trước khi trừ tiền. Lỗi cấp phát/cài đặt sau khi trừ → hoàn ví tự động.
@@ -89,10 +97,15 @@ Từ 2026-12-26, `parseRecipe` **từ chối** artifact `source.type:
 "hangar"` ở mọi đường tạo mới (đăng, sửa ra phiên bản mới, nhập
 JSON/mã chia sẻ, fork) với lỗi ổn định `recipe hangar retired`
 (song ngữ VI/EN); tác giả chuyển thành phần đó sang Modrinth hoặc
-URL HTTPS. Công thức Hangar **đã đăng trước đó** vẫn xem/xuất/cài
-được qua đường legacy có cổng (`allowLegacyHangar` chỉ dùng khi đọc
-payload đã lưu), vẫn đối chiếu sha256 ghim trước khi trừ ví. Xoá
-resolver này khi không còn công thức đã đăng nào dùng Hangar.
+URL HTTPS. Công thức Hangar **đã đăng trước đó** vẫn xem/cài trực
+tiếp được qua đường legacy có cổng (`allowLegacyHangar` chỉ dùng
+khi đọc payload đã lưu), vẫn đối chiếu sha256 ghim trước khi trừ
+ví. Nhưng **chia sẻ/xuất JSON bị từ chối rõ ràng** cho công thức
+legacy (bughunt10 L3): không phát mã/file mà đường nhập sẽ từ
+chối; giao diện hiện ghi chú thay cho mã chia sẻ, và sửa công
+thức legacy hiện cảnh báo + xoá tên phiên bản Hangar thay vì âm
+thầm đổi nhãn thành Modrinth. Xoá resolver này khi không còn công
+thức đã đăng nào dùng Hangar.
 
 Sự thật API kiểm chứng 2026-12-26 từ OpenAPI công khai của Hangar
 (<https://hangar.papermc.io/v3/api-docs>, trang đọc
