@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "7 Days to Die dedicated server. RAM theo kích thước map RWG và tuổi world; 8 slot là mức hỗ trợ chính thức. Config riêng (không sửa serverconfig.xml gốc vì update ghi đè).",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./startserver.sh -configfile=myserver.xml",
   "stopCommand": "^C",

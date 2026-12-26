@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "CS2 dedicated server, tick cố định 64 + subtick (không có 128 tick). Cần GSLT token app 730 để hiện public/VAC. File server rất lớn (~65–71GB), CPU x86-64-v2, đơn nhân nhanh quan trọng nhất.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./game/cs2.sh -dedicated -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} +map {{MAP}} +sv_setsteamaccount {{GSLT_TOKEN}} +rcon_password {{RCON_PASSWORD}}",
   "stopCommand": "^C",

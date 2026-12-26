@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "Rust dedicated server. Force wipe + update bắt buộc thứ Năm đầu tháng; RAM ăn theo kích thước map và đồ xây trong wipe. RCON phải mật khẩu mạnh, không mở public tuỳ tiện.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./RustDedicated -batchmode -nographics +server.ip 0.0.0.0 +server.port {{SERVER_PORT}} +server.queryport {{QUERY_PORT}} +rcon.ip 0.0.0.0 +rcon.port {{RCON_PORT}} +rcon.web 1 +rcon.password {{RCON_PASSWORD}} +server.hostname \"{{SERVER_NAME}}\" +server.maxplayers {{MAX_PLAYERS}} +server.worldsize {{WORLD_SIZE}} +server.seed {{WORLD_SEED}} +server.saveinterval 300",
   "stopCommand": "^C",

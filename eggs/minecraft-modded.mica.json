@@ -5,8 +5,8 @@
   "author": "Micahost",
   "description": "Minecraft Java chạy mod/modpack: Fabric nhẹ, Forge cho pack cũ, NeoForge cho pack mới. Người chơi phải cài đúng loader + mod như server.",
   "dockerImages": {
-    "Java 25": "ghcr.io/pterodactyl/yolks:java_25",
-    "Java 21": "ghcr.io/pterodactyl/yolks:java_21"
+    "Java 25": "ghcr.io/pterodactyl/yolks:java_25@sha256:39e53dda41499311e04c16c7813d846f3162f82966ac3248b4cd413a924cccc2",
+    "Java 21": "ghcr.io/pterodactyl/yolks:java_21@sha256:9b06574d0d307b4fa40ac4b713445c187c67ab70359054478241b01b312bfea6"
   },
   "startup": "java -Xms128M -XX:MaxRAMPercentage=90.0 @user_jvm_args.txt @libraries/net/minecraftforge/forge/unix_args.txt nogui || java -Xms128M -XX:MaxRAMPercentage=90.0 -jar {{SERVER_JARFILE}} nogui",
   "stopCommand": "stop",

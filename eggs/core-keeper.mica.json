@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "Core Keeper dedicated server nhẹ, tối đa 8 người. Mặc định join bằng Game ID qua Steam relay (không cần mở cổng); direct IP cần UDP 27015–27016. Linux cần xvfb + libxi6.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "xvfb-run -a ./CoreKeeperServer -batchmode -nographics",
   "stopCommand": "^C",

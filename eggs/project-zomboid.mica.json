@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "Project Zomboid Build 42 (branch legacy41 cho Build 41). Server Java kèm runtime riêng; heap -Xmx phải chừa 2–4GB ngoài heap cho off-heap/OS. Wiki gợi ý ~3GB + 500MB/người chơi.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./start-server.sh -servername {{SERVER_NAME}} -adminpassword {{ADMIN_PASSWORD}}",
   "stopCommand": "^C",

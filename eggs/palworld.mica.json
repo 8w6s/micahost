@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "Palworld dedicated server. Pocketpair khuyến nghị 16GB RAM (8GB chạy được nhưng dễ crash OOM), SSD bắt buộc thực tế. REST API/RCON chỉ cho admin, không mở public.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./PalServer.sh -port={{SERVER_PORT}} -players={{MAX_PLAYERS}} -useperfthreads -NoAsyncLoadingThread -UseMultithreadForDS",
   "stopCommand": "^C",

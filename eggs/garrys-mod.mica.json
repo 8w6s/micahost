@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "GMod SRCDS: DarkRP/TTT/Prop Hunt/Sandbox. Bản 32-bit trần ~4GB RAM — addon nặng phải dùng branch x86-64. Cần GSLT (app 4000) để hiện server list. Tickrate 33 đủ cho DarkRP, 66 cho TTT.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./srcds_run -game garrysmod -console -port {{SERVER_PORT}} -tickrate {{TICKRATE}} +gamemode {{GAMEMODE}} +map {{MAP}} +maxplayers {{MAX_PLAYERS}} +host_workshop_collection {{WORKSHOP_COLLECTION}} +sv_setsteamaccount {{GSLT_TOKEN}}",
   "stopCommand": "^C",

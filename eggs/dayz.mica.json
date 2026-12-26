@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "DayZ dedicated server Linux native. Không tải anonymous được: SteamCMD phải login tài khoản sở hữu DayZ. Bohemia tối thiểu 6GB RAM; restart định kỳ + backup persistence là bắt buộc vận hành.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./DayZServer -config=serverDZ.cfg -port={{SERVER_PORT}} -BEpath=battleye -profiles=profiles -dologs -adminlog -netlog -freezecheck",
   "stopCommand": "^C",

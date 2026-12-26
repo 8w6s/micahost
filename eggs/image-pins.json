@@ -9,7 +9,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:58:34.469Z",
-      "lastCheckedAt": "2026-12-25T21:58:34.469Z"
+      "lastCheckedAt": "2026-12-26T09:38:17.221Z"
     },
     "debian:bookworm-slim": {
       "image": "debian:bookworm-slim",
@@ -19,7 +19,37 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:56:05.749Z",
-      "lastCheckedAt": "2026-12-25T22:09:36.401Z"
+      "lastCheckedAt": "2026-12-26T09:38:10.497Z"
+    },
+    "ghcr.io/parkervcp/yolks:debian": {
+      "image": "ghcr.io/parkervcp/yolks:debian",
+      "digest": "sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726",
+      "pinnedRef": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726",
+      "registry": "ghcr.io",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "manifestList": true,
+      "resolvedAt": "2026-12-26T09:38:01.164Z",
+      "lastCheckedAt": "2026-12-26T09:38:01.164Z"
+    },
+    "ghcr.io/pterodactyl/yolks:java_21": {
+      "image": "ghcr.io/pterodactyl/yolks:java_21",
+      "digest": "sha256:9b06574d0d307b4fa40ac4b713445c187c67ab70359054478241b01b312bfea6",
+      "pinnedRef": "ghcr.io/pterodactyl/yolks:java_21@sha256:9b06574d0d307b4fa40ac4b713445c187c67ab70359054478241b01b312bfea6",
+      "registry": "ghcr.io",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "manifestList": true,
+      "resolvedAt": "2026-12-26T09:38:16.507Z",
+      "lastCheckedAt": "2026-12-26T09:38:16.507Z"
+    },
+    "ghcr.io/pterodactyl/yolks:java_25": {
+      "image": "ghcr.io/pterodactyl/yolks:java_25",
+      "digest": "sha256:39e53dda41499311e04c16c7813d846f3162f82966ac3248b4cd413a924cccc2",
+      "pinnedRef": "ghcr.io/pterodactyl/yolks:java_25@sha256:39e53dda41499311e04c16c7813d846f3162f82966ac3248b4cd413a924cccc2",
+      "registry": "ghcr.io",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "manifestList": true,
+      "resolvedAt": "2026-12-26T09:38:16.050Z",
+      "lastCheckedAt": "2026-12-26T09:38:16.050Z"
     },
     "jammsen/sons-of-the-forest-dedicated-server:latest": {
       "image": "jammsen/sons-of-the-forest-dedicated-server:latest",
@@ -29,7 +59,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T22:09:20.037Z",
-      "lastCheckedAt": "2026-12-25T22:09:20.037Z"
+      "lastCheckedAt": "2026-12-26T09:38:18.101Z"
     },
     "node:20-slim": {
       "image": "node:20-slim",
@@ -39,7 +69,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:56:55.494Z",
-      "lastCheckedAt": "2026-12-25T21:56:55.494Z"
+      "lastCheckedAt": "2026-12-26T09:38:12.695Z"
     },
     "node:22-slim": {
       "image": "node:22-slim",
@@ -49,7 +79,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:56:39.330Z",
-      "lastCheckedAt": "2026-12-25T21:56:39.330Z"
+      "lastCheckedAt": "2026-12-26T09:38:12.201Z"
     },
     "oven/bun:1": {
       "image": "oven/bun:1",
@@ -59,7 +89,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:56:22.721Z",
-      "lastCheckedAt": "2026-12-25T21:56:22.721Z"
+      "lastCheckedAt": "2026-12-26T09:38:11.279Z"
     },
     "python:3.11-slim": {
       "image": "python:3.11-slim",
@@ -69,7 +99,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:57:29.147Z",
-      "lastCheckedAt": "2026-12-25T21:57:29.147Z"
+      "lastCheckedAt": "2026-12-26T09:38:14.097Z"
     },
     "python:3.12-slim": {
       "image": "python:3.12-slim",
@@ -79,7 +109,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:57:12.388Z",
-      "lastCheckedAt": "2026-12-25T21:57:12.388Z"
+      "lastCheckedAt": "2026-12-26T09:38:13.574Z"
     },
     "trueosiris/vrising:latest": {
       "image": "trueosiris/vrising:latest",
@@ -89,7 +119,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:58:51.631Z",
-      "lastCheckedAt": "2026-12-25T21:58:51.631Z"
+      "lastCheckedAt": "2026-12-26T09:38:19.040Z"
     },
     "ubuntu:24.04": {
       "image": "ubuntu:24.04",
@@ -99,7 +129,7 @@
       "mediaType": "application/vnd.oci.image.index.v1+json",
       "manifestList": true,
       "resolvedAt": "2026-12-25T21:57:45.923Z",
-      "lastCheckedAt": "2026-12-25T21:57:45.923Z"
+      "lastCheckedAt": "2026-12-26T09:38:14.999Z"
     }
   }
 }

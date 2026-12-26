@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "Valheim dedicated server cho tối đa ~10 người. Mật khẩu tối thiểu 5 ký tự và không được chứa trong tên server. World gồm cặp file .db/.fwl (hoặc thư mục world từ 1.0), backup cả cặp.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "LD_LIBRARY_PATH=./linux64:$LD_LIBRARY_PATH SteamAppId=892970 ./valheim_server.x86_64 -nographics -batchmode -name \"{{SERVER_NAME}}\" -port {{SERVER_PORT}} -world \"{{WORLD_NAME}}\" -password \"{{SERVER_PASSWORD}}\" -savedir ./saves -public 1",
   "stopCommand": "^C",

@@ -5,8 +5,8 @@
   "author": "Micahost",
   "description": "PaperMC (plugin) tối ưu TPS; chọn Folia cho server rất đông nhiều core (chỉ plugin folia-supported) hoặc Purpur để chỉnh gameplay sâu. Thêm Geyser+Floodgate để Bedrock/điện thoại vào cùng world qua UDP 19132.",
   "dockerImages": {
-    "Java 25": "ghcr.io/pterodactyl/yolks:java_25",
-    "Java 21": "ghcr.io/pterodactyl/yolks:java_21"
+    "Java 25": "ghcr.io/pterodactyl/yolks:java_25@sha256:39e53dda41499311e04c16c7813d846f3162f82966ac3248b4cd413a924cccc2",
+    "Java 21": "ghcr.io/pterodactyl/yolks:java_21@sha256:9b06574d0d307b4fa40ac4b713445c187c67ab70359054478241b01b312bfea6"
   },
   "startup": "java -Xms128M -XX:MaxRAMPercentage=95.0 -jar {{SERVER_JARFILE}} nogui",
   "stopCommand": "stop",

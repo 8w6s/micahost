@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "Terraria vanilla (Steam app 105600) hoặc tModLoader chơi mod Calamity/Thorium (app 1281930, cần .NET 8, x86-64). Mod của server và client phải khớp tuyệt đối.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./TerrariaServer.bin.x86_64 -config serverconfig.txt || ./start-tModLoaderServer.sh -config serverconfig.txt",
   "stopCommand": "exit",

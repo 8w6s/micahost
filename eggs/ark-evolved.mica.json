@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "ARK Survival Evolved (ASE) bản Linux native. RAM theo map: The Island trống ~3.5–4.5GiB, Genesis 2 tới 10–12.5GiB, cộng 50–150MiB/người. Ascended (ASA) Windows-only nên chưa bán trên Docker Linux.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./ShooterGame/Binaries/Linux/ShooterGameServer {{MAP}}?listen?SessionName={{SERVER_NAME}}?Port={{SERVER_PORT}}?QueryPort={{QUERY_PORT}}?MaxPlayers={{MAX_PLAYERS}}?ServerAdminPassword={{ADMIN_PASSWORD}} -server -log",
   "stopCommand": "^C",

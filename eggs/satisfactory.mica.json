@@ -5,7 +5,7 @@
   "author": "Micahost",
   "description": "Satisfactory dedicated server: nhà máy chạy cả khi không ai online. Wiki: 8GB tối thiểu, 16GB cho save lớn/>4 người. Cổng 7777 không remap được; thiếu 8888 là kẹt loading.",
   "dockerImages": {
-    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian"
+    "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
   "startup": "./FactoryServer.sh -Port={{SERVER_PORT}} -ReliablePort={{RELIABLE_PORT}}",
   "stopCommand": "^C",
