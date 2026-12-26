@@ -1800,6 +1800,30 @@
   .gp-sleep-spacer { display: none; }
 }
 
+/* Free game subdomain card */
+.gp-sub-card [hidden] { display: none !important; }
+.gp-sub-address-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.gp-sub-address { display: grid; gap: 3px; flex: 1 1 260px; min-width: 0; padding: 12px 14px; border: 1px solid #1f1f1f; border-radius: 10px; background: #0a0a0a; }
+.gp-sub-address span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #7e8798; }
+.gp-sub-address strong { font-size: 17px; font-weight: 700; color: #f4f5f7; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+.gp-sub-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.55; color: #8c96a6; }
+.gp-sub-form { display: flex; flex-wrap: wrap; align-items: stretch; gap: 9px; margin-top: 12px; }
+.gp-sub-input-group { display: flex; align-items: center; flex: 1 1 280px; min-width: 0; height: 38px; border: 1px solid #262626; border-radius: 9px; background: #0a0a0a; overflow: hidden; transition: border-color .15s ease; }
+.gp-sub-input-group:focus-within { border-color: #3d4454; }
+.gp-sub-input-group input { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 4px 0 12px; border: 0; background: transparent; color: #eef2f8; font: inherit; font-size: 14px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; outline: none; }
+.gp-sub-input-group input::placeholder { color: #5b6472; }
+.gp-sub-input-group input:disabled { opacity: .55; cursor: not-allowed; }
+.gp-sub-suffix { flex: none; padding-right: 12px; font-size: 13px; color: #7e8798; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
+.gp-sub-form .game-power-button { min-height: 38px; }
+.gp-sub-hint { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: #8c96a6; min-height: 1.2em; }
+.gp-sub-hint[data-tone="ok"] { color: #86efac; }
+.gp-sub-hint[data-tone="bad"] { color: #fca5a5; }
+@media (max-width: 760px) {
+  .gp-sub-address strong { font-size: 15px; }
+  .gp-sub-form .game-power-button { flex: 1 1 120px; }
+  .gp-sub-address-row .game-power-button { flex: 1 1 100%; }
+}
+
 /* Multi-file editor tabs */
 .mp-editor-tabbar {
   display: flex;

@@ -3,7 +3,7 @@ import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { isFullAdmin, sessionAccount } from './accounts';
 import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
-import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startWakeNodeSync, startWakeProxyFromEnv } from './shop';
+import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startSubdomainScheduler, startWakeNodeSync, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
@@ -365,6 +365,8 @@ startCardTopupScheduler();
    fallback qua MICAHOST_WAKE_PROXY_PORT). Chỉ một mode chạy. */
 startWakeNodeSync();
 startWakeProxyFromEnv();
+/* Free game subdomain DNS reconcile (no-op unless MICAHOST_GAME_DOMAIN). */
+startSubdomainScheduler();
 
 let shuttingDown = false;
 const shutdown = (signal: string) => {

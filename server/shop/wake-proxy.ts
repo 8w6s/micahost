@@ -3,6 +3,7 @@ import { database } from '../accounts';
 import { inspectContainerCore } from '../mica-agent';
 import { getInfraNode } from '../shop';
 import { getSleepStatus, requestWakeOnJoin, sleepingMotd } from './sleep';
+import { ensureSubdomainSchema } from './subdomain';
 
 /**
  * Wake-on-join TCP proxy (lazymc pattern, auto-sleep round 2).
@@ -22,7 +23,8 @@ import { getSleepStatus, requestWakeOnJoin, sleepingMotd } from './sleep';
  *     never bypasses billing guards.
  *
  * Routing is by the handshake server-address (hostname), resolved through
- * an injectable resolver. The default resolver maps services.hostname to
+ * an injectable resolver. The default resolver maps services.hostname and
+ * claimed free-subdomain fqdns (game_subdomains) to
  * the Docker container's published host port. The proxy is opt-in via
  * MICAHOST_WAKE_PROXY_PORT (see startWakeProxyFromEnv) because in
  * production it belongs on the node next to Mica Agent, one public port
@@ -449,17 +451,21 @@ export async function resolveWakeTargetByHostname(address: string): Promise<Wake
   if (!hostname) return null;
   const db = database();
   ensureHostnameIndex(db);
+  ensureSubdomainSchema(db);
   const rows = db.query<{
     id: string; product_name: string; docker_container_id: string | null;
     infra_node_id: string | null; ip_address: string | null; nat_public_host: string | null;
     published_host_port: number | null;
-  }, [string]>(`
-    SELECT id, product_name, docker_container_id, infra_node_id, ip_address,
-      nat_public_host, published_host_port
-    FROM services
-    WHERE lower(hostname) = ? AND docker_container_id IS NOT NULL
-      AND status <> 'terminated'
-    LIMIT 2`).all(hostname);
+  }, [string, string]>(`
+    SELECT s.id, s.product_name, s.docker_container_id, s.infra_node_id,
+      s.ip_address, s.nat_public_host, s.published_host_port
+    FROM services s
+    LEFT JOIN game_subdomains g
+      ON g.service_id = s.id AND g.status = 'active'
+    WHERE (lower(s.hostname) = ? OR lower(g.fqdn) = ?)
+      AND s.docker_container_id IS NOT NULL
+      AND s.status <> 'terminated'
+    LIMIT 2`).all(hostname, hostname);
   // M13: duplicate hostname across tenants fails closed, never LIMIT 1 guess.
   if (rows.length !== 1) return null;
   const row = rows[0];
@@ -527,8 +533,15 @@ export function startWakeProxyFromEnv(): boolean {
     resolve: (address) => resolveWakeTargetByHostname(address),
     getState: (serviceId) => {
       const status = getSleepStatus(serviceId);
-      if (!status || !status.enabled) return 'unavailable';
-      return status.state === 'awake' || status.state === 'idle_warning' ? 'awake' : 'sleeping';
+      if (status?.enabled) {
+        return status.state === 'awake' || status.state === 'idle_warning' ? 'awake' : 'sleeping';
+      }
+      /* Claimed-subdomain SRV points at this proxy even when auto-sleep
+         is off: active services splice straight through. */
+      const svc = database().query<{ status: string }, [string]>(
+        'SELECT status FROM services WHERE id = ?',
+      ).get(serviceId);
+      return svc?.status === 'active' ? 'awake' : 'unavailable';
     },
     wake: async (serviceId) => {
       const result = await requestWakeOnJoin(serviceId, 'proxy');

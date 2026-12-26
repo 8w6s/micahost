@@ -989,6 +989,7 @@ export function calculateTermCharge(monthlyPrice: number, months: number) {
 
 import { recordAdminAudit } from "./shop/coupons-audit";
 import { reverifyStaleServiceDomains } from './shop/domains';
+import { releaseSubdomainForTerminatedService } from './shop/subdomain';
 import {
   enqueueWaitlistForQuotaBlock,
   fulfillWaitlistForOrder,
@@ -2919,6 +2920,13 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
   // Slot tháng vừa trống: báo waitlist (email/mock theo cấu hình quota).
   if (changed && status === 'terminated') {
     void notifyWaitlistIfSlotFree().catch(() => {});
+    /* Free game subdomain: release + grace hold; DNS records are deleted
+       by the subdomain reconcile loop. Never block termination on it. */
+    try {
+      releaseSubdomainForTerminatedService(serviceId);
+    } catch (error) {
+      log.warn('subdomain.release_on_terminate_failed', { serviceId, err: error });
+    }
   }
   return changed;
 }
@@ -6619,6 +6627,8 @@ export * from './shop/abuse';
 
 
 export * from './shop/domains';
+export * from './shop/subdomain';
+export * from './shop/dns-provider';
 
 
 const INFRA_NETWORK_CONFIG_KEY = 'infra_network_config';

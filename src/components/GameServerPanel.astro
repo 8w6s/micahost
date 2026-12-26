@@ -10,7 +10,8 @@ import ConfirmDialog from './ui/ConfirmDialog.astro';
 import FileUploadProgress from './ui/FileUploadProgress.astro';
 import GameFilePreviewRows from './ui/GameFilePreviewRows.astro';
 import TableSkeletonRows from './ui/TableSkeletonRows.astro';
-import { getInfraNetworkConfig } from '../../server/shop';
+import { getGameSubdomain, getInfraNetworkConfig, type GameSubdomainView } from '../../server/shop';
+import GameSubdomainCard from './GameSubdomainCard.astro';
 import type { ShopService } from '../../server/shop';
 import type { CodeEgressUsage } from '../../server/code-abuse';
 import { getMessages, resolveLang } from '../lib/i18n';
@@ -98,9 +99,19 @@ const liveAppUrl = (
   && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(candidateHost)
   && !/\.(internal|local)$/i.test(candidateHost)
 ) ? `https://${candidateHost}` : '';
-const previewAddress = 'play.micahost.demo:25565';
-const effectiveAddress = preview ? previewAddress : (gameAddress || g.infoUnassigned);
-const hasRevealableAddress = preview || Boolean(gameAddress);
+const previewAddress = 'survival-smp.play.micahost.demo';
+/* Free subdomain: once DNS is synced the clean address is THE address
+   players should copy; before that keep showing the raw allocation. */
+let subdomainView: GameSubdomainView | null = null;
+if (!preview && service && service.panel_type === 'game') {
+  try { subdomainView = getGameSubdomain(service.id); } catch { subdomainView = null; }
+}
+const effectiveAddress = preview
+  ? previewAddress
+  : (subdomainView?.syncStatus === 'synced' && subdomainView.address
+    ? subdomainView.address
+    : (gameAddress || g.infoUnassigned));
+const hasRevealableAddress = preview || Boolean(gameAddress) || Boolean(subdomainView?.syncStatus === 'synced' && subdomainView.address);
 const expiresTimestamp = preview ? (Date.now() + 31 * 86_400_000) : (service?.expires_at ?? 0);
 const daysLeft = expiresTimestamp > 0 ? Math.max(0, Math.ceil((expiresTimestamp - Date.now()) / 86_400_000)) : 0;
 const formattedExpiresDate = expiresTimestamp > 0
@@ -445,6 +456,8 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <button type="button" class="game-power-button" data-sleep-link-revoke>{lang === 'en' ? 'Revoke' : 'Thu hồi'}</button>
           </div>
         </section>
+
+        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} />
       </>}
 
       {tab === 'console' && <section class="game-panel-card game-tab-card">
@@ -700,6 +713,8 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <button type="button" class="game-power-button" data-sleep-link-revoke>{lang === 'en' ? 'Revoke' : 'Thu hồi'}</button>
           </div>
         </section>
+
+        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} />
 
         <section class="game-panel-card gp-danger-row">
           <div>
@@ -3248,6 +3263,164 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         }
       }, 1000);
       window.addEventListener('pagehide', () => { window.clearInterval(sleepPoll); window.clearInterval(sleepCountdown); }, { once: true });
+    }
+
+    /* Free game subdomain card (overview + settings share state) */
+    const subCards = [...root.querySelectorAll<HTMLElement>('[data-subdomain-card]')];
+    if (subCards.length) {
+      let subView: any = null;
+      try { subView = JSON.parse(subCards[0].dataset.subView || 'null'); } catch { subView = null; }
+      let subBusy = false;
+      const subFetch = async (action: string, body?: unknown) => {
+        const response = await fetch(endpoint(action), body === undefined
+          ? { credentials: 'same-origin', cache: 'no-store' }
+          : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        let result: any;
+        try { result = await response.json(); } catch { throw new Error(g.subFeatureOff); }
+        if (!response.ok) throw new Error(typeof result?.error === 'string' ? result.error : g.subFeatureOff);
+        return result;
+      };
+      const renderSubdomain = () => {
+        const v = subView;
+        if (!v) return;
+        const claimed = Boolean(v.fqdn);
+        for (const card of subCards) {
+          card.hidden = !v.enabled;
+          const desc = card.querySelector<HTMLElement>('[data-sub-desc]');
+          if (desc && !preview) desc.textContent = claimed ? g.subDescClaimed : g.subDesc;
+          const pill = card.querySelector<HTMLElement>('[data-sub-pill]');
+          if (pill) {
+            pill.hidden = !claimed;
+            pill.dataset.state = v.syncStatus === 'synced' ? 'awake' : v.syncStatus === 'error' ? 'idle_warning' : 'sleeping';
+          }
+          const syncLabel = card.querySelector<HTMLElement>('[data-sub-sync-label]');
+          if (syncLabel) {
+            syncLabel.textContent = v.syncStatus === 'synced' ? g.subSyncSynced
+              : v.syncStatus === 'error' ? g.subSyncError : g.subSyncPending;
+          }
+          const claimedBlock = card.querySelector<HTMLElement>('[data-sub-claimed]');
+          const unclaimedBlock = card.querySelector<HTMLElement>('[data-sub-unclaimed]');
+          if (claimedBlock) claimedBlock.hidden = !claimed;
+          if (unclaimedBlock) unclaimedBlock.hidden = claimed;
+          const address = card.querySelector<HTMLElement>('[data-sub-address]');
+          if (address) address.textContent = v.address || '';
+          card.querySelectorAll<HTMLElement>('[data-sub-suffix]').forEach((el) => {
+            el.textContent = v.baseDomain ? `.${v.baseDomain}` : '';
+          });
+          const srvNote = card.querySelector<HTMLElement>('[data-sub-srv-note]');
+          if (srvNote) srvNote.hidden = !v.minecraft;
+          card.querySelectorAll<HTMLElement>('[data-sub-provider-note]').forEach((el) => {
+            el.hidden = Boolean(v.providerConfigured);
+          });
+          const errorNote = card.querySelector<HTMLElement>('[data-sub-error]');
+          if (errorNote) {
+            errorNote.hidden = !(v.syncStatus === 'error' && v.syncError);
+            errorNote.textContent = v.syncError || '';
+          }
+          const cooldown = card.querySelector<HTMLElement>('[data-sub-cooldown]');
+          if (cooldown) {
+            cooldown.hidden = !v.renameAvailableAt;
+            if (v.renameAvailableAt) {
+              cooldown.textContent = `${g.subCooldown} ${new Intl.DateTimeFormat(isEn ? 'en-US' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short' }).format(v.renameAvailableAt)}`;
+            }
+          }
+        }
+        /* Keep the header address stat in step once DNS is synced. */
+        if (claimed && v.syncStatus === 'synced' && v.address) {
+          const ipEl = root.querySelector<HTMLElement>('[data-ip-display]');
+          if (ipEl) { ipEl.textContent = v.address; ipEl.dataset.ipValue = v.address; }
+          const copyBtn = root.querySelector<HTMLButtonElement>('[data-copy-address]');
+          if (copyBtn) copyBtn.dataset.copyAddress = v.address;
+        }
+      };
+      const runSubdomainAction = async (action: string, body: unknown, doneMsg: string) => {
+        if (subBusy) return;
+        subBusy = true;
+        try {
+          const result = await subFetch(action, body);
+          subView = result.subdomain;
+          renderSubdomain();
+          showFeedback(doneMsg);
+        } catch (error) {
+          showFeedback(error instanceof Error ? error.message : g.subFeatureOff, true);
+        } finally {
+          subBusy = false;
+        }
+      };
+      for (const card of subCards) {
+        card.querySelector<HTMLButtonElement>('[data-sub-copy]')?.addEventListener('click', async () => {
+          const value = subView?.address || '';
+          if (!value) return;
+          try {
+            await navigator.clipboard.writeText(value);
+            showFeedback(g.subCopied);
+          } catch {
+            showFeedback(isEn ? 'Clipboard unavailable.' : 'Không sao chép được.', true);
+          }
+        });
+        const claimForm = card.querySelector<HTMLFormElement>('[data-sub-claim-form]');
+        claimForm?.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          const input = claimForm.querySelector<HTMLInputElement>('[data-sub-input]');
+          void runSubdomainAction('subdomain-claim', { name: input?.value ?? '' }, g.subClaimed);
+        });
+        const renameForm = card.querySelector<HTMLFormElement>('[data-sub-rename-form]');
+        renameForm?.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          const input = renameForm.querySelector<HTMLInputElement>('[data-sub-input]');
+          void runSubdomainAction('subdomain-rename', { name: input?.value ?? '' }, g.subRenamed);
+        });
+        card.querySelector<HTMLButtonElement>('[data-sub-release]')?.addEventListener('click', async () => {
+          const ok = window.micaConfirm
+            ? await window.micaConfirm(g.subReleaseConfirm, { title: g.subReleaseBtn, confirmLabel: g.subReleaseBtn, danger: true })
+            : window.confirm(g.subReleaseConfirm);
+          if (ok) void runSubdomainAction('subdomain-release', { confirm: true }, g.subReleased);
+        });
+        /* Live availability probe, debounced; server validates again. */
+        let checkTimer = 0;
+        card.querySelectorAll<HTMLInputElement>('[data-sub-input]').forEach((input) => {
+          input.addEventListener('input', () => {
+            const hint = input.closest('[data-sub-claimed], [data-sub-unclaimed]')
+              ?.querySelector<HTMLElement>('[data-sub-availability]') ?? null;
+            window.clearTimeout(checkTimer);
+            const name = input.value.trim().toLowerCase();
+            if (!hint || preview) return;
+            if (name.length < 3) {
+              hint.textContent = g.subHint;
+              delete hint.dataset.tone;
+              return;
+            }
+            hint.textContent = g.subChecking;
+            delete hint.dataset.tone;
+            checkTimer = window.setTimeout(async () => {
+              try {
+                const result = await subFetch(`subdomain-check?name=${encodeURIComponent(name)}`);
+                if (input.value.trim().toLowerCase() !== name) return;
+                hint.textContent = result.check?.available
+                  ? `${result.check.fqdn} — ${g.subAvailable}`
+                  : (result.check?.reason || g.subHint);
+                hint.dataset.tone = result.check?.available ? 'ok' : 'bad';
+              } catch {
+                hint.textContent = g.subHint;
+                delete hint.dataset.tone;
+              }
+            }, 400);
+          });
+        });
+      }
+      renderSubdomain();
+      if (!preview) {
+        const refreshSubdomain = async () => {
+          try {
+            const result = await subFetch('subdomain');
+            subView = result.subdomain;
+            renderSubdomain();
+          } catch { /* keep SSR state */ }
+        };
+        void refreshSubdomain();
+        const subPoll = window.setInterval(() => { if (!document.hidden) void refreshSubdomain(); }, 30_000);
+        window.addEventListener('pagehide', () => window.clearInterval(subPoll), { once: true });
+      }
     }
 
     /* Settings rename & reinstall */

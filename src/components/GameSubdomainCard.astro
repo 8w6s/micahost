@@ -1,0 +1,131 @@
+---
+import Icon from './Icon.astro';
+import type { GameSubdomainView } from '../../server/shop';
+
+interface Props {
+  lang: 'vi' | 'en';
+  g: Record<string, string>;
+  preview: boolean;
+  operable: boolean;
+  view: GameSubdomainView | null;
+}
+
+const { lang, g, preview, operable, view } = Astro.props;
+const sample: GameSubdomainView = {
+  enabled: true,
+  baseDomain: 'play.micahost.demo',
+  providerConfigured: true,
+  name: 'survival-smp',
+  fqdn: 'survival-smp.play.micahost.demo',
+  address: 'survival-smp.play.micahost.demo',
+  minecraft: true,
+  syncStatus: 'synced',
+  syncError: null,
+  lastSyncedAt: Date.now(),
+  claimedAt: Date.now(),
+  renameAvailableAt: null,
+};
+const v = preview ? sample : view;
+const claimed = Boolean(v?.fqdn);
+const syncLabel = !v
+  ? ''
+  : v.syncStatus === 'synced'
+    ? g.subSyncSynced
+    : v.syncStatus === 'error'
+      ? g.subSyncError
+      : g.subSyncPending;
+const syncState = v?.syncStatus === 'synced' ? 'awake' : v?.syncStatus === 'error' ? 'idle_warning' : 'sleeping';
+const cooldownText = v?.renameAvailableAt
+  ? `${g.subCooldown} ${new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short' }).format(v.renameAvailableAt)}`
+  : '';
+---
+
+{v && v.enabled && (
+  <section
+    class="game-panel-card gp-sleep-card gp-sub-card"
+    data-subdomain-card
+    data-sub-view={JSON.stringify(v)}
+    aria-label={g.subTitle}
+  >
+    <div class="gp-sleep-head">
+      <div class="gp-sleep-title">
+        <span class="zy-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
+        <div>
+          <h2>{g.subTitle}</h2>
+          <p data-sub-desc>{preview ? g.subSampleNote : claimed ? g.subDescClaimed : g.subDesc}</p>
+        </div>
+      </div>
+      <span class="gp-sleep-pill" data-sub-pill data-state={syncState} hidden={!claimed}>
+        <span class="gp-sleep-dot" aria-hidden="true"></span>
+        <span data-sub-sync-label>{syncLabel}</span>
+      </span>
+    </div>
+
+    <div data-sub-claimed hidden={!claimed}>
+      <div class="gp-sub-address-row">
+        <div class="gp-sub-address">
+          <span>{g.subAddressLabel}</span>
+          <strong data-sub-address>{v.address}</strong>
+        </div>
+        <button type="button" class="game-power-button start" data-sub-copy>
+          <Icon name="copy" size={14} /> {g.subCopyBtn}
+        </button>
+      </div>
+      <p class="gp-sub-note" data-sub-srv-note hidden={!v.minecraft}>{g.subSrvNote}</p>
+      <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
+      <p class="gp-sleep-note" data-sub-error hidden={!(v.syncStatus === 'error' && v.syncError)}>{v.syncError}</p>
+      <form class="gp-sub-form" data-sub-rename-form>
+        <label class="gp-sub-input-group">
+          <span class="visually-hidden">{g.subRenameBtn}</span>
+          <input
+            type="text"
+            name="name"
+            data-sub-input
+            maxlength="32"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder={g.subPlaceholder}
+            disabled={preview || !operable}
+            aria-label={g.subRenameBtn}
+          />
+          <span class="gp-sub-suffix" data-sub-suffix>.{v.baseDomain}</span>
+        </label>
+        <button type="submit" class="game-power-button" data-sub-rename disabled={preview || !operable}>
+          {g.subRenameBtn}
+        </button>
+        <button type="button" class="game-power-button stop" data-sub-release disabled={preview}>
+          {g.subReleaseBtn}
+        </button>
+      </form>
+      <p class="gp-sub-hint" data-sub-availability aria-live="polite"></p>
+      <p class="gp-sub-hint" data-sub-cooldown hidden={!cooldownText}>{cooldownText}</p>
+    </div>
+
+    <div data-sub-unclaimed hidden={claimed}>
+      <form class="gp-sub-form" data-sub-claim-form>
+        <label class="gp-sub-input-group">
+          <span class="visually-hidden">{g.subClaimBtn}</span>
+          <input
+            type="text"
+            name="name"
+            data-sub-input
+            maxlength="32"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder={g.subPlaceholder}
+            disabled={preview || !operable}
+            aria-label={g.subClaimBtn}
+          />
+          <span class="gp-sub-suffix" data-sub-suffix>.{v.baseDomain}</span>
+        </label>
+        <button type="submit" class="game-power-button start" data-sub-claim disabled={preview || !operable}>
+          {g.subClaimBtn}
+        </button>
+      </form>
+      <p class="gp-sub-hint" data-sub-availability aria-live="polite">{g.subHint}</p>
+      <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
+    </div>
+  </section>
+)}

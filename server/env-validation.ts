@@ -123,6 +123,44 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     warnings.push('MICAHOST_TRUST_CLOUDFLARE=1: cf-connecting-ip is trusted for rate limits. Only enable when every request really arrives via Cloudflare, otherwise clients can spoof it.');
   }
 
+  /* ---- Free game subdomain DNS (all-or-nothing provider) ---- */
+  const gameDomainRaw = get(env, 'MICAHOST_GAME_DOMAIN').toLowerCase()
+    .replace(/^\*\./, '').replace(/\.$/, '');
+  if (gameDomainRaw) {
+    const labels = gameDomainRaw.split('.');
+    const validDomain = labels.length >= 2
+      && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+      && /^[a-z]{2,63}$/.test(labels[labels.length - 1])
+      && !['local', 'internal', 'localhost', 'invalid', 'test', 'example'].includes(labels[labels.length - 1]);
+    if (!validDomain) {
+      errors.push('MICAHOST_GAME_DOMAIN must be a public domain like play.example.com (free game subdomains would silently stay off).');
+    }
+  }
+  const dnsProvider = get(env, 'MICAHOST_DNS_PROVIDER').toLowerCase();
+  if (dnsProvider && !['cloudflare', 'mock', 'off'].includes(dnsProvider)) {
+    errors.push('MICAHOST_DNS_PROVIDER must be cloudflare, mock or off.');
+  }
+  if (dnsProvider === 'mock') {
+    errors.push('MICAHOST_DNS_PROVIDER=mock must be off in production (claims would never reach real DNS).');
+  }
+  const cfToken = get(env, 'MICAHOST_CLOUDFLARE_API_TOKEN');
+  const cfZone = get(env, 'MICAHOST_CLOUDFLARE_ZONE_ID');
+  if (Boolean(cfToken) !== Boolean(cfZone)) {
+    errors.push('Cloudflare DNS is partially configured: set MICAHOST_CLOUDFLARE_API_TOKEN and MICAHOST_CLOUDFLARE_ZONE_ID together or remove both.');
+  }
+  if (cfZone && !/^[0-9a-f]{32}$/i.test(cfZone)) {
+    errors.push('MICAHOST_CLOUDFLARE_ZONE_ID must be the 32-hex Cloudflare zone id.');
+  }
+  if (cfToken && (cfToken.length < 20 || /\s/.test(cfToken))) {
+    errors.push('MICAHOST_CLOUDFLARE_API_TOKEN looks malformed (too short or contains whitespace).');
+  }
+  if (gameDomainRaw && dnsProvider !== 'off' && !cfToken) {
+    warnings.push('MICAHOST_GAME_DOMAIN is set but Cloudflare DNS is not configured: subdomain claims will stay pending until MICAHOST_CLOUDFLARE_API_TOKEN + MICAHOST_CLOUDFLARE_ZONE_ID are set.');
+  }
+  if (!gameDomainRaw && cfToken) {
+    warnings.push('Cloudflare DNS token is set but MICAHOST_GAME_DOMAIN is unset: free game subdomains stay off.');
+  }
+
   /* ---- Demo/test flags must be off ---- */
   if (isOn(env, 'MICAHOST_DEMO_MODE')) errors.push('MICAHOST_DEMO_MODE must be off in production.');
   if (isOn(env, 'TEST_MODE')) errors.push('TEST_MODE must be off in production (it auto-loads demo UI data).');
