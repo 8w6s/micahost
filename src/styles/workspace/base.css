@@ -664,7 +664,7 @@ html { scrollbar-gutter: stable; }
   /* Fixed layout: refund/review controls stay inside the card instead
      of pushing the last column past the viewport (audit: right 1491px
      on a 1440px screen). */
-  .admin-invoice-table { table-layout: fixed; }
+  .admin-invoice-table { table-layout: fixed; min-width: 0; }
   .admin-invoice-table thead th:nth-child(1) { width: 16%; }
   .admin-invoice-table thead th:nth-child(2) { width: 18%; }
   .admin-invoice-table thead th:nth-child(3) { width: 11%; }

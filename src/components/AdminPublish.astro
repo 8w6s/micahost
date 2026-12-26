@@ -552,17 +552,20 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-dialog ul { max-height: 240px; overflow: auto; margin: .6rem 0 1rem 1.1rem; }
   .pub-dialog-actions { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: flex-end; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  @media (max-width: 760px) {
-    .pub-toc { top: 64px; }
-    .pub-stack > section { scroll-margin-top: 136px; }
-    .pub-actions { top: 136px; }
+  @media (max-width: 800px) {
+    .pub-toc { top: 81px; }
+    .pub-stack > section { scroll-margin-top: 153px; }
+    .pub-actions { top: 153px; }
     .pub-row { grid-template-columns: auto 1fr; }
     .pub-price { grid-column: 2; justify-items: start; }
     .pub-price input { width: 160px; }
     .pub-row > .pub-badge { grid-column: 2; justify-self: start; }
     .pub-wait-row { grid-template-columns: auto 1fr; }
     .pub-wait-row > .pub-badge { grid-column: 2; justify-self: start; white-space: normal; }
-    .pub-actions > button { flex: 1 1 100%; }
+    /* Two buttons per row: a full-width stack made the sticky bulk
+       bar taller than half the phone viewport. */
+    .pub-actions > button { flex: 1 1 calc(50% - .3rem); min-width: 0; white-space: normal; padding-inline: .5rem; text-align: center; }
+    .pub-actions > span { flex: 1 1 100%; }
     .pub-config label { flex: 1 1 44%; }
   }
 </style>
