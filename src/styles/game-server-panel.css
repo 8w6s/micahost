@@ -375,11 +375,6 @@
 .gp-settings-stack > * { min-width: 0; }
 .gp-settings-side { display: grid; gap: 14px; min-width: 0; }
 .gp-settings-side > * { min-width: 0; }
-.gp-settings-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; max-width: 100%; }
-.gp-settings-form label { display: grid; gap: 6px; min-width: 0; max-width: 100%; font-size: 13px; font-weight: 600; color: var(--muted); }
-.gp-settings-form input, .gp-settings-form textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; }
-.gp-settings-form textarea { resize: vertical; min-height: 96px; max-height: 260px; overflow-y: auto; line-height: 1.5; }
-.gp-form-right { display: flex; justify-content: flex-end; min-width: 0; }
 .gp-act-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .gp-act-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .gp-act-event { font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border-radius: var(--radius-sm); background: var(--surface-raised); border: 1px solid var(--border); color: var(--ink-soft); white-space: nowrap; }
@@ -446,11 +441,6 @@
 .gp-settings-card .game-settings-dl > div:first-child { border-top: 0; }
 .gp-settings-card .game-settings-dl > div { padding: 10px 0; }
 .gp-settings-card .game-settings-dl > div:last-child { padding-bottom: 0; }
-.game-panel-card.gp-danger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; border-color: var(--danger-border); min-width: 0; }
-.game-panel-card.gp-danger-row > div { min-width: 0; flex: 1 1 280px; }
-.game-panel-card.gp-danger-row > button { flex: 0 0 auto; }
-.game-panel-card.gp-danger-row h2 { margin: 0 0 5px; font-size: 15px; font-weight: 600; color: var(--ink); }
-.game-panel-card.gp-danger-row p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 68ch; }
 .game-console-full { min-height: clamp(280px, 44vh, 440px); max-height: 58vh; }
 .game-command-form { display: grid; gap: 8px; margin-top: 14px; }
 .game-command-form > label { color: var(--muted); font-size: 11px; }
@@ -1176,13 +1166,10 @@
 }
 
 /* Polished Settings tab */
-.gp-settings-form label {
   color: var(--ink-soft) !important;
   font-size: 13px !important;
   font-weight: 700 !important;
 }
-.gp-settings-form input,
-.gp-settings-form textarea {
   font-size: 14px !important;
   font-weight: 600 !important;
   border-radius: var(--radius-sm) !important;
@@ -1190,8 +1177,6 @@
   background: var(--surface-raised) !important;
   color: var(--ink) !important;
 }
-.gp-settings-form input:focus,
-.gp-settings-form textarea:focus {
   border-color: var(--accent) !important;
   outline: none;
   box-shadow: var(--focus-ring);
@@ -1640,10 +1625,6 @@
 .gp-schedule-task-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 .gp-schedule-task-form input, .gp-schedule-task-form select { min-width: 0; max-width: 100%; box-sizing: border-box; height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 12px; }
 .gp-schedule-task-form button { grid-column: 1 / -1; justify-self: start; min-height: 32px; height: 32px; }
-.gp-pull-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 0 0 12px; padding: 11px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
-.gp-pull-form[hidden] { display: none; }
-.gp-pull-form label { display: grid; gap: 5px; min-width: 0; flex: 1 1 220px; color: var(--muted); font-size: 12px; }
-.gp-pull-form input { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; height: 34px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 12px; }
 .gp-file-row-actions button:hover { color: var(--ink); }
 @media (max-width: 480px) {
   .game-metric-grid { gap: 8px; }
@@ -2284,8 +2265,7 @@
   .mp-editor-foot .game-power-button { min-height: 48px; }
   /* Backups / settings / addons. */
   .gp-backup-actions .game-power-button, .gp-sleep-actions .game-power-button, .gp-backup-card .game-power-button { min-height: 44px; }
-  .gp-settings-form input, .gp-settings-form select, .gp-settings-stack input:not([type="checkbox"]):not([type="radio"]) {
-    min-height: 48px; font-size: 16px;
+      min-height: 48px; font-size: 16px;
   }
   .gp-settings-stack .game-power-button { min-height: 44px; }
   .ws-panel-id-copy, .ws-email-toggle { min-width: 44px; min-height: 44px; }

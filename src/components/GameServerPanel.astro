@@ -592,24 +592,15 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div class="game-card-heading gp-card-head-compact">
               <div>
                 <h2>{lang === 'en' ? 'Server Information' : 'Thông tin server'}</h2>
-                <p>{lang === 'en' ? 'Display name and description shown in the server list.' : 'Tên và mô tả hiển thị trong danh sách server.'}</p>
+                <p>{lang === 'en' ? 'Name and description shown in the server list.' : 'Tên và mô tả hiển thị trong danh sách server.'}</p>
               </div>
             </div>
-            <form class="gp-settings-form" data-settings-rename>
-              <label>
-                <span>{lang === 'en' ? 'Server name' : 'Tên server'}</span>
-                <input name="name" type="text" maxlength="191" required value={String(serverAttrs.name ?? title)} disabled={preview || !connected || !operable} />
-              </label>
-              <label>
-                <span>{lang === 'en' ? 'Description' : 'Mô tả'}</span>
-                <textarea name="description" rows="4" maxlength="1000" disabled={preview || !connected || !operable}>{String(serverAttrs.description ?? '')}</textarea>
-              </label>
-              <div class="gp-form-right">
-                <button class="game-power-button start" type="submit" disabled={preview || !connected || !operable}>
-                  {lang === 'en' ? 'Save' : 'Lưu'}
-                </button>
-              </div>
-            </form>
+            {/* Read-only: no rename handler exists server-side, so no
+                save form pretending otherwise (bughunt12 M6). */}
+            <dl class="game-settings-dl">
+              <div><dt>{lang === 'en' ? 'Server name' : 'Tên server'}</dt><dd>{String(serverAttrs.name ?? title)}</dd></div>
+              <div><dt>{lang === 'en' ? 'Description' : 'Mô tả'}</dt><dd>{String(serverAttrs.description ?? '') || '—'}</dd></div>
+            </dl>
           </section>
 
           <div class="gp-settings-side">
@@ -740,8 +731,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
 <script>
   import '../lib/custom-select';
   import {
-    OP_POLL_MS, SpeedTracker, UPLOAD_CONCURRENCY, getTaskTrayStore,
-    opTaskPatch, parseUploadErrorBody, preflightUploads, runQueue,
+    SpeedTracker, UPLOAD_CONCURRENCY, UploadQueue, getTaskTrayStore,
+    isBackupOpRecord, nextPollDelay, opTaskPatch, parseUploadErrorBody,
+    preflightUploads, resolveOpDisappearance,
     type OpProgressRecord,
   } from '../lib/task-tray';
   import { getFileVisual } from '../lib/file-visuals';
@@ -1811,6 +1803,11 @@ import { slugifySubdomain } from '../lib/addon-ux';
     const fileNameInput = fileNameForm?.elements.namedItem('name') as HTMLInputElement | null;
     const fileUpload = root.querySelector<HTMLInputElement>('[data-file-upload]');
     const fileUploadButton = root.querySelector<HTMLButtonElement>('[data-file-upload-button]');
+    /* Assigned by the upload section below; the drop handler (wired
+       earlier) routes dropped files through the same queue path. */
+    let startUploadsRef: ((
+      items: Array<{ file: File; isDirectory: boolean }>,
+    ) => void) | null = null;
     let directory = '/';
     let fileQuery = '';
     let lastSelectedFileIndex = -1;
@@ -1912,9 +1909,17 @@ import { slugifySubdomain } from '../lib/addon-ux';
         ev.preventDefault();
         dragDepth = 0;
         dropOverlay.classList.remove('is-active');
-        if (fileUpload && ev.dataTransfer?.files?.length) {
-          fileUpload.files = ev.dataTransfer.files;
-          fileUpload.dispatchEvent(new Event('change', { bubbles: true }));
+        if (ev.dataTransfer?.files?.length && startUploadsRef) {
+          /* A dropped folder arrives as a zero-byte File; the entry
+             API is the only way to tell it from an empty file (L15). */
+          const dirNames = new Set<string>();
+          for (const item of Array.from(ev.dataTransfer.items ?? [])) {
+            const entry = item.webkitGetAsEntry?.();
+            if (entry?.isDirectory) dirNames.add(entry.name);
+          }
+          startUploadsRef(Array.from(ev.dataTransfer.files).map((file) => ({
+            file, isDirectory: dirNames.has(file.name),
+          })));
         }
       });
     }
@@ -2431,13 +2436,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
           const actionCell = document.createElement('td');
           actionCell.className = 'game-file-row-actions';
           const iconPaths: Record<string, string> = {
-            download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
             rename: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
             trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
             more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
-            copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
-            archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
-            extract: '<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M12 17v-6m0 0-3 3m3-3 3 3"/>',
             lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
           };
           const makeSvg = (kind: string, filled = false) => {
@@ -2513,33 +2514,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           });
           menuWrap.append(moreBtn, moreMenu);
 
-          if (!isDirectory) iconAction(g.bkDownloadBtn, 'download', async () => {
-            try {
-              const { url } = await getJson(`${endpoint('file-download')}?file=${encodeURIComponent(pathFor(name))}`);
-              window.location.assign(String(url));
-            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileDownloadErr, true); }
-          });
           iconAction(g.jsRenameBtn, 'rename', () => showFileNameForm('rename', name));
-          if (!isDirectory) addMenuAction(g.jsCopyFileBtn, 'copy', async () => {
-            try {
-              await postJson(endpoint('file-copy'), { file: pathFor(name) });
-              showFeedback(g.jsFileCopied);
-              await loadFiles();
-            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileCopyErr, true); }
-          });
-          if (!isDirectory && /\.(zip|tar|tar\.gz|tgz)$/i.test(name)) addMenuAction(g.jsExtractBtn, 'extract', async () => {
-            const message = g.jsExtractConfirm;
-            const confirmed = window.micaConfirm
-              ? await window.micaConfirm(message, { title: g.jsExtractTitle, confirmLabel: g.jsExtractBtn, danger: true })
-              : window.confirm(message);
-            if (!confirmed) return;
-            showFeedback(`${g.jsExtractingPrefix} ${name} ${g.jsCompressingSuffix}`);
-            try {
-              await postJson(endpoint('file-decompress'), { directory, file: name });
-              showFeedback(g.jsExtractDone);
-              await loadFiles();
-            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsExtractErr, true); }
-          });
           addMenuAction('Chmod', 'lock', () => showFileNameForm('chmod', name, isDirectory ? '755' : '644'));
           actionCell.append(menuWrap);
           iconAction(g.jsDeleteBtn, 'trash', async () => {
@@ -2581,19 +2556,6 @@ import { slugifySubdomain } from '../lib/addon-ux';
             ctxMenu.replaceChildren();
             addCtxItem(g.jsRenameBtn, 'rename', () => showFileNameForm('rename', name));
             addCtxItem(fileLocale === 'en-US' ? 'Permissions' : 'Phân quyền', 'lock', () => showFileNameForm('chmod', name, isDirectory ? '755' : '644'));
-            if (!isDirectory) addCtxItem(g.jsCopyFileBtn, 'copy', async () => {
-              try {
-                await postJson(endpoint('file-copy'), { file: pathFor(name) });
-                showFeedback(g.jsFileCopied);
-                await loadFiles();
-              } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileCopyErr, true); }
-            });
-            if (!isDirectory) addCtxItem(g.bkDownloadBtn, 'download', async () => {
-              try {
-                const { url } = await getJson(`${endpoint('file-download')}?file=${encodeURIComponent(pathFor(name))}`);
-                window.location.assign(String(url));
-              } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileDownloadErr, true); }
-            });
             const sep = document.createElement('hr');
             sep.className = 'gp-ctx-sep';
             ctxMenu.append(sep);
@@ -2662,30 +2624,69 @@ import { slugifySubdomain } from '../lib/addon-ux';
     root.querySelector('[data-file-new-file]')?.addEventListener('click', () => showFileNameForm('file'));
     root.querySelector('[data-file-new-folder]')?.addEventListener('click', () => showFileNameForm('folder'));
     root.querySelector('[data-file-upload-button]')?.addEventListener('click', () => fileUpload?.click());
-    /* Upload queue -> task tray. Concurrency 2 (same-name serialized),
-       pre-flight size check against the handshake maxBytes, per-file
-       cancel/retry, speed/ETA, honest two-leg progress: XHR percent is
-       browser->panel; at 100% the phase switches to writing-to-node
-       until the response returns. One failure never kills the batch;
-       error tasks persist until dismissed. */
+    /* Upload queue -> task tray. ONE queue per panel: batches, second
+       batches and retries all enqueue into it, so concurrency 2 and
+       same-name serialization hold across everything (bughunt12 M4).
+       Tasks are created synchronously (tray + beforeunload cover the
+       handshake window); retry patches back to queued synchronously
+       before any await, so double-clicks cannot double-upload and a
+       dismiss/cancel in the handshake window stops the job before it
+       sends. Pre-flight size check against the handshake maxBytes;
+       per-file cancel/retry, speed/ETA, honest two-leg progress. */
     const trayStore = getTaskTrayStore();
+    const uploadQueue = new UploadQueue(UPLOAD_CONCURRENCY);
     let uploadSeq = 0;
     const fmtTray = (template: string, vars: Record<string, string>) =>
       (template || '').replace(/\{(\w+)\}/g, (m, key) => vars[key] ?? m);
+    interface UploadJob { cancelled: boolean; abort: (() => void) | null }
+    const uploadJobs = new Map<string, UploadJob>();
+
+    const cancelUploadTask = (
+      file: File, taskId: string, targetDirectory: string,
+    ) => {
+      const job = uploadJobs.get(taskId);
+      if (job) {
+        job.cancelled = true;
+        job.abort?.();
+      }
+      /* If the XHR is already running, uploadOneFile patches the
+         cancelled state itself (it knows whether leg 2 may have
+         written the file). Queued/handshake jobs patch here. */
+      if (!job?.abort) {
+        trayStore.patch(taskId, {
+          state: 'cancelled', detail: g.ttCancelled, cancel: undefined,
+          retry: () => { void retryUpload(file, taskId, targetDirectory); },
+        });
+      }
+    };
 
     const uploadOneFile = async (
       file: File, taskId: string, targetDirectory: string,
       handshake: { url: string; maxBytes: number },
     ): Promise<void> => {
       const tracker = new SpeedTracker();
+      const job = uploadJobs.get(taskId);
       let xhr: XMLHttpRequest | null = null;
-      let cancelled = false;
+      let sentFully = false;
+      let lastLoaded = 0;
+      let lastProgressAt = Date.now();
       trayStore.patch(taskId, {
         state: 'running', percent: 0, phase: undefined,
         detail: `${sizeText(0)} / ${sizeText(file.size)}`,
         error: undefined, retry: undefined,
-        cancel: () => { cancelled = true; xhr?.abort(); },
+        cancel: () => cancelUploadTask(file, taskId, targetDirectory),
       });
+      /* Stall ticker: no progress events arrive during a stall, so
+         decay the displayed speed/ETA instead of freezing them
+         optimistic (bughunt12 L4). */
+      const ticker = window.setInterval(() => {
+        if (sentFully || Date.now() - lastProgressAt < 1_500) return;
+        const now = Date.now();
+        const speed = tracker.speed(now);
+        const bits = [`${sizeText(Math.min(lastLoaded, file.size))} / ${sizeText(file.size)}`];
+        if (speed > 0) bits.push(`${sizeText(speed)}/s`);
+        trayStore.patch(taskId, { detail: bits.join(' · ') });
+      }, 1_000);
       try {
         await new Promise<void>((resolve, reject) => {
           const target = new URL(handshake.url, window.location.origin);
@@ -2694,11 +2695,19 @@ import { slugifySubdomain } from '../lib/addon-ux';
           form.append('files', file);
           xhr = new XMLHttpRequest();
           xhr.open('POST', target.toString());
-          xhr.timeout = 300_000;
+          /* Timeout scales with size: a flat 300s demanded >213KB/s
+             sustained for a max-size file, so slow links could never
+             succeed no matter how often they retried (L4). Floor of
+             ~100KB/s plus headroom for the panel->node leg. */
+          xhr.timeout = Math.max(
+            300_000, Math.ceil(file.size / 100_000) * 1_000 + 120_000);
+          if (job) job.abort = () => xhr?.abort();
           let lastTextAt = 0;
           xhr.upload.addEventListener('progress', (event) => {
             if (!event.lengthComputable) return;
             const now = Date.now();
+            lastLoaded = event.loaded;
+            lastProgressAt = now;
             tracker.sample(event.loaded, now);
             const percent = Math.min(100, event.loaded / event.total * 100);
             const patch: Record<string, unknown> = {
@@ -2707,13 +2716,16 @@ import { slugifySubdomain } from '../lib/addon-ux';
             if (percent >= 100) {
               /* Leg 2: panel -> node. No percent exists for this leg;
                  say so instead of sitting at a silent 100%. */
+              sentFully = true;
               patch.phase = g.ttUploadWritingNode;
               patch.detail = sizeText(file.size);
             } else if (now - lastTextAt >= 500) {
               lastTextAt = now;
-              const speed = tracker.speed();
-              const eta = tracker.etaSeconds(file.size - event.loaded);
-              const bits = [`${sizeText(event.loaded)} / ${sizeText(file.size)}`];
+              const speed = tracker.speed(now);
+              const eta = tracker.etaSeconds(
+                Math.max(0, file.size - event.loaded), now);
+              /* Clamp: multipart overhead can push loaded past size. */
+              const bits = [`${sizeText(Math.min(event.loaded, file.size))} / ${sizeText(file.size)}`];
               if (speed > 0) bits.push(`${sizeText(speed)}/s`);
               if (eta !== null && eta >= 3) {
                 bits.push(eta < 90
@@ -2747,10 +2759,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
           detail: fmtTray(g.ttUploadDoneFile, { name: file.name }),
         });
       } catch (error) {
-        if (cancelled || (error instanceof Error && error.name === 'AbortError')) {
+        if (job?.cancelled
+          || (error instanceof Error && error.name === 'AbortError')) {
           trayStore.patch(taskId, {
             state: 'cancelled', phase: undefined, cancel: undefined,
-            detail: g.ttCancelled,
+            /* Cancelling leg 2 does not stop the panel->node write;
+               never claim the file was not written (bughunt12 L2). */
+            detail: sentFully ? g.ttCancelledMaybeWritten : g.ttCancelled,
             retry: () => { void retryUpload(file, taskId, targetDirectory); },
           });
           return;
@@ -2761,114 +2776,144 @@ import { slugifySubdomain } from '../lib/addon-ux';
           retry: () => { void retryUpload(file, taskId, targetDirectory); },
         });
         throw error;
+      } finally {
+        window.clearInterval(ticker);
+        if (job) job.abort = null;
       }
     };
 
-    const retryUpload = async (
+    /* Enqueue one file job. The job re-checks cancellation and task
+       existence after every await, so cancel/dismiss during the
+       handshake window means nothing is ever sent invisibly. */
+    const enqueueUpload = (
+      file: File, taskId: string, targetDirectory: string,
+      handshake?: { url: string; maxBytes: number },
+    ): Promise<void> => {
+      const job: UploadJob = { cancelled: false, abort: null };
+      uploadJobs.set(taskId, job);
+      return uploadQueue.enqueue(file.name.toLowerCase(), async () => {
+        try {
+          if (job.cancelled || !trayStore.get(taskId)) return;
+          const hs = handshake ?? await getJson(
+            `${endpoint('file-upload')}?directory=${encodeURIComponent(targetDirectory)}`);
+          if (job.cancelled || !trayStore.get(taskId)) return;
+          const maxBytes = Number(hs.maxBytes) || 0;
+          const { rejected } = preflightUploads([file], maxBytes);
+          if (rejected.length) {
+            trayStore.patch(taskId, {
+              state: 'error', percent: null, cancel: undefined,
+              retry: undefined,
+              error: fmtTray(g.ttUploadTooLarge, {
+                name: file.name, size: sizeText(file.size),
+                limit: sizeText(maxBytes),
+              }),
+            });
+            throw new Error('too-large');
+          }
+          await uploadOneFile(file, taskId, targetDirectory, hs);
+        } finally {
+          if (uploadJobs.get(taskId) === job) uploadJobs.delete(taskId);
+        }
+      });
+    };
+
+    const retryUpload = (
       file: File, taskId: string, targetDirectory: string,
     ) => {
-      try {
-        const handshake = await getJson(
-          `${endpoint('file-upload')}?directory=${encodeURIComponent(targetDirectory)}`);
-        const { rejected } = preflightUploads([file], Number(handshake.maxBytes) || 0);
-        if (rejected.length) {
-          trayStore.patch(taskId, {
-            state: 'error', retry: undefined,
-            error: fmtTray(g.ttUploadTooLarge, {
-              name: file.name, size: sizeText(file.size),
-              limit: sizeText(Number(handshake.maxBytes)),
-            }),
-          });
-          return;
-        }
-        await uploadOneFile(file, taskId, targetDirectory, handshake);
-        await loadFiles();
-      } catch { /* error state already on the task */ }
-    };
-
-    fileUpload?.addEventListener('change', async () => {
-      const files = Array.from(fileUpload.files ?? []);
-      fileUpload.value = '';
-      if (!connected || !files.length) return;
-      const targetDirectory = directory;
-      let handshake: { url: string; maxBytes: number };
-      try {
-        handshake = await getJson(
-          `${endpoint('file-upload')}?directory=${encodeURIComponent(targetDirectory)}`);
-      } catch (error) {
-        showFeedback(error instanceof Error ? error.message : g.jsUploadErr, true);
+      const task = trayStore.get(taskId);
+      /* Synchronous transition before any await: a second click (or
+         dismiss) in the handshake window sees a queued task with no
+         retry button, not a second upload (bughunt12 M4). */
+      if (!task || (task.state !== 'error' && task.state !== 'cancelled')) {
         return;
       }
-      const maxBytes = Number(handshake.maxBytes) || 0;
-      const { accepted, rejected } = preflightUploads(files, maxBytes);
-      for (const { file } of rejected) {
-        uploadSeq += 1;
-        trayStore.upsert({
-          id: `upload-${uploadSeq}`, kind: 'upload', title: file.name,
-          state: 'error', percent: null, bytesTotal: file.size,
-          error: fmtTray(g.ttUploadTooLarge, {
-            name: file.name, size: sizeText(file.size),
-            limit: sizeText(maxBytes),
-          }),
-          startedAt: Date.now(), finishedAt: Date.now(),
-        });
-      }
-      const queued = accepted.map((file) => {
+      trayStore.patch(taskId, {
+        state: 'queued', percent: 0, bytesDone: 0, bytesTotal: file.size,
+        phase: undefined, error: undefined, retry: undefined,
+        detail: `${g.ttUploadQueued} · ${sizeText(file.size)}`,
+        cancel: () => cancelUploadTask(file, taskId, targetDirectory),
+      });
+      void enqueueUpload(file, taskId, targetDirectory)
+        .then(() => loadFiles())
+        .catch(() => undefined); // error state already on the task
+    };
+
+    const startUploads = (
+      items: Array<{ file: File; isDirectory: boolean }>,
+    ) => {
+      if (!connected || !items.length) return;
+      const targetDirectory = directory;
+      /* Tasks first, synchronously: tray + beforeunload guard cover
+         the handshake window too. */
+      const entries = items.map(({ file, isDirectory }) => {
         uploadSeq += 1;
         const taskId = `upload-${uploadSeq}`;
-        let cancelQueued: (() => void) | undefined;
-        const cancelledPromise = new Promise<never>((_resolve, reject) => {
-          cancelQueued = () => {
-            const err = new Error(g.ttCancelled);
-            err.name = 'AbortError';
-            reject(err);
-          };
-        });
+        if (isDirectory) {
+          trayStore.upsert({
+            id: taskId, kind: 'upload', title: file.name,
+            state: 'error', percent: null,
+            error: fmtTray(g.ttUploadFolder, { name: file.name }),
+            startedAt: Date.now(), finishedAt: Date.now(),
+          });
+          return null;
+        }
         trayStore.upsert({
           id: taskId, kind: 'upload', title: file.name,
           state: 'queued', percent: 0, bytesDone: 0, bytesTotal: file.size,
           detail: `${g.ttUploadQueued} · ${sizeText(file.size)}`,
           startedAt: Date.now(),
-          cancel: () => {
-            trayStore.patch(taskId, {
-              state: 'cancelled', detail: g.ttCancelled, cancel: undefined,
-              retry: () => { void retryUpload(file, taskId, targetDirectory); },
-            });
-            cancelQueued?.();
-          },
+          cancel: () => cancelUploadTask(file, taskId, targetDirectory),
         });
-        void cancelledPromise.catch(() => undefined);
-        return { file, taskId, cancelledPromise };
-      });
-      const results = await runQueue(
-        queued,
-        { concurrency: UPLOAD_CONCURRENCY, keyOf: (item) => item.file.name.toLowerCase() },
-        async (item) => {
-          if (trayStore.get(item.taskId)?.state === 'cancelled') return;
-          await Promise.race([
-            uploadOneFile(item.file, item.taskId, targetDirectory, handshake),
-            item.cancelledPromise,
-          ]).catch((error) => {
-            if (error instanceof Error && error.name === 'AbortError'
-              && trayStore.get(item.taskId)?.state === 'cancelled') return;
-            throw error;
-          });
-        },
-      );
-      const doneCount = queued.filter(
-        (item) => trayStore.get(item.taskId)?.state === 'done').length;
-      const failedCount = results.filter((r) => r.status === 'rejected').length
-        + rejected.length;
-      if (doneCount > 0) await loadFiles();
-      if (failedCount === 0 && doneCount > 0) {
-        showFeedback(files.length === 1
-          ? g.jsUploadDoneOne
-          : `${g.jsUploadDoneManyPrefix} ${doneCount} ${g.jsUploadDoneManySuffix}`);
-      } else if (doneCount > 0) {
-        showFeedback(
-          `${g.jsUploadPartialPrefix} ${doneCount}/${files.length} ${g.jsUploadPartialSuffix}`,
-          true);
-      }
+        return { file, taskId };
+      }).filter((entry): entry is { file: File; taskId: string } =>
+        entry !== null);
+      if (!entries.length) return;
+      void (async () => {
+        let handshake: { url: string; maxBytes: number };
+        try {
+          handshake = await getJson(
+            `${endpoint('file-upload')}?directory=${encodeURIComponent(targetDirectory)}`);
+        } catch (error) {
+          for (const { file, taskId } of entries) {
+            if (trayStore.get(taskId)?.state === 'queued') {
+              trayStore.patch(taskId, {
+                state: 'error', percent: null, cancel: undefined,
+                error: error instanceof Error ? error.message : g.jsUploadErr,
+                retry: () => { void retryUpload(file, taskId, targetDirectory); },
+              });
+            }
+          }
+          return;
+        }
+        const jobs = entries
+          .filter(({ taskId }) => trayStore.get(taskId)?.state === 'queued')
+          .map(({ file, taskId }) =>
+            enqueueUpload(file, taskId, targetDirectory, handshake)
+              .then(() => true, () => false));
+        await Promise.all(jobs);
+        const doneCount = entries.filter(
+          ({ taskId }) => trayStore.get(taskId)?.state === 'done').length;
+        const failedCount = entries.filter(
+          ({ taskId }) => ['error', 'cancelled']
+            .includes(trayStore.get(taskId)?.state ?? '')).length;
+        if (doneCount > 0) await loadFiles();
+        if (failedCount === 0 && doneCount > 0) {
+          showFeedback(items.length === 1
+            ? g.jsUploadDoneOne
+            : `${g.jsUploadDoneManyPrefix} ${doneCount} ${g.jsUploadDoneManySuffix}`);
+        } else if (doneCount > 0) {
+          showFeedback(
+            `${g.jsUploadPartialPrefix} ${doneCount}/${items.length} ${g.jsUploadPartialSuffix}`,
+            true);
+        }
+      })();
+    };
+    startUploadsRef = startUploads;
+
+    fileUpload?.addEventListener('change', () => {
+      const files = Array.from(fileUpload.files ?? []);
+      fileUpload.value = '';
+      startUploads(files.map((file) => ({ file, isDirectory: false })));
     });
     root.querySelector('[data-file-up]')?.addEventListener('click', () => {
       if ((!connected && !preview) || directory === '/') return;
@@ -3591,22 +3636,6 @@ import { slugifySubdomain } from '../lib/addon-ux';
       }
     }
 
-    /* Settings rename & reinstall */
-    root.querySelector<HTMLFormElement>('[data-settings-rename]')?.addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      const form = ev.currentTarget as HTMLFormElement;
-      const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-      const fd = new FormData(form);
-      if (btn) btn.disabled = true;
-      try {
-        await postJson(endpoint('settings-rename'), { name: String(fd.get('name') ?? ''), description: String(fd.get('description') ?? '') });
-        showFeedback(isEn ? 'Server name updated.' : 'Đã cập nhật tên server.');
-      } catch (err) {
-        showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not rename server.' : 'Lỗi đổi tên server.'), true);
-      } finally {
-        if (btn) btn.disabled = preview || !connected || !active;
-      }
-    });
     root.querySelectorAll<HTMLButtonElement>('[data-file-filter]').forEach((chip) => {
       chip.addEventListener('click', () => {
         root.querySelectorAll<HTMLButtonElement>('[data-file-filter]').forEach((c) => c.classList.remove('is-active'));
@@ -3631,60 +3660,184 @@ import { slugifySubdomain } from '../lib/addon-ux';
          active. Leaving the page does not cancel the backup; on
          return the task rehydrates from the running row / record. */
       let bkTaskSeq = 0;
-      let bkActiveTaskId: string | null = null;
       let bkPollTimer = 0;
-      const bkBeginTask = (kind: 'backup' | 'restore', title: string) => {
-        bkTaskSeq += 1;
-        bkActiveTaskId = `backup-${bkTaskSeq}`;
-        trayStore.upsert({
-          id: bkActiveTaskId, kind, title, state: 'running',
-          phase: kind === 'backup' ? g.ttPhaseBackupCreate : g.ttPhaseRestoreSafety,
-          note: g.ttBackupLeaveNote, startedAt: Date.now(),
+      let bkPollFailures = 0;
+      let bkLastSeenRecordId: string | null = null;
+      /* Watched backup tasks claim one server record id (or one
+         running DB row for cross-process creates). Disappearance
+         resolves through the terminal outcome — done/error by id,
+         otherwise unknown, never guessed success (bughunt12 M1).
+         Only backup-kind records are claimed, so an addon install
+         neither spawns nor feeds a backup task (M3). */
+      interface BkWatched {
+        claimedId: string | null;
+        ignoreId: string | null;
+        local: boolean;
+        rowId: string | null;
+      }
+      const bkWatched = new Map<string, BkWatched>();
+      const bkHasRunningWatched = () => [...bkWatched.keys()].some(
+        (id) => trayStore.get(id)?.state === 'running');
+      const bkBeginTask = (
+        kind: 'backup' | 'restore', title: string, reuseTaskId?: string,
+        local = true,
+      ) => {
+        /* Retry reuses the error task (bughunt12 L9). */
+        const reuse = reuseTaskId && trayStore.get(reuseTaskId)
+          ? reuseTaskId : null;
+        const taskId = reuse ?? `backup-${++bkTaskSeq}`;
+        bkWatched.set(taskId, {
+          claimedId: null, ignoreId: bkLastSeenRecordId, local, rowId: null,
         });
-        return bkActiveTaskId;
+        if (reuse) {
+          trayStore.patch(taskId, {
+            kind, title, state: 'running', percent: null,
+            phase: kind === 'backup' ? g.ttPhaseBackupCreate : g.ttPhaseRestoreSafety,
+            detail: undefined, error: undefined, retry: undefined,
+            note: g.ttBackupLeaveNote,
+          });
+        } else {
+          trayStore.upsert({
+            id: taskId, kind, title, state: 'running',
+            phase: kind === 'backup' ? g.ttPhaseBackupCreate : g.ttPhaseRestoreSafety,
+            note: g.ttBackupLeaveNote, startedAt: Date.now(),
+          });
+        }
+        return taskId;
       };
       const bkFinishTask = (
         taskId: string, ok: boolean, detail?: string, retry?: () => void,
       ) => {
+        bkWatched.delete(taskId);
         trayStore.patch(taskId, ok
-          ? { state: 'done', percent: null, phase: undefined, detail, note: undefined }
+          ? { state: 'done', percent: null, phase: undefined, detail, note: undefined, retry: undefined }
           : { state: 'error', percent: null, phase: undefined, error: detail, note: undefined, retry });
-        if (bkActiveTaskId === taskId) bkActiveTaskId = null;
       };
       const bkSyncTray = () => {
         if (preview || !bkState) return;
-        const record = bkState.opProgress as OpProgressRecord | null;
-        const runningRow = (bkState.backups ?? [])
-          .find((b: any) => b.status === 'running');
-        if (record && (record.kind === 'backup-create'
-          || record.kind === 'backup-restore')) {
-          if (!bkActiveTaskId || !trayStore.get(bkActiveTaskId)) {
-            bkBeginTask(
-              record.kind === 'backup-restore' ? 'restore' : 'backup',
-              record.kind === 'backup-restore' ? g.ttRestoreTitle : g.ttBackupTitle);
+        const record = isBackupOpRecord(bkState.opProgress)
+          ? bkState.opProgress as OpProgressRecord : null;
+        const outcome = (bkState.opOutcome ?? null) as OpProgressRecord | null;
+        const rows: any[] = bkState.backups ?? [];
+        if (record) bkLastSeenRecordId = record.id;
+
+        /* Resolve watched tasks whose record/row finished. */
+        for (const [taskId, watched] of [...bkWatched]) {
+          /* Safety -> restore transfer applies to local tasks too. */
+          if (watched.claimedId && record?.kind === 'backup-restore'
+            && record.id !== watched.claimedId
+            && outcome?.id === watched.claimedId
+            && outcome.kind === 'backup-create'
+            && outcome.outcome === 'done') {
+            watched.claimedId = record.id;
+            trayStore.patch(taskId, {
+              kind: 'restore', title: g.ttRestoreTitle,
+            });
+            continue;
           }
-          trayStore.patch(bkActiveTaskId!, opTaskPatch(record, g, sizeText));
-        } else if (runningRow && !bkActiveTaskId) {
-          const taskId = bkBeginTask('backup', g.ttBackupTitle);
+          if (watched.local) continue;
+          const task = trayStore.get(taskId);
+          if (!task || task.state !== 'running') {
+            bkWatched.delete(taskId);
+            continue;
+          }
+          if (watched.rowId) {
+            const row = rows.find((b: any) => b.id === watched.rowId);
+            if (row?.status === 'running') continue;
+            bkWatched.delete(taskId);
+            if (row?.status === 'ready') {
+              bkFinishTask(taskId, true, g.bkCreated);
+            } else if (row?.status === 'failed') {
+              bkFinishTask(taskId, false,
+                row.error ? String(row.error) : g.ttOutcomeFailed);
+            } else {
+              bkFinishTask(taskId, false, g.ttOutcomeUnknown);
+            }
+            continue;
+          }
+          if (!watched.claimedId) continue;
+          if (record && record.id === watched.claimedId) continue;
+          const result = resolveOpDisappearance(watched.claimedId, outcome);
+          bkWatched.delete(taskId);
+          if (result === 'done') {
+            bkFinishTask(taskId, true,
+              outcome?.kind === 'backup-restore' ? g.bkRestored : g.bkCreated);
+          } else {
+            bkFinishTask(taskId, false, result === 'error'
+              ? (outcome?.error || g.ttOutcomeFailed)
+              : g.ttOutcomeUnknown);
+          }
+        }
+
+        if (record) {
+          let claimed = false;
+          for (const [taskId, watched] of bkWatched) {
+            const task = trayStore.get(taskId);
+            if (!task || task.state !== 'running') continue;
+            if (watched.claimedId === record.id) {
+              claimed = true;
+              /* Safety phase inside a restore keeps the restore
+                 title; the phase copy says what is happening. */
+              trayStore.patch(taskId, opTaskPatch(record, g, sizeText));
+            } else if (!claimed && !watched.claimedId && !watched.rowId
+              && watched.ignoreId !== record.id
+              && ![...bkWatched.values()].some((w) => w.claimedId === record.id)) {
+              /* Local restore claims its safety-backup record first,
+                 then transfers to the restore record above. */
+              if (watched.local && task.kind === 'restore'
+                && record.kind === 'backup-create'
+                && record.label !== 'pre-restore') {
+                continue;
+              }
+              watched.claimedId = record.id;
+              claimed = true;
+              trayStore.patch(taskId, opTaskPatch(record, g, sizeText));
+            }
+          }
+          if (!claimed
+            && ![...bkWatched.values()].some((w) => w.claimedId === record.id)) {
+            const taskId = bkBeginTask(
+              record.kind === 'backup-restore' ? 'restore' : 'backup',
+              record.kind === 'backup-restore' ? g.ttRestoreTitle : g.ttBackupTitle,
+              undefined, false);
+            bkWatched.get(taskId)!.claimedId = record.id;
+            trayStore.patch(taskId, {
+              startedAt: record.startedAt,
+              ...opTaskPatch(record, g, sizeText),
+            });
+          }
+          return;
+        }
+
+        /* No live record: a running row from another process (or a
+           panel restart) still rehydrates — except scheduled backups,
+           which are background jobs the user did not start and must
+           not pop the tray on panel open (bughunt12 L14). The backup
+           list itself shows the running row. */
+        const runningRow = rows.find((b: any) => b.status === 'running');
+        if (runningRow && runningRow.kind !== 'scheduled'
+          && ![...bkWatched.values()].some((w) => w.rowId === runningRow.id)
+          && !bkHasRunningWatched()) {
+          const taskId = bkBeginTask('backup', g.ttBackupTitle, undefined, false);
+          bkWatched.get(taskId)!.rowId = runningRow.id;
           trayStore.patch(taskId, { startedAt: runningRow.created_at });
-        } else if (!record && !runningRow && bkActiveTaskId && !bkBusy
-          && trayStore.get(bkActiveTaskId)?.state === 'running') {
-          /* Rehydrated task finished while we watched. */
-          bkFinishTask(bkActiveTaskId, true, undefined);
         }
       };
-      const bkSchedulePoll = () => {
+      const bkSchedulePoll = (delayOverride?: number) => {
         if (preview || bkPollTimer) return;
         const rows: any[] = bkState?.backups ?? [];
-        const active = Boolean(bkState?.opProgress)
-          || rows.some((b) => b.status === 'running');
+        /* Only backup-kind records count as backup activity (M3). */
+        const active = isBackupOpRecord(bkState?.opProgress)
+          || rows.some((b) => b.status === 'running')
+          || bkHasRunningWatched();
         const offsitePending = rows.some((b) => b.offsite_status === 'pending');
-        if (!active && !offsitePending && !bkBusy) return;
+        if (!active && !offsitePending && !bkBusy && !bkPollFailures) return;
         bkPollTimer = window.setTimeout(() => {
           bkPollTimer = 0;
           if (!document.hidden) void bkLoad();
           else bkSchedulePoll();
-        }, active || bkBusy ? OP_POLL_MS : 5000);
+        }, delayOverride ?? (active || bkBusy
+          ? nextPollDelay(bkPollFailures) : 5000));
       };
 
       const bkFetch = async (action: string, body?: unknown) => {
@@ -3803,18 +3956,26 @@ import { slugifySubdomain } from '../lib/addon-ux';
         }
         try {
           const result = await bkFetch('game-backups');
+          bkPollFailures = 0;
           bkState = result.backups;
           bkRender();
           bkSyncTray();
           bkSchedulePoll();
         } catch (error) {
-          const list = backupCard.querySelector<HTMLElement>('[data-backup-list]');
-          if (list) {
-            const empty = document.createElement('p');
-            empty.className = 'gp-backup-empty';
-            empty.textContent = error instanceof Error ? error.message : g.bkLoadErr;
-            list.replaceChildren(empty);
+          /* One transient failure must not kill polling or wipe the
+             last good list mid-op (bughunt12 M7): keep rendering the
+             previous state and retry with backoff. */
+          bkPollFailures += 1;
+          if (!bkState) {
+            const list = backupCard.querySelector<HTMLElement>('[data-backup-list]');
+            if (list) {
+              const empty = document.createElement('p');
+              empty.className = 'gp-backup-empty';
+              empty.textContent = error instanceof Error ? error.message : g.bkLoadErr;
+              list.replaceChildren(empty);
+            }
           }
+          bkSchedulePoll(nextPollDelay(bkPollFailures));
         }
       };
 
@@ -3822,7 +3983,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         ? window.micaConfirm(message, { title, confirmLabel, danger: true })
         : window.confirm(message);
 
-      const bkAction = async (action: string, row: any) => {
+      const bkAction = async (action: string, row: any, reuseTaskId?: string) => {
         if (preview || bkBusy) return;
         try {
           if (action === 'download') {
@@ -3839,7 +4000,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             if (!await bkConfirm(g.bkRestoreConfirm, g.bkRestoreTitle, g.bkRestoreConfirmBtn)) return;
             bkBusy = true; bkRender();
             showFeedback(g.bkRestoring);
-            const taskId = bkBeginTask('restore', g.ttRestoreTitle);
+            const taskId = bkBeginTask('restore', g.ttRestoreTitle, reuseTaskId);
             bkSchedulePoll();
             try {
               const result = await bkFetch('game-backup-restore', { backupId: row.id, confirm: true });
@@ -3848,7 +4009,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
               showFeedback(g.bkRestored);
             } catch (error) {
               bkFinishTask(taskId, false,
-                error instanceof Error ? error.message : g.bkLoadErr);
+                error instanceof Error ? error.message : g.bkLoadErr,
+                () => { void bkAction('restore', row, taskId); });
               throw error;
             }
           }
@@ -3861,12 +4023,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
         }
       };
 
-      const bkCreate = async () => {
+      const bkCreate = async (reuseTaskId?: string) => {
         if (preview || bkBusy) return;
         bkBusy = true;
         bkRender();
         showFeedback(g.bkCreating);
-        const taskId = bkBeginTask('backup', g.ttBackupTitle);
+        const taskId = bkBeginTask('backup', g.ttBackupTitle, reuseTaskId);
         bkSchedulePoll();
         try {
           const result = await bkFetch('game-backup-create', {});
@@ -3876,7 +4038,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         } catch (error) {
           bkFinishTask(taskId, false,
             error instanceof Error ? error.message : g.bkLoadErr,
-            () => { void bkCreate(); });
+            () => { void bkCreate(taskId); });
           showFeedback(error instanceof Error ? error.message : g.bkLoadErr, true);
           await bkLoad();
         } finally {

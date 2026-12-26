@@ -386,7 +386,7 @@ export class UploadQueue {
   private pending: Array<{
     key: string | undefined;
     run: () => Promise<unknown>;
-    resolve: (value: never) => void;
+    resolve: (value: unknown) => void;
     reject: (reason: unknown) => void;
   }> = [];
   private runningKeys = new Set<string>();
@@ -404,7 +404,7 @@ export class UploadQueue {
       this.pending.push({
         key,
         run: run as () => Promise<unknown>,
-        resolve: resolve as (value: never) => void,
+        resolve: resolve as (value: unknown) => void,
         reject,
       });
       this.pump();
