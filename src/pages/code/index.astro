@@ -129,6 +129,12 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
       </div>
     </section>
 
+    <section class="section container" id="dinh-vi-gia">
+      <div class="section-intro"><div><p class="eyebrow">{t.positionEyebrow}</p><h2>{t.positionHeading}</h2></div></div>
+      <p class="code-position-body">{fmt(t.positionBody, { mini: fmtVnd(CODE_TIERS[0].monthlyPriceVnd), standard: fmtVnd(CODE_TIERS[1].monthlyPriceVnd), pro: fmtVnd(CODE_TIERS[2].monthlyPriceVnd) })}</p>
+      <p class="code-position-note">{t.positionNote}</p>
+    </section>
+
     <section class="section container" id="token">
       <div class="section-intro"><div><p class="eyebrow">{t.tokenEyebrow}</p><h2>{t.tokenHeading}</h2></div><p>{t.tokenLead}</p></div>
       <div class="code-env-card" aria-label={t.envCardAria}>
@@ -203,6 +209,8 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
     .code-rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
     .code-rule-card h3 { display: flex; align-items: center; gap: 8px; margin-top: 0; }
     .code-billing-note { color: var(--muted); font-size: 14px; margin-top: 20px; }
+    .code-position-body { color: var(--muted); font-size: 15px; line-height: 1.65; max-width: 78ch; margin: 0; }
+    .code-position-note { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     @media (max-width: 640px) {
       .code-egg-grid, .code-tier-grid, .code-rules-grid { grid-template-columns: 1fr; }

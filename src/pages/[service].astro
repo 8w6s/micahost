@@ -5,6 +5,7 @@ import PublicNav from '../components/PublicNav.astro';
 import SiteNotFound from '../components/SiteNotFound.astro';
 import PlanCard from '../components/PlanCard.astro';
 import CatalogCompareMatrix from '../components/CatalogCompareMatrix.astro';
+import PricingCompare from '../components/PricingCompare.astro';
 import LangToggle from '../components/LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { isVpsEnabled } from '../lib/features';
@@ -75,7 +76,6 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
           <h2>{lowestPrice ? `${t.fromPrefix} ${formatPrice(lowestPrice)}` : title}</h2>
           {productPlans.length > 0 && <p>{t.summaryDesc}</p>}
         </div>
-        {productPlans.length > 0 && <div class="summary-tags"><span>{t.tagSpecs}</span><span>{t.tagPricing}</span><span>{t.tagRegions}</span></div>}
         <a href="#cau-hinh" class="summary-action">{productPlans.length > 1 ? t.viewTable : productPlans.length === 1 ? t.viewSinglePlan : t.viewAvailability} <Icon name="arrow-right" /></a>
       </aside>
     </div></section>
@@ -86,6 +86,8 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
         {productPlans.map((plan) => <PlanCard plan={plan} filterable={false} orderable={checkoutAvailable} />)}
       </div>{productPlans.length > 1 && <CatalogCompareMatrix plans={productPlans} orderable={checkoutAvailable} title={t.compareTablePrefix + ' ' + title} />}</> : <div class="catalog-empty" role="status"><span class="catalog-empty-icon" aria-hidden="true"><Icon name={isGameServer ? 'console' : isVps ? 'server' : 'box'} /></span><div>{!gameUnavailable && <span class="catalog-empty-label">{m.servicesPage.catalogUpdating}</span>}<h3>{gameUnavailable ? title : <>{t.emptyPrefix}{' '}{title}{' '}{t.emptySuffix}</>}</h3>{!gameUnavailable && <p>{t.emptyDesc}</p>}</div><a href={otherPlansAvailable ? `/${otherKind}/#cau-hinh` : `/${otherKind}/`}>{otherPlansAvailable ? `${t.viewPlansPrefix} ${otherTitle}` : `${t.learnMorePrefix} ${otherTitle}`} <Icon name="arrow-right" /></a></div>}
     </div></section>
+
+    {isGameServer && <PricingCompare lang={lang} />}
 
     <section class="section container product-uses" id="ung-dung"><div class="section-intro"><div><p class="eyebrow">{t.usesEyebrow}</p><h2>{t.usesHeading}</h2></div><p>{t.usesSub}</p></div>
       <div class="use-grid">{uses.map((use, index) => <article><span>0{index + 1}</span><h3>{use.title}</h3><p>{use.text}</p></article>)}</div>

@@ -18,6 +18,42 @@ const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
 const fmtMoney = (v: number) => new Intl.NumberFormat(intlLocale).format(v) + ' ₫';
 const fmtDate = (ts: number) => new Date(ts).toLocaleString(intlLocale, { timeZone: 'Asia/Ho_Chi_Minh' });
 const pricing = getPricingConfig();
+// Preset proposals (slop2): one click only FILLS the form below for admin
+// review — nothing is saved/applied until the admin presses Save.
+// `current` is the saved config; the other two are proposals grounded in
+// competitor-refresh-2026-12-26 (code tiers themselves live in
+// catalog/CODE_TIERS, outside this form).
+const pricingFormValues = {
+  session_3h_le4: pricing.session3hVnd.le4Gb, session_3h_6_8: pricing.session3hVnd.gb6To8,
+  session_3h_12: pricing.session3hVnd.gb12, session_3h_16: pricing.session3hVnd.gb16,
+  extend_le4: pricing.sessionExtendHourlyVnd.le4Gb, extend_6_8: pricing.sessionExtendHourlyVnd.gb6To8,
+  extend_12: pricing.sessionExtendHourlyVnd.gb12, extend_16: pricing.sessionExtendHourlyVnd.gb16,
+  bundle5_percent: pricing.bundleDiscountBps.sessions5 / 100,
+  bundle10_percent: pricing.bundleDiscountBps.sessions10 / 100,
+  bundle20_percent: pricing.bundleDiscountBps.sessions20 / 100,
+  paybyplay_per_gb_hour: pricing.payByPlayPerGbHourVnd,
+  disk_base: pricing.diskFeeBaseMonthlyVnd, disk_per_gb: pricing.diskFeePerGbMonthlyVnd,
+  disk_waiver_hours: pricing.diskWaiverAwakeHoursMonthly,
+  monthly_quota_percent: pricing.monthlyQuotaPercentOfNode,
+  topup_bonus_min: pricing.topupBonusMinVnd, topup_bonus_percent: pricing.topupBonusBps / 100,
+  card_credit_percent: pricing.cardTopupCreditBps / 100,
+  split_topup_push: pricing.splitBillTopupPushVnd,
+  promo_first_session: pricing.promo.firstSessionVnd,
+  promo_first_month_percent: pricing.promo.firstMonthDiscountPercent,
+  promo_code_mini: pricing.promo.codeMiniFirstMonthVnd,
+  promo_code_trial_days: pricing.promo.codeMiniTrialDays,
+  promo_refund_hours: pricing.promo.refundWindowHours,
+  promo_first_session_enabled: pricing.promo.firstSessionEnabled ? 1 : 0,
+};
+const pricingPresets = {
+  current: pricingFormValues,
+  code: { ...pricingFormValues, promo_code_mini: 9000, promo_code_trial_days: 7 },
+  session: {
+    ...pricingFormValues,
+    bundle5_percent: 10, bundle10_percent: 15, bundle20_percent: 20,
+    promo_first_session: 9000, promo_first_session_enabled: 1, split_topup_push: 50000,
+  },
+};
 const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
   all: m.scopeAll,
   hosting: m.scopeHosting,
@@ -36,7 +72,27 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
         <p>{m.formSubtitle}</p>
       </div>
     </div>
-    <form class="admin-settings-form" action="/admin/coupons/" method="post">
+    <div class="pricing-presets" data-pricing-presets={JSON.stringify(pricingPresets)}
+      data-filled-template={pricingCopy.presetFilled} data-changed-template={pricingCopy.presetChanged}>
+      <h3>{pricingCopy.presetTitle}</h3>
+      <p class="u-muted">{pricingCopy.presetLead}</p>
+      <div class="pricing-preset-grid">
+        <article>
+          <button class="ws-secondary" type="button" data-preset="current" data-preset-name={pricingCopy.presetCurrent}>{pricingCopy.presetCurrent}</button>
+          <p>{pricingCopy.presetCurrentDesc}</p>
+        </article>
+        <article>
+          <button class="ws-secondary" type="button" data-preset="code" data-preset-name={pricingCopy.presetCode}>{pricingCopy.presetCode}</button>
+          <p>{pricingCopy.presetCodeDesc}</p>
+        </article>
+        <article>
+          <button class="ws-secondary" type="button" data-preset="session" data-preset-name={pricingCopy.presetSession}>{pricingCopy.presetSession}</button>
+          <p>{pricingCopy.presetSessionDesc}</p>
+        </article>
+      </div>
+      <p class="pricing-preset-status" role="status" data-preset-status hidden></p>
+    </div>
+    <form class="admin-settings-form" action="/admin/coupons/" method="post" data-pricing-form>
       <input type="hidden" name="intent" value="save-coupon" />
       <div class="gateway-grid-3">
         <label>
@@ -171,7 +227,27 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
         <p>{fmt(pricingCopy.lead, { quota: pricing.monthlyQuotaPercentOfNode, cardCredit: pricing.cardTopupCreditBps / 100 })}</p>
       </div>
     </div>
-    <form class="admin-settings-form" action="/admin/coupons/" method="post">
+    <div class="pricing-presets" data-pricing-presets={JSON.stringify(pricingPresets)}
+      data-filled-template={pricingCopy.presetFilled} data-changed-template={pricingCopy.presetChanged}>
+      <h3>{pricingCopy.presetTitle}</h3>
+      <p class="u-muted">{pricingCopy.presetLead}</p>
+      <div class="pricing-preset-grid">
+        <article>
+          <button class="ws-secondary" type="button" data-preset="current" data-preset-name={pricingCopy.presetCurrent}>{pricingCopy.presetCurrent}</button>
+          <p>{pricingCopy.presetCurrentDesc}</p>
+        </article>
+        <article>
+          <button class="ws-secondary" type="button" data-preset="code" data-preset-name={pricingCopy.presetCode}>{pricingCopy.presetCode}</button>
+          <p>{pricingCopy.presetCodeDesc}</p>
+        </article>
+        <article>
+          <button class="ws-secondary" type="button" data-preset="session" data-preset-name={pricingCopy.presetSession}>{pricingCopy.presetSession}</button>
+          <p>{pricingCopy.presetSessionDesc}</p>
+        </article>
+      </div>
+      <p class="pricing-preset-status" role="status" data-preset-status hidden></p>
+    </div>
+    <form class="admin-settings-form" action="/admin/coupons/" method="post" data-pricing-form>
       <input type="hidden" name="intent" value="save-pricing-config" />
       <div class="gateway-grid-3">
         <label>{pricingCopy.session3hLe4}<input name="session_3h_le4" type="number" min="1000" step="1000" value={pricing.session3hVnd.le4Gb} /></label>
@@ -210,3 +286,52 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
     </form>
   </section>
 </div>
+
+<script>
+  // Fill-only presets: set input values + highlight diffs vs saved config.
+  // Never submits; the admin reviews and presses Save themselves.
+  const presetRoot = document.querySelector<HTMLElement>('[data-pricing-presets]');
+  const pricingForm = document.querySelector<HTMLFormElement>('[data-pricing-form]');
+  if (presetRoot && pricingForm) {
+    const presets = JSON.parse(presetRoot.dataset.pricingPresets || '{}') as Record<string, Record<string, number>>;
+    const status = presetRoot.querySelector<HTMLElement>('[data-preset-status]');
+    presetRoot.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const values = presets[button.dataset.preset || ''];
+        if (!values) return;
+        let changed = 0;
+        for (const [name, value] of Object.entries(values)) {
+          const input = pricingForm.elements.namedItem(name) as HTMLInputElement | null;
+          if (!input) continue;
+          if (input.type === 'checkbox') {
+            input.checked = value === 1;
+          } else {
+            input.value = String(value);
+          }
+          const differs = String(value) !== String(presets.current?.[name]);
+          input.classList.toggle('is-preset-changed', differs);
+          if (differs) changed += 1;
+        }
+        if (status) {
+          const filled = (presetRoot.dataset.filledTemplate || '').replace('{name}', button.dataset.presetName || '');
+          const changedText = (presetRoot.dataset.changedTemplate || '').replace('{count}', String(changed));
+          status.textContent = changed ? `${filled} ${changedText}` : filled;
+          status.hidden = false;
+        }
+      });
+    });
+  }
+</script>
+<style>
+  .pricing-presets { margin-bottom: 16px; }
+  .pricing-presets h3 { margin: 0 0 6px; font-size: 15px; }
+  .pricing-presets > p { margin: 0 0 12px; font-size: 13px; max-width: 78ch; }
+  .pricing-preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .pricing-preset-grid article { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: grid; gap: 8px; align-content: start; }
+  .pricing-preset-grid button { justify-self: start; min-height: 44px; }
+  .pricing-preset-grid button:hover, .pricing-preset-grid button:focus-visible { border-color: var(--accent-border); }
+  .pricing-preset-grid p { margin: 0; font-size: 13px; color: var(--muted); }
+  .pricing-preset-status { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--warning-border); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning); font-size: 13px; font-weight: 600; }
+  [data-pricing-form] input.is-preset-changed { border-color: var(--warning-border); box-shadow: 0 0 0 3px var(--warning-soft); }
+  @media (max-width: 640px) { .pricing-preset-grid { grid-template-columns: 1fr; } }
+</style>

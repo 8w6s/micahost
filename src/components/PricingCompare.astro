@@ -1,0 +1,108 @@
+---
+import Icon from './Icon.astro';
+import { fmt, formatVndLang, getMessages, type Lang } from '../lib/i18n';
+import {
+  diskFeeMonthlyForRamVnd,
+  getPricingConfig,
+  payByPlayHourlyVnd,
+  sessionExtendPriceVnd,
+  sessionPriceForRamVnd,
+  suggestedMonthlyPriceVnd,
+} from '../../server/pricing';
+
+/**
+ * Buổi / giờ / tháng comparison from the real pricing config
+ * (server/pricing.ts, admin-editable). Example machine: 4GB.
+ * Honest Singapore ping note + split-bill math — competitor refresh
+ * 2026-12-26 gap #6: stop the 35k-vs-149k monthly comparison from
+ * killing conversion before session/split-bill is seen.
+ */
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = getMessages(lang).surfaces.pricingCompare;
+const cfg = getPricingConfig();
+const vnd = (n: number) => formatVndLang(n, lang);
+const RAM = 4;
+const session = sessionPriceForRamVnd(RAM, 3, cfg);
+const session5h = sessionPriceForRamVnd(RAM, 5, cfg);
+const extend = sessionExtendPriceVnd(RAM, 1, cfg);
+const first = cfg.promo.firstSessionVnd;
+const hourly = payByPlayHourlyVnd(RAM, cfg);
+const disk = diskFeeMonthlyForRamVnd(RAM, cfg);
+const monthly = suggestedMonthlyPriceVnd(RAM, cfg) ?? 0;
+const firstMonth = Math.round((monthly * (100 - cfg.promo.firstMonthDiscountPercent)) / 100);
+const ladder = Object.entries(cfg.monthlyLadderVnd)
+  .map(([gb, price]) => ({ gb: Number(gb), price }))
+  .sort((a, b) => a.gb - b.gb);
+---
+
+<section class="section container pricing-compare" id="cach-tra">
+  <div class="section-intro">
+    <div><p class="eyebrow">{t.eyebrow}</p><h2>{t.heading}</h2></div>
+    <p>{t.lead}</p>
+  </div>
+  <div class="pc-grid">
+    <article class="pc-card is-session">
+      <h3><Icon name="mica-users" size={18} /> {t.colSession}</h3>
+      <p class="pc-price">{fmt(t.sessionPrice, { price: vnd(session) })}</p>
+      <p class="pc-sub">{fmt(t.sessionSub, { price5h: vnd(session5h), extend: vnd(extend), first: vnd(first) })}</p>
+      <p class="pc-row"><strong>{t.rowFit}:</strong> {t.fitSession}</p>
+      <p class="pc-row"><strong>{t.rowExample}:</strong> {fmt(t.exampleSession, {
+        price: vnd(session), total: vnd(session * 8),
+        perPerson: vnd(Math.ceil(session / 4)), firstPerPerson: vnd(Math.ceil(first / 4)),
+      })}</p>
+      <a class="plain-link" href="/customer/sessions/">{t.ctaSession} <Icon name="arrow-right" /></a>
+    </article>
+    <article class="pc-card">
+      <h3><Icon name="mica-moon" size={18} /> {t.colPayByPlay}</h3>
+      <p class="pc-price">{fmt(t.payPrice, { price: vnd(hourly) })}</p>
+      <p class="pc-sub">{fmt(t.paySub, { disk: vnd(disk), waiver: cfg.diskWaiverAwakeHoursMonthly })}</p>
+      <p class="pc-row"><strong>{t.rowFit}:</strong> {t.fitPay}</p>
+      <p class="pc-row"><strong>{t.rowExample}:</strong> {fmt(t.examplePay, {
+        hours: vnd(hourly * 24), disk: vnd(disk), total: vnd(hourly * 24 + disk),
+      })}</p>
+      <a class="plain-link" href="/game-server/#cau-hinh">{t.ctaPlans} <Icon name="arrow-right" /></a>
+    </article>
+    <article class="pc-card">
+      <h3><Icon name="mica-clock" size={18} /> {t.colMonthly}</h3>
+      <p class="pc-price">{fmt(t.monthlyPrice, { price: vnd(monthly) })}</p>
+      <p class="pc-sub">{fmt(t.monthlySub, { discount: cfg.promo.firstMonthDiscountPercent })}</p>
+      <p class="pc-row"><strong>{t.rowFit}:</strong> {t.fitMonthly}</p>
+      <p class="pc-row"><strong>{t.rowExample}:</strong> {fmt(t.exampleMonthly, {
+        price: vnd(monthly), firstMonth: vnd(firstMonth),
+      })}</p>
+      <a class="plain-link" href="/game-server/#cau-hinh">{t.ctaPlans} <Icon name="arrow-right" /></a>
+    </article>
+  </div>
+  <p class="pc-ladder"><span>{t.ladderLabel}</span>
+    {ladder.map((step) => <span class="pc-ladder-item">{fmt(t.ladderItem, { ram: step.gb, price: vnd(step.price) })}</span>)}
+  </p>
+  <div class="pc-notes">
+    <article>
+      <h3><Icon name="mica-qr" size={16} /> {t.splitTitle}</h3>
+      <p>{fmt(t.splitBody, { perPerson: vnd(Math.ceil(session / 4)), price: vnd(session) })}</p>
+    </article>
+    <article>
+      <h3><Icon name="mica-network" size={16} /> {t.pingTitle}</h3>
+      <p>{t.pingBody}</p>
+    </article>
+  </div>
+</section>
+
+<style>
+  .pc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .pc-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 18px; display: grid; gap: 10px; align-content: start; }
+  .pc-card.is-session { border-color: var(--accent-border); background: var(--surface-raised); }
+  .pc-card h3, .pc-notes h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .pc-price { margin: 0; font-size: 22px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .pc-sub { margin: 0; font-size: 13px; color: var(--dim); }
+  .pc-row { margin: 0; font-size: 14px; color: var(--muted); }
+  .pc-row strong { color: var(--ink); }
+  .pc-card .plain-link { margin-top: 4px; }
+  .pc-ladder { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 16px 0 0; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .pc-ladder-item { color: var(--muted); }
+  .pc-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 16px; }
+  .pc-notes article { border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+  .pc-notes p { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+  @media (max-width: 640px) { .pc-grid, .pc-notes { grid-template-columns: 1fr; } }
+</style>
