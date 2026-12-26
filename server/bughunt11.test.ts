@@ -252,3 +252,92 @@ test('L9: dangerous env keys blocked in panel editor', async () => {
   }
   expect(store.isBlockedEnvKey('MICAHOST_ORIGIN')).toBe(false);
 });
+
+function insertSession(hostId: number, status: string, code: string) {
+  const id = randomUUID(); const now = Date.now();
+  db.query(`INSERT INTO rental_sessions (id, host_account_id, product_id, product_name, cpu, ram, disk, location,
+      duration_hours, split_count, monthly_price, total_amount, status, invite_code, collect_deadline_at, created_at, updated_at)
+    VALUES (?, ?, 'bh11-plan', 'BH11 Plan', '2 vCPU', '4 GB', '40 GB', ?, 3, 2, 200000, 30000, ?, ?, ?, ?, ?)`)
+    .run(id, hostId, location, status, code, now + 3_600_000, now, now);
+  return id;
+}
+function insertPaidGuestPayment(sessionId: string, amount: number) {
+  const orderId = randomUUID(); const invoiceId = randomUUID(); const paymentId = randomUUID();
+  const now = Date.now();
+  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+    VALUES (?, ?, 'bh11-plan', 'BH11', 'hosting', 'game', ?, '2 vCPU', '4 GB', '40 GB', 1, 200000, ?, 'active', ?)`)
+    .run(orderId, customerId, location, amount, now);
+  db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, invoice_type, due_at, paid_at, period_start, period_end)
+    VALUES (?, ?, ?, ?, ?, 'paid', 'session_share', ?, ?, ?, ?)`)
+    .run(invoiceId, orderId, customerId, `BH11G-${invoiceId.slice(0, 8)}`, amount, now, now, now, now + 3_600_000);
+  db.query(`INSERT INTO rental_session_payments (id, session_id, kind, display_name, amount, invoice_id, status, created_at)
+    VALUES (?, ?, 'guest_share', 'Guest', ?, ?, 'pending', ?)`)
+    .run(paymentId, sessionId, amount, invoiceId, now);
+  return paymentId;
+}
+
+test('M5: cap-blocked guest payment escrows and does not block later syncs', async () => {
+  const rental = await import('./session-rental');
+  rental.syncSessionPayments(); // ensure tables
+  const host = insertAccount('host11@test.local', 'customer');
+  for (let i = 0; i < 10; i++) insertSession(host, 'active', `BH11ACT${i}`);
+  const capped = insertSession(host, 'collecting', 'BH11CAP1');
+  db.query(`INSERT INTO rental_session_members (id, session_id, account_id, is_host, share_amount, paid_amount, status, joined_at)
+    VALUES (?, ?, ?, 1, 15000, 15000, 'paid', ?)`).run(randomUUID(), capped, host, Date.now());
+  const cappedPayment = insertPaidGuestPayment(capped, 15_000);
+  // A second, unrelated guest payment (session closed -> escrow path).
+  const other = insertSession(customerId, 'cancelled', 'BH11OTH1');
+  const otherPayment = insertPaidGuestPayment(other, 5_000);
+  const synced = rental.syncSessionPayments();
+  expect(synced).toBeGreaterThanOrEqual(2);
+  const statuses = db.query<{ id: string; status: string }, [string, string]>(
+    'SELECT id, status FROM rental_session_payments WHERE id IN (?, ?)').all(cappedPayment, otherPayment);
+  expect(statuses.every((r) => r.status === 'refunded')).toBe(true);
+  const holds = db.query<{ n: number }, []>(
+    "SELECT COUNT(*) AS n FROM rental_guest_refund_holds WHERE reason = 'host_active_session_cap'").get()!.n;
+  expect(holds).toBe(1);
+});
+
+test('M6: card poll is fair, polls needs_review, queue oldest-first, bulk skips unconfirmed pending', async () => {
+  const card = await import('./card-topup');
+  card.ensureCardTopupSchema(db);
+  const now = Date.now();
+  const insertCard = (status: string, reason: string, created: number, updated: number) => {
+    const id = randomUUID();
+    db.query(`INSERT INTO card_topups (id, account_id, provider, card_type, denomination_vnd, credit_bps, credit_vnd,
+        serial_hash, serial_last4, pin_hash, pin_last4, status, reject_reason, created_at, updated_at)
+      VALUES (?, ?, 'http', 'viettel', 100000, 8200, 82000, ?, '1111', ?, '2222', ?, ?, ?, ?)`)
+      .run(id, customerId, `s-${id}`, `p-${id}`, status, reason, created, updated);
+    return id;
+  };
+  const stuck = insertCard('pending', '', now - 10_000, now - 10_000);
+  const review = insertCard('needs_review', 'amount_missing', now - 5_000, now - 5_000);
+  const fresh = insertCard('pending', '', now - 1_000, now - 1_000);
+  const provider = {
+    kind: 'http' as const,
+    submit: async () => ({ status: 'pending' as const, providerRef: 'x' }),
+    check: async ({ requestId }: { requestId: string }) => {
+      if (requestId === stuck) throw new Error('provider down');
+      return { status: 'credited' as const, providerRef: 'x', actualDenominationVnd: 100_000 };
+    },
+  };
+  const before = balance(customerId);
+  const summary = await card.reconcilePendingCardTopups(50, { provider: provider as never });
+  expect(summary.checked).toBeGreaterThanOrEqual(3);
+  expect(summary.credited).toBeGreaterThanOrEqual(2);
+  expect(balance(customerId)).toBe(before + 164_000);
+  const stuckRow = db.query<{ attempts: number; updated_at: number; status: string }, [string]>(
+    'SELECT attempts, updated_at, status FROM card_topups WHERE id = ?').get(stuck)!;
+  expect(stuckRow.attempts).toBeGreaterThanOrEqual(1);
+  expect(stuckRow.updated_at).toBeGreaterThan(now - 10_000);
+  expect(db.query<{ status: string }, [string]>('SELECT status FROM card_topups WHERE id = ?').get(review)!.status).toBe('credited');
+  expect(db.query<{ status: string }, [string]>('SELECT status FROM card_topups WHERE id = ?').get(fresh)!.status).toBe('credited');
+  // Admin open queue oldest first: stuck (oldest open) leads.
+  const queue = card.listAdminCardTopups('open', 100);
+  expect(queue[0]?.id).toBe(stuck);
+  // Bulk credit refuses plain pending without provider confirmation.
+  const bulk = card.resolveCardTopupsBulkByAdmin({ topupIds: [stuck], adminId, note: 'bulk test credit' });
+  expect(bulk.credited).toBe(0);
+  expect(bulk.failed).toBe(1);
+  expect(balance(customerId)).toBe(before + 164_000);
+});

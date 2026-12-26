@@ -441,6 +441,7 @@ export function ensureSessionRentalTables() {
   addColumn('warned_15m_at', 'warned_15m_at INTEGER');
   addColumn('power_synced_at', 'power_synced_at INTEGER');
   addColumn('power_attempts', 'power_attempts INTEGER NOT NULL DEFAULT 0');
+  addColumn('power_claim_until', 'power_claim_until INTEGER');
   addColumn('provisioned_at', 'provisioned_at INTEGER');
   addColumn('provision_deadline_at', 'provision_deadline_at INTEGER');
   // M6: đánh dấu buổi giá promo để chỉ một buổi promo đang gom/tài khoản.
@@ -796,15 +797,32 @@ function refundUnprovisionedSession(
 ) {
   if (session.bundle_id) {
     // Give the bundle credit back: the session never ran.
+    // L13: a bundle that expired while provisioning was failing gets its
+    // credit back with a 7-day grace instead of silently losing it. A
+    // refunded bundle stays refunded (host already compensated in money).
     db.query(`UPDATE session_bundles
       SET sessions_used = MAX(0, sessions_used - 1),
-          status = CASE WHEN status = 'exhausted' AND expires_at > ? THEN 'active' ELSE status END,
+          status = CASE
+            WHEN status = 'exhausted' AND expires_at > ? THEN 'active'
+            WHEN status = 'expired' THEN 'active'
+            ELSE status END,
+          expires_at = CASE WHEN status = 'expired' THEN MAX(expires_at, ? + 7 * 86400000) ELSE expires_at END,
           updated_at = ?
-      WHERE id = ?`).run(now, now, session.bundle_id);
+      WHERE id = ?`).run(now, now, now, session.bundle_id);
     // Bundle host member "paid" with a credit, not wallet money: refunding
     // it to the wallet would mint money. Mark refunded without credit.
     db.query(`UPDATE rental_session_members SET status = 'refunded'
       WHERE session_id = ? AND is_host = 1 AND status = 'paid'`).run(session.id);
+  }
+  // L13: extension payments (wallet or QR) made during the unprovisioned
+  // window are refunded too — the session never ran.
+  for (const payment of listSessionPayments(db, session.id)) {
+    if (payment.kind === 'extend' && payment.status === 'credited') {
+      const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
+      walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
+        `Hoàn khoản gia hạn buổi ${session.invite_code} (server không cấp phát được)`, now);
+      db.query("UPDATE rental_session_payments SET status = 'refunded' WHERE id = ?").run(payment.id);
+    }
   }
   refundAndClose(db, session, 'cancelled', now);
   if (session.service_id) {
@@ -1101,9 +1119,16 @@ export function getRentalSessionView(sessionId: string, accountId: number): Rent
   };
 }
 
+let lastListSweepAt = 0;
 export function listMyRentalSessions(accountId: number): RentalSessionView[] {
   ensureSessionRentalTables();
-  sweepRentalSessions();
+  // L13: list views re-swept the whole table per render; scheduler and
+  // action paths still sweep immediately, list is throttled to 10s.
+  const nowMs = Date.now();
+  if (nowMs - lastListSweepAt >= 10_000) {
+    lastListSweepAt = nowMs;
+    sweepRentalSessions(nowMs);
+  }
   const db = database();
   const rows = db.query<RentalSession, [number]>(`
     SELECT s.* FROM rental_sessions s
@@ -1416,6 +1441,12 @@ export function extendRentalSession(
       VALUES (?, ?, ?, ?, ?, 'paid', 'session', 1, ?, ?, ?, ?)`)
       .run(invoiceId, session.order_id, accountId, number, price, now, now,
         applied.woke ? now : session.ends_at, applied.endsAt);
+    // L13: record wallet extensions like QR ones so provision-failure
+    // refund can return them.
+    db.query(`INSERT INTO rental_session_payments
+      (id, session_id, kind, account_id, display_name, amount, extend_hours, invoice_id, status, created_at, credited_at)
+      VALUES (?, ?, 'extend', ?, '', ?, ?, ?, 'credited', ?, ?)`)
+      .run(randomUUID(), session.id, accountId, price, extraHours, invoiceId, now, now);
     return { price, endsAt: applied.endsAt, woke: applied.woke, serviceId: applied.serviceId };
   });
   const outcome = run.immediate();
@@ -1522,11 +1553,17 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
       stopped += 1;
       continue;
     }
-    db.query('UPDATE rental_sessions SET power_attempts = power_attempts + 1 WHERE id = ?').run(row.id);
+    // L13: claim before attempting so concurrent sweeps cannot burn the
+    // 30-attempt budget on the same session.
+    const claimed = db.query(`UPDATE rental_sessions
+      SET power_attempts = power_attempts + 1, power_claim_until = ?
+      WHERE id = ? AND status = 'ended' AND power_synced_at IS NULL
+        AND (power_claim_until IS NULL OR power_claim_until < ?)`).run(now + 120_000, row.id, now);
+    if (claimed.changes !== 1) continue;
     try {
       const result = await powerSyncImpl(row.service_id, 'suspend');
       if (result.failures.length === 0) {
-        db.query('UPDATE rental_sessions SET power_synced_at = ? WHERE id = ? AND status = ?')
+        db.query('UPDATE rental_sessions SET power_synced_at = ?, power_claim_until = NULL WHERE id = ? AND status = ?')
           .run(now, row.id, 'ended');
         stopped += 1;
       }
@@ -1609,7 +1646,7 @@ export function sweepRentalSessions(now = Date.now()): {
   ensureSessionRentalTables();
   const db = database();
   const stale = db.query<RentalSession, [number]>(
-    "SELECT * FROM rental_sessions WHERE status = 'collecting' AND collect_deadline_at < ?",
+    "SELECT * FROM rental_sessions WHERE status = 'collecting' AND collect_deadline_at < ? LIMIT 500",
   ).all(now);
   let expired = 0;
   for (const session of stale) {
@@ -1628,6 +1665,7 @@ export function sweepRentalSessions(now = Date.now()): {
     SELECT s.*, sv.status AS service_status FROM rental_sessions s
     LEFT JOIN services sv ON sv.id = s.service_id
     WHERE s.status = 'active' AND s.provisioned_at IS NULL AND s.service_id IS NOT NULL
+    LIMIT 500
   `).all();
   for (const session of unprovisioned) {
     if (session.service_status === 'active' || session.service_status === 'failed'
@@ -1644,7 +1682,7 @@ export function sweepRentalSessions(now = Date.now()): {
     }
   }
   const finished = db.query<RentalSession, [number]>(
-    "SELECT * FROM rental_sessions WHERE status = 'active' AND provisioned_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at <= ?",
+    "SELECT * FROM rental_sessions WHERE status = 'active' AND provisioned_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at <= ? LIMIT 500",
   ).all(now);
   let ended = 0;
   for (const session of finished) {
@@ -2368,7 +2406,47 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
         wokeServiceId: applied.woke ? applied.serviceId : null,
       };
     });
-    const outcome = run.immediate();
+    // M5 (bughunt11): per-row isolation — one cap-blocked payment must
+    // not poison every later sync. Cap-blocked money falls back to a
+    // guest escrow hold / host wallet credit instead of stranding.
+    let outcome: { serviceId: string | null; wokeServiceId: string | null } | null = null;
+    try {
+      outcome = run.immediate();
+    } catch (error) {
+      if (error instanceof Error && error.message === 'too many active sessions') {
+        try {
+          const fallback = db.transaction(() => {
+            const payment = db.query<RentalSessionPayment, [string]>(
+              'SELECT * FROM rental_session_payments WHERE id = ?',
+            ).get(row.id);
+            const session = getSessionRow(db, row.session_id);
+            if (!payment || payment.status !== 'pending' || !session) return false;
+            if (payment.kind === 'guest_share') {
+              const claimed = db.query(
+                "UPDATE rental_session_payments SET status = 'refunded', credited_at = ? WHERE id = ? AND status = 'pending'",
+              ).run(now, payment.id);
+              if (claimed.changes !== 1) return false;
+              recordGuestRefundHold(db, {
+                sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+                hostAccountId: session.host_account_id, displayName: payment.display_name,
+                amount: payment.amount, reason: 'host_active_session_cap', now,
+              });
+              return true;
+            }
+            const claimed = db.query(
+              "UPDATE rental_session_payments SET status = 'wallet_credited', credited_at = ? WHERE id = ? AND status = 'pending'",
+            ).run(now, payment.id);
+            if (claimed.changes !== 1) return false;
+            const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
+            walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
+              `Hoàn ví khoản gia hạn QR buổi ${session.invite_code} (chủ buổi đã đạt trần buổi đang chạy)`, now);
+            return true;
+          });
+          if (fallback.immediate()) synced += 1;
+        } catch { /* leave pending; next sync retries this row only */ }
+      }
+      // Any other error: leave this row pending, keep syncing the rest.
+    }
     if (outcome) {
       synced += 1;
       provisionInBackground(outcome.serviceId, database()
