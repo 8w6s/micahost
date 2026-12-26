@@ -154,5 +154,9 @@ export const errorsEn = {
   'addons.unlinked': 'Server is not linked to a container/node yet.',
   'addons.limit': 'Server reached the managed plugin/mod limit.',
   'addons.invalid-pack': 'The .mrpack modpack file is invalid or contains unsafe paths; nothing was written to the server.',
+  'addons.busy': 'The server is busy with another plugin/mod install or removal; wait for it to finish, reload, then retry.',
+  'addons.disk-limit': 'Not enough disk space in the service plan for this; remove old content, upgrade the disk plan, or pick a smaller pack.',
+  'addons.not-running': 'The server is stopped, so installs/removals cannot run through the Docker node; start the server, then retry.',
+  'panel.addonsInstallBusy': 'A plugin/mod install or removal is in progress (possibly a large modpack), so file/power/backup actions are temporarily blocked to avoid corrupting data; wait for it to finish, then retry.',
   'panel.addonsModpackConfirm': 'Installing a modpack needs explicit confirmation (back up first; mods outside the pack move into the safety snapshot).',
 } as const;

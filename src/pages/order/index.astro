@@ -633,7 +633,14 @@ if (Astro.request.method === 'POST') {
           if (walletToggle) {
             const enough = walletBal >= grand && grand > 0;
             walletToggle.disabled = !enough;
-            walletToggle.checked = walletFirstChecked({ balance: walletBal, total: grand, userUnticked: walletUnticked });
+            /* L8 (bughunt9): after a submit attempt, totals sync must
+               not auto-flip the wallet choice — that changed the
+               intent fingerprint and minted a fresh idempotency key
+               for unchanged user intent (bfcache pageshow replay
+               became a duplicate order). Manual toggling still can. */
+            if (walletToggle.dataset.checkoutAttempted !== '1') {
+              walletToggle.checked = walletFirstChecked({ balance: walletBal, total: grand, userUnticked: walletUnticked });
+            }
             const note = root.querySelector<HTMLElement>('[data-pub-wallet-note]');
             if (note) note.hidden = !walletToggle.checked;
           }
@@ -808,6 +815,7 @@ if (Astro.request.method === 'POST') {
         if (!submitGuard.tryAcquire()) { event.preventDefault(); return; }
         couponGuard.invalidate();
         syncCheckoutKey();
+        if (walletToggle) walletToggle.dataset.checkoutAttempted = '1';
         if (directKey) intentTracker.noteAttempt(intentFingerprint(), directKey.value);
         if (checkoutBtn && !checkoutBtn.disabled) {
           checkoutBtn.disabled = true;

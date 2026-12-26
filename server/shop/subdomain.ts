@@ -576,7 +576,7 @@ function assertDnsClaimable(env: Record<string, string | undefined>): void {
 /** M7: per-account live+held caps + release/claim shared cooldown. */
 function assertAntiSquat(
   db: ReturnType<typeof database>,
-  input: { serviceId: string; accountId: number; name: string },
+  input: { serviceId: string; accountId: number; name: string; renamingFrom?: string },
   now: number,
 ): void {
   const live = db.query<{ name: string }, [number]>(
@@ -592,12 +592,22 @@ function assertAntiSquat(
   ).all(input.accountId, now)) held.add(row.name.toLowerCase());
   for (const name of live) held.delete(name);
   const reclaimingOwn = held.has(input.name) || live.includes(input.name);
-  if (!reclaimingOwn && held.size >= SUBDOMAIN_MAX_HELD_PER_ACCOUNT) {
+  /* L7 (bughunt9): rename keeps the live count constant (old name
+     becomes a hold, new name becomes live), so the total cap must
+     not block an account already at cap from renaming. The held cap
+     still applies to the projected hold count after the rename. */
+  const projectedHeld = input.renamingFrom
+    ? held.size + (held.has(input.name) ? 0 : 1)
+    : held.size;
+  if (input.renamingFrom
+    ? projectedHeld > SUBDOMAIN_MAX_HELD_PER_ACCOUNT
+    : !reclaimingOwn && held.size >= SUBDOMAIN_MAX_HELD_PER_ACCOUNT) {
     throw new SubdomainError('rate-limited',
       `Tài khoản đang giữ chỗ ${held.size} tên subdomain vừa giải phóng/đổi tên (tối đa ${SUBDOMAIN_MAX_HELD_PER_ACCOUNT}). `
       + 'Hãy nhận lại một tên đang giữ hoặc chờ hết thời gian giữ chỗ.', 429);
   }
-  if (!reclaimingOwn && live.length + held.size >= SUBDOMAIN_MAX_NAMES_PER_ACCOUNT) {
+  if (!input.renamingFrom && !reclaimingOwn
+    && live.length + held.size >= SUBDOMAIN_MAX_NAMES_PER_ACCOUNT) {
     throw new SubdomainError('rate-limited',
       `Tài khoản đã đạt giới hạn ${SUBDOMAIN_MAX_NAMES_PER_ACCOUNT} tên subdomain (đang dùng + giữ chỗ).`, 429);
   }
@@ -707,12 +717,22 @@ export function claimGameSubdomain(
       db.query(`UPDATE game_subdomains
         SET status = 'active', sync_status = 'pending', sync_attempts = 0,
             next_retry_at = NULL, last_error = NULL, released_at = NULL,
-            grace_until = NULL, previous_fqdn = NULL, fqdn = ?, base_domain = ?,
+            grace_until = NULL, previous_fqdn = ?, fqdn = ?, base_domain = ?,
             minecraft = ?, claimed_at = ?, updated_at = ?,
-            sync_version = sync_version + 1,
-            sync_claim_token = '', sync_claim_expires_at = 0
+            sync_version = sync_version + 1
         WHERE id = ?`)
-        .run(fqdn, base,
+        .run(
+          /* L7 (bughunt9): a base-domain change since release must
+             not orphan the old-fqdn records — previous_fqdn keeps
+             pointing at them so sync deletes/reuses them. The sync
+             lease is deliberately NOT cleared: an in-flight
+             released-row sync keeps its claim, the revived row's
+             sync queues behind it (sync-in-progress -> reconcile),
+             instead of both syncs racing provider deletes/creates. */
+          releasedRow.base_domain !== base
+            ? releasedRow.fqdn
+            : releasedRow.previous_fqdn,
+          fqdn, base,
           isMinecraftJavaService(svc.product_name, svc.docker_image, svc.selected_os) ? 1 : 0,
           now, now, releasedRow.id);
       db.query('DELETE FROM game_subdomain_holds WHERE name = ? AND account_id = ?')
@@ -779,7 +799,10 @@ export function renameGameSubdomain(
     /* L6: rename creates a 14-day hold on the old name, so the
        held/total caps apply exactly like claim (24h cooldown alone
        allowed ~14 held names via renames vs the 5 cap). */
-    assertAntiSquat(db, { serviceId: svc.id, accountId: input.accountId, name: verdict.name }, now);
+    assertAntiSquat(db, {
+      serviceId: svc.id, accountId: input.accountId, name: verdict.name,
+      renamingFrom: existing.name,
+    }, now);
     if (existing.renamed_at && now - existing.renamed_at < SUBDOMAIN_RENAME_COOLDOWN_MS) {
       const hours = Math.ceil((existing.renamed_at + SUBDOMAIN_RENAME_COOLDOWN_MS - now) / 3_600_000);
       throw new SubdomainError('cooldown', `Vừa đổi tên gần đây, chờ khoảng ${hours} giờ nữa mới đổi tiếp được (mỗi lần đổi cách nhau 24 giờ).`, 429);

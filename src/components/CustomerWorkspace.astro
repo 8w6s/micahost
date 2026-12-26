@@ -1083,7 +1083,11 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         if (walletToggle) {
           walletToggle.disabled = !enough;
           // Wallet-first: ví đủ tiền thì chọn sẵn, trừ khi khách tự bỏ tick.
-          walletToggle.checked = enough && !walletUnticked;
+          // L8 (bughunt9): after a submit attempt, never auto-flip —
+          // it would rotate the idempotency key for unchanged intent.
+          if (walletToggle.dataset.checkoutAttempted !== '1') {
+            walletToggle.checked = enough && !walletUnticked;
+          }
         }
         if (walletNote) {
           if (isFree) {
@@ -1309,6 +1313,9 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           os: val('[data-checkout-os]'),
           coupon: (couponInput?.value ?? '').trim().toUpperCase(),
           ssh: (summary.querySelector<HTMLTextAreaElement>('textarea[name="ssh_public_key"]')?.value ?? '').trim(),
+          /* L8 (bughunt9): save-key intent is part of the order. */
+          saveSsh: summary.querySelector<HTMLInputElement>('[data-save-ssh-toggle]')?.checked ? '1' : '0',
+          sshLabel: (summary.querySelector<HTMLInputElement>('[data-ssh-label]')?.value ?? '').trim(),
           wallet: walletToggle?.checked ? '1' : '0',
         });
       };
@@ -1335,6 +1342,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         if (!checkoutGuard.tryAcquire()) { event.preventDefault(); return; }
         couponGuard.invalidate();
         renewCheckoutKey();
+        if (walletToggle) walletToggle.dataset.checkoutAttempted = '1';
         const keyInput = checkoutKeyInput();
         if (keyInput) intentTracker.noteAttempt(intentFingerprint(), keyInput.value);
         const disable = (el: HTMLInputElement | HTMLSelectElement | HTMLButtonElement | null) => {
@@ -1454,6 +1462,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         }
         renewCheckoutKey();
       });
+      sshLabelInput?.addEventListener('input', () => renewCheckoutKey());
 
       const orderSearchInput = picker.querySelector<HTMLInputElement>('[data-order-plan-search]');
       const orderLocSelect = picker.querySelector<HTMLSelectElement>('[data-order-plan-location]');
@@ -2472,7 +2481,9 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         const bal = Number(walletBox.dataset.walletBalance || 0);
         const canPay = bal >= finalTotal && finalTotal > 0;
         walletToggle.disabled = !canPay;
-        walletToggle.checked = canPay && walletToggle.dataset.userUnticked !== '1';
+        if (walletToggle.dataset.checkoutAttempted !== '1') {
+          walletToggle.checked = canPay && walletToggle.dataset.userUnticked !== '1';
+        }
         if (walletNote) {
           walletNote.textContent = canPay
             ? (builder.dataset.walletEnough || '').replace('{amount}', fmtVnd(bal - finalTotal))

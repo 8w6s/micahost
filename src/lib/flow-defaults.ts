@@ -263,8 +263,11 @@ export function createCheckoutIntentTracker(): CheckoutIntentTracker {
 
 /** Stable fingerprint of checkout intent fields (key excluded). */
 export function checkoutFingerprint(fields: Record<string, string>): string {
-  return Object.keys(fields).sort()
-    .map((key) => `${key}=${fields[key] ?? ''}`).join('&');
+  /* L8 (bughunt9): JSON encoding is unambiguous — joining raw values
+     with &/= let a crafted coupon value collide with a different
+     intent's fingerprint. */
+  return JSON.stringify(Object.keys(fields).sort()
+    .map((key) => [key, fields[key] ?? '']));
 }
 
 /** L7: remembered choices are scoped per account (shared-browser leak)

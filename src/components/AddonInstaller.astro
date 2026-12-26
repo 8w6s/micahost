@@ -43,6 +43,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
   <p class="gp-sleep-note" data-addon-unsupported hidden>{g.adUnsupported}</p>
   <p class="gp-sleep-note" data-addon-readonly hidden>{g.adReadOnly}</p>
   <p class="gp-sleep-note" data-addon-suspended hidden>{g.adSuspended}</p>
+  <p class="gp-sleep-note" data-addon-busy hidden>{g.adInstallBusyNote}</p>
   <p class="game-panel-feedback" role="status" data-addon-feedback hidden></p>
 
   <div data-addon-main hidden>
@@ -108,14 +109,14 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
     type Hit = any;
     const state: {
       profile: any; installed: any[]; modpack: any; modpackUpdate: any;
-      operable: boolean;
+      operable: boolean; installBusy: boolean;
       source: string; kind: string; query: string; offset: number;
       total: number; hits: Hit[]; busy: boolean;
       versions: Map<string, any[]>; openProject: string | null;
       updates: Map<string, any>;
     } = {
       profile: null, installed: [], modpack: null, modpackUpdate: null,
-      operable: root.dataset.operable === 'true',
+      operable: root.dataset.operable === 'true', installBusy: false,
       source: 'modrinth', kind: 'plugin', query: '', offset: 0,
       total: 0, hits: [], busy: false,
       versions: new Map(), openProject: null, updates: new Map(),
@@ -141,10 +142,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const error = new Error(data.error || data.message || g.adLoadErr) as Error & { code?: string; status?: number; fileName?: string };
+        const error = new Error(data.error || data.message || g.adLoadErr) as Error & { code?: string; status?: number; fileName?: string; path?: string };
         error.code = data.code;
         error.status = response.status;
         error.fileName = data.fileName;
+        error.path = data.path;
         throw error;
       }
       return data;
@@ -185,7 +187,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           ? state.modpack : undefined)
         : state.installed.find((row) =>
           row.source === source && row.kind === kind && row.project_id === projectId);
-    const mutationsDisabled = () => preview || state.busy || !state.operable || !canManage;
+    const mutationsDisabled = () => preview || state.busy || state.installBusy || !state.operable || !canManage;
 
     /* ---------- seeded preview data ---------- */
     const seedPreviewModpack = () => {
@@ -360,6 +362,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         : `${g.adBrowseHint} ${g.adRestartHint}`;
       el<HTMLElement>('[data-addon-readonly]')!.hidden = preview || canManage;
       el<HTMLElement>('[data-addon-suspended]')!.hidden = preview || state.operable;
+      el<HTMLElement>('[data-addon-busy]')!.hidden = preview || !state.installBusy;
       const checkBtn = el<HTMLButtonElement>('[data-addon-check-updates]');
       if (checkBtn) checkBtn.disabled = preview || !canManage || !state.operable;
     };
@@ -564,7 +567,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         badge.dataset.tone = 'warn';
         badge.textContent = fmt(g.adUpdateAvailable, { version: update.latestVersionName ?? '' });
         title.append(' ', badge);
-      } else if (update) {
+      } else if (update && !update.error) {
         const badge = document.createElement('span');
         badge.className = 'gp-addon-badge';
         badge.dataset.tone = 'ok';
@@ -769,6 +772,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         });
         state.installed = result.addons.installed;
         state.operable = result.addons.operable;
+        state.installBusy = Boolean(result.addons.installBusy);
         state.updates.delete(result.addon.id);
         state.versions.clear();
         const missing = (result.missingDependencies ?? [])
@@ -814,6 +818,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         const result = await api('addons-remove', { installId: row.id, confirm: true });
         state.installed = result.addons.installed;
         state.operable = result.addons.operable;
+        state.installBusy = Boolean(result.addons.installBusy);
         state.updates.delete(row.id);
         state.versions.clear();
         showFeedback(fmt(g.adRemovedOk, { name: row.project_name }));
@@ -829,7 +834,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       if (mutationsDisabled()) return;
       const ok = await confirmDialog(
         fmt(g.adModpackConfirm, {
-          name: hit.title, version: version.versionName ?? '',
+          name: hit.title, version: version.versionName ?? version.versionId ?? '',
           mc: state.profile?.mcVersion ?? '', loader: state.profile?.loader ?? '',
         }),
         g.adModpackConfirmTitle, g.adModpackInstallBtn,
@@ -845,13 +850,22 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         });
         state.installed = result.addons.installed;
         state.modpack = result.addons.modpack;
+        state.operable = result.addons.operable;
+        state.installBusy = Boolean(result.addons.installBusy);
         state.modpackUpdate = null;
         state.versions.clear();
+        const skippedClient = (result.stats?.skippedClientFiles ?? 0)
+          + (result.stats?.clientOverrideFiles ?? 0);
         const notes = [
           result.stats?.quarantinedMods
             ? fmt(g.adModpackQuarantined, { count: String(result.stats.quarantinedMods) }) : '',
-          result.stats?.skippedClientFiles
-            ? fmt(g.adModpackSkippedClient, { count: String(result.stats.skippedClientFiles) }) : '',
+          skippedClient
+            ? fmt(g.adModpackSkippedClient, { count: String(skippedClient) }) : '',
+          result.stats?.ignoredEntries
+            ? fmt(g.adModpackIgnored, {
+              count: String(result.stats.ignoredEntries),
+              path: result.stats.ignoredEntryPaths?.[0] ?? '',
+            }) : '',
           result.prevSnapshotPath
             ? fmt(g.adModpackSnapshot, { path: result.prevSnapshotPath }) : '',
           result.warning ?? '',
@@ -863,7 +877,9 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           }) + (notes ? ` ${notes}` : ''),
         );
       } catch (error) {
-        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+        const err = error as Error & { path?: string };
+        showFeedback(
+          (err.message || g.adLoadErr) + (err.path ? ` (${err.path})` : ''), true);
       } finally {
         state.busy = false;
         renderAll();
@@ -884,12 +900,28 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       state.busy = true;
       renderAll();
       try {
-        const result = await api('addons-modpack-remove', { confirm: true });
+        const result = await api('addons-modpack-remove', {
+          confirm: true, packId: pack.id, versionId: pack.version_id,
+        });
         state.installed = result.addons.installed;
         state.modpack = result.addons.modpack;
+        state.operable = result.addons.operable;
+        state.installBusy = Boolean(result.addons.installBusy);
         state.modpackUpdate = null;
         state.versions.clear();
-        showFeedback(fmt(g.adModpackRemovedOk, { name: pack.project_name }));
+        const notes = [
+          result.restoredFiles
+            ? fmt(g.adModpackRestored, { count: String(result.restoredFiles) }) : '',
+          result.keptModifiedFiles?.length
+            ? fmt(g.adModpackKeptModified, {
+              count: String(result.keptModifiedFiles.length),
+              path: result.keptModifiedFiles[0],
+            }) : '',
+          result.warning ?? '',
+        ].filter(Boolean).join(' ');
+        showFeedback(
+          fmt(g.adModpackRemovedOk, { name: pack.project_name })
+          + (notes ? ` ${notes}` : ''));
       } catch (error) {
         showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
       } finally {
@@ -957,6 +989,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         state.installed = addons.installed;
         state.modpack = addons.modpack ?? null;
         state.operable = addons.operable;
+        state.installBusy = Boolean(addons.installBusy);
         state.kind = state.profile.kinds[0];
         el<HTMLElement>('[data-addon-main]')!.hidden = false;
         renderAll();

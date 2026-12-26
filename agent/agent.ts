@@ -2749,6 +2749,44 @@ export function fileSizeWithin(base: string, rel: string, opts: FileOpOptions = 
   }
 }
 
+/**
+ * H2 (bughunt9): quota accounting cache. A modpack staging run writes
+ * up to 1500 files; walking the whole tree (up to 100k entries,
+ * synchronously, under the per-server lock) for EVERY write blocks
+ * the agent event loop for every server on the node. Cache the walked
+ * total briefly and apply per-write deltas; re-walk after a short TTL
+ * or a bounded number of writes so external growth (the game server
+ * itself writing its world) is re-measured promptly. Rename/delete/
+ * restore invalidate explicitly.
+ */
+export class DiskUsageCache {
+  private entries = new Map<string, { used: number; at: number; writes: number }>();
+  constructor(
+    private ttlMs = 10_000,
+    private maxWrites = 256,
+  ) {}
+  /** Cached usage, or null when a fresh walk is required. */
+  get(name: string, now = Date.now()): number | null {
+    const entry = this.entries.get(name);
+    if (!entry) return null;
+    if (now - entry.at > this.ttlMs || entry.writes >= this.maxWrites) return null;
+    return entry.used;
+  }
+  setWalked(name: string, used: number, now = Date.now()) {
+    this.entries.set(name, { used, at: now, writes: 0 });
+  }
+  applyWrite(name: string, deltaBytes: number) {
+    const entry = this.entries.get(name);
+    if (!entry) return;
+    entry.used = Math.max(0, entry.used + deltaBytes);
+    entry.writes += 1;
+  }
+  invalidate(name: string) {
+    this.entries.delete(name);
+  }
+}
+const diskUsageCache = new DiskUsageCache();
+
 function fileOpts(server: ManagedServer): FileOpOptions {
   // M11 fail closed: without readable meta the denylist/quota are unknown,
   // so file operations refuse instead of running unprotected. Recreate the
@@ -2787,19 +2825,24 @@ async function writeFile(server: ManagedServer, rel: string, req: Request, uploa
   // subtracts its current size instead of double-counting it.
   return withServerLock(server.name, () => {
     const diskMb = server.meta?.resources.diskMb ?? 0;
+    let replacedBytes = 0;
     if (diskMb > 0) {
-      let replacedBytes = 0;
       try {
         replacedBytes = fileSizeWithin(server.dir, rel, opts);
       } catch (error) {
         if (!(error instanceof AgentError) || error.status !== 404) throw error;
       }
-      const used = directoryUsageBytes(server.dir);
+      let used = diskUsageCache.get(server.name);
+      if (used === null) {
+        used = directoryUsageBytes(server.dir);
+        if (Number.isFinite(used)) diskUsageCache.setWalked(server.name, used);
+      }
       if (used - replacedBytes + bytes.length > diskMb * 1024 * 1024) {
         throw new AgentError(413, `disk quota exceeded (${diskMb}MB plan)`);
       }
     }
     const result = writeFileWithin(server.dir, rel, bytes, { ...opts, maxBytes });
+    if (diskMb > 0) diskUsageCache.applyWrite(server.name, bytes.length - replacedBytes);
     return json({ ok: true, path: result.path, size: result.size });
   });
 }
@@ -3589,14 +3632,20 @@ export function isAuthorizedToken(presented: string, tokens: string[]): boolean 
   return ok;
 }
 
-function tokenNextLive(now = Date.now()): boolean {
-  if (!config.tokenNext) return false;
-  /* L7 (bughunt8): a NEXT token without an expiry (legacy/manual env)
-     must not stay live forever — fail closed; the primary token keeps
-     working and the admin re-runs rotation to get a dated NEXT. */
-  if (!config.tokenNextExpiresAt) return false;
-  const expires = Date.parse(config.tokenNextExpiresAt);
+export function tokenNextLiveAt(
+  tokenNext: string, expiresAt: string, now = Date.now(),
+): boolean {
+  if (!tokenNext) return false;
+  /* L7 (bughunt8) + L8 (bughunt9): a NEXT token without an expiry
+     (legacy/manual env) must not stay live forever — fail closed;
+     the primary token keeps working and the admin re-runs rotation
+     to get a dated NEXT. */
+  if (!expiresAt) return false;
+  const expires = Date.parse(expiresAt);
   return Number.isFinite(expires) && expires > now;
+}
+function tokenNextLive(now = Date.now()): boolean {
+  return tokenNextLiveAt(config.tokenNext, config.tokenNextExpiresAt, now);
 }
 
 function authorized(req: Request): boolean {
@@ -3761,18 +3810,28 @@ async function route(req: Request): Promise<Response> {
     if (rest === '/files/rename' && req.method === 'POST') {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return withServerLock(server.name, () => json({ ok: true, ...renameWithin(server.dir, str(body.from), str(body.to), { ...fileOpts(server), replace: body.replace === true }) }));
+      return withServerLock(server.name, () => {
+        const result = renameWithin(server.dir, str(body.from), str(body.to), { ...fileOpts(server), replace: body.replace === true });
+        diskUsageCache.invalidate(server.name);
+        return json({ ok: true, ...result });
+      });
     }
     if (rest === '/files/delete' && req.method === 'POST') {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return withServerLock(server.name, () => json({ ok: true, ...deleteWithin(server.dir, str(body.path), fileOpts(server)) }));
+      return withServerLock(server.name, () => {
+        const result = deleteWithin(server.dir, str(body.path), fileOpts(server));
+        diskUsageCache.invalidate(server.name);
+        return json({ ok: true, ...result });
+      });
     }
     if (rest === '/backup/archive' && req.method === 'POST') {
       return createBackupArchive(await resolveManaged(id), req);
     }
     if (rest === '/backup/restore' && req.method === 'POST') {
-      return restoreBackupArchive(await resolveManaged(id), req);
+      const server = await resolveManaged(id);
+      diskUsageCache.invalidate(server.name);
+      return restoreBackupArchive(server, req);
     }
     return json({ error: 'not found' }, 404);
   }
@@ -3825,6 +3884,9 @@ if (import.meta.main) {
     && !Number.isFinite(Date.parse(config.tokenNextExpiresAt))) {
     console.error('MICA_AGENT_TOKEN_NEXT_EXPIRES_AT must be an ISO timestamp');
     process.exit(1);
+  }
+  if (config.tokenNext && !config.tokenNextExpiresAt) {
+    console.error('MICA_AGENT_TOKEN_NEXT without MICA_AGENT_TOKEN_NEXT_EXPIRES_AT is NOT accepted (fail closed); re-run token rotation from the panel');
   }
   fs.mkdirSync(config.dataDir, { recursive: true });
   const server = Bun.serve({

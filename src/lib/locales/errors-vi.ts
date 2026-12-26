@@ -159,5 +159,9 @@ export const errorsVi = {
   'addons.unlinked': 'Server chưa gắn container/node nên chưa cài được.',
   'addons.limit': 'Server đã đạt giới hạn plugin/mod được quản lý.',
   'addons.invalid-pack': 'File modpack .mrpack không hợp lệ hoặc chứa đường dẫn không an toàn; chưa ghi vào server.',
+  'addons.busy': 'Server đang bận cài/gỡ plugin/mod khác; chờ lượt đó xong, tải lại trang rồi thử lại.',
+  'addons.disk-limit': 'Không đủ dung lượng đĩa của gói dịch vụ cho thao tác này; gỡ bớt nội dung cũ, nâng cấp gói đĩa hoặc chọn pack nhỏ hơn.',
+  'addons.not-running': 'Server đang tắt nên chưa cài/gỡ được qua node Docker; khởi động server rồi thử lại.',
+  'panel.addonsInstallBusy': 'Server đang cài/gỡ plugin/mod (có thể là modpack lớn) nên thao tác file/nguồn/backup tạm bị chặn để tránh hỏng dữ liệu; chờ cài xong rồi thử lại.',
   'panel.addonsModpackConfirm': 'Cài modpack cần xác nhận rõ ràng (sao lưu trước, mod cũ ngoài pack sẽ được chuyển vào bản chụp dự phòng).',
 } as const;

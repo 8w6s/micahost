@@ -61,7 +61,8 @@ import {
 } from '../../../../../server/service-backups';
 import {
   InstallerError, checkAddonUpdates, checkModpackUpdate, getInstalledModpack,
-  getInstallerContext, installAddon, installModpack, listAddonVersions,
+  getInstallerContext, getServiceInstallLockState, installAddon, installModpack,
+  isServiceInstallBusy, listAddonVersions,
   listInstalledAddonViews, removeAddon, removeModpack, searchAddons,
 } from '../../../../../server/modpack-installer';
 
@@ -969,10 +970,13 @@ function addonErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
     const text = isEn || !/[^\x00-\x7F]/.test(error.message)
       ? ((dict as Record<string, string>)[code] ?? m.addonsFailed)
       : error.message;
-    /* L3: exact server-resolved file name for the overwrite confirm. */
+    /* L3: exact server-resolved file name for the overwrite confirm.
+       L9 (bughunt9): path detail rides along so EN users get the same
+       file/path specificity VI users get from the message. */
     return json({
       error: text, message: text, code,
       ...(error.detail?.fileName ? { fileName: error.detail.fileName } : {}),
+      ...(error.detail?.path ? { path: error.detail.path } : {}),
     }, error.status);
   }
   console.error('panel addons api error:', error instanceof Error ? error.message : error);
@@ -987,14 +991,33 @@ function addonContext(service: ShopService) {
 
 async function addonState(service: ShopService) {
   const ctx = addonContext(service);
+  const pack = ctx.profile?.modpack ? getInstalledModpack(service.id) : null;
   return {
     supported: Boolean(ctx.profile),
     reason: ctx.reason,
     operable: ctx.operable,
     profile: ctx.profile,
+    /* L6 (bughunt9): an install running in another tab/request is
+       visible after reload instead of looking idle. */
+    installBusy: getServiceInstallLockState(service.id).busy,
     /* L4: installed rows re-verified against disk (presence/size). */
     installed: ctx.profile ? await listInstalledAddonViews(ctx) : [],
-    modpack: ctx.profile?.modpack ? getInstalledModpack(service.id) : null,
+    /* L6: never ship the full pack row (prev_snapshot_files JSON,
+       installed_by) to staff viewers — only what the UI renders. */
+    modpack: pack ? {
+      id: pack.id,
+      project_id: pack.project_id,
+      project_slug: pack.project_slug,
+      project_name: pack.project_name,
+      version_id: pack.version_id,
+      version_name: pack.version_name,
+      mc_version: pack.mc_version,
+      loader: pack.loader,
+      loader_version: pack.loader_version,
+      file_count: pack.file_count,
+      total_bytes: pack.total_bytes,
+      prev_snapshot_path: pack.prev_snapshot_path,
+    } : null,
   };
 }
 
@@ -1076,11 +1099,25 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
     }
     if (action === 'addons-modpack-remove') {
       if (body?.confirm !== true) return errJson(m, 'addonsRemoveConfirm', 400);
-      const result = await removeModpack(ctx);
+      /* M3 (bughunt9): the pack identity the user confirmed; a queued
+         remove must not delete a different pack installed meanwhile. */
+      const result = await removeModpack(ctx, {
+        expectedPackId: typeof body?.packId === 'string' ? body.packId : undefined,
+        expectedVersionId: typeof body?.versionId === 'string' ? body.versionId : undefined,
+      });
       try {
-        recordPanelOperation(service.id, actorId, `Gỡ modpack ${result.removed.project_name} ${result.removed.version_name} (${result.deletedFiles} file) bởi #${actorId}`);
+        recordPanelOperation(service.id, actorId, `Gỡ modpack ${result.removed.project_name} ${result.removed.version_name} (${result.deletedFiles} file, khôi phục ${result.restoredFiles} file cũ, giữ ${result.keptModifiedFiles.length} file đã sửa) bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      return json({ removed: true, deletedFiles: result.deletedFiles, missingFiles: result.missingFiles, addons: await addonState(service) });
+      return json({
+        removed: true, deletedFiles: result.deletedFiles,
+        missingFiles: result.missingFiles,
+        keptModifiedFiles: result.keptModifiedFiles,
+        restoredFiles: result.restoredFiles,
+        unrestoredSnapshotFiles: result.unrestoredSnapshotFiles,
+        prevSnapshotPath: result.prevSnapshotPath,
+        warning: result.warning,
+        addons: await addonState(service),
+      });
     }
     if (action === 'addons-remove') {
       if (body?.confirm !== true) return errJson(m, 'addonsRemoveConfirm', 400);
@@ -1185,6 +1222,22 @@ export const POST: APIRoute = async (context) => {
         panelAuditDetail(String(action), auditBody, url),
       ));
     } catch (error) { console.error('panel audit failed:', error); }
+  }
+  /* L5 (bughunt9): while a plugin/mod(pack) install or removal holds
+     the per-service lock, file/power/backup mutations fail fast
+     instead of interleaving with staging/journal moves or booting a
+     half-committed mod set. Reads stay available. */
+  const INSTALL_CONFLICT_ACTIONS = new Set([
+    'power', 'command', 'exec', 'file', 'file-upload', 'file-folder',
+    'file-rename', 'file-delete', 'file-chmod',
+    'files-write', 'files-mkdir', 'files-delete',
+    'game-backup-create', 'game-backup-restore', 'game-backup-delete',
+    'backup-restore', 'snapshot-rollback',
+    'sleep-now', 'sleep-wake',
+  ]);
+  if (INSTALL_CONFLICT_ACTIONS.has(String(action ?? ''))
+    && isServiceInstallBusy(service.id)) {
+    return errJson(m, 'addonsInstallBusy', 409);
   }
   try {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert' || action === 'sleep-link-rotate' || action === 'sleep-link-revoke') {
