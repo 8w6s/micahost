@@ -220,12 +220,23 @@ file lên được ngay — không cần chờ cấp phát xong:
   đã kiểm được giữ ở `snap-tmp/pending/` + hàng `snap_pending_imports`
   (một bản chờ/dịch vụ, tối đa 3 bản chờ/tài khoản, hết hạn chờ
   `MICAHOST_SNAP_PENDING_TTL_HOURS`, mặc định 72 giờ).
-- Runner (scheduler 1 phút + panel poll `snap-status` tự kích) nhập tự
+- Runner (scheduler 1 phút + panel poll tự kích) nhập tự
   động khi dịch vụ active trên node Mica Agent: claim `queued → running`
-  nguyên tử theo DB nên không chạy trùng; gửi lại cùng file khi đang chờ
-  là idempotent, file khác bị chặn tới khi hủy bản đang chờ (nút hủy trong
-  panel). Nhập chạy đúng đường cũ: sao lưu an toàn trước nhập, rollback
-  khi lỗi, tiến trình ở task tray, server để dừng sau khi xong.
+  và mọi chuyển trạng thái cuối đều nguyên tử theo DB nên runner chồng
+  nhau không chạy trùng/không ghi đè hàng đã xong; gửi lại cùng file khi
+  đang chờ là idempotent, file khác bị chặn tới khi hủy bản đang chờ
+  (nút hủy trong panel). Nhập chạy đúng đường cũ: sao lưu an toàn trước
+  nhập, rollback khi lỗi, tiến trình ở task tray, server để dừng sau khi
+  xong. File chờ bị tráo trên đĩa (sha256 khác lúc xếp hàng) bị từ chối
+  trước khi ghi. Bị chặn tạm thời (đang khôi phục/cài plugin, dịch vụ
+  hết hạn chờ gia hạn) thì hàng quay lại `queued` tới hạn TTL thay vì
+  thất bại và mất file; dịch vụ chuyển tài khoản giữa chừng thì hủy rõ
+  ràng. Hàng chờ chưa sẵn sàng không chặn hàng đã sẵn sàng phía sau;
+  hết hạn TTL được quét riêng. Trần giữ file: tối đa 3/tài khoản (kiểm
+  trong transaction), trần tổng byte tùy chọn
+  `MICAHOST_SNAP_PENDING_MAX_BYTES`, và từ chối giữ file khi đĩa panel
+  còn dưới dự trữ `MICAHOST_SNAP_PENDING_MIN_FREE_BYTES` (mặc định
+  1 GiB).
 - Cấp phát thất bại / dịch vụ tạm ngưng-chấm dứt / node không phải Mica
   Agent / quá hạn chờ / runner gián đoạn giữa chừng: hàng chờ chuyển
   `failed`/`expired` với lý do rõ ràng + đường liên hệ hỗ trợ trong panel

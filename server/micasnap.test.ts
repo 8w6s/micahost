@@ -654,7 +654,7 @@ test('re-rent: preview during provisioning, queue, auto-import when ready', asyn
   /* Provisioning finishes: runner imports exactly once. */
   setServiceState(target.serviceId, 'active', target.containerId, nodeId);
   const ran = await snap.runPendingSnapshotImports(T0 + 120_000, fakeDeps());
-  expect(ran).toEqual({ ran: 1, done: 1, failed: 0, expired: 0 });
+  expect(ran).toEqual({ ran: 1, done: 1, failed: 0, expired: 0, requeued: 0 });
   expect(readTree(target.dir, 'world/level.dat')).toBe('level-data-v1');
   expect(installedArtifacts).toEqual(['essentialsx@v2210']);
   const done = snap.getPendingSnapshotImport(target.serviceId, T0 + 120_000)!;
@@ -818,11 +818,222 @@ test('re-rent: import failure after ready rolls back and records support path', 
   const deps = fakeDeps();
   deps.installAddon = async () => { throw new Error('modrinth down'); };
   const counts = await snap.runPendingSnapshotImports(T0 + 60_000, deps);
-  expect(counts).toEqual({ ran: 1, done: 0, failed: 1, expired: 0 });
+  expect(counts).toEqual({ ran: 1, done: 0, failed: 1, expired: 0, requeued: 0 });
   expect(readTree(target.dir, 'world/level.dat')).toBe('before-import');
   const failed = snap.getPendingSnapshotImport(target.serviceId, T0 + 60_000)!;
   expect(failed.status).toBe('failed');
   expect(failed.error).toContain('đã được khôi phục');
   expect(failed.error).toContain('liên hệ hỗ trợ');
+  rmSync(exported.filePath, { force: true });
+});
+
+/* ------------------------------------------------------------------ */
+/* Bughunt 18: pending queue races / TTL / caps / TOCTOU              */
+/* ------------------------------------------------------------------ */
+
+function insertPendingRow(serviceId: string, over: {
+  createdAt?: number; expiresAt?: number; status?: string;
+} = {}) {
+  snap.ensurePendingImportSchema();
+  const id = crypto.randomUUID();
+  database().query(`INSERT INTO snap_pending_imports
+    (id, service_id, account_id, file_path, file_name, size_bytes, sha256,
+     summary_json, status, created_at, expires_at)
+    VALUES (?, ?, ?, ?, 'x.micasnap', 10, 'deadbeef', '{}', ?, ?, ?)`)
+    .run(id, serviceId, otherAccountId, join(workDir, `pending-${id}.micasnap`),
+      over.status ?? 'queued', over.createdAt ?? T0,
+      over.expiresAt ?? T0 + 72 * 3_600_000);
+  return id;
+}
+
+async function queueOnProvisioning(exportedPath: string, name: string) {
+  const target = insertService({
+    status: 'provisioning', linked: false,
+    files: { 'world/level.dat': 'fresh-world' },
+  });
+  const uploadPath = join(workDir, name);
+  writeFileSync(uploadPath, readFileSync(exportedPath));
+  const submitted = await snap.submitSnapshotImport(target.serviceId, uploadPath,
+    { accountId, now: T0, deps: fakeDeps() });
+  expect(submitted.state).toBe('queued');
+  return target;
+}
+
+test('hunt18: stuck queues do not block ready/expired rows behind them', async () => {
+  const exported = await exportFixture();
+  const stuckIds: string[] = [];
+  for (let i = 0; i < 20; i += 1) {
+    const svc = insertService({ status: 'provisioning', linked: false });
+    stuckIds.push(insertPendingRow(svc.serviceId, { createdAt: T0 + i }));
+  }
+  const expiringSvc = insertService({ status: 'provisioning', linked: false });
+  const expiredId = insertPendingRow(expiringSvc.serviceId,
+    { createdAt: T0 + 30, expiresAt: T0 + 1_000 });
+  const target = await queueOnProvisioning(exported.filePath, 'h18-head.micasnap');
+  setServiceState(target.serviceId, 'active', target.containerId, nodeId);
+  running = false;
+  try {
+    const counts = await snap.runPendingSnapshotImports(T0 + 120_000, fakeDeps());
+    expect(counts.done).toBe(1);
+    expect(counts.expired).toBe(1);
+    expect(snap.getPendingSnapshotImport(target.serviceId, T0)?.status).toBe('done');
+    expect(snap.getPendingSnapshotImport(expiringSvc.serviceId, T0)?.status)
+      .toBe('expired');
+  } finally {
+    database().query('DELETE FROM snap_pending_imports WHERE id IN ('
+      + [...stuckIds, expiredId].map(() => '?').join(',') + ')')
+      .run(...stuckIds, expiredId);
+    try {
+      snap.cancelPendingSnapshotImport(target.serviceId, { accountId, now: T0 });
+    } catch { /* already done */ }
+  }
+  rmSync(exported.filePath, { force: true });
+});
+
+test('hunt18: concurrent runner cannot overwrite a done row with expired', async () => {
+  const exported = await exportFixture();
+  const a = await queueOnProvisioning(exported.filePath, 'h18-race-a.micasnap');
+  const b = await queueOnProvisioning(exported.filePath, 'h18-race-b.micasnap');
+  setServiceState(a.serviceId, 'active', a.containerId, nodeId);
+  setServiceState(b.serviceId, 'active', b.containerId, nodeId);
+  /* A expires far later than B; runner1's clock is past B's TTL. */
+  database().query(
+    'UPDATE snap_pending_imports SET expires_at = ? WHERE service_id = ?',
+  ).run(T0 + 10 * DAY, a.serviceId);
+  /* B's TTL passes while runner1 is busy importing A (its clock
+     advances with real elapsed time), after runner2 already did B. */
+  database().query(
+    'UPDATE snap_pending_imports SET expires_at = ? WHERE service_id = ?',
+  ).run(T0 + 30_200, b.serviceId);
+  running = false;
+  let releaseA!: () => void;
+  const gate = new Promise<void>((r) => { releaseA = r; });
+  const depsA = fakeDeps();
+  const realInstall = depsA.installAddon;
+  depsA.installAddon = async (ctx, artifact, actorId) => {
+    if (ctx.serviceId === a.serviceId) await gate;
+    return realInstall(ctx, artifact, actorId);
+  };
+  const runner1 = snap.runPendingSnapshotImports(T0 + 30_000, depsA);
+  /* Let runner1 claim+block on A, then runner2 (earlier clock) does B. */
+  await new Promise((r) => setTimeout(r, 50));
+  const counts2 = await snap.runPendingSnapshotImports(T0 + 29_000, fakeDeps());
+  await new Promise((r) => setTimeout(r, 300));
+  expect(counts2.done).toBe(1);
+  expect(snap.getPendingSnapshotImport(b.serviceId, T0)?.status).toBe('done');
+  releaseA();
+  const counts1 = await runner1;
+  expect(counts1.expired).toBe(0);
+  expect(snap.getPendingSnapshotImport(b.serviceId, T0)?.status).toBe('done');
+  expect(snap.getPendingSnapshotImport(a.serviceId, T0)?.status).toBe('done');
+  rmSync(exported.filePath, { force: true });
+});
+
+test('hunt18: transient restore-lock conflict requeues instead of failing', async () => {
+  const exported = await exportFixture();
+  const target = await queueOnProvisioning(exported.filePath, 'h18-busy.micasnap');
+  setServiceState(target.serviceId, 'active', target.containerId, nodeId);
+  running = false;
+  const locks = await import('./service-locks');
+  expect(locks.acquireRestoreLock(target.serviceId)).toBe(true);
+  try {
+    const counts = await snap.runPendingSnapshotImports(T0 + 60_000, fakeDeps());
+    expect(counts.failed).toBe(0);
+    expect(snap.getPendingSnapshotImport(target.serviceId, T0)?.status)
+      .toBe('queued');
+    expect(readTree(target.dir, 'world/level.dat')).toBe('fresh-world');
+  } finally {
+    locks.releaseRestoreLock(target.serviceId);
+  }
+  const counts = await snap.runPendingSnapshotImports(T0 + 120_000, fakeDeps());
+  expect(counts.done).toBe(1);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('level-data-v1');
+  rmSync(exported.filePath, { force: true });
+});
+
+test('hunt18: pending file swapped after queue is rejected by sha', async () => {
+  const exported = await exportFixture();
+  const other = await exportFixture(
+    { ...SOURCE_FILES, 'world/level.dat': 'swapped-world' });
+  const target = await queueOnProvisioning(exported.filePath, 'h18-swap.micasnap');
+  const row = database().query<{ file_path: string }, [string]>(
+    'SELECT file_path FROM snap_pending_imports WHERE service_id = ?',
+  ).get(target.serviceId)!;
+  writeFileSync(row.file_path, readFileSync(other.filePath));
+  setServiceState(target.serviceId, 'active', target.containerId, nodeId);
+  running = false;
+  const counts = await snap.runPendingSnapshotImports(T0 + 60_000, fakeDeps());
+  expect(counts.done).toBe(0);
+  expect(counts.failed).toBe(1);
+  const failed = snap.getPendingSnapshotImport(target.serviceId, T0)!;
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toMatch(/không khớp|checksum/i);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('fresh-world');
+  rmSync(exported.filePath, { force: true });
+  rmSync(other.filePath, { force: true });
+});
+
+test('hunt18: service transferred mid-queue fails plainly, untouched', async () => {
+  const exported = await exportFixture();
+  const target = await queueOnProvisioning(exported.filePath, 'h18-xfer.micasnap');
+  database().query('UPDATE services SET account_id = ? WHERE id = ?')
+    .run(otherAccountId, target.serviceId);
+  database().query('UPDATE orders SET account_id = ? WHERE id = '
+    + '(SELECT order_id FROM services WHERE id = ?)')
+    .run(otherAccountId, target.serviceId);
+  setServiceState(target.serviceId, 'active', target.containerId, nodeId);
+  running = false;
+  const counts = await snap.runPendingSnapshotImports(T0 + 60_000, fakeDeps());
+  expect(counts.done).toBe(0);
+  const failed = snap.getPendingSnapshotImport(target.serviceId, T0)!;
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toMatch(/chuyển|đổi tài khoản/);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('fresh-world');
+  rmSync(exported.filePath, { force: true });
+});
+
+test('hunt18: parallel submits cannot exceed the per-account cap', async () => {
+  database().query(
+    "DELETE FROM snap_pending_imports WHERE account_id = ? AND status IN ('queued', 'running')",
+  ).run(accountId);
+  const exported = await exportFixture();
+  const targets = Array.from({ length: 5 }, () =>
+    insertService({ status: 'provisioning', linked: false }));
+  const results = await Promise.allSettled(targets.map((target, i) => {
+    const uploadPath = join(workDir, `h18-cap-${i}.micasnap`);
+    writeFileSync(uploadPath, readFileSync(exported.filePath));
+    return snap.submitSnapshotImport(target.serviceId, uploadPath,
+      { accountId, now: T0, deps: fakeDeps() });
+  }));
+  const queued = results.filter((r) => r.status === 'fulfilled');
+  const rejected = results.filter((r) => r.status === 'rejected');
+  expect(queued).toHaveLength(3);
+  expect(rejected).toHaveLength(2);
+  for (const target of targets) {
+    try {
+      snap.cancelPendingSnapshotImport(target.serviceId, { accountId, now: T0 });
+    } catch { /* quota-rejected targets have nothing to cancel */ }
+  }
+  rmSync(exported.filePath, { force: true });
+});
+
+test('hunt18: global pending byte cap refuses queueing (disk fill)', async () => {
+  database().query(
+    "DELETE FROM snap_pending_imports WHERE account_id = ? AND status IN ('queued', 'running')",
+  ).run(accountId);
+  const exported = await exportFixture();
+  const target = insertService({ status: 'provisioning', linked: false });
+  const uploadPath = join(workDir, 'h18-global-cap.micasnap');
+  writeFileSync(uploadPath, readFileSync(exported.filePath));
+  process.env.MICAHOST_SNAP_PENDING_MAX_BYTES = '1';
+  try {
+    await expect(snap.submitSnapshotImport(target.serviceId, uploadPath,
+      { accountId, now: T0, deps: fakeDeps() }))
+      .rejects.toThrow(/giới hạn|hạn mức|đầy/);
+    expect(snap.getPendingSnapshotImport(target.serviceId, T0)).toBeNull();
+  } finally {
+    delete process.env.MICAHOST_SNAP_PENDING_MAX_BYTES;
+    rmSync(uploadPath, { force: true });
+  }
   rmSync(exported.filePath, { force: true });
 });

@@ -4032,7 +4032,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
         const msnapHint = backupCard.querySelector<HTMLElement>('[data-msnap-hint]');
         if (msnapHint) {
           const deepLink = new URLSearchParams(window.location.search).get('snap') === 'import';
-          msnapHint.hidden = !(deepLink || (msnapState?.canQueueImport && !msnapState?.canImport));
+          msnapHint.hidden = !((msnapState?.canQueueImport || msnapState?.canImport)
+            && (deepLink || (msnapState?.canQueueImport && !msnapState?.canImport)));
         }
         /* Queued re-rent import banner: waiting / running / outcome,
            with cancel while queued and a support path on failure. */

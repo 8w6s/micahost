@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
-  createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync,
+  createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync,
+  statSync, statfsSync, utimesSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { database } from './accounts';
@@ -66,6 +67,12 @@ export interface SnapConfig {
   tmpDir: string;
   /** How long a queued re-rent import waits for provisioning. */
   pendingTtlMs: number;
+  /** Global cap on queued+running pending bytes (0 = off). Per-account
+   *  caps alone let many accounts fill the panel disk together. */
+  pendingMaxBytes: number;
+  /** Refuse to retain a queued file when free panel disk is below
+   *  this reserve (same idea as the backup disk guard). */
+  pendingMinFreeBytes: number;
 }
 
 const envInt = (name: string, fallback: number, min: number, max: number) => {
@@ -82,6 +89,10 @@ export function snapConfig(): SnapConfig {
     tmpDir: resolve(process.env.MICAHOST_SNAP_TMP_DIR?.trim()
       || join(backupConfig().dir, 'snap-tmp')),
     pendingTtlMs: envInt('MICAHOST_SNAP_PENDING_TTL_HOURS', 72, 1, 720) * 3_600_000,
+    pendingMaxBytes: envInt('MICAHOST_SNAP_PENDING_MAX_BYTES', 0, 0,
+      1024 * 1024 ** 3),
+    pendingMinFreeBytes: envInt('MICAHOST_SNAP_PENDING_MIN_FREE_BYTES',
+      1024 ** 3, 0, 1024 * 1024 ** 3),
   };
 }
 
@@ -750,7 +761,13 @@ export interface ImportResult {
 export async function importSnapshot(
   serviceId: string,
   snapPath: string,
-  options: { accountId?: number; actorId?: number; now?: number; deps?: SnapDeps } = {},
+  options: {
+    accountId?: number; actorId?: number; now?: number; deps?: SnapDeps;
+    /** Bind the import to the exact bytes previewed/queued: a file
+     *  swapped on disk between preview/queue and import is rejected
+     *  before any write instead of importing a different snapshot. */
+    expectedSha256?: string;
+  } = {},
 ): Promise<ImportResult> {
   return withOpProgress(serviceId,
     { kind: 'snap-import', phase: 'snap-verify' },
@@ -760,7 +777,10 @@ export async function importSnapshot(
 async function importSnapshotInner(
   serviceId: string,
   snapPath: string,
-  options: { accountId?: number; actorId?: number; now?: number; deps?: SnapDeps },
+  options: {
+    accountId?: number; actorId?: number; now?: number; deps?: SnapDeps;
+    expectedSha256?: string;
+  },
   progress: OpProgressHandle,
 ): Promise<ImportResult> {
   const now = options.now ?? Date.now();
@@ -801,6 +821,10 @@ async function importSnapshotInner(
     /* Phase 1: validate everything before touching the target. */
     progress.update({ phase: 'snap-verify' });
     const parsed = await parseSnapFile(snapPath, capsFor(cfg, ctx.disk));
+    if (options.expectedSha256 && parsed.sha256 !== options.expectedSha256) {
+      throw new SnapError('checksum',
+        'File bản chụp không khớp với file đã kiểm tra/xếp hàng (checksum khác) nên đã hủy nhập, dữ liệu chưa bị đụng. Tải file lên lại.', 409);
+    }
     const { manifest } = parsed;
     manifestKeys = Object.keys(manifest.variables);
 
@@ -1308,11 +1332,18 @@ export async function previewSnapshotImport(
   options: { accountId?: number; now?: number } = {},
 ): Promise<SnapImportPreview> {
   const now = options.now ?? Date.now();
+  const before = serviceCtx(serviceId);
+  if (!before) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
+  assertOwner(before, options.accountId);
+  assertQueueable(before, now);
+  const parsed = await parseSnapFile(snapPath, capsFor(snapConfig(), before.disk));
+  /* Parsing a large file takes a while: owner/status/egg may have
+     changed meanwhile (transfer, suspension, product swap), so the
+     compatibility verdict must use fresh state, not the pre-parse row. */
   const ctx = serviceCtx(serviceId);
   if (!ctx) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
   assertOwner(ctx, options.accountId);
   assertQueueable(ctx, now);
-  const parsed = await parseSnapFile(snapPath, capsFor(snapConfig(), ctx.disk));
   assertManifestCompatible(ctx, parsed.manifest, now);
   return {
     summary: summarizeManifest(parsed.manifest),
@@ -1344,7 +1375,17 @@ export async function submitSnapshotImport(
   const preview = await previewSnapshotImport(serviceId, snapPath, {
     accountId: options.accountId, now,
   });
-  const ctx = serviceCtx(serviceId)!;
+  /* Fresh state after the preview parse: a transfer/suspension/product
+     swap during parsing must not queue the old owner's file onto the
+     new state. */
+  const ctx = serviceCtx(serviceId);
+  if (!ctx) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
+  assertOwner(ctx, options.accountId);
+  assertQueueable(ctx, now);
+  if (snapshotPaths(ctx).eggId !== preview.summary.eggId) {
+    throw new SnapError('egg-mismatch',
+      'Server đã thay đổi loại egg trong lúc kiểm tra file; tải file lên lại để kiểm tra với gói hiện tại.', 409);
+  }
   const live = livePendingRow(serviceId);
   if (live) {
     if (live.sha256 === preview.sha256) {
@@ -1353,60 +1394,108 @@ export async function submitSnapshotImport(
     throw new SnapError('pending-exists',
       'Server này đã có một bản chụp đang chờ nhập. Hủy bản đang chờ trước nếu muốn dùng file khác.', 409);
   }
-  if (preview.ready) {
+  if (preview.ready && importReady(ctx, now)) {
     const result = await importSnapshot(serviceId, snapPath, {
       accountId: options.accountId, actorId: options.actorId,
       now: options.now, deps: options.deps,
+      expectedSha256: preview.sha256,
     });
     return { state: 'imported', consumedFile: false, result };
   }
   ensurePendingImportSchema();
   const db = database();
-  const queuedForAccount = db.query<{ n: number }, [number]>(
-    `SELECT COUNT(*) AS n FROM snap_pending_imports
-     WHERE account_id = ? AND status IN ('queued', 'running')`,
-  ).get(ctx.account_id)?.n ?? 0;
-  if (queuedForAccount >= PENDING_PER_ACCOUNT) {
-    throw new SnapError('pending-quota',
-      `Tài khoản đang có ${PENDING_PER_ACCOUNT} bản chụp chờ nhập. Chờ các bản đó xong hoặc hủy bớt rồi thử lại.`, 429);
-  }
   const id = randomUUID();
   const pendingDir = join(cfg.tmpDir, 'pending');
   mkdirSync(pendingDir, { recursive: true });
   const filePath = join(pendingDir, `${id}.micasnap`);
   const expiresAt = now + cfg.pendingTtlMs;
+  /* Disk reserve: retaining multi-GiB queues must not be the thing
+     that fills the panel disk (the upload already occupies its bytes,
+     so this is about keeping them for up to the TTL). */
+  if (cfg.pendingMinFreeBytes > 0) {
+    try {
+      const fsStat = statfsSync(pendingDir);
+      if (fsStat.bavail * fsStat.bsize < cfg.pendingMinFreeBytes) {
+        throw new SnapError('pending-quota',
+          'Đĩa máy chủ panel sắp đầy nên chưa giữ được file bản chụp chờ nhập. Liên hệ hỗ trợ hoặc thử lại sau.', 429);
+      }
+    } catch (error) {
+      if (error instanceof SnapError) throw error;
+      /* statfs unavailable: caps below still apply */
+    }
+  }
+  /* Move the file into place BEFORE the row exists: a runner/cancel in
+     another process must never see a queued row whose file is not
+     there yet (it would fail the import and delete the path, then the
+     rename would resurrect an orphan). A crash between move and
+     insert leaves an orphan the runner sweeps. */
   try {
-    db.query(`INSERT INTO snap_pending_imports
-      (id, service_id, account_id, file_path, file_name, size_bytes,
-       sha256, summary_json, status, created_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`)
-      .run(id, serviceId, ctx.account_id, filePath,
-        (options.fileName ?? '').slice(0, 200), preview.sizeBytes,
-        preview.sha256, JSON.stringify(preview.summary), now, expiresAt);
+    renameSync(snapPath, filePath);
+    const stamp = new Date();
+    utimesSync(filePath, stamp, stamp);
   } catch {
+    throw new SnapError('failed',
+      'Chưa lưu được file bản chụp để chờ nhập. Tải lên lại sau ít phút.', 502);
+  }
+  try {
+    /* Account cap + global byte cap + insert under BEGIN IMMEDIATE so
+       parallel submits (other services, other processes) cannot both
+       pass the count check and exceed the caps / fill the disk. */
+    const insert = db.transaction(() => {
+      const queuedForAccount = db.query<{ n: number }, [number]>(
+        `SELECT COUNT(*) AS n FROM snap_pending_imports
+         WHERE account_id = ? AND status IN ('queued', 'running')`,
+      ).get(ctx.account_id)?.n ?? 0;
+      if (queuedForAccount >= PENDING_PER_ACCOUNT) {
+        throw new SnapError('pending-quota',
+          `Tài khoản đang có ${PENDING_PER_ACCOUNT} bản chụp chờ nhập. Chờ các bản đó xong hoặc hủy bớt rồi thử lại.`, 429);
+      }
+      if (cfg.pendingMaxBytes > 0) {
+        const globalBytes = db.query<{ total: number }, []>(
+          `SELECT COALESCE(SUM(size_bytes), 0) AS total
+           FROM snap_pending_imports WHERE status IN ('queued', 'running')`,
+        ).get()?.total ?? 0;
+        if (globalBytes + preview.sizeBytes > cfg.pendingMaxBytes) {
+          throw new SnapError('pending-quota',
+            'Kho file bản chụp chờ nhập của hệ thống đã đạt giới hạn dung lượng. Chờ các bản đang chờ xong hoặc liên hệ hỗ trợ.', 429);
+        }
+      }
+      db.query(`INSERT INTO snap_pending_imports
+        (id, service_id, account_id, file_path, file_name, size_bytes,
+         sha256, summary_json, status, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`)
+        .run(id, serviceId, ctx.account_id, filePath,
+          (options.fileName ?? '').slice(0, 200), preview.sizeBytes,
+          preview.sha256, JSON.stringify(preview.summary), now, expiresAt);
+    });
+    insert.immediate();
+  } catch (error) {
+    rmSync(filePath, { force: true });
+    if (error instanceof SnapError) throw error;
     /* Unique live index raced a parallel submit: same-file retry is
        idempotent, anything else is the plain conflict. */
     const raced = livePendingRow(serviceId);
     if (raced && raced.sha256 === preview.sha256) {
-      return { state: 'queued', consumedFile: false, pending: pendingView(raced) };
+      return { state: 'queued', consumedFile: true, pending: pendingView(raced) };
     }
     throw new SnapError('pending-exists',
       'Server này đã có một bản chụp đang chờ nhập. Hủy bản đang chờ trước nếu muốn dùng file khác.', 409);
-  }
-  try {
-    renameSync(snapPath, filePath);
-  } catch {
-    db.query('DELETE FROM snap_pending_imports WHERE id = ?').run(id);
-    throw new SnapError('failed',
-      'Chưa lưu được file bản chụp để chờ nhập. Tải lên lại sau ít phút.', 502);
   }
   recordSnapEvent(ctx,
     `Đã xếp hàng nhập bản chụp .micasnap (${preview.summary.fileCount} tệp, egg ${preview.summary.eggId}); tự nhập khi server cấp phát xong, hết hạn chờ ${new Date(expiresAt).toISOString()}`,
     now);
   log.info('snap.pending_queued', { serviceId, pendingId: id });
+  const queuedRow = livePendingRow(serviceId);
   return {
     state: 'queued', consumedFile: true,
-    pending: pendingView(livePendingRow(serviceId)!),
+    pending: pendingView(queuedRow ?? {
+      id, service_id: serviceId, account_id: ctx.account_id,
+      file_path: filePath, file_name: (options.fileName ?? '').slice(0, 200),
+      size_bytes: preview.sizeBytes, sha256: preview.sha256,
+      summary_json: JSON.stringify(preview.summary), status: 'queued',
+      error: null, pre_import_backup_id: null, created_at: now,
+      expires_at: expiresAt, started_at: null, finished_at: null,
+    }),
   };
 }
 
@@ -1438,54 +1527,110 @@ export function cancelPendingSnapshotImport(
   return pendingView({ ...live, status: 'cancelled', finished_at: now });
 }
 
+/** Terminal transition, guarded by the status the caller believes the
+ *  row is in. Overlapping runners (other process, stale snapshot of
+ *  the queue) must never overwrite a row another runner already
+ *  finished/claimed, nor delete a file a running import still needs.
+ *  Returns true only when this call won the transition. */
 function finishPending(
   row: PendingRow, status: PendingImportStatus,
   now: number, error: string | null, preImportBackupId: string | null = null,
-) {
-  database().query(
-    `UPDATE snap_pending_imports
-     SET status = ?, error = ?, pre_import_backup_id = ?, finished_at = ?
-     WHERE id = ?`)
-    .run(status, error?.slice(0, 500) ?? null, preImportBackupId, now, row.id);
+  from: PendingImportStatus = 'queued',
+  staleBefore?: number,
+): boolean {
+  const claimed = staleBefore === undefined
+    ? database().query(
+      `UPDATE snap_pending_imports
+       SET status = ?, error = ?, pre_import_backup_id = ?, finished_at = ?
+       WHERE id = ? AND status = ?`)
+      .run(status, error?.slice(0, 500) ?? null, preImportBackupId, now,
+        row.id, from)
+    : database().query(
+      `UPDATE snap_pending_imports
+       SET status = ?, error = ?, pre_import_backup_id = ?, finished_at = ?
+       WHERE id = ? AND status = ? AND started_at IS NOT NULL
+         AND started_at < ?`)
+      .run(status, error?.slice(0, 500) ?? null, preImportBackupId, now,
+        row.id, from, staleBefore);
+  if (!claimed.changes) return false;
   rmSync(row.file_path, { force: true });
+  return true;
 }
 
 /** One runner pass: expire stale queues, fail queues whose service
  *  will never become importable (provisioning failed, terminated,
  *  wrong node type), and run imports whose service is ready. The
- *  queued->running claim is atomic, so overlapping ticks/processes
- *  cannot double-run. Returns counts for logs/tests. */
+ *  queued->running claim and every terminal transition are atomic,
+ *  so overlapping ticks/processes cannot double-run or overwrite a
+ *  finished row. Returns counts for logs/tests. */
 export async function runPendingSnapshotImports(
   now = Date.now(),
   deps?: SnapDeps,
-): Promise<{ ran: number; done: number; failed: number; expired: number }> {
+): Promise<{
+  ran: number; done: number; failed: number; expired: number;
+  requeued: number;
+}> {
   ensurePendingImportSchema();
   const db = database();
-  const counts = { ran: 0, done: 0, failed: 0, expired: 0 };
+  const counts = { ran: 0, done: 0, failed: 0, expired: 0, requeued: 0 };
+  /* Imports in one pass can take a long time; decisions for later rows
+     must use a clock that advanced with the pass, not the stale start
+     time (a row expiring mid-pass must not import after its TTL). */
+  const passStartReal = Date.now();
+  const clock = () => now + (Date.now() - passStartReal);
 
   /* A runner that died mid-import leaves a stale 'running' row; the
      import's own safety backup is the recovery path, so fail plainly
-     instead of silently re-running a half-applied import. */
+     instead of silently re-running a half-applied import. Live
+     runners renew started_at as a lease (below), so a long import is
+     not mistaken for a dead one. */
+  const staleBefore = clock() - PENDING_RUNNING_STALE_MS;
   const stale = db.query<PendingRow, [number]>(
     `SELECT * FROM snap_pending_imports
-     WHERE status = 'running' AND started_at IS NOT NULL AND started_at < ?`,
-  ).all(now - PENDING_RUNNING_STALE_MS);
+     WHERE status = 'running' AND started_at IS NOT NULL AND started_at < ?
+     LIMIT 100`,
+  ).all(staleBefore);
   for (const row of stale) {
-    finishPending(row, 'failed', now,
-      'Lượt nhập bị gián đoạn giữa chừng. Kiểm tra mục Sao lưu (bản an toàn trước nhập) rồi tải file lên lại, hoặc liên hệ hỗ trợ kèm mã dịch vụ.');
-    counts.failed += 1;
+    if (finishPending(row, 'failed', clock(),
+      'Lượt nhập bị gián đoạn giữa chừng. Kiểm tra mục Sao lưu (bản an toàn trước nhập) rồi tải file lên lại, hoặc liên hệ hỗ trợ kèm mã dịch vụ.',
+      null, 'running', staleBefore)) {
+      counts.failed += 1;
+    }
   }
 
+  /* TTL expiry is its own sweep, oldest first: expired files are
+     removed even when many not-yet-ready queues sit ahead of them. */
+  const expiring = db.query<PendingRow, [number]>(
+    `SELECT * FROM snap_pending_imports
+     WHERE status = 'queued' AND expires_at < ?
+     ORDER BY expires_at ASC LIMIT 500`,
+  ).all(clock());
+  for (const row of expiring) {
+    if (finishPending(row, 'expired', clock(),
+      'Bản chụp chờ quá lâu nên đã hết hạn chờ và file đã bị xóa. Tải file lên lại khi server sẵn sàng.')) {
+      const ctx = serviceCtx(row.service_id);
+      if (ctx) recordSnapEvent(ctx, 'Bản chụp .micasnap chờ nhập đã hết hạn chờ', clock());
+      counts.expired += 1;
+    }
+  }
+
+  /* Scan past not-ready queues (provisioning can legitimately wait
+     hours) instead of letting the first 20 block every ready import
+     behind them; still cap imports actually run per pass. */
   const queued = db.query<PendingRow, []>(
     `SELECT * FROM snap_pending_imports WHERE status = 'queued'
-     ORDER BY created_at ASC LIMIT 20`).all();
+     ORDER BY created_at ASC LIMIT 500`).all();
   for (const row of queued) {
+    if (counts.ran >= 20) break;
+    const rowNow = clock();
+    if (rowNow > row.expires_at) continue; /* expiry sweep next pass */
     const ctx = serviceCtx(row.service_id);
-    if (now > row.expires_at) {
-      finishPending(row, 'expired', now,
-        'Bản chụp chờ quá lâu nên đã hết hạn chờ và file đã bị xóa. Tải file lên lại khi server sẵn sàng.');
-      if (ctx) recordSnapEvent(ctx, 'Bản chụp .micasnap chờ nhập đã hết hạn chờ', now);
-      counts.expired += 1;
+    if (ctx && ctx.account_id !== row.account_id) {
+      const reason = 'Dịch vụ đã chuyển sang tài khoản khác trong lúc chờ nên bản chụp chờ nhập đã hủy. Tài khoản mới tải file lên lại nếu vẫn cần.';
+      if (finishPending(row, 'failed', rowNow, reason)) {
+        recordSnapEvent(ctx, `Nhập bản chụp chờ thất bại: ${reason}`, rowNow);
+        counts.failed += 1;
+      }
       continue;
     }
     if (!ctx || ['terminated', 'suspended', 'failed'].includes(ctx.status)) {
@@ -1494,50 +1639,100 @@ export async function runPendingSnapshotImports(
         : ctx.status === 'failed'
           ? 'Server cấp phát chưa thành công nên chưa nhập được bản chụp. Liên hệ hỗ trợ để cấp phát lại, rồi tải file lên lại.'
           : 'Dịch vụ đang tạm ngưng/chấm dứt nên chưa nhập được bản chụp. Gia hạn/khôi phục dịch vụ rồi tải file lên lại, hoặc liên hệ hỗ trợ.';
-      finishPending(row, 'failed', now, reason);
-      if (ctx) recordSnapEvent(ctx, `Nhập bản chụp chờ thất bại: ${reason}`, now);
-      counts.failed += 1;
+      if (finishPending(row, 'failed', rowNow, reason)) {
+        if (ctx) recordSnapEvent(ctx, `Nhập bản chụp chờ thất bại: ${reason}`, rowNow);
+        counts.failed += 1;
+      }
       continue;
     }
-    if (!importReady(ctx, now)) {
+    if (!importReady(ctx, rowNow)) {
       const support = supportInfo(ctx);
       /* Active on a node that can never import (Docker driver / no egg
          paths) will not fix itself by waiting. */
-      if (ctx.status === 'active' && !expired(ctx, now)
+      if (ctx.status === 'active' && !expired(ctx, rowNow)
         && ['not-agent', 'no-egg-paths', 'not-game'].includes(support.reason)) {
         const reason = 'Server đang ở node chưa hỗ trợ nhập bản chụp .micasnap (cần node Mica Agent). Liên hệ hỗ trợ để chuyển node, rồi tải file lên lại.';
-        finishPending(row, 'failed', now, reason);
-        recordSnapEvent(ctx, `Nhập bản chụp chờ thất bại: ${reason}`, now);
-        counts.failed += 1;
+        if (finishPending(row, 'failed', rowNow, reason)) {
+          recordSnapEvent(ctx, `Nhập bản chụp chờ thất bại: ${reason}`, rowNow);
+          counts.failed += 1;
+        }
       }
       continue;
     }
     const claimed = db.query(
       `UPDATE snap_pending_imports SET status = 'running', started_at = ?
-       WHERE id = ? AND status = 'queued'`).run(now, row.id);
+       WHERE id = ? AND status = 'queued'`).run(rowNow, row.id);
     if (!claimed.changes) continue;
     counts.ran += 1;
+    /* Lease renewal: a multi-GiB import can outlive the stale window;
+       keep started_at fresh while this runner is alive. */
+    const lease = setInterval(() => {
+      try {
+        db.query(
+          `UPDATE snap_pending_imports SET started_at = ?
+           WHERE id = ? AND status = 'running'`).run(clock(), row.id);
+      } catch { /* lease renewal is best-effort */ }
+    }, 60_000);
+    lease.unref?.();
     try {
       const result = await importSnapshot(row.service_id, row.file_path, {
-        accountId: row.account_id, actorId: row.account_id, now, deps,
+        accountId: row.account_id, actorId: row.account_id, now: clock(),
+        deps, expectedSha256: row.sha256 || undefined,
       });
-      finishPending(row, 'done', Date.now(), null, result.preImportBackupId);
-      counts.done += 1;
+      if (finishPending(row, 'done', clock(), null,
+        result.preImportBackupId, 'running')) {
+        counts.done += 1;
+      }
       log.info('snap.pending_done', { serviceId: row.service_id, pendingId: row.id });
     } catch (error) {
-      /* importSnapshot already rolled back to its safety backup when
-         files were written; its message carries that state. */
       const message = error instanceof Error ? error.message : String(error);
-      finishPending(row, 'failed', Date.now(),
-        `${message} Nếu cần, liên hệ hỗ trợ kèm mã dịch vụ và bản sao lưu an toàn trong mục Sao lưu.`);
-      counts.failed += 1;
-      log.error('snap.pending_failed', {
-        serviceId: row.service_id, pendingId: row.id, err: error,
-      });
+      /* Transient blockers (restore/install busy, service briefly
+         expired-but-renewable, state changed mid-parse) must not
+         destroy the queued file: put it back and retry next tick
+         until the TTL decides. Terminal states still fail plainly. */
+      const code = error instanceof SnapError ? error.code : null;
+      const fresh = serviceCtx(row.service_id);
+      const transient = (code === 'conflict'
+        || (code === 'inactive' && fresh
+          && ['pending', 'provisioning', 'active'].includes(fresh.status)))
+        && clock() <= row.expires_at;
+      if (transient) {
+        const back = db.query(
+          `UPDATE snap_pending_imports
+           SET status = 'queued', started_at = NULL
+           WHERE id = ? AND status = 'running'`).run(row.id);
+        if (back.changes) counts.requeued += 1;
+        log.info('snap.pending_requeued', {
+          serviceId: row.service_id, pendingId: row.id, code,
+        });
+      } else if (finishPending(row, 'failed', clock(),
+        `${message} Nếu cần, liên hệ hỗ trợ kèm mã dịch vụ và bản sao lưu an toàn trong mục Sao lưu.`,
+        null, 'running')) {
+        /* importSnapshot already rolled back to its safety backup when
+           files were written; its message carries that state. */
+        counts.failed += 1;
+        log.error('snap.pending_failed', {
+          serviceId: row.service_id, pendingId: row.id, err: error,
+        });
+      }
+    } finally {
+      clearInterval(lease);
     }
   }
 
-  /* Orphan queued files (crash between move and row cleanup). */
+  /* Terminal rows are display history for 7 days; drop them after 30
+     so the table cannot grow forever. */
+  try {
+    db.query(
+      `DELETE FROM snap_pending_imports
+       WHERE status NOT IN ('queued', 'running')
+         AND finished_at IS NOT NULL AND finished_at < ?`,
+    ).run(clock() - 30 * 86_400_000);
+  } catch { /* hygiene is best-effort */ }
+
+  /* Orphan queued files (crash between move and row insert/cleanup).
+     The move->insert window is milliseconds and queueing stamps the
+     mtime, so an hour-old unreferenced file is definitely orphaned. */
   try {
     const pendingDir = join(snapConfig().tmpDir, 'pending');
     if (existsSync(pendingDir)) {
@@ -1548,7 +1743,7 @@ export async function runPendingSnapshotImports(
         if (!entry.isFile()) continue;
         const filePath = join(pendingDir, entry.name);
         if (!referenced.has(filePath)
-          && now - statSync(filePath).mtimeMs > 24 * 3_600_000) {
+          && Date.now() - statSync(filePath).mtimeMs > 3_600_000) {
           rmSync(filePath, { force: true });
         }
       }

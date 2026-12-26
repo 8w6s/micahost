@@ -938,7 +938,14 @@ async function handleBackupGet(service: ShopService, action: string, url: URL, a
     if (action === 'game-backups') {
       const status = getBackupStatus(service.id);
       if (!status) return errJson(m, 'serverNotFound', 404);
-      return json({ backups: status, snapshot: getSnapshotStatus(service.id) });
+      const snapshot = getSnapshotStatus(service.id);
+      /* The panel polls this action (not snap-status): a queued
+         re-rent import whose service just became ready starts now
+         instead of waiting for the scheduler tick. */
+      if (snapshot?.pendingImport?.status === 'queued') {
+        kickPendingSnapshotImports();
+      }
+      return json({ backups: status, snapshot });
     }
     if (action === 'game-backup-download') {
       if (actorId !== service.account_id && !isFullAdmin(actorId)) {
