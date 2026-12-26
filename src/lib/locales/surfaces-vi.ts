@@ -1084,6 +1084,7 @@ export const surfacesVi = {
     interestBillingHourly: 'giờ chơi',
     interestNotified: 'Đã báo mở bán ({channel})',
     interestActive: 'Đang quan tâm',
+    interestPerMonth: '{amount} ₫/tháng',
     confirmTitle: 'Xác nhận thao tác hàng loạt',
     confirmPublish: 'Xuất bản (mở bán tháng) các gói sau với giá đang hiển thị trên dòng:',
     confirmUnpublish: 'Gỡ xuất bản các gói sau (khách đã mua không bị ảnh hưởng):',

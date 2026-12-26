@@ -1570,6 +1570,7 @@ export const adminEn = {
     noPermission: 'Your account does not have permission to access this section.',
     publishQuotaSaved: 'Node quota configuration saved.',
     publishNotified: ' Notified {count} waitlist customers about a slot.',
+    publishInterestNotified: ' Notified {count} interest customers about launch.',
     publishNotifyList: 'Notified {count} customers about a slot: {list}.',
     publishNoSlot: 'No free slot fits the quota yet, or no customer is waiting for an on-sale plan.',
     publishPricesSaved: 'Saved prices for {count} plans.',

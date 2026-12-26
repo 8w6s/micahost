@@ -649,7 +649,7 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
       });
       const notified = await notifyWaitlistIfSlotFree();
       const interestNotified = await notifyInterestIfSalesOpen();
-      const flash = `${rm.publishQuotaSaved}${notified.length ? fmt(rm.publishNotified, { count: notified.length }) : ''}${interestNotified.length ? ` Đã báo mở bán cho ${interestNotified.length} khách quan tâm.` : ''}`;
+      const flash = `${rm.publishQuotaSaved}${notified.length ? fmt(rm.publishNotified, { count: notified.length }) : ''}${interestNotified.length ? fmt(rm.publishInterestNotified, { count: interestNotified.length }) : ''}`;
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(flash)}`, 303);
     }
     if (intent === 'notify-waitlist') {
@@ -657,7 +657,7 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
       const interestNotified = await notifyInterestIfSalesOpen();
       const flash = `${notified.length
         ? fmt(rm.publishNotifyList, { count: notified.length, list: notified.map((e) => e.email ?? e.product_name).join(', ') })
-        : rm.publishNoSlot}${interestNotified.length ? ` Đã báo mở bán cho ${interestNotified.length} khách quan tâm.` : ''}`;
+        : rm.publishNoSlot}${interestNotified.length ? fmt(rm.publishInterestNotified, { count: interestNotified.length }) : ''}`;
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(flash)}`, 303);
     }
     const ids = form.getAll('ids').map(String).filter(Boolean);
@@ -686,7 +686,7 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
       });
       // Mở bán thật (node đã bật): báo khách quan tâm một lần, kèm link đặt.
       const interestNotified = await notifyInterestIfSalesOpen();
-      const flash = `${fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb })}${interestNotified.length ? ` Đã báo mở bán cho ${interestNotified.length} khách quan tâm.` : ''}`;
+      const flash = `${fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb })}${interestNotified.length ? fmt(rm.publishInterestNotified, { count: interestNotified.length }) : ''}`;
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(flash)}`, 303);
     }
     return Astro.redirect('/admin/publish/', 303);

@@ -286,7 +286,7 @@ const reservedPct = quota.quotaRamGb > 0
             <span class="pub-pos"><Icon name="mica-bell" /></span>
             <div>
               <strong>{entry.product_name}</strong>
-              <span>{entry.email} · {entry.billing_type === 'session' ? t.interestBillingSession : entry.billing_type === 'hourly' ? t.interestBillingHourly : t.interestBillingMonthly} · {num(entry.monthlyEquivVnd)} ₫/tháng · {fmt(t.waitlistJoined, { date: fmtDate(entry.created_at) })}</span>
+              <span>{entry.email} · {entry.billing_type === 'session' ? t.interestBillingSession : entry.billing_type === 'hourly' ? t.interestBillingHourly : t.interestBillingMonthly} · {fmt(t.interestPerMonth, { amount: num(entry.monthlyEquivVnd) })} · {fmt(t.waitlistJoined, { date: fmtDate(entry.created_at) })}</span>
             </div>
             <span class:list={['pub-badge', entry.status === 'notified' ? 'warn' : 'draft']}>
               {entry.status === 'notified'

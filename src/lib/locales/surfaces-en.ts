@@ -1178,6 +1178,7 @@ export const surfacesEn = {
     interestBillingHourly: 'play hours',
     interestNotified: 'Launch notified ({channel})',
     interestActive: 'Interested',
+    interestPerMonth: '{amount} VND/month',
     confirmTitle: 'Confirm bulk action',
     confirmPublish: 'Publish (open monthly sales for) these plans at the prices shown:',
     confirmUnpublish: 'Unpublish these plans (existing customers are not affected):',

@@ -1570,6 +1570,7 @@ export const adminVi = {
     noPermission: 'Tài khoản của bạn chưa được cấp quyền truy cập mục này.',
     publishQuotaSaved: 'Đã lưu cấu hình quota node.',
     publishNotified: ' Đã báo slot cho {count} khách waitlist.',
+    publishInterestNotified: ' Đã báo mở bán cho {count} khách quan tâm.',
     publishNotifyList: 'Đã báo slot cho {count} khách: {list}.',
     publishNoSlot: 'Chưa có slot trống vừa quota, hoặc chưa có khách chờ gói đang mở bán.',
     publishPricesSaved: 'Đã lưu giá cho {count} gói.',
