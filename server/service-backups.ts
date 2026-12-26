@@ -17,7 +17,7 @@ import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordBackupOutcome, recordSchedulerRun } from './metrics';
 import {
-  getOpProgress, withOpProgress, type OpProgressHandle,
+  getOpOutcome, getOpProgress, withOpProgress, type OpProgressHandle,
   type OpProgressRecord,
 } from './op-progress';
 import {
@@ -433,6 +433,8 @@ export interface BackupStatusInfo {
   offsiteConfigured: boolean;
   /** Live create/restore phase for the panel task tray (advisory). */
   opProgress: OpProgressRecord | null;
+  /** Terminal outcome of the last finished op, kept 10 min (M1). */
+  opOutcome: OpProgressRecord | null;
 }
 
 export function listServiceBackups(serviceId: string): ServiceBackup[] {
@@ -475,6 +477,7 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
     cooldownUntil: cooldownUntil && cooldownUntil > now ? cooldownUntil : null,
     offsiteConfigured: Boolean(cfg.offsiteCmd),
     opProgress: getOpProgress(serviceId),
+    opOutcome: getOpOutcome(serviceId),
   };
 }
 
@@ -512,9 +515,13 @@ export async function createServiceBackup(
   kind: BackupKind,
   options: CreateBackupOptions = {},
 ): Promise<ServiceBackup> {
+  /* Deferred: the record appears only once validation passed and the
+     archive work starts, so a rejected create (cooldown/quota/conflict)
+     never flashes over a running restore (bughunt12 L10). */
   return withOpProgress(serviceId,
     { kind: 'backup-create', phase: 'backup-create', label: kind },
-    (progress) => createServiceBackupInner(serviceId, kind, options, progress));
+    (progress) => createServiceBackupInner(serviceId, kind, options, progress),
+    { deferUntilUpdate: true });
 }
 
 async function createServiceBackupInner(
@@ -868,9 +875,9 @@ async function restoreServiceBackupLocked(
     }
   }
 
-  progress.update({
-    phase: 'restore-safety', bytesTotal: backup.size_bytes,
-  });
+  /* No bytesTotal here: the safety copy's size is unknowable, and the
+     restore target's size would read as the copy being written. */
+  progress.update({ phase: 'restore-safety' });
   const safety = await createServiceBackup(serviceId, 'pre-restore', {
     accountId: options.accountId, now: options.now, deps, bypassLimits: true, fromRestore: true,
   });

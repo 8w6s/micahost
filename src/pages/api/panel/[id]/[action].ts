@@ -66,7 +66,7 @@ import {
   listInstalledAddonViews, removeAddon, removeModpack, searchAddons,
 } from '../../../../../server/modpack-installer';
 import { modrinthImageProxyUrl } from '../../../../../server/modrinth-images';
-import { getOpProgress } from '../../../../../server/op-progress';
+import { getOpOutcome, getOpProgress } from '../../../../../server/op-progress';
 
 export const prerender = false;
 
@@ -1005,6 +1005,9 @@ async function addonState(service: ShopService) {
     /* Live install phase/counts for the task tray; polled at 2s,
        well inside the 240/min panel default rate limit. */
     opProgress: getOpProgress(service.id),
+    /* Terminal outcome of the last finished op (10 min), so a watcher
+       tab closes its tray task with the real result (bughunt12 M1). */
+    opOutcome: getOpOutcome(service.id),
     /* L4: installed rows re-verified against disk (presence/size).
        Raw CDN icon_url stays server-side; browser gets proxy URL. */
     installed: ctx.profile
