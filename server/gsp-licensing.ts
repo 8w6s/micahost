@@ -4,11 +4,12 @@
  * "GSP" = game server provider: Micahost charging money to host a game
  * server. Whether that is allowed depends on each publisher's terms, and
  * the answers differ per game — Factorio's terms expressly allow a
- * commercial headless-server service, Minecraft allows charging under
- * Mojang's conditions, Valheim's EULA forbids rent/commercial use without
- * prior written consent, Terraria/Core Keeper have no clear commercial
- * hosting permission we could verify, and FiveM/CS2/DayZ/Sons of the
- * Forest are held pending their own terms review.
+ * commercial headless-server service, Minecraft/Rust/Garry's Mod/Project
+ * Zomboid allow charging under their publishers' conditions, Valheim/
+ * ARK Evolved/7 Days to Die/V Rising forbid rent/commercial use without
+ * consent, Terraria/Core Keeper/Palworld/Satisfactory have no clear
+ * commercial hosting permission we could verify, and FiveM/CS2/DayZ/Sons
+ * of the Forest are held pending their own terms review.
  *
  * This registry is the single source of truth for the sale guardrails
  * (publish, catalog save, order, session, waitlist, interest). Each game
@@ -77,8 +78,8 @@ export const GSP_POLICIES: Record<GspStatus, GspPolicy> = {
     sellable: true,
     interest: 'normal',
     labelVi: 'Bán được theo điều kiện của nhà phát hành',
-    noticeVi: 'Thu tiền server được phép khi giữ đúng điều kiện của nhà phát hành: giá như nhau cho mọi người, chỉ tài khoản game thật (online-mode), không bán lợi thế pay-to-win mặc định.',
-    adminReasonVi: 'Chỉ bán khi giữ điều kiện Mojang: giá truy cập như nhau cho mọi người, online-mode/tài khoản thật, không mặc định pay-to-win. Xem docs/licensing.md.',
+    noticeVi: 'Thu tiền server được phép khi giữ đúng điều kiện của nhà phát hành cho game này; Micahost không bán lợi thế pay-to-win mặc định.',
+    adminReasonVi: 'Chỉ bán khi giữ đúng điều kiện của nhà phát hành cho game này. Xem docs/licensing.md.',
   },
   'consent-required': {
     status: 'consent-required',
@@ -122,6 +123,8 @@ export interface GspRegistryEntry {
   basis: string;
   /** Primary terms URL checked (see docs/licensing.md). */
   sourceUrl: string;
+  /** Per-game admin warning (conditions differ per publisher). */
+  adminWarningVi?: string;
   checkedAt: string;
 }
 
@@ -142,6 +145,7 @@ export const GSP_REGISTRY: Record<string, GspRegistryEntry> = {
     publisher: 'Mojang / Microsoft',
     basis: 'EULA bars commercial use without permission; Usage Guidelines grant hosting/charging permission under conditions (same access price for everyone, genuine paid copies, own/control the server, no pay-to-win defaults).',
     sourceUrl: 'https://www.minecraft.net/en-us/eula',
+    adminWarningVi: 'Chỉ bán khi giữ điều kiện Mojang: giá truy cập như nhau cho mọi người, online-mode/tài khoản thật, không mặc định pay-to-win. Xem docs/licensing.md.',
     checkedAt: '2026-12-27',
   },
   'minecraft-modded': {
@@ -149,6 +153,7 @@ export const GSP_REGISTRY: Record<string, GspRegistryEntry> = {
     publisher: 'Mojang / Microsoft',
     basis: 'Same Minecraft EULA + Usage Guidelines conditions as minecraft-paper; mod licenses are separate and remain the operator\'s responsibility.',
     sourceUrl: 'https://www.minecraft.net/en-us/eula',
+    adminWarningVi: 'Chỉ bán khi giữ điều kiện Mojang: giá truy cập như nhau cho mọi người, online-mode/tài khoản thật, không mặc định pay-to-win. Xem docs/licensing.md.',
     checkedAt: '2026-12-27',
   },
   'minecraft-bedrock': {
@@ -156,6 +161,7 @@ export const GSP_REGISTRY: Record<string, GspRegistryEntry> = {
     publisher: 'Mojang / Microsoft',
     basis: 'Same Minecraft EULA + Usage Guidelines conditions as minecraft-paper (official Bedrock dedicated server).',
     sourceUrl: 'https://www.minecraft.net/en-us/eula',
+    adminWarningVi: 'Chỉ bán khi giữ điều kiện Mojang: giá truy cập như nhau cho mọi người, online-mode/tài khoản thật, không mặc định pay-to-win. Xem docs/licensing.md.',
     checkedAt: '2026-12-27',
   },
   valheim: {
@@ -207,6 +213,66 @@ export const GSP_REGISTRY: Record<string, GspRegistryEntry> = {
     sourceUrl: '', // held pending review; no primary terms verified yet
     checkedAt: '2026-12-27',
   },
+  // Round 2 (2026-12-27): remaining catalog games reviewed.
+  rust: {
+    status: 'allowed-conditions',
+    publisher: 'Facepunch Studios',
+    basis: 'Community Server and Hosting Guidelines (updated 2025-07-15): community servers may be monetised, incl. charging a fee/subscription for use, while fairly labelled unofficial, Facepunch DLC stays freely accessible to owners and is never granted to non-owners, and the underlying game is not distributed. Permission is at Facepunch discretion and may be withdrawn.',
+    sourceUrl: 'https://facepunch.com/legal/servers',
+    adminWarningVi: 'Chỉ bán theo điều kiện Facepunch: ghi rõ server không chính thức, không chặn DLC của người đã mua và không cấp DLC cho người chưa mua, không phân phối game gốc. Xem docs/licensing.md.',
+    checkedAt: '2026-12-27',
+  },
+  'garrys-mod': {
+    status: 'allowed-conditions',
+    publisher: 'Facepunch Studios',
+    basis: 'Same Facepunch Community Server and Hosting Guidelines as rust (Garry\'s Mod is named in them): monetising community servers incl. fee/subscription is allowed under the unofficial-labelling and DLC conditions. The customer GSLT token (license:gslt) is a separate Steam requirement, not itself the hosting permission.',
+    sourceUrl: 'https://facepunch.com/legal/servers',
+    adminWarningVi: 'Chỉ bán theo điều kiện Facepunch: ghi rõ server không chính thức, không chặn/cấp sai DLC, không phân phối game gốc; khách vẫn cần GSLT token riêng. Xem docs/licensing.md.',
+    checkedAt: '2026-12-27',
+  },
+  'project-zomboid': {
+    status: 'allowed-conditions',
+    publisher: 'The Indie Stone',
+    basis: 'Terms section 4.1: a server owner charging those who play on it is fine; 4.2: no charging for specific items/mods/gameplay made exclusively for that server and, beyond server access, no monetising any aspect of the game. Relied on that specific server clause, not the general commercial-use rule; ask The Indie Stone if in doubt.',
+    sourceUrl: 'https://store.steampowered.com//eula/108600_eula_1',
+    adminWarningVi: 'Chỉ thu tiền truy cập/hosting server theo điều khoản The Indie Stone: không bán item/mod/gameplay độc quyền cho server, không pay-to-win. Xem docs/licensing.md.',
+    checkedAt: '2026-12-27',
+  },
+  palworld: {
+    status: 'unverified',
+    publisher: 'Pocketpair',
+    basis: 'No clear commercial-hosting/server-monetisation permission found in Pocketpair terms we could verify; the EULA licenses personal, non-commercial use and does not address paid hosting. Not license-clean; ask Pocketpair in writing before selling.',
+    sourceUrl: 'https://eula.pocketpair.jp/palworld',
+    checkedAt: '2026-12-27',
+  },
+  satisfactory: {
+    status: 'unverified',
+    publisher: 'Coffee Stain Studios / Publishing',
+    basis: 'Dedicated server tool is free/anonymous, but no clear commercial-hosting permission found in Coffee Stain terms we could verify (a partner rent-a-server link is not a general permission we have verified). Not license-clean.',
+    sourceUrl: '', // no primary commercial-hosting terms verified
+    checkedAt: '2026-12-27',
+  },
+  'ark-evolved': {
+    status: 'consent-required',
+    publisher: 'Studio Wildcard',
+    basis: 'Terms/EULA grant a personal, non-transferable licence and state you may not rent, lease or lend the Software Product; no commercial-hosting permission verified. Sell only with written consent from Studio Wildcard.',
+    sourceUrl: 'https://playark.com/ark-survival-evolved-terms-of-use/',
+    checkedAt: '2026-12-27',
+  },
+  '7-days-to-die': {
+    status: 'consent-required',
+    publisher: 'The Fun Pimps',
+    basis: 'EULA (updated 2025-11-04): personal non-commercial use, no commercially exploiting the Software, no rent/lease/sell without express prior written consent; server donations are allowed but server owners may not charge. Sell only with written consent.',
+    sourceUrl: 'https://7daystodie.com/eula',
+    checkedAt: '2026-12-27',
+  },
+  'v-rising': {
+    status: 'consent-required',
+    publisher: 'Stunlock Studios',
+    basis: 'EULA (updated 2026-04-15): personal entertainment licence; section 7(a) bars using the Services commercially or for a third party\'s benefit except as the EULA permits, and no paid-hosting permission is granted. Sell only with written consent. (Wine runtime is separately unverified.)',
+    sourceUrl: 'https://store.steampowered.com//eula/1604030_eula_1',
+    checkedAt: '2026-12-27',
+  },
 };
 
 const GSP_STATUSES = new Set<string>(Object.keys(GSP_POLICIES));
@@ -251,7 +317,7 @@ export function gspWarningVi(eggId: string | null | undefined): string | null {
   const policy = gspPolicyForEggId(eggId);
   if (!policy.sellable) return null;
   if (policy.status === 'allowed') return null;
-  return policy.adminReasonVi;
+  return (eggId ? GSP_REGISTRY[eggId]?.adminWarningVi : undefined) ?? policy.adminReasonVi;
 }
 
 /** Egg id from a provision_config JSON string/object, '' when absent. */

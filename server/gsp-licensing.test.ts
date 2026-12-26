@@ -71,11 +71,24 @@ test('registry: trạng thái từng game đúng quyết định 2026-12-27', ()
   expect(gspStatusForEggId('valheim')).toBe('consent-required');
   expect(gspStatusForEggId('terraria')).toBe('unverified');
   expect(gspStatusForEggId('core-keeper')).toBe('unverified');
+  // Vòng 2: Facepunch/Indie Stone cho thu tiền theo điều kiện; Pocketpair/
+  // Coffee Stain chưa xác nhận; Wildcard/Fun Pimps/Stunlock cần đồng ý.
+  for (const id of ['rust', 'garrys-mod', 'project-zomboid']) {
+    expect(gspStatusForEggId(id), id).toBe('allowed-conditions');
+    expect(isGspSellable(id), id).toBe(true);
+  }
+  for (const id of ['palworld', 'satisfactory']) {
+    expect(gspStatusForEggId(id), id).toBe('unverified');
+    expect(isGspSellable(id), id).toBe(false);
+  }
+  for (const id of ['ark-evolved', '7-days-to-die', 'v-rising']) {
+    expect(gspStatusForEggId(id), id).toBe('consent-required');
+    expect(isGspSellable(id), id).toBe(false);
+  }
   for (const id of ['fivem', 'cs2', 'dayz', 'sons-of-the-forest']) {
     expect(gspStatusForEggId(id), id).toBe('held');
   }
   // Chưa rà soát không được trình bày như đã sạch giấy phép.
-  expect(gspStatusForEggId('palworld')).toBe('unreviewed');
   expect(gspStatusForEggId('khong-co-egg-nay')).toBe('unreviewed');
   expect(gspStatusForEggId(null)).toBe('unreviewed');
   for (const entry of Object.values(GSP_REGISTRY)) {
@@ -92,7 +105,12 @@ test('registry: trạng thái từng game đúng quyết định 2026-12-27', ()
   expect(gspBlockReasonVi('factorio')).toBeNull();
   expect(gspBlockReasonVi('valheim', 'Valheim')).toContain('Không có override');
   expect(gspWarningVi('minecraft-paper')).toContain('Mojang');
-  expect(gspWarningVi('palworld')).toContain('Chưa rà soát');
+  // Cảnh báo điều kiện theo từng hãng, không lẫn copy Mojang sang game khác.
+  expect(gspWarningVi('rust')).toContain('Facepunch');
+  expect(gspWarningVi('rust')).not.toContain('Mojang');
+  expect(gspWarningVi('garrys-mod')).toContain('GSLT');
+  expect(gspWarningVi('project-zomboid')).toContain('The Indie Stone');
+  expect(gspWarningVi('khong-co-egg-nay')).toContain('Chưa rà soát');
   expect(gspWarningVi('factorio')).toBeNull();
 });
 
@@ -120,9 +138,17 @@ test('catalog: entry mang trạng thái/nhãn/thông báo GSP, draft cảnh báo
   expect(factorio.gspSellable).toBe(true);
   expect(factorio.gspLabel).toContain('cho phép bán hosting');
   const palworld = gameBySlug('palworld')!;
-  expect(palworld.gspStatus).toBe('unreviewed');
-  expect(palworld.gspLabel).toBeNull(); // không tuyên bố với khách
-  expect(palworld.gspNotice).toBeNull();
+  expect(palworld.gspStatus).toBe('unverified');
+  expect(palworld.gspSellable).toBe(false);
+  expect(palworld.gspLabel).toContain('xác nhận quyền bán');
+  expect(palworld.gspNotice).toContain('Chưa mở bán');
+  const rust = gameBySlug('rust')!;
+  expect(rust.gspStatus).toBe('allowed-conditions');
+  expect(rust.gspSellable).toBe(true);
+  expect(rust.gspNotice).not.toContain('online-mode'); // copy điều kiện chung
+  const ark = gameBySlug('ark-evolved')!;
+  expect(ark.gspStatus).toBe('consent-required');
+  expect(ark.gspSellable).toBe(false);
   for (const game of gameCatalog()) {
     expect(game.gspSellable, game.slug)
       .toBe(GSP_POLICIES[game.gspStatus].sellable);
@@ -133,15 +159,17 @@ test('catalog: entry mang trạng thái/nhãn/thông báo GSP, draft cảnh báo
   const minecraftDraft = drafts.find((d) => d.provisionConfig.eggId === 'minecraft-paper')!;
   expect(minecraftDraft.publishWarning ?? '').toContain('Mojang');
   const palworldDraft = drafts.find((d) => d.provisionConfig.eggId === 'palworld')!;
-  expect(palworldDraft.publishWarning ?? '').toContain('Chưa rà soát');
+  expect(palworldDraft.publishWarning ?? '').toContain('bị chặn giấy phép');
 });
 
 test('bulkPublish: chặn cứng game chưa bán được, override quota không mở được', () => {
   insertProduct('gsp-valheim', 'valheim');
   insertProduct('gsp-terraria', 'terraria');
   insertProduct('gsp-fivem', 'fivem');
+  insertProduct('gsp-ark', 'ark-evolved');
+  insertProduct('gsp-palworld', 'palworld');
   insertProduct('gsp-factorio', 'factorio');
-  for (const id of ['gsp-valheim', 'gsp-terraria', 'gsp-fivem']) {
+  for (const id of ['gsp-valheim', 'gsp-terraria', 'gsp-fivem', 'gsp-ark', 'gsp-palworld']) {
     let error: { code?: string; details?: string[] } | null = null;
     try {
       pub.bulkPublish(adminId, [{ id }], {
@@ -174,8 +202,8 @@ test('bulkPublish: chặn cứng game chưa bán được, override quota không
   expect(factorioCandidate.gspStatus).toBe('allowed');
   expect(factorioCandidate.blockReason).toBeNull();
   const palworldCandidate = candidates.find((c) => c.group === 'palworld')!;
-  expect(palworldCandidate.gspStatus).toBe('unreviewed');
-  expect(palworldCandidate.warning ?? '').toContain('Chưa rà soát');
+  expect(palworldCandidate.gspStatus).toBe('unverified');
+  expect(palworldCandidate.blockReason).toContain('giấy phép');
 });
 
 test('catalog editor: lưu mở bán game bị chặn giấy phép bị từ chối, lưu nháp được', () => {
@@ -202,6 +230,7 @@ test('interest: held không nhận, demand-only nhận nhưng không tính cổn
   insertProduct('gsp-int-valheim', 'valheim');
   insertProduct('gsp-int-terraria', 'terraria');
   insertProduct('gsp-int-factorio', 'factorio');
+  insertProduct('gsp-int-ark', 'ark-evolved');
   expect(() => pub.registerInterest(customerId, 'gsp-int-fivem', 'monthly'))
     .toThrow(/chưa nhận đăng ký quan tâm/);
   const valheim = pub.registerInterest(customerId, 'gsp-int-valheim', 'monthly');
@@ -210,6 +239,9 @@ test('interest: held không nhận, demand-only nhận nhưng không tính cổn
   expect(valheim.monthlyEquivVnd).toBe(95_000);
   const terraria = pub.registerInterest(customer2Id, 'gsp-int-terraria', 'monthly');
   expect(terraria.demandOnly).toBe(true);
+  const ark = pub.registerInterest(customerId, 'gsp-int-ark', 'monthly');
+  expect(ark.gspStatus).toBe('consent-required');
+  expect(ark.demandOnly).toBe(true);
   const factorio = pub.registerInterest(customer2Id, 'gsp-int-factorio', 'monthly');
   expect(factorio.demandOnly).toBe(false);
 
@@ -218,8 +250,8 @@ test('interest: held không nhận, demand-only nhận nhưng không tính cổn
   // nằm ở cột loại trừ, không thổi nhu cầu cho quyết định đặt node.
   expect(gate.interestMonthlyVnd).toBe(95_000);
   expect(gate.interestEntryCount).toBe(1);
-  expect(gate.interestExcludedMonthlyVnd).toBe(190_000);
-  expect(gate.interestExcludedEntryCount).toBe(2);
+  expect(gate.interestExcludedMonthlyVnd).toBe(285_000);
+  expect(gate.interestExcludedEntryCount).toBe(3);
   expect(gate.committedPlusInterestMonthlyVnd)
     .toBe(gate.committedMonthlyVnd + 95_000);
   expect(gate.interestByPlan.map((row) => row.productId)).toEqual(['gsp-int-factorio']);
@@ -255,7 +287,10 @@ test('notify interest/waitlist: không báo mở bán cho game chưa bán đư�
 test('đơn hàng + buổi chơi: gói legacy đã bật của game bị chặn vẫn không bán được', () => {
   insertProduct('gsp-legacy-valheim', 'valheim', { enabled: 1 });
   insertProduct('gsp-legacy-fivem', 'fivem', { enabled: 1 });
+  insertProduct('gsp-legacy-ark', 'ark-evolved', { enabled: 1 });
   expect(() => shop.createOrder(customerId, 'gsp-legacy-valheim', location, 1))
+    .toThrow('game licensing hold');
+  expect(() => shop.createOrder(customerId, 'gsp-legacy-ark', location, 1))
     .toThrow('game licensing hold');
   expect(() => sessions.createRentalSession({
     hostAccountId: customerId, productId: 'gsp-legacy-valheim',
@@ -268,4 +303,5 @@ test('đơn hàng + buổi chơi: gói legacy đã bật của game bị chặn 
   const listed = sessions.listSessionProducts().map((p) => p.id);
   expect(listed).not.toContain('gsp-legacy-valheim');
   expect(listed).not.toContain('gsp-legacy-fivem');
+  expect(listed).not.toContain('gsp-legacy-ark');
 });

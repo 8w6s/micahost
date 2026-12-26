@@ -94,7 +94,7 @@
       "sleep:query",
       "session:yes",
       "license:gslt",
-      "gsp:unreviewed",
+      "gsp:allowed-conditions",
       "tier:second",
       "steam:4020"
     ],

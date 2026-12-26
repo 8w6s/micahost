@@ -79,9 +79,11 @@ trang `/games/` chỉ hiện giá khi sản phẩm đã mở bán thật, còn l
   slot OneSync, trên nữa Element Club) — biến riêng trong egg, trang chi
   tiết hiện cảnh báo.
 - **Giấy phép bán hosting (GSP, 2026-12-27)**: Factorio được bán theo điều
-  khoản Wube; Minecraft bán theo điều kiện Mojang; Valheim chờ đồng ý bằng
-  văn bản; Terraria/Core Keeper chưa xác nhận quyền bán; FiveM/CS2/DayZ/
-  Sons of the Forest tạm giữ. Game chưa bán được bị chặn cứng xuất bản/
+  khoản Wube; Minecraft/Rust/Garry's Mod/Project Zomboid bán theo điều
+  kiện từng hãng; Valheim/ARK Evolved/7 Days to Die/V Rising chờ đồng ý
+  bằng văn bản; Terraria/Core Keeper/Palworld/Satisfactory chưa xác nhận
+  quyền bán; FiveM/CS2/DayZ/Sons of the Forest tạm giữ. Game chưa bán
+  được bị chặn cứng xuất bản/
   đặt hàng/thuê buổi/waitlist (không override), interest demand-only
   không tính cổng đặt node. Chi tiết + nguồn điều khoản gốc:
   `docs/licensing.md`.

@@ -50,12 +50,20 @@ chưa bán được; `held` không hiện form quan tâm.
 | Counter-Strike 2 | `held` | Giữ chờ rà soát điều khoản GSLT/bán hosting thương mại; có GSLT token không đồng nghĩa đã xác nhận quyền bán hosting. |
 | DayZ | `held` | DayZ Server EULA của Bohemia: chỉ dùng phi thương mại, cấm rent/resell/dùng thương mại khi chưa được phép; monetisation cần Bohemia duyệt. Giữ tới khi xác nhận được đường xin phép. https://store.steampowered.com/eula/223350_eula_0 |
 | Sons of the Forest | `held` | Giữ chờ rà soát điều khoản bán hosting; server Windows-only chạy Wine cũng chưa kiểm chứng trong Micahost. |
+| Rust | `allowed-conditions` | Community Server and Hosting Guidelines của Facepunch (cập nhật 2025-07-15): được monetise community server, gồm thu phí/subscription cho việc dùng server, với điều kiện ghi rõ không chính thức, người đã mua Facepunch DLC vẫn truy cập tự do, không cấp DLC cho người chưa mua/bypass kiểm tra sở hữu, không phân phối game gốc; Facepunch giữ quyền rút phép. https://facepunch.com/legal/servers |
+| Garry's Mod | `allowed-conditions` | Cùng guidelines Facepunch như Rust (Garry's Mod được nêu tên trong đó) và cùng điều kiện ghi nhãn không chính thức/DLC/không phân phối game. GSLT token phía khách (`license:gslt`) là yêu cầu Steam riêng, tự nó không phải quyền bán hosting. https://facepunch.com/legal/servers |
+| Project Zomboid | `allowed-conditions` | Điều khoản The Indie Stone mục 4.1: chủ server thu tiền người chơi trên server của mình là được; 4.2: không thu tiền item/mod/gameplay làm độc quyền cho server đó, ngoài quyền truy cập server thì không monetise khía cạnh nào của game. Căn cứ là điều khoản server cụ thể này, không phải quy tắc thương mại chung; còn nghi ngờ thì hỏi The Indie Stone trước. https://store.steampowered.com//eula/108600_eula_1 |
+| Palworld | `unverified` | Chưa tìm thấy quyền bán hosting/monetise server rõ ràng trong điều khoản Pocketpair kiểm chứng được; EULA cấp phép dùng cá nhân, phi thương mại và không nói tới bán hosting. Không coi là sạch giấy phép; hỏi Pocketpair bằng văn bản trước khi bán. https://eula.pocketpair.jp/palworld |
+| Satisfactory | `unverified` | Dedicated server tool miễn phí/tải anonymous, nhưng chưa xác nhận được quyền bán hosting thương mại trong điều khoản Coffee Stain kiểm chứng được (nút thuê server của đối tác trong game không phải quyền chung đã kiểm chứng). Không coi là sạch giấy phép. |
+| ARK: Survival Evolved | `consent-required` | Terms/EULA Studio Wildcard cấp phép cá nhân, không chuyển nhượng và ghi rõ không được rent/lease/lend Software Product; chưa kiểm chứng được quyền bán hosting thương mại. Chỉ bán khi có đồng ý bằng văn bản của Studio Wildcard. https://playark.com/ark-survival-evolved-terms-of-use/ |
+| 7 Days to Die | `consent-required` | EULA The Fun Pimps (cập nhật 2025-11-04): dùng cá nhân phi thương mại, cấm commercially exploit, cấm rent/lease/sell khi chưa có express prior written consent; server được nhận donation nhưng chủ server không được thu tiền. Chỉ bán khi có đồng ý bằng văn bản. https://7daystodie.com/eula |
+| V Rising | `consent-required` | EULA Stunlock (cập nhật 2026-04-15): giấy phép giải trí cá nhân; mục 7(a) cấm dùng Services thương mại/cho lợi ích bên thứ ba ngoài phạm vi EULA cho phép, và không cấp quyền bán hosting. Chỉ bán khi có đồng ý bằng văn bản. (Chạy Wine là rủi ro kỹ thuật riêng, chưa kiểm chứng.) https://store.steampowered.com//eula/1604030_eula_1 |
 
-Game còn lại trong catalog (Palworld, Rust, ARK Evolved, Project
-Zomboid, Garry's Mod, 7 Days to Die, Satisfactory, V Rising) là
-`unreviewed`: chưa rà soát điều khoản bán hosting. Admin thấy cảnh báo
-trên từng gói nháp/ứng viên xuất bản; nên rà soát xong từng game trước
-khi mở bán game đó, rồi ghi vào bảng này + registry.
+Toàn bộ game trong catalog hiện đã rà soát (vòng 1 + vòng 2,
+2026-12-27): không còn game `unreviewed`. Trạng thái đó vẫn còn trong
+code cho egg game mới/tùy chỉnh chưa rà soát — admin thấy cảnh báo và
+không được trình bày với khách như đã sạch giấy phép; rà soát xong mới
+ghi vào bảng này + registry.
 
 ## Cách mở chặn một game
 
@@ -68,8 +76,12 @@ khi mở bán game đó, rồi ghi vào bảng này + registry.
 4. Interest demand-only đã đăng ký sẽ được báo khi game bán được + gói
    xuất bản + node bật, qua luồng notify sẵn có.
 
-Lưu ý vận hành Minecraft để giữ điều kiện Mojang: giá như nhau cho mọi
-người cho cùng gói, online-mode bật mặc định, không bán rank/perk
-pay-to-win mặc định trong panel, không dùng logo/tên Mojang gây hiểu
-nhầm chính thức. Factorio: chỉ dùng bản headless miễn phí, không phân
+Lưu ý vận hành để giữ điều kiện từng hãng — Minecraft (Mojang): giá như
+nhau cho mọi người cho cùng gói, online-mode bật mặc định, không bán
+rank/perk pay-to-win mặc định trong panel, không dùng logo/tên Mojang
+gây hiểu nhầm chính thức. Rust/Garry's Mod (Facepunch): ghi rõ server
+không chính thức, không chặn DLC của người đã mua, không cấp DLC cho
+người chưa mua, không phân phối game gốc. Project Zomboid (The Indie
+Stone): chỉ thu tiền truy cập/hosting, không bán item/mod/gameplay độc
+quyền cho server. Factorio: chỉ dùng bản headless miễn phí, không phân
 phối lại game/asset trả phí.

@@ -37,7 +37,7 @@ export const surfacesEn = {
   },
   games: {
     title: 'Game server hosting — Micahost',
-    description: 'Rent Minecraft, Terraria, Palworld, Rust, Valheim and other game servers: group-size presets, auto-sleep pay-by-play, and split-bill session rental.',
+    description: 'Rent Minecraft, Rust, Project Zomboid, Garry\'s Mod, Factorio and other game servers: group-size presets, auto-sleep pay-by-play, and split-bill session rental.',
     eyebrow: 'Game servers',
     headingPre: 'A private server for ',
     headingAccent: 'the game your crew is playing',
@@ -115,7 +115,7 @@ export const surfacesEn = {
     },
     gspNotices: {
       allowed: 'The publisher\'s terms allow using the free headless server to run a commercial service for players.',
-      'allowed-conditions': 'Charging for this server is allowed while the publisher\'s conditions hold: the same price for everyone, genuine game accounts only (online-mode), and no pay-to-win defaults.',
+      'allowed-conditions': 'Charging for this server is allowed while the publisher\'s conditions for this game hold; Micahost does not sell pay-to-win advantages by default.',
       'consent-required': 'Not on sale: the publisher\'s terms do not allow renting or commercial use without written consent. You can still register interest so Micahost can measure demand - nothing is charged, no place is held, and we only notify you if it can really go on sale.',
       unverified: 'Not on sale: Micahost has not yet confirmed the publisher\'s paid-hosting terms, so this game is not sold yet. You can still register interest so Micahost can measure demand - nothing is charged, no place is held, and we only notify you if it can really go on sale.',
       held: 'Not on sale: this game is held out of Micahost\'s catalog while terms and technical fit are reviewed, so interest registration is closed for now.',
