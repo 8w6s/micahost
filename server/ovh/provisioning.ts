@@ -545,7 +545,7 @@ export type BillingRisk = 'mock' | 'none' | 'possible' | 'active';
 export interface ProvisioningGuidance {
   billing: BillingRisk;
   /** i18n key suffix under surfaces.ovh (guidance<code>). */
-  code: 'Mock' | 'BeforeOrder' | 'CheckoutAmbiguous' | 'BillingActive' | 'ReadyDisabled' | 'Cancelled';
+  code: 'Mock' | 'Manual' | 'BeforeOrder' | 'CheckoutAmbiguous' | 'BillingActive' | 'ReadyDisabled' | 'Cancelled';
   canRetry: boolean;
   canCancel: boolean;
   /** Cancel needs the admin to acknowledge billing may continue. */
@@ -559,6 +559,15 @@ export interface ProvisioningGuidance {
 export function provisioningGuidance(p: OvhProvisioning): ProvisioningGuidance {
   if (p.mock) {
     return { billing: 'mock', code: 'Mock', canRetry: p.state === 'failed', canCancel: p.state !== 'cancelled', cancelNeedsBillingAck: false };
+  }
+  if (p.providerId === 'manual') {
+    // Admin-owned machine: panel never bills for it; cancelling the
+    // record needs no provider-billing acknowledgement.
+    return {
+      billing: 'none', code: p.state === 'cancelled' ? 'Cancelled' : 'Manual',
+      canRetry: p.state === 'failed', canCancel: p.state !== 'cancelled',
+      cancelNeedsBillingAck: false,
+    };
   }
   if (p.state === 'cancelled') {
     return { billing: p.orderRef ? 'active' : 'none', code: 'Cancelled', canRetry: false, canCancel: false, cancelNeedsBillingAck: false };

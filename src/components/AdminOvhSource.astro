@@ -29,7 +29,7 @@ const stateLabels: Record<string, string> = {
   cancelled: t.stateCancelled,
 };
 const guidanceLabels: Record<string, string> = {
-  Mock: t.guidanceMock, BeforeOrder: t.guidanceBeforeOrder,
+  Mock: t.guidanceMock, Manual: t.guidanceManual, BeforeOrder: t.guidanceBeforeOrder,
   CheckoutAmbiguous: t.guidanceCheckoutAmbiguous, BillingActive: t.guidanceBillingActive,
   ReadyDisabled: t.guidanceReadyDisabled, Cancelled: t.guidanceCancelled,
 };
@@ -148,7 +148,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
       ? <p>{t.noProvisionings}</p>
       : (
         <div class="ws-table-wrap">
-          <table class="ws-table ovh-table">
+          <table class="ws-table ovh-table ovh-prov-table">
             <thead><tr><th>{t.colNode}</th><th>{t.colProvider}</th><th>{t.colPlanRegion}</th><th>{t.colStatus}</th><th>IP</th><th></th></tr></thead>
             <tbody>
               {provisionings.map((p) => {
@@ -280,11 +280,29 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
   .ovh-lifecycle-row td { background: rgba(127, 127, 127, 0.06); }
   .ovh-guidance.is-billing { font-weight: 600; }
   .ovh-ops { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 8px; }
-  .ovh-op-form { display: flex; flex-direction: column; gap: 4px; max-width: 260px; }
+  .ovh-op-form { display: flex; flex-direction: row; align-items: center; gap: 6px; max-width: 360px; }
+  .ovh-op-form input[name="confirm_text"] { width: 190px; }
   .ovh-confirm { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; }
   .ovh-inline-form { display: flex; flex-wrap: wrap; gap: 6px; }
   @media (max-width: 720px) {
     .ovh-table { min-width: 640px; }
     .ovh-table th, .ovh-table td { padding: 8px; font-size: 12.5px; }
+    /* Provisioning table carries lifecycle actions: fit the viewport
+       instead of forcing horizontal scroll to reach them. Provider
+       and plan columns fold away (still in guidance text). */
+    .ovh-prov-table { min-width: 0; width: 100%; table-layout: fixed; }
+    .ovh-prov-table td, .ovh-prov-table th { overflow-wrap: anywhere; }
+    .ovh-prov-table .ovh-ops { max-width: 100%; }
+    .ovh-prov-table button { white-space: normal; }
+    .ovh-prov-table th:nth-child(1) { width: 24%; }
+    .ovh-prov-table th:nth-child(4) { width: 26%; }
+    .ovh-prov-table th:nth-child(5) { width: 20%; }
+    .ovh-prov-table th:nth-child(6) { width: 30%; }
+    .ovh-inline-form input { width: 100%; min-width: 0; }
+    .ovh-prov-table th:nth-child(2), .ovh-prov-table td:nth-child(2),
+    .ovh-prov-table tr:not(.ovh-lifecycle-row) th:nth-child(3),
+    .ovh-prov-table tr:not(.ovh-lifecycle-row) td:nth-child(3) { display: none; }
+    .ovh-prov-table td:first-child { min-width: 0; }
+    .ovh-op-form { max-width: 100%; flex-wrap: wrap; }
   }
 </style>

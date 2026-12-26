@@ -273,3 +273,19 @@ test('admin gating: every lifecycle/rotation intent is full-admin only in the ro
   expect(page).not.toContain('ovh_flash=${encodeURIComponent(bootstrap');
   expect(page).not.toContain('rotationSnippet.snippet)}');
 });
+
+test('guidance: manual node never reports provider billing', async () => {
+  const p = prov.createProvisioning({
+    planId: 'manual-node', region: 'manual', nodeName: nodeName(),
+    mock: false, providerId: 'manual',
+  });
+  const done = await prov.runProvisioning(p.id, {
+    provider: new ManualProvider({ machineId: 'home-2', ip: '198.51.100.8' }),
+    healthCheck: async () => true,
+  });
+  expect(done.state).toBe('ready');
+  expect(prov.provisioningGuidance(done)).toMatchObject({
+    billing: 'none', code: 'Manual', cancelNeedsBillingAck: false,
+  });
+  expect(prov.cancelProvisioning(p.id).state).toBe('cancelled');
+});
