@@ -512,19 +512,12 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
           <div class="game-file-actions">
             <button type="button" class="ide-icon-btn" data-files-refresh title={g.refreshBtn} aria-label={g.refreshBtn} disabled={preview || !connected}><Icon name="refresh" size={14} /></button>
-            <button class="game-power-button" type="button" data-file-pull-toggle disabled={preview || !connected}>{lang === 'en' ? 'Pull URL' : 'Kéo URL'}</button>
             <button class="game-power-button" type="button" data-file-new-file disabled={preview || !connected}><Icon name="file" size={14} /> {lang === 'en' ? 'New file' : 'Tệp mới'}</button>
             <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}><Icon name="folder" size={14} /> {lang === 'en' ? 'Folder' : 'Thư mục'}</button>
             <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}>{lang === 'en' ? 'Upload' : 'Tải lên'}</button>
             <input type="file" data-file-upload multiple hidden disabled={preview || !connected} />
           </div>
         </div>
-        <form class="gp-pull-form mp-files-inline-form" data-file-pull-form hidden>
-          <label>{lang === 'en' ? 'Source URL (HTTP/HTTPS)' : 'URL tệp nguồn (HTTP/HTTPS)'}<input name="url" type="url" maxlength="2048" placeholder="https://example.com/archive.tar.gz" required disabled={preview || !connected} /></label>
-          <label>{lang === 'en' ? 'File name (optional)' : 'Tên tệp (tùy chọn)'}<input name="filename" type="text" maxlength="255" placeholder="auto" disabled={preview || !connected} /></label>
-          <button class="game-power-button start" type="submit" disabled={preview || !connected}>{lang === 'en' ? 'Pull' : 'Tải vào thư mục'}</button>
-          <button class="game-power-button" type="button" data-file-pull-cancel disabled={preview || !connected}>{g.cancelBtn}</button>
-        </form>
         {preview && <p class="game-file-preview-note">{g.uploadSampleTitle} · {g.uploadSampleBadge}</p>}
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
         <form class="game-file-name-form mp-files-inline-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
@@ -735,15 +728,6 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
 
         <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
 
-        <section class="game-panel-card gp-danger-row">
-          <div>
-            <h2>{lang === 'en' ? 'Reinstall Server' : 'Cài lại server'}</h2>
-            <p>{lang === 'en' ? 'Stops the server and re-runs the egg installation script. Some files may be deleted or overwritten — create a backup first.' : 'Server sẽ dừng rồi chạy lại script cài đặt của egg. Một số tệp có thể bị xóa hoặc ghi đè, nên tạo bản sao lưu trước.'}</p>
-          </div>
-          <button type="button" class="game-power-button stop" data-settings-reinstall disabled={preview || !connected || !operable}>
-            <Icon name="refresh" /> {lang === 'en' ? 'Reinstall' : 'Cài lại'}
-          </button>
-        </section>
       </div>}
     </div>
   </div>
@@ -833,7 +817,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
     });
     const active = root.dataset.active === 'true';
     if (!active) {
-      const writeSelector = 'form button, form input, form select, form textarea, [data-power], [data-file-action], [data-file-new-folder], [data-file-upload-button], [data-file-upload], [data-settings-reinstall]';
+      const writeSelector = 'form button, form input, form select, form textarea, [data-power], [data-file-action], [data-file-new-folder], [data-file-upload-button], [data-file-upload]';
       const lockWrites = (element: Element) => {
         const controls = [...(element.matches(writeSelector) ? [element] : []), ...element.querySelectorAll(writeSelector)];
         for (const control of controls) {
@@ -2543,15 +2527,6 @@ import { slugifySubdomain } from '../lib/addon-ux';
               await loadFiles();
             } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileCopyErr, true); }
           });
-          addMenuAction(g.jsCompressBtn, 'archive', async () => {
-            showFeedback(`${g.jsCompressingPrefix} ${name} ${g.jsCompressingSuffix}`);
-            try {
-              const result = await postJson(endpoint('file-compress'), { directory, files: [name] });
-              const archive = result?.data?.attributes?.name;
-              showFeedback(archive ? `${g.jsArchiveCreatedPrefix} ${archive}.` : g.jsCompressDone);
-              await loadFiles();
-            } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsCompressErr, true); }
-          });
           if (!isDirectory && /\.(zip|tar|tar\.gz|tgz)$/i.test(name)) addMenuAction(g.jsExtractBtn, 'extract', async () => {
             const message = g.jsExtractConfirm;
             const confirmed = window.micaConfirm
@@ -2612,14 +2587,6 @@ import { slugifySubdomain } from '../lib/addon-ux';
                 showFeedback(g.jsFileCopied);
                 await loadFiles();
               } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsFileCopyErr, true); }
-            });
-            addCtxItem(g.jsCompressBtn, 'archive', async () => {
-              try {
-                const result = await postJson(endpoint('file-compress'), { directory, files: [name] });
-                const archive = result?.data?.attributes?.name;
-                showFeedback(archive ? `${g.jsArchiveCreatedPrefix} ${archive}.` : g.jsCompressDone);
-                await loadFiles();
-              } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsCompressErr, true); }
             });
             if (!isDirectory) addCtxItem(g.bkDownloadBtn, 'download', async () => {
               try {
@@ -2993,33 +2960,6 @@ import { slugifySubdomain } from '../lib/addon-ux';
       }
     });
     if (tab === 'files') void loadFiles();
-
-    /* File pull from URL */
-    const pullToggle = root.querySelector<HTMLButtonElement>('[data-file-pull-toggle]');
-    const pullForm = root.querySelector<HTMLFormElement>('[data-file-pull-form]');
-    const pullCancel = root.querySelector<HTMLButtonElement>('[data-file-pull-cancel]');
-    pullToggle?.addEventListener('click', () => { if (pullForm) pullForm.hidden = !pullForm.hidden; });
-    pullCancel?.addEventListener('click', () => { if (pullForm) pullForm.hidden = true; });
-    pullForm?.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (!connected) return;
-      const values = new FormData(pullForm);
-      const url = String(values.get('url') ?? '').trim();
-      const filename = String(values.get('filename') ?? '').trim();
-      const btn = pullForm.querySelector<HTMLButtonElement>('button[type="submit"]');
-      if (btn) btn.disabled = true;
-      try {
-        await postJson(endpoint('file-pull'), { url, directory, filename });
-        pullForm.reset();
-        pullForm.hidden = true;
-        showFeedback(isEn ? 'Download queued on node.' : 'Đã gửi yêu cầu tải tệp vào thư mục.');
-        window.setTimeout(() => void loadFiles(), 2000);
-      } catch (error) {
-        showFeedback(error instanceof Error ? error.message : (isEn ? 'Could not pull file.' : 'Không kéo được tệp từ URL.'), true);
-      } finally {
-        if (btn) btn.disabled = !connected || !active;
-      }
-    });
 
     const CHART_POINTS = 30;
     const cpuHistory: number[] = [];
@@ -3667,26 +3607,6 @@ import { slugifySubdomain } from '../lib/addon-ux';
         if (btn) btn.disabled = preview || !connected || !active;
       }
     });
-    root.querySelector<HTMLButtonElement>('[data-settings-reinstall]')?.addEventListener('click', async (ev) => {
-      const btn = ev.currentTarget as HTMLButtonElement;
-      const msg = isEn
-        ? 'The server will stop and re-run the egg installation script. Some files may be overwritten. Continue?'
-        : 'Server sẽ dừng rồi chạy lại script cài đặt của egg. Một số tệp có thể bị ghi đè. Tiếp tục?';
-      const ok = window.micaConfirm
-        ? await window.micaConfirm(msg, { title: isEn ? 'Reinstall server' : 'Cài lại server', confirmLabel: isEn ? 'Reinstall' : 'Cài lại', danger: true })
-        : window.confirm(msg);
-      if (!ok) return;
-      btn.disabled = true;
-      try {
-        await postJson(endpoint('settings-reinstall'), {});
-        showFeedback(isEn ? 'Reinstall request sent.' : 'Đã gửi lệnh cài lại server.');
-      } catch (err) {
-        showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not reinstall server.' : 'Lỗi cài lại server.'), true);
-      } finally {
-        btn.disabled = preview || !connected || !active;
-      }
-    });
-
     root.querySelectorAll<HTMLButtonElement>('[data-file-filter]').forEach((chip) => {
       chip.addEventListener('click', () => {
         root.querySelectorAll<HTMLButtonElement>('[data-file-filter]').forEach((c) => c.classList.remove('is-active'));

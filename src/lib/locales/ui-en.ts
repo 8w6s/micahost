@@ -60,15 +60,6 @@ export const uiEn = {
     submitAria: 'Run preview command',
     disclaimer: 'Commands here only update sample output and are not sent to any VPS.',
   },
-  uploadProgress: {
-    defaultDetail: 'UI preview · no active file upload',
-    ariaPreview: 'Sample file upload progress',
-    ariaLive: 'File upload progress',
-    kickerPreview: 'UI PREVIEW',
-    kickerLive: 'FILE UPLOAD',
-    nativePreviewPrefix: 'UI preview',
-    nativeLivePrefix: 'Uploaded',
-  },
   passwordInput: {
     showAria: 'Show password',
     hideAria: 'Hide password',

@@ -60,15 +60,6 @@ export const uiVi = {
     submitAria: 'Chạy lệnh minh họa',
     disclaimer: 'Lệnh ở đây chỉ đổi nội dung mẫu, không gửi tới VPS.',
   },
-  uploadProgress: {
-    defaultDetail: 'Mẫu giao diện · không có tệp đang tải thật',
-    ariaPreview: 'Mẫu tiến trình tải tệp lên',
-    ariaLive: 'Tiến trình tải tệp lên',
-    kickerPreview: 'MẪU GIAO DIỆN',
-    kickerLive: 'TẢI TỆP LÊN',
-    nativePreviewPrefix: 'Mẫu giao diện',
-    nativeLivePrefix: 'Đã tải',
-  },
   passwordInput: {
     showAria: 'Hiện mật khẩu',
     hideAria: 'Ẩn mật khẩu',
