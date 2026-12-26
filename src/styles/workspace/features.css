@@ -46,14 +46,14 @@
 .gateway-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .gateway-tab.is-disabled, .gateway-tab:disabled { opacity: .48; cursor: not-allowed; }
 .gw-unavail { font-size: 11px; font-weight: 500; opacity: 0.8; padding: 1px 6px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
-.zy-coupon-box { display: grid; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--border); }
-.zy-coupon-box > label > span { margin-left: 6px; }
-.zy-coupon-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.zy-coupon-row input { min-height: 38px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; text-transform: uppercase; }
-.zy-coupon-feedback { font-size: 12px; font-weight: 600; }
-.zy-coupon-feedback.is-ok { color: var(--success); }
-.zy-coupon-feedback.is-err { color: var(--danger); }
-.zy-discount-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px dashed var(--border); font-size: 13px; color: var(--success); }
+.gp-coupon-box { display: grid; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.gp-coupon-box > label > span { margin-left: 6px; }
+.gp-coupon-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.gp-coupon-row input { min-height: 38px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; text-transform: uppercase; }
+.gp-coupon-feedback { font-size: 12px; font-weight: 600; }
+.gp-coupon-feedback.is-ok { color: var(--success); }
+.gp-coupon-feedback.is-err { color: var(--danger); }
+.gp-discount-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px dashed var(--border); font-size: 13px; color: var(--success); }
 .invoice-coupon-tag { display: block; margin-top: 4px; color: var(--success); font-size: 12px; font-weight: 700; }
 .gateway-tab:hover { color: var(--ink); border-color: var(--dim); }
 .gateway-tab.active { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
@@ -433,8 +433,8 @@
 /* Unified tabular numerals & crisp shop dashboard polish */
 .tabular,
 .ws-stat > strong,
-.zy-total-amount,
-.zy-summary-rate strong,
+.gp-total-amount,
+.gp-summary-rate strong,
 .client-plan-price,
 .wallet-hero-balance,
 .invoice-summary dd {
@@ -599,14 +599,14 @@
 }
 
 /* Free 100%-discounted order highlight inside checkout wallet box */
-.zy-wallet-checkout-box.is-free {
+.gp-wallet-checkout-box.is-free {
   border-color: var(--success-border);
   background: var(--success-soft);
 }
-.zy-wallet-checkout-box.is-free .zy-wallet-toggle {
+.gp-wallet-checkout-box.is-free .gp-wallet-toggle {
   display: none;
 }
-.zy-wallet-checkout-box.is-free .zy-wallet-note {
+.gp-wallet-checkout-box.is-free .gp-wallet-note {
   color: var(--success);
   font-weight: 600;
 }

@@ -171,19 +171,19 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
   <div class="game-panel-main" style="padding:0;">
     <div class="game-panel-wrap" style="padding:0;max-width:none;">
       {(tab === 'overview' || tab === 'console') && (
-        <header class="game-panel-header zy-panel-header">
+        <header class="game-panel-header gp-panel-header">
           <div class="game-panel-title-row">
-            <div class="zy-header-left">
-              <span class="zy-header-icon" aria-hidden="true"><Icon name="server" size={18} /></span>
-              <div class="zy-header-title-wrap">
-                <div class="zy-header-name-row">
+            <div class="gp-header-left">
+              <span class="gp-header-icon" aria-hidden="true"><Icon name="server" size={18} /></span>
+              <div class="gp-header-title-wrap">
+                <div class="gp-header-name-row">
                   <h1>{title}</h1>
-                  <span class="zy-header-status-pill">
+                  <span class="gp-header-status-pill">
                     <span class:list={['game-panel-status-dot', { online: !preview && liveState === 'running' }]} data-live-dot></span>
                     <span data-live-state>{preview ? (liveState === 'running' ? g.kickerSampleRunning : g.kickerSampleStopped) : service ? runtimeLabel : g.kickerSampleNode}</span>
                   </span>
                 </div>
-                <p class="zy-header-sub">{service?.product_name || g.subtitleDefault}</p>
+                <p class="gp-header-sub">{service?.product_name || g.subtitleDefault}</p>
               </div>
             </div>
             <div class="game-panel-power-actions">
@@ -212,11 +212,11 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
 
       {tab === 'overview' && <>
         <div class="gp-workspace-grid">
-          <section class="game-panel-card zy-terminal-card">
-            <div class="game-console-screen zy-terminal-screen" data-console-output aria-live="polite">
+          <section class="game-panel-card gp-terminal-card">
+            <div class="game-console-screen gp-terminal-screen" data-console-output aria-live="polite">
               {preview ? (
                 <>
-                  <div class="game-demo-log-line"><span class="zy-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
+                  <div class="game-demo-log-line"><span class="gp-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
                   <div class="game-demo-log-line is-info"><span>[23:05:10 INFO]:</span> Booting Java 21 (ghcr.io/micahost/runtime:java_21)</div>
                   <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting minecraft server version 1.21.4 (Paper build #182)</div>
                   <div class="game-demo-log-line is-info"><span>[23:05:12 INFO]:</span> Preparing level &quot;world&quot; · Spawn radius: 16</div>
@@ -237,53 +237,53 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <span>{g.conQuickLabel}</span>
               {quickCommands.map((cmd) => <button type="button" data-quick-command={cmd} disabled={preview || !connected}>{cmd}</button>)}
             </div>
-            <form class="zy-terminal-cmd" data-console-command>
-              <span class="zy-cmd-prefix" aria-hidden="true">&gt;</span>
+            <form class="gp-terminal-cmd" data-console-command>
+              <span class="gp-cmd-prefix" aria-hidden="true">&gt;</span>
               <input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={lang === 'en' ? 'Type a command...' : 'Nhập một command...'} disabled={preview || !connected} aria-label={g.conSendBtn} />
-              <button class="zy-cmd-send" type="submit" disabled={preview || !connected} aria-label={g.conSendBtn}><Icon name="arrow-right" size={15} /></button>
+              <button class="gp-cmd-send" type="submit" disabled={preview || !connected} aria-label={g.conSendBtn}><Icon name="arrow-right" size={15} /></button>
             </form>
           </section>
 
-          <aside class="zy-stat-stack" aria-label={g.metricsAria} data-live-metrics>
-            <article class="zy-stat-card">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
-              <div class="zy-stat-body">
-                <div class="zy-stat-label-row">
+          <aside class="gp-stat-stack" aria-label={g.metricsAria} data-live-metrics>
+            <article class="gp-stat-card">
+              <span class="gp-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
+              <div class="gp-stat-body">
+                <div class="gp-stat-label-row">
                   <span>{g.infoAddress}</span>
                   {hasRevealableAddress && (
-                    <div class="zy-ip-actions">
-                      <button type="button" class="zy-mini-btn" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy} title={g.copyBtn}>
+                    <div class="gp-ip-actions">
+                      <button type="button" class="gp-mini-btn" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy} title={g.copyBtn}>
                         <Icon name="copy" size={13} />
                         <span class="visually-hidden" data-copy-label>{g.copyBtn}</span>
                       </button>
                     </div>
                   )}
                 </div>
-                <strong class="zy-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress ? effectiveAddress : g.infoUnassigned}</strong>
+                <strong class="gp-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress ? effectiveAddress : g.infoUnassigned}</strong>
               </div>
             </article>
 
-            <article class="zy-stat-card">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="calendar" size={16} /></span>
-              <div class="zy-stat-body">
-                <span class="zy-stat-label">{lang === 'en' ? 'Expires' : 'Hết hạn'}</span>
-                <strong class="zy-stat-val">{expiresLabel}</strong>
+            <article class="gp-stat-card">
+              <span class="gp-stat-icon" aria-hidden="true"><Icon name="calendar" size={16} /></span>
+              <div class="gp-stat-body">
+                <span class="gp-stat-label">{lang === 'en' ? 'Expires' : 'Hết hạn'}</span>
+                <strong class="gp-stat-val">{expiresLabel}</strong>
               </div>
             </article>
 
-            <article class="zy-stat-card">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
-              <div class="zy-stat-body">
-                <span class="zy-stat-label">Uptime</span>
-                <strong class="zy-stat-val" data-metric-slot="status">{runtimeLabel}</strong>
+            <article class="gp-stat-card">
+              <span class="gp-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
+              <div class="gp-stat-body">
+                <span class="gp-stat-label">Uptime</span>
+                <strong class="gp-stat-val" data-metric-slot="status">{runtimeLabel}</strong>
               </div>
             </article>
 
-            <article class="zy-stat-card">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="disk" size={16} /></span>
-              <div class="zy-stat-body">
-                <span class="zy-stat-label">{g.metricDisk}</span>
-                <strong class="zy-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `0 Bytes / ${service?.disk || '20 GB'}`}</strong>
+            <article class="gp-stat-card">
+              <span class="gp-stat-icon" aria-hidden="true"><Icon name="disk" size={16} /></span>
+              <div class="gp-stat-body">
+                <span class="gp-stat-label">{g.metricDisk}</span>
+                <strong class="gp-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `0 Bytes / ${service?.disk || '20 GB'}`}</strong>
               </div>
             </article>
           </aside>
@@ -358,7 +358,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <section class="game-panel-card gp-sleep-card gp-egress-card" data-egress-card aria-label={g.egressTitle}>
             <div class="gp-sleep-head">
               <div class="gp-sleep-title">
-                <span class="zy-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
+                <span class="gp-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
                 <div>
                   <h2>{g.egressTitle}</h2>
                   <p>{g.egressDesc}</p>
@@ -395,7 +395,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         <section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
           <div class="gp-sleep-head">
             <div class="gp-sleep-title">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
+              <span class="gp-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
               <div>
                 <h2>{lang === 'en' ? 'Auto-sleep · Pay by play hours' : 'Tự ngủ · Trả theo giờ chơi'}</h2>
                 <p data-sleep-desc>{preview
@@ -550,7 +550,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       {tab === 'backups' && <section class="game-panel-card gp-sleep-card gp-backup-card" data-backups aria-label={g.bkTitle}>
         <div class="gp-sleep-head">
           <div class="gp-sleep-title">
-            <span class="zy-stat-icon" aria-hidden="true"><Icon name="backup" size={16} /></span>
+            <span class="gp-stat-icon" aria-hidden="true"><Icon name="backup" size={16} /></span>
             <div>
               <h2>{g.bkTitle}</h2>
               <p>{preview ? g.bkPreviewNote : g.bkDesc}</p>
@@ -633,7 +633,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                 </div>
               </div>
               <dl class="game-settings-dl">
-                <div><dt>{g.sysIdLabel}</dt><dd class="gp-dd-copy"><code>{preview ? `${g.infoSamplePrefix} ${serverAttrs.identifier || 'a19c5e42'}` : serverAttrs.identifier || g.rtUnlinked}</code><button type="button" class="zy-mini-btn" data-copy-text={String(preview ? (serverAttrs.identifier || 'a19c5e42') : (serverAttrs.identifier || serverId))} aria-label={lang === 'en' ? 'Copy server ID' : 'Sao chép Server ID'} title={g.copyBtn}><Icon name="copy" size={13} /></button></dd></div>
+                <div><dt>{g.sysIdLabel}</dt><dd class="gp-dd-copy"><code>{preview ? `${g.infoSamplePrefix} ${serverAttrs.identifier || 'a19c5e42'}` : serverAttrs.identifier || g.rtUnlinked}</code><button type="button" class="gp-mini-btn" data-copy-text={String(preview ? (serverAttrs.identifier || 'a19c5e42') : (serverAttrs.identifier || serverId))} aria-label={lang === 'en' ? 'Copy server ID' : 'Sao chép Server ID'} title={g.copyBtn}><Icon name="copy" size={13} /></button></dd></div>
                 <div><dt>{g.infoPteroNode}</dt><dd>{preview ? g.infoSampleNode : connected ? (serverAttrs.node ?? serverAttrs.node_name ?? g.infoLinked) : g.infoDisconnected}</dd></div>
                 <div><dt>{g.sysModeLabel}</dt><dd>{preview ? g.sysModePreview : connected ? g.sysModeConnected : g.sysModeWaiting}</dd></div>
               </dl>
@@ -644,7 +644,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
 <section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
           <div class="gp-sleep-head">
             <div class="gp-sleep-title">
-              <span class="zy-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
+              <span class="gp-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
               <div>
                 <h2>{lang === 'en' ? 'Auto-sleep · Pay by play hours' : 'Tự ngủ · Trả theo giờ chơi'}</h2>
                 <p data-sleep-desc>{preview
@@ -1046,7 +1046,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const daemonMatch = line.match(/^(container@(?:micahost|micabox)[^\s]*)\s*(.*)$/i);
       if (daemonMatch) {
         const prompt = document.createElement('span');
-        prompt.className = 'zy-prompt';
+        prompt.className = 'gp-prompt';
         prompt.textContent = daemonMatch[1];
         row.append(prompt, document.createTextNode(daemonMatch[2] ? ` ${daemonMatch[2]}` : ''));
         return row;

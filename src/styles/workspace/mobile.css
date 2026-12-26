@@ -32,11 +32,11 @@
   }
 }
 
-.zy-mobile-checkout { display: none; }
-.zy-mobile-checkout[hidden] { display: none !important; }
+.gp-mobile-checkout { display: none; }
+.gp-mobile-checkout[hidden] { display: none !important; }
 @media (max-width: 800px) {
-  .ws-main:has(.zy-mobile-checkout) { padding-bottom: 100px; }
-  .zy-mobile-checkout {
+  .ws-main:has(.gp-mobile-checkout) { padding-bottom: 100px; }
+  .gp-mobile-checkout {
     position: fixed;
     z-index: 9;
     inset: auto 0 0;
@@ -50,11 +50,11 @@
     box-shadow: 0 -8px 24px rgba(0, 0, 0, .22);
     backdrop-filter: blur(14px);
   }
-  .zy-mobile-checkout > span { color: var(--ink); font-size: 16px; font-weight: 900; white-space: nowrap; }
-  .zy-mobile-checkout > button { min-width: 0; flex: 1; min-height: 46px; padding-inline: 12px; white-space: nowrap; }
-  .zy-mobile-checkout > button:disabled { cursor: not-allowed; opacity: .48; }
-  .zy-mobile-checkout { transition: transform .18s ease; }
-  html.zy-keyboard-open .zy-mobile-checkout {
+  .gp-mobile-checkout > span { color: var(--ink); font-size: 16px; font-weight: 900; white-space: nowrap; }
+  .gp-mobile-checkout > button { min-width: 0; flex: 1; min-height: 46px; padding-inline: 12px; white-space: nowrap; }
+  .gp-mobile-checkout > button:disabled { cursor: not-allowed; opacity: .48; }
+  .gp-mobile-checkout { transition: transform .18s ease; }
+  html.gp-keyboard-open .gp-mobile-checkout {
     transform: translateY(calc(100% + 12px));
     pointer-events: none;
   }
@@ -734,7 +734,7 @@ html.ws-drawer-open body { overscroll-behavior: none; }
   /* QR + amount + copy actions before meta summary / wallet upsell. */
   .invoice-checkout-methods { order: -1; display: flex; flex-direction: column; }
   .invoice-checkout-methods .wallet-pay-box { order: 3; }
-  .invoice-checkout-methods .zy-checkout-steps { display: none; }
+  .invoice-checkout-methods .gp-checkout-steps { display: none; }
   .gateway-panel .gateway-mini-steps { display: none; }
   .gateway-panel > .client-alert:not(.error) { display: none; }
   .gateway-method-tabs { padding-bottom: 8px; }
@@ -755,10 +755,10 @@ html.ws-drawer-open body { overscroll-behavior: none; }
 
 /* Mobile UX 2026-12-26 (M6): wallet toggle is a full thumb row. */
 @media (max-width: 800px) {
-  .zy-wallet-toggle { min-height: 52px; padding-block: 6px; }
-  .zy-wallet-toggle input[type="checkbox"] { width: 22px; height: 22px; flex: none; }
-  .zy-coupon-row input { min-height: 48px; font-size: 16px; }
-  .zy-coupon-row button { min-height: 48px; }
+  .gp-wallet-toggle { min-height: 52px; padding-block: 6px; }
+  .gp-wallet-toggle input[type="checkbox"] { width: 22px; height: 22px; flex: none; }
+  .gp-coupon-row input { min-height: 48px; font-size: 16px; }
+  .gp-coupon-row button { min-height: 48px; }
   .wallet-preset-btn { min-height: 52px; }
   .wallet-topup-inputs input { font-size: 16px; min-height: 52px; }
   .wallet-topup-inputs .ws-primary { min-height: 52px; }

@@ -946,7 +946,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     const loadingStatus = document.querySelector<HTMLElement>('.ws-loading-status');
     document.querySelectorAll<HTMLAnchorElement>('.workspace-shell a[href]').forEach((link) => {
       link.addEventListener('click', (event) => {
-        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.href === window.location.href || link.classList.contains('zy-kind-card')) return;
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.href === window.location.href || link.classList.contains('gp-kind-card')) return;
         const target = new URL(link.href);
         if (target.origin !== window.location.origin || !/^\/(customer|admin)(\/|$)/.test(target.pathname)) return;
         if (target.hash && target.pathname === window.location.pathname && target.search === window.location.search) return;
