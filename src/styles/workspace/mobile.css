@@ -739,3 +739,14 @@ html.ws-drawer-open body { overscroll-behavior: none; }
   .invoice-summary dd { font-size: 15px; }
   .invoice-checkout-summary { order: 2; }
 }
+
+/* Mobile UX 2026-12-26 (M6): wallet toggle is a full thumb row. */
+@media (max-width: 800px) {
+  .zy-wallet-toggle { min-height: 52px; padding-block: 6px; }
+  .zy-wallet-toggle input[type="checkbox"] { width: 22px; height: 22px; flex: none; }
+  .zy-coupon-row input { min-height: 48px; font-size: 16px; }
+  .zy-coupon-row button { min-height: 48px; }
+  .wallet-preset-btn { min-height: 52px; }
+  .wallet-topup-inputs input { font-size: 16px; min-height: 52px; }
+  .wallet-topup-inputs .ws-primary { min-height: 52px; }
+}

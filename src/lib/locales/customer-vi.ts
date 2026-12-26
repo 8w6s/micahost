@@ -477,7 +477,7 @@ export const customerVi = {
     topupUnavailableDesc: 'Micahost chưa cấu hình phương thức thanh toán. Hãy liên hệ hỗ trợ để được hướng dẫn.',
     topupUnavailableLink: 'Mở yêu cầu hỗ trợ',
     presetsAria: 'Chọn nhanh mệnh giá nạp',
-    presetOneClickNote: 'Bấm mệnh giá là tạo hóa đơn nạp ngay, chỉ còn quét VietQR.',
+    presetOneClickNote: 'Chọn mệnh giá rồi bấm tạo mã VietQR ở dưới — chưa tạo hóa đơn khi mới chọn.',
     amountLabel: 'Số tiền muốn nạp (VND)',
     createTopupBtn: 'Tạo hóa đơn nạp Ví',
     topupAmountError: 'Số tiền nạp hợp lệ từ 10.000 ₫ đến 100.000.000 ₫. Số bạn nhập vẫn được giữ nguyên — sửa lại rồi thử tiếp nhé.',

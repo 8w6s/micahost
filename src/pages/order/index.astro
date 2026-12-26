@@ -261,7 +261,7 @@ if (Astro.request.method === 'POST') {
       )}
 
       {plansForType.length && currentPlan ? (
-        <div class="public-order-grid" data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon}>
+        <div class="public-order-grid" data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'}>
           <div class="public-order-plans">
             {plansForType.map((plan) => (
               <label class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-os={defaultOsForPlan(plan)} data-quota-full={quotaFullFor(plan) ? '1' : '0'}>
@@ -334,7 +334,7 @@ if (Astro.request.method === 'POST') {
                     <div class="public-coupon-field">
                       <label for="pub-coupon">{c.order.couponLabel} <small>({c.common.optional})</small></label>
                       <div class="public-coupon-row">
-                        <input id="pub-coupon" type="text" maxlength="32" value={requestedCoupon} placeholder={c.order.couponPlaceholder} data-pub-coupon />
+                        <input id="pub-coupon" type="text" maxlength="32" value={requestedCoupon} placeholder={c.order.couponPlaceholder} data-pub-coupon autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="done" />
                         <button type="button" class="public-coupon-btn" data-pub-apply-coupon>{c.order.applyBtn}</button>
                       </div>
                       <small class="public-coupon-msg" data-pub-coupon-msg hidden></small>
@@ -399,7 +399,7 @@ if (Astro.request.method === 'POST') {
                   </label>
                   {canPayWallet && <small class="public-wallet-note" data-pub-wallet-note>{c.order.walletFirstNote}</small>}
                   <button type="submit" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled={quotaFullForPlan}>
-                    <span data-pub-pay-label hidden={quotaFullForPlan}>{lang === 'en' ? 'Pay & Activate Now' : 'Thanh toán ngay'} <Icon name="arrow-right" /></span>
+                    <span data-pub-pay-label hidden={quotaFullForPlan}>{canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')} <Icon name="arrow-right" /></span>
                     <span data-pub-quota-label hidden={!quotaFullForPlan}>{lang === 'en' ? 'Quota full — join the waitlist above' : 'Quota đầy — vào danh sách chờ ở trên'}</span>
                     <span data-pub-processing-label hidden><span class="checkout-spinner" aria-hidden="true"></span> {c.order.submitProcessing}</span>
                   </button>
@@ -416,6 +416,10 @@ if (Astro.request.method === 'POST') {
                   </a>
                 </>
               )}
+              <div class="public-sticky-bar" data-pub-sticky-bar>
+                <span class="public-sticky-total"><small>{c.order.totalLabel}</small><strong data-pub-sticky-total>{currency(initialTotal)}</strong></span>
+                <button type="button" class="button button-primary public-sticky-btn" data-pub-sticky-btn disabled={quotaFullForPlan}>{quotaFullForPlan ? (lang === 'en' ? 'Quota full' : 'Quota đầy') : canDirectCheckout ? (canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')) : (account ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng') : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán'))}</button>
+              </div>
               <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates invoice immediately with VietQR ready.' : 'Tạo hóa đơn và hiện mã VietQR ngay lập tức.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cấu hình bạn chọn được giữ nguyên sau khi đăng nhập.')}</small>
             </div>
           </aside>
@@ -513,6 +517,27 @@ if (Astro.request.method === 'POST') {
       .public-order-grid { grid-template-columns: 1fr; }
       .public-summary-card { position: static; }
     }
+    .public-wallet-check { min-height: 52px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); }
+    .public-wallet-check input[type="checkbox"] { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+    .public-sticky-bar { display: none; }
+    @media (max-width: 860px) {
+      .public-order-main { padding-bottom: 110px; }
+      .public-coupon-row input { font-size: 16px; min-height: 48px; }
+      .public-coupon-btn { min-height: 48px; }
+      .public-sticky-bar {
+        position: fixed; z-index: 30; inset: auto 0 0;
+        display: flex; align-items: center; gap: 12px;
+        padding: 10px max(16px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+        border-top: 1px solid var(--border);
+        background: color-mix(in srgb, var(--surface) 96%, transparent);
+        backdrop-filter: blur(14px);
+      }
+      .public-sticky-total { display: grid; white-space: nowrap; }
+      .public-sticky-total small { color: var(--dim); font-size: 11px; font-weight: 700; }
+      .public-sticky-total strong { font-size: 18px; }
+      .public-sticky-btn { flex: 1; justify-content: center; min-height: 52px; }
+      .public-sticky-btn:disabled { opacity: .55; }
+    }
   </style>
 
   <script>
@@ -562,6 +587,21 @@ if (Astro.request.method === 'POST') {
       const directCoupon = root.querySelector<HTMLInputElement>('[data-direct-coupon]');
       const directKey = root.querySelector<HTMLInputElement>('[data-direct-key]');
       const walletToggle = root.querySelector<HTMLInputElement>('[data-pub-wallet-toggle]');
+      const stickyTotal = root.querySelector<HTMLElement>('[data-pub-sticky-total]');
+      const stickyBtn = root.querySelector<HTMLButtonElement>('[data-pub-sticky-btn]');
+      const syncPayLabel = () => {
+        const useWallet = Boolean(walletToggle?.checked && !walletToggle.disabled);
+        const label = useWallet ? (root.dataset.labelWallet || '') : (root.dataset.labelVietqr || '');
+        if (payLabel && directForm) {
+          const icon = payLabel.querySelector('svg')?.outerHTML ?? '';
+          payLabel.innerHTML = `${label} ${icon}`;
+        }
+        if (stickyBtn && directForm && !stickyBtn.disabled) stickyBtn.textContent = label;
+      };
+      stickyBtn?.addEventListener('click', () => {
+        if (directForm && checkoutBtn && !checkoutBtn.disabled) directForm.requestSubmit(checkoutBtn);
+        else if (continueBtn && !continueBtn.hidden) continueBtn.click();
+      });
       /* M6 (bughunt8): key rotates only when intent changes AFTER a
          submit attempt (see flow-defaults tracker). */
       const intentTracker = createCheckoutIntentTracker();
@@ -584,7 +624,7 @@ if (Astro.request.method === 'POST') {
       const couponGuard = createSequenceGuard();
       const submitGuard = createSubmitGuard();
       let walletUnticked = false;
-      walletToggle?.addEventListener('change', () => { walletUnticked = !walletToggle.checked; });
+      walletToggle?.addEventListener('change', () => { walletUnticked = !walletToggle.checked; syncPayLabel(); });
       let appliedCouponCode = '';
 
       const activePlanEl = () => planItems.find((item) => item.querySelector<HTMLInputElement>('input[type="radio"]')?.checked) ?? planItems[0];
@@ -606,6 +646,12 @@ if (Astro.request.method === 'POST') {
         if (plan && waitlistProduct) waitlistProduct.value = plan.dataset.id || '';
         if (plan && waitlistLogin) {
           waitlistLogin.href = `/login/?next=${encodeURIComponent(`/order/?type=game&plan=${plan.dataset.id || ''}`)}`;
+        }
+        if (stickyBtn) {
+          stickyBtn.disabled = quotaFull || Boolean(checkoutBtn?.disabled && directForm);
+          if (quotaFull) stickyBtn.textContent = quotaLabel?.textContent?.trim() || stickyBtn.textContent;
+          else if (!directForm && continueBtn) stickyBtn.textContent = continueBtn.textContent?.trim() || stickyBtn.textContent;
+          else syncPayLabel();
         }
       };
 
@@ -678,6 +724,7 @@ if (Astro.request.method === 'POST') {
         if (setupRow) setupRow.hidden = setupFee <= 0;
         if (setupFeeEl) setupFeeEl.textContent = fmtVnd(setupFee);
         if (totalEl) totalEl.textContent = fmtVnd(grand);
+        if (stickyTotal) stickyTotal.textContent = fmtVnd(grand);
         syncOutputs(grand);
       };
 

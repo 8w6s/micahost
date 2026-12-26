@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import Icon from './Icon.astro';
 import Notice from './ui/Notice.astro';
+import PasswordInput from './ui/PasswordInput.astro';
 import { getMessages, intlLocale, resolveLang } from '../lib/i18n';
 import {
   CARD_DENOMINATIONS_VND, CARD_TYPES, type CardTopupRow,
@@ -57,7 +58,7 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
   {!available && <p class="client-alert" role="note">{c.cardUnavailable}</p>}
   {flashText && <p class="client-alert" role="status">{flashText}</p>}
   {errorText && <p class="client-alert error" role="alert">{errorText}</p>}
-  <form class="card-topup-form" action="/customer/wallet/" method="post" data-card-form>
+  {available && <form class="card-topup-form" action="/customer/wallet/" method="post" data-card-form>
     <input type="hidden" name="intent" value="card-topup" />
     <input type="hidden" name="idempotency_key" value={randomUUID()} />
     <label>
@@ -81,12 +82,12 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
       <input name="serial" type="text" inputmode="text" autocomplete="off"
         autocapitalize="characters" spellcheck="false" maxlength="24" required disabled={!available} />
     </label>
-    <label>
-      {c.cardPinLabel}
-      <input name="pin" type="password" autocomplete="off"
-        autocapitalize="characters" spellcheck="false" maxlength="24" required disabled={!available} />
+    <div class="card-pin-field">
+      <label for="card-pin">{c.cardPinLabel}</label>
+      <PasswordInput id="card-pin" name="pin" autocomplete="off" inputmode="numeric"
+        autocapitalize="characters" maxLength={24} required disabled={!available} />
       <small>{c.cardPinHint}</small>
-    </label>
+    </div>
     <div class="card-credit-preview" role="status">
       <span>{c.cardCreditPreview} ({percent}%)</span>
       <strong data-card-credit>{fmt(creditFor(defaultFace))}</strong>
@@ -96,7 +97,7 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
     <button class="ws-primary" type="submit" disabled={!available}>
       <Icon name="card" /> {c.cardSubmitBtn} <Icon name="arrow-right" />
     </button>
-  </form>
+  </form>}
 
   {history.length > 0 && (
     <div class="card-history">
@@ -150,7 +151,9 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
   </script>
   <style>
     .card-topup-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
-    .card-topup-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: var(--muted); min-width: 0; }
+    .card-topup-form label, .card-pin-field { display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: var(--muted); min-width: 0; }
+    .card-pin-field small { font-weight: 400; font-size: 11px; }
+    .card-topup-form .mica-ui-password input { min-height: 48px; font-size: 16px; }
     .card-topup-form label small { font-weight: 400; font-size: 11px; }
     .card-topup-form input, .card-topup-form select {
       min-height: 42px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
@@ -167,7 +170,7 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
     .card-topup-form .ws-primary { min-height: 48px; }
     .card-history { margin-top: 18px; display: grid; gap: 10px; }
     .card-history h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
-    .card-check-btn { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+    .card-check-btn { min-height: 44px; padding: 6px 12px; font-size: 12px; }
     @media (max-width: 640px) {
       .card-topup-form { grid-template-columns: minmax(0, 1fr); }
       .card-history th:first-child, .card-history td:first-child { display: none; }

@@ -477,7 +477,7 @@ export const customerEn = {
     topupUnavailableDesc: 'Micahost has not configured a payment method yet. Contact support for help.',
     topupUnavailableLink: 'Open a support request',
     presetsAria: 'Quick top-up amounts',
-    presetOneClickNote: 'Tap an amount to create the top-up invoice right away — just scan the VietQR.',
+    presetOneClickNote: 'Pick an amount, then create the VietQR below — selecting alone creates no invoice.',
     amountLabel: 'Amount to top up (VND)',
     createTopupBtn: 'Create Top-up Invoice',
     topupAmountError: 'Top-up amount must be between 10,000 ₫ and 100,000,000 ₫. Your amount is kept below — adjust it and try again.',
