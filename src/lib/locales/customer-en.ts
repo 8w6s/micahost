@@ -737,7 +737,7 @@ export const customerEn = {
     relatedServiceLabel: 'Related service',
     noSpecificService: 'No specific service',
     subjectLabel: 'Subject',
-    subjectPlaceholder: 'e.g. Need help configuring VPS',
+    subjectPlaceholder: 'E.g. Minecraft server lags with many players',
     supportPrefix: 'Support:',
     deptLabel: 'Department',
     deptService: 'Services',

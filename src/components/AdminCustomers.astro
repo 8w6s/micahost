@@ -75,11 +75,11 @@ const capNote = filtered.length > rendered.length
       <p>{m.subtitle}</p>
     </div>
     <div class="admin-customer-badges">
-      <Badge tone="neutral">{totalCustomers} {m.customersUnit}</Badge>
-      <Badge tone="info">{totalAdmins} {m.adminsUnit}</Badge>
+      <Badge tone="neutral">{`${totalCustomers} ${m.customersUnit}`}</Badge>
+      <Badge tone="info">{`${totalAdmins} ${m.adminsUnit}`}</Badge>
       {bannedCount > 0 && <Badge tone="danger" dot>{bannedCount} {m.bannedUnit}</Badge>}
       {demoAccounts > 0 && <Badge tone="neutral">{demoAccounts} {m.demoUnit}</Badge>}
-      <Badge tone="success" dot>{activeSessions} {m.sessionsUnit}</Badge>
+      <Badge tone="success" dot>{`${activeSessions} ${m.sessionsUnit}`}</Badge>
     </div>
   </div>
 

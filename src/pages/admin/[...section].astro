@@ -13,6 +13,7 @@ import { applyMicaupBuffer, getModularUiConfig, listSystemUpdates, rollbackSyste
 import { deleteEnvEntry, readEnvEntries, upsertEnvEntry, type EnvEntry } from '../../../server/env-store';
 import { fmt, getMessages, resolveLang } from '../../lib/i18n';
 import { isInfraEnabled } from '../../lib/features';
+import { workspaceNotFound } from '../../lib/workspace-not-found';
 import { MockOvhClient, buildBootstrapScript, cancelProvisioning, createOvhClient, createProvisioning, enableProvisionedNode, getProvisioning, retryProvisioning, runNodeOperation, runProvisioning, saveOvhPricingConfig, type NodeOperation, type OvhProvisioning, type OvhRegion } from '../../../server/ovh';
 import { ManualProvider, MockProvider, OvhProvider, type InfraProvider } from '../../../server/providers';
 import { probeAgentHealth } from '../../../server/mica-agent';
@@ -458,7 +459,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
 }
 const detailMatch = /^ho-tro\/(\d+)$/.exec(section);
 const invoiceDetailMatch = /^hoa-don\/([^/]+)$/.exec(section);
-if (!['', 'can-xu-ly', 'vi-pham', 'nhan-su', 'ten-mien-khach', 'goi-dich-vu', 'xuat-ban', 'ra-mat', 'nguon-gia', 'ma-giam-gia', 'don-hang', 'hoa-don', 'dich-vu', 'bao-cao', 'tu-dong-hoa', 'nhat-ky', 'khach-hang', 'ho-tro', 'cai-dat', 'cap-nhat', 'env', 'tai-khoan', 'ha-tang', 'nguon-ovh'].includes(section) && !detailMatch && !invoiceDetailMatch && !/^goi-dich-vu\/[a-z0-9-]+$/i.test(section)) return new Response(rm.pageNotFound, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+if (!['', 'can-xu-ly', 'vi-pham', 'nhan-su', 'ten-mien-khach', 'goi-dich-vu', 'xuat-ban', 'ra-mat', 'nguon-gia', 'ma-giam-gia', 'don-hang', 'hoa-don', 'dich-vu', 'bao-cao', 'tu-dong-hoa', 'nhat-ky', 'khach-hang', 'ho-tro', 'cai-dat', 'cap-nhat', 'env', 'tai-khoan', 'ha-tang', 'nguon-ovh'].includes(section) && !detailMatch && !invoiceDetailMatch && !/^goi-dich-vu\/[a-z0-9-]+$/i.test(section)) return workspaceNotFound(lang === 'en' ? 'en' : 'vi', 'admin');
 const productDetailMatch = /^goi-dich-vu\/([a-z0-9-]+)$/i.exec(section);
 
 let ovhConnectionTest: OvhConnectionResult | null = null;

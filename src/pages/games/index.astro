@@ -118,7 +118,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
           </article>
         );
       })}
-      <div class="games-empty" data-empty hidden>{t.emptyFilter}</div>
+      <div class="games-empty" data-empty hidden><p>{t.emptyFilter}</p><button type="button" class="games-clear" data-clear-filters>{t.clearFilters}</button></div>
     </div>
   </section>
 
@@ -152,6 +152,14 @@ const suggestedFor = (eggId: string, ramMb: number) =>
       genreButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
       applyFilters();
     }));
+    document.querySelector<HTMLButtonElement>('[data-clear-filters]')?.addEventListener('click', () => {
+      genre = 'all';
+      genreButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.genre === 'all')));
+      if (playersSelect) playersSelect.value = '0';
+      if (searchInput) searchInput.value = '';
+      applyFilters();
+      searchInput?.focus();
+    });
     playersSelect?.addEventListener('change', applyFilters);
     searchInput?.addEventListener('input', applyFilters);
     applyFilters();

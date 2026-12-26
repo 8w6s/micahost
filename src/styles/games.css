@@ -49,6 +49,8 @@
 .game-cta { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); font-size: 13px; font-weight: 700; white-space: nowrap; }
 .game-cta:hover { border-color: var(--game-color); background: color-mix(in srgb, var(--game-color) 14%, var(--surface-raised)); }
 .games-empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 48px 20px; border: 1px dashed var(--border); border-radius: var(--radius); }
+.games-empty p { margin: 0 0 16px; }
+.games-clear { min-height: 44px; padding: 0 18px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
 
 /* Chi tiết game */
 .game-detail-hero { --game-color: var(--accent); padding-block: 48px 32px; border-bottom: 1px solid var(--border); }

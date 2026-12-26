@@ -10,6 +10,7 @@ import { emailCustomerBilingual } from '../../../server/notifications';
 import { emailSupportTeam } from '../../../server/support-notifications';
 import { resolveLang } from '../../lib/i18n';
 import { isVpsEnabled } from '../../lib/features';
+import { workspaceNotFound } from '../../lib/workspace-not-found';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -30,13 +31,14 @@ const section = (() => {
     ['wallet', 'vi-tien'],
     ['support', 'ho-tro'],
     ['account', 'tai-khoan'],
+    ['settings', 'tai-khoan'],
   ]);
   return [names.get(first) ?? first, ...rest].join('/');
 })();
 const serviceMatch = /^dich-vu\/([a-z0-9-]+)$/i.exec(section);
 const detailMatch = /^ho-tro\/(\d+)$/.exec(section);
 const invoiceMatch = /^hoa-don\/([0-9a-f-]{36})$/i.exec(section);
-if (!['', 'dich-vu', 'ten-mien', 'mua-server', 'hoa-don', 'vi-tien', 'don-hang', 'ho-tro', 'ho-tro-moi', 'tai-khoan'].includes(section) && !serviceMatch && !detailMatch && !invoiceMatch) return new Response(isEn ? 'Page not found.' : 'Không tìm thấy trang.', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+if (!['', 'dich-vu', 'ten-mien', 'mua-server', 'hoa-don', 'vi-tien', 'don-hang', 'ho-tro', 'ho-tro-moi', 'tai-khoan'].includes(section) && !serviceMatch && !detailMatch && !invoiceMatch) return workspaceNotFound(isEn ? 'en' : 'vi', 'customer');
 if (section === 'ten-mien' && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? '');

@@ -78,6 +78,7 @@ export const surfacesEn = {
     priceSessionFrom: '3h session from {price}',
     viewConfigAria: 'View {title} presets',
     emptyFilter: 'No games match these filters. Try removing a condition.',
+    clearFilters: 'Clear filters',
     genreLabels: {
       sandbox: 'Sandbox', survival: 'Survival', fps: 'Shooter',
       roleplay: 'Roleplay', factory: 'Building / factory',

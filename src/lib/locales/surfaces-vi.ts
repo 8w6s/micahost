@@ -80,6 +80,7 @@ export const surfacesVi = {
     priceSessionFrom: 'buổi 3h từ {price}',
     viewConfigAria: 'Xem cấu hình {title}',
     emptyFilter: 'Không có game nào khớp bộ lọc. Thử bỏ bớt điều kiện lọc.',
+    clearFilters: 'Xóa bộ lọc',
     // Nhãn catalog theo tag egg (server/games-catalog.ts là bản VI gốc;
     // để '' = dùng nhãn server, EN dịch tại surfaces-en).
     genreLabels: { sandbox: '', survival: '', fps: '', roleplay: '', factory: '' },

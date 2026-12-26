@@ -737,7 +737,7 @@ export const customerVi = {
     relatedServiceLabel: 'Dịch vụ liên quan',
     noSpecificService: 'Không gắn dịch vụ cụ thể',
     subjectLabel: 'Tiêu đề',
-    subjectPlaceholder: 'Ví dụ: Cần tư vấn cấu hình VPS',
+    subjectPlaceholder: 'Ví dụ: Server Minecraft bị lag khi đông người',
     supportPrefix: 'Hỗ trợ',
     deptLabel: 'Bộ phận',
     deptService: 'Dịch vụ',

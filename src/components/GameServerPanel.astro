@@ -133,7 +133,7 @@ const hasRevealableAddress = preview || Boolean(gameAddress) || Boolean(subdomai
 const expiresTimestamp = preview ? (Date.now() + 31 * 86_400_000) : (service?.expires_at ?? 0);
 const daysLeft = expiresTimestamp > 0 ? Math.max(0, Math.ceil((expiresTimestamp - Date.now()) / 86_400_000)) : 0;
 const formattedExpiresDate = expiresTimestamp > 0
-  ? new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(expiresTimestamp)
+  ? new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(expiresTimestamp)
   : '—';
 const expiresLabel = expiresTimestamp > 0
   ? `${formattedExpiresDate} · ${lang === 'en' ? `${daysLeft}d left` : `còn ${daysLeft} ngày`}`

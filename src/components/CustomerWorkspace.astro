@@ -1579,6 +1579,24 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           orderTable?.appendChild(row);
         }
         if (orderPlanEmpty) orderPlanEmpty.hidden = visibleCount > 0;
+        // UX4: a filter that hides the selected plan must not leave an
+        // enabled checkout for a plan the user can no longer see.
+        const selectedRow = orderRows.find((row) => row.querySelector<HTMLInputElement>('input[name="plan"]')?.checked);
+        const selectedHidden = Boolean(selectedRow?.hidden);
+        const submitBtn = summary.querySelector<HTMLButtonElement>('[data-checkout-submit]');
+        if (submitBtn) submitBtn.disabled = selectedHidden;
+        const mobileBtn = document.querySelector<HTMLButtonElement>('[data-mobile-checkout-submit]');
+        if (mobileBtn) mobileBtn.disabled = selectedHidden;
+        let filterNote = summary.querySelector<HTMLElement>('[data-order-filter-note]');
+        if (selectedHidden && !filterNote) {
+          filterNote = document.createElement('p');
+          filterNote.className = 'client-alert';
+          filterNote.setAttribute('data-order-filter-note', '');
+          filterNote.setAttribute('role', 'status');
+          filterNote.textContent = orderPlanEmpty?.textContent?.trim() ?? '';
+          summary.querySelector('form.client-checkout')?.prepend(filterNote);
+        }
+        if (filterNote) filterNote.hidden = !selectedHidden;
       };
       orderSearchInput?.addEventListener('input', filterOrderPlans);
       orderLocSelect?.addEventListener('change', filterOrderPlans);
