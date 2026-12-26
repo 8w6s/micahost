@@ -113,7 +113,7 @@ const stickyPrice = cheapestSession
             <a class="game-cta" href={`/order/?type=game&plan=${cheapestSession.id}`}>{t.waitlistCta}</a>
           </>}
           {ctaState === 'draft' && <>
-            <a class="button button-primary game-hero-cta" href={registerHref}>{t.draftCta} <Icon name="arrow-right" /></a>
+            <a class="button button-primary game-hero-cta" href={account ? '#presets' : registerHref}>{account ? it.registerBtn : t.draftCta} <Icon name="arrow-right" /></a>
             <a class="game-cta" href="/games/">{t.otherGames}</a>
           </>}
         </div>
@@ -221,7 +221,7 @@ const stickyPrice = cheapestSession
       ? <a class="button button-primary" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.orderNow}</a>
       : ctaState === 'session' && cheapestSession
         ? <a class="button button-primary" href={`/customer/sessions/?product=${cheapestSession.id}`}>{t.sessionCta}</a>
-        : <a class="button button-primary" href={registerHref}>{t.draftRowCta}</a>}
+        : <a class="button button-primary" href={account ? '#presets' : registerHref}>{account ? it.registerBtn : t.draftRowCta}</a>}
   </div>
 </GamesShell>
 ) : (
