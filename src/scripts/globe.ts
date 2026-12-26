@@ -131,8 +131,11 @@ if (container) {
           if (art) art.dataset.globeState = 'fallback';
         })
         .finally(() => window.clearTimeout(slowTimer));
-      if ('requestIdleCallback' in window) {
-        window.requestIdleCallback(begin, { timeout: 2500 });
+      const idleWindow = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      };
+      if (idleWindow.requestIdleCallback) {
+        idleWindow.requestIdleCallback(begin, { timeout: 2500 });
       } else {
         window.setTimeout(begin, 350);
       }
