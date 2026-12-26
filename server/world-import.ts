@@ -40,19 +40,25 @@ const log = createLogger({ component: 'world-import' });
  * backup safety model end to end — the zip is fully validated and
  * converted to a tar.gz on the panel first (server/world-import-
  * format.ts, CRC-verified, jars/scripts/secrets refused, only the
- * world directories kept), then the same pre-restore safety backup,
- * stop, agent restore and rollback-on-failure as backup restore /
- * .micasnap import. The server is left stopped.
+ * world directories kept), then a pre-restore safety backup of
+ * exactly the replaced target paths, stop, agent restore and
+ * rollback-on-failure. The server is left stopped.
  *
  * Java Minecraft only for now: Bedrock services and Bedrock world
  * zips get a plain refusal. The target folder follows the server's
- * level-name in server.properties (usually "world"); the safety
- * backup covers the egg paths plus the target paths, so a custom
- * level-name world is still rollback-safe.
+ * level-name in server.properties (usually "world"), with reserved
+ * server paths (plugins, config, server.properties, …) refused as
+ * targets; the safety backup covers exactly the target paths, so a
+ * custom level-name world is rollback-safe without archiving (or
+ * rolling back) plugins/config the import never touches.
  */
 
 export interface WorldImportConfig {
   maxBytes: number;
+  /** Uncompressed world cap; defaults to the agent archive ceiling
+      (MICA_AGENT_BACKUP_MAX_BYTES, 32 GiB) so preview never promises
+      a world the agent restore will refuse after the stop. */
+  maxTotalBytes: number;
   tmpDir: string;
 }
 
@@ -65,6 +71,8 @@ export function worldImportConfig(): WorldImportConfig {
   return {
     maxBytes: envInt('MICAHOST_WORLD_IMPORT_MAX_BYTES',
       DEFAULT_WORLD_ZIP_CAPS.maxFileBytes, 1024 * 1024, 64 * 1024 ** 3),
+    maxTotalBytes: envInt('MICAHOST_WORLD_IMPORT_MAX_TOTAL_BYTES',
+      32 * 1024 ** 3, 1024 ** 3, 200 * 1024 ** 3),
     tmpDir: resolve(process.env.MICAHOST_WORLD_IMPORT_TMP_DIR?.trim()
       || join(backupConfig().dir, 'world-import-tmp')),
   };
@@ -75,7 +83,7 @@ function capsFor(cfg: WorldImportConfig, disk: string): WorldZipCaps {
   return {
     ...DEFAULT_WORLD_ZIP_CAPS,
     maxFileBytes: cfg.maxBytes,
-    maxTotalBytes: Math.min(200 * 1024 ** 3,
+    maxTotalBytes: Math.min(cfg.maxTotalBytes,
       Math.max(4 * 1024 ** 3, diskBytes || 0)),
   };
 }
@@ -207,20 +215,63 @@ const defaultDeps: WorldImportDeps = {
     { accountId, bypassLimits: true, fromRestore: true, pathsOverride: paths }),
 };
 
+/** Server-root names a level-name must never target: importing into
+ *  one of these would replace plugins/config/server files with world
+ *  data. Anything unusual falls back to "world". */
+const RESERVED_LEVEL_NAMES = new Set([
+  'plugins', 'mods', 'config', 'logs', 'libraries', 'versions',
+  'cache', 'resourcepacks', 'datapacks', 'worlds', 'backups',
+  'crash-reports', 'debug', 'server.properties', 'eula.txt',
+  'bukkit.yml', 'spigot.yml', 'paper.yml', 'paper-global.yml',
+  'paper-world-defaults.yml', 'commands.yml', 'help.yml',
+  'permissions.yml', 'ops.json', 'whitelist.json',
+  'banned-players.json', 'banned-ips.json', 'usercache.json',
+  'version_history.json', 'purpur.yml', 'pufferfish.yml',
+  'velocity.toml', 'forwarding.secret', 'user_jvm_args.txt',
+  'con', 'prn', 'aux', 'nul',
+]);
+
+function unescapeProperty(value: string): string {
+  return value.replace(/\\u([0-9a-fA-F]{4})|\\(.)/g,
+    (_match, hex: string | undefined, ch: string | undefined) =>
+      hex ? String.fromCharCode(Number.parseInt(hex, 16)) : (ch ?? ''));
+}
+
 /** Target world folder from level-name; anything unusual falls back
- *  to "world" rather than guessing a path on the node. */
+ *  to "world" rather than guessing a path on the node. Parsed like
+ *  Java Properties (the server's own parser): comments, `=`/`:`/
+ *  whitespace separators, line continuations, escapes, and the LAST
+ *  duplicate key wins — a first-match read could import into a
+ *  folder the server does not load, or miss the folder it does. */
 export function levelNameFromProperties(content: string | null): string {
   if (!content) return 'world';
-  for (const line of content.split(/\r?\n/)) {
-    const match = /^\s*level-name\s*=\s*(.+?)\s*$/.exec(line);
-    if (!match) continue;
-    const name = match[1].trim();
-    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)
-      && !/(_nether|_the_end)$/i.test(name)
-      && name !== '.' && name !== '..') {
-      return name;
+  const logical: string[] = [];
+  for (const rawLine of content.split(/\r?\n/)) {
+    const previous = logical[logical.length - 1];
+    if (previous !== undefined && /(^|[^\\])(\\\\)*\\$/.test(previous)) {
+      logical[logical.length - 1] = previous.slice(0, -1)
+        + rawLine.replace(/^\s+/, '');
+    } else {
+      logical.push(rawLine);
     }
-    return 'world';
+  }
+  let value: string | null = null;
+  for (const line of logical) {
+    const trimmed = line.replace(/^\s+/, '');
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) continue;
+    const match = /^([^\s=:]+)\s*(?:[=:]\s*)?(.*)$/.exec(trimmed);
+    if (!match || unescapeProperty(match[1]) !== 'level-name') continue;
+    value = unescapeProperty(match[2].trim());
+  }
+  if (value === null) return 'world';
+  const name = value;
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)
+    && !name.endsWith('.')
+    && !/(_nether|_the_end)$/i.test(name)
+    && !RESERVED_LEVEL_NAMES.has(name.toLowerCase())
+    && !/^com[1-9]$|^lpt[1-9]$/i.test(name)
+    && !/\.(jar|ya?ml|json|properties|txt|toml|log|dat|db)$/i.test(name)) {
+    return name;
   }
   return 'world';
 }
@@ -287,6 +338,17 @@ export function sweepWorldImportTmp(
   return removed;
 }
 
+const PANEL_DISK_RESERVE_BYTES = 512 * 1024 * 1024;
+
+function panelFreeBytes(dir: string): number | null {
+  try {
+    const fsStat = statfsSync(existsSync(dir) ? dir : dirname(dir));
+    return fsStat.bavail * fsStat.bsize;
+  } catch {
+    return null;
+  }
+}
+
 /** Stream an uploaded .zip body to a capped temp file. */
 export async function receiveWorldUpload(
   body: ReadableStream<Uint8Array> | null,
@@ -296,35 +358,58 @@ export async function receiveWorldUpload(
     throw new WorldImportError('invalid', 'Chưa nhận được file .zip.', 400);
   }
   try { sweepWorldImportTmp(Date.now(), cfg); } catch { /* best-effort */ }
-  try {
-    const fsStat = statfsSync(existsSync(cfg.tmpDir) ? cfg.tmpDir : dirname(cfg.tmpDir));
-    if (fsStat.bavail * fsStat.bsize < 1024 ** 3) {
-      throw new WorldImportError('failed',
-        'Đĩa máy chủ panel sắp đầy, tạm thời không nhận thêm file world. Vui lòng liên hệ hỗ trợ.', 409);
-    }
-  } catch (error) {
-    if (error instanceof WorldImportError) throw error;
+  const freeAtStart = panelFreeBytes(cfg.tmpDir);
+  if (freeAtStart !== null && freeAtStart < 1024 ** 3) {
+    throw new WorldImportError('failed',
+      'Đĩa máy chủ panel sắp đầy, tạm thời không nhận thêm file world. Vui lòng liên hệ hỗ trợ.', 409);
   }
   const filePath = tmpPath(cfg, '.upload.zip');
   const out = createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
+  /* Immediate error handler: ENOSPC mid-upload must reject this
+     request, not crash the panel via an unhandled 'error' event or
+     hang forever waiting for a drain that never comes (bughunt20). */
+  const streamFailed = new Promise<never>((_resolve, reject) => {
+    out.on('error', () => reject(new WorldImportError('failed',
+      'Đĩa máy chủ panel sắp đầy, tạm thời không nhận thêm file world. Vui lòng liên hệ hỗ trợ.', 409)));
+  });
+  streamFailed.catch(() => { /* races below observe the rejection */ });
   let size = 0;
+  let sinceFreeCheck = 0;
   try {
     const reader = body.getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
+      sinceFreeCheck += value.length;
       if (size > cfg.maxBytes) {
         await reader.cancel().catch(() => {});
         throw new WorldImportError('too-large',
           `File .zip vượt quá giới hạn ${Math.round(cfg.maxBytes / 1024 ** 3)} GiB.`, 413);
       }
-      if (!out.write(value)) await new Promise<void>((r) => out.once('drain', r));
+      /* Concurrent uploads (other services/previews) share the panel
+         disk: re-check free space as bytes land and stop at a
+         reserve instead of filling the disk to ENOSPC. */
+      if (sinceFreeCheck >= 32 * 1024 * 1024) {
+        sinceFreeCheck = 0;
+        const free = panelFreeBytes(cfg.tmpDir);
+        if (free !== null && free < PANEL_DISK_RESERVE_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new WorldImportError('failed',
+            'Đĩa máy chủ panel sắp đầy, tạm thời không nhận thêm file world. Vui lòng liên hệ hỗ trợ.', 409);
+        }
+      }
+      if (!out.write(value)) {
+        await Promise.race([
+          new Promise<void>((r) => out.once('drain', r)),
+          streamFailed,
+        ]);
+      }
     }
-    await new Promise<void>((resolveEnd, rejectEnd) => {
-      out.on('error', rejectEnd);
-      out.end(() => resolveEnd());
-    });
+    await Promise.race([
+      new Promise<void>((resolveEnd) => out.end(() => resolveEnd())),
+      streamFailed,
+    ]);
   } catch (error) {
     out.destroy();
     rmSync(filePath, { force: true });
@@ -425,6 +510,7 @@ async function importWorldZipInner(
 
   inFlight.add(serviceId);
   const tarPath = tmpPath(cfg, '.world.tar.gz');
+  let targetPaths: string[] = [];
   let safety: ServiceBackup | null = null;
   let wroteFiles = false;
   let restoreLocked = false;
@@ -435,6 +521,20 @@ async function importWorldZipInner(
     const targetName = await resolveTargetName(ctx, support, deps);
     const caps = capsFor(cfg, ctx.disk);
     const plan = await scanWorldZip(zipPath, caps, targetName);
+    targetPaths = plan.summary.targetPaths;
+    /* The converted tar.gz shares the panel disk with the upload and
+       the safety backup: refuse up front when free space cannot hold
+       the estimate (zip-compressed size is a close proxy for the
+       re-gzipped tar) plus a reserve, instead of dying mid-convert. */
+    const tarEstimate = Math.min(plan.summary.totalBytes,
+      Math.ceil(plan.summary.compressedBytes * 1.15)
+        + plan.summary.fileCount * 1024 + 16 * 1024 * 1024);
+    const freeBeforeConvert = panelFreeBytes(cfg.tmpDir);
+    if (freeBeforeConvert !== null
+      && freeBeforeConvert < tarEstimate + PANEL_DISK_RESERVE_BYTES) {
+      throw new WorldImportError('failed',
+        'Đĩa máy chủ panel không đủ chỗ tạm để chuyển đổi world này. Vui lòng liên hệ hỗ trợ.', 409);
+    }
     progress.update({
       phase: 'world-convert', filesDone: 0,
       filesTotal: plan.summary.fileCount, bytesDone: 0,
@@ -445,6 +545,16 @@ async function importWorldZipInner(
       (filesDone, filesTotal, bytesDone) => progress.update({
         filesDone, filesTotal, bytesDone,
       }));
+
+    /* level-name may have changed during a long conversion (config
+       edit, another tab): importing into the folder previewed/scanned
+       while the server now loads a different one would replace the
+       wrong world. Abort untouched instead. */
+    const targetAfter = await resolveTargetName(ctx, support, deps);
+    if (targetAfter !== targetName) {
+      throw new WorldImportError('conflict',
+        'level-name trong server.properties đã thay đổi trong lúc kiểm tra file; nhập world đã hủy, dữ liệu chưa bị đụng. Hãy xem trước lại rồi nhập.', 409);
+    }
 
     /* State may have changed during a long conversion: re-check
        before taking the restore lock and touching the server. */
@@ -468,13 +578,16 @@ async function importWorldZipInner(
     }
     restoreLocked = true;
 
-    /* Safety copy covers egg paths + target paths (custom
-       level-name), so rollback restores exactly what import replaces. */
+    /* Safety copy covers exactly the target paths import replaces
+       (custom level-name included). Archiving egg paths too
+       (plugins/mods/config) only widened the rollback blast radius,
+       the panel-disk footprint, and the ways safety creation could
+       fail on files the import never touches (bughunt20). */
     progress.update({
       phase: 'world-safety', filesDone: undefined, filesTotal: undefined,
       bytesDone: undefined, bytesTotal: undefined,
     });
-    const safetyPaths = [...new Set([...support.paths, ...plan.summary.targetPaths])];
+    const safetyPaths = plan.summary.targetPaths;
     try {
       safety = await deps.safetyBackup(serviceId, ctx.account_id, safetyPaths);
     } catch (error) {
@@ -525,9 +638,12 @@ async function importWorldZipInner(
         const safetyFile = resolveBackupDownload(serviceId, safety.id, ctx.account_id);
         await deps.restore(
           support.node, ctx.docker_container_id!,
-          safety.paths.length ? safety.paths : support.paths,
+          safety.paths.length ? safety.paths : targetPaths,
           fileReadableStream(safetyFile.filePath),
-          capsFor(cfg, ctx.disk).maxTotalBytes);
+          /* Restoring pre-existing data must not be quota-blocked:
+             the old world may exceed the current disk cap (plan
+             downgrade). The agent still applies its own ceiling. */
+          200 * 1024 ** 3);
         recordWorldEvent(ctx,
           `Nhập world thất bại (${message.slice(0, 160)}); đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,
           options.now ?? Date.now());

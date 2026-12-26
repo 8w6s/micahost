@@ -26,8 +26,13 @@ Neo nhận diện là `level.dat` (world Java). Các layout:
   thư mục trùng tên đích thì từ chối, yêu cầu nén riêng một world.
 
 Thư mục đích theo `level-name` trong `server.properties` của server
-(thường là `world`); giá trị lạ/không đọc được thì về `world`. Chỉ các
-thư mục đích có trong file mới bị thay — zip chỉ có overworld thì
+(thường là `world`), đọc theo đúng cú pháp Java Properties (khóa trùng
+thì giá trị cuối thắng); giá trị lạ, không đọc được, hoặc trùng tên
+thư mục/tệp hệ thống của server (`plugins`, `config`,
+`server.properties`…) thì về `world`. `level-name` đổi trong lúc
+chuyển đổi file thì hủy nhập, dữ liệu chưa bị đụng. Chỉ các thư mục
+đích có nội dung thật trong file mới bị thay — zip chỉ có overworld,
+hoặc thư mục `world_nether/` rỗng/chỉ chứa `session.lock`, thì
 Nether/End hiện tại trên server giữ nguyên.
 
 Xem trước (preview) hiện: tên world + phiên bản Minecraft đọc từ
@@ -47,18 +52,27 @@ Kiểm tra ở panel (`server/world-import-format.ts`) trước khi đụng serv
   hoa/thường, tệp nằm dưới tệp.
 - Chỉ thư mục world được nhập. Trong world: jar, script, tệp thực thi
   và tệp bí mật (`.env`, token…) bị từ chối; datapack `.zip` trong
-  `datapacks/` là dữ liệu world bình thường nên giữ. `session.lock` cũ
-  bị bỏ. Không chạy bất cứ thứ gì từ file, không nhập jar.
+  `datapacks/` là dữ liệu world bình thường nên giữ (nội dung datapack
+  không được mở kiểm tra — function trong datapack sẽ chạy như lệnh
+  server khi world nạp, nên chỉ nhập world từ nguồn tin cậy).
+  `session.lock` cũ bị bỏ cả cây thư mục con của nó. Không chạy bất cứ
+  thứ gì từ file, không nhập jar.
 - Trần: file zip tối đa `MICAHOST_WORLD_IMPORT_MAX_BYTES` (mặc định
-  4 GiB), tổng giải nén kẹp theo đĩa gói (4–200 GiB như khôi phục sao
-  lưu), tối đa 200.000 mục, sâu tối đa 64, tỉ lệ nén bất thường (zip
-  bomb) bị từ chối. Khi chuyển đổi zip → tar.gz trên panel, byte giải
-  nén thật được đếm lại và CRC32 từng tệp được kiểm — file hỏng/khai
-  gian thất bại ở panel, server chưa bị dừng hay đụng vào.
+  4 GiB), tổng giải nén kẹp theo đĩa gói và trần archive của agent
+  (`MICAHOST_WORLD_IMPORT_MAX_TOTAL_BYTES`, mặc định 32 GiB như
+  `MICA_AGENT_BACKUP_MAX_BYTES` trên node), tối đa 200.000 mục kể cả
+  thư mục cha tự sinh khi chuyển đổi, sâu tối đa 64 tính cả thư mục
+  đích, mỗi đoạn tên tối đa 255 byte, `level.dat` tối đa 64 MiB, tỉ lệ
+  nén bất thường (zip bomb) bị từ chối. Khi chuyển đổi zip → tar.gz
+  trên panel, byte giải nén thật được đếm lại và CRC32 từng tệp được
+  kiểm — file hỏng/khai gian thất bại ở panel, server chưa bị dừng hay
+  đụng vào. Tải lên/chuyển đổi giữ khoảng trống dự phòng trên đĩa
+  panel; đĩa đầy giữa chừng chỉ hủy lượt nhập, không sập panel.
 
 Sau khi chuyển đổi xong mới: khóa khôi phục (chặn thao tác tệp/nguồn/
-cài plugin chồng chéo), tạo bản sao lưu an toàn `pre-restore` gồm đường
-dẫn egg + thư mục đích (kể cả `level-name` tùy chỉnh), dừng server nếu
+cài plugin chồng chéo), tạo bản sao lưu an toàn `pre-restore` gồm đúng
+các thư mục đích sẽ bị thay (kể cả `level-name` tùy chỉnh; không gồm
+plugin/config mà nhập world không đụng tới), dừng server nếu
 đang chạy, ghi qua agent `/backup/restore` (agent tự kiểm tra archive
 trước khi xóa đường dẫn đích). Ghi lỗi thì tự khôi phục bản an toàn;
 khôi phục tự động cũng lỗi thì báo rõ id bản an toàn để khách khôi phục
@@ -75,6 +89,7 @@ trên dịch vụ khách được ghi audit kèm tên file.
 | Env | Ý nghĩa |
 |---|---|
 | `MICAHOST_WORLD_IMPORT_MAX_BYTES` | Trần file .zip tải lên (mặc định 4 GiB) |
+| `MICAHOST_WORLD_IMPORT_MAX_TOTAL_BYTES` | Trần tổng giải nén của world (mặc định 32 GiB, khớp trần archive mặc định của agent; nâng cả hai phía nếu cần world lớn hơn) |
 | `MICAHOST_WORLD_IMPORT_TMP_DIR` | Thư mục tạm trên panel (mặc định `<backup dir>/world-import-tmp`, tự dọn file >24 giờ) |
 
 ## Cắt khỏi MVP (cố ý)

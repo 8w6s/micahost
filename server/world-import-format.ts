@@ -614,12 +614,19 @@ async function readEntryBytes(
     end: entry.dataOffset + entry.compressedSize - 1,
   });
   const stream = entry.method === 8 ? source.pipe(createInflateRaw()) : source;
-  for await (const chunk of stream) {
-    total += (chunk as Buffer).length;
-    if (total > maxBytes) throw tooLarge('Một tệp trong world quá lớn.');
-    parts.push(chunk as Buffer);
+  try {
+    for await (const chunk of stream) {
+      total += (chunk as Buffer).length;
+      if (total > maxBytes) throw tooLarge('Một tệp trong world quá lớn.');
+      parts.push(chunk as Buffer);
+    }
+  } catch (error) {
+    if (error instanceof WorldImportError) throw error;
+    /* Corrupt deflate must surface as a typed invalid zip, not a raw
+       zlib error the route can only render as a generic 502. */
+    throw invalid(`File .zip bị hỏng (không giải nén được): ${entry.path.slice(0, 80)}`);
   }
-  const data = Buffer.concat(parts);
+  const data = parts.length === 1 ? parts[0] : Buffer.concat(parts);
   if (data.length !== entry.size || crc32(data) !== entry.crc) {
     throw invalid(`File .zip bị hỏng (checksum không khớp): ${entry.path.slice(0, 80)}`);
   }
@@ -655,6 +662,12 @@ export async function scanWorldZip(
      reading ambiguous, file/dir conflicts break extraction. */
   const seen = new Map<string, 'file' | 'dir'>();
   const seenFold = new Map<string, string>();
+  /* Every proper ancestor prefix of a seen entry: a file whose path
+     is in this set would sit above an existing entry. Keeps the
+     structural pass linear — scanning all seen paths per file made
+     a crafted 50k-entry zip block the panel event loop for tens of
+     seconds (bughunt20). */
+  const ancestors = new Set<string>();
   const usable: ZipEntry[] = [];
   let junkCount = 0;
   for (const entry of all) {
@@ -670,29 +683,28 @@ export async function scanWorldZip(
     /* Case-fold collisions count at every level: world/Data/ and
        world/data/ are different folders here but the same folder on
        a case-insensitive filesystem, so the archive is ambiguous. */
-    for (let i = 1; i <= segments.length; i += 1) {
-      const prefix = segments.slice(0, i).join('/');
+    const prefixes: string[] = [];
+    let prefix = '';
+    for (const segment of segments) {
+      prefix = prefix ? `${prefix}/${segment}` : segment;
+      prefixes.push(prefix);
       const foldPrior = seenFold.get(snapPathFold(prefix));
       if (foldPrior !== undefined && foldPrior !== prefix) {
         throw invalid(`File .zip có đường dẫn xung đột hoa/thường: ${entry.path.slice(0, 80)}`);
       }
     }
-    for (let i = 1; i < segments.length; i += 1) {
-      if (seen.get(segments.slice(0, i).join('/')) === 'file') {
+    for (let i = 0; i < prefixes.length - 1; i += 1) {
+      if (seen.get(prefixes[i]) === 'file') {
         throw invalid(`File .zip có mục nằm dưới một tệp: ${entry.path.slice(0, 80)}`);
       }
     }
-    if (entry.type === 'file') {
-      for (const known of seen.keys()) {
-        if (known.startsWith(`${entry.path}/`)) {
-          throw invalid(`File .zip có mục nằm dưới một tệp: ${known.slice(0, 80)}`);
-        }
-      }
+    if (entry.type === 'file' && ancestors.has(entry.path)) {
+      throw invalid(`File .zip có mục nằm dưới một tệp: ${entry.path.slice(0, 80)}`);
     }
     seen.set(entry.path, entry.type);
-    for (let i = 1; i <= segments.length; i += 1) {
-      const prefix = segments.slice(0, i).join('/');
-      seenFold.set(snapPathFold(prefix), prefix);
+    for (let i = 0; i < prefixes.length; i += 1) {
+      seenFold.set(snapPathFold(prefixes[i]), prefixes[i]);
+      if (i < prefixes.length - 1) ancestors.add(prefixes[i]);
     }
     if (prior === undefined) usable.push(entry);
   }
@@ -744,8 +756,12 @@ export async function scanWorldZip(
   /* Dimension siblings: X_nether / X_the_end next to the world
      folder (Bukkit/Paper style). Root layout looks for world_* and
      <target>_* at the top level. */
+  /* A sibling counts only with real content: an empty world_nether/
+     folder (or one holding just session.lock) in the zip must not
+     replace — i.e. wipe — the server's existing Nether/End. */
   const dirExists = (root: string) => usable.some(
-    (e) => e.path === root || e.path.startsWith(`${root}/`));
+    (e) => e.type === 'file' && e.path.startsWith(`${root}/`)
+      && basename(e.path).toLowerCase() !== 'session.lock');
   const sibling = (suffix: string): string | null => {
     if (sourceRoot) {
       const root = `${parentOf(sourceRoot) ? `${parentOf(sourceRoot)}/` : ''}${sourceName}${suffix}`;
@@ -768,14 +784,21 @@ export async function scanWorldZip(
   /* Bedrock: raw (non-gzip) level.dat next to a db/ folder. Java
      level.dat is gzipped NBT; anything else is not importable here. */
   const levelEntry = chosen.entry;
-  if (levelEntry.size === 0 || levelEntry.size > 256 * 1024 * 1024) {
-    throw invalid('level.dat trong file .zip rỗng hoặc quá lớn bất thường, world có thể đã hỏng.');
+  if (levelEntry.size === 0) {
+    throw invalid('level.dat trong file .zip rỗng, world có thể đã hỏng.');
+  }
+  /* level.dat is inflated into panel RAM for the NBT peek; a real
+     one is kilobytes-to-megabytes of gzipped NBT (peek output is
+     itself capped at 64 MiB), so anything past that is a crafted
+     memory spike, not a world. */
+  if (levelEntry.size > 64 * 1024 * 1024) {
+    throw tooLarge('level.dat trong file .zip quá lớn bất thường, world có thể đã hỏng.');
   }
   if (levelEntry.method !== 0 && levelEntry.method !== 8) {
     throw invalid('File .zip dùng cách nén không được hỗ trợ (chỉ nhận zip thường/deflate). Hãy nén lại bằng công cụ zip mặc định.');
   }
   const levelBytes = await readEntryBytes(
-    filePath, levelEntry, 256 * 1024 * 1024);
+    filePath, levelEntry, 64 * 1024 * 1024);
   const isGzip = levelBytes.length >= 2
     && levelBytes[0] === 0x1f && levelBytes[1] === 0x8b;
   if (!isGzip) {
@@ -827,8 +850,11 @@ export async function scanWorldZip(
       ignored.push(entry);
       continue;
     }
-    if (basename(entry.path).toLowerCase() === 'session.lock'
-      && entry.type === 'file') {
+    /* session.lock is dropped as a whole subtree: a crafted
+       session.lock/ directory (or files under it) would otherwise
+       land where Minecraft must create its lock file. */
+    if (targetPath.split('/').some(
+      (segment) => segment.toLowerCase() === 'session.lock')) {
       droppedLocks += 1;
       continue;
     }
@@ -886,6 +912,33 @@ export async function scanWorldZip(
   if (totalBytes > 256 * 1024 * 1024 && compressedBytes > 0
     && totalBytes / compressedBytes > 100) {
     throw tooLarge('File .zip có dấu hiệu zip bomb (tỉ lệ nén bất thường), đã từ chối để bảo vệ server.');
+  }
+
+  /* The converted tar must fit the agent restore shape, checked at
+     scan/preview time — otherwise these fail only after the safety
+     backup and server stop, forcing a rollback: segment byte length
+     (ENAMETOOLONG mid-extraction), target depth (root layout adds a
+     level), and tar entry count including synthesized parent dirs. */
+  const tarDirs = new Set<string>();
+  for (const { source, targetPath } of planned) {
+    const segments = targetPath.split('/');
+    if (segments.length > 64) {
+      throw tooLarge('File .zip có đường dẫn quá sâu sau khi nhập vào thư mục world đích.');
+    }
+    for (const segment of segments) {
+      if (Buffer.byteLength(segment) > 255) {
+        throw invalid(`File .zip chứa tên tệp/thư mục quá dài: ${source.path.slice(0, 80)}`);
+      }
+    }
+    const limit = source.type === 'dir' ? segments.length : segments.length - 1;
+    let dirPrefix = '';
+    for (let i = 0; i < limit; i += 1) {
+      dirPrefix = dirPrefix ? `${dirPrefix}/${segments[i]}` : segments[i];
+      tarDirs.add(dirPrefix);
+    }
+  }
+  if (tarDirs.size + fileCount > caps.maxEntries) {
+    throw tooLarge(`File .zip có quá nhiều mục sau khi chuyển đổi (tối đa ${caps.maxEntries}).`);
   }
 
   const ignoredTop = new Map<string, number>();
@@ -950,10 +1003,25 @@ export async function convertWorldZipToTarGz(
 ): Promise<{ files: number; dirs: number; bytes: number }> {
   const gzip = createGzip({ level: 6 });
   const out = createWriteStream(outPath, { flags: 'wx', mode: 0o600 });
-  gzip.pipe(out);
-  const write = (chunk: Buffer) => new Promise<void>((resolveWrite, rejectWrite) => {
-    gzip.write(chunk, (error) => (error ? rejectWrite(error) : resolveWrite()));
+  /* Attach error handlers before the first write: an unhandled
+     'error' event (ENOSPC on a full panel disk mid-conversion)
+     crashes the whole panel process, not just this import
+     (bughunt20). Every write/finish races this promise. */
+  const streamFailed = new Promise<never>((_resolve, reject) => {
+    const fail = () => reject(new WorldImportError('failed',
+      'Không ghi được file tạm khi chuyển đổi world (đĩa máy chủ panel có thể đã đầy). Dữ liệu server chưa bị đụng.',
+      502));
+    out.on('error', fail);
+    gzip.on('error', fail);
   });
+  streamFailed.catch(() => { /* races below observe the rejection */ });
+  gzip.pipe(out);
+  const write = (chunk: Buffer) => Promise.race([
+    new Promise<void>((resolveWrite, rejectWrite) => {
+      gzip.write(chunk, (error) => (error ? rejectWrite(error) : resolveWrite()));
+    }),
+    streamFailed,
+  ]);
 
   /* Full directory set: planned dirs + every synthesized parent. */
   const dirSet = new Set<string>();
@@ -1030,14 +1098,18 @@ export async function convertWorldZipToTarGz(
     }
     await write(Buffer.alloc(1024));
     gzip.end();
-    await new Promise<void>((resolveEnd, rejectEnd) => {
-      out.on('error', rejectEnd);
-      out.on('finish', () => resolveEnd());
-    });
+    await Promise.race([
+      new Promise<void>((resolveEnd) => {
+        out.on('finish', () => resolveEnd());
+      }),
+      streamFailed,
+    ]);
   } catch (error) {
     gzip.destroy();
     out.destroy();
-    throw error;
+    if (error instanceof WorldImportError) throw error;
+    throw new WorldImportError('failed',
+      'Chuyển đổi world thất bại trên máy chủ panel. Dữ liệu server chưa bị đụng.', 502);
   }
   return { files: filesDone, dirs: dirSet.size, bytes: bytesDone };
 }

@@ -387,3 +387,118 @@ test('receiveWorldUpload streams with cap and rejects empty', async () => {
   await expect(world.receiveWorldUpload(empty)).rejects.toThrow(/rỗng/);
   await expect(world.receiveWorldUpload(null)).rejects.toThrow(/Chưa nhận/);
 });
+
+/* --- bughunt20 adversarial regressions --- */
+
+test('bughunt20: level-name parsing follows Java properties, reserved names refused', () => {
+  const parse = world.levelNameFromProperties;
+  /* Duplicate keys: Java Properties keeps the last value. */
+  expect(parse('level-name=world\nlevel-name=survival\n')).toBe('survival');
+  expect(parse('level-name=survival\nlevel-name=world\n')).toBe('world');
+  /* ':' and whitespace separators are valid properties syntax. */
+  expect(parse('level-name: survival\n')).toBe('survival');
+  expect(parse('level-name survival\n')).toBe('survival');
+  expect(parse('#level-name=evil\nlevel-name=survival\n')).toBe('survival');
+  /* A level-name colliding with server files/dirs must never become
+     the import target (it would replace plugins/config itself). */
+  for (const reserved of [
+    'plugins', 'mods', 'config', 'logs', 'libraries', 'versions',
+    'cache', 'resourcepacks', 'worlds', 'server.properties',
+    'eula.txt', 'bukkit.yml', 'ops.json', 'world.', 'CON',
+  ]) {
+    expect(parse(`level-name=${reserved}\n`)).toBe('world');
+  }
+  expect(parse('level-name=my.world\n')).toBe('my.world');
+  expect(parse('level-name=survival-2\n')).toBe('survival-2');
+});
+
+test('bughunt20: safety backup covers only the replaced target paths', async () => {
+  const svc = insertService({ files: OLD_FILES });
+  const zip = writeZip([
+    { name: 'MyWorld/level.dat', data: levelDat() },
+    { name: 'MyWorld/region/r.0.0.mca', data: 'new-region' },
+  ]);
+  running = false;
+  const result = await world.importWorldZip(svc.serviceId, zip, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const backups = await import('./service-backups');
+  const safety = backups.listServiceBackups(svc.serviceId)
+    .find((b) => b.id === result.preImportBackupId)!;
+  /* Import replaces only world/ — archiving plugins too widens the
+     rollback blast radius and the panel-disk footprint. */
+  expect(safety.paths).toEqual(['world']);
+  expect(readTree(svc.dir, 'plugins/Keep.jar')).toBe('keep-jar');
+});
+
+test('bughunt20: level-name change during conversion aborts untouched', async () => {
+  const svc = insertService({
+    files: {
+      ...OLD_FILES,
+      'server.properties': 'level-name=survival\n',
+      'survival/level.dat': 'old-survival',
+      'survival/stale.dat': 'stale-survival',
+    },
+  });
+  const zip = writeZip([
+    { name: 'level.dat', data: levelDat() },
+    { name: 'region/r.0.0.mca', data: 'root-region' },
+  ]);
+  running = true;
+  powerCalls.length = 0;
+  const deps = fakeDeps();
+  let reads = 0;
+  deps.readServerProperties = async () => {
+    reads += 1;
+    return reads === 1 ? 'level-name=survival\n' : 'level-name=world\n';
+  };
+  await expect(world.importWorldZip(svc.serviceId, zip, {
+    accountId, now: T0, deps,
+  })).rejects.toThrow(/level-name/);
+  expect(readTree(svc.dir, 'survival/stale.dat')).toBe('stale-survival');
+  expect(readTree(svc.dir, 'world/stale.dat')).toBe('stale');
+  expect(running).toBe(true);
+  expect(powerCalls).toEqual([]);
+  const backups = await import('./service-backups');
+  expect(backups.listServiceBackups(svc.serviceId)).toHaveLength(0);
+});
+
+test('bughunt20: world import total cap defaults to agent ceiling, env-overridable', () => {
+  delete process.env.MICAHOST_WORLD_IMPORT_MAX_TOTAL_BYTES;
+  expect(world.worldImportConfig().maxTotalBytes).toBe(32 * 1024 ** 3);
+  process.env.MICAHOST_WORLD_IMPORT_MAX_TOTAL_BYTES = String(64 * 1024 ** 3);
+  try {
+    expect(world.worldImportConfig().maxTotalBytes).toBe(64 * 1024 ** 3);
+  } finally {
+    delete process.env.MICAHOST_WORLD_IMPORT_MAX_TOTAL_BYTES;
+  }
+});
+
+test('bughunt20: concurrent import for same service conflicts, preview still reads', async () => {
+  const svc = insertService({ files: OLD_FILES });
+  const zip = writeZip([
+    { name: 'world/level.dat', data: levelDat() },
+    { name: 'world/region/r.0.0.mca', data: 'new-region' },
+  ]);
+  running = false;
+  const deps = fakeDeps();
+  let reads = 0;
+  deps.readServerProperties = async () => {
+    reads += 1;
+    if (reads === 1) await new Promise((r) => setTimeout(r, 250));
+    return 'level-name=world\n';
+  };
+  const first = world.importWorldZip(svc.serviceId, zip, {
+    accountId, now: T0, deps,
+  });
+  await expect(world.importWorldZip(svc.serviceId, zip, {
+    accountId, now: T0, deps: fakeDeps(),
+  })).rejects.toThrow(/Đang có một lượt nhập world/);
+  const preview = await world.previewWorldImport(svc.serviceId, zip, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  expect(preview.summary.targetPaths).toEqual(['world']);
+  const result = await first;
+  expect(result.targetPaths).toEqual(['world']);
+  expect(readTree(svc.dir, 'world/region/r.0.0.mca')).toBe('new-region');
+});

@@ -474,3 +474,99 @@ test('conversion round-trip through agent restore; CRC lie fails first', async (
     liePath, liePlan, join(workDir, 'lie.tar.gz'), caps))
     .rejects.toThrow(/checksum/);
 });
+
+/* --- bughunt20 adversarial regressions --- */
+
+test('bughunt20: scan of 50k entries is not quadratic', async () => {
+  const entries: FixtureEntry[] = [{ name: 'world/level.dat', data: levelDat() }];
+  for (let i = 0; i < 50_000; i += 1) {
+    entries.push({ name: `world/region/f${i}.dat`, data: 'x' });
+  }
+  const started = Date.now();
+  const { plan } = await scan(entries);
+  expect(plan.summary.fileCount).toBe(50_001);
+  /* Pre-fix structural check iterated every seen path per file
+     (~40s+ at this size, blocking the panel event loop). */
+  expect(Date.now() - started).toBeLessThan(15_000);
+});
+
+test('bughunt20: empty dimension sibling does not wipe existing nether', async () => {
+  const { plan } = await scan([
+    { name: 'world/level.dat', data: levelDat() },
+    { name: 'world/region/r.0.0.mca', data: 'r' },
+    { name: 'world_nether/', data: '' },
+    { name: 'world_the_end/session.lock', data: 'lock' },
+  ]);
+  expect(plan.summary.targetPaths).toEqual(['world']);
+  expect(plan.summary.dimensions.nether).toBe(false);
+  expect(plan.summary.dimensions.end).toBe(false);
+});
+
+test('bughunt20: session.lock directory subtree is dropped', async () => {
+  const { plan } = await scan([
+    { name: 'world/level.dat', data: levelDat() },
+    { name: 'world/session.lock/evil.dat', data: 'x' },
+    { name: 'world/region/r.0.0.mca', data: 'r' },
+  ]);
+  expect(plan.entries.map((e) => e.targetPath)
+    .some((t) => t.includes('session.lock'))).toBe(false);
+  expect(plan.summary.warnings).toContain('session-lock');
+});
+
+test('bughunt20: segment >255 bytes and target depth >64 refused at scan', async () => {
+  const base = [{ name: 'world/level.dat', data: levelDat() }];
+  expect((await scanError([...base,
+    { name: `world/${'a'.repeat(256)}.dat`, data: 'x' },
+  ])).code).toBe('invalid');
+  expect((await scanError([...base,
+    { name: `world/${'é'.repeat(130)}.dat`, data: 'x' },
+  ])).code).toBe('invalid');
+  /* Root layout: source depth 64 becomes target depth 65, past the
+     agent restore depth cap — must fail at preview, not after stop. */
+  const deep = await scanError([
+    { name: 'level.dat', data: levelDat() },
+    { name: `region/${'a/'.repeat(62)}b.dat`, data: 'x' },
+  ]);
+  expect(deep.code).toBe('too-large');
+});
+
+test('bughunt20: synthesized tar dirs count against the entry cap', async () => {
+  const error = await scanError([
+    { name: 'world/level.dat', data: levelDat() },
+    { name: 'world/a/b/c/d/e/f.dat', data: 'x' },
+    { name: 'world/g/h/i/j/k.dat', data: 'x' },
+  ], 'world', { ...caps, maxEntries: 10 });
+  expect(error.code).toBe('too-large');
+});
+
+test('bughunt20: corrupt deflate level.dat is a typed invalid error', async () => {
+  const path = zipPath();
+  const entries = [{ name: 'world/level.dat', data: levelDat() }];
+  const zip = buildZip(entries);
+  /* Flip bytes inside the deflate payload (after local header+name). */
+  const nameAt = zip.indexOf('world/level.dat');
+  const dataAt = nameAt + 'world/level.dat'.length;
+  zip[dataAt] = 0xff; zip[dataAt + 1] = 0xff; zip[dataAt + 2] = 0xff;
+  writeFileSync(path, zip);
+  const error = await scanWorldZip(path, caps, 'world')
+    .then(() => null, (e: unknown) => e);
+  expect(error).toBeInstanceOf(WorldImportError);
+  expect((error as WorldImportError).code).toBe('invalid');
+});
+
+test('bughunt20: oversized level.dat refused before inflating into RAM', async () => {
+  const error = await scanError([
+    { name: 'world/level.dat', data: Buffer.alloc(65 * 1024 * 1024, 0) },
+  ]);
+  expect(error.code).toBe('too-large');
+});
+
+test('bughunt20: conversion output stream error rejects, never crashes', async () => {
+  const { path, plan } = await scan([
+    { name: 'world/level.dat', data: levelDat() },
+    { name: 'world/region/r.0.0.mca', data: Buffer.alloc(8192, 9) },
+  ]);
+  await expect(convertWorldZipToTarGz(
+    path, plan, join(workDir, 'missing-dir', 'out.tar.gz'), caps))
+    .rejects.toBeInstanceOf(WorldImportError);
+});
