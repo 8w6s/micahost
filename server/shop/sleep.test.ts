@@ -107,13 +107,13 @@ afterAll(() => {
   else process.env.MICAHOST_DB = originalDbPath;
 });
 
-test('pricing math: hourly by RAM (200/GB-hour), 15-minute blocks', () => {
-  expect(sleep.deriveHourlyPriceVnd('4 GB')).toBe(800);
-  expect(sleep.deriveHourlyPriceVnd('8 GB')).toBe(1_600);
-  expect(sleep.deriveHourlyPriceVnd('512 MB')).toBe(100);
-  expect(sleep.deriveHourlyPriceVnd('không rõ')).toBe(800); // fallback 4GB
-  expect(sleep.blockPriceVnd(800)).toBe(200);
-  expect(sleep.blockPriceVnd(1_600)).toBe(400);
+test('pricing math: hourly ladder by RAM (4GB=360), 15-minute blocks', () => {
+  expect(sleep.deriveHourlyPriceVnd('4 GB')).toBe(360);
+  expect(sleep.deriveHourlyPriceVnd('8 GB')).toBe(680);
+  expect(sleep.deriveHourlyPriceVnd('512 MB')).toBe(50);
+  expect(sleep.deriveHourlyPriceVnd('không rõ')).toBe(360); // fallback 4GB
+  expect(sleep.blockPriceVnd(360)).toBe(90);
+  expect(sleep.blockPriceVnd(680)).toBe(170);
   expect(sleep.completedBlocks(T0, T0 + 14 * MIN)).toBe(0);
   expect(sleep.completedBlocks(T0, T0 + 15 * MIN)).toBe(1);
   expect(sleep.completedBlocks(T0, T0 + 61 * MIN)).toBe(4);
@@ -165,8 +165,8 @@ test('idle lifecycle: awake -> warning -> sleeping, activity resets', async () =
   const deps = fakeDeps();
   const on = await sleep.setSleepSettings(serviceId, accountId, { enabled: true, idleMinutes: 15 }, T0, deps);
   expect(on.state).toBe('awake');
-  expect(on.hourlyPriceVnd).toBe(800);
-  expect(on.blockPriceVnd).toBe(200);
+  expect(on.hourlyPriceVnd).toBe(360);
+  expect(on.blockPriceVnd).toBe(90);
 
   // 9 min idle: still awake, no warning yet (warning window = last 5 min).
   await sleep.runSleepTick(T0 + 9 * MIN, deps);
@@ -189,16 +189,16 @@ test('idle lifecycle: awake -> warning -> sleeping, activity resets', async () =
 
   // 15 min after last activity (T0+12): sleeps, container stopped, billed
   // for started blocks: session T0..T0+27 = 2 blocks (1 completed at +15
-  // charged by tick, final partial at sleep) = 400 VND.
+  // charged by tick, final partial at sleep) = 180 VND.
   const before = balance();
   await sleep.runSleepTick(T0 + 27 * MIN, deps);
   const slept = sleep.getSleepStatus(serviceId, T0 + 27 * MIN)!;
   expect(slept.state).toBe('sleeping');
   expect(slept.sleepReason).toBe('idle');
   expect(containers.get(containerId)!.state).toBe('exited');
-  expect(before - balance()).toBe(200); // only final block here; first was charged at +15 tick... see below
-  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([200, 200]);
-  expect(slept.totalCostVnd).toBe(400);
+  expect(before - balance()).toBe(90); // only final block here; first was charged at +15 tick... see below
+  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([90, 90]);
+  expect(slept.totalCostVnd).toBe(180);
 });
 
 test('wake from panel, metering idempotent across repeated ticks (restart-safe)', async () => {
@@ -217,17 +217,17 @@ test('wake from panel, metering idempotent across repeated ticks (restart-safe)'
   await sleep.runSleepTick(T0 + 16 * MIN, deps);
   await sleep.runSleepTick(T0 + 16 * MIN, deps);
   await sleep.runSleepTick(T0 + 17 * MIN, deps);
-  expect(startBalance - balance()).toBe(200);
+  expect(startBalance - balance()).toBe(90);
   expect(ledger(serviceId)).toHaveLength(1);
 
   // Sleep manually at +20: final partial block charged once.
   const slept = await sleep.sleepServiceNow(serviceId, accountId, T0 + 20 * MIN, deps);
   expect(slept.state).toBe('sleeping');
-  expect(startBalance - balance()).toBe(400);
+  expect(startBalance - balance()).toBe(180);
   expect(ledger(serviceId)).toHaveLength(2);
   // Sleeping again is a no-op, no extra charge.
   await sleep.sleepServiceNow(serviceId, accountId, T0 + 21 * MIN, deps);
-  expect(startBalance - balance()).toBe(400);
+  expect(startBalance - balance()).toBe(180);
 });
 
 test('never wakes when suspended or expired; tick force-sleeps them', async () => {
@@ -249,15 +249,15 @@ test('never wakes when suspended or expired; tick force-sleeps them', async () =
   expect(st.state).toBe('sleeping');
   expect(st.sleepReason).toBe('expired');
   expect(containers.get(expired.containerId)!.state).toBe('exited');
-  expect(before - balance()).toBe(200);
+  expect(before - balance()).toBe(90);
   await expect(sleep.wakeService(expired.serviceId, accountId, T0 + 41 * MIN, deps)).rejects.toThrow('hết hạn');
 });
 
 test('low balance: warns, then sleeps instead of going negative; wake blocked until top-up', async () => {
   fakePlayers = 1; fakeLogs = '';
   const deps = fakeDeps();
-  // Balance covers exactly one 200 VND block.
-  const { serviceId } = insertService({ balance: 200, running: false });
+  // Balance covers exactly one 90 VND block.
+  const { serviceId } = insertService({ balance: 90, running: false });
   await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
   await sleep.wakeService(serviceId, accountId, T0, deps);
   const notesBefore = notifications.length;
@@ -270,7 +270,7 @@ test('low balance: warns, then sleeps instead of going negative; wake blocked un
   expect(st.state).toBe('sleeping');
   expect(st.sleepReason).toBe('low_balance');
   expect(balance()).toBe(0); // never negative
-  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([200]);
+  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([90]);
   await expect(sleep.wakeService(serviceId, accountId, T0 + 31 * MIN, deps)).rejects.toThrow('Ví cần tối thiểu');
   database().query('UPDATE accounts SET balance = 5000 WHERE id = ?').run(accountId);
   const woke = await sleep.wakeService(serviceId, accountId, T0 + 32 * MIN, deps);
@@ -287,7 +287,7 @@ test('external panel stop/start reconciles; disabling finalizes metering', async
   containers.get(containerId)!.state = 'exited';
   await sleep.runSleepTick(T0 + 5 * MIN, deps);
   expect(sleep.getSleepStatus(serviceId, T0 + 5 * MIN)!.state).toBe('sleeping');
-  expect(before - balance()).toBe(200); // minimum one block
+  expect(before - balance()).toBe(90); // minimum one block
 
   // Owner presses Start: tick adopts the session and meters from start.
   const c = containers.get(containerId)!;
@@ -298,7 +298,7 @@ test('external panel stop/start reconciles; disabling finalizes metering', async
 
   const off = await sleep.setSleepSettings(serviceId, accountId, { enabled: false }, T0 + 12 * MIN, deps);
   expect(off.enabled).toBe(false);
-  expect(before - balance()).toBe(400); // second session minimum block
+  expect(before - balance()).toBe(180); // second session minimum block
 });
 
 test('catch-up cap: long downtime does not produce a shock bill', async () => {
@@ -309,7 +309,7 @@ test('catch-up cap: long downtime does not produce a shock bill', async () => {
   const before = balance();
   // Scheduler down for 7 days while container kept running.
   await sleep.runSleepTick(T0 + 7 * 24 * 60 * MIN, deps);
-  expect(before - balance()).toBe(sleep.SLEEP_MAX_CATCHUP_BLOCKS * 200);
+  expect(before - balance()).toBe(sleep.SLEEP_MAX_CATCHUP_BLOCKS * 90);
 });
 
 test('settings validation', async () => {
@@ -320,28 +320,30 @@ test('settings validation', async () => {
   await expect(sleep.setSleepSettings(serviceId, accountId + 999, { enabled: true }, T0, deps)).rejects.toThrow('Không tìm thấy');
 });
 
-test('spending cap: default = monthly price, custom cap sleeps and blocks wake', async () => {
+test('spending cap: default = approved RAM cap, custom cap sleeps and blocks wake', async () => {
   fakePlayers = 1; fakeLogs = '';
   const deps = fakeDeps();
-  // Default cap equals monthly price (72_000) — never more than the plan.
+  // Default cap is the approved 4GB cap (95_000), not the order's
+  // monthly_price snapshot (72_000 in this fixture).
   const def = insertService({ balance: 500_000 });
   const on = await sleep.setSleepSettings(def.serviceId, accountId, { enabled: true }, T0, deps);
-  expect(on.spendingCapVnd).toBe(72_000);
+  expect(on.spendingCapVnd).toBe(95_000);
   expect(on.spendingCapSetting).toBeNull();
+  expect(on.capIsDefault).toBe(true);
   await sleep.setSleepSettings(def.serviceId, accountId, { enabled: false }, T0, deps);
 
   // Custom cap of exactly one block: second block is forgiven, server
   // sleeps with spending_cap reason despite a healthy wallet.
   const { serviceId } = insertService({ balance: 500_000, running: false });
-  await sleep.setSleepSettings(serviceId, accountId, { enabled: true, spendingCapVnd: 200 }, T0, deps);
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true, spendingCapVnd: 90 }, T0, deps);
   await sleep.wakeService(serviceId, accountId, T0, deps);
   await sleep.runSleepTick(T0 + 15 * MIN, deps); // block 1 charged, cap reached -> sleep (H3)
   const st = sleep.getSleepStatus(serviceId, T0 + 15 * MIN)!;
   expect(st.capRemainingVnd).toBe(0);
   expect(st.state).toBe('sleeping');
   expect(st.sleepReason).toBe('spending_cap');
-  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([200]);
-  await expect(sleep.wakeService(serviceId, accountId, T0 + 31 * MIN, deps)).rejects.toThrow('trần chi tiêu');
+  expect(ledger(serviceId).map((r) => r.amount_vnd)).toEqual([90]);
+  await expect(sleep.wakeService(serviceId, accountId, T0 + 31 * MIN, deps)).rejects.toThrow('trần ngân sách');
   // Raising the cap unblocks wake.
   await sleep.setSleepSettings(serviceId, accountId, { enabled: true, spendingCapVnd: 0 }, T0 + 31 * MIN, deps);
   const woke = await sleep.wakeService(serviceId, accountId, T0 + 32 * MIN, deps);
@@ -519,7 +521,7 @@ test('product flagged pay-by-play auto-converts on enable with credit', async ()
 test('per-minute metering: derived rate, 15-minute minimum, itemized units', async () => {
   fakePlayers = 1; fakeLogs = '';
   const deps = fakeDeps();
-  expect(sleep.unitPriceVnd(800, 1)).toBe(14); // ceil(800/60), disclosed as 840/h effective
+  expect(sleep.unitPriceVnd(360, 1)).toBe(6); // 360/60 exact per-minute
   expect(sleep.unitPriceVnd(300, 1)).toBe(5);
   expect(sleep.finalBlocks(T0, T0 + 3 * MIN, 1)).toBe(15); // minimum session
   expect(sleep.finalBlocks(T0, T0 + 40 * MIN, 1)).toBe(40);
@@ -529,24 +531,24 @@ test('per-minute metering: derived rate, 15-minute minimum, itemized units', asy
   await sleep.setSleepSettings(serviceId, accountId, { enabled: true, meteringMinutes: 1 }, T0, deps);
   const st = sleep.getSleepStatus(serviceId, T0)!;
   expect(st.meteringMinutes).toBe(1);
-  expect(st.unitPriceVnd).toBe(14);
-  expect(st.minSessionCostVnd).toBe(210);
+  expect(st.unitPriceVnd).toBe(6);
+  expect(st.minSessionCostVnd).toBe(90);
 
   await sleep.wakeService(serviceId, accountId, T0, deps);
   await sleep.runSleepTick(T0 + 40 * MIN, deps); // 40 completed minutes
-  expect(balance()).toBe(10_000 - 560);
+  expect(balance()).toBe(10_000 - 240);
   // Itemized: one ledger row per minute, one aggregated wallet transaction.
   const rows = ledger(serviceId);
   expect(rows.length).toBe(40);
-  expect(rows.every((r) => r.amount_vnd === 14)).toBe(true);
+  expect(rows.every((r) => r.amount_vnd === 6)).toBe(true);
   const walletRows = database().query<{ amount: number }, [string]>(
     "SELECT amount FROM wallet_transactions WHERE reference_id = ? AND reference_type = 'sleep_usage'",
   ).all(serviceId);
-  expect(walletRows.map((r) => r.amount)).toEqual([-560]);
+  expect(walletRows.map((r) => r.amount)).toEqual([-240]);
 
   // Switching back to 15-minute blocks settles the session at the old unit.
   await sleep.setSleepSettings(serviceId, accountId, { enabled: true, meteringMinutes: 15 }, T0 + 42 * MIN, deps);
-  expect(balance()).toBe(10_000 - 588); // +2 minutes settled
+  expect(balance()).toBe(10_000 - 252); // +2 minutes settled
   expect(sleep.getSleepStatus(serviceId, T0 + 42 * MIN)!.meteringMinutes).toBe(15);
   await expect(sleep.setSleepSettings(serviceId, accountId, { enabled: true, meteringMinutes: 5 }, T0, deps))
     .rejects.toThrow('1 phút hoặc 15 phút');
@@ -647,4 +649,34 @@ test('M14: disk catch-up settles beyond 62 days in one wake', async () => {
     "SELECT COUNT(*) AS n FROM service_usage_ledger WHERE service_id = ? AND kind = 'disk'",
   ).get(serviceId)!;
   expect(diskRows.n).toBe(100);
+});
+
+test('default cap: metering stops at cap, play continues free, empty wallet can wake', async () => {
+  fakePlayers = 1; fakeLogs = '';
+  const deps = fakeDeps();
+  const { serviceId } = insertService({ balance: 500_000, running: false });
+  await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  // Đã chi 94.950 trong 30 ngày (giờ chơi 94.800 + phí đĩa 150): trần
+  // mặc định 4GB = 95.000, còn đúng 50 đồng tới trần.
+  const seed = database().query(`INSERT INTO service_usage_ledger
+    (id, service_id, account_id, period_start, period_end, awake_seconds, kind, amount_vnd, idempotency_key, note, created_at)
+    VALUES (?, ?, ?, ?, ?, 3600, ?, ?, ?, 'seed cap', ?)`);
+  seed.run(crypto.randomUUID(), serviceId, accountId, T0 - DAY, T0, 'play', 94_800, `cap-seed-play:${serviceId}`, T0);
+  seed.run(crypto.randomUUID(), serviceId, accountId, T0 - DAY, T0, 'disk', 150, `cap-seed-disk:${serviceId}`, T0);
+  const before = balance();
+  await sleep.wakeService(serviceId, accountId, T0, deps);
+  await sleep.runSleepTick(T0 + 30 * MIN, deps); // 2 blocks: 50 tới trần + 0 miễn phí
+  const st = sleep.getSleepStatus(serviceId, T0 + 30 * MIN)!;
+  expect(st.state).toBe('awake'); // chạm trần mặc định KHÔNG bị ngủ
+  expect(st.capReached).toBe(true);
+  expect(st.capRemainingVnd).toBe(0);
+  expect(before - balance()).toBe(50); // tổng đúng trần, không vượt
+  // Ngủ rồi ví rỗng vẫn thức được vì giờ chơi đã miễn phí tới hết cửa sổ.
+  await sleep.sleepServiceNow(serviceId, accountId, T0 + 30 * MIN, deps);
+  database().query('UPDATE accounts SET balance = 0 WHERE id = ?').run(accountId);
+  const woke = await sleep.wakeService(serviceId, accountId, T0 + 31 * MIN, deps);
+  expect(woke.state).toBe('awake');
+  await sleep.runSleepTick(T0 + 46 * MIN, deps);
+  expect(sleep.getSleepStatus(serviceId, T0 + 46 * MIN)!.state).toBe('awake');
+  expect(balance()).toBe(0);
 });

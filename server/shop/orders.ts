@@ -21,7 +21,7 @@ import {
   type ShopOrder,
 } from '../shop';
 import { evaluateCoupon, normalizeCouponCode } from './coupons-audit';
-import { assertMonthlyQuotaForOrder } from '../publish';
+import { assertFreeTierForOrder, assertMonthlyQuotaForOrder } from '../publish';
 
 function findExistingOrderByIdempotencyKey(
   db: ReturnType<typeof database>,
@@ -69,10 +69,17 @@ export function createOrder(
   const existing = findExistingOrderByIdempotencyKey(db, accountId, idempotencyKey, expected);
   if (existing) return existing;
   const record = db.query<CatalogRow, [string, string, string]>(
-    "SELECT * FROM catalog_products WHERE id = ? AND id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0"
+    "SELECT * FROM catalog_products WHERE id = ? AND id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price >= 0"
   ).get(productId, demoProductId, walletTopupProductId);
   const config = record && product(record);
-  if (!config || !config.locations.includes(location) || !config.monthly_price) throw new Error('product unavailable');
+  // Giá 0 chỉ hợp lệ cho free tier code (pool 5% node, một gói/tài khoản).
+  const isFreeTierProduct = config?.panel_type === 'code'
+    && config.provision_config?.codeTier === 'free' && config.monthly_price === 0;
+  if (!config || !config.locations.includes(location)
+    || (!config.monthly_price && !isFreeTierProduct)) throw new Error('product unavailable');
+  if (isFreeTierProduct && (months !== 1 || normalizedCoupon)) {
+    throw new Error('free tier is one month, no coupon');
+  }
   if (!isCatalogProductOrderable(config)) throw new Error('game provisioning unavailable');
   if (sshPublicKey && config.kind !== 'vps') throw new Error('invalid SSH public key');
   if (!isCheckoutAvailable() && !allowWalletCheckout) throw new Error('checkout unavailable');
@@ -81,7 +88,7 @@ export function createOrder(
   const orderId = randomUUID();
   const invoiceId = randomUUID();
   const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
-  const subtotal = config.monthly_price * months;
+  const subtotal = (config.monthly_price ?? 0) * months;
   if (!Number.isSafeInteger(subtotal)) throw new Error('invalid amount');
   const periodEnd = addBillingMonths(now, months);
   const run = db.transaction(() => {
@@ -89,10 +96,17 @@ export function createOrder(
     if (existingInTx) return existingInTx;
     assertOrderCreationCaps(db, accountId, now);
     const current = db.query<CatalogRow, [string, string, string]>(
-      "SELECT * FROM catalog_products WHERE id = ? AND id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0"
+      "SELECT * FROM catalog_products WHERE id = ? AND id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price >= 0"
     ).get(productId, demoProductId, walletTopupProductId);
     const latest = current && product(current);
     if (!latest || !latest.locations.includes(location)) throw new Error('product unavailable');
+    const latestIsFreeTier = latest.panel_type === 'code'
+      && latest.provision_config?.codeTier === 'free' && latest.monthly_price === 0;
+    if (!latest.monthly_price && !latestIsFreeTier) throw new Error('product unavailable');
+    if (latestIsFreeTier) {
+      if (months !== 1 || normalizedCoupon) throw new Error('free tier is one month, no coupon');
+      assertFreeTierForOrder({ accountId, ram: latest.ram, now });
+    }
     if (!isCatalogProductOrderable(latest)) throw new Error('game provisioning unavailable');
     // Quota tháng game (docs/pricing.md): hết slot -> waitlist/buổi/pay-by-play.
     assertMonthlyQuotaForOrder({
@@ -113,7 +127,7 @@ export function createOrder(
     }
     if (!isCheckoutAvailable() && !allowWalletCheckout) throw new Error('checkout unavailable');
     if (sshPublicKey && latest.kind !== 'vps') throw new Error('invalid SSH public key');
-    const termCalc = calculateTermCharge(latest.monthly_price!, months);
+    const termCalc = calculateTermCharge(latest.monthly_price ?? 0, months);
     const baseCharge = termCalc.finalSubtotal;
     const setupFee = Math.max(0, Number(latest.setup_fee ?? 0) || 0);
     if (!Number.isSafeInteger(baseCharge + setupFee)) throw new Error('invalid amount');

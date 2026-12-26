@@ -345,3 +345,35 @@ test('pin gate: bulkPublish chặn image trôi, candidate hiện trạng thái p
   expect(codeDraft).toBeDefined();
   expect(codeDraft!.imagePin!.resolvedAt).toBeTruthy();
 });
+
+test('free tier: pool 5% node, một gói/tài khoản, đơn 0đ qua createOrder', () => {
+  const state = pub.quotaState();
+  expect(state.freePoolRamGb).toBe(1.6); // 5% của node 32GB
+  expect(pub.freePoolState().slotsLeft).toBe(6); // 6 × 256MB
+  // Free không ăn quota tháng game.
+  expect(state.usedRamGb).toBeLessThanOrEqual(state.quotaRamGb);
+
+  db.query(`UPDATE catalog_products SET enabled = 1, is_template = 0, locations = ?
+    WHERE id = 'code-discord-bot-node-free'`).run(JSON.stringify([location]));
+  const order = shop.createOrder(customerId, 'code-discord-bot-node-free', location, 1);
+  expect(order.amount).toBe(0);
+  // Môi trường test không có node nên cấp phát fail và service không giữ
+  // pool; mô phỏng service free đang chạy để kiểm guard một-gói/tài khoản.
+  insertSoldService(customerId, 'code-discord-bot-node-free', '256 MB', 'code');
+  expect(pub.freePoolState().serviceCount).toBe(1);
+  // Một gói free còn hạn mỗi tài khoản.
+  expect(() => shop.createOrder(customerId, 'code-discord-bot-node-free', location, 1))
+    .toThrow('free tier already active');
+  // Kỳ hạn dài / coupon không áp cho free.
+  expect(() => shop.createOrder(customer2Id, 'code-discord-bot-node-free', location, 3))
+    .toThrow('free tier is one month');
+
+  // Lấp đầy pool bằng service free của tài khoản khác -> hết slot.
+  for (let i = 0; i < 5; i++) {
+    const other = insertAccount(`free${i}@publish.test`, 'customer');
+    insertSoldService(other, 'code-discord-bot-node-free', '256 MB', 'code');
+  }
+  expect(pub.freePoolState().slotsLeft).toBe(0);
+  expect(() => shop.createOrder(customer2Id, 'code-discord-bot-node-free', location, 1))
+    .toThrow('free pool full');
+});

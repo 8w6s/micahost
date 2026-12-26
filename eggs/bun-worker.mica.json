@@ -64,22 +64,34 @@
     },
     "resourcePresets": [
       {
-        "name": "Mini",
-        "cpu": 25,
+        "name": "Free",
+        "cpu": 10,
         "ramMb": 256,
-        "diskMb": 1024
+        "diskMb": 512
       },
       {
-        "name": "Standard",
-        "cpu": 50,
+        "name": "Mini",
+        "cpu": 25,
         "ramMb": 512,
         "diskMb": 2048
       },
       {
-        "name": "Pro",
-        "cpu": 100,
+        "name": "Standard",
+        "cpu": 50,
         "ramMb": 1024,
         "diskMb": 5120
+      },
+      {
+        "name": "Plus",
+        "cpu": 100,
+        "ramMb": 2048,
+        "diskMb": 10240
+      },
+      {
+        "name": "Pro",
+        "cpu": 200,
+        "ramMb": 4096,
+        "diskMb": 20480
       }
     ],
     "ports": [

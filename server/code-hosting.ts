@@ -10,7 +10,7 @@ import { decryptSecret, encryptSecret } from './secret-box';
  *
  * Same Mica Egg format as game hosting (eggs/*.mica.json, mica.* extensions,
  * PTDL_v2 round-trip) — limit tiers are expressed through the egg resource
- * presets (Mini/Standard/Pro) plus feature/tag flags:
+ * presets (Free/Mini/Standard/Plus/Pro) plus feature/tag flags:
  *   - tag `outbound-only`  -> bot/cron: no listening port is published.
  *   - tag `inbound-port`   -> app/worker: exactly one named HTTP port.
  *   - variable rule `secret` -> token fields, masked everywhere in the UI.
@@ -23,7 +23,7 @@ import { decryptSecret, encryptSecret } from './secret-box';
  * see docs/code-hosting.md.
  */
 
-export type CodeTierId = 'mini' | 'standard' | 'pro';
+export type CodeTierId = 'free' | 'mini' | 'standard' | 'plus' | 'pro';
 
 export interface CodeTier {
   id: CodeTierId;
@@ -46,26 +46,50 @@ export interface CodeTier {
   blurb: string;
 }
 
+/**
+ * Free tier: lấy từ pool ~5% RAM node (server/publish.ts freePoolState),
+ * một dịch vụ/tài khoản, tự ngủ khi trống. Không nằm trong CODE_TIERS
+ * (danh sách gói trả tiền trên trang code) nhưng codeTier() vẫn resolve
+ * được để cấp phát/panel dùng chung giới hạn sandbox.
+ */
+export const FREE_CODE_TIER: CodeTier = {
+  id: 'free', name: 'Free', cpuPercent: 10, ramMb: 256, diskMb: 512,
+  pidsLimit: 32, nofileSoft: 256, egressMbps: 2, egressQuotaGbPerMonth: 10,
+  monthlyPriceVnd: 0, hourlyPriceVnd: 0, restartMaxRetry: 3, tmpfsMb: 32,
+  blurb: 'Bot/tool nhỏ dùng thử, tự ngủ khi trống, một gói mỗi tài khoản.',
+};
+
+/** Thang code đã duyệt 2026-12-26: 512MB–4GB ở 9/19/39/69k/tháng.
+ *  Pay-by-run hòa vốn ~360–394 giờ thức/tháng, trần 30 ngày = giá tháng. */
 export const CODE_TIERS: CodeTier[] = [
   {
-    id: 'mini', name: 'Mini', cpuPercent: 25, ramMb: 256, diskMb: 1024,
+    id: 'mini', name: 'Mini', cpuPercent: 25, ramMb: 512, diskMb: 2048,
     pidsLimit: 64, nofileSoft: 512, egressMbps: 5, egressQuotaGbPerMonth: 50,
-    monthlyPriceVnd: 19_000, hourlyPriceVnd: 50, restartMaxRetry: 5, tmpfsMb: 64,
+    monthlyPriceVnd: 9_000, hourlyPriceVnd: 25, restartMaxRetry: 5, tmpfsMb: 64,
     blurb: 'Bot nhỏ, tool chạy theo lịch, ít người dùng.',
   },
   {
-    id: 'standard', name: 'Standard', cpuPercent: 50, ramMb: 512, diskMb: 2048,
+    id: 'standard', name: 'Standard', cpuPercent: 50, ramMb: 1024, diskMb: 5120,
     pidsLimit: 128, nofileSoft: 1024, egressMbps: 10, egressQuotaGbPerMonth: 100,
-    monthlyPriceVnd: 39_000, hourlyPriceVnd: 100, restartMaxRetry: 5, tmpfsMb: 128,
+    monthlyPriceVnd: 19_000, hourlyPriceVnd: 50, restartMaxRetry: 5, tmpfsMb: 128,
     blurb: 'Bot cộng đồng, API/webhook nhỏ, worker nền.',
   },
   {
-    id: 'pro', name: 'Pro', cpuPercent: 100, ramMb: 1024, diskMb: 5120,
+    id: 'plus', name: 'Plus', cpuPercent: 100, ramMb: 2048, diskMb: 10240,
     pidsLimit: 256, nofileSoft: 2048, egressMbps: 25, egressQuotaGbPerMonth: 300,
-    monthlyPriceVnd: 69_000, hourlyPriceVnd: 200, restartMaxRetry: 10, tmpfsMb: 256,
-    blurb: 'Bot lớn, nhiều guild/server, app cần CPU thật.',
+    monthlyPriceVnd: 39_000, hourlyPriceVnd: 100, restartMaxRetry: 10, tmpfsMb: 256,
+    blurb: 'Bot nhiều guild/server, worker cần RAM thật.',
+  },
+  {
+    id: 'pro', name: 'Pro', cpuPercent: 200, ramMb: 4096, diskMb: 20480,
+    pidsLimit: 512, nofileSoft: 4096, egressMbps: 50, egressQuotaGbPerMonth: 600,
+    monthlyPriceVnd: 69_000, hourlyPriceVnd: 175, restartMaxRetry: 10, tmpfsMb: 512,
+    blurb: 'App/worker lớn, nhiều tiến trình con, CPU 2 nhân.',
   },
 ];
+
+/** Mọi tier seed thành draft catalog (free + trả tiền). */
+export const ALL_CODE_TIERS: CodeTier[] = [FREE_CODE_TIER, ...CODE_TIERS];
 
 /* Mirrors server/env-store.ts blocked keys (code-exec / loader hijack).
  * Duplicated on purpose: importing env-store here would pin its .env path
@@ -80,7 +104,11 @@ export function isBlockedCodeEnvKey(rawKey: string): boolean {
 }
 
 export function codeTier(id: string | null | undefined): CodeTier {
-  return CODE_TIERS.find((t) => t.id === id) ?? CODE_TIERS[1];
+  return ALL_CODE_TIERS.find((t) => t.id === id) ?? CODE_TIERS[1];
+}
+
+export function isFreeCodeTier(id: string | null | undefined): boolean {
+  return id === FREE_CODE_TIER.id;
 }
 
 /* ------------------------------------------------------------------ */
@@ -142,7 +170,7 @@ export function validateCodeEgg(egg: MicaEgg): string[] {
   const outbound = egg.mica.tags.includes('outbound-only');
   if (inbound === outbound) errors.push('code egg must be exactly one of inbound-port / outbound-only');
   if (inbound && egg.mica.ports.length !== 1) errors.push('inbound code egg must declare exactly one named port');
-  for (const tier of CODE_TIERS) {
+  for (const tier of ALL_CODE_TIERS) {
     const preset = egg.mica.resourcePresets.find((p) => p.name === tier.name);
     if (!preset) { errors.push(`missing ${tier.name} resource preset`); continue; }
     if (preset.cpu !== tier.cpuPercent || preset.ramMb !== tier.ramMb || preset.diskMb !== tier.diskMb) {
@@ -557,7 +585,7 @@ export function codeEnvForProvision(serviceId: string): Record<string, string> {
 /* ------------------------------------------------------------------ */
 
 export function codeDraftProducts() {
-  return loadCodeEggs().flatMap((egg) => CODE_TIERS.map((tier) => {
+  return loadCodeEggs().flatMap((egg) => ALL_CODE_TIERS.map((tier) => {
     const limits = buildCodeContainerLimits(egg, tier);
     const image = Object.values(egg.dockerImages)[0];
     return {

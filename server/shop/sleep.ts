@@ -20,6 +20,7 @@ import { discordWakeWebhookUrl, revokeWakeLinks, sendDiscordWakeWebhook, wakeLin
 import {
   diskFeeMonthlyForRamVnd,
   getPricingConfig,
+  monthlyCapVnd,
   parseRamGb,
   payByPlayHourlyVnd,
 } from '../pricing';
@@ -42,8 +43,16 @@ import {
  * from the wallet. Completed blocks are charged by the scheduler tick; the
  * final partial block is charged when the server sleeps/stops (minimum one
  * block per wake, which also blunts wake/sleep toggle abuse). Hourly price
- * is derived from the plan's monthly price (monthly / 720h, rounded up to
- * the nearest 100 VND, min 100) unless an admin override is stored.
+ * comes from the approved RAM ladder (server/pricing.ts hourlyLadderVnd,
+ * 4GB = 360 VND/h) unless an admin override is stored.
+ *
+ * Monthly cap (approved 2026-12-26): play + disk charges in a rolling
+ * 30-day window never exceed the cap for the plan's RAM (4GB = 95.000 VND,
+ * equal to the monthly plan price). Reaching the DEFAULT cap stops
+ * metering — the server keeps running/waking for free until the window
+ * slides — it does not force sleep. A cap the owner set explicitly is a
+ * budget guard instead: reaching it sleeps the server and blocks wake
+ * until raised. Explicit 0 = unlimited (owner opted out of the cap).
  * Charging is idempotent: every block has a UNIQUE ledger key
  * sleep:<service>:<awakeSince>:<blockIndex> and the debit + ledger row +
  * charged_blocks cursor commit in one transaction, so a restart recomputes
@@ -127,7 +136,7 @@ const defaultDeps: SleepDeps = {
 /* Pure helpers (unit-tested)                                          */
 /* ------------------------------------------------------------------ */
 
-/** Giá giờ thức mặc định theo RAM: 200 ₫/GB-giờ (4GB = 800 ₫/giờ).
+/** Giá giờ thức mặc định theo thang RAM đã duyệt (4GB = 360 ₫/giờ).
  *  RAM không đọc được -> coi như 4GB (tier session chuẩn). */
 export function deriveHourlyPriceVnd(ram: string | number): number {
   return payByPlayHourlyVnd(parseRamGb(ram) ?? 4, getPricingConfig());
@@ -527,20 +536,33 @@ function hourlyPrice(ctx: ServiceCtx): number {
   return productBilling(ctx).hourlyPriceVnd ?? deriveHourlyPriceVnd(ctx.ram);
 }
 
-/** Rolling-30-day spending cap. NULL setting = default cap at the monthly
- * plan price (pay-by-play can never cost more than the monthly plan);
- * 0 = unlimited; >0 = custom cap. Competitor parity (KingHost cap) plus
- * the fixed-price reassurance students asked for. */
-export function effectiveSpendingCapVnd(ctx: { spending_cap_vnd: number | null; monthly_price: number }): number {
+/** Rolling-30-day cap. NULL setting = approved default cap for the RAM
+ * (monthlyCapLadderVnd; falls back to the plan monthly price when RAM is
+ * unreadable): metering stops at the cap, play continues free.
+ * 0 = unlimited (owner opted out); >0 = owner-set budget guard that
+ * sleeps/blocks wake when reached. */
+export function effectiveSpendingCapVnd(ctx: {
+  spending_cap_vnd: number | null; monthly_price: number; ram?: string;
+}): number {
   if (ctx.spending_cap_vnd === null || ctx.spending_cap_vnd === undefined) {
+    const ramGb = parseRamGb(ctx.ram ?? null);
+    if (ramGb !== null) return monthlyCapVnd(ramGb, getPricingConfig());
     return Math.max(0, Math.trunc(ctx.monthly_price) || 0);
   }
   return Math.max(0, Math.trunc(ctx.spending_cap_vnd));
 }
 
+/** True when the cap in force is the approved default (stop metering,
+ * keep playing) rather than an owner-set budget guard (sleep/block). */
+export function isDefaultCap(ctx: { spending_cap_vnd: number | null }): boolean {
+  return ctx.spending_cap_vnd === null || ctx.spending_cap_vnd === undefined;
+}
+
+/** Play + disk charged in the rolling 30-day cap window. Disk counts
+ * toward the cap so "never more than the cap" holds for the total bill. */
 function usage30dCost(db: ReturnType<typeof database>, serviceId: string, now: number): number {
   return db.query<{ total: number }, [string, number]>(
-    "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM service_usage_ledger WHERE service_id = ? AND kind = 'play' AND created_at >= ?",
+    'SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM service_usage_ledger WHERE service_id = ? AND created_at >= ?',
   ).get(serviceId, now - 30 * 86_400_000)?.total ?? 0;
 }
 
@@ -643,18 +665,23 @@ function chargeUpTo(
   for (let i = ctx.charged_blocks; i < targetBlocks; i++) {
     const periodStart = awakeSince + i * unitMs;
     const periodEnd = Math.min(periodStart + unitMs, Math.max(sessionEnd, periodStart + 1));
-    const capBlocked = cap > 0 && capUsed + price > cap;
-    const affordable = balance >= price && !capBlocked;
-    const blockAmount = affordable ? price : 0;
+    // Chạm trần: block cuối chỉ thu phần còn lại tới trần (tổng đúng trần,
+    // không vượt), các block sau miễn phí. Ví không đủ phần còn lại thì
+    // miễn cả block (ví không bao giờ âm).
+    const capRemaining = cap > 0 ? Math.max(0, cap - capUsed) : price;
+    const dueAmount = Math.min(price, capRemaining);
+    const capBlocked = cap > 0 && dueAmount === 0;
+    const affordable = dueAmount > 0 && balance >= dueAmount;
+    const blockAmount = affordable ? dueAmount : 0;
     const inserted = db.query(`INSERT OR IGNORE INTO service_usage_ledger
       (id, service_id, account_id, period_start, period_end, awake_seconds, kind, amount_vnd, idempotency_key, wallet_tx_id, note, created_at)
       VALUES (?, ?, ?, ?, ?, ?, 'play', ?, ?, ?, ?, ?)`)
       .run(randomUUID(), ctx.service_id, ctx.account_id, periodStart, periodEnd,
         Math.max(0, Math.round((periodEnd - periodStart) / 1000)), blockAmount,
         `sleep:${ctx.service_id}:${awakeSince}:${unit}:${i}`, affordable ? walletTxId : null,
-        affordable ? note : capBlocked ? `${note} · miễn phí do chạm trần chi tiêu 30 ngày` : `${note} · miễn phí do ví không đủ số dư`, now);
+        affordable ? note : capBlocked ? `${note} · miễn phí do chạm trần 30 ngày (chơi tiếp không tính tiền)` : `${note} · miễn phí do ví không đủ số dư`, now);
     if (inserted.changes === 1) {
-      if (affordable) { charged++; amount += price; capUsed += price; balance -= price; }
+      if (affordable) { charged++; amount += blockAmount; capUsed += blockAmount; balance -= blockAmount; }
       else { forgiven++; if (capBlocked) capForgiven++; }
     }
     // Ledger row already existed (should not happen: cursor commits with the
@@ -758,6 +785,9 @@ function chargeDiskChunk(
   ).get(ctx.service_id, end - 30 * DAY_MS)?.sec ?? 0;
   const waived = diskFeeWaived(awake30d);
   const daily = waived ? 0 : diskDailyVnd(diskFeeMonthly(ctx));
+  // Phí đĩa tính vào trần 30 ngày như giờ chơi (tổng không vượt trần).
+  const cap = effectiveSpendingCapVnd(ctx);
+  let capUsed = cap > 0 ? usage30dCost(db, ctx.service_id, now) : 0;
   const run = db.transaction(() => {
     let balance = db.query<{ balance: number }, [number]>(
       'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
@@ -769,21 +799,25 @@ function chargeDiskChunk(
     for (let i = ctx.disk_charged_days; i < due; i++) {
       const periodStart = sleepSince + i * DAY_MS;
       const periodEnd = Math.min(periodStart + DAY_MS, Math.max(end, periodStart + 1));
-      const affordable = waived || balance >= daily;
+      const dueAmount = waived ? 0 : Math.min(daily, cap > 0 ? Math.max(0, cap - capUsed) : daily);
+      const capBlocked = !waived && cap > 0 && dueAmount === 0;
+      const affordable = waived || (dueAmount > 0 && balance >= dueAmount);
       const inserted = db.query(`INSERT OR IGNORE INTO service_usage_ledger
         (id, service_id, account_id, period_start, period_end, awake_seconds, kind, amount_vnd, idempotency_key, wallet_tx_id, note, created_at)
         VALUES (?, ?, ?, ?, ?, 0, 'disk', ?, ?, ?, ?, ?)`)
         .run(randomUUID(), ctx.service_id, ctx.account_id, periodStart, periodEnd,
-          affordable ? daily : 0, `disk:${ctx.service_id}:${sleepSince}:${i}`,
+          affordable ? dueAmount : 0, `disk:${ctx.service_id}:${sleepSince}:${i}`,
           affordable ? walletTxId : null,
           waived
             ? `Phí đĩa khi ngủ ${ctx.product_name} · miễn phí (thức ≥${getPricingConfig().diskWaiverAwakeHoursMonthly}h/30 ngày)`
             : affordable
               ? `Phí đĩa khi ngủ ${ctx.product_name} (${fmtVnd(daily)}/ngày)`
-              : `Phí đĩa khi ngủ ${ctx.product_name} · miễn phí do ví không đủ số dư`,
+              : capBlocked
+                ? `Phí đĩa khi ngủ ${ctx.product_name} · miễn phí do chạm trần 30 ngày`
+                : `Phí đĩa khi ngủ ${ctx.product_name} · miễn phí do ví không đủ số dư`,
           now);
       if (inserted.changes === 1) {
-        if (affordable) { if (!waived) chargedDays++; amountVnd += daily; balance -= daily; }
+        if (affordable) { if (!waived) chargedDays++; amountVnd += dueAmount; capUsed += dueAmount; balance -= dueAmount; }
         else forgivenDays++;
       }
     }
@@ -866,6 +900,10 @@ export interface SleepStatusView {
   spendingCapVnd: number;
   spendingCapSetting: number | null;
   capRemainingVnd: number | null;
+  /** Trần đang áp là trần mặc định đã duyệt (chạm trần = chơi tiếp miễn
+   *  phí) hay trần ngân sách khách tự đặt (chạm trần = ngủ/chặn thức). */
+  capIsDefault: boolean;
+  capReached: boolean;
   canWake: boolean;
   wakeBlockedReason: string | null;
   sleepReason: string | null;
@@ -934,9 +972,15 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
   else if (!ctx.enabled) wakeBlockedReason = 'Chưa bật chế độ tự ngủ / trả theo giờ chơi.';
   else if (ctx.status !== 'active') wakeBlockedReason = 'Dịch vụ đang tạm ngưng hoặc đã chấm dứt nên không thể đánh thức.';
   else if (billing === 'monthly' && ctx.expires_at <= now) wakeBlockedReason = 'Dịch vụ đã hết hạn, cần gia hạn (hoặc chuyển sang trả theo giờ chơi) trước khi đánh thức.';
-  else if (ctx.balance < minSessionCost) wakeBlockedReason = `Ví cần tối thiểu ${fmtVnd(minSessionCost)} (15 phút chơi) để đánh thức.`;
-  else if (effectiveSpendingCapVnd(ctx) > 0 && (usageRow?.cost30 ?? 0) + minSessionCost > effectiveSpendingCapVnd(ctx)) {
-    wakeBlockedReason = `Đã chạm trần chi tiêu giờ chơi 30 ngày (${fmtVnd(effectiveSpendingCapVnd(ctx))}). Nâng trần trong cài đặt tự ngủ để chơi tiếp.`;
+  else if (ctx.balance < minSessionCost
+    && !(isDefaultCap(ctx) && effectiveSpendingCapVnd(ctx) > 0
+      && (usageRow?.cost30 ?? 0) + (usageRow?.disk30 ?? 0) >= effectiveSpendingCapVnd(ctx))) {
+    // Đã chạm trần mặc định thì giờ chơi miễn phí: ví rỗng vẫn thức được.
+    wakeBlockedReason = `Ví cần tối thiểu ${fmtVnd(minSessionCost)} (15 phút chơi) để đánh thức.`;
+  }
+  else if (!isDefaultCap(ctx) && effectiveSpendingCapVnd(ctx) > 0
+    && (usageRow?.cost30 ?? 0) + (usageRow?.disk30 ?? 0) + minSessionCost > effectiveSpendingCapVnd(ctx)) {
+    wakeBlockedReason = `Đã chạm trần ngân sách 30 ngày bạn tự đặt (${fmtVnd(effectiveSpendingCapVnd(ctx))}). Nâng trần trong cài đặt tự ngủ để chơi tiếp.`;
   }
   else if (ctx.state !== 'sleeping') wakeBlockedReason = 'Server đang thức.';
   return {
@@ -961,7 +1005,10 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
     spendingCapVnd: effectiveSpendingCapVnd(ctx),
     spendingCapSetting: ctx.spending_cap_vnd,
     capRemainingVnd: effectiveSpendingCapVnd(ctx) > 0
-      ? Math.max(0, effectiveSpendingCapVnd(ctx) - (usageRow?.cost30 ?? 0)) : null,
+      ? Math.max(0, effectiveSpendingCapVnd(ctx) - (usageRow?.cost30 ?? 0) - (usageRow?.disk30 ?? 0)) : null,
+    capIsDefault: isDefaultCap(ctx),
+    capReached: effectiveSpendingCapVnd(ctx) > 0
+      && (usageRow?.cost30 ?? 0) + (usageRow?.disk30 ?? 0) >= effectiveSpendingCapVnd(ctx),
     canWake: wakeBlockedReason === null,
     wakeBlockedReason,
     sleepReason: ctx.sleep_reason,
@@ -1306,7 +1353,7 @@ async function performSleep(
     expired: 'dịch vụ hết hạn',
     suspended: 'dịch vụ bị tạm ngưng',
     external_stop: 'server được tắt từ panel',
-    spending_cap: 'chạm trần chi tiêu giờ chơi',
+    spending_cap: 'chạm trần ngân sách tự đặt',
   };
   recordSleepEvent(db, ctx, `Server đã ngủ (${labels[reason] ?? reason}); dữ liệu được giữ nguyên`, now);
   return true;
@@ -1451,22 +1498,29 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
   const price = unitPriceVnd(hourlyPrice(ctx), unit);
   const capRemaining = effectiveSpendingCapVnd(ctx) > 0
     ? effectiveSpendingCapVnd(ctx) - usage30dCost(db, ctx.service_id, now) : null;
-  const cannotAffordNext = ctx.balance < price || (capRemaining !== null && capRemaining < price);
-  if (cannotAffordNext || (metered.lowBalance && (metered.result?.capForgivenBlocks ?? 0) > 0)) {
+  // Trần mặc định: chạm trần chỉ ngừng tính tiền, server chơi tiếp — chỉ
+  // ví rỗng TRƯỚC khi chạm trần mới làm server ngủ. Trần khách tự đặt là
+  // ngân sách cứng: chạm trần thì ngủ như cũ.
+  const defaultCapReached = isDefaultCap(ctx) && capRemaining !== null && capRemaining <= 0;
+  const cannotAffordNext = !defaultCapReached
+    && (ctx.balance < Math.min(price, capRemaining ?? price)
+      || (!isDefaultCap(ctx) && capRemaining !== null && capRemaining < price));
+  if (cannotAffordNext || (!isDefaultCap(ctx) && metered.lowBalance && (metered.result?.capForgivenBlocks ?? 0) > 0)) {
     // H3: sleep as soon as the next unit is unaffordable (short grace for
     // the wake/start transition), instead of running a full forgiven
     // block first. Finalize still charges the partial session minimum.
     const sessionAgeMs = ctx.awake_since_at ? now - ctx.awake_since_at : 0;
     if (sessionAgeMs >= 60_000) {
-      const capHit = (metered.result?.capForgivenBlocks ?? 0) > 0 || (ctx.balance >= price && capRemaining !== null && capRemaining < price);
+      const capHit = !isDefaultCap(ctx)
+        && ((metered.result?.capForgivenBlocks ?? 0) > 0 || (ctx.balance >= price && capRemaining !== null && capRemaining < price));
       if (await performSleep(db, ctx, now, capHit ? 'spending_cap' : 'low_balance', deps)) {
         summary.slept++;
         if (capHit) {
           const mail = bilingualEmail(
             `Server ${ctx.product_name} đã ngủ do chạm trần chi tiêu`,
             `Server ${ctx.product_name} slept after hitting the spending cap`,
-            `Giờ chơi 30 ngày qua đã chạm trần ${fmtVnd(effectiveSpendingCapVnd(ctx))} nên server đã ngủ (dữ liệu giữ nguyên). Nâng trần trong panel nếu muốn chơi tiếp.`,
-            `Play time over the last 30 days hit the ${fmtVnd(effectiveSpendingCapVnd(ctx))} cap, so the server went to sleep (data preserved). Raise the cap in the panel to keep playing.`);
+            `Chi tiêu 30 ngày qua đã chạm trần ngân sách ${fmtVnd(effectiveSpendingCapVnd(ctx))} bạn tự đặt nên server đã ngủ (dữ liệu giữ nguyên). Nâng trần trong panel nếu muốn chơi tiếp.`,
+            `Spending over the last 30 days hit the ${fmtVnd(effectiveSpendingCapVnd(ctx))} budget cap you set, so the server went to sleep (data preserved). Raise the cap in the panel to keep playing.`);
           deps.notify(ctx.account_id, mail.subject, mail.body, `/panel/${ctx.service_id}/`);
         } else {
           const mail = bilingualEmail(

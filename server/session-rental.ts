@@ -66,10 +66,10 @@ export const SESSION_COLLECT_WINDOW_MS = 2 * 60 * 60 * 1000;
 export const SESSION_MAX_COLLECTING_PER_HOST = 5;
 export const SESSION_QR_MIN_TOPUP_VND = 10_000;
 /* Khách mời không có ví nên QR đúng số tiền cố định phía server; tối thiểu
-   2.000 ₫ để tránh phần chia vài trăm đồng (nghiên cứu đối thủ mục 6),
-   phần trả hơn phần chia được tính thành thêm giờ chơi. Với sàn buổi
-   20.000 ₫ và chia tối đa 10 người, phần chia buổi mới luôn >= 2.000 ₫
-   nên mức tối thiểu này chỉ còn áp cho buổi tạo trước khi nâng sàn. */
+   2.000 ₫ để tránh phần chia vài trăm đồng, phần trả hơn phần chia được
+   tính thành thêm giờ chơi. Buổi ≤4GB 8.000 ₫ chia 4 = 2.000 ₫/người
+   đúng mức tối thiểu; chia nhiều người hơn thì khách mời trả tối thiểu
+   2.000 ₫ và phần dư thành giờ chơi thêm. */
 export const SESSION_GUEST_MIN_VND = 2_000;
 export const SESSION_GUEST_QR_TTL_MS = 30 * 60 * 1000;
 export const SESSION_GUEST_MAX_PAYMENTS_PER_SESSION = 20;
@@ -85,9 +85,9 @@ export const SESSION_RETENTION_MS = 7 * 86_400_000;
 /* H6: session clock pauses until provisioning succeeds; if the service is
    not provisioned within this window every share is auto-refunded. */
 export const SESSION_PROVISION_WINDOW_MS = 30 * 60 * 1000;
-export const SESSION_MIN_PRICE_VND = 20_000;
-/* Sàn buổi 20.000 ₫ (tier ≤4GB, 3h): chia mặc định 4 người = 5.000 ₫/người,
-   không nhỏ tới mức vô lý so với phí QR. Giá theo RAM ở server/pricing.ts,
+export const SESSION_MIN_PRICE_VND = 8_000;
+/* Sàn buổi 8.000 ₫ (tier ≤4GB, 3h, giá đã duyệt 2026-12-26): chia mặc
+   định 4 người = 2.000 ₫/người. Giá theo RAM ở server/pricing.ts,
    admin sửa trong Admin > Mã giảm giá & giá; override từng gói qua
    provision_config.session3hPriceVnd / sessionExtendHourlyVnd. */
 

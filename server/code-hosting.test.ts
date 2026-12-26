@@ -73,7 +73,7 @@ describe('code eggs', () => {
     for (const egg of eggs) {
       expect(validateMicaEgg(egg)).toEqual([]);
       expect(validateCodeEgg(egg)).toEqual([]);
-      expect(egg.mica.resourcePresets.map((p) => p.name)).toEqual(['Mini', 'Standard', 'Pro']);
+      expect(egg.mica.resourcePresets.map((p) => p.name)).toEqual(['Free', 'Mini', 'Standard', 'Plus', 'Pro']);
     }
   });
 
@@ -106,7 +106,7 @@ describe('code eggs', () => {
     const egg = structuredClone(codeEggById('discord-bot-node')!);
     egg.variables[0].rules = 'required|string';
     egg.mica.files.backupPaths = ['.env'];
-    egg.mica.resourcePresets[0].ramMb = 8192;
+    egg.mica.resourcePresets.find((p) => p.name === 'Mini')!.ramMb = 8192;
     const errors = validateCodeEgg(egg).join(' ');
     expect(errors).toContain('secret rule');
     expect(errors).toContain('.env');
@@ -182,8 +182,8 @@ describe('hard limits per tier', () => {
       const create = bodies.find((b) => b.Image === 'node:22-slim')!;
       expect(create.User).toBe('10001:10001');
       expect(create.ExposedPorts).toBeUndefined();
-      expect(create.HostConfig.Memory).toBe(256 * 1024 * 1024);
-      expect(create.HostConfig.MemorySwap).toBe(256 * 1024 * 1024);
+      expect(create.HostConfig.Memory).toBe(512 * 1024 * 1024);
+      expect(create.HostConfig.MemorySwap).toBe(512 * 1024 * 1024);
       expect(create.HostConfig.NanoCpus).toBe(250_000_000);
       expect(create.HostConfig.PidsLimit).toBe(64);
       expect(create.HostConfig.CapDrop).toEqual(['ALL']);
@@ -232,17 +232,24 @@ describe('egress, mining, crash-loop policy', () => {
 });
 
 describe('billing hooks', () => {
-  test('monthly + pay-by-run pricing explicit per tier (19/39/69k, 50/100/200 per hour)', () => {
+  test('monthly + pay-by-run pricing explicit per tier (9/19/39/69k)', () => {
     const billing = codeBillingOptions(codeTier('standard'));
-    expect(billing.monthlyPriceVnd).toBe(39_000);
-    expect(billing.hourlyPriceVnd).toBe(100);
-    expect(billing.sleepBlockPriceVnd).toBe(25);
+    expect(billing.monthlyPriceVnd).toBe(19_000);
+    expect(billing.hourlyPriceVnd).toBe(50);
+    expect(billing.sleepBlockPriceVnd).toBe(13); // ceil(50/4), disclosed
     expect(codeBillingOptions(codeTier('mini'))).toMatchObject({
-      monthlyPriceVnd: 19_000, hourlyPriceVnd: 50,
+      monthlyPriceVnd: 9_000, hourlyPriceVnd: 25,
+    });
+    expect(codeBillingOptions(codeTier('plus'))).toMatchObject({
+      monthlyPriceVnd: 39_000, hourlyPriceVnd: 100,
     });
     expect(codeBillingOptions(codeTier('pro'))).toMatchObject({
-      monthlyPriceVnd: 69_000, hourlyPriceVnd: 200,
+      monthlyPriceVnd: 69_000, hourlyPriceVnd: 175,
     });
+    // Thang RAM đã duyệt 512MB/1/2/4GB + free 256MB ngoài danh sách trả tiền.
+    expect(CODE_TIERS.map((t) => t.ramMb)).toEqual([512, 1024, 2048, 4096]);
+    expect(codeTier('free').monthlyPriceVnd).toBe(0);
+    expect(codeTier('free').ramMb).toBe(256);
   });
 
   test('bot idle = no recent event and negligible net delta', () => {
@@ -256,12 +263,13 @@ describe('billing hooks', () => {
 describe('catalog drafts + env secrets authz', () => {
   test('draft products seeded disabled, one per egg x tier, with egg/tier config', () => {
     const drafts = codeDraftProducts();
-    expect(drafts).toHaveLength(CODE_EGG_IDS.length * CODE_TIERS.length);
+    expect(drafts).toHaveLength(CODE_EGG_IDS.length * (CODE_TIERS.length + 1)); // + free tier
     const rows = database().query<{ panel_type: string; enabled: number; is_template: number; monthly_price: number; provision_config: string }, []>(
       "SELECT panel_type, enabled, is_template, monthly_price, provision_config FROM catalog_products WHERE panel_type = 'code'",
     ).all();
     expect(rows).toHaveLength(drafts.length);
-    expect(rows.every((r) => r.enabled === 0 && r.is_template === 1 && r.monthly_price > 0)).toBe(true);
+    expect(rows.every((r) => r.enabled === 0 && r.is_template === 1 && r.monthly_price >= 0)).toBe(true);
+    expect(rows.filter((r) => r.monthly_price === 0)).toHaveLength(CODE_EGG_IDS.length); // free drafts
     const bot = rows.map((r) => JSON.parse(r.provision_config)).find((c) => c.codeEggId === 'discord-bot-node' && c.codeTier === 'mini');
     expect(bot.port).toBeUndefined(); // outbound-only: no port in config
     const app = rows.map((r) => JSON.parse(r.provision_config)).find((c) => c.codeEggId === 'node-worker');

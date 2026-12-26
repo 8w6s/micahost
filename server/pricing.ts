@@ -1,18 +1,25 @@
 import { database, isFullAdmin } from './accounts';
 
 /**
- * Định giá mặc định theo nghiên cứu thị trường VN + margin node OVH
- * (micahost-review/pricing-2026-12-26.md, chốt 2026-12-26).
+ * Định giá ĐÃ DUYỆT 2026-12-26 (chủ shop chốt "ok" theo khung đề xuất;
+ * điểm giá cụ thể + lý do ở docs/pricing.md).
  *
- * Kinh tế cốt lõi: node Rise-Game-1 32GB ~2.067tr ₫/tháng, RAM bán được
- * 28GB -> chi phí 73,8k/GB-tháng khi đầy 100%, trong khi thị trường VN bán
- * gói tháng 7,5–28k/GB. Gói tháng 24/7 vì thế là dòng phụ giá premium +
- * giới hạn quota; session (buổi + chia tiền) là dòng gánh node; pay-by-play
- * giữ chân/lấp giờ thấp điểm; code là filler lấp RAM lúc game ngủ.
+ * Mô hình chính: trả theo giờ chơi thật (server thức mới tính tiền, tự ngủ
+ * khi trống) với TRẦN 30 ngày lăn — chạm trần thì ngừng tính tiền, chơi
+ * tiếp miễn phí tới khi cửa sổ 30 ngày trượt qua (server/shop/sleep.ts).
+ * Trần = giá gói tháng cùng RAM, nên gói tháng 24/7 không bao giờ rẻ hơn
+ * trần giờ chơi; tháng là lựa chọn "bật luôn, khỏi nghĩ", vẫn giới hạn
+ * quota RAM node. Buổi chơi là gói nhóm trọn gói (chia tiền VietQR, giữ
+ * slot giờ cao điểm), giá neo theo giờ chơi cùng RAM. Code/bot là filler
+ * lấp RAM lúc game ngủ; free tier code lấy từ pool ~5% RAM node
+ * (server/publish.ts).
  *
  * Mọi số ở đây là MẶC ĐỊNH admin sửa được (shop_settings key
- * `pricing_config_v1`, form ở Admin > Mã giảm giá & giá). Tiền: số nguyên
- * VND. Override theo từng sản phẩm (provision_config) luôn thắng mặc định.
+ * `pricing_config_v1`, form ở Admin > Mã giảm giá & giá). DB đã lưu cấu
+ * hình cũ thì cấu hình đã lưu vẫn thắng — seed/mặc định mới không ghi đè
+ * giá admin đã đặt; operator áp giá duyệt bằng preset trong form admin
+ * (xem ghi chú migration ở docs/pricing.md). Tiền: số nguyên VND.
+ * Override theo từng sản phẩm (provision_config) luôn thắng mặc định.
  */
 
 export interface PricingConfig {
@@ -24,14 +31,19 @@ export interface PricingConfig {
   sessionExtendHourlyVnd: { le4Gb: number; gb6To8: number; gb12: number; gb16: number };
   /** Chiết khấu gói buổi (bps): 5/10/20 buổi. */
   bundleDiscountBps: { sessions5: number; sessions10: number; sessions20: number };
-  /** Pay-by-play: ₫/GB-giờ thức (4GB = 800 ₫/giờ). */
-  payByPlayPerGbHourVnd: number;
+  /** Pay-by-play: giá giờ thức theo RAM GB (4GB = 360 ₫/giờ). RAM giữa
+   *  các bậc nội suy tuyến tính; dưới bậc nhỏ nhất tính theo ₫/GB của bậc
+   *  đó; trên bậc lớn nhất cộng thêm theo GB (xem payByPlayHourlyVnd). */
+  hourlyLadderVnd: Record<string, number>;
+  /** Trần chi tiêu giờ chơi + phí đĩa trong 30 ngày lăn theo RAM GB.
+   *  Chạm trần: ngừng tính tiền, chơi tiếp. Bằng thang giá tháng. */
+  monthlyCapLadderVnd: Record<string, number>;
   /** Phí giữ đĩa/world khi ngủ: nền + theo GB (4GB = 5.000 ₫/tháng). */
   diskFeeBaseMonthlyVnd: number;
   diskFeePerGbMonthlyVnd: number;
   /** Miễn phí đĩa nếu tháng (30 ngày lăn) thức >= số giờ này. */
   diskWaiverAwakeHoursMonthly: number;
-  /** Thang giá tháng premium gợi ý theo RAM GB (draft, admin duyệt). */
+  /** Thang giá tháng 24/7 theo RAM GB — mặc định bằng trần 30 ngày. */
   monthlyLadderVnd: Record<string, number>;
   /** Phụ phí disk CS2 (100GB+/server) cộng vào giá tháng. */
   cs2DiskSurchargeMonthlyVnd: number;
@@ -52,7 +64,7 @@ export interface PricingConfig {
     firstSessionVnd: number;
     /** Mã tháng đầu gói game -% (coupon THANGDAU25, một lần/tài khoản). */
     firstMonthDiscountPercent: number;
-    /** Code Mini tháng đầu (coupon CODEMINI9K -> còn giá này) / trial. */
+    /** Code Mini tháng đầu (coupon CODEMINI50 -> còn giá này) / trial. */
     codeMiniFirstMonthVnd: number;
     codeMiniTrialDays: number;
     /** Hoàn tiền đơn đầu trong số giờ này về ví. */
@@ -61,17 +73,29 @@ export interface PricingConfig {
 }
 
 export const DEFAULT_PRICING_CONFIG: PricingConfig = {
-  session3hVnd: { le4Gb: 20_000, gb6To8: 25_000, gb12: 35_000, gb16: 45_000 },
+  // Buổi 3h neo theo giờ chơi: ≤4GB 8k (~7,4× 3h×360₫ — trọn gói nhóm,
+  // chia 4 = 2k/người), 6–8GB 14k, 12GB 20k, 16GB 26k.
+  session3hVnd: { le4Gb: 8_000, gb6To8: 14_000, gb12: 20_000, gb16: 26_000 },
   session5hFactor: 1.5,
-  sessionExtendHourlyVnd: { le4Gb: 5_000, gb6To8: 7_000, gb12: 10_000, gb16: 13_000 },
+  sessionExtendHourlyVnd: { le4Gb: 2_000, gb6To8: 3_500, gb12: 5_000, gb16: 6_500 },
   bundleDiscountBps: { sessions5: 500, sessions10: 1_000, sessions20: 1_500 },
-  payByPlayPerGbHourVnd: 200,
+  // 40₫ phí cố định/giờ + 80₫/GB tới 12GB; 16GB giảm theo lượng còn
+  // 1.240₫. Mọi bậc chia hết cho 4 nên block 15 phút là số nguyên đẹp.
+  hourlyLadderVnd: {
+    '2': 200, '3': 280, '4': 360, '6': 520,
+    '8': 680, '10': 840, '12': 1_000, '16': 1_240,
+  },
+  // Trần hòa vốn ~248–275 giờ thức/30 ngày tùy bậc (docs/pricing.md).
+  monthlyCapLadderVnd: {
+    '2': 55_000, '3': 75_000, '4': 95_000, '6': 135_000,
+    '8': 169_000, '10': 209_000, '12': 249_000, '16': 319_000,
+  },
   diskFeeBaseMonthlyVnd: 1_000,
   diskFeePerGbMonthlyVnd: 1_000,
   diskWaiverAwakeHoursMonthly: 30,
   monthlyLadderVnd: {
-    '2': 79_000, '3': 115_000, '4': 149_000, '6': 219_000,
-    '8': 289_000, '10': 359_000, '12': 429_000, '16': 569_000,
+    '2': 55_000, '3': 75_000, '4': 95_000, '6': 135_000,
+    '8': 169_000, '10': 209_000, '12': 249_000, '16': 319_000,
   },
   cs2DiskSurchargeMonthlyVnd: 50_000,
   monthlyMaxRamGb: 16,
@@ -79,12 +103,12 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
   topupBonusMinVnd: 100_000,
   topupBonusBps: 200,
   cardTopupCreditBps: 8_200,
-  splitBillTopupPushVnd: 50_000,
+  splitBillTopupPushVnd: 20_000,
   promo: {
     firstSessionEnabled: true,
-    firstSessionVnd: 9_000,
+    firstSessionVnd: 4_000,
     firstMonthDiscountPercent: 25,
-    codeMiniFirstMonthVnd: 9_000,
+    codeMiniFirstMonthVnd: 4_500,
     codeMiniTrialDays: 7,
     refundWindowHours: 72,
   },
@@ -94,7 +118,14 @@ export const PRICING_CONFIG_KEY = 'pricing_config_v1';
 
 /** Mã coupon promo seed sẵn (admin bật/tắt trong trang mã giảm giá). */
 export const PROMO_COUPON_FIRST_MONTH = 'THANGDAU25';
-export const PROMO_COUPON_CODE_MINI = 'CODEMINI9K';
+/** Mini nay niêm yết 9.000 ₫/tháng nên mã cũ CODEMINI9K (giảm cố định
+ *  10.000 ₫) đã hết ý nghĩa: mã mới giảm 50% tháng đầu còn 4.500 ₫.
+ *  Seed tắt mã cũ trên DB hiện hữu (server/shop.ts seedPromoCoupons). */
+export const PROMO_COUPON_CODE_MINI = 'CODEMINI50';
+export const PROMO_COUPON_CODE_MINI_RETIRED = 'CODEMINI9K';
+/** Giá niêm yết Code Mini (512MB) — khớp CODE_TIERS[0] ở code-hosting.ts;
+ *  để ở đây tránh vòng import pricing <-> code-hosting. */
+export const CODE_MINI_LIST_VND = 9_000;
 export const PROMO_COUPON_CODES = [PROMO_COUPON_FIRST_MONTH, PROMO_COUPON_CODE_MINI] as const;
 
 const posInt = (value: unknown, fallback: number, max = 100_000_000) => {
@@ -118,24 +149,28 @@ export function mergePricingConfig(raw: unknown): PricingConfig {
     const gb16 = Math.max(gb12, posInt(v?.gb16, fb.gb16));
     return { le4Gb, gb6To8, gb12, gb16 };
   };
-  const ladder: Record<string, number> = { ...d.monthlyLadderVnd };
-  if (src.monthlyLadderVnd && typeof src.monthlyLadderVnd === 'object') {
-    for (const [gb, price] of Object.entries(src.monthlyLadderVnd)) {
-      // L11: bậc mới với giá hỏng bị bỏ qua, không tạo entry undefined/NaN.
-      if (/^\d{1,3}$/.test(gb) && Number(gb) >= 1 && Number(gb) <= 128) {
-        const valid = posInt(price, 0);
-        if (valid > 0) ladder[gb] = valid;
+  const mergeLadder = (raw: unknown, defaults: Record<string, number>) => {
+    const ladder: Record<string, number> = { ...defaults };
+    if (raw && typeof raw === 'object') {
+      for (const [gb, price] of Object.entries(raw as Record<string, unknown>)) {
+        // L11: bậc mới với giá hỏng bị bỏ qua, không tạo entry undefined/NaN.
+        if (/^\d{1,3}$/.test(gb) && Number(gb) >= 1 && Number(gb) <= 128) {
+          const valid = posInt(price, 0);
+          if (valid > 0) ladder[gb] = valid;
+        }
       }
     }
-  }
-  // L11: thang giá tháng không giảm khi RAM tăng (16GB không rẻ hơn 4GB).
-  {
+    // L11: thang giá không giảm khi RAM tăng (16GB không rẻ hơn 4GB).
     let floor = 0;
     for (const gb of Object.keys(ladder).map(Number).sort((a, b) => a - b)) {
       floor = Math.max(floor, ladder[String(gb)]);
       ladder[String(gb)] = floor;
     }
-  }
+    return ladder;
+  };
+  const ladder = mergeLadder(src.monthlyLadderVnd, d.monthlyLadderVnd);
+  const hourlyLadder = mergeLadder(src.hourlyLadderVnd, d.hourlyLadderVnd);
+  const capLadder = mergeLadder(src.monthlyCapLadderVnd, d.monthlyCapLadderVnd);
   const factor = Number(src.session5hFactor);
   return {
     session3hVnd: tier(src.session3hVnd, d.session3hVnd),
@@ -146,7 +181,8 @@ export function mergePricingConfig(raw: unknown): PricingConfig {
       sessions10: nonNegInt(src.bundleDiscountBps?.sessions10, d.bundleDiscountBps.sessions10, 9_000),
       sessions20: nonNegInt(src.bundleDiscountBps?.sessions20, d.bundleDiscountBps.sessions20, 9_000),
     },
-    payByPlayPerGbHourVnd: posInt(src.payByPlayPerGbHourVnd, d.payByPlayPerGbHourVnd, 100_000),
+    hourlyLadderVnd: hourlyLadder,
+    monthlyCapLadderVnd: capLadder,
     diskFeeBaseMonthlyVnd: nonNegInt(src.diskFeeBaseMonthlyVnd, d.diskFeeBaseMonthlyVnd),
     diskFeePerGbMonthlyVnd: nonNegInt(src.diskFeePerGbMonthlyVnd, d.diskFeePerGbMonthlyVnd),
     diskWaiverAwakeHoursMonthly: nonNegInt(
@@ -193,7 +229,7 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
   if (input && typeof input === 'object') {
     const src = input as Record<string, unknown>;
     const numericKeys = [
-      'session5hFactor', 'payByPlayPerGbHourVnd', 'diskFeeBaseMonthlyVnd',
+      'session5hFactor', 'diskFeeBaseMonthlyVnd',
       'diskFeePerGbMonthlyVnd', 'diskWaiverAwakeHoursMonthly',
       'cs2DiskSurchargeMonthlyVnd', 'monthlyMaxRamGb', 'monthlyQuotaPercentOfNode',
       'topupBonusMinVnd', 'topupBonusBps', 'cardTopupCreditBps', 'splitBillTopupPushVnd',
@@ -207,7 +243,7 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
       throw new Error('Bonus nạp ví tối đa 10%.');
     }
     // Nested numeric groups get the same reject-don't-reset treatment.
-    for (const group of ['session3hVnd', 'bundleDiscountBps', 'promo', 'extendTiersVnd']) {
+    for (const group of ['session3hVnd', 'bundleDiscountBps', 'promo', 'extendTiersVnd', 'hourlyLadderVnd', 'monthlyCapLadderVnd', 'monthlyLadderVnd']) {
       const value = src[group];
       if (value && typeof value === 'object') {
         for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
@@ -239,12 +275,14 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
         `Tháng đầu gói game giảm ${cfg.promo.firstMonthDiscountPercent}% (một lần/tài khoản, trong quota slot tháng; gia hạn giá đầy đủ)`,
         PROMO_COUPON_FIRST_MONTH,
       );
+      const miniPercent = Math.min(90, Math.max(1,
+        Math.round((1 - cfg.promo.codeMiniFirstMonthVnd / CODE_MINI_LIST_VND) * 100)));
       db.query(
-        `UPDATE coupons SET discount_type = 'fixed', discount_value = ?, description = ?
+        `UPDATE coupons SET discount_type = 'percent', discount_value = ?, description = ?
          WHERE code = ?`,
       ).run(
-        Math.max(1, 19_000 - cfg.promo.codeMiniFirstMonthVnd),
-        `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
+        miniPercent,
+        `Code Mini tháng đầu giảm ${miniPercent}% còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
         PROMO_COUPON_CODE_MINI,
       );
     }
@@ -305,8 +343,8 @@ export function session3hPriceVnd(
 }
 
 /**
- * Giá buổi theo RAM + số giờ: block 3h là chuẩn, 5h = 1,5× (25k -> 38k,
- * 35k -> 53k, 45k -> 68k sau làm tròn lên nghìn). Giờ khác tỉ lệ theo
+ * Giá buổi theo RAM + số giờ: block 3h là chuẩn, 5h = 1,5× (8k -> 12k,
+ * 14k -> 21k, 26k -> 39k). Giờ khác tỉ lệ theo
  * block 3h, tối thiểu một block (không bán buổi 1h rẻ hơn sàn).
  */
 export function sessionPriceForRamVnd(
@@ -324,7 +362,7 @@ export function sessionPriceForRamVnd(
   return Math.ceil((base * factor) / 1000) * 1000;
 }
 
-/** Gia hạn trong buổi: giá/giờ theo RAM (5–13k), không chạm sàn buổi. */
+/** Gia hạn trong buổi: giá/giờ theo RAM (2–6,5k), không chạm sàn buổi. */
 export function sessionExtendPriceVnd(
   ram: string | number,
   extraHours: number,
@@ -342,14 +380,56 @@ export function sessionExtendPriceVnd(
   return tierPrice(cfg.sessionExtendHourlyVnd, ramGb) * extraHours;
 }
 
-/** Pay-by-play: 200 ₫/GB-giờ (256MB=50, 512MB=100, 1GB=200, 4GB=800). */
+function ladderPoints(ladder: Record<string, number>): Array<readonly [number, number]> {
+  return Object.entries(ladder)
+    .map(([gb, price]) => [Number(gb), price] as const)
+    .sort((a, b) => a[0] - b[0]);
+}
+
+/** Nội suy thang giá theo RAM: giữa bậc tuyến tính; dưới bậc nhỏ nhất
+ *  theo đơn giá/GB của bậc đó; trên bậc lớn nhất cộng đơn giá/GB của
+ *  đoạn cuối. Làm tròn tới đồng nguyên gần nhất. */
+export function ladderPriceVnd(ladder: Record<string, number>, ramGb: number): number {
+  const points = ladderPoints(ladder);
+  const [firstGb, firstPrice] = points[0];
+  const [lastGb, lastPrice] = points[points.length - 1];
+  if (ramGb <= firstGb) return Math.max(1, Math.round((firstPrice / firstGb) * ramGb));
+  if (ramGb >= lastGb) {
+    const [prevGb, prevPrice] = points[points.length - 2] ?? [0, 0];
+    const perGb = lastGb > prevGb ? (lastPrice - prevPrice) / (lastGb - prevGb) : lastPrice / lastGb;
+    return Math.round(lastPrice + perGb * (ramGb - lastGb));
+  }
+  const hi = points.findIndex(([gb]) => gb >= ramGb);
+  const [gbLo, priceLo] = points[hi - 1];
+  const [gbHi, priceHi] = points[hi];
+  return Math.round(priceLo + ((priceHi - priceLo) * (ramGb - gbLo)) / (gbHi - gbLo));
+}
+
+/**
+ * Pay-by-play: giá giờ thức theo thang RAM (2GB=200, 4GB=360, 8GB=680,
+ * 16GB=1.240 ₫/giờ; 512MB=50, 1GB=100 theo đơn giá bậc 2GB).
+ */
 export function payByPlayHourlyVnd(
   ram: string | number,
   cfg: PricingConfig = getPricingConfig(),
 ): number {
   const ramGb = parseRamGb(ram);
   if (ramGb === null) throw new Error('invalid ram');
-  return Math.max(1, Math.round(cfg.payByPlayPerGbHourVnd * ramGb));
+  return ladderPriceVnd(cfg.hourlyLadderVnd, ramGb);
+}
+
+/**
+ * Trần chi tiêu 30 ngày lăn (giờ chơi + phí đĩa) theo RAM: 4GB=95k,
+ * 8GB=169k, 16GB=319k. Đây là trần mặc định của pay-by-play khi khách
+ * không tự đặt trần ngân sách riêng (server/shop/sleep.ts).
+ */
+export function monthlyCapVnd(
+  ram: string | number,
+  cfg: PricingConfig = getPricingConfig(),
+): number {
+  const ramGb = parseRamGb(ram);
+  if (ramGb === null) throw new Error('invalid ram');
+  return ladderPriceVnd(cfg.monthlyCapLadderVnd, ramGb);
 }
 
 /**
@@ -367,9 +447,10 @@ export function diskFeeMonthlyForRamVnd(
 }
 
 /**
- * Giá tháng premium gợi ý theo thang RAM; RAM giữa các bậc nội suy tuyến
- * tính làm tròn lên nghìn. Trên monthlyMaxRamGb (16GB) trả null: preset
- * 32GB không xuất bản gói tháng trên node 32GB. CS2 cộng phụ phí disk.
+ * Giá tháng 24/7 gợi ý theo thang RAM (= trần 30 ngày cùng RAM); RAM
+ * giữa các bậc nội suy tuyến tính làm tròn lên nghìn. Trên
+ * monthlyMaxRamGb (16GB) trả null: preset 32GB không xuất bản gói tháng
+ * trên node 32GB. CS2 cộng phụ phí disk.
  */
 export function suggestedMonthlyPriceVnd(
   ram: string | number,
@@ -378,20 +459,7 @@ export function suggestedMonthlyPriceVnd(
 ): number | null {
   const ramGb = parseRamGb(ram);
   if (ramGb === null || ramGb > cfg.monthlyMaxRamGb) return null;
-  const points = Object.entries(cfg.monthlyLadderVnd)
-    .map(([gb, price]) => [Number(gb), price] as const)
-    .sort((a, b) => a[0] - b[0]);
-  let price: number;
-  if (ramGb <= points[0][0]) {
-    price = points[0][1];
-  } else if (ramGb >= points[points.length - 1][0]) {
-    price = points[points.length - 1][1];
-  } else {
-    const hi = points.findIndex(([gb]) => gb >= ramGb);
-    const [gbLo, priceLo] = points[hi - 1];
-    const [gbHi, priceHi] = points[hi];
-    price = Math.ceil((priceLo + ((priceHi - priceLo) * (ramGb - gbLo)) / (gbHi - gbLo)) / 1000) * 1000;
-  }
+  let price = Math.ceil(ladderPriceVnd(cfg.monthlyLadderVnd, ramGb) / 1000) * 1000;
   if (eggId === 'cs2') price += cfg.cs2DiskSurchargeMonthlyVnd;
   return price;
 }

@@ -231,13 +231,13 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   checks.push(s.pricingConfigSaved
     ? check('pricing', 'money', 'ok',
       'Cấu hình giá', 'Pricing config',
-      'Đã lưu cấu hình giá riêng (thang giá tháng, giá buổi, pay-by-play, promo).',
-      'A saved pricing config exists (monthly ladder, session, pay-by-play, promo).',
+      'Đã lưu cấu hình giá riêng (giờ chơi + trần 30 ngày, buổi, code, promo).',
+      'A saved pricing config exists (play-hour + 30-day cap, session, code, promo).',
       '/admin/coupons/')
     : check('pricing', 'money', 'warn',
       'Cấu hình giá', 'Pricing config',
-      'Đang dùng giá mặc định trong code, chưa từng lưu cấu hình giá riêng. Rà lại thang giá/promo ở Admin → Mã giảm giá & giá rồi lưu một lần để chốt quyết định giá.',
-      'Still on in-code default prices; no pricing config was ever saved. Review the ladder/promo in Admin → Coupons & pricing and save once to lock in the pricing decision.',
+      'Đang dùng giá mặc định đã duyệt 2026-12-26 trong code, chưa từng lưu cấu hình giá riêng. Rà lại ở Admin → Mã giảm giá & giá rồi lưu một lần để xác nhận áp giá đã duyệt trước khi xuất bản.',
+      'Still on the approved 2026-12-26 in-code defaults; no pricing config was ever saved. Review in Admin → Coupons & pricing and save once to confirm the approved prices before publishing.',
       '/admin/coupons/'));
 
   /* ---- Catalog: publish state per line + quota + images ---- */
@@ -552,7 +552,7 @@ export function collectLaunchSnapshot(
     quota = {
       config: {
         nodeRamGb: 0, hostReserveRamGb: 0, quotaPercent: 0,
-        waitlistHoldHours: 48, waitlistNotifyMode: 'auto',
+        waitlistHoldHours: 48, waitlistNotifyMode: 'auto', freePoolPercentOfNode: 5,
       },
       quotaRamGb: 0,
       remainingRamGb: 0,

@@ -15,10 +15,11 @@ import { emailCustomerBilingual } from './notifications';
  * Xuất bản gói tháng + quota node + waitlist (docs/pricing.md).
  *
  * Kinh tế node OVH 32GB: RAM bán được 28GB (trừ 4GB host), gói tháng 24/7
- * là loss-maker nên chỉ chiếm tối đa `quotaPercent` (mặc định 30%) RAM
- * bán được — hết quota thì khách vào waitlist, gợi ý buổi/pay-by-play.
- * Code/bot là filler (RAM nhỏ, lấp lúc game ngủ) nên không tính quota
- * tháng game; vẫn xuất bản hàng loạt cùng màn hình này.
+ * chỉ chiếm tối đa `quotaPercent` (mặc định 30%) RAM bán được — hết quota
+ * thì khách vào waitlist, gợi ý giờ chơi có trần/buổi. Code/bot là filler
+ * (RAM nhỏ, lấp lúc game ngủ) nên không tính quota tháng game; free tier
+ * code lấy từ pool riêng ~5% RAM node (freePoolState), cũng không ăn vào
+ * quota tháng. Vẫn xuất bản hàng loạt cùng màn hình này.
  *
  * Guardrail xuất bản (bulk, atomic):
  * - Preset RAM > trần gói tháng (16GB, vd 32GB) hoặc >= RAM node: chặn cứng.
@@ -51,6 +52,8 @@ export interface PublishConfig {
   waitlistHoldHours: number;
   /** auto: gửi email thật nếu SMTP sẵn sàng, không thì ghi mock. */
   waitlistNotifyMode: 'auto' | 'mock' | 'off';
+  /** Pool RAM free tier code theo % tổng RAM node (mặc định 5). */
+  freePoolPercentOfNode: number;
 }
 
 export const DEFAULT_PUBLISH_CONFIG: PublishConfig = {
@@ -59,6 +62,7 @@ export const DEFAULT_PUBLISH_CONFIG: PublishConfig = {
   quotaPercent: 30,
   waitlistHoldHours: 48,
   waitlistNotifyMode: 'auto',
+  freePoolPercentOfNode: 5,
 };
 
 export class PublishError extends Error {
@@ -89,6 +93,7 @@ export function mergePublishConfig(raw: unknown): PublishConfig {
     waitlistNotifyMode: src.waitlistNotifyMode === 'mock' || src.waitlistNotifyMode === 'off'
       ? src.waitlistNotifyMode
       : 'auto',
+    freePoolPercentOfNode: num(src.freePoolPercentOfNode, d.freePoolPercentOfNode, 0, 25),
   };
 }
 
@@ -152,6 +157,81 @@ export interface QuotaState {
   full: boolean;
   waitlistWaiting: number;
   waitlistNotified: number;
+  /** Free tier code: pool ~5% RAM node, RAM đã dùng, số dịch vụ, còn lại. */
+  freePoolRamGb: number;
+  freeUsedRamGb: number;
+  freeServiceCount: number;
+  freeRemainingRamGb: number;
+}
+
+/** RAM free tier code đang chiếm (service còn hạn, tier 'free'). */
+export function freePoolUsage(db = database(), now = Date.now()) {
+  const rows = db.query<{ ram: string }, [number]>(`
+    SELECT s.ram FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE s.panel_type = 'code'
+      AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
+      AND s.expires_at > ?
+      AND COALESCE(cp.provision_config, '') LIKE '%"codeTier":"free"%'
+  `).all(now);
+  let ramGb = 0;
+  for (const row of rows) ramGb += parseRamGb(row.ram) ?? 0;
+  return { ramGb: round2(ramGb), count: rows.length };
+}
+
+export interface FreePoolState {
+  poolRamGb: number;
+  usedRamGb: number;
+  remainingRamGb: number;
+  serviceCount: number;
+  /** Số gói free 256MB còn mở được trong pool. */
+  slotsLeft: number;
+}
+
+export function freePoolState(now = Date.now()): FreePoolState {
+  const config = getPublishConfig();
+  const poolRamGb = round2((config.nodeRamGb * config.freePoolPercentOfNode) / 100);
+  const used = freePoolUsage(database(), now);
+  const remainingRamGb = round2(Math.max(0, poolRamGb - used.ramGb));
+  return {
+    poolRamGb,
+    usedRamGb: used.ramGb,
+    remainingRamGb,
+    serviceCount: used.count,
+    slotsLeft: Math.floor(remainingRamGb / 0.25 + 1e-9),
+  };
+}
+
+/**
+ * Guard free tier khi tạo đơn (gọi trong transaction createOrder):
+ * một dịch vụ free còn hạn mỗi tài khoản + tổng RAM free không vượt
+ * pool ~5% node. Ném 'free pool full' / 'free tier already active'
+ * để UI mời chờ slot hoặc nâng gói trả tiền.
+ */
+export function assertFreeTierForOrder(input: {
+  accountId: number;
+  ram: string;
+  now?: number;
+}) {
+  const now = input.now ?? Date.now();
+  const db = database();
+  const mine = db.query<{ n: number }, [number, number]>(`
+    SELECT COUNT(*) AS n FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE s.account_id = ? AND s.panel_type = 'code'
+      AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
+      AND s.expires_at > ?
+      AND COALESCE(cp.provision_config, '') LIKE '%"codeTier":"free"%'
+  `).get(input.accountId, now)?.n ?? 0;
+  if (mine > 0) throw new Error('free tier already active');
+  const ramGb = parseRamGb(input.ram);
+  if (ramGb === null) throw new Error('free pool full');
+  const pool = freePoolState(now);
+  if (pool.usedRamGb + ramGb > pool.poolRamGb + 1e-9) {
+    throw new Error('free pool full');
+  }
 }
 
 /** RAM đã bán theo dòng. Buổi chơi (rental_sessions) và pay-by-play loại trừ. */
@@ -199,6 +279,7 @@ export function quotaState(now = Date.now()): QuotaState {
   const reservedRamGb = round2(reserved?.ram ?? 0);
   const usedRamGb = round2(sold.gameRamGb + reservedRamGb);
   const remainingRamGb = round2(Math.max(0, quotaRamGb - usedRamGb));
+  const free = freePoolState(now);
   return {
     config,
     sellableRamGb: round2(sellableRamGb),
@@ -214,6 +295,10 @@ export function quotaState(now = Date.now()): QuotaState {
     full: remainingRamGb <= 0,
     waitlistWaiting: waiting,
     waitlistNotified: reserved?.cnt ?? 0,
+    freePoolRamGb: free.poolRamGb,
+    freeUsedRamGb: free.usedRamGb,
+    freeServiceCount: free.serviceCount,
+    freeRemainingRamGb: free.remainingRamGb,
   };
 }
 
@@ -524,7 +609,10 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
       }
       const editedPrice = priceById.get(id);
       const price = editedPrice !== undefined && editedPrice !== null ? editedPrice : row.monthly_price;
-      if (!validPrice(price)) {
+      // Free tier code là gói 0 ₫ duy nhất được xuất bản (pool 5% node +
+      // một gói/tài khoản chặn ở createOrder).
+      const isFreeTier = row.panel_type === 'code' && provCfg.codeTier === 'free';
+      if (!validPrice(price) && !(isFreeTier && price === 0)) {
         errors.push(`${row.name}: chưa có giá tháng hợp lệ (đặt giá trước khi xuất bản).`);
         continue;
       }
@@ -659,6 +747,7 @@ export function savePublishConfig(actorId: number, input: Partial<PublishConfig>
   const ranges: Array<[keyof PublishConfig, number, number]> = [
     ['nodeRamGb', 4, 8192], ['hostReserveRamGb', 0, 512],
     ['quotaPercent', 1, 100], ['waitlistHoldHours', 1, 24 * 30],
+    ['freePoolPercentOfNode', 0, 25],
   ];
   for (const [key, min, max] of ranges) {
     const v = input[key];

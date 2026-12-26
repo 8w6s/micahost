@@ -79,7 +79,9 @@ export {
 };
 import { plans } from '../src/data/plans';
 import {
+  CODE_MINI_LIST_VND,
   PROMO_COUPON_CODE_MINI,
+  PROMO_COUPON_CODE_MINI_RETIRED,
   PROMO_COUPON_FIRST_MONTH,
   getPricingConfig,
   parseRamGb,
@@ -568,10 +570,12 @@ export function seedCatalog() {
 }
 
 /**
- * Coupon promo theo nghiên cứu giá (mục 5): tháng đầu game -25% trong
- * quota slot tháng, Code Mini tháng đầu còn 9.000 ₫. INSERT OR IGNORE:
- * admin tắt/sửa mã thì seed không bật lại. Guard một-lần/tài khoản nằm ở
- * evaluateCoupon (server/shop/coupons-audit.ts).
+ * Coupon promo theo giá đã duyệt 2026-12-26: tháng đầu game -25% trong
+ * quota slot tháng, Code Mini (niêm yết 9.000 ₫) tháng đầu giảm 50% còn
+ * 4.500 ₫ bằng mã CODEMINI50. INSERT OR IGNORE: admin tắt/sửa mã thì
+ * seed không bật lại. Ngoại lệ duy nhất: mã cũ CODEMINI9K bị tắt vì
+ * giảm cố định 10.000 ₫ trên giá Mini 9.000 ₫ sẽ thành miễn phí ngoài
+ * ý muốn. Guard một-lần/tài khoản ở evaluateCoupon (coupons-audit.ts).
  */
 export function seedPromoCoupons(db = database()) {
   const cfg = getPricingConfig();
@@ -583,17 +587,21 @@ export function seedPromoCoupons(db = database()) {
     `Tháng đầu gói game giảm ${cfg.promo.firstMonthDiscountPercent}% (một lần/tài khoản, trong quota slot tháng; gia hạn giá đầy đủ)`,
     'percent', cfg.promo.firstMonthDiscountPercent, 'game', Date.now(),
   );
+  const miniPercent = Math.min(90, Math.max(1,
+    Math.round((1 - cfg.promo.codeMiniFirstMonthVnd / CODE_MINI_LIST_VND) * 100)));
   insert.run(
     PROMO_COUPON_CODE_MINI,
-    `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
-    'fixed', Math.max(1, 19_000 - cfg.promo.codeMiniFirstMonthVnd), 'all', Date.now(),
+    `Code Mini tháng đầu giảm ${miniPercent}% còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
+    'percent', miniPercent, 'all', Date.now(),
   );
+  db.query('UPDATE coupons SET enabled = 0 WHERE code = ?')
+    .run(PROMO_COUPON_CODE_MINI_RETIRED);
 }
 
 /**
  * Seed sản phẩm game dạng nháp (is_template=1, enabled=0, chưa location)
- * theo preset của từng Mica Egg, kèm giá tháng premium GỢI Ý theo RAM
- * (pricing-2026-12-26 mục 4.1; preset 32GB giá NULL = không xuất bản
+ * theo preset của từng Mica Egg, kèm giá tháng GỢI Ý theo thang đã duyệt
+ * (= trần 30 ngày cùng RAM; preset 32GB giá NULL = không xuất bản
  * tháng). INSERT OR IGNORE + chỉ điền giá khi monthly_price còn NULL và
  * draft vẫn chưa mở bán: không bao giờ ghi đè giá/trạng thái admin đã đặt.
  * Trả về số dòng đã xét.
@@ -686,7 +694,7 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   const codeEggId = str(src.codeEggId, 64);
   if (codeEggId && /^[a-z0-9-]{2,64}$/.test(codeEggId)) out.codeEggId = codeEggId;
   const codeTierId = str(src.codeTier, 16);
-  if (codeTierId && ['mini', 'standard', 'pro'].includes(codeTierId)) out.codeTier = codeTierId;
+  if (codeTierId && ['free', 'mini', 'standard', 'plus', 'pro'].includes(codeTierId)) out.codeTier = codeTierId;
 
   const ovhPlanCode = str(src.ovhPlanCode, 64); if (ovhPlanCode) out.ovhPlanCode = ovhPlanCode;
   const ovhSourcePrice = Number(src.ovhSourcePrice);
