@@ -1380,11 +1380,13 @@ export const PENDING_PAYMENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  * Chunked (perf3 2026-12-27): one UPDATE over every stale pending
  * payment held the write lock for the whole backlog (~195ms at
  * 20k rows measured; unbounded after a long outage) inside the
- * otherwise-chunked billing sweep. Batches commit separately; the
- * async variant yields between batches. Same rows transition
+ * otherwise-chunked billing sweep. Batches of 2,000 commit
+ * separately (fsync per batch dominates smaller chunks: 23k rows
+ * 1.24s at 500/batch vs 0.54s at 2,000, lock hold ~45ms/batch);
+ * the async variant yields between batches. Same rows transition
  * (status CAS via the pending predicate re-selected per batch).
  */
-export const EXPIRE_PENDING_CHUNK = 500;
+export const EXPIRE_PENDING_CHUNK = 2000;
 function expirePendingChunk(now: number, chunk: number): number {
   return database().query(
     `UPDATE payments SET status = 'rejected', reviewed_at = ?
@@ -3132,7 +3134,7 @@ export async function runBillingSweepChunked(options: {
     await pause();
   }
 
-  const expiredPending = await expirePendingPaymentsChunked(now, chunkSize, yieldMs);
+  const expiredPending = await expirePendingPaymentsChunked(now, EXPIRE_PENDING_CHUNK, yieldMs);
   let cancelled = 0;
   for (;;) {
     const chunk = cancelStaleInvoicesChunk(now, options.staleInvoiceCancelDays ?? 3, chunkSize);
