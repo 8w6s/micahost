@@ -3528,8 +3528,16 @@ async function removeModpackLocked(
     try {
       const parsed = JSON.parse(pack!.prev_snapshot_files) as unknown;
       if (Array.isArray(parsed)) {
+        /* Snapshot contents were moved by us from live paths, so the
+           pack-path allowlist is the wrong filter here (a quarantined
+           dot-jar like mods/.hidden.jar must still restore). Only
+           traversal/shape safety applies. */
         prevFiles = parsed.filter((f): f is string =>
-          typeof f === 'string' && Boolean(safePackPath(f, { index: false })));
+          typeof f === 'string' && f.length >= 3 && f.length <= 240
+          && !f.includes('\\') && !f.includes(':')
+          && !f.startsWith('/') && !f.endsWith('/')
+          && f.split('/').every((seg) => seg && seg !== '.' && seg !== '..'
+            && !seg.startsWith('.mica')));
       }
     } catch { /* corrupt list: tree retained below via unrestored check */ }
     const ensured = new Map<string, Promise<void>>();
