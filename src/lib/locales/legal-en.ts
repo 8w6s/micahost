@@ -36,9 +36,14 @@ export const legalEn = {
         ]
       },
       {
-        "title": "4. Data Responsibility",
+        "title": "4. Backups, data export and rental expiry",
         "paragraphs": [
-          "Customers are responsible for maintaining off-site backups of critical application data, especially on single-disk or non-RAID VPS plans."
+          "Customers are responsible for maintaining off-site backups of critical application data, especially on single-disk or non-RAID VPS plans.",
+          "For game servers, the service owner can export the whole server as one .micasnap file in the panel (world and config; plugins/mods installed through the panel are recorded and re-downloaded from Modrinth on import; secret files and keys are excluded or redacted; manually uploaded jars are not in the file and the panel says so before export). The file imports back into the customer's own paid service for the same game."
+        ],
+        "bullets": [
+          "When a game-server rental expires (play sessions excluded, see section 5), the service is suspended with data kept intact; the customer has 7 days from the expiry date to export a .micasnap file or renew before the service is terminated.",
+          "After that 7-day window, the overdue service is terminated and Micahost does not guarantee data recovery. Services terminated for violations (section 3) are not covered by this export window."
         ]
       },
       {

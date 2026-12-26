@@ -36,9 +36,14 @@ export const legalVi = {
         ]
       },
       {
-        "title": "4. Trách nhiệm sao lưu dữ liệu",
+        "title": "4. Sao lưu, xuất dữ liệu và hết hạn thuê",
         "paragraphs": [
-          "Khách hàng chủ động sao lưu dữ liệu quan trọng ra ngoài máy chủ định kỳ, đặc biệt với các gói VPS không sử dụng RAID."
+          "Khách hàng chủ động sao lưu dữ liệu quan trọng ra ngoài máy chủ định kỳ, đặc biệt với các gói VPS không sử dụng RAID.",
+          "Với server game, chủ dịch vụ xuất được toàn bộ server thành một file .micasnap trong panel (world và cấu hình; plugin/mod cài qua panel được ghi lại để tải lại từ Modrinth khi nhập; tệp và khóa bí mật bị loại hoặc che; jar tự tải tay không nằm trong file và panel báo rõ trước khi xuất). File nhập lại được vào dịch vụ cùng game đã thanh toán của chính khách hàng."
+        ],
+        "bullets": [
+          "Gói thuê server game hết hạn (không gồm buổi chơi, xem mục 5): dịch vụ tạm ngưng, dữ liệu giữ nguyên; khách hàng có 7 ngày kể từ ngày hết hạn để xuất file .micasnap hoặc gia hạn trước khi dịch vụ bị chấm dứt.",
+          "Sau mốc 7 ngày trên, dịch vụ quá hạn bị chấm dứt và Micahost không cam kết khôi phục dữ liệu. Dịch vụ bị chấm dứt do vi phạm (mục 3) không thuộc cửa sổ xuất file này."
         ]
       },
       {
