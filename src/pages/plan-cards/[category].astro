@@ -1,0 +1,28 @@
+---
+import PlanCard from '../../components/PlanCard.astro';
+import {
+  HOME_PLAN_CATEGORIES,
+  HOME_PLAN_PAGE_SIZE,
+  loadHomePlans,
+  type HomePlanCategory,
+} from '../../lib/home-plans';
+
+// Lazy homepage plan fragment (perf 2026-12-27): `/` SSRs only the
+// first slice of the default category; other categories and the
+// remainder load from here on filter/show-more interaction. Same
+// selection/orderability/checkout state as the homepage itself.
+export const prerender = false;
+export const partial = true;
+
+const category = Astro.params.category as HomePlanCategory;
+if (!HOME_PLAN_CATEGORIES.includes(category)) {
+  return new Response('Not found', { status: 404 });
+}
+const offsetRaw = Number(Astro.url.searchParams.get('offset') ?? 0);
+const offset = Number.isSafeInteger(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
+const { byCategory, checkoutAvailable } = loadHomePlans();
+const plans = byCategory[category].slice(offset, offset + HOME_PLAN_PAGE_SIZE);
+Astro.response.headers.set('cache-control', 'private, no-store');
+Astro.response.headers.set('x-robots-tag', 'noindex');
+---
+{plans.map((plan) => <PlanCard plan={plan} defaultKind={category} orderable={checkoutAvailable} />)}

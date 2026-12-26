@@ -639,6 +639,10 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .catalog-empty p { max-width: 620px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .catalog-empty a { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap; }
 .catalog-empty a:hover { color: var(--muted); }
+.button-secondary { border-color: var(--border-strong); background: var(--surface-raised); color: var(--ink); cursor: pointer; }
+.button-secondary:hover { border-color: var(--muted); }
+.plans-more { display: flex; justify-content: center; margin-top: 18px; }
+.plans-more [hidden] { display: none !important; }
 .plans-bottom { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-top: 18px; }
 .plans-bottom .plans-note { margin: 0; }
 .plans-bottom > div { display: flex; flex-wrap: wrap; gap: 8px; }
