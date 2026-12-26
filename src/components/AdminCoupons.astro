@@ -72,27 +72,7 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
         <p>{m.formSubtitle}</p>
       </div>
     </div>
-    <div class="pricing-presets" data-pricing-presets={JSON.stringify(pricingPresets)}
-      data-filled-template={pricingCopy.presetFilled} data-changed-template={pricingCopy.presetChanged}>
-      <h3>{pricingCopy.presetTitle}</h3>
-      <p class="u-muted">{pricingCopy.presetLead}</p>
-      <div class="pricing-preset-grid">
-        <article>
-          <button class="ws-secondary" type="button" data-preset="current" data-preset-name={pricingCopy.presetCurrent}>{pricingCopy.presetCurrent}</button>
-          <p>{pricingCopy.presetCurrentDesc}</p>
-        </article>
-        <article>
-          <button class="ws-secondary" type="button" data-preset="code" data-preset-name={pricingCopy.presetCode}>{pricingCopy.presetCode}</button>
-          <p>{pricingCopy.presetCodeDesc}</p>
-        </article>
-        <article>
-          <button class="ws-secondary" type="button" data-preset="session" data-preset-name={pricingCopy.presetSession}>{pricingCopy.presetSession}</button>
-          <p>{pricingCopy.presetSessionDesc}</p>
-        </article>
-      </div>
-      <p class="pricing-preset-status" role="status" data-preset-status hidden></p>
-    </div>
-    <form class="admin-settings-form" action="/admin/coupons/" method="post" data-pricing-form>
+    <form class="admin-settings-form" action="/admin/coupons/" method="post">
       <input type="hidden" name="intent" value="save-coupon" />
       <div class="gateway-grid-3">
         <label>
