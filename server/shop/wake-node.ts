@@ -5,6 +5,7 @@ import { RateLimiter } from '../rate-limit';
 import { listInfraNodes, type InfraNode } from '../shop';
 import { ensureSleepSchema, parseProductBilling, requestWakeOnJoin, sleepingMotd } from './sleep';
 import { wakeMode } from './wake-proxy';
+import { ensureSubdomainSchema } from './subdomain';
 
 /**
  * Node-side wake-on-join (MICAHOST_WAKE_MODE=node): the Minecraft proxy
@@ -104,14 +105,14 @@ function nextConfigVersion(nodeId: string, now: number): number {
 }
 
 /**
- * Build the config snapshot for one node from the panel DB. Only
- * sleep-enabled services with a hostname + container are routed;
- * duplicate hostnames on the node are excluded entirely (M13: never
- * guess a tenant), as are services whose hostname/id would fail agent
- * validation and any beyond the 512-per-node cap — each exclusion is
- * logged per service (M4) instead of poisoning the whole snapshot.
- * Non-active and expired-monthly services are pushed as 'unavailable'
- * (agent kicks, never splices — M5) or dropped when terminated.
+ * Build the config snapshot for one node from the panel DB. Routed:
+ * sleep-enabled services by legacy hostname, plus every service with a
+ * claimed free subdomain by its fqdn (SRV points at this proxy, so a
+ * claimed address routes even when auto-sleep is off — state 'awake').
+ * Duplicate hostnames excluded entirely (M13); invalid hostname/id and
+ * any beyond the 512-per-node cap excluded per-service with a log (M4).
+ * Non-active and expired-monthly services are 'unavailable' (agent
+ * kicks, never splices — M5) or dropped when terminated.
  */
 export function buildWakeConfigForNode(
   nodeId: string,
@@ -122,39 +123,53 @@ export function buildWakeConfigForNode(
   const now = opts.now ?? Date.now();
   const db = database();
   ensureSleepSchema(db);
+  ensureSubdomainSchema(db);
   const rows = db.query<{
     id: string; product_name: string; display_name: string | null;
-    hostname: string; status: string; published_host_port: number | null;
-    state: string; expires_at: number; billing_type: string | null;
-    provision_config: string | null;
+    hostname: string | null; status: string; published_host_port: number | null;
+    state: string | null; sleep_enabled: number | null;
+    subdomain_fqdn: string | null; expires_at: number;
+    billing_type: string | null; provision_config: string | null;
   }, [string]>(`
     SELECT s.id, s.product_name, s.display_name, s.hostname, s.status,
-      s.published_host_port, ss.state, s.expires_at, ss.billing_type,
+      s.published_host_port, ss.state, ss.enabled AS sleep_enabled,
+      g.fqdn AS subdomain_fqdn, s.expires_at, ss.billing_type,
       cp.provision_config
     FROM services s
-    JOIN service_sleep_settings ss ON ss.service_id = s.id
+    LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id
+    LEFT JOIN game_subdomains g
+      ON g.service_id = s.id AND g.status = 'active'
     LEFT JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
     WHERE s.infra_node_id = ?
-      AND ss.enabled = 1
-      AND s.hostname IS NOT NULL AND s.hostname <> ''
       AND s.docker_container_id IS NOT NULL
       AND s.status <> 'terminated'
-    ORDER BY s.hostname, s.id`).all(nodeId);
-  const byHostname = new Map<string, typeof rows>();
+      AND ((ss.enabled = 1 AND s.hostname IS NOT NULL AND s.hostname <> '')
+        OR g.fqdn IS NOT NULL)
+    ORDER BY s.id`).all(nodeId);
+  type Route = { hostname: string; row: (typeof rows)[number] };
+  const byHostname = new Map<string, Route[]>();
   for (const row of rows) {
-    const hostname = row.hostname.trim().toLowerCase().replace(/\.$/, '');
-    const group = byHostname.get(hostname) ?? [];
-    group.push(row);
-    byHostname.set(hostname, group);
+    const hostnames = new Set<string>();
+    if (row.sleep_enabled === 1 && row.hostname?.trim()) {
+      hostnames.add(row.hostname.trim().toLowerCase().replace(/\.$/, ''));
+    }
+    if (row.subdomain_fqdn?.trim()) {
+      hostnames.add(row.subdomain_fqdn.trim().toLowerCase().replace(/\.$/, ''));
+    }
+    for (const hostname of hostnames) {
+      const group = byHostname.get(hostname) ?? [];
+      group.push({ hostname, row });
+      byHostname.set(hostname, group);
+    }
   }
   const services: WakeNodeServiceConfig[] = [];
   for (const [hostname, group] of byHostname) {
-    if (group.length !== 1) {
+    if (new Set(group.map((route) => route.row.id)).size !== 1) {
       log.warn('wake_node.duplicate_hostname_excluded', { nodeId, hostname, count: group.length });
       continue;
     }
-    const row = group[0];
+    const row = group[0].row;
     // M4 isolation: exclude (loudly, per service) anything the agent
     // would reject, and cap the snapshot at the agent's limit.
     if (!WAKE_SERVICE_ID_RE.test(row.id)) {
@@ -182,9 +197,11 @@ export function buildWakeConfigForNode(
     const expiredMonthly = !payByPlay && row.expires_at <= now;
     const state = row.status !== 'active' || expiredMonthly
       ? 'unavailable' as const
-      : row.state === 'awake' || row.state === 'idle_warning'
+      : row.sleep_enabled !== 1
         ? 'awake' as const
-        : 'sleeping' as const;
+        : row.state === 'awake' || row.state === 'idle_warning'
+          ? 'awake' as const
+          : 'sleeping' as const;
     services.push({
       serviceId: row.id,
       hostname,
@@ -204,6 +221,7 @@ export function buildWakeConfigForNode(
       versionName: 'Micahost · tự ngủ',
     });
   }
+  services.sort((a, b) => a.hostname.localeCompare(b.hostname));
   return {
     version: nextConfigVersion(nodeId, now),
     nodeId,

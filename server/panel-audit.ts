@@ -52,7 +52,7 @@ export function panelAuditDetail(
   const to = clean(body?.to);
   if (from || to) parts.push(`rename=${from}->${to}`);
   const name = clean(body?.name);
-  if (name && (action.startsWith('snapshot') || action === 'file-folder')) parts.push(`name=${name}`);
+  if (name && (action.startsWith('snapshot') || action === 'file-folder' || action.startsWith('subdomain-'))) parts.push(`name=${name}`);
   const volid = clean(body?.volid, 160);
   if (volid) parts.push(`volid=${volid}`);
   const signal = clean(body?.signal, 20);

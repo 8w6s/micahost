@@ -124,3 +124,26 @@ test('wake mode validation: node needs https origin, panel needs port, typo is e
   const badNodePort = validateProductionEnv({ ...validProd, MICAHOST_WAKE_MODE: 'node', MICAHOST_WAKE_NODE_PORT: '99999' });
   expect(badNodePort.errors.some((e) => e.includes('MICAHOST_WAKE_NODE_PORT'))).toBe(true);
 });
+
+test('free game subdomain DNS config is all-or-nothing in production', () => {
+  const ok = validateProductionEnv({
+    ...validProd,
+    MICAHOST_GAME_DOMAIN: 'play.micahost.space',
+    MICAHOST_CLOUDFLARE_API_TOKEN: 'x'.repeat(40),
+    MICAHOST_CLOUDFLARE_ZONE_ID: 'a'.repeat(32),
+  });
+  expect(ok.errors).toEqual([]);
+  const partial = validateProductionEnv({
+    ...validProd,
+    MICAHOST_GAME_DOMAIN: 'play.micahost.space',
+    MICAHOST_CLOUDFLARE_API_TOKEN: 'x'.repeat(40),
+  });
+  expect(partial.errors.some((e) => e.includes('MICAHOST_CLOUDFLARE_ZONE_ID'))).toBe(true);
+  const badDomain = validateProductionEnv({ ...validProd, MICAHOST_GAME_DOMAIN: 'play.micahost.local' });
+  expect(badDomain.errors.some((e) => e.includes('MICAHOST_GAME_DOMAIN'))).toBe(true);
+  const mock = validateProductionEnv({ ...validProd, MICAHOST_DNS_PROVIDER: 'mock' });
+  expect(mock.errors.some((e) => e.includes('MICAHOST_DNS_PROVIDER=mock'))).toBe(true);
+  const noProvider = validateProductionEnv({ ...validProd, MICAHOST_GAME_DOMAIN: 'play.micahost.space' });
+  expect(noProvider.errors).toEqual([]);
+  expect(noProvider.warnings.some((w) => w.includes('MICAHOST_GAME_DOMAIN'))).toBe(true);
+});

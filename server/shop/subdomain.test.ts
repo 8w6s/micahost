@@ -1,0 +1,481 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const dbPath = join(tmpdir(), `micahost-subdomain-${crypto.randomUUID()}.sqlite`);
+const originalDbPath = process.env.MICAHOST_DB;
+
+let database: typeof import('../accounts').database;
+let closeDatabase: typeof import('../accounts').closeDatabase;
+let sub: typeof import('./subdomain');
+let dns: typeof import('./dns-provider');
+let wakeNode: typeof import('./wake-node');
+let wakeProxy: typeof import('./wake-proxy');
+let nodeId: string;
+let hostnameNodeId: string;
+let accountSeq = 0;
+
+const T0 = Date.UTC(2026, 0, 15, 12, 0, 0);
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+const ENV = {
+  MICAHOST_GAME_DOMAIN: 'play.example.gg',
+  MICAHOST_WAKE_MODE: 'node',
+  MICAHOST_WAKE_NODE_PORT: '25565',
+  MICAHOST_ORIGIN: 'https://panel.example.gg',
+};
+
+function makeAccount(): number {
+  accountSeq += 1;
+  return Number(database().query(
+    "INSERT INTO accounts (email, password_hash, role, balance) VALUES (?, 'test', 'customer', 100000)",
+  ).run(`sub-${accountSeq}@example.test`).lastInsertRowid);
+}
+
+function insertService(accountId: number, opts: {
+  productName?: string;
+  panelType?: string;
+  status?: string;
+  publishedPort?: number | null;
+  node?: string;
+  hostname?: string | null;
+  dockerImage?: string | null;
+} = {}): string {
+  const db = database();
+  const orderId = crypto.randomUUID();
+  const serviceId = crypto.randomUUID();
+  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+    VALUES (?, ?, 'sub-test', ?, 'hosting', ?, 'SG', '2 vCPU', '4 GB', '20 GB', 1, 72000, 72000, 'active', ?)`)
+    .run(orderId, accountId, opts.productName ?? 'Minecraft Paper', opts.panelType ?? 'game', T0);
+  db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id, hostname, published_host_port, docker_image)
+    VALUES (?, ?, ?, ?, 'hosting', ?, 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(serviceId, orderId, accountId, opts.productName ?? 'Minecraft Paper',
+      opts.panelType ?? 'game', opts.status ?? 'active', T0, T0 + 30 * DAY,
+      `ctr-${serviceId.slice(0, 8)}`, opts.node ?? nodeId,
+      opts.hostname === undefined ? `svc-${serviceId.slice(0, 8)}.micahost.local` : opts.hostname,
+      opts.publishedPort === undefined ? 32768 : opts.publishedPort,
+      opts.dockerImage ?? null);
+  return serviceId;
+}
+
+beforeAll(async () => {
+  process.env.MICAHOST_DB = dbPath;
+  ({ database, closeDatabase } = await import('../accounts'));
+  sub = await import('./subdomain');
+  dns = await import('./dns-provider');
+  wakeNode = await import('./wake-node');
+  wakeProxy = await import('./wake-proxy');
+  const db = database();
+  db.query(`INSERT INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
+    VALUES ('sub-test', 'hosting', 'game', 'Minecraft Paper', '-', '-', '-', '-', 72000, '[]', 0, 0, 0)`).run();
+  nodeId = crypto.randomUUID();
+  db.query(`INSERT INTO infra_nodes (id, name, driver, endpoint, nat_public_host, enabled, created_at, updated_at)
+    VALUES (?, 'node-ip', 'mica-agent', 'https://node.example.gg', '45.67.89.10', 1, 0, 0)`).run(nodeId);
+  hostnameNodeId = crypto.randomUUID();
+  db.query(`INSERT INTO infra_nodes (id, name, driver, endpoint, nat_public_host, enabled, created_at, updated_at)
+    VALUES (?, 'node-host', 'mica-agent', 'https://node2.example.gg', 'sg1.nodes.example.gg', 1, 0, 0)`).run(hostnameNodeId);
+});
+
+afterAll(() => {
+  closeDatabase();
+  for (const suffix of ['', '-shm', '-wal']) rmSync(`${dbPath}${suffix}`, { force: true });
+  if (originalDbPath === undefined) delete process.env.MICAHOST_DB;
+  else process.env.MICAHOST_DB = originalDbPath;
+});
+
+test('name validation: label rules, reserved, profanity-lite, paste fqdn', () => {
+  const ok = (name: string) => sub.validateSubdomainName(name, 'play.example.gg');
+  expect(ok('smp-cua-toi')).toEqual({ ok: true, name: 'smp-cua-toi' });
+  expect(ok('  Survival-SMP.play.example.gg ')).toEqual({ ok: true, name: 'survival-smp' });
+  expect(ok('abc123').ok).toBe(true);
+  expect(ok('class-smp').ok).toBe(true); // innocent substring stays claimable
+  expect(ok('shiitake-farm').ok).toBe(true);
+  for (const bad of ['ab', 'a'.repeat(33), '-abc', 'abc-', 'a--b', 'a_b', 'a.b', '12345', 'xn--abc', 'tên-server', '']) {
+    const verdict = ok(bad);
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.code).toBe('invalid-name');
+  }
+  for (const reserved of ['www', 'api', 'panel', 'minecraft', 'micahost', 'micahost-vn', 'support', 'play']) {
+    const verdict = ok(reserved);
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.code).toBe('reserved-name');
+  }
+  for (const blocked of ['fuck-smp', 'sh1t-server', 'dit-me', 'pornhub-smp', 'dcm-team']) {
+    const verdict = ok(blocked);
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.code).toBe('blocked-name');
+  }
+});
+
+test('gameDomain: feature off when unset or not a public domain', () => {
+  expect(sub.gameDomain({})).toBeNull();
+  expect(sub.gameDomain({ MICAHOST_GAME_DOMAIN: '' })).toBeNull();
+  expect(sub.gameDomain({ MICAHOST_GAME_DOMAIN: 'play.micahost.local' })).toBeNull();
+  expect(sub.gameDomain({ MICAHOST_GAME_DOMAIN: 'localhost' })).toBeNull();
+  expect(sub.gameDomain({ MICAHOST_GAME_DOMAIN: '1.2.3.4' })).toBeNull();
+  expect(sub.gameDomain({ MICAHOST_GAME_DOMAIN: '*.Play.Example.GG.' })).toBe('play.example.gg');
+  expect(sub.subdomainFeatureEnabled(ENV)).toBe(true);
+});
+
+test('claim: feature-off, ownership, eligibility, one per service', () => {
+  const accountId = makeAccount();
+  const otherId = makeAccount();
+  const serviceId = insertService(accountId);
+  expect(() => sub.claimGameSubdomain(
+    { serviceId, accountId, name: 'alpha-smp' }, { env: {}, now: T0 },
+  )).toThrow(/chưa được bật/);
+  expect(() => sub.claimGameSubdomain(
+    { serviceId, accountId: otherId, name: 'alpha-smp' }, { env: ENV, now: T0 },
+  )).toThrow(/tài khoản khác/);
+  const codeService = insertService(accountId, { panelType: 'code', productName: 'Discord Bot' });
+  expect(() => sub.claimGameSubdomain(
+    { serviceId: codeService, accountId, name: 'alpha-smp' }, { env: ENV, now: T0 },
+  )).toThrow(/chỉ dành cho máy chủ game/);
+  const suspended = insertService(accountId, { status: 'suspended' });
+  expect(() => sub.claimGameSubdomain(
+    { serviceId: suspended, accountId, name: 'alpha-smp' }, { env: ENV, now: T0 },
+  )).toThrow(/đang hoạt động/);
+
+  const view = sub.claimGameSubdomain(
+    { serviceId, accountId, name: 'Alpha-SMP' }, { env: ENV, now: T0 },
+  );
+  expect(view.fqdn).toBe('alpha-smp.play.example.gg');
+  expect(view.syncStatus).toBe('pending');
+  expect(view.minecraft).toBe(true);
+  expect(() => sub.claimGameSubdomain(
+    { serviceId, accountId, name: 'beta-smp' }, { env: ENV, now: T0 },
+  )).toThrow(/đã có subdomain/);
+  const audit = database().query<{ n: number }, [string]>(
+    "SELECT COUNT(*) AS n FROM admin_audit_logs WHERE target_type = 'game-subdomain' AND target_id = ?",
+  ).get('alpha-smp.play.example.gg');
+  expect(audit?.n).toBe(1);
+});
+
+test('uniqueness: second claim of same name loses; availability probe agrees', () => {
+  const a = makeAccount();
+  const b = makeAccount();
+  const svcA = insertService(a);
+  const svcB = insertService(b);
+  sub.claimGameSubdomain({ serviceId: svcA, accountId: a, name: 'gamma-smp' }, { env: ENV, now: T0 });
+  expect(() => sub.claimGameSubdomain(
+    { serviceId: svcB, accountId: b, name: 'gamma-smp' }, { env: ENV, now: T0 },
+  )).toThrow(/đã có người dùng/);
+  const check = sub.checkSubdomainAvailability(
+    { accountId: b, serviceId: svcB, name: 'gamma-smp' }, { env: ENV, now: T0 },
+  );
+  expect(check.available).toBe(false);
+  const free = sub.checkSubdomainAvailability(
+    { accountId: b, serviceId: svcB, name: 'delta-smp' }, { env: ENV, now: T0 },
+  );
+  expect(free).toEqual({ available: true, name: 'delta-smp', fqdn: 'delta-smp.play.example.gg', reason: null });
+  /* DB-level race backstop: a direct duplicate insert is rejected. */
+  expect(() => database().query(`INSERT INTO game_subdomains
+    (id, service_id, account_id, name, fqdn, base_domain, claimed_at, created_at, updated_at)
+    VALUES (?, ?, ?, 'gamma-smp', 'gamma-smp.play.example.gg', 'play.example.gg', ?, ?, ?)`)
+    .run(crypto.randomUUID(), svcB, b, T0, T0, T0)).toThrow(/UNIQUE/);
+});
+
+test('mock sync: Minecraft A + SRV to wake port; rename cleans old; release deletes', async () => {
+  const accountId = makeAccount();
+  const serviceId = insertService(accountId, { publishedPort: 32770 });
+  const provider = new dns.MockDnsProvider();
+  sub.claimGameSubdomain({ serviceId, accountId, name: 'epsilon-smp' }, { env: ENV, now: T0 });
+  const view = await sub.syncGameSubdomainForService(serviceId, { env: ENV, now: T0, provider });
+  expect(view.syncStatus).toBe('synced');
+  expect(view.address).toBe('epsilon-smp.play.example.gg');
+  const records = [...provider.records.values()];
+  expect(records).toHaveLength(2);
+  const a = records.find((r) => r.type === 'A');
+  expect(a).toMatchObject({ name: 'epsilon-smp.play.example.gg', content: '45.67.89.10' });
+  const srv = records.find((r) => r.type === 'SRV');
+  expect(srv?.name).toBe('_minecraft._tcp.epsilon-smp.play.example.gg');
+  expect(srv?.srv).toEqual({ priority: 0, weight: 5, port: 25565, target: 'epsilon-smp.play.example.gg' });
+  expect(a?.comment).toContain('micahost-game-subdomain');
+
+  /* Idempotent re-sync: no duplicates. */
+  await sub.syncGameSubdomainForService(serviceId, { env: ENV, now: T0 + HOUR, provider });
+  expect(provider.records.size).toBe(2);
+
+  sub.renameGameSubdomain({ serviceId, accountId, name: 'zeta-smp' }, { env: ENV, now: T0 + HOUR });
+  const renamed = await sub.syncGameSubdomainForService(serviceId, { env: ENV, now: T0 + HOUR, provider });
+  expect(renamed.fqdn).toBe('zeta-smp.play.example.gg');
+  expect([...provider.records.values()].every((r) => r.name.includes('zeta-smp'))).toBe(true);
+  expect(provider.records.size).toBe(2);
+
+  expect(sub.releaseGameSubdomain(
+    { serviceId, accountId, reason: 'released' }, { env: ENV, now: T0 + 2 * HOUR },
+  )).toBe(true);
+  const after = await sub.syncGameSubdomainForService(serviceId, { env: ENV, now: T0 + 2 * HOUR, provider });
+  expect(after.fqdn).toBeNull();
+  expect(provider.records.size).toBe(0);
+});
+
+test('rename cooldown 24h; old name held for others, owner may reclaim after cooldown', () => {
+  const a = makeAccount();
+  const b = makeAccount();
+  const svcA = insertService(a);
+  const svcB = insertService(b);
+  sub.claimGameSubdomain({ serviceId: svcA, accountId: a, name: 'eta-smp' }, { env: ENV, now: T0 });
+  sub.renameGameSubdomain({ serviceId: svcA, accountId: a, name: 'theta-smp' }, { env: ENV, now: T0 + HOUR });
+  expect(() => sub.renameGameSubdomain(
+    { serviceId: svcA, accountId: a, name: 'iota-smp' }, { env: ENV, now: T0 + 2 * HOUR },
+  )).toThrow(/24 giờ/);
+  expect(() => sub.claimGameSubdomain(
+    { serviceId: svcB, accountId: b, name: 'eta-smp' }, { env: ENV, now: T0 + 2 * HOUR },
+  )).toThrow(/giữ chỗ/);
+  /* Owner renames back to the held name once cooldown passes. */
+  const back = sub.renameGameSubdomain(
+    { serviceId: svcA, accountId: a, name: 'eta-smp' }, { env: ENV, now: T0 + 26 * HOUR },
+  );
+  expect(back.fqdn).toBe('eta-smp.play.example.gg');
+});
+
+test('release grace: others blocked 14 days, owner reclaims, then name frees', async () => {
+  const a = makeAccount();
+  const b = makeAccount();
+  const svcA = insertService(a);
+  const svcB = insertService(b);
+  const provider = new dns.MockDnsProvider();
+  sub.claimGameSubdomain({ serviceId: svcA, accountId: a, name: 'kappa-smp' }, { env: ENV, now: T0 });
+  await sub.syncGameSubdomainForService(svcA, { env: ENV, now: T0, provider });
+  sub.releaseGameSubdomain({ serviceId: svcA, accountId: a, reason: 'released' }, { env: ENV, now: T0 + HOUR });
+  await sub.syncGameSubdomainForService(svcA, { env: ENV, now: T0 + HOUR, provider });
+  expect(() => sub.claimGameSubdomain(
+    { serviceId: svcB, accountId: b, name: 'kappa-smp' }, { env: ENV, now: T0 + DAY },
+  )).toThrow(/giữ chỗ/);
+  /* Same account, new service: reclaim inside grace. */
+  const svcA2 = insertService(a);
+  const reclaimed = sub.claimGameSubdomain(
+    { serviceId: svcA2, accountId: a, name: 'kappa-smp' }, { env: ENV, now: T0 + DAY },
+  );
+  expect(reclaimed.fqdn).toBe('kappa-smp.play.example.gg');
+  sub.releaseGameSubdomain({ serviceId: svcA2, accountId: a, reason: 'released' }, { env: ENV, now: T0 + DAY });
+  /* After grace expires the name is free for anyone. */
+  const freed = sub.claimGameSubdomain(
+    { serviceId: svcB, accountId: b, name: 'kappa-smp' },
+    { env: ENV, now: T0 + DAY + sub.SUBDOMAIN_GRACE_MS + HOUR },
+  );
+  expect(freed.fqdn).toBe('kappa-smp.play.example.gg');
+});
+
+test('termination releases + tick safety net releases orphans and syncs deletes', async () => {
+  const a = makeAccount();
+  const svc = insertService(a);
+  const provider = new dns.MockDnsProvider();
+  sub.claimGameSubdomain({ serviceId: svc, accountId: a, name: 'lambda-smp' }, { env: ENV, now: T0 });
+  await sub.syncGameSubdomainForService(svc, { env: ENV, now: T0, provider });
+  expect(provider.records.size).toBe(2);
+  expect(sub.releaseSubdomainForTerminatedService(svc, T0 + HOUR)).toBe(true);
+  const summary = await sub.runSubdomainSyncTick({ env: ENV, now: T0 + HOUR, provider });
+  expect(summary.failed).toBe(0);
+  /* Tick also reconciles other tests' pending rows into this mock;
+     assert only this service's records are gone. */
+  expect([...provider.records.values()].some((r) => r.name.includes('lambda-smp'))).toBe(false);
+  expect(sub.getGameSubdomain(svc, ENV, T0 + HOUR).fqdn).toBeNull();
+
+  /* Orphan: service terminated without the hook (direct status flip). */
+  const svc2 = insertService(a);
+  sub.claimGameSubdomain({ serviceId: svc2, accountId: a, name: 'mu-smp' }, { env: ENV, now: T0 });
+  await sub.syncGameSubdomainForService(svc2, { env: ENV, now: T0, provider });
+  database().query("UPDATE services SET status = 'terminated' WHERE id = ?").run(svc2);
+  const tick = await sub.runSubdomainSyncTick({ env: ENV, now: T0 + HOUR, provider });
+  expect(tick.released).toBe(1);
+  expect([...provider.records.values()].some((r) => r.name.includes('mu-smp'))).toBe(false);
+});
+
+test('targets: non-Minecraft A only, wake-off SRV port, panel mode, hostname node, IPv6', async () => {
+  const a = makeAccount();
+  const provider = new dns.MockDnsProvider();
+
+  const terraria = insertService(a, { productName: 'Terraria Server', publishedPort: 32771 });
+  sub.claimGameSubdomain({ serviceId: terraria, accountId: a, name: 'terra-world' }, { env: ENV, now: T0 });
+  const terraView = await sub.syncGameSubdomainForService(terraria, { env: ENV, now: T0, provider });
+  expect(terraView.minecraft).toBe(false);
+  expect(terraView.address).toBe('terra-world.play.example.gg:32771');
+  expect([...provider.records.values()].filter((r) => r.name.includes('terra'))).toHaveLength(1);
+
+  const bedrock = insertService(a, { productName: 'Minecraft Bedrock', publishedPort: 19132 });
+  sub.claimGameSubdomain({ serviceId: bedrock, accountId: a, name: 'bedrock-smp' }, { env: ENV, now: T0 });
+  const bedrockView = await sub.syncGameSubdomainForService(bedrock, { env: ENV, now: T0, provider });
+  expect(bedrockView.minecraft).toBe(false); // UDP: no _minecraft._tcp SRV
+  expect([...provider.records.values()].some((r) => r.type === 'SRV' && r.name.includes('bedrock'))).toBe(false);
+
+  const direct = insertService(a, { publishedPort: 32772 });
+  sub.claimGameSubdomain({ serviceId: direct, accountId: a, name: 'direct-smp' }, { env: ENV, now: T0 });
+  await sub.syncGameSubdomainForService(direct, {
+    env: { ...ENV, MICAHOST_WAKE_MODE: 'off' }, now: T0, provider,
+  });
+  const directSrv = [...provider.records.values()].find((r) => r.name === '_minecraft._tcp.direct-smp.play.example.gg');
+  expect(directSrv?.srv?.port).toBe(32772);
+
+  const panelSvc = insertService(a, { publishedPort: 32773 });
+  sub.claimGameSubdomain({ serviceId: panelSvc, accountId: a, name: 'panel-smp' }, { env: ENV, now: T0 });
+  await sub.syncGameSubdomainForService(panelSvc, {
+    env: { ...ENV, MICAHOST_WAKE_MODE: 'panel', MICAHOST_WAKE_PROXY_PORT: '25566' },
+    now: T0, provider,
+  });
+  const panelRecords = [...provider.records.values()].filter((r) => r.name.includes('panel-smp'));
+  expect(panelRecords.find((r) => r.type === 'CNAME')?.content).toBe('panel.example.gg');
+  expect(panelRecords.find((r) => r.type === 'SRV')?.srv)
+    .toEqual({ priority: 0, weight: 5, port: 25566, target: 'panel.example.gg' });
+
+  const hostSvc = insertService(a, { node: hostnameNodeId, publishedPort: 32774 });
+  sub.claimGameSubdomain({ serviceId: hostSvc, accountId: a, name: 'hostnode-smp' }, { env: ENV, now: T0 });
+  await sub.syncGameSubdomainForService(hostSvc, { env: ENV, now: T0, provider });
+  const hostRecords = [...provider.records.values()].filter((r) => r.name.includes('hostnode-smp'));
+  expect(hostRecords.find((r) => r.type === 'CNAME')?.content).toBe('sg1.nodes.example.gg');
+  expect(hostRecords.find((r) => r.type === 'SRV')?.srv?.target).toBe('sg1.nodes.example.gg');
+
+  const v6 = sub.buildDesiredDnsRecords({
+    fqdn: 'v6.play.example.gg',
+    serviceId: 'svc',
+    target: { host: '2001:4860:4860::8888', port: 25565, minecraft: true },
+  });
+  expect(v6.map((r) => r.type)).toEqual(['AAAA', 'SRV']);
+  expect(v6[1].srv?.target).toBe('v6.play.example.gg');
+});
+
+test('sync failures surface with backoff; provider-off keeps claim pending', async () => {
+  const a = makeAccount();
+  const svc = insertService(a);
+  const provider = new dns.MockDnsProvider();
+  sub.claimGameSubdomain({ serviceId: svc, accountId: a, name: 'nu-smp' }, { env: ENV, now: T0 });
+
+  const noProvider = await sub.syncGameSubdomainForService(svc, { env: ENV, now: T0, provider: null });
+  expect(noProvider.syncStatus).toBe('pending');
+  expect(noProvider.syncError).toContain('chưa được cấu hình');
+
+  provider.failNext = 1;
+  const failed = await sub.syncGameSubdomainForService(svc, { env: ENV, now: T0 + HOUR, provider });
+  expect(failed.syncStatus).toBe('error');
+  expect(failed.syncError).toContain('Mock DNS');
+  const row = database().query<{ next_retry_at: number }, [string]>(
+    'SELECT next_retry_at FROM game_subdomains WHERE service_id = ?',
+  ).get(svc);
+  expect(row!.next_retry_at).toBeGreaterThan(T0 + HOUR);
+
+  const tick = await sub.runSubdomainSyncTick({ env: ENV, now: row!.next_retry_at + 1, provider });
+  expect(tick.failed).toBe(0);
+  expect(sub.getGameSubdomain(svc, ENV, T0 + 2 * HOUR).syncStatus).toBe('synced');
+});
+
+test('foreign-comment record is a surfaced conflict, never overwritten', async () => {
+  const a = makeAccount();
+  const svc = insertService(a);
+  const provider = new dns.MockDnsProvider();
+  provider.seed({
+    type: 'A', name: 'xi-smp.play.example.gg', content: '45.67.89.99',
+    ttl: 300, comment: 'manual by admin', srv: null,
+  });
+  sub.claimGameSubdomain({ serviceId: svc, accountId: a, name: 'xi-smp' }, { env: ENV, now: T0 });
+  const view = await sub.syncGameSubdomainForService(svc, { env: ENV, now: T0, provider });
+  expect(view.syncStatus).toBe('error');
+  expect(view.syncError).toContain('quản lý thủ công');
+  expect([...provider.records.values()][0].content).toBe('45.67.89.99');
+});
+
+test('rate limit: claim churn is capped per account', () => {
+  const a = makeAccount();
+  for (let i = 0; i < 10; i++) {
+    const svc = insertService(a);
+    sub.claimGameSubdomain(
+      { serviceId: svc, accountId: a, name: `churn-${i}-smp` }, { env: ENV, now: T0 },
+    );
+    sub.releaseGameSubdomain({ serviceId: svc, accountId: a, reason: 'released' }, { env: ENV, now: T0 });
+  }
+  const svc = insertService(a);
+  expect(() => sub.claimGameSubdomain(
+    { serviceId: svc, accountId: a, name: 'churn-final' }, { env: ENV, now: T0 },
+  )).toThrow(/quá nhanh/);
+});
+
+test('cloudflare provider: SRV body, auth header, delete-404, sanitized errors', async () => {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchFn = (async (url: string, init: RequestInit = {}) => {
+    calls.push({ url: String(url), init });
+    if (init.method === 'DELETE') {
+      return new Response(JSON.stringify({ success: false, errors: [{ code: 81044, message: 'not found' }] }), { status: 404 });
+    }
+    if (init.method === 'POST') {
+      return new Response(JSON.stringify({
+        success: true,
+        result: { id: 'cf-1', type: 'SRV', name: '_minecraft._tcp.smp.play.example.gg', ttl: 300 },
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: true, result: [] }), { status: 200 });
+  }) as typeof fetch;
+  const provider = new dns.CloudflareDnsProvider({
+    zoneId: 'a'.repeat(32), token: 'test-token-value-1234567890', fetchFn,
+  });
+  const id = await provider.upsert({
+    type: 'SRV',
+    name: '_minecraft._tcp.smp.play.example.gg',
+    content: '',
+    srv: { priority: 0, weight: 5, port: 25565, target: 'smp.play.example.gg' },
+    ttl: 300,
+    comment: 'micahost-game-subdomain service=x',
+  });
+  expect(id).toBe('cf-1');
+  const body = JSON.parse(String(calls[0].init.body));
+  expect(body.proxied).toBe(false);
+  expect(body.data).toEqual({ priority: 0, weight: 5, port: 25565, target: 'smp.play.example.gg' });
+  expect((calls[0].init.headers as Record<string, string>).Authorization)
+    .toBe('Bearer test-token-value-1234567890');
+  await provider.deleteRecord('gone'); // 404 = already deleted, no throw
+
+  const failing = new dns.CloudflareDnsProvider({
+    zoneId: 'a'.repeat(32),
+    token: 'super-secret-token-value-xyz',
+    fetchFn: (async () => new Response(
+      JSON.stringify({ success: false, errors: [{ code: 10000, message: 'Authentication error' }] }),
+      { status: 403 },
+    )) as unknown as typeof fetch,
+  });
+  const error = await failing.listByName('smp.play.example.gg').then(
+    () => new Error('expected failure'),
+    (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
+  );
+  expect(error.message).toContain('403');
+  expect(error.message).not.toContain('super-secret');
+});
+
+test('provider config state: partial, invalid, mock refused in production', () => {
+  expect(dns.dnsProviderConfigState({}).state).toBe('unconfigured');
+  expect(dns.dnsProviderConfigState({ MICAHOST_CLOUDFLARE_API_TOKEN: 'x'.repeat(30) }).state).toBe('partial');
+  expect(dns.dnsProviderConfigState({
+    MICAHOST_CLOUDFLARE_API_TOKEN: 'x'.repeat(30),
+    MICAHOST_CLOUDFLARE_ZONE_ID: 'not-hex',
+  }).state).toBe('invalid');
+  expect(dns.dnsProviderConfigState({
+    MICAHOST_CLOUDFLARE_API_TOKEN: 'x'.repeat(30),
+    MICAHOST_CLOUDFLARE_ZONE_ID: 'b'.repeat(32),
+  })).toEqual({ state: 'ready', kind: 'cloudflare' });
+  expect(dns.dnsProviderConfigState({ MICAHOST_DNS_PROVIDER: 'mock' }))
+    .toEqual({ state: 'ready', kind: 'mock' });
+  expect(dns.dnsProviderConfigState({ MICAHOST_DNS_PROVIDER: 'mock', NODE_ENV: 'production' }).state)
+    .toBe('invalid');
+  expect(dns.dnsProviderFromEnv({})).toBeNull();
+});
+
+test('wake routing uses claimed hostname (node config + panel resolver)', async () => {
+  const a = makeAccount();
+  const svc = insertService(a, { publishedPort: 32780 });
+  sub.claimGameSubdomain({ serviceId: svc, accountId: a, name: 'omicron-smp' }, { env: ENV, now: T0 });
+
+  /* No sleep settings row at all: claimed address must still route. */
+  const config = wakeNode.buildWakeConfigForNode(nodeId, {
+    now: T0,
+    env: { MICAHOST_ORIGIN: 'https://panel.example.gg' },
+  });
+  const route = config?.services.find((s) => s.hostname === 'omicron-smp.play.example.gg');
+  expect(route?.serviceId).toBe(svc);
+  expect(route?.state).toBe('awake');
+  expect(route?.backendPort).toBe(32780);
+
+  const target = await wakeProxy.resolveWakeTargetByHostname('Omicron-SMP.play.example.gg.');
+  expect(target?.serviceId).toBe(svc);
+  expect(target?.backendPort).toBe(32780);
+  expect(sub.claimedSubdomainFqdn(svc)).toBe('omicron-smp.play.example.gg');
+});

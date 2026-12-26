@@ -1,6 +1,6 @@
 import { database, hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
 import type { APIRoute } from 'astro';
-import { convertToPayByPlay, getCustomerService, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, recordPanelOperation, setSleepSettings, sleepServiceNow, wakeService, type ShopService } from '../../../../../server/shop';
+import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -126,6 +126,10 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'sleep-now': { limit: 10, windowMs: 60_000 },
   'sleep-link-rotate': { limit: 5, windowMs: 60_000 },
   'sleep-link-revoke': { limit: 5, windowMs: 60_000 },
+  'subdomain-check': { limit: 60, windowMs: 60_000 },
+  'subdomain-claim': { limit: 10, windowMs: 10 * 60_000 },
+  'subdomain-rename': { limit: 10, windowMs: 10 * 60_000 },
+  'subdomain-release': { limit: 5, windowMs: 10 * 60_000 },
 };
 const PANEL_DEFAULT_RATE = { limit: 240, windowMs: 60_000 };
 
@@ -147,7 +151,11 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   // Sleep actions carry their own guards (suspended/expired/wallet/cap) and
   // pay-by-play services have no monthly expiry, so they skip this gate.
   const sleepAction = action === 'sleep' || action.startsWith('sleep-')
-    || action.startsWith('game-backup');
+    || action.startsWith('game-backup')
+    /* Subdomain status/check/release stay available while suspended;
+       claim/rename keep the active-service gate below. */
+    || action === 'subdomain' || action === 'subdomain-check'
+    || action === 'subdomain-release';
   // H4: pay-by-play has no monthly clock; active + pay-by-play is operable
   // regardless of the stale expires_at.
   const expired = service.expires_at <= Date.now() && !isPayByPlayService(service.id);
@@ -750,6 +758,80 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
 }
 
 
+/* Free game subdomain (server/shop/subdomain.ts). Claim/rename/release
+   change the server's public identity, so like sleep actions they are
+   owner-or-full-admin only; limited staff may view the current address.
+   DNS sync runs immediately after a mutation so the panel shows the
+   real sync state; the minute scheduler reconciles retries. */
+function subdomainErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
+  if (error instanceof SubdomainError) {
+    const dict = isEn ? errorsEn : errorsVi;
+    const code = `subdomain.${error.code}`;
+    const localized = (dict as Record<string, string>)[code];
+    /* VI module messages carry the specifics (fqdn, cooldown hours);
+       EN clients get the dictionary text for the stable code. */
+    const text = isEn ? (localized ?? m.subdomainFailed) : error.message;
+    return json({ error: text, message: text, code }, error.status);
+  }
+  console.error('panel subdomain api error:', error instanceof Error ? error.message : error);
+  return errJson(m, 'subdomainFailed', 502);
+}
+
+async function handleSubdomainGet(service: ShopService, action: string, url: URL, actorId: number, m: ApiMessages, isEn: boolean) {
+  try {
+    if (action === 'subdomain') {
+      return json({ subdomain: getGameSubdomain(service.id) });
+    }
+    if (action === 'subdomain-check') {
+      if (actorId !== service.account_id && !isFullAdmin(actorId)) {
+        return errJson(m, 'subdomainOwnerOnly', 403);
+      }
+      return json({
+        check: checkSubdomainAvailability({
+          accountId: service.account_id,
+          serviceId: service.id,
+          name: url.searchParams.get('name') ?? '',
+        }),
+      });
+    }
+  } catch (error) {
+    return subdomainErrorResponse(error, m, isEn);
+  }
+  return errJson(m, 'actionNotFound', 404);
+}
+
+async function handleSubdomainPost(service: ShopService, action: string, request: Request, actorId: number, m: ApiMessages, isEn: boolean) {
+  if (actorId !== service.account_id && !isFullAdmin(actorId)) {
+    return errJson(m, 'subdomainOwnerOnly', 403);
+  }
+  try {
+    const body = await payload(request);
+    const name = typeof body?.name === 'string' ? body.name : '';
+    if (action === 'subdomain-claim') {
+      claimGameSubdomain(
+        { serviceId: service.id, accountId: service.account_id, name },
+        { actorId },
+      );
+    } else if (action === 'subdomain-rename') {
+      renameGameSubdomain(
+        { serviceId: service.id, accountId: service.account_id, name },
+        { actorId },
+      );
+    } else if (action === 'subdomain-release') {
+      if (body?.confirm !== true) return errJson(m, 'subdomainReleaseConfirm', 400);
+      releaseGameSubdomain(
+        { serviceId: service.id, accountId: service.account_id, reason: 'released' },
+        { actorId },
+      );
+    } else {
+      return errJson(m, 'actionNotFound', 404);
+    }
+    return json({ subdomain: await syncGameSubdomainForService(service.id) });
+  } catch (error) {
+    return subdomainErrorResponse(error, m, isEn);
+  }
+}
+
 /* Game/code file backups (server/service-backups.ts). Destructive or
    data-bearing actions (create/restore/delete/download) are
    owner-or-full-admin only, like sleep actions (L12: limited staff
@@ -874,6 +956,9 @@ export const GET: APIRoute = async (context) => {
   }
   try {
     if (action === 'sleep') return await handleSleepGet(service, m);
+    if (action === 'subdomain' || action === 'subdomain-check') {
+      return await handleSubdomainGet(service, String(action), url, account.id, m, resolveLang(context.cookies, url) === 'en');
+    }
     if (BACKUP_ACTIONS.has(String(action))) {
       return await handleBackupGet(service, String(action), url, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
@@ -938,6 +1023,9 @@ export const POST: APIRoute = async (context) => {
   try {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert' || action === 'sleep-link-rotate' || action === 'sleep-link-revoke') {
       return await handleSleepPost(service, service.account_id, action, context.request, account.id, m);
+    }
+    if (action === 'subdomain-claim' || action === 'subdomain-rename' || action === 'subdomain-release') {
+      return await handleSubdomainPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
     if (BACKUP_ACTIONS.has(String(action))) {
       return await handleBackupPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');
