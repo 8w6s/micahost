@@ -1,5 +1,5 @@
 import { RateLimiter } from '../../../../server/rate-limit';
-import type { RecipeView } from '../../../../server/egg-recipes';
+import { RecipeArtifactError, type RecipeView } from '../../../../server/egg-recipes';
 import { apiError, apiErrorBody, type ApiErrorCode } from '../../../lib/api-error';
 
 const limiter = new RateLimiter();
@@ -41,6 +41,16 @@ export function recipeErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
   const mapped = ERROR_MESSAGES[message];
   if (mapped) return apiError(mapped[1], mapped[0]);
+  if (error instanceof RecipeArtifactError) {
+    // L1 (bughunt6): pre-charge artifact failures (Hangar external-only,
+    // hash mismatch, non-Paper egg, source down, deadline) are a 422
+    // with the VI detail preserved, not a generic 500. EN clients
+    // render the localized text by code; nobody was charged.
+    return Response.json(
+      apiErrorBody('recipe artifact unavailable', {}, message),
+      { status: 422 },
+    );
+  }
   if (message.startsWith('invalid recipe:') || message.startsWith('invalid share code:')) {
     // Detail (egg/plugin/sha256 reason) stays in the VI message for
     // compatibility; EN clients render the generic localized text by code.

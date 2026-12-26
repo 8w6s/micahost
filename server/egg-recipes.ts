@@ -647,13 +647,31 @@ export interface UseRecipeResult {
 
 const ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
 const ARTIFACT_TOTAL_MAX_BYTES = 192 * 1024 * 1024;
+/** L2 (bughunt6): overall deadline for the whole pre-charge artifact
+ *  download phase (not per hop), so a slow-drip set of 64 artifacts
+ *  cannot hold the request + idempotency slot indefinitely. */
+export const RECIPE_ARTIFACT_DOWNLOAD_DEADLINE_MS = 180_000;
+
+/**
+ * Pre-charge artifact resolution/download failure (Hangar external-only
+ * version, hash mismatch, non-Paper egg, unreachable source, deadline).
+ * L1 (bughunt6): typed so the API layer maps it to a 4xx with the
+ * detail preserved instead of a generic 500 — the customer was never
+ * charged and the message says why.
+ */
+export class RecipeArtifactError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RecipeArtifactError';
+  }
+}
 const BLOCKED_CONFIG_BASENAMES = new Set([
   'ops.json', 'whitelist.json', 'banned-players.json', 'banned-ips.json',
   'eula.txt', 'usercache.json',
 ]);
 
 export type ArtifactHttpFetch = (
-  url: string, cap: number, allowedHosts?: ReadonlySet<string>,
+  url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
 ) => Promise<Uint8Array>;
 
 export interface RecipeInstallDeps {
@@ -662,6 +680,8 @@ export interface RecipeInstallDeps {
   ) => Promise<Uint8Array>;
   /** Test seam for the DNS-pinned HTTPS fetch (mock HTTP, no live calls). */
   fetchHttp?: ArtifactHttpFetch;
+  /** Test seam: shrink the overall artifact-download deadline (L2). */
+  downloadDeadlineMs?: number;
   provision?: (serviceId: string, accountId: number) => Promise<unknown>;
   installFiles?: (input: {
     serviceId: string;
@@ -711,12 +731,12 @@ interface PinnedResponse { status: number; location: string | null; body: Uint8A
  * the custom lookup returns only IPs that passed isPrivateIp, while TLS
  * SNI / Host still use the original hostname.
  */
-function fetchPinnedOnce(url: URL, addresses: string[], cap: number): Promise<PinnedResponse> {
+function fetchPinnedOnce(url: URL, addresses: string[], cap: number, timeoutMs = 60_000): Promise<PinnedResponse> {
   return new Promise((resolvePromise, reject) => {
     const req = httpsRequest(url, {
       method: 'GET',
       headers: { 'user-agent': 'Micahost/1.0 recipe-installer', 'accept-encoding': 'identity' },
-      timeout: 60_000,
+      timeout: timeoutMs,
       lookup: ((_hostname: string, options: unknown, callback: unknown) => {
         const cb = (typeof options === 'function' ? options : callback) as
           (err: Error | null, address: string | Array<{ address: string; family: number }>, family?: number) => void;
@@ -734,7 +754,7 @@ function fetchPinnedOnce(url: URL, addresses: string[], cap: number): Promise<Pi
       res.on('data', (chunk: Buffer) => {
         total += chunk.length;
         if (total > cap) {
-          req.destroy(new Error('Artifact vượt giới hạn 64MB.'));
+          req.destroy(new RecipeArtifactError('Artifact vượt giới hạn 64MB; chưa trừ tiền.'));
           return;
         }
         chunks.push(chunk);
@@ -746,7 +766,7 @@ function fetchPinnedOnce(url: URL, addresses: string[], cap: number): Promise<Pi
       }));
       res.on('error', reject);
     });
-    req.on('timeout', () => req.destroy(new Error('Tải artifact quá thời gian.')));
+    req.on('timeout', () => req.destroy(new RecipeArtifactError('Tải artifact quá thời gian; chưa trừ tiền.')));
     req.on('error', reject);
     req.end();
   });
@@ -760,34 +780,40 @@ function fetchPinnedOnce(url: URL, addresses: string[], cap: number): Promise<Pi
  */
 export function assertAllowedArtifactHost(raw: string, allowedHosts: ReadonlySet<string>): URL {
   let url: URL;
-  try { url = new URL(raw); } catch { throw new Error('URL artifact không hợp lệ.'); }
+  try { url = new URL(raw); } catch { throw new RecipeArtifactError('URL artifact không hợp lệ; chưa trừ tiền.'); }
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   if (url.protocol !== 'https:' || url.username || url.password
     || (url.port && url.port !== '443') || !allowedHosts.has(host)) {
-    throw new Error(`Host tải artifact "${host}" không nằm trong danh sách cho phép.`);
+    throw new RecipeArtifactError(`Host tải artifact "${host}" không nằm trong danh sách cho phép; chưa trừ tiền.`);
   }
   return url;
 }
 
 async function fetchCapped(
-  url: string, cap: number, allowedHosts?: ReadonlySet<string>,
+  url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
 ): Promise<Uint8Array> {
   let current = url;
   for (let hop = 0; hop <= 3; hop++) {
     if (allowedHosts) assertAllowedArtifactHost(current, allowedHosts);
+    const remaining = deadlineAt === undefined ? 60_000 : deadlineAt - Date.now();
+    if (remaining <= 0) {
+      throw new RecipeArtifactError('Tải artifact quá thời gian cho phép; chưa trừ tiền.');
+    }
     const target = await resolvePublicHttpsTarget(current);
-    const res = await fetchPinnedOnce(target.url, target.addresses, cap);
+    const res = await fetchPinnedOnce(
+      target.url, target.addresses, cap, Math.min(60_000, Math.max(1, remaining)),
+    );
     if (res.status >= 300 && res.status < 400) {
-      if (!res.location) throw new Error('Nguồn artifact chuyển hướng không hợp lệ.');
+      if (!res.location) throw new RecipeArtifactError('Nguồn artifact chuyển hướng không hợp lệ; chưa trừ tiền.');
       current = new URL(res.location, current).toString();
       continue;
     }
     if (res.status < 200 || res.status >= 300) {
-      throw new Error(`Không tải được artifact (HTTP ${res.status}).`);
+      throw new RecipeArtifactError(`Không tải được artifact (HTTP ${res.status}); chưa trừ tiền.`);
     }
     return res.body;
   }
-  throw new Error('Nguồn artifact chuyển hướng quá nhiều lần.');
+  throw new RecipeArtifactError('Nguồn artifact chuyển hướng quá nhiều lần; chưa trừ tiền.');
 }
 
 /* ------------------------------------------------------------------ */
@@ -837,7 +863,7 @@ export function resolveHangarDownload(
   artifact: RecipeArtifact, versionJson: unknown,
 ): HangarResolvedArtifact {
   const fail = (why: string): never => {
-    throw new Error(`Artifact ${artifact.name} từ Hangar: ${why}; chưa trừ tiền.`);
+    throw new RecipeArtifactError(`Artifact ${artifact.name} từ Hangar: ${why}; chưa trừ tiền.`);
   };
   if (!versionJson || typeof versionJson !== 'object' || Array.isArray(versionJson)) {
     fail('phản hồi phiên bản không hợp lệ');
@@ -900,6 +926,7 @@ export function resolveHangarDownload(
 export async function downloadHangarArtifact(
   artifact: RecipeArtifact,
   fetchHttp: ArtifactHttpFetch = fetchCapped,
+  deadlineAt?: number,
 ): Promise<Uint8Array> {
   const slug = artifact.source.projectId ?? '';
   const versionId = artifact.source.versionId ?? '';
@@ -907,10 +934,10 @@ export async function downloadHangarArtifact(
     + `${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}`;
   let meta: Uint8Array;
   try {
-    meta = await fetchHttp(metaUrl, 2 * 1024 * 1024, HANGAR_API_HOSTS);
+    meta = await fetchHttp(metaUrl, 2 * 1024 * 1024, HANGAR_API_HOSTS, deadlineAt);
   } catch (error) {
     const why = error instanceof Error ? error.message : 'lỗi không xác định';
-    throw new Error(
+    throw new RecipeArtifactError(
       `Không tra được artifact ${artifact.name} trên Hangar (${slug} @ ${versionId}): ${why} Chưa trừ tiền.`,
     );
   }
@@ -918,45 +945,60 @@ export async function downloadHangarArtifact(
   try {
     parsed = JSON.parse(new TextDecoder().decode(meta));
   } catch {
-    throw new Error(`Artifact ${artifact.name} từ Hangar: phản hồi không phải JSON; chưa trừ tiền.`);
+    throw new RecipeArtifactError(`Artifact ${artifact.name} từ Hangar: phản hồi không phải JSON; chưa trừ tiền.`);
   }
   const resolved = resolveHangarDownload(artifact, parsed);
-  const bytes = await fetchHttp(resolved.downloadUrl, ARTIFACT_MAX_BYTES, HANGAR_DOWNLOAD_HOSTS);
+  let bytes: Uint8Array;
+  try {
+    bytes = await fetchHttp(resolved.downloadUrl, ARTIFACT_MAX_BYTES, HANGAR_DOWNLOAD_HOSTS, deadlineAt);
+  } catch (error) {
+    if (error instanceof RecipeArtifactError) throw error;
+    const why = error instanceof Error ? error.message : 'lỗi không xác định';
+    throw new RecipeArtifactError(
+      `Không tải được artifact ${artifact.name} từ Hangar: ${why} Chưa trừ tiền.`,
+    );
+  }
   if (bytes.byteLength !== resolved.sizeBytes || !verifyArtifactBytes(artifact, bytes)) {
-    throw new Error(`Artifact ${artifact.name} tải từ Hangar không khớp sha256 đã ghim; chưa trừ tiền.`);
+    throw new RecipeArtifactError(`Artifact ${artifact.name} tải từ Hangar không khớp sha256 đã ghim; chưa trừ tiền.`);
   }
   return bytes;
 }
 
 async function downloadArtifactDefault(
-  artifact: RecipeArtifact, baseEggId: string,
+  artifact: RecipeArtifact, baseEggId: string, deadlineAt?: number,
 ): Promise<Uint8Array> {
   const fetchHttp = recipeInstallDeps.fetchHttp ?? fetchCapped;
   if (artifact.source.type === 'url') {
-    return fetchHttp(artifact.source.url!, ARTIFACT_MAX_BYTES);
+    return fetchHttp(artifact.source.url!, ARTIFACT_MAX_BYTES, undefined, deadlineAt);
   }
   if (artifact.source.type === 'modrinth') {
     const meta = await fetchHttp(
       `https://api.modrinth.com/v2/version/${encodeURIComponent(artifact.source.versionId!)}`,
       1024 * 1024,
       MODRINTH_API_HOSTS,
+      deadlineAt,
     );
-    const parsed = JSON.parse(new TextDecoder().decode(meta)) as {
-      files?: Array<{ url?: string; primary?: boolean; filename?: string }>;
-    };
+    let parsed: { files?: Array<{ url?: string; primary?: boolean; filename?: string }> };
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(meta)) as typeof parsed;
+    } catch {
+      throw new RecipeArtifactError(`Artifact ${artifact.name} từ Modrinth: phản hồi không phải JSON; chưa trừ tiền.`);
+    }
     const file = parsed.files?.find((f) => f.primary) ?? parsed.files?.[0];
-    if (!file?.url) throw new Error(`Không tìm thấy file Modrinth cho ${artifact.name}.`);
-    return fetchHttp(file.url, ARTIFACT_MAX_BYTES, MODRINTH_DOWNLOAD_HOSTS);
+    if (!file?.url) {
+      throw new RecipeArtifactError(`Không tìm thấy file Modrinth cho ${artifact.name}; chưa trừ tiền.`);
+    }
+    return fetchHttp(file.url, ARTIFACT_MAX_BYTES, MODRINTH_DOWNLOAD_HOSTS, deadlineAt);
   }
   // Hangar: PAPER-platform plugin jars for the Minecraft Paper base egg
   // only. Anything else is refused BEFORE charging (and before any HTTP).
   if (baseEggId !== HANGAR_BASE_EGG_ID || artifact.kind !== 'plugin') {
-    throw new Error(
+    throw new RecipeArtifactError(
       `Artifact ${artifact.name} từ Hangar chỉ cài tự động được cho plugin của egg Minecraft Paper; `
       + 'công thức này dùng egg/loại artifact khác nên chưa thể dùng lúc này. Chưa trừ tiền.',
     );
   }
-  return downloadHangarArtifact(artifact, fetchHttp);
+  return downloadHangarArtifact(artifact, fetchHttp, deadlineAt);
 }
 
 function mergeConfigContent(path: string, existing: string, values: Record<string, string>): string {
@@ -1115,13 +1157,13 @@ export async function useRecipe(input: {
 
   for (const key of Object.keys(payload.variables)) {
     if (isBlockedCodeEnvKey(key) || /(TOKEN|SECRET|PASSWORD|API_KEY)$/.test(key)) {
-      throw new Error(`Biến ${key} trong công thức không được phép đặt tự động.`);
+      throw new Error(`invalid recipe: biến ${key} không được phép đặt tự động`);
     }
   }
   for (const path of Object.keys(payload.configOverrides)) {
     const base = path.split('/').pop() ?? path;
     if (BLOCKED_CONFIG_BASENAMES.has(base.toLowerCase())) {
-      throw new Error(`Công thức không được ghi đè ${base}.`);
+      throw new Error(`invalid recipe: không được ghi đè ${base}`);
     }
   }
 
@@ -1134,7 +1176,7 @@ export async function useRecipe(input: {
   `).get(input.productId);
   if (!product || !product.monthly_price) throw new Error('product unavailable');
   if (productEggId(product.provision_config) !== payload.baseEggId) {
-    throw new Error(`Gói đã chọn không chạy egg gốc "${payload.baseEggId}" của công thức; hãy chọn gói khớp egg.`);
+    throw new RecipeArtifactError(`Gói đã chọn không chạy egg gốc "${payload.baseEggId}" của công thức; hãy chọn gói khớp egg. Chưa trừ tiền.`);
   }
   let locations: string[] = [];
   try {
@@ -1152,18 +1194,62 @@ export async function useRecipe(input: {
     productId: product.id, provisionConfig: productProv,
   });
 
+  // L2 (bughunt6): balance gate BEFORE any download — an empty-wallet
+  // account must not burn panel bandwidth / Hangar rate budget pulling
+  // up to 192MB for an install that can never charge. Phase 2 still
+  // re-checks atomically inside the debit transaction (race-safe).
+  const balance = db.query<{ balance: number }, [number]>(
+    'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+  ).get(input.accountId)?.balance ?? 0;
+  if (balance < product.monthly_price) throw new Error('insufficient balance');
+  // Pinned sizes are known up front: refuse an over-cap set before
+  // downloading a single byte (downloaded sizes re-checked below).
+  const pinnedTotal = payload.artifacts.reduce(
+    (sum, artifact) => sum + (artifact.sizeBytes ?? 0), 0,
+  );
+  if (pinnedTotal > ARTIFACT_TOTAL_MAX_BYTES
+    || payload.artifacts.some((a) => (a.sizeBytes ?? 0) > ARTIFACT_MAX_BYTES)) {
+    throw new RecipeArtifactError('Tổng artifact vượt giới hạn cài đặt; chưa trừ tiền.');
+  }
+
+  const deadlineAt = Date.now()
+    + (recipeInstallDeps.downloadDeadlineMs ?? RECIPE_ARTIFACT_DOWNLOAD_DEADLINE_MS);
   const download = recipeInstallDeps.downloadArtifact
-    ?? ((artifact: RecipeArtifact) => downloadArtifactDefault(artifact, payload.baseEggId));
+    ?? ((artifact: RecipeArtifact) => downloadArtifactDefault(artifact, payload.baseEggId, deadlineAt));
   const artifacts: Array<{ artifact: RecipeArtifact; bytes: Uint8Array }> = [];
   let totalBytes = 0;
   for (const artifact of payload.artifacts) {
-    const bytes = await download(artifact, { baseEggId: payload.baseEggId });
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0) {
+      throw new RecipeArtifactError(
+        `Tải artifact ${artifact.name} quá thời gian cho phép; chưa trừ tiền.`,
+      );
+    }
+    let bytes: Uint8Array;
+    try {
+      // Overall deadline race (L2): even a download seam that ignores
+      // per-hop timeouts cannot hold the request past the deadline.
+      bytes = await Promise.race([
+        download(artifact, { baseEggId: payload.baseEggId }),
+        new Promise<never>((_resolve, reject) => {
+          setTimeout(() => reject(new RecipeArtifactError(
+            `Tải artifact ${artifact.name} quá thời gian cho phép; chưa trừ tiền.`,
+          )), remaining).unref?.();
+        }),
+      ]);
+    } catch (error) {
+      if (error instanceof RecipeArtifactError) throw error;
+      const why = error instanceof Error ? error.message : 'lỗi không xác định';
+      throw new RecipeArtifactError(
+        `Không tải được artifact ${artifact.name}: ${why} Chưa trừ tiền.`,
+      );
+    }
     if (!verifyArtifactBytes(artifact, bytes)) {
-      throw new Error(`Artifact ${artifact.name} không khớp sha256 đã ghim; chưa trừ tiền.`);
+      throw new RecipeArtifactError(`Artifact ${artifact.name} không khớp sha256 đã ghim; chưa trừ tiền.`);
     }
     totalBytes += bytes.byteLength;
     if (totalBytes > ARTIFACT_TOTAL_MAX_BYTES) {
-      throw new Error('Tổng artifact vượt giới hạn cài đặt; chưa trừ tiền.');
+      throw new RecipeArtifactError('Tổng artifact vượt giới hạn cài đặt; chưa trừ tiền.');
     }
     artifacts.push({ artifact, bytes });
   }

@@ -701,3 +701,64 @@ test('Hangar artifact on a non-Paper egg is refused before any HTTP or charge', 
     expect(balanceOf(friendId)).toBe(200_000);
   } finally { restoreDefaultDeps(); }
 });
+
+test('L1: artifact pre-charge errors map to 422 with detail, not generic 500', async () => {
+  const { recipeErrorResponse } = await import('../src/pages/api/recipes/_shared');
+  let externalError: unknown;
+  try {
+    recipes.resolveHangarDownload(hangarArtifact(), hangarVersionJson({
+      downloads: { PAPER: { downloadUrl: null, externalUrl: 'https://example.com/x.jar', fileInfo: null } },
+    }));
+  } catch (error) { externalError = error; }
+  expect(externalError).toBeInstanceOf(recipes.RecipeArtifactError);
+  const response = recipeErrorResponse(externalError);
+  expect(response.status).toBe(422);
+  const body = await response.json() as { code: string; error: string; message: string };
+  expect(body.code).toBe('recipe artifact unavailable');
+  expect(body.error).toContain('externalUrl');
+  expect(body.error).toContain('chưa trừ tiền');
+  expect(body.message).not.toContain('externalUrl'); // localized generic by code
+  // Unknown errors stay generic 500.
+  const generic = recipeErrorResponse(new Error('boom-internal-detail'));
+  expect(generic.status).toBe(500);
+  const genericBody = await generic.json() as { code: string; error: string };
+  expect(genericBody.code).toBe('generic');
+  expect(genericBody.error).not.toContain('boom-internal-detail');
+});
+
+test('L2: insufficient balance is refused before any artifact download', async () => {
+  const view = recipes.publishRecipe({ ownerAccountId: freshOwner('l2-empty@example.test'), payload: payload('Bản ví rỗng') });
+  let downloads = 0;
+  recipes.setRecipeInstallDepsForTests({
+    downloadArtifact: async () => { downloads++; return new Uint8Array(); },
+    provision: async () => { throw new Error('must not provision'); },
+    installFiles: async () => { throw new Error('must not install'); },
+  });
+  try {
+    setBalance(outsiderId, 1_000);
+    await expect(recipes.useRecipe({
+      recipeId: view.recipe.id, accountId: outsiderId, productId: PRODUCT_ID,
+    })).rejects.toThrow('insufficient balance');
+    expect(downloads).toBe(0);
+    expect(balanceOf(outsiderId)).toBe(1_000);
+  } finally { restoreDefaultDeps(); }
+});
+
+test('L2: overall download deadline bounds a slow-drip artifact, no charge', async () => {
+  const view = recipes.publishRecipe({ ownerAccountId: freshOwner('l2-slow@example.test'), payload: payload('Bản tải chậm') });
+  recipes.setRecipeInstallDepsForTests({
+    downloadArtifact: () => new Promise<Uint8Array>(() => { /* never resolves */ }),
+    downloadDeadlineMs: 50,
+    provision: async () => { throw new Error('must not provision'); },
+    installFiles: async () => { throw new Error('must not install'); },
+  });
+  try {
+    setBalance(friendId, 200_000);
+    const started = Date.now();
+    await expect(recipes.useRecipe({
+      recipeId: view.recipe.id, accountId: friendId, productId: PRODUCT_ID,
+    })).rejects.toThrow('quá thời gian cho phép');
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(balanceOf(friendId)).toBe(200_000);
+  } finally { restoreDefaultDeps(); }
+});

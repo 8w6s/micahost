@@ -63,6 +63,7 @@ export const errorsVi = {
   'recipe insufficient balance': 'Số dư ví không đủ cho tháng đầu. Nạp thêm vào ví rồi thử lại.',
   'monthly quota full': 'Quota gói tháng đang đầy. Hãy vào danh sách chờ hoặc chơi theo buổi/pay-by-play.',
   'invalid recipe': 'Công thức không hợp lệ. Kiểm tra lại egg gốc, nguồn plugin/mod và mã sha256.',
+  'recipe artifact unavailable': 'Chưa tải được plugin/mod của công thức (nguồn ngoài chưa sẵn sàng hoặc không khớp bản ghim). Chưa trừ tiền, thử lại sau hoặc báo tác giả công thức.',
   'recipe import rate limited': 'Nhập công thức quá nhanh, chờ một lúc rồi thử lại.',
   // Biến môi trường code/tool
   'env owner only edit': 'Chỉ chủ dịch vụ hoặc quản trị tối cao mới sửa biến môi trường/token.',
