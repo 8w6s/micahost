@@ -1798,8 +1798,8 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   // Biểu đồ dạng sine mượt (user chọn 2026-12-26): monotone cubic qua
   // mọi điểm dữ liệu, không vượt dải giá trị giữa hai ngày (không bịa
   // đỉnh/đáy), ngày doanh thu 0 vẫn nằm đúng mức 0. Không còn step H/V.
-  expect(analyticsHtml).toMatch(/<path d="M[^"]* C [^"]*" fill="none" stroke="#38bdf8"/);
-  expect(analyticsHtml).not.toMatch(/<path d="M[^"]* H [^"]* V [^"]*" fill="none" stroke="#38bdf8"/);
+  expect(analyticsHtml).toMatch(/<path[^>]* d="M[^"]* C [^"]*" fill="none" stroke="#38bdf8"/);
+  expect(analyticsHtml).not.toMatch(/<path[^>]* d="M[^"]* H [^"]* V [^"]*" fill="none" stroke="#38bdf8"/);
 
   const automationGet = await get('/admin/automation/', adminCookie);
   expect(automationGet.status).toBe(200);
