@@ -48,7 +48,7 @@
   --radius-pill: 999px;
   --shadow-card: 0 12px 32px rgb(0 0 0 / 45%);
   --shadow-pop: 0 18px 44px rgb(0 0 0 / 55%);
-  --focus-ring: 0 0 0 3px rgb(56 189 248 / 22%);
+  --focus-ring: 0 0 0 3px rgb(56 189 248 / 45%); /* L8: >=3:1 non-text vs dark surfaces */
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .u-dim { color: var(--dim); }

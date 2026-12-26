@@ -352,7 +352,8 @@
 .admin-form-grid select:focus,
 .admin-form-grid textarea:focus {
   outline: none;
-  border-color: var(--brand);
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 .admin-span-full {
   grid-column: 1 / -1;

@@ -251,7 +251,7 @@
   border-top: 1px solid var(--border);
   background: var(--surface-raised);
 }
-.zy-terminal-cmd:focus-within { border-top-color: var(--border-strong); background: var(--surface); }
+.zy-terminal-cmd:focus-within { border-top-color: var(--accent); background: var(--surface); box-shadow: inset 0 1px 0 var(--accent); }
 .zy-cmd-prefix { color: var(--dim); font-family: var(--font-mono); font-weight: 700; font-size: 13px; }
 .zy-terminal-cmd input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--ink); font-family: var(--font-mono); font-size: 13px; }
 .zy-terminal-cmd input:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -964,7 +964,7 @@
   border-color: var(--danger-border);
 }
 .game-file-editor textarea { flex: none; width: 100%; height: var(--mp-editor-h, 320px); max-height: calc(88dvh - 170px); min-width: 0; max-width: 100%; min-height: 0; max-height: none; box-sizing: border-box; resize: none; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink-soft); font: 13px/1.65 var(--font-mono); }
-.game-file-editor textarea:focus { outline: none; border-color: var(--border-strong); }
+.game-file-editor textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
 .game-file-editor > button[type="submit"] { flex: none; align-self: flex-end; min-width: 120px; }
 .mp-monaco-host {
   display: block;
@@ -1136,6 +1136,7 @@
 .game-list-actions input:focus {
   border-color: var(--accent) !important;
   outline: none;
+  box-shadow: var(--focus-ring);
 }
 .game-provider-list .game-empty-cell,
 .game-provider-list > p,
@@ -1412,7 +1413,7 @@
   background-color: var(--ink);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2309090b' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5'/%3E%3C/svg%3E");
 }
-.game-panel-shell input[type="checkbox"]:focus-visible { box-shadow: 0 0 0 3px var(--border); }
+.game-panel-shell input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: var(--focus-ring); }
 .game-permission-option > span { display: grid; gap: 3px; }
 .game-permission-option strong { color: var(--ink); font-size: 12px; font-weight: 500; text-transform: capitalize; }
 .game-permission-option small { color: var(--muted); font-size: 11px; line-height: 1.4; }
@@ -1591,7 +1592,7 @@
   font-family: var(--font-mono);
   font-size: 13px;
 }
-.pt-var-input:focus { outline: none; border-color: var(--dim); }
+.pt-var-input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
 .pt-var-input:disabled { opacity: .65; cursor: not-allowed; }
 .pt-var-desc { margin: 0; font-size: 12px; line-height: 1.45; color: var(--dim); }
 @media (max-width: 860px) {
@@ -1819,7 +1820,7 @@
 .gp-sub-note { margin: 10px 0 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
 .gp-sub-form { display: flex; flex-wrap: wrap; align-items: stretch; gap: 9px; margin-top: 12px; }
 .gp-sub-input-group { display: flex; align-items: center; flex: 1 1 280px; min-width: 0; height: 38px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); overflow: hidden; transition: border-color .15s ease; }
-.gp-sub-input-group:focus-within { border-color: var(--border-strong); }
+.gp-sub-input-group:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .gp-sub-input-group input { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 4px 0 12px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; font-family: var(--font-mono); outline: none; }
 .gp-sub-input-group input::placeholder { color: var(--dim); }
 .gp-sub-input-group input:disabled { opacity: .55; cursor: not-allowed; }
@@ -2116,7 +2117,7 @@
   padding: 6px 6px 6px 14px; border: 1px solid var(--border);
   border-radius: var(--radius-sm); background: var(--surface);
 }
-.gp-addon-search:focus-within { border-color: var(--border-strong); }
+.gp-addon-search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .gp-addon-search-icon { display: inline-flex; color: var(--dim); flex: 0 0 auto; }
 .gp-addon-search input {
   flex: 1; min-width: 0; border: 0; outline: none; background: transparent;

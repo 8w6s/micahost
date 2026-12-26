@@ -831,7 +831,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
                         <div><span>{m.nodeHealthError}</span><strong>{health.lastError}</strong></div>
                       )}
                       {(() => {
-                        const skew = assessAgentVersion(health?.version);
+                        const skew = assessAgentVersion(health?.version, health?.protocol);
                         const skewLabel = skew === 'ok' ? ovhCopy.skewOk
                           : skew === 'outdated' ? ovhCopy.skewOutdated
                           : skew === 'unsupported' ? ovhCopy.skewUnsupported

@@ -37,7 +37,7 @@ new UI must use these tokens/patterns instead of inventing values.
 | `--radius-sm` / `--radius` / `--radius-lg` / `--radius-pill` | `8px` / `12px` / `16px` / `999px` | controls / cards / hero+dialogs / badges+chips only |
 | `--shadow-card` | `0 12px 32px rgb(0 0 0 / 45%)` | floating cards/menus |
 | `--shadow-pop` | `0 18px 44px rgb(0 0 0 / 55%)` | dropdowns/dialogs |
-| `--focus-ring` | `0 0 0 3px rgb(56 189 248 / 22%)` | focus-visible on controls |
+| `--focus-ring` | `0 0 0 3px rgb(56 189 248 / 45%)` | focus-visible on controls (L8: ≥3:1 non-text) |
 | `--content` | `1200px` | shop content width |
 | `--font-mono` | `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` | console, addresses, codes |
 

@@ -231,3 +231,26 @@ test('M4: legacy partial swap recovery does not store new token as grace', async
     actor: actor(), probe: async () => true,
   });
 });
+
+test('L7: expired grace does not block a new rotation forever', async () => {
+  const node = shop.saveInfraNode({
+    name: 'rotation-node-grace', driver: 'mica-agent',
+    endpoint: 'https://node2.example.com', authToken: 'b'.repeat(64),
+    location: 'OVH SGP', cpuCores: 6, ramGb: 32, diskGb: 512, enabled: true,
+  });
+  const t0 = Date.now();
+  rotation.beginTokenRotation(node.id, { actor: actor(), now: t0 });
+  const confirmed = await rotation.confirmTokenRotation(node.id, {
+    actor: actor(), probe: async () => true, now: t0,
+  });
+  expect(confirmed.state).toBe('grace');
+  // Still in grace: begin refuses.
+  expect(() => rotation.beginTokenRotation(node.id, { actor: actor(), now: t0 + 1000 }))
+    .toThrow(/ân hạn/);
+  // After grace expiry: begin clears the stale row and proceeds.
+  const afterGrace = t0 + rotation.ROTATION_GRACE_MS + 1000;
+  expect(rotation.wakeGraceToken(node.id, afterGrace)).toBeNull();
+  const begun = rotation.beginTokenRotation(node.id, { actor: actor(), now: afterGrace });
+  expect(begun.status.state).toBe('pending');
+  expect(begun.newToken).toHaveLength(64);
+});
