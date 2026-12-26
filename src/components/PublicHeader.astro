@@ -48,6 +48,9 @@ const account = Astro.locals.account;
     // Scroll lock while the panel is open (eval major 1); the CSS only
     // applies it under the collapse breakpoint.
     document.documentElement.classList.toggle('menu-open', open);
+    /* Scroll is locked while open; keep tab/AT out of the page behind. */
+    document.querySelector('main')?.toggleAttribute('inert', open);
+    document.querySelector('footer')?.toggleAttribute('inert', open);
     const label = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
     if (label) {
       menuButton.setAttribute('aria-label', label);

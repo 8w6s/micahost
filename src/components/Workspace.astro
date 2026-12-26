@@ -970,12 +970,21 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       });
     });
 
-    const setDrawer = (open: boolean) => {
+    const setDrawer = (open: boolean, moveFocus = false) => {
       sidebar?.classList.toggle('is-open', open);
       button?.setAttribute('aria-expanded', String(open));
       button?.setAttribute('aria-label', open ? (bodyDs.closeMenu || 'Close menu') : (bodyDs.openMenu || 'Open menu'));
       if (backdrop) backdrop.hidden = !open;
       document.documentElement.classList.toggle('ws-drawer-open', open);
+      /* Open drawer is modal-ish (backdrop + scroll lock): keep keyboard
+         and AT out of the page behind it, and never strand focus in a
+         closing drawer. */
+      workspaceMain?.toggleAttribute('inert', open);
+      if (open && moveFocus) {
+        sidebar?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
+      } else if (!open && sidebar?.contains(document.activeElement)) {
+        button?.focus();
+      }
     };
     window.addEventListener('pageshow', (event) => {
       workspaceMain?.classList.remove('is-loading');
@@ -984,9 +993,10 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       /* bfcache restore must not resurrect drawer + scroll lock. */
       if (event.persisted) setDrawer(false);
     });
-    button?.addEventListener('click', () => {
+    button?.addEventListener('click', (event) => {
       if (!sidebar) return;
-      setDrawer(!sidebar.classList.contains('is-open'));
+      const opening = !sidebar.classList.contains('is-open');
+      setDrawer(opening, opening && event.detail === 0);
     });
     document.querySelectorAll<HTMLButtonElement>('[data-mobile-close-sidebar]').forEach((closeBtn) => {
       closeBtn.addEventListener('click', () => setDrawer(false));

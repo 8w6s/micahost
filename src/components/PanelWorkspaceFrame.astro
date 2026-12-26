@@ -327,13 +327,20 @@ const maskedEmail = (() => {
   const sidebar = document.querySelector<HTMLElement>('#workspace-sidebar');
   const openMenuLabel = mobileBtn?.getAttribute('aria-label') || 'Open menu';
   const closeMenuLabel = backdrop?.getAttribute('aria-label') || 'Close menu';
-  const toggleMobile = (open: boolean) => {
+  const panelMain = document.querySelector<HTMLElement>('.ws-main');
+  const toggleMobile = (open: boolean, moveFocus = false) => {
     sidebar?.classList.toggle('is-open', open);
     mobileBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
     mobileBtn?.setAttribute('aria-label', open ? closeMenuLabel : openMenuLabel);
     document.querySelector('[data-tabbar-more]')?.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (backdrop) backdrop.hidden = !open;
     document.documentElement.classList.toggle('ws-drawer-open', open);
+    panelMain?.toggleAttribute('inert', open);
+    if (open && moveFocus) {
+      sidebar?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
+    } else if (!open && sidebar?.contains(document.activeElement)) {
+      mobileBtn?.focus();
+    }
   };
   document.querySelector('[data-tabbar-more]')?.addEventListener('click', () => toggleMobile(true));
   /* Bottom tab bar yields to the on-screen keyboard (console input).
@@ -363,7 +370,10 @@ const maskedEmail = (() => {
     }
   });
   document.addEventListener('focusout', () => window.setTimeout(syncKeyboard, 60));
-  mobileBtn?.addEventListener('click', () => toggleMobile(!sidebar?.classList.contains('is-open')));
+  mobileBtn?.addEventListener('click', (event) => {
+    const opening = !sidebar?.classList.contains('is-open');
+    toggleMobile(opening, opening && event.detail === 0);
+  });
   backdrop?.addEventListener('click', () => toggleMobile(false));
   window.matchMedia('(min-width: 801px)').addEventListener('change', (event) => {
     if (event.matches && mobileBtn?.getAttribute('aria-expanded') === 'true') toggleMobile(false);
