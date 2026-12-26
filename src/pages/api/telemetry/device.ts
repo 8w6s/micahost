@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { hasStaffPermission } from '../../../../server/accounts';
 import { BodyTooLargeError, readTextBody } from '../../../../server/http-body';
 import { listDeviceTelemetry, recordDeviceTelemetry } from '../../../../server/telemetry';
+import { envFlagOn } from '../../../../server/env-validation';
 
 export const prerender = false;
 
@@ -13,7 +14,7 @@ export const POST: APIRoute = async ({ request, locals, clientAddress }) => {
       return new Response(null, { status: 400 });
     }
     const payload = body as Record<string, unknown>;
-    const forwarded = process.env.MICAHOST_TRUST_CLOUDFLARE === '1'
+    const forwarded = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
       ? (request.headers.get('cf-connecting-ip') ?? '')
       : '';
     const ip = (forwarded.split(',')[0] || clientAddress || '').trim();

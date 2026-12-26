@@ -492,4 +492,12 @@ ngân hàng/SePay.
   của code server). Mất/đổi khóa mà không qua quy trình xoay khóa
   (`MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS` giữ khóa cũ trong lúc
   re-encrypt) là mất các secret đã lưu — sao lưu khóa cùng `.env` mã hóa.
+  Quy trình xoay khóa (bughunt11 M7): đặt khóa mới vào
+  `MICAHOST_CONFIG_ENCRYPTION_KEY`, khóa cũ vào
+  `MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS`, restart API — boot tự chạy
+  sweep re-encrypt mọi secret đã lưu (settings, code env, token agent,
+  `infra_nodes.auth_token`) và log kết quả; hoặc chạy tay
+  `bun run secrets:rotate` (exit 1 nếu còn dòng không giải mã được).
+  Khi log báo `failed=0` thì xóa biến `_PREVIOUS`. Giải mã thất bại
+  không bao giờ ghi đè ciphertext bằng chuỗi rỗng.
 - Một panel host + một DB SQLite: chưa HA; RTO phụ thuộc restore backup.

@@ -25,6 +25,7 @@ import { resolveHoldsBulk } from '../../../server/payment-holds-bulk';
 import { cardTopupAvailability, getCardTopupSettings, listAdminCardTopups, reconcilePendingCardTopups, resolveCardTopupByAdmin, resolveCardTopupsBulkByAdmin, saveCardTopupSettings } from '../../../server/card-topup';
 import { collectLaunchReadiness } from '../../../server/launch-readiness';
 import { ovhMockAllowed } from '../../../server/demo-guard';
+import { envFlagOn, isProductionEnv } from '../../../server/env-validation';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -37,7 +38,7 @@ if ((Astro.params.section ?? '').replace(/\/+$/, '') === 'payment-settings') {
 }
 // Infrastructure/node setup is hidden until it is actually sold
 // (MICAHOST_ENABLE_INFRA=1); game servers run on the custom panel.
-if (!isInfraEnabled() && ['infrastructure', 'ovh-source'].includes((Astro.params.section ?? '').replace(/\/+$/, '').split('/')[0])) {
+if (!isInfraEnabled() && ['infrastructure', 'ovh-source', 'ha-tang', 'nguon-ovh'].includes((Astro.params.section ?? '').replace(/\/+$/, '').split('/')[0])) { // L1: VI canonical names gated too
   return Astro.redirect('/admin/', 303);
 }
 const section = (() => {
@@ -717,7 +718,9 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
       );
     }
     if (form.get('intent') === 'add-location') {
-      addLocation(String(form.get('location_name') ?? ''));
+      const locationName = String(form.get('location_name') ?? '');
+      addLocation(locationName);
+      recordAdminAudit(account.id, 'Thêm khu vực mở bán', 'location', locationName.trim().slice(0, 60), '', account.email);
       return Astro.redirect('/admin/products/?saved=1', 303);
     }
     if (form.get('intent') === 'save-custom-pricing') {
@@ -809,6 +812,8 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
       pteroBackups: Number(form.get('ptero_backups') ?? 0),
       provisionConfig,
       locationStock,
+      actorId: account.id,
+      quotaOverrideReason: String(form.get('quota_override_reason') ?? ''),
     });
     if (productId && form.has('ovh_plan_code')) {
       const ovhPlanCode = String(form.get('ovh_plan_code') ?? '').trim();
@@ -820,7 +825,6 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
         applyCalculatedPriceNow: false,
       });
     }
-    recordAdminAudit(account.id, productId ? 'Cập nhật gói dịch vụ' : 'Tạo gói dịch vụ', 'product', productId ?? String(form.get('name') ?? ''), `${String(form.get('name') ?? '')} · ${result.published ? 'Đang mở bán' : 'Bản nháp'}`, account.email);
     if (productDetailMatch && productId) {
       return Astro.redirect(`/admin/products/${productId}/?saved=${result.published ? 'product' : 'draft'}`, 303);
     }
@@ -868,10 +872,13 @@ if (Astro.request.method === 'POST' && section === 'env') {
     const envKey = String(form.get('key') ?? '').trim();
     if (intent === 'delete') {
       deleteEnvEntry(envKey);
-      recordAdminAudit(account.id, 'env.delete', 'environment', envKey, '', account.email);
+      recordAdminAudit(account.id, 'env.delete', 'environment', envKey, 'cleared', account.email);
     } else {
-      upsertEnvEntry(envKey, String(form.get('value') ?? ''));
-      recordAdminAudit(account.id, 'env.upsert', 'environment', envKey, '', account.email);
+      const envValue = String(form.get('value') ?? '');
+      upsertEnvEntry(envKey, envValue);
+      // L6: detail beyond the key, never the value itself.
+      recordAdminAudit(account.id, 'env.upsert', 'environment', envKey,
+        envValue ? `set (${envValue.length} chars)` : 'set (empty)', account.email);
     }
     return Astro.redirect('/admin/env/?saved=1', 303);
   } catch (err) {
@@ -981,7 +988,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       // This settles a real invoice through the real webhook path, so it is
       // full-admin only and disabled in production unless explicitly opted in.
       if (!isFullAdmin(account.id)) throw new Error('Chỉ quản trị tối cao được mô phỏng webhook SePay.');
-      if (process.env.NODE_ENV === 'production' && process.env.MICAHOST_ALLOW_SEPAY_TEST !== '1') {
+      if (isProductionEnv() && !envFlagOn(process.env, 'MICAHOST_ALLOW_SEPAY_TEST')) {
         throw new Error('Mô phỏng SePay đang tắt ở môi trường production (đặt MICAHOST_ALLOW_SEPAY_TEST=1 để bật).');
       }
       const cfg = getSepaySettings();
@@ -1346,16 +1353,20 @@ const canAbuse = hasStaffPermission(account.id, 3);
 const tickets = !canTickets ? [] : section === 'ho-tro' ? listAllSupportTickets(ticketStatus, ticketQuery) : ['can-xu-ly', ''].includes(section) ? listAllSupportTickets('open') : [];
 const replies = ticket ? listSupportReplies(ticket.id) : [];
 const ticketError = Astro.url.searchParams.has('error') ? rm.ticketUpdateErr : '';
+const canCatalog = hasStaffPermission(account.id, 0);
 const commerce = {
-  catalog: listCatalogProducts(),
+  // L14: load each dataset only for staff bits that can see it.
+  catalog: canCatalog || canBilling || canServices ? listCatalogProducts() : [],
   orders: canBilling ? listAdminOrders() : [],
   invoices: canBilling ? listAdminInvoices() : [],
-  paymentAttempts: listAdminPaymentAttempts(),
+  paymentAttempts: canBilling ? listAdminPaymentAttempts() : [], // L14: billing data only for billing bit
   services: canServices ? listAdminServices() : [],
-  paymentSettings: getPaymentSettings(),
-  sepaySettings: getSepaySettings(),
-  cryptoSettings: getCryptoSettings(),
-  paypalSettings: getPaypalSettings(),
+  // Payment-gateway settings (incl. masked secrets) load only for
+  // full admins; other staff get empty shapes.
+  paymentSettings: fullAdmin ? getPaymentSettings() : ({} as ReturnType<typeof getPaymentSettings>),
+  sepaySettings: fullAdmin ? getSepaySettings() : ({} as ReturnType<typeof getSepaySettings>),
+  cryptoSettings: fullAdmin ? getCryptoSettings() : ({} as ReturnType<typeof getCryptoSettings>),
+  paypalSettings: fullAdmin ? getPaypalSettings() : ({} as ReturnType<typeof getPaypalSettings>),
   fxRates: getFxRates(),
   checkoutAvailable: isCheckoutAvailable(),
   directAdminConfigured: directAdminConfigured(),
@@ -1483,15 +1494,8 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
       if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
       const deltaAmount = Number(form.get('delta_amount') ?? 0);
       const note = String(form.get('note') ?? '');
-      const res = adminAdjustAccountBalance(targetId, deltaAmount, note, account.id);
-      recordAdminAudit(
-        account.id,
-        res.delta >= 0 ? 'Cộng số dư Ví' : 'Trừ số dư Ví',
-        'account',
-        String(targetId),
-        `${res.email}: ${res.delta >= 0 ? '+' : ''}${res.delta} -> ${res.nextBalance} (${note.trim()})`,
-        account.email,
-      );
+      // Audit is written inside adminAdjustAccountBalance's transaction.
+      adminAdjustAccountBalance(targetId, deltaAmount, note, account.id);
       return Astro.redirect('/admin/customers/?saved=1', 303);
     }
   } catch (error) {
@@ -1700,6 +1704,7 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? `Polled ${summary.checked} pending cards (${summary.credited} credited, ${summary.rejected} rejected).` : `Đã hỏi lại cổng ${summary.checked} thẻ đang chờ (${summary.credited} ghi nhận, ${summary.rejected} từ chối).`)}`, 303);
     }
     if (intent === 'card-settings') {
+      const prevCardSettings = getCardTopupSettings();
       saveCardTopupSettings({
         enabled: form.get('enabled') === '1',
         mode: String(form.get('mode') ?? 'mock') === 'http' ? 'http' : 'mock',
@@ -1708,6 +1713,11 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
         api_key: String(form.get('api_key') ?? ''),
         callback_secret: String(form.get('callback_secret') ?? ''),
       }, account.id);
+      // L6: gateway URL/partner/key changes are money-routing decisions —
+      // audit them (changed-field names only, never secret values).
+      recordAdminAudit(account.id, 'Cập nhật cấu hình cổng thẻ cào', 'card_gateway', 'settings',
+        `enabled=${form.get('enabled') === '1'} mode=${String(form.get('mode') ?? 'mock')} base_url=${String(form.get('base_url') ?? '').slice(0, 120)} partner=${String(form.get('partner_id') ?? '').slice(0, 60)} api_key=${String(form.get('api_key') ?? '') ? 'changed' : 'kept'} callback_secret=${String(form.get('callback_secret') ?? '') ? 'changed' : 'kept'} (trước: enabled=${prevCardSettings.enabled} mode=${prevCardSettings.mode})`,
+        account.email);
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? 'Card gateway settings saved.' : 'Đã lưu cấu hình cổng thẻ.')}`, 303);
     }
     throw new Error(rm.invalidAction);
@@ -1936,8 +1946,10 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       if (!existing) throw new Error('Không tìm thấy provisioning.');
       ovhBootstrap = { nodeName: existing.nodeName, script: buildBootstrapScript(existing) };
       recordAdminAudit(account.id, 'Xem script bootstrap node', 'infra', existing.id, existing.nodeName, account.email);
+      // L2: fall through to render the script once in this response.
+    } else {
+      throw new Error('Thao tác không hợp lệ.');
     }
-    throw new Error('Thao tác không hợp lệ.');
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Lỗi OVH không rõ.';
     return Astro.redirect(`/admin/ovh-source/?ovh_error=${encodeURIComponent(msg)}`, 303);
@@ -1946,7 +1958,7 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
 
 const adminAccounts: AdminAccountRow[] = (section === 'khach-hang' || section === 'dich-vu') ? listAccountsWithStats() : [];
 const ipPool: IpPoolRow[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listIpPool() : [];
-const infraNodes: InfraNode[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listInfraNodes() : [];
+const infraNodes: InfraNode[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listInfraNodes().map((n) => ({ ...n, auth_token: '' })) : []; // M7: tokens never enter page props
 const customerRole = Astro.url.searchParams.get('role') ?? 'all';
 const customerQuery = Astro.url.searchParams.get('q') ?? '';
 const customerError = Astro.url.searchParams.get('customer_error') ?? '';

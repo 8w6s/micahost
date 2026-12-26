@@ -55,7 +55,16 @@ function checkGroup(
 }
 
 export function isProductionEnv(env: Env = process.env): boolean {
-  return get(env, 'NODE_ENV') === 'production' || get(env, 'MICAHOST_ENV') === 'production';
+  // M4 (bughunt11): case variants / 'prod' must not silently skip every
+  // production check — normalize instead of exact-matching.
+  const norm = (v: string) => v.trim().toLowerCase();
+  return ['production', 'prod'].includes(norm(get(env, 'NODE_ENV')))
+    || ['production', 'prod'].includes(norm(get(env, 'MICAHOST_ENV')));
+}
+
+/** L8: one flag parser for validation AND runtime (1/true/yes, any case). */
+export function envFlagOn(env: Env, key: string): boolean {
+  return isOn(env, key);
 }
 
 function isWeakSecret(value: string): boolean {
@@ -68,9 +77,17 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   const production = isProductionEnv(env);
   const errors: string[] = [];
   const warnings: string[] = [];
-  const micaEnv = get(env, 'MICAHOST_ENV');
-  if (micaEnv && !['production', 'development', 'test'].includes(micaEnv)) {
+  const micaEnv = get(env, 'MICAHOST_ENV').toLowerCase();
+  if (micaEnv && !['production', 'prod', 'development', 'test'].includes(micaEnv)) {
     errors.push('MICAHOST_ENV must be "production", "development" or "test" when set.');
+  }
+  // M4: near-miss NODE_ENV values fail loud instead of booting non-prod.
+  const nodeEnv = get(env, 'NODE_ENV').toLowerCase();
+  if (nodeEnv && nodeEnv.startsWith('prod') && !['production', 'prod'].includes(nodeEnv)) {
+    errors.push(`NODE_ENV="${get(env, 'NODE_ENV')}" looks like a typo for "production"; refusing to guess (production validation would be skipped).`);
+  }
+  if (micaEnv && micaEnv.startsWith('prod') && !['production', 'prod'].includes(micaEnv)) {
+    errors.push(`MICAHOST_ENV="${get(env, 'MICAHOST_ENV')}" looks like a typo for "production"; refusing to guess.`);
   }
   if (!production) return { production, errors, warnings };
 
@@ -127,8 +144,14 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   if (wakeModeRaw === 'panel' && !get(env, 'MICAHOST_WAKE_PROXY_PORT')) {
     errors.push('MICAHOST_WAKE_MODE=panel needs MICAHOST_WAKE_PROXY_PORT (the panel-host wake proxy listen port).');
   }
+  if (!wakeModeRaw) {
+    warnings.push('MICAHOST_WAKE_MODE unset: wake-on-join is OFF (sleeping servers will not wake on player join). Set node/panel, or off to silence.');
+  }
   const apiHost = get(env, 'MICAHOST_API_HOST');
-  if (['0.0.0.0', '::', '*'].includes(apiHost) && !isOn(env, 'MICAHOST_API_ALLOW_PUBLIC')) {
+  const apiHostNorm = apiHost.toLowerCase().replace(/^\[|\]$/g, '');
+  const apiHostLoopback = !apiHostNorm || apiHostNorm === 'localhost' || apiHostNorm === '::1'
+    || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(apiHostNorm);
+  if (!apiHostLoopback && !isOn(env, 'MICAHOST_API_ALLOW_PUBLIC')) {
     errors.push('MICAHOST_API_HOST binds the API/VNC/health port on all interfaces; keep it on 127.0.0.1 behind the reverse proxy, or set MICAHOST_API_ALLOW_PUBLIC=1 if a firewall already restricts it.');
   }
   if (isOn(env, 'MICAHOST_TRUST_CLOUDFLARE')) {
@@ -286,7 +309,16 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     ['MICAHOST_CARD_CALLBACK_SECRET'],
     errors,
   );
-  if (get(env, 'MICAHOST_CARD_PROVIDER_URL') && !get(env, 'MICAHOST_CARD_CALLBACK_SECRET')) {
+  const cardUrl = get(env, 'MICAHOST_CARD_PROVIDER_URL');
+  if (cardUrl) {
+    let parsed: URL | null = null;
+    try { parsed = new URL(cardUrl); } catch { /* reported below */ }
+    const loopback = parsed && ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname);
+    if (!parsed || (parsed.protocol !== 'https:' && !loopback)) {
+      errors.push('MICAHOST_CARD_PROVIDER_URL must be an https:// URL (card PINs/API key would otherwise travel in clear text and the gateway silently disables).');
+    }
+  }
+  if (cardUrl && !get(env, 'MICAHOST_CARD_CALLBACK_SECRET')) {
     warnings.push('MICAHOST_CARD_CALLBACK_SECRET unset: card-gateway callbacks are refused in production (fail closed); set it or rely on polling/admin review.');
   }
   if (isOn(env, 'MICAHOST_CARD_MOCK')) {

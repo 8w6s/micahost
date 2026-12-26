@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { database, isFullAdmin } from './accounts';
 import { isProductionEnv } from './env-validation';
 import { idempotencyFingerprint, requireIdempotencyKey, runIdempotent } from './idempotency';
@@ -437,9 +437,46 @@ export function createCardProvider(
 /* Hashing PIN/serial                                                  */
 /* ------------------------------------------------------------------ */
 
+const PEPPER_KEY = 'card_hash_pepper_v1';
+const pepperCache = new WeakMap<object, string>();
+/**
+ * M6 (bughunt11): duplicate-card hashes use a dedicated stable pepper
+ * (env override or a DB-stored secret-box-encrypted value generated
+ * once), NOT the session secret — rotating MICAHOST_SESSION_SECRET no
+ * longer lets a used card be resubmitted as new.
+ */
 function cardPepper(env: Env = process.env): string {
+  const fromEnv = (env.MICAHOST_CARD_HASH_PEPPER ?? '').trim();
+  if (fromEnv.length >= 32) return fromEnv;
+  const db = database();
+  const cached = pepperCache.get(db);
+  if (cached) return cached;
+  const read = () => {
+    const row = db.query<{ value: string }, [string]>(
+      'SELECT value FROM shop_settings WHERE key = ?').get(PEPPER_KEY);
+    if (!row) return '';
+    try {
+      const parsed = decryptSettingSecrets(PEPPER_KEY, JSON.parse(row.value) as Record<string, unknown>, ['pepper']);
+      return typeof parsed.value.pepper === 'string' ? parsed.value.pepper : '';
+    } catch { return ''; }
+  };
+  let pepper = read();
+  if (pepper.length < 32) {
+    const generated = randomBytes(32).toString('hex');
+    db.query(`INSERT OR IGNORE INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)`)
+      .run(PEPPER_KEY, JSON.stringify(encryptSettingSecrets(PEPPER_KEY, { pepper: generated }, ['pepper'])), Date.now());
+    pepper = read() || generated;
+  }
+  pepperCache.set(db, pepper);
+  return pepper;
+}
+
+/** Pre-fix hashes were peppered with the session secret; duplicate
+ *  checks still match those rows. */
+function legacyCardHash(kind: 'serial' | 'pin', cardType: string, value: string, env: Env): string {
   const secret = (env.MICAHOST_SESSION_SECRET ?? '').trim();
-  return secret.length >= 32 ? secret : 'micahost-card-topup-dev-pepper';
+  const pepper = secret.length >= 32 ? secret : 'micahost-card-topup-dev-pepper';
+  return createHmac('sha256', pepper).update(`card-topup:${kind}:${cardType}:${value}`).digest('hex');
 }
 
 /** HMAC một chiều; plaintext PIN/serial không bao giờ chạm DB/log. */
@@ -644,10 +681,13 @@ export async function submitCardTopup(
         // Cùng một thẻ (serial+PIN) đã từng gửi ở bất kỳ tài khoản/trạng
         // thái nào thì không gửi lại cổng: thẻ đã bị gạch phía cổng, và
         // admin vẫn có thể duyệt tay bản ghi cũ (chống double-credit).
-        const duplicate = db.query<{ id: string; status: string }, [string, string]>(
-          `SELECT id, status FROM card_topups WHERE serial_hash = ? AND pin_hash = ?
+        const duplicate = db.query<{ id: string; status: string }, [string, string, string, string]>(
+          `SELECT id, status FROM card_topups
+           WHERE (serial_hash = ? AND pin_hash = ?) OR (serial_hash = ? AND pin_hash = ?)
            LIMIT 1`,
-        ).get(serialHash, pinHash);
+        ).get(serialHash, pinHash,
+          legacyCardHash('serial', cardType.id, serial, env),
+          legacyCardHash('pin', cardType.id, pin, env));
         if (duplicate) throw new Error('card already submitted');
         db.query(`INSERT INTO card_topups
           (id, account_id, provider, card_type, denomination_vnd, credit_bps, credit_vnd,
@@ -802,18 +842,34 @@ export async function reconcilePendingCardTopups(
 ): Promise<{ checked: number; credited: number; rejected: number }> {
   const db = database();
   ensureCardTopupSchema(db);
+  // M6 (bughunt11): fair polling — least-recently-touched first (a
+  // throwing card bumps attempts/updated_at and goes to the back of
+  // the queue instead of starving newer cards forever), needs_review
+  // amount-missing cards are polled too, bounded concurrency so a slow
+  // provider cannot stretch one tick to ~1000s.
   const rows = db.query<{ id: string }, [number]>(
-    `SELECT id FROM card_topups WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?`,
+    `SELECT id FROM card_topups
+     WHERE status = 'pending' OR (status = 'needs_review' AND reject_reason = 'amount_missing')
+     ORDER BY updated_at ASC, created_at ASC LIMIT ?`,
   ).all(Math.max(1, Math.min(200, Math.trunc(limit))));
   let credited = 0;
   let rejected = 0;
-  for (const row of rows) {
-    try {
-      const outcome = await reconcileCardTopup(row.id, { ...opts, bypassRateLimit: true });
-      if (outcome.applied && outcome.status === 'credited') credited += 1;
-      if (outcome.applied && outcome.status === 'rejected') rejected += 1;
-    } catch { /* một thẻ lỗi không chặn các thẻ còn lại */ }
-  }
+  let cursor = 0;
+  const worker = async () => {
+    for (;;) {
+      const row = rows[cursor++];
+      if (!row) return;
+      try {
+        const outcome = await reconcileCardTopup(row.id, { ...opts, bypassRateLimit: true });
+        if (outcome.applied && outcome.status === 'credited') credited += 1;
+        if (outcome.applied && outcome.status === 'rejected') rejected += 1;
+      } catch {
+        db.query('UPDATE card_topups SET attempts = attempts + 1, updated_at = ? WHERE id = ?')
+          .run(Date.now(), row.id);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(5, rows.length) }, () => worker()));
   return { checked: rows.length, credited, rejected };
 }
 
@@ -864,10 +920,13 @@ export function listAdminCardTopups(
     ? `WHERE c.status IN ('pending', 'needs_review')`
     : 'WHERE c.status = ?';
   const params = status === 'all' || status === 'open' ? [safeLimit] : [status, safeLimit];
+  // M6: open queue is oldest-first so older cards cannot be hidden
+  // behind newer ones; history views stay newest-first.
+  const order = status === 'open' ? 'c.created_at ASC' : 'c.created_at DESC';
   return db.query<AdminCardTopupRow, (string | number)[]>(
     `SELECT c.*, a.email AS account_email FROM card_topups c
      JOIN accounts a ON a.id = c.account_id ${where}
-     ORDER BY c.created_at DESC LIMIT ?`,
+     ORDER BY ${order} LIMIT ?`,
   ).all(...params);
 }
 
@@ -1002,6 +1061,10 @@ export function resolveCardTopupsBulkByAdmin(input: {
   let creditedVnd = 0;
   for (const topupId of ids) {
     try {
+      // M6 verified intent: bulk credit is the full-admin manual
+      // reconciliation path (audited, note required) and may credit
+      // plain pending cards at snapshot amount; wrong-amount cards
+      // (needs_review) are refused by resolveCardTopupByAdmin itself.
       const resolved = resolveCardTopupByAdmin({
         topupId, adminId: input.adminId, action: 'credit', note: input.note,
       });

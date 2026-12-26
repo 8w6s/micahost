@@ -23,7 +23,8 @@
     "check:web": "bun --bun astro check",
     "check": "bun run check:api && bun run check:web",
     "test": "bun test --timeout 30000",
-    "overnight": "bun run scripts/overnight.ts"
+    "overnight": "bun run scripts/overnight.ts",
+    "secrets:rotate": "bun run scripts/rotate-secrets.ts"
   },
   "dependencies": {
     "@astrojs/node": "^11.2.1",

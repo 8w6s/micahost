@@ -1,5 +1,6 @@
 import type { APIContext } from 'astro';
 import { endSession, sessionAccount, startSession } from '../../server/accounts';
+import { envFlagOn } from '../../server/env-validation';
 
 function secure(context: APIContext) {
   return (process.env.MICAHOST_ORIGIN ?? context.url.origin).startsWith('https://');
@@ -25,7 +26,7 @@ export function clearSession(context: APIContext) {
 
 export function setSession(context: APIContext, accountId: number) {
   endSession(context.cookies.get(cookieName(context))?.value);
-  const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? context.request.headers.get('cf-connecting-ip') : null;
+  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? context.request.headers.get('cf-connecting-ip') : null;
   let clientIp = cfIp ?? '';
   if (!clientIp) {
     try {

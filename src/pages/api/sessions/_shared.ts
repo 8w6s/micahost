@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import { RateLimiter } from '../../../../server/rate-limit';
 import type { RentalSessionView, SessionBundle } from '../../../../server/session-rental';
 import { apiError, type ApiErrorCode } from '../../../lib/api-error';
+import { envFlagOn } from '../../../../server/env-validation';
 
 const limiter = new RateLimiter();
 
@@ -57,7 +58,7 @@ const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
 
 /** IP khách cho rate-limit trang công khai (chỉ tin cf-connecting-ip khi cấu hình). */
 export function guestClientIp(context: { clientAddress: string }, request: Request): string {
-  const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1'
+  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
     ? request.headers.get('cf-connecting-ip')
     : null;
   return cfIp && isIP(cfIp) ? cfIp : context.clientAddress;

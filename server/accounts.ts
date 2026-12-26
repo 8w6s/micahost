@@ -567,6 +567,19 @@ export function database() {
   addColumn('invoices', 'refund_note', 'refund_note TEXT');
   /* L4: bonus nạp ví chốt tại lúc tạo hoá đơn (NULL = hoá đơn cũ). */
   addColumn('invoices', 'topup_bonus_vnd', 'topup_bonus_vnd INTEGER');
+  /* M8 (bughunt11): snapshot of pre-upgrade specs + target price so an
+     upgrade refund can downgrade exactly, and a stale upgrade invoice
+     cannot silently reprice to current catalog. */
+  addColumn('invoices', 'upgrade_from_product_id', 'upgrade_from_product_id TEXT');
+  addColumn('invoices', 'upgrade_from_product_name', 'upgrade_from_product_name TEXT');
+  addColumn('invoices', 'upgrade_from_cpu', 'upgrade_from_cpu TEXT');
+  addColumn('invoices', 'upgrade_from_ram', 'upgrade_from_ram TEXT');
+  addColumn('invoices', 'upgrade_from_disk', 'upgrade_from_disk TEXT');
+  addColumn('invoices', 'upgrade_from_monthly_price', 'upgrade_from_monthly_price INTEGER');
+  addColumn('invoices', 'upgrade_from_ptero_databases', 'upgrade_from_ptero_databases INTEGER');
+  addColumn('invoices', 'upgrade_from_ptero_allocations', 'upgrade_from_ptero_allocations INTEGER');
+  addColumn('invoices', 'upgrade_from_ptero_backups', 'upgrade_from_ptero_backups INTEGER');
+  addColumn('invoices', 'upgrade_target_monthly_price', 'upgrade_target_monthly_price INTEGER');
   addColumn('sessions', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
   addColumn('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'ip_address', "ip_address TEXT NOT NULL DEFAULT ''");
@@ -609,6 +622,10 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS email_logs_created ON email_logs(created_at DESC);
   `);
+  // L14: ip_pool backfill runs ONCE (marker) — every-boot sync
+  // resurrected admin-deleted entries for services with ip_address.
+  const ipPoolSynced = db.query<{ value: string }, []>(
+    "SELECT value FROM shop_settings WHERE key = 'ip_pool_synced_v1'").get();
   db!.run(`
     INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at)
     SELECT
@@ -620,7 +637,8 @@ export function database() {
     FROM sessions s
     WHERE s.token_hash <> ''
       AND NOT EXISTS (SELECT 1 FROM login_history h WHERE h.token_hash = s.token_hash);
-
+  `);
+  if (!ipPoolSynced) db!.run(`
     INSERT OR IGNORE INTO ip_pool
       (id, ip_address, cidr_prefix, gateway, node, location, bridge, status, service_id, notes, created_at, updated_at)
     SELECT
@@ -644,33 +662,59 @@ export function database() {
       AND o.product_id <> 'micahost-demo-vps'
       AND o.product_name NOT LIKE 'DEMO %'
       AND NOT EXISTS (SELECT 1 FROM ip_pool ip WHERE ip.ip_address = TRIM(s.ip_address));
+    INSERT OR IGNORE INTO shop_settings (key, value, updated_at)
+    VALUES ('ip_pool_synced_v1', '1', 0);
   `);
-  const abuseDdl = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'abuse_reports'").get()?.sql ?? '';
+  // L14: stranded abuse_reports_v2 from a crash mid-rebuild: recover
+  // it instead of creating an empty abuse_reports next boot.
+  const tableExists = (name: string) => Boolean(db!.query<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  if (tableExists('abuse_reports_v2')) {
+    const v2Count = db!.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM abuse_reports_v2').get()?.n ?? 0;
+    const mainCount = tableExists('abuse_reports')
+      ? db!.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM abuse_reports').get()?.n ?? 0
+      : -1;
+    if (mainCount <= 0 && v2Count > 0) {
+      db!.run('DROP TABLE IF EXISTS abuse_reports; ALTER TABLE abuse_reports_v2 RENAME TO abuse_reports;');
+    } else {
+      db!.run('DROP TABLE abuse_reports_v2;');
+    }
+  }
+  const abuseDdl = db!.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'abuse_reports'").get()?.sql ?? '';
   if (abuseDdl && !abuseDdl.includes('phishing')) {
-    db.run(`
-      PRAGMA foreign_keys = OFF;
-      CREATE TABLE abuse_reports_v2 (
-        id TEXT PRIMARY KEY,
-        service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
-        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        category TEXT NOT NULL CHECK (category IN ('ddos', 'spam', 'phishing', 'malware', 'scanning', 'bruteforce', 'mining', 'dmca', 'proxy_tor', 'resource_abuse', 'tos_violation', 'other')),
-        severity TEXT NOT NULL DEFAULT 'medium' CHECK (severity IN ('low', 'medium', 'high')),
-        summary TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'actioned', 'resolved')),
-        action_taken TEXT NOT NULL DEFAULT '',
-        resolution_note TEXT NOT NULL DEFAULT '',
-        created_by_admin_id INTEGER REFERENCES accounts(id),
-        resolved_by_admin_id INTEGER REFERENCES accounts(id),
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        resolved_at INTEGER
-      );
-      INSERT INTO abuse_reports_v2 SELECT * FROM abuse_reports;
-      DROP TABLE abuse_reports;
-      ALTER TABLE abuse_reports_v2 RENAME TO abuse_reports;
-      CREATE INDEX IF NOT EXISTS abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
-      PRAGMA foreign_keys = ON;
-    `);
+    const cols = db!.query<{ name: string }, []>('PRAGMA table_info(abuse_reports)').all()
+      .map((c) => c.name);
+    const targetCols = ['id', 'service_id', 'account_id', 'category', 'severity', 'summary',
+      'status', 'action_taken', 'resolution_note', 'created_by_admin_id',
+      'resolved_by_admin_id', 'created_at', 'updated_at', 'resolved_at']
+      .filter((c) => cols.includes(c));
+    const migrate = db!.transaction(() => {
+      db!.run(`
+        CREATE TABLE abuse_reports_v2 (
+          id TEXT PRIMARY KEY,
+          service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+          account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          category TEXT NOT NULL CHECK (category IN ('ddos', 'spam', 'phishing', 'malware', 'scanning', 'bruteforce', 'mining', 'dmca', 'proxy_tor', 'resource_abuse', 'tos_violation', 'other')),
+          severity TEXT NOT NULL DEFAULT 'medium' CHECK (severity IN ('low', 'medium', 'high')),
+          summary TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'actioned', 'resolved')),
+          action_taken TEXT NOT NULL DEFAULT '',
+          resolution_note TEXT NOT NULL DEFAULT '',
+          created_by_admin_id INTEGER REFERENCES accounts(id),
+          resolved_by_admin_id INTEGER REFERENCES accounts(id),
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          resolved_at INTEGER
+        );
+        INSERT INTO abuse_reports_v2 (${targetCols.join(', ')})
+          SELECT ${targetCols.join(', ')} FROM abuse_reports;
+        DROP TABLE abuse_reports;
+        ALTER TABLE abuse_reports_v2 RENAME TO abuse_reports;
+        CREATE INDEX IF NOT EXISTS abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
+      `);
+    });
+    db!.run('PRAGMA foreign_keys = OFF;');
+    try { migrate.immediate(); } finally { db!.run('PRAGMA foreign_keys = ON;'); }
   }
   // L8: stamp schema version so backup/restore can refuse newer files.
   const userVersion = db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;
@@ -866,6 +910,12 @@ export function createPasswordReset(email: string) {
   const token = randomBytes(32).toString('hex');
   const now = Date.now();
   const db = database();
+  // L7 (bughunt11): re-requesting within 2 minutes keeps the existing
+  // link valid instead of invalidating the victim's fresh reset email.
+  const recent = db.query<{ created_at: number }, [number, number]>(
+    'SELECT created_at FROM password_reset_tokens WHERE account_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
+  ).get(account.id, now);
+  if (recent && now - recent.created_at < 120_000) return null;
   const run = db.transaction(() => {
     db.query('DELETE FROM password_reset_tokens WHERE expires_at <= ? OR account_id = ?').run(now, account.id);
     db.query('INSERT INTO password_reset_tokens (token_hash, account_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
@@ -873,6 +923,26 @@ export function createPasswordReset(email: string) {
   });
   run.immediate();
   return { accountId: account.id, token };
+}
+
+/**
+ * M9 (bughunt11): promotion / password / email / ban changes must kill
+ * every pre-existing auth artifact, not just sessions — a live reset
+ * token or OTP challenge issued before the change must not revive
+ * access afterwards. Call inside the mutation transaction.
+ */
+function revokeAuthArtifacts(
+  db: ReturnType<typeof database>,
+  accountId: number,
+  keepSessionTokenHash?: string,
+) {
+  if (keepSessionTokenHash) {
+    db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?').run(accountId, keepSessionTokenHash);
+  } else {
+    db.query('DELETE FROM sessions WHERE account_id = ?').run(accountId);
+  }
+  db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(accountId);
+  db.query('DELETE FROM login_otp_challenges WHERE account_id = ?').run(accountId);
 }
 
 export async function resetPassword(token: string, password: string) {
@@ -891,8 +961,7 @@ export async function resetPassword(token: string, password: string) {
     ).get(hash, now);
     if (!current) return false;
     db.query('UPDATE accounts SET password_hash = ?, password_set = 1, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(passwordHash, now, current.account_id);
-    db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(current.account_id);
-    db.query('DELETE FROM sessions WHERE account_id = ?').run(current.account_id);
+    revokeAuthArtifacts(db, current.account_id);
     return true;
   });
   return run.immediate();
@@ -981,11 +1050,8 @@ export async function changePassword(accountId: number, sessionToken: string | u
   const db = database();
   const run = db.transaction(() => {
     db.query('UPDATE accounts SET password_hash = ? WHERE id = ?').run(hash, accountId);
-    if (sessionToken && /^[a-f0-9]{64}$/.test(sessionToken)) {
-      db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash != ?').run(accountId, tokenHash(sessionToken));
-    } else {
-      db.query('DELETE FROM sessions WHERE account_id = ?').run(accountId);
-    }
+    revokeAuthArtifacts(db, accountId,
+      sessionToken && /^[a-f0-9]{64}$/.test(sessionToken) ? tokenHash(sessionToken) : undefined);
   });
   run.immediate();
 }
@@ -1258,13 +1324,14 @@ export async function adminUpdateCustomerAccount(
     }
 
     let sessionsRevoked = 0;
-    if (nextHash) {
-      if (targetAccountId === actorAccountId && input.actorSessionToken && /^[a-f0-9]{64}$/.test(input.actorSessionToken)) {
-        sessionsRevoked = db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?')
-          .run(targetAccountId, tokenHash(input.actorSessionToken)).changes;
-      } else {
-        sessionsRevoked = db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId).changes;
-      }
+    const emailChanged = normalizeEmail(target.email) !== nextEmail;
+    if (nextHash || emailChanged) {
+      const keep = targetAccountId === actorAccountId && input.actorSessionToken
+        && /^[a-f0-9]{64}$/.test(input.actorSessionToken) ? tokenHash(input.actorSessionToken) : undefined;
+      sessionsRevoked = db.query<{ n: number }, [number]>(
+        'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
+      revokeAuthArtifacts(db, targetAccountId, keep);
+      if (keep) sessionsRevoked = Math.max(0, sessionsRevoked - 1);
     }
 
     return {
@@ -1302,7 +1369,7 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
     }
 
     const changed = db.query('UPDATE accounts SET role = ?, staff_role_id = NULL WHERE id = ?').run(role, targetAccountId).changes > 0;
-    if (changed) db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId);
+    if (changed) revokeAuthArtifacts(db, targetAccountId);
     return changed;
   });
   return run.immediate();
@@ -1371,7 +1438,9 @@ export function setAccountBanStatus(
 
     if (banned) {
       db.query('UPDATE accounts SET banned_at = ?, ban_reason = ? WHERE id = ?').run(Date.now(), cleanReason, targetAccountId);
-      const revokedSessions = db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId).changes;
+      const revokedSessions = db.query<{ n: number }, [number]>(
+        'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
+      revokeAuthArtifacts(db, targetAccountId);
       return { email: target.email, banned: true, reason: cleanReason, revokedSessions };
     }
 
@@ -1557,7 +1626,13 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
     assertMaskWithinActor(input.actorAccountId, BigInt(roleRow.permissions_mask || '0'));
     roleName = roleRow.name;
   }
-  db.query("UPDATE accounts SET role = 'admin', staff_role_id = ? WHERE id = ?").run(cleanRoleId, target.id);
+  const run = db.transaction(() => {
+    db.query("UPDATE accounts SET role = 'admin', staff_role_id = ? WHERE id = ?").run(cleanRoleId, target.id);
+    // M9: a pre-existing (or hijacked) customer session must not silently
+    // gain staff powers — force re-login after promotion/role change.
+    if (target.id !== input.actorAccountId) revokeAuthArtifacts(db, target.id);
+  });
+  run.immediate();
   return { email: target.email, roleName };
 }
 
@@ -1575,8 +1650,11 @@ export function revokeStaffMember(input: { targetAccountId: number; actorAccount
     assertMaskWithinActor(input.actorAccountId, targetMask,
       'Không thể thu hồi quyền của nhân sự có quyền rộng hơn quyền của chính bạn.');
   }
-  db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
-  db.query('DELETE FROM sessions WHERE account_id = ?').run(target.id);
+  const run = db.transaction(() => {
+    db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
+    revokeAuthArtifacts(db, target.id);
+  });
+  run.immediate();
   return { email: target.email };
 }
 

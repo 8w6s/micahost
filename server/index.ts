@@ -16,6 +16,7 @@ import { metricsTokenMatches, normalizeRoute, recordHttpRequest, recordScheduler
 import { renderMetrics } from './observability';
 import { startAgentHealthScheduler } from './agent-health';
 import { startCardTopupScheduler } from './card-topup';
+import { rotateAllStoredSecrets } from './secret-box';
 
 const log = createLogger({ component: 'api' });
 
@@ -24,6 +25,22 @@ const log = createLogger({ component: 'api' });
    unit gets the same check via systemd ExecStartPre (bun run env:check). */
 for (const warning of assertProductionEnv()) {
   log.warn('env-check.warning', { warning });
+}
+
+/* M7 (bughunt11): when a config-key rotation is in flight (PREVIOUS
+   set), re-encrypt every stored secret under the current key at boot
+   so PREVIOUS can then be removed safely. Failures are logged with
+   labels only and left untouched (never blanked). */
+if ((process.env.MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS ?? '').trim()) {
+  try {
+    const report = rotateAllStoredSecrets();
+    log.warn('secret-rotation.sweep', { ...report });
+    if (report.failed === 0) {
+      log.warn('secret-rotation.complete', { note: 'All stored secrets re-encrypted; MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS can be removed.' });
+    }
+  } catch (error) {
+    log.error('secret-rotation.failed', { err: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 

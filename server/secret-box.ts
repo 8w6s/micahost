@@ -135,8 +135,31 @@ export function encryptSettingSecrets<T extends Record<string, unknown>>(
   secretFields: string[],
 ): T {
   const out: Record<string, unknown> = { ...value };
+  // M7 (bughunt11): never overwrite an undecryptable stored ciphertext
+  // with blank/masked input — that destroys recoverability once the
+  // correct key is restored. Providing a fresh secret is allowed.
+  let stored: Record<string, unknown> = {};
+  try {
+    const row = database().query<{ value: string }, [string]>(
+      'SELECT value FROM shop_settings WHERE key = ?').get(settingKey);
+    if (row) stored = JSON.parse(row.value) as Record<string, unknown>;
+  } catch { stored = {}; }
   for (const field of secretFields) {
     const raw = out[field];
+    const prev = stored[field];
+    if (typeof prev === 'string' && isEncryptedSecret(prev)) {
+      let decryptable = true;
+      try { decryptSecret(prev, `setting:${settingKey}:${field}`); } catch { decryptable = false; }
+      if (!decryptable) {
+        if (typeof raw !== 'string' || !raw || raw.includes('••••') || raw === prev) {
+          throw new Error(
+            `Stored secret ${settingKey}.${field} cannot be decrypted with the current key; `
+            + 'refusing to overwrite it. Restore MICAHOST_CONFIG_ENCRYPTION_KEY(_PREVIOUS) or enter a fresh secret.');
+        }
+      } else if (raw === prev) {
+        continue; // already the stored ciphertext; do not double-encrypt
+      }
+    }
     if (typeof raw === 'string' && raw) {
       out[field] = encryptSecret(raw, `setting:${settingKey}:${field}`);
     }
@@ -155,14 +178,119 @@ export function decryptSettingSecrets<T extends Record<string, unknown>>(
     const raw = out[field];
     if (typeof raw !== 'string' || !raw) continue;
     if (isEncryptedSecret(raw)) {
-      try {
-        out[field] = decryptSecret(raw, `setting:${settingKey}:${field}`);
-      } catch {
-        out[field] = '';
-      }
+      // M7: fail loud instead of blanking — a blanked secret silently
+      // overwrites ciphertext on the next keep-secret save.
+      out[field] = decryptSecret(raw, `setting:${settingKey}:${field}`);
     } else {
       hadPlaintextSecret = true;
     }
   }
   return { value: out as T, hadPlaintextSecret };
+}
+
+/* ------------------------------------------------------------------ */
+/* Rotation sweep (M7 bughunt11)                                       */
+/* ------------------------------------------------------------------ */
+
+export interface SecretRotationReport {
+  rotated: number;
+  encryptedPlaintext: number;
+  failed: number;
+  failures: string[];
+}
+
+/**
+ * Re-encrypt every stored secret under the current key (decrypt tries
+ * current then PREVIOUS). Covers shop_settings JSON secret fields,
+ * code-env secrets, OVH provisioning agent tokens, node token
+ * rotations and infra node auth tokens (plaintext legacy rows are
+ * encrypted in place). Undecryptable rows are left untouched and
+ * reported — never blanked. Safe to run on every boot; also exposed
+ * as `bun run secrets:rotate` for operator-driven rotation.
+ */
+export function rotateAllStoredSecrets(): SecretRotationReport {
+  const db = database();
+  const report: SecretRotationReport = { rotated: 0, encryptedPlaintext: 0, failed: 0, failures: [] };
+  const tableExists = (name: string) => Boolean(db.query<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  const rotateValue = (stored: string, aad: string, label: string): string | null => {
+    if (!stored) return null;
+    try {
+      const next = rotateSecretValue(stored, aad);
+      if (isEncryptedSecret(stored)) report.rotated += 1;
+      else report.encryptedPlaintext += 1;
+      return next;
+    } catch {
+      report.failed += 1;
+      report.failures.push(label);
+      return null;
+    }
+  };
+
+  if (tableExists('shop_settings')) {
+    const rows = db.query<{ key: string; value: string }, []>(
+      'SELECT key, value FROM shop_settings').all();
+    for (const row of rows) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(row.value); } catch { continue; }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      const obj = parsed as Record<string, unknown>;
+      let changed = false;
+      for (const [field, raw] of Object.entries(obj)) {
+        if (typeof raw !== 'string' || !isEncryptedSecret(raw)) continue;
+        const next = rotateValue(raw, `setting:${row.key}:${field}`, `${row.key}.${field}`);
+        if (next) { obj[field] = next; changed = true; }
+      }
+      if (changed) {
+        db.query('UPDATE shop_settings SET value = ?, updated_at = ? WHERE key = ?')
+          .run(JSON.stringify(obj), Date.now(), row.key);
+      }
+    }
+  }
+  if (tableExists('service_code_env')) {
+    const rows = db.query<{ service_id: string; key: string; value: string }, []>(
+      "SELECT service_id, key, value FROM service_code_env WHERE is_secret = 1 AND value <> ''").all();
+    for (const row of rows) {
+      const next = rotateValue(row.value, `code-env:${row.service_id}:${row.key}`, `code-env:${row.service_id}:${row.key}`);
+      if (next) {
+        db.query('UPDATE service_code_env SET value = ? WHERE service_id = ? AND key = ?')
+          .run(next, row.service_id, row.key);
+      }
+    }
+  }
+  if (tableExists('ovh_provisioning')) {
+    const rows = db.query<{ id: string; agent_token: string }, []>(
+      "SELECT id, agent_token FROM ovh_provisioning WHERE agent_token <> ''").all();
+    for (const row of rows) {
+      const next = rotateValue(row.agent_token, `ovh-provisioning:${row.id}`, `ovh-provisioning:${row.id}`);
+      if (next) db.query('UPDATE ovh_provisioning SET agent_token = ? WHERE id = ?').run(next, row.id);
+    }
+  }
+  if (tableExists('node_token_rotations')) {
+    const rows = db.query<{ node_id: string; pending_token: string; previous_token: string }, []>(
+      'SELECT node_id, pending_token, previous_token FROM node_token_rotations').all();
+    for (const row of rows) {
+      for (const field of ['pending_token', 'previous_token'] as const) {
+        const next = rotateValue(row[field], `node-rotation:${row.node_id}`, `node-rotation:${row.node_id}.${field}`);
+        if (next) db.query(`UPDATE node_token_rotations SET ${field} = ? WHERE node_id = ?`).run(next, row.node_id);
+      }
+    }
+  }
+  if (tableExists('infra_nodes')) {
+    const rows = db.query<{ id: string; auth_token: string }, []>(
+      "SELECT id, auth_token FROM infra_nodes WHERE auth_token <> ''").all();
+    for (const row of rows) {
+      const next = rotateValue(row.auth_token, `infra-node:${row.id}`, `infra-node:${row.id}`);
+      if (next) db.query('UPDATE infra_nodes SET auth_token = ? WHERE id = ?').run(next, row.id);
+    }
+  }
+  return report;
+}
+
+/** Infra node auth token at-rest helpers (AAD bound to node id). */
+export function encryptInfraNodeToken(nodeId: string, token: string): string {
+  return token ? encryptSecret(token, `infra-node:${nodeId}`) : '';
+}
+export function decryptInfraNodeToken(nodeId: string, stored: string): string {
+  return stored ? decryptSecret(stored, `infra-node:${nodeId}`) : '';
 }

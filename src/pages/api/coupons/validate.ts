@@ -3,6 +3,7 @@ import { calculateCustomPlanMonthlyPrice, calculateTermCharge, evaluateCoupon, i
 import { resolveLang } from '../../../lib/i18n';
 import { RateLimiter } from '../../../../server/rate-limit';
 import { apiErrorMessage, type ApiErrorCode } from '../../../lib/api-error';
+import { envFlagOn } from '../../../../server/env-validation';
 
 const couponLimiter = new RateLimiter();
 
@@ -32,7 +33,7 @@ const couponError = (code: ApiErrorCode, lang: 'vi' | 'en') => ({
 export const GET: APIRoute = async (context) => {
   const lang = resolveLang(context.cookies, context.url);
   /* Coupon codes are guessable: throttle probing per IP/account. */
-  const forwarded = process.env.MICAHOST_TRUST_CLOUDFLARE === '1'
+  const forwarded = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
     ? (context.request.headers.get('cf-connecting-ip') ?? '')
     : '';
   const ip = (forwarded.split(',')[0] || context.clientAddress || 'unknown').trim();

@@ -155,7 +155,10 @@ test('M12: production detection, origin strictness, api host, weak secrets', () 
   expect(errors({ ...good, MICAHOST_ORIGIN: 'https://micahost.vn/' })).toContain('ORIGIN');
   expect(errors({ ...good, MICAHOST_API_HOST: '0.0.0.0' })).toContain('API_HOST');
   expect(errors({ ...good, MICAHOST_SESSION_SECRET: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' })).not.toBe('');
-  expect(errors({ ...good, MICAHOST_ENV: 'prod' })).toContain('MICAHOST_ENV');
+  // bughunt11 M4: 'prod' is recognized as production (fail-safe), a
+  // near-miss spelling still errors instead of silently skipping.
+  expect(errors({ ...good, MICAHOST_ENV: 'prod' })).toBe('');
+  expect(errors({ ...good, MICAHOST_ENV: 'productionn' })).toContain('MICAHOST_ENV');
   expect(errors({ ...good, MICAHOST_PROXMOX_URL: 'http://pve.example.com:8006', MICAHOST_PROXMOX_TOKEN_ID: 'root@pam!x', MICAHOST_PROXMOX_TOKEN_SECRET: 's' })).toContain('https');
 });
 

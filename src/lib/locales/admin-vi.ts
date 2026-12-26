@@ -1212,6 +1212,8 @@ export const adminVi = {
     stockLegend: 'Giới hạn slot theo khu vực (bỏ trống = không giới hạn)',
     remainingPrefix: 'còn',
     publishPlanLabel: 'Mở bán gói này',
+    quotaOverrideLabel: 'Lý do override quota (chỉ quản trị tối cao, khi quota tháng đã đầy)',
+    quotaOverridePlaceholder: 'Vd: node 64GB về tuần sau, khách đã đặt cọc…',
     provInfraNodeProxmox: 'Node hạ tầng chỉ định (Proxmox)',
     provAutoCluster: '-- Tự chọn theo cluster mặc định --',
     provDisabledTag: '[Đang tắt]',

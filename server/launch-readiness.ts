@@ -91,6 +91,11 @@ export interface LaunchSnapshot {
   smtpReady: boolean;
   metricsTokenSet: boolean;
   turnstileConfigured: boolean;
+  /** L5 additions (optional for hand-built snapshots in tests). */
+  wakeMode?: string;
+  lastSuccessfulBackupAt?: number | null;
+  nodeCoverageOk?: boolean;
+  nodeCoverageDetail?: string;
 }
 
 export interface LaunchReadiness {
@@ -427,6 +432,36 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       'Chưa đặt MICAHOST_METRICS_TOKEN/MICAHOST_HEALTH_TOKEN: /metrics chỉ admin xem, monitor ngoài không đọc được health chi tiết để cảnh báo.',
       'MICAHOST_METRICS_TOKEN/MICAHOST_HEALTH_TOKEN unset: /metrics is admin-only and external monitors cannot read detailed health for alerting.'));
 
+  if (s.wakeMode !== undefined && !s.wakeMode) {
+    checks.push(check('wake', 'ops', 'warn',
+      'Wake-on-join (pay-by-play)', 'Wake-on-join (pay-by-play)',
+      'MICAHOST_WAKE_MODE chưa đặt: server ngủ sẽ không tự thức khi người chơi vào. Đặt node/panel, hoặc off nếu chủ đích tắt.',
+      'MICAHOST_WAKE_MODE is unset: sleeping servers will not wake on player join. Set node/panel, or off if intentionally disabled.'));
+  } else if (s.wakeMode) {
+    checks.push(check('wake', 'ops', s.wakeMode === 'off' ? 'off' : 'ok',
+      'Wake-on-join (pay-by-play)', 'Wake-on-join (pay-by-play)',
+      `MICAHOST_WAKE_MODE=${s.wakeMode}.`,
+      `MICAHOST_WAKE_MODE=${s.wakeMode}.`));
+  }
+  if (s.nodeCoverageOk === false) {
+    checks.push(check('node-coverage', 'infra', 'block',
+      'Node khớp gói đang bán', 'Node coverage for published plans',
+      `Node Mica Agent đang bật không phủ được gói game đang xuất bản: ${s.nodeCoverageDetail ?? ''}.`,
+      `Enabled Mica Agent nodes do not cover published game plans: ${s.nodeCoverageDetail ?? ''}.`,
+      '/admin/infrastructure/'));
+  }
+  if (s.lastSuccessfulBackupAt !== undefined) {
+    checks.push(s.lastSuccessfulBackupAt
+      ? check('backup-success', 'ops', 'ok',
+        'Backup thành công gần nhất', 'Last successful backup',
+        `Có backup service hoàn thành lúc ${new Date(s.lastSuccessfulBackupAt).toISOString()}. Vẫn cần diễn tập restore thủ công.`,
+        `A service backup completed at ${new Date(s.lastSuccessfulBackupAt).toISOString()}. A manual restore drill is still required.`)
+      : check('backup-success', 'ops', 'warn',
+        'Backup thành công gần nhất', 'Last successful backup',
+        'Chưa có backup service nào hoàn thành thành công trong DB — đường backup chưa được chứng minh chạy thật.',
+        'No service backup has ever completed successfully in the DB — the backup path is unproven.'));
+  }
+
   checks.push(check('manual-payment-test', 'money', 'manual',
     'Test thanh toán thật khoản nhỏ', 'Small real-money payment test',
     'Thủ công: tự mua một gói rẻ nhất bằng tiền thật, xác nhận webhook SePay tự kích hoạt, rồi hoàn tiền vào ví. Đừng mở bán công khai trước bước này.',
@@ -466,20 +501,32 @@ function countQuery(errors: string[], label: string, sql: string): number {
 
 function settingSaved(errors: string[], label: string, key: string): boolean {
   try {
-    return Boolean(database()
-      .query<{ key: string }, [string]>('SELECT key FROM shop_settings WHERE key = ?')
-      .get(key));
+    const row = database()
+      .query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?')
+      .get(key);
+    if (!row) return false;
+    // L5: row existence is not "saved" — invalid JSON falls back to
+    // defaults at runtime, so it must not count.
+    const parsed = JSON.parse(row.value) as unknown;
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      && Object.keys(parsed as Record<string, unknown>).length > 0);
   } catch {
     errors.push(label);
     return false;
   }
 }
 
-function lineState(errors: string[], line: 'game' | 'code'): LaunchLineState {
+function lineState(errors: string[], line: 'game' | 'code', all?: ReturnType<typeof listPublishCandidates>): LaunchLineState {
   try {
-    const candidates = listPublishCandidates().filter((c) => c.line === line);
+    const candidates = (all ?? listPublishCandidates()).filter((c) => c.line === line);
     return {
-      published: candidates.filter((c) => c.enabled).length,
+      // L5: published means actually orderable (price + location +
+      // pinned provision image), not merely enabled.
+      published: candidates.filter((c) => c.enabled
+        && c.priceVnd !== null && c.priceVnd > 0
+        && c.locations.length > 0
+        && c.imagePin !== null && c.imagePin.kind !== 'floating'
+        && !c.blockReason).length,
       drafts: candidates.filter((c) => !c.enabled && !c.blockReason).length,
       blocked: candidates.filter((c) => !c.enabled && c.blockReason).length,
     };
@@ -529,9 +576,37 @@ function backupDirWritable(dir: string): boolean {
   }
 }
 
-const DEMO_FLAG_KEYS = ['MICAHOST_DEMO_MODE', 'TEST_MODE', 'MICAHOST_ALLOW_SEPAY_TEST', 'MICAHOST_CARD_MOCK'];
+const DEMO_FLAG_KEYS = ['MICAHOST_DEMO_MODE', 'TEST_MODE', 'MICAHOST_ALLOW_SEPAY_TEST', 'MICAHOST_CARD_MOCK', 'MICAHOST_OVH_MOCK'];
 const isOn = (env: Record<string, string | undefined>, key: string) =>
   ['1', 'true', 'yes'].includes((env[key] ?? '').trim().toLowerCase());
+
+/** L5: healthy-agent presence is not enough — enabled mica-agent nodes
+ *  must cover the locations and RAM of published game plans. */
+function nodeCoverage(errors: string[], all?: ReturnType<typeof listPublishCandidates>): { nodeCoverageOk: boolean; nodeCoverageDetail: string } {
+  try {
+    const published = (all ?? listPublishCandidates()).filter((c) => c.line === 'game' && c.enabled
+      && c.priceVnd !== null && c.priceVnd > 0 && c.locations.length > 0);
+    if (!published.length) return { nodeCoverageOk: true, nodeCoverageDetail: '' };
+    const nodes = database().query<{ location: string; ram_gb: number }, []>(
+      "SELECT location, ram_gb FROM infra_nodes WHERE enabled = 1 AND driver = 'mica-agent'",
+    ).all();
+    const locations = new Set(nodes.map((n) => n.location.trim()).filter(Boolean));
+    const maxNodeRam = Math.max(0, ...nodes.map((n) => n.ram_gb || 0));
+    const missing = [...new Set(published.flatMap((c) => c.locations))]
+      .filter((loc) => locations.size > 0 && !locations.has(loc));
+    const maxPlanRam = Math.max(0, ...published.map((c) => c.ramGb ?? 0));
+    const problems: string[] = [];
+    if (!nodes.length) problems.push('no enabled mica-agent node');
+    if (missing.length) problems.push(`no node in: ${missing.join(', ')}`);
+    if (maxPlanRam > 0 && maxNodeRam > 0 && maxPlanRam > maxNodeRam) {
+      problems.push(`largest published plan ${maxPlanRam}GB > largest node ${maxNodeRam}GB`);
+    }
+    return { nodeCoverageOk: problems.length === 0, nodeCoverageDetail: problems.join('; ') };
+  } catch {
+    errors.push('node coverage');
+    return { nodeCoverageOk: false, nodeCoverageDetail: 'unreadable' };
+  }
+}
 
 export function collectLaunchSnapshot(
   env: Record<string, string | undefined> = process.env,
@@ -562,14 +637,19 @@ export function collectLaunchSnapshot(
   const images = imagePinning(snapshotErrors);
   const backup = backupConfig();
   const ovh = readOvhApiConfig(env);
+  // L14: publish candidates computed once, shared by line/coverage.
+  let publishCandidates: ReturnType<typeof listPublishCandidates> | undefined;
+  try { publishCandidates = listPublishCandidates(); } catch { snapshotErrors.push('catalog'); }
   const snapshot: LaunchSnapshot = {
     production: isProductionEnv(env),
     snapshotErrors,
     envErrors: validation.errors,
     envWarnings: validation.warnings,
     demoFlagsOn: DEMO_FLAG_KEYS.filter((key) => isOn(env, key)),
+    // L5: only a non-banned FULL admin can do launch/pricing/card/env
+    // actions — limited staff must not make this check pass.
     adminCount: countQuery(snapshotErrors, 'admin count',
-      "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'"),
+      "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin' AND staff_role_id IS NULL AND banned_at IS NULL"),
     adminPasswordEnvSet: Boolean((env.MICAHOST_ADMIN_PASSWORD ?? '').trim()),
     demoAccountCount: countQuery(snapshotErrors, 'demo accounts',
       `SELECT COUNT(*) AS count FROM accounts
@@ -588,8 +668,8 @@ export function collectLaunchSnapshot(
     pricingConfigSaved: settingSaved(snapshotErrors, 'pricing config', PRICING_CONFIG_KEY),
     publishConfigSaved: settingSaved(snapshotErrors, 'publish config', PUBLISH_CONFIG_KEY),
     quota,
-    gameLine: lineState(snapshotErrors, 'game'),
-    codeLine: lineState(snapshotErrors, 'code'),
+    gameLine: lineState(snapshotErrors, 'game', publishCandidates),
+    codeLine: lineState(snapshotErrors, 'code', publishCandidates),
     publishedUnpinnedImages: images.publishedUnpinned,
     draftUnpinnedImageCount: images.draftUnpinned,
     infraEnabled: ovhInfraEnabled(env),
@@ -604,6 +684,15 @@ export function collectLaunchSnapshot(
     smtpReady: emailDeliveryReady(),
     metricsTokenSet: Boolean((env.MICAHOST_METRICS_TOKEN ?? '').trim() || (env.MICAHOST_HEALTH_TOKEN ?? '').trim()),
     turnstileConfigured: Boolean((env.TURNSTILE_SITE_KEY ?? '').trim() && (env.TURNSTILE_SECRET_KEY ?? '').trim()),
+    wakeMode: (env.MICAHOST_WAKE_MODE ?? '').trim().toLowerCase(),
+    lastSuccessfulBackupAt: (() => {
+      try {
+        return database().query<{ t: number | null }, []>(
+          "SELECT MAX(completed_at) AS t FROM service_backups WHERE status = 'ready'",
+        ).get()?.t ?? null;
+      } catch { return null; }
+    })(),
+    ...nodeCoverage(snapshotErrors, publishCandidates),
   };
   return snapshot;
 }

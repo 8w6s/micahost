@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { database } from './accounts';
-import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
+import { decryptInfraNodeToken, decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 
 export type ProxmoxPowerAction = 'start' | 'shutdown' | 'reboot' | 'stop' | 'reset' | 'suspend' | 'resume';
 export type ProxmoxRrdTimeframe = 'hour' | 'day' | 'week';
@@ -246,11 +246,11 @@ export function getProxmoxPanelSettings(): ProxmoxPanelSettings {
   }
 
   try {
-    const rows = database().query<{ endpoint: string; auth_token: string }, []>(
-      "SELECT endpoint, auth_token FROM infra_nodes WHERE driver = 'proxmox' AND enabled = 1 ORDER BY updated_at DESC",
+    const rows = database().query<{ id: string; endpoint: string; auth_token: string }, []>(
+      "SELECT id, endpoint, auth_token FROM infra_nodes WHERE driver = 'proxmox' AND enabled = 1 ORDER BY updated_at DESC",
     ).all();
     for (const row of rows) {
-      const tokenParts = parseCombinedToken(row.auth_token);
+      const tokenParts = parseCombinedToken(decryptInfraNodeToken(row.id, row.auth_token));
       if (!tokenParts) continue;
       const parsed = parseProxmoxConfigFields(row.endpoint, tokenParts.tokenId, tokenParts.tokenSecret);
       if (parsed) {
@@ -320,8 +320,8 @@ function readConfig(preferredNode?: string): ProxmoxConfig | undefined {
 
   try {
     const db = database();
-    const rows = db.query<{ name: string; default_node: string; endpoint: string; auth_token: string }, []>(
-      "SELECT name, default_node, endpoint, auth_token FROM infra_nodes WHERE driver = 'proxmox' AND enabled = 1 ORDER BY updated_at DESC",
+    const rows = db.query<{ id: string; name: string; default_node: string; endpoint: string; auth_token: string }, []>(
+      "SELECT id, name, default_node, endpoint, auth_token FROM infra_nodes WHERE driver = 'proxmox' AND enabled = 1 ORDER BY updated_at DESC",
     ).all();
     const pref = (preferredNode ?? '').trim();
     const ordered = pref
@@ -332,7 +332,7 @@ function readConfig(preferredNode?: string): ProxmoxConfig | undefined {
         })
       : rows;
     for (const row of ordered) {
-      const tokenParts = parseCombinedToken(row.auth_token);
+      const tokenParts = parseCombinedToken(decryptInfraNodeToken(row.id, row.auth_token));
       if (!tokenParts) continue;
       const parsed = parseProxmoxConfigFields(row.endpoint, tokenParts.tokenId, tokenParts.tokenSecret);
       if (parsed) {

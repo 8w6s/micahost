@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
 import { emailCustomerBilingual } from '../notifications';
 import { topupBonusVnd } from '../pricing';
+import { recordAdminAudit } from './coupons-audit';
 import {
   applyInvoicePaidTransition,
   assertTopupCreationCaps,
@@ -212,6 +213,11 @@ export function adminAdjustAccountBalance(targetAccountId: number, deltaAmount: 
       (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
       VALUES (?, ?, 'admin_adjust', ?, ?, 'admin', ?, ?, ?)`)
       .run(randomUUID(), targetAccountId, delta, nextBalance, String(adminId), note, now);
+    // L6 (bughunt11): audit inside the money transaction — a crash
+    // after commit must not leave an unaudited balance change.
+    recordAdminAudit(adminId, delta >= 0 ? 'Cộng số dư Ví' : 'Trừ số dư Ví',
+      'account', String(targetAccountId),
+      `${target.email}: ${delta >= 0 ? '+' : ''}${delta} -> ${nextBalance} (${note})`, '');
     return { email: target.email, nextBalance, delta };
   });
 

@@ -20,6 +20,7 @@ import type { InfraNode } from './shop';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
+import { decryptInfraNodeToken } from './secret-box';
 
 const log = createLogger({ component: 'code-abuse' });
 
@@ -238,7 +239,12 @@ export async function runCodeAbuseSweep(
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
     WHERE s.panel_type = 'code' AND s.status = 'active'
       AND s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL
+    LIMIT 500
   `).all();
+  // L11: refresh `now` per service on live sweeps (a long sequential
+  // sweep must not meter everything at the start timestamp); fake-now
+  // test sweeps keep their fixed clock.
+  const liveClock = Math.abs(Date.now() - now) < 5 * 60_000;
   const inspect = deps.inspect ?? inspectContainerCore;
   const stop = deps.stop ?? ((node: InfraNode, id: string) => runContainerCorePower(node, id, 'stop'));
   const useAgentEgress = deps.egressReport !== undefined || deps.egressThrottle !== undefined
@@ -258,10 +264,12 @@ export async function runCodeAbuseSweep(
       : async () => null);
 
   for (const svc of services) {
+    if (liveClock) now = Date.now();
     try {
-      const node = db.query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
+      const nodeRow = db.query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
         .get(svc.infra_node_id);
-      if (!node) continue;
+      if (!nodeRow) continue;
+      const node = { ...nodeRow, auth_token: decryptInfraNodeToken(nodeRow.id, nodeRow.auth_token) };
       let tierId: string | undefined;
       try {
         tierId = (JSON.parse(svc.provision_config ?? '{}') as { codeTier?: string }).codeTier;
@@ -296,6 +304,14 @@ export async function runCodeAbuseSweep(
         rxDelta = prev.last_rx_counter !== null && sample.netRxBytes >= prev.last_rx_counter
           ? sample.netRxBytes - prev.last_rx_counter
           : sample.netRxBytes;
+        if (!samePeriod && prev.last_sample_at && prev.last_sample_at < period.start && now > period.start) {
+          // L11: the delta spans the period boundary — only the share
+          // after period.start belongs to the new period (prorated by
+          // time), instead of dumping the whole gap into it.
+          const fraction = Math.min(1, (now - period.start) / Math.max(1, now - prev.last_sample_at));
+          txDelta = Math.floor(txDelta * fraction);
+          rxDelta = Math.floor(rxDelta * fraction);
+        }
         txPeriod += txDelta;
         rxPeriod += rxDelta;
       }
@@ -384,10 +400,12 @@ export async function runCodeAbuseSweep(
           shapingApplied = restored.shaping.applied;
           shapingMethod = restored.shaping.method;
           shapingReason = restored.shaping.reason;
+          throttledMbps = null;
+          summary.egressRestored++;
         }
-        throttledMbps = null;
-        summary.egressRestored++;
-        flagReport(db, {
+        // L11: a failed restore keeps throttledMbps so the next sweep
+        // retries instead of believing the cap is gone.
+        if (restored) flagReport(db, {
           serviceId: svc.id, accountId: svc.account_id, kind: 'egress-restored',
           category: 'resource_abuse', severity: 'low',
           summary: `Kỳ egress mới đã bắt đầu (gói ${tier.name}) — hệ thống đã khôi phục tốc độ egress ${tier.egressMbps} Mbps.`,

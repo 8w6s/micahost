@@ -1,4 +1,5 @@
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
+import { isProductionEnv } from './env-validation';
 
 type CryptoPaymentSettings = {
   enabled?: boolean;
@@ -74,7 +75,7 @@ export function isPaypalPaymentReady(
 ) {
   const fiat = settings?.currency ?? '';
   // H4: sandbox không hiện ở checkout production.
-  const production = env.NODE_ENV === 'production' || env.MICAHOST_ENV === 'production';
+  const production = isProductionEnv(env);
   if (production && settings?.mode !== 'live') return false;
   return Boolean(settings?.enabled && settings.client_id?.trim() && settings.client_secret?.trim() && fiat && hasFxRate(settings.fx_rates, fiat));
 }
