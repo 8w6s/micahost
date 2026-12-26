@@ -916,10 +916,10 @@ export async function listDockerFiles(
   containerId: string,
   dirPath: string,
   opts?: DockerFileOpOptions,
-): Promise<{ path: string; entries: DockerFileEntry[] }> {
+): Promise<{ path: string; entries: DockerFileEntry[]; truncated: boolean }> {
   const cleanDir = cleanContainerPath(dirPath, '/root');
   await assertConfinedNoSymlink(node, containerId, cleanDir, opts);
-  const { output } = await execDockerArgv(node, containerId, [
+  const { output, truncated } = await execDockerArgv(node, containerId, [
     '/bin/sh', '-c',
     'if [ -d "$1" ]; then ls -la --time-style=full-iso "$1" 2>/dev/null || ls -la "$1"; else echo "__NOT_DIR__"; fi',
     'sh', cleanDir,
@@ -948,7 +948,10 @@ export async function listDockerFiles(
     });
   }
   entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
-  return { path: cleanDir, entries };
+  /* M6 (bughunt9): surface exec truncation — callers that fail closed
+     on partial listings (installer clash/quarantine checks) need it;
+     a silently partial `ls` reads as "file does not exist". */
+  return { path: cleanDir, entries, truncated };
 }
 
 /** Minimal ustar archive with a single file, for the Docker archive API.

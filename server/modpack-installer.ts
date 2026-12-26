@@ -87,7 +87,8 @@ export const ADDON_UPDATE_CHECK_LIMIT = 50;
 export type InstallerErrorCode =
   | 'unsupported' | 'inactive' | 'invalid' | 'not-found' | 'incompatible'
   | 'external-only' | 'hash-mismatch' | 'host-blocked' | 'too-large'
-  | 'file-exists' | 'upstream' | 'unlinked' | 'limit' | 'invalid-pack';
+  | 'file-exists' | 'upstream' | 'unlinked' | 'limit' | 'invalid-pack'
+  | 'busy' | 'disk-limit' | 'not-running';
 
 export class InstallerError extends Error {
   constructor(
@@ -96,7 +97,7 @@ export class InstallerError extends Error {
     public readonly status = 400,
     /** Machine-readable detail for the UI (L3: the exact file an
      *  overwrite confirm must name, re-resolved server-side). */
-    public readonly detail?: { fileName?: string },
+    public readonly detail?: { fileName?: string; path?: string },
   ) {
     super(message);
     this.name = 'InstallerError';
@@ -105,7 +106,7 @@ export class InstallerError extends Error {
 
 const fail = (
   code: InstallerErrorCode, message: string, status = 400,
-  detail?: { fileName?: string },
+  detail?: { fileName?: string; path?: string },
 ): never => {
   throw new InstallerError(code, message, status, detail);
 };
@@ -443,7 +444,12 @@ export interface ModpackDeps {
   downloadMaxConcurrent?: number;
   ensureDir?: (ctx: InstallerContext, dir: string) => Promise<void>;
   listFiles?: (ctx: InstallerContext, dir: string) =>
-    Promise<string[] | { entries: AddonFileEntry[]; truncated: boolean }>;
+    Promise<string[] | { entries: AddonFileEntry[]; truncated: boolean; directories?: string[] }>;
+  /** Test seams for queue/lock/memory budgets (bughunt9 M2/M3). */
+  installLockWaitMs?: number;
+  downloadQueueWaitMs?: number;
+  packMemoryMaxBytes?: number;
+  phaseDeadlineMs?: number;
   readFile?: (ctx: InstallerContext, relPath: string) => Promise<string>;
   writeFile?: (ctx: InstallerContext, relPath: string, bytes: Uint8Array) => Promise<void>;
   renameFile?: (ctx: InstallerContext, from: string, to: string, opts?: { replace?: boolean }) => Promise<void>;
@@ -457,8 +463,11 @@ export function setModpackDepsForTests(next: ModpackDeps | null) {
   jsonCacheBytes = 0;
   throttleState.clear();
   installLocks.clear();
-  downloadActive = 0;
+  downloadActiveByLane.single = 0;
+  downloadActiveByLane.pack = 0;
   downloadWaiters.length = 0;
+  packMemoryUsed = 0;
+  packMemoryWaiters.length = 0;
 }
 const nowMs = () => deps.now?.() ?? Date.now();
 
@@ -496,56 +505,188 @@ async function throttled<T>(host: string, spacingMs: number, run: () => Promise<
   return run();
 }
 
-/* M3: global artifact-download budget (RAM + bandwidth): at most N
-   concurrent 64MB downloads process-wide, bounded queue behind. */
-let downloadActive = 0;
-const downloadWaiters: Array<() => void> = [];
-async function withDownloadSlot<T>(run: () => Promise<T>): Promise<T> {
-  const maxConcurrent = deps.downloadMaxConcurrent ?? DOWNLOAD_MAX_CONCURRENT;
-  if (downloadActive >= maxConcurrent) {
-    if (downloadWaiters.length >= DOWNLOAD_MAX_QUEUE) {
-      throw new InstallerError('upstream',
-        'Đang có quá nhiều lượt tải plugin/mod cùng lúc, chờ một lúc rồi thử lại.', 429);
-    }
-    /* Slot is transferred directly from the finishing download:
-       downloadActive stays constant, so a new caller cannot slip
-       between the decrement and the waiter's resumption. */
-    await new Promise<void>((resolve) => downloadWaiters.push(resolve));
+/* M3 (bughunt8) + M2 (bughunt9): global artifact-download budget
+   (RAM + bandwidth) with lanes. A modpack may hold at most half the
+   slots, so single-addon installs always have reserved capacity and
+   cannot starve behind a pack; the queue is bounded and slot-busy is
+   retryable per file (fetchUpstreamBytes) instead of failing a whole
+   pack mid-staging. */
+type DownloadLane = 'single' | 'pack';
+const downloadActiveByLane: Record<DownloadLane, number> = { single: 0, pack: 0 };
+interface DownloadWaiter {
+  lane: DownloadLane;
+  resolve: () => void;
+}
+const downloadWaiters: DownloadWaiter[] = [];
+class DownloadSlotBusy extends Error {}
+
+function downloadCaps(): { total: number; pack: number } {
+  const total = Math.max(1, deps.downloadMaxConcurrent ?? DOWNLOAD_MAX_CONCURRENT);
+  return { total, pack: total >= 2 ? Math.max(1, Math.floor(total / 2)) : 1 };
+}
+function downloadCanRun(lane: DownloadLane): boolean {
+  const caps = downloadCaps();
+  const active = downloadActiveByLane.single + downloadActiveByLane.pack;
+  if (active >= caps.total) return false;
+  if (lane === 'pack' && downloadActiveByLane.pack >= caps.pack) return false;
+  return true;
+}
+function wakeDownloadWaiters() {
+  /* Hand freed capacity to the first waiter that can actually run:
+     a pack waiter blocked by the pack lane cap must not block a
+     single-addon waiter behind it (that is the reserved capacity). */
+  for (;;) {
+    const idx = downloadWaiters.findIndex((w) => downloadCanRun(w.lane));
+    if (idx < 0) return;
+    const [waiter] = downloadWaiters.splice(idx, 1);
+    downloadActiveByLane[waiter.lane] += 1;
+    waiter.resolve();
+  }
+}
+async function withDownloadSlot<T>(
+  lane: DownloadLane,
+  waitUntil: number,
+  run: () => Promise<T>,
+): Promise<T> {
+  const blocking = downloadWaiters.some((w) => w.lane === 'single' || lane === 'pack');
+  if (!blocking && downloadCanRun(lane)) {
+    downloadActiveByLane[lane] += 1;
   } else {
-    downloadActive += 1;
+    if (downloadWaiters.length >= DOWNLOAD_MAX_QUEUE * 2) throw new DownloadSlotBusy();
+    await new Promise<void>((resolve, reject) => {
+      const waiter: DownloadWaiter = { lane, resolve };
+      downloadWaiters.push(waiter);
+      const waitMs = waitUntil - Date.now();
+      if (waitMs <= 0) {
+        downloadWaiters.splice(downloadWaiters.indexOf(waiter), 1);
+        reject(new DownloadSlotBusy());
+        return;
+      }
+      const timer = setTimeout(() => {
+        const idx = downloadWaiters.indexOf(waiter);
+        if (idx >= 0) {
+          downloadWaiters.splice(idx, 1);
+          reject(new InstallerError('busy',
+            'Đang có quá nhiều lượt tải plugin/mod cùng lúc, chờ một lúc rồi thử lại.', 429));
+        }
+      }, waitMs);
+      timer.unref?.();
+      const originalResolve = waiter.resolve;
+      waiter.resolve = () => { clearTimeout(timer); originalResolve(); };
+      wakeDownloadWaiters();
+    });
   }
   try {
     return await run();
   } finally {
-    const next = downloadWaiters.shift();
-    if (next) next();
-    else downloadActive -= 1;
+    downloadActiveByLane[lane] -= 1;
+    wakeDownloadWaiters();
   }
 }
 
-/* M1 (bughunt8): per-service install/remove mutex. The critical
-   section spans download + clash check + write + upsert, so two tabs
-   (or owner + admin) can never interleave into DB<->disk divergence.
-   Bounded waiters fail fast instead of queueing unboundedly. */
+/* M2 (bughunt9): the .mrpack body (<=128MB) plus staged file buffers
+   are held for the whole pack install, outside the download-slot
+   accounting. Bound concurrent pack installs by a byte budget
+   (2 packs worst case) so N queued packs cannot retain N x 128MB. */
+const PACK_MEMORY_MAX_BYTES = 256 * 1024 * 1024;
+let packMemoryUsed = 0;
+const packMemoryWaiters: Array<{ bytes: number; resolve: () => void }> = [];
+async function acquirePackMemory(bytes: number): Promise<() => void> {
+  const cap = deps.packMemoryMaxBytes ?? PACK_MEMORY_MAX_BYTES;
+  if (packMemoryUsed + bytes > cap) {
+    if (packMemoryWaiters.length >= 4) {
+      throw new InstallerError('busy',
+        'Đang có modpack khác đang cài trên hệ thống; chờ xong rồi thử lại.', 429);
+    }
+    await new Promise<void>((resolve, reject) => {
+      const waiter = { bytes, resolve };
+      packMemoryWaiters.push(waiter);
+      const timer = setTimeout(() => {
+        const idx = packMemoryWaiters.indexOf(waiter);
+        if (idx >= 0) {
+          packMemoryWaiters.splice(idx, 1);
+          reject(new InstallerError('busy',
+            'Đang có modpack khác đang cài trên hệ thống; chờ xong rồi thử lại.', 429));
+        }
+      }, 90_000);
+      timer.unref?.();
+      waiter.resolve = () => { clearTimeout(timer); resolve(); };
+    });
+  } else {
+    packMemoryUsed += bytes;
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    packMemoryUsed -= bytes;
+    for (;;) {
+      const idx = packMemoryWaiters.findIndex(
+        (w) => packMemoryUsed + w.bytes <= (deps.packMemoryMaxBytes ?? PACK_MEMORY_MAX_BYTES));
+      if (idx < 0) return;
+      const [waiter] = packMemoryWaiters.splice(idx, 1);
+      packMemoryUsed += waiter.bytes;
+      waiter.resolve();
+    }
+  };
+}
+
+/* M1 (bughunt8) + M3 (bughunt9): per-service install/remove mutex.
+   The critical section spans download + clash check + write + upsert,
+   so two tabs (or owner + admin) can never interleave into DB<->disk
+   divergence. Waiters are bounded AND time out: a queued op must fail
+   fast with a clear busy error instead of executing minutes later
+   against a world that changed while it waited (stale-intent checks
+   in the pack paths cover the within-timeout window). */
+export interface InstallLockInfo { waitedMs: number; queued: boolean }
+const INSTALL_LOCK_WAIT_MS = 45_000;
 const installLocks = new Map<string, { tail: Promise<void>; waiters: number }>();
-async function withServiceInstallLock<T>(serviceId: string, run: () => Promise<T>): Promise<T> {
+export function getServiceInstallLockState(serviceId: string): { busy: boolean; waiters: number } {
+  const lock = installLocks.get(serviceId);
+  return { busy: Boolean(lock && lock.waiters > 0), waiters: lock?.waiters ?? 0 };
+}
+export function isServiceInstallBusy(serviceId: string): boolean {
+  return getServiceInstallLockState(serviceId).busy;
+}
+async function withServiceInstallLock<T>(
+  serviceId: string,
+  run: (info: InstallLockInfo) => Promise<T>,
+): Promise<T> {
   let lock = installLocks.get(serviceId);
   if (!lock) {
     lock = { tail: Promise.resolve(), waiters: 0 };
     installLocks.set(serviceId, lock);
   }
   if (lock.waiters >= 4) {
-    throw new InstallerError('limit',
+    throw new InstallerError('busy',
       'Server đang có lượt cài/gỡ plugin/mod khác đang chạy; chờ xong rồi thử lại.', 429);
   }
+  const queued = lock.waiters > 0;
+  const queuedAt = Date.now();
   lock.waiters += 1;
   let release!: () => void;
   const mine = new Promise<void>((resolve) => { release = resolve; });
   const previous = lock.tail;
   lock.tail = previous.then(() => mine);
   try {
-    await previous;
-    return await run();
+    if (queued) {
+      const waitMs = deps.installLockWaitMs ?? INSTALL_LOCK_WAIT_MS;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new InstallerError('busy',
+          'Server đang bận cài/gỡ plugin/mod khác (có thể là modpack lớn); '
+          + 'chờ lượt đó xong, tải lại trang rồi thử lại.', 429)), waitMs);
+        timer.unref?.();
+      });
+      try {
+        await Promise.race([previous, timedOut]);
+      } finally {
+        clearTimeout(timer);
+      }
+    } else {
+      await previous;
+    }
+    return await run({ waitedMs: Date.now() - queuedAt, queued });
   } finally {
     lock.waiters -= 1;
     release();
@@ -627,15 +768,36 @@ async function fetchUpstreamJson(
 
 async function fetchUpstreamBytes(
   url: string, hosts: ReadonlySet<string>, what: string,
-  cap = ARTIFACT_MAX_BYTES, deadlineAt = nowMs() + 120_000,
+  cap = ARTIFACT_MAX_BYTES, deadlineAt?: number,
+  opts: { lane?: DownloadLane } = {},
 ): Promise<Uint8Array> {
   const fetchHttp = deps.fetchHttp ?? fetchArtifactCapped;
-  try {
-    /* M3: downloads share the global budget; caller cap/deadline
-       (mrpack passes 128MB pack cap + 15min pack deadline). */
-    return await withDownloadSlot(() => fetchHttp(url, cap, hosts, deadlineAt));
-  } catch (error) {
-    throw mapUpstreamError(error, what);
+  const lane = opts.lane ?? 'single';
+  /* M2 (bughunt9): queue wait is budgeted separately from the fetch
+     deadline. A single-addon install queued behind pack downloads no
+     longer burns its 120s fetch deadline in the queue; a pack file
+     waits/retryies for a slot inside the pack deadline instead of
+     failing the whole pack (or re-queueing against every mirror). */
+  const queueWaitUntil = deadlineAt !== undefined
+    ? deadlineAt
+    : Date.now() + (deps.downloadQueueWaitMs ?? 120_000);
+  let backoffMs = 250;
+  for (;;) {
+    try {
+      return await withDownloadSlot(lane, queueWaitUntil, () =>
+        fetchHttp(url, cap, hosts, deadlineAt ?? nowMs() + 120_000));
+    } catch (error) {
+      if (error instanceof DownloadSlotBusy) {
+        if (Date.now() + backoffMs >= queueWaitUntil) {
+          throw new InstallerError('busy',
+            'Đang có quá nhiều lượt tải plugin/mod cùng lúc, chờ một lúc rồi thử lại.', 429);
+        }
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        backoffMs = Math.min(backoffMs * 2, 2_000);
+        continue;
+      }
+      throw mapUpstreamError(error, what);
+    }
   }
 }
 
@@ -827,14 +989,29 @@ export function selectModrinthFile(
   const files = (Array.isArray(version.files) ? version.files.map(record) : [])
     .filter((f) => safeAddonFileName(f.filename, kind));
   if (!files.length) return { file: modrinthPrimaryFile(version), blockedReason: 'bad-file' };
-  const main = files.filter((f) =>
-    !/[-_.](sources|javadoc|dev|api)[-_.]/i.test(String(f.filename)));
-  const candidates = main.length ? main : files;
-  if (candidates.length === 1) return { file: candidates[0], blockedReason: null };
+  /* L1 (bughunt9): sources/javadoc/dev jars are never the main file;
+     `-api-` variants are not main either EXCEPT fabric-api itself
+     (the old filter excluded the real fabric-api jar and could then
+     select its sources jar via the primary flag). */
+  const isAuxiliary = (name: string) => {
+    const lower = name.toLowerCase();
+    if (/[-_.](sources|javadoc|dev)([-_.]|$)/.test(lower)) return true;
+    if (/[-_.]api[-_.]/.test(lower) && !lower.startsWith('fabric-api-')
+      && !lower.includes('-fabric-api-')) return true;
+    return false;
+  };
+  const main = files.filter((f) => !isAuxiliary(String(f.filename)));
+  if (!main.length) {
+    return { file: files.find((f) => f.primary === true) ?? files[0], blockedReason: 'bad-file' };
+  }
+  const candidates = main;
+  const primaryCandidate = candidates.find((f) => f.primary === true) ?? candidates[0];
   /* Datapack/resourcepack have a single loader facet; per-loader
-     file splitting is a plugin/mod shape only. */
+     file splitting is a plugin/mod shape only. Pick the primary
+     among VALID candidates — an unfiltered primary with the wrong
+     extension must not block valid zips (L1). */
   if (kind !== 'plugin' && kind !== 'mod') {
-    return { file: modrinthPrimaryFile(version), blockedReason: null };
+    return { file: primaryCandidate, blockedReason: null };
   }
   const wanted = profile.loaders[kind] ?? [];
   const byToken = (tokens: string[]) => candidates.filter((f) =>
@@ -847,14 +1024,20 @@ export function selectModrinthFile(
       blockedReason: null,
     };
   }
-  const versionLoaders = strList(version.loaders).map((l) => l.toLowerCase());
-  const spansForeignLoader = versionLoaders.some((l) => !wanted.includes(l));
+  /* L1: even a SINGLE candidate must not name a foreign loader —
+     a fabric-tagged version shipping only `coolmod-forge.jar`
+     installs the Forge jar on Fabric if we skip this check. */
   const anyLoaderNamed = candidates.some((f) =>
     fileNameLoaderTokens(String(f.filename)).length > 0);
-  if (spansForeignLoader || anyLoaderNamed) {
+  if (anyLoaderNamed) {
+    return { file: primaryCandidate, blockedReason: 'loader-file' };
+  }
+  const versionLoaders = strList(version.loaders).map((l) => l.toLowerCase());
+  const spansForeignLoader = versionLoaders.some((l) => !wanted.includes(l));
+  if (candidates.length > 1 && spansForeignLoader) {
     return { file: null, blockedReason: 'loader-file' };
   }
-  return { file: modrinthPrimaryFile(version), blockedReason: null };
+  return { file: primaryCandidate, blockedReason: null };
 }
 
 const KIND_EXT: Record<AddonKind, string> = {
@@ -1237,73 +1420,116 @@ const isAgent = (node: InfraNode) => node.driver === 'mica-agent';
    plugin/mod >1MB 413s on docker-driver nodes. */
 const dockerOpts = { confineRoot: '/app', maxBytes: ARTIFACT_MAX_BYTES };
 
+export interface FileListing {
+  entries: AddonFileEntry[];
+  truncated: boolean;
+  /** Directory names in the listed dir (M1 bughunt9: a target path
+   *  occupied by a directory must not read as "absent"). */
+  directories: string[];
+}
+
+/* L9 (bughunt9): Docker-driver file ops exec into the container, so a
+   stopped container fails every op. Surface that as an actionable
+   "start the server first" instead of a generic upstream error.
+   Agent nodes operate on the bind-mounted dir and work stopped. */
+function mapNodeError(error: unknown): unknown {
+  const status = (error as { status?: unknown })?.status;
+  const message = error instanceof Error ? error.message : '';
+  if (status === 409 && /not running|is not running|container.*stopped/i.test(message)) {
+    return new InstallerError('not-running',
+      'Server đang tắt nên chưa cài/gỡ được qua node Docker; khởi động server rồi thử lại.', 409);
+  }
+  return error;
+}
+async function nodeOp<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw mapNodeError(error);
+  }
+}
+
 const fileOps = {
   async ensureDir(ctx: InstallerContext, dir: string) {
     if (deps.ensureDir) return deps.ensureDir(ctx, dir);
     const node = nodeFor(ctx);
-    if (isAgent(node)) await mkdirAgentPath(node, ctx.containerId!, dir);
-    else await mkdirDockerPath(node, ctx.containerId!, `/app/${dir}`, dockerOpts);
+    await nodeOp(async () => {
+      if (isAgent(node)) await mkdirAgentPath(node, ctx.containerId!, dir);
+      else await mkdirDockerPath(node, ctx.containerId!, `/app/${dir}`, dockerOpts);
+    });
   },
-  async listFiles(
-    ctx: InstallerContext, dir: string,
-  ): Promise<{ entries: AddonFileEntry[]; truncated: boolean }> {
+  async listFiles(ctx: InstallerContext, dir: string): Promise<FileListing> {
     if (deps.listFiles) {
       const result = await deps.listFiles(ctx, dir);
       return Array.isArray(result)
-        ? { entries: result.map((name) => ({ name, size: null })), truncated: false }
-        : result;
+        ? { entries: result.map((name) => ({ name, size: null })), truncated: false, directories: [] }
+        : { directories: [], ...result };
     }
     const node = nodeFor(ctx);
     if (isAgent(node)) {
       /* M2: honour the agent's truncated flag — a partial listing
          must never read as "no clash". */
-      const { entries, truncated } = await listAgentFiles(node, ctx.containerId!, dir);
+      const { entries, truncated } = await nodeOp(() =>
+        listAgentFiles(node, ctx.containerId!, dir));
       return {
         entries: entries.filter((e) => e.type !== 'dir')
           .map((e) => ({ name: e.name, size: e.size })),
+        directories: entries.filter((e) => e.type === 'dir').map((e) => e.name),
         truncated: truncated === true,
       };
     }
-    const { entries } = await listDockerFiles(node, ctx.containerId!, `/app/${dir}`, dockerOpts);
+    /* M6 (bughunt9): propagate Docker exec truncation — a partial
+       `ls` must fail closed exactly like the agent path. */
+    const { entries, truncated } = await nodeOp(() =>
+      listDockerFiles(node, ctx.containerId!, `/app/${dir}`, dockerOpts));
     return {
       entries: entries.filter((e) => !e.isDir).map((e) => ({
         name: e.name,
         size: /^\d+$/.test(e.size) ? Number(e.size) : null,
       })),
-      truncated: false,
+      directories: entries.filter((e) => e.isDir).map((e) => e.name),
+      truncated: truncated === true,
     };
   },
   async readFile(ctx: InstallerContext, relPath: string): Promise<string> {
     if (deps.readFile) return deps.readFile(ctx, relPath);
     const node = nodeFor(ctx);
-    if (isAgent(node)) {
-      return (await readAgentFile(node, ctx.containerId!, relPath)).content;
-    }
-    return (await readDockerFile(node, ctx.containerId!, `/app/${relPath}`, dockerOpts)).content;
+    return nodeOp(async () => {
+      if (isAgent(node)) {
+        return (await readAgentFile(node, ctx.containerId!, relPath)).content;
+      }
+      return (await readDockerFile(node, ctx.containerId!, `/app/${relPath}`, dockerOpts)).content;
+    });
   },
   async writeFile(ctx: InstallerContext, relPath: string, bytes: Uint8Array) {
     if (deps.writeFile) return deps.writeFile(ctx, relPath, bytes);
     const node = nodeFor(ctx);
-    if (isAgent(node)) await writeAgentFileBytes(node, ctx.containerId!, relPath, bytes);
-    else await writeDockerFileBytes(node, ctx.containerId!, `/app/${relPath}`, bytes, dockerOpts);
+    await nodeOp(async () => {
+      if (isAgent(node)) await writeAgentFileBytes(node, ctx.containerId!, relPath, bytes);
+      else await writeDockerFileBytes(node, ctx.containerId!, `/app/${relPath}`, bytes, dockerOpts);
+    });
   },
   async renameFile(
     ctx: InstallerContext, from: string, to: string, opts: { replace?: boolean } = {},
   ) {
     if (deps.renameFile) return deps.renameFile(ctx, from, to, opts);
     const node = nodeFor(ctx);
-    if (isAgent(node)) {
-      await renameAgentPath(node, ctx.containerId!, from, to, opts);
-    } else {
-      await renameDockerPath(node, ctx.containerId!, `/app/${from}`, `/app/${to}`,
-        { ...dockerOpts, replace: opts.replace === true });
-    }
+    await nodeOp(async () => {
+      if (isAgent(node)) {
+        await renameAgentPath(node, ctx.containerId!, from, to, opts);
+      } else {
+        await renameDockerPath(node, ctx.containerId!, `/app/${from}`, `/app/${to}`,
+          { ...dockerOpts, replace: opts.replace === true });
+      }
+    });
   },
   async deleteFile(ctx: InstallerContext, relPath: string) {
     if (deps.deleteFile) return deps.deleteFile(ctx, relPath);
     const node = nodeFor(ctx);
-    if (isAgent(node)) await deleteAgentPath(node, ctx.containerId!, relPath);
-    else await deleteDockerPath(node, ctx.containerId!, `/app/${relPath}`, dockerOpts);
+    await nodeOp(async () => {
+      if (isAgent(node)) await deleteAgentPath(node, ctx.containerId!, relPath);
+      else await deleteDockerPath(node, ctx.containerId!, `/app/${relPath}`, dockerOpts);
+    });
   },
 };
 
@@ -1561,15 +1787,34 @@ export async function installAddon(
       const managed = db.query<{ total: number }, [string]>(
         'SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_addons WHERE service_id = ?',
       ).get(ctx.serviceId)?.total ?? 0;
-      const projected = managed - (existing?.size_bytes ?? 0) + resolved.bytes.byteLength;
+      /* H1 (bughunt9): the installed pack's footprint counts toward
+         the same disk allowance as single addons. */
+      const packBytes = getInstalledModpack(ctx.serviceId)?.total_bytes ?? 0;
+      const projected = managed + packBytes
+        - (existing?.size_bytes ?? 0) + resolved.bytes.byteLength;
       if (projected > ctx.diskBytes) {
-        fail('limit',
-          'Tổng dung lượng plugin/mod đã cài sẽ vượt dung lượng đĩa của gói dịch vụ; gỡ bớt trước khi cài thêm.', 409);
+        fail('disk-limit',
+          'Tổng dung lượng plugin/mod (kèm modpack nếu có) sẽ vượt dung lượng đĩa của gói dịch vụ; gỡ bớt trước khi cài thêm.', 409);
       }
     }
 
     const targetDir = await resolveTargetDir(ctx, kind);
     const relPath = `${targetDir}/${resolved.fileName}`;
+    /* M5 (bughunt9): a pack-managed path is never overwritten by a
+       single-addon install — the manifest would keep claiming the
+       old sha256, the next pack update would silently erase the
+       addon, and pack remove would delete it. */
+    const activePack = getInstalledModpack(ctx.serviceId);
+    if (activePack) {
+      const packManaged = listModpackFiles(ctx.serviceId)
+        .some((f) => f.rel_path.toLowerCase() === relPath.toLowerCase());
+      if (packManaged) {
+        fail('file-exists',
+          `File ${relPath} thuộc modpack ${activePack.project_name} đang cài; `
+          + 'cập nhật/gỡ modpack thay vì ghi đè file của pack bằng bản cài đơn lẻ.', 409,
+          { fileName: resolved.fileName, path: relPath });
+      }
+    }
     /* M2 (bughunt8): fail closed — a failed mkdir/list (or a
        truncated agent listing) aborts the install instead of reading
        as "no clash" and silently overwriting a manual/tracked file
@@ -1681,13 +1926,21 @@ export async function installAddon(
     }
 
     let warning: string | null = null;
+    /* M5: an extra mod beside a pack is allowed but not durable —
+       the next pack install/update quarantines stray mods/.jar. */
+    if (activePack && kind === 'mod') {
+      warning = `Server đang chạy modpack ${activePack.project_name}; mod cài thêm này `
+        + 'sẽ bị chuyển vào bản chụp dự phòng khi cập nhật/cài lại modpack.';
+    }
     if (existing
       && (existing.file_name.toLowerCase() !== resolved.fileName.toLowerCase()
         || existing.target_dir !== targetDir)) {
       try {
         await fileOps.deleteFile(ctx, `${existing.target_dir}/${existing.file_name}`);
       } catch {
-        warning = `Đã cài bản mới nhưng chưa xoá được file cũ ${existing.file_name}; xoá tay trong mục Tệp.`;
+        warning = [warning,
+          `Đã cài bản mới nhưng chưa xoá được file cũ ${existing.file_name}; xoá tay trong mục Tệp.`]
+          .filter(Boolean).join(' ');
       }
     }
     /* L4: activation honesty — a resourcepack in resourcepacks/ does
@@ -1733,6 +1986,16 @@ export async function removeAddon(
       'SELECT * FROM service_addons WHERE id = ? AND service_id = ?',
     ).get(input.installId, ctx.serviceId);
     if (!row) fail('not-found', 'Không tìm thấy plugin/mod đã cài này.', 404);
+    /* M5: legacy addon rows pointing at a pack-managed path must not
+       delete the pack's file out from under its manifest. */
+    const pack = getInstalledModpack(ctx.serviceId);
+    if (pack && listModpackFiles(ctx.serviceId).some(
+      (f) => f.rel_path.toLowerCase()
+        === `${row!.target_dir}/${row!.file_name}`.toLowerCase())) {
+      fail('file-exists',
+        `File này thuộc modpack ${pack.project_name} đang cài; gỡ/cập nhật modpack thay vì gỡ bản ghi đơn lẻ này.`, 409,
+        { fileName: row!.file_name, path: `${row!.target_dir}/${row!.file_name}` });
+    }
     let fileMissing = false;
     try {
       await fileOps.deleteFile(ctx, `${row!.target_dir}/${row!.file_name}`);
@@ -2010,6 +2273,8 @@ export interface ZipEntryDesc {
   crc32: number;
   localOffset: number;
   isDir: boolean;
+  /** Central-directory general-purpose flags (L4 differential checks). */
+  flags?: number;
 }
 
 const CRC_TABLE = (() => {
@@ -2048,7 +2313,12 @@ export function readZipDirectory(bytes: Uint8Array): ZipEntryDesc[] {
     }
   }
   if (eocd < 0) invalidPack('File .mrpack không phải zip hợp lệ (thiếu mục lục zip).');
+  /* L4 (bughunt9): multi-disk archives are refused, not misread. */
+  if (u16(eocd + 4) !== 0 || u16(eocd + 6) !== 0) {
+    invalidPack('File .mrpack dạng zip nhiều đĩa không được hỗ trợ.');
+  }
   const total = u16(eocd + 10);
+  if (u16(eocd + 8) !== total) invalidPack('Mục lục zip của .mrpack bị hỏng.');
   const cdSize = u32(eocd + 12);
   const cdOffset = u32(eocd + 16);
   if (total === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
@@ -2057,12 +2327,15 @@ export function readZipDirectory(bytes: Uint8Array): ZipEntryDesc[] {
   if (total > MRPACK_MAX_ENTRIES) {
     invalidPack(`Modpack có quá nhiều file trong zip (>${MRPACK_MAX_ENTRIES}).`);
   }
-  if (cdOffset + cdSize > bytes.byteLength) invalidPack('Mục lục zip của .mrpack bị hỏng.');
+  /* L4: the central directory must end at or before the EOCD record;
+     a CD extending past its declared size is a parser differential. */
+  if (cdOffset + cdSize > eocd) invalidPack('Mục lục zip của .mrpack bị hỏng.');
+  const cdEnd = cdOffset + cdSize;
   const entries: ZipEntryDesc[] = [];
   const seen = new Set<string>();
   let off = cdOffset;
   for (let i = 0; i < total; i++) {
-    if (off + 46 > bytes.byteLength || u32(off) !== 0x02014b50) {
+    if (off + 46 > cdEnd || u32(off) !== 0x02014b50) {
       invalidPack('Mục lục zip của .mrpack bị hỏng.');
     }
     const madeByOs = bytes[off + 5];
@@ -2079,9 +2352,10 @@ export function readZipDirectory(bytes: Uint8Array): ZipEntryDesc[] {
     const nameStart = off + 46;
     const extraStart = nameStart + nameLen;
     const next = extraStart + extraLen + commentLen;
-    if (nameLen === 0 || nameLen > 512 || next > bytes.byteLength) {
+    if (nameLen === 0 || nameLen > 512 || next > cdEnd) {
       invalidPack('Tên file trong .mrpack không hợp lệ.');
     }
+    if (u16(off + 34) !== 0) invalidPack('File .mrpack dạng zip nhiều đĩa không được hỗ trợ.');
     // zip64 extra field: values in order size, compressed, offset.
     if (size === 0xffffffff || compressedSize === 0xffffffff || localOffset === 0xffffffff) {
       let p = extraStart;
@@ -2110,7 +2384,24 @@ export function readZipDirectory(bytes: Uint8Array): ZipEntryDesc[] {
         invalidPack('Mục lục zip của .mrpack bị hỏng.');
       }
     }
-    const name = new TextDecoder().decode(bytes.subarray(nameStart, nameStart + nameLen));
+    /* L4: entry names are UTF-8 only when flag bit 11 says so;
+       otherwise they must be plain ASCII. Lossy decoding of legacy
+       codepage names is a parser differential (two tools see two
+       different paths), so refuse instead of guessing. */
+    const nameBytes = bytes.subarray(nameStart, nameStart + nameLen);
+    let name = '';
+    if (flags & 0x800) {
+      try {
+        name = new TextDecoder('utf-8', { fatal: true }).decode(nameBytes);
+      } catch {
+        invalidPack('Tên file trong .mrpack không phải UTF-8 hợp lệ.');
+      }
+    } else {
+      if (nameBytes.some((b) => b >= 0x80)) {
+        invalidPack('Tên file trong .mrpack dùng mã hoá cũ không xác định; từ chối giải nén.');
+      }
+      name = new TextDecoder().decode(nameBytes);
+    }
     if (flags & 0x1) invalidPack('File .mrpack có mục bị mã hoá, không cài được.');
     // Unix symlink entries carry file type 0o120000 in external attrs.
     const unixMode = externalAttrs >>> 16;
@@ -2129,8 +2420,14 @@ export function readZipDirectory(bytes: Uint8Array): ZipEntryDesc[] {
       if (seen.has(key)) invalidPack(`Modpack có file trùng tên trong zip: ${name.slice(0, 80)}`);
       seen.add(key);
     }
-    entries.push({ name, method, compressedSize, size, crc32: crc, localOffset, isDir });
+    entries.push({ name, method, compressedSize, size, crc32: crc, localOffset, isDir, flags });
     off = next;
+  }
+  if (off !== cdEnd) invalidPack('Mục lục zip của .mrpack bị hỏng.');
+  /* L4: prepended data (SFX-style) shifts every offset; a real
+     .mrpack starts with its first local header at byte 0. */
+  if (entries.length && Math.min(...entries.map((e) => e.localOffset)) !== 0) {
+    invalidPack('File .mrpack có dữ liệu lạ ở đầu file; từ chối giải nén.');
   }
   return entries;
 }
@@ -2147,6 +2444,32 @@ export function extractZipEntry(bytes: Uint8Array, entry: ZipEntryDesc, cap: num
   }
   const nameLen = view.getUint16(off + 26, true);
   const extraLen = view.getUint16(off + 28, true);
+  /* L4 (bughunt9): the local header must agree with the central
+     directory (name, method, and crc/sizes when no data descriptor
+     is used) — otherwise two parsers extract different files. */
+  const localFlags = view.getUint16(off + 6, true);
+  const localMethod = view.getUint16(off + 8, true);
+  if (localFlags & 0x1) invalidPack('File .mrpack có mục bị mã hoá, không cài được.');
+  if (localMethod !== entry.method) invalidPack('File .mrpack bị hỏng (header cục bộ không khớp).');
+  if (off + 30 + nameLen + extraLen > bytes.byteLength) {
+    invalidPack('File .mrpack bị cắt ngắn.');
+  }
+  const localName = bytes.subarray(off + 30, off + 30 + nameLen);
+  const expectedName = new TextEncoder().encode(entry.name);
+  if (localName.length !== expectedName.length
+    || localName.some((b, i) => b !== expectedName[i])) {
+    invalidPack('File .mrpack bị hỏng (tên file ở header cục bộ không khớp mục lục).');
+  }
+  if (!(localFlags & 0x8)) {
+    const localCrc = view.getUint32(off + 14, true);
+    const localCompressed = view.getUint32(off + 18, true);
+    const localSize = view.getUint32(off + 22, true);
+    if (localCrc !== entry.crc32
+      || (localCompressed !== 0xffffffff && localCompressed !== entry.compressedSize)
+      || (localSize !== 0xffffffff && localSize !== entry.size)) {
+      invalidPack('File .mrpack bị hỏng (header cục bộ không khớp mục lục).');
+    }
+  }
   const dataStart = off + 30 + nameLen + extraLen;
   const dataEnd = dataStart + entry.compressedSize;
   if (dataEnd > bytes.byteLength) invalidPack('File .mrpack bị cắt ngắn.');
@@ -2174,6 +2497,11 @@ export function extractZipEntry(bytes: Uint8Array, entry: ZipEntryDesc, cap: num
 const PACK_BLOCKED_BASENAMES = new Set([
   'ops.json', 'whitelist.json', 'banned-players.json', 'banned-ips.json',
   'eula.txt', 'usercache.json', 'server.jar', 'server.properties.bak',
+  /* M7 (bughunt9): panel/proxy-managed config + secret files a pack
+     must never plant — JVM args (start-script input), Velocity proxy
+     config + forwarding secret, Paper global config. */
+  'user_jvm_args.txt', 'jvm_args.txt', 'velocity.toml', 'forwarding.secret',
+  'paper-global.yml', 'paper-world-defaults.yml',
 ]);
 const PACK_BLOCKED_EXT = new Set([
   '.sh', '.bat', '.cmd', '.ps1', '.exe', '.dll', '.so', '.dylib', '.com', '.msi',
@@ -2188,6 +2516,12 @@ const PACK_ALLOWED_TOP = new Set([
  * outside the allowlist. Index files must live under an allowlisted
  * folder; overrides may also drop root files (server.properties…)
  * except blocked basenames and root jars.
+ *
+ * M7 (bughunt9): dotfile/dotdir segments are refused anywhere
+ * (`.env`, `config/.env`, `.git/…` — secret-bearing or tooling paths
+ * a pack has no business writing), and the top folder must be exact
+ * lowercase (`Mods/` creates a sibling directory Minecraft never
+ * loads while the manifest claims success).
  */
 export function safePackPath(raw: unknown, opts: { index: boolean }): string | null {
   if (typeof raw !== 'string') return null;
@@ -2198,8 +2532,8 @@ export function safePackPath(raw: unknown, opts: { index: boolean }): string | n
   const segments = path.split('/');
   for (const seg of segments) {
     if (!seg || seg === '.' || seg === '..' || seg.length > 120) return null;
-    if (seg.startsWith('.mica')) return null;
-    if (seg.endsWith(' ') || seg.endsWith('.')) return null;
+    if (seg.startsWith('.')) return null;
+    if (seg.startsWith(' ') || seg.endsWith(' ') || seg.endsWith('.')) return null;
   }
   const base = segments[segments.length - 1].toLowerCase();
   if (PACK_BLOCKED_BASENAMES.has(base)) return null;
@@ -2210,8 +2544,8 @@ export function safePackPath(raw: unknown, opts: { index: boolean }): string | n
     if (opts.index || ext === '.jar') return null;
     return path;
   }
-  const top = segments[0].toLowerCase();
-  const isWorldDatapack = top === 'world' && segments[1].toLowerCase() === 'datapacks'
+  const top = segments[0];
+  const isWorldDatapack = top === 'world' && segments[1] === 'datapacks'
     && segments.length >= 3;
   if (!PACK_ALLOWED_TOP.has(top) && !isWorldDatapack) return null;
   if (top === 'mods' && ext !== '.jar') return null;
@@ -2240,7 +2574,11 @@ export interface ModpackPlan {
   loaderVersion: string;
   files: ModpackPlanFile[];
   skippedClientFiles: number;
+  /** Non-spec zip entries that were NOT applied (L3: surfaced, never
+   *  silent — a capitalised `Overrides/` layout installs index-only). */
   ignoredEntries: number;
+  ignoredEntryPaths: string[];
+  clientOverrideFiles: number;
   totalDownloadBytes: number;
 }
 
@@ -2384,10 +2722,17 @@ export function parseMrpack(bytes: Uint8Array, profile: InstallerProfile): Modpa
       }, true);
     }
   }
+  let clientOverrideFiles = 0;
+  const ignoredEntryPaths: string[] = [];
   for (const entry of entries) {
     if (entry.isDir || entry.name === 'modrinth.index.json') continue;
     if (entry.name.startsWith('overrides/') || entry.name.startsWith('server-overrides/')) continue;
-    ignoredEntries++; // client-overrides/ and anything else
+    if (entry.name.startsWith('client-overrides/')) {
+      clientOverrideFiles++; // correct to skip on a server, but counted
+      continue;
+    }
+    ignoredEntries++;
+    if (ignoredEntryPaths.length < 5) ignoredEntryPaths.push(entry.name.slice(0, 100));
   }
   const files = [...plan.values()].sort((a, b) => a.path.localeCompare(b.path));
   if (!files.length) invalidPack('Modpack không có file nào cài được lên server.');
@@ -2401,6 +2746,8 @@ export function parseMrpack(bytes: Uint8Array, profile: InstallerProfile): Modpa
     files,
     skippedClientFiles,
     ignoredEntries,
+    ignoredEntryPaths,
+    clientOverrideFiles,
     totalDownloadBytes: files
       .filter((f) => f.origin === 'index')
       .reduce((sum, f) => sum + f.size, 0),
@@ -2461,13 +2808,7 @@ const parentDir = (path: string) => {
 };
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-async function installModpackLocked(
-  ctxIn: InstallerContext,
-  input: {
-    projectId: string; versionId: string;
-    projectName?: string; projectSlug?: string; actorId: number;
-  },
-): Promise<{
+export interface ModpackInstallResult {
   modpack: InstalledModpack;
   updated: boolean;
   replacedProjectName: string | null;
@@ -2476,12 +2817,181 @@ async function installModpackLocked(
     skippedClientFiles: number; quarantinedMods: number;
     removedOldFiles: number; totalBytes: number;
     unlinkedAddons: number;
+    ignoredEntries: number; ignoredEntryPaths: string[];
+    clientOverrideFiles: number;
   };
   prevSnapshotPath: string | null;
   prevSnapshotFiles: string[];
   warning: string | null;
-}> {
+}
+
+/**
+ * H1 (bughunt9): managed-disk budget for a pack install. Peak usage
+ * during staging/commit is plan bytes (staging, then live) + the
+ * retained prev snapshot (everything replaced/quarantined/removed)
+ * + the previous snapshot generation (kept until post-commit
+ * cleanup) + untouched single addons. Replaced pack files are
+ * credited: they move into the snapshot, they are not counted twice
+ * as live + snapshot. Steady state after cleanup drops the old
+ * snapshot generation.
+ */
+export function modpackDiskBudget(input: {
+  diskBytes: number | null;
+  planBytes: number;
+  snapshotBytes: number;
+  oldSnapshotBytes: number;
+  untouchedAddonBytes: number;
+}): { peakBytes: number; steadyBytes: number; ok: boolean } {
+  const steadyBytes = input.planBytes + input.snapshotBytes
+    + input.untouchedAddonBytes;
+  const peakBytes = steadyBytes + input.oldSnapshotBytes;
+  return {
+    peakBytes,
+    steadyBytes,
+    ok: input.diskBytes === null || peakBytes <= input.diskBytes,
+  };
+}
+const fmtMb = (bytes: number) => `${Math.max(1, Math.round(bytes / (1024 * 1024)))}MB`;
+
+/** Bounded-parallel map: first failure stops new work, in-flight
+ *  items settle (journal rollback handles whatever already moved). */
+async function runBounded<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  let cursor = 0;
+  let failure: unknown = null;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length && !failure) {
+      const index = cursor++;
+      try {
+        await fn(items[index], index);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  });
+  await Promise.all(workers);
+  if (failure) throw failure;
+}
+
+type TargetExistence =
+  | { kind: 'file'; size: number | null }
+  | { kind: 'dir' }
+  | { kind: 'absent' };
+
+/**
+ * M1 (bughunt9): existence preflight for every path the commit will
+ * touch, from one listing per distinct parent dir. A listing failure
+ * (other than a genuinely absent directory, 404) or a truncated
+ * listing aborts BEFORE anything moves — unknown existence must
+ * never read as "file does not exist" (the old moveToPrev fail-open
+ * silently skipped quarantine/removed-old moves). A target occupied
+ * by a directory is a clear error, not a snapshot tree.
+ */
+async function preflightTargets(
+  ctx: InstallerContext,
+  targets: string[],
+): Promise<Map<string, TargetExistence>> {
+  const byDir = new Map<string, string[]>();
+  for (const target of targets) {
+    const dir = parentDir(target);
+    const list = byDir.get(dir) ?? [];
+    list.push(target);
+    byDir.set(dir, list);
+  }
+  const result = new Map<string, TargetExistence>();
+  await runBounded([...byDir.entries()], 6, async ([dir, dirTargets]) => {
+    let listing: FileListing | null = null;
+    try {
+      listing = await fileOps.listFiles(ctx, dir);
+    } catch (error) {
+      if ((error as { status?: unknown })?.status === 404) {
+        for (const target of dirTargets) result.set(target.toLowerCase(), { kind: 'absent' });
+        return;
+      }
+      if (error instanceof InstallerError) throw error;
+      fail('upstream',
+        `Không liệt kê được thư mục ${dir || '(gốc)'}/ trên node để kiểm tra file cũ; chưa thay đổi gì.`,
+        502, { path: dir || '.' });
+    }
+    if (listing!.truncated) {
+      fail('upstream',
+        `Thư mục ${dir || '(gốc)'}/ có quá nhiều file để cài modpack an toàn; dọn bớt file rồi thử lại.`,
+        502, { path: dir || '.' });
+    }
+    const files = new Map(listing!.entries.map((e) => [e.name.toLowerCase(), e]));
+    const dirs = new Set(listing!.directories.map((d) => d.toLowerCase()));
+    for (const target of dirTargets) {
+      const name = baseName(target).toLowerCase();
+      if (dirs.has(name)) result.set(target.toLowerCase(), { kind: 'dir' });
+      else if (files.has(name)) {
+        result.set(target.toLowerCase(), { kind: 'file', size: files.get(name)!.size });
+      } else result.set(target.toLowerCase(), { kind: 'absent' });
+    }
+  });
+  return result;
+}
+
+async function installModpackLocked(
+  ctxIn: InstallerContext,
+  input: {
+    projectId: string; versionId: string;
+    projectName?: string; projectSlug?: string; actorId: number;
+  },
+  lockInfo: InstallLockInfo,
+  packBeforeQueue: InstalledModpack | null,
+): Promise<ModpackInstallResult> {
   const ctx = refreshOperableContext(ctxIn);
+  ensureAddonTables();
+  /* M3 (bughunt9): a retry that queued behind the original install
+     (proxy timeout) must not reinstall the same pack and destroy
+     the original pre-pack snapshot generation. A fresh (unqueued)
+     reinstall of the same version still runs as a repair path. */
+  const existingAtAcquire = getInstalledModpack(ctx.serviceId);
+  if (lockInfo.queued && existingAtAcquire
+    && existingAtAcquire.project_id === input.projectId
+    && existingAtAcquire.version_id === input.versionId
+    && !(packBeforeQueue
+      && packBeforeQueue.project_id === input.projectId
+      && packBeforeQueue.version_id === input.versionId)) {
+    let prevFiles: string[] = [];
+    try {
+      const parsed = JSON.parse(existingAtAcquire.prev_snapshot_files) as unknown;
+      if (Array.isArray(parsed)) prevFiles = parsed.filter((f) => typeof f === 'string');
+    } catch { /* snapshot list is display-only here */ }
+    return {
+      modpack: existingAtAcquire,
+      updated: true,
+      replacedProjectName: null,
+      stats: {
+        downloadedFiles: 0, overrideFiles: 0, skippedClientFiles: 0,
+        quarantinedMods: 0, removedOldFiles: 0,
+        totalBytes: existingAtAcquire.total_bytes, unlinkedAddons: 0,
+        ignoredEntries: 0, ignoredEntryPaths: [], clientOverrideFiles: 0,
+      },
+      prevSnapshotPath: existingAtAcquire.prev_snapshot_path,
+      prevSnapshotFiles: prevFiles,
+      warning: 'Modpack này vừa được cài xong bởi lượt trước (có thể do timeout rồi thử lại); '
+        + 'không cài lại để giữ nguyên bản chụp dự phòng trước khi cài.',
+    };
+  }
+  const releasePackMemory = await acquirePackMemory(MRPACK_MAX_BYTES);
+  try {
+    return await installModpackBody(ctx, input);
+  } finally {
+    releasePackMemory();
+  }
+}
+
+async function installModpackBody(
+  ctx: InstallerContext,
+  input: {
+    projectId: string; versionId: string;
+    projectName?: string; projectSlug?: string; actorId: number;
+  },
+): Promise<ModpackInstallResult> {
   const profile = ctx.profile!;
   if (!profile.modpack) {
     fail('incompatible',
@@ -2521,14 +3031,29 @@ async function installModpackLocked(
   } catch {
     fail('host-blocked', 'Link tải .mrpack không nằm trên host Modrinth cho phép (cdn.modrinth.com).', 502);
   }
-  const deadlineAt = nowMs() + MRPACK_DEADLINE_MS;
+  /* H1: pre-flight before downloading the pack body — a pack file
+     alone larger than the whole disk allowance can never fit once
+     staging duplicates it. The full plan budget runs after parsing,
+     before any index file is downloaded. */
+  if (ctx.diskBytes && size > ctx.diskBytes) {
+    fail('disk-limit',
+      `File modpack (${fmtMb(size)}) đã lớn hơn dung lượng đĩa của gói (${fmtMb(ctx.diskBytes)}); `
+      + 'nâng cấp gói đĩa hoặc chọn pack nhỏ hơn.', 409);
+  }
+  const startedAt = Date.now(); // real clock: deadlines, not DB timestamps
+  const deadlineAt = startedAt + MRPACK_DEADLINE_MS;
+  /* H2: staging-write/commit/cleanup phases have their own deadline
+     (the 15-minute cap only bounded downloads before). */
+  const phaseDeadlineAt = startedAt + (deps.phaseDeadlineMs ?? 30 * 60_000);
   const packBytes = await fetchUpstreamBytes(
-    str(file.url), MODRINTH_DOWNLOAD_HOSTS, 'Modrinth', MRPACK_MAX_BYTES, deadlineAt);
+    str(file.url), MODRINTH_DOWNLOAD_HOSTS, 'Modrinth', MRPACK_MAX_BYTES, deadlineAt,
+    { lane: 'pack' });
   if (packBytes.byteLength !== size
     || createHash('sha512').update(packBytes).digest('hex') !== sha512) {
     fail('hash-mismatch', 'File .mrpack tải về không khớp sha512/kích thước trên Modrinth; chưa ghi vào server.', 502);
   }
   const plan = parseMrpack(packBytes, profile);
+  const planTotalBytes = plan.files.reduce((sum, f) => sum + f.size, 0);
 
   ensureAddonTables();
   const db = database();
@@ -2538,56 +3063,126 @@ async function installModpackLocked(
 
   // Existing mods must be listable before anything moves: jars outside
   // the pack get quarantined, and guessing here would corrupt the set.
-  await fileOps.ensureDir(ctx, 'mods').catch(() => undefined);
-  let existingMods: string[];
+  await fileOps.ensureDir(ctx, 'mods').catch((error) => {
+    if (error instanceof InstallerError) throw error;
+    return undefined;
+  });
+  let existingMods: AddonFileEntry[];
+  let modDirectories: string[];
   try {
     const listing = await fileOps.listFiles(ctx, 'mods');
     /* M2 parity: a truncated listing would quarantine-guess. */
     if (listing.truncated) {
       fail('upstream', 'Thư mục mods/ có quá nhiều file để cài modpack an toàn; dọn bớt file rồi thử lại.', 502);
     }
-    existingMods = listing.entries.map((e) => e.name);
+    existingMods = listing.entries;
+    modDirectories = listing.directories;
   } catch (error) {
     if (error instanceof InstallerError) throw error;
     fail('upstream', 'Không đọc được thư mục mods/ trên node; chưa thay đổi gì.', 502);
   }
+  const jarDir = modDirectories!.find((d) => d.toLowerCase().endsWith('.jar'));
+  if (jarDir) {
+    fail('upstream',
+      `Thư mục mods/ chứa thư mục tên ${jarDir} (trông như file .jar); đổi tên/xoá thư mục đó rồi cài lại.`,
+      502, { path: `mods/${jarDir}` });
+  }
   const quarantined = existingMods!
-    .filter((name) => name.toLowerCase().endsWith('.jar')
-      && !planKeys.has(`mods/${name}`.toLowerCase()))
-    .map((name) => `mods/${name}`);
+    .filter((e) => e.name.toLowerCase().endsWith('.jar')
+      && !planKeys.has(`mods/${e.name}`.toLowerCase()))
+    .map((e) => `mods/${e.name}`);
   const removedOld = existingFiles
     .map((f) => f.rel_path)
     .filter((path) => !planKeys.has(path.toLowerCase())
       && !quarantined.some((q) => q.toLowerCase() === path.toLowerCase()));
 
+  /* M1: existence + size preflight for every touched path, before
+     staging downloads start. Directory-occupied targets abort here. */
+  const touchedTargets = [...new Set([
+    ...quarantined, ...removedOld, ...plan.files.map((f) => f.path),
+  ])];
+  const existence = await preflightTargets(ctx, touchedTargets);
+  for (const target of touchedTargets) {
+    if (existence.get(target.toLowerCase())?.kind === 'dir') {
+      fail('upstream',
+        `Đường dẫn ${target} đang là một thư mục trên server; đổi tên/xoá thư mục đó rồi cài lại.`,
+        502, { path: target });
+    }
+  }
+
+  /* H1: full disk budget before downloading index files. Snapshot
+     estimate = on-disk sizes of everything that will move into the
+     prev snapshot (manifest size as fallback); old snapshot
+     generation is estimated by the current pack size. */
+  const manifestSizes = new Map(existingFiles.map((f) => [f.rel_path.toLowerCase(), f.size_bytes]));
+  let snapshotBytes = 0;
+  for (const target of touchedTargets) {
+    const found = existence.get(target.toLowerCase());
+    if (found?.kind === 'file') {
+      snapshotBytes += found.size ?? manifestSizes.get(target.toLowerCase()) ?? 0;
+    }
+  }
+  const touchedKeys = new Set(touchedTargets.map((t) => t.toLowerCase()));
+  const addonRowsAll = db.query<{ id: string; target_dir: string; file_name: string; size_bytes: number }, [string]>(
+    'SELECT id, target_dir, file_name, size_bytes FROM service_addons WHERE service_id = ?',
+  ).all(ctx.serviceId);
+  const untouchedAddonBytes = addonRowsAll
+    .filter((row) => !touchedKeys.has(`${row.target_dir}/${row.file_name}`.toLowerCase()))
+    .reduce((sum, row) => sum + row.size_bytes, 0);
+  const budget = modpackDiskBudget({
+    diskBytes: ctx.diskBytes,
+    planBytes: planTotalBytes,
+    snapshotBytes,
+    oldSnapshotBytes: existing?.prev_snapshot_path ? existing.total_bytes : 0,
+    untouchedAddonBytes,
+  });
+  if (!budget.ok) {
+    fail('disk-limit',
+      `Modpack cần khoảng ${fmtMb(budget.peakBytes)} đĩa lúc cài `
+      + `(pack ${fmtMb(planTotalBytes)} + bản chụp dự phòng file cũ ${fmtMb(snapshotBytes)}`
+      + `${existing?.prev_snapshot_path ? ' + bản chụp thế hệ trước' : ''}), `
+      + `vượt dung lượng đĩa của gói (${fmtMb(ctx.diskBytes!)}). `
+      + 'Nâng cấp gói đĩa, gỡ pack/mod cũ hoặc chọn pack nhỏ hơn; chưa tải file nào của pack.', 409);
+  }
+
   const rand = randomUUID().replace(/-/g, '').slice(0, 8);
   const stagingDir = `.mica-modpack-staging-${rand}`;
   const prevDir = `.mica-modpack-prev-${rand}`;
-  const ensuredDirs = new Set<string>();
-  const ensureParent = async (path: string) => {
+  /* Promise-cached mkdir: parallel workers must await the same
+     in-flight mkdir, not race past a boolean flag (H2). */
+  const ensuredDirs = new Map<string, Promise<void>>();
+  const ensureParent = (path: string): Promise<void> => {
     const dir = parentDir(path);
-    if (!dir || ensuredDirs.has(dir)) return;
-    ensuredDirs.add(dir);
-    await fileOps.ensureDir(ctx, dir);
-  };
-  const stagedPaths: string[] = [];
-  const cleanupStaging = async () => {
-    for (const path of stagedPaths) {
-      await fileOps.deleteFile(ctx, `${stagingDir}/${path}`).catch(() => undefined);
+    if (!dir) return Promise.resolve();
+    let pending = ensuredDirs.get(dir);
+    if (!pending) {
+      pending = fileOps.ensureDir(ctx, dir);
+      ensuredDirs.set(dir, pending);
     }
+    return pending;
+  };
+  /* H2: one recursive delete for the whole staging tree (both
+     drivers delete directories recursively) instead of one node
+     round-trip per staged file. */
+  const cleanupStaging = async () => {
     await fileOps.deleteFile(ctx, stagingDir).catch(() => undefined);
+  };
+  const assertPhaseDeadline = (phase: string) => {
+    if (Date.now() > phaseDeadlineAt) {
+      throw new InstallerError('busy',
+        `Cài modpack quá thời gian cho phép ở bước ${phase}; đã dừng và hoàn tác về trạng thái cũ.`, 504);
+    }
   };
 
   /* Stage: download/extract + verify everything before touching the
-   * live folders. Index downloads run 4-wide; first failure stops new
-   * work and the whole staging tree is removed. */
+   * live folders. Workers are bounded and pack downloads use the
+   * pack lane (at most half the global slots, M2). */
   const fileSha256 = new Map<string, string>();
   let downloadedFiles = 0;
   let overrideFiles = 0;
   try {
-    let cursor = 0;
-    let failure: unknown = null;
-    const stageOne = async (planFile: ModpackPlanFile) => {
+    await runBounded(plan.files, 3, async (planFile) => {
+      assertPhaseDeadline('tải file vào vùng đệm');
       let bytes: Uint8Array;
       if (planFile.origin === 'index') {
         let lastError: unknown = null;
@@ -2595,20 +3190,26 @@ async function installModpackLocked(
         for (const url of planFile.downloads!) {
           try {
             const candidate = await fetchUpstreamBytes(
-              url, MRPACK_DOWNLOAD_HOSTS, 'Modrinth', ARTIFACT_MAX_BYTES, deadlineAt);
+              url, MRPACK_DOWNLOAD_HOSTS, 'Modrinth', ARTIFACT_MAX_BYTES, deadlineAt,
+              { lane: 'pack' });
             if (candidate.byteLength !== planFile.size
               || createHash('sha512').update(candidate).digest('hex') !== planFile.sha512) {
               lastError = new InstallerError('hash-mismatch',
-                `File ${planFile.path} tải về không khớp sha512 trong modpack; chưa ghi vào server.`, 502);
+                `File ${planFile.path} tải về không khớp sha512 trong modpack; chưa ghi vào server.`,
+                502, { path: planFile.path });
               continue;
             }
             got = candidate;
             break;
           } catch (error) {
+            /* Slot-busy is retried inside fetchUpstreamBytes; a busy
+               error here means the pack deadline is spent — trying
+               the next mirror would only re-queue (M2). */
+            if (error instanceof InstallerError && error.code === 'busy') throw error;
             lastError = error;
           }
         }
-        if (!got) throw lastError ?? new InstallerError('upstream', `Không tải được ${planFile.path}.`, 502);
+        if (!got) throw lastError ?? new InstallerError('upstream', `Không tải được ${planFile.path}.`, 502, { path: planFile.path });
         bytes = got;
         downloadedFiles++;
       } else {
@@ -2618,23 +3219,7 @@ async function installModpackLocked(
       fileSha256.set(planFile.path, createHash('sha256').update(bytes).digest('hex'));
       await ensureParent(`${stagingDir}/${planFile.path}`);
       await fileOps.writeFile(ctx, `${stagingDir}/${planFile.path}`, bytes);
-      stagedPaths.push(planFile.path);
-    };
-    const workers = Array.from(
-      { length: Math.min(4, plan.files.length) },
-      async () => {
-        while (cursor < plan.files.length && !failure) {
-          const planFile = plan.files[cursor++];
-          try {
-            await stageOne(planFile);
-          } catch (error) {
-            failure ??= error;
-          }
-        }
-      },
-    );
-    await Promise.all(workers);
-    if (failure) throw failure;
+    });
   } catch (error) {
     await cleanupStaging();
     if (error instanceof InstallerError) throw error;
@@ -2650,48 +3235,21 @@ async function installModpackLocked(
     throw error;
   }
 
-  /* Commit: journal every move so a failure can roll back in reverse.
-   * Overwritten and quarantined/removed files land in the prev
-   * snapshot instead of being deleted. */
-  const journal: PackJournalEntry[] = [];
-  const listingCache = new Map<string, Set<string> | 'truncated' | null>();
-  const existsKnown = async (path: string): Promise<boolean> => {
-    const dir = parentDir(path) || '.';
-    if (!listingCache.has(dir)) {
-      try {
-        const listing = await fileOps.listFiles(ctx, dir === '.' ? '' : dir);
-        /* M2 parity: truncated = unknown; fail closed so moveToPrev
-           aborts instead of overwriting without a snapshot. A listing
-           error usually means the dir does not exist yet. */
-        listingCache.set(dir, listing.truncated
-          ? 'truncated'
-          : new Set(listing.entries.map((e) => e.name.toLowerCase())));
-      } catch {
-        listingCache.set(dir, null);
-      }
-    }
-    const cached = listingCache.get(dir);
-    if (cached === 'truncated') return true;
-    return cached?.has(baseName(path).toLowerCase()) ?? false;
-  };
-  const moveToPrev = async (target: string): Promise<string | null> => {
-    const prevPath = `${prevDir}/${target}`;
-    await ensureParent(prevPath);
-    try {
-      await fileOps.renameFile(ctx, target, prevPath);
-      listingCache.delete(parentDir(target) || '.');
-      return prevPath;
-    } catch {
-      if (await existsKnown(target)) {
-        throw new InstallerError('upstream',
-          `Không di chuyển được file cũ ${target} vào bản chụp dự phòng; đã dừng và hoàn tác.`, 502);
-      }
-      return null; // did not exist
-    }
-  };
+  /* Commit (H2): journal every move so a failure can roll back.
+   * Phase A moves overwritten/quarantined/removed files into the
+   * prev snapshot, phase B renames staged files into place. Moves
+   * within a phase touch distinct targets, so they run bounded-
+   * parallel; journal entries are preallocated in deterministic
+   * order and rollback reverses whatever actually moved. */
+  const journal: PackJournalEntry[] = [
+    ...[...quarantined, ...removedOld].map((target) => ({
+      target, prevPath: null, appliedNew: false,
+    })),
+    ...plan.files.map((f) => ({ target: f.path, prevPath: null, appliedNew: false })),
+  ];
   const rollback = async (): Promise<string[]> => {
     const problems: string[] = [];
-    for (const entry of [...journal].reverse()) {
+    await runBounded([...journal].reverse(), 6, async (entry) => {
       try {
         if (entry.appliedNew) {
           await fileOps.deleteFile(ctx, entry.target).catch(() => undefined);
@@ -2703,24 +3261,28 @@ async function installModpackLocked(
       } catch {
         problems.push(entry.target);
       }
-    }
+    }).catch(() => undefined);
     return problems;
   };
 
   try {
-    for (const target of [...quarantined, ...removedOld]) {
-      const prevPath = await moveToPrev(target);
-      journal.push({ target, prevPath, appliedNew: false });
-    }
-    for (const planFile of plan.files) {
-      const prevPath = await moveToPrev(planFile.path);
-      const entry: PackJournalEntry = { target: planFile.path, prevPath, appliedNew: false };
-      journal.push(entry);
-      await ensureParent(planFile.path);
-      await fileOps.renameFile(ctx, `${stagingDir}/${planFile.path}`, planFile.path);
-      listingCache.delete(parentDir(planFile.path) || '.');
+    assertPhaseDeadline('áp file lên server');
+    await runBounded(journal, 6, async (entry) => {
+      assertPhaseDeadline('áp file lên server');
+      const found = existence.get(entry.target.toLowerCase());
+      if (found?.kind !== 'file') return; // absent at preflight
+      const prevPath = `${prevDir}/${entry.target}`;
+      await ensureParent(prevPath);
+      await fileOps.renameFile(ctx, entry.target, prevPath);
+      entry.prevPath = prevPath;
+    });
+    const planEntries = journal.slice(quarantined.length + removedOld.length);
+    await runBounded(planEntries, 6, async (entry) => {
+      assertPhaseDeadline('áp file lên server');
+      await ensureParent(entry.target);
+      await fileOps.renameFile(ctx, `${stagingDir}/${entry.target}`, entry.target);
       entry.appliedNew = true;
-    }
+    });
   } catch (error) {
     const problems = await rollback();
     await cleanupStaging();
@@ -2740,7 +3302,6 @@ async function installModpackLocked(
   const label = (input.projectName ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ')
     .trim().slice(0, 120);
   const slugLabel = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-  const totalBytes = plan.files.reduce((sum, f) => sum + f.size, 0);
   const packId = existing?.id ?? randomUUID();
   let unlinkedAddons = 0;
   try {
@@ -2777,7 +3338,7 @@ async function installModpackLocked(
           parsedVersion!.fileName,
           createHash('sha256').update(packBytes).digest('hex'),
           profile.mcVersion, profile.loader, plan.loaderVersion,
-          plan.files.length, totalBytes,
+          plan.files.length, planTotalBytes,
           prevSnapshotFiles.length ? prevDir : null,
           JSON.stringify(prevSnapshotFiles),
           input.actorId, existing?.installed_at ?? now, now);
@@ -2790,17 +3351,11 @@ async function installModpackLocked(
         insertFile.run(packId, ctx.serviceId, planFile.path, planFile.origin,
           fileSha256.get(planFile.path) ?? '', planFile.size);
       }
-      // Single-file addon records whose file the pack overwrote or
-      // quarantined no longer describe disk state; unlink them.
-      const addonRows = db.query<{ id: string; target_dir: string; file_name: string }, [string]>(
-        'SELECT id, target_dir, file_name FROM service_addons WHERE service_id = ?',
-      ).all(ctx.serviceId);
-      const touched = new Set([
-        ...planKeys,
-        ...quarantined.map((q) => q.toLowerCase()),
-      ]);
-      for (const row of addonRows) {
-        if (touched.has(`${row.target_dir}/${row.file_name}`.toLowerCase())) {
+      // Single-file addon records whose file the pack overwrote,
+      // quarantined or removed as old-pack files no longer describe
+      // disk state; unlink them (M5: removedOld included).
+      for (const row of addonRowsAll) {
+        if (touchedKeys.has(`${row.target_dir}/${row.file_name}`.toLowerCase())) {
           db.query('DELETE FROM service_addons WHERE id = ?').run(row.id);
           unlinkedAddons++;
         }
@@ -2817,23 +3372,33 @@ async function installModpackLocked(
   }
 
   await cleanupStaging();
-  // One snapshot generation: drop the previous install's prev files.
-  let warning: string | null = null;
+  // One snapshot generation: drop the previous install's prev tree
+  // with a single recursive delete (H2), not one call per file.
+  const warnings: string[] = [];
   if (existing?.prev_snapshot_path
     && /^\.mica-modpack-prev-[a-z0-9]{8}$/.test(existing.prev_snapshot_path)
     && existing.prev_snapshot_path !== prevDir) {
     try {
-      const oldFiles = JSON.parse(existing.prev_snapshot_files) as unknown;
-      for (const rel of Array.isArray(oldFiles) ? oldFiles : []) {
-        if (typeof rel === 'string' && safePackPath(rel, { index: false })) {
-          await fileOps.deleteFile(ctx, `${existing.prev_snapshot_path}/${rel}`)
-            .catch(() => undefined);
-        }
-      }
-      await fileOps.deleteFile(ctx, existing.prev_snapshot_path).catch(() => undefined);
+      await fileOps.deleteFile(ctx, existing.prev_snapshot_path);
     } catch {
-      warning = `Chưa dọn được bản chụp dự phòng cũ ${existing.prev_snapshot_path}/; xoá tay trong mục Tệp nếu muốn.`;
+      /* Already gone (manual cleanup) is fine; only warn when the
+         tree is still there. */
+      const root = await fileOps.listFiles(ctx, '').catch(() => null);
+      if (root?.directories.includes(existing.prev_snapshot_path)) {
+        warnings.push(`Chưa dọn được bản chụp dự phòng cũ ${existing.prev_snapshot_path}/; xoá tay trong mục Tệp nếu muốn.`);
+      }
     }
+  }
+  /* L9: loader version is recorded, not pinned — say so at install
+     time, not only in docs, so a boot crash has a panel hint. */
+  if (plan.loaderVersion) {
+    warnings.push(`Pack khai báo ${profile.loader} ${plan.loaderVersion}; server không ghim đúng phiên bản loader này `
+      + '(egg tự cài loader tương thích). Nếu server không khởi động được sau khi cài, kiểm tra phiên bản loader trước.');
+  }
+  if (plan.ignoredEntries > 0) {
+    warnings.push(`Pack có ${plan.ignoredEntries} file ngoài chuẩn .mrpack không được áp lên server`
+      + `${plan.ignoredEntryPaths.length ? ` (vd ${plan.ignoredEntryPaths[0]})` : ''}; `
+      + 'config của pack có thể thiếu nếu pack đóng gói sai thư mục overrides/.');
   }
 
   return {
@@ -2847,45 +3412,86 @@ async function installModpackLocked(
       skippedClientFiles: plan.skippedClientFiles,
       quarantinedMods: quarantined.length,
       removedOldFiles: removedOld.length,
-      totalBytes,
+      totalBytes: planTotalBytes,
       unlinkedAddons,
+      ignoredEntries: plan.ignoredEntries,
+      ignoredEntryPaths: plan.ignoredEntryPaths,
+      clientOverrideFiles: plan.clientOverrideFiles,
     },
     prevSnapshotPath: prevSnapshotFiles.length ? prevDir : null,
     prevSnapshotFiles,
-    warning,
+    warning: warnings.length ? warnings.join(' ') : null,
   };
+}
+
+export interface ModpackRemoveResult {
+  removed: InstalledModpack;
+  deletedFiles: number;
+  missingFiles: number;
+  /** Manifest files whose on-disk size differs from the pin (user
+   *  edited/updated them after install) — kept, never deleted (M4). */
+  keptModifiedFiles: string[];
+  /** Prev-snapshot files restored to their original paths (M4). */
+  restoredFiles: number;
+  unrestoredSnapshotFiles: string[];
+  /** Snapshot tree retained only when some file could not be
+   *  restored (target occupied); null when fully restored/cleaned. */
+  prevSnapshotPath: string | null;
+  warning: string | null;
 }
 
 async function removeModpackLocked(
   ctxIn: InstallerContext,
-): Promise<{ removed: InstalledModpack; deletedFiles: number; missingFiles: number }> {
+  expected: { packId: string | null; versionId: string | null },
+): Promise<ModpackRemoveResult> {
   const ctx = refreshOperableContext(ctxIn);
   ensureAddonTables();
   const pack = getInstalledModpack(ctx.serviceId);
   if (!pack) fail('not-found', 'Server chưa cài modpack nào qua trình cài đặt.', 404);
+  /* M3 (bughunt9): stale-intent check — a remove confirmed against
+     pack v1 that queued behind a v2 install must not delete v2. */
+  if (expected.packId !== pack!.id
+    || (expected.versionId && expected.versionId !== pack!.version_id)) {
+    fail('busy',
+      'Modpack trên server đã thay đổi kể từ lúc bạn xác nhận gỡ; tải lại trang, kiểm tra đúng pack rồi gỡ lại.', 409);
+  }
   const files = listModpackFiles(ctx.serviceId);
-  let deletedFiles = 0;
+
+  /* M4: classify before deleting anything. Size is compared to the
+     manifest pin (a full sha256 re-read would pull up to 64MB/file
+     through the editor-capped file API); a size mismatch means the
+     user edited/updated the file after install — keep it. Listing
+     failure aborts the whole remove (fail closed). */
+  const existence = files.length
+    ? await preflightTargets(ctx, files.map((f) => f.rel_path))
+    : new Map<string, TargetExistence>();
+  const toDelete: ModpackFileRecord[] = [];
+  const keptModifiedFiles: string[] = [];
   let missingFiles = 0;
-  const failed: ModpackFileRecord[] = [];
   for (const file of files) {
+    const found = existence.get(file.rel_path.toLowerCase());
+    if (!found || found.kind === 'absent') missingFiles++;
+    else if (found.kind === 'dir' || found.size === null
+      || found.size !== file.size_bytes) keptModifiedFiles.push(file.rel_path);
+    else toDelete.push(file);
+  }
+
+  let deletedFiles = 0;
+  const failed: ModpackFileRecord[] = [];
+  await runBounded(toDelete, 6, async (file) => {
     try {
       await fileOps.deleteFile(ctx, file.rel_path);
       deletedFiles++;
     } catch {
-      const onDisk = await fileOps.listFiles(ctx, parentDir(file.rel_path) || '')
-        .catch(() => null);
-      if (onDisk && !onDisk.truncated
-        && !onDisk.entries.some((e) => e.name.toLowerCase() === baseName(file.rel_path).toLowerCase())) {
-        missingFiles++;
-      } else {
-        failed.push(file);
-      }
+      failed.push(file);
     }
-  }
+  }).catch(() => undefined);
+
   const db = database();
   if (failed.length) {
     // Keep the record with only the files that could not be deleted,
-    // so a retry finishes the job instead of orphaning them.
+    // so a retry finishes the job instead of orphaning them. Kept
+    // modified files leave the manifest (user-owned now).
     const keep = new Set(failed.map((f) => f.rel_path));
     for (const file of files) {
       if (!keep.has(file.rel_path)) {
@@ -2896,16 +3502,99 @@ async function removeModpackLocked(
     fail('upstream',
       `Chưa xoá được ${failed.length} file của modpack (vd ${failed[0].rel_path}); bản ghi vẫn giữ để thử gỡ lại.`, 502);
   }
+
+  /* L5: re-check operable before the restore phase; if the service
+     was suspended mid-delete, keep the pack row (empty manifest) so
+     a retry after reactivation restores the snapshot. */
+  try {
+    refreshOperableContext(ctx);
+  } catch (error) {
+    db.query('DELETE FROM service_modpack_files WHERE modpack_id = ?').run(pack!.id);
+    throw error;
+  }
+
+  /* M4: restore the prev snapshot (quarantined mods + overwritten
+     configs return to their original paths) instead of orphaning
+     it. Files whose target is occupied again (kept modified file,
+     user recreated it) stay in the snapshot tree, which is then
+     retained and reported — never silently leaked. */
+  const warnings: string[] = [];
+  let restoredFiles = 0;
+  const unrestoredSnapshotFiles: string[] = [];
+  let retainedSnapshotPath: string | null = null;
+  const snapshotPath = pack!.prev_snapshot_path;
+  if (snapshotPath && /^\.mica-modpack-prev-[a-z0-9]{8}$/.test(snapshotPath)) {
+    let prevFiles: string[] = [];
+    try {
+      const parsed = JSON.parse(pack!.prev_snapshot_files) as unknown;
+      if (Array.isArray(parsed)) {
+        prevFiles = parsed.filter((f): f is string =>
+          typeof f === 'string' && Boolean(safePackPath(f, { index: false })));
+      }
+    } catch { /* corrupt list: tree retained below via unrestored check */ }
+    const ensured = new Map<string, Promise<void>>();
+    const ensureParent = (path: string): Promise<void> => {
+      const dir = parentDir(path);
+      if (!dir) return Promise.resolve();
+      let pending = ensured.get(dir);
+      if (!pending) {
+        pending = fileOps.ensureDir(ctx, dir);
+        ensured.set(dir, pending);
+      }
+      return pending;
+    };
+    await runBounded(prevFiles, 6, async (rel) => {
+      try {
+        await ensureParent(rel);
+        await fileOps.renameFile(ctx, `${snapshotPath}/${rel}`, rel);
+        restoredFiles++;
+      } catch {
+        /* Distinguish "target occupied" (keep snapshot copy) from
+           "snapshot file already gone" (nothing to restore). */
+        const target = await preflightTargets(ctx, [rel]).catch(() => null);
+        if (target?.get(rel.toLowerCase())?.kind === 'file'
+          || target?.get(rel.toLowerCase())?.kind === 'dir') {
+          unrestoredSnapshotFiles.push(rel);
+        }
+      }
+    }).catch(() => undefined);
+    if (unrestoredSnapshotFiles.length) {
+      retainedSnapshotPath = snapshotPath;
+      warnings.push(`${unrestoredSnapshotFiles.length} file trong bản chụp dự phòng chưa khôi phục được `
+        + `(đích đã có file khác, vd ${unrestoredSnapshotFiles[0]}); bản chụp vẫn giữ ở ${snapshotPath}/ — khôi phục/xoá tay trong mục Tệp.`);
+    } else {
+      await fileOps.deleteFile(ctx, snapshotPath).catch(() => undefined);
+    }
+  }
+  if (keptModifiedFiles.length) {
+    warnings.push(`${keptModifiedFiles.length} file của pack đã bị sửa sau khi cài nên được giữ lại `
+      + `(vd ${keptModifiedFiles[0]}); xoá tay trong mục Tệp nếu không cần.`);
+  }
+
   db.query('DELETE FROM service_modpack_files WHERE modpack_id = ?').run(pack!.id);
   db.query('DELETE FROM service_modpacks WHERE id = ? AND service_id = ?')
     .run(pack!.id, ctx.serviceId);
-  return { removed: pack!, deletedFiles, missingFiles };
+  return {
+    removed: pack!,
+    deletedFiles,
+    missingFiles,
+    keptModifiedFiles,
+    restoredFiles,
+    unrestoredSnapshotFiles,
+    prevSnapshotPath: retainedSnapshotPath,
+    warning: warnings.length ? warnings.join(' ') : null,
+  };
 }
 
 export async function checkModpackUpdate(
-  ctx: InstallerContext,
+  ctxIn: InstallerContext,
 ): Promise<AddonUpdateInfo | null> {
-  const profile = requireProfile(ctx);
+  /* L2 (bughunt9): gate like install (operable, fresh context) —
+     the parallel API fetch must not run upstream work for a
+     suspended service, and this function must not rely on the
+     caller having checked. */
+  const ctx = refreshOperableContext(ctxIn);
+  const profile = ctx.profile!;
   const pack = getInstalledModpack(ctx.serviceId);
   if (!pack || !profile.modpack) return null;
   try {
@@ -2916,10 +3605,13 @@ export async function checkModpackUpdate(
       profile, pack.project_id);
     const latest = pickLatest(versions);
     const latestAt = latest?.publishedAt ? Date.parse(latest.publishedAt) : null;
+    /* L2: "newer" needs both publish dates, same as single addons —
+       a missing date must not turn a downgrade into an "update". */
     const newer = Boolean(latest)
       && latest!.versionId !== pack.version_id
-      && (pack.version_published_at === null || latestAt === null
-        || latestAt > pack.version_published_at);
+      && pack.version_published_at !== null
+      && latestAt !== null && Number.isFinite(latestAt)
+      && latestAt > pack.version_published_at;
     return {
       installId: pack.id,
       updateAvailable: newer,
@@ -2942,18 +3634,27 @@ export async function checkModpackUpdate(
 
 /* Pack mutations share the per-service install lock with single-addon
  * install/remove: concurrent addon + pack writes would interleave
- * staging/journal moves and corrupt the manifest. */
-function withModpackLock<T>(serviceId: string, run: () => Promise<T>): Promise<T> {
-  return withServiceInstallLock(serviceId, run);
-}
+ * staging/journal moves and corrupt the manifest. Intent is captured
+ * BEFORE queueing so stale queued ops can be recognised (M3). */
 export function installModpack(
   ctx: InstallerContext,
-  input: Parameters<typeof installModpackLocked>[1],
-): ReturnType<typeof installModpackLocked> {
-  return withModpackLock(ctx.serviceId, () => installModpackLocked(ctx, input));
+  input: Parameters<typeof installModpackBody>[1],
+): Promise<ModpackInstallResult> {
+  ensureAddonTables();
+  const packBeforeQueue = getInstalledModpack(ctx.serviceId);
+  return withServiceInstallLock(ctx.serviceId, (info) =>
+    installModpackLocked(ctx, input, info, packBeforeQueue));
 }
 export function removeModpack(
   ctx: InstallerContext,
-): ReturnType<typeof removeModpackLocked> {
-  return withModpackLock(ctx.serviceId, () => removeModpackLocked(ctx));
+  input: { expectedPackId?: string; expectedVersionId?: string } = {},
+): Promise<ModpackRemoveResult> {
+  ensureAddonTables();
+  const current = getInstalledModpack(ctx.serviceId);
+  const expected = {
+    packId: input.expectedPackId ?? current?.id ?? null,
+    versionId: input.expectedVersionId ?? current?.version_id ?? null,
+  };
+  return withServiceInstallLock(ctx.serviceId, () =>
+    removeModpackLocked(ctx, expected));
 }

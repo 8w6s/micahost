@@ -501,5 +501,5 @@ test('L10: managed-addon disk budget with replaced-bytes credit', async () => {
   });
   serveVersion(vB, { 'Other.jar': 'other-bytes!' });
   await expect(install(serviceId, { projectId: 'projB', versionId: 'verB' }))
-    .rejects.toMatchObject({ code: 'limit' });
+    .rejects.toMatchObject({ code: 'disk-limit' });
 });

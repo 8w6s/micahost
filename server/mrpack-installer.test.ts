@@ -95,13 +95,18 @@ const fsKey = (ctx: FakeCtx, relPath: string) => `${ctx.serviceId}:${relPath}`;
 let renameFailures: Array<{ fromIncludes?: string; toIncludes?: string; once?: boolean }> = [];
 const fakeFs = {
   ensureDir: async () => {},
-  listFiles: async (ctx: FakeCtx, dir: string) => [...fsFiles.keys()]
-    .filter((path) => {
-      const prefix = `${ctx.serviceId}:${dir ? `${dir}/` : ''}`;
-      return path.startsWith(prefix)
-        && !path.slice(prefix.length).includes('/');
-    })
-    .map((path) => path.slice(`${ctx.serviceId}:${dir ? `${dir}/` : ''}`.length)),
+  listFiles: async (ctx: FakeCtx, dir: string) => {
+    const prefix = `${ctx.serviceId}:${dir ? `${dir}/` : ''}`;
+    const entries: Array<{ name: string; size: number }> = [];
+    const directories = new Set<string>();
+    for (const [path, bytes] of fsFiles) {
+      if (!path.startsWith(prefix)) continue;
+      const rest = path.slice(prefix.length);
+      if (rest.includes('/')) directories.add(rest.split('/')[0]);
+      else entries.push({ name: rest, size: bytes.length });
+    }
+    return { entries, truncated: false, directories: [...directories] };
+  },
   writeFile: async (ctx: FakeCtx, relPath: string, bytes: Uint8Array) => {
     fsFiles.set(fsKey(ctx, relPath), bytes);
   },
@@ -314,7 +319,8 @@ test('parseMrpack: server plan excludes client files, server-overrides win', () 
   expect(plan.packName).toBe('Cozy Pack');
   expect(plan.loaderVersion).toBe('0.16.9');
   expect(plan.skippedClientFiles).toBe(1);
-  expect(plan.ignoredEntries).toBe(2); // client-overrides/*
+  expect(plan.ignoredEntries).toBe(0);
+  expect(plan.clientOverrideFiles).toBe(2); // client-overrides/*
   const byPath = new Map(plan.files.map((f) => [f.path, f]));
   expect([...byPath.keys()].sort()).toEqual([
     'config/cozy.toml', 'mods/mod-a.jar', 'mods/mod-b.jar', 'server.properties',
@@ -591,7 +597,7 @@ test('commit failure rolls back journal: old files restored, no record change', 
   expect(addons.getInstalledModpack(serviceId)).toBeNull();
 });
 
-test('remove deletes tracked files only, keeps snapshot + world, clears record', async () => {
+test('remove deletes tracked files, restores snapshot, keeps world, clears record', async () => {
   const { serviceId, ctx } = fabricCtx();
   fsFiles.set(`${serviceId}:mods/manual.jar`, enc('manual-mod'));
   fsFiles.set(`${serviceId}:world/level.dat`, enc('world-data'));
@@ -603,10 +609,15 @@ test('remove deletes tracked files only, keeps snapshot + world, clears record',
   expect(removed.deletedFiles).toBe(4);
   expect(removed.missingFiles).toBe(0);
   expect(fileAt(serviceId, 'mods/mod-a.jar')).toBeUndefined();
-  expect(fileAt(serviceId, 'config/cozy.toml')).toBeUndefined();
   expect(dec(fileAt(serviceId, 'world/level.dat'))).toBe('world-data');
-  // prev snapshot retained for manual restore
-  expect(dec(fileAt(serviceId, `${installed.prevSnapshotPath}/mods/manual.jar`))).toBe('manual-mod');
+  // M4 (bughunt9): prev snapshot is restored, not orphaned — the
+  // quarantined manual mod comes back and the snapshot tree is
+  // cleaned up instead of being orphaned.
+  expect(removed.restoredFiles).toBe(1);
+  expect(removed.prevSnapshotPath).toBeNull();
+  expect(dec(fileAt(serviceId, 'mods/manual.jar'))).toBe('manual-mod');
+  expect(fileAt(serviceId, 'config/cozy.toml')).toBeUndefined();
+  expect(pathsOf(serviceId).some((p) => p.startsWith(`${installed.prevSnapshotPath}/`))).toBe(false);
   expect(addons.getInstalledModpack(serviceId)).toBeNull();
   expect(addons.listModpackFiles(serviceId)).toHaveLength(0);
   await expect(addons.removeModpack(ctx)).rejects.toMatchObject({ code: 'not-found' });
