@@ -989,6 +989,25 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     document.querySelectorAll<HTMLButtonElement>('#print-invoice, [data-print-invoice]').forEach((btn) => {
       btn.addEventListener('click', () => window.print());
     });
+    document.querySelectorAll<HTMLButtonElement>('[data-share-qr]').forEach((shareBtn) => {
+      shareBtn.addEventListener('click', async () => {
+        const img = shareBtn.closest('.payment-qr')?.querySelector<HTMLImageElement>('img');
+        const save = shareBtn.closest('.payment-qr')?.querySelector<HTMLAnchorElement>('.payment-qr-save');
+        if (!img?.src) return;
+        try {
+          const blob = await (await fetch(img.src)).blob();
+          const file = new File([blob], shareBtn.dataset.qrName || 'micahost-vietqr.png', { type: blob.type || 'image/png' });
+          if (navigator.canShare?.({ files: [file] })) {
+            await navigator.share({ files: [file] });
+            return;
+          }
+          throw new Error('share unavailable');
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') return;
+          save?.click();
+        }
+      });
+    });
     document.querySelectorAll<HTMLButtonElement>('[data-copy-payment]').forEach((copy) => {
       copy.addEventListener('click', async () => {
         const status = copy.closest('.payment-detail')?.querySelector<HTMLElement>('.payment-copy-status');

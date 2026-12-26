@@ -41,7 +41,7 @@ const statusLabel: Record<string, string> = {
   <title>{view ? t.title : t.titleFallback}</title>
 </head>
 <body>
-  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors, copyAccount: t.copyAccount, copyMemo: t.copyMemo, copied: t.copied, copyFailed: t.copyFailed, qrShown: t.qrShown, qrNameLocked: t.qrNameLocked, qrExpiresIn: t.qrExpiresIn, qrExpired: t.qrExpired, showQr: fmt(t.showQr, { amount: vnd(view?.guest_amount ?? 0) }) })}>
+  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors, copyAccount: t.copyAccount, copyMemo: t.copyMemo, copied: t.copied, copyFailed: t.copyFailed, qrShown: t.qrShown, qrNameLocked: t.qrNameLocked, qrExpiresIn: t.qrExpiresIn, qrExpired: t.qrExpired, collectLeft: t.collectLeft, collectExpired: t.collectExpired, showQr: fmt(t.showQr, { amount: vnd(view?.guest_amount ?? 0) }) })}>
     <header class="guest-brand">
       <span class="guest-logo"><Icon name="gamepad" /></span>
       <span><strong>Micahost</strong><small>{t.brandSub}</small></span>
@@ -71,6 +71,7 @@ const statusLabel: Record<string, string> = {
             ? fmt(t.progressRemaining, { remaining: vnd(view.remaining_amount) })
             : t.progressFull}
           {view.status === 'collecting' && fmt(t.progressDeadline, { deadline: fmtTime(view.collect_deadline_at) })}
+          {view.status === 'collecting' && view.collect_deadline_at && <span data-collect-countdown={String(view.collect_deadline_at)}></span>}
           {view.status === 'active' && view.ends_at && fmt(t.progressUntil, { endsAt: fmtTime(view.ends_at) })}
         </p>
 
@@ -105,12 +106,18 @@ const statusLabel: Record<string, string> = {
             <p class="guest-qr-state" data-guest-qr-state role="status" hidden></p>
             <div class="guest-qr" data-guest-qr-box hidden>
               <img data-guest-qr-img alt={t.qrAlt} width="240" height="240" />
+              <div class="guest-qr-actions">
+                <a class="guest-copy guest-qr-save" data-guest-qr-save download="micahost-vietqr.png" href="#"><Icon name="download" size={14} /> {t.saveQr}</a>
+                <button type="button" class="guest-copy" data-guest-qr-share><Icon name="share" size={14} /> {t.shareQr}</button>
+              </div>
+              <p class="guest-same-phone">{t.samePhoneHint}</p>
               <dl>
                 <div><dt>{c.qrBank}</dt><dd data-guest-qr-bank>—</dd></div>
                 <div><dt>{c.qrAccount}</dt><dd data-guest-qr-account>—</dd>
                   <button type="button" class="guest-copy" data-guest-copy="account" aria-label={t.copyAccount}><Icon name="copy" size={14} /> {t.copyAccount}</button></div>
                 <div><dt>{c.qrAccountName}</dt><dd data-guest-qr-name>—</dd></div>
-                <div><dt>{c.qrAmount}</dt><dd data-guest-qr-amount>—</dd></div>
+                <div><dt>{c.qrAmount}</dt><dd data-guest-qr-amount>—</dd>
+                  <button type="button" class="guest-copy" data-guest-copy="amount" aria-label={t.copyAmount}><Icon name="copy" size={14} /> {t.copyAmount}</button></div>
                 <div><dt>{c.qrMemo}</dt><dd data-guest-qr-memo>—</dd>
                   <button type="button" class="guest-copy" data-guest-copy="memo" aria-label={t.copyMemo}><Icon name="copy" size={14} /> {t.copyMemo}</button></div>
               </dl>
@@ -199,14 +206,21 @@ const statusLabel: Record<string, string> = {
     .guest-note { color: var(--dim); }
     .guest-qr-state { margin: 0; color: var(--warning); font-size: 13px; line-height: 1.55; }
     .guest-copy {
-      display: inline-flex; align-items: center; gap: 6px; min-height: 40px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; text-decoration: none;
       padding: 6px 12px; border: 1px solid var(--border-strong);
       border-radius: var(--radius-sm); background: var(--surface);
       color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
     }
     .guest-copy:hover { background: var(--surface-hover); }
     .guest-qr dl div { align-items: center; flex-wrap: wrap; }
-    .guest-note a { color: inherit; }
+    .guest-note a { color: inherit; display: inline-flex; align-items: center; min-height: 44px; }
+    .guest-qr-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
+    .guest-qr-actions > * { flex: 1 1 140px; }
+    .guest-same-phone {
+      flex-basis: 100%; margin: 0; padding: 10px 12px; border: 1px solid var(--accent-border);
+      border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink);
+      font-size: 13px; line-height: 1.55;
+    }
     @media (max-width: 560px) {
       .guest-card { padding: 18px; }
       .guest-btn { width: 100%; }
@@ -218,6 +232,7 @@ const statusLabel: Record<string, string> = {
     const guestCopy = JSON.parse(wrap?.dataset.guestI18n || '{}') as {
       genericError?: string; locale?: string; errors?: Record<string, string>;
       copied?: string; copyFailed?: string; qrShown?: string;
+      collectLeft?: string; collectExpired?: string;
       qrNameLocked?: string; qrExpiresIn?: string; qrExpired?: string; showQr?: string;
     };
     const token = wrap?.dataset.guestToken ?? '';
@@ -284,8 +299,11 @@ const statusLabel: Record<string, string> = {
         btn.addEventListener('click', async () => {
           const target = btn.dataset.guestCopy === 'memo'
             ? qrBox.querySelector('[data-guest-qr-memo]')
-            : qrBox.querySelector('[data-guest-qr-account]');
-          const value = target?.textContent?.trim() ?? '';
+            : btn.dataset.guestCopy === 'amount'
+              ? qrBox.querySelector('[data-guest-qr-amount]')
+              : qrBox.querySelector('[data-guest-qr-account]');
+          const raw = target?.textContent?.trim() ?? '';
+          const value = btn.dataset.guestCopy === 'amount' ? raw.replace(/\D/g, '') : raw;
           if (!value || value === '—') return;
           const original = btn.innerHTML;
           try {
@@ -322,6 +340,8 @@ const statusLabel: Record<string, string> = {
           box.querySelector('[data-guest-qr-name]')!.textContent = String(data.account_name || '—');
           box.querySelector('[data-guest-qr-amount]')!.textContent = vnd(Number(data.amount));
           box.querySelector('[data-guest-qr-memo]')!.textContent = String(data.memo);
+          const saveLink = box.querySelector<HTMLAnchorElement>('[data-guest-qr-save]')!;
+          if (data.qr) saveLink.href = String(data.qr);
           box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           /* QR state is unambiguous: name locked to this QR, button
              says it is shown and stays disabled until expiry. */
@@ -347,6 +367,35 @@ const statusLabel: Record<string, string> = {
           payBtn.disabled = false;
         }
       });
+      document.querySelector<HTMLButtonElement>('[data-guest-qr-share]')?.addEventListener('click', async () => {
+        const img = qrBox.querySelector<HTMLImageElement>('[data-guest-qr-img]')!;
+        const saveLink = qrBox.querySelector<HTMLAnchorElement>('[data-guest-qr-save]')!;
+        if (!img.src) return;
+        try {
+          const blob = await (await fetch(img.src)).blob();
+          const file = new File([blob], 'micahost-vietqr.png', { type: blob.type || 'image/png' });
+          if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+          throw new Error('share unavailable');
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') return;
+          saveLink.click();
+        }
+      });
+    }
+    const collectEl = document.querySelector<HTMLElement>('[data-collect-countdown]');
+    if (collectEl) {
+      const deadline = Number(collectEl.dataset.collectCountdown || 0);
+      const tickCollect = () => {
+        const left = deadline - Date.now();
+        if (left <= 0) { collectEl.textContent = guestCopy.collectExpired ?? ''; return; }
+        const h = Math.floor(left / 3_600_000);
+        const m = Math.floor((left % 3_600_000) / 60_000);
+        const sec = Math.floor((left % 60_000) / 1000);
+        const time = h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}:${String(sec).padStart(2, '0')}`;
+        collectEl.textContent = (guestCopy.collectLeft ?? '').replace('{time}', time);
+      };
+      tickCollect();
+      setInterval(tickCollect, 1000);
     }
   </script>
 </body>

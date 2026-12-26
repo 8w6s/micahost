@@ -707,3 +707,35 @@ html.ws-drawer-open body { overscroll-behavior: none; }
 @media (prefers-reduced-motion: reduce) {
   .panel-tabbar { transition: none; }
 }
+
+/* Mobile UX 2026-12-26 (M1): VietQR first, same-phone path, 44px copies. */
+.payment-copy { min-height: 44px; min-width: 68px; padding: 8px 14px; font-size: 12px; }
+.payment-qr-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.payment-qr-actions > * { flex: 1 1 140px; min-height: 48px; justify-content: center; }
+.payment-same-phone {
+  padding: 10px 12px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm);
+  background: var(--accent-soft); color: var(--ink); font-size: 13px; line-height: 1.55;
+}
+.payment-amount { font-size: 20px !important; }
+@media (max-width: 800px) {
+  /* QR + amount + copy actions before meta summary / wallet upsell. */
+  .invoice-checkout-methods { order: -1; display: flex; flex-direction: column; }
+  .invoice-checkout-methods .wallet-pay-box { order: 3; }
+  .invoice-checkout-methods .zy-checkout-steps { display: none; }
+  .gateway-panel .gateway-mini-steps { display: none; }
+  .gateway-panel > .client-alert:not(.error) { display: none; }
+  .gateway-method-tabs { padding-bottom: 8px; }
+  .gateway-tab { flex: 1 1 0; justify-content: center; min-height: 48px; }
+  .payment-instructions { padding: 14px; }
+  .payment-qr { justify-items: center !important; text-align: center; }
+  .payment-qr img { width: min(240px, 72vw); height: auto; aspect-ratio: 1; }
+  .payment-same-phone, .payment-qr p { text-align: left; }
+  .wallet-pay-box .ws-primary, .wallet-pay-box .ws-secondary { min-height: 48px; width: 100%; justify-content: center; }
+  .wallet-pay-box form { width: 100%; }
+  /* Amount is shown once, big, next to the QR — not three times above it. */
+  .client-invoice-detail:has(.payment-qr) .invoice-summary > div:last-child { display: none; }
+  .invoice-summary, .invoice-summary.has-period { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 12px 0; }
+  .invoice-summary > div { padding: 10px 10px 10px 0; }
+  .invoice-summary dd { font-size: 15px; }
+  .invoice-checkout-summary { order: 2; }
+}

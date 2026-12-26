@@ -1976,11 +1976,13 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   <li class="is-active"><span>2</span><strong>{c.invoices.payStep2}</strong></li>
                   <li><span>3</span><strong>{invoice.invoice_type === 'topup' ? c.invoices.payStep3Topup : c.invoices.payStep3}</strong></li>
                 </ol>
+                {([bankMethodReady, cryptoMethodReady, paypalMethodReady].filter(Boolean).length > 1) && (
                 <div class="gateway-method-tabs" role="tablist" aria-label={c.invoices.selectGatewayAria}>
-                  <button type="button" role="tab" aria-selected={defaultPayTab === 'bank' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'bank', 'is-disabled': !bankMethodReady }]} data-gw-tab={bankMethodReady ? 'bank' : undefined} disabled={!bankMethodReady}><Icon name="qr" /> {sepayMethodReady ? c.invoices.tabSepay : c.invoices.tabBank}{!bankMethodReady && <small class="gw-unavail">{lang === 'en' ? 'Unavailable' : 'Chưa khả dụng'}</small>}</button>
-                  <button type="button" role="tab" aria-selected={defaultPayTab === 'crypto' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'crypto', 'is-disabled': !cryptoMethodReady }]} data-gw-tab={cryptoMethodReady ? 'crypto' : undefined} disabled={!cryptoMethodReady}><Icon name="crypto" /> {c.invoices.tabCrypto}{!cryptoMethodReady && <small class="gw-unavail">{lang === 'en' ? 'Unavailable' : 'Chưa khả dụng'}</small>}</button>
-                  <button type="button" role="tab" aria-selected={defaultPayTab === 'paypal' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'paypal', 'is-disabled': !paypalMethodReady }]} data-gw-tab={paypalMethodReady ? 'paypal' : undefined} disabled={!paypalMethodReady}><Icon name="paypal" /> PayPal{paypalSettings?.currency ? ` (${paypalSettings.currency})` : ''}{!paypalMethodReady && <small class="gw-unavail">{lang === 'en' ? 'Unavailable' : 'Chưa khả dụng'}</small>}</button>
+                  {bankMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'bank' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'bank' }]} data-gw-tab="bank"><Icon name="qr" /> {sepayMethodReady ? c.invoices.tabSepay : c.invoices.tabBank}</button>}
+                  {cryptoMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'crypto' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'crypto' }]} data-gw-tab="crypto"><Icon name="crypto" /> {c.invoices.tabCrypto}</button>}
+                  {paypalMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'paypal' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'paypal' }]} data-gw-tab="paypal"><Icon name="paypal" /> PayPal{paypalSettings?.currency ? ` (${paypalSettings.currency})` : ''}</button>}
                 </div>
+                )}
 
                 {bankMethodReady && <div class="gateway-panel" data-gw-panel="bank" hidden={defaultPayTab !== 'bank'}>
                   <div class="gateway-mini-steps">
@@ -2000,13 +2002,22 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                     const displayMemo = sepayMethodReady ? sepayCode : paymentMemo;
                     const displayQr = sepayMethodReady ? sepayQr : paymentQr;
                     return (
-                      <div class="payment-instructions">
-                        <div class="payment-detail"><span>{c.invoices.bankName}</span><strong>{localizePaymentCopy(displayBank, lang)}</strong></div>
+                      <div class="payment-instructions payment-qr-first">
+                        {displayQr && <div class="payment-qr">
+                          <img src={displayQr} alt={`QR ${currency(invoice.amount)} · ${invoice.number}`} width="240" height="240" />
+                          <div class="payment-qr-actions">
+                            <a class="ws-secondary payment-qr-save" href={displayQr} download={`micahost-vietqr-${invoice.number}.png`}><Icon name="download" /> {c.invoices.saveQr}</a>
+                            <button class="ws-secondary" type="button" data-share-qr data-qr-name={`micahost-vietqr-${invoice.number}.png`}><Icon name="share" /> {c.invoices.shareQr}</button>
+                          </div>
+                          <p class="payment-same-phone">{c.invoices.samePhoneHint}</p>
+                          <p>{c.invoices.qrScanNote}</p>
+                        </div>}
+                        <div class="payment-detail payment-amount-detail"><span>{c.invoices.totalPayLabel}</span><div class="payment-copy-row"><strong class="payment-amount">{currency(invoice.amount)}</strong><button class="payment-copy" type="button" data-copy-payment={String(invoice.amount)}>{c.common.copy}</button></div><small class="payment-copy-status" aria-live="polite"></small></div>
                         <div class="payment-detail"><span>{c.invoices.accountNumber}</span><div class="payment-copy-row"><strong>{displayAcc}</strong><button class="payment-copy" type="button" data-copy-payment={displayAcc}>{c.common.copy}</button></div><small class="payment-copy-status" aria-live="polite"></small></div>
-                        <div class="payment-detail"><span>{c.invoices.accountHolder}</span><strong>{displayName}</strong></div>
                         <div class="payment-detail"><span>{c.invoices.transferMemo}</span><div class="payment-copy-row"><strong>{displayMemo}</strong><button class="payment-copy" type="button" data-copy-payment={displayMemo}>{c.common.copy}</button></div><small class="payment-copy-status" aria-live="polite"></small></div>
+                        <div class="payment-detail"><span>{c.invoices.bankName}</span><strong>{localizePaymentCopy(displayBank, lang)}</strong></div>
+                        <div class="payment-detail"><span>{c.invoices.accountHolder}</span><strong>{displayName}</strong></div>
                         {paymentSettings.note && <p>{localizePaymentCopy(paymentSettings.note, lang)}</p>}
-                        {displayQr && <div class="payment-qr"><img src={displayQr} alt={`QR ${currency(invoice.amount)} · ${invoice.number}`} width="220" height="220" /><p>{c.invoices.qrScanNote}</p></div>}
                       </div>
                     );
                   })()}
