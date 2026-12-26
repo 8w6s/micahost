@@ -4,12 +4,15 @@ import {
   getPricingConfig,
   monthlyPublishWarning,
   parseRamGb,
+  payByPlayHourlyVnd,
+  session3hPriceVnd,
   suggestedMonthlyPriceVnd,
 } from './pricing';
 import { recordAdminAudit } from './shop/coupons-audit';
 import { isPinnedDockerImage } from './games-catalog';
 import { imagePinStatus, type ImagePinStatus } from './image-pinning';
 import { emailCustomerBilingual } from './notifications';
+import { RateLimiter } from './rate-limit';
 
 /**
  * Xuất bản gói tháng + quota node + waitlist (docs/pricing.md).
@@ -128,6 +131,25 @@ export function ensurePublishSchema(db = database()) {
       ON plan_waitlist(account_id, product_id) WHERE status IN ('waiting', 'notified');
     CREATE INDEX IF NOT EXISTS plan_waitlist_queue
       ON plan_waitlist(product_id, status, created_at);
+    CREATE TABLE IF NOT EXISTS plan_interest (
+      id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      product_id TEXT NOT NULL REFERENCES catalog_products(id) ON DELETE CASCADE,
+      product_name TEXT NOT NULL,
+      panel_type TEXT NOT NULL CHECK (panel_type IN ('game', 'code')),
+      billing_type TEXT NOT NULL DEFAULT 'monthly'
+        CHECK (billing_type IN ('monthly', 'session', 'hourly')),
+      status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'notified', 'withdrawn')),
+      notify_channel TEXT NOT NULL DEFAULT '',
+      notified_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS plan_interest_active_unique
+      ON plan_interest(account_id, product_id) WHERE status IN ('active', 'notified');
+    CREATE INDEX IF NOT EXISTS plan_interest_queue
+      ON plan_interest(product_id, status, created_at);
   `);
 }
 
@@ -333,6 +355,26 @@ export interface PrecommitGateState {
   /** Còn thiếu bao nhiêu để chạm mốc dưới 60% (0 nếu đã đạt). */
   shortfallToGateLowVnd: number;
   gateReached: boolean;
+  /**
+   * Nhu cầu quan tâm trước mở bán (plan_interest), quy đổi tháng theo
+   * giả định bảo thủ ở interestMonthlyEquivVnd. Đây KHÔNG phải tiền cam
+   * kết: khách chưa trả, chưa giữ slot, rút bất cứ lúc nào. Chỉ để chủ
+   * shop cân nhắc đặt node; không cộng vào committedMonthlyVnd.
+   */
+  interestMonthlyVnd: number;
+  interestEntryCount: number;
+  interestAccountCount: number;
+  interestByPlan: Array<{
+    productId: string;
+    productName: string;
+    billingType: InterestBillingType;
+    count: number;
+    monthlyVnd: number;
+  }>;
+  /** committed + interest (chỉ để tham khảo, nhãn rõ không phải cam kết). */
+  committedPlusInterestMonthlyVnd: number;
+  percentWithInterestOfNodeCost: number;
+  shortfallWithInterestToGateLowVnd: number;
 }
 
 /**
@@ -377,6 +419,43 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
   const soldMonthlyVnd = Math.round(sold?.vnd ?? 0);
   const waitlistMonthlyVnd = Math.round(waitlist?.vnd ?? 0);
   const committedMonthlyVnd = soldMonthlyVnd + waitlistMonthlyVnd;
+  // Interest: loại khách đã có service cùng gói hoặc đang waitlist cùng
+  // gói (đã tính trong committed) để committed+interest không đếm trùng.
+  const interestRows = db.query<InterestGateRow, [number]>(`
+    SELECT i.account_id, i.product_id, i.product_name, i.billing_type,
+           cp.panel_type, cp.ram, cp.monthly_price, cp.provision_config
+    FROM plan_interest i
+    JOIN catalog_products cp ON cp.id = i.product_id
+    WHERE i.status IN ('active', 'notified')
+      AND NOT EXISTS (
+        SELECT 1 FROM services s JOIN orders o ON o.id = s.order_id
+        WHERE s.account_id = i.account_id AND o.product_id = i.product_id
+          AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
+          AND s.expires_at > ?
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM plan_waitlist w
+        WHERE w.account_id = i.account_id AND w.product_id = i.product_id
+          AND w.status IN ('waiting', 'notified')
+      )
+  `).all(now);
+  let interestMonthlyVnd = 0;
+  const interestAccounts = new Set<number>();
+  const byPlan = new Map<string, PrecommitGateState['interestByPlan'][number]>();
+  for (const row of interestRows) {
+    const equiv = interestMonthlyEquivVnd(row, row.billing_type);
+    interestMonthlyVnd += equiv;
+    interestAccounts.add(row.account_id);
+    const key = `${row.product_id}:${row.billing_type}`;
+    const bucket = byPlan.get(key) ?? {
+      productId: row.product_id, productName: row.product_name,
+      billingType: row.billing_type, count: 0, monthlyVnd: 0,
+    };
+    bucket.count += 1;
+    bucket.monthlyVnd += equiv;
+    byPlan.set(key, bucket);
+  }
+  const committedPlusInterestMonthlyVnd = committedMonthlyVnd + interestMonthlyVnd;
   const gateLowVnd = Math.round((FIRST_NODE_MONTHLY_COST_VND * FIRST_NODE_GATE_LOW_PERCENT) / 100);
   const gateHighVnd = Math.round((FIRST_NODE_MONTHLY_COST_VND * FIRST_NODE_GATE_HIGH_PERCENT) / 100);
   return {
@@ -392,6 +471,14 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
     percentOfNodeCost: round2((committedMonthlyVnd / FIRST_NODE_MONTHLY_COST_VND) * 100),
     shortfallToGateLowVnd: Math.max(0, gateLowVnd - committedMonthlyVnd),
     gateReached: committedMonthlyVnd >= gateLowVnd,
+    interestMonthlyVnd,
+    interestEntryCount: interestRows.length,
+    interestAccountCount: interestAccounts.size,
+    interestByPlan: [...byPlan.values()].sort((a, b) => b.monthlyVnd - a.monthlyVnd),
+    committedPlusInterestMonthlyVnd,
+    percentWithInterestOfNodeCost: round2(
+      (committedPlusInterestMonthlyVnd / FIRST_NODE_MONTHLY_COST_VND) * 100),
+    shortfallWithInterestToGateLowVnd: Math.max(0, gateLowVnd - committedPlusInterestMonthlyVnd),
   };
 }
 
@@ -477,6 +564,7 @@ export interface PublishCandidate {
   /** Chặn cứng xuất bản tháng (preset 32GB trên node 32GB...). */
   blockReason: string | null;
   waitlistCount: number;
+  interestCount: number;
   soldCount: number;
   /** Trạng thái pin Docker image của gói (digest/tag/floating + ngày resolve). */
   imagePin: ImagePinStatus | null;
@@ -516,6 +604,10 @@ export function listPublishCandidates(): PublishCandidate[] {
   const waitlist = new Map(db.query<{ product_id: string; cnt: number }, []>(
     `SELECT product_id, COUNT(*) AS cnt FROM plan_waitlist
      WHERE status IN ('waiting', 'notified') GROUP BY product_id`,
+  ).all().map((r) => [r.product_id, r.cnt]));
+  const interest = new Map(db.query<{ product_id: string; cnt: number }, []>(
+    `SELECT product_id, COUNT(*) AS cnt FROM plan_interest
+     WHERE status IN ('active', 'notified') GROUP BY product_id`,
   ).all().map((r) => [r.product_id, r.cnt]));
   const sold = new Map(db.query<{ product_id: string; cnt: number }, [number]>(`
     SELECT o.product_id, COUNT(*) AS cnt FROM services s
@@ -557,6 +649,7 @@ export function listPublishCandidates(): PublishCandidate[] {
         : null,
       blockReason: line === 'game' ? publishBlockReason(ramGb, config) : null,
       waitlistCount: waitlist.get(row.id) ?? 0,
+      interestCount: interest.get(row.id) ?? 0,
       soldCount: sold.get(row.id) ?? 0,
       imagePin: imagePinStatus(String(prov.dockerImage ?? prov.image ?? '')),
     };
@@ -1222,6 +1315,330 @@ export async function notifyWaitlistIfSlotFree(options: {
     ).run(channel, failedHoldUntil, Date.now(), entry.id);
     recordAdminAudit(null, 'Báo slot waitlist', 'waitlist', entry.product_id,
       `${entry.email ?? entry.account_id} · ${entry.product_name} (${entry.ram_gb}GB) · kênh ${channel} · giữ slot ${config.waitlistHoldHours}h`);
+    notified.push({ ...entry, notify_channel: channel });
+  }
+  return notified;
+}
+
+/* ------------------------------------------------------------------ */
+/* Đăng ký quan tâm trước mở bán (pre-sale interest)                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Trước khi có node, waitlist không thu được nhu cầu (chỉ nhận khi gói
+ * đã xuất bản + quota đầy). Interest là danh sách quan tâm tự do cho gói
+ * nháp/đã xuất bản khi chưa mở bán thật: cần tài khoản, không thu tiền,
+ * không giữ slot, rút bất cứ lúc nào, tối đa 3 gói/tài khoản. Admin đọc
+ * nhu cầu quy đổi tháng ở cổng pre-commitment (tách riêng, không phải
+ * tiền cam kết) để quyết định đặt node đầu. Khi node bật + gói xuất bản,
+ * notifyInterestIfSalesOpen báo một lần (claim-first như waitlist) kèm
+ * link đặt hàng thường — không tự trừ tiền.
+ */
+export type InterestBillingType = 'monthly' | 'session' | 'hourly';
+export const INTEREST_MAX_ACTIVE_PER_ACCOUNT = 3;
+/** Giả định quy đổi tháng (bảo thủ, ghi rõ ở admin/docs): buổi = 4 buổi
+ *  3h/tháng; giờ chơi = 30 giờ thức/tháng (mức miễn phí đĩa). */
+export const INTEREST_SESSIONS_PER_MONTH = 4;
+export const INTEREST_HOURLY_HOURS_PER_MONTH = 30;
+
+export interface InterestEntry {
+  id: string;
+  account_id: number;
+  email?: string;
+  product_id: string;
+  product_name: string;
+  panel_type: 'game' | 'code';
+  billing_type: InterestBillingType;
+  status: 'active' | 'notified' | 'withdrawn';
+  notify_channel: string;
+  notified_at: number | null;
+  created_at: number;
+  updated_at: number;
+  /** Quy đổi tháng theo giá hiện tại (0 cho gói free). */
+  monthlyEquivVnd: number;
+  /** Gói đã xuất bản chưa (để UI hiện link đặt khi đã mở bán). */
+  productEnabled: boolean;
+}
+
+interface InterestGateRow {
+  account_id: number;
+  product_id: string;
+  product_name: string;
+  billing_type: InterestBillingType;
+  panel_type: string;
+  ram: string;
+  monthly_price: number | null;
+  provision_config: string | null;
+}
+
+function interestProvision(raw: string | null): Record<string, unknown> {
+  try { return JSON.parse(raw ?? '{}') ?? {}; } catch { return {}; }
+}
+
+/**
+ * Quy đổi một lượt quan tâm thành ₫/tháng theo giá HIỆN TẠI (như waitlist
+ * tính theo giá tháng hiện tại): monthly = giá tháng của gói (nháp game
+ * chưa đặt giá thì giá gợi ý theo RAM; free = 0); session = 4 × buổi 3h;
+ * hourly = 30 × giá giờ thức. Không vượt giá tháng/trần cùng gói.
+ */
+export function interestMonthlyEquivVnd(
+  product: { panel_type: string; ram: string; monthly_price: number | null; provision_config: string | null },
+  billingType: InterestBillingType,
+): number {
+  const prov = interestProvision(product.provision_config);
+  const ramGb = parseRamGb(product.ram);
+  let monthly = product.monthly_price ?? 0;
+  if (monthly <= 0 && product.panel_type === 'game' && ramGb !== null) {
+    monthly = suggestedMonthlyPriceVnd(ramGb, getPricingConfig(),
+      typeof prov.eggId === 'string' ? prov.eggId : undefined) ?? 0;
+  }
+  if (billingType === 'monthly' || product.panel_type !== 'game') return Math.max(0, monthly);
+  if (ramGb === null) return 0;
+  let equiv = 0;
+  try {
+    equiv = billingType === 'session'
+      ? INTEREST_SESSIONS_PER_MONTH * session3hPriceVnd(ramGb, getPricingConfig(),
+          typeof prov.session3hPriceVnd === 'number' ? prov.session3hPriceVnd : null)
+      : INTEREST_HOURLY_HOURS_PER_MONTH * (typeof prov.hourlyPriceVnd === 'number' && prov.hourlyPriceVnd > 0
+          ? prov.hourlyPriceVnd
+          : payByPlayHourlyVnd(ramGb, getPricingConfig()));
+  } catch { return 0; }
+  return monthly > 0 ? Math.min(equiv, monthly) : equiv;
+}
+
+/** Đã có node hạ tầng bật chưa — mốc "mở bán thật" cho interest. */
+export function hasEnabledInfraNode(db = database()): boolean {
+  if (!tableExists(db, 'infra_nodes')) return false;
+  return (db.query<{ cnt: number }, []>(
+    'SELECT COUNT(*) AS cnt FROM infra_nodes WHERE enabled = 1',
+  ).get()?.cnt ?? 0) > 0;
+}
+
+const interestRateLimiter = new RateLimiter();
+
+function interestEntryView(
+  row: Omit<InterestEntry, 'monthlyEquivVnd' | 'productEnabled'> & {
+    ram: string; monthly_price: number | null; provision_config: string | null; enabled: number;
+  },
+): InterestEntry {
+  const { ram, monthly_price, provision_config, enabled, ...entry } = row;
+  return {
+    ...entry,
+    monthlyEquivVnd: interestMonthlyEquivVnd(
+      { panel_type: entry.panel_type, ram, monthly_price, provision_config }, entry.billing_type),
+    productEnabled: enabled === 1,
+  };
+}
+
+const INTEREST_SELECT = `
+  SELECT i.*, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
+  FROM plan_interest i JOIN catalog_products cp ON cp.id = i.product_id`;
+
+export function registerInterest(
+  accountId: number,
+  productId: string,
+  billingType: InterestBillingType = 'monthly',
+): InterestEntry {
+  const db = database();
+  ensurePublishSchema(db);
+  const account = db.query<{ id: number }, [number]>('SELECT id FROM accounts WHERE id = ?').get(accountId);
+  if (!account) throw new PublishError('forbidden', 'Cần đăng nhập để đăng ký quan tâm.');
+  if (!['monthly', 'session', 'hourly'].includes(billingType)) {
+    throw new PublishError('invalid-billing', 'Cách trả không hợp lệ.');
+  }
+  const product = db.query<CandidateRow, [string]>(
+    `SELECT * FROM catalog_products WHERE id = ? AND panel_type IN ('game', 'code')
+     AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %'`,
+  ).get(productId);
+  if (!product) throw new PublishError('not-found', 'Không tìm thấy gói này.');
+  if (product.panel_type === 'code' && billingType !== 'monthly') {
+    throw new PublishError('invalid-billing', 'Gói code/bot chỉ đăng ký quan tâm theo tháng.');
+  }
+  const prov = interestProvision(product.provision_config);
+  const isFreeTier = product.panel_type === 'code' && prov.codeTier === 'free';
+  const equiv = interestMonthlyEquivVnd(product, billingType);
+  if (equiv <= 0 && !isFreeTier) {
+    throw new PublishError('invalid-plan',
+      billingType === 'monthly'
+        ? 'Gói này không bán theo tháng (RAM vượt trần gói tháng) — đăng ký quan tâm theo buổi hoặc giờ chơi.'
+        : 'Gói chưa có thông số/giá hợp lệ để đăng ký quan tâm.');
+  }
+  // Đã mở bán thật (node bật + gói xuất bản): đặt hàng luôn, không gom
+  // interest nữa — tránh thổi nhu cầu ảo sau khi đã bán được.
+  if (product.enabled === 1 && hasEnabledInfraNode(db)) {
+    throw new PublishError('already-open', 'Gói này đã mở bán — bạn đặt hàng ngay được, không cần đăng ký quan tâm.');
+  }
+  const owned = db.query<{ cnt: number }, [number, string, number]>(`
+    SELECT COUNT(*) AS cnt FROM services s JOIN orders o ON o.id = s.order_id
+    WHERE s.account_id = ? AND o.product_id = ?
+      AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
+      AND s.expires_at > ?`).get(accountId, productId, Date.now())?.cnt ?? 0;
+  if (owned > 0) {
+    throw new PublishError('already-have', 'Bạn đang dùng gói này rồi.');
+  }
+  const existing = db.query<Parameters<typeof interestEntryView>[0], [number, string]>(
+    `${INTEREST_SELECT} WHERE i.account_id = ? AND i.product_id = ?
+     AND i.status IN ('active', 'notified')`,
+  ).get(accountId, productId);
+  if (existing && existing.billing_type === billingType) return interestEntryView(existing);
+  // Chống spam đổi/đăng ký liên tục: 10 lượt/giờ/tài khoản (cap 3 gói
+  // đang hoạt động vẫn là giới hạn chính).
+  if (!interestRateLimiter.allow(`interest:${accountId}`, 10, 3_600_000)) {
+    throw new PublishError('rate-limited', 'Bạn thao tác quá nhanh, thử lại sau ít phút.');
+  }
+  const now = Date.now();
+  const run = db.transaction((): string => {
+    const raced = db.query<{ id: string; billing_type: string }, [number, string]>(
+      `SELECT id, billing_type FROM plan_interest
+       WHERE account_id = ? AND product_id = ? AND status IN ('active', 'notified')`,
+    ).get(accountId, productId);
+    if (raced) {
+      if (raced.billing_type !== billingType) {
+        db.query('UPDATE plan_interest SET billing_type = ?, updated_at = ? WHERE id = ?')
+          .run(billingType, now, raced.id);
+      }
+      return raced.id;
+    }
+    const active = db.query<{ cnt: number }, [number]>(
+      `SELECT COUNT(*) AS cnt FROM plan_interest
+       WHERE account_id = ? AND status IN ('active', 'notified')`,
+    ).get(accountId)?.cnt ?? 0;
+    if (active >= INTEREST_MAX_ACTIVE_PER_ACCOUNT) {
+      throw new PublishError('interest-cap',
+        `Bạn đang đăng ký quan tâm tối đa ${INTEREST_MAX_ACTIVE_PER_ACCOUNT} gói. Hãy rút một gói trước khi đăng ký gói mới.`);
+    }
+    const id = randomUUID();
+    db.query(
+      `INSERT INTO plan_interest
+         (id, account_id, product_id, product_name, panel_type, billing_type, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+    ).run(id, accountId, productId, product.name, product.panel_type, billingType, now, now);
+    return id;
+  });
+  let id: string;
+  try {
+    id = run.immediate();
+  } catch (error) {
+    if (error instanceof PublishError) throw error;
+    const raced = db.query<{ id: string }, [number, string]>(
+      `SELECT id FROM plan_interest WHERE account_id = ? AND product_id = ?
+       AND status IN ('active', 'notified')`,
+    ).get(accountId, productId);
+    if (!raced) throw error;
+    id = raced.id;
+  }
+  const row = db.query<Parameters<typeof interestEntryView>[0], [string]>(
+    `${INTEREST_SELECT} WHERE i.id = ?`,
+  ).get(id)!;
+  return interestEntryView(row);
+}
+
+export function withdrawInterest(accountId: number, productId: string): boolean {
+  const db = database();
+  ensurePublishSchema(db);
+  return db.query(
+    `UPDATE plan_interest SET status = 'withdrawn', updated_at = ?
+     WHERE account_id = ? AND product_id = ? AND status IN ('active', 'notified')`,
+  ).run(Date.now(), accountId, productId).changes > 0;
+}
+
+export function myInterests(accountId: number): InterestEntry[] {
+  const db = database();
+  ensurePublishSchema(db);
+  return db.query<Parameters<typeof interestEntryView>[0], [number]>(
+    `${INTEREST_SELECT} WHERE i.account_id = ? AND i.status IN ('active', 'notified')
+     ORDER BY i.created_at`,
+  ).all(accountId).map(interestEntryView);
+}
+
+/** Danh sách quan tâm cho admin (không public — tránh thổi nhu cầu). */
+export function listInterestQueue(limit = 200): InterestEntry[] {
+  const db = database();
+  ensurePublishSchema(db);
+  const safe = Math.max(1, Math.min(500, Math.trunc(limit) || 200));
+  return db.query<Parameters<typeof interestEntryView>[0] & { email: string }, [number]>(
+    `SELECT i.*, a.email, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
+     FROM plan_interest i
+     JOIN accounts a ON a.id = i.account_id
+     JOIN catalog_products cp ON cp.id = i.product_id
+     WHERE i.status IN ('active', 'notified')
+     ORDER BY i.created_at LIMIT ?`,
+  ).all(safe).map(interestEntryView);
+}
+
+export type InterestNotifier = (entry: InterestEntry) => Promise<boolean>;
+
+/**
+ * Mở bán thật (node bật + gói đã xuất bản): báo người đã đăng ký quan tâm
+ * một lần duy nhất, claim-first trong transaction như waitlist nên chạy
+ * lại/đồng thời không báo trùng. Email thật khi SMTP sẵn sàng; chưa có
+ * SMTP thì kênh 'mock' ghi rõ, khách vẫn thấy thông báo trong tài khoản.
+ * Chỉ gửi link đặt hàng thường — không tự trừ tiền, không giữ slot.
+ */
+export async function notifyInterestIfSalesOpen(options: {
+  notifier?: InterestNotifier;
+  now?: number;
+} = {}): Promise<InterestEntry[]> {
+  const db = database();
+  ensurePublishSchema(db);
+  const now = options.now ?? Date.now();
+  const config = getPublishConfig();
+  if (config.waitlistNotifyMode === 'off' && !options.notifier) return [];
+  if (config.waitlistNotifyMode === 'mock' && !options.notifier) return [];
+  if (!hasEnabledInfraNode(db)) return [];
+
+  const claim = db.transaction((): InterestEntry[] => {
+    const queue = db.query<Parameters<typeof interestEntryView>[0] & { email: string }, []>(
+      `SELECT i.*, a.email, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
+       FROM plan_interest i
+       JOIN accounts a ON a.id = i.account_id
+       JOIN catalog_products cp ON cp.id = i.product_id
+       WHERE i.status = 'active' AND cp.enabled = 1
+       ORDER BY i.created_at`,
+    ).all();
+    const claimed: InterestEntry[] = [];
+    for (const row of queue) {
+      const updated = db.query(
+        `UPDATE plan_interest
+         SET status = 'notified', notify_channel = 'pending', notified_at = ?, updated_at = ?
+         WHERE id = ? AND status = 'active'`,
+      ).run(now, now, row.id);
+      if (updated.changes !== 1) continue;
+      claimed.push(interestEntryView({
+        ...row, status: 'notified', notify_channel: 'pending', notified_at: now, updated_at: now,
+      }));
+    }
+    return claimed;
+  });
+  const claimed = claim.immediate();
+
+  const notified: InterestEntry[] = [];
+  for (const entry of claimed) {
+    const orderPath = `/order/?type=${entry.panel_type}&plan=${encodeURIComponent(entry.product_id)}`;
+    let channel = 'mock';
+    if (options.notifier) {
+      channel = (await options.notifier(entry).catch(() => false)) ? 'email' : 'mock';
+    } else if (config.waitlistNotifyMode === 'auto') {
+      const sent = await emailCustomerBilingual(
+        entry.account_id,
+        `Đã mở bán ${entry.product_name}`,
+        `${entry.product_name} is now on sale`,
+        `Gói ${entry.product_name} mà bạn đăng ký quan tâm đã mở bán. ` +
+        'Đăng ký quan tâm chưa thu tiền và không giữ slot — bạn đặt hàng khi sẵn sàng, ' +
+        'giá và điều kiện hiện rõ ở trang đặt trước khi thanh toán.',
+        `The ${entry.product_name} plan you registered interest in is now on sale. ` +
+        'Registering interest charged nothing and held no slot - order when you are ready; ' +
+        'price and terms are shown on the order page before payment.',
+        orderPath,
+      ).catch(() => false);
+      channel = sent ? 'email' : 'mock';
+    }
+    db.query(
+      `UPDATE plan_interest SET notify_channel = ?, updated_at = ?
+       WHERE id = ? AND status = 'notified' AND notify_channel = 'pending'`,
+    ).run(channel, Date.now(), entry.id);
+    recordAdminAudit(null, 'Báo mở bán (quan tâm)', 'interest', entry.product_id,
+      `${entry.email ?? entry.account_id} · ${entry.product_name} · ${entry.billing_type} · kênh ${channel}`);
     notified.push({ ...entry, notify_channel: channel });
   }
   return notified;
