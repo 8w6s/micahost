@@ -220,7 +220,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       {!account ? (
         <>
           <p class="er-muted">{fmt(t.useLoginBody, { version: detail.version })}</p>
-          <a class="er-primary" href={`/login/?next=${encodeURIComponent(`/recipes/${detail.recipe.id}/${version ? `?version=${version}` : }`)}`}>{t.useLogin}</a>
+          <a class="er-primary" href={`/login/?next=${encodeURIComponent(`/recipes/${detail.recipe.id}/${version ? `?version=${version}` : ''}`)}`}>{t.useLogin}</a>
         </>
       ) : products.length === 0 ? (
         <p class="er-muted">{t.useNoProducts}</p>

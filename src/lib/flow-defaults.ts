@@ -51,7 +51,7 @@ export interface OrderDefaultsInput {
  * Chọn sẵn gói/kỳ hạn/location: URL > đã nhớ > mặc định (gói đầu, 1 tháng,
  * location đầu của gói). Trả về null cho planId khi không có gói nào.
  */
-export function resolveOrderDefaults(input: OrderDefaultsInput): Required<Omit<SavedOrderChoices, 'os'>> & { planId: string | null } {
+export function resolveOrderDefaults(input: OrderDefaultsInput): { planId: string | null; term: string; location: string } {
   const planId = [input.url.planId, input.saved.planId].find(
     (id) => id && input.planIds.includes(id),
   ) ?? input.planIds[0] ?? null;
