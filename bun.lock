@@ -9,8 +9,6 @@
         "@fontsource-variable/google-sans-flex": "^5.3.5",
         "@fontsource/varela-round": "^5.3.0",
         "@novnc/novnc": "^1.7.0",
-        "@types/qrcode": "^1.5.6",
-        "animejs": "^4.0.0",
         "astro": "^7.5.2",
         "elysia": "^1.4.0",
         "globe.gl": "^2.46.2",
@@ -23,6 +21,7 @@
         "@astrojs/check": "^0.9.12",
         "@types/bun": "latest",
         "@types/nodemailer": "^8.0.2",
+        "@types/qrcode": "^1.5.6",
         "typescript": "^5.9.0",
       },
     },
@@ -324,8 +323,6 @@
     "ajv-i18n": ["ajv-i18n@4.2.0", "", { "peerDependencies": { "ajv": "^8.0.0-beta.0" } }, "sha512-v/ei2UkCEeuKNXh8RToiFsUclmU+G57LO1Oo22OagNMENIw+Yb8eMwvHu7Vn9fmkjJyv6XclhJ8TbuigSglPkg=="],
 
     "am-i-vibing": ["am-i-vibing@0.5.0", "", { "dependencies": { "process-ancestry": "^0.1.0" }, "bin": { "am-i-vibing": "dist/cli.mjs" } }, "sha512-KLcsDhqf1XRrJmJr+9I/C0EX2K+sGrAGZFgkmd84c8TJO9zJBu+/kFInjazu1KfJWFhWDKdRWkpBzEs7s35DVA=="],
-
-    "animejs": ["animejs@4.5.0", "", { "peerDependencies": { "@types/three": ">=0.150.0", "three": ">=0.150.0" }, "optionalPeers": ["@types/three", "three"] }, "sha512-NQimYX+lz8WaXonGS9zVVoviCIAjONeJayxacUditaivYLqyXgGjFKjuyl0aUUhFKm5MriX9ty1TGovNzoJQWA=="],
 
     "ansi-regex": ["ansi-regex@6.6.0", "", {}, "sha512-XZ5apbzreCbXSKwPjJstu8R0zOi247w3XYwWxtwBXgpZrCyc1Ka7p9/xY0A9/diMewmHbEKz+FIraWaEWjlN5g=="],
 
