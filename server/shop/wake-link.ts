@@ -234,3 +234,67 @@ const wakePageLimiter = new RateLimiter();
 export function wakePageRateLimited(ip: string): boolean {
   return !wakePageLimiter.allow(`wake-page:${ip || 'unknown'}`, 60, 60_000);
 }
+
+/**
+ * UX M5: address shown on the public wake page. The invited friend must
+ * get an address that actually resolves: the synced pretty subdomain
+ * first (same resolution as the panel header), then a public
+ * hostname/IP with the published port. Internal names
+ * (*.local/*.internal/*.lan/*.home, localhost) and private IPs are
+ * never rendered publicly — they only resolve inside the node network.
+ */
+export function selectPublicWakeAddress(input: {
+  syncedAddress?: string | null;
+  hostname?: string | null;
+  ipAddress?: string | null;
+  port?: number | null;
+}): string | null {
+  const synced = cleanPublicHost(input.syncedAddress);
+  if (synced) return synced;
+  for (const candidate of [input.hostname, input.ipAddress]) {
+    const host = cleanPublicHost(candidate);
+    if (!host) continue;
+    const hasPort = /:\d+$/.test(host) && !host.startsWith('[')
+      || /^\[[^\]]+\]:\d+$/.test(host);
+    const port = input.port;
+    if (!hasPort && port && Number.isInteger(port) && port >= 1 && port <= 65_535) {
+      return `${host}:${port}`;
+    }
+    return host;
+  }
+  return null;
+}
+
+function cleanPublicHost(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const host = raw.trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .replace(/\.$/, '');
+  if (!host || /[\s@]/.test(host)) return null;
+  const bare = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (bare === 'localhost'
+    || /\.(local|internal|lan|home|localhost)$/.test(bare)) return null;
+  if (isPrivateIpLiteral(bare)) return null;
+  // Hostname or IP literal only — no free-form DB strings on a public page.
+  if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/i.test(host)
+    && !/^\[[0-9a-f:]+\](:\d{1,5})?$/i.test(host)) return null;
+  return host;
+}
+
+function isPrivateIpLiteral(host: string): boolean {
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 10 || a === 127 || a === 0
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168)
+      || (a === 169 && b === 254)
+      || a >= 224;
+  }
+  if (host.includes(':')) {
+    return host === '::1' || host === '::'
+      || /^fe[89ab]/i.test(host) || /^f[cd]/i.test(host);
+  }
+  return false;
+}

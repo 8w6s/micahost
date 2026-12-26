@@ -52,6 +52,7 @@ export const POST: APIRoute = async (context) => {
       bank_name: settings.bank_name,
       account_number: settings.account_number,
       account_name: settings.account_name,
+      expires_at: payment.expiresAt,
     });
   } catch (error) {
     return sessionErrorResponse(error);

@@ -2147,6 +2147,8 @@ export function createGuestQrPayment(
         amount: existing.amount,
         status: existing.status,
         reused: true,
+        /* UX minor 11: QR expiry for the guest countdown. */
+        expiresAt: existing.created_at + SESSION_GUEST_QR_TTL_MS,
       };
     }
     const payments = listSessionPayments(db, session.id).filter((p) => p.kind === 'guest_share');
@@ -2180,6 +2182,7 @@ export function createGuestQrPayment(
       amount,
       status: 'pending' as SessionPaymentStatus,
       reused: false,
+      expiresAt: now + SESSION_GUEST_QR_TTL_MS,
     };
   });
   return run.immediate();
@@ -2194,7 +2197,7 @@ export function getGuestPaymentStatus(token: string, paymentId: string, now = Da
     'SELECT * FROM rental_session_payments WHERE id = ? AND session_id = ?',
   ).get(paymentId, verified.session.id);
   if (!payment) return null;
-  return { status: payment.status, amount: payment.amount };
+  return { status: payment.status, amount: payment.amount, expiresAt: payment.created_at + SESSION_GUEST_QR_TTL_MS };
 }
 
 /* ------------------------------------------------------------------ */

@@ -537,3 +537,71 @@ test('update check reports newer release, ignores same/older', async () => {
   check = await addons.checkAddonUpdates(ctx);
   expect(check.updates[0].updateAvailable).toBe(false);
 });
+
+test('UX M4: update check rotates past the 50 cap and touches errored rows', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  addons.listInstalledAddons(serviceId); // ensure tables + migration
+  const db = database();
+  const insert = db.query(`INSERT INTO service_addons
+    (id, service_id, source, kind, project_id, project_slug, project_name,
+     version_id, version_name, version_published_at, file_name, target_dir,
+     sha256, size_bytes, installed_by, installed_at, updated_at)
+    VALUES (?, ?, 'modrinth', 'plugin', ?, ?, ?, 'ver1', '1.0', ?, ?, 'plugins',
+     ?, 100, ?, ?, ?)`);
+  const ids: string[] = [];
+  for (let i = 0; i < 55; i += 1) {
+    const id = `rot-${i}`;
+    ids.push(id);
+    // Oldest row errors upstream (404); rotation must still move past it.
+    const projectId = i === 0 ? 'projErr' : `projRot${i}`;
+    insert.run(id, serviceId, projectId, projectId, `Rot ${i}`,
+      T0 - 86_400_000, `rot-${i}.jar`, sha256(id), ownerId, T0 + i, T0 + i);
+  }
+  routes = [(url) => (url.includes('/v2/project/projRot')
+    ? jsonBytes([modrinthVersion()]) : null)];
+  const first = await addons.checkAddonUpdates(ctx);
+  expect(first).toMatchObject({ total: 55, checked: 50, truncated: true });
+  const firstIds = new Set(first.updates.map((u) => u.installId));
+  const errored = first.updates.find((u) => u.installId === 'rot-0');
+  expect(errored?.error).toBeTruthy();
+  // Every attempted row (incl. the errored one) got a checked-at stamp.
+  const stamped = db.query<{ n: number }, [string]>(
+    'SELECT COUNT(*) AS n FROM service_addons WHERE service_id = ? AND last_checked_at IS NOT NULL',
+  ).get(serviceId);
+  expect(stamped?.n).toBe(50);
+
+  const second = await addons.checkAddonUpdates(ctx);
+  const secondIds = new Set(second.updates.map((u) => u.installId));
+  // The 5 rows beyond the first cap are covered by the next run.
+  for (const id of ids.filter((id) => !firstIds.has(id))) {
+    expect(secondIds.has(id)).toBe(true);
+  }
+  expect(new Set([...firstIds, ...secondIds]).size).toBe(55);
+});
+
+test('UX M3: upstream DNS failure maps to human copy, no fetcher jargon', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  addons.setModpackDepsForTests({
+    fetchHttp: (async () => {
+      throw new Error('Nguồn artifact phân giải tới địa chỉ nội bộ hoặc không phân giải được.');
+    }) as never,
+    throttleMs: 0, now: () => T0, ...fakeFs,
+  } as never);
+  try {
+    const error = await addons.searchAddons(ctx, {
+      source: 'modrinth', kind: 'plugin', query: '', offset: 0,
+    }).then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(addons.InstallerError);
+    const message = (error as Error).message;
+    expect(message).toContain('Không kết nối được tới Modrinth');
+    expect(message).not.toContain('phân giải');
+    expect(message).not.toContain('artifact');
+    expect((error as { code?: string }).code).toBe('upstream');
+  } finally {
+    addons.setModpackDepsForTests({
+      fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0, ...fakeFs,
+    } as never);
+  }
+});

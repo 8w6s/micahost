@@ -349,6 +349,8 @@ export interface InstalledAddon {
   installed_by: number | null;
   installed_at: number;
   updated_at: number;
+  /** UX M4: last update-check attempt; drives rotation past the cap. */
+  last_checked_at: number | null;
 }
 
 let tablesReadyFor: ReturnType<typeof database> | null = null;
@@ -374,6 +376,7 @@ export function ensureAddonTables() {
       installed_by INTEGER,
       installed_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
+      last_checked_at INTEGER,
       UNIQUE (service_id, source, kind, project_id)
     );
     CREATE INDEX IF NOT EXISTS service_addons_service
@@ -420,6 +423,14 @@ export function ensureAddonTables() {
     db.run(`CREATE UNIQUE INDEX IF NOT EXISTS service_addons_path_unique
       ON service_addons(service_id, target_dir, lower(file_name))`);
   } catch { /* pre-existing duplicate paths; lock still applies */ }
+  /* UX M4 migration: update-check rotation timestamp (older DBs). */
+  const addonColumns = new Set(
+    db.query<{ name: string }, []>('PRAGMA table_info(service_addons)')
+      .all().map((row) => row.name),
+  );
+  if (!addonColumns.has('last_checked_at')) {
+    db.run('ALTER TABLE service_addons ADD COLUMN last_checked_at INTEGER');
+  }
   tablesReadyFor = db;
 }
 
@@ -709,9 +720,14 @@ function mapUpstreamError(
 ): InstallerError {
   if (error instanceof InstallerError) return error;
   const raw = error instanceof Error ? error.message : '';
-  const message = cleanRecipeMessage(raw) || `Không kết nối được tới ${what}.`;
+  /* UX M3: never surface fetcher internals (DNS/host-block jargon) to
+     users — the raw cause stays server-side, copy is a human sentence
+     naming the source and the retry. Specific cases below keep their
+     own human wording. */
+  const message = `Không kết nối được tới ${what} lúc này. Kiểm tra mạng rồi thử lại sau ít phút.`;
   if (/danh sách cho phép|host/i.test(raw) && error instanceof RecipeArtifactError) {
-    return new InstallerError('host-blocked', message, 502);
+    return new InstallerError('host-blocked',
+      `Link tải từ ${what} không nằm trên host cho phép nên chưa cài được.`, 502);
   }
   if (/vượt giới hạn|quá giới hạn/i.test(raw)) {
     /* L5: metadata over its 2MB cap must not read as the 64MB
@@ -719,7 +735,7 @@ function mapUpstreamError(
     return new InstallerError('too-large',
       kind === 'metadata'
         ? `Dữ liệu phiên bản từ ${what} quá lớn để xử lý; thử dự án khác hoặc thử lại sau.`
-        : message, 413);
+        : `File từ ${what} vượt giới hạn dung lượng của trình cài đặt; chưa ghi vào server.`, 413);
   }
   if (/HTTP 404/.test(raw)) return new InstallerError('not-found', `Không tìm thấy trên ${what}.`, 404);
   if (/HTTP 429/.test(raw)) {
@@ -2094,9 +2110,13 @@ export async function checkAddonUpdates(
   const ctx = refreshOperableContext(ctxIn);
   const profile = ctx.profile!;
   const all = listInstalledAddons(ctx.serviceId);
-  /* Stalest-checked first so the 50 cap rotates coverage. */
+  /* UX M4: stalest-CHECKED first (last_checked_at is touched below,
+     including errored rows) so the 50 cap genuinely rotates — sorting
+     by updated_at alone re-checked the same 50 forever and items past
+     the cap were never reached. Never-checked rows go first. */
   const installed = [...all]
-    .sort((a, b) => a.updated_at - b.updated_at)
+    .sort((a, b) => (a.last_checked_at ?? 0) - (b.last_checked_at ?? 0)
+      || a.updated_at - b.updated_at)
     .slice(0, ADDON_UPDATE_CHECK_LIMIT);
   const results: AddonUpdateInfo[] = new Array(installed.length);
   let cursor = 0;
@@ -2156,6 +2176,24 @@ export async function checkAddonUpdates(
     }
   });
   await Promise.all(workers);
+  /* Touch checked-at for every attempted row (success or error) so the
+     next run moves on to the unchecked remainder. Timestamps are
+     strictly increasing past any existing value — same-millisecond
+     re-clicks (or a frozen test clock) still rotate — and preserve
+     stalest-first order inside the batch for the next cycle. */
+  if (installed.length) {
+    const base = Math.max(
+      nowMs(),
+      ...all.map((row) => (row.last_checked_at ?? 0) + 1),
+    );
+    const db = database();
+    const touch = db.query(
+      'UPDATE service_addons SET last_checked_at = ? WHERE id = ? AND service_id = ?',
+    );
+    installed.forEach((row, index) => {
+      touch.run(base + index, row.id, ctx.serviceId);
+    });
+  }
   return {
     updates: results,
     total: all.length,
