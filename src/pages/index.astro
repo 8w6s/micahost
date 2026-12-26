@@ -87,7 +87,7 @@ const questions = [
           <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'Game servers, code/bot, hosting, Cloud VPS' : 'Server game, code/bot, hosting, Cloud VPS') : (lang === 'en' ? 'Game servers, code/bot, hosting' : 'Server game, code/bot, hosting')}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{heroDesc}</p>
-          <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{lang === 'en' ? 'Games' : 'Game'} <Icon name="mica-gamepad" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
+          <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{lang === 'en' ? 'Games' : 'Game'} <Icon name="mica-gamepad" /></a></div>
         </div>
         <div class="hero-art">
           <div id="network-globe" aria-hidden="true"></div>
