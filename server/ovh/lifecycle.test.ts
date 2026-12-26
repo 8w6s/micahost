@@ -37,12 +37,12 @@ let seq = 0;
 const nodeName = () => `lc-node-${++seq}`;
 
 test('lifecycle: failure at every stage records state, guidance, retry resumes', async () => {
-  const stages: Array<{ method: string; failedFrom: string }> = [
+  const stages = [
     { method: 'createCart', failedFrom: 'selected' },
     { method: 'checkoutCart', failedFrom: 'cart_created' },
     { method: 'getOrder', failedFrom: 'awaiting_delivery' },
     { method: 'installOs', failedFrom: 'installing_os' },
-  ];
+  ] as const;
   for (const stage of stages) {
     const mock = new MockOvhClient();
     // Definite HTTP rejection: safe to retry, no ambiguous billing.

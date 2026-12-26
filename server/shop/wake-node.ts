@@ -5,6 +5,8 @@ import { RateLimiter } from '../rate-limit';
 import { listInfraNodes, type InfraNode } from '../shop';
 import { ensureSleepSchema, parseProductBilling, requestWakeOnJoin, sleepingMotd } from './sleep';
 import { wakeMode } from './wake-proxy';
+import { agentPushRefusal } from '../agent-version';
+import { wakeGraceToken } from '../agent-rotation';
 
 /**
  * Node-side wake-on-join (MICAHOST_WAKE_MODE=node): the Minecraft proxy
@@ -237,6 +239,10 @@ export async function pushWakeConfigToNode(
   if (node.driver !== 'mica-agent' || !node.enabled) {
     return { ok: false, error: 'not an enabled mica-agent node', services: 0 };
   }
+  // Version-skew gate: refuse clearly instead of pushing wake config
+  // at an agent too old to understand it (stale config ages out).
+  const refusal = agentPushRefusal(node.agent_version, null, 'wake');
+  if (refusal) return { ok: false, error: refusal, services: 0 };
   const config = buildWakeConfigForNode(node.id, opts);
   if (!config) {
     return { ok: false, error: 'MICAHOST_ORIGIN missing/invalid for wake callback', services: 0 };
@@ -490,12 +496,21 @@ export function verifyAgentWakeRequest(
     .get(nodeId) ?? null;
   if (!node || node.driver !== 'mica-agent' || !node.enabled) return fail(401, 'unknown node');
   if (!node.auth_token || node.auth_token.length < 32) return fail(401, 'node token not configured');
-  const expected = expectedWakeSignature(node.auth_token, rawBody, timestampMs, nonce);
   const presented = Buffer.from(signature.toLowerCase());
-  const wanted = Buffer.from(expected);
-  if (presented.length !== wanted.length || !timingSafeEqual(presented, wanted)) {
-    return fail(401, 'bad signature');
+  // During token rotation grace the node still signs wake callbacks
+  // with its primary (old) token; accept current or grace token.
+  // Both candidates are always compared (no timing oracle).
+  const candidates = [node.auth_token, wakeGraceToken(nodeId, now)].filter(
+    (token): token is string => Boolean(token && token.length >= 32),
+  );
+  let signatureOk = false;
+  for (const token of candidates) {
+    const wanted = Buffer.from(expectedWakeSignature(token, rawBody, timestampMs, nonce));
+    if (presented.length === wanted.length && timingSafeEqual(presented, wanted)) {
+      signatureOk = true;
+    }
   }
+  if (!signatureOk) return fail(401, 'bad signature');
   if (!claimNonce(nodeId, nonce, now)) return fail(401, 'replayed nonce');
   let body: Record<string, unknown>;
   try {

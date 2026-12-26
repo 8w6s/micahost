@@ -212,12 +212,15 @@ export async function probeDueAgentNodes(deps: AgentProbeDeps = {}): Promise<Age
         .agent_consecutive_failures ?? 0;
       try {
         const result = await probe(node, timeoutMs);
-        const status: AgentNodeStatus = result.ok ? 'up' : 'degraded';
+        // Reachable but below the supported version floor is degraded,
+        // not up: config pushes will refuse until the agent upgrades.
+        const unsupported = result.skew === 'unsupported';
+        const status: AgentNodeStatus = result.ok && !unsupported ? 'up' : 'degraded';
         summary[status] += 1;
         recordAgentProbe(status);
         // L11: degraded is still a failure — it must accumulate toward
         // backoff instead of resetting the counter every probe.
-        const failures = result.ok ? 0 : prevFailures + 1;
+        const failures = result.ok && !unsupported ? 0 : prevFailures + 1;
         const version = result.version
           ? result.version.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64) || null
           : null;
@@ -226,7 +229,9 @@ export async function probeDueAgentNodes(deps: AgentProbeDeps = {}): Promise<Age
             agent_last_error = ?, agent_version = COALESCE(?, agent_version),
             agent_next_probe_at = ? WHERE id = ?`)
           .run(status, now, now, result.latencyMs, failures,
-            result.ok ? null : 'Agent reachable but Docker ping failed',
+            unsupported
+              ? `Agent version ${result.version ?? '?'} below supported floor; upgrade agent`
+              : result.ok ? null : 'Agent reachable but Docker ping failed',
             version, now + agentProbeBackoffMs(failures, intervalMs), node.id);
         if (previous !== status) {
           log.info('agent-health.transition', {
