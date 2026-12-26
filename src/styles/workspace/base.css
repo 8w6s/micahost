@@ -43,9 +43,11 @@ html { scrollbar-gutter: stable; }
 .ws-panel-server-card { margin: 8px 0 4px; padding: 11px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); display: grid; gap: 6px; }
 .ws-panel-server-card { min-width: 0; box-sizing: border-box; }
 .ws-panel-server-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ws-panel-server-meta > small { min-width: 0; }
+.ws-panel-server-id { flex: 1 1 auto; }
 .ws-panel-server-id { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
 .ws-panel-server-id > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-panel-id-copy { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); cursor: pointer; }
+.ws-panel-id-copy { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); cursor: pointer; }
 .ws-panel-id-copy:hover { border-color: var(--dim); color: var(--ink); }
 .ws-panel-id-copy.is-copied { border-color: var(--success-border); color: var(--success); }
 .ws-panel-server-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -355,6 +357,10 @@ html { scrollbar-gutter: stable; }
 .gp-summary-rate { display: flex; align-items: baseline; gap: 2px; }
 .gp-summary-rate strong { font-size: 16px; font-weight: 900; color: var(--ink); }
 .gp-summary-rate small { color: var(--dim); font-size: 11px; }
+/* Pay-by-play deposit disclosure: violet tint so it reads as a money
+   note next to the total, not a stray paragraph (bughunt14 L3). */
+.gp-pbp-note { margin: 0; padding: 10px 12px; border: 1px solid var(--violet-border); border-radius: var(--radius-sm); background: var(--violet-soft); color: var(--ink); font-size: 12px; line-height: 1.55; }
+.gp-summary-card { min-width: 0; }
 .gp-total-box { display: grid; gap: 10px; margin: 14px 0; padding-top: 14px; border-top: 1px solid var(--border); }
 .gp-total-row, .gp-repeat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .gp-total-row > div, .gp-repeat-row > div { display: grid; gap: 2px; }
@@ -433,6 +439,7 @@ html { scrollbar-gutter: stable; }
 .client-table-tools input { min-height: 36px; width: min(230px, 48vw); }
 .client-table-tools .ws-secondary { min-height: 36px; padding: 6px 11px; }
 .client-alert { margin: 16px 0; padding: 11px 13px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink-soft); font-size: 13px; }
+.client-alert:last-child { margin-bottom: 0; }
 .client-alert-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .client-alert-actions > p { margin: 0; }
 .client-alert-links { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -941,7 +948,8 @@ html { scrollbar-gutter: stable; }
   .admin-vps-fields { grid-template-columns: 1fr; }
   .payment-instructions { grid-template-columns: 1fr; }
   .invoice-summary, .invoice-summary.has-period { grid-template-columns: 1fr; }
-  .client-alert-actions { grid-template-columns: 1fr; }
+  .client-alert:last-child { margin-bottom: 0; }
+.client-alert-actions { grid-template-columns: 1fr; }
   .admin-service-active form { width: 100%; margin-left: 0; }
   .admin-service-active .admin-connection-edit form { grid-template-columns: 1fr; }
   .ws-topline { align-items: start; flex-direction: column; gap: 8px; }

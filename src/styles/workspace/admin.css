@@ -679,26 +679,6 @@
   font-size: 12px;
   color: var(--dim);
 }
-.gp-spec-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 10px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.015);
-  font-size: 12px;
-}
-.gp-spec-strip div {
-  display: grid;
-  gap: 2px;
-}
-.gp-spec-strip span {
-  color: var(--dim);
-  font-size: 11px;
-}
-.gp-spec-strip strong {
-  color: var(--ink);
-}
 .gp-preorder-banner {
   display: flex;
   align-items: center;

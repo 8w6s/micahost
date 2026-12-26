@@ -135,7 +135,10 @@ export type IconName =
   | 'sidebar'
   | 'sort'
   | 'check-circle'
-  | 'x-circle';
+  | 'x-circle'
+  | 'domain'
+  | 'pin'
+  | 'tag';
 
 export function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ');

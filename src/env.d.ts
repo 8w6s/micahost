@@ -16,5 +16,5 @@ declare module '@novnc/novnc' {
 }
 
 interface Window {
-  micaNotify?: (opts: { tone?: string; message: string; duration?: number }) => void;
+  micaNotify?: (opts: { tone?: string; title?: string; message?: string; time?: string; actionLabel?: string; actionHref?: string; duration?: number; persistent?: boolean }) => (() => void) | void;
 }

@@ -20,7 +20,7 @@ new UI must use these tokens/patterns instead of inventing values.
 | `--border-strong` | `#3f3f46` | input/control borders (dominant solid) |
 | `--ink` | `#f5f5f7` | primary text |
 | `--muted` | `#a1a1aa` | secondary text |
-| `--dim` | `#83838d` | tertiary text (WCAG AA on bg/surface) |
+| `--dim` | `#8a8a94` | tertiary text (WCAG AA incl. on `--surface-hover`) |
 | `--brand` / `--brand-hover` | `#ffffff` / `#e4e4e7` | primary button bg |
 | `--on-brand` | `#09090b` | text on primary |
 | `--accent` | `#38bdf8` | links, highlights, focus (most-used accent) |

@@ -222,7 +222,10 @@
 .ui-kit-tab-details { display: grid; gap: 4px; }
 .ui-kit-tab-details > span { color: var(--dim); }
 
-.mica-ui-notice { display: flex; align-items: start; gap: 11px; padding: 13px 14px; border: 1px solid var(--dim); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink); }
+.mica-ui-notice { margin-bottom: 16px; display: flex; align-items: start; gap: 11px; padding: 13px 14px; border: 1px solid var(--dim); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink); }
+.mica-ui-notice:last-child { margin-bottom: 0; }
+/* Grid stacks already space children with gap; don't double it. */
+:where(.ws-stack) > .mica-ui-notice { margin-bottom: 0; }
 .mica-ui-notice > .icon { flex: none; width: 17px; height: 17px; margin-top: 1px; }
 .mica-ui-notice > div { display: grid; gap: 3px; }
 .mica-ui-notice strong { font-size: 12px; }

@@ -1,5 +1,8 @@
 ---
 import Icon from '../Icon.astro';
+import { resolveLang } from '../../lib/i18n';
+const lang = resolveLang(Astro.cookies, Astro.url);
+const closeLabel = lang === 'en' ? 'Close notification' : 'Đóng thông báo';
 export type NotificationTone = 'info' | 'success' | 'warning' | 'danger';
 
 interface Props {
@@ -29,7 +32,7 @@ const {
 ---
 
 {stack ? (
-  <div class="mica-notify-stack" data-mica-notify-stack aria-live="polite" aria-relevant="additions removals"></div>
+  <div class="mica-notify-stack" data-mica-notify-stack></div>
 ) : (
   <article class:list={['mica-notify-item', `is-${tone}`, className]} data-mica-notify-card role={tone === 'danger' ? 'alert' : 'status'}>
     <span class="mica-notify-accent" aria-hidden="true"></span>
@@ -47,7 +50,7 @@ const {
       )}
     </div>
     {dismissible && (
-      <button type="button" class="mica-notify-close" data-mica-notify-close aria-label="Close notification">
+      <button type="button" class="mica-notify-close" data-mica-notify-close aria-label={closeLabel}>
         <Icon name="mica-close" size={14} />
       </button>
     )}
@@ -245,11 +248,10 @@ const {
         stack = document.createElement('div');
         stack.className = 'mica-notify-stack';
         stack.setAttribute('data-mica-notify-stack', '');
-        stack.setAttribute('aria-live', 'polite');
         document.body.appendChild(stack);
       }
       const tone = ['info', 'success', 'warning', 'danger'].includes(opts.tone) ? opts.tone : 'info';
-      const duration = typeof opts.duration === 'number' ? opts.duration : 4200;
+      const duration = opts.persistent === true ? 0 : (typeof opts.duration === 'number' && opts.duration > 0 ? opts.duration : 4200);
       const card = document.createElement('article');
       card.className = `mica-notify-item is-${tone}`;
       card.setAttribute('data-mica-notify-card', '');

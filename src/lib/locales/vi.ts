@@ -500,7 +500,7 @@ export const vi = {
       ovhPricing: 'Đồng bộ bảng giá VPS từ OVHcloud API và quy đổi lợi nhuận tự động.',
       coupons: 'Tạo và quản lý mã giảm giá cho đơn hàng mới.',
       customers: 'Danh sách khách hàng, số dư ví, phân quyền, khóa tài khoản và thu hồi phiên.',
-      wallet: 'Nạp tiền vào Ví Micahost và theo dõi lịch sử giao dịch số dư.',
+      wallet: 'Nạp tiền vào ví Micahost và theo dõi lịch sử giao dịch số dư.',
       support: 'Gửi và theo dõi yêu cầu về kỹ thuật, thanh toán hoặc dịch vụ.',
       invoices: 'Hóa đơn và lịch sử thanh toán.',
       analytics: 'Tổng hợp doanh thu thuần, MRR, tỷ lệ chuyển đổi và phân bổ sản phẩm.',
