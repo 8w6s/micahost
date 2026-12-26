@@ -113,7 +113,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
                 ? <a class="game-cta is-primary" href={`/order/?type=game&plan=${cheapestOpen.id}`} aria-label={`${t.orderCta} ${game.title}`}>{t.orderCta} <Icon name="arrow-right" /></a>
                 : state === 'session' && cheapestSession
                   ? <a class="game-cta is-primary" href={`/customer/sessions/?product=${cheapestSession.id}`} aria-label={`${t.sessionCta} ${game.title}`}>{t.sessionCta} <Icon name="arrow-right" /></a>
-                  : <a class="game-cta" href={account ? `/games/${game.slug}/#presets` : `/register/?next=${encodeURIComponent(`/games/${game.slug}/#presets`)}`} aria-label={`${t.interestCta} ${game.title}`}>{t.interestCta} <Icon name="arrow-right" /></a>}
+                  : <a class="game-cta is-primary" href={account ? `/games/${game.slug}/#presets` : `/register/?next=${encodeURIComponent(`/games/${game.slug}/#presets`)}`} aria-label={`${t.interestCta} ${game.title}`}>{t.interestCta} <Icon name="arrow-right" /></a>}
             </div>
           </article>
         );

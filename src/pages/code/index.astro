@@ -103,7 +103,7 @@ const freeVcpu = lang === 'en'
         <div class="hero-actions">
           {published.length && checkoutAvailable
             ? <a class="button button-primary" href="/order/?type=code">{t.deployNow} <Icon name="arrow-right" /></a>
-            : <a class="button button-primary" href="#goi">{t.viewTiers} <Icon name="arrow-right" /></a>}
+            : <a class="button button-primary" href="#egg"><Icon name="mica-bell" /> {it.registerBtn}</a>}
           <a class="plain-link" href="#quy-dinh">{t.rulesLink}</a>
         </div>
       </div>
@@ -181,6 +181,9 @@ const freeVcpu = lang === 'en'
           <p class="code-tier-sleep">{t.freePoolNote}</p>
           <p class="code-tier-sleep">{t.freeTermNote}</p>
           <p class="code-tier-sleep">{!freePublished ? t.freeNotOpenNote : freePool && freePool.slotsLeft > 0 ? fmt(t.freeOpenNote, { slots: freePool.slotsLeft }) : t.freeFullNote}</p>
+          {freePublished && checkoutAvailable
+            ? <a class="button button-primary code-tier-cta" href="/order/?type=code">{t.deployNow} <Icon name="arrow-right" /></a>
+            : <a class="button button-primary code-tier-cta" href="#egg"><Icon name="mica-bell" /> {it.registerBtn}</a>}
         </article>
         {CODE_TIERS.map((tier) => {
           const billing = codeBillingOptions(tier);
@@ -199,7 +202,12 @@ const freeVcpu = lang === 'en'
                 <li><Icon name="mica-network" size={15} /> {fmt(t.tierEgress, { mbps: tier.egressMbps, quota: tier.egressQuotaGbPerMonth })}</li>
                 <li><Icon name="mica-layers" size={15} /> {fmt(t.tierPids, { count: tier.pidsLimit })}</li>
               </ul>
-              <p class="code-tier-sleep">{fmt(t.tierSleep, { block: fmtVnd(billing.sleepBlockPriceVnd), hourly: fmtVnd(billing.hourlyPriceVnd) })}</p>
+              {publishedPrice !== undefined
+                ? <p class="code-tier-sleep">{fmt(t.tierSleep, { block: fmtVnd(billing.sleepBlockPriceVnd), hourly: fmtVnd(billing.hourlyPriceVnd) })}</p>
+                : <p class="code-tier-sleep">{t.notOpenNote}</p>}
+              {publishedPrice !== undefined && checkoutAvailable
+                ? <a class="button button-primary code-tier-cta" href="/order/?type=code">{t.deployNow} <Icon name="arrow-right" /></a>
+                : <a class="button button-primary code-tier-cta" href="#egg"><Icon name="mica-bell" /> {it.registerBtn}</a>}
             </article>
           );
         })}
@@ -304,6 +312,7 @@ const freeVcpu = lang === 'en'
     .code-tier-card ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; color: var(--muted); font-size: 14px; }
     .code-tier-card li { display: flex; align-items: center; gap: 8px; }
     .code-tier-sleep { font-size: 13px; border-top: 1px solid var(--border); padding-top: 10px; }
+    .code-tier-cta { width: 100%; justify-content: center; min-height: 48px; margin-top: 12px; }
     .code-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
     .code-table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
     .code-table th, .code-table td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); color: var(--muted); }
