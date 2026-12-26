@@ -15,11 +15,11 @@ export const prerender = false;
  */
 export const GET: APIRoute = async (context) => {
   const ip = guestClientIp(context, context.request);
-  if (guestRateLimited(ip, 'view')) {
-    return apiError('guest view rate limited', 429, {}, undefined, { 'Cache-Control': 'no-store' });
-  }
   const token = String(context.params.token ?? '');
   const paymentId = context.url.searchParams.get('payment_id');
+  if (guestRateLimited(ip, paymentId ? 'status' : 'view', token)) {
+    return apiError('guest view rate limited', 429, {}, undefined, { 'Cache-Control': 'no-store' });
+  }
   if (paymentId) {
     const status = getGuestPaymentStatus(token, paymentId);
     if (!status) {

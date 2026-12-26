@@ -146,7 +146,7 @@ const visibleOrders = orders.filter((order) => !orderQuery || `${order.id} ${ord
 const invoiceStatus = Astro.url.searchParams.get('status') ?? 'all';
 const invoiceQuery = (Astro.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase(searchLocale);
 const invoicePaymentLabel = (item: (typeof invoices)[number]) => item.payment_status === 'pending' ? m.invPayPending : item.due_at < Date.now() ? m.invPayOverdue : m.invPayUnpaid;
-const visibleInvoices = invoices.filter((item) => (invoiceStatus === 'all' || (invoiceStatus === 'pending' ? item.status === 'unpaid' && item.payment_status === 'pending' : invoiceStatus === 'overdue' ? item.status === 'unpaid' && item.payment_status !== 'pending' && item.due_at < Date.now() : item.status === invoiceStatus)) && (!invoiceQuery || `${item.number} ${item.email} ${item.product_name} ${item.payment_reference ?? ''} ${item.payment_method ?? ''}`.toLocaleLowerCase(searchLocale).includes(invoiceQuery)));
+const visibleInvoices = invoices.filter((item) => (invoiceStatus === 'all' || (invoiceStatus === 'pending' ? item.status === 'unpaid' && item.payment_status === 'pending' : invoiceStatus === 'overdue' ? item.status === 'unpaid' && item.payment_status !== 'pending' && item.due_at < Date.now() : item.status === invoiceStatus)) && (!invoiceQuery || `${item.number} ${item.order_id} ${item.email} ${item.product_name} ${item.payment_reference ?? ''} ${item.payment_method ?? ''}`.toLocaleLowerCase(searchLocale).includes(invoiceQuery)));
 const pendingReviewInvoices = invoices.filter((item) => item.is_demo !== 1 && item.status === 'unpaid' && item.payment_status === 'pending');
 const overdueInvoices = invoices.filter((item) => item.is_demo !== 1 && item.status === 'unpaid' && item.payment_status !== 'pending' && item.due_at < Date.now());
 const pendingPaymentOrders = orders.filter((order) => order.is_demo !== 1 && order.status === 'pending_payment');
@@ -161,7 +161,7 @@ const expiringWindowMs = 7 * 86_400_000;
 const isServiceExpiringSoon = (service: ShopService) => service.is_demo !== 1 && service.status === 'active' && !adminServiceNeedsInfrastructure(service) && service.expires_at > Date.now() && service.expires_at <= Date.now() + expiringWindowMs;
 const expiringServiceCount = services.filter(isServiceExpiringSoon).length;
 const serviceActionCount = services.filter((service) => service.is_demo !== 1 && (service.status === 'pending' || service.status === 'provisioning' || service.status === 'failed' || adminServiceNeedsInfrastructure(service) || (service.status === 'active' && service.expires_at <= Date.now()))).length;
-const visibleServices = services.filter((service) => (serviceStatus === 'all' ? true : service.is_demo !== 1 && (serviceStatus === 'expiring' ? isServiceExpiringSoon(service) : serviceStatus === 'expired' ? service.status === 'active' && service.expires_at <= Date.now() && !adminServiceNeedsInfrastructure(service) : serviceStatus === 'active' ? service.status === 'active' && service.expires_at > Date.now() && !adminServiceNeedsInfrastructure(service) : serviceStatus === 'provisioning' ? ['pending', 'provisioning'].includes(service.status) || adminServiceNeedsInfrastructure(service) : service.status === serviceStatus)) && (!serviceQuery || `${service.id} ${service.email} ${service.product_name} ${service.display_name ?? ''} ${service.location} ${service.ip_address ?? ''} ${service.hostname ?? ''}`.toLocaleLowerCase(searchLocale).includes(serviceQuery)));
+const visibleServices = services.filter((service) => (serviceStatus === 'all' ? true : service.is_demo !== 1 && (serviceStatus === 'expiring' ? isServiceExpiringSoon(service) : serviceStatus === 'expired' ? service.status === 'active' && service.expires_at <= Date.now() && !adminServiceNeedsInfrastructure(service) : serviceStatus === 'active' ? service.status === 'active' && service.expires_at > Date.now() && !adminServiceNeedsInfrastructure(service) : serviceStatus === 'provisioning' ? ['pending', 'provisioning'].includes(service.status) || adminServiceNeedsInfrastructure(service) : service.status === serviceStatus)) && (!serviceQuery || `${service.id} ${service.order_id} ${service.email} ${service.product_name} ${service.display_name ?? ''} ${service.location} ${service.ip_address ?? ''} ${service.hostname ?? ''}`.toLocaleLowerCase(searchLocale).includes(serviceQuery)));
 ---
 {saved && <p class="client-alert success" role="status">{savedMessages[savedKey] ?? m.savedDefault}</p>}
 {error && <p class="client-alert error" role="alert">{errorKey === 'service-op' ? (serviceErrorDetail || m.errServiceOp) : errorKey === 'location' ? m.errLocation : errorKey === 'product' ? m.errProduct : errorKey === 'save' ? m.errSave : errorKey === 'address' ? m.errAddress : errorKey === 'game-provision' ? m.errGameProvision : errorKey === 'hosting-provision' ? m.errHostingProvision : `${m.errDefaultPrefix} (${errorKey || m.errDefaultFallback}).`}</p>}
@@ -942,10 +942,10 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                  status badge is never crowded or overlapped. */
               const invoicesFirst = order.status === 'pending_payment' || order.status === 'cancelled';
               const invoiceLink = (
-                <a class={invoicesFirst ? 'admin-order-primary' : 'admin-order-link'} href={`/admin/invoices/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Invoices' : 'Hóa đơn'}</a>
+                <a class={invoicesFirst ? 'admin-order-primary' : 'admin-order-link'} href={`/admin/invoices/?q=${encodeURIComponent(order.id)}`}>{lang === 'en' ? 'Invoices' : 'Hóa đơn'}</a>
               );
               const serviceLink = (
-                <a class={invoicesFirst ? 'admin-order-link' : 'admin-order-primary'} href={`/admin/services/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Services' : 'Dịch vụ'}</a>
+                <a class={invoicesFirst ? 'admin-order-link' : 'admin-order-primary'} href={`/admin/services/?q=${encodeURIComponent(order.id)}`}>{lang === 'en' ? 'Services' : 'Dịch vụ'}</a>
               );
               return (
                 <tr>

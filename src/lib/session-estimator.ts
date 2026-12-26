@@ -73,8 +73,9 @@ export function estimateSessionCost(input: SessionEstimateInput): SessionEstimat
 
   const sessionCostVnd = Math.round(sessionsPer30Days * nonNeg(input.sessionPriceVnd));
 
-  const diskWaived = playHoursPer30Days >= nonNeg(input.diskWaiverAwakeHours)
-    && nonNeg(input.diskWaiverAwakeHours) > 0;
+  // Matches server/shop/sleep.ts diskFeeWaived: awake >= threshold, so a
+  // threshold of 0 (admin-allowed) waives the fee entirely.
+  const diskWaived = playHoursPer30Days >= nonNeg(input.diskWaiverAwakeHours);
   const diskFeeChargedVnd = diskWaived ? 0 : Math.round(nonNeg(input.diskFeeVnd));
   const hourlyRawVnd = Math.round(playHoursPer30Days * nonNeg(input.hourlyVnd))
     + diskFeeChargedVnd;

@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { createHash } from 'node:crypto';
 import { RateLimiter } from '../../../../server/rate-limit';
 import type { RentalSessionView, SessionBundle } from '../../../../server/session-rental';
 import { apiError, type ApiErrorCode } from '../../../lib/api-error';
@@ -69,10 +70,17 @@ export function guestClientIp(context: { clientAddress: string }, request: Reque
  * xem trang/poll thoải mái hơn, tạo QR chặt hơn. Khoá riêng từng IP nên
  * một người spam không khoá được khách khác.
  */
-export function guestRateLimited(ip: string, action: 'view' | 'pay'): boolean {
-  const limits = { view: [240, 60 * 60 * 1000], pay: [15, 60 * 60 * 1000] } as const;
+export function guestRateLimited(ip: string, action: 'view' | 'pay' | 'status', token = ''): boolean {
+  // hunt16: payment-status polling (every 5s for a 30-min QR = 360 hits)
+  // must not burn the 240/h page-view bucket, or the poll starts 429ing
+  // ~20 minutes in and a paid guest is told "not yet". Status gets its
+  // own bucket keyed by IP + token hash, sized for the poll cadence.
+  const limits = { view: [240, 60 * 60 * 1000], pay: [15, 60 * 60 * 1000], status: [900, 60 * 60 * 1000] } as const;
   const [limit, windowMs] = limits[action];
-  return !limiter.allow(`rental-guest:${action}:${ip}`, limit, windowMs);
+  const suffix = action === 'status'
+    ? `:${createHash('sha256').update(token).digest('hex').slice(0, 16)}`
+    : '';
+  return !limiter.allow(`rental-guest:${action}:${ip}${suffix}`, limit, windowMs);
 }
 
 export function serializeBundle(bundle: SessionBundle) {

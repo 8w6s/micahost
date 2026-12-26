@@ -1,7 +1,16 @@
 const checkoutOrigin = 'https://micahost.invalid';
 
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/**
+ * Allowlist for the post-login `next` return. Every shape the site itself
+ * links to with ?next= must survive (hunt16: AuthForm promised a return
+ * to order/game/invoice/session, but only join + /customer/order were
+ * allowed, so the rest silently landed on the dashboard). Anything not
+ * matched exactly is dropped — never an open redirect.
+ */
 export function safeCheckoutDestination(value: string) {
-  if (!value.startsWith('/')) return '';
+  if (!value.startsWith('/') || value[1] === '/' || value[1] === '\\') return '';
 
   let target: URL;
   try {
@@ -9,19 +18,65 @@ export function safeCheckoutDestination(value: string) {
   } catch {
     return '';
   }
+  if (target.origin !== checkoutOrigin) return '';
+  const path = target.pathname;
 
   /* Link mời buổi chơi: chỉ đúng dạng /customer/sessions/join/<MÃ>/, không query/hash.
      L5: preview normalizes case/dashes, so accept those spellings here
      too and canonicalize to the uppercase code instead of dropping
      `next` after login. */
-  const joinMatch = /^\/customer\/sessions\/join\/([A-Za-z0-9-]{8,12})\/?$/.exec(target.pathname);
+  const joinMatch = /^\/customer\/sessions\/join\/([A-Za-z0-9-]{8,12})\/?$/.exec(path);
   if (joinMatch && !target.search && !target.hash) {
     const code = joinMatch[1].replace(/-/g, '').toUpperCase();
     if (/^[A-Z0-9]{8}$/.test(code)) return `/customer/sessions/join/${code}/`;
     return '';
   }
+
+  // Plain internal returns (no query; hash only where the site links one).
+  if (!target.search) {
+    const plain: Array<[RegExp, string]> = [
+      [/^\/games\/([a-z0-9-]{1,80})\/?$/, 'games'],
+      [/^\/code\/?$/, 'code'],
+      [/^\/customer\/invoices\/?$/, 'invoices'],
+      [new RegExp(`^/customer/invoices/(${UUID})/?$`, 'i'), 'invoice'],
+      [/^\/customer\/sessions\/?$/, 'sessions'],
+      [new RegExp(`^/customer/sessions/(${UUID})/?$`, 'i'), 'session'],
+    ];
+    for (const [pattern, kind] of plain) {
+      const match = pattern.exec(path);
+      if (!match) continue;
+      if (kind === 'games') {
+        if (target.hash && target.hash !== '#presets') return '';
+        return `/games/${match[1]}/${target.hash}`;
+      }
+      if (kind === 'code') {
+        if (target.hash && target.hash !== '#egg') return '';
+        return `/code/${target.hash}`;
+      }
+      if (target.hash) return '';
+      if (kind === 'invoices') return '/customer/invoices/';
+      if (kind === 'invoice') return `/customer/invoices/${match[1]}/`;
+      if (kind === 'sessions') return '/customer/sessions/';
+      return `/customer/sessions/${match[1]}/`;
+    }
+  }
+
+  // Recipe detail, optionally pinned to a version.
+  const recipeMatch = new RegExp(`^/recipes/(${UUID})/?$`, 'i').exec(path);
+  if (recipeMatch && !target.hash) {
+    const version = target.searchParams.get('version');
+    const keys = [...target.searchParams.keys()];
+    if (keys.length === 0) return `/recipes/${recipeMatch[1]}/`;
+    if (keys.length === 1 && version && /^\d{1,6}$/.test(version)) {
+      return `/recipes/${recipeMatch[1]}/?version=${version}`;
+    }
+    return '';
+  }
+
   const checkoutPaths = ['/customer/order', '/customer/order/', '/khach-hang/mua-server', '/khach-hang/mua-server/'];
-  if (target.origin !== checkoutOrigin || !checkoutPaths.includes(target.pathname) || target.hash) return '';
+  const orderPaths = ['/order', '/order/'];
+  const isOrder = orderPaths.includes(path);
+  if ((!checkoutPaths.includes(path) && !isOrder) || target.hash) return '';
 
   const paramAliases = new Map([['loai', 'type'], ['goi', 'plan'], ['ky', 'term']]);
   const params = new URLSearchParams();
@@ -44,5 +99,6 @@ export function safeCheckoutDestination(value: string) {
   }
 
   const query = params.toString();
-  return `/customer/order/${query ? `?${query}` : ''}`;
+  const base = isOrder ? '/order/' : '/customer/order/';
+  return `${base}${query ? `?${query}` : ''}`;
 }

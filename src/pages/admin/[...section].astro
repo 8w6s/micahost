@@ -1676,6 +1676,7 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(rm.queueAbuseSuspended)}`, 303);
     }
     if (intent === 'card-resolve') {
+      if (!isFullAdmin(account.id)) throw new Error(rm.noPermission);
       const resolved = resolveCardTopupByAdmin({
         topupId: String(form.get('card_id') ?? ''),
         adminId: account.id,
@@ -1686,6 +1687,7 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? `Card top-up ${resolved.status}.` : `Thẻ cào: ${resolved.status === 'credited' ? 'đã ghi nhận vào ví' : 'đã từ chối'}.`)}`, 303);
     }
     if (intent === 'card-resolve-bulk') {
+      if (!isFullAdmin(account.id)) throw new Error(rm.noPermission);
       // Bulk ghi nhận thẻ rõ mệnh giá: đi qua đúng resolveCardTopupByAdmin
       // từng thẻ (full-admin + audit + cap giữ nguyên); thẻ sai mệnh giá
       // sẽ lỗi riêng lẻ và được báo lại, không chặn các thẻ còn lại.
@@ -1711,6 +1713,7 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? `Polled ${summary.checked} pending cards (${summary.credited} credited, ${summary.rejected} rejected).` : `Đã hỏi lại cổng ${summary.checked} thẻ đang chờ (${summary.credited} ghi nhận, ${summary.rejected} từ chối).`)}`, 303);
     }
     if (intent === 'card-settings') {
+      if (!isFullAdmin(account.id)) throw new Error(rm.noPermission);
       const prevCardSettings = getCardTopupSettings();
       saveCardTopupSettings({
         enabled: form.get('enabled') === '1',

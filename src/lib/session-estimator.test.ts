@@ -89,3 +89,9 @@ test('broken price inputs degrade to zero instead of NaN', () => {
   expect(Number.isFinite(est.hourlyCostVnd)).toBe(true);
   expect(est.monthlyVnd).toBe(0);
 });
+
+test('hunt16: waiver threshold 0 means disk always waived (matches server sleep.ts)', () => {
+  const est = estimateSessionCost({ ...base, sessionsPerWeek: 1, diskWaiverAwakeHours: 0 });
+  expect(est.diskWaived).toBe(true);
+  expect(est.diskFeeChargedVnd).toBe(0);
+});

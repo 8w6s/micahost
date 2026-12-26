@@ -322,8 +322,15 @@ const statusLabel: Record<string, string> = {
       });
       const checkBtn = document.querySelector<HTMLButtonElement>('[data-guest-check-paid]');
       const checkFeedback = document.querySelector<HTMLElement>('[data-guest-check-feedback]');
+      let statusInFlight = false;
+      let lastStatusCheckAt = 0;
       const checkStatus = async (manual = false) => {
-        if (!paymentId) return;
+        if (!paymentId || statusInFlight) return;
+        // visibilitychange flapping / button mashing must not stack
+        // requests; the 5s interval is the normal cadence.
+        if (!manual && Date.now() - lastStatusCheckAt < 4000) return;
+        statusInFlight = true;
+        lastStatusCheckAt = Date.now();
         try {
           const statusRes = await fetch(
             `/api/sessions/guest/${encodeURIComponent(token)}/?payment_id=${encodeURIComponent(paymentId)}`,
@@ -341,6 +348,8 @@ const statusLabel: Record<string, string> = {
             checkFeedback.textContent = guestCopy.checkPaidNotYet ?? '';
             checkFeedback.hidden = false;
           }
+        } finally {
+          statusInFlight = false;
         }
       };
       // Returning from the banking app checks immediately, not on the
@@ -393,7 +402,7 @@ const statusLabel: Record<string, string> = {
           const expiresAt = Number(data.expires_at) || Date.now() + 30 * 60_000;
           startCountdown(expiresAt, nameInput.value.trim());
           if (pollTimer) clearInterval(pollTimer);
-          pollTimer = setInterval(() => { void checkStatus(); }, 5000);
+          pollTimer = setInterval(() => { if (!document.hidden) void checkStatus(); }, 5000);
         } catch (error) {
           showError(error instanceof Error ? error.message : guestCopy.genericError || 'Error');
           payBtn.disabled = false;
