@@ -709,3 +709,83 @@ test('M7 wake cap: oldest services keep routes, newest squat evicted (not alphab
   expect(config.services.some((s) => s.serviceId === oldestId)).toBe(true);
   expect(config.services.some((s) => s.serviceId === newestId)).toBe(false);
 });
+
+/* ---------------- bughunt8 M5/L6 ---------------- */
+
+test('M5: release -> immediate reclaim revives the row; DNS survives old sync', async () => {
+  const a = makeAccount();
+  const svc = insertService(a);
+  const provider = new dns.MockDnsProvider();
+  sub.claimGameSubdomain({ serviceId: svc, accountId: a, name: 'undo-smp' }, { env: ENV, now: T0 });
+  await sub.syncGameSubdomainForService(svc, { env: ENV, now: T0, provider });
+  expect(provider.records.size).toBeGreaterThan(0);
+  const rowId = rowFor(svc).id;
+
+  sub.releaseGameSubdomain({ serviceId: svc, accountId: a, reason: 'released' }, { env: ENV, now: T0 + HOUR });
+  expect(rowFor(svc)).toMatchObject({ status: 'released', sync_status: 'deleting' });
+
+  // The advertised undo: reclaim before the delete sync runs.
+  const reclaimed = sub.claimGameSubdomain(
+    { serviceId: svc, accountId: a, name: 'undo-smp' }, { env: ENV, now: T0 + HOUR });
+  expect(reclaimed.fqdn).toBe('undo-smp.play.example.gg');
+  // Same row revived — no second row whose DNS the old row can delete.
+  expect(rowFor(svc).id).toBe(rowId);
+  expect(rowFor(svc)).toMatchObject({ status: 'active', sync_status: 'pending' });
+  const rows = database().query<{ n: number }, [string]>(
+    'SELECT COUNT(*) AS n FROM game_subdomains WHERE service_id = ?',
+  ).get(svc);
+  expect(rows?.n).toBe(1);
+
+  const synced = await sub.syncGameSubdomainForService(
+    svc, { env: ENV, now: T0 + HOUR, provider });
+  expect(synced.syncStatus).toBe('synced');
+  expect([...provider.records.values()]
+    .some((r) => r.name === 'undo-smp.play.example.gg')).toBe(true);
+});
+
+test('M5: released sync does not delete a repurposed knownRef record', async () => {
+  const a = makeAccount();
+  const svc = insertService(a);
+  const provider = new dns.MockDnsProvider();
+  sub.claimGameSubdomain({ serviceId: svc, accountId: a, name: 'repurpose-smp' }, { env: ENV, now: T0 });
+  await sub.syncGameSubdomainForService(svc, { env: ENV, now: T0, provider });
+  // A human repurposes one of our records (comment changed).
+  const victim = [...provider.records.values()]
+    .find((r) => r.name === 'repurpose-smp.play.example.gg')!;
+  provider.records.set(victim.id, { ...victim, comment: 'manual: keep me' });
+  sub.releaseGameSubdomain({ serviceId: svc, accountId: a, reason: 'released' }, { env: ENV, now: T0 + HOUR });
+  await sub.syncGameSubdomain(rowFor(svc).id, { env: ENV, now: T0 + HOUR, provider });
+  expect(provider.records.has(victim.id)).toBe(true);
+  expect(rowFor(svc).sync_status).toBe('deleted');
+});
+
+test('L6: rename honours held cap + 7-day remaining; partial DNS blocks claim', () => {
+  const a = makeAccount();
+  const liveSvc = insertService(a);
+  sub.claimGameSubdomain({ serviceId: liveSvc, accountId: a, name: 'capheld-live-smp' }, { env: ENV, now: T0 });
+  // Fill the held cap, then a rename (which would add another hold) blocks.
+  for (let i = 0; i < sub.SUBDOMAIN_MAX_HELD_PER_ACCOUNT; i++) {
+    const svc = insertService(a);
+    sub.claimGameSubdomain({ serviceId: svc, accountId: a, name: `capheld-${i}-smp` }, { env: ENV, now: T0 });
+    sub.releaseGameSubdomain({ serviceId: svc, accountId: a, reason: 'released' }, { env: ENV, now: T0 });
+  }
+  expect(() => sub.renameGameSubdomain(
+    { serviceId: liveSvc, accountId: a, name: 'capheld-next-smp' }, { env: ENV, now: T0 + DAY },
+  )).toThrow(/giữ chỗ/);
+
+  const b = makeAccount();
+  const svcB = insertService(b);
+  sub.claimGameSubdomain({ serviceId: svcB, accountId: b, name: 'rename-early-smp' }, { env: ENV, now: T0 });
+  database().query('UPDATE services SET expires_at = ? WHERE id = ?')
+    .run(T0 + 2 * DAY, svcB);
+  expect(() => sub.renameGameSubdomain(
+    { serviceId: svcB, accountId: b, name: 'rename-late-smp' }, { env: ENV, now: T0 + DAY },
+  )).toThrow(/7 ngày/);
+
+  const c = makeAccount();
+  const svcC = insertService(c);
+  expect(() => sub.claimGameSubdomain(
+    { serviceId: svcC, accountId: c, name: 'partial-dns-smp' },
+    { env: { ...ENV, MICAHOST_CLOUDFLARE_API_TOKEN: 'x'.repeat(30) }, now: T0 },
+  )).toThrow(/chưa đủ/);
+});
