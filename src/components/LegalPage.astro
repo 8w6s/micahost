@@ -27,6 +27,17 @@ const { title, description, eyebrow, heading, updated, lead, sections } = Astro.
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
 const account = Astro.locals.account;
+
+// Ux8: claim paths read as words on mobile, not raw URLs. The copy
+// still carries the real path; only the rendered label changes.
+const legalLinkLabels: Record<string, { vi: string; en: string }> = {
+  '/customer/support/new/': { vi: 'trang tạo ticket', en: 'the support ticket form' },
+  '/customer/support/': { vi: 'trang hỗ trợ', en: 'the support page' },
+  '/customer/sessions/': { vi: 'trang buổi chơi', en: 'your sessions page' },
+  '/status/': { vi: 'trang trạng thái', en: 'the status page' },
+};
+const legalLinkLabel = (part: { text: string; href?: string }) =>
+  (part.href && legalLinkLabels[part.href]?.[lang]) || part.text;
 ---
 <!doctype html>
 <html lang={lang}>
@@ -56,10 +67,10 @@ const account = Astro.locals.account;
         {sections.map((sec) => (
           <section class="legal-card">
             <h2>{sec.title}</h2>
-            {sec.paragraphs.map((p) => <p>{splitLegalText(p).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{part.text}</a> : part.text)}</p>)}
+            {sec.paragraphs.map((p) => <p>{splitLegalText(p).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{legalLinkLabel(part)}</a> : part.text)}</p>)}
             {sec.bullets && sec.bullets.length > 0 && (
               <ul>
-                {sec.bullets.map((b) => <li>{splitLegalText(b).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{part.text}</a> : part.text)}</li>)}
+                {sec.bullets.map((b) => <li>{splitLegalText(b).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{legalLinkLabel(part)}</a> : part.text)}</li>)}
               </ul>
             )}
           </section>

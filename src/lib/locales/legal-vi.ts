@@ -190,8 +190,8 @@ export const legalVi = {
           "Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng và chọn dịch vụ liên quan; nếu cần kiểm tra hóa đơn, hãy ghi số hóa đơn trong nội dung ticket."
         ],
         "bullets": [
-          "Tạo ticket: /customer/support/new/",
-          "Theo dõi trạng thái hệ thống: /status/"
+          "/customer/support/new/",
+          "/status/"
         ]
       },
       {

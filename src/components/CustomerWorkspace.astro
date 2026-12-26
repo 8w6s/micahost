@@ -14,6 +14,7 @@ import { formatLocalizedServiceEventNote } from '../lib/service-events';
 import { getServicePanelHref, isServiceActiveReady, isServicePending, serviceNeedsInfrastructure } from '../lib/service-state';
 import { isVpsEnabled } from '../lib/features';
 import { actionableUnpaidInvoices, daysUntilStamp, walletShortfallFor } from '../lib/next-action';
+import { localizeWalletNote, walletTxKind } from '../lib/wallet-history';
 import type { IconName } from '../lib/ui';
 import { randomUUID } from 'node:crypto';
 import type { Account, SupportReply, SupportTicket, SupportTicketRow } from '../../server/accounts';
@@ -121,7 +122,13 @@ const requestedPlanType = Astro.url.searchParams.get('type') ?? Astro.url.search
 const ticketSubjectPrefill = (ticketDraft?.subject ?? Astro.url.searchParams.get('subject') ?? '').slice(0, 120);
 const ticketBodyPrefill = (ticketDraft?.body ?? Astro.url.searchParams.get('body') ?? '').slice(0, 5000);
 const requestedTicketDepartment = ticketDraft?.department ?? Astro.url.searchParams.get('department') ?? '';
-const ticketDepartmentPrefill = ['Dịch vụ', 'Thanh toán', 'Kỹ thuật', 'Khác', 'Services', 'Billing', 'Technical', 'Other'].includes(requestedTicketDepartment) ? requestedTicketDepartment : '';
+// Ux8: English department names in a prefill link must select the
+// stored Vietnamese option — before, ?department=Billing silently
+// landed on Services.
+const ticketDepartmentAliases: Record<string, string> = { Services: 'Dịch vụ', Billing: 'Thanh toán', Technical: 'Kỹ thuật', Other: 'Khác' };
+const ticketDepartmentPrefill = ['Dịch vụ', 'Thanh toán', 'Kỹ thuật', 'Khác'].includes(requestedTicketDepartment)
+  ? requestedTicketDepartment
+  : (ticketDepartmentAliases[requestedTicketDepartment] ?? '');
 const defaultPlanType = catalog.some((plan) => plan.panel_type === 'web') ? 'hosting' : catalog.some((plan) => plan.panel_type === 'game') ? 'game' : vpsEnabled && catalog.some((plan) => plan.panel_type === 'vps') ? 'vps' : 'hosting';
 const planType = requestedPlanType === 'hosting' || requestedPlanType === 'game' || requestedPlanType === 'code' || (vpsEnabled && requestedPlanType === 'vps') ? requestedPlanType : defaultPlanType;
 const selectedPlan = Astro.url.searchParams.get('plan') ?? Astro.url.searchParams.get('goi') ?? '';
@@ -200,10 +207,22 @@ const orderPlanGroups = (() => {
 const defaultOsLabel = (plan?: CatalogProduct) => plan?.provision_config?.os || (plan?.panel_type === 'game' ? (plan.provision_config?.image || 'Mica Container') : plan?.panel_type === 'vps' ? 'Ubuntu 24.04 LTS' : (plan?.provision_config?.dockerImage || WEB_RUNTIME_OPTIONS[0]));
 const runtimeDisplayLabel = (runtime: string) => runtime === 'Docker Tùy chỉnh' && lang === 'en' ? 'Custom Docker image' : runtime;
 const money = (stamp: number) => new Date(stamp).toLocaleDateString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' })
-const walletNote = (note: string | null | undefined) => {
-  const invoice = note?.match(/^Thanh toán hóa đơn (.+) bằng [Vv]í$/);
-  return lang === 'en' && invoice ? c.wallet.paidInvoiceNote.replace('{number}', invoice[1]) : note || '—';
-};
+const walletNote = (note: string | null | undefined) => localizeWalletNote(note, lang, {
+  paidInvoice: c.wallet.paidInvoiceNote,
+  topupInvoice: c.wallet.noteTopupInvoice,
+  topupPlain: c.wallet.noteTopupPlain,
+  topupBonus: c.wallet.noteTopupBonus,
+  cardTopup: c.wallet.noteCardTopup,
+  play: c.wallet.notePlay,
+  disk: c.wallet.noteDisk,
+  sessionShare: c.wallet.noteSessionShare,
+  sessionRefund: c.wallet.noteSessionRefund,
+  bundleRefund: c.wallet.noteBundleRefund,
+  conversionRefund: c.wallet.noteConversionRefund,
+  invoiceRefund: c.wallet.noteInvoiceRefund,
+  recipe: c.wallet.noteRecipe,
+  recipeRefund: c.wallet.noteRecipeRefund,
+});
 const invoiceServiceName = (name: string, location: string) => {
   if (lang === 'en' && /^Nạp tiền vào [Vv]í Micahost$/.test(name)) return c.wallet.typeTopup;
   return `${name} · ${location}`;
@@ -1714,7 +1733,9 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <strong class="wallet-hero-balance">{currency(account.balance ?? 0)}</strong>
         {walletDueInvoices.length > 0 ? (
           <p>{walletShortfall > 0
-            ? (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — top up ${currency(topupEnoughAmount)} to cover them all` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — nạp ${currency(topupEnoughAmount)} là đủ trả hết`)
+            ? (!checkoutAvailable && !cardTopup?.available
+              ? (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — wallet is short ${currency(walletShortfall)} and top-ups are not open yet` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — ví còn thiếu ${currency(walletShortfall)}, nạp ví chưa mở`)
+              : (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — top up ${currency(topupEnoughAmount)} to cover them all` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — nạp ${currency(topupEnoughAmount)} là đủ trả hết`))
             : (lang === 'en' ? `Covers all ${walletDueInvoices.length} unpaid invoices (${currency(walletDueTotal)})` : `Đủ trả ${walletDueInvoices.length} hóa đơn chưa trả (${currency(walletDueTotal)})`)}</p>
         ) : <p>{c.wallet.balanceDesc}</p>}
       </div>
@@ -1728,9 +1749,9 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <p>{c.wallet.topupSub}</p>
       </div>
     </div>
-    {!checkoutAvailable && <Notice tone="warning" title={cardTopup?.available ? (lang === 'en' ? 'VietQR top-ups are not configured yet' : 'Chưa cấu hình nạp VietQR') : c.wallet.topupUnavailableTitle}>{cardTopup?.available ? (lang === 'en' ? 'Scratch-card top-ups below still work.' : 'Bạn vẫn nạp được bằng thẻ cào ở mục bên dưới.') : c.wallet.topupUnavailableDesc}{' '}<a class="ticket-subject" style="margin-left:4px;white-space:nowrap;" href="/customer/support/">{c.wallet.topupUnavailableLink} <Icon name="arrow-right" /></a></Notice>}
+    {!checkoutAvailable && <Notice tone="warning" title={cardTopup?.available ? (lang === 'en' ? 'VietQR top-ups are not configured yet' : 'Chưa cấu hình nạp VietQR') : c.wallet.topupUnavailableTitle}>{cardTopup?.available ? (lang === 'en' ? 'Scratch-card top-ups below still work.' : 'Bạn vẫn nạp được bằng thẻ cào ở mục bên dưới.') : c.wallet.topupUnavailableDesc}{' '}<a class="ticket-subject" style="margin-left:4px;white-space:nowrap;" href={`/customer/support/new/?department=${encodeURIComponent('Thanh toán')}&subject=${encodeURIComponent(lang === 'en' ? 'Wallet top-up help' : 'Hỗ trợ nạp ví')}`}>{c.wallet.topupUnavailableLink} <Icon name="arrow-right" /></a></Notice>}
     {walletErrorText && <p class="client-alert error" role="alert">{walletErrorText}</p>}
-    <form class="wallet-topup-form" action="/customer/wallet/" method="post" data-account-id={String(account.id)} data-topup-amount-error={c.wallet.topupAmountError} novalidate>
+    {checkoutAvailable && <form class="wallet-topup-form" action="/customer/wallet/" method="post" data-account-id={String(account.id)} data-topup-amount-error={c.wallet.topupAmountError} novalidate>
       <input type="hidden" name="intent" value="topup" />
       <div class="wallet-presets" role="group" aria-label={c.wallet.presetsAria}>
         {[10_000, 50_000, 100_000, 200_000, 500_000, 1_000_000].map((preset) => (
@@ -1748,7 +1769,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         </label>
         <button class="ws-primary" type="submit" disabled={!checkoutAvailable}><Icon name="wallet-plus" /> {c.wallet.createTopupBtn} <Icon name="arrow-right" /></button>
       </div>
-    </form>
+    </form>}
     {checkoutAvailable && <p class="client-alert" role="note">{lang === 'en'
       ? 'VietQR top-ups from 100,000 ₫ earn +2% bonus balance. Topping up 20,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups credit 82% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits 16,400 ₫.'
       : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 20.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 9.000 ₫ nên nạp VietQR thay vì thẻ nhỏ.'}</p>}
@@ -1759,7 +1780,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     <div class="ws-card-head">
       <div>
         <h2><Icon name="coins" /> {c.wallet.historyTitle} <span class="ws-count">{walletTransactions.length}</span></h2>
-        <p>{c.wallet.historySub}</p>
+        <p>{c.wallet.historySub}{walletTransactions.length >= 40 ? ` ${c.wallet.historyCapNote}` : ''}</p>
       </div>
       {walletTransactions.length > 0 && (
         <div class="client-filter-tabs" role="group" aria-label={c.wallet.historyTitle}>
@@ -1783,15 +1804,16 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           </thead>
           <tbody>
             {walletTransactions.map((tx) => {
-              const txType = tx.reference_type === 'admin' ? 'admin_adjust' : tx.type;
-              const kindLabel = txType === 'topup' ? c.wallet.typeTopup : txType === 'payment' ? c.wallet.typePayment : txType === 'refund' ? c.wallet.typeRefund : c.wallet.typeAdjust;
+              const txKind = walletTxKind(tx);
+              const kindLabel = txKind === 'topup' ? c.wallet.typeTopup : txKind === 'payment' ? c.wallet.typePayment : txKind === 'refund' ? c.wallet.typeRefund : txKind === 'play' ? c.wallet.typePlay : txKind === 'disk' ? c.wallet.typeDisk : txKind === 'session' ? c.wallet.typeSession : txKind === 'recipe' ? c.wallet.typeRecipe : txKind === 'card' ? c.wallet.typeCard : c.wallet.typeAdjust;
+              const kindIcon = txKind === 'topup' ? 'wallet-plus' : txKind === 'refund' ? 'refund' : txKind === 'payment' ? 'invoice' : txKind === 'play' ? 'clock' : txKind === 'disk' ? 'disk' : txKind === 'session' ? 'users' : txKind === 'recipe' ? 'plugin' : txKind === 'card' ? 'card' : 'sliders';
               const isPositive = tx.amount >= 0;
               return (
                 <tr data-tx-dir={isPositive ? 'in' : 'out'}>
                   <td data-label={c.wallet.colTime} class="tabular">{money(tx.created_at)}</td>
                   <td data-label={c.wallet.colType}>
-                    <span class:list={['ws-status', txType === 'topup' ? 'is-ok' : txType === 'refund' ? 'is-info' : txType === 'payment' ? 'is-brand' : isPositive ? 'is-ok' : 'is-warn']}>
-                      <Icon name={txType === 'topup' ? 'wallet-plus' : txType === 'refund' ? 'refund' : txType === 'payment' ? 'invoice' : 'sliders'} /> {kindLabel}
+                    <span class:list={['ws-status', txKind === 'topup' || txKind === 'card' ? 'is-ok' : txKind === 'refund' ? 'is-info' : txKind === 'payment' ? 'is-brand' : isPositive ? 'is-ok' : 'is-warn']}>
+                      <Icon name={kindIcon} /> {kindLabel}
                     </span>
                   </td>
                   <td data-label={c.wallet.colDesc}>{walletNote(tx.note)}</td>
@@ -1842,7 +1864,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     const topupGuard = createSubmitGuard();
     const amountInput = document.querySelector<HTMLInputElement>('#wallet-topup-amount');
     const amountRawInput = document.querySelector<HTMLInputElement>('#wallet-topup-amount-raw');
-    const formatVndDots = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const groupSep = document.documentElement.lang === 'en' ? ',' : '.';
+    const formatVndDots = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, groupSep);
     const topupPresets = [...document.querySelectorAll<HTMLButtonElement>('[data-topup-preset]')];
     const syncTopupValue = (rawVal: string) => {
       const digits = rawVal.replace(/\D/g, '').replace(/^0+(?=\d)/, '');

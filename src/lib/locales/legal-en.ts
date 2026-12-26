@@ -190,8 +190,8 @@ export const legalEn = {
           "Signed-in customers can open a support ticket in the client area and select the related service; for invoice checks, include the invoice number in the ticket body."
         ],
         "bullets": [
-          "Client Area: /customer/support/new/",
-          "Service Status: /status/"
+          "/customer/support/new/",
+          "/status/"
         ]
       },
       {

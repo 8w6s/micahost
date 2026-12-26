@@ -10,11 +10,26 @@ const page = getMessages(lang).legal.contact;
 // support email. The SMTP From is usually no-reply; presenting it
 // here sent customers' mail into the void. Until
 // MICAHOST_SUPPORT_EMAIL is configured, point at the ticket system.
-const configuredEmail = resolveSupportEmail(process.env.MICAHOST_SUPPORT_EMAIL)
-  || (lang === 'en'
-    ? 'not configured yet — please open a ticket in the Client Area'
-    : 'chưa cấu hình — vui lòng gửi ticket trong Khu vực khách hàng');
-const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.paragraphs], ...('bullets' in s && s.bullets ? { bullets: (s.bullets as readonly string[]).map((b) => fmt(b, { email: configuredEmail })) } : {}) }));
+// Ux8: say that plainly in the lead too — the old lead promised
+// "ticket or email below" when no email existed, and guests had no
+// working contact path at all.
+const supportEmail = resolveSupportEmail(process.env.MICAHOST_SUPPORT_EMAIL);
+const emailConfigured = Boolean(supportEmail);
+const lead = emailConfigured ? page.lead : (lang === 'en'
+  ? 'Micahost has not opened a support email yet. Open a ticket in the client area — create an account first if you do not have one.'
+  : 'Micahost chưa mở email hỗ trợ. Bạn gửi ticket trong khu vực khách hàng giúp mình — chưa có tài khoản thì đăng ký trước nhé.');
+// Without a support inbox the "direct channels" section has nothing
+// direct left in it; support hours already sit under the heading.
+const visibleSections = emailConfigured ? page.sections : page.sections.slice(0, 1);
+const sections = visibleSections.map((s) => ({
+  title: s.title,
+  paragraphs: [...s.paragraphs],
+  ...('bullets' in s && s.bullets ? {
+    bullets: (s.bullets as readonly string[])
+      .filter((b) => emailConfigured || !b.includes('{email}'))
+      .map((b) => fmt(b, { email: supportEmail ?? '' })),
+  } : {}),
+}));
 ---
 <LegalPage
   title={page.title}
@@ -22,6 +37,6 @@ const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.p
   eyebrow={page.eyebrow}
   heading={page.heading}
   updated={page.updated}
-  lead={page.lead}
+  lead={lead}
   sections={sections}
 />
