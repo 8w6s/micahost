@@ -1,5 +1,7 @@
 ---
+import { createHash } from 'node:crypto';
 import PlanCard from '../../components/PlanCard.astro';
+import { resolveLang } from '../../lib/i18n';
 import {
   HOME_PLAN_CATEGORIES,
   HOME_PLAN_PAGE_SIZE,
@@ -23,14 +25,39 @@ const offset = Number.isSafeInteger(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
 const { byCategory, checkoutAvailable } = loadHomePlans();
 const total = byCategory[category].length;
 const plans = byCategory[category].slice(offset, offset + HOME_PLAN_PAGE_SIZE);
-Astro.response.headers.set('cache-control', 'private, no-store');
-Astro.response.headers.set('x-robots-tag', 'noindex');
+// Perf3 2026-12-27: fragment cost is render + transfer (24 cards,
+// ~83KB/~11ms seeded; the catalog load itself is ~0.5ms), and it
+// was private,no-store so every homepage visit re-fetched it in
+// full. It is public catalog data varying only by language cookie,
+// so: private,no-cache + a strong ETag over exactly the rendered
+// slice (plans, total, checkout state, lang). Repeat visits
+// revalidate and get a 304 with no card render/transfer; any price,
+// plan, checkout or language change changes the ETag, so nothing
+// stale can be served. Middleware exempts this path from the
+// logged-in no-store override.
+const lang = resolveLang(Astro.cookies, Astro.url);
+const etag = `"${createHash('sha256')
+  .update(JSON.stringify([category, offset, lang, total, checkoutAvailable, plans]))
+  .digest('hex').slice(0, 32)}"`;
+const fragmentHeaders = {
+  'cache-control': 'private, no-cache',
+  etag,
+  vary: 'Cookie',
+  'x-robots-tag': 'noindex',
+  'x-plan-total': String(total),
+  'x-plan-offset': String(offset),
+  'x-plan-count': String(plans.length),
+};
+const ifNoneMatch = Astro.request.headers.get('if-none-match');
+if (ifNoneMatch && ifNoneMatch.split(',').map((tag) => tag.trim().replace(/^W\//, '')).includes(etag)) {
+  return new Response(null, { status: 304, headers: fragmentHeaders });
+}
+for (const [name, value] of Object.entries(fragmentHeaders)) {
+  Astro.response.headers.set(name, value);
+}
 // Bughunt21: pagination contract — the client reconciles its SSR
 // totals against the live catalog instead of trusting stale counts
 // (a shrunk catalog otherwise left a show-more button that fetched
 // empty pages forever).
-Astro.response.headers.set('x-plan-total', String(total));
-Astro.response.headers.set('x-plan-offset', String(offset));
-Astro.response.headers.set('x-plan-count', String(plans.length));
 ---
 {plans.map((plan) => <PlanCard plan={plan} defaultKind={category} orderable={checkoutAvailable} />)}

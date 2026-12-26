@@ -160,7 +160,12 @@ const handleRequest = defineMiddleware(async (context, next) => {
   }
   if (!needsAccount) {
     const response = await next();
-    if (account) response.headers.set('Cache-Control', 'private, no-store');
+    // Perf3: /plan-cards/* is public catalog data with its own
+    // private,no-cache + ETag revalidation; the logged-in no-store
+    // override would defeat it. It contains no account data.
+    if (account && !path.startsWith('/plan-cards/')) {
+      response.headers.set('Cache-Control', 'private, no-store');
+    }
     return applyTokenHeaders(context.url.pathname, response);
   }
 
