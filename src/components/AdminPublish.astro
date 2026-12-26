@@ -286,9 +286,11 @@ const reservedPct = quota.quotaRamGb > 0
     // Chọn/bỏ chọn toàn bộ dòng đang hiển thị sau lọc/tìm — 1 chạm thay
     // vì tick từng nhóm/gói. Dòng bị chặn (disabled) không bao giờ chọn.
     document.getElementById('pub-select-visible')?.addEventListener('click', () => {
+      /* L14: select-visible means exactly the visible set — hidden
+         rows from an earlier filter must not ride along. */
       checks().forEach((check) => {
         const row = check.closest('[data-pub-row]') as HTMLElement | null;
-        if (!check.disabled && row && !row.hidden) check.checked = true;
+        check.checked = Boolean(!check.disabled && row && !row.hidden);
       });
       updateCount();
     });
@@ -311,6 +313,20 @@ const reservedPct = quota.quotaRamGb > 0
       form.querySelectorAll<HTMLElement>('[data-pub-group]').forEach((group) => {
         group.hidden = ![...group.querySelectorAll<HTMLElement>('[data-pub-row]')].some((r) => !r.hidden);
       });
+      /* L14: filtering drops selections that are now hidden, so a
+         bulk action is always scoped to what the admin can see. */
+      checks().forEach((check) => {
+        const row = check.closest('[data-pub-row]') as HTMLElement | null;
+        if (row?.hidden) check.checked = false;
+      });
+      form.querySelectorAll<HTMLInputElement>('[data-pub-group-check]').forEach((groupCheck) => {
+        const group = groupCheck.closest('[data-pub-group]');
+        const visible = [...(group?.querySelectorAll<HTMLInputElement>('[data-pub-check]') ?? [])]
+          .filter((c) => !c.disabled
+            && !(c.closest('[data-pub-row]') as HTMLElement | null)?.hidden);
+        groupCheck.checked = visible.length > 0 && visible.every((c) => c.checked);
+      });
+      updateCount();
     };
     filterEl?.addEventListener('change', applyFilter);
     searchEl?.addEventListener('input', applyFilter);

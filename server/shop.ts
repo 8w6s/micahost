@@ -3644,6 +3644,8 @@ export interface InfraNode {
   agent_last_error?: string | null;
   agent_version?: string | null;
   agent_next_probe_at?: number | null;
+  agent_features?: string | null;
+  agent_protocol?: number | null;
 }
 
 export function listInfraNodes(): InfraNode[] {

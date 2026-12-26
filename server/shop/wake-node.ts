@@ -6,7 +6,7 @@ import { listInfraNodes, type InfraNode } from '../shop';
 import { ensureSleepSchema, parseProductBilling, requestWakeOnJoin, sleepingMotd } from './sleep';
 import { wakeMode } from './wake-proxy';
 import { ensureSubdomainSchema } from './subdomain';
-import { agentPushRefusal } from '../agent-version';
+import { agentPushRefusal, parseAgentFeatures } from '../agent-version';
 import { wakeGraceToken } from '../agent-rotation';
 
 /**
@@ -273,7 +273,8 @@ export async function pushWakeConfigToNode(
   }
   // Version-skew gate: refuse clearly instead of pushing wake config
   // at an agent too old to understand it (stale config ages out).
-  const refusal = agentPushRefusal(node.agent_version, null, 'wake');
+  const refusal = agentPushRefusal(
+    node.agent_version, parseAgentFeatures(node.agent_features), 'wake', node.agent_protocol);
   if (refusal) return { ok: false, error: refusal, services: 0 };
   const config = buildWakeConfigForNode(node.id, opts);
   if (!config) {

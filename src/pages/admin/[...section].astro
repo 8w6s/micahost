@@ -21,6 +21,7 @@ import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
 import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listPublishCandidates, listWaitlistQueue, notifyWaitlistIfSlotFree, quotaState, savePublishConfig } from '../../../server/publish';
 import { listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/guest-refund-holds';
 import { listPaymentReconciliationHolds, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
+import { resolveHoldsBulk } from '../../../server/payment-holds-bulk';
 import { cardTopupAvailability, getCardTopupSettings, listAdminCardTopups, reconcilePendingCardTopups, resolveCardTopupByAdmin, resolveCardTopupsBulkByAdmin, saveCardTopupSettings } from '../../../server/card-topup';
 import { collectLaunchReadiness } from '../../../server/launch-readiness';
 import { ovhMockAllowed } from '../../../server/demo-guard';
@@ -1623,29 +1624,29 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? 'Hold marked resolved.' : 'Đã đánh dấu khoản giữ là đã xử lý.')}`, 303);
     }
     if (intent === 'resolve-holds-bulk') {
-      // Bulk đánh dấu hold đã xử lý: cùng guard quyền + audit từng khoản
-      // như xử lý lẻ; khoản nào đã xử lý trước thì bỏ qua, báo số lượng.
+      // Bulk đánh dấu hold đã xử lý: resolve+audit trong cùng transaction
+      // từng khoản (L1), lỗi một khoản không chặn các khoản còn lại,
+      // và báo rõ nếu vượt trần 50.
       if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
-      const note = String(form.get('note') ?? '').slice(0, 200);
-      const guestIds = [...new Set(form.getAll('guest_hold_ids').map(String).filter(Boolean))].slice(0, 50);
-      const reconIds = [...new Set(form.getAll('recon_hold_ids').map(String).filter(Boolean))].slice(0, 50);
-      let resolved = 0;
-      for (const holdId of guestIds) {
-        if (resolveGuestRefundHold(holdId, account.id, note)) {
-          recordAdminAudit(account.id, 'Đã hoàn tiền khách thuê (hold)', 'payment-hold', holdId, note, account.email);
-          resolved += 1;
-        }
-      }
-      for (const holdId of reconIds) {
-        if (resolvePaymentReconciliationHold(holdId, account.id, note)) {
-          recordAdminAudit(account.id, 'Đã đối soát khoản giữ cổng thanh toán', 'payment-hold', holdId, note, account.email);
-          resolved += 1;
-        }
-      }
-      const total = guestIds.length + reconIds.length;
-      const flash = lang === 'en'
-        ? `Bulk holds: ${resolved}/${total} marked resolved.`
-        : `Khoản giữ hàng loạt: đã xử lý ${resolved}/${total} khoản.`;
+      const result = resolveHoldsBulk({
+        guestHoldIds: form.getAll('guest_hold_ids').map(String),
+        reconHoldIds: form.getAll('recon_hold_ids').map(String),
+        adminId: account.id,
+        adminEmail: account.email,
+        note: String(form.get('note') ?? ''),
+      });
+      const truncNote = result.truncated
+        ? (lang === 'en'
+          ? ` ${result.truncated} beyond the 50 cap were not attempted — submit again for the rest.`
+          : ` ${result.truncated} khoản vượt trần 50 chưa xử lý — gửi lại để xử lý tiếp.`)
+        : '';
+      const failNote = result.failed
+        ? (lang === 'en' ? ` ${result.failed} failed.` : ` ${result.failed} khoản lỗi.`)
+        : '';
+      const flash = (lang === 'en'
+        ? `Bulk holds: ${result.resolved}/${result.total} marked resolved.`
+        : `Khoản giữ hàng loạt: đã xử lý ${result.resolved}/${result.total} khoản.`)
+        + failNote + truncNote;
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(flash)}`, 303);
     }
     if (intent === 'suspend-abuse') {
@@ -1668,14 +1669,20 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       // Bulk ghi nhận thẻ rõ mệnh giá: đi qua đúng resolveCardTopupByAdmin
       // từng thẻ (full-admin + audit + cap giữ nguyên); thẻ sai mệnh giá
       // sẽ lỗi riêng lẻ và được báo lại, không chặn các thẻ còn lại.
-      const { credited, failed } = resolveCardTopupsBulkByAdmin({
+      const bulk = resolveCardTopupsBulkByAdmin({
         topupIds: form.getAll('card_ids').map(String),
         adminId: account.id,
         note: String(form.get('note') ?? ''),
       });
       const flash = lang === 'en'
-        ? `Bulk card credit: ${credited} credited${failed ? `, ${failed} skipped (needs per-card review)` : ''}.`
-        : `Duyệt thẻ hàng loạt: đã ghi nhận ${credited} thẻ${failed ? `, bỏ qua ${failed} thẻ (cần duyệt từng thẻ)` : ''}.`;
+        ? `Bulk card credit: ${bulk.credited} credited`
+          + `${bulk.alreadyCredited ? `, ${bulk.alreadyCredited} already credited` : ''}`
+          + `${bulk.failed ? `, ${bulk.failed} skipped (needs per-card review)` : ''}`
+          + `${bulk.truncated ? `, ${bulk.truncated} beyond the 50 cap not attempted` : ''}.`
+        : `Duyệt thẻ hàng loạt: đã ghi nhận ${bulk.credited} thẻ`
+          + `${bulk.alreadyCredited ? `, ${bulk.alreadyCredited} thẻ đã ghi nhận trước đó` : ''}`
+          + `${bulk.failed ? `, bỏ qua ${bulk.failed} thẻ (cần duyệt từng thẻ)` : ''}`
+          + `${bulk.truncated ? `, ${bulk.truncated} thẻ vượt trần 50 chưa xử lý` : ''}.`;
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(flash)}`, 303);
     }
     if (intent === 'card-reconcile') {

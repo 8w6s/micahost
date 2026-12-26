@@ -106,7 +106,7 @@ export type ShortcutAction =
   | null;
 
 /** Phím tắt điều hướng sau phím "g" (giống Gmail/GitHub), theo khu vực. */
-export const NAV_SHORTCUTS: Record<'customer' | 'admin', Record<string, string>> = {
+export const NAV_SHORTCUTS: Record<'customer' | 'admin' | 'panel', Record<string, string>> = {
   customer: {
     d: '/customer/',
     s: '/customer/services/',
@@ -114,6 +114,13 @@ export const NAV_SHORTCUTS: Record<'customer' | 'admin', Record<string, string>>
     w: '/customer/wallet/',
     i: '/customer/invoices/',
     p: '/customer/sessions/',
+  },
+  panel: {
+    d: '/panel/',
+    s: '/customer/services/',
+    o: '/customer/order/',
+    w: '/customer/wallet/',
+    i: '/customer/invoices/',
   },
   admin: {
     d: '/admin/',
@@ -131,7 +138,7 @@ export const NAV_SHORTCUTS: Record<'customer' | 'admin', Record<string, string>>
  */
 export function shortcutForKey(
   key: string,
-  area: 'customer' | 'admin',
+  area: 'customer' | 'admin' | 'panel',
   pendingG: boolean,
 ): ShortcutAction {
   if (pendingG) {
@@ -146,6 +153,25 @@ export function shortcutForKey(
 /** Có nên bỏ qua phím tắt vì đang gõ trong ô nhập/textarea/select/editor. */
 export function isTypingTarget(tagName: string, isContentEditable: boolean): boolean {
   return isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tagName.toUpperCase());
+}
+
+/**
+ * L6: shortcuts must never fire over an open modal (micaConfirm /
+ * publish-confirm), during IME composition, on key-repeat, or while
+ * focus sits on an interactive element (button/checkbox/link — a
+ * stray `g`+key or panel `w` wake must not discard form edits or
+ * start paid play time behind a dialog).
+ */
+export function shouldIgnoreShortcut(input: {
+  tagName: string;
+  isContentEditable: boolean;
+  isComposing?: boolean;
+  repeat?: boolean;
+  modalOpen?: boolean;
+}): boolean {
+  if (input.isComposing || input.repeat || input.modalOpen) return true;
+  if (isTypingTarget(input.tagName, input.isContentEditable)) return true;
+  return ['BUTTON', 'A', 'SUMMARY', 'LABEL'].includes(input.tagName.toUpperCase());
 }
 
 /* ------------------------------------------------------------------ */

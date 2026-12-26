@@ -283,5 +283,5 @@ test('bulk credit: thẻ rõ mệnh giá ghi nhận một lượt, thẻ sai m�
   const staffResult = card.resolveCardTopupsBulkByAdmin({
     topupIds: [wrong.id], adminId: staffId, note: 'staff thử bulk duyệt thẻ',
   });
-  expect(staffResult).toEqual({ credited: 0, failed: 1, creditedVnd: 0 });
+  expect(staffResult).toMatchObject({ credited: 0, failed: 1, creditedVnd: 0, alreadyCredited: 0, truncated: 0 });
 });

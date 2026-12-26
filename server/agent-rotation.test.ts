@@ -52,7 +52,7 @@ test('version skew: ok/outdated/unsupported/newer/unknown + feature gating', () 
   expect(assessAgentVersion('mica-agent/0.4')).toBe('outdated');
   expect(assessAgentVersion('mica-agent/0.3')).toBe('unsupported');
   expect(assessAgentVersion('mica-agent/0.6')).toBe('newer');
-  expect(assessAgentVersion('mica-agent/1.0')).toBe('newer');
+  expect(assessAgentVersion('mica-agent/1.0')).toBe('unsupported'); // major = breaking (L4)
   expect(assessAgentVersion(null)).toBe('unknown');
   expect(assessAgentVersion('garbage')).toBe('unsupported');
 
@@ -62,11 +62,18 @@ test('version skew: ok/outdated/unsupported/newer/unknown + feature gating', () 
   expect(agentSupportsFeature('mica-agent/0.5', ['wake'], 'egress')).toBe(false);
   expect(agentSupportsFeature(null, null, 'wake')).toBe(false);
 
-  expect(agentPushRefusal('mica-agent/0.3', null, 'wake')).toContain('below supported floor');
+  expect(agentPushRefusal('mica-agent/0.3', null, 'wake')).toContain('not supported');
   expect(agentPushRefusal('mica-agent/0.4', null, 'token-rotation')).toContain('does not support');
   expect(agentPushRefusal('mica-agent/0.4', null, 'wake')).toBeNull();
   expect(agentPushRefusal(null, null, 'wake')).toBeNull(); // first contact allowed
   expect(agentPushRefusal('mica-agent/0.6', null, 'wake')).toBeNull();
+  // L4: protocol mismatch / major bump refuse pushes; reported
+  // features win over version inference.
+  expect(assessAgentVersion('mica-agent/0.5', 2)).toBe('unsupported');
+  expect(assessAgentVersion('mica-agent/0.5', 1)).toBe('ok');
+  expect(agentPushRefusal('mica-agent/0.5', ['wake'], 'wake', 2)).toContain('not supported');
+  expect(agentPushRefusal('mica-agent/1.0', ['wake'], 'wake', 1)).toContain('not supported');
+  expect(agentPushRefusal('mica-agent/0.5', ['egress'], 'wake', 1)).toContain('does not support');
 });
 
 test('rotation: begin stores encrypted, failed confirm changes nothing', async () => {

@@ -986,10 +986,19 @@ export function resolveCardTopupsBulkByAdmin(input: {
   topupIds: string[];
   adminId: number;
   note?: string;
-}): { credited: number; failed: number; creditedVnd: number } {
-  const ids = [...new Set(input.topupIds.filter(Boolean))].slice(0, 50);
+}): {
+  credited: number; failed: number; creditedVnd: number;
+  /** Already credited (double-submit; harmless, not needs-review). */
+  alreadyCredited: number;
+  /** Submitted beyond the 50 cap and not attempted (L1). */
+  truncated: number;
+  total: number;
+} {
+  const allIds = [...new Set(input.topupIds.filter(Boolean))];
+  const ids = allIds.slice(0, 50);
   let credited = 0;
   let failed = 0;
+  let alreadyCredited = 0;
   let creditedVnd = 0;
   for (const topupId of ids) {
     try {
@@ -998,7 +1007,16 @@ export function resolveCardTopupsBulkByAdmin(input: {
       });
       credited += 1;
       creditedVnd += resolved.creditedVnd;
-    } catch { failed += 1; }
+    } catch (error) {
+      if (error instanceof Error && /đã được ghi nhận/.test(error.message)) {
+        alreadyCredited += 1;
+      } else {
+        failed += 1;
+      }
+    }
   }
-  return { credited, failed, creditedVnd };
+  return {
+    credited, failed, creditedVnd, alreadyCredited,
+    truncated: allIds.length - ids.length, total: allIds.length,
+  };
 }

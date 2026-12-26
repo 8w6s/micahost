@@ -22,7 +22,7 @@ if (!process.argv.some((arg) => arg === 'build' || arg.endsWith('astro'))) {
   }
 }
 
-const TOKEN_PATH = /^\/(?:wake\/|sessions\/guest\/|api\/wake\/|api\/sessions\/guest\/|customer\/sessions\/join\/)/;
+const TOKEN_PATH = /^\/(?:wake\/|sessions\/(?:guest|join)\/|api\/wake\/|api\/sessions\/guest\/|customer\/sessions\/join\/)/;
 function applyTokenHeaders(pathname: string, response: Response): Response {
   // L5: token-bearing URLs must not leak via Referer or sit in caches.
   if (TOKEN_PATH.test(pathname)) {
@@ -105,9 +105,12 @@ const handleRequest = defineMiddleware(async (context, next) => {
     // Demo previews keep their production 404 semantics even via a legacy
     // alias (/panel/game-servers/demo): never 308 a blocked demo path to
     // its canonical twin, that would confirm the preview exists.
-    if (isDemoPreviewPath(path)) {
+    // L5: check the canonical target too — /game-servers/demo,
+    // /customer/panel/servers/demo, /admin/panel/demo must 404 in
+    // production, not 308 (which confirms the preview exists).
+    if (isDemoPreviewPath(path) || isDemoPreviewPath(canonicalPath)) {
       const demoAccount = currentAccount(context);
-      if (demoPreviewBlocked(path, {
+      if (demoPreviewBlocked(canonicalPath, {
         role: demoAccount?.role ?? null,
         fullAdmin: demoAccount?.role === 'admin' ? isFullAdmin(demoAccount.id) : false,
       })) {
@@ -117,7 +120,11 @@ const handleRequest = defineMiddleware(async (context, next) => {
         }));
       }
     }
-    return context.redirect(`${canonicalPath}${trailingSlash ? '/' : ''}${context.url.search}`, 308);
+    // L5: legacy token URLs (/sessions/join/<code>) get the same
+    // no-store/no-referrer headers as canonical token paths.
+    return applyTokenHeaders(context.url.pathname,
+      applyTokenHeaders(canonicalPath,
+        context.redirect(`${canonicalPath}${trailingSlash ? '/' : ''}${context.url.search}`, 308)));
   }
 
   const admin = /^\/admin(?:\/|$)/.test(path);

@@ -129,3 +129,17 @@ test('L7 remembered: account-scoped keys, expiry, legacy plain rejected', () => 
   expect(unwrapRemembered('200000', now)).toBeNull();
   expect(unwrapRemembered(null, now)).toBeNull();
 });
+
+import { shouldIgnoreShortcut } from './flow-defaults';
+
+test('L6 shouldIgnoreShortcut: modal/IME/repeat/interactive focus', () => {
+  const base = { tagName: 'BODY', isContentEditable: false };
+  expect(shouldIgnoreShortcut(base)).toBe(false);
+  expect(shouldIgnoreShortcut({ ...base, modalOpen: true })).toBe(true);
+  expect(shouldIgnoreShortcut({ ...base, isComposing: true })).toBe(true);
+  expect(shouldIgnoreShortcut({ ...base, repeat: true })).toBe(true);
+  expect(shouldIgnoreShortcut({ tagName: 'BUTTON', isContentEditable: false })).toBe(true);
+  expect(shouldIgnoreShortcut({ tagName: 'A', isContentEditable: false })).toBe(true);
+  expect(shouldIgnoreShortcut({ tagName: 'INPUT', isContentEditable: false })).toBe(true);
+  expect(shortcutForKey('d', 'panel', true)).toEqual({ kind: 'nav', path: '/panel/' });
+});

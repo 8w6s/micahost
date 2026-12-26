@@ -46,6 +46,7 @@ export const uiVi = {
     wakeRow: 'Đánh thức server đang ngủ (trong panel)',
     navCustomer: 'g d Tổng quan · g s Dịch vụ · g o Đặt dịch vụ · g w Ví · g i Hóa đơn · g p Buổi chơi',
     navAdmin: 'g d Tổng quan · g a Cần xử lý · g p Xuất bản · g i Hóa đơn · g c Khách hàng · g s Dịch vụ',
+    navPanel: 'g d Panel · g s Dịch vụ · g o Đặt dịch vụ · g w Ví · g i Hóa đơn',
   },
   confirm: {
     defaultTitle: 'Xác nhận thao tác',
