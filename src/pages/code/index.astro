@@ -69,7 +69,6 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
             : <a class="button button-primary" href="#goi">{t.viewTiers} <Icon name="arrow-right" /></a>}
           <a class="plain-link" href="#quy-dinh">{t.rulesLink}</a>
         </div>
-        {!published.length && <p class="catalog-order-note" role="status">{t.notOpenNote}</p>}
       </div>
       <aside class="product-summary" aria-label={t.summaryAria}>
         <div class="summary-title"><span class="summary-icon"><Icon name="mica-shield" /></span><span class="summary-kicker">{t.summaryKicker}</span></div>

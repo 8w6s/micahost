@@ -178,7 +178,7 @@ export const vi = {
   servicesPage: {
     metaDescription: 'So sánh gói server game, hosting, code/bot và Cloud VPS đang mở bán tại Micahost.',
     title: 'Dịch vụ Micahost — Server game, hosting, VPS',
-    eyebrow: 'DANH MỤC MICAHOST',
+    eyebrow: 'Danh mục Micahost',
     heading: 'Dịch vụ và giá',
     leadOpen: 'So sánh cấu hình, giá và vị trí máy chủ. Cần đăng nhập để đặt gói.',
     leadEmpty: 'Server game, hosting và Cloud VPS. Cấu hình cùng giá sẽ xuất hiện khi gói mở bán.',

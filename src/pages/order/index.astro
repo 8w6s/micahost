@@ -182,7 +182,7 @@ if (Astro.request.method === 'POST') {
       <nav class="public-kind-tabs" aria-label={c.order.kindAria}>
         <a class:list={['public-kind-tab', { active: planType === 'hosting' }]} href={`?type=hosting&term=${cycle}`}><Icon name="docker" /> {c.order.hostingCardTitle} ({hostingPlans.length})</a>
         {vpsEnabled && <a class:list={['public-kind-tab', { active: planType === 'vps' }]} href={`?type=vps&term=${cycle}`}><Icon name="cloud" /> Cloud VPS ({vpsPlans.length})</a>}
-        <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> Game Server ({gamePlans.length})</a>
+        <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> {c.order.gameCardTitle} ({gamePlans.length})</a>
         <a class:list={['public-kind-tab', { active: planType === 'code' }]} href={`?type=code&term=${cycle}`}><Icon name="mica-code" /> Code / Bot ({codePlans.length})</a>
       </nav>
 
@@ -285,7 +285,7 @@ if (Astro.request.method === 'POST') {
 
           <aside class="public-order-summary">
             <div class="public-summary-card">
-              <span class="summary-kicker">{planType === 'vps' ? 'Cloud VPS' : planType === 'game' ? 'Game Server' : planType === 'code' ? 'Code / Bot Hosting' : c.order.hostingCardTitle}</span>
+              <span class="summary-kicker">{planType === 'vps' ? 'Cloud VPS' : planType === 'game' ? c.order.gameCardTitle : planType === 'code' ? 'Code / Bot Hosting' : c.order.hostingCardTitle}</span>
               <h2 data-pub-summary-name>{currentPlan.name}</h2>
 
               <div class="public-form-fields">

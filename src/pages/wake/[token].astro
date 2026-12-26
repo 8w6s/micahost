@@ -42,7 +42,8 @@ if (wakePageLimited) Astro.response.status = 429;
 else if (!productName) Astro.response.status = 404;
 const awake = state === 'awake' || state === 'idle_warning';
 const lang = resolveLang(Astro.cookies, Astro.url);
-const t = getMessages(lang).surfaces.wake;
+const messages = getMessages(lang);
+const t = messages.surfaces.wake;
 ---
 
 <!doctype html>
@@ -88,11 +89,13 @@ const t = getMessages(lang).surfaces.wake;
           <>
             <h1>{t.rateLimitedHeading}</h1>
             <p class="wake-state">{t.rateLimitedBody}</p>
+            <a class="wake-button" href="/">{messages.common.home}</a>
           </>
         ) : (
           <>
             <h1>{t.invalidHeading}</h1>
             <p class="wake-state">{t.invalidBody}</p>
+            <a class="wake-button" href="/">{messages.common.home}</a>
           </>
         )}
       </section>

@@ -78,7 +78,7 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
                   <strong>{plan.name}</strong>
                   <small>{localizeCatalogUseCase(plan.use_case, lang)}</small>
                 </td>
-                <td><span class="catalog-kind-pill">{plan.panel_type === 'game' ? 'Game Server' : plan.kind === 'vps' ? 'Cloud VPS' : 'Hosting'}</span></td>
+                <td><span class="catalog-kind-pill">{plan.panel_type === 'game' ? (lang === 'en' ? 'Game server' : 'Server game') : plan.kind === 'vps' ? 'Cloud VPS' : 'Hosting'}</span></td>
                 <td><span class="catalog-compare-mobile-label">{t.colCpu}</span>{plan.cpu}</td>
                 <td><span class="catalog-compare-mobile-label">{t.colRam}</span>{plan.ram}</td>
                 <td><span class="catalog-compare-mobile-label">{t.colDisk}</span>{plan.disk}</td>

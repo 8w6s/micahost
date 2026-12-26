@@ -571,6 +571,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   .sr-sec-create { order: 1; }
   .sr-sec-mine { order: 2; }
   .sr-sec-bundle { order: 3; }
+  /* Existing sessions first on desktop too (was mobile-only). */
+  .sr-stack.has-sessions .sr-sec-mine { order: 1; }
+  .sr-stack.has-sessions .sr-sec-create { order: 2; }
   .sr-spec-line { color: var(--dim); font-size: 12px; font-weight: 600; }
   .sr-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
   .sr-form label, .sr-extend label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
@@ -676,10 +679,6 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   .sr-bundle-details[open] > summary::after { content: '−'; }
   .sr-bundle-details > .sr-form { margin: 0; padding: 0 16px 16px; }
   @media (max-width: 800px) {
-    /* Existing sessions are the returning user's first job; create follows,
-       bundle purchase stays last and collapsed. */
-    .sr-stack.has-sessions .sr-sec-mine { order: 1; }
-    .sr-stack.has-sessions .sr-sec-create { order: 2; }
     .sr-form { gap: 10px; margin-top: 12px; }
     .sr-form select, .sr-form input, .sr-join-row input, .sr-invite input, .sr-extend select {
       min-height: 48px; font-size: 16px;

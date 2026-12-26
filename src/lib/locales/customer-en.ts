@@ -77,7 +77,7 @@ export const customerEn = {
     greetAfternoon: 'Good afternoon',
     greetEvening: 'Good evening',
     accountLabel: 'Micahost account',
-    feedTitle: 'System Updates',
+    feedTitle: 'Notices and status',
     feedSub: 'Announcements, service readiness and account activity.',
     feedTabNotices: 'Announcements',
     feedTabStatus: 'Status',

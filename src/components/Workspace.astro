@@ -346,7 +346,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
               title={uiMode === 'beta' ? (wsLang === 'en' ? 'Switch to Classic UI (Fallback)' : 'Quay về giao diện Cũ (Fallback)') : (wsLang === 'en' ? 'Switch to New Animate-UI' : 'Dùng giao diện Mới (Animate-UI)')}
             >
               <span class="ws-ui-dot" aria-hidden="true"></span>
-              <span>{uiMode === 'beta' ? (wsLang === 'en' ? 'UI: New' : 'UI: Mới') : (wsLang === 'en' ? 'UI: Classic' : 'UI: Cũ')}</span>
+              <span>{uiMode === 'beta' ? (wsLang === 'en' ? 'Interface: New' : 'Giao diện: Mới') : (wsLang === 'en' ? 'Interface: Classic' : 'Giao diện: Cũ')}</span>
             </button>
           )}
           <LangToggle lang={wsLang} />
@@ -729,7 +729,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           <AnalyticsChart
             days={analyticsSeries.days}
             title={aw.chartTitle}
-            subtitle={`${aw.chartSubTotal} ${adminFormatVnd(analyticsSeries.totalRevenue)} ${aw.chartSubThrough} ${analyticsSeries.totalPaidInvoices} ${aw.chartSubInv} ${adminFormatVnd(analyticsSeries.averageOrderValue)}${aw.chartSubPerOrder}`}
+            subtitle={`${analyticsSeries.totalPaidInvoices} ${aw.chartSubInv} ${adminFormatVnd(analyticsSeries.averageOrderValue)}${aw.chartSubPerOrder}`}
             byPaymentMethod={analyticsSeries.byPaymentMethod}
             byProductKind={analyticsSeries.byProductKind}
             chartId="admin-revenue"

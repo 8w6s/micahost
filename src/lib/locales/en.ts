@@ -178,7 +178,7 @@ export const en = {
   servicesPage: {
     metaDescription: 'Compare Hosting, Cloud VPS and Game Server plans available at Micahost.',
     title: 'Micahost Services — Hosting, VPS & Game Server',
-    eyebrow: 'MICAHOST CATALOG',
+    eyebrow: 'Micahost catalog',
     heading: 'Services and pricing',
     leadOpen: 'Compare specs, pricing and server locations. Sign-in is required to order.',
     leadEmpty: 'Game servers, hosting and Cloud VPS. Specs and pricing will appear once plans open.',

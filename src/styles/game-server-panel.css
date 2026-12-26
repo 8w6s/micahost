@@ -2103,8 +2103,6 @@
 .gp-addon-hit {
   display: flex; flex-direction: column; gap: 9px; padding: 14px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
-  /* Modrinth project colour accent (set inline when known). */
-  box-shadow: inset 3px 0 0 var(--addon-accent, transparent);
 }
 .gp-addon-gallery {
   width: 100%; aspect-ratio: 16 / 9; max-height: 220px; object-fit: cover;

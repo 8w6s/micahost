@@ -628,7 +628,7 @@ export const panelVi = {
   },
   game: {
     locale: 'vi-VN',
-    breadcrumbLabel: 'Game Server',
+    breadcrumbLabel: 'Server game',
     navAria: 'Điều hướng máy chủ',
     switchAria: 'Chọn máy chủ game',
     bcServices: 'DỊCH VỤ',
