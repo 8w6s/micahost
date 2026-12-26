@@ -1,17 +1,17 @@
 /* Catalog game hot VN (/games/) — dùng biến màu của global.css. */
 .games-hero { padding-block: 56px 28px; border-bottom: 1px solid var(--border); }
 .games-hero h1 { font-size: clamp(32px, 4vw, 48px); line-height: 1.15; letter-spacing: -.02em; margin: 10px 0 14px; max-width: 720px; }
-.games-hero h1 span { color: #7db4f5; }
+.games-hero h1 span { color: var(--accent); }
 .games-hero p.lead { color: var(--muted); max-width: 640px; margin: 0; font-size: 16px; }
 .games-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
-.games-stats span { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 7px 14px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.games-stats span { border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius-pill); padding: 7px 14px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .games-stats strong { color: var(--ink); }
 
 .games-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-block: 28px 20px; }
-.games-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-.games-filters button { min-height: 40px; padding: 8px 16px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 700; font-size: 14px; }
+.games-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.games-filters button { min-height: 40px; padding: 8px 16px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-weight: 700; font-size: 14px; }
 .games-filters button:hover { color: var(--ink); }
-.games-filters button[aria-pressed='true'] { background: var(--brand); color: #09090b; }
+.games-filters button[aria-pressed='true'] { background: var(--brand); color: var(--on-brand); }
 .games-toolbar label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; font-weight: 600; }
 .games-toolbar select, .games-toolbar input[type='search'] {
   min-height: 44px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
@@ -30,16 +30,16 @@
 .game-card:hover { border-color: color-mix(in srgb, var(--game-color) 55%, transparent); transform: translateY(-2px); }
 .game-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .game-icon {
-  width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; flex: none;
+  width: 52px; height: 52px; border-radius: var(--radius-lg); display: grid; place-items: center; flex: none;
   color: var(--game-color); background: color-mix(in srgb, var(--game-color) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--game-color) 35%, transparent);
 }
-.game-tier { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); border: 1px solid var(--border); padding: 4px 9px; border-radius: 999px; white-space: nowrap; }
-.game-tier.top { color: #09090b; background: var(--game-color); border-color: transparent; }
+.game-tier { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); border: 1px solid var(--border); padding: 4px 9px; border-radius: var(--radius-pill); white-space: nowrap; }
+.game-tier.top { color: var(--on-brand); background: var(--game-color); border-color: transparent; }
 .game-card h2 { margin: 0; font-size: 20px; line-height: 1.3; }
 .game-card p { margin: 0; color: var(--muted); font-size: 14px; }
 .game-meta { display: flex; flex-wrap: wrap; gap: 6px; }
-.game-meta span { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; }
+.game-meta span { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 4px 10px; }
 .game-specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0; padding-top: 14px; border-top: 1px solid var(--border); }
 .game-specs dt { color: var(--dim); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .game-specs dd { margin: 2px 0 0; font-size: 14px; font-weight: 700; }
@@ -47,16 +47,16 @@
 .game-price { font-size: 14px; color: var(--muted); }
 .game-price strong { color: var(--ink); font-size: 17px; }
 .game-price .soon { color: var(--dim); font-weight: 600; }
-.game-cta { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 8px; background: #161b24; font-size: 13px; font-weight: 700; white-space: nowrap; }
-.game-cta:hover { border-color: var(--game-color); background: color-mix(in srgb, var(--game-color) 14%, #161b24); }
+.game-cta { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.game-cta:hover { border-color: var(--game-color); background: color-mix(in srgb, var(--game-color) 14%, var(--surface-raised)); }
 .games-empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 48px 20px; border: 1px dashed var(--border); border-radius: var(--radius); }
 
 /* Chi tiết game */
-.game-detail-hero { --game-color: #38bdf8; padding-block: 48px 32px; border-bottom: 1px solid var(--border); }
+.game-detail-hero { --game-color: var(--accent); padding-block: 48px 32px; border-bottom: 1px solid var(--border); }
 .game-detail-hero .crumbs { color: var(--dim); font-size: 13px; font-weight: 600; }
 .game-detail-hero .crumbs a:hover { color: var(--ink); }
 .game-detail-head { display: flex; gap: 20px; align-items: flex-start; margin-top: 18px; }
-.game-detail-head .game-icon { width: 72px; height: 72px; border-radius: 18px; }
+.game-detail-head .game-icon { width: 72px; height: 72px; border-radius: var(--radius-lg); }
 .game-detail-head h1 { margin: 0 0 8px; font-size: clamp(30px, 3.6vw, 44px); line-height: 1.15; letter-spacing: -.02em; }
 .game-detail-head p { margin: 0; color: var(--muted); max-width: 680px; }
 .game-detail-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 22px; padding-block: 36px 72px; align-items: start; }
@@ -69,15 +69,15 @@
 .game-table td { padding: 12px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .game-table tr:last-child td { border-bottom: 0; }
 .game-table .num { font-weight: 700; white-space: nowrap; }
-.game-badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
-.game-badge.open { color: #09090b; background: #4ade80; border-color: transparent; }
+.game-badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: var(--radius-pill); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.game-badge.open { color: var(--on-brand); background: var(--success); border-color: transparent; }
 .game-price-note { color: var(--dim); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .game-panel { overflow-x: auto; }
 .game-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .game-facts li { display: flex; gap: 10px; align-items: flex-start; }
-.game-facts .icon { flex: none; margin-top: 2px; color: var(--game-color, #38bdf8); }
+.game-facts .icon { flex: none; margin-top: 2px; color: var(--game-color, var(--accent)); }
 .game-facts strong { color: var(--ink); }
-code.game-code { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 6px; padding: 1px 7px; font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
+code.game-code { background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 7px; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
 
 @media (max-width: 1020px) {
   .games-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -94,8 +94,8 @@ code.game-code { background: var(--surface-raised); border: 1px solid var(--bord
   }
   .product-header nav::-webkit-scrollbar { display: none; }
   .product-header .header-auth { display: inline-flex; margin-left: auto; order: 2; gap: 6px; }
-  .product-header .header-login, .product-header .header-link { height: 44px; padding: 0 12px; font-size: 12.5px; }
-  .product-header .lang-toggle { height: 44px; padding: 0 10px; font-size: 11.5px; }
+  .product-header .header-login, .product-header .header-link { height: 44px; padding: 0 12px; font-size: 13px; }
+  .product-header .lang-toggle { height: 44px; padding: 0 10px; font-size: 12px; }
   .games-grid { grid-template-columns: 1fr; }
   .games-filters button { min-height: 44px; }
   .games-toolbar input[type='search'] { min-width: 0; flex: 1; }
@@ -105,7 +105,7 @@ code.game-code { background: var(--surface-raised); border: 1px solid var(--bord
   /* B1: bảng cấu hình/giá thành thẻ dọc trên mobile — trước đây panel
      492px trong viewport 390px, CTA "Đặt ngay" nằm ngoài màn hình. */
   .game-panel { overflow-x: visible; padding: 18px; }
-  .game-table { display: block; font-size: 13.5px; }
+  .game-table { display: block; font-size: 14px; }
   .game-table thead {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
@@ -113,13 +113,13 @@ code.game-code { background: var(--surface-raised); border: 1px solid var(--bord
   .game-table tbody { display: grid; gap: 10px; }
   .game-table tbody tr {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px;
-    padding: 14px; border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-sm);
     background: var(--surface-raised);
   }
   .game-table tbody td { display: block; min-width: 0; padding: 0; border: 0; }
   .game-table tbody td[data-label]::before {
     content: attr(data-label); display: block; margin-bottom: 3px;
-    color: var(--dim); font-size: 10.5px; font-weight: 700;
+    color: var(--dim); font-size: 11px; font-weight: 700;
     letter-spacing: .04em; text-transform: uppercase;
   }
   .game-table .game-preset-name { grid-column: 1 / -1; font-size: 15px; }

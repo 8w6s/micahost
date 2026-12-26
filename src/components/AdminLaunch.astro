@@ -97,24 +97,24 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
   .lnc-summary-main { display: flex; gap: .9rem; align-items: flex-start; }
   .lnc-summary-main h2 { margin: 0 0 .3rem; font-size: 1.2rem; }
   .lnc-summary-main p { margin: 0; opacity: .85; max-width: 72ch; }
-  .lnc-summary-icon { display: inline-flex; padding: .6rem; border-radius: 14px; background: color-mix(in srgb, #7c3aed 14%, transparent); }
+  .lnc-summary-icon { display: inline-flex; padding: .6rem; border-radius: var(--radius-lg); background: color-mix(in srgb, #7c3aed 14%, transparent); }
   .lnc-dev-note { margin-top: .45rem !important; font-weight: 700; }
   .lnc-counts { display: flex; flex-wrap: wrap; gap: .45rem; }
-  .lnc-badge { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
+  .lnc-badge { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .6rem; border-radius: var(--radius-pill); font-size: .78rem; font-weight: 700; white-space: nowrap; }
   .lnc-badge.ok { background: color-mix(in srgb, #16a34a 16%, transparent); color: #15803d; }
   .lnc-badge.warn { background: color-mix(in srgb, #d97706 18%, transparent); color: #b45309; }
   .lnc-badge.block { background: color-mix(in srgb, #dc2626 14%, transparent); color: #b91c1c; }
   .lnc-badge.off { background: color-mix(in srgb, currentColor 10%, transparent); }
   .lnc-badge.manual { background: color-mix(in srgb, #2563eb 14%, transparent); color: #1d4ed8; }
-  .lnc-meter { height: 10px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); }
+  .lnc-meter { height: 10px; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); }
   .lnc-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #7c3aed, #16a34a); transition: width .4s ease; }
   .lnc-group-count { font-weight: 800; opacity: .75; }
   .lnc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
-  .lnc-item { display: flex; gap: .75rem; padding: .75rem .85rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: 14px; align-items: flex-start; }
+  .lnc-item { display: flex; gap: .75rem; padding: .75rem .85rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: var(--radius-lg); align-items: flex-start; }
   .lnc-item.block { border-color: color-mix(in srgb, #dc2626 45%, transparent); }
   .lnc-item.warn { border-color: color-mix(in srgb, #d97706 40%, transparent); }
   .lnc-item.ok { border-color: color-mix(in srgb, #16a34a 30%, transparent); }
-  .lnc-item-icon { display: inline-flex; padding: .45rem; border-radius: 11px; background: color-mix(in srgb, currentColor 8%, transparent); flex: none; }
+  .lnc-item-icon { display: inline-flex; padding: .45rem; border-radius: var(--radius-sm); background: color-mix(in srgb, currentColor 8%, transparent); flex: none; }
   .lnc-item.block .lnc-item-icon { color: #b91c1c; background: color-mix(in srgb, #dc2626 12%, transparent); }
   .lnc-item.warn .lnc-item-icon { color: #b45309; background: color-mix(in srgb, #d97706 14%, transparent); }
   .lnc-item.ok .lnc-item-icon { color: #15803d; background: color-mix(in srgb, #16a34a 13%, transparent); }

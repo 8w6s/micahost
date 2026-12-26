@@ -174,9 +174,9 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
     .code-egg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
     .code-egg-card, .code-tier-card, .code-rule-card, .code-env-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 20px; }
     .code-egg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .code-egg-icon { display: inline-flex; padding: 10px; border-radius: 10px; color: var(--egg-color); background: var(--surface-raised); }
-    .code-badge { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
-    .code-badge.is-inbound { color: #4ade80; }
+    .code-egg-icon { display: inline-flex; padding: 10px; border-radius: var(--radius-sm); color: var(--egg-color); background: var(--surface-raised); }
+    .code-badge { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: var(--radius-pill); border: 1px solid var(--border); color: var(--muted); }
+    .code-badge.is-inbound { color: var(--success); }
     .code-egg-card h3, .code-tier-card h3, .code-rule-card h3 { margin: 14px 0 6px; font-size: 17px; }
     .code-egg-card p, .code-tier-card p, .code-rule-card p { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
     .code-egg-meta { font-size: 12px; color: var(--dim); }

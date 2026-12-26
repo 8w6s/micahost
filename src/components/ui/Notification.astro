@@ -78,7 +78,7 @@ const {
     align-items: flex-start;
     gap: 10px;
     padding: 12px 12px 12px 14px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     border: 1px solid rgba(148, 163, 184, 0.16);
     background: #13161d;
     color: #eef0f5;
@@ -96,25 +96,25 @@ const {
     top: 0;
     bottom: 0;
     width: 3px;
-    background: #38bdf8;
+    background: var(--accent);
   }
   .mica-notify-item.is-success .mica-notify-accent { background: #4cc38a; }
-  .mica-notify-item.is-warning .mica-notify-accent { background: #f59e0b; }
+  .mica-notify-item.is-warning .mica-notify-accent { background: var(--warning); }
   .mica-notify-item.is-danger .mica-notify-accent { background: #e5484d; }
 
   .mica-notify-icon {
     width: 28px;
     height: 28px;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     display: grid;
     place-items: center;
     flex-shrink: 0;
     background: rgba(56, 189, 248, 0.12);
-    color: #38bdf8;
+    color: var(--accent);
   }
   .mica-notify-item.is-success .mica-notify-icon { background: rgba(76, 195, 138, 0.12); color: #4cc38a; }
-  .mica-notify-item.is-warning .mica-notify-icon { background: rgba(245, 158, 11, 0.12); color: #fbbf24; }
-  .mica-notify-item.is-danger .mica-notify-icon { background: rgba(229, 72, 77, 0.14); color: #f87171; }
+  .mica-notify-item.is-warning .mica-notify-icon { background: rgba(245, 158, 11, 0.12); color: var(--warning); }
+  .mica-notify-item.is-danger .mica-notify-icon { background: rgba(229, 72, 77, 0.14); color: var(--danger); }
 
   .mica-notify-body {
     flex: 1;
@@ -141,7 +141,7 @@ const {
   }
   .mica-notify-body p {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 1.45;
     color: #a3a9b8;
     overflow-wrap: anywhere;
@@ -153,7 +153,7 @@ const {
     margin-top: 4px;
     font-size: 12px;
     font-weight: 600;
-    color: #38bdf8;
+    color: var(--accent);
     text-decoration: none;
   }
   .mica-notify-action:hover { text-decoration: underline; }
@@ -161,7 +161,7 @@ const {
   .mica-notify-close {
     width: 26px;
     height: 26px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     border: 0;
     background: transparent;
     color: #7a8296;
@@ -176,7 +176,7 @@ const {
     color: #eef0f5;
   }
   .mica-notify-close:focus-visible {
-    outline: 2px solid #38bdf8;
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
   .mica-notify-progress {

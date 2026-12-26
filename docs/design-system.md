@@ -1,0 +1,132 @@
+# Micahost design system — one standard (2026-12-26)
+
+Grounded in the dominant existing style, not a new identity. Audit of
+`src/styles/**` + component `<style>` blocks at `db5c349` found **759 unique
+hex colors (2,138 uses)**, two color families (neutral zinc in
+`global.css`, blue-slate in panel/workspace/`ui-components.css`), radius
+values 5–18px + three pill spellings, and half-pixel type sizes
+(10.5/11.5/12.5/13.5px ≈ 172 uses). This doc is the canonical standard;
+new UI must use these tokens/patterns instead of inventing values.
+
+## Tokens (defined once in `src/styles/global.css` `:root`)
+
+| Token | Value | Use |
+|---|---|---|
+| `--bg` | `#050507` | page background |
+| `--surface` | `#0c0c10` | cards, header, sidebar |
+| `--surface-raised` | `#141419` | inputs, raised/hover surfaces |
+| `--surface-hover` | `#1f1f27` | hover on raised |
+| `--border` | `rgba(255,255,255,.09)` | default 1px border/divider |
+| `--border-strong` | `#3a414d` | input/control borders (dominant solid) |
+| `--ink` | `#f5f5f7` | primary text |
+| `--muted` | `#a1a1aa` | secondary text |
+| `--dim` | `#83838d` | tertiary text (WCAG AA on bg/surface) |
+| `--brand` / `--brand-hover` | `#ffffff` / `#e4e4e7` | primary button bg |
+| `--on-brand` | `#09090b` | text on primary |
+| `--accent` | `#38bdf8` | links, highlights, focus (most-used accent) |
+| `--accent-soft` | `rgba(56,189,248,.12)` | accent tint backgrounds |
+| `--success` | `#34d399` | online/paid/ok |
+| `--warning` | `#fbbf24` | pending/warning |
+| `--danger` / `--danger-solid` | `#f87171` / `#b53b43` | error text / danger button |
+| `--violet` | `#a78bfa` | pay-by-play / RAM accents only |
+| `--radius-sm` / `--radius` / `--radius-lg` / `--radius-pill` | `8px` / `12px` / `16px` / `999px` | controls / cards / hero+dialogs / badges+chips only |
+| `--shadow-card` | `0 12px 32px rgb(0 0 0 / 45%)` | floating cards/menus |
+| `--shadow-pop` | `0 18px 44px rgb(0 0 0 / 55%)` | dropdowns/dialogs |
+| `--focus-ring` | `0 0 0 3px rgb(56 189 248 / 22%)` | focus-visible on controls |
+| `--content` | `1200px` | shop content width |
+| `--font-mono` | `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` | console, addresses, codes |
+
+Rules: no raw hex in new CSS except game/egg identity colors and chart
+series (data colors, not chrome). No new CSS custom properties outside
+`:root` except component-local layout vars (e.g. `--range-pct`).
+
+## Typography & spacing
+
+- UI font: `'Google Sans Flex Variable', 'Varela Round', system-ui`
+  (body copy currently renders Varela Round — keep, don't add fonts).
+- Scale (px, no half sizes): 10 eyebrow · 11 caption/badge · 12 meta ·
+  13 control/body-small (dominant) · 14 body · 15 workspace body ·
+  16 lead · 18/20/22 headings · `clamp()` for hero/section titles.
+- Weights: 500 nav, 600 headings/emphasis, 700 buttons/labels, 800 eyebrows.
+- Spacing: 4px grid; gaps 6/8/10/12/16/24; card padding 18 (compact 13),
+  section padding-block 72 desktop. Numbers: `tabular-nums`.
+
+## Component patterns (use `src/components/ui/*` + these classes)
+
+- **Buttons**: `.ui-button` (+ `Button.astro`): min-height 40, padding
+  9×16, radius `--radius-sm` (pill is badges/chips only — the old pill
+  `.ui-button`/`.header-link` vs 8px `.button`/`.header-login` split is
+  retired). Primary = white bg/`--on-brand`; secondary = raised +
+  `--border`; danger = `--danger-solid`; ghost/icon = transparent,
+  hover `--surface-hover`. Disabled: opacity .48 + not-allowed.
+  Shop hero CTAs (`.button`, `.plain-link`) match the same geometry at 44px.
+- **Cards**: `--surface`, 1px `--border`, radius `--radius`, padding 18
+  (`.mica-ui-card`); hover = border-strong only, no lift except plan cards.
+- **Badges/status**: `.mica-ui-badge` pill, 11px/700, dot optional;
+  tones neutral/info(accent)/success/warning/danger with tinted bg +
+  colored border + light text. Status words come from locales, never raw
+  status codes.
+- **Tables**: 12–13px, header 11px/700 `--dim`, row divider `--border`,
+  hover `rgba(255,255,255,.03)`, numeric right/tabular, skeleton rows
+  while loading (`.ui-table-skeleton-*`).
+- **Forms/inputs**: min-height 40, radius `--radius-sm`, bg
+  `--surface-raised`, border `--border-strong`, focus = accent border +
+  `--focus-ring`; label 12px/700, hint/error 12px (`--dim`/`--danger`).
+  Custom select = `.mica-dd-*`; checkbox/radio/range styles in global.css.
+- **Tabs/filters**: container `--surface` + `--border`, radius 9→sm,
+  active = white bg/`--on-brand` (shop) or raised + ink (panel); keep
+  `aria-pressed`/`aria-selected` in sync.
+- **Empty/loading/error**: `EmptyState` (dashed `--border-strong`,
+  radius `--radius`, icon + title + one-line hint + optional action);
+  loading = skeleton shimmer (disabled under reduced-motion);
+  error = `Notice` danger tone with a human sentence + retry action.
+- **Toasts/alerts**: `Toast`/`Notice`/`Notification` — tinted tone bg,
+  1px tone border, radius `--radius-sm`, 13px; never raw error codes.
+- **Dialogs/menus**: radius `--radius-lg`/`--radius`, `--shadow-pop`,
+  border `--border-strong`.
+
+## Icons
+
+Original hand-drawn `mica-*` SVG only (`src/components/Icon.astro`,
+24×24, stroke 2, round caps, `currentColor`). No premium/leaked icon or
+CSS sets, no emoji as icons. Sizes: 14 inline-meta, 15–16 controls/nav,
+18–20 feature, 48 service badges. Hover micro-interactions already in
+global.css; all disabled under `prefers-reduced-motion`.
+
+## Copy tone (VI/EN)
+
+- All copy in `src/lib/locales/*` (i18n-scan test enforces); VI and EN
+  keys always added together. Concise, sentence case, no raw codes
+  (`quota_exceeded` → a human sentence), no fake claims — illustrative
+  data is labelled demo/preview.
+- Canonical terms: **buổi** = session (3h/5h), **ví** = wallet,
+  **chia tiền** = split-bill, **tự ngủ** = auto-sleep,
+  **theo giờ chơi** = pay-by-play, **gói** = plan, **máy chủ** = server.
+  Keep `quota` only in admin/internal contexts.
+- Money: `20.000 ₫` format; prices shown must match real catalog/pricing
+  defaults (session from 20.000 ₫/3h ≤4GB — `docs/pricing.md`).
+
+## Drift found (examples, fixed in loop/design)
+
+- Pill vs 8px buttons: `global.css` `.ui-button`/`.header-link` (9999px)
+  vs `.button`/`.header-login`/`.plain-link` (8px) on the same homepage.
+- Two grays for everything: `--muted #a1a1aa` vs `#94a3b8/#9aa3b2/#7e8798`
+  (workspace/panel), `--ink` vs `#f4f5f7/#eef2f8/#f8fafc`.
+- Accent split: `#38bdf8` (56×) vs `#54b2fc` (42×) vs `#7db4f5` (hero)
+  vs focus blue `#5b7eff`.
+- Card surfaces: `#12151b` (ui-components) vs `--surface #0c0c10` vs
+  `#0a0a0a/#000` (game panel) vs `#090c12` (ui-kit).
+- Radius soup: 6/7/9/10/11px controls & cards; pills as 99/100/999/9999px.
+- Half-pixel type: 12.5px (78×), 11.5px (62×), 13.5px (22×).
+- Mono stacks: 6 variants of ui-monospace stacks.
+- Hero: SSR status card was replaced by the WebGL globe once it painted,
+  leaving a near-empty dark globe ("floating shard"); the product preview
+  is now the permanent hero visual, globe is a dim backdrop only.
+
+## Residual drift (intentional / follow-up)
+
+- Game/egg identity colors and chart series stay as data colors.
+- Monaco/console theme colors inside the editor stay editor-local.
+- Some component-local one-offs in admin surfaces remain where a token
+  swap would change meaning (status tint pairs); migrate opportunistically
+  when touching those files, using this doc.

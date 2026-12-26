@@ -102,25 +102,25 @@ const statusLabel: Record<string, string> = {
         .join-lang { margin-left: auto; }
         .join-brand small { display: block; color: var(--dim); }
         .join-logo {
-          width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px;
-          background: var(--brand); color: #09090b;
+          width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--radius);
+          background: var(--brand); color: var(--on-brand);
         }
         .join-card {
           display: grid; gap: 14px; padding: 24px; border: 1px solid var(--border);
-          border-radius: 16px; background: var(--surface);
+          border-radius: var(--radius-lg); background: var(--surface);
         }
         .join-card h1 { margin: 0; font-size: 26px; line-height: 1.2; }
         .join-kicker { color: var(--dim); font-size: 12px; font-weight: 800; letter-spacing: .08em; }
         .join-sub { margin: 0; color: var(--muted); line-height: 1.55; }
         .join-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
-        .join-dl div { padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+        .join-dl div { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
         .join-dl dt { color: var(--dim); font-size: 12px; }
         .join-dl dd { margin: 2px 0 0; font-weight: 800; }
         .join-actions { display: flex; flex-wrap: wrap; gap: 10px; }
         .join-btn {
           display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-          min-height: 48px; padding: 11px 18px; border: 1px solid transparent; border-radius: 10px;
-          background: var(--brand); color: #09090b; font-weight: 900; text-decoration: none; text-align: center;
+          min-height: 48px; padding: 11px 18px; border: 1px solid transparent; border-radius: var(--radius-sm);
+          background: var(--brand); color: var(--on-brand); font-weight: 900; text-decoration: none; text-align: center;
         }
         .join-btn:hover { background: var(--brand-hover); }
         .join-btn.is-ghost { background: transparent; border-color: var(--border); color: var(--ink); }

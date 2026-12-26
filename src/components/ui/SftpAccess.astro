@@ -112,7 +112,7 @@ const s = getMessages(lang).ui.sftp;
     gap: 10px;
     padding: 16px;
     border: 1px solid var(--panel-border, #2b2e37);
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: var(--panel-surface-muted, #181a1f);
   }
   .sftp-command-guide h4,
@@ -128,7 +128,7 @@ const s = getMessages(lang).ui.sftp;
     padding: 10px;
     border: 1px solid var(--panel-border, #2b2e37);
     border-radius: 8px;
-    color: var(--panel-text, #f2f3f5);
+    color: var(--panel-text, var(--ink));
   }
-  .sftp-command-list small { color: var(--panel-muted, #949ba4); }
+  .sftp-command-list small { color: var(--panel-muted, var(--dim)); }
 </style>

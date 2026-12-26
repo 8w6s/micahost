@@ -807,10 +807,10 @@ const deleteConfirmMsg = en
     width: fit-content;
     font-size: 13px;
     font-weight: 600;
-    color: #9aa3b2;
+    color: var(--muted);
     text-decoration: none;
   }
-  .hp-back:hover { color: #f4f5f7; }
+  .hp-back:hover { color: var(--ink); }
   .hp-back :global(.icon) { width: 14px; height: 14px; transform: rotate(180deg); }
 
   .hp-head {
@@ -820,8 +820,8 @@ const deleteConfirmMsg = en
     justify-content: space-between;
     gap: 16px;
     padding: 18px 20px;
-    border: 1px solid #20242d;
-    border-radius: 12px;
+    border: 1px solid var(--surface-raised);
+    border-radius: var(--radius);
     background: #111318;
   }
   .hp-head-id { display: flex; align-items: center; gap: 14px; min-width: 0; }
@@ -831,17 +831,17 @@ const deleteConfirmMsg = en
     justify-content: center;
     width: 42px;
     height: 42px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: #181c24;
     border: 1px solid #2a303c;
-    color: #f4f5f7;
+    color: var(--ink);
     flex: none;
   }
   .hp-app-icon :global(.icon) { width: 20px; height: 20px; }
   .hp-head-copy { min-width: 0; display: grid; gap: 4px; }
   .hp-head-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .hp-head-title-row h1 { margin: 0; font-size: clamp(19px, 2.2vw, 23px); font-weight: 700; color: #f4f5f7; letter-spacing: -0.02em; }
-  .hp-head-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: #8c95a6; }
+  .hp-head-title-row h1 { margin: 0; font-size: clamp(19px, 2.2vw, 23px); font-weight: 700; color: var(--ink); letter-spacing: -0.02em; }
+  .hp-head-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: #8c95a6; }
   .hp-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
   .hp-btn {
@@ -863,13 +863,13 @@ const deleteConfirmMsg = en
   }
   .hp-btn :global(.icon) { width: 15px; height: 15px; }
   .hp-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .hp-btn-primary { background: #f4f5f7; border-color: #f4f5f7; color: #09090b; }
+  .hp-btn-primary { background: var(--ink); border-color: var(--ink); color: var(--on-brand); }
   .hp-btn-primary:hover:not(:disabled) { background: #ffffff; border-color: #ffffff; }
-  .hp-btn-secondary { background: #161a22; border-color: #2b313e; color: #e4e7ec; }
+  .hp-btn-secondary { background: #161a22; border-color: #2b313e; color: var(--ink); }
   .hp-btn-secondary:hover:not(:disabled) { background: #1e232e; border-color: #3d4555; color: #ffffff; }
-  .hp-btn-danger { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
+  .hp-btn-danger { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: var(--danger); }
   .hp-btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.22); border-color: rgba(239, 68, 68, 0.6); color: #fee2e2; }
-  .hp-btn-danger-ghost { background: transparent; border-color: transparent; color: #f87171; min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+  .hp-btn-danger-ghost { background: transparent; border-color: transparent; color: var(--danger); min-height: 30px; padding: 0 10px; font-size: 13px; }
   .hp-btn-danger-ghost:hover { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.3); }
 
   .hp-pill {
@@ -877,7 +877,7 @@ const deleteConfirmMsg = en
     align-items: center;
     gap: 6px;
     padding: 3px 10px;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     font-size: 12px;
     font-weight: 600;
     border: 1px solid #2b313e;
@@ -886,26 +886,26 @@ const deleteConfirmMsg = en
     white-space: nowrap;
   }
   .hp-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-  .hp-pill.is-ok { color: #86efac; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.1); }
+  .hp-pill.is-ok { color: var(--success); border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.1); }
   .hp-pill.is-warn { color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
-  .hp-pill.is-err { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
-  .hp-pill.is-muted { color: #9aa3b2; border-color: #2c3240; background: #171b22; }
+  .hp-pill.is-err { color: var(--danger); border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
+  .hp-pill.is-muted { color: var(--muted); border-color: #2c3240; background: #171b22; }
 
   .hp-tabs {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     padding: 5px;
-    border: 1px solid #20242d;
-    border-radius: 10px;
-    background: #0d0f14;
+    border: 1px solid var(--surface-raised);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
   }
   .hp-tab {
     display: inline-flex;
     align-items: center;
     gap: 7px;
     padding: 7px 12px;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     font-size: 13px;
     font-weight: 600;
     color: #939cad;
@@ -914,18 +914,18 @@ const deleteConfirmMsg = en
     transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
   }
   .hp-tab :global(.icon) { width: 15px; height: 15px; }
-  .hp-tab:hover { color: #f4f5f7; background: rgba(255, 255, 255, 0.05); }
+  .hp-tab:hover { color: var(--ink); background: rgba(255, 255, 255, 0.05); }
   .hp-tab.active { background: #191d26; border-color: #353c4b; color: #ffffff; }
   .hp-tab-count {
     font-size: 11px;
     font-weight: 700;
     padding: 1px 6px;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: #232834;
     color: #c5ccd9;
     font-variant-numeric: tabular-nums;
   }
-  .hp-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+  .hp-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
 
   .hp-banner {
     display: flex;
@@ -934,9 +934,9 @@ const deleteConfirmMsg = en
     justify-content: space-between;
     gap: 12px;
     padding: 14px 18px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     border: 1px solid #2b313e;
-    background: #141820;
+    background: var(--surface-raised);
   }
   .hp-banner strong { display: block; font-size: 14px; margin-bottom: 2px; }
   .hp-banner p { margin: 0; font-size: 13px; color: #b6bfce; }
@@ -954,8 +954,8 @@ const deleteConfirmMsg = en
 
   .hp-card {
     padding: 18px 20px;
-    border: 1px solid #20242d;
-    border-radius: 12px;
+    border: 1px solid var(--surface-raised);
+    border-radius: var(--radius);
     background: #111318;
     min-width: 0;
   }
@@ -967,10 +967,10 @@ const deleteConfirmMsg = en
     gap: 12px;
     margin-bottom: 16px;
   }
-  .hp-card-head h2 { margin: 0 0 3px; font-size: 15px; font-weight: 700; color: #f4f5f7; display: flex; align-items: center; gap: 8px; }
-  .hp-card-head p { margin: 0; font-size: 12.5px; color: #8b94a5; }
-  .hp-count { font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: #1e232e; color: #c4ccda; }
-  .hp-link { color: #e4e7ec; font-size: 12.5px; font-weight: 600; text-decoration: none; border-bottom: 1px solid #3c4353; }
+  .hp-card-head h2 { margin: 0 0 3px; font-size: 15px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+  .hp-card-head p { margin: 0; font-size: 13px; color: #8b94a5; }
+  .hp-count { font-size: 12px; font-weight: 700; padding: 1px 7px; border-radius: var(--radius-pill); background: #1e232e; color: #c4ccda; }
+  .hp-link { color: var(--ink); font-size: 13px; font-weight: 600; text-decoration: none; border-bottom: 1px solid #3c4353; }
   .hp-link:hover { color: #ffffff; border-color: #ffffff; }
   .hp-muted-note { margin: 0; font-size: 13px; color: #959eaf; line-height: 1.5; }
 
@@ -978,37 +978,37 @@ const deleteConfirmMsg = en
   .hp-kv-box {
     padding: 13px 14px;
     border: 1px solid #222732;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: #0d1015;
     display: grid;
     gap: 4px;
     min-width: 0;
   }
-  .hp-kv-label { font-size: 11.5px; font-weight: 600; color: #7e8798; text-transform: uppercase; letter-spacing: 0.03em; }
-  .hp-kv-box strong { font-size: 14px; color: #f4f5f7; overflow-wrap: anywhere; }
-  .hp-kv-box small { font-size: 12px; color: #7e8798; }
+  .hp-kv-label { font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.03em; }
+  .hp-kv-box strong { font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+  .hp-kv-box small { font-size: 12px; color: var(--dim); }
 
   .hp-inline-secret { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .hp-inline-secret strong, .hp-inline-secret code { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f4f5f7; }
+  .hp-inline-secret strong, .hp-inline-secret code { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
   .hp-icon-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 26px;
     height: 26px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     border: 1px solid #282e3a;
-    background: #141820;
-    color: #9aa3b2;
+    background: var(--surface-raised);
+    color: var(--muted);
     cursor: pointer;
     flex: none;
     padding: 0;
   }
   .hp-icon-btn :global(.icon) { width: 14px; height: 14px; }
   .hp-icon-btn:hover { background: #1e232e; border-color: #3d4555; color: #ffffff; }
-  .hp-icon-btn.is-copied { border-color: rgba(34, 197, 94, 0.5); color: #86efac; }
+  .hp-icon-btn.is-copied { border-color: rgba(34, 197, 94, 0.5); color: var(--success); }
 
-  .hp-domain-preview { display: grid; gap: 2px; font-size: 13px; color: #f4f5f7; }
+  .hp-domain-preview { display: grid; gap: 2px; font-size: 13px; color: var(--ink); }
   .hp-quick-bar {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1025,12 +1025,12 @@ const deleteConfirmMsg = en
     border: 1px solid #242934;
     border-radius: 8px;
     background: #0d1015;
-    color: #d6dce6;
+    color: var(--ink-soft);
     font-size: 13px;
     font-weight: 600;
     text-decoration: none;
   }
-  .hp-quick-item :global(.icon) { width: 15px; height: 15px; color: #9aa3b2; }
+  .hp-quick-item :global(.icon) { width: 15px; height: 15px; color: var(--muted); }
   .hp-quick-item:hover { background: #171b24; border-color: #394050; color: #ffffff; }
 
   .hp-stat-card {
@@ -1038,8 +1038,8 @@ const deleteConfirmMsg = en
     align-items: center;
     gap: 12px;
     padding: 12px 14px;
-    border: 1px solid #20242d;
-    border-radius: 10px;
+    border: 1px solid var(--surface-raised);
+    border-radius: var(--radius-sm);
     background: #111318;
     min-width: 0;
   }
@@ -1057,13 +1057,13 @@ const deleteConfirmMsg = en
   }
   .hp-stat-icon :global(.icon) { width: 16px; height: 16px; }
   .hp-stat-icon.is-warn { color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
-  .hp-stat-icon.is-err { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
+  .hp-stat-icon.is-err { color: var(--danger); border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
   .hp-stat-body { display: grid; gap: 1px; min-width: 0; flex: 1; }
-  .hp-stat-label { font-size: 11px; font-weight: 600; color: #7e8798; text-transform: uppercase; letter-spacing: 0.03em; }
-  .hp-stat-body strong { font-size: 13.5px; color: #f4f5f7; font-variant-numeric: tabular-nums; }
-  .hp-stat-body small { font-size: 11.5px; color: #8b94a5; }
+  .hp-stat-label { font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.03em; }
+  .hp-stat-body strong { font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .hp-stat-body small { font-size: 12px; color: #8b94a5; }
   .is-warn-text { color: #fcd34d; }
-  .is-err-text { color: #fca5a5; }
+  .is-err-text { color: var(--danger); }
 
   .hp-log-list {
     list-style: none;
@@ -1074,7 +1074,7 @@ const deleteConfirmMsg = en
     max-height: 300px;
     overflow: auto;
     scrollbar-width: thin;
-    scrollbar-color: #2c313c transparent;
+    scrollbar-color: var(--border-strong) transparent;
   }
   .hp-log-list.is-full { max-height: none; }
   .hp-log-list li {
@@ -1091,15 +1091,15 @@ const deleteConfirmMsg = en
     font-size: 11px;
     font-weight: 700;
     padding: 2px 8px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: #1a1f28;
     border: 1px solid #2a3140;
     color: #c5ccd9;
     white-space: nowrap;
   }
   .hp-log-body { display: grid; gap: 2px; min-width: 0; }
-  .hp-log-body span { font-size: 13px; color: #e4e7ec; overflow-wrap: anywhere; }
-  .hp-log-body time { font-size: 11.5px; color: #7e8798; font-variant-numeric: tabular-nums; }
+  .hp-log-body span { font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+  .hp-log-body time { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
 
   .hp-domain-form {
     display: grid;
@@ -1110,9 +1110,9 @@ const deleteConfirmMsg = en
   .hp-domain-form label, .hp-settings-form label, .hp-upgrade-form label {
     display: grid;
     gap: 6px;
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 600;
-    color: #9aa3b2;
+    color: var(--muted);
   }
   .hp-domain-form input, .hp-settings-form input, .hp-inline-form select, .hp-upgrade-form select {
     min-height: 38px;
@@ -1120,7 +1120,7 @@ const deleteConfirmMsg = en
     border-radius: 8px;
     border: 1px solid #2b313e;
     background: #0b0d11;
-    color: #f4f5f7;
+    color: var(--ink);
     font: inherit;
     font-size: 13px;
   }
@@ -1130,10 +1130,10 @@ const deleteConfirmMsg = en
     align-items: center;
     gap: 8px;
     margin: 12px 0 0;
-    font-size: 12.5px;
+    font-size: 13px;
     color: #8b94a5;
   }
-  .hp-hint-row code { padding: 2px 7px; border-radius: 6px; background: #0b0d11; border: 1px solid #252b36; color: #e4e7ec; }
+  .hp-hint-row code { padding: 2px 7px; border-radius: var(--radius-sm); background: #0b0d11; border: 1px solid #252b36; color: var(--ink); }
 
   .hp-billing-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
   .hp-inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -1156,8 +1156,8 @@ const deleteConfirmMsg = en
     border-top: 1px solid #1e222b;
     font-size: 13px;
   }
-  .hp-meta-dl dt, .hp-tech-dl dt { color: #8b94a5; font-size: 12.5px; }
-  .hp-meta-dl dd, .hp-tech-dl dd { margin: 0; color: #f4f5f7; font-weight: 600; min-width: 0; }
+  .hp-meta-dl dt, .hp-tech-dl dt { color: #8b94a5; font-size: 13px; }
+  .hp-meta-dl dd, .hp-tech-dl dd { margin: 0; color: var(--ink); font-weight: 600; min-width: 0; }
   .hp-form-foot { display: flex; justify-content: flex-end; }
 
   .hp-danger-card {
@@ -1168,8 +1168,8 @@ const deleteConfirmMsg = en
     gap: 16px;
     border-color: rgba(239, 68, 68, 0.28);
   }
-  .hp-danger-card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 700; color: #f4f5f7; }
-  .hp-danger-card p { margin: 0; font-size: 12.5px; color: #a7b0bf; max-width: 66ch; }
+  .hp-danger-card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 700; color: var(--ink); }
+  .hp-danger-card p { margin: 0; font-size: 13px; color: #a7b0bf; max-width: 66ch; }
   .hp-danger-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
   .hp-empty {
@@ -1181,8 +1181,8 @@ const deleteConfirmMsg = en
     color: #8b94a5;
   }
   .hp-empty :global(.icon) { width: 22px; height: 22px; color: #677183; }
-  .hp-empty strong { font-size: 14px; color: #e4e7ec; }
-  .hp-empty p { margin: 0; font-size: 12.5px; }
+  .hp-empty strong { font-size: 14px; color: var(--ink); }
+  .hp-empty p { margin: 0; font-size: 13px; }
   .hp-table th, .hp-table td { white-space: normal; overflow-wrap: anywhere; }
 
   @media (max-width: 960px) {

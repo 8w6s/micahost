@@ -598,7 +598,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           gap: 6px;
           font-size: 13px;
           font-weight: 500;
-          color: var(--muted, #94a3b8);
+          color: var(--muted, var(--muted));
         }
         .admin-product-full-editor input:not([type="checkbox"]):not([type="radio"]),
         .admin-product-full-editor select {
@@ -608,42 +608,42 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           border-radius: 8px;
           border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
           background: rgba(15, 23, 42, 0.65);
-          color: var(--text, #f8fafc);
+          color: var(--text, var(--ink));
           font-size: 14px;
           outline: none;
           transition: border-color 0.15s ease;
         }
         .admin-product-full-editor input:not([type="checkbox"]):not([type="radio"]):focus,
         .admin-product-full-editor select:focus {
-          border-color: var(--accent, #38bdf8);
+          border-color: var(--accent, var(--accent));
         }
         .admin-product-full-editor [data-product-tabs] button {
           padding: 8px 16px;
           border-radius: 8px;
           border: 1px solid transparent;
           background: transparent;
-          color: var(--muted, #94a3b8);
+          color: var(--muted, var(--muted));
           font-size: 13px;
           font-weight: 600;
           cursor: pointer;
           transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
         }
         .admin-product-full-editor [data-product-tabs] button:focus-visible {
-          outline: 2px solid #38bdf8;
+          outline: 2px solid var(--accent);
           outline-offset: 2px;
         }
         .admin-product-full-editor [data-product-tabs] button:hover {
-          color: var(--text, #f8fafc);
+          color: var(--text, var(--ink));
           background: rgba(255, 255, 255, 0.05);
         }
         .admin-product-full-editor [data-product-tabs] button.is-active {
-          color: #38bdf8;
+          color: var(--accent);
           background: rgba(56, 189, 248, 0.12);
           border-color: rgba(56, 189, 248, 0.35);
         }
         .admin-product-full-editor fieldset {
           border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-          border-radius: 10px;
+          border-radius: var(--radius-sm);
           padding: 14px 16px;
           margin: 0;
         }
@@ -651,7 +651,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           padding: 0 6px;
           font-size: 13px;
           font-weight: 600;
-          color: var(--text, #f8fafc);
+          color: var(--text, var(--ink));
         }
         .admin-product-full-editor .admin-location,
         .admin-product-full-editor .admin-publish {
@@ -659,13 +659,13 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           align-items: center;
           gap: 8px;
           cursor: pointer;
-          color: var(--text, #f8fafc);
+          color: var(--text, var(--ink));
         }
         .admin-ovh-calc-box {
           display: grid;
           gap: 14px;
           padding: 16px;
-          border-radius: 12px;
+          border-radius: var(--radius);
           border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
           background: var(--surface-raised, rgba(15, 23, 42, 0.45));
         }
@@ -679,13 +679,13 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         .admin-ovh-calc-head strong {
           display: block;
           font-size: 14px;
-          color: var(--ink, #f8fafc);
+          color: var(--ink, var(--ink));
         }
         .admin-ovh-calc-head small {
           display: block;
           margin-top: 2px;
           font-size: 12px;
-          color: var(--muted, #94a3b8);
+          color: var(--muted, var(--muted));
         }
         .admin-ovh-tier-pills {
           display: flex;
@@ -694,17 +694,17 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         }
         .admin-ovh-tier-pills button {
           padding: 5px 12px;
-          border-radius: 7px;
+          border-radius: var(--radius-sm);
           border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
           background: transparent;
-          color: var(--muted, #94a3b8);
+          color: var(--muted, var(--muted));
           font-size: 12px;
           font-weight: 600;
           cursor: pointer;
           transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
         }
         .admin-ovh-tier-pills button.is-active {
-          color: #38bdf8;
+          color: var(--accent);
           background: rgba(56, 189, 248, 0.12);
           border-color: rgba(56, 189, 248, 0.35);
         }
@@ -722,22 +722,22 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           display: grid;
           gap: 3px;
           padding: 10px 12px;
-          border-radius: 9px;
+          border-radius: var(--radius-sm);
           border: 1px solid var(--border, rgba(148, 163, 184, 0.15));
           background: rgba(9, 11, 16, 0.55);
           font-variant-numeric: tabular-nums;
         }
         .admin-ovh-kpi span {
           font-size: 11px;
-          color: var(--muted, #94a3b8);
+          color: var(--muted, var(--muted));
         }
         .admin-ovh-kpi strong {
           font-size: 16px;
-          color: var(--ink, #f8fafc);
+          color: var(--ink, var(--ink));
         }
         .admin-ovh-kpi small {
           font-size: 11px;
-          color: var(--dim, #80848e);
+          color: var(--dim, var(--dim));
         }
       </style>
       <script is:inline>
