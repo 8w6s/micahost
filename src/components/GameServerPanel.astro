@@ -441,11 +441,11 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <label class="gp-sleep-idle">
               <span>{lang === 'en' ? '30-day cap' : 'Trần 30 ngày'}</span>
               <select data-sleep-cap disabled={preview}>
-                <option value="default" selected>{lang === 'en' ? 'Monthly price' : 'Bằng giá tháng'}</option>
+                <option value="default" selected>{lang === 'en' ? 'Approved cap (play free past it)' : 'Trần đã duyệt (chạm trần chơi tiếp)'}</option>
                 <option value="50000">50.000 ₫</option>
                 <option value="100000">100.000 ₫</option>
                 <option value="200000">200.000 ₫</option>
-                <option value="0">{lang === 'en' ? 'Unlimited' : 'Không giới hạn'}</option>
+                <option value="0">{lang === 'en' ? 'Unlimited (no cap)' : 'Không giới hạn (bỏ trần)'}</option>
               </select>
             </label>
             <label class="gp-sleep-idle">
@@ -709,11 +709,11 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <label class="gp-sleep-idle">
               <span>{lang === 'en' ? '30-day cap' : 'Trần 30 ngày'}</span>
               <select data-sleep-cap disabled={preview}>
-                <option value="default" selected>{lang === 'en' ? 'Monthly price' : 'Bằng giá tháng'}</option>
+                <option value="default" selected>{lang === 'en' ? 'Approved cap (play free past it)' : 'Trần đã duyệt (chạm trần chơi tiếp)'}</option>
                 <option value="50000">50.000 ₫</option>
                 <option value="100000">100.000 ₫</option>
                 <option value="200000">200.000 ₫</option>
-                <option value="0">{lang === 'en' ? 'Unlimited' : 'Không giới hạn'}</option>
+                <option value="0">{lang === 'en' ? 'Unlimited (no cap)' : 'Không giới hạn (bỏ trần)'}</option>
               </select>
             </label>
             <label class="gp-sleep-idle">

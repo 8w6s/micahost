@@ -1135,7 +1135,7 @@ export const adminVi = {
     provMetering: 'Đơn vị tính tiền mặc định',
     provMetering15: 'Block 15 phút',
     provMetering1: 'Từng phút',
-    provPayByPlayNote: 'Gói trả theo giờ chơi: khách không bị thu phí tháng/gia hạn, chỉ trả giờ chơi khi server thức + phí đĩa theo ngày khi ngủ. Giá tháng ở trên là trần chi tiêu 30 ngày mặc định; đơn giá giờ/phí đĩa suy theo RAM (200 ₫/GB-giờ, đĩa 1k + 1k/GB) trừ khi đặt override. Gói tháng là dòng phụ giá premium: giữ tổng RAM tháng ≤30% node, hết slot thì waitlist + gợi ý buổi/pay-by-play; preset 32GB không xuất bản gói tháng trên node 32GB.',
+    provPayByPlayNote: 'Gói trả theo giờ chơi: khách không bị thu phí tháng/gia hạn, chỉ trả giờ chơi khi server thức + phí đĩa theo ngày khi ngủ, tổng không vượt trần 30 ngày theo RAM (4GB: 360 ₫/giờ, trần 95.000 ₫; chạm trần ngừng tính tiền, chơi tiếp) trừ khi đặt override giờ/phí đĩa. Giá tháng ở trên nên bằng trần cùng RAM. Gói tháng giới hạn quota ≤30% RAM bán được, hết slot thì waitlist + gợi ý giờ chơi/buổi; preset 32GB không xuất bản gói tháng trên node 32GB.',
     plansSellingUnit: 'gói đang bán',
     ovhBackupOnBadge: 'Nguồn dự phòng OVH: Đang bật',
     ovhConfigLink: 'Cấu hình Nguồn giá OVH',

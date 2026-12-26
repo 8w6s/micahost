@@ -4,7 +4,7 @@ import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameBySlug } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
-import { diskFeeMonthlyForRamVnd, getPricingConfig, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
+import { diskFeeMonthlyForRamVnd, getPricingConfig, monthlyCapVnd, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
@@ -116,7 +116,7 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
       <div class="game-panel">
         <h2>{t.payTitle}</h2>
         <ul class="game-facts">
-          <li><Icon name="moon" /><span>{fmt(t.sleepFact, { sleep: sleepLabel, perGbHour: fmtVnd(pricingCfg.payByPlayPerGbHourVnd), hourly: fmtVnd(payByPlayHourlyVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), diskFee: fmtVnd(diskFeeMonthlyForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly })}</span></li>
+          <li><Icon name="moon" /><span>{fmt(t.sleepFact, { sleep: sleepLabel, cap: fmtVnd(monthlyCapVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), hourly: fmtVnd(payByPlayHourlyVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), diskFee: fmtVnd(diskFeeMonthlyForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly })}</span></li>
           <li><Icon name="users" /><span>{fmt(t.sessionFact, { session: sessionLabel, price: fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)), promo: fmtVnd(pricingCfg.promo.firstSessionVnd) })}</span></li>
           <li><Icon name="gauge" /><span><strong>{t.runtimeLabel}</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
           {licenseLabel && <li><Icon name="key" /><span><strong>{t.noteLabel}</strong> {licenseLabel}.</span></li>}

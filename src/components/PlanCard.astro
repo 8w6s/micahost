@@ -2,6 +2,7 @@
 import Icon from './Icon.astro';
 import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
 import { deriveDiskFeeMonthlyVnd, deriveHourlyPriceVnd, diskDailyVnd, type CatalogProduct } from '../../server/shop';
+import { monthlyCapVnd, parseRamGb } from '../../server/pricing';
 
 interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
@@ -13,6 +14,8 @@ const hourlyPrice = plan.provision_config?.hourlyPriceVnd
   ?? deriveHourlyPriceVnd(plan.ram);
 const diskDaily = diskDailyVnd(plan.provision_config?.diskFeeMonthlyVnd
   ?? deriveDiskFeeMonthlyVnd(plan.ram));
+const cap30d = parseRamGb(plan.ram) !== null ? monthlyCapVnd(plan.ram) : plan.monthly_price;
+const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier === 'free';
 ---
 <article class="plan-card" data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
   <div class="plan-card-head">
@@ -26,11 +29,11 @@ const diskDaily = diskDailyVnd(plan.provision_config?.diskFeeMonthlyVnd
       <>
         <div class="plan-price"><strong>{currency(hourlyPrice)}</strong><span>{lang === 'en' ? '/play hour' : '/giờ chơi'}</span></div>
         <p class="plan-status">{lang === 'en'
-          ? `No monthly fee · auto-sleeps when empty · disk ${currency(diskDaily)}/day asleep · 30-day cap ${currency(plan.monthly_price)}`
-          : `Không phí tháng · tự ngủ khi trống người · phí đĩa ${currency(diskDaily)}/ngày khi ngủ · trần 30 ngày ${currency(plan.monthly_price)}`}</p>
+          ? `No monthly fee · auto-sleeps when empty · disk ${currency(diskDaily)}/day asleep · 30-day cap ${currency(cap30d ?? 0)} — play free past the cap`
+          : `Không phí tháng · tự ngủ khi trống người · phí đĩa ${currency(diskDaily)}/ngày khi ngủ · trần 30 ngày ${currency(cap30d ?? 0)} — chạm trần chơi tiếp miễn phí`}</p>
       </>
     ) : (
-      <div class="plan-price"><strong>{plan.monthly_price ? currency(plan.monthly_price) : t.notForSale}</strong>{plan.monthly_price && <span>{t.perMonth}</span>}</div>
+      <div class="plan-price"><strong>{isFreeTier ? (lang === 'en' ? 'Free' : 'Miễn phí') : plan.monthly_price ? currency(plan.monthly_price) : t.notForSale}</strong>{!isFreeTier && plan.monthly_price ? <span>{t.perMonth}</span> : null}</div>
     )}
     <p class="plan-status"><Icon name="location" /> {plan.locations.join(' · ')}</p>
   </div>

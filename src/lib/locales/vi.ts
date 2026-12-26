@@ -47,7 +47,7 @@ export const vi = {
     heroPreviewSession: 'Buổi tối nay · 3 giờ, chia 4 người',
     heroPreviewSplitPaid: '3/4 đã trả',
     heroPreviewPerPerson: '5.000 ₫/người',
-    heroPreviewSessionPrice: 'Thuê buổi từ 20.000 ₫/3h',
+    heroPreviewSessionPrice: 'Giờ chơi 4GB 360 ₫/giờ · buổi từ 8.000 ₫/3h',
     heroPreviewPayByPlay: 'Tính theo giờ chơi',
     heroPreviewAutoSleep: 'Tự ngủ khi vắng người',
     servicesEyebrow: 'DỊCH VỤ',

@@ -1511,7 +1511,8 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
         'session_3h_le4', 'session_3h_6_8', 'session_3h_12', 'session_3h_16',
         'extend_le4', 'extend_6_8', 'extend_12', 'extend_16',
         'bundle5_percent', 'bundle10_percent', 'bundle20_percent',
-        'paybyplay_per_gb_hour', 'disk_base', 'disk_per_gb', 'disk_waiver_hours',
+        ...[2, 3, 4, 6, 8, 10, 12, 16].flatMap((gb) => [`hourly_${gb}`, `cap_${gb}`]),
+        'disk_base', 'disk_per_gb', 'disk_waiver_hours',
         'monthly_quota_percent', 'topup_bonus_min', 'topup_bonus_percent',
         'card_credit_percent', 'split_topup_push',
         'promo_first_session', 'promo_first_month_percent', 'promo_code_mini',
@@ -1527,7 +1528,10 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
         session3hVnd: { le4Gb: num('session_3h_le4'), gb6To8: num('session_3h_6_8'), gb12: num('session_3h_12'), gb16: num('session_3h_16') },
         sessionExtendHourlyVnd: { le4Gb: num('extend_le4'), gb6To8: num('extend_6_8'), gb12: num('extend_12'), gb16: num('extend_16') },
         bundleDiscountBps: { sessions5: bps('bundle5_percent'), sessions10: bps('bundle10_percent'), sessions20: bps('bundle20_percent') },
-        payByPlayPerGbHourVnd: num('paybyplay_per_gb_hour'),
+        hourlyLadderVnd: Object.fromEntries([2, 3, 4, 6, 8, 10, 12, 16].map((gb) => [String(gb), num(`hourly_${gb}`)])),
+        monthlyCapLadderVnd: Object.fromEntries([2, 3, 4, 6, 8, 10, 12, 16].map((gb) => [String(gb), num(`cap_${gb}`)])),
+        // Thang giá tháng đồng bộ theo thang trần (giá tháng = trần cùng RAM).
+        monthlyLadderVnd: Object.fromEntries([2, 3, 4, 6, 8, 10, 12, 16].map((gb) => [String(gb), num(`cap_${gb}`)])),
         diskFeeBaseMonthlyVnd: num('disk_base'),
         diskFeePerGbMonthlyVnd: num('disk_per_gb'),
         diskWaiverAwakeHoursMonthly: num('disk_waiver_hours'),
@@ -1546,8 +1550,8 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
           refundWindowHours: num('promo_refund_hours'),
         },
       }, account.id);
-      recordAdminAudit(account.id, 'Lưu cấu hình giá (session/pay-by-play/promo)', 'setting', 'pricing_config_v1',
-        `buổi3h≤4GB ${current.session3hVnd.le4Gb}→${savedPricing.session3hVnd.le4Gb} · pay-by-play ${current.payByPlayPerGbHourVnd}→${savedPricing.payByPlayPerGbHourVnd}/GB-h · bonus nạp ${current.topupBonusBps}→${savedPricing.topupBonusBps}bps từ ${savedPricing.topupBonusMinVnd} · promo tháng đầu ${current.promo.firstMonthDiscountPercent}→${savedPricing.promo.firstMonthDiscountPercent}% · CodeMini ${current.promo.codeMiniFirstMonthVnd}→${savedPricing.promo.codeMiniFirstMonthVnd} · quota tháng ${current.monthlyQuotaPercentOfNode}→${savedPricing.monthlyQuotaPercentOfNode}%`,
+      recordAdminAudit(account.id, 'Lưu cấu hình giá (giờ chơi + trần/buổi/promo)', 'setting', 'pricing_config_v1',
+        `buổi3h≤4GB ${current.session3hVnd.le4Gb}→${savedPricing.session3hVnd.le4Gb} · giờ chơi 4GB ${current.hourlyLadderVnd['4']}→${savedPricing.hourlyLadderVnd['4']}₫/h trần ${current.monthlyCapLadderVnd['4']}→${savedPricing.monthlyCapLadderVnd['4']} · bonus nạp ${current.topupBonusBps}→${savedPricing.topupBonusBps}bps từ ${savedPricing.topupBonusMinVnd} · promo tháng đầu ${current.promo.firstMonthDiscountPercent}→${savedPricing.promo.firstMonthDiscountPercent}% · CodeMini ${current.promo.codeMiniFirstMonthVnd}→${savedPricing.promo.codeMiniFirstMonthVnd} · quota tháng ${current.monthlyQuotaPercentOfNode}→${savedPricing.monthlyQuotaPercentOfNode}%`,
         account.email);
       return Astro.redirect('/admin/coupons/?saved=1', 303);
     }

@@ -47,7 +47,7 @@ export const en = {
     heroPreviewSession: 'Tonight’s session · 3 hours, split 4 ways',
     heroPreviewSplitPaid: '3/4 paid',
     heroPreviewPerPerson: '5,000 ₫/person',
-    heroPreviewSessionPrice: 'Sessions from 20,000 ₫/3h',
+    heroPreviewSessionPrice: '4GB play hours 360 ₫/hour · sessions from 8,000 ₫/3h',
     heroPreviewPayByPlay: 'Billed by play hours',
     heroPreviewAutoSleep: 'Auto-sleep when empty',
     servicesEyebrow: 'SERVICES',

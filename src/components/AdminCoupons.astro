@@ -2,7 +2,7 @@
 import Icon from './Icon.astro';
 import type { ShopCoupon } from '../../server/shop';
 import { fmt, getMessages, resolveLang } from '../lib/i18n';
-import { getPricingConfig } from '../../server/pricing';
+import { DEFAULT_PRICING_CONFIG, getPricingConfig } from '../../server/pricing';
 
 interface Props {
   coupons: ShopCoupon[];
@@ -18,11 +18,16 @@ const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
 const fmtMoney = (v: number) => new Intl.NumberFormat(intlLocale).format(v) + ' ₫';
 const fmtDate = (ts: number) => new Date(ts).toLocaleString(intlLocale, { timeZone: 'Asia/Ho_Chi_Minh' });
 const pricing = getPricingConfig();
-// Preset proposals (slop2): one click only FILLS the form below for admin
-// review — nothing is saved/applied until the admin presses Save.
-// `current` is the saved config; the other two are proposals grounded in
-// competitor-refresh-2026-12-26 (code tiers themselves live in
-// catalog/CODE_TIERS, outside this form).
+const LADDER_RAMS = [2, 3, 4, 6, 8, 10, 12, 16];
+// Presets: one click only FILLS the form below for admin review —
+// nothing is saved/applied until the admin presses Save. `current` is
+// the saved config, `code` is the approved 2026-12-26 pricing (use it
+// to move a DB still on the old saved config), `session` pushes
+// bundles. Code tier prices live in catalog/CODE_TIERS, outside this form.
+const ladderValues = (cfg: typeof pricing) => Object.fromEntries([
+  ...LADDER_RAMS.map((gb) => [`hourly_${gb}`, cfg.hourlyLadderVnd[String(gb)]]),
+  ...LADDER_RAMS.map((gb) => [`cap_${gb}`, cfg.monthlyCapLadderVnd[String(gb)]]),
+]);
 const pricingFormValues = {
   session_3h_le4: pricing.session3hVnd.le4Gb, session_3h_6_8: pricing.session3hVnd.gb6To8,
   session_3h_12: pricing.session3hVnd.gb12, session_3h_16: pricing.session3hVnd.gb16,
@@ -31,7 +36,7 @@ const pricingFormValues = {
   bundle5_percent: pricing.bundleDiscountBps.sessions5 / 100,
   bundle10_percent: pricing.bundleDiscountBps.sessions10 / 100,
   bundle20_percent: pricing.bundleDiscountBps.sessions20 / 100,
-  paybyplay_per_gb_hour: pricing.payByPlayPerGbHourVnd,
+  ...ladderValues(pricing),
   disk_base: pricing.diskFeeBaseMonthlyVnd, disk_per_gb: pricing.diskFeePerGbMonthlyVnd,
   disk_waiver_hours: pricing.diskWaiverAwakeHoursMonthly,
   monthly_quota_percent: pricing.monthlyQuotaPercentOfNode,
@@ -45,13 +50,32 @@ const pricingFormValues = {
   promo_refund_hours: pricing.promo.refundWindowHours,
   promo_first_session_enabled: pricing.promo.firstSessionEnabled ? 1 : 0,
 };
+const approved = DEFAULT_PRICING_CONFIG;
 const pricingPresets = {
   current: pricingFormValues,
-  code: { ...pricingFormValues, promo_code_mini: 9000, promo_code_trial_days: 7 },
+  code: {
+    ...pricingFormValues,
+    session_3h_le4: approved.session3hVnd.le4Gb, session_3h_6_8: approved.session3hVnd.gb6To8,
+    session_3h_12: approved.session3hVnd.gb12, session_3h_16: approved.session3hVnd.gb16,
+    extend_le4: approved.sessionExtendHourlyVnd.le4Gb, extend_6_8: approved.sessionExtendHourlyVnd.gb6To8,
+    extend_12: approved.sessionExtendHourlyVnd.gb12, extend_16: approved.sessionExtendHourlyVnd.gb16,
+    bundle5_percent: approved.bundleDiscountBps.sessions5 / 100,
+    bundle10_percent: approved.bundleDiscountBps.sessions10 / 100,
+    bundle20_percent: approved.bundleDiscountBps.sessions20 / 100,
+    ...ladderValues(approved),
+    disk_base: approved.diskFeeBaseMonthlyVnd, disk_per_gb: approved.diskFeePerGbMonthlyVnd,
+    disk_waiver_hours: approved.diskWaiverAwakeHoursMonthly,
+    split_topup_push: approved.splitBillTopupPushVnd,
+    promo_first_session: approved.promo.firstSessionVnd,
+    promo_first_month_percent: approved.promo.firstMonthDiscountPercent,
+    promo_code_mini: approved.promo.codeMiniFirstMonthVnd,
+    promo_code_trial_days: approved.promo.codeMiniTrialDays,
+    promo_first_session_enabled: 1,
+  },
   session: {
     ...pricingFormValues,
     bundle5_percent: 10, bundle10_percent: 15, bundle20_percent: 20,
-    promo_first_session: 9000, promo_first_session_enabled: 1, split_topup_push: 50000,
+    promo_first_session: 4000, promo_first_session_enabled: 1, split_topup_push: 20000,
   },
 };
 const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
@@ -160,7 +184,7 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
               <tr>
                 <th scope="row">
                   <strong>{item.code}</strong>
-                  {item.description && <small class="u-block u-dim">{item.code === 'THANGDAU25' && pricingCopy.couponDescFirstMonth ? pricingCopy.couponDescFirstMonth : item.code === 'CODEMINI9K' && pricingCopy.couponDescCodeMini ? pricingCopy.couponDescCodeMini : item.description}</small>}
+                  {item.description && <small class="u-block u-dim">{item.code === 'THANGDAU25' && pricingCopy.couponDescFirstMonth ? pricingCopy.couponDescFirstMonth : item.code === 'CODEMINI50' && pricingCopy.couponDescCodeMini ? pricingCopy.couponDescCodeMini : item.description}</small>}
                 </th>
                 <td>
                   {item.discount_type === 'percent' ? `${m.discountPrefix} ${item.discount_value}%` : `${m.discountPrefix} ${fmtMoney(item.discount_value)}`}
@@ -234,14 +258,19 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
         <label>{pricingCopy.session3h68}<input name="session_3h_6_8" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb6To8} /></label>
         <label>{pricingCopy.session3h12}<input name="session_3h_12" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb12} /></label>
         <label>{pricingCopy.session3h16}<input name="session_3h_16" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb16} /></label>
-        <label>{pricingCopy.extendLe4}<input name="extend_le4" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.le4Gb} /></label>
-        <label>{pricingCopy.extend68}<input name="extend_6_8" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb6To8} /></label>
-        <label>{pricingCopy.extend12}<input name="extend_12" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb12} /></label>
-        <label>{pricingCopy.extend16}<input name="extend_16" type="number" min="0" step="1000" value={pricing.sessionExtendHourlyVnd.gb16} /></label>
+        <label>{pricingCopy.extendLe4}<input name="extend_le4" type="number" min="0" step="500" value={pricing.sessionExtendHourlyVnd.le4Gb} /></label>
+        <label>{pricingCopy.extend68}<input name="extend_6_8" type="number" min="0" step="500" value={pricing.sessionExtendHourlyVnd.gb6To8} /></label>
+        <label>{pricingCopy.extend12}<input name="extend_12" type="number" min="0" step="500" value={pricing.sessionExtendHourlyVnd.gb12} /></label>
+        <label>{pricingCopy.extend16}<input name="extend_16" type="number" min="0" step="500" value={pricing.sessionExtendHourlyVnd.gb16} /></label>
         <label>{pricingCopy.bundle5}<input name="bundle5_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions5 / 100} /></label>
         <label>{pricingCopy.bundle10}<input name="bundle10_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions10 / 100} /></label>
         <label>{pricingCopy.bundle20}<input name="bundle20_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions20 / 100} /></label>
-        <label>{pricingCopy.payByPlay}<input name="paybyplay_per_gb_hour" type="number" min="1" step="10" value={pricing.payByPlayPerGbHourVnd} /></label>
+        {LADDER_RAMS.map((gb) => (
+          <label>{pricingCopy.hourlyPrefix} {gb}GB ({pricingCopy.perHourSuffix})<input name={`hourly_${gb}`} type="number" min="1" step="10" value={pricing.hourlyLadderVnd[String(gb)]} /></label>
+        ))}
+        {LADDER_RAMS.map((gb) => (
+          <label>{pricingCopy.capPrefix} {gb}GB (₫)<input name={`cap_${gb}`} type="number" min="1000" step="1000" value={pricing.monthlyCapLadderVnd[String(gb)]} /></label>
+        ))}
         <label>{pricingCopy.diskBase}<input name="disk_base" type="number" min="0" step="500" value={pricing.diskFeeBaseMonthlyVnd} /></label>
         <label>{pricingCopy.diskPerGb}<input name="disk_per_gb" type="number" min="0" step="500" value={pricing.diskFeePerGbMonthlyVnd} /></label>
         <label>{pricingCopy.diskWaiver}<input name="disk_waiver_hours" type="number" min="0" max="744" step="1" value={pricing.diskWaiverAwakeHoursMonthly} /></label>
@@ -252,7 +281,7 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
         <label>{pricingCopy.splitTopupPush}<input name="split_topup_push" type="number" min="0" step="10000" value={pricing.splitBillTopupPushVnd} /></label>
         <label>{pricingCopy.promoFirstSession}<input name="promo_first_session" type="number" min="1000" step="1000" value={pricing.promo.firstSessionVnd} /></label>
         <label>{pricingCopy.promoFirstMonth}<input name="promo_first_month_percent" type="number" min="1" max="90" step="1" value={pricing.promo.firstMonthDiscountPercent} /></label>
-        <label>{pricingCopy.promoCodeMini}<input name="promo_code_mini" type="number" min="1000" step="1000" value={pricing.promo.codeMiniFirstMonthVnd} /></label>
+        <label>{pricingCopy.promoCodeMini}<input name="promo_code_mini" type="number" min="500" step="500" value={pricing.promo.codeMiniFirstMonthVnd} /></label>
         <label>{pricingCopy.promoCodeTrial}<input name="promo_code_trial_days" type="number" min="0" max="90" step="1" value={pricing.promo.codeMiniTrialDays} /></label>
         <label>{pricingCopy.promoRefund}<input name="promo_refund_hours" type="number" min="1" step="1" value={pricing.promo.refundWindowHours} /></label>
       </div>

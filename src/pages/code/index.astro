@@ -7,6 +7,7 @@ import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../../server/shop';
 import {
   CODE_TIERS,
+  FREE_CODE_TIER,
   CODE_TOS_RULES_VI,
   codeBillingOptions,
   loadCodeEggs,
@@ -60,7 +61,7 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
         <div class="summary-title"><span class="summary-icon"><Icon name="mica-shield" /></span><span class="summary-kicker">{t.summaryKicker}</span></div>
         <div class="summary-main">
           <span>{fmt(t.summaryFrom, { price: fmtVnd(CODE_TIERS[0].monthlyPriceVnd) })}</span>
-          <h2>Mini · Standard · Pro</h2>
+          <h2>Free · Mini · Standard · Plus · Pro</h2>
           <p>{t.summaryBody}</p>
         </div>
         <div class="summary-tags"><span>{t.tagNoRoot}</span><span>{t.tagTokenMasked}</span><span>{t.tagAutoSleep}</span></div>
@@ -91,6 +92,21 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
     <section class="section container" id="goi">
       <div class="section-intro"><div><p class="eyebrow">{t.tiersEyebrow}</p><h2>{t.tiersHeading}</h2></div><p>{t.tiersLead}</p></div>
       <div class="code-tier-grid">
+        <article class="code-tier-card">
+          <h3>{FREE_CODE_TIER.name}</h3>
+          <p class="code-tier-price"><strong>{lang === 'en' ? 'Free' : 'Miễn phí'}</strong><span>{t.tierPriceSuffix}</span></p>
+          <p>{t.tierBlurbs.free || FREE_CODE_TIER.blurb}</p>
+          <ul>
+            <li><Icon name="mica-cpu" size={15} /> {fmt(t.tierCpu, { vcpu: FREE_CODE_TIER.cpuPercent / 100, percent: FREE_CODE_TIER.cpuPercent })}</li>
+            <li><Icon name="mica-ram" size={15} /> {fmt(t.tierRam, { size: `${FREE_CODE_TIER.ramMb} MB` })}</li>
+            <li><Icon name="mica-disk" size={15} /> {FREE_CODE_TIER.diskMb} MB disk</li>
+            <li><Icon name="mica-network" size={15} /> {fmt(t.tierEgress, { mbps: FREE_CODE_TIER.egressMbps, quota: FREE_CODE_TIER.egressQuotaGbPerMonth })}</li>
+            <li><Icon name="mica-layers" size={15} /> {fmt(t.tierPids, { count: FREE_CODE_TIER.pidsLimit })}</li>
+          </ul>
+          <p class="code-tier-sleep">{lang === 'en'
+            ? 'Limited pool (~5% of node RAM), one per account, auto-sleeps when idle. When the pool is full, new free plans wait for a slot.'
+            : 'Pool giới hạn (~5% RAM node), một gói mỗi tài khoản, tự ngủ khi trống. Pool đầy thì gói free mới chờ slot trống.'}</p>
+        </article>
         {CODE_TIERS.map((tier) => {
           const billing = codeBillingOptions(tier);
           return (
@@ -121,8 +137,8 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
             <tr><th scope="row">{t.rowPids}</th>{CODE_TIERS.map((tier) => <td>{tier.pidsLimit}</td>)}</tr>
             <tr><th scope="row">{t.rowEgressMax}</th>{CODE_TIERS.map((tier) => <td>{tier.egressMbps} Mbps</td>)}</tr>
             <tr><th scope="row">{t.rowEgressQuota}</th>{CODE_TIERS.map((tier) => <td>{tier.egressQuotaGbPerMonth} GB</td>)}</tr>
-            <tr><th scope="row">{t.rowInbound}</th><td colspan="3">{t.inboundValue}</td></tr>
-            <tr><th scope="row">{t.rowPrivileges}</th><td colspan="3">{t.privilegesValue}</td></tr>
+            <tr><th scope="row">{t.rowInbound}</th><td colspan="4">{t.inboundValue}</td></tr>
+            <tr><th scope="row">{t.rowPrivileges}</th><td colspan="4">{t.privilegesValue}</td></tr>
             <tr><th scope="row">{t.rowCrashLoop}</th>{CODE_TIERS.map((tier) => <td>{fmt(t.crashLoopValue, { count: tier.restartMaxRetry })}</td>)}</tr>
           </tbody>
         </table>
@@ -131,7 +147,7 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
 
     <section class="section container" id="dinh-vi-gia">
       <div class="section-intro"><div><p class="eyebrow">{t.positionEyebrow}</p><h2>{t.positionHeading}</h2></div></div>
-      <p class="code-position-body">{fmt(t.positionBody, { mini: fmtVnd(CODE_TIERS[0].monthlyPriceVnd), standard: fmtVnd(CODE_TIERS[1].monthlyPriceVnd), pro: fmtVnd(CODE_TIERS[2].monthlyPriceVnd) })}</p>
+      <p class="code-position-body">{fmt(t.positionBody, { mini: fmtVnd(CODE_TIERS[0].monthlyPriceVnd), standard: fmtVnd(CODE_TIERS[1].monthlyPriceVnd), plus: fmtVnd(CODE_TIERS[2].monthlyPriceVnd), pro: fmtVnd(CODE_TIERS[3].monthlyPriceVnd) })}</p>
       <p class="code-position-note">{t.positionNote}</p>
     </section>
 

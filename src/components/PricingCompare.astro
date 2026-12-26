@@ -4,6 +4,7 @@ import { fmt, formatVndLang, getMessages, type Lang } from '../lib/i18n';
 import {
   diskFeeMonthlyForRamVnd,
   getPricingConfig,
+  monthlyCapVnd,
   payByPlayHourlyVnd,
   sessionExtendPriceVnd,
   sessionPriceForRamVnd,
@@ -11,11 +12,11 @@ import {
 } from '../../server/pricing';
 
 /**
- * Buổi / giờ / tháng comparison from the real pricing config
- * (server/pricing.ts, admin-editable). Example machine: 4GB.
- * Honest Singapore ping note + split-bill math — competitor refresh
- * 2026-12-26 gap #6: stop the 35k-vs-149k monthly comparison from
- * killing conversion before session/split-bill is seen.
+ * Giờ chơi có trần / buổi / tháng comparison from the approved pricing
+ * config (server/pricing.ts, admin-editable). Example machine: 4GB.
+ * One-glance story: pay per awake hour, never more than the 30-day cap;
+ * sessions are the group bundle; monthly is always-on. Honest Singapore
+ * ping note + split-bill math.
  */
 interface Props { lang: Lang }
 const { lang } = Astro.props;
@@ -28,11 +29,12 @@ const session5h = sessionPriceForRamVnd(RAM, 5, cfg);
 const extend = sessionExtendPriceVnd(RAM, 1, cfg);
 const first = cfg.promo.firstSessionVnd;
 const hourly = payByPlayHourlyVnd(RAM, cfg);
+const cap = monthlyCapVnd(RAM, cfg);
 const disk = diskFeeMonthlyForRamVnd(RAM, cfg);
 const monthly = suggestedMonthlyPriceVnd(RAM, cfg) ?? 0;
 const firstMonth = Math.round((monthly * (100 - cfg.promo.firstMonthDiscountPercent)) / 100);
-const ladder = Object.entries(cfg.monthlyLadderVnd)
-  .map(([gb, price]) => ({ gb: Number(gb), price }))
+const ladder = Object.entries(cfg.hourlyLadderVnd)
+  .map(([gb, price]) => ({ gb: Number(gb), price, cap: monthlyCapVnd(Number(gb), cfg) }))
   .sort((a, b) => a.gb - b.gb);
 ---
 
@@ -42,7 +44,7 @@ const ladder = Object.entries(cfg.monthlyLadderVnd)
     <p>{t.lead}</p>
   </div>
   <div class="pc-grid">
-    <article class="pc-card is-session">
+    <article class="pc-card">
       <h3><Icon name="mica-users" size={18} /> {t.colSession}</h3>
       <p class="pc-price">{fmt(t.sessionPrice, { price: vnd(session) })}</p>
       <p class="pc-sub">{fmt(t.sessionSub, { price5h: vnd(session5h), extend: vnd(extend), first: vnd(first) })}</p>
@@ -53,13 +55,13 @@ const ladder = Object.entries(cfg.monthlyLadderVnd)
       })}</p>
       <a class="plain-link" href="/customer/sessions/">{t.ctaSession} <Icon name="arrow-right" /></a>
     </article>
-    <article class="pc-card">
+    <article class="pc-card is-session">
       <h3><Icon name="mica-moon" size={18} /> {t.colPayByPlay}</h3>
-      <p class="pc-price">{fmt(t.payPrice, { price: vnd(hourly) })}</p>
-      <p class="pc-sub">{fmt(t.paySub, { disk: vnd(disk), waiver: cfg.diskWaiverAwakeHoursMonthly })}</p>
+      <p class="pc-price">{fmt(t.payPrice, { price: vnd(hourly), cap: vnd(cap) })}</p>
+      <p class="pc-sub">{fmt(t.paySub, { disk: vnd(disk), waiver: cfg.diskWaiverAwakeHoursMonthly, cap: vnd(cap) })}</p>
       <p class="pc-row"><strong>{t.rowFit}:</strong> {t.fitPay}</p>
       <p class="pc-row"><strong>{t.rowExample}:</strong> {fmt(t.examplePay, {
-        hours: vnd(hourly * 24), disk: vnd(disk), total: vnd(hourly * 24 + disk),
+        hours: vnd(hourly * 24), disk: vnd(disk), total: vnd(hourly * 24 + disk), cap: vnd(cap),
       })}</p>
       <a class="plain-link" href="/game-server/#cau-hinh">{t.ctaPlans} <Icon name="arrow-right" /></a>
     </article>
@@ -75,7 +77,7 @@ const ladder = Object.entries(cfg.monthlyLadderVnd)
     </article>
   </div>
   <p class="pc-ladder"><span>{t.ladderLabel}</span>
-    {ladder.map((step) => <span class="pc-ladder-item">{fmt(t.ladderItem, { ram: step.gb, price: vnd(step.price) })}</span>)}
+    {ladder.map((step) => <span class="pc-ladder-item">{fmt(t.ladderItem, { ram: step.gb, price: vnd(step.price), cap: vnd(step.cap) })}</span>)}
   </p>
   <div class="pc-notes">
     <article>

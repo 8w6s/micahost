@@ -4,7 +4,7 @@ import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameCatalog } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
-import { getPricingConfig, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
+import { getPricingConfig, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
@@ -34,7 +34,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
       <span><strong>{games.length}</strong> {t.statGames}</span>
       <span>{openCount > 0 ? <><strong>{openCount}</strong> {t.statOpen}</> : t.statDraft}</span>
       <span>{fmt(t.statSession, { price: fmtVnd(pricingCfg.session3hVnd.le4Gb) })}</span>
-      <span>{fmt(t.statPayByPlay, { price: fmtVnd(pricingCfg.payByPlayPerGbHourVnd) })}</span>
+      <span>{fmt(t.statPayByPlay, { price: fmtVnd(payByPlayHourlyVnd(4, pricingCfg)) })}</span>
     </div>
   </div></section>
 

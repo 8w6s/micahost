@@ -4,26 +4,28 @@ import { readFileSync } from 'node:fs';
 import {
   DEFAULT_PRICING_CONFIG,
   diskFeeMonthlyForRamVnd,
+  monthlyCapVnd,
   payByPlayHourlyVnd,
   sessionPriceForRamVnd,
   suggestedMonthlyPriceVnd,
 } from '../../server/pricing';
 
 /**
- * Slop2 pricing presentation: the buổi/giờ/tháng comparison must show
+ * Pricing presentation: the giờ-có-trần/buổi/tháng comparison must show
  * real pricing-config values (not ad copy), and admin presets must be
  * fill-only (never auto-apply/save).
  */
 test('4GB comparison example matches pricing config defaults', () => {
   const cfg = DEFAULT_PRICING_CONFIG;
-  expect(sessionPriceForRamVnd(4, 3, cfg)).toBe(20_000);
-  expect(sessionPriceForRamVnd(4, 5, cfg)).toBe(30_000);
-  expect(payByPlayHourlyVnd(4, cfg)).toBe(800);
+  expect(sessionPriceForRamVnd(4, 3, cfg)).toBe(8_000);
+  expect(sessionPriceForRamVnd(4, 5, cfg)).toBe(12_000);
+  expect(payByPlayHourlyVnd(4, cfg)).toBe(360);
+  expect(monthlyCapVnd(4, cfg)).toBe(95_000);
   expect(diskFeeMonthlyForRamVnd(4, cfg)).toBe(5_000);
-  expect(suggestedMonthlyPriceVnd(4, cfg)).toBe(149_000);
+  expect(suggestedMonthlyPriceVnd(4, cfg)).toBe(95_000);
   // Split-bill math shown on the page: 4 people, first session promo.
-  expect(Math.ceil(20_000 / 4)).toBe(5_000);
-  expect(Math.ceil(cfg.promo.firstSessionVnd / 4)).toBe(2_250);
+  expect(Math.ceil(8_000 / 4)).toBe(2_000);
+  expect(Math.ceil(cfg.promo.firstSessionVnd / 4)).toBe(1_000);
 });
 
 test('PricingCompare reads config helpers, no hardcoded prices', () => {
@@ -31,6 +33,7 @@ test('PricingCompare reads config helpers, no hardcoded prices', () => {
   expect(src).toContain('getPricingConfig()');
   expect(src).toContain('sessionPriceForRamVnd');
   expect(src).toContain('payByPlayHourlyVnd');
+  expect(src).toContain('monthlyCapVnd');
   expect(src).toContain('suggestedMonthlyPriceVnd');
   expect(src).not.toMatch(/20_000|149_000|20\.000|149\.000/);
 });

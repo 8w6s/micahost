@@ -1624,8 +1624,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       </div>
     </form>
     <p class="client-alert" role="note">{lang === 'en'
-      ? 'VietQR top-ups from 100,000 ₫ earn +2% bonus balance. Topping up 50,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups credit 82% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits 16,400 ₫.'
-      : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 50.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 19.000 ₫ nên nạp VietQR 20.000 ₫ hoặc thẻ 50.000 ₫.'}</p>
+      ? 'VietQR top-ups from 100,000 ₫ earn +2% bonus balance. Topping up 20,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups credit 82% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits 16,400 ₫.'
+      : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 20.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 9.000 ₫ nên nạp VietQR thay vì thẻ nhỏ.'}</p>
   </section>
 
   {cardTopup && <CardTopupPanel available={cardTopup.available} kind={cardTopup.kind} creditBps={cardTopup.creditBps} history={cardTopup.history} flash={cardTopup.flash} error={cardTopup.error} />}

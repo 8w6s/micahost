@@ -44,7 +44,7 @@ function goodSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     pricingConfigSaved: true,
     publishConfigSaved: true,
     quota: {
-      config: { nodeRamGb: 32, hostReserveRamGb: 4, quotaPercent: 30, waitlistHoldHours: 48, waitlistNotifyMode: 'auto' },
+      config: { nodeRamGb: 32, hostReserveRamGb: 4, quotaPercent: 30, waitlistHoldHours: 48, waitlistNotifyMode: 'auto', freePoolPercentOfNode: 5 },
       quotaRamGb: 8.4,
       remainingRamGb: 8.4,
       full: false,

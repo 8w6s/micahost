@@ -1135,7 +1135,7 @@ export const adminEn = {
     provMetering: 'Default metering unit',
     provMetering15: '15-minute blocks',
     provMetering1: 'Per minute',
-    provPayByPlayNote: 'Pay-by-play plans: customers pay no monthly/renewal fee, only play hours while awake + a daily disk fee while sleeping. The monthly price above is the default 30-day spending cap; hourly/disk rates derive from RAM (200 VND/GB-hour, disk 1k + 1k/GB) unless overridden. Monthly plans are the premium side line: keep total monthly RAM at most 30% of the node, waitlist + session/pay-by-play suggestions when full; a 32GB preset cannot publish monthly on a 32GB node.',
+    provPayByPlayNote: 'Pay-by-play plans: customers pay no monthly/renewal fee, only play hours while awake + a daily disk fee while sleeping, never above the 30-day cap for the RAM (4GB: 360 VND/hour, cap 95,000 VND; past the cap metering stops and play continues) unless hourly/disk rates are overridden. The monthly price above should equal the cap for the same RAM. Monthly plans are quota-limited to 30% of sellable RAM, waitlist + play-hour/session suggestions when full; a 32GB preset cannot publish monthly on a 32GB node.',
     plansSellingUnit: 'plans active',
     ovhBackupOnBadge: 'OVH Backup Source: Enabled',
     ovhConfigLink: 'Configure OVH Pricing',
