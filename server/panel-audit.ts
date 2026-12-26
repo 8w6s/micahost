@@ -57,6 +57,15 @@ export function panelAuditDetail(
   if (volid) parts.push(`volid=${volid}`);
   const signal = clean(body?.signal, 20);
   if (signal) parts.push(`signal=${signal}`);
+  if (action.startsWith('addons-')) {
+    const source = clean(body?.source, 20);
+    const kind = clean(body?.kind, 20);
+    const project = clean(body?.projectId, 80);
+    const version = clean(body?.versionId, 80);
+    const installId = clean(body?.installId, 80);
+    if (source || kind || project) parts.push(`addon=${source}/${kind}/${project}${version ? `@${version}` : ''}`);
+    if (installId) parts.push(`install=${installId.slice(0, 8)}`);
+  }
   if (action === 'command' || action === 'exec') {
     const command = clean(body?.command, 160);
     if (command) parts.push(`cmd=${command}`);

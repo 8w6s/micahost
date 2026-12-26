@@ -12,6 +12,8 @@ import GameFilePreviewRows from './ui/GameFilePreviewRows.astro';
 import TableSkeletonRows from './ui/TableSkeletonRows.astro';
 import { getGameSubdomain, getInfraNetworkConfig, type GameSubdomainView } from '../../server/shop';
 import GameSubdomainCard from './GameSubdomainCard.astro';
+import AddonInstaller from './AddonInstaller.astro';
+import { isFullAdmin } from '../../server/accounts';
 import type { ShopService } from '../../server/shop';
 import type { CodeEgressUsage } from '../../server/code-abuse';
 import { getMessages, resolveLang } from '../lib/i18n';
@@ -22,6 +24,7 @@ interface Props {
   services: ShopService[];
   accountEmail: string;
   accountRole: 'customer' | 'admin';
+  accountId?: number;
   tab: string;
   preview: boolean;
   active: boolean;
@@ -33,7 +36,7 @@ interface Props {
   codeUsage?: CodeEgressUsage | null;
 }
 
-const { service, services, accountEmail, accountRole, tab, preview, active, connected, resources, serverInfo, connectionError, codeUsage = null } = Astro.props;
+const { service, services, accountEmail, accountRole, accountId = 0, tab, preview, active, connected, resources, serverInfo, connectionError, codeUsage = null } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const g = getMessages(lang).panel.game;
 const isAdmin = !preview && accountRole === 'admin';
@@ -78,10 +81,17 @@ const serviceLabel = service?.status === 'active' ? g.svcActive : service?.statu
 const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() && !active ? g.rtExpired : service.status !== 'active' ? serviceLabel : g.rtUnlinked;
 const quickCommands = ['help', 'list', 'tps', 'say Xin chào mọi người!'];
 
+const showAddons = preview || service?.panel_type === 'game';
+const canManageAddons = preview
+  || (accountId > 0 && service !== null
+    && (accountId === service.account_id || isFullAdmin(accountId)));
 const groups = [
   { label: g.grpManage, items: [
     { id: 'overview', label: g.tabConsole, icon: 'console' as const },
     { id: 'files', label: g.tabFiles, icon: 'folder' as const },
+    ...(showAddons
+      ? [{ id: 'addons', label: g.tabAddons, icon: 'plugin' as const }]
+      : []),
     { id: 'backups', label: g.tabBackups, icon: 'backup' as const },
     { id: 'settings', label: lang === 'en' ? 'Settings' : 'Cài đặt', icon: 'settings' as const },
   ] },
@@ -573,6 +583,17 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <p class="gp-backup-empty">{g.bkLoading}</p>
         </div>
       </section>}
+
+      {tab === 'addons' && showAddons && (
+        <AddonInstaller
+          lang={lang}
+          g={g}
+          preview={preview}
+          operable={operable}
+          canManage={canManageAddons}
+          serverId={serverId}
+        />
+      )}
 
       {tab === 'settings' && <div class="gp-settings-stack" data-game-settings>
         <div class="game-settings-grid">

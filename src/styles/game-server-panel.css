@@ -2090,3 +2090,116 @@
 .gp-egress-fill[data-tone="danger"] { background: var(--danger); }
 .gp-egress-note-danger { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
 .gp-egress-shaping { margin: 0; font-size: 12px; color: var(--dim); }
+
+/* One-click plugin/mod installer (Modrinth + Hangar) */
+.gp-addon-profile {
+  flex: 0 0 auto; padding: 5px 11px; border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill); background: var(--accent-soft);
+  color: var(--accent); font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.gp-addon-controls {
+  display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: 10px; margin-top: 14px;
+}
+.gp-addon-kinds, .gp-addon-sources { display: flex; flex-wrap: wrap; gap: 6px; }
+.gp-addon-kind, .gp-addon-source {
+  min-height: 36px; padding: 7px 14px; border: 1px solid var(--border);
+  border-radius: var(--radius-pill); background: var(--surface-raised);
+  color: var(--muted); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer;
+}
+.gp-addon-kind:hover, .gp-addon-source:hover { color: var(--ink); border-color: var(--border-strong); }
+.gp-addon-kind.is-active, .gp-addon-source.is-active {
+  border-color: var(--ink); background: var(--ink); color: var(--on-brand);
+}
+.gp-addon-search {
+  display: flex; align-items: center; gap: 8px; margin-top: 12px;
+  padding: 6px 6px 6px 14px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface);
+}
+.gp-addon-search:focus-within { border-color: var(--border-strong); }
+.gp-addon-search-icon { display: inline-flex; color: var(--dim); flex: 0 0 auto; }
+.gp-addon-search input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+  color: var(--ink); font: inherit; font-size: 14px;
+}
+.gp-addon-search input::placeholder { color: var(--dim); }
+.gp-addon-hint { margin: 8px 2px 0; color: var(--dim); font-size: 12px; line-height: 1.5; }
+.gp-addon-results {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px; margin-top: 14px;
+}
+.gp-addon-results > .gp-backup-empty { grid-column: 1 / -1; }
+.gp-addon-hit {
+  display: flex; flex-direction: column; gap: 9px; padding: 14px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+}
+.gp-addon-hit-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.gp-addon-icon {
+  width: 42px; height: 42px; flex: 0 0 42px; border-radius: 8px;
+  object-fit: cover; background: var(--surface-raised);
+}
+.gp-addon-icon.is-fallback {
+  display: grid; place-items: center; border: 1px solid var(--violet-border);
+  background: var(--violet-soft); color: var(--violet);
+  font-size: 18px; font-weight: 800;
+}
+.gp-addon-hit-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gp-addon-hit-titles strong { color: var(--ink); font-size: 15px; overflow-wrap: anywhere; }
+.gp-addon-meta { color: var(--dim); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.gp-addon-desc {
+  margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.gp-addon-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.gp-addon-chips span {
+  padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--radius-pill);
+  color: var(--dim); font-size: 11px; font-weight: 650;
+}
+.gp-addon-badge {
+  display: inline-block; padding: 1px 8px; border: 1px solid var(--border);
+  border-radius: var(--radius-pill); font-size: 11px; font-weight: 700;
+  vertical-align: 1px; white-space: nowrap;
+}
+.gp-addon-badge[data-tone="ok"] {
+  border-color: var(--success-border); background: var(--success-soft); color: var(--success);
+}
+.gp-addon-badge[data-tone="warn"] {
+  border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning);
+}
+.gp-addon-versions-btn { align-self: flex-start; margin-top: auto; }
+.gp-addon-versions { display: flex; flex-direction: column; gap: 8px; }
+.gp-addon-version, .gp-addon-installed-row {
+  display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: 10px 14px; padding: 11px 13px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised);
+}
+.gp-addon-version-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 220px; }
+.gp-addon-version-main strong { color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
+.gp-addon-deps { margin: 2px 0 0; color: var(--dim); font-size: 12px; line-height: 1.5; }
+.gp-addon-deps.is-missing { color: var(--warning); }
+.gp-addon-more { display: flex; justify-content: center; margin-top: 14px; }
+.gp-addon-installed-head {
+  display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: 10px; margin-top: 22px;
+}
+.gp-addon-installed-head h3 {
+  display: flex; align-items: center; gap: 8px; margin: 0;
+  color: var(--ink); font-size: 15px;
+}
+.gp-addon-installed { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.gp-addon-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 900px) {
+  .gp-addon-results { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .gp-addon-search { flex-wrap: wrap; padding: 10px; }
+  .gp-addon-search input { flex: 1 1 calc(100% - 30px); min-height: 36px; }
+  .gp-addon-search .game-power-button { flex: 1 1 100%; justify-content: center; min-height: 44px; }
+  .gp-addon-kind, .gp-addon-source { min-height: 44px; }
+  .gp-addon-version, .gp-addon-installed-row { flex-direction: column; align-items: stretch; }
+  .gp-addon-version-main { flex: none; }
+  .gp-addon-version .game-power-button, .gp-addon-row-actions .game-power-button {
+    flex: 1 1 auto; justify-content: center; min-height: 44px;
+  }
+  .gp-addon-profile { white-space: normal; }
+}

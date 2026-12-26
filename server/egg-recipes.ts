@@ -645,7 +645,7 @@ export interface UseRecipeResult {
 /* Artifact download (pre-charge) + install execution                  */
 /* ------------------------------------------------------------------ */
 
-const ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
+export const ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
 const ARTIFACT_TOTAL_MAX_BYTES = 192 * 1024 * 1024;
 /** L2 (bughunt6): overall deadline for the whole pre-charge artifact
  *  download phase (not per hop), so a slow-drip set of 64 artifacts
@@ -789,7 +789,12 @@ export function assertAllowedArtifactHost(raw: string, allowedHosts: ReadonlySet
   return url;
 }
 
-async function fetchCapped(
+/**
+ * Host-allowlisted, DNS-pinned, size-capped HTTPS GET shared with the
+ * panel modpack/plugin installer (server/modpack-installer.ts) so both
+ * paths enforce identical artifact-download safety.
+ */
+export async function fetchArtifactCapped(
   url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
 ): Promise<Uint8Array> {
   let current = url;
@@ -925,7 +930,7 @@ export function resolveHangarDownload(
  */
 export async function downloadHangarArtifact(
   artifact: RecipeArtifact,
-  fetchHttp: ArtifactHttpFetch = fetchCapped,
+  fetchHttp: ArtifactHttpFetch = fetchArtifactCapped,
   deadlineAt?: number,
 ): Promise<Uint8Array> {
   const slug = artifact.source.projectId ?? '';
@@ -967,7 +972,7 @@ export async function downloadHangarArtifact(
 async function downloadArtifactDefault(
   artifact: RecipeArtifact, baseEggId: string, deadlineAt?: number,
 ): Promise<Uint8Array> {
-  const fetchHttp = recipeInstallDeps.fetchHttp ?? fetchCapped;
+  const fetchHttp = recipeInstallDeps.fetchHttp ?? fetchArtifactCapped;
   if (artifact.source.type === 'url') {
     return fetchHttp(artifact.source.url!, ARTIFACT_MAX_BYTES, undefined, deadlineAt);
   }

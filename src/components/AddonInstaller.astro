@@ -1,0 +1,715 @@
+---
+import Icon from './Icon.astro';
+
+/**
+ * One-click plugin/mod installer tab (Modrinth + Hangar).
+ * All data flows through /api/panel/<id>/addons-*; the client only
+ * sends source/kind/project/version ids — never URLs. Preview mode
+ * renders seeded sample data with mutations disabled.
+ */
+interface Props {
+  lang: 'vi' | 'en';
+  g: Record<string, string>;
+  preview: boolean;
+  operable: boolean;
+  canManage: boolean;
+  serverId: string;
+}
+const { lang, g, preview, operable, canManage, serverId } = Astro.props;
+---
+
+<section
+  class="game-panel-card gp-sleep-card gp-addon-card"
+  data-addons
+  data-server-id={serverId}
+  data-preview={String(preview)}
+  data-operable={String(operable)}
+  data-can-manage={String(canManage)}
+  data-lang={lang}
+  data-addon-i18n={JSON.stringify(g)}
+  aria-label={g.adTitle}
+>
+  <div class="gp-sleep-head">
+    <div class="gp-sleep-title">
+      <span class="zy-stat-icon" aria-hidden="true"><Icon name="plugin" size={16} /></span>
+      <div>
+        <h2>{g.adTitle}</h2>
+        <p>{preview ? g.adPreviewNote : g.adDesc}</p>
+      </div>
+    </div>
+    <span class="gp-addon-profile" data-addon-profile hidden></span>
+  </div>
+
+  <p class="gp-sleep-note" data-addon-unsupported hidden>{g.adUnsupported}</p>
+  <p class="gp-sleep-note" data-addon-readonly hidden>{g.adReadOnly}</p>
+  <p class="gp-sleep-note" data-addon-suspended hidden>{g.adSuspended}</p>
+  <p class="game-panel-feedback" role="status" data-addon-feedback hidden></p>
+
+  <div data-addon-main hidden>
+    <div class="gp-addon-controls">
+      <div class="gp-addon-kinds" role="tablist" data-addon-kinds></div>
+      <div class="gp-addon-sources" data-addon-sources hidden>
+        <button type="button" class="gp-addon-source is-active" data-addon-source="modrinth">{g.adSourceModrinth}</button>
+        <button type="button" class="gp-addon-source" data-addon-source="hangar">{g.adSourceHangar}</button>
+      </div>
+    </div>
+
+    <form class="gp-addon-search" data-addon-search>
+      <span class="gp-addon-search-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
+      <input
+        type="search"
+        data-addon-query
+        placeholder={g.adSearchPlaceholder}
+        maxlength="80"
+        autocomplete="off"
+        aria-label={g.adSearchBtn}
+      />
+      <button type="submit" class="game-power-button start" data-addon-search-btn>
+        <Icon name="search" size={14} /> {g.adSearchBtn}
+      </button>
+    </form>
+    <p class="gp-addon-hint">{g.adBrowseHint} {g.adRestartHint}</p>
+
+    <div class="gp-addon-results" data-addon-results aria-live="polite">
+      <p class="gp-backup-empty">{g.adLoading}</p>
+    </div>
+    <div class="gp-addon-more" data-addon-more-wrap hidden>
+      <button type="button" class="game-power-button" data-addon-more>{g.adMoreBtn}</button>
+    </div>
+
+    <div class="gp-addon-installed-head">
+      <h3><Icon name="modpack" size={15} /> {g.adInstalledTitle}</h3>
+      <button type="button" class="game-power-button" data-addon-check-updates>
+        <Icon name="refresh" size={14} /> {g.adCheckUpdatesBtn}
+      </button>
+    </div>
+    <div class="gp-addon-installed" data-addon-installed aria-live="polite">
+      <p class="gp-backup-empty">{g.adLoading}</p>
+    </div>
+  </div>
+</section>
+
+<script>
+  const root = document.querySelector<HTMLElement>('[data-addons]');
+  if (root) {
+    const g: Record<string, string> = (() => {
+      try { return JSON.parse(root.dataset.addonI18n || '{}'); }
+      catch { return {}; }
+    })();
+    const lang = root.dataset.lang === 'en' ? 'en' : 'vi';
+    const preview = root.dataset.preview === 'true';
+    const serverId = root.dataset.serverId || '';
+    const canManage = root.dataset.canManage === 'true';
+    const fmt = (template: string, vars: Record<string, string>) =>
+      template.replace(/\{(\w+)\}/g, (m, key) => vars[key] ?? m);
+    const endpoint = (action: string) =>
+      `/api/panel/${encodeURIComponent(serverId)}/${action}`;
+
+    type Hit = any;
+    const state: {
+      profile: any; installed: any[]; operable: boolean;
+      source: string; kind: string; query: string; offset: number;
+      total: number; hits: Hit[]; busy: boolean;
+      versions: Map<string, any[]>; openProject: string | null;
+      updates: Map<string, any>;
+    } = {
+      profile: null, installed: [], operable: root.dataset.operable === 'true',
+      source: 'modrinth', kind: 'plugin', query: '', offset: 0,
+      total: 0, hits: [], busy: false,
+      versions: new Map(), openProject: null, updates: new Map(),
+    };
+
+    const el = <T extends HTMLElement>(selector: string) =>
+      root.querySelector<T>(selector);
+    const feedback = el<HTMLElement>('[data-addon-feedback]')!;
+    const showFeedback = (message: string, isError = false) => {
+      feedback.textContent = message;
+      feedback.classList.toggle('error', isError);
+      feedback.hidden = !message;
+    };
+
+    const api = async (action: string, body?: unknown, params?: Record<string, string>) => {
+      const url = params
+        ? `${endpoint(action)}?${new URLSearchParams(params)}`
+        : endpoint(action);
+      const response = await fetch(url, body === undefined ? {} : {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(data.error || data.message || g.adLoadErr) as Error & { code?: string; status?: number };
+        error.code = data.code;
+        error.status = response.status;
+        throw error;
+      }
+      return data;
+    };
+
+    const confirmDialog = async (message: string, title: string, confirmLabel: string) => {
+      const w = window as unknown as {
+        micaConfirm?: (m: string, o: object) => Promise<boolean>;
+      };
+      return w.micaConfirm
+        ? w.micaConfirm(message, { title, confirmLabel, danger: true })
+        : window.confirm(message);
+    };
+
+    const fmtBytes = (bytes: number | null) => {
+      if (!bytes) return '—';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(0)} KB`;
+      return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+    };
+    const fmtCount = (n: number) =>
+      new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN', { notation: 'compact' }).format(n || 0);
+    const fmtDate = (iso: string | null) => {
+      if (!iso) return '';
+      const date = new Date(iso);
+      return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(
+        lang === 'en' ? 'en-US' : 'vi-VN',
+        { day: '2-digit', month: '2-digit', year: 'numeric' },
+      ).format(date);
+    };
+    const kindLabel = (kind: string) => ({
+      plugin: g.adKindPlugin, mod: g.adKindMod,
+      datapack: g.adKindDatapack, resourcepack: g.adKindResourcepack,
+    } as Record<string, string>)[kind] ?? kind;
+    const installedFor = (source: string, kind: string, projectId: string) =>
+      state.installed.find((row) =>
+        row.source === source && row.kind === kind && row.project_id === projectId);
+    const mutationsDisabled = () => preview || state.busy || !state.operable || !canManage;
+
+    /* ---------- seeded preview data ---------- */
+    const seedPreview = () => {
+      state.profile = {
+        eggId: 'minecraft-paper', mcVersion: '1.21.4', loader: 'paper',
+        kinds: ['plugin', 'datapack', 'resourcepack'], hangar: true,
+      };
+      state.installed = [
+        {
+          id: 'sample-lp', source: 'modrinth', kind: 'plugin', project_id: 'projLP',
+          project_name: 'LuckPerms', version_id: 'verLP1', version_name: '5.4.141',
+          file_name: 'LuckPerms-Bukkit-5.4.141.jar', target_dir: 'plugins',
+          sha256: 'a1b2c3d4e5f6a7b8c9d0', size_bytes: 1_450_000,
+        },
+        {
+          id: 'sample-vv', source: 'hangar', kind: 'plugin', project_id: 'ViaVersion',
+          project_name: 'ViaVersion', version_id: '5.9.0', version_name: '5.9.0',
+          file_name: 'ViaVersion-5.9.0.jar', target_dir: 'plugins',
+          sha256: 'f6e5d4c3b2a19876', size_bytes: 5_200_000,
+        },
+      ];
+      state.updates.set('sample-lp', {
+        installId: 'sample-lp', updateAvailable: true,
+        latestVersionId: 'verLP2', latestVersionName: '5.5.0',
+      });
+      state.hits = [
+        {
+          source: 'modrinth', kind: 'plugin', projectId: 'projLP', slug: 'luckperms',
+          title: 'LuckPerms', author: 'Luck', downloads: 4_800_000, follows: 12_000,
+          description: lang === 'en'
+            ? 'Permissions plugin with web editor, groups and contexts.'
+            : 'Plugin phân quyền với trình sửa web, nhóm và ngữ cảnh.',
+          categories: ['paper', 'spigot'], iconUrl: null, installedVersion: '5.4.141',
+        },
+        {
+          source: 'modrinth', kind: 'plugin', projectId: 'projEss', slug: 'essentialsx',
+          title: 'EssentialsX', author: 'EssentialsX Team', downloads: 2_900_000, follows: 8_400,
+          description: lang === 'en'
+            ? 'Core commands: homes, kits, economy hooks, teleport.'
+            : 'Lệnh cốt lõi: home, kit, kinh tế, dịch chuyển.',
+          categories: ['paper', 'bukkit'], iconUrl: null, installedVersion: null,
+        },
+        {
+          source: 'modrinth', kind: 'plugin', projectId: 'projGS', slug: 'geyser',
+          title: 'Geyser', author: 'GeyserMC', downloads: 1_700_000, follows: 6_100,
+          description: lang === 'en'
+            ? 'Let Bedrock / phone players join your Java server.'
+            : 'Cho người chơi Bedrock / điện thoại vào cùng server Java.',
+          categories: ['paper'], iconUrl: null, installedVersion: null,
+        },
+        {
+          source: 'modrinth', kind: 'plugin', projectId: 'projDyn', slug: 'dynmap',
+          title: 'Dynmap', author: 'mikeprimm', downloads: 980_000, follows: 3_200,
+          description: lang === 'en'
+            ? 'Live web map of your world for the whole group.'
+            : 'Bản đồ web trực tiếp của world cho cả nhóm xem.',
+          categories: ['paper', 'spigot'], iconUrl: null, installedVersion: null,
+        },
+      ];
+      state.total = state.hits.length;
+      (state as any).seedHits = state.hits;
+      state.versions.set('modrinth:projEss', [
+        {
+          source: 'modrinth', kind: 'plugin', projectId: 'projEss', versionId: 'verEss1',
+          versionName: '2.21.1', versionType: 'release', publishedAt: '2026-12-10T00:00:00Z',
+          downloads: 120_000, fileName: 'EssentialsX-2.21.1.jar', sizeBytes: 4_100_000,
+          gameVersions: ['1.21.4'], loaders: ['paper'],
+          dependencies: [{ name: 'Vault', projectId: 'projVault', required: true, type: 'required', installed: false }],
+          installable: true, blockedReason: null,
+        },
+      ]);
+    };
+
+    /* ---------- rendering ---------- */
+    const renderProfile = () => {
+      const pill = el<HTMLElement>('[data-addon-profile]')!;
+      if (!state.profile) { pill.hidden = true; return; }
+      pill.hidden = false;
+      pill.textContent = `${g.adProfileLabel} Minecraft ${state.profile.mcVersion} · ${state.profile.loader}`;
+      const kinds = el<HTMLElement>('[data-addon-kinds]')!;
+      kinds.replaceChildren(...state.profile.kinds.map((kind: string) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `gp-addon-kind${kind === state.kind ? ' is-active' : ''}`;
+        btn.textContent = kindLabel(kind);
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(kind === state.kind));
+        btn.addEventListener('click', () => {
+          if (state.kind === kind) return;
+          state.kind = kind;
+          if (kind !== 'plugin') state.source = 'modrinth';
+          state.openProject = null;
+          renderProfile();
+          void search(true);
+        });
+        return btn;
+      }));
+      const sources = el<HTMLElement>('[data-addon-sources]')!;
+      sources.hidden = !(state.profile.hangar && state.kind === 'plugin');
+      sources.querySelectorAll<HTMLButtonElement>('[data-addon-source]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.addonSource === state.source);
+      });
+      el<HTMLElement>('[data-addon-readonly]')!.hidden = preview || canManage;
+      el<HTMLElement>('[data-addon-suspended]')!.hidden = preview || state.operable;
+    };
+
+    const depHint = (version: any) => {
+      const deps = version.dependencies ?? [];
+      if (!deps.length) return null;
+      const wrap = document.createElement('p');
+      wrap.className = 'gp-addon-deps';
+      const required = deps.filter((d: any) => d.required);
+      const optional = deps.filter((d: any) => !d.required);
+      const parts: string[] = [];
+      if (required.length) {
+        parts.push(`${g.adDepsRequired} ${required.map((d: any) =>
+          `${d.name} (${d.installed ? g.adDepInstalled : g.adDepMissing})`).join(', ')}`);
+      }
+      if (optional.length) {
+        parts.push(`${g.adDepsOptional} ${optional.map((d: any) => d.name).join(', ')}`);
+      }
+      wrap.textContent = parts.join(' · ');
+      if (required.some((d: any) => !d.installed)) wrap.classList.add('is-missing');
+      return wrap;
+    };
+
+    const versionRow = (hit: Hit, version: any) => {
+      const row = document.createElement('div');
+      row.className = 'gp-addon-version';
+      const main = document.createElement('div');
+      main.className = 'gp-addon-version-main';
+      const title = document.createElement('strong');
+      title.textContent = version.versionName;
+      const badge = document.createElement('span');
+      badge.className = 'gp-addon-badge';
+      badge.dataset.tone = /release/i.test(version.versionType) ? 'ok' : 'warn';
+      badge.textContent = version.versionType;
+      title.append(' ', badge);
+      const meta = document.createElement('span');
+      meta.className = 'gp-addon-meta';
+      meta.textContent = [
+        fmtDate(version.publishedAt),
+        fmtBytes(version.sizeBytes),
+        `${fmtCount(version.downloads)} ${g.adDownloads}`,
+        version.fileName ?? '',
+      ].filter(Boolean).join(' · ');
+      main.append(title, meta);
+      const deps = depHint(version);
+      if (deps) main.append(deps);
+
+      const installed = installedFor(hit.source, hit.kind, hit.projectId);
+      const isCurrent = installed?.version_id === version.versionId;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'game-power-button start';
+      if (!version.installable) {
+        btn.textContent = version.blockedReason === 'external-only'
+          ? g.adExternalOnly
+          : version.blockedReason === 'too-large' ? g.adTooLarge : g.adBadFile;
+        btn.disabled = true;
+      } else if (isCurrent) {
+        btn.textContent = fmt(g.adInstalledBadge, { version: version.versionName });
+        btn.disabled = true;
+      } else {
+        btn.textContent = installed ? g.adUpdateBtn : g.adInstallBtn;
+        btn.disabled = mutationsDisabled();
+        btn.addEventListener('click', () => { void install(hit, version); });
+      }
+      row.append(main, btn);
+      return row;
+    };
+
+    const renderResults = () => {
+      const wrap = el<HTMLElement>('[data-addon-results]')!;
+      if (!state.hits.length) {
+        const empty = document.createElement('p');
+        empty.className = 'gp-backup-empty';
+        empty.textContent = g.adEmpty;
+        wrap.replaceChildren(empty);
+      } else {
+        wrap.replaceChildren(...state.hits.map((hit) => {
+          const card = document.createElement('article');
+          card.className = 'gp-addon-hit';
+          const head = document.createElement('div');
+          head.className = 'gp-addon-hit-head';
+          if (hit.iconUrl) {
+            const img = document.createElement('img');
+            img.className = 'gp-addon-icon';
+            img.src = hit.iconUrl;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.referrerPolicy = 'no-referrer';
+            head.append(img);
+          } else {
+            const fallback = document.createElement('span');
+            fallback.className = 'gp-addon-icon is-fallback';
+            fallback.textContent = (hit.title || '?').slice(0, 1).toUpperCase();
+            head.append(fallback);
+          }
+          const titles = document.createElement('div');
+          titles.className = 'gp-addon-hit-titles';
+          const title = document.createElement('strong');
+          title.textContent = hit.title;
+          const installed = installedFor(hit.source, hit.kind, hit.projectId);
+          if (installed) {
+            const badge = document.createElement('span');
+            badge.className = 'gp-addon-badge';
+            badge.dataset.tone = 'ok';
+            badge.textContent = fmt(g.adInstalledBadge, { version: installed.version_name });
+            title.append(' ', badge);
+          }
+          const meta = document.createElement('span');
+          meta.className = 'gp-addon-meta';
+          meta.textContent = [
+            hit.author ? `${g.adBy} ${hit.author}` : '',
+            `${fmtCount(hit.downloads)} ${g.adDownloads}`,
+            hit.source === 'hangar' ? g.adSourceHangar : g.adSourceModrinth,
+          ].filter(Boolean).join(' · ');
+          titles.append(title, meta);
+          head.append(titles);
+          card.append(head);
+
+          if (hit.description) {
+            const desc = document.createElement('p');
+            desc.className = 'gp-addon-desc';
+            desc.textContent = hit.description;
+            card.append(desc);
+          }
+          if (hit.categories?.length) {
+            const chips = document.createElement('div');
+            chips.className = 'gp-addon-chips';
+            for (const category of hit.categories.slice(0, 5)) {
+              const chip = document.createElement('span');
+              chip.textContent = category;
+              chips.append(chip);
+            }
+            card.append(chips);
+          }
+
+          const key = `${hit.source}:${hit.projectId}`;
+          const toggle = document.createElement('button');
+          toggle.type = 'button';
+          toggle.className = 'game-power-button gp-addon-versions-btn';
+          toggle.textContent = state.openProject === key ? g.adHideVersionsBtn : g.adVersionsBtn;
+          toggle.addEventListener('click', () => { void toggleVersions(hit); });
+          card.append(toggle);
+
+          if (state.openProject === key) {
+            const list = document.createElement('div');
+            list.className = 'gp-addon-versions';
+            const versions = state.versions.get(key);
+            if (!versions) {
+              const loading = document.createElement('p');
+              loading.className = 'gp-backup-empty';
+              loading.textContent = g.adLoading;
+              list.append(loading);
+            } else if (!versions.length) {
+              const empty = document.createElement('p');
+              empty.className = 'gp-backup-empty';
+              empty.textContent = g.adNoVersions;
+              list.append(empty);
+            } else {
+              list.append(...versions.map((version: any) => versionRow(hit, version)));
+            }
+            card.append(list);
+          }
+          return card;
+        }));
+      }
+      el<HTMLElement>('[data-addon-more-wrap]')!.hidden =
+        preview || state.hits.length >= state.total;
+    };
+
+    const renderInstalled = () => {
+      const wrap = el<HTMLElement>('[data-addon-installed]')!;
+      if (!state.installed.length) {
+        const empty = document.createElement('p');
+        empty.className = 'gp-backup-empty';
+        empty.textContent = g.adInstalledEmpty;
+        wrap.replaceChildren(empty);
+        return;
+      }
+      wrap.replaceChildren(...state.installed.map((row) => {
+        const item = document.createElement('article');
+        item.className = 'gp-addon-installed-row';
+        const main = document.createElement('div');
+        main.className = 'gp-addon-version-main';
+        const title = document.createElement('strong');
+        title.textContent = `${row.project_name} ${row.version_name}`;
+        const update = state.updates.get(row.id);
+        if (update?.updateAvailable) {
+          const badge = document.createElement('span');
+          badge.className = 'gp-addon-badge';
+          badge.dataset.tone = 'warn';
+          badge.textContent = fmt(g.adUpdateAvailable, { version: update.latestVersionName ?? '' });
+          title.append(' ', badge);
+        } else if (update) {
+          const badge = document.createElement('span');
+          badge.className = 'gp-addon-badge';
+          badge.dataset.tone = 'ok';
+          badge.textContent = g.adUpToDate;
+          title.append(' ', badge);
+        }
+        const meta = document.createElement('span');
+        meta.className = 'gp-addon-meta';
+        meta.textContent = [
+          kindLabel(row.kind),
+          row.source === 'hangar' ? g.adSourceHangar : g.adSourceModrinth,
+          `${row.target_dir}/${row.file_name}`,
+          fmtBytes(row.size_bytes),
+          row.sha256 ? `${g.adShaLabel} ${String(row.sha256).slice(0, 12)}…` : '',
+        ].filter(Boolean).join(' · ');
+        main.append(title, meta);
+        const actions = document.createElement('div');
+        actions.className = 'gp-addon-row-actions';
+        if (update?.updateAvailable && update.latestVersionId) {
+          const updateBtn = document.createElement('button');
+          updateBtn.type = 'button';
+          updateBtn.className = 'game-power-button start';
+          updateBtn.textContent = g.adUpdateBtn;
+          updateBtn.disabled = mutationsDisabled();
+          updateBtn.addEventListener('click', () => {
+            void install(
+              {
+                source: row.source, kind: row.kind, projectId: row.project_id,
+                title: row.project_name, slug: row.project_slug,
+              },
+              { versionId: update.latestVersionId, versionName: update.latestVersionName },
+            );
+          });
+          actions.append(updateBtn);
+        }
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'game-power-button stop';
+        removeBtn.textContent = g.adRemoveBtn;
+        removeBtn.disabled = mutationsDisabled();
+        removeBtn.addEventListener('click', () => { void remove(row); });
+        actions.append(removeBtn);
+        item.append(main, actions);
+        return item;
+      }));
+    };
+
+    const renderAll = () => { renderProfile(); renderResults(); renderInstalled(); };
+
+    /* ---------- actions ---------- */
+    async function search(reset: boolean) {
+      if (preview) {
+        const q = state.query.toLowerCase();
+        const all = (state as any).seedHits ?? state.hits;
+        state.hits = q
+          ? all.filter((hit: Hit) =>
+            hit.title.toLowerCase().includes(q) || hit.description.toLowerCase().includes(q))
+          : all;
+        state.total = state.hits.length;
+        renderResults();
+        return;
+      }
+      if (reset) { state.offset = 0; state.hits = []; }
+      const wrap = el<HTMLElement>('[data-addon-results]')!;
+      if (reset) {
+        const loading = document.createElement('p');
+        loading.className = 'gp-backup-empty';
+        loading.textContent = g.adLoading;
+        wrap.replaceChildren(loading);
+      }
+      try {
+        const result = await api('addons-search', undefined, {
+          source: state.source, kind: state.kind,
+          q: state.query, offset: String(state.offset),
+        });
+        state.hits = reset ? result.hits : [...state.hits, ...result.hits];
+        state.total = result.total;
+        renderResults();
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+        if (reset) renderResults();
+      }
+    }
+
+    async function toggleVersions(hit: Hit) {
+      const key = `${hit.source}:${hit.projectId}`;
+      if (state.openProject === key) {
+        state.openProject = null;
+        renderResults();
+        return;
+      }
+      state.openProject = key;
+      renderResults();
+      if (preview || state.versions.has(key)) return;
+      try {
+        const result = await api('addons-versions', undefined, {
+          source: hit.source, kind: hit.kind, projectId: hit.projectId,
+        });
+        state.versions.set(key, result.versions);
+      } catch (error) {
+        state.versions.set(key, []);
+        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+      }
+      renderResults();
+    }
+
+    async function install(hit: Hit, version: any, overwrite = false) {
+      if (mutationsDisabled()) return;
+      state.busy = true;
+      showFeedback(g.adInstalling);
+      renderAll();
+      try {
+        const result = await api('addons-install', {
+          source: hit.source, kind: hit.kind, projectId: hit.projectId,
+          versionId: version.versionId, projectName: hit.title,
+          projectSlug: hit.slug ?? '', overwrite,
+        });
+        state.installed = result.addons.installed;
+        state.updates.delete(result.addon.id);
+        state.versions.clear();
+        const missing = (result.missingDependencies ?? [])
+          .map((d: any) => d.name).join(', ');
+        showFeedback(
+          fmt(result.updated ? g.adUpdatedOk : g.adInstalledOk, {
+            name: result.addon.project_name, version: result.addon.version_name,
+          }) + (missing ? ` ${g.adDepsRequired} ${missing} (${g.adDepMissing}).` : '')
+          + (result.warning ? ` ${result.warning}` : ''),
+        );
+      } catch (error) {
+        const err = error as Error & { code?: string };
+        if (err.code === 'addons.file-exists' && !overwrite) {
+          state.busy = false;
+          const ok = await confirmDialog(
+            fmt(g.adOverwriteConfirm, { file: version.fileName ?? '' }),
+            g.adOverwriteTitle, g.adOverwriteBtn,
+          );
+          if (ok) return install(hit, version, true);
+          showFeedback('');
+        } else {
+          showFeedback(err.message || g.adLoadErr, true);
+        }
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    }
+
+    async function remove(row: any) {
+      if (mutationsDisabled()) return;
+      const ok = await confirmDialog(
+        fmt(g.adRemoveConfirm, {
+          name: row.project_name, version: row.version_name, file: row.file_name,
+        }),
+        g.adRemoveTitle, g.adRemoveBtn,
+      );
+      if (!ok) return;
+      state.busy = true;
+      renderAll();
+      try {
+        const result = await api('addons-remove', { installId: row.id, confirm: true });
+        state.installed = result.addons.installed;
+        state.updates.delete(row.id);
+        state.versions.clear();
+        showFeedback(fmt(g.adRemovedOk, { name: row.project_name }));
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    }
+
+    /* ---------- wiring ---------- */
+    el<HTMLFormElement>('[data-addon-search]')!.addEventListener('submit', (event) => {
+      event.preventDefault();
+      state.query = el<HTMLInputElement>('[data-addon-query]')!.value.trim();
+      state.openProject = null;
+      void search(true);
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-addon-source]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (state.source === btn.dataset.addonSource) return;
+        state.source = btn.dataset.addonSource || 'modrinth';
+        state.openProject = null;
+        renderProfile();
+        void search(true);
+      });
+    });
+    el<HTMLButtonElement>('[data-addon-more]')!.addEventListener('click', () => {
+      state.offset = state.hits.length;
+      void search(false);
+    });
+    el<HTMLButtonElement>('[data-addon-check-updates]')!.addEventListener('click', async () => {
+      if (preview || state.busy) return;
+      state.busy = true;
+      showFeedback(g.adCheckingUpdates);
+      try {
+        const result = await api('addons-update-check', {});
+        state.updates = new Map(result.updates.map((u: any) => [u.installId, u]));
+        showFeedback('');
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    });
+
+    const init = async () => {
+      if (preview) {
+        seedPreview();
+        el<HTMLElement>('[data-addon-main]')!.hidden = false;
+        renderAll();
+        return;
+      }
+      try {
+        const result = await api('addons');
+        const addons = result.addons;
+        if (!addons.supported) {
+          el<HTMLElement>('[data-addon-unsupported]')!.hidden = false;
+          return;
+        }
+        state.profile = addons.profile;
+        state.installed = addons.installed;
+        state.operable = addons.operable;
+        state.kind = state.profile.kinds[0];
+        el<HTMLElement>('[data-addon-main]')!.hidden = false;
+        renderAll();
+        await search(true);
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+      }
+    };
+    void init();
+  }
+</script>

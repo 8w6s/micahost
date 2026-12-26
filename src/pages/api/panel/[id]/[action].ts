@@ -59,6 +59,10 @@ import {
   BackupError, createServiceBackup, deleteServiceBackup, fileReadableStream,
   getBackupStatus, resolveBackupDownload, restoreServiceBackup,
 } from '../../../../../server/service-backups';
+import {
+  InstallerError, checkAddonUpdates, getInstallerContext, installAddon,
+  listAddonVersions, listInstalledAddons, removeAddon, searchAddons,
+} from '../../../../../server/modpack-installer';
 
 export const prerender = false;
 
@@ -130,6 +134,11 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'subdomain-claim': { limit: 10, windowMs: 10 * 60_000 },
   'subdomain-rename': { limit: 10, windowMs: 10 * 60_000 },
   'subdomain-release': { limit: 5, windowMs: 10 * 60_000 },
+  'addons-search': { limit: 60, windowMs: 60_000 },
+  'addons-versions': { limit: 60, windowMs: 60_000 },
+  'addons-install': { limit: 10, windowMs: 10 * 60_000 },
+  'addons-remove': { limit: 20, windowMs: 10 * 60_000 },
+  'addons-update-check': { limit: 6, windowMs: 10 * 60_000 },
 };
 const PANEL_DEFAULT_RATE = { limit: 240, windowMs: 60_000 };
 
@@ -155,7 +164,11 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
     /* Subdomain status/check/release stay available while suspended;
        claim/rename keep the active-service gate below. */
     || action === 'subdomain' || action === 'subdomain-check'
-    || action === 'subdomain-release';
+    || action === 'subdomain-release'
+    /* Addon reads (installed list/search/versions) stay available while
+       suspended; install/remove keep the active gate + module guard. */
+    || action === 'addons' || action === 'addons-search'
+    || action === 'addons-versions';
   // H4: pay-by-play has no monthly clock; active + pay-by-play is operable
   // regardless of the stale expires_at.
   const expired = service.expires_at <= Date.now() && !isPayByPlayService(service.id);
@@ -935,6 +948,114 @@ async function handleBackupPost(service: ShopService, action: string, request: R
   return errJson(m, 'actionNotFound', 404);
 }
 
+/* One-click plugin/mod installer (server/modpack-installer.ts).
+   Reads (installed/search/versions/update-check) are open to anyone
+   with panel access to the service; install/remove write code onto
+   the customer's server, so like backups they are owner-or-full-admin
+   only. Suspended/expired guards live in the module (all actors). */
+const ADDON_ACTIONS = new Set([
+  'addons', 'addons-search', 'addons-versions',
+  'addons-install', 'addons-remove', 'addons-update-check',
+]);
+
+function addonErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
+  if (error instanceof InstallerError) {
+    const dict = isEn ? errorsEn : errorsVi;
+    const code = `addons.${error.code}`;
+    const text = isEn || !/[^\x00-\x7F]/.test(error.message)
+      ? ((dict as Record<string, string>)[code] ?? m.addonsFailed)
+      : error.message;
+    return json({ error: text, message: text, code }, error.status);
+  }
+  console.error('panel addons api error:', error instanceof Error ? error.message : error);
+  return errJson(m, 'addonsFailed', 502);
+}
+
+function addonContext(service: ShopService) {
+  const ctx = getInstallerContext(service.id);
+  if (!ctx) throw new InstallerError('not-found', 'service not found', 404);
+  return ctx;
+}
+
+function addonState(service: ShopService) {
+  const ctx = addonContext(service);
+  return {
+    supported: Boolean(ctx.profile),
+    reason: ctx.reason,
+    operable: ctx.operable,
+    profile: ctx.profile,
+    installed: ctx.profile ? listInstalledAddons(service.id) : [],
+  };
+}
+
+async function handleAddonGet(service: ShopService, action: string, url: URL, m: ApiMessages, isEn: boolean) {
+  try {
+    const ctx = addonContext(service);
+    if (action === 'addons') return json({ addons: addonState(service) });
+    if (action === 'addons-search') {
+      const result = await searchAddons(ctx, {
+        source: url.searchParams.get('source') ?? 'modrinth',
+        kind: url.searchParams.get('kind') ?? 'plugin',
+        query: url.searchParams.get('q') ?? '',
+        offset: Number(url.searchParams.get('offset') ?? 0),
+      });
+      return json(result);
+    }
+    if (action === 'addons-versions') {
+      const versions = await listAddonVersions(ctx, {
+        source: url.searchParams.get('source') ?? 'modrinth',
+        kind: url.searchParams.get('kind') ?? 'plugin',
+        projectId: url.searchParams.get('projectId') ?? '',
+      });
+      return json({ versions });
+    }
+  } catch (error) {
+    return addonErrorResponse(error, m, isEn);
+  }
+  return errJson(m, 'actionNotFound', 404);
+}
+
+async function handleAddonPost(service: ShopService, action: string, request: Request, actorId: number, m: ApiMessages, isEn: boolean) {
+  const ownerOrFullAdmin = actorId === service.account_id || isFullAdmin(actorId);
+  try {
+    const ctx = addonContext(service);
+    if (action === 'addons-update-check') {
+      return json({ updates: await checkAddonUpdates(ctx) });
+    }
+    if (!ownerOrFullAdmin) return errJson(m, 'addonsOwnerOnly', 403);
+    const body = await payload(request);
+    if (action === 'addons-install') {
+      const result = await installAddon(ctx, {
+        source: typeof body?.source === 'string' ? body.source : '',
+        kind: typeof body?.kind === 'string' ? body.kind : '',
+        projectId: typeof body?.projectId === 'string' ? body.projectId : '',
+        versionId: typeof body?.versionId === 'string' ? body.versionId : '',
+        projectName: typeof body?.projectName === 'string' ? body.projectName : undefined,
+        projectSlug: typeof body?.projectSlug === 'string' ? body.projectSlug : undefined,
+        overwrite: body?.overwrite === true,
+        actorId,
+      });
+      try {
+        recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} ${result.addon.kind} ${result.addon.project_name} ${result.addon.version_name} từ ${result.addon.source} vào ${result.addon.target_dir}/${result.addon.file_name} bởi #${actorId}`);
+      } catch { /* audit best-effort */ }
+      return json({ ...result, addons: addonState(service) });
+    }
+    if (action === 'addons-remove') {
+      if (body?.confirm !== true) return errJson(m, 'addonsRemoveConfirm', 400);
+      const result = await removeAddon(ctx, {
+        installId: typeof body?.installId === 'string' ? body.installId : '',
+      });
+      try {
+        recordPanelOperation(service.id, actorId, `Gỡ ${result.removed.kind} ${result.removed.project_name} ${result.removed.version_name} (${result.removed.target_dir}/${result.removed.file_name}) bởi #${actorId}`);
+      } catch { /* audit best-effort */ }
+      return json({ removed: true, fileMissing: result.fileMissing, addons: addonState(service) });
+    }
+  } catch (error) {
+    return addonErrorResponse(error, m, isEn);
+  }
+  return errJson(m, 'actionNotFound', 404);
+}
+
 export const GET: APIRoute = async (context) => {
   const url = new URL(context.request.url);
   const m = apiMsg(resolveLang(context.cookies, url) === 'en');
@@ -961,6 +1082,9 @@ export const GET: APIRoute = async (context) => {
     }
     if (BACKUP_ACTIONS.has(String(action))) {
       return await handleBackupGet(service, String(action), url, account.id, m, resolveLang(context.cookies, url) === 'en');
+    }
+    if (ADDON_ACTIONS.has(String(action))) {
+      return await handleAddonGet(service, String(action), url, m, resolveLang(context.cookies, url) === 'en');
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerGet(service, action, url, m);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerGet(service, action, url, m);
@@ -1029,6 +1153,9 @@ export const POST: APIRoute = async (context) => {
     }
     if (BACKUP_ACTIONS.has(String(action))) {
       return await handleBackupPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');
+    }
+    if (ADDON_ACTIONS.has(String(action))) {
+      return await handleAddonPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m, account.id);
     if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
