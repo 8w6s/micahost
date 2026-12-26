@@ -1289,6 +1289,26 @@ export function listAdminPaymentAttempts(limit = 1000) {
     .all(safeLimit).reverse();
 }
 
+/**
+ * Payment attempts for exactly the invoices an admin page renders
+ * (perf3 2026-12-27): the invoices section previously loaded the
+ * 1,000 most recent attempts platform-wide (~10ms seeded) although
+ * only the <=100 rendered rows + detail invoice display them, and a
+ * rendered invoice whose attempts fell outside that global window
+ * silently showed no history. Ids come from the already staff-bit
+ * gated invoice list, so no extra gating is needed here.
+ */
+export function listAdminPaymentAttemptsForInvoices(invoiceIds: string[]) {
+  const ids = [...new Set(invoiceIds.filter((id) => /^[0-9a-f-]{36}$/i.test(id)))].slice(0, 200);
+  if (!ids.length) return [];
+  const placeholders = ids.map(() => '?').join(', ');
+  return database().query<PaymentAttempt, string[]>(`SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
+    n.note AS review_note, reviewer.email AS reviewer_email
+    FROM payments p LEFT JOIN payment_review_notes n ON n.payment_id = p.id
+    LEFT JOIN accounts reviewer ON reviewer.id = p.reviewed_by
+    WHERE p.invoice_id IN (${placeholders}) ORDER BY p.created_at, p.rowid`).all(...ids);
+}
+
 /* Abuse caps: unpaid orders reserve location stock and coupon uses, so an
    account may only hold a bounded number of them (and create a bounded
    number of orders per hour) before paying or cancelling. */
@@ -3365,8 +3385,19 @@ export function adminCommerceSummary(
   };
   // Demo exclusion as a tiny NOT IN set instead of joining orders
   // per row (the join + correlated latest-payment subqueries made
-  // this aggregate ~57ms on the seeded DB).
-  const demoOrders = `(SELECT id FROM orders WHERE product_id = '${demoProductId}' OR product_name LIKE 'DEMO %')`;
+  // this aggregate ~57ms on the seeded DB). Perf3: resolve the demo
+  // order ids once per call and inline them as parameters — the
+  // subquery form rescanned orders (no product_id index) for each of
+  // the three aggregates, and with zero demo orders (the production
+  // norm) the exclusion clause disappears entirely.
+  const demoOrderIds = (access.billing || access.services)
+    ? db.query<{ id: string }, []>(
+      `SELECT id FROM orders WHERE product_id = '${demoProductId}' OR product_name LIKE 'DEMO %'`,
+    ).all().map((row) => row.id)
+    : [];
+  const demoExclusion = (column: string) => demoOrderIds.length
+    ? `${column} NOT IN (${demoOrderIds.map(() => '?').join(', ')})`
+    : '1 = 1';
   if (access.catalog) {
     const rows = db.query<CatalogRow, [string, string]>(
       "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %'",
@@ -3388,7 +3419,7 @@ export function adminCommerceSummary(
     summary.ordersPendingPayment = orders?.pending ?? 0;
     const invoices = db.query<{
       total: number; paid_count: number; paid_revenue: number; overdue_count: number;
-    }, [number]>(`
+    }, [number, ...string[]]>(`
       SELECT COUNT(*) AS total,
         COALESCE(SUM(CASE WHEN status = 'paid' AND refunded_at IS NULL THEN 1 ELSE 0 END), 0) AS paid_count,
         COALESCE(SUM(CASE WHEN status = 'paid' AND refunded_at IS NULL THEN amount ELSE 0 END), 0) AS paid_revenue,
@@ -3398,19 +3429,19 @@ export function adminCommerceSummary(
               AND (p2.created_at > p.created_at
                 OR (p2.created_at = p.created_at AND p2.rowid > p.rowid)))
         ) THEN 1 ELSE 0 END), 0) AS overdue_count
-      FROM invoices WHERE order_id NOT IN ${demoOrders}`).get(now);
+      FROM invoices WHERE ${demoExclusion('order_id')}`).get(now, ...demoOrderIds);
     summary.invoicesTotal = invoices?.total ?? 0;
     summary.invoicesPaidCount = invoices?.paid_count ?? 0;
     summary.invoicesPaidRevenue = invoices?.paid_revenue ?? 0;
     summary.invoicesOverdueCount = invoices?.overdue_count ?? 0;
     // Latest-payment-pending, driven from the (small) pending set.
-    const pending = db.query<{ count: number; amount: number }, []>(`
+    const pending = db.query<{ count: number; amount: number }, string[]>(`
       SELECT COUNT(*) AS count, COALESCE(SUM(i.amount), 0) AS amount
       FROM payments p JOIN invoices i ON i.id = p.invoice_id
-      WHERE p.status = 'pending' AND i.order_id NOT IN ${demoOrders}
+      WHERE p.status = 'pending' AND ${demoExclusion('i.order_id')}
         AND NOT EXISTS (SELECT 1 FROM payments p2 WHERE p2.invoice_id = p.invoice_id
           AND (p2.created_at > p.created_at
-            OR (p2.created_at = p.created_at AND p2.rowid > p.rowid)))`).get();
+            OR (p2.created_at = p.created_at AND p2.rowid > p.rowid)))`).get(...demoOrderIds);
     summary.invoicesPendingPaymentCount = pending?.count ?? 0;
     summary.invoicesPendingPaymentAmount = pending?.amount ?? 0;
   }
@@ -3419,7 +3450,7 @@ export function adminCommerceSummary(
       total: number; active: number; failed: number; pending: number;
       provisioning: number; expired_active: number; game: number;
       hosting: number; vps: number; action_badge: number;
-    }, [number, number]>(`
+    }, [number, number, ...string[]]>(`
       SELECT COUNT(*) AS total,
         COALESCE(SUM(CASE WHEN status = 'active' AND expires_at > ? THEN 1 ELSE 0 END), 0) AS active,
         COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
@@ -3430,7 +3461,7 @@ export function adminCommerceSummary(
         COALESCE(SUM(CASE WHEN panel_type = 'web' THEN 1 ELSE 0 END), 0) AS hosting,
         COALESCE(SUM(CASE WHEN kind = 'vps' THEN 1 ELSE 0 END), 0) AS vps,
         COALESCE(SUM(CASE WHEN status IN ('failed', 'pending', 'provisioning') THEN 1 ELSE 0 END), 0) AS action_badge
-      FROM services WHERE order_id NOT IN ${demoOrders}`).get(now, now);
+      FROM services WHERE ${demoExclusion('order_id')}`).get(now, now, ...demoOrderIds);
     summary.servicesTotal = services?.total ?? 0;
     summary.servicesActive = services?.active ?? 0;
     summary.servicesFailed = services?.failed ?? 0;
@@ -3443,6 +3474,30 @@ export function adminCommerceSummary(
     summary.servicesActionBadge = services?.action_badge ?? 0;
   }
   return summary;
+}
+
+/**
+ * TTL-cached summary for admin page renders (perf3 2026-12-27): the
+ * aggregate is ~15ms on the seeded DB and runs on every admin
+ * section for the sidebar badge + dashboard stats. Badge/stat lag
+ * of up to the TTL after a payment review is acceptable (the
+ * invoices/orders sections themselves always read live rows); the
+ * uncached function stays the exact derivation for tests/callers
+ * that need fresh numbers. Keyed by the access-bit combination so
+ * a limited staff member never sees a full-admin cached summary.
+ */
+const adminSummaryCache = new Map<string, { at: number; value: AdminCommerceSummary }>();
+export function adminCommerceSummaryCached(
+  now: number,
+  access: { catalog?: boolean; billing?: boolean; services?: boolean } = {},
+  ttlMs = 10_000,
+): AdminCommerceSummary {
+  const key = `${access.catalog ? 1 : 0}${access.billing ? 1 : 0}${access.services ? 1 : 0}`;
+  const hit = adminSummaryCache.get(key);
+  if (hit && now - hit.at < ttlMs && now >= hit.at) return hit.value;
+  const value = adminCommerceSummary(now, access);
+  adminSummaryCache.set(key, { at: now, value });
+  return value;
 }
 
 /**

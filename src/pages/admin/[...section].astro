@@ -1,7 +1,7 @@
 ---
 import Workspace from '../../components/Workspace.astro';
 import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, isFullAdmin, listAccountSessions, listAccountsWithStats, listAdminAccountOptions, countOpenSupportTickets, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
-import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, countPendingAbuseReports, adminCommerceSummary, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminPaymentAttempts, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
+import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, countPendingAbuseReports, adminCommerceSummaryCached, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
 import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
 import { currentSessionToken } from '../../lib/session';
@@ -1375,8 +1375,6 @@ const commerce = {
     ? listAdminOrders(sectionRootName === '' ? 5 : 1000) : [],
   invoices: canBilling && ['hoa-don', 'can-xu-ly', ''].includes(sectionRootName)
     ? listAdminInvoices(sectionRootName === '' ? 5 : 1000) : [],
-  paymentAttempts: canBilling && sectionRootName === 'hoa-don'
-    ? listAdminPaymentAttempts() : [], // L14: billing data only for billing bit
   services: canServices && ['dich-vu', 'can-xu-ly', 'vi-pham', 'ha-tang', ''].includes(sectionRootName)
     ? listAdminServices(sectionRootName === '' ? 5 : 1000) : [],
   // Payment-gateway settings (incl. masked secrets) load only for
@@ -1390,7 +1388,9 @@ const commerce = {
   directAdminConfigured: directAdminConfigured(),
 };
 
-const commerceSummary = adminCommerceSummary(Date.now(), {
+// Perf3: 10s TTL — sidebar badge/dashboard stats may lag a payment
+// review by seconds; section lists themselves stay live.
+const commerceSummary = adminCommerceSummaryCached(Date.now(), {
   catalog: canCatalog || canBilling || canServices,
   billing: canBilling,
   services: canServices,
@@ -2010,8 +2010,13 @@ const couponError = Astro.url.searchParams.get('coupon_error') ?? '';
 // L3 (bughunt6): collect for every full-admin admin page so the sidebar
 // blocker badge is live everywhere, not only on the launch section
 // itself (where it was previously always 0 elsewhere).
+// Perf3: dashboard uses a 5s cache (fresh collection is ~14ms seeded,
+// mostly quota + publish candidates); the launch section itself and
+// its verdict always collect fresh.
 const launchReadiness = fullAdmin
-  ? (section === '' || section === 'ra-mat' ? collectLaunchReadiness() : collectLaunchReadinessCached())
+  ? (section === 'ra-mat' ? collectLaunchReadiness()
+    : section === '' ? collectLaunchReadinessCached(5_000)
+    : collectLaunchReadinessCached())
   : null;
 const auditQuery = Astro.url.searchParams.get('q') ?? '';
 const auditLogs = section === 'nhat-ky' ? listAdminAuditLogs(150, auditQuery) : [];
