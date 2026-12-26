@@ -251,7 +251,7 @@ if (section === 'mua-server' && Astro.request.method === 'POST') {
         if (walletMsg === 'insufficient balance') {
           return Astro.redirect(`/customer/invoices/${order.invoiceId}/?error=insufficient-balance`, 303);
         }
-        if (walletMsg === 'payment pending') {
+        if (walletMsg === 'payment pending' || walletMsg === 'partial payment pending') {
           return Astro.redirect(`/customer/invoices/${order.invoiceId}/?error=payment-pending`, 303);
         }
         return Astro.redirect(`/customer/invoices/${order.invoiceId}/?error=payment`, 303);
@@ -290,7 +290,7 @@ if (section === 'mua-server' && Astro.request.method === 'POST') {
           : message.startsWith('invalid coupon')
             ? 'coupon'
             : 'unavailable';
-    const params = new URLSearchParams({ type: String(form.get('kind') ?? ''), plan: productId, term, location, error: reason });
+    const params = new URLSearchParams({ type: String(form.get('kind') ?? ''), plan: productId, term: message === 'pay-by-play deposit is one month' ? '1' : term, location, error: reason });
     return Astro.redirect(`/customer/order/?${params}`, 303);
   }
 }
@@ -370,7 +370,7 @@ if (invoice && Astro.request.method === 'POST') {
     const error = intent === 'cancel'
       ? 'cancel'
       : intent === 'pay-balance'
-        ? (msg === 'insufficient balance' ? 'insufficient-balance' : msg === 'payment pending' ? 'payment-pending' : 'payment')
+        ? (msg === 'insufficient balance' ? 'insufficient-balance' : (msg === 'payment pending' || msg === 'partial payment pending') ? 'payment-pending' : 'payment')
         : msg === 'duplicate payment reference'
           ? 'duplicate-reference'
           : 'payment';

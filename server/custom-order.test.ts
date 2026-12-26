@@ -17,6 +17,10 @@ beforeAll(() => {
   customerId = Number(db.query(
     "INSERT INTO accounts (email, password_hash, role, balance) VALUES ('custom@example.test', 'test', 'customer', 0)",
   ).run().lastInsertRowid);
+  // Custom sliders default off (feature freeze); enable explicitly.
+  shop.saveCustomPlanPricing('game', { enabled: true });
+  shop.saveCustomPlanPricing('hosting', { enabled: true });
+  shop.saveCustomPlanPricing('vps', { enabled: true });
   shop.savePaymentSettings({
     bank_name: 'Example Bank', bank_bin: '', account_number: '12345678',
     account_name: 'Example Account', note: '',

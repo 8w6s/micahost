@@ -371,6 +371,7 @@ export const customerEn = {
     preorderBannerPrefix: 'This plan is a pre-order; estimated delivery within',
     preorderBannerSuffix: 'days.',
     billingCycle: 'Billing cycle',
+    payByPlayDepositNote: 'Pay-by-play plan: this payment is a one-month deposit, credited back to your Micahost wallet as soon as payment completes and drawn down by play hours and the world-keeping fee. There is no monthly fee and no monthly renewal.',
     term1: '1 month',
     term3: '3 months (Save 5%)',
     term6: '6 months (Save 10%)',

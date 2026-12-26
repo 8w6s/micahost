@@ -1,3 +1,4 @@
+/// <reference path="../src/env.d.ts" />
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 setDefaultTimeout(30_000);
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -11,6 +12,7 @@ process.env.MICAHOST_DB = join(dir, 'test.sqlite');
 const accounts = await import('./accounts');
 const shop = await import('./shop');
 const sleep = await import('./shop/sleep');
+type SleepDeps = import('./shop/sleep').SleepDeps;
 const publish = await import('./publish');
 const session = await import('./session-rental');
 let db = accounts.database();
@@ -177,7 +179,7 @@ test('M5: restart resets stale presence; server idle-sleeps', async () => {
     (service_id, enabled, billing_type, state, idle_minutes, awake_since_at, last_activity_at, last_players, last_log_scan_at, updated_at)
     VALUES (?, 1, 'monthly', 'awake', 15, ?, ?, 3, ?, ?)`)
     .run(sid, now - 60 * 60_000, now - 60 * 60_000, now - 50 * 60_000, now);
-  const deps: sleep.SleepDeps = {
+  const deps: SleepDeps = {
     inspect: async () => ({
       id: 'ctr-x', name: 'ctr-x', state: 'running' as never, statusText: 'running',
       startedAt: new Date(now - 5 * 60_000).toISOString(), image: 't', ipAddress: '',
@@ -272,7 +274,7 @@ test('M9: sleep tick processes past the first 500; session sweep drains backlog'
       VALUES (?, 1, 'awake', ?)`).run(sid, now - 100_000 + i);
     ids.push(sid);
   }
-  const deps: sleep.SleepDeps = {
+  const deps: SleepDeps = {
     inspect: async () => { throw new Error('no node'); },
     power: async () => {},
     logs: async () => '',
@@ -300,7 +302,7 @@ test('L1: rejected sleep toggle does not persist cap/metering or finalize', asyn
     (service_id, enabled, billing_type, state, awake_since_at, charged_blocks, spending_cap_vnd, metering_minutes, updated_at)
     VALUES (?, 1, 'pay_by_play', 'awake', ?, 0, NULL, 15, ?)`)
     .run(sid, now - 10 * 60_000, now);
-  const deps: sleep.SleepDeps = {
+  const deps: SleepDeps = {
     inspect: async () => { throw new Error('x'); },
     power: async () => {}, logs: async () => '',
     queryPlayers: async () => null, sendCommand: async () => {}, notify: () => {},

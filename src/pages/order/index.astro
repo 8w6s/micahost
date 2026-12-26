@@ -78,7 +78,9 @@ const requestedOs = (Astro.url.searchParams.get('os') ?? '').trim();
 const activeOs = requestedOs || defaultOsForPlan(currentPlan);
 const requestedCoupon = (Astro.url.searchParams.get('coupon') ?? '').trim().toUpperCase();
 
-const initialTermCalc = currentPlan ? calculateTermCharge(currentPlan.monthly_price ?? 0, Number(cycle)) : { gross: 0, rate: 0, termDiscount: 0, finalSubtotal: 0 };
+const currentIsPbp = currentPlan?.provision_config?.billingType === 'pay_by_play';
+const effCycle = currentIsPbp ? '1' : cycle;
+const initialTermCalc = currentPlan ? calculateTermCharge(currentPlan.monthly_price ?? 0, Number(effCycle)) : { gross: 0, rate: 0, termDiscount: 0, finalSubtotal: 0 };
 const initialSetupFee = currentPlan ? Math.max(0, Number(currentPlan.setup_fee ?? 0) || 0) : 0;
 const initialTotal = initialTermCalc.finalSubtotal + initialSetupFee;
 const canPayWallet = canDirectCheckout && walletBal >= initialTotal && initialTotal > 0;
@@ -104,7 +106,7 @@ const buildNextHref = (type: string, planId: string, term: string, loc: string, 
 };
 
 const initialContinueHref = currentPlan
-  ? buildNextHref(planType, currentPlan.id, cycle, activeLocation, activeOs, requestedCoupon)
+  ? buildNextHref(planType, currentPlan.id, effCycle, activeLocation, activeOs, requestedCoupon)
   : (account ? '/customer/order/' : '/login/');
 
 // Quota gói tháng game: hết slot thì mời vào danh sách chờ thay vì đặt mua.
@@ -264,7 +266,7 @@ if (Astro.request.method === 'POST') {
         <div class="public-order-grid" data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'}>
           <div class="public-order-plans">
             {plansForType.map((plan) => (
-              <label class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-os={defaultOsForPlan(plan)} data-quota-full={quotaFullFor(plan) ? '1' : '0'}>
+              <label class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-os={defaultOsForPlan(plan)} data-quota-full={quotaFullFor(plan) ? '1' : '0'} data-billing={plan.provision_config?.billingType ?? ''}>
                 <div class="public-plan-top">
                   <div>
                     <input type="radio" name="pub_plan" value={plan.id} checked={currentPlan.id === plan.id} />
@@ -295,13 +297,14 @@ if (Astro.request.method === 'POST') {
                   <span class="public-field-label">{c.order.billingCycle}</span>
                   <div class="public-term-pills" role="group" aria-label={c.order.billingCycle}>
                     {termChoices.map((tc) => (
-                      <button type="button" class:list={['public-term-pill', { active: cycle === tc.value }]} data-pub-term-btn={tc.value} aria-pressed={cycle === tc.value ? 'true' : 'false'}>
+                      <button type="button" class:list={['public-term-pill', { active: effCycle === tc.value }]} data-pub-term-btn={tc.value} aria-pressed={effCycle === tc.value ? 'true' : 'false'} disabled={currentIsPbp && tc.value !== '1'}>
                         <span>{tc.label}</span>
                         {tc.badge && <small>{tc.badge}</small>}
                       </button>
                     ))}
                   </div>
-                  <input type="hidden" value={cycle} data-pub-term />
+                  <input type="hidden" value={effCycle} data-pub-term />
+                  <p class="public-pbp-note" data-pub-pbp-note hidden={!currentIsPbp}>{c.order.payByPlayDepositNote}</p>
                 </div>
 
                 <div class="public-field-group">
@@ -388,7 +391,7 @@ if (Astro.request.method === 'POST') {
                 <form class="public-direct-form" action="/customer/order/" method="post" data-pub-direct-form>
                   <input type="hidden" name="product_id" value={currentPlan.id} data-direct-product />
                   <input type="hidden" name="kind" value={planType} />
-                  <input type="hidden" name="term_months" value={cycle} data-direct-term />
+                  <input type="hidden" name="term_months" value={effCycle} data-direct-term />
                   <input type="hidden" name="location" value={activeLocation} data-direct-location />
                   <input type="hidden" name="selected_os" value={activeOs} data-direct-os />
                   <input type="hidden" name="coupon_code" value={requestedCoupon} data-direct-coupon />
@@ -722,6 +725,19 @@ if (Astro.request.method === 'POST') {
       const updateTotals = () => {
         const plan = activePlanEl();
         if (!plan) return;
+        // M2 (bughunt13): pay-by-play is a 1-month deposit only.
+        const isPbp = plan.dataset.billing === 'pay_by_play';
+        if (isPbp && termInput) termInput.value = '1';
+        termButtons.forEach((b) => {
+          const val = b.dataset.pubTermBtn || '1';
+          b.disabled = isPbp && val !== '1';
+          if (isPbp) {
+            b.classList.toggle('active', val === '1');
+            b.setAttribute('aria-pressed', String(val === '1'));
+          }
+        });
+        const pbpNote = root.querySelector<HTMLElement>('[data-pub-pbp-note]');
+        if (pbpNote) pbpNote.hidden = !isPbp;
         const monthly = Number(plan.dataset.price || 0);
         const setupFee = Math.max(0, Number(plan.dataset.setup || 0));
         const months = Math.max(1, Number(termInput?.value || 1));

@@ -4,7 +4,7 @@ import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameBySlug } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
-import { diskFeeMonthlyForRamVnd, getPricingConfig, monthlyCapVnd, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
+import { diskFeeMonthlyForRamVnd, getPricingConfig, monthlyCapVnd, parseRamGb, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
@@ -16,8 +16,21 @@ const g = messages.games;
 const game = gameBySlug(Astro.params.slug ?? '');
 if (!game) Astro.response.status = 404;
 const products = game ? listCatalogProducts(false).filter((p) => p.provision_config?.eggId === game.egg.id) : [];
-const productForPreset = (presetName: string) =>
-  products.find((p) => p.name.endsWith(`— ${presetName}`));
+// M10 (bughunt13): match presets by stable specs, not the product name
+// suffix (renaming a product must not break the row), and price with
+// per-product overrides so the quote equals the charge.
+const productForPreset = (preset: { name: string; ramMb: number; diskMb: number }) =>
+  products.find((p) => parseRamGb(p.ram) === preset.ramMb / 1024
+    && parseRamGb(p.disk) === preset.diskMb / 1024)
+  ?? products.find((p) => p.name.endsWith(`— ${preset.name}`));
+const sessionPriceOf = (p: (typeof products)[number]) =>
+  sessionPriceForRamVnd(p.ram, 3, pricingCfg, p.provision_config?.session3hPriceVnd);
+const hourlyOf = (ramGb: number, p?: (typeof products)[number]) =>
+  p?.provision_config?.hourlyPriceVnd ?? payByPlayHourlyVnd(ramGb, pricingCfg);
+const diskFeeOf = (ramGb: number, p?: (typeof products)[number]) =>
+  p?.provision_config?.diskFeeMonthlyVnd ?? diskFeeMonthlyForRamVnd(ramGb, pricingCfg);
+const capOf = (ramGb: number, p?: (typeof products)[number]) =>
+  p && (p.monthly_price ?? 0) > 0 ? p.monthly_price! : monthlyCapVnd(ramGb, pricingCfg);
 const fmtVnd = (n: number) => formatVndLang(n, lang);
 const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
 const fmtCpu = (cpu: number) => `${(cpu / 100).toString().replace(/\.0$/, '')} vCPU`;
@@ -43,10 +56,12 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
 const openProducts = products.filter((p) => p.enabled === 1 && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0);
 const sessionProducts = products.filter((p) => p.enabled === 1 && (p.monthly_price ?? 0) > 0);
 const cheapestOpen = openProducts.length ? openProducts.reduce((a, b) => ((a.monthly_price ?? 0) <= (b.monthly_price ?? 0) ? a : b)) : null;
-const cheapestSession = sessionProducts.length ? sessionProducts.reduce((a, b) => ((a.monthly_price ?? 0) <= (b.monthly_price ?? 0) ? a : b)) : null;
+const cheapestSession = sessionProducts.length ? sessionProducts.reduce((a, b) => (sessionPriceOf(a) <= sessionPriceOf(b) ? a : b)) : null;
 const ctaState = cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft';
 const registerHref = game ? `/register/?next=${encodeURIComponent(`/games/${game.slug}/`)}` : '/register/';
-const stickyPrice = game ? fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)) : '';
+const stickyPrice = cheapestSession
+  ? fmtVnd(sessionPriceOf(cheapestSession))
+  : game ? fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)) : '';
 ---
 {game ? (
 <GamesShell title={`${game.title} — ${t.titleSuffix}`} description={blurb}>
@@ -90,7 +105,7 @@ const stickyPrice = game ? fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourceP
           <thead><tr><th>{t.colPlan}</th><th>CPU</th><th>RAM</th><th>Disk</th><th>{t.colPrice}</th><th></th></tr></thead>
           <tbody>
             {game.egg.mica.resourcePresets.map((preset) => {
-              const product = productForPreset(preset.name);
+              const product = productForPreset(preset);
               // Chỉ hiện CTA khi gói đã xuất bản thật: gói nháp (enabled=0)
               // không có trong catalog đặt hàng, link sang /order/ sẽ bị
               // thay bằng gói khác âm thầm (UX audit M4).
@@ -104,8 +119,8 @@ const stickyPrice = game ? fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourceP
                   <td class="game-preset-price" data-label={t.colPrice}>{open
                     ? <strong>{fmt(t.priceMonthly, { price: fmtVnd(product.monthly_price ?? 0) })}</strong>
                     : suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id)
-                      ? <strong>{fmt(t.priceDraftHourly, { hourly: fmtVnd(payByPlayHourlyVnd(preset.ramMb / 1024, pricingCfg)), cap: fmtVnd(monthlyCapVnd(preset.ramMb / 1024, pricingCfg)), session: fmtVnd(sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)) })}</strong>
-                      : fmt(t.priceSessionOnly, { price: fmtVnd(sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)), hourly: fmtVnd(payByPlayHourlyVnd(preset.ramMb / 1024, pricingCfg)) })}</td>
+                      ? <strong>{fmt(t.priceDraftHourly, { hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)), cap: fmtVnd(capOf(preset.ramMb / 1024, product)), session: fmtVnd(product ? sessionPriceOf(product) : sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)) })}</strong>
+                      : fmt(t.priceSessionOnly, { price: fmtVnd(product ? sessionPriceOf(product) : sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)), hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)) })}</td>
                   <td class="game-preset-action">{open
                     ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
                     : product && product.enabled === 1 && (product.monthly_price ?? 0) > 0
@@ -144,7 +159,7 @@ const stickyPrice = game ? fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourceP
       <div class="game-panel">
         <h2>{t.payTitle}</h2>
         <ul class="game-facts">
-          <li><Icon name="moon" /><span>{fmt(t.sleepFact, { sleep: sleepLabel, cap: fmtVnd(monthlyCapVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), hourly: fmtVnd(payByPlayHourlyVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), diskFee: fmtVnd(diskFeeMonthlyForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, pricingCfg)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly })}</span></li>
+          <li><Icon name="moon" /><span>{(() => { const preset = game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]; const product = productForPreset(preset); return fmt(t.sleepFact, { sleep: sleepLabel, cap: fmtVnd(capOf(preset.ramMb / 1024, product)), hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)), diskFee: fmtVnd(diskFeeOf(preset.ramMb / 1024, product)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly }); })()}</span></li>
           <li><Icon name="users" /><span>{fmt(t.sessionFact, { session: sessionLabel, price: fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[1] ?? game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)), promo: fmtVnd(pricingCfg.promo.firstSessionVnd) })}</span></li>
           <li><Icon name="gauge" /><span><strong>{t.runtimeLabel}</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
           {licenseLabel && <li><Icon name="key" /><span><strong>{t.noteLabel}</strong> {licenseLabel}.</span></li>}

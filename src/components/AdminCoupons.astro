@@ -47,7 +47,6 @@ const pricingFormValues = {
   promo_first_month_percent: pricing.promo.firstMonthDiscountPercent,
   promo_code_mini: pricing.promo.codeMiniFirstMonthVnd,
   promo_code_trial_days: pricing.promo.codeMiniTrialDays,
-  promo_refund_hours: pricing.promo.refundWindowHours,
   promo_first_session_enabled: pricing.promo.firstSessionEnabled ? 1 : 0,
 };
 const approved = DEFAULT_PRICING_CONFIG;
@@ -283,7 +282,6 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
         <label>{pricingCopy.promoFirstMonth}<input name="promo_first_month_percent" type="number" min="1" max="90" step="1" value={pricing.promo.firstMonthDiscountPercent} /></label>
         <label>{pricingCopy.promoCodeMini}<input name="promo_code_mini" type="number" min="500" step="500" value={pricing.promo.codeMiniFirstMonthVnd} /></label>
         <label>{pricingCopy.promoCodeTrial}<input name="promo_code_trial_days" type="number" min="0" max="90" step="1" value={pricing.promo.codeMiniTrialDays} /></label>
-        <label>{pricingCopy.promoRefund}<input name="promo_refund_hours" type="number" min="1" step="1" value={pricing.promo.refundWindowHours} /></label>
       </div>
       <label class="gateway-wallet-toggle">
         <input type="checkbox" name="promo_first_session_enabled" value="1" checked={pricing.promo.firstSessionEnabled} />

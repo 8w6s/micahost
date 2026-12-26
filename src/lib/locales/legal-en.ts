@@ -44,7 +44,7 @@ export const legalEn = {
       {
         "title": "5. Play sessions and session bundles",
         "paragraphs": [
-          "A play session rents a server for one session (3 or 5 hours) with a split-bill link. The host pays their share and the server starts; friends and guests paying adds play hours for the whole group. If a session is cancelled before it starts, payments are refunded to each payer wallet; guest payments are held in the host wallet for the host to return to the guest."
+          "A play session rents a server for one session (3 or 5 hours) with a split-bill link. The host pays their share and the server starts; friends and guests paying adds play hours for the whole group. If a session is cancelled before it starts, payments are refunded to each payer wallet; guest payments are held by Micahost in a separate refund hold (escrow), never in the host wallet, and refunded to the guest via support; credited overpayments/duplicate payments become extra play time and are not refunded."
         ],
         "bullets": [
           "When the session ends the server stops but the world is kept; extend within 24 hours to wake it and continue the same world.",
@@ -55,7 +55,7 @@ export const legalEn = {
       {
         "title": "6. Pay-by-play hours and auto-sleep",
         "paragraphs": [
-          "Pay-by-play plans bill only while the server is awake, in 15-minute blocks, deducted from the Micahost wallet. Play-hour charges plus the world-keeping fee in a rolling 30 days do not exceed the cap stated on the plan; past the plan cap metering stops and play continues. An owner-set budget cap is different: reaching it puts the server to sleep and blocks waking until the owner raises the cap or rolling 30-day spend falls below it. The server auto-sleeps when empty, by the mechanism stated on the game card."
+          "Pay-by-play plans bill only while the server is awake, in 15-minute blocks (or 1-minute blocks if the owner chooses, rounded up per minute), deducted from the Micahost wallet. Each wake bills a minimum of one block. Play-hour charges plus the world-keeping fee in a rolling 30 days do not exceed the cap stated on the plan; past the plan cap metering stops and play continues. An owner-set budget cap is different: reaching it puts the server to sleep and blocks waking until the owner raises the cap or rolling 30-day spend falls below it. The server auto-sleeps when empty, by the mechanism stated on the game card."
         ],
         "bullets": [
           "While the server sleeps, the world-keeping fee uses the monthly rate stated on the plan but is charged daily: each asleep day costs 1/30 of the monthly rate, rounded up. It is waived when awake hours in 30 days reach the level stated on the plan.",
@@ -159,7 +159,8 @@ export const legalEn = {
         "bullets": [
           "99.0% - 99.49% uptime: 10% of the affected monthly service fee, credited to the wallet.",
           "98.0% - 98.99% uptime: 25% of the affected monthly service fee, credited to the wallet.",
-          "Below 98.0% uptime: 50% of the affected monthly service fee, credited to the wallet."
+          "Below 98.0% uptime: 50% of the affected monthly service fee, credited to the wallet.",
+          "Basis: monthly plans use the monthly plan value; pay-by-play uses play-hour plus world-keeping charges deducted in the last 30 days (at most the plan cap); sessions use the affected session amount; the free plan has no monetary compensation."
         ]
       },
       {

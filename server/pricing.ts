@@ -67,8 +67,6 @@ export interface PricingConfig {
     /** Code Mini tháng đầu (coupon CODEMINI50 -> còn giá này) / trial. */
     codeMiniFirstMonthVnd: number;
     codeMiniTrialDays: number;
-    /** Hoàn tiền đơn đầu trong số giờ này về ví. */
-    refundWindowHours: number;
   };
 }
 
@@ -110,7 +108,6 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
     firstMonthDiscountPercent: 25,
     codeMiniFirstMonthVnd: 4_500,
     codeMiniTrialDays: 7,
-    refundWindowHours: 72,
   },
 };
 
@@ -204,7 +201,8 @@ export function mergePricingConfig(raw: unknown): PricingConfig {
         src.promo?.firstMonthDiscountPercent, d.promo.firstMonthDiscountPercent, 90),
       codeMiniFirstMonthVnd: posInt(src.promo?.codeMiniFirstMonthVnd, d.promo.codeMiniFirstMonthVnd),
       codeMiniTrialDays: nonNegInt(src.promo?.codeMiniTrialDays, d.promo.codeMiniTrialDays, 90),
-      refundWindowHours: posInt(src.promo?.refundWindowHours, d.promo.refundWindowHours, 24 * 30),
+      // L11 (bughunt13): refundWindowHours knob removed (was unenforced);
+      // old stored values are ignored.
     },
   };
 }
@@ -282,7 +280,6 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
       range('promo.firstMonthDiscountPercent', promo.firstMonthDiscountPercent, 1, 90);
       range('promo.codeMiniFirstMonthVnd', promo.codeMiniFirstMonthVnd, 1, 100_000_000);
       range('promo.codeMiniTrialDays', promo.codeMiniTrialDays, 0, 90);
-      range('promo.refundWindowHours', promo.refundWindowHours, 1, 24 * 30);
     }
     if (src.monthlyLadderVnd && typeof src.monthlyLadderVnd === 'object') {
       for (const [gb, price] of Object.entries(src.monthlyLadderVnd as Record<string, unknown>)) {

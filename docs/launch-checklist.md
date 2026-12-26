@@ -294,3 +294,21 @@ này thuộc API process) dù hệ thống khỏe.
   tiền đã vào; đừng bật `MICAHOST_ALLOW_SEPAY_TEST` trên production.
 - **Nghi lộ secret**: xoay vòng secret liên quan (session/wake/webhook/
   token node), đổi mật khẩu admin, kiểm tra Admin → Nhật ký.
+
+## Feature-freeze defaults (bughunt13, 2026-12-26)
+
+Các bề mặt sau mặc định TẮT ở production, chỉ bật có chủ đích:
+
+- **VPS**: `MICAHOST_ENABLE_VPS` không đặt = ẩn/tắt.
+- **Infra/Proxmox**: `MICAHOST_ENABLE_INFRA` không đặt = ẩn/tắt.
+- **Web hosting**: sản phẩm seed ở trạng thái nháp; chỉ bán khi admin
+  xuất bản sản phẩm hosting.
+- **Custom sliders** (gói tự cấu hình CPU/RAM/disk): mặc định
+  `enabled: false` cho cả hosting/VPS/game; admin bật từng loại trong
+  cài đặt giá custom khi sẵn sàng. DB đã bật trước đó vẫn giữ nguyên.
+- **Công thức egg cộng đồng**: miễn phí/chia sẻ, không có cơ chế trả
+  tiền cho công thức; không mở bán công thức trong đợt freeze này.
+- **Turnstile**: chưa cấu hình thì đăng nhập/đăng ký chỉ còn rate
+  limit và gói Free/promo dễ bị tạo nhiều tài khoản để lấy lại —
+  cấu hình Turnstile trước khi công khai link (launch readiness cảnh
+  báo). Chưa xây xác minh email trong đợt freeze.

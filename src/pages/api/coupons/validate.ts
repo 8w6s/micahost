@@ -88,7 +88,7 @@ export const GET: APIRoute = async (context) => {
     panelType = expectedPanel;
   }
   const termCalc = calculateTermCharge(monthlyPrice, term);
-  const result = evaluateCoupon(code, termCalc.finalSubtotal, panelType, { accountId: accountId ?? null, termMonths: term, productId: product.id });
+  const result = evaluateCoupon(code, termCalc.finalSubtotal, panelType, { accountId: accountId ?? null, termMonths: term, productId: product.id, monthlyPriceVnd: monthlyPrice });
   /* Unauthenticated callers get one generic invalid response so the
      endpoint is not an oracle for which codes exist/expired/exhausted.
      Signed-in customers keep the specific reason. */

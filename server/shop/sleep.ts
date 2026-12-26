@@ -1243,8 +1243,8 @@ export async function setSleepSettings(
     // sleeping and the owner wakes it from the panel.
     let running = false;
     try {
-      const node = getInfraNode(ctx.infra_node_id);
-      if (node) running = (await deps.inspect(node, ctx.docker_container_id)).state === 'running';
+      const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
+      if (node && ctx.docker_container_id) running = (await deps.inspect(node, ctx.docker_container_id)).state === 'running';
     } catch { running = ctx.state === 'awake' || ctx.state === 'idle_warning'; }
     db.query('UPDATE service_sleep_settings SET enabled = 1, idle_minutes = ?, updated_at = ? WHERE service_id = ?')
       .run(idleMinutes, now, serviceId);

@@ -44,7 +44,7 @@ export const legalVi = {
       {
         "title": "5. Buổi chơi và gói buổi",
         "paragraphs": [
-          "Buổi chơi là thuê server theo buổi (3 hoặc 5 giờ) với link chia tiền. Chủ buổi trả phần của mình thì server bật; bạn bè và khách mời trả thêm sẽ cộng giờ chơi cho cả nhóm. Nếu buổi bị hủy trước khi bắt đầu, khoản đã trả được hoàn về ví của từng người; khoản khách mời đã trả được giữ ở ví chủ buổi để chủ buổi hoàn lại cho khách."
+          "Buổi chơi là thuê server theo buổi (3 hoặc 5 giờ) với link chia tiền. Chủ buổi trả phần của mình thì server bật; bạn bè và khách mời trả thêm sẽ cộng giờ chơi cho cả nhóm. Nếu buổi bị hủy trước khi bắt đầu, khoản đã trả được hoàn về ví của từng người; khoản khách mời đã trả được Micahost giữ riêng trong khoản giữ hoàn (escrow), không vào ví chủ buổi, và được hoàn cho khách qua hỗ trợ; khoản trả thừa/trả trùng đã ghi nhận thì cộng thành giờ chơi thêm, không hoàn lại."
         ],
         "bullets": [
           "Hết buổi, server dừng nhưng world được giữ nguyên; gia hạn trong 24 giờ để đánh thức và chơi tiếp đúng world cũ.",
@@ -55,7 +55,7 @@ export const legalVi = {
       {
         "title": "6. Trả theo giờ chơi và tự ngủ",
         "paragraphs": [
-          "Gói trả theo giờ chơi chỉ tính tiền khi server thức, theo block 15 phút, trừ vào ví Micahost. Tổng tiền giờ chơi và phí giữ world trong 30 ngày lăn không vượt trần ghi trên gói; chạm trần của gói thì ngừng tính tiền và chơi tiếp. Trần ngân sách do chủ server tự đặt thì khác: chạm trần tự đặt, server sẽ ngủ và không đánh thức được cho tới khi chủ server nâng trần hoặc chi tiêu trong cửa sổ 30 ngày giảm xuống dưới trần. Server tự ngủ khi trống người chơi theo cơ chế ghi trên thẻ game."
+          "Gói trả theo giờ chơi chỉ tính tiền khi server thức, theo block 15 phút (hoặc block 1 phút nếu chủ server chọn, làm tròn lên từng phút), trừ vào ví Micahost. Mỗi lần thức tính tối thiểu một block. Tổng tiền giờ chơi và phí giữ world trong 30 ngày lăn không vượt trần ghi trên gói; chạm trần của gói thì ngừng tính tiền và chơi tiếp. Trần ngân sách do chủ server tự đặt thì khác: chạm trần tự đặt, server sẽ ngủ và không đánh thức được cho tới khi chủ server nâng trần hoặc chi tiêu trong cửa sổ 30 ngày giảm xuống dưới trần. Server tự ngủ khi trống người chơi theo cơ chế ghi trên thẻ game."
         ],
         "bullets": [
           "Khi server ngủ, phí giữ world tính theo mức tháng ghi trên gói nhưng trừ theo ngày: mỗi ngày ngủ trừ 1/30 mức tháng (làm tròn lên). Phí được miễn khi số giờ thức trong 30 ngày đạt mức ghi trên gói.",
@@ -159,7 +159,8 @@ export const legalVi = {
         "bullets": [
           "Uptime 99,0% – 99,49%: cộng 10% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
           "Uptime 98,0% – 98,99%: cộng 25% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
-          "Uptime dưới 98,0%: cộng 50% giá trị gói tháng của dịch vụ bị ảnh hưởng."
+          "Uptime dưới 98,0%: cộng 50% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
+          "Cơ sở tính: gói tháng theo giá trị gói tháng; gói trả theo giờ chơi theo tổng tiền giờ chơi + phí giữ world đã trừ trong 30 ngày gần nhất (tối đa bằng trần gói); buổi chơi theo số tiền buổi bị ảnh hưởng; gói Free không bồi thường bằng tiền."
         ]
       },
       {

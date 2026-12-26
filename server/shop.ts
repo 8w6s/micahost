@@ -4979,6 +4979,7 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
     WHERE s.id = ? AND s.account_id = ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
   `).get(serviceId, accountId, demoProductId);
 
+  if (!service) return [];
   // L5 (bughunt13): pay-by-play / session services do not buy a monthly
   // prorated upgrade on top of hourly/session billing.
   if (nonMonthlyBillingReason(db, serviceId, service.product_id)) return [];
@@ -7240,9 +7241,11 @@ export interface CustomPlanTierConfig {
 export type CustomPlanKind = 'hosting' | 'vps' | 'game';
 export type CustomPlanPricingConfig = Record<CustomPlanKind, CustomPlanTierConfig>;
 
+// Feature freeze (bughunt13): custom sliders are flag-off by default in
+// production; admin enables per kind in settings when ready.
 const defaultCustomPlanPricing: CustomPlanPricingConfig = {
   hosting: {
-    enabled: true,
+    enabled: false,
     basePrice: 15000,
     cpuMin: 1,
     cpuMax: 8,
@@ -7259,7 +7262,7 @@ const defaultCustomPlanPricing: CustomPlanPricingConfig = {
     roundTo: 1000,
   },
   vps: {
-    enabled: true,
+    enabled: false,
     basePrice: 30000,
     cpuMin: 1,
     cpuMax: 16,
@@ -7276,7 +7279,7 @@ const defaultCustomPlanPricing: CustomPlanPricingConfig = {
     roundTo: 5000,
   },
   game: {
-    enabled: true,
+    enabled: false,
     basePrice: 25000,
     cpuMin: 1,
     cpuMax: 12,
