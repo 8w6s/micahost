@@ -8,6 +8,7 @@ import { wakeMode } from './wake-proxy';
 import { ensureSubdomainSchema } from './subdomain';
 import { agentPushRefusal, parseAgentFeatures } from '../agent-version';
 import { wakeGraceToken } from '../agent-rotation';
+import { decryptInfraNodeToken } from '../secret-box';
 
 /**
  * Node-side wake-on-join (MICAHOST_WAKE_MODE=node): the Minecraft proxy
@@ -524,9 +525,12 @@ export function verifyAgentWakeRequest(
   if (!Number.isInteger(timestampMs) || Math.abs(now - timestampMs) > WAKE_CALLBACK_MAX_SKEW_MS) {
     return fail(401, 'stale timestamp');
   }
-  const node = database()
+  const nodeRow = database()
     .query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
     .get(nodeId) ?? null;
+  const node = nodeRow
+    ? { ...nodeRow, auth_token: decryptInfraNodeToken(nodeRow.id, nodeRow.auth_token) }
+    : null;
   if (!node || node.driver !== 'mica-agent' || !node.enabled) return fail(401, 'unknown node');
   if (!node.auth_token || node.auth_token.length < 32) return fail(401, 'node token not configured');
   const presented = Buffer.from(signature.toLowerCase());

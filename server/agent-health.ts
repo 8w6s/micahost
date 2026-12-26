@@ -6,6 +6,7 @@ import { recordAgentProbe, recordSchedulerRun, type GaugeSample } from './metric
 import { probeAgentHealth, type AgentHealthProbe } from './mica-agent';
 import { parseAgentFeatures } from './agent-version';
 import type { InfraNode } from './shop';
+import { decryptInfraNodeToken } from './secret-box';
 
 /**
  * Live Mica Agent health: the API-process scheduler probes every enabled
@@ -205,7 +206,7 @@ export async function probeDueAgentNodes(deps: AgentProbeDeps = {}): Promise<Age
     const db = deps.db ?? database();
     nodes = db.query<InfraNode, []>(
       "SELECT * FROM infra_nodes WHERE driver = 'mica-agent' AND enabled = 1 ORDER BY name",
-    ).all();
+    ).all().map((node) => ({ ...node, auth_token: decryptInfraNodeToken(node.id, node.auth_token) }));
   } catch (error) {
     log.error('agent-health.tick_failed', { err: error });
     return summary;

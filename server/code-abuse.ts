@@ -20,6 +20,7 @@ import type { InfraNode } from './shop';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
+import { decryptInfraNodeToken } from './secret-box';
 
 const log = createLogger({ component: 'code-abuse' });
 
@@ -259,9 +260,10 @@ export async function runCodeAbuseSweep(
 
   for (const svc of services) {
     try {
-      const node = db.query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
+      const nodeRow = db.query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
         .get(svc.infra_node_id);
-      if (!node) continue;
+      if (!nodeRow) continue;
+      const node = { ...nodeRow, auth_token: decryptInfraNodeToken(nodeRow.id, nodeRow.auth_token) };
       let tierId: string | undefined;
       try {
         tierId = (JSON.parse(svc.provision_config ?? '{}') as { codeTier?: string }).codeTier;

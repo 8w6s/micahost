@@ -13,6 +13,7 @@ import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
 import { isRestoreInProgress } from './service-locks';
 import { isProductionEnv } from './env-validation';
+import { decryptInfraNodeToken, encryptInfraNodeToken, isEncryptedSecret } from './secret-box';
 
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -3719,15 +3720,35 @@ export interface InfraNode {
   agent_protocol?: number | null;
 }
 
+/**
+ * M7 (bughunt11): auth_token is encrypted at rest (secret-box, AAD =
+ * node id). Reads decrypt transparently; legacy plaintext rows are
+ * encrypted in place on first read. Callers that serialize nodes to
+ * the admin UI must strip auth_token (admin route does).
+ */
+function hydrateInfraNode(row: InfraNode): InfraNode {
+  if (!row.auth_token) return row;
+  if (!isEncryptedSecret(row.auth_token)) {
+    try {
+      database().query('UPDATE infra_nodes SET auth_token = ? WHERE id = ?')
+        .run(encryptInfraNodeToken(row.id, row.auth_token), row.id);
+    } catch { /* read still succeeds with plaintext token */ }
+    return row;
+  }
+  return { ...row, auth_token: decryptInfraNodeToken(row.id, row.auth_token) };
+}
+
 export function listInfraNodes(): InfraNode[] {
   return database()
     .query<InfraNode, []>('SELECT * FROM infra_nodes ORDER BY enabled DESC, driver, name')
-    .all();
+    .all()
+    .map(hydrateInfraNode);
 }
 
 export function getInfraNode(id: string): InfraNode | null {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  return database().query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?').get(id) ?? null;
+  const row = database().query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?').get(id) ?? null;
+  return row ? hydrateInfraNode(row) : null;
 }
 
 /** M7 (bughunt5): infra endpoints carry a bearer token with full
@@ -3885,7 +3906,7 @@ export function saveInfraNode(input: {
       enabled = excluded.enabled,
       updated_at = excluded.updated_at
   `).run(
-    id, name, driver, endpoint, tokenToSave, defaultNode, location, cpuCores, ramGb, diskGb,
+    id, name, driver, endpoint, encryptInfraNodeToken(id, tokenToSave), defaultNode, location, cpuCores, ramGb, diskGb,
     natEnabled, natPublicHost, natPortStart, natPortEnd, natPortsPerVps, natInternalCidr,
     enabled, existing?.created_at ?? now, now,
   );

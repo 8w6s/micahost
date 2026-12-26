@@ -1954,7 +1954,7 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
 
 const adminAccounts: AdminAccountRow[] = (section === 'khach-hang' || section === 'dich-vu') ? listAccountsWithStats() : [];
 const ipPool: IpPoolRow[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listIpPool() : [];
-const infraNodes: InfraNode[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listInfraNodes() : [];
+const infraNodes: InfraNode[] = (section === 'ha-tang' || section === 'dich-vu' || section === '') ? listInfraNodes().map((n) => ({ ...n, auth_token: '' })) : []; // M7: tokens never enter page props
 const customerRole = Astro.url.searchParams.get('role') ?? 'all';
 const customerQuery = Astro.url.searchParams.get('q') ?? '';
 const customerError = Astro.url.searchParams.get('customer_error') ?? '';

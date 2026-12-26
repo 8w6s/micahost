@@ -341,3 +341,55 @@ test('M6: card poll is fair, polls needs_review, queue oldest-first, bulk skips 
   expect(bulk.failed).toBe(1);
   expect(balance(customerId)).toBe(before + 164_000);
 });
+
+test('M7: infra auth_token encrypted at rest; rotation sweep re-encrypts; decrypt failure never blanks', async () => {
+  const secretBox = await import('./secret-box');
+  const node = shop.saveInfraNode({
+    name: 'BH11 Node', driver: 'mica-agent', endpoint: 'https://10.0.0.9:8443',
+    authToken: 'bh11-agent-token-0123456789abcdef', location,
+  });
+  const raw = db.query<{ auth_token: string }, [string]>(
+    'SELECT auth_token FROM infra_nodes WHERE id = ?').get(node.id)!.auth_token;
+  expect(raw.startsWith('enc:v1:')).toBe(true);
+  expect(raw).not.toContain('bh11-agent-token');
+  expect(shop.getInfraNode(node.id)!.auth_token).toBe('bh11-agent-token-0123456789abcdef');
+  // Legacy plaintext row migrates on read.
+  db.query('UPDATE infra_nodes SET auth_token = ? WHERE id = ?').run('legacy-plain-token-0123456789abcd', node.id);
+  expect(shop.getInfraNode(node.id)!.auth_token).toBe('legacy-plain-token-0123456789abcd');
+  expect(db.query<{ auth_token: string }, [string]>(
+    'SELECT auth_token FROM infra_nodes WHERE id = ?').get(node.id)!.auth_token.startsWith('enc:v1:')).toBe(true);
+
+  const oldKey = '11'.repeat(32); const newKey = '22'.repeat(32);
+  const prevEnv = { ...process.env };
+  try {
+    process.env.MICAHOST_CONFIG_ENCRYPTION_KEY = oldKey;
+    delete process.env.MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS;
+    // Re-encrypt the infra token under the old key too (it was created
+    // under the dev fallback key above).
+    db.query('UPDATE infra_nodes SET auth_token = ? WHERE id = ?')
+      .run(secretBox.encryptInfraNodeToken(node.id, 'legacy-plain-token-0123456789abcd'), node.id);
+    const stored = secretBox.encryptSettingSecrets('bh11_setting', { api_key: 's3cret-value' }, ['api_key']);
+    db.query('INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run('bh11_setting', JSON.stringify(stored), Date.now());
+    // Rotate: new current + old previous, sweep, then drop previous.
+    process.env.MICAHOST_CONFIG_ENCRYPTION_KEY = newKey;
+    process.env.MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS = oldKey;
+    const report = secretBox.rotateAllStoredSecrets();
+    expect(report.failed).toBe(0);
+    expect(report.rotated).toBeGreaterThanOrEqual(1);
+    delete process.env.MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS;
+    const row = db.query<{ value: string }, []>(
+      "SELECT value FROM shop_settings WHERE key = 'bh11_setting'").get()!;
+    const parsed = JSON.parse(row.value) as Record<string, unknown>;
+    expect(secretBox.decryptSettingSecrets('bh11_setting', parsed, ['api_key']).value.api_key).toBe('s3cret-value');
+    // Wrong key: decrypt throws (no blanking) and blank overwrite refused.
+    process.env.MICAHOST_CONFIG_ENCRYPTION_KEY = '33'.repeat(32);
+    expect(() => secretBox.decryptSettingSecrets('bh11_setting', parsed, ['api_key'])).toThrow();
+    expect(() => secretBox.encryptSettingSecrets('bh11_setting', { api_key: '' }, ['api_key'])).toThrow();
+    const after = db.query<{ value: string }, []>(
+      "SELECT value FROM shop_settings WHERE key = 'bh11_setting'").get()!;
+    expect(after.value).toBe(row.value);
+  } finally {
+    process.env = prevEnv;
+  }
+});
