@@ -316,7 +316,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
 }
 
 /* Game Server Control Panel state (Docker core) */
-const validGameTabs = ['overview', 'console', 'files', 'backups', 'settings'];
+const validGameTabs = ['overview', 'console', 'files', 'addons', 'backups', 'settings'];
 const gameTab = requestedTab === 'sftp' ? 'settings' : requestedTab === 'console' ? 'overview' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
 const gameActive = preview || (service.status === 'active' && (service.expires_at > Date.now() || isPayByPlayService(service.id)));
 let gameConnected = false;
@@ -491,6 +491,7 @@ const pageTitle = service.display_name || service.product_name;
         services={sameTypeServices.length ? sameTypeServices : [service]}
         accountEmail={account?.email ?? pId.fallbackCustomer}
         accountRole={account?.role ?? 'customer'}
+        accountId={account?.id ?? 0}
         tab={gameTab}
         preview={preview}
         active={gameActive}
