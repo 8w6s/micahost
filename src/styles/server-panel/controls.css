@@ -529,7 +529,7 @@
 
 .server-panel-empty-tab button:disabled {
   cursor: not-allowed;
-  opacity: .55;
+  opacity: .48;
 }
 
 .server-panel-activity ol {

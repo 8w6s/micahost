@@ -339,7 +339,7 @@ const roundSteps = [1000, 5000, 10000];
           <span>{m.ovhPlanCodeLabel}</span>
           <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;" data-ovh-tier-filter>
             {['all', 'starter', 'value', 'essential', 'comfort', 'elite'].map((tier) => (
-              <button type="button" class:list={['ws-secondary', { active: tier === 'all' }]} data-ovh-tier={tier} style="min-height:26px;padding:2px 9px;font-size:11.5px;border-radius:99px;">
+              <button type="button" class:list={['ws-secondary', { active: tier === 'all' }]} data-ovh-tier={tier} style="min-height:26px;padding:2px 9px;font-size: 12px;border-radius: var(--radius-pill);">
                 {tier === 'all' ? (lang === 'en' ? 'All' : 'Tất cả') : tier[0].toUpperCase() + tier.slice(1)}
               </button>
             ))}

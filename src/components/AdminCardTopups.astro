@@ -141,13 +141,13 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     .card-bulk-cell input { width: 18px; height: 18px; accent-color: var(--brand); }
     .card-bulk-form {
       margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-      padding: 12px; border: 1px solid var(--border-strong); border-radius: 10px;
+      padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
     }
     .card-bulk-form div { flex: 1 1 260px; }
-    .card-bulk-form p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
+    .card-bulk-form p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
     .card-bulk-form input {
       flex: 1 1 220px; min-height: 44px; padding: 7px 11px; border: 1px solid var(--border-strong);
-      border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 13px;
+      border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; font-size: 13px;
     }
     .card-bulk-form .ws-primary { min-height: 44px; }
     .card-settings-form {
@@ -157,7 +157,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     .card-settings-form h3 { grid-column: 1 / -1; margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; }
     .card-settings-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: var(--muted); min-width: 0; }
     .card-settings-form input, .card-settings-form select {
-      min-height: 40px; padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: 8px;
+      min-height: 40px; padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
       background: var(--bg); color: var(--ink); font: inherit; font-size: 14px;
       min-width: 0; width: 100%; box-sizing: border-box;
     }
@@ -173,7 +173,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
       .ws-table thead { display: none; }
       .ws-table tr {
         border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
-        border-radius: 14px; padding: 10px 12px; margin-bottom: 12px;
+        border-radius: var(--radius); padding: 10px 12px; margin-bottom: 12px;
       }
       .ws-table td {
         display: flex; justify-content: space-between; align-items: center;

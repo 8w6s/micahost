@@ -205,7 +205,8 @@
 .panel-schedule-form input:focus,
 .panel-schedule-form select:focus {
   outline: none;
-  border-color: var(--brand);
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 .panel-form-hint {
@@ -247,7 +248,7 @@
   transition: transform .15s ease, background-color .15s ease;
 }
 .panel-checkbox.is-disabled { color: var(--muted); cursor: not-allowed; }
-.panel-checkbox input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
+.panel-checkbox input[type="checkbox"]:disabled { opacity: .48; cursor: not-allowed; }
 .panel-checkbox input[type="checkbox"]:checked {
   background-color: var(--accent);
   border-color: var(--accent);

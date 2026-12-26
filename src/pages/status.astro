@@ -209,12 +209,12 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
     .st-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; }
     .st-top h1 { margin: 0 0 4px; font-size: clamp(24px, 3vw, 30px); letter-spacing: -0.02em; }
     .st-meta { margin: 0; font-size: 13px; color: var(--dim); }
-    .st-overall { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--panel); }
+    .st-overall { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); }
     .st-overall.is-ok { border-color: rgba(34, 197, 94, 0.35); color: var(--success); background: rgba(34, 197, 94, 0.08); }
     .st-overall.is-warn { border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; background: rgba(245, 158, 11, 0.08); }
     .st-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 
-    .st-panel { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); overflow: hidden; }
+    .st-panel { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
     .st-panel-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border); }
     .st-panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
     .st-panel-head span { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }

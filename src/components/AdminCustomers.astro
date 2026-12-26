@@ -489,7 +489,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
     min-height: 38px;
     padding: 8px 12px;
     border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--surface-raised);
     color: var(--ink);
     font: inherit;
@@ -569,7 +569,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
   }
 
   .admin-customer-actions button:disabled {
-    opacity: 0.45;
+    opacity: .48;
     cursor: not-allowed;
   }
 
@@ -654,7 +654,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
   .admin-wallet-modal-form textarea {
     width: 100%;
     padding: 8px 10px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface-raised);
     color: var(--ink);

@@ -205,7 +205,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   p { margin: 6px 0 20px; color: var(--muted); font-size: 14px; }
   form { display: grid; gap: 8px; }
   label { color: var(--ink); font-size: 14px; font-weight: 700; }
-  .auth-card :global(input) { width: 100%; min-height: 52px; font-size: 16px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
+  .auth-card :global(input) { width: 100%; min-height: 52px; font-size: 16px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
   .button { margin-top: 8px; }
   .auth-hint { margin-top: -4px; color: var(--muted); font-size: 12px; line-height: 1.4; }
   .auth-error { padding: 10px 12px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); }
@@ -217,6 +217,6 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   .auth-oauth-sep { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
   .auth-oauth-sep::before, .auth-oauth-sep::after { content: ''; flex: 1; height: 1px; background: var(--border); }
   .auth-oauth-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
-  .auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font-size: 14px; font-weight: 700; text-decoration: none; transition: border-color .14s, background-color .14s; }
+  .auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font-size: 14px; font-weight: 700; text-decoration: none; transition: border-color .14s, background-color .14s; }
   .auth-oauth-btn:hover { border-color: var(--brand); background: var(--surface-hover); }
 </style>

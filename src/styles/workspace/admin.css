@@ -31,7 +31,7 @@
 .admin-settings-form textarea:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  box-shadow: var(--focus-ring);
 }
 .admin-settings-form textarea { min-height: 84px; resize: vertical; }
 .admin-settings-form .mica-dd { width: 100%; min-width: 0; }

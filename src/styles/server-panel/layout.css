@@ -11,10 +11,10 @@
   margin-bottom: 16px;
 }
 .server-panel-shell[data-preview="true"] .server-panel-power-actions button:disabled { cursor: not-allowed; opacity: 1; filter: none; border-color: var(--border-strong); background: var(--surface-hover); color: var(--muted); box-shadow: none; }
-.server-panel-shell[data-preview="true"] .server-panel-preview-controls button:disabled { cursor: not-allowed; opacity: .36; filter: grayscale(1); box-shadow: none; }
+.server-panel-shell[data-preview="true"] .server-panel-preview-controls button:disabled { cursor: not-allowed; opacity: .48; filter: grayscale(1); box-shadow: none; }
 .server-panel-shell[data-preview="true"] .server-panel-preview-controls input:disabled,
 .server-panel-shell[data-preview="true"] .server-panel-preview-controls select:disabled,
-.server-panel-shell[data-preview="true"] .server-panel-preview-controls textarea:disabled { cursor: not-allowed; opacity: .56; }
+.server-panel-shell[data-preview="true"] .server-panel-preview-controls textarea:disabled { cursor: not-allowed; opacity: .48; }
 .server-panel-main[data-loading-tab="console"], .server-panel-main[data-loading-tab="files"] .ui-skeleton-card:nth-child(2), .server-panel-main[data-loading-tab="network"] .ui-skeleton-card:nth-child(2), .server-panel-main[data-loading-tab="snapshots"] .ui-skeleton-card:nth-child(2), .server-panel-main[data-loading-tab="backups"] .ui-skeleton-card:nth-child(2), .server-panel-main[data-loading-tab="activity"] .ui-skeleton-card:nth-child(2), .server-panel-main[data-loading-tab="analytics"] .ui-skeleton-card:nth-child(2), .server-panel-main[data-loading-tab="schedules"] .ui-skeleton-card:nth-child(2), .server-panel-main[data-loading-tab="startup"] .ui-skeleton-card:nth-child(2) { grid-column: 1 / -1; min-height: 340px; }
 .server-panel-main[data-loading-tab="console"], .server-panel-main[data-loading-tab="files"] .ui-skeleton-card:last-child, .server-panel-main[data-loading-tab="network"] .ui-skeleton-card:last-child, .server-panel-main[data-loading-tab="snapshots"] .ui-skeleton-card:last-child, .server-panel-main[data-loading-tab="backups"] .ui-skeleton-card:last-child, .server-panel-main[data-loading-tab="activity"] .ui-skeleton-card:last-child, .server-panel-main[data-loading-tab="analytics"] .ui-skeleton-card:last-child, .server-panel-main[data-loading-tab="schedules"] .ui-skeleton-card:last-child, .server-panel-main[data-loading-tab="startup"] .ui-skeleton-card:last-child { display: none; }
 .server-panel-loading-status:not([hidden]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -25,7 +25,7 @@
   min-height: 100vh;
   background: var(--bg);
   color: var(--ink);
-  font-family: 'Varela Round', sans-serif;
+  font-family: var(--font-ui);
 }
 
 .server-panel-sidebar {
@@ -329,7 +329,7 @@
 
 .btn-power:disabled {
   cursor: not-allowed;
-  opacity: .55;
+  opacity: .48;
 }
 
 .btn-danger {

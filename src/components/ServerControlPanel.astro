@@ -1966,7 +1966,7 @@ const activityItems = [
         listEl.replaceChildren(
           ...entries.map((entry) => {
             const row = document.createElement('div');
-            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;background:var(--surface-raised);border:1px solid var(--border);';
+            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius: var(--radius-sm);background:var(--surface-raised);border:1px solid var(--border);';
             const left = document.createElement('button');
             left.type = 'button';
             left.style.cssText = 'appearance:none;background:none;border:0;color:var(--ink);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px;flex:1;min-width:0;word-break:break-all;';

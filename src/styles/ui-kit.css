@@ -3,7 +3,7 @@
   margin: 0;
   background: var(--surface);
   color: var(--ink);
-  font-family: 'Varela Round', sans-serif;
+  font-family: var(--font-ui);
 }
 
 .ui-kit-shell {

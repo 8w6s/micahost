@@ -168,7 +168,7 @@ const clientI18n = {
     <section class="ws-card" aria-live="polite">
       <h3>{ovhCopy.rotateSnippetTitle.replace('{node}', rotationSnippet.nodeName)}</h3>
       <p class="infra-banner err" role="alert"><Icon name="info" /><span>{ovhCopy.rotateWarning}</span></p>
-      <pre style="overflow:auto;padding:12px;border:1px solid var(--border);border-radius:8px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;">{rotationSnippet.snippet}</pre>
+      <pre style="overflow:auto;padding:12px;border:1px solid var(--border);border-radius: var(--radius-sm);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;">{rotationSnippet.snippet}</pre>
     </section>
   )}
   <section class:list={['infra-connection', connectionResult]} aria-live="polite">

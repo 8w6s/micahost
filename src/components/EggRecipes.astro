@@ -472,7 +472,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   .er-primary { background: var(--brand); color: var(--on-brand); }
   .er-primary:hover { background: var(--brand-hover); }
   .er-secondary { background: var(--surface-raised); color: var(--ink); border-color: var(--border); }
-  .er-secondary:hover { border-color: var(--brand-muted); background: var(--surface-hover); }
+  .er-secondary:hover { border-color: var(--muted); background: var(--surface-hover); }
   .er-ghost-danger { background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--danger); padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
   .er-ghost-danger:hover { border-color: var(--danger-border); background: var(--danger-soft); }
   .er-status, .er-count { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--ink-soft); border: 1px solid var(--border); font-size: 12px; font-weight: 800; white-space: nowrap; }
@@ -485,12 +485,12 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 
   .er-search { display: flex; gap: 10px; flex-wrap: wrap; }
   .er-search-box { flex: 1 1 280px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
-  .er-search-box:hover { border-color: var(--brand-muted); }
+  .er-search-box:hover { border-color: var(--muted); }
   .er-search-box input { flex: 1; min-width: 0; min-height: 42px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; outline: none; }
   .er-tags { display: flex; flex-wrap: wrap; gap: 8px; }
   .er-chip { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--muted); font-size: 13px; font-weight: 700; text-decoration: none; }
   .er-chip span { color: var(--dim); }
-  .er-chip:hover { border-color: var(--brand-muted); color: var(--ink); }
+  .er-chip:hover { border-color: var(--muted); color: var(--ink); }
   .er-chip.is-active { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
   .er-chip.is-active span { color: inherit; opacity: .72; }
 
@@ -560,7 +560,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 14px; width: 100%;
   }
   .er-form textarea, .er-import textarea { min-height: 0; resize: vertical; }
-  .er-form input:hover, .er-form textarea:hover, .er-import textarea:hover, .er-artifact-row input:hover { border-color: var(--brand-muted); }
+  .er-form input:hover, .er-form textarea:hover, .er-import textarea:hover, .er-artifact-row input:hover { border-color: var(--muted); }
   .er-form input:focus, .er-form textarea:focus, .er-import textarea:focus, .er-artifact-row input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
   .er-advanced { border: 1px dashed var(--border); border-radius: var(--radius); padding: 6px 14px 14px; }
   .er-advanced summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-size: 14px; font-weight: 800; color: var(--muted); }

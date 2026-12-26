@@ -44,7 +44,7 @@
 .invoice-checkout-methods { display: grid; gap: 12px; min-width: 0; align-content: start; }
 .gateway-method-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .gateway-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.gateway-tab.is-disabled, .gateway-tab:disabled { opacity: 0.5; cursor: not-allowed; }
+.gateway-tab.is-disabled, .gateway-tab:disabled { opacity: .48; cursor: not-allowed; }
 .gw-unavail { font-size: 11px; font-weight: 500; opacity: 0.8; padding: 1px 6px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
 .zy-coupon-box { display: grid; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--border); }
 .zy-coupon-box > label > span { margin-left: 6px; }
@@ -121,7 +121,7 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-card);
   display: grid;
   gap: 2px;
 }
@@ -240,7 +240,7 @@
 /* Topbar clock & wallet pill */
 .ws-top-right { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ws-top-wallet,
-.ws-top-home-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2, var(--surface-raised)); color: var(--ink) !important; font-size: 12px !important; font-weight: 700; transition: border-color .14s ease, color .14s ease, background-color .14s ease; }
+.ws-top-home-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink) !important; font-size: 12px !important; font-weight: 700; transition: border-color .14s ease, color .14s ease, background-color .14s ease; }
 .ws-top-wallet:hover,
 .ws-top-home-btn:hover { border-color: var(--accent-border); background: var(--surface-hover); }
 .ws-top-wallet .icon,

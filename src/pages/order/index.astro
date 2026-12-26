@@ -480,11 +480,11 @@ if (Astro.request.method === 'POST') {
     .public-power-box[open] summary { color: var(--ink); margin-bottom: 10px; }
     .public-power-inner { display: grid; gap: 12px; }
     .public-form-fields label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
-    .public-form-fields select, .public-coupon-row input { min-height: 44px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
+    .public-form-fields select, .public-coupon-row input { min-height: 44px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
     .public-coupon-field { display: grid; gap: 6px; }
     .public-coupon-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
     .public-coupon-row input { text-transform: uppercase; }
-    .public-coupon-btn { min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .public-coupon-btn { min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
     .public-coupon-btn:hover { border-color: var(--brand); }
     .public-coupon-msg { font-size: 12px; font-weight: 600; }
     .public-coupon-msg.is-ok { color: var(--success); }
@@ -498,7 +498,7 @@ if (Astro.request.method === 'POST') {
     .public-wallet-note { color: var(--muted); font-size: 12px; }
     .public-wallet-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
     .public-continue-btn { width: 100%; justify-content: center; min-height: 48px; }
-    .public-continue-btn:disabled { opacity: .55; cursor: not-allowed; }
+    .public-continue-btn:disabled { opacity: .48; cursor: not-allowed; }
     .public-continue-btn[aria-busy="true"] { opacity: .85; cursor: wait; }
     .public-continue-btn[hidden] { display: none; }
     .public-badge.is-quota-full { background: var(--warning-soft); color: var(--warning); }
@@ -535,7 +535,7 @@ if (Astro.request.method === 'POST') {
       .public-sticky-total small { color: var(--dim); font-size: 11px; font-weight: 700; }
       .public-sticky-total strong { font-size: 18px; }
       .public-sticky-btn { flex: 1; justify-content: center; min-height: 52px; }
-      .public-sticky-btn:disabled { opacity: .55; }
+      .public-sticky-btn:disabled { opacity: .48; }
       .public-sticky-bar { transition: transform .18s ease; }
       html.pub-keyboard-open .public-sticky-bar { transform: translateY(calc(100% + 12px)); }
     }
