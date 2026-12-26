@@ -174,8 +174,10 @@ IP panel, cổng game ephemeral 32768–60999 tcp+udp, wake 25565/tcp khi
 Admin → Mã giảm giá & giá: lưu cấu hình giá đã duyệt 2026-12-26 một lần
 (preset "Giá đã duyệt 26/12/2026" cho DB cũ). Admin → Xuất bản & quota:
 quota khớp RAM node thật (mặc định giả định 32 GB/30%), pin image gói
-sẽ bán (`docs/image-pinning.md`; gói yolks chưa pin thì chưa xuất bản),
-xuất bản đợt nhỏ trước (Minecraft + 1–2 game hot). Mở storefront như
+sẽ bán (`docs/image-pinning.md`; đã pin 13/13 image gồm yolks
+2026-12-26, cổng pin vẫn chặn image trôi mới), xuất bản subset bán
+được theo giấy phép ở mục 7 (đợt đầu có thể hẹp hơn: Minecraft +
+Factorio/Garry's Mod + code). Mở storefront như
 khách kiểm tra giá + đặt thử tới bước thanh toán.
 
 ### Bước 5 — Backup/restore drill + update/rollback
@@ -254,13 +256,23 @@ Thêm nếu có Prometheus: node agent down >5 phút, backup/webhook thất
 bại, 5xx tăng (PromQL mẫu ở `docs/deploy.md` mục 6). Checklist ra mắt
 cũng tự cảnh báo khi backup service thành công gần nhất quá 48 giờ.
 
-## 4. Trạng thái sellable trên DB trống (smoke 2026-12-26)
+## 4. Trạng thái sellable trên DB trống (diễn tập lại 2026-12-27)
 
-Entrypoint production + DB mới: **4 mục chặn** ở `/admin/launch/` —
-(1) cổng thanh toán chưa cấu hình, (2) chưa xuất bản gói game
-(57 nháp, 1 gói chặn quota/RAM), (3) chưa xuất bản gói code (50 nháp),
-(4) chưa có node game; tổng seed 113 nháp (thêm 3 VPS + 3 web), 0 gói
-bật sẵn, pin đủ 13/13 image. Diễn tập launch2 refresh (2026-12-26,
+Entrypoint production + DB mới + SePay env giả đã điền: **3 mục chặn**
+ở `/admin/launch/` — (1) chưa xuất bản gói game (57 nháp, 36 bị chặn
+quota/RAM/giấy phép), (2) chưa xuất bản gói code (50 nháp), (3) chưa
+có node game; cổng thanh toán đã xanh nhờ SePay env-only. Chưa điền
+SePay thì thêm mục chặn cổng thanh toán (4 mục như smoke 2026-12-26).
+Tổng seed 113 nháp (thêm 3 VPS + 3 web), 0 gói bật sẵn, pin đủ 13/13
+image. Diễn tập refresh sau rà soát giấy phép + giá (2026-12-27, bảng
+đầy đủ ở launch-checklist.md): interest sellable/demand-only/held →
+publish chặn giấy phép atomic (override không mở) → quota override
+12GB → xuất bản 13 game ≤8GB + 50 code → node fake-agent + quota →
+**0 mục chặn** (10 sẵn sàng, 7 cảnh báo, 3 thủ công) → order Minecraft
+75k + code Mini 9k qua webhook giả → provision/panel → buổi Factorio
+promo 4k chia 2 qua QR → gate cam kết 84.000₫, interest demand-only
+Terraria 55.000₫ loại khỏi cổng → smoke 11/11. Không blocker code mới.
+Diễn tập launch2 refresh trước đó (2026-12-26,
 bảng đầy đủ ở launch-checklist.md) đi hết đường: lưu giá preset →
 interest → xuất bản subset 3 gói → đăng ký node → quota → **0 mục
 chặn** → order/webhook/provision/panel → .micasnap export → hết hạn

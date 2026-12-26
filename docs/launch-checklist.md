@@ -337,6 +337,36 @@ proxy kiểu Caddy — trỏ thẳng cổng web sẽ fail `/health` +
 image Docker thật, Caddy TLS thật, node OVH thật, tiền thật khoản nhỏ
 (3 mục thủ công ở mục 10).
 
+## Diễn tập fresh-DB sau rà soát giấy phép + giá (2026-12-27)
+
+Chạy lại đúng entrypoint production trên DB trống + env production
+(origin `https://micahost.example.com`, SePay **chỉ bằng env** tài
+khoản giả, fake Mica Agent, proxy kiểu Caddy — không tiền thật, không
+node thật) sau hai vòng GSP licensing + giá đã duyệt:
+
+| Bước | Kết quả |
+|---|---|
+| Boot + env:check | exit 0, 4 cảnh báo (wake/Turnstile/SMTP/offsite); health `ok` production; catalog rỗng; metrics 401; demo/ui-kit 404; seed 113 nháp, 0 tài khoản |
+| Launch gates đầu | **3 mục chặn** (xuất bản game, xuất bản code, node) — cổng thanh toán xanh nhờ SePay env; 5 sẵn sàng, 9 cảnh báo, 3 thủ công |
+| Pricing preset | form Admin hiện đúng giá đã duyệt (360₫/h + trần 95k @4GB, buổi ≤4GB 8k/3h, promo buổi đầu 4k) và lưu được |
+| Interest trước node | Minecraft tháng + code Mini + Factorio buổi đăng ký được; Terraria nhận demand-only; FiveM (`held`) bị từ chối rõ lý do; gate cam kết 0₫, thiếu 1.242.000₫ tới cổng 60% |
+| Publish chặn giấy phép | bulk-publish Terraria + Valheim + FiveM kèm lý do override vẫn bị chặn atomic, không gói nào bật — override quota không mở giấy phép |
+| Quota override | Minecraft 12GB không override bị chặn quota (còn 8,4GB); có lý do thì xuất bản được và ghi audit; gỡ xuất bản lại ngay |
+| Publish sellable subset | **13 game ≤8GB + 50 code** (mục 7 production-deploy.md) xuất bản một lần; `/api/catalog` hiện 53 gói trả phí (13 game + 40 code, free 0₫ không vào catalog), không gói chặn giấy phép nào; home hiện "13 gói · từ 55.000₫/tháng", `/games/` ghi 7 game đang mở bán + nhãn chưa mở bán cho Terraria/Palworld |
+| Node + quota + notify | đăng ký fake-agent, lưu quota 32GB/30%; interest sellable được báo một lần, Terraria demand-only vẫn `active` không báo; probe agent `up` sau ~60s |
+| Launch gates sau | **0 mục chặn**, 10 sẵn sàng, 7 cảnh báo, 3 thủ công |
+| Order → pay giả → provision → panel | Minecraft Paper 3GB hóa đơn 75.000₫, webhook SePay settle + provision `active` trên fake agent, panel 200; webhook gửi lại cùng memo cộng ví 75.000₫, không settle trùng; code Mini 9.000₫ cùng đường, provision + panel 200 |
+| Buổi chơi chia tiền | Factorio 2GB buổi đầu promo 4.000₫ chia 2: host + bạn vào bằng mã mời, mỗi người QR nạp tối thiểu 10.000₫ (phần chia 2.000₫ trừ ví, dư ở lại ví), host trả là buổi kích hoạt theo tỉ lệ đã thu, đủ 2 phần thì đủ 3 giờ, service provision `active`, panel + trang buổi 200 |
+| Interest gate sau bán | cam kết **84.000₫/tháng** (75k game + 9k code; buổi không tính cam kết tháng), còn thiếu 1.158.000₫ tới cổng 60%; interest thường về 0 sau khi mua; Terraria demand-only 55.000₫ hiện dòng riêng, không tính cổng |
+| Smoke | 11/11 PASS qua proxy kiểu Caddy |
+
+Không tìm thấy blocker code mới trong vòng này. Hai chỗ docs cũ đã
+sửa cho khớp hiện trạng: production-deploy.md mục 4 (3 mục chặn khi
+SePay env đã điền, 36 gói bị chặn quota/giấy phép thay vì "1 gói chặn
+quota/RAM") và ghi chú pin image yolks (đã pin 13/13 từ 2026-12-26).
+Chưa diễn tập được tại đây vẫn là: build image Docker thật, Caddy TLS
+thật, node OVH thật, tiền thật khoản nhỏ (3 mục thủ công ở mục 10).
+
 ## Rollback khi có sự cố sau ra mắt
 
 - **Code hỏng sau deploy**: `rollback.sh <stamp>` khôi phục code từ

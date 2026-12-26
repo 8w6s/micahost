@@ -88,8 +88,10 @@ trang `/games/` chỉ hiện giá khi sản phẩm đã mở bán thật, còn l
   không tính cổng đặt node. Chi tiết + nguồn điều khoản gốc:
   `docs/licensing.md`.
 - **Image runtime Steam** dùng `ghcr.io/parkervcp/yolks:debian` (họ image
-  yolks quen thuộc của egg Pterodactyl) — **chưa kiểm chứng** kéo/chạy được
-  trên node Micahost; cần pin digest và test từng game trước khi mở bán.
+  yolks quen thuộc của egg Pterodactyl) — đã pin digest trong đợt
+  13/13 image (2026-12-26, `docs/image-pinning.md`) nhưng **chưa kiểm
+  chứng** kéo/chạy được trên node Micahost thật; test từng game bán ra
+  trên node đầu tiên trước khi mở bán.
   Health `donePatterns` của một số game Unity/Unreal cũng là mẫu dự kiến,
   cần đối chiếu log thật khi triển khai.
 - Cổng RCON/txAdmin/REST/telnet trong egg đều ghi "chỉ admin/hạn chế IP":
