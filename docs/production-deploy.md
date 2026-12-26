@@ -430,7 +430,7 @@ Quyết định Wine (V Rising/Sons): `docs/image-pinning.md` mục cuối.
 ## 9. Hỗ trợ đợt bán đầu — checklist phản hồi operator (prod5)
 
 Đường liên hệ đã có sẵn, không cần kênh ngoài: footer mọi trang công
-khai → `/contact/` (email chỉ hiện khi `MICAHOST_EMAIL_FROM` đã cấu
+khai → `/contact/` (email chỉ hiện khi `MICAHOST_SUPPORT_EMAIL` (hộp thư hỗ trợ có người đọc, không phải địa chỉ From/no-reply) đã cấu
 hình thật, không bịa địa chỉ) + ticket trong Khu vực khách hàng
 (`/customer/support/new/`, gắn sẵn dịch vụ/hóa đơn khi bấm từ trang
 dịch vụ, panel hoặc hóa đơn). Admin thấy ticket mới ở badge số ticket

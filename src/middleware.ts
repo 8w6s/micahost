@@ -171,7 +171,9 @@ const handleRequest = defineMiddleware(async (context, next) => {
 
   let response: Response;
   if ((admin || customer || panel) && !publicPanelPreview && !publicJoinPreview && !account) {
-    const next = customer && path === '/customer/order'
+    // Bughunt30: any allowlisted customer destination (order, invoice,
+    // session, support ticket) survives login; the allowlist decides.
+    const next = customer
       ? safeCheckoutDestination(`${context.url.pathname}${context.url.search}`)
       : '';
     response = context.redirect(next ? `/login/?next=${encodeURIComponent(next)}` : '/login/', 303);

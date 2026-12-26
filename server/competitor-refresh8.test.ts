@@ -23,7 +23,7 @@ describe('competitor-refresh8 refund policy is consistent and claimable', () => 
 
   test('VI policy: no contradiction, ticket steps, clock, service stop', () => {
     const vi = read('src/lib/locales/legal-vi.ts');
-    expect(vi).toContain('Ngoài đơn đầu trong 72 giờ ở mục 1');
+    expect(vi).toContain('Ngoài các trường hợp ở mục 1 và mục 5 Điều khoản');
     expect(vi).toContain('/customer/support/new/');
     expect(vi).toContain('ghi số hóa đơn');
     expect(vi).toContain('ticket gửi trong mốc này vẫn được tính');
@@ -33,7 +33,7 @@ describe('competitor-refresh8 refund policy is consistent and claimable', () => 
 
   test('EN policy mirrors VI; surfaces copy names the ticket step', () => {
     const en = read('src/lib/locales/legal-en.ts');
-    expect(en).toContain('Outside the first-order 72-hour window in section 1');
+    expect(en).toContain('Outside section 1 and section 5 of the Terms');
     expect(en).toContain('/customer/support/new/');
     expect(en).toContain('a ticket sent inside the window counts');
     expect(en).toContain('the refunded order service stops');

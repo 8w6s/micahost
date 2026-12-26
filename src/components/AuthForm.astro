@@ -63,7 +63,9 @@ const nextContext = /^\/customer\/sessions\/join\//.test(next)
         ? (isEn ? 'After signing in you will return to your invoice to finish paying.' : 'Đăng nhập xong bạn sẽ quay lại đúng hóa đơn để thanh toán tiếp.')
         : next.startsWith('/customer/sessions/')
           ? (isEn ? 'After signing in you will return to your play session.' : 'Đăng nhập xong bạn sẽ quay lại đúng buổi chơi của mình.')
-          : '';
+          : next.startsWith('/customer/support/')
+            ? (isEn ? 'After signing in you will return to your support ticket.' : 'Đăng nhập xong bạn sẽ quay lại đúng yêu cầu hỗ trợ của mình.')
+            : '';
 // The primary button names the real next step when returning somewhere.
 if (nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset') {
   submitLabel = register

@@ -41,6 +41,10 @@ export function safeCheckoutDestination(value: string) {
       [new RegExp(`^/customer/invoices/(${UUID})/?$`, 'i'), 'invoice'],
       [/^\/customer\/sessions\/?$/, 'sessions'],
       [new RegExp(`^/customer/sessions/(${UUID})/?$`, 'i'), 'session'],
+      // Bughunt30: refund/support claim path must survive login.
+      [/^\/customer\/support\/?$/, 'support'],
+      [/^\/customer\/support\/new\/?$/, 'support-new'],
+      [/^\/customer\/support\/(\d{1,12})\/?$/, 'support-ticket'],
     ];
     for (const [pattern, kind] of plain) {
       const match = pattern.exec(path);
@@ -57,6 +61,9 @@ export function safeCheckoutDestination(value: string) {
       if (kind === 'invoices') return '/customer/invoices/';
       if (kind === 'invoice') return `/customer/invoices/${match[1]}/`;
       if (kind === 'sessions') return '/customer/sessions/';
+      if (kind === 'support') return '/customer/support/';
+      if (kind === 'support-new') return '/customer/support/new/';
+      if (kind === 'support-ticket') return `/customer/support/${match[1]}/`;
       return `/customer/sessions/${match[1]}/`;
     }
   }

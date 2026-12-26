@@ -16,7 +16,8 @@ export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const isEn = lang === 'en';
 const account = Astro.locals.account;
-if (!account) return Astro.redirect('/login/', 303);
+// Bughunt30: keep the destination (e.g. refund ticket form) through login.
+if (!account) return Astro.redirect(`/login/?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
 if (!['customer', 'admin'].includes(account.role)) return Astro.redirect(dashboard(account.role), 303);
 const section = (() => {
   const value = Astro.params.section ?? '';
@@ -379,12 +380,19 @@ if (invoice && Astro.request.method === 'POST') {
     return Astro.redirect(`/customer/invoices/${invoice.id}/?error=${error}`, 303);
   }
 }
+// Bughunt30: a failed ticket/reply submit re-renders with the draft
+// intact instead of redirecting to an empty form (refund clock runs).
+let ticketDraft: { subject: string; department: string; body: string; serviceId: string } | null = null;
+let ticketErrorKind = '';
+let replyDraft = '';
+let replyPostError = false;
 const ticket = detailId ? getSupportTicket(detailId, account.id) : null;
 if (detailId && !ticket) return new Response(isEn ? 'Ticket not found.' : 'Không tìm thấy ticket.', { status: 404 });
 if (detailId && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
+  const replyBody = String(form.get('body') ?? '');
   try {
-    replyToSupportTicket(detailId, account, String(form.get('body') ?? ''));
+    replyToSupportTicket(detailId, account, replyBody);
     if (ticket) void emailSupportTeam(
       `Khách hàng đã phản hồi ticket #${detailId}`,
       `${ticket.email} đã gửi thêm phản hồi cho yêu cầu "${ticket.subject}".`,
@@ -392,13 +400,20 @@ if (detailId && Astro.request.method === 'POST') {
     );
     return Astro.redirect(`/customer/support/${detailId}/?reply=1`, 303);
   } catch {
-    return Astro.redirect(`/customer/support/${detailId}/?error=1`, 303);
+    replyDraft = replyBody;
+    replyPostError = true;
   }
 }
 if (section === 'ho-tro-moi' && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
+  const draft = {
+    subject: String(form.get('subject') ?? ''),
+    department: String(form.get('department') ?? ''),
+    body: String(form.get('body') ?? ''),
+    serviceId: String(form.get('service_id') ?? ''),
+  };
   try {
-    const created = createSupportTicket(account.id, String(form.get('subject') ?? ''), String(form.get('department') ?? ''), String(form.get('body') ?? ''), String(form.get('service_id') ?? ''));
+    const created = createSupportTicket(account.id, draft.subject, draft.department, draft.body, draft.serviceId);
     void emailCustomerBilingual(account.id, `Đã nhận yêu cầu hỗ trợ #${created.id}`, `Support request #${created.id} received`, `Micahost đã nhận ticket của bạn. Đội ngũ hỗ trợ sẽ phản hồi trong khu vực khách hàng.`, `Micahost received your ticket. The support team will reply in the client area.`, `/customer/support/${created.id}/`);
     void emailSupportTeam(
       `Ticket mới #${created.id}`,
@@ -406,8 +421,9 @@ if (section === 'ho-tro-moi' && Astro.request.method === 'POST') {
       `/admin/support/${created.id}/`,
     );
     return Astro.redirect('/customer/support/?created=1', 303);
-  } catch {
-    return Astro.redirect('/customer/support/new/?error=1', 303);
+  } catch (error) {
+    ticketDraft = draft;
+    ticketErrorKind = error instanceof Error && error.message === 'ticket rate limit' ? 'rate' : 'invalid';
   }
 }
 const tickets = section === 'ho-tro' || section === '' ? listSupportTickets(account.id) : [];
@@ -415,9 +431,9 @@ const ticketStatus = Astro.url.searchParams.get('status') ?? 'all';
 const ticketQuery = (Astro.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase('vi');
 const filteredTickets = tickets.filter((ticket) => (ticketStatus === 'all' || ticket.status === ticketStatus) && (!ticketQuery || `${ticket.subject} ${ticket.department} ${ticket.id} ${ticket.service_name ?? ''} ${ticket.service_ip ?? ''}`.toLocaleLowerCase('vi').includes(ticketQuery)));
 const ticketCreated = Astro.url.searchParams.has('created');
-const ticketError = Astro.url.searchParams.has('error');
+const ticketError = Astro.url.searchParams.has('error') || Boolean(ticketErrorKind);
 const replies = ticket ? listSupportReplies(ticket.id) : [];
-const replyError = ticketError ? (isEn ? 'Unable to send reply. The ticket may be closed or the message is invalid.' : 'Phản hồi chưa được gửi. Ticket có thể đã đóng hoặc nội dung chưa đúng.') : '';
+const replyError = (ticketError || replyPostError) ? (isEn ? 'Unable to send reply. The ticket may be closed or the message is invalid.' : 'Phản hồi chưa được gửi. Ticket có thể đã đóng hoặc nội dung chưa đúng.') : '';
 const vpsEnabled = isVpsEnabled();
 const allProducts = listCatalogProducts(true);
 const products = allProducts.filter((item) => isCatalogProductOrderable(item) && (vpsEnabled || item.panel_type !== 'vps'));
@@ -429,7 +445,7 @@ const customerOrders = listCustomerOrders(account.id);
 const customerServices = listCustomerServices(account.id);
 const service = serviceMatch ? customerServices.find((item) => item.id === serviceMatch[1]) ?? null : null;
 if (serviceMatch && !service) return new Response(isEn ? 'Service not found.' : 'Không tìm thấy dịch vụ.', { status: 404 });
-const ticketServiceId = section === 'ho-tro-moi' ? Astro.url.searchParams.get('service') ?? '' : '';
+const ticketServiceId = section === 'ho-tro-moi' ? (ticketDraft?.serviceId || Astro.url.searchParams.get('service') || '') : '';
 const ticketService = ticketServiceId ? customerServices.find((item) => item.id === ticketServiceId) ?? null : null;
 const currentPaymentSettings = getPaymentSettings();
 const currentSepaySettings = getSepaySettings();
@@ -499,4 +515,4 @@ const savedState = Astro.url.searchParams.get('saved') ?? '';
 const serviceDomains = section === 'ten-mien' || (service && service.panel_type === 'web') ? listServiceDomains(account.id) : [];
 const serviceEvents = service && service.panel_type === 'web' ? listCustomerServiceEvents(service.id, account.id) : [];
 ---
-<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} serviceEvents={serviceEvents} cardTopup={cardTopup} />
+<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticketDraft={ticketDraft} ticketErrorKind={ticketErrorKind} replyDraft={replyDraft} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} serviceEvents={serviceEvents} cardTopup={cardTopup} />

@@ -5,6 +5,7 @@ import SeoMeta from './SeoMeta.astro';
 import Icon from './Icon.astro';
 import LangToggle from './LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
+import { splitLegalText } from '../lib/legal-links';
 
 export interface LegalSection {
   title: string;
@@ -55,10 +56,10 @@ const account = Astro.locals.account;
         {sections.map((sec) => (
           <section class="legal-card">
             <h2>{sec.title}</h2>
-            {sec.paragraphs.map((p) => <p>{p}</p>)}
+            {sec.paragraphs.map((p) => <p>{splitLegalText(p).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{part.text}</a> : part.text)}</p>)}
             {sec.bullets && sec.bullets.length > 0 && (
               <ul>
-                {sec.bullets.map((b) => <li>{b}</li>)}
+                {sec.bullets.map((b) => <li>{splitLegalText(b).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{part.text}</a> : part.text)}</li>)}
               </ul>
             )}
           </section>
@@ -92,6 +93,7 @@ const account = Astro.locals.account;
     .legal-related { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 8px; }
     .legal-related a { padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
     .legal-related a:hover { color: var(--ink); border-color: var(--brand); }
+    .legal-inline-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; }
   </style>
 
 </body>

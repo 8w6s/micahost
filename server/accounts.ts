@@ -612,6 +612,8 @@ export function database() {
   addColumn('invoices', 'upgrade_target_product_id', 'upgrade_target_product_id TEXT');
   addColumn('invoices', 'refunded_at', 'refunded_at INTEGER');
   addColumn('invoices', 'refund_note', 'refund_note TEXT');
+  /* Bughunt30: where a refund actually went. NULL = legacy wallet credit. */
+  addColumn('invoices', 'refund_destination', 'refund_destination TEXT');
   /* L4: bonus nạp ví chốt tại lúc tạo hoá đơn (NULL = hoá đơn cũ). */
   addColumn('invoices', 'topup_bonus_vnd', 'topup_bonus_vnd INTEGER');
   /* M8 (bughunt11): snapshot of pre-upgrade specs + target price so an

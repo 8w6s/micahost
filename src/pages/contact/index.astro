@@ -1,13 +1,16 @@
 ---
 import LegalPage from '../../components/LegalPage.astro';
 import { getMessages, resolveLang, fmt } from '../../lib/i18n';
+import { resolveSupportEmail } from '../../lib/support-email';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const page = getMessages(lang).legal.contact;
-// Real-logic R3: never present a fabricated support address. Until a
-// real From is configured, say so and point at the ticket system.
-const configuredEmail = (process.env.MICAHOST_EMAIL_FROM ?? '').replace(/^.*<([^>]+)>.*/, '$1').trim()
+// Bughunt30: only a dedicated monitored inbox may be shown as the
+// support email. The SMTP From is usually no-reply; presenting it
+// here sent customers' mail into the void. Until
+// MICAHOST_SUPPORT_EMAIL is configured, point at the ticket system.
+const configuredEmail = resolveSupportEmail(process.env.MICAHOST_SUPPORT_EMAIL)
   || (lang === 'en'
     ? 'not configured yet — please open a ticket in the Client Area'
     : 'chưa cấu hình — vui lòng gửi ticket trong Khu vực khách hàng');

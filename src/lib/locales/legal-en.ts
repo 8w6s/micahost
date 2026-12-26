@@ -18,7 +18,7 @@ export const legalEn = {
       {
         "title": "2. Payment & Expiry",
         "paragraphs": [
-          "Payments are in VND via VietQR bank transfer (SePay), the Micahost wallet, or gateways currently enabled."
+          "Payments are in VND via VietQR bank transfer (SePay), the Micahost wallet, or methods currently enabled (scratch cards, PayPal, or crypto when turned on; available methods are shown before you pay)."
         ],
         "bullets": [
           "Unpaid invoices expire automatically at the due timestamp shown on the invoice.",
@@ -92,7 +92,7 @@ export const legalEn = {
       {
         "title": "1. Data We Collect",
         "paragraphs": [
-          "We collect the information needed to provision services, verify payments, and provide support: email address, display name, order/invoice records, wallet ledger, SSH public keys you upload, login history (IP address, browser/device, time), and the display names and payments of session guests paying through a split-bill link."
+          "We collect the information needed to provision services, verify payments, and provide support: email address, display name, order/invoice records, wallet ledger, SSH public keys you upload, login history (IP address, browser/device, time), the support tickets you send, bank account details you provide in a ticket when requesting a bank refund, and the display names and payments of session guests paying through a split-bill link."
         ]
       },
       {
@@ -104,7 +104,7 @@ export const legalEn = {
       {
         "title": "3. Third-Party Sharing",
         "paragraphs": [
-          "Micahost does not sell customer data. Payment references and infrastructure identifiers are shared only with configured payment gateways (e.g., SePay) or hosting nodes strictly to fulfill your order."
+          "Micahost does not sell customer data. Payment references and infrastructure identifiers are shared only with configured payment gateways (e.g., SePay, the scratch-card gateway, PayPal, or a crypto network when you choose those methods) or hosting nodes strictly to fulfill your order. When bot protection (Cloudflare Turnstile) or an SMTP email provider is enabled, your IP address/check token and recipient email go to those providers to operate the service; plugins/mods installed through the panel are downloaded from Modrinth."
         ]
       }
     ]
@@ -115,29 +115,29 @@ export const legalEn = {
     "eyebrow": "Billing Policy",
     "heading": "Refund Policy",
     "updated": "Last updated: December 2026",
-    "lead": "First order: refund within 72 hours, no questions asked. Faults on Micahost side: refund within 7 days.",
+    "lead": "First order: request a refund within 72 hours, no questions asked. Faults on Micahost side: request within 7 days.",
     "sections": [
       {
         "title": "1. First-order 72-hour refund + service faults (7 days)",
         "paragraphs": [
-          "First order: full refund to the Micahost Wallet within 72 hours of payment, no questions asked (played sessions and partially used session bundles are refunded only for the unused part at the per-session price paid). After that, customers are eligible for a full refund or wallet credit within 7 days of purchase if the issue originates from Micahost:"
+          "First order: request within 72 hours of payment, no questions asked, for a refund to the Micahost wallet of the full amount paid minus any used part (played sessions are not refunded; a partially used session bundle refunds only the unused part at the per-session price paid). For faults on Micahost side, customers may request within 7 days of payment, refunded to the Micahost wallet or a bank account:"
         ],
         "bullets": [
           "Service cannot be provisioned or delivered within the promised window.",
           "Delivered specifications do not match the ordered plan and cannot be resolved.",
-          "Duplicate or overpaid bank transfer due to user entry mistake (excess amount refunded)."
+          "Duplicate or overpaid bank transfer due to user entry mistake (only the excess amount is refunded, not the whole invoice)."
         ]
       },
       {
         "title": "2. Non-Refundable Cases",
         "paragraphs": [
-          "Outside the first-order 72-hour window in section 1, refunds are not issued when changing your mind after successful delivery, or for services suspended due to Terms of Service violations. Wallet top-ups are not withdrawable as cash; the first-order refund is credited to the Micahost wallet."
+          "Outside section 1 and section 5 of the Terms (unused session-bundle part refunded before the bundle expires; a session cancelled before it starts refunds amounts paid), refunds are not issued when changing your mind after successful delivery, or for services suspended due to Terms of Service violations. Wallet top-ups are not withdrawable as cash; the first-order refund is credited to the Micahost wallet."
         ]
       },
       {
         "title": "3. Processing Time",
         "paragraphs": [
-          "How to request: sign in, open a ticket at /customer/support/new/ and include the invoice number of the order. The 72 hours run from that invoice payment time; a ticket sent inside the window counts even if processing finishes after it. Wallet refunds are processed after the ticket is confirmed, and the refunded order service stops when the refund completes — download any data or world you want to keep before sending the ticket. Bank transfer refunds (service-fault cases in section 1) take 1-3 business days."
+          "How to request: sign in, open a ticket at /customer/support/new/ and include the invoice number of the order. The 72-hour window and the 7-day window run from that invoice payment time; a ticket sent inside the window counts even if processing finishes after it. Session bundles have no invoice: refund the unused part directly at /customer/sessions/ before the bundle expires, no ticket needed. Wallet refunds are processed after the ticket is confirmed; the refunded invoice period is revoked and the refunded order service stops if no paid time remains — download any data or world you want to keep before sending the ticket. Bank transfer refunds (service-fault cases in section 1): include the receiving bank account in the ticket; Micahost transfers within 1-3 business days from ticket confirmation."
         ]
       }
     ]
@@ -159,7 +159,7 @@ export const legalEn = {
       {
         "title": "2. Wallet-balance compensation for unplanned downtime",
         "paragraphs": [
-          "If unplanned downtime exceeds the monthly target, you can open a ticket for compensation credited to your wallet balance:"
+          "If unplanned downtime exceeds the monthly target, you can open a ticket at /customer/support/new/ within 30 days after the affected month, naming the service and month, for compensation credited to your wallet balance. Micahost checks its own operating logs; compensation is credited after the ticket is confirmed:"
         ],
         "bullets": [
           "99.0% - 99.49% uptime: 10% of the affected monthly service fee, credited to the wallet.",
@@ -187,7 +187,7 @@ export const legalEn = {
       {
         "title": "1. Support ticket",
         "paragraphs": [
-          "Signed-in customers can open a support ticket in the client area with the relevant service and invoice attached."
+          "Signed-in customers can open a support ticket in the client area and select the related service; for invoice checks, include the invoice number in the ticket body."
         ],
         "bullets": [
           "Client Area: /customer/support/new/",

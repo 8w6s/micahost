@@ -8,8 +8,9 @@ interface Props {
   replies: SupportReply[];
   admin?: boolean;
   error?: string;
+  draft?: string;
 }
-const { ticket, replies, admin = false, error = '' } = Astro.props;
+const { ticket, replies, admin = false, error = '', draft = '' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).ticketThread;
 const path = admin ? `/admin/support/${ticket.id}/` : `/customer/support/${ticket.id}/`;
@@ -24,6 +25,6 @@ const deptLabel = (dept: string) => (lang === 'en' ? (deptEnMap[dept] ?? dept) :
     <article class="ticket-message customer-message"><div class="ticket-message-head"><strong>{ticket.email}</strong><time>{date(ticket.created_at)}</time></div><p>{ticket.body}</p></article>
     {replies.map((reply) => <article class:list={['ticket-message', reply.author_role === 'admin' ? 'staff-message' : 'customer-message']}><div class="ticket-message-head"><strong>{reply.author_role === 'admin' ? t.staffName : reply.email}</strong><time>{date(reply.created_at)}</time></div><p>{reply.body}</p></article>)}
   </div>
-  {ticket.status === 'closed' && !admin ? <div class="client-alert ticket-closed-notice"><span>{t.closedNotice}</span><a class="ws-secondary" href={ticket.service_id ? `/customer/support/new/?service=${encodeURIComponent(ticket.service_id)}` : '/customer/support/new/'}>{t.newTicket} <Icon name="arrow-right" /></a></div> : <form class="ticket-reply-form" action={path} method="post"><label for="ticket-reply">{admin ? t.replyCustomerLabel : t.replySelfLabel}</label><textarea id="ticket-reply" name="body" rows="5" minlength="10" maxlength="5000" required placeholder={t.replyPlaceholder}></textarea><div class="ticket-reply-actions"><button class="ws-primary" type="submit" name="intent" value="reply">{t.sendReply} <Icon name="arrow-right" /></button>{admin && ticket.status !== 'closed' && <button class="ws-secondary" type="submit" name="intent" value="reply-close">{t.sendAndClose}</button>}</div></form>}
+  {ticket.status === 'closed' && !admin ? <div class="client-alert ticket-closed-notice"><span>{t.closedNotice}</span><a class="ws-secondary" href={ticket.service_id ? `/customer/support/new/?service=${encodeURIComponent(ticket.service_id)}` : '/customer/support/new/'}>{t.newTicket} <Icon name="arrow-right" /></a></div> : <form class="ticket-reply-form" action={path} method="post"><label for="ticket-reply">{admin ? t.replyCustomerLabel : t.replySelfLabel}</label><textarea id="ticket-reply" name="body" rows="5" minlength="10" maxlength="5000" required placeholder={t.replyPlaceholder}>{draft}</textarea><div class="ticket-reply-actions"><button class="ws-primary" type="submit" name="intent" value="reply">{t.sendReply} <Icon name="arrow-right" /></button>{admin && ticket.status !== 'closed' && <button class="ws-secondary" type="submit" name="intent" value="reply-close">{t.sendAndClose}</button>}</div></form>}
   {admin && <form class="ticket-status-form" action={path} method="post"><label for="ticket-status">{t.statusLabel}</label><select id="ticket-status" name="status"><option value="open" selected={ticket.status === 'open'}>{t.open}</option><option value="closed" selected={ticket.status === 'closed'}>{t.closed}</option></select><input type="hidden" name="intent" value="status" /><button class="ws-secondary" type="submit">{t.updateStatus}</button></form>}
 </section>

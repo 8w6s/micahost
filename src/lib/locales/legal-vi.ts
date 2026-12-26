@@ -18,7 +18,7 @@ export const legalVi = {
       {
         "title": "2. Thanh toán và thời hạn hóa đơn",
         "paragraphs": [
-          "Micahost hỗ trợ thanh toán VNĐ qua chuyển khoản ngân hàng VietQR (SePay), ví Micahost và các cổng thanh toán đang mở trên hệ thống."
+          "Micahost hỗ trợ thanh toán VNĐ qua chuyển khoản ngân hàng VietQR (SePay), ví Micahost và các phương thức đang mở trên hệ thống (thẻ cào, PayPal hoặc crypto khi được bật; phương thức khả dụng hiện rõ trước khi thanh toán)."
         ],
         "bullets": [
           "Hóa đơn chưa thanh toán quá hạn hiển thị trên trang chi tiết sẽ tự động hết hiệu lực.",
@@ -92,7 +92,7 @@ export const legalVi = {
       {
         "title": "1. Dữ liệu thu thập",
         "paragraphs": [
-          "Micahost thu thập thông tin cần để cấp phát dịch vụ, đối soát thanh toán và hỗ trợ kỹ thuật: email, tên hiển thị, lịch sử hóa đơn/đơn hàng, sổ cái ví, khóa SSH công khai bạn tự tải lên, lịch sử đăng nhập (địa chỉ IP, trình duyệt/thiết bị, thời gian), cùng tên hiển thị và khoản trả của khách mời buổi chơi qua link chia tiền."
+          "Micahost thu thập thông tin cần để cấp phát dịch vụ, đối soát thanh toán và hỗ trợ kỹ thuật: email, tên hiển thị, lịch sử hóa đơn/đơn hàng, sổ cái ví, khóa SSH công khai bạn tự tải lên, lịch sử đăng nhập (địa chỉ IP, trình duyệt/thiết bị, thời gian), nội dung ticket hỗ trợ bạn gửi, thông tin tài khoản ngân hàng bạn cung cấp trong ticket khi yêu cầu hoàn qua ngân hàng, cùng tên hiển thị và khoản trả của khách mời buổi chơi qua link chia tiền."
         ]
       },
       {
@@ -104,7 +104,7 @@ export const legalVi = {
       {
         "title": "3. Chia sẻ với bên thứ ba",
         "paragraphs": [
-          "Micahost không bán dữ liệu khách hàng. Dữ liệu giao dịch chỉ được đối soát với cổng thanh toán đã cấu hình (như SePay) và node máy chủ nhằm hoàn tất đơn hàng của bạn."
+          "Micahost không bán dữ liệu khách hàng. Dữ liệu giao dịch chỉ được đối soát với cổng thanh toán đã cấu hình (như SePay, cổng gạch thẻ cào, PayPal hoặc mạng crypto khi bạn chọn các phương thức đó) và node máy chủ nhằm hoàn tất đơn hàng của bạn. Khi bật chống bot (Cloudflare Turnstile) hoặc gửi email qua nhà cung cấp SMTP, địa chỉ IP/token kiểm tra và địa chỉ email nhận thư được gửi tới các nhà cung cấp đó để vận hành; plugin/mod cài qua panel được tải từ Modrinth."
         ]
       }
     ]
@@ -115,29 +115,29 @@ export const legalVi = {
     "eyebrow": "Thanh toán & Hoàn tiền",
     "heading": "Chính sách hoàn tiền",
     "updated": "Cập nhật gần nhất: Tháng 12/2026",
-    "lead": "Đơn đầu: hoàn trong 72 giờ, không cần lý do. Lỗi thuộc về Micahost: hoàn trong 7 ngày.",
+    "lead": "Đơn đầu: yêu cầu hoàn trong 72 giờ, không cần lý do. Lỗi thuộc về Micahost: yêu cầu trong 7 ngày.",
     "sections": [
       {
         "title": "1. Hoàn tiền 72 giờ đơn đầu + lỗi hệ thống (7 ngày)",
         "paragraphs": [
-          "Đơn đầu tiên: hoàn 100% về ví Micahost trong vòng 72 giờ kể từ khi thanh toán, không cần lý do (buổi đã chơi không hoàn; gói buổi đã dùng một phần chỉ hoàn phần chưa dùng theo giá/buổi đã trả). Sau mốc đó, khách hàng được hoàn tiền 100% về ví Micahost hoặc tài khoản ngân hàng trong vòng 7 ngày kể từ khi thanh toán nếu lỗi thuộc về hệ thống:"
+          "Đơn đầu tiên: yêu cầu trong vòng 72 giờ kể từ khi thanh toán, không cần lý do, được hoàn về ví Micahost toàn bộ số đã trả trừ phần đã dùng (buổi đã chơi không hoàn; gói buổi đã dùng một phần chỉ hoàn phần chưa dùng theo giá/buổi đã trả). Riêng lỗi thuộc về hệ thống, khách hàng được yêu cầu trong vòng 7 ngày kể từ khi thanh toán, hoàn về ví Micahost hoặc tài khoản ngân hàng:"
         ],
         "bullets": [
           "Không thể khởi tạo hoặc bàn giao máy chủ đúng thời gian cam kết.",
           "Cấu hình bàn giao sai lệch so với gói đã đặt và không khắc phục được.",
-          "Chuyển khoản dư hoặc trùng lặp hóa đơn (hoàn lại phần tiền chênh lệch sau khi đối soát)."
+          "Chuyển khoản dư hoặc trùng lặp hóa đơn (chỉ hoàn lại phần tiền chênh lệch sau khi đối soát, không hoàn toàn bộ hóa đơn)."
         ]
       },
       {
         "title": "2. Trường hợp không hỗ trợ hoàn tiền",
         "paragraphs": [
-          "Ngoài đơn đầu trong 72 giờ ở mục 1, không áp dụng hoàn tiền khi khách hàng tự đổi ý sau khi dịch vụ đã được kích hoạt đúng cam kết, hoặc dịch vụ bị khóa do vi phạm Điều khoản sử dụng. Số dư ví đã nạp không rút lại thành tiền mặt; hoàn tiền đơn đầu ghi vào ví Micahost."
+          "Ngoài các trường hợp ở mục 1 và mục 5 Điều khoản (phần gói buổi chưa dùng hoàn trước hạn gói; buổi hủy trước khi bắt đầu hoàn khoản đã trả), không áp dụng hoàn tiền khi khách hàng tự đổi ý sau khi dịch vụ đã được kích hoạt đúng cam kết, hoặc dịch vụ bị khóa do vi phạm Điều khoản sử dụng. Số dư ví đã nạp không rút lại thành tiền mặt; hoàn tiền đơn đầu ghi vào ví Micahost."
         ]
       },
       {
         "title": "3. Thời gian xử lý",
         "paragraphs": [
-          "Cách yêu cầu: đăng nhập, mở ticket tại /customer/support/new/ và ghi số hóa đơn của đơn cần hoàn. Mốc 72 giờ tính từ thời điểm thanh toán của hóa đơn đó; ticket gửi trong mốc này vẫn được tính dù xử lý xong sau mốc. Hoàn về ví Micahost được xử lý sau khi ticket được xác nhận, và dịch vụ của đơn được hoàn sẽ dừng khi hoàn tiền hoàn tất — hãy tải dữ liệu/world cần giữ trước khi gửi ticket. Hoàn qua chuyển khoản ngân hàng (trường hợp lỗi hệ thống ở mục 1) trong 1–3 ngày làm việc."
+          "Cách yêu cầu: đăng nhập, mở ticket tại /customer/support/new/ và ghi số hóa đơn của đơn cần hoàn. Mốc 72 giờ và mốc 7 ngày tính từ thời điểm thanh toán của hóa đơn đó; ticket gửi trong mốc này vẫn được tính dù xử lý xong sau mốc. Gói buổi không có hóa đơn: hoàn phần chưa dùng ngay tại /customer/sessions/ trước hạn gói, không cần ticket. Hoàn về ví Micahost được xử lý sau khi ticket được xác nhận; kỳ dịch vụ của hóa đơn được hoàn bị thu hồi và dịch vụ của đơn được hoàn sẽ dừng nếu không còn thời gian đã thanh toán — hãy tải dữ liệu/world cần giữ trước khi gửi ticket. Hoàn qua chuyển khoản ngân hàng (trường hợp lỗi hệ thống ở mục 1): ghi thông tin tài khoản nhận trong ticket, Micahost chuyển trong 1–3 ngày làm việc kể từ khi ticket được xác nhận."
         ]
       }
     ]
@@ -159,7 +159,7 @@ export const legalVi = {
       {
         "title": "2. Bồi thường bằng số dư ví khi gián đoạn ngoài kế hoạch",
         "paragraphs": [
-          "Nếu thời gian gián đoạn ngoài lịch bảo trì vượt ngưỡng mục tiêu, bạn có thể mở ticket để nhận bồi thường cộng vào số dư ví:"
+          "Nếu thời gian gián đoạn ngoài lịch bảo trì vượt ngưỡng mục tiêu, bạn có thể mở ticket tại /customer/support/new/ trong vòng 30 ngày sau tháng bị ảnh hưởng, ghi dịch vụ và tháng cần xét, để nhận bồi thường cộng vào số dư ví. Micahost đối chiếu nhật ký vận hành của mình; bồi thường ghi vào ví sau khi ticket được xác nhận:"
         ],
         "bullets": [
           "Uptime 99,0% – 99,49%: cộng 10% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
@@ -187,7 +187,7 @@ export const legalVi = {
       {
         "title": "1. Gửi ticket hỗ trợ",
         "paragraphs": [
-          "Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng, đính kèm sẵn thông tin dịch vụ và hóa đơn cần kiểm tra."
+          "Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng và chọn dịch vụ liên quan; nếu cần kiểm tra hóa đơn, hãy ghi số hóa đơn trong nội dung ticket."
         ],
         "bullets": [
           "Tạo ticket: /customer/support/new/",

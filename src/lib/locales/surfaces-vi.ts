@@ -1012,7 +1012,7 @@ export const surfacesVi = {
     estimatorVerdict: 'Với mức chơi này, giờ chơi có trần ước tính {hourly}/30 ngày, thấp hơn gói tháng {monthly} một khoản {diff}. Buổi trọn gói {session}/30 ngày là tiền giữ chỗ và chia tiền cho nhóm, không phải cách rẻ nhất để có giờ chơi.',
     estimatorVerdictMonthly: 'Với mức chơi này, giờ chơi có trần ước tính {hourly}/30 ngày và gói tháng {monthly}/30 ngày — chênh lệch nhỏ, chọn theo việc bạn có cần máy bật 24/7 hay không. Buổi trọn gói {session}/30 ngày là tiền giữ chỗ và chia tiền cho nhóm.',
     refundTitle: 'Hoàn tiền đơn đầu trong 72 giờ',
-    refundBody: 'Đơn đầu tiên: hoàn 100% về ví Micahost trong 72 giờ kể từ khi thanh toán, không cần lý do — mở ticket kèm số hóa đơn. Buổi đã chơi không hoàn; gói buổi đã dùng một phần chỉ hoàn phần chưa dùng.',
+    refundBody: 'Đơn đầu tiên: yêu cầu trong 72 giờ kể từ khi thanh toán, không cần lý do, hoàn về ví Micahost số đã trả trừ phần đã dùng — mở ticket kèm số hóa đơn. Buổi đã chơi không hoàn; gói buổi đã dùng một phần chỉ hoàn phần chưa dùng.',
     refundLink: 'Chính sách hoàn tiền',
     snapTitle: 'World của bạn, mang đi được (.micasnap)',
     snapBody: 'Xuất server thành một file .micasnap: world và cấu hình đi theo file, plugin/mod cài qua panel được ghi lại để tải lại từ Modrinth khi nhập, khóa bí mật bị loại hoặc che. Hết hạn thuê vẫn còn 7 ngày để tải file về trước khi dịch vụ chấm dứt; thuê lại gói cùng game là nhập file vào chơi tiếp. Jar tự tải tay không nằm trong file — panel báo rõ trước khi xuất.',

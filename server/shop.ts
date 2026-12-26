@@ -222,6 +222,7 @@ export interface InvoiceRow {
   upgrade_target_product_name?: string | null;
   refunded_at?: number | null;
   refund_note?: string | null;
+  refund_destination?: 'wallet' | 'bank' | null;
   due_at: number;
   paid_at: number | null;
   period_start: number;
@@ -5972,6 +5973,31 @@ export function adminRefundInvoiceToWallet(
   noteInput: string,
   suspendService = true,
 ) {
+  return adminRefundInvoice(invoiceId, adminId, noteInput, suspendService, 'wallet');
+}
+
+/** Bughunt30: system-fault refunds may go to the customer's bank
+ * (refund policy §1/§3), but the only admin path credited the wallet.
+ * A manual bank transfer left the invoice unrefunded — claimable a
+ * second time, service period never revoked, revenue never reversed.
+ * This records a bank refund already sent outside Micahost: same
+ * stamp/revoke/suspend/audit as the wallet path, no wallet credit. */
+export function adminRefundInvoiceToBank(
+  invoiceId: string,
+  adminId: number,
+  noteInput: string,
+  suspendService = true,
+) {
+  return adminRefundInvoice(invoiceId, adminId, noteInput, suspendService, 'bank');
+}
+
+function adminRefundInvoice(
+  invoiceId: string,
+  adminId: number,
+  noteInput: string,
+  suspendService: boolean,
+  destination: 'wallet' | 'bank',
+) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('Hóa đơn không hợp lệ.');
   const note = noteInput.trim().slice(0, 200);
   if (note.length < 4 || /[<>\r\n]/.test(note)) {
@@ -6032,14 +6058,18 @@ export function adminRefundInvoiceToWallet(
     const currentBal = db.query<{ balance: number }, [number]>(
       'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
     ).get(invoice.account_id)?.balance ?? 0;
-    let balanceAfter = currentBal + invoice.amount;
+    let balanceAfter = destination === 'wallet' ? currentBal + invoice.amount : currentBal;
 
-    db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(balanceAfter, invoice.account_id);
-    db.query('UPDATE invoices SET refunded_at = ?, refund_note = ? WHERE id = ?').run(now, note, invoice.id);
-    db.query(`INSERT INTO wallet_transactions
-      (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
-      VALUES (?, ?, 'refund', ?, ?, 'invoice', ?, ?, ?)`)
-      .run(randomUUID(), invoice.account_id, invoice.amount, balanceAfter, invoice.id, `Hoàn tiền hóa đơn ${invoice.number}: ${note}`, now);
+    if (destination === 'wallet') {
+      db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(balanceAfter, invoice.account_id);
+    }
+    db.query('UPDATE invoices SET refunded_at = ?, refund_note = ?, refund_destination = ? WHERE id = ?').run(now, note, destination, invoice.id);
+    if (destination === 'wallet') {
+      db.query(`INSERT INTO wallet_transactions
+        (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+        VALUES (?, ?, 'refund', ?, ?, 'invoice', ?, ?, ?)`)
+        .run(randomUUID(), invoice.account_id, invoice.amount, balanceAfter, invoice.id, `Hoàn tiền hóa đơn ${invoice.number}: ${note}`, now);
+    }
 
     /* Thu hồi thời gian dịch vụ tương ứng kỳ của hóa đơn đã hoàn:
        lùi expires_at đúng độ dài kỳ; hết hạn sau thu hồi thì tạm ngưng
@@ -6142,7 +6172,7 @@ export function adminRefundInvoiceToWallet(
 
     const adminEmail = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(adminId)?.email ?? 'admin';
     const customerEmail = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(invoice.account_id)?.email ?? `#${invoice.account_id}`;
-    const auditDetail = `Hoàn ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫ hóa đơn ${invoice.number} về Ví ${customerEmail} (${note}${revokedDays ? `; thu hồi ${revokedDays} ngày` : ''}${serviceSuspended ? '; tạm ngưng dịch vụ' : ''})`.slice(0, 500);
+    const auditDetail = `Hoàn ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫ hóa đơn ${invoice.number} ${destination === 'bank' ? 'qua ngân hàng cho' : 'về Ví'} ${customerEmail} (${note}${revokedDays ? `; thu hồi ${revokedDays} ngày` : ''}${serviceSuspended ? '; tạm ngưng dịch vụ' : ''})`.slice(0, 500);
     db.query(`
       INSERT INTO admin_audit_logs (actor_id, actor_email, action, target_type, target_id, detail, created_at)
       VALUES (?, ?, 'invoice.refund', 'invoice', ?, ?, ?)
@@ -6152,6 +6182,7 @@ export function adminRefundInvoiceToWallet(
       invoiceNumber: invoice.number,
       accountId: invoice.account_id,
       amount: invoice.amount,
+      destination,
       balanceAfter,
       revokedDays,
       serviceSuspended,
@@ -6167,9 +6198,13 @@ export function adminRefundInvoiceToWallet(
     outcome.accountId,
     `Hoàn tiền hóa đơn ${outcome.invoiceNumber} (+${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫)`,
     `Refund for invoice ${outcome.invoiceNumber} (+${new Intl.NumberFormat('en-US').format(outcome.amount)} VND)`,
-    `Khoản hoàn tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ cho hóa đơn ${outcome.invoiceNumber} đã được cộng vào ví Micahost (${note}). Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
-    `The ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND refund for invoice ${outcome.invoiceNumber} was credited to your Micahost wallet (${note}). New balance: ${new Intl.NumberFormat('en-US').format(outcome.balanceAfter)} VND.`,
-    '/customer/wallet/',
+    outcome.destination === 'bank'
+      ? `Khoản hoàn tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ cho hóa đơn ${outcome.invoiceNumber} đã được chuyển qua ngân hàng (${note}). Kỳ dịch vụ của hóa đơn này đã bị thu hồi.`
+      : `Khoản hoàn tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ cho hóa đơn ${outcome.invoiceNumber} đã được cộng vào ví Micahost (${note}). Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
+    outcome.destination === 'bank'
+      ? `The ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND refund for invoice ${outcome.invoiceNumber} was sent by bank transfer (${note}). The invoice service period was revoked.`
+      : `The ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND refund for invoice ${outcome.invoiceNumber} was credited to your Micahost wallet (${note}). New balance: ${new Intl.NumberFormat('en-US').format(outcome.balanceAfter)} VND.`,
+    outcome.destination === 'bank' ? '/customer/invoices/' : '/customer/wallet/',
   );
   return outcome;
 }
