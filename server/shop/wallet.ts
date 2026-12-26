@@ -122,6 +122,18 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
     if (invoice.payment_pending) {
       throw new Error('payment pending');
     }
+    // L4 (bughunt13): a gateway partial already received for this invoice
+    // must settle first — paying the full amount from the wallet now
+    // would double-charge until the stranded-partial sweep credits it.
+    const hasLedger = db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'gateway_payment_ledger'",
+    ).get();
+    if (hasLedger) {
+      const partial = db.query<{ total: number }, [string]>(
+        "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+      ).get(invoice.id)?.total ?? 0;
+      if (partial > 0) throw new Error('partial payment pending');
+    }
 
     const debited = db.query('UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?')
       .run(invoice.amount, accountId, invoice.amount);
@@ -150,8 +162,9 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
     return {
       invoiceNumber: invoice.number,
       amount: invoice.amount,
-      // H1: quota đầy thì tiền quay lại ví ngay trong cùng transaction.
-      balanceAfter: quotaBlocked
+      // H1/M2: quota đầy hoặc đặt cọc pay-by-play thì tiền quay lại ví
+      // ngay trong cùng transaction — số dư báo về phải là số cuối.
+      balanceAfter: quotaBlocked || transition.creditedAmount > 0
         ? db.query<{ balance: number }, [number]>('SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?')
           .get(accountId)?.balance ?? balanceAfter
         : balanceAfter,

@@ -173,7 +173,7 @@ export function freePoolUsage(db = database(), now = Date.now()) {
     WHERE s.panel_type = 'code'
       AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
       AND s.expires_at > ?
-      AND COALESCE(cp.provision_config, '') LIKE '%"codeTier":"free"%'
+      AND json_extract(cp.provision_config, '$.codeTier') = 'free'
   `).all(now);
   let ramGb = 0;
   for (const row of rows) ramGb += parseRamGb(row.ram) ?? 0;
@@ -223,7 +223,7 @@ export function assertFreeTierForOrder(input: {
     WHERE s.account_id = ? AND s.panel_type = 'code'
       AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
       AND s.expires_at > ?
-      AND COALESCE(cp.provision_config, '') LIKE '%"codeTier":"free"%'
+      AND json_extract(cp.provision_config, '$.codeTier') = 'free'
   `).get(input.accountId, now)?.n ?? 0;
   if (mine > 0) throw new Error('free tier already active');
   const ramGb = parseRamGb(input.ram);
@@ -249,7 +249,7 @@ export function soldMonthlyRam(db = database(), now = Date.now()) {
       AND s.expires_at > ?
       ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = s.id)' : ''}
       ${hasSleep ? "AND COALESCE(ss.billing_type, 'monthly') != 'pay_by_play'" : ''}
-      AND COALESCE(cp.provision_config, '') NOT LIKE '%"billingType":"pay_by_play"%'
+      AND COALESCE(json_extract(cp.provision_config, '$.billingType'), '') <> 'pay_by_play'
   `).all(now);
   let gameRamGb = 0;
   let gameCount = 0;
@@ -891,6 +891,12 @@ export function joinWaitlist(accountId: number, productId: string): WaitlistEntr
   // L6: cap + insert trong một transaction immediate; trùng do race thì
   // trả entry đã có thay vì ném lỗi SQLite thô.
   const run = db.transaction((): WaitlistEntry => {
+    // L10 (bughunt13): recheck inside the transaction — a slot that freed
+    // between the outer check and insert must not leave a waiting entry
+    // that then gets a 48h hold for an available plan.
+    if (monthlySlotFits(ramGb, accountId, Date.now(), productId)) {
+      throw new PublishError('slot-available', 'Quota tháng vẫn còn slot cho gói này — bạn đặt mua ngay được, không cần chờ.');
+    }
     const raced = db.query<WaitlistEntry, [number, string]>(
       `SELECT * FROM plan_waitlist WHERE account_id = ? AND product_id = ?
        AND status IN ('waiting', 'notified')`,
@@ -1111,10 +1117,16 @@ export async function notifyWaitlistIfSlotFree(options: {
       // thấy banner "đã có slot" trong tài khoản nên hold vẫn có ý nghĩa.
       channel = sent ? 'email' : 'mock';
     }
+    // L10 (bughunt13): email could not be sent (channel 'mock') — the
+    // in-account banner still shows, but do not block the slot for the
+    // full hold on a notice the customer may never see.
+    const failedHoldUntil = channel === 'mock'
+      ? Math.min(entry.hold_until ?? now, now + 2 * 3_600_000)
+      : entry.hold_until;
     db.query(
-      `UPDATE plan_waitlist SET notify_channel = ?, updated_at = ?
+      `UPDATE plan_waitlist SET notify_channel = ?, hold_until = ?, updated_at = ?
        WHERE id = ? AND status = 'notified' AND notify_channel = 'pending'`,
-    ).run(channel, Date.now(), entry.id);
+    ).run(channel, failedHoldUntil, Date.now(), entry.id);
     recordAdminAudit(null, 'Báo slot waitlist', 'waitlist', entry.product_id,
       `${entry.email ?? entry.account_id} · ${entry.product_name} (${entry.ram_gb}GB) · kênh ${channel} · giữ slot ${config.waitlistHoldHours}h`);
     notified.push({ ...entry, notify_channel: channel });

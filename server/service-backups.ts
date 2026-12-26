@@ -1124,6 +1124,10 @@ async function runBackupSchedulerTickInner(
   let attempted = 0;
   let succeeded = 0;
   let failed = 0;
+  // M9/L13 (bughunt13): fair order — longest since last scheduled backup
+  // first, so the 50/tick slice rotates instead of starving the tail.
+  const lastByService = new Map(rows.map((r) => [r.id, r.last_scheduled_at ?? 0]));
+  candidates.sort((a, b) => (lastByService.get(a.serviceId) ?? 0) - (lastByService.get(b.serviceId) ?? 0));
   // Bounded concurrency; leftover candidates wait for the next tick.
   const queue = candidates.slice(0, 50);
   const workers = Array.from({ length: Math.min(cfg.concurrency, queue.length) }, async () => {

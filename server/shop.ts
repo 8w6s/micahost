@@ -1729,6 +1729,39 @@ function isMonthlyGameOrder(
   return true;
 }
 
+/** M1 (bughunt13): services that must never take a monthly renewal/upgrade
+ *  invoice — session rentals (sweep owns lifecycle) and pay-by-play
+ *  (converted or product-flagged; play hours + disk fee only). */
+export function nonMonthlyBillingReason(
+  db: ReturnType<typeof database>,
+  serviceId: string,
+  productId: string,
+): 'session' | 'pay_by_play' | null {
+  const hasSessions = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
+  ).get();
+  if (hasSessions && db.query<{ id: string }, [string]>(
+    'SELECT id FROM rental_sessions WHERE service_id = ?',
+  ).get(serviceId)) return 'session';
+  const hasSleep = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_sleep_settings'",
+  ).get();
+  if (hasSleep) {
+    const sleep = db.query<{ billing_type: string }, [string]>(
+      'SELECT billing_type FROM service_sleep_settings WHERE service_id = ?',
+    ).get(serviceId);
+    if (sleep?.billing_type === 'pay_by_play') return 'pay_by_play';
+  }
+  const cfgRow = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(productId);
+  try {
+    const cfg = JSON.parse(cfgRow?.provision_config ?? '{}') as { billingType?: string };
+    if (cfg.billingType === 'pay_by_play') return 'pay_by_play';
+  } catch { /* malformed config: monthly (fail closed elsewhere) */ }
+  return null;
+}
+
 export function applyInvoicePaidTransition(
   db: ReturnType<typeof database>,
   input: {
@@ -1818,7 +1851,14 @@ export function applyInvoicePaidTransition(
     db.query('UPDATE invoices SET refunded_at = ?, refund_note = ? WHERE id = ? AND refunded_at IS NULL')
       .run(now, note.slice(0, 200), invoiceId);
   };
-  const quotaBlocked = (ramGb: number, productId: string, productName: string) => {
+  const quotaBlocked = (ramGb: number, productId: string, productName: string, releaseCoupon = false) => {
+    // L3 (bughunt13): a quota-blocked INITIAL order never consumed the
+    // coupon — give the max_uses slot back (order is cancelled, so the
+    // once-per-account promo guard also frees up).
+    if (releaseCoupon && order.coupon_code) {
+      db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
+        .run(order.coupon_code);
+    }
     stampWalletCredited('Đã cộng ví do quota gói tháng đầy khi thanh toán (waitlist)');
     creditWalletAmount(
       db, order.account_id, invoiceMeta.amount,
@@ -1833,9 +1873,37 @@ export function applyInvoicePaidTransition(
       isSessionShare: false, creditedAmount: invoiceMeta.amount, quotaBlocked: true,
     };
   };
+  // M1 (bughunt13): a renewal/upgrade invoice that somehow exists for a
+  // pay-by-play or session service (created before the creators were
+  // guarded, or raced a conversion) must not extend/upgrade it — credit
+  // the wallet instead, exactly once via the refunded_at stamp.
+  if (existing) {
+    const nonMonthly = nonMonthlyBillingReason(db, existing.id, order.product_id);
+    if (nonMonthly) {
+      stampWalletCredited(nonMonthly === 'session'
+        ? 'Đã cộng ví: dịch vụ buổi chơi không gia hạn theo tháng'
+        : 'Đã cộng ví: gói trả theo giờ chơi không có phí tháng');
+      creditWalletAmount(
+        db, order.account_id, invoiceMeta.amount,
+        nonMonthly === 'session'
+          ? `Cộng ví hóa đơn ${invoiceMeta.number} (dịch vụ buổi chơi gia hạn qua trang buổi chơi, không qua hóa đơn tháng)`
+          : `Cộng ví hóa đơn ${invoiceMeta.number} (gói trả theo giờ chơi không có phí tháng; số dư dùng cho giờ chơi)`,
+        invoiceId, now,
+      );
+      recordServiceEvent(
+        db, existing.id, actorId, 'status', existing.status, existing.status,
+        `Hóa đơn ${invoiceMeta.number} đã được cộng vào ví vì dịch vụ ${nonMonthly === 'session' ? 'buổi chơi' : 'trả theo giờ chơi'} không thanh toán theo tháng`,
+        now,
+      );
+      return { serviceId: existing.id, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: invoiceMeta.amount };
+    }
+  }
   if (existing && invoiceMeta.invoice_type === 'upgrade' && invoiceMeta.upgrade_target_product_id) {
     if (existing.status === 'terminated') throw new Error('service terminated');
-    if (existing.status !== 'active' || existing.expires_at <= now) {
+    // M7 (bughunt13): expired/suspended FREE code tier upgrades in place
+    // (workspace kept): paying a paid tier starts a fresh paid term.
+    const freeCodeUpgrade = order.panel_type === 'code' && order.monthly_price === 0;
+    if (!freeCodeUpgrade && (existing.status !== 'active' || existing.expires_at <= now)) {
       /* The service expired/was suspended between invoice creation and
          payment: upgrading specs on a dead service gives the customer
          nothing usable, so credit the full amount to their wallet. */
@@ -1941,6 +2009,23 @@ export function applyInvoicePaidTransition(
       SET product_name = ?, cpu = ?, ram = ?, disk = ?
       WHERE id = ?`)
       .run(targetPlan.name, targetPlan.cpu, targetPlan.ram, targetPlan.disk, existing.id);
+    if (freeCodeUpgrade && existing.expires_at <= now) {
+      // Fresh paid term from payment; unsuspend only an expiry suspension,
+      // never an admin/abuse suspension (status_note carries the reason).
+      const termMonths = invoiceMeta.term_months && invoiceMeta.term_months > 0 ? invoiceMeta.term_months : 1;
+      const newExpiresAt = addBillingMonths(now, termMonths, now);
+      const svcRow = db.query<{ status_note: string | null }, [string]>(
+        'SELECT status_note FROM services WHERE id = ?').get(existing.id);
+      const expirySuspended = existing.status === 'suspended'
+        && /quá hạn|hết hạn/i.test(svcRow?.status_note ?? '');
+      db.query('UPDATE invoices SET period_start = ?, period_end = ? WHERE id = ?')
+        .run(now, newExpiresAt, invoiceId);
+      db.query(`UPDATE services SET expires_at = ?${expirySuspended ? ", status = 'active', status_note = NULL" : ''} WHERE id = ?`)
+        .run(newExpiresAt, existing.id);
+      db.query("UPDATE orders SET status = 'active', billing_anchor_at = ? WHERE id = ?")
+        .run(now, order.id);
+      if (expirySuspended) scheduleCorePowerSync(existing.id, 'restore');
+    }
     recordServiceEvent(
       db,
       existing.id,
@@ -2007,7 +2092,7 @@ export function applyInvoicePaidTransition(
       accountId: order.account_id, deltaRamGb: ramGb, productId: order.product_id, now,
     })) {
       db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'paid'").run(order.id);
-      return quotaBlocked(ramGb ?? 0, order.product_id, order.product_name);
+      return quotaBlocked(ramGb ?? 0, order.product_id, order.product_name, true);
     }
   }
   const periodStart = now;
@@ -2022,9 +2107,73 @@ export function applyInvoicePaidTransition(
     .run(serviceId, order.id, order.account_id, order.product_name, order.kind, order.panel_type, order.location, order.cpu, order.ram, order.disk, order.selected_os ?? null, now, periodEnd);
   recordServiceEvent(db, serviceId, actorId, 'created', null, 'pending', sourceLabel, now);
   db.query("UPDATE orders SET status = 'provisioning' WHERE id = ?").run(order.id);
+  // M2 (bughunt13): pay-by-play checkout is a wallet deposit, not a
+  // monthly fee. Convert immediately at payment: sleep settings on,
+  // billing pay_by_play, and the amount paid (minus any setup fee) is
+  // credited to the wallet to be drawn down by play hours + disk fee.
+  // The refunded_at stamp marks the deposit as already credited so an
+  // admin invoice refund cannot credit it a second time.
+  let depositCreditedVnd = 0;
+  {
+    const cfgRow = db.query<{ provision_config: string | null }, [string]>(
+      'SELECT provision_config FROM catalog_products WHERE id = ?',
+    ).get(order.product_id);
+    let cfg: { billingType?: string; diskFeeMonthlyVnd?: number; meteringMinutes?: number } = {};
+    try { cfg = JSON.parse(cfgRow?.provision_config ?? '{}'); } catch { cfg = {}; }
+    if (cfg.billingType === 'pay_by_play') {
+      db.run(`CREATE TABLE IF NOT EXISTS service_sleep_settings (
+        service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+        enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+        idle_minutes INTEGER NOT NULL DEFAULT 15,
+        hourly_price_vnd INTEGER,
+        spending_cap_vnd INTEGER,
+        billing_type TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_type IN ('monthly', 'pay_by_play')),
+        disk_fee_monthly_vnd INTEGER,
+        metering_minutes INTEGER NOT NULL DEFAULT 15 CHECK (metering_minutes IN (1, 15)),
+        disk_charged_days INTEGER NOT NULL DEFAULT 0,
+        converted_at INTEGER,
+        state TEXT NOT NULL DEFAULT 'awake' CHECK (state IN ('awake', 'idle_warning', 'stopping', 'sleeping', 'waking')),
+        last_activity_at INTEGER,
+        awake_since_at INTEGER,
+        charged_blocks INTEGER NOT NULL DEFAULT 0,
+        last_players INTEGER,
+        last_log_scan_at INTEGER,
+        last_net_bytes INTEGER,
+        warning_sent_at INTEGER,
+        low_balance_warned_at INTEGER,
+        last_sleep_at INTEGER,
+        last_wake_at INTEGER,
+        sleep_reason TEXT,
+        updated_at INTEGER NOT NULL
+      )`);
+      const diskFee = Number.isSafeInteger(cfg.diskFeeMonthlyVnd) && (cfg.diskFeeMonthlyVnd ?? 0) > 0
+        ? cfg.diskFeeMonthlyVnd : null;
+      const metering = cfg.meteringMinutes === 1 ? 1 : 15;
+      db.query(`INSERT INTO service_sleep_settings
+          (service_id, enabled, billing_type, disk_fee_monthly_vnd, metering_minutes,
+           converted_at, state, updated_at)
+        VALUES (?, 1, 'pay_by_play', ?, ?, ?, 'sleeping', ?)
+        ON CONFLICT(service_id) DO UPDATE SET enabled = 1,
+          billing_type = 'pay_by_play', converted_at = excluded.converted_at,
+          state = 'sleeping', updated_at = excluded.updated_at`)
+        .run(serviceId, diskFee ?? null, metering, now, now);
+      depositCreditedVnd = Math.max(0, invoiceMeta.amount - Math.max(0, order.setup_fee ?? 0));
+      if (depositCreditedVnd > 0) {
+        stampWalletCredited('Đã cộng ví tiền đặt cọc trả theo giờ chơi (trừ dần theo giờ chơi)');
+        creditWalletAmount(
+          db, order.account_id, depositCreditedVnd,
+          `Cộng ví tiền đặt cọc trả theo giờ chơi ${order.product_name} (hóa đơn ${invoiceMeta.number}); trừ dần theo giờ chơi và phí đĩa khi ngủ`,
+          invoiceId, now,
+        );
+      }
+      recordServiceEvent(db, serviceId, actorId, 'status', 'pending', 'pending',
+        `Gói trả theo giờ chơi: đã bật tự ngủ, ${new Intl.NumberFormat('vi-VN').format(depositCreditedVnd)} ₫ đặt cọc đã vào ví để trừ dần theo giờ chơi (không có phí tháng)`,
+        now);
+    }
+  }
   // M5: thanh toán xong mới đóng entry waitlist của gói này.
   fulfillWaitlistForOrder(order.account_id, order.product_id);
-  return { serviceId, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: 0 };
+  return { serviceId, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: depositCreditedVnd, depositCreditedVnd };
 }
 
 export type PartialPaymentDisposition = 'settled' | 'credited_wallet';
@@ -2401,6 +2550,19 @@ export function settleInvoiceAutomatically(input: {
         `Cộng ví phần chuyển thừa cho hóa đơn ${invoice.number}`,
         invoice.id, now,
       );
+      // L4 (bughunt13): top-up bonus is on money actually received —
+      // overpaying a top-up invoice earns bonus on the overpaid part too.
+      if (invoice.product_id === walletTopupProductId && input.provider === 'sepay') {
+        const extraBonus = topupBonusVnd(receivedTotal, 'vietqr')
+          - topupBonusVnd(invoice.amount, 'vietqr');
+        if (extraBonus > 0) {
+          creditWalletAmount(
+            db, invoice.account_id, extraBonus,
+            `Tặng thêm nạp ví VietQR cho phần chuyển thừa hóa đơn ${invoice.number}`,
+            invoice.id, now,
+          );
+        }
+      }
     }
 
     const pendingPayments = db.query<{ id: string; method: string; metadata: string | null }, [string]>(
@@ -2764,12 +2926,18 @@ export function createExpiredRenewalInvoice(serviceId: string, accountId: number
   const db = database();
   const now = Date.now();
   const run = db.transaction(() => {
-    const service = db.query<ShopService & { account_id: number; term_months: number; monthly_price: number }, [string, number, string]>(`
-      SELECT s.*, o.account_id, o.term_months, o.monthly_price
+    const service = db.query<ShopService & { account_id: number; term_months: number; monthly_price: number; product_id: string }, [string, number, string]>(`
+      SELECT s.*, o.account_id, o.term_months, o.monthly_price, o.product_id
       FROM services s JOIN orders o ON o.id = s.order_id
       WHERE s.id = ? AND o.account_id = ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
     `).get(serviceId, accountId, demoProductId);
     if (!service || !['active', 'suspended'].includes(service.status) || service.expires_at > now) throw new Error('service unavailable');
+    // M1 (bughunt13): session / pay-by-play services never get a monthly
+    // renewal invoice (double billing / resurrecting a swept session).
+    const nonMonthly = nonMonthlyBillingReason(db, serviceId, service.product_id);
+    if (nonMonthly === 'session') throw new Error('Dịch vụ buổi chơi gia hạn qua trang buổi chơi, không qua hóa đơn tháng.');
+    if (nonMonthly === 'pay_by_play') throw new Error('Gói trả theo giờ chơi không có phí tháng nên không cần gia hạn; nạp ví để chơi tiếp.');
+    if (service.monthly_price === 0) throw new Error('Gói Free không gia hạn được; nâng lên gói trả tiền trong trang dịch vụ để giữ dữ liệu.');
     if (service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể gia hạn.');
     }
@@ -2814,6 +2982,13 @@ export function setServiceAutoRenewal(serviceId: string, accountId: number, enab
       WHERE s.id = ? AND s.account_id = ?
     `).get(serviceId, accountId);
     if (!service || !['active', 'suspended'].includes(service.status) || isLegacyDemoProduct(service.product_id, service.product_name)) throw new Error('service unavailable');
+    // M1 (bughunt13): auto-renewal is meaningless (and a double-bill risk)
+    // for session / pay-by-play services.
+    if (enabled) {
+      const nonMonthly = nonMonthlyBillingReason(db, serviceId, service.product_id);
+      if (nonMonthly === 'session') throw new Error('Dịch vụ buổi chơi không dùng gia hạn tự động theo tháng.');
+      if (nonMonthly === 'pay_by_play') throw new Error('Gói trả theo giờ chơi không có phí tháng nên không bật gia hạn tự động được.');
+    }
     if (enabled && service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể bật gia hạn tự động.');
     }
@@ -4669,12 +4844,13 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
       WHERE s.id = ? AND o.account_id = ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
     `).get(serviceId, accountId, demoProductId);
     if (!service || !['active', 'suspended'].includes(service.status)) throw new Error('service unavailable');
-    const isSessionService = Boolean(db.query<{ name: string }, []>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
-    ).get()) && Boolean(db.query<{ id: string }, [string]>(
-      'SELECT id FROM rental_sessions WHERE service_id = ?',
-    ).get(serviceId));
-    if (isSessionService) throw new Error('Dịch vụ buổi chơi gia hạn qua trang buổi chơi, không qua hóa đơn tháng.');
+    // M1 (bughunt13): both session and pay-by-play are excluded.
+    const manualProductId = db.query<{ product_id: string }, [string]>(
+      'SELECT product_id FROM orders WHERE id = ?').get(service.order_id)?.product_id ?? '';
+    const nonMonthly = nonMonthlyBillingReason(db, serviceId, manualProductId);
+    if (nonMonthly === 'session') throw new Error('Dịch vụ buổi chơi gia hạn qua trang buổi chơi, không qua hóa đơn tháng.');
+    if (nonMonthly === 'pay_by_play') throw new Error('Gói trả theo giờ chơi không có phí tháng nên không cần gia hạn; nạp ví để chơi tiếp.');
+    if (service.monthly_price === 0) throw new Error('Gói Free không gia hạn được; nâng lên gói trả tiền trong trang dịch vụ để giữ dữ liệu.');
     if (service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể gia hạn.');
     }
@@ -4803,10 +4979,19 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
     WHERE s.id = ? AND s.account_id = ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
   `).get(serviceId, accountId, demoProductId);
 
-  if (!service || service.status !== 'active' || service.expires_at <= now) return [];
-  const remainingDays = Math.max(1, Math.ceil((service.expires_at - now) / 86_400_000));
+  // L5 (bughunt13): pay-by-play / session services do not buy a monthly
+  // prorated upgrade on top of hourly/session billing.
+  if (nonMonthlyBillingReason(db, serviceId, service.product_id)) return [];
+  // M7 (bughunt13): expired/suspended FREE code tier can upgrade in place
+  // at the full first paid month (workspace kept); other expired services
+  // renew first.
+  const freeCode = service.panel_type === 'code' && service.monthly_price === 0
+    && ['active', 'suspended'].includes(service.status);
+  if (!freeCode && (service.status !== 'active' || service.expires_at <= now)) return [];
+  const freeExpired = freeCode && service.expires_at <= now;
+  const remainingDays = freeExpired ? 0 : Math.max(1, Math.ceil((service.expires_at - now) / 86_400_000));
   const cycleDays = Math.max(30, service.term_months * 30);
-  const ratio = Math.min(1, Math.max(0, remainingDays / cycleDays)); // L14: no 5% floor — 1 day left of a 12-month term is ~1 day of diff
+  const ratio = freeExpired ? 1 : Math.min(1, Math.max(0, remainingDays / cycleDays)); // L14: no 5% floor — 1 day left of a 12-month term is ~1 day of diff
 
   return listCatalogProducts(true)
     .filter((plan) =>
@@ -4819,7 +5004,12 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
     .map((plan) => {
       const targetMonthly = plan.monthly_price ?? 0;
       const fullDiff = (targetMonthly - service.monthly_price) * Math.max(1, service.term_months);
-      const proratedAmount = Math.max(1_000, Math.round((fullDiff * ratio) / 1_000) * 1_000);
+      // L5 (bughunt13): prorate on the term-discounted diff so upgrading
+      // early in a discounted term never costs more than the discounted
+      // target term itself.
+      const discountedDiff = calculateTermCharge(targetMonthly, Math.max(1, service.term_months)).finalSubtotal
+        - calculateTermCharge(service.monthly_price, Math.max(1, service.term_months)).finalSubtotal;
+      const proratedAmount = Math.max(1_000, Math.round((Math.min(fullDiff, Math.max(0, discountedDiff)) * ratio) / 1_000) * 1_000);
       return {
         productId: plan.id,
         name: plan.name,
@@ -4852,8 +5042,11 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
       FROM services s JOIN orders o ON o.id = s.order_id
       WHERE s.id = ? AND s.account_id = ?
     `).get(serviceId, accountId);
-    if (!service || service.status !== 'active' || service.expires_at <= now) {
-      throw new Error('Chỉ có thể nâng cấp dịch vụ đang chạy và còn hạn.');
+    if (!service) throw new Error('Chỉ có thể nâng cấp dịch vụ đang chạy và còn hạn. Gói Free hết hạn vẫn nâng lên gói trả tiền được.');
+    const freeCodeUpgrade = service.panel_type === 'code' && service.order_monthly_price === 0
+      && ['active', 'suspended'].includes(service.status);
+    if (!freeCodeUpgrade && (service.status !== 'active' || service.expires_at <= now)) {
+      throw new Error('Chỉ có thể nâng cấp dịch vụ đang chạy và còn hạn. Gói Free hết hạn vẫn nâng lên gói trả tiền được.');
     }
     // H2: báo sớm khi quota không đủ cho phần RAM tăng (kiểm lại lúc trả tiền).
     const serviceOrder = db.query<{ product_id: string; panel_type: string }, [string]>(
@@ -4891,7 +5084,7 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
            (too high) prorated amount payable. */
         if (openUpgrade.amount !== selected.proratedAmount) {
           db.query("UPDATE invoices SET amount = ?, due_at = ? WHERE id = ? AND status = 'unpaid'")
-            .run(selected.proratedAmount, Math.min(now + 24 * 60 * 60 * 1000, service.expires_at), openUpgrade.id);
+            .run(selected.proratedAmount, (freeCodeUpgrade && service.expires_at <= now ? now + 24 * 60 * 60 * 1000 : Math.min(now + 24 * 60 * 60 * 1000, service.expires_at)), openUpgrade.id);
           return { id: openUpgrade.id, number: openUpgrade.number, amount: selected.proratedAmount, created: false };
         }
         return { id: openUpgrade.id, number: openUpgrade.number, amount: openUpgrade.amount, created: false };
@@ -4903,7 +5096,9 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
       'SELECT period_start FROM invoices WHERE order_id = ? ORDER BY period_start DESC LIMIT 1'
     ).get(service.order_id);
     const periodStart = Math.max(now, (latest?.period_start ?? 0) + 1);
-    const periodEnd = Math.max(service.expires_at, periodStart + 86_400_000);
+    const periodEnd = freeCodeUpgrade && service.expires_at <= now
+      ? addBillingMonths(now, 1, now)
+      : Math.max(service.expires_at, periodStart + 86_400_000);
     const id = randomUUID();
     const number = `UPG-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
 
@@ -4916,7 +5111,7 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
       .run(id, service.order_id, accountId, number, selected.proratedAmount, service.term_months, selected.productId, selected.monthlyPrice,
         service.order_product_id, service.product_name, service.cpu, service.ram, service.disk,
         service.order_monthly_price, service.order_ptero_databases, service.order_ptero_allocations, service.order_ptero_backups,
-        Math.min(now + 24 * 60 * 60 * 1000, service.expires_at), periodStart, periodEnd);
+        (freeCodeUpgrade && service.expires_at <= now ? now + 24 * 60 * 60 * 1000 : Math.min(now + 24 * 60 * 60 * 1000, service.expires_at)), periodStart, periodEnd);
     snapshotInvoicePaymentDetails(db, id);
     recordServiceEvent(
       db,
@@ -4971,10 +5166,11 @@ export function adminRefundInvoiceToWallet(
       upgrade_from_ptero_databases: number | null;
       upgrade_from_ptero_allocations: number | null;
       upgrade_from_ptero_backups: number | null;
+      upgrade_target_monthly_price: number | null;
     }, [string]>(`
       SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name,
         i.upgrade_from_product_id, i.upgrade_from_product_name, i.upgrade_from_cpu, i.upgrade_from_ram, i.upgrade_from_disk,
-        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups
+        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price
       FROM invoices i JOIN orders o ON o.id = i.order_id
       WHERE i.id = ?
     `).get(invoiceId);
@@ -4999,7 +5195,7 @@ export function adminRefundInvoiceToWallet(
     const currentBal = db.query<{ balance: number }, [number]>(
       'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
     ).get(invoice.account_id)?.balance ?? 0;
-    const balanceAfter = currentBal + invoice.amount;
+    let balanceAfter = currentBal + invoice.amount;
 
     db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(balanceAfter, invoice.account_id);
     db.query('UPDATE invoices SET refunded_at = ?, refund_note = ? WHERE id = ?').run(now, note, invoice.id);
@@ -5037,6 +5233,39 @@ export function adminRefundInvoiceToWallet(
             .run(invoice.upgrade_from_product_name ?? invoice.product_name, invoice.upgrade_from_cpu,
               invoice.upgrade_from_ram, invoice.upgrade_from_disk, svc.id);
           downgradedServiceId = svc.id;
+          // L5 (bughunt13): renewals already paid at the upgraded price
+          // keep their period after downgrade — credit the price-diff
+          // share of the still-future part instead of keeping it silently.
+          const upgradedMonthly = db.query<{ monthly_price: number }, [string]>(
+            'SELECT monthly_price FROM orders WHERE id = ?').get(invoice.order_id)?.monthly_price ?? 0;
+          // (order row was just downgraded; upgraded price is the target
+          // snapshot on the invoice when present)
+          const targetMonthly = invoice.upgrade_target_monthly_price ?? upgradedMonthly;
+          if (targetMonthly > invoice.upgrade_from_monthly_price) {
+            const later = db.query<{ amount: number; period_start: number; period_end: number }, [string, string, number]>(`
+              SELECT amount, period_start, period_end FROM invoices
+              WHERE order_id = ? AND id <> ? AND status = 'paid' AND refunded_at IS NULL
+                AND COALESCE(invoice_type, 'service') = 'service' AND period_end > ?`,
+            ).all(invoice.order_id, invoice.id, now);
+            let diffCredit = 0;
+            for (const row of later) {
+              if (row.period_end <= row.period_start) continue;
+              const futureMs = row.period_end - Math.max(now, row.period_start);
+              if (futureMs <= 0) continue;
+              diffCredit += Math.floor(row.amount
+                * (1 - invoice.upgrade_from_monthly_price / targetMonthly)
+                * (futureMs / (row.period_end - row.period_start)));
+            }
+            if (diffCredit > 0) {
+              balanceAfter += diffCredit;
+              db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(balanceAfter, invoice.account_id);
+              db.query(`INSERT INTO wallet_transactions
+                (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
+                VALUES (?, ?, 'refund', ?, ?, 'invoice', ?, ?, ?)`)
+                .run(randomUUID(), invoice.account_id, diffCredit, balanceAfter, invoice.id,
+                  `Hoàn phần chênh giá gia hạn đã trả theo gói nâng cấp (hóa đơn ${invoice.number})`, now);
+            }
+          }
           recordServiceEvent(db, svc.id, adminId, 'status', svc.status, svc.status,
             `Hoàn tiền hóa đơn nâng cấp ${invoice.number}: đã hạ cấu hình về ${invoice.upgrade_from_product_name ?? ''} (${invoice.upgrade_from_cpu} · ${invoice.upgrade_from_ram} · ${invoice.upgrade_from_disk})`, now);
         } else {
@@ -5053,7 +5282,15 @@ export function adminRefundInvoiceToWallet(
           if (nextExpiresAt <= now && svc.status === 'active') serviceSuspended = true;
         }
       }
-      if ((suspendService || serviceSuspended) && svc.status === 'active') {
+      // L5 (bughunt13): refunding an early invoice must not suspend a
+      // service that still has later paid time remaining.
+      const remainingPaidMs = invoice.invoice_type === 'upgrade'
+        ? svc.expires_at - now
+        : (db.query<{ expires_at: number }, [string]>(
+            'SELECT expires_at FROM services WHERE id = ?').get(svc.id)?.expires_at ?? 0) - now;
+      const suspendWanted = serviceSuspended
+        || (suspendService && remainingPaidMs <= 0);
+      if (suspendWanted && svc.status === 'active') {
         db.query("UPDATE services SET status = 'suspended', status_note = ? WHERE id = ?")
           .run(`Tạm ngưng do hoàn tiền hóa đơn ${invoice.number}`, svc.id);
         serviceSuspended = true;
@@ -5855,6 +6092,7 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND s.expires_at <= ?
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
+      ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
   `).all(cutoff, demoProductId);
   if (staleProvisioning.length) {
@@ -5874,15 +6112,20 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
     }
   }
   const retentionCutoff = now - 30 * 24 * 60 * 60 * 1000;
-  const staleFailed = db.query<{ id: string; product_name: string }, [number, string]>(`
+  const staleFailed = db.query<{ id: string; product_name: string }, [number, number, string]>(`
     SELECT s.id, s.product_name
     FROM services s JOIN orders o ON o.id = s.order_id
     WHERE s.status = 'failed'
       AND s.expires_at <= ?
+      -- L13 (bughunt13): retention runs from the failure, not a stale
+      -- expires_at that may long predate it.
+      AND COALESCE((SELECT MAX(e.created_at) FROM service_events e
+        WHERE e.service_id = s.id AND e.to_status = 'failed'), s.expires_at) <= ?
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
+      ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
-  `).all(retentionCutoff, demoProductId);
+  `).all(retentionCutoff, retentionCutoff, demoProductId);
   if (staleFailed.length) {
     const run = db.transaction(() => {
       for (const svc of staleFailed) {
@@ -5907,7 +6150,9 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
     FROM services s
     JOIN orders o ON o.id = s.order_id
     WHERE s.status = 'suspended'
-      AND s.expires_at <= ?
+      AND (s.expires_at <= ?
+        OR EXISTS (SELECT 1 FROM catalog_products cp2 WHERE cp2.id = o.product_id
+          AND json_extract(cp2.provision_config, '$.billingType') = 'pay_by_play'))
       AND (s.panel_type = 'game'
         OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL)
         OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL))

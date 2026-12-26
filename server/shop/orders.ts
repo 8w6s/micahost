@@ -86,6 +86,13 @@ export function createOrder(
   if (isFreeTierProduct && (months !== 1 || normalizedCoupon)) {
     throw new Error('free tier is one month, no coupon');
   }
+  // M2 (bughunt13): pay-by-play checkout is a one-month wallet deposit
+  // (credited back at payment, drawn down by play hours) — never a
+  // multi-month upfront term charge.
+  const isPayByPlayProduct = config?.provision_config?.billingType === 'pay_by_play';
+  if (isPayByPlayProduct && months !== 1) {
+    throw new Error('pay-by-play deposit is one month');
+  }
   if (!isCatalogProductOrderable(config)) throw new Error('game provisioning unavailable');
   if (sshPublicKey && config.kind !== 'vps') throw new Error('invalid SSH public key');
   if (!isCheckoutAvailable() && !allowWalletCheckout) throw new Error('checkout unavailable');
@@ -113,6 +120,9 @@ export function createOrder(
       if (months !== 1 || normalizedCoupon) throw new Error('free tier is one month, no coupon');
       assertFreeTierForOrder({ accountId, ram: latest.ram, now });
     }
+    if (latest.provision_config?.billingType === 'pay_by_play' && months !== 1) {
+      throw new Error('pay-by-play deposit is one month');
+    }
     if (!isCatalogProductOrderable(latest)) throw new Error('game provisioning unavailable');
     // Quota tháng game (docs/pricing.md): hết slot -> waitlist/buổi/pay-by-play.
     assertMonthlyQuotaForOrder({
@@ -122,11 +132,15 @@ export function createOrder(
     });
     const stockLimit = latest.location_stock?.[location];
     if (typeof stockLimit === 'number') {
-      const usedRow = db.query<{ cnt: number }, [string, string]>(`
+      // L15 (bughunt13): stock counts live reservations only — unpaid
+      // pending orders (until stale sweep) and unexpired services.
+      // Expired/suspended-past-expiry services no longer hold stock.
+      const usedRow = db.query<{ cnt: number }, [string, string, number]>(`
         SELECT COUNT(*) AS cnt FROM orders o
         LEFT JOIN services s ON s.order_id = o.id
-        WHERE o.product_id = ? AND o.location = ? AND o.status != 'cancelled' AND (s.id IS NULL OR s.status != 'terminated')
-      `).get(latest.id, location);
+        WHERE o.product_id = ? AND o.location = ? AND o.status != 'cancelled'
+          AND (s.id IS NULL OR (s.status != 'terminated' AND s.expires_at > ?))
+      `).get(latest.id, location, now);
       if ((usedRow?.cnt ?? 0) >= stockLimit) {
         throw new Error(`location out of stock: ${location}`);
       }
@@ -142,7 +156,7 @@ export function createOrder(
     let discountAmount = 0;
     let charge = baseCharge + setupFee;
     if (normalizedCoupon) {
-      const evaluated = evaluateCoupon(normalizedCoupon, baseCharge, latest.panel_type, { accountId, termMonths: months, productId: latest.id });
+      const evaluated = evaluateCoupon(normalizedCoupon, baseCharge, latest.panel_type, { accountId, termMonths: months, productId: latest.id, monthlyPriceVnd: latest.monthly_price ?? undefined });
       if (!evaluated.valid) throw new Error('invalid coupon: ' + evaluated.error);
       const bumped = db.query('UPDATE coupons SET used_count = used_count + 1 WHERE code = ? AND enabled = 1 AND (max_uses = 0 OR used_count < max_uses)').run(evaluated.code);
       if (bumped.changes !== 1) throw new Error('invalid coupon');

@@ -134,7 +134,7 @@ export function evaluateCoupon(
   codeInput: string,
   subtotal: number,
   panelType: 'web' | 'game' | 'vps' | 'code',
-  options: { accountId?: number | null; termMonths?: number; productId?: string } = {},
+  options: { accountId?: number | null; termMonths?: number; productId?: string; monthlyPriceVnd?: number } = {},
 ): { valid: true; code: string; discountAmount: number; finalAmount: number; description: string } | { valid: false; error: string } {
   const code = normalizeCouponCode(codeInput);
   if (!code) return { valid: false, error: 'Chưa nhập mã giảm giá.' };
@@ -157,9 +157,19 @@ export function evaluateCoupon(
     if (code === PROMO_COUPON_FIRST_MONTH && panelType !== 'game') {
       return { valid: false, error: 'Mã này chỉ áp dụng cho gói game tháng đầu.' };
     }
-    if (code === PROMO_COUPON_CODE_MINI
-      && (panelType !== 'code' || (options.productId && !options.productId.endsWith('-mini')))) {
+    if (code === PROMO_COUPON_CODE_MINI && panelType !== 'code') {
       return { valid: false, error: 'Mã này chỉ áp dụng cho gói Code Mini tháng đầu.' };
+    }
+    if (code === PROMO_COUPON_CODE_MINI && options.productId) {
+      // L3 (bughunt13): eligibility keys on the product's codeTier, not
+      // the id suffix (renaming the Mini product must not kill the promo).
+      const prod = database().query<{ code_tier: string | null }, [string]>(
+        "SELECT json_extract(provision_config, '$.codeTier') AS code_tier FROM catalog_products WHERE id = ?",
+      ).get(options.productId);
+      const isMini = prod ? prod.code_tier === 'mini' : options.productId.endsWith('-mini');
+      if (!isMini) {
+        return { valid: false, error: 'Mã này chỉ áp dụng cho gói Code Mini tháng đầu.' };
+      }
     }
     if (!options.accountId) {
       return { valid: false, error: 'Đăng nhập để dùng mã ưu đãi tháng đầu.' };
@@ -171,23 +181,46 @@ export function evaluateCoupon(
     if (usedBefore > 0) {
       return { valid: false, error: 'Mã ưu đãi tháng đầu chỉ dùng một lần cho mỗi tài khoản.' };
     }
+    // M3 (bughunt13): only a prior paid MONTHLY game/code order consumes
+    // the first-month promo. Session rentals, the 0 ₫ free code tier,
+    // pay-by-play deposits and fully-refunded orders do not — the funnel
+    // (session/free first, then monthly) keeps its promo.
+    const hasSessions = db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
+    ).get();
     const priorPaid = db.query<{ n: number }, [number]>(
-      `SELECT COUNT(*) AS n FROM orders
-       WHERE account_id = ? AND panel_type IN ('game', 'code')
-         AND status IN ('paid', 'provisioning', 'active')`,
+      `SELECT COUNT(*) AS n FROM orders o
+       LEFT JOIN catalog_products cp ON cp.id = o.product_id
+       WHERE o.account_id = ? AND o.panel_type IN ('game', 'code')
+         AND o.status IN ('paid', 'provisioning', 'active')
+         AND o.amount > 0 AND o.monthly_price > 0
+         AND COALESCE(json_extract(cp.provision_config, '$.billingType'), '') <> 'pay_by_play'
+         ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.order_id = o.id)' : ''}
+         AND NOT (
+           EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status = 'paid')
+           AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id
+             AND i.status = 'paid' AND i.refunded_at IS NULL
+             AND COALESCE(i.invoice_type, 'service') IN ('service', 'upgrade'))
+         )`,
     ).get(options.accountId)?.n ?? 0;
     if (priorPaid > 0) {
       return { valid: false, error: 'Mã ưu đãi chỉ dành cho đơn game/code đầu tiên của tài khoản.' };
     }
   }
   const termMonths = Math.max(1, Math.trunc(options.termMonths ?? 1));
-  /* Promo % chỉ giảm tháng đầu: chia subtotal theo kỳ hạn trước khi tính. */
+  /* L3 (bughunt13): promo % giảm tháng đầu theo GIÁ NIÊM YẾT tháng
+     (monthlyPriceVnd), không theo giá tháng đã trừ chiết khấu kỳ hạn.
+     Thiếu monthlyPriceVnd (caller cũ) thì chia subtotal như trước. */
   const discountBase = isPromo && row.discount_type === 'percent'
-    ? Math.floor(subtotal / termMonths)
+    ? Math.min(subtotal, options.monthlyPriceVnd && options.monthlyPriceVnd > 0
+        ? Math.trunc(options.monthlyPriceVnd)
+        : Math.floor(subtotal / termMonths))
     : subtotal;
   let discount = row.discount_type === 'percent' ? Math.floor((discountBase * row.discount_value) / 100) : row.discount_value;
   if (row.max_discount > 0) discount = Math.min(discount, row.max_discount);
-  /* Giữ tối thiểu 1.000 ₫ để đảm bảo mọi cổng VietQR/Crypto/PayPal đều nhận diện giao dịch hợp lệ. */
+  /* Mã 100% do admin tạo là comp có chủ đích: đơn 0 ₫ cấp phát ngay
+     (createOrder), không qua cổng thanh toán nên không cần mức tối
+     thiểu VietQR. Promo tháng đầu không bao giờ đạt 100%. */
   const maxAllowedDiscount = Math.max(0, subtotal);
   discount = Math.min(discount, maxAllowedDiscount);
   const finalAmount = subtotal - discount;
