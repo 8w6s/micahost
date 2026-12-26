@@ -137,7 +137,7 @@ test('expirePendingPayments chunks and is idempotent', async () => {
 
   expect(shop.expirePendingPayments(now, 2)).toBe(7);
   expect(shop.expirePendingPayments(now, 2)).toBe(0);
-  const remaining = database().query<{ n: number }, []>(
+  const remaining = database().query<{ n: number }, [number]>(
     "SELECT COUNT(*) n FROM payments WHERE status = 'pending' AND created_at < ?",
   ).get(now - 7 * DAY);
   expect(remaining?.n).toBe(0);
