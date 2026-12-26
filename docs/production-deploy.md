@@ -258,16 +258,19 @@ cũng tự cảnh báo khi backup service thành công gần nhất quá 48 gi�
 
 Entrypoint production + DB mới: **4 mục chặn** ở `/admin/launch/` —
 (1) cổng thanh toán chưa cấu hình, (2) chưa xuất bản gói game
-(56 nháp + 1 chặn quota/RAM), (3) chưa xuất bản gói code (50 nháp),
-(4) chưa có node game. Cảnh báo: env tính năng tắt (SePay/Turnstile/
-SMTP/offsite), giá mặc định đã duyệt chưa lưu, quota giả định 32 GB,
-chưa có backup thành công. (Cảnh báo 42 nháp chưa pin image đã hết
-từ vòng prod2: pin đủ 13/13 image, xem dưới.) Đây là trạng thái
-đúng thiết kế: không bán được gì cho tới khi chủ shop chốt domain/host,
-SePay, node và bấm xuất bản. Luồng mua→trả→cấp→panel→sleep→wake được
-phủ bởi test tự động hiện có (shop-billing, publish, pricing,
-launch-readiness, session-rental, payments) + smoke live ở trên; test
-tiền thật khoản nhỏ vẫn là bước thủ công bắt buộc (mục 5).
+(57 nháp, 1 gói chặn quota/RAM), (3) chưa xuất bản gói code (50 nháp),
+(4) chưa có node game; tổng seed 113 nháp (thêm 3 VPS + 3 web), 0 gói
+bật sẵn, pin đủ 13/13 image. Diễn tập launch2 refresh (2026-12-26,
+bảng đầy đủ ở launch-checklist.md) đi hết đường: lưu giá preset →
+interest → xuất bản subset 3 gói → đăng ký node → quota → **0 mục
+chặn** → order/webhook/provision/panel → .micasnap export → hết hạn
+cửa sổ 7 ngày → chấm dứt → thuê lại import (ngay + xếp hàng) →
+backup/restore → smoke 11/11, trên fake agent + SePay env giả. Vòng
+này sửa 1 blocker thật: SePay chỉ-bằng-env từng bị cài đặt DB rỗng
+che mất tài khoản (mục 5). Đây vẫn là trạng thái đúng thiết kế:
+không bán được gì cho tới khi chủ shop chốt domain/host, SePay thật,
+node thật và bấm xuất bản; test tiền thật khoản nhỏ là bước thủ công
+bắt buộc (mục 5).
 
 ## 5. SePay/VietQR live-mode checklist
 
@@ -278,6 +281,10 @@ Cần tài khoản SePay thật của chủ shop (Muse không đăng ký thay):
   `SEPAY_ACCOUNT_NAME` đúng tên chủ tài khoản.
 - [ ] Đặt 4 biến bắt buộc + `SEPAY_MEMO_PREFIX=MH` trong `.env`
   (hoặc Admin → Cài đặt thanh toán; env là đường production khuyến nghị).
+  Env-only đã diễn tập xanh trên DB trống (launch2 refresh): cổng
+  thanh toán sẵn sàng + checkout mở chỉ với env, không cần lưu cài
+  đặt trong Admin; ngược lại admin tắt tường minh trong DB vẫn thắng
+  env. Đổi tài khoản nhận tiền thì sửa env + restart panel.
   `SEPAY_WEBHOOK_TOKEN` tự sinh 16+ ký tự (khuyến nghị 32 hex như secret
   khác) — đây là xác thực duy nhất của webhook.
 - [ ] Khai webhook ở my.sepay.vn: `POST https://<domain>/api/payments/sepay/webhook`,
@@ -313,7 +320,9 @@ Cần tài khoản SePay thật của chủ shop (Muse không đăng ký thay):
 
 Ngoài ra vẫn chờ quyết ở `docs/launch-checklist.md` mục 0: domain +
 Cloudflare, panel host, tài khoản/ngân sách OVH, SMTP, backup offsite,
-email làm rõ Modrinth, push batch GitHub.
+email làm rõ Modrinth. Push/merge GitHub đã chốt: push mỗi phần xong
++ merge `main`; CI chỉ chạy trên push/PR vào `main`, deploy từ mốc
+`main` đã xanh CI.
 
 ## 7. Diễn tập first-sale (prod2, 2026-12-26) + click-path operator
 
@@ -354,6 +363,10 @@ từng bước ở mục 3 + `docs/launch-checklist.md`, không lặp lại):
    khoản khách của mình → webhook kích hoạt → server dựng trên node
    → vào game được → hoàn tiền vào ví. Xanh hết mới công khai link;
    bán thử nhóm nhỏ/waitlist trước (launch-checklist mục 10).
+7. Kiểm tra vòng đời mang đi trên tài khoản của mình: panel → Sao lưu
+   xuất `.micasnap` được khi active; hết hạn có cửa sổ tải 7 ngày +
+   đếm ngược; thuê lại cùng egg nhập file (xếp hàng khi đang cấp
+   phát) — chính sách ở launch-checklist.md, chi tiết `docs/micasnap.md`.
 
 ## 8. Diễn tập deploy/ops (prod3, 2026-12-26)
 
@@ -430,3 +443,11 @@ tiền/node, không hứa ngoài chính sách đã đăng (`/refund/`, `/sla/`).
   cập nhật tiếp theo, và xét hoàn/gia hạn theo `/sla/` + `/refund/`
   khi lỗi thuộc Micahost. Node bật lại sau sửa: hệ thống tự báo
   interest/waitlist cho gói đã xuất bản (claim-first, không báo trùng).
+- [ ] **Hết hạn / cửa sổ .micasnap**: khách hỏi lấy world sau hết hạn
+  → trong 7 ngày kể từ hết hạn, panel → Sao lưu tải `.micasnap`
+  (gia hạn thì dùng tiếp, cửa sổ biến mất); thuê lại cùng egg thì
+  nhập file ở hóa đơn/panel, đang cấp phát vẫn xếp hàng được (TTL
+  72 giờ). Qua 7 ngày service bị chấm dứt và export bị từ chối —
+  không hứa khôi phục, chỉ giải thích mốc đã hiện đếm ngược trong
+  panel. Hàng chờ import lỗi: panel hiện lý do + mã dịch vụ 7 ngày,
+  đối chiếu `snap_pending_imports` trước khi bảo khách tải lại.

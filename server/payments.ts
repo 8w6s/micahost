@@ -216,13 +216,22 @@ export function getSepaySettings(): SepaySettings {
   const stored = readSetting<Partial<SepaySettings>>('sepay_settings');
   const bank = getPaymentSettings();
   const banks = listPaymentBanks();
-  const preferredCode = (stored?.bank_code ?? process.env.SEPAY_BANK_CODE ?? '').trim().toUpperCase();
+  /* Env-only SePay is the documented production path (docs/production-
+     deploy.md §5), so empty DB strings must not shadow env values:
+     getPaymentSettings() defaults missing bank fields to '', and a
+     saved-but-blank sepay_settings row does the same. First non-empty
+     wins: stored settings, then manual bank settings, then env. */
+  const firstSet = (...values: Array<string | null | undefined>) =>
+    values.find((v) => typeof v === 'string' && v.trim())?.trim() ?? '';
+  const preferredCode = firstSet(stored?.bank_code, process.env.SEPAY_BANK_CODE).toUpperCase();
   const sepayBank = banks.find(
     (item) => item.code.toUpperCase() === preferredCode,
   ) ?? banks.find((item) => item.bin === bank.bank_bin);
-  const webhookToken = (stored?.webhook_token ?? process.env.SEPAY_WEBHOOK_TOKEN ?? '').trim();
-  const accountNumber = (stored?.account_number ?? bank.account_number ?? process.env.SEPAY_ACCOUNT_NUMBER ?? '').trim();
-  const accountName = (stored?.account_name ?? bank.account_name ?? process.env.SEPAY_ACCOUNT_NAME ?? '').trim();
+  const webhookToken = firstSet(stored?.webhook_token, process.env.SEPAY_WEBHOOK_TOKEN);
+  const accountNumber = firstSet(
+    stored?.account_number, bank.account_number, process.env.SEPAY_ACCOUNT_NUMBER);
+  const accountName = firstSet(
+    stored?.account_name, bank.account_name, process.env.SEPAY_ACCOUNT_NAME);
   const defaultPrefix = sepayBank?.code.toUpperCase() === 'ICB' ? 'SEVQR' : 'MH';
   return {
     enabled: stored?.enabled !== undefined ? Boolean(stored.enabled) : Boolean(webhookToken && accountNumber),

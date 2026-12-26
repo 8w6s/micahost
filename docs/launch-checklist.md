@@ -70,11 +70,13 @@ thuật làm được ngay khi quyết định tương ứng đã chốt.
   công khai. *Khuyến nghị:* gửi trước khi mở bán công khai, giữ lại văn
   bản trả lời. *Hoãn:* tính năng Modrinth vẫn chạy; rủi ro là bị giới
   hạn/thu hồi quyền truy cập API sau khi đã có khách phụ thuộc.
-- [ ] 🟡 **Push batch lên GitHub**: các commit local của vòng dev chỉ
-  push khi chủ shop duyệt một đợt (push cần thao tác phê duyệt).
-  *Khuyến nghị:* push trước khi deploy panel thật để bản production
-  khớp một mốc trên GitHub. *Hoãn:* deploy từ máy dev vẫn được, nhưng
-  mất máy là mất các commit chưa push.
+- [x] ✅ **Push/merge GitHub (chủ shop chốt 2026-12-26)**: mỗi phần
+  việc xong (merge + test xanh trên `fix/password-dos`) là push ngay,
+  rồi merge sang `main` + push `main`; không chờ duyệt từng đợt.
+  CI (`.github/workflows/ci.yml`) chỉ chạy khi push/PR vào `main` —
+  push `fix/password-dos` một mình **không** kích CI, nên mốc deploy
+  production phải là một commit `main` đã xanh CI (typecheck + test +
+  audit + build), không phải chỉ commit dev mới nhất.
 
 ## 1. Domain + TLS + panel host
 
@@ -162,6 +164,10 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
   Docker socket không mở ra mạng, dải cổng game/NAT theo kế hoạch.
 - [ ] Đăng ký node trong Admin → Hạ tầng; checklist ra mắt mục
   **Node game** phải xanh (agent khỏe, probe không stale/down).
+  Node mới đăng ký hiện `unknown` tới lần probe đầu (scheduler 60s)
+  — chờ ~1 phút rồi mới kết luận node hỏng. Bật node + gói đã xuất
+  bản sẽ tự báo **một lần** cho khách đăng ký quan tâm/waitlist
+  (claim-first, không báo trùng; chưa có SMTP thì ghi mock).
 - [ ] Dựng thử 1 server game thật trên node bằng tài khoản của mình:
   start/stop/console/file/backup chạy được, người chơi ngoài vào được
   bằng địa chỉ công khai, auto-sleep/wake (nếu bán) hoạt động.
@@ -187,6 +193,14 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
   (preset chiếm nửa/cả node) không xuất bản tháng — chỉ buổi/pay-by-play.
 - [ ] Mở storefront như khách: giá hiển thị đúng, gói nháp không xuất
   hiện, đặt thử tới bước thanh toán (chưa trả) không lỗi.
+- [ ] **Quan tâm trước mở bán (interest)**: khi chưa có node, khách
+  đăng ký quan tâm gói nháp/đã xuất bản ngay ở trang game/code/đặt
+  hàng (tối đa 3 gói/tài khoản, rút bất cứ lúc nào, không thu tiền,
+  không giữ slot). Admin → Xuất bản & quota hiện readout cổng đặt
+  node hai con số tách riêng: **cam kết** (service còn hạn + waitlist)
+  so với mốc 60–70% chi phí node, và **quan tâm** quy đổi tháng bảo
+  thủ — quan tâm không cộng vào cam kết. Chỉ đặt node khi cam kết
+  thật đủ gần mốc (production-deploy.md mục 3 bước 0).
 
 ## 7. Thanh toán: cấu hình + test tiền thật
 
@@ -256,33 +270,71 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
   tuần đầu; `MICAHOST_OVH_ALLOW_ORDER` vẫn tắt; không bật cờ demo/test
   trên production vì bất kỳ lý do debug nào (dùng máy dev/demo riêng).
 
-## Diễn tập fresh-DB gần nhất (2026-12-26, launch2)
+## Chính sách hết hạn + cửa sổ .micasnap (vận hành sau mở bán)
 
-Chạy local trên DB trống + env production theo `.env.example`
-(origin `https://micahost.example.com`, secret sinh ngẫu nhiên, cổng
-web 14321/API 13001, proxy nhỏ mô phỏng đúng handle của Caddyfile:
-`/health`, `/metrics`, `/api/catalog` → API, còn lại → web):
+Chi tiết định dạng/luồng: `docs/micasnap.md`. Tóm tắt operator cần nhớ:
 
-```sh
-bun run build
-bun run env:check            # exit 0; cảnh báo = SePay/Turnstile/SMTP/offsite chưa cấu hình
-MICAHOST_CARD_MOCK=1 bun run env:check   # exit 1 đúng thiết kế (mock thẻ cấm ở prod)
-MICAHOST_ADMIN_PASSWORD='…' bun run admin:create -- admin@launch2.test
-bun run server/index.ts & bun run dist/server/entry.mjs &
-bun run smoke -- http://127.0.0.1:18080  # 11/11 PASS qua proxy kiểu Caddy
-bun run db:backup -- <file> && bun run db:restore -- <file> --verify-only  # integrity ok
-```
+- Hết hạn thuê → grace 24 giờ → tạm ngưng (dữ liệu giữ nguyên) →
+  khách có **7 ngày kể từ lúc hết hạn** (`MICAHOST_SNAP_WINDOW_DAYS`)
+  để tải file `.micasnap` ở panel → Sao lưu (nút tải là hành động
+  chính, đếm ngược rõ ngày). Gia hạn trong cửa sổ khôi phục như cũ.
+- Qua hạn chót: scheduler 15 phút (tick cả lúc API boot) chấm dứt
+  dịch vụ qua đúng vòng đời hiện có — chỉ suspended vì quá hạn,
+  không đụng active/pay-by-play/buổi/demo/suspended do admin.
+  `MICAHOST_SNAP_WINDOW_DELETE=0` tắt chấm dứt tự động khi cần giữ
+  tay. Export sau hạn chót bị từ chối rõ ràng (423), không tải được
+  nữa — hỗ trợ không hứa khôi phục sau mốc này.
+- Thuê lại: khách đặt gói mới cùng egg, thanh toán xong tải file lên
+  ngay (preview kiểm tra + tóm tắt trước); server còn cấp phát thì
+  file xếp hàng chờ (tối đa 3/tài khoản, TTL 72 giờ
+  `MICAHOST_SNAP_PENDING_TTL_HOURS`) và tự nhập khi sẵn sàng, server
+  để dừng sau nhập. Hàng chờ lỗi/hết hạn hiện lý do + đường liên hệ
+  hỗ trợ trong panel 7 ngày.
+- Chấm dứt dừng container + giải phóng subdomain/IP; xóa hẳn file
+  trên node vẫn là khoảng trống vận hành sẵn có của vòng đời
+  terminate (micasnap.md) — đừng hứa với khách là file đã bị xóa
+  vật lý ngay khi chấm dứt.
 
-Kết quả: seed 57 draft game + 30 draft code (+3 VPS +3 web, tất cả
-`enabled=0`), coupon `THANGDAU25`/`CODEMINI9K` bật; đăng ký khách +
-đăng nhập admin được; `/admin/launch/` hiện **4 mục chặn** đúng kỳ vọng
-(cổng thanh toán, xuất bản game, xuất bản code khi game chưa bán, node
-game) + cảnh báo env/SMTP/offsite/giá/quota/pin nháp; `/health` public
-chỉ số đếm, token mở chi tiết; `/metrics` + `/api/metrics` 401 khi
-không token, 200 với token; `/panel/demo/`, `/panel/servers/demo/`,
-`/ui-kit/` đều 404. Smoke **phải** chạy qua reverse proxy kiểu Caddy —
-trỏ thẳng vào cổng web sẽ fail `/health` + `/api/catalog` (hai route
-này thuộc API process) dù hệ thống khỏe.
+## Diễn tập fresh-DB gần nhất (2026-12-26, launch2 refresh)
+
+Chạy đúng entrypoint production (`deploy/docker/entrypoint.sh`) ngoài
+container trên DB trống + env production (origin
+`https://micahost.example.com`, secret ngẫu nhiên, web 14321/API
+13001, proxy mô phỏng đúng handle Caddyfile, fake Mica Agent dùng
+code archive/restore thật của agent, SePay cấu hình **chỉ bằng env**
+với tài khoản giả — không tiền thật, không node thật):
+
+| Bước | Kết quả |
+|---|---|
+| Boot + env:check | exit 0; 4 cảnh báo (wake/Turnstile/SMTP/offsite tắt); health `ok` production; catalog rỗng; metrics 401; demo/ui-kit 404 |
+| Seed fresh DB | 113 nháp (57 game + 50 code + 3 VPS + 3 web), 0 bật sẵn, 0 tài khoản |
+| Admin create + launch gates | tạo được (mật khẩu yếu/chứa từ phổ biến bị từ chối); ban đầu **4 mục chặn** đúng kỳ vọng |
+| Pricing preset | lưu cấu hình giá đã duyệt (360₫/h, trần 95k @4GB) qua form Admin |
+| Interest | khách đăng ký quan tâm gói game + code khi chưa có node; readout cam kết 0₫, còn thiếu 1.242.000₫ tới cổng 60% |
+| Publish subset | Minecraft Paper 3GB 75k + Terraria 2GB 55k + code Mini 9k, location Singapore; catalog API hiện đúng 3 gói |
+| Node + quota | đăng ký node fake-agent qua Admin → Hạ tầng; probe `unknown`→`up` sau ~60s; lưu quota 32GB/30% → interest được báo một lần |
+| Launch gates sau | **0 mục chặn**, 10 sẵn sàng, 7 cảnh báo, 3 thủ công (sau fix SePay env dưới đây) |
+| Order → invoice → webhook | hóa đơn 75.000₫, webhook SePay (Apikey) settle + provision active trên node; gửi lại cùng memo với id khác → cộng ví (không settle trùng) |
+| Panel + snap export | tab Sao lưu hiện thẻ .micasnap; export 2.717 byte, magic `MICASNAP`, không chứa secret/`.env`, jar tải tay được liệt kê |
+| Hết hạn → cửa sổ | `expires_at` lùi 25h + restart → suspended quá hạn; snap-status `download`, còn 6 ngày; export trong cửa sổ OK; panel hiện đếm ngược + nút tải chính (desktop + mobile) |
+| Qua deadline | lùi 8 ngày → export 423 rõ lý do; restart → window tick chấm dứt service |
+| Thuê lại (ready) | order mới cùng egg → preview tóm tắt đúng → import ngay, file world khớp, có bản sao lưu an toàn trước nhập |
+| Thuê lại (queue) | provision chậm 25s → preview + xếp hàng `queued` → tự nhập `done` khi active, world khớp |
+| Backup/restore | backup 880.640 byte integrity ok (60 bảng); restore vào DB mới nguyên vẹn accounts/orders/invoices/services/interest/pending |
+| Smoke | 11/11 PASS qua proxy kiểu Caddy |
+
+**Blocker tìm thấy + đã sửa trong vòng này:** SePay cấu hình chỉ bằng
+env (đường production khuyến nghị ở production-deploy.md mục 5)
+không bao giờ sẵn sàng trên DB trống — giá trị rỗng mặc định của cài
+đặt ngân hàng trong DB che mất `SEPAY_ACCOUNT_NUMBER/NAME` từ env,
+nên cổng thanh toán chặn + checkout đóng dù env đủ 4 biến. Đã sửa
+fallback env ở `getSepaySettings`/`isCheckoutAvailable`/snapshot hóa
+đơn (admin tắt tường minh trong DB vẫn thắng env) + test hồi quy
+`server/launch-rehearsal.test.ts`. Smoke **phải** chạy qua reverse
+proxy kiểu Caddy — trỏ thẳng cổng web sẽ fail `/health` +
+`/api/catalog` dù hệ thống khỏe. Chưa diễn tập được tại đây: build
+image Docker thật, Caddy TLS thật, node OVH thật, tiền thật khoản nhỏ
+(3 mục thủ công ở mục 10).
 
 ## Rollback khi có sự cố sau ra mắt
 

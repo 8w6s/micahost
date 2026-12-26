@@ -427,21 +427,30 @@ export function snapshotInvoicePaymentDetails(db: ReturnType<typeof database>, i
     sepay = stored?.value ? JSON.parse(stored.value) : null;
   } catch {}
   const banks = listPaymentBanks();
+  /* Env-only SePay (documented production path) must snapshot the same
+     account the webhook will match against; empty DB strings fall
+     through to SEPAY_* env, mirroring getSepaySettings(). */
+  const envCode = (process.env.SEPAY_BANK_CODE ?? '').trim().toUpperCase();
   const sepayBank = banks.find(
-    (bank) => bank.code.toUpperCase() === String(sepay?.bank_code ?? '').trim().toUpperCase(),
+    (bank) => bank.code.toUpperCase()
+      === (String(sepay?.bank_code ?? '').trim().toUpperCase() || envCode),
   ) ?? banks.find((bank) => bank.bin === settings.bank_bin);
-  const accountNumber = (typeof sepay?.account_number === 'string' && sepay.account_number) || settings.account_number;
-  const accountName = (typeof sepay?.account_name === 'string' && sepay.account_name) || settings.account_name;
+  const accountNumber = (typeof sepay?.account_number === 'string' && sepay.account_number)
+    || settings.account_number || (process.env.SEPAY_ACCOUNT_NUMBER ?? '').trim();
+  const accountName = (typeof sepay?.account_name === 'string' && sepay.account_name)
+    || settings.account_name || (process.env.SEPAY_ACCOUNT_NAME ?? '').trim();
+  const envToken = (process.env.SEPAY_WEBHOOK_TOKEN ?? '').trim();
   const sepayReady = isSepayPaymentReady({
-    enabled: Boolean(sepay?.enabled),
+    enabled: sepay ? Boolean(sepay.enabled) : Boolean(envToken && accountNumber),
     account_number: accountNumber,
     account_name: accountName,
     bank_code: sepayBank?.code,
-    webhook_token: typeof sepay?.webhook_token === 'string' ? sepay.webhook_token : '',
+    webhook_token: (typeof sepay?.webhook_token === 'string' && sepay.webhook_token) || envToken,
   });
-  const memoPrefix = typeof sepay?.memo_prefix === 'string'
-    ? sepay.memo_prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MH'
-    : 'MH';
+  const memoPrefix = (typeof sepay?.memo_prefix === 'string' && sepay.memo_prefix.trim()
+    ? sepay.memo_prefix
+    : process.env.SEPAY_MEMO_PREFIX ?? 'MH')
+    .trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MH';
   db.query(`INSERT OR IGNORE INTO invoice_payment_details
     (invoice_id, bank_name, bank_bin, account_number, account_name, note, sepay_snapshot_version,
       sepay_enabled, sepay_bank_code, sepay_bank_name, sepay_account_number, sepay_account_name, sepay_memo_prefix)
@@ -467,15 +476,21 @@ export function isCheckoutAvailable() {
     sepay = values.sepay_settings ? JSON.parse(values.sepay_settings) : null;
   } catch {}
   const sepayBanks = listPaymentBanks();
+  const envSepayCode = (process.env.SEPAY_BANK_CODE ?? '').trim().toUpperCase();
   const sepayBank = sepayBanks.find(
-    (bank) => bank.code.toUpperCase() === String(sepay?.bank_code ?? '').trim().toUpperCase(),
+    (bank) => bank.code.toUpperCase()
+      === (String(sepay?.bank_code ?? '').trim().toUpperCase() || envSepayCode),
   ) ?? sepayBanks.find((bank) => bank.bin === values.bank_bin);
+  const envSepayToken = (process.env.SEPAY_WEBHOOK_TOKEN ?? '').trim();
+  const sepayAccount = (typeof sepay?.account_number === 'string' && sepay.account_number)
+    || values.account_number || (process.env.SEPAY_ACCOUNT_NUMBER ?? '').trim();
   if (isSepayPaymentReady({
-    enabled: Boolean(sepay?.enabled),
-    account_number: (typeof sepay?.account_number === 'string' && sepay.account_number) || values.account_number,
-    account_name: (typeof sepay?.account_name === 'string' && sepay.account_name) || values.account_name,
+    enabled: sepay ? Boolean(sepay.enabled) : Boolean(envSepayToken && sepayAccount),
+    account_number: sepayAccount,
+    account_name: (typeof sepay?.account_name === 'string' && sepay.account_name)
+      || values.account_name || (process.env.SEPAY_ACCOUNT_NAME ?? '').trim(),
     bank_code: sepayBank?.code,
-    webhook_token: typeof sepay?.webhook_token === 'string' ? sepay.webhook_token : '',
+    webhook_token: (typeof sepay?.webhook_token === 'string' && sepay.webhook_token) || envSepayToken,
   })) return true;
   let fxRates: Record<string, number> = {};
   try {
