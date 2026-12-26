@@ -565,7 +565,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
   .admin-customer-actions button :global(.icon) {
     width: 14px;
     height: 14px;
-    color: #54b2fc;
+    color: var(--accent);
   }
 
   .admin-customer-actions button:disabled {
@@ -596,14 +596,14 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
   }
 
   .admin-btn-danger {
-    color: #fca5a5;
+    color: var(--danger);
     border-color: rgba(239, 68, 68, 0.35);
   }
 
   .admin-btn-danger:hover:not(:disabled) {
     background: rgba(239, 68, 68, 0.14);
     border-color: rgba(239, 68, 68, 0.55);
-    color: #fecaca;
+    color: var(--danger);
   }
 
   .admin-btn-danger-solid {
@@ -618,7 +618,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
   }
 
   .admin-btn-unlock {
-    color: #86efac;
+    color: var(--success);
     border-color: rgba(34, 197, 94, 0.35);
   }
 
@@ -635,7 +635,7 @@ const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sess
     .admin-customers-table { display: block; width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0; }
     .admin-customers-table thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     .admin-customers-table tbody { display: grid; gap: 10px; }
-    .admin-customers-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px 12px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
+    .admin-customers-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
     .admin-customers-table tbody td { display: block; min-width: 0; padding: 0; border: 0; font-size: 12px; overflow-wrap: anywhere; }
     .admin-customers-table tbody td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--dim); font-size: 10px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
     .admin-customers-table tbody td:nth-child(1) { grid-column: 1; grid-row: 1; }

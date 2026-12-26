@@ -15,7 +15,7 @@
   overflow-y: auto;
   gap: 3px;
   scrollbar-width: thin;
-  scrollbar-color: #262b35 transparent;
+  scrollbar-color: var(--border) transparent;
 }
 
 .workspace-shell .ws-nav-group {
@@ -38,10 +38,10 @@
 .workspace-shell .ws-nav-item {
   position: relative;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   padding: 7px 10px;
   margin: 0 4px 0 0;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: #a3aab8;
   transition: color 0.18s ease, background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -54,7 +54,7 @@
   top: 9px;
   bottom: 9px;
   width: 2.5px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: #ffffff;
   opacity: 0;
   transform: scaleY(0.35);
@@ -75,7 +75,7 @@
 .workspace-shell .ws-nav-item.active,
 .workspace-shell .ws-nav-item[aria-current="page"] {
   background: rgba(255, 255, 255, 0.09);
-  border-color: #3f4654;
+  border-color: var(--border-strong);
   color: #ffffff;
   font-weight: 700;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
@@ -98,7 +98,7 @@
 .workspace-shell .ws-nav-item.active .icon,
 .workspace-shell .ws-nav-item[aria-current="page"] .icon {
   opacity: 1;
-  color: #f4f5f7;
+  color: var(--ink);
 }
 
 /* Nested sub-navigation vertical rail */
@@ -109,7 +109,7 @@
   gap: 2px;
   margin: 2px 0 6px 15px;
   padding-left: 8px;
-  border-left: 1px solid #262b35;
+  border-left: 1px solid var(--border);
 }
 
 .workspace-shell .ws-nav-sub a,
@@ -118,19 +118,19 @@
   padding: 5px 8px;
   font-size: 13px;
   font-weight: 500;
-  color: #7c8494;
-  border-radius: 6px;
+  color: var(--dim);
+  border-radius: var(--radius-sm);
 }
 
 .workspace-shell .ws-nav-sub a:hover,
 .workspace-shell .sp-subnav a:hover {
-  color: #e4e7ec;
+  color: var(--ink);
 }
 
 .workspace-shell .ws-nav-sub a.is-active,
 .workspace-shell .ws-nav-sub a[aria-current="page"],
 .workspace-shell .sp-subnav a.is-active {
-  color: #f4f5f7;
+  color: var(--ink);
   font-weight: 600;
 }
 
@@ -144,7 +144,7 @@
   bottom: 5px;
   width: 2px;
   border-radius: 2px;
-  background: #f4f5f7;
+  background: var(--ink);
 }
 
 /* Clean topline & breadcrumb */
@@ -156,11 +156,11 @@
 
 .workspace-shell .ws-breadcrumb {
   font-size: 13px;
-  color: #7c8494;
+  color: var(--dim);
 }
 
 .workspace-shell .ws-top-current {
-  color: #f2f3f5;
+  color: var(--ink);
   font-weight: 600;
 }
 
@@ -176,17 +176,17 @@
 .workspace-shell .ws-top-home-btn {
   min-height: 32px;
   padding: 5px 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
-  border-radius: 7px;
-  border: 1px solid #262b35;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
   background: #111318;
-  color: #e4e7ec;
+  color: var(--ink);
 }
 
 .workspace-shell .ws-top-home-btn:hover {
   background: #191d24;
-  border-color: #343b48;
+  border-color: var(--border-strong);
 }
 
 /* Panel heading badge & responsive server row */
@@ -196,17 +196,17 @@
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: #14171f;
   border: 1px solid #272b34;
-  color: #f2f3f5;
+  color: var(--ink);
   flex: none;
 }
 
 .server-panel-shell .server-panel-app-badge .icon {
   width: 18px;
   height: 18px;
-  color: #f2f3f5;
+  color: var(--ink);
 }
 
 .server-panel-shell .panel-hub-cta-bar {
@@ -256,8 +256,8 @@
 /* Flat cards, console frame & scrollable activity log */
 .panel-card,
 .sp-card {
-  border-color: #20242d;
-  border-radius: 10px;
+  border-color: var(--surface-raised);
+  border-radius: var(--radius-sm);
   box-shadow: none;
 }
 
@@ -265,8 +265,8 @@
 .panel-console-frame,
 .console-surface,
 .ws-console-box {
-  background: #0a0a0a;
-  border: 1px solid #262b35;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 12px;
   box-shadow: none;
@@ -278,11 +278,11 @@
   overflow: auto;
   padding-right: 6px;
   scrollbar-width: thin;
-  scrollbar-color: #2c313c transparent;
+  scrollbar-color: var(--border-strong) transparent;
 }
 .discord-log-stream::-webkit-scrollbar { width: 6px; height: 6px; }
 .discord-log-stream::-webkit-scrollbar-track { background: transparent; }
-.discord-log-stream::-webkit-scrollbar-thumb { background: #2c313c; border-radius: 99px; }
+.discord-log-stream::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-pill); }
 .discord-log-stream::-webkit-scrollbar-thumb:hover { background: #434b5c; }
 
 .discord-wide-btn { margin-top: 10px; }
@@ -298,11 +298,11 @@
   align-items: center;
   gap: 6px;
   padding: 7px 12px;
-  border: 1px solid #262b35;
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: #111318;
   color: #c8d0dc;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   text-decoration: none;
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
@@ -339,10 +339,10 @@
   width: 100%;
   min-width: 0;
   padding: 8px 10px;
-  border: 1px solid #2b3342;
-  border-radius: 9px;
-  background: #151922;
-  color: #eef2f8;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -354,7 +354,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 13px; line-height: 1.3;
 }
-.ws-panel-switcher-chevron { flex: none; color: #8f96a3; transition: transform .18s ease; }
+.ws-panel-switcher-chevron { flex: none; color: var(--dim); transition: transform .18s ease; }
 .ws-panel-switcher.is-open .ws-panel-switcher-chevron { transform: rotate(180deg); }
 /* Menu chỉ hiện khi mở; mặc định ẩn hẳn để không chồng lên foot sidebar. */
 .ws-panel-switcher-menu {
@@ -366,9 +366,9 @@
   max-height: 240px;
   overflow-y: auto;
   padding: 6px;
-  border: 1px solid #2b3342;
-  border-radius: 11px;
-  background: #141821;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
   box-shadow: 0 14px 34px rgba(0, 0, 0, .5);
 }
 [data-server-dropdown].is-open > .ws-panel-switcher-menu { display: grid; }
@@ -379,7 +379,7 @@
   display: inline-flex; align-items: center; justify-content: center;
   width: 30px; height: 30px; padding: 0;
   border: 1px solid transparent; border-radius: 8px;
-  background: transparent; color: #8f96a3; cursor: pointer;
+  background: transparent; color: var(--dim); cursor: pointer;
 }
 .ws-foot-more-btn:hover, .ws-foot-menu-wrap.is-open .ws-foot-more-btn {
   color: #fff; background: rgba(255, 255, 255, .06); border-color: var(--border);
@@ -404,14 +404,14 @@
   gap: 8px;
   padding: 6px 10px;
   border: 1px solid transparent;
-  border-radius: 7px;
-  font-size: 12.5px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
   font-weight: 600;
-  color: #9aa3b2;
+  color: var(--muted);
   text-decoration: none;
   min-width: 0;
 }
 .ws-panel-switcher-item .icon { width: 14px; height: 14px; flex: none; opacity: 0.8; }
 .ws-panel-switcher-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-panel-switcher-item:hover { background: rgba(255, 255, 255, 0.05); color: #eef2f8; }
+.ws-panel-switcher-item:hover { background: rgba(255, 255, 255, 0.05); color: var(--ink); }
 .ws-panel-switcher-item.active { background: rgba(255, 255, 255, 0.08); border-color: #313846; color: #ffffff; }

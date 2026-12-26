@@ -55,12 +55,12 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #434a56 transparent;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 .server-panel-sidenav::-webkit-scrollbar { width: 4px; }
 .server-panel-sidenav::-webkit-scrollbar-track { background: transparent; }
-.server-panel-sidenav::-webkit-scrollbar-thumb { border-radius: 999px; background: #434a56; }
+.server-panel-sidenav::-webkit-scrollbar-thumb { border-radius: var(--radius-pill); background: var(--border-strong); }
 
 .server-panel-nav-group {
   display: flex;
@@ -90,7 +90,7 @@
   min-height: 38px;
   padding: 8px 12px;
   border-radius: 8px;
-  color: #949ba4;
+  color: var(--dim);
   font-size: 13px;
   font-weight: 700;
   transition: background-color .15s ease, color .15s ease;
@@ -99,13 +99,13 @@
 .server-panel-nav-item .icon {
   width: 17px;
   height: 17px;
-  color: #80848e;
+  color: var(--dim);
   transition: color .15s ease;
 }
 
 .server-panel-nav-item:hover {
-  background: #23252b;
-  color: #dbdee1;
+  background: var(--border);
+  color: var(--ink-soft);
 }
 
 .server-panel-nav-item.active {
@@ -115,7 +115,7 @@
 
 .server-panel-nav-item:hover .icon,
 .server-panel-nav-item.active .icon {
-  color: #f2f3f5;
+  color: var(--ink);
 }
 
 .server-panel-sidebar-foot {
@@ -135,7 +135,7 @@
   flex: none;
   border-radius: 50%;
   background: var(--brand);
-  color: #09090b;
+  color: var(--on-brand);
   font-size: 13px;
   font-weight: 800;
 }
@@ -147,14 +147,14 @@
 
 .server-panel-user-copy strong {
   overflow: hidden;
-  color: #dbdee1;
+  color: var(--ink-soft);
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .server-panel-user-copy small {
-  color: #80848e;
+  color: var(--dim);
   font-size: 10px;
 }
 
@@ -190,7 +190,7 @@
   height: 32px;
   border-radius: 8px;
   background: var(--brand);
-  color: #09090b;
+  color: var(--on-brand);
 }
 
 .server-panel-app-badge .icon {
@@ -222,8 +222,8 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 999px;
-  background: #23252b;
+  border-radius: var(--radius-pill);
+  background: var(--border);
   color: #b5bac1;
   font-size: 13px; /* panel-pill */
   font-weight: 700;
@@ -232,7 +232,7 @@
 .server-panel-pill .icon {
   width: 13px;
   height: 13px;
-  color: #949ba4;
+  color: var(--dim);
 }
 
 
@@ -271,7 +271,7 @@
 
 .server-panel-power-note {
   margin: 0;
-  color: #A5A5A5;
+  color: var(--muted);
   font-size: 13px;
   line-height: 1.45;
   text-align: right;
@@ -335,7 +335,7 @@
 
 .btn-kill {
   background: #7f1d1d;
-  color: #fecaca;
+  color: var(--danger);
 }
 
 .btn-kill:not(:disabled):hover {
@@ -353,8 +353,8 @@
 
 .btn-neutral {
   border-color: #31343c;
-  background: #23252b;
-  color: #dbdee1;
+  background: var(--border);
+  color: var(--ink-soft);
 }
 
 .btn-neutral:not(:disabled):hover {
@@ -365,13 +365,13 @@
   width: 36px;
   padding: 0;
   border-color: #31343c;
-  background: #23252b;
+  background: var(--border);
   color: #b5bac1;
 }
 
 .btn-icon-only:not(:disabled):hover {
   border-color: #da373c;
-  color: #f87171;
+  color: var(--danger);
 }
 
 .server-panel-operation-message {
@@ -381,9 +381,9 @@
   margin-bottom: 16px;
   padding: 11px 14px;
   border: 1px solid #353945;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: #202228;
-  color: #dbdee1;
+  color: var(--ink-soft);
   font-size: 13px;
 }
 
@@ -429,8 +429,8 @@
 .server-panel-card {
   min-width: 0;
   padding: 24px 26px;
-  border: 1px solid #282a30;
-  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: #141518;
 }
 
@@ -457,7 +457,7 @@
 }
 
 .discord-badge-subtle {
-  color: #80848e;
+  color: var(--dim);
   font: 11px ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
@@ -467,7 +467,7 @@
   gap: 10px;
   padding: 8px 10px;
   border: 1px solid #2b2d34;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: #1e2025;
 }
 
@@ -477,7 +477,7 @@
   width: 28px;
   height: 28px;
   flex: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: #d9483b;
   color: #ffffff;
 }
@@ -494,7 +494,7 @@
   border: 0;
   background-color: transparent;
   background-position: right 4px center;
-  color: #f2f3f5;
+  color: var(--ink);
   font: inherit;
   font-size: 13px;
   font-weight: 700;
@@ -503,11 +503,11 @@
 }
 
 .discord-instance-control { flex: 1; min-width: 0; }
-.discord-instance-value { flex: 1; min-width: 0; overflow: hidden; color: #f2f3f5; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.discord-instance-value { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 
 .discord-instance-picker select option {
   background: #1e2025;
-  color: #f2f3f5;
+  color: var(--ink);
 }
 
 .discord-meta-list {
@@ -528,7 +528,7 @@
 }
 
 .discord-meta-list dt {
-  color: #949ba4;
+  color: var(--dim);
   white-space: nowrap;
   flex: none;
 }
@@ -541,7 +541,7 @@
   min-width: 0;
   gap: 7px;
   margin: 0;
-  color: #f2f3f5;
+  color: var(--ink);
   text-align: right;
 }
 
@@ -560,8 +560,8 @@
   flex: none;
   padding: 0;
   border: 0;
-  border-radius: 6px;
-  background: #23252b;
+  border-radius: var(--radius-sm);
+  background: var(--border);
   color: #b5bac1;
 }
 

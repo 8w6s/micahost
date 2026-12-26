@@ -14,8 +14,8 @@
   padding: 8px 12px;
   border: 1px solid #2e3038;
   border-radius: 8px;
-  background: #23252b;
-  color: #dbdee1;
+  background: var(--border);
+  color: var(--ink-soft);
   font-size: 13px;
   font-weight: 700;
 }
@@ -58,9 +58,9 @@
 
 .console-status-badge {
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(35, 165, 90, .16);
-  color: #4ade80;
+  color: var(--success);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: .04em;
@@ -80,8 +80,8 @@
   align-items: center;
   justify-content: center;
   padding: 5px 10px;
-  border: 1px solid #2b3242;
-  border-radius: 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   background: #1a1f2b;
   color: #6ea8fe;
   font: inherit;
@@ -127,7 +127,7 @@
 }
 
 .console-head-right span {
-  color: #80848e;
+  color: var(--dim);
   font-size: 13px; /* panel-pill */
 }
 
@@ -154,7 +154,7 @@
 .discord-log-stream::-webkit-scrollbar-thumb,
 .docker-shell-output::-webkit-scrollbar-thumb {
   background: #3a4354;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
 }
 
 .docker-shell-output {
@@ -172,13 +172,13 @@
 
 .log-row {
   padding: 3px 20px;
-  color: #dbdee1;
+  color: var(--ink-soft);
   overflow-wrap: anywhere;
 }
-.log-row.is-error { color: #fca5a5; }
+.log-row.is-error { color: var(--danger); }
 
 .log-ts {
-  color: #80848e;
+  color: var(--dim);
 }
 
 .log-lvl.info {
@@ -255,7 +255,7 @@
   margin-top: 18px;
   padding: 18px;
   border: 1px solid #292d35;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: #191b20;
 }
 
@@ -308,12 +308,12 @@
   height: 34px;
   border-radius: 8px;
   background: rgba(9, 49, 141, .26);
-  color: #A5A5A5;
+  color: var(--muted);
 }
 
 .server-panel-eyebrow {
   display: block;
-  color: #80848e;
+  color: var(--dim);
   font-size: 11px; /* eyebrow */
   font-weight: 800;
   letter-spacing: .1em;
@@ -340,7 +340,7 @@
 }
 
 .server-panel-spec-list dt {
-  color: #949ba4;
+  color: var(--dim);
 }
 
 .server-panel-spec-list dd {
@@ -372,14 +372,14 @@
   margin-top: 14px;
   padding: 12px 14px;
   border: 1px solid #2b2d34;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: #1b1c20;
 }
 
 .network-ssh-box code {
   display: block;
   margin-top: 4px;
-  color: #dbdee1;
+  color: var(--ink-soft);
   font: 12px ui-monospace, SFMono-Regular, Consolas, monospace;
   overflow-wrap: anywhere;
 }
@@ -388,16 +388,16 @@
 .server-panel-empty-tab button {
   padding: 7px 12px;
   border: 1px solid #31343c;
-  border-radius: 7px;
-  background: #23252b;
-  color: #dbdee1;
+  border-radius: var(--radius-sm);
+  background: var(--border);
+  color: var(--ink-soft);
   font-size: 13px; /* panel-pill */
   font-weight: 700;
 }
 
 .server-panel-note {
   margin: 14px 0 0;
-  color: #949ba4;
+  color: var(--dim);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -425,7 +425,7 @@
 .server-panel-empty-tab p {
   max-width: 420px;
   margin: 4px 0 14px;
-  color: #949ba4;
+  color: var(--dim);
   font-size: 13px;
 }
 
@@ -466,7 +466,7 @@
 
 .server-panel-activity li small,
 .server-panel-activity > p {
-  color: #80848e;
+  color: var(--dim);
   font-size: 13px; /* panel-pill */
 }
 
@@ -490,9 +490,9 @@
   margin: 56px auto;
   padding: 20px;
   border: 1px solid #2b2d34;
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: #141518;
-  color: #f2f3f5;
+  color: var(--ink);
 }
 
 .server-panel-unsupported a {
@@ -561,7 +561,7 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
-    scrollbar-color: #434a56 transparent;
+    scrollbar-color: var(--border-strong) transparent;
     -webkit-overflow-scrolling: touch;
     padding-inline-end: 24px;
     scroll-padding-inline: 12px;
@@ -569,7 +569,7 @@
   }
   .server-panel-sidenav::-webkit-scrollbar { display: block; height: 4px; }
   .server-panel-sidenav::-webkit-scrollbar-track { background: transparent; }
-  .server-panel-sidenav::-webkit-scrollbar-thumb { border-radius: 999px; background: #434a56; }
+  .server-panel-sidenav::-webkit-scrollbar-thumb { border-radius: var(--radius-pill); background: var(--border-strong); }
   .server-panel-nav-group {
     display: contents;
   }

@@ -106,7 +106,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
   <style>
     .card-resolve-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 340px; }
     .card-resolve-form input {
-      min-height: 40px; padding: 5px 9px; border: 1px solid #3a414d; border-radius: 7px;
+      min-height: 40px; padding: 5px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
       background: var(--bg); color: var(--ink); font: inherit; font-size: 12px;
       flex: 1 1 150px; min-width: 0; box-sizing: border-box;
     }
@@ -121,7 +121,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     .card-settings-form h3 { grid-column: 1 / -1; margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; }
     .card-settings-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: var(--muted); min-width: 0; }
     .card-settings-form input, .card-settings-form select {
-      min-height: 40px; padding: 7px 11px; border: 1px solid #3a414d; border-radius: 8px;
+      min-height: 40px; padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: 8px;
       background: var(--bg); color: var(--ink); font: inherit; font-size: 14px;
       min-width: 0; width: 100%; box-sizing: border-box;
     }

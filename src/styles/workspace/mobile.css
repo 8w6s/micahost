@@ -14,7 +14,7 @@
   .ws-nav-item {
     min-height: 35px;
     padding: 6px 10px;
-    font-size: 13.5px;
+    font-size: 14px;
   }
   .ws-primary,
   .ws-secondary {
@@ -80,7 +80,7 @@
   }
   .ws-topline {
     gap: 6px;
-    font-size: 10.5px;
+    font-size: 11px;
     margin-bottom: 6px;
   }
   .ws-top-right {
@@ -109,7 +109,7 @@
     height: 30px;
     min-height: 30px;
     padding: 0 9px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
   .ws-page-head {
     display: flex;
@@ -135,7 +135,7 @@
   .ws-page-head .ws-home-store {
     min-height: 32px;
     padding: 6px 10px;
-    font-size: 11.5px;
+    font-size: 12px;
     gap: 5px;
     flex-shrink: 0;
   }
@@ -148,7 +148,7 @@
   .ws-stat {
     min-height: 0;
     padding: 11px 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
   }
   .ws-stat-top {
     font-size: 11px;
@@ -171,7 +171,7 @@
   }
   .ws-stat > small {
     margin-top: 3px;
-    font-size: 10.5px;
+    font-size: 11px;
     line-height: 1.35;
   }
   .ws-shortcuts {
@@ -183,7 +183,7 @@
   .ws-shortcut {
     padding: 10px;
     gap: 8px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
   }
   .ws-shortcut:last-child:nth-child(odd) {
     grid-column: 1 / -1;
@@ -191,19 +191,19 @@
   .ws-shortcut-icon {
     width: 28px;
     height: 28px;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     font-size: 14px;
   }
   .ws-shortcut-copy strong {
     font-size: 12px;
   }
   .ws-shortcut-copy small {
-    font-size: 10.5px;
+    font-size: 11px;
     line-height: 1.3;
   }
   .ws-card {
     padding: 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
   }
   .ws-card-head {
     flex-direction: row;
@@ -242,7 +242,7 @@
   .ws-item-icon {
     width: 28px;
     height: 28px;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     font-size: 13px;
   }
   .ws-item-name strong {
@@ -255,19 +255,19 @@
     line-height: 1.3;
   }
   .ws-item .ws-status {
-    font-size: 10.5px;
+    font-size: 11px;
     padding: 3px 8px;
   }
   .ws-item-meta {
     max-width: 112px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
   .ws-item-meta strong {
-    font-size: 11.5px;
+    font-size: 12px;
   }
   .ws-item-meta small {
-    font-size: 10.5px;
+    font-size: 11px;
   }
   .analytics-head {
     flex-direction: column;
@@ -277,7 +277,7 @@
     font-size: 15px;
   }
   .analytics-head p {
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 1.4;
   }
   .analytics-kpi {
@@ -377,7 +377,7 @@
     margin-bottom: 10px;
   }
   .ws-card-head > div > p {
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 1.45;
   }
   .gateway-anchor-nav,
@@ -436,7 +436,7 @@
     gap: 8px !important;
     padding: 14px 12px !important;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius);
     background: var(--surface-raised);
   }
   .ws-table:has(td[data-label]):not(.admin-ovh-table) th[scope="row"] {
@@ -463,7 +463,7 @@
     content: attr(data-label);
     display: inline-block !important;
     margin: 0 !important;
-    color: var(--dim, #94a3b8);
+    color: var(--dim, var(--muted));
     font-size: 12px;
     font-weight: 500;
     text-align: left;
