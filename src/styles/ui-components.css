@@ -298,12 +298,12 @@
 .mica-ui-flow-hint .icon { flex: none; width: 15px; height: 15px; margin-top: 1px; color: #91a8e4; }
 
 .mica-ui-terminal { overflow: hidden; border: 1px solid #2b303a; border-radius: var(--radius-sm); background: #0d1015; color: #d9e0eb; }
-.mica-ui-terminal > header { display: flex; align-items: center; justify-content: space-between; padding: 10px 13px; border-bottom: 1px solid #242a33; background: #151a22; font-size: 11px; font-weight: 700; }
+.mica-ui-terminal > header { display: flex; align-items: center; justify-content: space-between; padding: 10px 13px; border-bottom: 1px solid var(--border); background: #151a22; font-size: 11px; font-weight: 700; }
 .mica-ui-terminal > header > span { display: inline-flex; align-items: center; gap: 8px; }
 .mica-ui-terminal > header .icon { width: 15px; height: 15px; color: #8da9ef; }
 .mica-ui-terminal > header small { color: #98a3b5; font-size: 9px; letter-spacing: .08em; }
 .mica-ui-terminal pre { min-height: 128px; max-height: 220px; overflow: auto; margin: 0; padding: 14px; color: #adb8c9; font: 11px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; }
-.mica-ui-terminal form { display: flex; align-items: center; gap: 9px; margin: 0 12px; border-top: 1px solid #242a33; }
+.mica-ui-terminal form { display: flex; align-items: center; gap: 9px; margin: 0 12px; border-top: 1px solid var(--border); }
 .mica-ui-terminal form label { color: #75d7a3; font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .mica-ui-terminal input { width: 100%; min-width: 0; height: 40px; border: 0; outline: 0; background: transparent; color: #e7edf7; font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .mica-ui-terminal form button { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border: 1px solid #34425e; border-radius: var(--radius-sm); background: #19243a; color: #b3c8ff; }

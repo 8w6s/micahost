@@ -16,7 +16,7 @@
   align-items: center;
   gap: 4px;
   padding: 3px;
-  border: 1px solid #2b2e37;
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: #181a1f;
 }
@@ -49,7 +49,7 @@
   display: grid;
   gap: 10px;
   padding: 14px;
-  border: 1px solid #2b2e37;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: #181a1f;
 }
@@ -269,7 +269,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
-  border: 1px solid #2b2e37;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: #181a1f;
 }
@@ -353,7 +353,7 @@ a.btn-power {
   display: grid;
   gap: 6px;
   padding: 15px 16px;
-  border: 1px solid #2b2e37;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: #1b1d23;
 }
@@ -389,7 +389,7 @@ a.btn-power {
   align-items: center;
   gap: 16px;
   padding: 15px 18px;
-  border: 1px solid #2b2e37;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   background: #1b1d23;
   transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -538,7 +538,7 @@ a.btn-power {
   align-items: center;
   gap: 7px;
   padding: 10px 12px;
-  border: 1px solid #2b2e37;
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: #17191f;
   color: #d6dae3;
@@ -611,7 +611,7 @@ a.btn-power {
 .novnc-stage {
   width: 100%;
   min-height: 460px;
-  border: 1px solid #2b2e37;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: #0a0b0e;
   overflow: hidden;

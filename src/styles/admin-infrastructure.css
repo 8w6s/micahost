@@ -173,7 +173,7 @@
 .infra-row-actions form { display: inline-flex; margin: 0; }
 .infra-row-actions .ws-secondary { min-height: 30px; padding: 4px 10px; font-size: 11px; }
 .ws-secondary.is-danger { border-color: rgba(220, 99, 99, .38); color: var(--danger); }
-.ws-secondary.is-danger:hover { border-color: rgba(239, 68, 68, .65); background: rgba(220, 38, 38, .14); color: #fecaca; }
+.ws-secondary.is-danger:hover { border-color: rgba(239, 68, 68, .65); background: rgba(220, 38, 38, .14); color: var(--danger); }
 
 .infra-nodes-section .infra-node-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); padding: 0; border-bottom: 0; gap: 12px; }
 .infra-node-card.is-disabled { opacity: .68; }

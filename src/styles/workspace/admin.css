@@ -76,7 +76,7 @@
   color: var(--muted);
   font-size: 12px;
 }
-.ovh-price-preview strong { color: #7dd3fc; }
+.ovh-price-preview strong { color: var(--accent); }
 
 .admin-ovh-link-badge {
   display: flex;

@@ -102,7 +102,7 @@
   .ui-kit-shell { grid-template-columns: minmax(0, 1fr); overflow-x: clip; }
   .ui-kit-sidebar { position: static; height: auto; min-width: 0; max-width: 100%; padding: 12px 14px; border-right: 0; border-bottom: 1px solid var(--border); }
   .ui-kit-brand { padding-bottom: 10px; }
-  .ui-kit-sidebar nav { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #434a56 transparent; -webkit-overflow-scrolling: touch; mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%); }
+  .ui-kit-sidebar nav { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; -webkit-overflow-scrolling: touch; mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%); }
   .ui-kit-sidebar nav a { flex: none; }
   .ui-kit-back { display: none; }
   .ui-kit-main { min-width: 0; max-width: 100%; padding: 0 16px 32px; }
