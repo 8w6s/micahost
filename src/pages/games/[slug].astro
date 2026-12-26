@@ -116,6 +116,12 @@ const sessionFrom = cheapestSession
 // Hero + sticky price must match the primary action beside it: monthly
 // price next to "order", session price next to "play by session", and
 // no buyable-looking price at all while the game is interest-only.
+// Comp7 (2026-12-27): pay facts below quote the entry (smallest)
+// preset, not the middle one — Rust/Zomboid visitors comparing against
+// monthly-VPS entry prices saw 12GB figures (1.000/h, cap 249k, session
+// 20k) while the real entry is 8GB (680/h, cap 169k, session 14k), and
+// the first-session promo was keyed on the smallest preset while the
+// session price beside it was the middle preset's.
 const heroPrice = ctaState === 'license'
   ? g.gspPriceHeld
   : ctaState === 'open' && cheapestOpen
@@ -251,8 +257,8 @@ const heroPrice = ctaState === 'license'
       <div class="game-panel">
         <h2>{ctaState === 'license' ? t.notForSaleTitle : t.payTitle}</h2>
         <ul class="game-facts">
-          {ctaState !== 'license' && <li><Icon name="moon" /><span>{(() => { const byRam = [...game.egg.mica.resourcePresets].sort((a, b) => a.ramMb - b.ramMb); const preset = byRam[1] ?? byRam[0]; const product = productForPreset(preset); return fmt(t.sleepFact, { sleep: sleepLabel, cap: fmtVnd(capOf(preset.ramMb / 1024)), hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)), diskFee: fmtVnd(diskFeeOf(preset.ramMb / 1024, product)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly }); })()}</span></li>}
-          {ctaState !== 'license' && <li><Icon name="users" /><span>{(() => { const byRam = [...game.egg.mica.resourcePresets].sort((a, b) => a.ramMb - b.ramMb); const preset = byRam[1] ?? byRam[0]; const product = productForPreset(preset); const price = fmtVnd(product ? sessionPriceOf(product, preset.ramMb / 1024) : sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)); const promoApplies = pricingCfg.promo.firstSessionEnabled && byRam[0].ramMb <= 4096; return promoApplies ? fmt(t.sessionFact, { session: sessionLabel, price, promo: fmtVnd(pricingCfg.promo.firstSessionVnd) }) : fmt(t.sessionFactNoPromo, { session: sessionLabel, price }); })()}</span></li>}
+          {ctaState !== 'license' && <li><Icon name="moon" /><span>{(() => { const byRam = [...game.egg.mica.resourcePresets].sort((a, b) => a.ramMb - b.ramMb); const preset = byRam[0]; const product = productForPreset(preset); return fmt(game.sleep === 'none' ? t.noSleepFact : t.sleepFact, { sleep: sleepLabel, ram: preset.ramMb / 1024, cap: fmtVnd(capOf(preset.ramMb / 1024)), hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)), diskFee: fmtVnd(diskFeeOf(preset.ramMb / 1024, product)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly }); })()}</span></li>}
+          {ctaState !== 'license' && <li><Icon name="users" /><span>{(() => { const byRam = [...game.egg.mica.resourcePresets].sort((a, b) => a.ramMb - b.ramMb); const preset = byRam[0]; const product = productForPreset(preset); const price = fmtVnd(product ? sessionPriceOf(product, preset.ramMb / 1024) : sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)); const promoApplies = pricingCfg.promo.firstSessionEnabled && byRam[0].ramMb <= 4096; return promoApplies ? fmt(t.sessionFact, { session: sessionLabel, price, promo: fmtVnd(pricingCfg.promo.firstSessionVnd) }) : fmt(t.sessionFactNoPromo, { session: sessionLabel, price }); })()}</span></li>}
           <li><Icon name="gauge" /><span><strong>{t.runtimeLabel}</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
           {licenseLabel && <li><Icon name="key" /><span><strong>{t.noteLabel}</strong> {licenseLabel}.</span></li>}
           {ctaState === 'license'
