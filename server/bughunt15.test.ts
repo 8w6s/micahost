@@ -156,7 +156,7 @@ test('M1: reserving a node for provisioning is capacity-checked atomically', () 
   // instead of both provisioning onto the node (oversell race).
   expect(shop.reserveContainerNodeForProvision(first, node, need, true)).toBe(true);
   expect(shop.reserveContainerNodeForProvision(second, node, need, true)).toBe(false);
-  const rows = db.query<{ id: string; infra_node_id: string | null }, []>(
+  const rows = db.query<{ id: string; infra_node_id: string | null }, [string, string]>(
     'SELECT id, infra_node_id FROM services WHERE id IN (?, ?)',
   ).all(first, second);
   expect(rows.find((r) => r.id === first)?.infra_node_id).toBe('h15-node');
