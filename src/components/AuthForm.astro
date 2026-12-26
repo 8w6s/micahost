@@ -208,8 +208,8 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   .auth-card :global(input) { width: 100%; min-height: 52px; font-size: 16px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
   .button { margin-top: 8px; }
   .auth-hint { margin-top: -4px; color: var(--muted); font-size: 12px; line-height: 1.4; }
-  .auth-error { padding: 10px 12px; border-radius: 8px; background: #43252d; color: #ffc5cf; }
-  .auth-success { padding: 10px 12px; border-radius: 8px; background: #17392e; color: #b6f2d2; }
+  .auth-error { padding: 10px 12px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); }
+  .auth-success { padding: 10px 12px; border: 1px solid var(--success-border); border-radius: var(--radius-sm); background: var(--success-soft); color: var(--success); }
   .auth-switch { margin: 18px 0 0; text-align: center; }
   .auth-switch a { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 6px; color: var(--muted); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; transition: color .14s ease; }
   .auth-switch a:hover { color: var(--ink); }
@@ -218,5 +218,5 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   .auth-oauth-sep::before, .auth-oauth-sep::after { content: ''; flex: 1; height: 1px; background: var(--border); }
   .auth-oauth-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
   .auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font-size: 14px; font-weight: 700; text-decoration: none; transition: border-color .14s, background-color .14s; }
-  .auth-oauth-btn:hover { border-color: var(--brand); background: #181e2a; }
+  .auth-oauth-btn:hover { border-color: var(--brand); background: var(--surface-hover); }
 </style>

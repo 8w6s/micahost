@@ -445,17 +445,17 @@ if (Astro.request.method === 'POST') {
     .public-order-head p { margin: 0; color: var(--muted); max-width: 62ch; }
     .public-kind-tabs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
     .public-kind-tab { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); font-weight: 700; font-size: 14px; text-decoration: none; }
-    .public-kind-tab:hover { color: var(--ink); border-color: #464c5a; }
+    .public-kind-tab:hover { color: var(--ink); border-color: var(--border-strong); }
     .public-kind-tab.active { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
     .public-order-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr); gap: 24px; align-items: start; }
     .public-order-plans { display: grid; gap: 12px; }
     .public-plan-item { display: grid; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; transition: border-color .15s; }
-    .public-plan-item:hover { border-color: #4b5563; background: #10131a; }
+    .public-plan-item:hover { border-color: var(--border-strong); background: var(--surface-raised); }
     .public-plan-item.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
     .public-plan-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     .public-plan-top > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .public-plan-top input[type="radio"] { accent-color: var(--brand); width: 16px; height: 16px; }
-    .public-badge { font-size: 11px; padding: 2px 8px; border-radius: var(--radius-pill); background: rgba(250, 204, 21, 0.14); color: #facc15; font-weight: 700; }
+    .public-badge { font-size: 11px; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--warning-soft); color: var(--warning); font-weight: 700; }
     .public-plan-price { text-align: right; white-space: nowrap; }
     .public-plan-price strong { font-size: 17px; color: var(--ink); }
     .public-plan-price small { color: var(--muted); margin-left: 2px; }
@@ -468,11 +468,11 @@ if (Astro.request.method === 'POST') {
     .public-field-group { display: grid; gap: 7px; }
     .public-field-label { font-size: 13px; font-weight: 700; color: var(--muted); }
     .public-term-pills { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-    .public-term-pill { display: grid; gap: 2px; justify-items: center; min-height: 44px; padding: 8px 6px; border: 1px solid #353d4b; border-radius: var(--radius-sm); background: var(--bg); color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: border-color .14s, background .14s, color .14s; }
+    .public-term-pill { display: grid; gap: 2px; justify-items: center; min-height: 44px; padding: 8px 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: border-color .14s, background .14s, color .14s; }
     .public-term-pill small { font-size: 11px; color: var(--success); font-weight: 700; }
     .public-term-pill:hover { border-color: var(--accent); color: var(--ink); }
-    .public-term-pill.active { border-color: var(--brand); background: rgba(3, 120, 245, 0.16); color: #fff; }
-    .public-loc-single { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid #303744; border-radius: 8px; background: var(--bg); font-size: 13px; color: var(--ink); }
+    .public-term-pill.active { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
+    .public-loc-single { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); font-size: 13px; color: var(--ink); }
     .public-loc-single[hidden], .public-form-fields select[hidden] { display: none; }
     .public-power-box { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); padding: 10px 12px; }
     .public-power-box summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-size: 13px; font-weight: 700; color: var(--muted); list-style: none; }
@@ -493,7 +493,7 @@ if (Astro.request.method === 'POST') {
     .public-total-row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
     .public-total-row .is-green { color: var(--success); }
     .public-total-grand { display: flex; justify-content: space-between; align-items: baseline; padding-top: 8px; border-top: 1px solid var(--border); font-size: 15px; }
-    .public-total-grand strong { font-size: 22px; color: #9db2ff; }
+    .public-total-grand strong { font-size: 22px; color: var(--ink); }
     .public-direct-form { display: grid; gap: 10px; }
     .public-wallet-note { color: var(--muted); font-size: 12px; }
     .public-wallet-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
@@ -501,10 +501,10 @@ if (Astro.request.method === 'POST') {
     .public-continue-btn:disabled { opacity: .55; cursor: not-allowed; }
     .public-continue-btn[aria-busy="true"] { opacity: .85; cursor: wait; }
     .public-continue-btn[hidden] { display: none; }
-    .public-badge.is-quota-full { background: rgba(217, 119, 6, 0.16); color: #f2c879; }
+    .public-badge.is-quota-full { background: var(--warning-soft); color: var(--warning); }
     .selection-notice { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
     .selection-notice > svg { color: var(--accent); }
-    .public-quota-block { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, #d97706 45%, transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, #d97706 9%, transparent); }
+    .public-quota-block { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--warning-border); border-radius: var(--radius-sm); background: var(--warning-soft); }
     .public-quota-block[hidden] { display: none; }
     .public-quota-block p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
     .public-quota-block p strong { color: var(--ink); }

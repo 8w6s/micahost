@@ -78,8 +78,8 @@ const accessSummary = accessParts.join(' · ');
         <rect x="16.25" y="6.25" width="1.5" height="1.5" rx="0.5" fill="currentColor" stroke="none" />
         <rect x="3.5" y="13.5" width="7" height="7" rx="2" />
         <rect x="6.25" y="16.25" width="1.5" height="1.5" rx="0.5" fill="currentColor" stroke="none" />
-        <rect x="13.5" y="13.5" width="3" height="3" rx="0.8" stroke="#22c55e" />
-        <path d="M19.5 13.5v3h-2M13.5 19.5h3M18 19.5h2.5" stroke="#22c55e" />
+        <rect x="13.5" y="13.5" width="3" height="3" rx="0.8" stroke="currentColor" />
+        <path d="M19.5 13.5v3h-2M13.5 19.5h3M18 19.5h2.5" stroke="currentColor" />
       </svg>
     </div>
     <h3>{en ? 'Pay Invoice' : 'Thanh toán đơn hàng'}</h3>
@@ -136,11 +136,11 @@ const accessSummary = accessParts.join(' · ');
     padding: 18px 16px;
     border-radius: var(--radius-lg);
     border: 1px solid var(--border);
-    background: linear-gradient(180deg, #171b24 0%, #11141b 100%);
+    background: var(--surface);
   }
   .flow-step-card.is-highlight {
-    border-color: rgba(3, 120, 245, 0.55);
-    background: linear-gradient(135deg, #162136 0%, #11151f 100%);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
   }
   .flow-step-top {
     display: flex;
@@ -157,11 +157,11 @@ const accessSummary = accessParts.join(' · ');
     border-radius: var(--radius-pill);
     border: 1px solid transparent;
   }
-  .flow-step-badge.is-blue { color: var(--accent); background: rgba(3, 120, 245, 0.14); border-color: rgba(3, 120, 245, 0.35); }
-  .flow-step-badge.is-green { color: var(--success); background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.35); }
-  .flow-step-badge.is-indigo { color: #9db2ff; background: rgba(88, 101, 242, 0.18); border-color: rgba(88, 101, 242, 0.4); }
+  .flow-step-badge.is-blue { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+  .flow-step-badge.is-green { color: var(--success); background: var(--success-soft); border-color: var(--success-border); }
+  .flow-step-badge.is-indigo { color: var(--violet); background: var(--violet-soft); border-color: var(--violet-border); }
   .flow-step-dot { width: 7px; height: 7px; border-radius: 50%; }
-  .flow-step-dot.is-blue { background: #1193fc; }
+  .flow-step-dot.is-blue { background: var(--accent); }
   .flow-step-dot.is-green { background: var(--success); }
   .flow-step-icon {
     display: inline-flex;
@@ -170,12 +170,12 @@ const accessSummary = accessParts.join(' · ');
     width: 44px;
     height: 44px;
     border-radius: var(--radius);
-    background: #0b0e14;
+    background: var(--surface-raised);
     border: 1px solid var(--border);
   }
   .flow-step-icon.is-blue { color: var(--accent); }
-  .flow-step-icon.is-green { color: var(--ink); }
-  .flow-step-icon.is-indigo { color: #9db2ff; }
+  .flow-step-icon.is-green { color: var(--success); }
+  .flow-step-icon.is-indigo { color: var(--violet); }
   .flow-step-card h3 { margin: 4px 0 0; font-size: 15px; font-weight: 700; color: var(--ink); }
   .flow-step-card p { margin: 0; font-size: 13px; color: var(--muted); }
   .flow-step-pill {
@@ -185,7 +185,7 @@ const accessSummary = accessParts.join(' · ');
     gap: 6px;
     padding: 5px 12px;
     border-radius: var(--radius-pill);
-    background: #0b0e14;
+    background: var(--surface-raised);
     border: 1px solid var(--border);
     color: var(--muted);
     font-size: 11px;
@@ -193,7 +193,7 @@ const accessSummary = accessParts.join(' · ');
     max-width: 100%;
     overflow-wrap: anywhere;
   }
-  .flow-step-pill.is-highlight { border-color: rgba(3, 120, 245, 0.4); color: #dbeafe; }
+  .flow-step-pill.is-highlight { border-color: var(--accent-border); color: var(--ink); }
   .flow-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex-shrink: 0; }
   @media (max-width: 960px) {
     .order-flow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
