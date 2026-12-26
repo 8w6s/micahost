@@ -17,6 +17,10 @@ import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordBackupOutcome, recordSchedulerRun } from './metrics';
 import {
+  getOpProgress, withOpProgress, type OpProgressHandle,
+  type OpProgressRecord,
+} from './op-progress';
+import {
   RESTORE_IN_PROGRESS_MESSAGE, acquireRestoreLock, isRestoreInProgress, releaseRestoreLock,
 } from './service-locks';
 
@@ -427,6 +431,8 @@ export interface BackupStatusInfo {
   nextScheduledAt: number | null;
   cooldownUntil: number | null;
   offsiteConfigured: boolean;
+  /** Live create/restore phase for the panel task tray (advisory). */
+  opProgress: OpProgressRecord | null;
 }
 
 export function listServiceBackups(serviceId: string): ServiceBackup[] {
@@ -468,6 +474,7 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
     nextScheduledAt: lastScheduled ? lastScheduled.created_at + cfg.intervalMs : null,
     cooldownUntil: cooldownUntil && cooldownUntil > now ? cooldownUntil : null,
     offsiteConfigured: Boolean(cfg.offsiteCmd),
+    opProgress: getOpProgress(serviceId),
   };
 }
 
@@ -504,6 +511,17 @@ export async function createServiceBackup(
   serviceId: string,
   kind: BackupKind,
   options: CreateBackupOptions = {},
+): Promise<ServiceBackup> {
+  return withOpProgress(serviceId,
+    { kind: 'backup-create', phase: 'backup-create', label: kind },
+    (progress) => createServiceBackupInner(serviceId, kind, options, progress));
+}
+
+async function createServiceBackupInner(
+  serviceId: string,
+  kind: BackupKind,
+  options: CreateBackupOptions,
+  progress: OpProgressHandle,
 ): Promise<ServiceBackup> {
   const db = database();
   ensureBackupSchema(db);
@@ -605,12 +623,14 @@ export async function createServiceBackup(
   try {
     // Minecraft: flush world to disk first so a live backup is consistent.
     if (support.category === 'minecraft') {
+      progress.update({ phase: 'backup-flush' });
       const running = await deps.inspectRunning(support.node, ctx.docker_container_id).catch(() => false);
       if (running) {
         await deps.consoleCommand(support.node, ctx.docker_container_id, 'save-all flush').catch(() => {});
         await deps.sleep(2_000);
       }
     }
+    progress.update({ phase: 'backup-archive', bytesDone: 0 });
     const archive = await deps.archive(support.node, ctx.docker_container_id, support.paths);
     mkdirSync(dirname(finalPath), { recursive: true });
     const hash = createHash('sha256');
@@ -622,6 +642,9 @@ export async function createServiceBackup(
         const { done, value } = await reader.read();
         if (done) break;
         size += value.length;
+        /* Bytes-so-far only: the archive total is unknowable until
+           the stream ends, so no percent is ever derived from this. */
+        progress.update({ bytesDone: size });
         if (usedBytes + size > quota && kind !== 'pre-restore') {
           await reader.cancel().catch(() => {});
           throw new BackupError('quota',
@@ -795,7 +818,10 @@ export async function restoreServiceBackup(
     throw new BackupError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
   }
   try {
-    return await restoreServiceBackupLocked(serviceId, backupId, options);
+    return await withOpProgress(serviceId,
+      { kind: 'backup-restore', phase: 'restore-safety' },
+      (progress) =>
+        restoreServiceBackupLocked(serviceId, backupId, options, progress));
   } finally {
     releaseRestoreLock(serviceId);
   }
@@ -804,7 +830,8 @@ export async function restoreServiceBackup(
 async function restoreServiceBackupLocked(
   serviceId: string,
   backupId: string,
-  options: CreateBackupOptions = {},
+  options: CreateBackupOptions,
+  progress: OpProgressHandle,
 ): Promise<RestoreResult> {
   const db = database();
   ensureBackupSchema(db);
@@ -841,15 +868,20 @@ async function restoreServiceBackupLocked(
     }
   }
 
+  progress.update({
+    phase: 'restore-safety', bytesTotal: backup.size_bytes,
+  });
   const safety = await createServiceBackup(serviceId, 'pre-restore', {
     accountId: options.accountId, now: options.now, deps, bypassLimits: true, fromRestore: true,
   });
 
+  progress.update({ phase: 'restore-stop' });
   const wasRunning = await deps.inspectRunning(support.node, ctx.docker_container_id).catch(() => false);
   if (wasRunning) {
     await deps.power(support.node, ctx.docker_container_id, 'stop');
     noteExternalPower(serviceId, 'stop', now);
   }
+  progress.update({ phase: 'restore-extract' });
   try {
     const stream = fileReadableStream(filePath);
     // L6: uncompressed restore cap tied to the plan disk (min 4 GiB so

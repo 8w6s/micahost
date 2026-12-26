@@ -31,6 +31,7 @@ import {
   upstreamSpacingMs,
 } from './upstream-throttle';
 import { gameEggById } from './games-catalog';
+import { withOpProgress, type OpProgressHandle } from './op-progress';
 import {
   deleteAgentPath,
   listAgentFiles,
@@ -1682,6 +1683,7 @@ async function artworkWithinBudget(
 
 async function resolveModrinthInstall(
   profile: InstallerProfile, kind: AddonKind, projectId: string, versionId: string,
+  onProgress?: (phase: string, bytesTotal: number) => void,
 ): Promise<ResolvedInstall> {
   const artworkPending = fetchModrinthArtwork(projectId);
   const json = await fetchUpstreamJson(
@@ -1718,7 +1720,9 @@ async function resolveModrinthInstall(
   } catch {
     fail('host-blocked', 'Link tải không nằm trên host Modrinth cho phép (cdn.modrinth.com).', 502);
   }
+  onProgress?.('downloading', size);
   const bytes = await fetchUpstreamBytes(url, MODRINTH_DOWNLOAD_HOSTS, 'Modrinth');
+  onProgress?.('verifying', size);
   if (bytes.byteLength !== size
     || createHash('sha512').update(bytes).digest('hex') !== sha512) {
     fail('hash-mismatch', 'File tải về không khớp sha512/kích thước trên Modrinth; chưa ghi vào server.', 502);
@@ -1819,295 +1823,317 @@ export async function installAddon(
     actorId: number;
   },
 ): Promise<{ addon: InstalledAddon; updated: boolean; missingDependencies: AddonDependencyHint[]; warning: string | null }> {
-  /* M1: serialize install/remove per service for the whole flow. */
-  return withServiceInstallLock(ctxIn.serviceId, async () => {
-    let ctx = refreshOperableContext(ctxIn);
-    const profile = ctx.profile!;
-    const { source, kind: kindRaw } = validateKindSource(profile, input.source, input.kind, { allowModpack: false });
-    const kind = kindRaw as AddonKind;
-    validateProjectId(input.projectId);
-    if (!MODRINTH_ID_RE.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
+  /* M1: serialize install/remove per service for the whole flow.
+     The op-progress record lives inside the lock so a queued op never
+     overwrites the running op's progress in the tray. */
+  return withServiceInstallLock(ctxIn.serviceId, () =>
+    withOpProgress(ctxIn.serviceId, {
+      kind: 'addon', phase: 'resolving',
+      label: (input.projectName ?? '').trim().slice(0, 120) || undefined,
+    }, (progress) => installAddonLocked(ctxIn, input, progress)));
+}
 
-    ensureAddonTables();
-    const db = database();
-    const readExisting = () => db.query<InstalledAddon, [string, string, string, string]>(
-      'SELECT * FROM service_addons WHERE service_id = ? AND source = ? AND kind = ? AND project_id = ?',
-    ).get(ctx.serviceId, source, kind, input.projectId) ?? null;
-    const assertCountCap = (existing: InstalledAddon | null) => {
-      if (existing) return;
-      const count = db.query<{ n: number }, [string]>(
-        'SELECT COUNT(*) AS n FROM service_addons WHERE service_id = ?',
-      ).get(ctx.serviceId)?.n ?? 0;
-      if (count >= ADDON_MAX_INSTALLED) {
-        fail('limit', `Server đã có ${ADDON_MAX_INSTALLED} plugin/mod được quản lý; gỡ bớt trước khi cài thêm.`, 409);
-      }
-    };
-    /* Bughunt10 M4: legacy Hangar row(s) for the same slug are
-       migrated/replaced by this install, never duplicated. The
-       client slug is only a pre-download hint for the count cap;
-       the binding match below uses the server-resolved slug. */
-    const readLegacy = (slug: string): InstalledAddon[] => slug
-      ? db.query<InstalledAddon, [string, string, string, string]>(
-        `SELECT * FROM service_addons
-         WHERE service_id = ? AND source = 'hangar' AND kind = ?
-           AND (lower(project_id) = lower(?) OR lower(project_slug) = lower(?))`,
-      ).all(ctx.serviceId, kind, slug, slug)
-      : [];
-    const slugHint = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-    assertCountCap(readExisting() ?? readLegacy(slugHint)[0] ?? null);
+async function installAddonLocked(
+  ctxIn: InstallerContext,
+  input: {
+    source: string; kind: string; projectId: string; versionId: string;
+    projectName?: string; projectSlug?: string; overwrite?: boolean;
+    actorId: number;
+  },
+  progress: OpProgressHandle,
+): Promise<{ addon: InstalledAddon; updated: boolean; missingDependencies: AddonDependencyHint[]; warning: string | null }> {
+  let ctx = refreshOperableContext(ctxIn);
+  const profile = ctx.profile!;
+  const { source, kind: kindRaw } = validateKindSource(profile, input.source, input.kind, { allowModpack: false });
+  const kind = kindRaw as AddonKind;
+  validateProjectId(input.projectId);
+  if (!MODRINTH_ID_RE.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
 
-    const resolved = await resolveModrinthInstall(
-      profile, kind, input.projectId, input.versionId);
+  ensureAddonTables();
+  const db = database();
+  const readExisting = () => db.query<InstalledAddon, [string, string, string, string]>(
+    'SELECT * FROM service_addons WHERE service_id = ? AND source = ? AND kind = ? AND project_id = ?',
+  ).get(ctx.serviceId, source, kind, input.projectId) ?? null;
+  const assertCountCap = (existing: InstalledAddon | null) => {
+    if (existing) return;
+    const count = db.query<{ n: number }, [string]>(
+      'SELECT COUNT(*) AS n FROM service_addons WHERE service_id = ?',
+    ).get(ctx.serviceId)?.n ?? 0;
+    if (count >= ADDON_MAX_INSTALLED) {
+      fail('limit', `Server đã có ${ADDON_MAX_INSTALLED} plugin/mod được quản lý; gỡ bớt trước khi cài thêm.`, 409);
+    }
+  };
+  /* Bughunt10 M4: legacy Hangar row(s) for the same slug are
+     migrated/replaced by this install, never duplicated. The
+     client slug is only a pre-download hint for the count cap;
+     the binding match below uses the server-resolved slug. */
+  const readLegacy = (slug: string): InstalledAddon[] => slug
+    ? db.query<InstalledAddon, [string, string, string, string]>(
+      `SELECT * FROM service_addons
+       WHERE service_id = ? AND source = 'hangar' AND kind = ?
+         AND (lower(project_id) = lower(?) OR lower(project_slug) = lower(?))`,
+    ).all(ctx.serviceId, kind, slug, slug)
+    : [];
+  const slugHint = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  assertCountCap(readExisting() ?? readLegacy(slugHint)[0] ?? null);
 
-    /* M4: suspension/expiry/reassignment during the download stops
-       the write; M1: existing/count are re-read after the download
-       inside the lock. */
-    ctx = refreshOperableContext(ctx);
-    const existing = readExisting();
-    const legacyRows = readLegacy(resolved.projectSlug || slugHint);
-    assertCountCap(existing ?? legacyRows[0] ?? null);
+  const resolved = await resolveModrinthInstall(
+    profile, kind, input.projectId, input.versionId,
+    (phase, bytesTotal) => progress.update(
+      { phase, bytesTotal, bytesDone: undefined }));
 
-    /* L10: managed-addon disk budget on BOTH drivers (docker-direct
-       had no quota check at all), with replaced-bytes credit for the
-       row being updated. */
-    if (ctx.diskBytes) {
-      const managed = db.query<{ total: number }, [string]>(
-        'SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_addons WHERE service_id = ?',
-      ).get(ctx.serviceId)?.total ?? 0;
-      /* H1 (bughunt9): the installed pack's footprint counts toward
-         the same disk allowance as single addons. */
-      const packBytes = getInstalledModpack(ctx.serviceId)?.total_bytes ?? 0;
-      const projected = managed + packBytes
-        - (existing?.size_bytes ?? 0)
-        - legacyRows.reduce((sum, row) => sum + row.size_bytes, 0)
-        + resolved.bytes.byteLength;
-      if (projected > ctx.diskBytes) {
-        fail('disk-limit',
-          'Tổng dung lượng plugin/mod (kèm modpack nếu có) sẽ vượt dung lượng đĩa của gói dịch vụ; gỡ bớt trước khi cài thêm.', 409);
-      }
-    }
+  /* M4: suspension/expiry/reassignment during the download stops
+     the write; M1: existing/count are re-read after the download
+     inside the lock. */
+  ctx = refreshOperableContext(ctx);
+  const existing = readExisting();
+  const legacyRows = readLegacy(resolved.projectSlug || slugHint);
+  assertCountCap(existing ?? legacyRows[0] ?? null);
 
-    const targetDir = await resolveTargetDir(ctx, kind);
-    const relPath = `${targetDir}/${resolved.fileName}`;
-    /* M5 (bughunt9): a pack-managed path is never overwritten by a
-       single-addon install — the manifest would keep claiming the
-       old sha256, the next pack update would silently erase the
-       addon, and pack remove would delete it. */
-    const activePack = getInstalledModpack(ctx.serviceId);
-    if (activePack) {
-      const packManaged = listModpackFiles(ctx.serviceId)
-        .some((f) => f.rel_path.toLowerCase() === relPath.toLowerCase());
-      if (packManaged) {
-        fail('file-exists',
-          `File ${relPath} thuộc modpack ${activePack.project_name} đang cài; `
-          + 'cập nhật/gỡ modpack thay vì ghi đè file của pack bằng bản cài đơn lẻ.', 409,
-          { fileName: resolved.fileName, path: relPath });
-      }
+  /* L10: managed-addon disk budget on BOTH drivers (docker-direct
+     had no quota check at all), with replaced-bytes credit for the
+     row being updated. */
+  if (ctx.diskBytes) {
+    const managed = db.query<{ total: number }, [string]>(
+      'SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_addons WHERE service_id = ?',
+    ).get(ctx.serviceId)?.total ?? 0;
+    /* H1 (bughunt9): the installed pack's footprint counts toward
+       the same disk allowance as single addons. */
+    const packBytes = getInstalledModpack(ctx.serviceId)?.total_bytes ?? 0;
+    const projected = managed + packBytes
+      - (existing?.size_bytes ?? 0)
+      - legacyRows.reduce((sum, row) => sum + row.size_bytes, 0)
+      + resolved.bytes.byteLength;
+    if (projected > ctx.diskBytes) {
+      fail('disk-limit',
+        'Tổng dung lượng plugin/mod (kèm modpack nếu có) sẽ vượt dung lượng đĩa của gói dịch vụ; gỡ bớt trước khi cài thêm.', 409);
     }
-    /* M2 (bughunt8): fail closed — a failed mkdir/list (or a
-       truncated agent listing) aborts the install instead of reading
-       as "no clash" and silently overwriting a manual/tracked file
-       once rename can replace (H1). */
-    try {
-      await fileOps.ensureDir(ctx, targetDir);
-    } catch {
-      fail('upstream', `Không tạo/mở được thư mục ${targetDir}/ trên server qua node; chưa cài gì.`, 502);
-    }
-    let listing: { entries: AddonFileEntry[]; truncated: boolean };
-    try {
-      listing = await fileOps.listFiles(ctx, targetDir);
-    } catch {
-      fail('upstream', `Không liệt kê được thư mục ${targetDir}/ trên server qua node; chưa cài gì để tránh ghi đè nhầm.`, 502);
-    }
-    if (listing!.truncated) {
-      fail('upstream',
-        `Thư mục ${targetDir}/ có quá nhiều file để kiểm tra trùng tên an toàn; dọn bớt file rồi thử lại.`, 502);
-    }
-    const clash = listing!.entries
-      .find((e) => e.name.toLowerCase() === resolved.fileName.toLowerCase())?.name;
-    /* M2: tracked-owner check runs unconditionally — another row may
-       own this path even while its file is currently missing. */
-    const trackedByOther = db.query<{ id: string }, [string, string, string]>(
-      `SELECT id FROM service_addons
-       WHERE service_id = ? AND target_dir = ? AND lower(file_name) = lower(?)`,
-    ).get(ctx.serviceId, targetDir, resolved.fileName);
-    const legacyIds = new Set(legacyRows.map((row) => row.id));
-    if (trackedByOther && trackedByOther.id !== existing?.id
-      && !legacyIds.has(trackedByOther.id)) {
+  }
+
+  const targetDir = await resolveTargetDir(ctx, kind);
+  const relPath = `${targetDir}/${resolved.fileName}`;
+  /* M5 (bughunt9): a pack-managed path is never overwritten by a
+     single-addon install — the manifest would keep claiming the
+     old sha256, the next pack update would silently erase the
+     addon, and pack remove would delete it. */
+  const activePack = getInstalledModpack(ctx.serviceId);
+  if (activePack) {
+    const packManaged = listModpackFiles(ctx.serviceId)
+      .some((f) => f.rel_path.toLowerCase() === relPath.toLowerCase());
+    if (packManaged) {
       fail('file-exists',
-        `File ${resolved.fileName} đang thuộc một plugin/mod khác đã cài; gỡ bản đó trước.`, 409,
-        { fileName: resolved.fileName });
+        `File ${relPath} thuộc modpack ${activePack.project_name} đang cài; `
+        + 'cập nhật/gỡ modpack thay vì ghi đè file của pack bằng bản cài đơn lẻ.', 409,
+        { fileName: resolved.fileName, path: relPath });
     }
-    /* The legacy jar at this path is being replaced by the
-       migration, so it needs no manual-overwrite confirm. */
-    const ownTracked = Boolean(trackedByOther
-      && (trackedByOther.id === existing?.id || legacyIds.has(trackedByOther.id)));
-    if (clash && !ownTracked && !input.overwrite) {
-      fail('file-exists',
-        `Đã có file ${clash} trong ${targetDir}/ (cài tay?). Xác nhận ghi đè để tiếp tục.`, 409,
-        { fileName: clash });
-    }
+  }
+  /* M2 (bughunt8): fail closed — a failed mkdir/list (or a
+     truncated agent listing) aborts the install instead of reading
+     as "no clash" and silently overwriting a manual/tracked file
+     once rename can replace (H1). */
+  try {
+    await fileOps.ensureDir(ctx, targetDir);
+  } catch {
+    fail('upstream', `Không tạo/mở được thư mục ${targetDir}/ trên server qua node; chưa cài gì.`, 502);
+  }
+  let listing: { entries: AddonFileEntry[]; truncated: boolean };
+  try {
+    listing = await fileOps.listFiles(ctx, targetDir);
+  } catch {
+    fail('upstream', `Không liệt kê được thư mục ${targetDir}/ trên server qua node; chưa cài gì để tránh ghi đè nhầm.`, 502);
+  }
+  if (listing!.truncated) {
+    fail('upstream',
+      `Thư mục ${targetDir}/ có quá nhiều file để kiểm tra trùng tên an toàn; dọn bớt file rồi thử lại.`, 502);
+  }
+  const clash = listing!.entries
+    .find((e) => e.name.toLowerCase() === resolved.fileName.toLowerCase())?.name;
+  /* M2: tracked-owner check runs unconditionally — another row may
+     own this path even while its file is currently missing. */
+  const trackedByOther = db.query<{ id: string }, [string, string, string]>(
+    `SELECT id FROM service_addons
+     WHERE service_id = ? AND target_dir = ? AND lower(file_name) = lower(?)`,
+  ).get(ctx.serviceId, targetDir, resolved.fileName);
+  const legacyIds = new Set(legacyRows.map((row) => row.id));
+  if (trackedByOther && trackedByOther.id !== existing?.id
+    && !legacyIds.has(trackedByOther.id)) {
+    fail('file-exists',
+      `File ${resolved.fileName} đang thuộc một plugin/mod khác đã cài; gỡ bản đó trước.`, 409,
+      { fileName: resolved.fileName });
+  }
+  /* The legacy jar at this path is being replaced by the
+     migration, so it needs no manual-overwrite confirm. */
+  const ownTracked = Boolean(trackedByOther
+    && (trackedByOther.id === existing?.id || legacyIds.has(trackedByOther.id)));
+  if (clash && !ownTracked && !input.overwrite) {
+    fail('file-exists',
+      `Đã có file ${clash} trong ${targetDir}/ (cài tay?). Xác nhận ghi đè để tiếp tục.`, 409,
+      { fileName: clash });
+  }
 
-    const suffix = randomUUID().slice(0, 8);
-    const tmpPath = `${targetDir}/.${resolved.fileName}.mica-tmp-${suffix}`;
-    /* H1 + rollback: when an authorized clash file exists, move it to
-       a backup name first, then rename the verified temp into place
-       with explicit replace semantics. If the DB pin then fails, the
-       previously working jar is restored instead of deleted. The
-       backup name is a dotfile non-jar, so a running server never
-       loads it. */
-    const backupPath = clash
-      ? `${targetDir}/.${clash}.mica-bak-${suffix}` : null;
-    let backedUp = false;
-    try {
-      await fileOps.writeFile(ctx, tmpPath, resolved.bytes);
-      if (backupPath && clash) {
-        await fileOps.renameFile(ctx, `${targetDir}/${clash}`, backupPath);
-        backedUp = true;
-      }
-      await fileOps.renameFile(ctx, tmpPath, relPath, { replace: Boolean(clash) });
-    } catch (error) {
-      await fileOps.deleteFile(ctx, tmpPath).catch(() => undefined);
-      if (backedUp && backupPath && clash) {
-        await fileOps.renameFile(ctx, backupPath, `${targetDir}/${clash}`,
-          { replace: true }).catch(() => undefined);
-      }
-      if (error instanceof InstallerError) throw error;
-      fail('upstream', 'Không ghi được file vào server qua node; thử lại sau.', 502);
+  const suffix = randomUUID().slice(0, 8);
+  const tmpPath = `${targetDir}/.${resolved.fileName}.mica-tmp-${suffix}`;
+  /* H1 + rollback: when an authorized clash file exists, move it to
+     a backup name first, then rename the verified temp into place
+     with explicit replace semantics. If the DB pin then fails, the
+     previously working jar is restored instead of deleted. The
+     backup name is a dotfile non-jar, so a running server never
+     loads it. */
+  const backupPath = clash
+    ? `${targetDir}/.${clash}.mica-bak-${suffix}` : null;
+  let backedUp = false;
+  progress.update({
+    phase: 'writing', label: resolved.projectName,
+    bytesTotal: resolved.bytes.byteLength, bytesDone: undefined,
+  });
+  try {
+    await fileOps.writeFile(ctx, tmpPath, resolved.bytes);
+    if (backupPath && clash) {
+      await fileOps.renameFile(ctx, `${targetDir}/${clash}`, backupPath);
+      backedUp = true;
     }
+    await fileOps.renameFile(ctx, tmpPath, relPath, { replace: Boolean(clash) });
+  } catch (error) {
+    await fileOps.deleteFile(ctx, tmpPath).catch(() => undefined);
+    if (backedUp && backupPath && clash) {
+      await fileOps.renameFile(ctx, backupPath, `${targetDir}/${clash}`,
+        { replace: true }).catch(() => undefined);
+    }
+    if (error instanceof InstallerError) throw error;
+    fail('upstream', 'Không ghi được file vào server qua node; thử lại sau.', 502);
+  }
 
-    const now = nowMs();
-    const label = (input.projectName ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ')
-      .trim().slice(0, 120);
-    const slugLabel = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-    const id = existing?.id ?? randomUUID();
-    try {
-      /* Pin + legacy-row removal in ONE transaction: the unique
-         path index forbids the Modrinth row coexisting with a
-         same-path legacy row, and a failed pin must roll the
-         legacy row back (the backup jar is restored below). */
-      const pin = db.transaction(() => {
-        for (const legacy of legacyRows) {
-          db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
-            .run(legacy.id, ctx.serviceId);
-        }
-        db.query(`INSERT INTO service_addons
-        (id, service_id, source, kind, project_id, project_slug, project_name,
-         version_id, version_name, version_published_at, file_name, target_dir,
-         sha256, size_bytes, installed_by, installed_at, updated_at, icon_url, color,
-         artwork_checked_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(service_id, source, kind, project_id) DO UPDATE SET
-          project_slug = excluded.project_slug,
-          project_name = excluded.project_name,
-          version_id = excluded.version_id,
-          version_name = excluded.version_name,
-          version_published_at = excluded.version_published_at,
-          file_name = excluded.file_name,
-          target_dir = excluded.target_dir,
-          sha256 = excluded.sha256,
-          size_bytes = excluded.size_bytes,
-          installed_by = excluded.installed_by,
-          updated_at = excluded.updated_at,
-          icon_url = CASE WHEN ? THEN excluded.icon_url
-            ELSE COALESCE(excluded.icon_url, service_addons.icon_url) END,
-          color = CASE WHEN ? THEN excluded.color
-            ELSE COALESCE(excluded.color, service_addons.color) END,
-          artwork_checked_at = CASE WHEN ? THEN excluded.artwork_checked_at
-            ELSE NULL END`)
-        .run(id, ctx.serviceId, source, kind, input.projectId,
-          slugLabel || resolved.projectSlug,
-          label || resolved.projectName,
-          input.versionId, resolved.versionName, resolved.versionPublishedAt,
-          resolved.fileName, targetDir, resolved.sha256, resolved.bytes.byteLength,
-          input.actorId, existing?.installed_at ?? now, now,
-          resolved.iconUrl, resolved.color,
-          resolved.artworkOk ? now : null,
-          resolved.artworkOk ? 1 : 0,
-          resolved.artworkOk ? 1 : 0,
-          resolved.artworkOk ? 1 : 0);
-      });
-      pin.immediate();
-    } catch (error) {
-      /* Pin failed: remove the new file and restore the backup so
-         disk and DB keep agreeing on the previously working jar. */
-      await fileOps.deleteFile(ctx, relPath).catch(() => undefined);
-      if (backedUp && backupPath && clash) {
-        await fileOps.renameFile(ctx, backupPath, `${targetDir}/${clash}`)
-          .catch(() => undefined);
+  const now = nowMs();
+  const label = (input.projectName ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ')
+    .trim().slice(0, 120);
+  const slugLabel = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  const id = existing?.id ?? randomUUID();
+  try {
+    /* Pin + legacy-row removal in ONE transaction: the unique
+       path index forbids the Modrinth row coexisting with a
+       same-path legacy row, and a failed pin must roll the
+       legacy row back (the backup jar is restored below). */
+    const pin = db.transaction(() => {
+      for (const legacy of legacyRows) {
+        db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
+          .run(legacy.id, ctx.serviceId);
       }
-      throw error;
+      db.query(`INSERT INTO service_addons
+      (id, service_id, source, kind, project_id, project_slug, project_name,
+       version_id, version_name, version_published_at, file_name, target_dir,
+       sha256, size_bytes, installed_by, installed_at, updated_at, icon_url, color,
+       artwork_checked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(service_id, source, kind, project_id) DO UPDATE SET
+        project_slug = excluded.project_slug,
+        project_name = excluded.project_name,
+        version_id = excluded.version_id,
+        version_name = excluded.version_name,
+        version_published_at = excluded.version_published_at,
+        file_name = excluded.file_name,
+        target_dir = excluded.target_dir,
+        sha256 = excluded.sha256,
+        size_bytes = excluded.size_bytes,
+        installed_by = excluded.installed_by,
+        updated_at = excluded.updated_at,
+        icon_url = CASE WHEN ? THEN excluded.icon_url
+          ELSE COALESCE(excluded.icon_url, service_addons.icon_url) END,
+        color = CASE WHEN ? THEN excluded.color
+          ELSE COALESCE(excluded.color, service_addons.color) END,
+        artwork_checked_at = CASE WHEN ? THEN excluded.artwork_checked_at
+          ELSE NULL END`)
+      .run(id, ctx.serviceId, source, kind, input.projectId,
+        slugLabel || resolved.projectSlug,
+        label || resolved.projectName,
+        input.versionId, resolved.versionName, resolved.versionPublishedAt,
+        resolved.fileName, targetDir, resolved.sha256, resolved.bytes.byteLength,
+        input.actorId, existing?.installed_at ?? now, now,
+        resolved.iconUrl, resolved.color,
+        resolved.artworkOk ? now : null,
+        resolved.artworkOk ? 1 : 0,
+        resolved.artworkOk ? 1 : 0,
+        resolved.artworkOk ? 1 : 0);
+    });
+    pin.immediate();
+  } catch (error) {
+    /* Pin failed: remove the new file and restore the backup so
+       disk and DB keep agreeing on the previously working jar. */
+    await fileOps.deleteFile(ctx, relPath).catch(() => undefined);
+    if (backedUp && backupPath && clash) {
+      await fileOps.renameFile(ctx, backupPath, `${targetDir}/${clash}`)
+        .catch(() => undefined);
     }
-    if (backedUp && backupPath) {
-      await fileOps.deleteFile(ctx, backupPath).catch(() => undefined);
-    }
+    throw error;
+  }
+  if (backedUp && backupPath) {
+    await fileOps.deleteFile(ctx, backupPath).catch(() => undefined);
+  }
 
-    let warning: string | null = null;
-    /* M4 migration: the Modrinth jar is pinned; now drop the legacy
-       Hangar row(s) and their jar (unless it is the very path just
-       written). Failure to delete the old jar warns for manual
-       cleanup instead of resurrecting the duplicate row. */
-    for (const legacy of legacyRows) {
-      const legacyPath = `${legacy.target_dir}/${legacy.file_name}`;
-      if (legacyPath.toLowerCase() !== relPath.toLowerCase()) {
-        try {
-          await fileOps.deleteFile(ctx, legacyPath);
-        } catch {
-          warning = [warning,
-            `Đã thay thế bản Hangar cũ nhưng chưa xoá được file cũ ${legacy.file_name}; xoá tay trong mục Tệp.`]
-            .filter(Boolean).join(' ');
-        }
-      }
-    }
-    if (legacyRows.length) {
-      warning = [warning,
-        `Đã thay thế bản cài Hangar cũ (${legacyRows[0].project_name} ${legacyRows[0].version_name}) bằng bản Modrinth.`]
-        .filter(Boolean).join(' ');
-    }
-    /* M5: an extra mod beside a pack is allowed but not durable —
-       the next pack install/update quarantines stray mods/.jar. */
-    if (activePack && kind === 'mod') {
-      warning = `Server đang chạy modpack ${activePack.project_name}; mod cài thêm này `
-        + 'sẽ bị chuyển vào bản chụp dự phòng khi cập nhật/cài lại modpack.';
-    }
-    if (existing
-      && (existing.file_name.toLowerCase() !== resolved.fileName.toLowerCase()
-        || existing.target_dir !== targetDir)) {
+  let warning: string | null = null;
+  /* M4 migration: the Modrinth jar is pinned; now drop the legacy
+     Hangar row(s) and their jar (unless it is the very path just
+     written). Failure to delete the old jar warns for manual
+     cleanup instead of resurrecting the duplicate row. */
+  for (const legacy of legacyRows) {
+    const legacyPath = `${legacy.target_dir}/${legacy.file_name}`;
+    if (legacyPath.toLowerCase() !== relPath.toLowerCase()) {
       try {
-        await fileOps.deleteFile(ctx, `${existing.target_dir}/${existing.file_name}`);
+        await fileOps.deleteFile(ctx, legacyPath);
       } catch {
         warning = [warning,
-          `Đã cài bản mới nhưng chưa xoá được file cũ ${existing.file_name}; xoá tay trong mục Tệp.`]
+          `Đã thay thế bản Hangar cũ nhưng chưa xoá được file cũ ${legacy.file_name}; xoá tay trong mục Tệp.`]
           .filter(Boolean).join(' ');
       }
     }
-    /* L4: activation honesty — a resourcepack in resourcepacks/ does
-       nothing until server.properties points at it; datapacks may
-       need /datapack enable on first load. */
-    if (kind === 'resourcepack') {
+  }
+  if (legacyRows.length) {
+    warning = [warning,
+      `Đã thay thế bản cài Hangar cũ (${legacyRows[0].project_name} ${legacyRows[0].version_name}) bằng bản Modrinth.`]
+      .filter(Boolean).join(' ');
+  }
+  /* M5: an extra mod beside a pack is allowed but not durable —
+     the next pack install/update quarantines stray mods/.jar. */
+  if (activePack && kind === 'mod') {
+    warning = `Server đang chạy modpack ${activePack.project_name}; mod cài thêm này `
+      + 'sẽ bị chuyển vào bản chụp dự phòng khi cập nhật/cài lại modpack.';
+  }
+  if (existing
+    && (existing.file_name.toLowerCase() !== resolved.fileName.toLowerCase()
+      || existing.target_dir !== targetDir)) {
+    try {
+      await fileOps.deleteFile(ctx, `${existing.target_dir}/${existing.file_name}`);
+    } catch {
       warning = [warning,
-        'Resource pack đã nằm trong resourcepacks/ nhưng server chỉ gửi cho người chơi khi '
-        + 'server.properties có resource-pack trỏ tới file này (kèm resource-pack-sha1); '
-        + 'chưa tự sửa server.properties.'].filter(Boolean).join(' ');
-    } else if (kind === 'datapack') {
-      warning = [warning,
-        `Datapack đã vào ${targetDir}/; nếu server đang chạy, dùng lệnh /datapack enable hoặc khởi động lại để nạp.`]
+        `Đã cài bản mới nhưng chưa xoá được file cũ ${existing.file_name}; xoá tay trong mục Tệp.`]
         .filter(Boolean).join(' ');
     }
+  }
+  /* L4: activation honesty — a resourcepack in resourcepacks/ does
+     nothing until server.properties points at it; datapacks may
+     need /datapack enable on first load. */
+  if (kind === 'resourcepack') {
+    warning = [warning,
+      'Resource pack đã nằm trong resourcepacks/ nhưng server chỉ gửi cho người chơi khi '
+      + 'server.properties có resource-pack trỏ tới file này (kèm resource-pack-sha1); '
+      + 'chưa tự sửa server.properties.'].filter(Boolean).join(' ');
+  } else if (kind === 'datapack') {
+    warning = [warning,
+      `Datapack đã vào ${targetDir}/; nếu server đang chạy, dùng lệnh /datapack enable hoặc khởi động lại để nạp.`]
+      .filter(Boolean).join(' ');
+  }
 
-    const addon = db.query<InstalledAddon, [string]>(
-      'SELECT * FROM service_addons WHERE id = ?',
-    ).get(id)!;
-    markDependencyInstalled(ctx.serviceId, [{
-      kind, dependencies: resolved.dependencies,
-    } as AddonVersion]);
-    return {
-      addon,
-      updated: Boolean(existing || legacyRows.length),
-      missingDependencies: resolved.dependencies.filter((d) => d.required && !d.installed),
-      warning,
-    };
-  });
+  const addon = db.query<InstalledAddon, [string]>(
+    'SELECT * FROM service_addons WHERE id = ?',
+  ).get(id)!;
+  markDependencyInstalled(ctx.serviceId, [{
+    kind, dependencies: resolved.dependencies,
+  } as AddonVersion]);
+  return {
+    addon,
+    updated: Boolean(existing || legacyRows.length),
+    missingDependencies: resolved.dependencies.filter((d) => d.required && !d.installed),
+    warning,
+  };
 }
 
 export async function removeAddon(
@@ -2120,53 +2146,65 @@ export async function removeAddon(
 }> {
   /* M1: same per-service lock as install — remove can no longer land
      between an update's rename and upsert. M4: fresh context. */
-  return withServiceInstallLock(ctxIn.serviceId, async () => {
-    const ctx = refreshOperableContext(ctxIn);
-    ensureAddonTables();
-    const db = database();
-    const row = db.query<InstalledAddon, [string, string]>(
-      'SELECT * FROM service_addons WHERE id = ? AND service_id = ?',
-    ).get(input.installId, ctx.serviceId);
-    if (!row) fail('not-found', 'Không tìm thấy plugin/mod đã cài này.', 404);
-    /* M5: legacy addon rows pointing at a pack-managed path must not
-       delete the pack's file out from under its manifest. */
-    const pack = getInstalledModpack(ctx.serviceId);
-    if (pack && listModpackFiles(ctx.serviceId).some(
-      (f) => f.rel_path.toLowerCase()
-        === `${row!.target_dir}/${row!.file_name}`.toLowerCase())) {
-      fail('file-exists',
-        `File này thuộc modpack ${pack.project_name} đang cài; gỡ/cập nhật modpack thay vì gỡ bản ghi đơn lẻ này.`, 409,
-        { fileName: row!.file_name, path: `${row!.target_dir}/${row!.file_name}` });
-    }
-    /* Bughunt10 M4: duplicate rows can share one path (legacy
-       Hangar row + Modrinth row from before migration dedupe).
-       Removing one must never delete the jar the other row owns. */
-    const sharedOwner = db.query<{ id: string }, [string, string, string, string]>(
-      `SELECT id FROM service_addons
-       WHERE service_id = ? AND id <> ? AND target_dir = ?
-         AND lower(file_name) = lower(?)`,
-    ).get(ctx.serviceId, row!.id, row!.target_dir, row!.file_name);
-    if (sharedOwner) {
-      db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
-        .run(row!.id, ctx.serviceId);
-      return { removed: row!, fileMissing: false, fileKeptForOtherRow: true };
-    }
-    let fileMissing = false;
-    try {
-      await fileOps.deleteFile(ctx, `${row!.target_dir}/${row!.file_name}`);
-    } catch {
-      const listing = await fileOps.listFiles(ctx, row!.target_dir).catch(() => null);
-      if (listing && !listing.truncated
-        && !listing.entries.some((e) => e.name.toLowerCase() === row!.file_name.toLowerCase())) {
-        fileMissing = true;
-      } else {
-        fail('upstream', 'Không xoá được file trên server qua node; bản ghi vẫn giữ nguyên.', 502);
-      }
-    }
+  return withServiceInstallLock(ctxIn.serviceId, () =>
+    withOpProgress(ctxIn.serviceId, { kind: 'addon', phase: 'removing' },
+      (progress) => removeAddonLocked(ctxIn, input, progress)));
+}
+
+async function removeAddonLocked(
+  ctxIn: InstallerContext,
+  input: { installId: string },
+  progress: OpProgressHandle,
+): Promise<{
+  removed: InstalledAddon; fileMissing: boolean;
+  fileKeptForOtherRow: boolean;
+}> {
+  const ctx = refreshOperableContext(ctxIn);
+  ensureAddonTables();
+  const db = database();
+  const row = db.query<InstalledAddon, [string, string]>(
+    'SELECT * FROM service_addons WHERE id = ? AND service_id = ?',
+  ).get(input.installId, ctx.serviceId);
+  if (!row) fail('not-found', 'Không tìm thấy plugin/mod đã cài này.', 404);
+  progress.update({ label: row!.project_name });
+  /* M5: legacy addon rows pointing at a pack-managed path must not
+     delete the pack's file out from under its manifest. */
+  const pack = getInstalledModpack(ctx.serviceId);
+  if (pack && listModpackFiles(ctx.serviceId).some(
+    (f) => f.rel_path.toLowerCase()
+      === `${row!.target_dir}/${row!.file_name}`.toLowerCase())) {
+    fail('file-exists',
+      `File này thuộc modpack ${pack.project_name} đang cài; gỡ/cập nhật modpack thay vì gỡ bản ghi đơn lẻ này.`, 409,
+      { fileName: row!.file_name, path: `${row!.target_dir}/${row!.file_name}` });
+  }
+  /* Bughunt10 M4: duplicate rows can share one path (legacy
+     Hangar row + Modrinth row from before migration dedupe).
+     Removing one must never delete the jar the other row owns. */
+  const sharedOwner = db.query<{ id: string }, [string, string, string, string]>(
+    `SELECT id FROM service_addons
+     WHERE service_id = ? AND id <> ? AND target_dir = ?
+       AND lower(file_name) = lower(?)`,
+  ).get(ctx.serviceId, row!.id, row!.target_dir, row!.file_name);
+  if (sharedOwner) {
     db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
       .run(row!.id, ctx.serviceId);
-    return { removed: row!, fileMissing, fileKeptForOtherRow: false };
-  });
+    return { removed: row!, fileMissing: false, fileKeptForOtherRow: true };
+  }
+  let fileMissing = false;
+  try {
+    await fileOps.deleteFile(ctx, `${row!.target_dir}/${row!.file_name}`);
+  } catch {
+    const listing = await fileOps.listFiles(ctx, row!.target_dir).catch(() => null);
+    if (listing && !listing.truncated
+      && !listing.entries.some((e) => e.name.toLowerCase() === row!.file_name.toLowerCase())) {
+      fileMissing = true;
+    } else {
+      fail('upstream', 'Không xoá được file trên server qua node; bản ghi vẫn giữ nguyên.', 502);
+    }
+  }
+  db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
+    .run(row!.id, ctx.serviceId);
+  return { removed: row!, fileMissing, fileKeptForOtherRow: false };
 }
 
 export interface InstalledAddonView extends InstalledAddon {
@@ -3234,6 +3272,7 @@ async function installModpackLocked(
   },
   lockInfo: InstallLockInfo,
   packBeforeQueue: InstalledModpack | null,
+  progress: OpProgressHandle,
 ): Promise<ModpackInstallResult> {
   const ctx = refreshOperableContext(ctxIn);
   ensureAddonTables();
@@ -3271,7 +3310,7 @@ async function installModpackLocked(
   }
   const releasePackMemory = await acquirePackMemory(MRPACK_MAX_BYTES);
   try {
-    return await installModpackBody(ctx, input);
+    return await installModpackBody(ctx, input, progress);
   } finally {
     releasePackMemory();
   }
@@ -3283,6 +3322,7 @@ async function installModpackBody(
     projectId: string; versionId: string;
     projectName?: string; projectSlug?: string; actorId: number;
   },
+  progress: OpProgressHandle,
 ): Promise<ModpackInstallResult> {
   const profile = ctx.profile!;
   if (!profile.modpack) {
@@ -3340,6 +3380,7 @@ async function installModpackBody(
   /* H2: staging-write/commit/cleanup phases have their own deadline
      (the 15-minute cap only bounded downloads before). */
   const phaseDeadlineAt = startedAt + (deps.phaseDeadlineMs ?? 30 * 60_000);
+  progress.update({ phase: 'pack-download', bytesTotal: size, bytesDone: undefined });
   const packBytes = await fetchUpstreamBytes(
     str(file.url), MODRINTH_DOWNLOAD_HOSTS, 'Modrinth', MRPACK_MAX_BYTES, deadlineAt,
     { lane: 'pack' });
@@ -3349,6 +3390,10 @@ async function installModpackBody(
   }
   const plan = parseMrpack(packBytes, profile);
   const planTotalBytes = plan.files.reduce((sum, f) => sum + f.size, 0);
+  progress.update({
+    phase: 'pack-files', filesDone: 0, filesTotal: plan.files.length,
+    bytesDone: 0, bytesTotal: planTotalBytes,
+  });
 
   ensureAddonTables();
   const db = database();
@@ -3473,6 +3518,8 @@ async function installModpackBody(
    * live folders. Workers are bounded and pack downloads use the
    * pack lane (at most half the global slots, M2). */
   const fileSha256 = new Map<string, string>();
+  let stagedFiles = 0;
+  let stagedBytes = 0;
   let downloadedFiles = 0;
   let overrideFiles = 0;
   try {
@@ -3514,6 +3561,9 @@ async function installModpackBody(
       fileSha256.set(planFile.path, createHash('sha256').update(bytes).digest('hex'));
       await ensureParent(`${stagingDir}/${planFile.path}`);
       await fileOps.writeFile(ctx, `${stagingDir}/${planFile.path}`, bytes);
+      stagedFiles += 1;
+      stagedBytes += planFile.size;
+      progress.update({ filesDone: stagedFiles, bytesDone: stagedBytes });
     });
   } catch (error) {
     await cleanupStaging();
@@ -3560,6 +3610,10 @@ async function installModpackBody(
     return problems;
   };
 
+  progress.update({
+    phase: 'pack-snapshot', filesDone: undefined, filesTotal: undefined,
+    bytesDone: undefined, bytesTotal: undefined,
+  });
   try {
     assertPhaseDeadline('áp file lên server');
     await runBounded(journal, 6, async (entry) => {
@@ -3572,6 +3626,7 @@ async function installModpackBody(
       entry.prevPath = prevPath;
     });
     const planEntries = journal.slice(quarantined.length + removedOld.length);
+    progress.update({ phase: 'pack-apply' });
     await runBounded(planEntries, 6, async (entry) => {
       assertPhaseDeadline('áp file lên server');
       await ensureParent(entry.target);
@@ -3593,6 +3648,7 @@ async function installModpackBody(
   const prevSnapshotFiles = journal
     .filter((entry) => entry.prevPath)
     .map((entry) => entry.target);
+  progress.update({ phase: 'pack-commit' });
   const artwork = await artworkWithinBudget(artworkPending);
   const now = nowMs();
   const label = (input.projectName ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ')
@@ -3747,6 +3803,7 @@ export interface ModpackRemoveResult {
 async function removeModpackLocked(
   ctxIn: InstallerContext,
   expected: { packId: string | null; versionId: string | null },
+  progress: OpProgressHandle,
 ): Promise<ModpackRemoveResult> {
   const ctx = refreshOperableContext(ctxIn);
   ensureAddonTables();
@@ -3782,10 +3839,15 @@ async function removeModpackLocked(
 
   let deletedFiles = 0;
   const failed: ModpackFileRecord[] = [];
+  progress.update({
+    phase: 'removing', label: pack!.project_name,
+    filesDone: 0, filesTotal: toDelete.length,
+  });
   await runBounded(toDelete, 6, async (file) => {
     try {
       await fileOps.deleteFile(ctx, file.rel_path);
       deletedFiles++;
+      progress.update({ filesDone: deletedFiles });
     } catch {
       failed.push(file);
     }
@@ -3955,7 +4017,11 @@ export function installModpack(
   ensureAddonTables();
   const packBeforeQueue = getInstalledModpack(ctx.serviceId);
   return withServiceInstallLock(ctx.serviceId, (info) =>
-    installModpackLocked(ctx, input, info, packBeforeQueue));
+    withOpProgress(ctx.serviceId, {
+      kind: 'modpack', phase: 'resolving',
+      label: (input.projectName ?? '').trim().slice(0, 120) || undefined,
+    }, (progress) =>
+      installModpackLocked(ctx, input, info, packBeforeQueue, progress)));
 }
 export function removeModpack(
   ctx: InstallerContext,
@@ -3968,5 +4034,6 @@ export function removeModpack(
     versionId: input.expectedVersionId ?? current?.version_id ?? null,
   };
   return withServiceInstallLock(ctx.serviceId, () =>
-    removeModpackLocked(ctx, expected));
+    withOpProgress(ctx.serviceId, { kind: 'modpack', phase: 'removing' },
+      (progress) => removeModpackLocked(ctx, expected, progress)));
 }
