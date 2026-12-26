@@ -164,3 +164,24 @@ code.game-code { background: var(--surface-raised); border: 1px solid var(--bord
   .game-sticky-cta .button { flex: 1; justify-content: center; min-height: 48px; }
   .game-table .game-preset-price strong { white-space: normal; line-height: 1.45; }
 }
+
+/* ADHD/unslop pass 2: selling state in one glance. One bright action per
+   card (white primary only when buyable/session-open); draft stays quiet. */
+.games-stats { gap: 8px 18px; }
+.games-stats span { border: 0; background: none; border-radius: 0; padding: 0; }
+.game-card h2 a { color: inherit; text-decoration: none; }
+.game-card h2 a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.game-badge.session { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.game-price { font-variant-numeric: tabular-nums; }
+.game-price.is-draft { color: var(--dim); font-size: 13px; }
+.game-cta { min-height: 44px; }
+.game-cta.is-primary { background: var(--brand); color: var(--on-brand); border-color: transparent; }
+.game-cta.is-primary:hover { background: var(--brand-hover); border-color: transparent; }
+.game-hero-price { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px !important; }
+.game-hero-price strong { color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+@media (max-width: 800px) {
+  .game-cta-row .game-hero-cta { flex: 1 1 180px; }
+  .game-cta-row .game-cta { flex: 1 1 130px; }
+  .game-card-foot .game-price { flex: 1 1 100%; }
+}
+.game-badge.open { color: var(--success); background: var(--success-soft); border-color: var(--success-border); }

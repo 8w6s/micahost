@@ -90,9 +90,17 @@ const cheapestOpen = openProducts.length ? openProducts.reduce((a, b) => ((a.mon
 const cheapestSession = sessionProducts.length ? sessionProducts.reduce((a, b) => (sessionPriceOf(a) <= sessionPriceOf(b) ? a : b)) : null;
 const ctaState = cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft';
 const registerHref = game ? `/register/?next=${encodeURIComponent(`/games/${game.slug}/`)}` : '/register/';
-const stickyPrice = cheapestSession
+const sessionFrom = cheapestSession
   ? fmtVnd(sessionPriceOf(cheapestSession))
   : game ? fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)) : '';
+// Hero + sticky price must match the primary action beside it: monthly
+// price next to "order", session price next to "play by session", and
+// no buyable-looking price at all while the game is interest-only.
+const heroPrice = ctaState === 'open' && cheapestOpen
+  ? fmt(t.heroPriceOpen, { price: fmtVnd(cheapestOpen.monthly_price ?? 0), session: sessionFrom })
+  : ctaState === 'session'
+    ? fmt(t.heroPriceSession, { session: sessionFrom })
+    : fmt(t.heroPriceDraft, { session: sessionFrom });
 ---
 {game ? (
 <GamesShell title={`${game.title} — ${t.titleSuffix}`} description={blurb}>
@@ -103,6 +111,12 @@ const stickyPrice = cheapestSession
       <div>
         <h1>{game.title}</h1>
         <p>{blurb}</p>
+        <p class="game-hero-price">
+          <span class:list={['game-badge', ctaState === 'open' && 'open', ctaState === 'session' && 'session']}>
+            {ctaState === 'open' ? t.stateOpen : ctaState === 'session' ? t.stateSession : t.stateDraft}
+          </span>
+          <strong>{heroPrice}</strong>
+        </p>
         <div class="game-cta-row">
           {ctaState === 'open' && cheapestOpen && <>
             <a class="button button-primary game-hero-cta" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
@@ -120,6 +134,7 @@ const stickyPrice = cheapestSession
         <p class="game-cta-note" role="status">{ctaState === 'open' ? t.openNotice : ctaState === 'session' ? t.sessionNotice : t.draftNotice}</p>
         <div class="game-meta" style="margin-top:14px">
           {game.playersLabel && <span>{game.playersLabel.replace(/người$/, g.playersSuffix)}</span>}
+          {licenseLabel && <span>{licenseLabel}</span>}
           {game.tier !== 'top' && <span>{t.tierSecond}</span>}
           {game.steamApp && <span>{fmt(t.steamApp, { id: game.steamApp })}</span>}
           <span>{fmt(t.updateSource, { source: game.egg.mica.update.source })}</span>
@@ -216,7 +231,11 @@ const stickyPrice = cheapestSession
     </aside>
   </div></section>
   <div class="game-sticky-cta">
-    <span>{fmt(t.stickyFrom, { price: stickyPrice })}<small>{ctaState === 'draft' ? t.priceReview : t.sessionCta}</small></span>
+    <span>{ctaState === 'open' && cheapestOpen
+      ? fmt(t.stickyFrom, { price: `${fmtVnd(cheapestOpen.monthly_price ?? 0)}${lang === 'en' ? '/month' : '/tháng'}` })
+      : ctaState === 'session'
+        ? fmt(t.stickyFrom, { price: sessionFrom })
+        : t.stateDraft}<small>{ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}</small></span>
     {ctaState === 'open' && cheapestOpen
       ? <a class="button button-primary" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.orderNow}</a>
       : ctaState === 'session' && cheapestSession

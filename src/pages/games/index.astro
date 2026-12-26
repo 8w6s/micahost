@@ -13,15 +13,28 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).surfaces.games;
 const games = gameCatalog();
 const products = listCatalogProducts(false);
-const priceFor = (eggId: string) => {
-  const open = products.filter((p) => p.provision_config?.eggId === eggId && p.enabled === 1 && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0);
-  return open.length ? Math.min(...open.map((p) => p.monthly_price ?? 0)) : 0;
+const account = Astro.locals.account;
+const pricingCfg = getPricingConfig();
+// Selling state per game, same rules as the detail page: monthly order
+// needs a published orderable product, sessions need an enabled one,
+// everything else is interest-only. The card must say which in one glance.
+const stateFor = (eggId: string) => {
+  const mine = products.filter((p) => p.provision_config?.eggId === eggId && p.enabled === 1 && (p.monthly_price ?? 0) > 0);
+  const open = mine.filter((p) => isCatalogProductOrderable(p));
+  const cheapest = (list: typeof mine, key: (p: (typeof mine)[number]) => number) =>
+    list.length ? list.reduce((a, b) => (key(a) <= key(b) ? a : b)) : null;
+  const cheapestOpen = cheapest(open, (p) => p.monthly_price ?? 0);
+  const cheapestSession = cheapest(mine, (p) => sessionPriceForRamVnd(p.ram, 3, pricingCfg, p.provision_config?.session3hPriceVnd));
+  return {
+    state: cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft',
+    cheapestOpen, cheapestSession,
+    price: cheapestOpen?.monthly_price ?? 0,
+  } as const;
 };
 const fmtVnd = (n: number) => formatVndLang(n, lang);
 const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
 const genres = [...new Map(games.map((g) => [g.genre, t.genreLabels[g.genre as keyof typeof t.genreLabels] || g.genreLabel])).entries()];
-const openCount = games.filter((g) => priceFor(g.egg.id) > 0).length;
-const pricingCfg = getPricingConfig();
+const openCount = games.filter((g) => stateFor(g.egg.id).state === 'open').length;
 const suggestedFor = (eggId: string, ramMb: number) =>
   suggestedMonthlyPriceVnd(ramMb / 1024, pricingCfg, eggId);
 ---
@@ -58,8 +71,11 @@ const suggestedFor = (eggId: string, ramMb: number) =>
     </div>
 
     <div class="games-grid" data-grid>
-      {games.map((game) => {
-        const price = priceFor(game.egg.id);
+      {[...games].sort((a, b) => {
+        const rank = { open: 0, session: 1, draft: 2 } as const;
+        return rank[stateFor(a.egg.id).state] - rank[stateFor(b.egg.id).state];
+      }).map((game) => {
+        const { state, cheapestOpen, cheapestSession, price } = stateFor(game.egg.id);
         const small = game.egg.mica.resourcePresets[0];
         const recommended = game.egg.mica.resourcePresets[1] ?? small;
         return (
@@ -68,8 +84,11 @@ const suggestedFor = (eggId: string, ramMb: number) =>
             data-search={`${game.title} ${game.egg.name} ${game.genreLabel}`.toLowerCase()}>
             <div class="game-card-top">
               <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={28} /></span>
+              <span class:list={['game-badge', state === 'open' && 'open', state === 'session' && 'session']}>
+                {state === 'open' ? t.stateOpen : state === 'session' ? t.stateSession : t.stateDraft}
+              </span>
             </div>
-            <h2>{game.title}</h2>
+            <h2><a href={`/games/${game.slug}/`}>{game.title}</a></h2>
             <p>{t.blurbs[game.slug as keyof typeof t.blurbs] || game.blurb}</p>
             <div class="game-meta">
               <span>{t.genreLabels[game.genre as keyof typeof t.genreLabels] || game.genreLabel}</span>
@@ -83,12 +102,18 @@ const suggestedFor = (eggId: string, ramMb: number) =>
               <div><dt>{t.disk}</dt><dd>{fmtGb(recommended.diskMb)} NVMe</dd></div>
             </dl>
             <div class="game-card-foot">
-              <span class="game-price">{price > 0
-                ? fmt(t.priceFrom, { price: fmtVnd(price) })
-                : suggestedFor(game.egg.id, small.ramMb)
-                  ? fmt(t.priceDraft, { hourly: fmtVnd(payByPlayHourlyVnd(small.ramMb / 1024, pricingCfg)), cap: fmtVnd(monthlyCapVnd(small.ramMb / 1024, pricingCfg)), sessionPrice: fmtVnd(sessionPriceForRamVnd(small.ramMb / 1024, 3, pricingCfg)) })
-                  : <span class="soon">{t.priceSoon}</span>}</span>
-              <a class="game-cta" href={`/games/${game.slug}/`} aria-label={fmt(t.viewConfigAria, { title: game.title })}>{t.viewConfig} <Icon name="arrow-right" /></a>
+              <span class:list={['game-price', state === 'draft' && 'is-draft']}>{state === 'open'
+                ? <strong>{fmt(t.priceFrom, { price: fmtVnd(price) })}</strong>
+                : state === 'session' && cheapestSession
+                  ? <strong>{fmt(t.priceSessionFrom, { price: fmtVnd(sessionPriceForRamVnd(cheapestSession.ram, 3, pricingCfg, cheapestSession.provision_config?.session3hPriceVnd)) })}</strong>
+                  : suggestedFor(game.egg.id, small.ramMb)
+                    ? fmt(t.priceDraft, { hourly: fmtVnd(payByPlayHourlyVnd(small.ramMb / 1024, pricingCfg)), cap: fmtVnd(monthlyCapVnd(small.ramMb / 1024, pricingCfg)), sessionPrice: fmtVnd(sessionPriceForRamVnd(small.ramMb / 1024, 3, pricingCfg)) })
+                    : <span class="soon">{t.priceSoon}</span>}</span>
+              {state === 'open' && cheapestOpen
+                ? <a class="game-cta is-primary" href={`/order/?type=game&plan=${cheapestOpen.id}`} aria-label={`${t.orderCta} ${game.title}`}>{t.orderCta} <Icon name="arrow-right" /></a>
+                : state === 'session' && cheapestSession
+                  ? <a class="game-cta is-primary" href={`/customer/sessions/?product=${cheapestSession.id}`} aria-label={`${t.sessionCta} ${game.title}`}>{t.sessionCta} <Icon name="arrow-right" /></a>
+                  : <a class="game-cta" href={account ? `/games/${game.slug}/#presets` : `/register/?next=${encodeURIComponent(`/games/${game.slug}/#presets`)}`} aria-label={`${t.interestCta} ${game.title}`}>{t.interestCta} <Icon name="arrow-right" /></a>}
             </div>
           </article>
         );
