@@ -109,13 +109,13 @@ const maskedEmail = (() => {
 ---
 <div class="workspace-shell">
   <header class="ws-mobile-header">
-    <a class="ws-brand" href={preview ? '/' : '/customer/'}><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong></a>
+    <a class="ws-brand" href={preview ? '/' : '/customer/'}><img src="/micahost-logo-96.png" alt="" width="34" height="34" /><strong>micahost</strong></a>
     <button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label={pf.openMenu}><span class="ws-menu-bars"></span></button>
   </header>
   <button class="ws-backdrop" type="button" aria-label={pf.closeMenu} hidden></button>
   <aside class:list={['ws-sidebar', { 'is-panel-sidebar': hasPanelSidebar }]} id="workspace-sidebar">
     <div class="ws-sidebar-top">
-      <a class="ws-brand ws-sidebar-brand" href={preview ? '/' : '/customer/'}><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{hasPanelSidebar ? 'PANEL' : admin ? 'ADMIN' : 'CLIENT'}</span></a>
+      <a class="ws-brand ws-sidebar-brand" href={preview ? '/' : '/customer/'}><img src="/micahost-logo-96.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{hasPanelSidebar ? 'PANEL' : admin ? 'ADMIN' : 'CLIENT'}</span></a>
       <button type="button" class="ws-collapse-btn" data-toggle-sidebar aria-label={pf.toggleSidebarAria} title={pf.toggleSidebarTitle}>«</button>
     </div>
     {hasPanelSidebar ? (
@@ -222,7 +222,7 @@ const maskedEmail = (() => {
       );
     })()}
     <div class="ws-sidebar-foot">
-      <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo.png" alt="" width="28" height="28" /></span>
+      <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo-96.png" alt="" width="28" height="28" /></span>
       <div class="ws-account">
         <div class="ws-foot-name-row">
           <strong>{preview ? pMsg.panel.vps.sampleBadge : admin ? pf.roleAdmin : pf.roleCustomer}</strong>

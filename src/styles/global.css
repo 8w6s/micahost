@@ -1,4 +1,8 @@
-@import '@fontsource-variable/google-sans-flex/full.css';
+/* Perf 2026-12-27: rond.css = wght+ROND axes only — the two axes the UI
+   uses (font-weight + 'ROND' 100 below). full.css also shipped opsz/wdth/
+   slnt: latin 1010KB->70KB, vietnamese 206KB->16KB, latin-ext 514KB->36KB
+   per first visit. */
+@import '@fontsource-variable/google-sans-flex/rond.css';
 @import '@fontsource/varela-round/400.css';
 
 :root {

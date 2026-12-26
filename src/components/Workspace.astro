@@ -223,7 +223,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="robots" content="noindex, nofollow" />
-  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <link rel="icon" type="image/png" href="/micahost-logo-96.png" />
 
   <title>{current.label} · {admin ? wt.adminTitle : wt.customerTitle} — Micahost</title>
   {modularUiCss && <style set:html={modularUiCss}></style>}
@@ -231,14 +231,14 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
 <body class="workspace-body" data-lang={wsLang} data-copied={wt.copied} data-copied-short={wt.copiedShort} data-copy-failed={wt.copyFailed} data-open-menu={wt.openMenu} data-close-menu={wt.closeMenu} data-email-hidden={wt.emailHiddenTitle} data-collapse-sidebar={wt.collapseSidebarTitle} data-expand-sidebar={wt.expandSidebarTitle} data-confirm-title={wt.confirmTitle} data-confirm-continue={wt.confirmContinue}>
   <a class="skip-link" href="#workspace-main">{wt.skipToContent}</a>
   <div class="workspace-shell" data-ui-mode={uiMode}>
-    <header class="ws-mobile-header"><a class="ws-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong></a><button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label={wt.openMenu}><span class="ws-menu-bars"></span></button></header>
+    <header class="ws-mobile-header"><a class="ws-brand" href="/"><img src="/micahost-logo-96.png" alt="" width="34" height="34" /><strong>micahost</strong></a><button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label={wt.openMenu}><span class="ws-menu-bars"></span></button></header>
     <button class="ws-backdrop" type="button" aria-label={wt.closeMenu} hidden></button>
     <aside class="ws-sidebar" id="workspace-sidebar" data-active-section={section} data-active-badge={String(nav.reduce((count, item) => item.section === section && 'badge' in item ? item.badge : count, 0))}>
       {uiMode === 'beta' ? (
         <div class="ws-sidebar-top ws-beta-top">
           <div class="ws-beta-switcher" data-ws-switcher>
             <button type="button" class="ws-beta-switcher-btn" data-ws-switcher-btn aria-haspopup="menu" aria-expanded="false">
-              <span class="ws-beta-switcher-logo"><img src="/micahost-logo.png" alt="" width="20" height="20" /></span>
+              <span class="ws-beta-switcher-logo"><img src="/micahost-logo-96.png" alt="" width="20" height="20" /></span>
               <span class="ws-beta-switcher-meta">
                 <strong>Micahost</strong>
                 <small>{admin ? (wsLang === 'en' ? 'Admin Workspace' : 'Quản trị hệ thống') : (wsLang === 'en' ? 'Client Portal' : 'Cổng khách hàng')}</small>
@@ -260,7 +260,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         </div>
       ) : (
         <div class="ws-sidebar-top">
-          <a class="ws-brand ws-sidebar-brand" href="/"><img src="/micahost-logo.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{admin ? 'ADMIN' : 'CLIENT'}</span></a>
+          <a class="ws-brand ws-sidebar-brand" href="/"><img src="/micahost-logo-96.png" alt="" width="34" height="34" /><strong>micahost</strong><span>{admin ? 'ADMIN' : 'CLIENT'}</span></a>
           <button type="button" class="ws-collapse-btn" data-toggle-sidebar aria-label={wt.toggleSidebar} title={wt.collapseSidebarTitle}>«</button>
         </div>
       )}
@@ -310,7 +310,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         })}
       </nav>
       <div class="ws-sidebar-foot">
-        <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo.png" alt="" width="28" height="28" /></span>
+        <span class="ws-avatar" aria-hidden="true"><img src="/micahost-logo-96.png" alt="" width="28" height="28" /></span>
         <div class="ws-account">
           <div class="ws-foot-name-row"><strong>{account.full_name || (admin ? wt.adminRole : wt.customerRole)}</strong><button type="button" class="ws-id-copy" data-copy-account-id={formatCustomerId(account.id)} title={wt.copyAccountId}>{formatCustomerId(account.id)}</button></div>
           <div class="ws-email-row"><small data-sidebar-email data-raw-email={account.email} data-masked-email={(() => { const [local, domain = ''] = account.email.split('@'); if (!domain) return account.email; if (local.length <= 2) return `${local[0] ?? '*'}***@${domain}`; return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`; })()} title={account.email}>{account.email}</small><button type="button" class="ws-email-toggle" data-toggle-email-mask aria-label={wt.toggleEmailMask} title={wt.toggleEmailMask}><span data-eye-show><Icon name="eye" /></span><span data-eye-hide hidden><Icon name="eye-off" /></span></button></div>
@@ -374,7 +374,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             <span class="client-kicker">{wt.account.kicker}</span>
             <div class="account-identity-head">
               <div class="account-avatar-box">
-                <img src="/micahost-logo.png" alt="Avatar Micahost" width="44" height="44" />
+                <img src="/micahost-logo-96.png" alt="Avatar Micahost" width="44" height="44" />
               </div>
               <div class="account-identity-meta">
                 <div class="account-identity-title">

@@ -46,7 +46,7 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
 <html lang={lang}>
 <head>
   <meta charset="utf-8" />
-  <link rel="icon" type="image/png" href="/micahost-logo.png" />
+  <link rel="icon" type="image/png" href="/micahost-logo-96.png" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
@@ -93,7 +93,7 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
 
     <section class="product-next"><div class="container product-next-inner"><div><p class="eyebrow">{t.nextEyebrow}</p><h2>{isGameServer ? t.nextGameHeading : isVps ? t.nextVpsHeading : (vpsEnabled ? t.nextHostingHeading : (lang === 'en' ? 'Looking for Game Servers?' : 'Bạn cần Game Server?'))}</h2><p>{isGameServer ? t.nextGameDesc : isVps ? (otherPlansAvailable ? t.nextVpsDescHasOther : t.nextVpsDescNoOther) : (vpsEnabled ? (otherPlansAvailable ? t.nextHostingDescHasOther : t.nextHostingDescNoOther) : (lang === 'en' ? 'Explore dedicated game hosting plans or return to the full catalog.' : 'Xem thêm dịch vụ Game Server hoặc quay lại toàn bộ bảng giá Hosting.'))}</p></div><a class="plain-link" href={otherPlansAvailable ? `/${otherKind}/#cau-hinh` : `/${otherKind}/`}>{otherPlansAvailable ? `${t.viewPlansPrefix} ${otherTitle}` : `${t.learnMorePrefix} ${otherTitle}`} <Icon name="arrow-right" /></a></div></section>
   </main>
-  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{vpsEnabled ? m.common.brandTagline : (lang === 'en' ? 'Hosting and Game Servers for your projects.' : 'Hosting và Game Server cho dự án của bạn.')}</p></div><div class="footer-links"><a href="/hosting/">{t.hostingTitle}</a>{vpsEnabled && <a href="/vps/">{t.vpsTitle}</a>}<a href="/game-server/">{t.gameTitle}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
+  <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo-96.png" alt="" width="40" height="40" />micahost</a><p>{vpsEnabled ? m.common.brandTagline : (lang === 'en' ? 'Hosting and Game Servers for your projects.' : 'Hosting và Game Server cho dự án của bạn.')}</p></div><div class="footer-links"><a href="/hosting/">{t.hostingTitle}</a>{vpsEnabled && <a href="/vps/">{t.vpsTitle}</a>}<a href="/game-server/">{t.gameTitle}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
   </> : <SiteNotFound lang={lang} />}
 </body>
 </html>
