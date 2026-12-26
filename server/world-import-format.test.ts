@@ -281,7 +281,7 @@ test('ambiguous multiple worlds refused; named target wins with warning', async 
     { name: 'old-world/level.dat', data: levelDat() },
   ]);
   expect(plan.summary.otherWorlds).toEqual(['old-world']);
-  expect(plan.summary.warnings.join(' ')).toContain('old-world');
+  expect(plan.summary.warnings).toContain('other-worlds');
 });
 
 test('no level.dat / nether-only / bedrock refused plainly', async () => {

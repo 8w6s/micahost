@@ -4528,7 +4528,14 @@ import { slugifySubdomain } from '../lib/addon-ux';
             .replace('{count}', String(summary.ignoredCount))
             .replace('{names}', (summary.ignoredTopLevel ?? []).join(', ')));
         }
-        for (const warning of summary.warnings ?? []) lines.push(String(warning));
+        for (const warning of summary.warnings ?? []) {
+          if (warning === 'dim-both') lines.push(g.wiWarnDimBoth);
+          else if (warning === 'session-lock') lines.push(g.wiWarnSessionLock);
+          else if (warning === 'other-worlds') {
+            lines.push(String(g.wiWarnOtherWorlds)
+              .replace('{names}', (summary.otherWorlds ?? []).join(', ')));
+          }
+        }
         lines.push(g.wiPreviewConfirm);
         return lines.join('\n');
       };

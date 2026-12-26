@@ -252,6 +252,12 @@ function parseCentralDirectory(fd: number, fileSize: number, caps: WorldZipCaps)
   if (cdOffset + cdSize > eocdOffset || cdOffset < 0) {
     throw invalid('File .zip bị hỏng (mục lục nằm ngoài file).');
   }
+  /* The directory is read into memory: bound it well above any real
+     world (200k entries with long names is ~25 MiB) so a crafted
+     header cannot make the panel allocate gigabytes. */
+  if (cdSize > 64 * 1024 * 1024) {
+    throw tooLarge('File .zip có mục lục quá lớn bất thường.');
+  }
 
   const cd = readRange(fd, cdOffset, cdSize);
   const entries: ZipEntry[] = [];
@@ -453,6 +459,8 @@ export interface WorldImportSummary {
   /** Top-level names left out, capped for display. */
   ignoredTopLevel: string[];
   otherWorlds: string[];
+  /** Warning codes the panel localizes: 'dim-both' | 'session-lock'
+   *  | 'other-worlds' (names in otherWorlds). */
   warnings: string[];
 }
 
@@ -888,15 +896,9 @@ export async function scanWorldZip(
     ignoredTop.set(top, (ignoredTop.get(top) ?? 0) + 1);
   }
   const warnings: string[] = [];
-  if (dimInside && (netherRoot || endRoot)) {
-    warnings.push('World có cả DIM-1/DIM1 bên trong và thư mục _nether/_the_end riêng; cả hai được giữ nguyên như trong file.');
-  }
-  if (droppedLocks) {
-    warnings.push('session.lock cũ đã được bỏ qua (server sẽ tạo lại).');
-  }
-  if (otherWorlds.length) {
-    warnings.push(`File còn chứa world khác (${otherWorlds.join(', ')}) — phần đó không được nhập.`);
-  }
+  if (dimInside && (netherRoot || endRoot)) warnings.push('dim-both');
+  if (droppedLocks) warnings.push('session-lock');
+  if (otherWorlds.length) warnings.push('other-worlds');
 
   planned.sort((a, b) => a.targetPath.localeCompare(b.targetPath));
   return {
