@@ -4,6 +4,8 @@ import { demoPreviewBlocked } from '../server/demo-guard';
 import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
 import { isServerToServerCallbackPath, pathNeedsAccount } from './lib/middleware-account';
+import { legacyRedirect } from './lib/routes';
+import { isDemoPreviewPath } from '../server/demo-guard';
 import { bodyCapForPath, withBodyCap } from '../server/http-body';
 import { assertProductionEnv } from '../server/env-validation';
 import { createLogger, resolveRequestId, runWithRequestId } from '../server/logger';
@@ -18,57 +20,6 @@ if (!process.argv.some((arg) => arg === 'build' || arg.endsWith('astro'))) {
   for (const warning of assertProductionEnv()) {
     log.warn('env-check.warning', { warning });
   }
-}
-
-const legacyPaths: Array<[string, string]> = [
-  ['/khach-hang/ho-tro-moi', '/customer/support/new'],
-  ['/khach-hang/mua-server', '/customer/order'],
-  ['/khach-hang/don-hang', '/customer/orders'],
-  ['/khach-hang/dich-vu', '/customer/services'],
-  ['/khach-hang/hoa-don', '/customer/invoices'],
-  ['/khach-hang/vi', '/customer/wallet'],
-  ['/khach-hang/ho-tro', '/customer/support'],
-  ['/khach-hang/tai-khoan', '/customer/account'],
-  ['/quan-tri/goi-dich-vu', '/admin/products'],
-  ['/quan-tri/don-hang', '/admin/orders'],
-  ['/quan-tri/hoa-don', '/admin/invoices'],
-  ['/quan-tri/dich-vu', '/admin/services'],
-  ['/quan-tri/ho-tro', '/admin/support'],
-  ['/quan-tri/cai-dat', '/admin/settings'],
-  ['/quan-tri/tai-khoan', '/admin/account'],
-  ['/customer/ho-tro-moi', '/customer/support/new'],
-  ['/customer/mua-server', '/customer/order'],
-  ['/customer/don-hang', '/customer/orders'],
-  ['/customer/dich-vu', '/customer/services'],
-  ['/customer/hoa-don', '/customer/invoices'],
-  ['/customer/vi', '/customer/wallet'],
-  ['/customer/ho-tro', '/customer/support'],
-  ['/customer/tai-khoan', '/customer/account'],
-  ['/admin/goi-dich-vu', '/admin/products'],
-  ['/admin/ma-giam-gia', '/admin/coupons'],
-  ['/admin/don-hang', '/admin/orders'],
-  ['/admin/hoa-don', '/admin/invoices'],
-  ['/admin/dich-vu', '/admin/services'],
-  ['/admin/ha-tang', '/admin/infrastructure'],
-  ['/admin/nhat-ky', '/admin/audit'],
-  ['/admin/ho-tro', '/admin/support'],
-  ['/admin/cai-dat', '/admin/settings'],
-  ['/admin/tai-khoan', '/admin/account'],
-  ['/quan-tri/ma-giam-gia', '/admin/coupons'],
-  ['/quan-tri/nhat-ky', '/admin/audit'],
-  ['/quan-tri/ha-tang', '/admin/infrastructure'],
-  ['/cua-hang', '/services'],
-  ['/dang-nhap', '/login'],
-  ['/dang-ky', '/register'],
-  ['/quen-mat-khau', '/forgot-password'],
-  ['/dat-lai-mat-khau', '/reset-password'],
-  ['/khach-hang', '/customer'],
-  ['/quan-tri', '/admin'],
-];
-
-function remapPath(path: string, aliases: Array<[string, string]>) {
-  const match = aliases.find(([from]) => path === from || path.startsWith(`${from}/`));
-  return match ? `${match[1]}${path.slice(match[0].length)}` : '';
 }
 
 const TOKEN_PATH = /^\/(?:wake\/|sessions\/guest\/|api\/wake\/|api\/sessions\/guest\/|customer\/sessions\/join\/)/;
@@ -149,8 +100,23 @@ const handleRequest = defineMiddleware(async (context, next) => {
 
   const path = context.url.pathname.replace(/\/$/, '');
   const trailingSlash = context.url.pathname.endsWith('/');
-  const canonicalPath = remapPath(path, legacyPaths);
+  const canonicalPath = legacyRedirect(path);
   if (canonicalPath) {
+    // Demo previews keep their production 404 semantics even via a legacy
+    // alias (/panel/game-servers/demo): never 308 a blocked demo path to
+    // its canonical twin, that would confirm the preview exists.
+    if (isDemoPreviewPath(path)) {
+      const demoAccount = currentAccount(context);
+      if (demoPreviewBlocked(path, {
+        role: demoAccount?.role ?? null,
+        fullAdmin: demoAccount?.role === 'admin' ? isFullAdmin(demoAccount.id) : false,
+      })) {
+        return applyTokenHeaders(context.url.pathname, new Response('Not found', {
+          status: 404,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' },
+        }));
+      }
+    }
     return context.redirect(`${canonicalPath}${trailingSlash ? '/' : ''}${context.url.search}`, 308);
   }
 

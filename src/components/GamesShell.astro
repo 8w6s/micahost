@@ -3,6 +3,7 @@ import '../styles/global.css';
 import '../styles/games.css';
 import Icon from './Icon.astro';
 import LangToggle from './LangToggle.astro';
+import PublicNav from './PublicNav.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 
 interface Props { title: string; description: string }
@@ -25,10 +26,7 @@ const t = getMessages(lang).surfaces.gamesShell;
   <header class="product-header"><div class="container product-header-inner">
     <a class="brand" href="/" aria-label={t.brandAria}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <nav aria-label={t.mainNavAria}>
-      <a href="/hosting/">Hosting</a>
-      <a href="/games/" aria-current="page">{t.hotGames}</a>
-      <a href="/game-server/">Game Server</a>
-      <a href="/status/">{t.status}</a>
+      <PublicNav lang={lang} active="games" />
     </nav>
     <div class="header-auth">
       <LangToggle lang={lang} />

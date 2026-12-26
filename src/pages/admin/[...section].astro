@@ -91,9 +91,9 @@ if ((sectionRoot === 'env' || sectionRoot === 'cap-nhat' || sectionRoot === 'ra-
   return new Response(rm.noPermission, { status: 403 });
 }
 if (sectionRoot === '' && !fullAdmin && !hasStaffPermission(account.id, 1) && !hasStaffPermission(account.id, 2) && !hasStaffPermission(account.id, 3)) {
-  const firstSections = ['goi-dich-vu', 'hoa-don', 'dich-vu', 'khach-hang', 'ho-tro', 'ma-giam-gia', 'cai-dat', 'nhan-su'];
+  const firstSections = ['products', 'invoices', 'services', 'customers', 'support', 'coupons', 'settings', 'staff'];
   const bit = firstSections.findIndex((_, index) => hasStaffPermission(account.id, index));
-  return Astro.redirect(bit >= 0 ? `/admin/${firstSections[bit]}/` : '/admin/tai-khoan/', 303);
+  return Astro.redirect(bit >= 0 ? `/admin/${firstSections[bit]}/` : '/admin/account/', 303);
 }
 const requiredPermBit = sectionPermissionMap[sectionRoot];
 if (requiredPermBit !== undefined && !hasStaffPermission(account.id, requiredPermBit)) {

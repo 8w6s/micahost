@@ -387,7 +387,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
                   <strong>{install.recipe_name} v{install.version}</strong>
                   <small>{fmt(t.installDetail, { date: fmtDate(install.created_at), status: install.status === 'pending' ? t.installPending : install.status })}</small>
                 </div>
-                {install.service_id && <a class="er-secondary" href={`/panel/game-servers/${install.service_id}/`}>{t.openPanel}</a>}
+                {install.service_id && <a class="er-secondary" href={`/panel/${install.service_id}/`}>{t.openPanel}</a>}
               </li>
             ))}
           </ul>
@@ -668,7 +668,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       const productId = String(new FormData(useForm).get('product_id') ?? '');
       try {
         const result = await sendMoney(`recipe-use:${recipeId}:${productId}:${version ?? ''}`, `/api/recipes/${recipeId}/use/`, { product_id: productId, version });
-        location.href = result.service_id ? `/panel/game-servers/${result.service_id}/` : '/customer/services/';
+        location.href = result.service_id ? `/panel/${result.service_id}/` : '/customer/services/';
       } catch (error) { showError(useForm, '[data-er-error]', errText(error)); }
     });
   }

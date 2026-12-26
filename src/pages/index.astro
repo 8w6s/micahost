@@ -79,7 +79,7 @@ const questions = [
       <button type="button" class="menu-button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /> <span data-menu-label>{m.workspace.openMenu}</span></button>
     </div>
     <nav class="mobile-nav container" id="mobile-nav" aria-label={m.landing.mobileNavAria}>
-      <a href="/services/">{m.common.services}</a><a href="#plans">{m.common.plans}</a><a href="#guide">{m.common.guide}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>{Astro.locals.account ? <a href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea}</a> : <><a href="/login/">{m.common.signIn}</a><a href="/register/">{m.common.signUp}</a></>}
+      <a href="/services/">{m.common.services}</a><a href="/games/">{lang === 'en' ? 'Hot games' : 'Game hot'}</a><a href="#plans">{m.common.plans}</a><a href="#guide">{m.common.guide}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>{Astro.locals.account ? <a href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea}</a> : <><a href="/login/">{m.common.signIn}</a><a href="/register/">{m.common.signUp}</a></>}
       <div style="padding-top:6px;"><LangToggle lang={lang} /></div>
     </nav>
   </header>
