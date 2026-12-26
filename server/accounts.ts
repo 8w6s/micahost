@@ -58,6 +58,22 @@ export function database() {
   const path = process.env.MICAHOST_DB ?? resolve('data', 'micahost.sqlite');
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   db = new Database(path, { create: true, strict: true });
+  // Rollback guard (prod3 drill): restore already refuses backups
+  // stamped newer than this build, but boot did not — rolling code
+  // back onto a DB migrated by a newer build would run old migrations
+  // against a schema they do not understand. Fail closed BEFORE any
+  // CREATE/ALTER runs; operator either re-deploys the newer build or
+  // restores the pre-update backup (docs/production-deploy.md §5).
+  const stampedVersion = db.query<{ user_version: number }, []>('PRAGMA user_version')
+    .get()?.user_version ?? 0;
+  if (stampedVersion > DB_SCHEMA_VERSION) {
+    const message = `database schema version ${stampedVersion} is newer than this build supports `
+      + `(${DB_SCHEMA_VERSION}); refusing to boot old code on a newer database — `
+      + 'deploy the newer build or restore the pre-update backup';
+    db.close();
+    db = undefined;
+    throw new Error(message);
+  }
   db.run(`
     PRAGMA foreign_keys = ON;
     PRAGMA journal_mode = WAL;

@@ -94,6 +94,8 @@ export interface LaunchSnapshot {
   /** L5 additions (optional for hand-built snapshots in tests). */
   wakeMode?: string;
   lastSuccessfulBackupAt?: number | null;
+  /** Collector clock for staleness checks (tests pin it). */
+  now?: number;
   nodeCoverageOk?: boolean;
   nodeCoverageDetail?: string;
 }
@@ -451,15 +453,26 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       '/admin/infrastructure/'));
   }
   if (s.lastSuccessfulBackupAt !== undefined) {
-    checks.push(s.lastSuccessfulBackupAt
+    // Stale = 2 missed daily cycles (default interval 24h). Before
+    // prod3 this check stayed "ok" forever after one success, so a
+    // silently broken backup scheduler never surfaced here.
+    const backupAgeMs = s.lastSuccessfulBackupAt
+      ? (s.now ?? Date.now()) - s.lastSuccessfulBackupAt
+      : null;
+    const backupStale = backupAgeMs !== null && backupAgeMs > 48 * 60 * 60 * 1000;
+    checks.push(s.lastSuccessfulBackupAt && !backupStale
       ? check('backup-success', 'ops', 'ok',
         'Backup thành công gần nhất', 'Last successful backup',
         `Có backup service hoàn thành lúc ${new Date(s.lastSuccessfulBackupAt).toISOString()}. Vẫn cần diễn tập restore thủ công.`,
         `A service backup completed at ${new Date(s.lastSuccessfulBackupAt).toISOString()}. A manual restore drill is still required.`)
       : check('backup-success', 'ops', 'warn',
         'Backup thành công gần nhất', 'Last successful backup',
-        'Chưa có backup service nào hoàn thành thành công trong DB — đường backup chưa được chứng minh chạy thật.',
-        'No service backup has ever completed successfully in the DB — the backup path is unproven.'));
+        s.lastSuccessfulBackupAt
+          ? `Backup service thành công gần nhất đã từ ${new Date(s.lastSuccessfulBackupAt).toISOString()} (quá 48 giờ) — scheduler backup có thể đã hỏng im lặng. Kiểm tra Admin → Tự động hóa + log backup.create_failed.`
+          : 'Chưa có backup service nào hoàn thành thành công trong DB — đường backup chưa được chứng minh chạy thật.',
+        s.lastSuccessfulBackupAt
+          ? `Last successful service backup was ${new Date(s.lastSuccessfulBackupAt).toISOString()} (over 48 hours ago) — the backup scheduler may have silently broken. Check Admin → Automation + backup.create_failed logs.`
+          : 'No service backup has ever completed successfully in the DB — the backup path is unproven.'));
   }
 
   checks.push(check('manual-payment-test', 'money', 'manual',
@@ -692,6 +705,7 @@ export function collectLaunchSnapshot(
         ).get()?.t ?? null;
       } catch { return null; }
     })(),
+    now: Date.now(),
     ...nodeCoverage(snapshotErrors, publishCandidates),
   };
   return snapshot;

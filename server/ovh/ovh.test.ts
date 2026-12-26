@@ -264,3 +264,22 @@ test('L4: bootstrap script loopback, quoted heredoc, pinned Bun, sourced health 
   expect(script).toContain('chmod 600 /etc/mica-agent.env');
   expect(script).not.toContain('|| true');
 });
+
+test('prod3: bootstrap fetches wake-proxy too, restarts on re-run, retries health', () => {
+  const p = prov.createProvisioning({ planId: 'rise-game-1', region: 'syd', nodeName: 'prod3-boot', mock: true });
+  const fetched = prov.buildBootstrapScript(p, 'https://example.invalid/agent/agent.ts');
+  expect(fetched).toContain('/opt/mica-agent/agent.ts');
+  expect(fetched).toContain('https://example.invalid/agent/wake-proxy.ts');
+  expect(fetched).toContain('/opt/mica-agent/wake-proxy.ts');
+  // No source URL: both files are an explicit preflight, not a TODO
+  // that lets systemd crash-loop on the missing ./wake-proxy import.
+  const manual = prov.buildBootstrapScript(p);
+  expect(manual).toContain('test -f /opt/mica-agent/agent.ts && test -f /opt/mica-agent/wake-proxy.ts');
+  // Idempotent re-run: restart picks up new token/code; health retries.
+  expect(manual).toContain('systemctl enable mica-agent && systemctl restart mica-agent');
+  expect(manual).toContain('seq 1 30');
+  expect(manual).toContain('umask 077');
+  expect(manual).toContain('RestartSec=3');
+  // Tampered token must never reach the sourced env heredoc.
+  expect(() => prov.buildBootstrapScript({ ...p, agentToken: 'x"; rm -rf / #' })).toThrow();
+});

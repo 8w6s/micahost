@@ -94,3 +94,18 @@ test('corrupt or foreign backups are rejected before touching the target', () =>
   expect(() => restoreDatabase(foreign, target, { force: true })).toThrow(/not a micahost database/);
   expect(readMarker(target)).toBe('victim');
 });
+
+test('prod3: boot refuses a DB stamped newer than this build (rollback guard)', () => {
+  const future = join(dir, 'future.sqlite');
+  makeDb(future, 'from-the-future');
+  const stamp = new Database(future, { strict: true });
+  stamp.run('PRAGMA user_version = 99');
+  stamp.close();
+  // database() caches per-process, so probe in a subprocess.
+  const proc = Bun.spawnSync(
+    ['bun', '-e', "import('./server/accounts.ts').then((m) => m.database())"],
+    { cwd: join(import.meta.dir, '..'), env: { ...process.env, MICAHOST_DB: future } },
+  );
+  expect(proc.exitCode).not.toBe(0);
+  expect(proc.stderr.toString()).toContain('newer than this build supports');
+});

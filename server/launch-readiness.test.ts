@@ -272,3 +272,19 @@ test('L4: node check requires a healthy Mica Agent, not just any enabled node', 
   }));
   expect(byId(mixed, 'node').status).toBe('warn');
 });
+
+test('prod3: backup-success warns when last success is stale (>48h)', () => {
+  const now = Date.now();
+  const fresh = launch.buildLaunchChecks(goodSnapshot({
+    lastSuccessfulBackupAt: now - 60_000, now,
+  }));
+  expect(byId(fresh, 'backup-success').status).toBe('ok');
+  const stale = launch.buildLaunchChecks(goodSnapshot({
+    lastSuccessfulBackupAt: now - 49 * 60 * 60 * 1000, now,
+  }));
+  expect(byId(stale, 'backup-success').status).toBe('warn');
+  const never = launch.buildLaunchChecks(goodSnapshot({
+    lastSuccessfulBackupAt: null, now,
+  }));
+  expect(byId(never, 'backup-success').status).toBe('warn');
+});

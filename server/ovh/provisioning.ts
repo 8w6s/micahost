@@ -317,29 +317,63 @@ export function buildBootstrapScript(
   bunVersion: string = BOOTSTRAP_BUN_VERSION,
 ): string {
   if (!/^\d+\.\d+\.\d+$/.test(bunVersion)) throw new Error('invalid Bun version pin');
+  // Token lands verbatim in a sourced env file: refuse anything that
+  // could break out of the heredoc / inject shell (generated tokens
+  // are 64 hex chars; this guards tampered/legacy rows).
+  if (!/^[A-Za-z0-9._-]{32,}$/.test(p.agentToken)) {
+    throw new Error('agent token không hợp lệ để ghi vào bootstrap script');
+  }
+  // Comment fields are operator-influenced (manual region): strip
+  // anything that could start a new script line.
+  const commentField = (value: string) => value.replace(/[^A-Za-z0-9@._/-]/g, '-').slice(0, 64);
+  // agent.ts imports ./wake-proxy — fetching only agent.ts leaves a
+  // node that crash-loops on boot. Derive the sibling URL when the
+  // source URL names agent.ts; otherwise both files are a TODO.
+  const wakeSourceUrl = /\/agent\.ts($|\?)/.test(agentSourceUrl)
+    ? agentSourceUrl.replace(/\/agent\.ts($|\?)/, '/wake-proxy.ts$1')
+    : '';
   return [
     '#!/usr/bin/env bash',
-    `# Bootstrap Mica Agent cho node ${p.nodeName} (OVH ${p.planId} @ ${p.region})`,
+    `# Bootstrap Mica Agent cho node ${commentField(p.nodeName)} (${commentField(p.planId)} @ ${commentField(p.region)})`,
+    '# Chạy lại được (idempotent): ghi đè env/unit + restart agent để nhận token/code mới.',
     'set -euo pipefail',
+    '[ "$(id -u)" = "0" ] || { echo "Chạy script này bằng root (sudo -i) trên node." >&2; exit 1; }',
     'export DEBIAN_FRONTEND=noninteractive',
-    'apt-get update && apt-get install -y docker.io curl unzip ca-certificates',
+    '# iproute2/nftables: egress shaping của agent (MICA_AGENT_EGRESS_SHAPING=1) cần tc/nft.',
+    'apt-get update && apt-get install -y docker.io curl unzip ca-certificates iproute2 nftables',
     'systemctl enable --now docker',
     '# Bun runtime cho agent: installer tải về file rồi chạy bản pin, không pipe-to-bash latest.',
     'curl -fsSL https://bun.sh/install -o /tmp/bun-install.sh',
     `bash /tmp/bun-install.sh "bun-v${bunVersion}"`,
     'rm -f /tmp/bun-install.sh',
+    '/root/.bun/bin/bun --version',
     'install -d -m 750 /opt/mica-agent /var/lib/mica-agent/servers',
-    agentSourceUrl
-      ? `curl -fsSL ${JSON.stringify(agentSourceUrl)} -o /opt/mica-agent/agent.ts`
-      : '# TODO: copy agent/agent.ts từ repo micahost vào /opt/mica-agent/agent.ts',
+    ...(agentSourceUrl && wakeSourceUrl
+      ? [
+        `curl -fsSL ${JSON.stringify(agentSourceUrl)} -o /opt/mica-agent/agent.ts`,
+        `curl -fsSL ${JSON.stringify(wakeSourceUrl)} -o /opt/mica-agent/wake-proxy.ts`,
+      ]
+      : [
+        '# TODO: copy CẢ HAI file agent/agent.ts + agent/wake-proxy.ts từ repo micahost',
+        '# vào /opt/mica-agent/ (agent.ts import ./wake-proxy, thiếu là crash-loop).',
+        'test -f /opt/mica-agent/agent.ts && test -f /opt/mica-agent/wake-proxy.ts',
+      ]),
+    '# umask 077 TRƯỚC khi ghi: token không bao giờ nằm trong file world-readable,',
+    '# kể cả khoảnh khắc giữa cat và chmod.',
+    'umask 077',
     "cat > /etc/mica-agent.env <<'ENV'",
     `MICA_AGENT_TOKEN=${p.agentToken}`,
     '# L4: agent chỉ nghe loopback; Caddy HTTPS (443) là cửa duy nhất từ panel.',
     'MICA_AGENT_HOST=127.0.0.1',
     'MICA_AGENT_PORT=9710',
     'MICA_AGENT_DATA_DIR=/var/lib/mica-agent/servers',
+    '# Wake-on-join mode node (tùy chọn, docs/deploy.md mục 4): bỏ comment 2 dòng dưới,',
+    '# mở 25565/tcp, SRV hostname Minecraft trỏ về node này.',
+    '#MICA_AGENT_WAKE_PROXY=1',
+    '#MICA_AGENT_WAKE_HOST=0.0.0.0',
     'ENV',
     'chmod 600 /etc/mica-agent.env',
+    'umask 022',
     "cat > /etc/systemd/system/mica-agent.service <<'UNIT'",
     '[Unit]',
     'Description=Mica Agent',
@@ -349,15 +383,36 @@ export function buildBootstrapScript(
     'EnvironmentFile=/etc/mica-agent.env',
     'ExecStart=/root/.bun/bin/bun /opt/mica-agent/agent.ts',
     'Restart=always',
+    'RestartSec=3',
     '[Install]',
     'WantedBy=multi-user.target',
     'UNIT',
-    'systemctl daemon-reload && systemctl enable --now mica-agent',
+    '# restart (không chỉ enable --now): chạy lại script phải nạp token/code mới,',
+    '# enable --now là no-op khi service đã chạy với cấu hình cũ.',
+    'systemctl daemon-reload && systemctl enable mica-agent && systemctl restart mica-agent',
     '# Bắt buộc trước khi bật node: Caddy HTTPS trên 443 reverse_proxy 127.0.0.1:9710',
     '# (hostname thật + chứng chỉ), rồi sửa endpoint node trong panel thành https://<hostname>.',
     '# Không mở 9710 ra ngoài; node đăng ký ở trạng thái tắt cho tới khi admin bật.',
+    '# Firewall (docs/deploy.md mục 4) — tự rà IP quản trị/panel trước khi bật ufw:',
+    '#   ufw allow from <IP-quan-tri> to any port 22 proto tcp',
+    '#   ufw allow from <IP-panel> to any port 443 proto tcp',
+    '#   ufw allow 32768:60999/tcp && ufw allow 32768:60999/udp   # cổng game ephemeral',
+    '#   ufw allow 25565/tcp   # chỉ khi bật wake proxy ở trên',
+    '# Lưu ý: cổng Docker publish đi qua iptables của Docker, ufw không chặn được chúng;',
+    '# dải game ở trên là dải ephemeral của host mà Docker cấp HostPort rỗng. Cấm 2375/2376.',
     'set -a; . /etc/mica-agent.env; set +a',
-    'curl -fsS -H "Authorization: Bearer $MICA_AGENT_TOKEN" http://127.0.0.1:9710/v1/health',
+    '# Agent cần vài giây để bind: thử lại tối đa 30s thay vì curl một phát rồi báo lỗi giả.',
+    'for i in $(seq 1 30); do',
+    '  if curl -fsS -H "Authorization: Bearer $MICA_AGENT_TOKEN" http://127.0.0.1:9710/v1/health; then',
+    '    echo',
+    '    echo "Mica Agent OK. Còn phải làm: Caddy 443 + firewall ở comment trên, rồi bật node trong Admin."',
+    '    exit 0',
+    '  fi',
+    '  sleep 1',
+    'done',
+    'echo "Mica Agent không trả health sau 30s:" >&2',
+    'systemctl status mica-agent --no-pager >&2',
+    'exit 1',
   ].join('\n');
 }
 
