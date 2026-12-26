@@ -825,6 +825,13 @@ export function saveCatalogProduct(input: {
   networkSpec?: string;
   ramType?: string;
   storageSpec?: string;
+  /** H1: staff actor for publish guardrails + audit; null/omitted = not full admin. */
+  actorId?: number | null;
+  quotaOverrideReason?: string;
+  /** Internal checkout artifact (custom slider): price comes from admin-set
+   * slider config and quota is checked in createOrder, so publish
+   * guardrails do not apply. Never set from request input. */
+  systemGenerated?: boolean;
 }) {
   seedCatalog();
   const name = input.name.trim();
@@ -843,7 +850,7 @@ export function saveCatalogProduct(input: {
   }
   const id = input.id || `${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48)}-${randomUUID().slice(0, 6)}`;
   if (!/^[a-z0-9-]{1,60}$/.test(id)) throw new Error('invalid product id');
-  const current = input.id ? database().query<{ name: string; provision_config: string | null; location_stock: string | null; setup_fee: number; is_preorder: number; preorder_days: number; cpu_group: string; network_spec: string; ram_type: string; storage_spec: string }, [string]>('SELECT name, provision_config, location_stock, setup_fee, is_preorder, preorder_days, cpu_group, network_spec, ram_type, storage_spec FROM catalog_products WHERE id = ?').get(id) : null;
+  const current = input.id ? database().query<{ name: string; monthly_price: number | null; ram: string; enabled: number; locations: string; provision_config: string | null; location_stock: string | null; setup_fee: number; is_preorder: number; preorder_days: number; cpu_group: string; network_spec: string; ram_type: string; storage_spec: string }, [string]>('SELECT name, monthly_price, ram, enabled, locations, provision_config, location_stock, setup_fee, is_preorder, preorder_days, cpu_group, network_spec, ram_type, storage_spec FROM catalog_products WHERE id = ?').get(id) : null;
   if (isLegacyDemoProduct(id, current?.name ?? name)) throw new Error('legacy demo product is read-only');
   const choices = [...new Set(input.selectedLocations)].filter((item) => listLocations().includes(item));
   const visible = input.enabled && input.price > 0 && choices.length > 0;
@@ -867,6 +874,15 @@ export function saveCatalogProduct(input: {
       throw new Error('startup command too long');
     }
   }
+  // H1 (bughunt11): opening/repricing a plan through the catalog editor
+  // passes the same publish money guardrails as bulk publish.
+  if (visible && !input.systemGenerated) {
+    assertCatalogSaveAllowed(input.actorId ?? null, {
+      name, panelType, ram, price: input.price,
+      previous: current ? { monthly_price: current.monthly_price, ram: current.ram, enabled: current.enabled } : null,
+      overrideReason: input.quotaOverrideReason,
+    });
+  }
   const locationStockJson = input.locationStock === undefined
     ? (current?.location_stock ?? '{}')
     : JSON.stringify(parseLocationStock(input.locationStock));
@@ -877,16 +893,30 @@ export function saveCatalogProduct(input: {
   const networkSpec = input.networkSpec === undefined ? (current?.network_spec ?? '') : input.networkSpec.trim().slice(0, 80);
   const ramType = input.ramType === undefined ? (current?.ram_type ?? '') : input.ramType.trim().slice(0, 60);
   const storageSpec = input.storageSpec === undefined ? (current?.storage_spec ?? '') : input.storageSpec.trim().slice(0, 80);
-  database().query(`INSERT INTO catalog_products
-    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, ptero_databases, ptero_allocations, ptero_backups, enabled, is_template, provision_config, location_stock, setup_fee, is_preorder, preorder_days, cpu_group, network_spec, ram_type, storage_spec, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, panel_type=excluded.panel_type, name=excluded.name, cpu=excluded.cpu,
-      ram=excluded.ram, disk=excluded.disk, use_case=excluded.use_case, monthly_price=excluded.monthly_price,
-      locations=excluded.locations, ptero_databases=excluded.ptero_databases, ptero_allocations=excluded.ptero_allocations,
-      ptero_backups=excluded.ptero_backups, enabled=excluded.enabled, is_template=0, provision_config=excluded.provision_config, location_stock=excluded.location_stock,
-      setup_fee=excluded.setup_fee, is_preorder=excluded.is_preorder, preorder_days=excluded.preorder_days, cpu_group=excluded.cpu_group, network_spec=excluded.network_spec, ram_type=excluded.ram_type, storage_spec=excluded.storage_spec, updated_at=excluded.updated_at`)
-    .run(id, kind, panelType, name, cpu, ram, disk, useCase, input.price || null, JSON.stringify(choices), pteroDatabases, pteroAllocations, pteroBackups, visible ? 1 : 0, provisionJson, locationStockJson, setupFee, isPreorder, preorderDays, cpuGroup, networkSpec, ramType, storageSpec, Date.now());
-  return { published: Boolean(visible) };
+  const auditDetail = [
+    `${current?.name ?? '(mới)'} → ${name}`,
+    `giá ${current?.monthly_price ?? 'chưa có'} → ${input.price || 'chưa có'} ₫/tháng`,
+    `RAM ${current?.ram ?? '—'} → ${ram}`,
+    `khu vực ${current?.locations ?? '[]'} → ${JSON.stringify(choices)}`,
+    visible ? 'đang mở bán' : 'bản nháp',
+    input.quotaOverrideReason?.trim() ? `OVERRIDE quota: ${input.quotaOverrideReason.trim().slice(0, 300)}` : '',
+  ].filter(Boolean).join(' · ').slice(0, 500);
+  const write = database().transaction(() => {
+    database().query(`INSERT INTO catalog_products
+      (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, ptero_databases, ptero_allocations, ptero_backups, enabled, is_template, provision_config, location_stock, setup_fee, is_preorder, preorder_days, cpu_group, network_spec, ram_type, storage_spec, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, panel_type=excluded.panel_type, name=excluded.name, cpu=excluded.cpu,
+        ram=excluded.ram, disk=excluded.disk, use_case=excluded.use_case, monthly_price=excluded.monthly_price,
+        locations=excluded.locations, ptero_databases=excluded.ptero_databases, ptero_allocations=excluded.ptero_allocations,
+        ptero_backups=excluded.ptero_backups, enabled=excluded.enabled, is_template=0, provision_config=excluded.provision_config, location_stock=excluded.location_stock,
+        setup_fee=excluded.setup_fee, is_preorder=excluded.is_preorder, preorder_days=excluded.preorder_days, cpu_group=excluded.cpu_group, network_spec=excluded.network_spec, ram_type=excluded.ram_type, storage_spec=excluded.storage_spec, updated_at=excluded.updated_at`)
+      .run(id, kind, panelType, name, cpu, ram, disk, useCase, input.price || null, JSON.stringify(choices), pteroDatabases, pteroAllocations, pteroBackups, visible ? 1 : 0, provisionJson, locationStockJson, setupFee, isPreorder, preorderDays, cpuGroup, networkSpec, ramType, storageSpec, Date.now());
+    if (input.actorId) {
+      recordAdminAudit(input.actorId, current ? 'Cập nhật gói dịch vụ' : 'Tạo gói dịch vụ', 'product', id, auditDetail);
+    }
+  });
+  write.immediate();
+  return { published: Boolean(visible), id, auditDetail };
 }
 
 export function normalizeSshPublicKey(value: string) {
@@ -1001,6 +1031,7 @@ import { recordAdminAudit } from "./shop/coupons-audit";
 import { reverifyStaleServiceDomains } from './shop/domains';
 import { releaseSubdomainForTerminatedService } from './shop/subdomain';
 import {
+  assertCatalogSaveAllowed,
   enqueueWaitlistForQuotaBlock,
   fulfillWaitlistForOrder,
   monthlyQuotaFitsDelta,
@@ -1670,9 +1701,10 @@ export function applyInvoicePaidTransition(
     invoice_type: string | null;
     term_months: number | null;
     upgrade_target_product_id: string | null;
+    upgrade_target_monthly_price: number | null;
     topup_bonus_vnd: number | null;
   }, [string]>(
-    'SELECT number, amount, period_start, period_end, invoice_type, term_months, upgrade_target_product_id, topup_bonus_vnd FROM invoices WHERE id = ?'
+    'SELECT number, amount, period_start, period_end, invoice_type, term_months, upgrade_target_product_id, upgrade_target_monthly_price, topup_bonus_vnd FROM invoices WHERE id = ?'
   ).get(invoiceId);
   if (!invoiceMeta || invoiceMeta.period_end <= invoiceMeta.period_start) throw new Error('invalid billing period');
 
@@ -1731,7 +1763,14 @@ export function applyInvoicePaidTransition(
   ).get(order.id);
   // H1: tiền về nhưng quota tháng đầy -> cộng ví toàn bộ + vào waitlist,
   // không cấp/gia hạn/nâng cấp vượt quota node.
+  // M1 (bughunt11): wallet-credit terminal paths stamp refunded_at so an
+  // admin refund can never credit the same invoice a second time.
+  const stampWalletCredited = (note: string) => {
+    db.query('UPDATE invoices SET refunded_at = ?, refund_note = ? WHERE id = ? AND refunded_at IS NULL')
+      .run(now, note.slice(0, 200), invoiceId);
+  };
   const quotaBlocked = (ramGb: number, productId: string, productName: string) => {
+    stampWalletCredited('Đã cộng ví do quota gói tháng đầy khi thanh toán (waitlist)');
     creditWalletAmount(
       db, order.account_id, invoiceMeta.amount,
       `Cộng ví hóa đơn ${invoiceMeta.number} (quota gói tháng đã đầy khi thanh toán; đã đưa vào danh sách chờ)`,
@@ -1751,6 +1790,7 @@ export function applyInvoicePaidTransition(
       /* The service expired/was suspended between invoice creation and
          payment: upgrading specs on a dead service gives the customer
          nothing usable, so credit the full amount to their wallet. */
+      stampWalletCredited('Đã cộng ví: dịch vụ hết hạn/tạm ngưng trước khi thanh toán nâng cấp');
       creditWalletAmount(
         db, order.account_id, invoiceMeta.amount,
         `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (dịch vụ đã hết hạn/tạm ngưng trước khi thanh toán)`,
@@ -1773,10 +1813,46 @@ export function applyInvoicePaidTransition(
       ptero_databases: number;
       ptero_allocations: number;
       ptero_backups: number;
+      enabled: number;
+      locations: string;
     }, [string]>(
-      'SELECT id, name, cpu, ram, disk, monthly_price, ptero_databases, ptero_allocations, ptero_backups FROM catalog_products WHERE id = ?'
+      'SELECT id, name, cpu, ram, disk, monthly_price, ptero_databases, ptero_allocations, ptero_backups, enabled, locations FROM catalog_products WHERE id = ?'
     ).get(invoiceMeta.upgrade_target_product_id);
     if (!targetPlan || !targetPlan.monthly_price) throw new Error('target product missing');
+    // L14 (bughunt11): a stale upgrade invoice must not upgrade into a plan
+    // unpublished / moved out of the service location since issuance;
+    // credit the wallet instead (exactly-once via refunded_at stamp).
+    let targetLocations: string[] = [];
+    try { const parsed = JSON.parse(targetPlan.locations); if (Array.isArray(parsed)) targetLocations = parsed.filter((v) => typeof v === 'string'); } catch { targetLocations = []; }
+    if (targetPlan.enabled !== 1 || !targetLocations.includes(order.location)) {
+      stampWalletCredited('Đã cộng ví: gói đích nâng cấp đã gỡ mở bán/đổi khu vực');
+      creditWalletAmount(
+        db, order.account_id, invoiceMeta.amount,
+        `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (gói đích không còn mở bán tại khu vực dịch vụ)`,
+        invoiceId, now,
+      );
+      recordServiceEvent(
+        db, existing.id, actorId, 'status', existing.status, existing.status,
+        `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì gói ${targetPlan.name} không còn mở bán tại ${order.location}`,
+        now,
+      );
+      return { serviceId: existing.id, isRenewal: false, isUpgrade: false, isTopup: false, creditedAmount: invoiceMeta.amount };
+    }
+    // M8: backfill pre-upgrade snapshot for invoices issued before the
+    // snapshot columns existed, from the still-unmodified order row.
+    db.query(`UPDATE invoices SET
+        upgrade_from_product_id = COALESCE(upgrade_from_product_id, ?),
+        upgrade_from_product_name = COALESCE(upgrade_from_product_name, ?),
+        upgrade_from_cpu = COALESCE(upgrade_from_cpu, ?),
+        upgrade_from_ram = COALESCE(upgrade_from_ram, ?),
+        upgrade_from_disk = COALESCE(upgrade_from_disk, ?),
+        upgrade_from_monthly_price = COALESCE(upgrade_from_monthly_price, ?),
+        upgrade_from_ptero_databases = COALESCE(upgrade_from_ptero_databases, ?),
+        upgrade_from_ptero_allocations = COALESCE(upgrade_from_ptero_allocations, ?),
+        upgrade_from_ptero_backups = COALESCE(upgrade_from_ptero_backups, ?)
+      WHERE id = ?`)
+      .run(order.product_id, order.product_name, order.cpu, order.ram, order.disk,
+        order.monthly_price, order.ptero_databases, order.ptero_allocations, order.ptero_backups, invoiceId);
     // H2: nâng cấp chỉ kiểm phần RAM tăng thêm so với quota còn lại.
     if (isMonthlyGameOrder(db, order, existing.id)) {
       const targetRam = parseRamGb(targetPlan.ram);
@@ -1806,7 +1882,7 @@ export function applyInvoicePaidTransition(
         targetPlan.cpu,
         targetPlan.ram,
         targetPlan.disk,
-        targetPlan.monthly_price,
+        invoiceMeta.upgrade_target_monthly_price ?? targetPlan.monthly_price,
         targetPlan.ptero_databases,
         targetPlan.ptero_allocations,
         targetPlan.ptero_backups,
@@ -4648,7 +4724,7 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
   if (!service || service.status !== 'active' || service.expires_at <= now) return [];
   const remainingDays = Math.max(1, Math.ceil((service.expires_at - now) / 86_400_000));
   const cycleDays = Math.max(30, service.term_months * 30);
-  const ratio = Math.min(1, Math.max(0.05, remainingDays / cycleDays));
+  const ratio = Math.min(1, Math.max(0, remainingDays / cycleDays)); // L14: no 5% floor — 1 day left of a 12-month term is ~1 day of diff
 
   return listCatalogProducts(true)
     .filter((plan) =>
@@ -4661,7 +4737,7 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
     .map((plan) => {
       const targetMonthly = plan.monthly_price ?? 0;
       const fullDiff = (targetMonthly - service.monthly_price) * Math.max(1, service.term_months);
-      const proratedAmount = Math.max(5_000, Math.round((fullDiff * ratio) / 1_000) * 1_000);
+      const proratedAmount = Math.max(1_000, Math.round((fullDiff * ratio) / 1_000) * 1_000);
       return {
         productId: plan.id,
         name: plan.name,
@@ -4687,8 +4763,10 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
   const db = database();
   const now = Date.now();
   const run = db.transaction(() => {
-    const service = db.query<ShopService & { order_id: string; term_months: number }, [string, number]>(`
-      SELECT s.*, o.term_months
+    const service = db.query<ShopService & { order_id: string; term_months: number; order_product_id: string; order_monthly_price: number; order_ptero_databases: number; order_ptero_allocations: number; order_ptero_backups: number }, [string, number]>(`
+      SELECT s.*, o.term_months, o.product_id AS order_product_id, o.monthly_price AS order_monthly_price,
+        o.ptero_databases AS order_ptero_databases, o.ptero_allocations AS order_ptero_allocations,
+        o.ptero_backups AS order_ptero_backups
       FROM services s JOIN orders o ON o.id = s.order_id
       WHERE s.id = ? AND s.account_id = ?
     `).get(serviceId, accountId);
@@ -4748,9 +4826,15 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
     const number = `UPG-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
 
     db.query(`INSERT INTO invoices
-      (id, order_id, account_id, number, amount, status, invoice_type, term_months, upgrade_target_product_id, due_at, period_start, period_end)
-      VALUES (?, ?, ?, ?, ?, 'unpaid', 'upgrade', ?, ?, ?, ?, ?)`)
-      .run(id, service.order_id, accountId, number, selected.proratedAmount, service.term_months, selected.productId, Math.min(now + 24 * 60 * 60 * 1000, service.expires_at), periodStart, periodEnd);
+      (id, order_id, account_id, number, amount, status, invoice_type, term_months, upgrade_target_product_id, upgrade_target_monthly_price,
+       upgrade_from_product_id, upgrade_from_product_name, upgrade_from_cpu, upgrade_from_ram, upgrade_from_disk,
+       upgrade_from_monthly_price, upgrade_from_ptero_databases, upgrade_from_ptero_allocations, upgrade_from_ptero_backups,
+       due_at, period_start, period_end)
+      VALUES (?, ?, ?, ?, ?, 'unpaid', 'upgrade', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, service.order_id, accountId, number, selected.proratedAmount, service.term_months, selected.productId, selected.monthlyPrice,
+        service.order_product_id, service.product_name, service.cpu, service.ram, service.disk,
+        service.order_monthly_price, service.order_ptero_databases, service.order_ptero_allocations, service.order_ptero_backups,
+        Math.min(now + 24 * 60 * 60 * 1000, service.expires_at), periodStart, periodEnd);
     snapshotInvoicePaymentDetails(db, id);
     recordServiceEvent(
       db,
@@ -4796,8 +4880,19 @@ export function adminRefundInvoiceToWallet(
       period_end: number;
       product_id: string;
       product_name: string;
+      upgrade_from_product_id: string | null;
+      upgrade_from_product_name: string | null;
+      upgrade_from_cpu: string | null;
+      upgrade_from_ram: string | null;
+      upgrade_from_disk: string | null;
+      upgrade_from_monthly_price: number | null;
+      upgrade_from_ptero_databases: number | null;
+      upgrade_from_ptero_allocations: number | null;
+      upgrade_from_ptero_backups: number | null;
     }, [string]>(`
-      SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name
+      SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name,
+        i.upgrade_from_product_id, i.upgrade_from_product_name, i.upgrade_from_cpu, i.upgrade_from_ram, i.upgrade_from_disk,
+        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups
       FROM invoices i JOIN orders o ON o.id = i.order_id
       WHERE i.id = ?
     `).get(invoiceId);
@@ -4837,13 +4932,36 @@ export function adminRefundInvoiceToWallet(
     let revokedDays = 0;
     let serviceSuspended = false;
     let suspendedServiceId: string | null = null;
+    let downgradedServiceId: string | null = null;
     const svc = db.query<{ id: string; status: string; expires_at: number }, [string]>(
       'SELECT id, status, expires_at FROM services WHERE order_id = ?'
     ).get(invoice.order_id);
     if (svc && svc.status !== 'terminated') {
       if (invoice.invoice_type === 'upgrade') {
-        recordServiceEvent(db, svc.id, adminId, 'status', svc.status, svc.status,
-          `Hoàn tiền hóa đơn nâng cấp ${invoice.number}: cần admin hạ cấu hình gói thủ công ở core`, now);
+        // M8 (bughunt11): refunding an upgrade downgrades specs/price back
+        // to the pre-upgrade snapshot in the same transaction; core limits
+        // are re-applied after commit. Legacy invoices without a snapshot
+        // force-suspend so upgraded specs are not kept usable for free.
+        if (invoice.upgrade_from_product_id && invoice.upgrade_from_cpu && invoice.upgrade_from_ram
+          && invoice.upgrade_from_disk && invoice.upgrade_from_monthly_price) {
+          db.query(`UPDATE orders SET product_id = ?, product_name = ?, cpu = ?, ram = ?, disk = ?,
+              monthly_price = ?, ptero_databases = ?, ptero_allocations = ?, ptero_backups = ?
+            WHERE id = ?`)
+            .run(invoice.upgrade_from_product_id, invoice.upgrade_from_product_name ?? invoice.product_name,
+              invoice.upgrade_from_cpu, invoice.upgrade_from_ram, invoice.upgrade_from_disk,
+              invoice.upgrade_from_monthly_price, invoice.upgrade_from_ptero_databases ?? 0,
+              invoice.upgrade_from_ptero_allocations ?? 0, invoice.upgrade_from_ptero_backups ?? 0, invoice.order_id);
+          db.query('UPDATE services SET product_name = ?, cpu = ?, ram = ?, disk = ? WHERE id = ?')
+            .run(invoice.upgrade_from_product_name ?? invoice.product_name, invoice.upgrade_from_cpu,
+              invoice.upgrade_from_ram, invoice.upgrade_from_disk, svc.id);
+          downgradedServiceId = svc.id;
+          recordServiceEvent(db, svc.id, adminId, 'status', svc.status, svc.status,
+            `Hoàn tiền hóa đơn nâng cấp ${invoice.number}: đã hạ cấu hình về ${invoice.upgrade_from_product_name ?? ''} (${invoice.upgrade_from_cpu} · ${invoice.upgrade_from_ram} · ${invoice.upgrade_from_disk})`, now);
+        } else {
+          serviceSuspended = true;
+          recordServiceEvent(db, svc.id, adminId, 'status', svc.status, svc.status,
+            `Hoàn tiền hóa đơn nâng cấp ${invoice.number} (không có snapshot cấu hình cũ): tạm ngưng dịch vụ, admin hạ cấu hình thủ công trước khi mở lại`, now);
+        }
       } else {
         const periodMs = Math.max(0, invoice.period_end - invoice.period_start);
         if (periodMs > 0) {
@@ -4882,11 +5000,13 @@ export function adminRefundInvoiceToWallet(
       revokedDays,
       serviceSuspended,
       suspendedServiceId,
+      downgradedServiceId,
     };
   });
 
   const outcome = run.immediate();
   if (outcome.suspendedServiceId) scheduleCorePowerSync(outcome.suspendedServiceId, 'suspend');
+  else if (outcome.downgradedServiceId) setTimeout(() => { void applyServiceCoreResources(outcome.downgradedServiceId!); }, 0);
   void emailCustomerBilingual(
     outcome.accountId,
     `Hoàn tiền hóa đơn ${outcome.invoiceNumber} (+${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫)`,
@@ -7083,10 +7203,11 @@ export function createCustomOrder(
     // VPS without a template stays orderable for manual pool fulfilment;
     // undefined preserves any admin-set config on the custom product.
     provisionConfig: provisionConfig ?? undefined,
+    systemGenerated: true,
   });
 
   try {
-    return createOrder(accountId, productId, location, months, idempotencyKey, sshPublicKeyInput, couponCodeInput, selectedOsInput, allowWalletCheckout);
+    return createOrder(accountId, productId, location, months, idempotencyKey, sshPublicKeyInput, couponCodeInput, selectedOsInput, allowWalletCheckout, true);
   } catch (error) {
     /* Roll the catalog back: a failed order must not create/overwrite a
        product (unless an order already references it). */

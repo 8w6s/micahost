@@ -57,9 +57,15 @@ export function createOrder(
   sshPublicKeyInput = '',
   couponCodeInput = '',
   selectedOsInput = '',
-  allowWalletCheckout = false
+  allowWalletCheckout = false,
+  /** M2: only createCustomOrder may order a generated custom-* artifact,
+   * at the price it just recomputed from current slider config. */
+  internalCustomCheckout = false
 ) {
   seedCatalog();
+  if (!internalCustomCheckout && productId.startsWith('custom-')) {
+    throw new Error('product unavailable');
+  }
   if (![1, 3, 6, 12].includes(months) || !listLocations().includes(location) || (idempotencyKey && !/^[0-9a-f-]{36}$/i.test(idempotencyKey))) throw new Error('invalid order');
   const db = database();
   const sshPublicKey = normalizeSshPublicKey(sshPublicKeyInput);

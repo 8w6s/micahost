@@ -717,7 +717,9 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
       );
     }
     if (form.get('intent') === 'add-location') {
-      addLocation(String(form.get('location_name') ?? ''));
+      const locationName = String(form.get('location_name') ?? '');
+      addLocation(locationName);
+      recordAdminAudit(account.id, 'Thêm khu vực mở bán', 'location', locationName.trim().slice(0, 60), '', account.email);
       return Astro.redirect('/admin/products/?saved=1', 303);
     }
     if (form.get('intent') === 'save-custom-pricing') {
@@ -809,6 +811,8 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
       pteroBackups: Number(form.get('ptero_backups') ?? 0),
       provisionConfig,
       locationStock,
+      actorId: account.id,
+      quotaOverrideReason: String(form.get('quota_override_reason') ?? ''),
     });
     if (productId && form.has('ovh_plan_code')) {
       const ovhPlanCode = String(form.get('ovh_plan_code') ?? '').trim();
@@ -820,7 +824,6 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
         applyCalculatedPriceNow: false,
       });
     }
-    recordAdminAudit(account.id, productId ? 'Cập nhật gói dịch vụ' : 'Tạo gói dịch vụ', 'product', productId ?? String(form.get('name') ?? ''), `${String(form.get('name') ?? '')} · ${result.published ? 'Đang mở bán' : 'Bản nháp'}`, account.email);
     if (productDetailMatch && productId) {
       return Astro.redirect(`/admin/products/${productId}/?saved=${result.published ? 'product' : 'draft'}`, 303);
     }

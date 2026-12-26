@@ -567,6 +567,19 @@ export function database() {
   addColumn('invoices', 'refund_note', 'refund_note TEXT');
   /* L4: bonus nạp ví chốt tại lúc tạo hoá đơn (NULL = hoá đơn cũ). */
   addColumn('invoices', 'topup_bonus_vnd', 'topup_bonus_vnd INTEGER');
+  /* M8 (bughunt11): snapshot of pre-upgrade specs + target price so an
+     upgrade refund can downgrade exactly, and a stale upgrade invoice
+     cannot silently reprice to current catalog. */
+  addColumn('invoices', 'upgrade_from_product_id', 'upgrade_from_product_id TEXT');
+  addColumn('invoices', 'upgrade_from_product_name', 'upgrade_from_product_name TEXT');
+  addColumn('invoices', 'upgrade_from_cpu', 'upgrade_from_cpu TEXT');
+  addColumn('invoices', 'upgrade_from_ram', 'upgrade_from_ram TEXT');
+  addColumn('invoices', 'upgrade_from_disk', 'upgrade_from_disk TEXT');
+  addColumn('invoices', 'upgrade_from_monthly_price', 'upgrade_from_monthly_price INTEGER');
+  addColumn('invoices', 'upgrade_from_ptero_databases', 'upgrade_from_ptero_databases INTEGER');
+  addColumn('invoices', 'upgrade_from_ptero_allocations', 'upgrade_from_ptero_allocations INTEGER');
+  addColumn('invoices', 'upgrade_from_ptero_backups', 'upgrade_from_ptero_backups INTEGER');
+  addColumn('invoices', 'upgrade_target_monthly_price', 'upgrade_target_monthly_price INTEGER');
   addColumn('sessions', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
   addColumn('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'ip_address', "ip_address TEXT NOT NULL DEFAULT ''");

@@ -431,6 +431,61 @@ function assertPriceChangeAllowed(
   }
 }
 
+
+/**
+ * H1 (bughunt11): catalog editor saves must pass the same money guardrails
+ * as bulk publish. `actorId=null` (no staff actor) is treated as NOT a full
+ * admin, so deep discounts / quota overrides are refused. Quota is only
+ * re-checked when the plan becomes visible or its RAM grows — renaming an
+ * already-published plan while quota is full stays possible, but no edit
+ * can newly publish, grow RAM, or cut price past the floor unchecked.
+ */
+export function assertCatalogSaveAllowed(
+  actorId: number | null,
+  input: {
+    name: string; panelType: string; ram: string; price: number;
+    previous: { monthly_price: number | null; ram: string; enabled: number } | null;
+    overrideReason?: string;
+  },
+) {
+  if (!validPrice(input.price)) {
+    throw new PublishError('invalid-price', `${input.name}: giá mở bán phải từ 1.000–100.000.000 ₫/tháng.`);
+  }
+  const wasVisible = Boolean(input.previous?.enabled);
+  const priceChanged = !input.previous || input.previous.monthly_price !== input.price;
+  if (priceChanged || !wasVisible) {
+    // assertPriceChangeAllowed needs a numeric actor; -1 is never full admin.
+    assertPriceChangeAllowed(actorId ?? -1, {
+      name: input.name, panel_type: input.panelType, ram: input.ram,
+      monthly_price: input.previous?.monthly_price ?? null,
+    }, input.price);
+  }
+  if (input.panelType !== 'game') return;
+  const ramGb = parseRamGb(input.ram);
+  const block = publishBlockReason(ramGb);
+  if (block) throw new PublishError('blocked', `${input.name}: ${block}`);
+  const prevRamGb = input.previous ? parseRamGb(input.previous.ram) : null;
+  const ramGrew = prevRamGb === null || (ramGb !== null && ramGb > prevRamGb);
+  if (wasVisible && !ramGrew) return;
+  const quota = quotaState();
+  const config = getPublishConfig();
+  const reasons: string[] = [];
+  if (quota.full) {
+    reasons.push(`Quota tháng đã đầy: đã dùng ${fmtGb(quota.usedRamGb)} / ${fmtGb(quota.quotaRamGb)} (quota ${config.quotaPercent}% RAM bán được).`);
+  } else if (ramGb !== null && ramGb > quota.remainingRamGb) {
+    reasons.push(`${input.name} (${fmtGb(ramGb)}) lớn hơn quota tháng còn lại ${fmtGb(quota.remainingRamGb)} (đã dùng ${fmtGb(quota.usedRamGb)} / ${fmtGb(quota.quotaRamGb)}).`);
+  }
+  if (!reasons.length) return;
+  const overrideReason = (input.overrideReason ?? '').trim();
+  if (overrideReason.length < 8) {
+    throw new PublishError('quota-override-required',
+      'Vượt guardrail quota tháng: cần ghi lý do override (tối thiểu 8 ký tự) mới mở bán được.', reasons);
+  }
+  if (actorId === null || !isFullAdmin(actorId)) {
+    throw new PublishError('forbidden', 'Chỉ quản trị tối cao mới được override guardrail quota tháng.', reasons);
+  }
+}
+
 export interface BulkPublishItem { id: string; priceVnd?: number | null }
 
 export interface BulkResult {

@@ -1,0 +1,166 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000);
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+/** Bughunt11 regression tests (admin/money/auth/scheduler/env). */
+const dir = mkdtempSync(join(tmpdir(), 'micahost-bughunt11-'));
+process.env.MICAHOST_DB = join(dir, 'test.sqlite');
+const accounts = await import('./accounts');
+const shop = await import('./shop');
+let db = accounts.database();
+const location = shop.listLocations()[0];
+
+let adminId = 0;
+let staffBit0Id = 0;
+let customerId = 0;
+
+function insertAccount(email: string, role: string, staffRoleId: string | null = null) {
+  return Number(db.query(
+    'INSERT INTO accounts (email, password_hash, role, staff_role_id, balance) VALUES (?, ?, ?, ?, 0)',
+  ).run(email, 'test', role, staffRoleId).lastInsertRowid);
+}
+const balance = (id: number) => db.query<{ balance: number }, [number]>(
+  'SELECT balance FROM accounts WHERE id = ?').get(id)!.balance;
+
+beforeAll(() => {
+  accounts.closeDatabase();
+  process.env.MICAHOST_DB = join(dir, 'bughunt11.sqlite');
+  db = accounts.database();
+  shop.seedCatalog();
+  adminId = insertAccount('admin11@test.local', 'admin');
+  db.query("INSERT OR IGNORE INTO staff_roles (id, name, permissions_mask, created_at, updated_at) VALUES ('bh11-bit0', 'Bit0', '1', ?, ?)")
+    .run(Date.now(), Date.now());
+  staffBit0Id = insertAccount('staff11@test.local', 'admin', 'bh11-bit0');
+  customerId = insertAccount('cust11@test.local', 'customer');
+});
+afterAll(() => { accounts.closeDatabase(); rmSync(dir, { recursive: true, force: true }); });
+
+const pinned = { image: 'example/image:1.0' };
+
+test('H1: catalog editor cannot publish 32GB at 1 VND (staff bit 0 or no actor)', () => {
+  for (const actorId of [staffBit0Id, null, adminId]) {
+    expect(() => shop.saveCatalogProduct({
+      id: `bh11-huge-${actorId ?? 'none'}`, kind: 'hosting', panelType: 'game',
+      name: 'BH11 Huge', cpu: '8 vCPU', ram: '32 GB', disk: '100 GB',
+      useCase: 'regression test plan', price: 1, enabled: true,
+      selectedLocations: [location], provisionConfig: pinned, actorId,
+    })).toThrow();
+    const row = db.query<{ enabled: number }, [string]>(
+      'SELECT enabled FROM catalog_products WHERE id = ?').get(`bh11-huge-${actorId ?? 'none'}`);
+    expect(row?.enabled ?? 0).toBe(0);
+  }
+});
+
+test('H1: deep discount via editor needs full admin; audit records price/RAM diff', () => {
+  const base = {
+    id: 'bh11-plan', kind: 'hosting', panelType: 'game', name: 'BH11 Plan',
+    cpu: '2 vCPU', ram: '4 GB', disk: '40 GB', useCase: 'regression test plan',
+    enabled: true, selectedLocations: [location], provisionConfig: pinned,
+  };
+  shop.saveCatalogProduct({ ...base, price: 200_000, actorId: adminId });
+  // Halving below floor by limited staff is refused and price unchanged.
+  expect(() => shop.saveCatalogProduct({ ...base, price: 50_000, actorId: staffBit0Id })).toThrow();
+  expect(db.query<{ monthly_price: number }, []>(
+    "SELECT monthly_price FROM catalog_products WHERE id = 'bh11-plan'").get()!.monthly_price).toBe(200_000);
+  // Full admin may, and audit carries the diff.
+  shop.saveCatalogProduct({ ...base, price: 50_000, ram: '6 GB', actorId: adminId });
+  const audit = db.query<{ detail: string }, []>(
+    "SELECT detail FROM admin_audit_logs WHERE target_id = 'bh11-plan' ORDER BY id DESC LIMIT 1").get()!;
+  expect(audit.detail).toContain('200000 → 50000');
+  expect(audit.detail).toContain('4 GB → 6 GB');
+});
+
+test('M2: stale custom-* product is not directly orderable', () => {
+  db.query(`INSERT INTO catalog_products
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES ('custom-game-8c-32g-100d', 'hosting', 'game', 'Custom stale', '8 vCPU', '32 GB', '100 GB', 'stale custom', 1000, ?, 1, 0, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET monthly_price = 1000, enabled = 1, locations = excluded.locations`)
+    .run(JSON.stringify([location]), JSON.stringify(pinned), Date.now());
+  expect(() => shop.createOrder(customerId, 'custom-game-8c-32g-100d', location, 1)).toThrow('product unavailable');
+});
+
+function insertOrderInvoice(opts: {
+  productId: string; amount: number; invoiceType?: string; status?: string;
+  serviceStatus?: string; expiresAt?: number; monthlyPrice?: number;
+  upgradeFrom?: Record<string, unknown>; upgradeTarget?: string;
+}) {
+  const orderId = randomUUID(); const invoiceId = randomUUID(); const serviceId = randomUUID();
+  const now = Date.now();
+  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+    VALUES (?, ?, ?, 'BH11 svc', 'hosting', 'game', ?, '4 vCPU', '8 GB', '80 GB', 1, ?, ?, 'active', ?)`)
+    .run(orderId, customerId, opts.productId, location, opts.monthlyPrice ?? 200_000, opts.amount, now);
+  db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at)
+    VALUES (?, ?, ?, 'BH11 svc', 'hosting', 'game', ?, '4 vCPU', '8 GB', '80 GB', ?, ?, ?)`)
+    .run(serviceId, orderId, customerId, location, opts.serviceStatus ?? 'active', now, opts.expiresAt ?? now + 30 * 86_400_000);
+  const from = opts.upgradeFrom ?? {};
+  db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, invoice_type, upgrade_target_product_id,
+      upgrade_from_product_id, upgrade_from_product_name, upgrade_from_cpu, upgrade_from_ram, upgrade_from_disk, upgrade_from_monthly_price,
+      due_at, period_start, period_end)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(invoiceId, orderId, customerId, `BH11-${invoiceId.slice(0, 8)}`, opts.amount, opts.status ?? 'unpaid',
+      opts.invoiceType ?? 'service', opts.upgradeTarget ?? null,
+      (from.productId as string) ?? null, (from.name as string) ?? null, (from.cpu as string) ?? null,
+      (from.ram as string) ?? null, (from.disk as string) ?? null, (from.monthlyPrice as number) ?? null,
+      now + 86_400_000, now, now + 30 * 86_400_000);
+  return { orderId, invoiceId, serviceId };
+}
+
+test('M1: quota-blocked invoice credits wallet exactly once; admin refund refused', () => {
+  // Fill monthly quota: publish config default quota = 30% of 28GB = 8.4GB.
+  // Existing bh11-plan is catalog only; add a sold 8GB monthly game service.
+  const sold = insertOrderInvoice({ productId: 'bh11-plan', amount: 1, status: 'paid' });
+  void sold;
+  const before = balance(customerId);
+  const { invoiceId, orderId } = insertOrderInvoice({ productId: 'bh11-plan', amount: 100_000 });
+  // Renewal of expired service re-checks quota: expire its service.
+  db.query("UPDATE services SET expires_at = ? WHERE order_id = ?").run(Date.now() - 1000, orderId);
+  const run = db.transaction(() => shop.applyInvoicePaidTransition(db, {
+    invoiceId, orderId, actorId: adminId, now: Date.now(),
+  }));
+  const outcome = run.immediate() as { quotaBlocked?: boolean; creditedAmount: number };
+  expect(outcome.quotaBlocked).toBe(true);
+  expect(balance(customerId)).toBe(before + 100_000);
+  const inv = db.query<{ refunded_at: number | null }, [string]>(
+    'SELECT refunded_at FROM invoices WHERE id = ?').get(invoiceId)!;
+  expect(inv.refunded_at).not.toBeNull();
+  expect(() => shop.adminRefundInvoiceToWallet(invoiceId, adminId, 'double credit attempt')).toThrow();
+  expect(balance(customerId)).toBe(before + 100_000);
+});
+
+test('M1+M8: dead-service upgrade credits once; live upgrade refund downgrades specs', () => {
+  const before = balance(customerId);
+  const dead = insertOrderInvoice({
+    productId: 'bh11-plan', amount: 40_000, invoiceType: 'upgrade',
+    upgradeTarget: 'bh11-plan', serviceStatus: 'suspended',
+  });
+  const run = db.transaction(() => shop.applyInvoicePaidTransition(db, {
+    invoiceId: dead.invoiceId, orderId: dead.orderId, actorId: adminId, now: Date.now(),
+  }));
+  run.immediate();
+  expect(balance(customerId)).toBe(before + 40_000);
+  expect(() => shop.adminRefundInvoiceToWallet(dead.invoiceId, adminId, 'double credit attempt')).toThrow();
+  expect(balance(customerId)).toBe(before + 40_000);
+
+  // Paid upgrade with snapshot: refund restores order/service specs + price.
+  db.query(`INSERT OR IGNORE INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
+    VALUES ('bh11-big', 'hosting', 'game', 'BH11 Big', '8 vCPU', '16 GB', '160 GB', 'regression', 400000, ?, 0, 0, ?)`)
+    .run(JSON.stringify([location]), Date.now());
+  const up = insertOrderInvoice({
+    productId: 'bh11-big', amount: 60_000, invoiceType: 'upgrade', status: 'paid', monthlyPrice: 400_000,
+    upgradeFrom: { productId: 'bh11-plan', name: 'BH11 Plan', cpu: '2 vCPU', ram: '4 GB', disk: '40 GB', monthlyPrice: 200_000 },
+  });
+  db.query("UPDATE orders SET cpu = '8 vCPU', ram = '16 GB', disk = '160 GB' WHERE id = ?").run(up.orderId);
+  db.query("UPDATE services SET cpu = '8 vCPU', ram = '16 GB', disk = '160 GB' WHERE id = ?").run(up.serviceId);
+  const outcome = shop.adminRefundInvoiceToWallet(up.invoiceId, adminId, 'customer changed mind', false);
+  expect(outcome.downgradedServiceId).toBe(up.serviceId);
+  const order = db.query<{ product_id: string; ram: string; monthly_price: number }, [string]>(
+    'SELECT product_id, ram, monthly_price FROM orders WHERE id = ?').get(up.orderId)!;
+  expect(order).toEqual({ product_id: 'bh11-plan', ram: '4 GB', monthly_price: 200_000 });
+  const svc = db.query<{ ram: string; status: string }, [string]>(
+    'SELECT ram, status FROM services WHERE id = ?').get(up.serviceId)!;
+  expect(svc.ram).toBe('4 GB');
+  expect(svc.status).toBe('active');
+});

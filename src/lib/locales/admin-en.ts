@@ -1212,6 +1212,8 @@ export const adminEn = {
     stockLegend: 'Regional Slot Limits (blank = unlimited)',
     remainingPrefix: 'left:',
     publishPlanLabel: 'Publish this plan',
+    quotaOverrideLabel: 'Quota override reason (full admin only, when monthly quota is full)',
+    quotaOverridePlaceholder: 'E.g. 64GB node arrives next week, customer already deposited...',
     provInfraNodeProxmox: 'Assigned Infra Node (Proxmox)',
     provAutoCluster: '-- Auto-select from default cluster --',
     provDisabledTag: '[Disabled]',
