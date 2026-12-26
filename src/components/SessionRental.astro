@@ -37,7 +37,19 @@ const peopleLabel = (count: number) => fmt(plural(lang, count, c.peopleOne, c.pe
 const seatsLabel = (count: number) => fmt(plural(lang, count, c.seatsOne, c.seatsOther), { count });
 
 const products = mode === 'list' ? listSessionProducts() : [];
-const mySessions = mode === 'list' ? listMyRentalSessions(account.id) : [];
+const mySessionsRaw = mode === 'list' ? listMyRentalSessions(account.id) : [];
+// adhd6: running/collecting sessions first — they are the next action.
+const sessionRank = (st: string) => st === 'active' ? 0 : st === 'collecting' ? 1 : 2;
+const mySessions = [...mySessionsRaw].sort((a, b) => sessionRank(a.session.status) - sessionRank(b.session.status));
+const remainText = (item: (typeof mySessions)[number]) => {
+  if (item.session.status === 'active' && item.session.ends_at) {
+    const mins = Math.max(0, Math.round((item.session.ends_at - Date.now()) / 60_000));
+    const label = mins >= 60 ? `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ''}` : `${mins}m`;
+    return fmt(t.remainExtend, { label });
+  }
+  if (item.session.status === 'collecting') return t.collectingShare;
+  return '';
+};
 const myBundles = mode === 'list' ? listMyBundles(account.id) : [];
 const notices = mode === 'list' || mode === 'detail' ? listSessionNotices(account.id) : [];
 const bundleStatusLabel: Record<string, string> = {
@@ -270,7 +282,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
                 </span>
                 <span class="sr-session-side">
                   <span class:list={['ws-status', statusTone[item.session.status]]}>{statusLabel[item.session.status]}</span>
-                  <small>{vnd(item.paid_total)} / {vnd(item.session.total_amount)}</small>
+                  <small>{remainText(item) || `${vnd(item.paid_total)} / ${vnd(item.session.total_amount)}`}</small>
                 </span>
                 <Icon name="arrow-right" />
               </a>
@@ -695,7 +707,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     .sr-invite { flex-direction: column; }
     .sr-pay-actions > * { flex: 1 1 100%; }
     .sr-join-dl { grid-template-columns: 1fr; }
-    .sr-session-side small { display: none; }
+    .sr-session-side small { display: block; text-align: right; }
   }
 </style>
 

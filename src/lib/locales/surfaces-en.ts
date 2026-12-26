@@ -566,6 +566,8 @@ export const surfacesEn = {
     myTitle: 'My sessions',
     myLead: 'Sessions you created or were invited to.',
     myEmpty: 'No sessions yet. Create your first one above and send the link to your group.',
+    remainExtend: '{label} left · extend',
+    collectingShare: 'collecting shares · tap to share the link',
     myRowDetail: '{name} · {hours}h · {members}/{split} people · {role}',
     roleHost: 'You host',
     roleInvited: 'You were invited',
