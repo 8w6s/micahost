@@ -461,30 +461,30 @@ export function ensureAddonTables() {
       .all().map((row) => row.name),
   );
   if (!addonColumns.has('last_checked_at')) {
-    db.run('ALTER TABLE service_addons ADD COLUMN last_checked_at INTEGER');
+    try { db.run('ALTER TABLE service_addons ADD COLUMN last_checked_at INTEGER'); } catch { /* duplicate-column race */ }
   }
   /* Modrinth-canonical artwork migration (older DBs). */
   if (!addonColumns.has('icon_url')) {
-    db.run('ALTER TABLE service_addons ADD COLUMN icon_url TEXT');
+    try { db.run('ALTER TABLE service_addons ADD COLUMN icon_url TEXT'); } catch { /* duplicate-column race */ }
   }
   if (!addonColumns.has('color')) {
-    db.run('ALTER TABLE service_addons ADD COLUMN color INTEGER');
+    try { db.run('ALTER TABLE service_addons ADD COLUMN color INTEGER'); } catch { /* duplicate-column race */ }
   }
   if (!addonColumns.has('artwork_checked_at')) {
-    db.run('ALTER TABLE service_addons ADD COLUMN artwork_checked_at INTEGER');
+    try { db.run('ALTER TABLE service_addons ADD COLUMN artwork_checked_at INTEGER'); } catch { /* duplicate-column race */ }
   }
   const packColumns = new Set(
     db.query<{ name: string }, []>('PRAGMA table_info(service_modpacks)')
       .all().map((row) => row.name),
   );
   if (!packColumns.has('icon_url')) {
-    db.run('ALTER TABLE service_modpacks ADD COLUMN icon_url TEXT');
+    try { db.run('ALTER TABLE service_modpacks ADD COLUMN icon_url TEXT'); } catch { /* duplicate-column race */ }
   }
   if (!packColumns.has('color')) {
-    db.run('ALTER TABLE service_modpacks ADD COLUMN color INTEGER');
+    try { db.run('ALTER TABLE service_modpacks ADD COLUMN color INTEGER'); } catch { /* duplicate-column race */ }
   }
   if (!packColumns.has('artwork_checked_at')) {
-    db.run('ALTER TABLE service_modpacks ADD COLUMN artwork_checked_at INTEGER');
+    try { db.run('ALTER TABLE service_modpacks ADD COLUMN artwork_checked_at INTEGER'); } catch { /* duplicate-column race */ }
   }
   tablesReadyFor = db;
 }

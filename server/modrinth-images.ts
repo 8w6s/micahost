@@ -217,7 +217,7 @@ function ensureImageCacheTable() {
       .all().map((row) => row.name),
   );
   if (!columns.has('accessed_at')) {
-    db.run('ALTER TABLE modrinth_image_cache ADD COLUMN accessed_at INTEGER');
+    try { db.run('ALTER TABLE modrinth_image_cache ADD COLUMN accessed_at INTEGER'); } catch { /* duplicate-column race */ }
   }
   db.run(`
     CREATE INDEX IF NOT EXISTS modrinth_image_cache_accessed
