@@ -4,6 +4,8 @@ Runbook theo thứ tự để đi từ "code xong" tới "nhận tiền thật c
 trên **1 panel host + 1 node OVH**. Chi tiết kỹ thuật từng bước nằm ở
 `docs/deploy.md` (panel/node/backup/rollback) và `docs/ovh-source.md`
 (mua node); file này là thứ tự + cổng kiểm tra, không lặp lại toàn bộ.
+Đường image Docker + verdict Gocker + runbook thực thi:
+`docs/production-deploy.md`.
 
 Nguyên tắc:
 

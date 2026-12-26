@@ -1,0 +1,251 @@
+# Đưa Micahost vào production để bán (image + runbook)
+
+Đường ngắn nhất từ code hiện tại tới nhận tiền thật: **1 image Docker**
+(panel: Astro SSR + Elysia API + SQLite trên volume) sau **Caddy TLS**,
+**1 node OVH Rise-Game-1 Singapore** chạy Docker + Mica Agent. Thứ tự +
+cổng kiểm tra: `docs/launch-checklist.md`. Chi tiết panel/node/backup:
+`docs/deploy.md`. Mua node: `docs/ovh-source.md`. File này không lặp lại
+chúng — nó chốt (1) verdict Gocker, (2) image/compose, (3) runbook thực
+thi khi chủ shop duyệt, (4) SePay live, (5) việc pháp lý còn chờ quyết.
+
+## 1. Gocker (boracomet/gocker) — verdict: CHƯA adopt cho production
+
+Nghiên cứu 2026-12-26 (ngày truy cập mọi nguồn dưới đây). Ý tưởng gốc:
+"triển khai 1 image Gocker có micahost runtime là xong" — cổng: hợp mới thêm.
+
+### Bằng chứng
+
+| Khía cạnh | Thực tế kiểm chứng |
+|---|---|
+| Tuổi/maturity | Repo tạo **2026-12-22** — 4 ngày tuổi lúc nghiên cứu; 8 release, bản mới nhất dòng **0.3.x/0.4** (v0.3.3 ngày 25/12), 654 commit, 233 star, 10 fork. Chưa có 1.0, chưa qua một chu kỳ vận hành thật nào được ghi lại. |
+| Phạm vi | Một binary Go làm PaaS đầy đủ kiểu Coolify/Dokploy: deploy Git, domain/TLS tự động, multi-server qua SSH, firewall, backup S3, migration từ Coolify/Dokploy, thuê server hộ, terminal trình duyệt, roles/2FA/OIDC, AI key. Phạm vi rất rộng so với tuổi 4 ngày — bề mặt lỗi/bảo mật chưa được thử thách. |
+| Bảo mật | Điểm tốt: panel mặc định chỉ nghe `127.0.0.1:7878`, vào qua SSH tunnel/WireGuard; 2FA/passkey/OIDC; secret mã hóa; SECURITY.md báo cáo riêng. Điểm rủi ro: cài bằng `curl … \| sudo sh`, chạy như system service (root), giữ Docker socket + cổng 80/443 + firewall của máy; tự cập nhật từ GitHub Releases (có rollback khi bản mới không start). Tức là một tiến trình root 4 ngày tuổi nắm toàn quyền máy bán hàng. |
+| Docker/Podman | Cần Docker hoặc Podman cho app container (panel cài hộ khi bấm nút); app không container chạy trực tiếp trên máy. |
+| Domain/TLS | Web server tích hợp, cert miễn phí tự renew, wildcard, tạo DNS record ở Cloudflare + 21 nhà khác. |
+| Backup/update/rollback | Backup panel/app/DB hằng ngày, mã hóa lên S3, tự mở thử hằng tuần, `gocker backup/restore`; rollback app một click; tự update + tự quay lui nếu bản mới không start. Trên giấy tờ đầy đủ — chưa có lịch sử khôi phục thật ngoài tài liệu của chính dự án. |
+| Tài nguyên | Tự đo (Ubuntu 24.04, Docker 28, 25/12/2026): idle ~45 MB PSS, 0 container riêng, đĩa ~50 MB — nhẹ hơn hẳn Dokploy/Coolify theo benchmark của chính họ. |
+| License/cộng đồng | Apache-2.0. Cộng đồng đang ở giai đoạn viral tuần đầu (+152 star/tuần theo OSS Radar 25/12), một tác giả chính; chưa có cộng đồng vận hành lâu dài hay audit bảo mật độc lập nào tìm thấy. |
+
+Nguồn: https://github.com/boracomet/gocker ·
+https://gocker.org/docs/install/ · https://gocker.org/docs/backups/ ·
+https://gocker.org/docs/security/ · https://gocker.org/docs/good-to-know/ ·
+https://ossradar.net/repo/boracomet/gocker (đều truy cập 2026-12-26).
+
+### So với docker compose + Caddy cho Micahost
+
+- Micahost panel đã có sẵn mọi thứ Gocker sẽ thay: Caddyfile routing đúng
+  2 process (`/health`, `/metrics`, `/api/catalog`, `/ws/vnc` → API; còn
+  lại → web), env gate chặn boot khi cấu hình sai, backup/restore/rollback
+  đã diễn tập, health/metrics token-gated. Gocker không rút ngắn đường ra
+  mắt; nó thêm một lớp panel thứ hai phải học, cấu hình app 2-process +
+  volume SQLite + wake mode vào mô hình app của nó, và một tiến trình
+  root mới vào máy giữ tiền khách.
+- Cái Micahost cần ở máy panel là nhàm chán và ổn định; cái Gocker bán là
+  tiện cho nhiều app. Một shop một panel không hưởng lợi đủ để đổi rủi ro
+  "phần mềm 4 ngày tuổi, 0.x, tự update" lấy.
+- Node game không liên quan Gocker: node chạy Mica Agent + Docker trực
+  tiếp, cổng game ephemeral — không qua PaaS nào.
+
+**Quyết định: không adopt Gocker ở đợt mở bán đầu.** Đường production là
+image + compose + Caddy ở mục 2–3 (image này cũng chính là thứ Gocker sẽ
+chạy nếu sau này đổi ý — không mất công). Đánh giá lại khi Gocker đạt
+1.0, có vài tháng vận hành thật + audit/issue bảo mật đã xử lý công khai;
+lúc đó nó là ứng viên hợp lý cho máy panel phụ/demo, vẫn không phải node game.
+
+## 2. Một image production
+
+- `Dockerfile` (multi-stage, `oven/bun:1.4-slim`): build Astro → deps
+  production → runtime non-root (uid 10001), `read_only` + tmpfs `/tmp`
+  trong compose, healthcheck `GET /health`, test file bị loại khỏi image.
+  Chứa: `dist/`, `server/`, `eggs/`, `scripts/`, `agent/` (để copy sang
+  node), prod `node_modules`. **Không** chứa `.env`, DB, hay secret nào.
+- Entrypoint `deploy/docker/entrypoint.sh`: chạy `env:check` (hỏng cấu
+  hình là không mở cổng), rồi giám sát web (:4321) + API/schedulers
+  (:3001); một process chết → giết process còn lại, thoát theo mã lỗi để
+  restart policy xử lý; SIGTERM forward cho cả hai.
+- Dữ liệu bền duy nhất: volume `/data` (`MICAHOST_DB=/data/micahost.sqlite`,
+  backup artifact `/data/backups/files`). Mất container không mất dữ liệu;
+  mất volume = mất shop → backup mục 5 là bắt buộc.
+- `docker-compose.yml`: `micahost` (không publish cổng host nào, chỉ
+  mạng compose nội bộ; mem 1g/cpu 2/pids 256, cap drop ALL,
+  no-new-privileges, log rotate 20m×5) + `caddy` (80/443 + HTTP/3,
+  `deploy/docker/Caddyfile`, cert volume riêng). Panel host **không cần**
+  Docker socket và không chạy container khách — việc đó ở node OVH.
+
+Trạng thái kiểm chứng (2026-12-26): VM dev không có Docker/Podman nên
+image **chưa được build trong container**. Đã kiểm chứng tĩnh (YAML
+compose parse OK, entrypoint `sh -n` OK, rà Dockerfile theo checklist
+hadolint: pin tag major.minor, non-root, healthcheck, không secret,
+layer cache theo lockfile) và chạy **đúng entrypoint production** trên
+DB trống ngoài container: env:check exit 0, tạo admin, web 200, API
+`/health` ok mode production, catalog rỗng (toàn nháp), đăng nhập admin,
+`/admin/launch/` hiện 4 mục chặn đúng kỳ vọng, SIGTERM tắt sạch cả hai
+process; idle RSS ~138 MB tổng hai process (62 MB API + 77 MB web).
+Việc còn phải làm trên máy có Docker trước khi tin image: mục 3 bước 2.
+
+## 3. Runbook thực thi (khi chủ shop duyệt — không bước nào tự tiêu tiền)
+
+### Bước 0 — Cổng tiền: chỉ mua node khi pre-commit đạt ~60–70%
+
+Node đầu Rise-Game-1 Singapore ~US$72/tháng + US$72 cài đặt (chưa thuế,
+`docs/ovh-source.md` mục 1). Chỉ đặt khi waitlist/cam kết trước đạt
+~60–70% chi phí node tháng đầu; chưa đạt thì panel vẫn deploy được,
+catalog để nháp, chưa hứa ngày mở bán.
+
+### Bước 1 — Panel host (Oracle free tier hoặc VPS nhỏ gần VN)
+
+```sh
+# Ubuntu 22.04/24.04, SSH key only. Cài Docker Engine + compose plugin
+# theo docs.docker.com (không dùng script lạ), rồi:
+git clone <repo micahost> && cd micahost   # hoặc scp tarball release
+cp deploy/docker/.env.example .env && chmod 600 .env
+# Sinh secret TRÊN HOST, điền vào .env (không commit, không gửi qua chat):
+openssl rand -hex 32   # MICAHOST_CONFIG_ENCRYPTION_KEY (giữ suốt đời DB)
+openssl rand -hex 32   # MICAHOST_SESSION_SECRET
+openssl rand -hex 32   # MICAHOST_WAKE_LINK_SECRET, HEALTH/METRICS token
+# Điền MICAHOST_DOMAIN + MICAHOST_ORIGIN=https://<domain> khớp nhau.
+```
+
+DNS: A/AAAA domain (+ `www`) → panel host. Qua Cloudflare thì SSL
+Full (strict) + `MICAHOST_TRUST_CLOUDFLARE=1`; không qua thì để 0 và
+Caddy tự xin cert (cần 80/443 mở ra internet).
+
+### Bước 2 — Build + boot + kiểm chứng image lần đầu
+
+```sh
+# Pin digest base image rồi build đúng digest đó:
+docker buildx imagetools inspect oven/bun:1.4-slim   # lấy sha256:…
+export MICAHOST_IMAGE_TAG=$(git rev-parse --short HEAD)
+docker compose build --build-arg BUN_IMAGE=oven/bun:1.4-slim@sha256:<digest>
+docker compose up -d
+docker compose ps            # micahost healthy, caddy up
+docker compose logs -f micahost   # env-check ok, không demo/test flag
+curl -fsS https://<domain>/health
+bun run smoke -- https://<domain>   # hoặc scripts/smoke-prod.ts trên host
+```
+
+Tạo admin đầu tiên (mật khẩu ≥12 ký tự, không chứa từ phổ biến; qua env,
+không qua argv), rồi xóa biến khỏi môi trường:
+
+```sh
+docker compose exec -e MICAHOST_ADMIN_PASSWORD='<mật khẩu mạnh>' \
+  micahost bun run server/create-admin.ts admin@<domain>
+```
+
+Kiểm chứng khóa demo: `/panel/demo/`, `/panel/servers/demo/`, `/ui-kit/`
+trả 404 khi chưa đăng nhập; catalog công khai rỗng cho tới khi xuất bản.
+
+### Bước 3 — Node OVH (chỉ sau duyệt ngân sách ở bước 0)
+
+Theo `docs/ovh-source.md` mục 3 + `docs/deploy.md` mục 3–4. Tóm tắt
+cổng: chủ shop tự tạo tài khoản OVH subsidiary Singapore + thanh toán →
+bật `MICAHOST_ENABLE_INFRA=1` (restart panel) → API key quyền tối thiểu
+→ kiểm tra tồn kho SGP + giá cuối gồm thuế khớp ngân sách → bật
+`MICAHOST_OVH_ALLOW_ORDER=1` **chỉ trong lúc đặt** → provisioning tới
+bootstrap → chạy script bootstrap trên node (Docker + Mica Agent sau
+Caddy TLS, token riêng 32+) → đăng ký node, health xanh → **tắt lại
+`MICAHOST_OVH_ALLOW_ORDER`**. Firewall node: 22 (IP quản trị), 443 chỉ
+IP panel, cổng game ephemeral 32768–60999 tcp+udp, wake 25565/tcp khi
+`MICAHOST_WAKE_MODE=node` + `MICA_AGENT_WAKE_PROXY=1`; Docker API
+2375/2376 cấm tuyệt đối. Bật Game DDoS Protection theo game/port bán ra.
+
+### Bước 4 — Giá, quota, xuất bản
+
+Admin → Mã giảm giá & giá: lưu cấu hình giá đã duyệt 2026-12-26 một lần
+(preset "Giá đã duyệt 26/12/2026" cho DB cũ). Admin → Xuất bản & quota:
+quota khớp RAM node thật (mặc định giả định 32 GB/30%), pin image gói
+sẽ bán (`docs/image-pinning.md`; gói yolks chưa pin thì chưa xuất bản),
+xuất bản đợt nhỏ trước (Minecraft + 1–2 game hot). Mở storefront như
+khách kiểm tra giá + đặt thử tới bước thanh toán.
+
+### Bước 5 — Backup/restore drill + update/rollback
+
+```sh
+# Backup DB từ volume (chạy trong container, ghi vào /data/backups):
+docker compose exec micahost bun run server/backup.ts \
+  /data/backups/micahost-$(date -u +%Y%m%d-%H%M%S).sqlite
+# Diễn tập restore vào DB tạm + verify (bắt buộc trước mở bán):
+docker compose exec micahost bun run server/restore.ts \
+  /data/backups/<file>.sqlite --verify-only
+```
+
+Cron host hằng ngày: backup DB như trên + copy volume `micahost-data`
+ra offsite (rclone/restic; `MICAHOST_BACKUP_OFFSITE_CMD` cho artifact
+file game — `docs/deploy.md` mục 5). `.env` sao lưu mã hóa riêng
+(age/gpg), không chung tarball thường. Giữ 14 ngày local + 8 tuần/6
+tháng offsite.
+
+Update: `git pull` (hoặc tarball mới) → `MICAHOST_IMAGE_TAG=<sha mới>
+docker compose build` → backup DB → `docker compose up -d` → smoke.
+Rollback code: `MICAHOST_IMAGE_TAG=<sha cũ> docker compose up -d`
+(image cũ còn trên host; giữ ít nhất 2 tag gần nhất, đừng prune vội).
+Rollback không rollback DB — đơn/thanh toán phát sinh giữ nguyên; chỉ
+restore DB khi hỏng thật, theo `docs/deploy.md` mục 5.
+
+### Bước 6 — Monitor/log
+
+Uptime monitor ngoài trỏ `https://<domain>/health` (alert non-200 hoặc
+`"status":"degraded"`), scrape `/metrics` bằng `MICAHOST_METRICS_TOKEN`
+nếu có Prometheus (`docs/deploy.md` mục 6). Log JSON ra stdout →
+`docker compose logs`; rotation đã đặt trong compose. Alert tối thiểu:
+node agent down >5 phút, backup/webhook thất bại, 5xx tăng.
+
+## 4. Trạng thái sellable trên DB trống (smoke 2026-12-26)
+
+Entrypoint production + DB mới: **4 mục chặn** ở `/admin/launch/` —
+(1) cổng thanh toán chưa cấu hình, (2) chưa xuất bản gói game
+(56 nháp + 1 chặn quota/RAM), (3) chưa xuất bản gói code (50 nháp),
+(4) chưa có node game. Cảnh báo: env tính năng tắt (SePay/Turnstile/
+SMTP/offsite), giá mặc định đã duyệt chưa lưu, quota giả định 32 GB,
+42 nháp chưa pin image, chưa có backup thành công. Đây là trạng thái
+đúng thiết kế: không bán được gì cho tới khi chủ shop chốt domain/host,
+SePay, node và bấm xuất bản. Luồng mua→trả→cấp→panel→sleep→wake được
+phủ bởi test tự động hiện có (shop-billing, publish, pricing,
+launch-readiness, session-rental, payments) + smoke live ở trên; test
+tiền thật khoản nhỏ vẫn là bước thủ công bắt buộc (mục 5).
+
+## 5. SePay/VietQR live-mode checklist
+
+Cần tài khoản SePay thật của chủ shop (Muse không đăng ký thay):
+
+- [ ] Tài khoản ngân hàng nhận tiền đã liên kết trong SePay; lấy
+  `SEPAY_BANK_CODE` (mã ngân hàng, vd `ICB`), `SEPAY_ACCOUNT_NUMBER`,
+  `SEPAY_ACCOUNT_NAME` đúng tên chủ tài khoản.
+- [ ] Đặt 4 biến bắt buộc + `SEPAY_MEMO_PREFIX=MH` trong `.env`
+  (hoặc Admin → Cài đặt thanh toán; env là đường production khuyến nghị).
+  `SEPAY_WEBHOOK_TOKEN` tự sinh 16+ ký tự (khuyến nghị 32 hex như secret
+  khác) — đây là xác thực duy nhất của webhook.
+- [ ] Khai webhook ở my.sepay.vn: `POST https://<domain>/api/payments/sepay/webhook`,
+  header `Authorization: Apikey <SEPAY_WEBHOOK_TOKEN>`.
+- [ ] `MICAHOST_ALLOW_SEPAY_TEST=0` (env:check chặn nếu bật ở production).
+- [ ] Admin → Checklist ra mắt mục Cổng thanh toán xanh.
+- [ ] **Test tiền thật khoản nhỏ nhất**: tự mua gói rẻ nhất, chuyển đúng
+  số tiền + memo VietQR hiển thị (mã hóa đơn `MICA-…`), xác nhận webhook
+  tự kích hoạt, hóa đơn/email đúng; hoàn tiền vào ví trong Admin.
+- [ ] Test biên: sai memo/thiếu tiền → không tự kích hoạt, khoản tiền
+  vào hàng đối soát admin (reconciliation hold) chứ không biến mất;
+  webhook gửi lại → idempotent theo external id, không cộng hai lần;
+  memo chứa 2 hóa đơn → hold đối soát tay; chuyển ra (`transferType=out`)
+  và số tiền ≤0 bị bỏ qua; sai số tài khoản nhận → hold
+  `account_mismatch`. Tất cả đã có trong `server/payments.ts`
+  (`processSepayWebhook`) và test kèm theo.
+- [ ] Khi webhook lỗi hàng loạt: gỡ xuất bản để ngừng đơn mới, duyệt tay
+  hóa đơn tiền đã vào; không bật cờ test trên production để debug.
+
+## 6. Pháp lý/hỗ trợ tối thiểu — chờ chủ shop quyết
+
+Đã có và đã link ở footer mọi trang: `/terms/`, `/privacy/`, `/refund/`,
+`/sla/`, `/contact/`, `/status/`. Hai quyết định **không tự chốt**:
+
+- 🟡 **Số dư ví không rút tiền mặt**: chính sách hoàn tiền hiện hành
+  hoàn vào ví; câu chữ "số dư ví không quy đổi/rút thành tiền mặt" có
+  ghi rõ vào terms/refund không, và có ngoại lệ nào (đóng shop, lỗi hệ
+  thống) không — chủ shop chốt trước khi nhận tiền thật.
+- 🟡 **Trang SLA**: giữ trang SLA công khai (hứa uptime/bồi thường) hay
+  gỡ/đổi thành mục tiêu vận hành không cam kết trong đợt đầu, khi chưa
+  đo ping VN→SGP và chưa có lịch sử uptime node thật. Khuyến nghị: hạ
+  xuống cam kết mềm đợt đầu, nâng khi có số liệu.
+
+Ngoài ra vẫn chờ quyết ở `docs/launch-checklist.md` mục 0: domain +
+Cloudflare, panel host, tài khoản/ngân sách OVH, SMTP, backup offsite,
+email làm rõ Modrinth, push batch GitHub.
