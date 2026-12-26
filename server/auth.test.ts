@@ -547,7 +547,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   expect(inv1Id).toBeDefined();
 
   const invHtml = await (await get(`${inv1Path}?tab=crypto&fiat=EUR&coin=btc`, buyerCookie)).text();
-  expect(invHtml).toContain('Chuyển khoản QR (SePay · Phí 0₫)');
+  expect(invHtml).toContain('Chuyển khoản QR (SePay)');
   expect(invHtml).toContain('Crypto (USDT / BTC · Quốc tế)');
   expect(invHtml).toContain('PayPal (USD)');
   expect(invHtml).toContain('bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh');
