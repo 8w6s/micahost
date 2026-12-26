@@ -27,8 +27,9 @@ const webglAvailable = () => {
 if (container) {
   const element = container;
   const art = element.parentElement;
-  // The static status card in the markup is the default hero visual.
-  // Only replace it with the WebGL globe when motion is welcome, the
+  // The SSR product-preview card is the permanent hero visual; the
+  // WebGL globe only fades in behind it as a dim backdrop when motion
+  // is welcome, the
   // viewport actually shows the globe (hidden on mobile), and WebGL
   // works — otherwise skip the heavy globe.gl import entirely.
   const globeWanted = !matchMedia('(prefers-reduced-motion: reduce)').matches
