@@ -682,7 +682,7 @@ const deleteConfirmMsg = en
             ) : (
               <p class="hp-muted-note">
                 {isLegacyCore
-                  ? (en ? 'This service runs on a legacy core that is no longer supported, so SFTP and file management are unavailable. Contact support to migrate.' : 'Dịch vụ chạy trên core cũ không còn hỗ trợ nên SFTP và trình quản lý tệp không khả dụng. Liên hệ hỗ trợ để chuyển đổi.')
+                  ? (en ? 'This server is not attached to a machine yet, so SFTP and file management are unavailable. Your data is untouched — message support to attach it.' : 'Server chưa được gắn máy chủ nên SFTP và trình quản lý tệp chưa dùng được. Dữ liệu của bạn vẫn nguyên — nhắn hỗ trợ để gắn máy.')
                   : (en ? 'SFTP and file management will appear once this service is linked to a Mica node.' : 'Chưa liên kết node Mica. Sau khi gắn node, SFTP và trình quản lý tệp sẽ hoạt động tại đây.')}
               </p>
             )}

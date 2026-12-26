@@ -86,7 +86,7 @@ export const errorsEn = {
   'panel.loginRequired': 'Please sign in again.',
   'panel.serverNotFound': 'Server not found.',
   'panel.serviceInactive': 'Service is not active or has expired.',
-  'panel.legacyCore': 'This service runs on a legacy core that is no longer supported. Contact support to migrate it to the current core.',
+  'panel.legacyCore': 'This server is not attached to a machine yet, so the panel cannot control it. Your data is untouched — message support to attach it and reopen the panel.',
   'panel.powerInvalid': 'Invalid power signal.',
   'panel.cmdLength': 'Command must be between 1 and 500 characters.',
   'panel.fileLimit': 'File exceeds the 1 MB limit.',

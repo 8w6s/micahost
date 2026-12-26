@@ -91,7 +91,7 @@ export const errorsVi = {
   'panel.loginRequired': 'Vui lòng đăng nhập lại.',
   'panel.serverNotFound': 'Không tìm thấy máy chủ.',
   'panel.serviceInactive': 'Dịch vụ chưa hoạt động hoặc đã hết hạn.',
-  'panel.legacyCore': 'Dịch vụ này chạy trên core cũ không còn được hỗ trợ. Liên hệ hỗ trợ để chuyển sang core hiện tại.',
+  'panel.legacyCore': 'Server chưa được gắn máy chủ nên panel chưa điều khiển được. Dữ liệu của bạn vẫn nguyên — nhắn hỗ trợ để gắn máy và mở lại panel.',
   'panel.powerInvalid': 'Lệnh nguồn không hợp lệ.',
   'panel.cmdLength': 'Lệnh cần từ 1 đến 500 ký tự.',
   'panel.fileLimit': 'Tệp vượt quá giới hạn 1 MB.',
