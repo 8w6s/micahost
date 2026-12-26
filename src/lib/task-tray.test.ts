@@ -199,3 +199,46 @@ describe('error body + op percent', () => {
     expect(opPercent({ ...base, filesDone: 0, filesTotal: 0 })).toBeNull();
   });
 });
+
+import { opTaskPatch } from './task-tray';
+
+describe('opTaskPatch', () => {
+  const g = {
+    ttPhasePackFiles: 'Đang tải tệp của modpack',
+    ttPhaseBackupArchive: 'Đang đóng gói sao lưu',
+    ttPhaseDownloading: 'Đang tải tệp…',
+    ttFilesProgress: '{done}/{total} tệp',
+    ttBackupWritten: 'đã ghi {size}',
+  };
+  const size = (n: number) => `${(n / 1024 ** 2).toFixed(0)} MB`;
+
+  test('modpack staging: phase + counts + real percent', () => {
+    const patch = opTaskPatch({
+      kind: 'modpack', phase: 'pack-files', startedAt: 5,
+      filesDone: 137, filesTotal: 412,
+      bytesDone: 486 * 1024 ** 2, bytesTotal: 920 * 1024 ** 2,
+    }, g, size);
+    expect(patch.phase).toBe('Đang tải tệp của modpack');
+    expect(patch.detail).toBe('137/412 tệp · 486 MB / 920 MB');
+    expect(patch.percent).toBeCloseTo(33.25, 1);
+    expect(patch.startedAt).toBe(5);
+  });
+
+  test('backup create: bytes-so-far, never a percent', () => {
+    const patch = opTaskPatch({
+      kind: 'backup-create', phase: 'backup-archive', startedAt: 5,
+      bytesDone: 1240 * 1024 ** 2,
+    }, g, size);
+    expect(patch.detail).toBe('đã ghi 1240 MB');
+    expect(patch.percent).toBeNull();
+  });
+
+  test('addon download: size known, percent stays null until staged counts', () => {
+    const patch = opTaskPatch({
+      kind: 'addon', phase: 'downloading', startedAt: 5,
+      bytesTotal: 40 * 1024 ** 2,
+    }, g, size);
+    expect(patch.detail).toBe('40 MB');
+    expect(patch.percent).toBeNull();
+  });
+});

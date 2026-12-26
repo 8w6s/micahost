@@ -390,3 +390,66 @@ export function opPercent(record: OpProgressRecord): number | null {
   }
   return null;
 }
+
+const PHASE_KEYS: Record<string, string> = {
+  resolving: 'ttPhaseResolving',
+  downloading: 'ttPhaseDownloading',
+  verifying: 'ttPhaseVerifying',
+  writing: 'ttPhaseWriting',
+  removing: 'ttPhaseRemoving',
+  'pack-download': 'ttPhasePackDownload',
+  'pack-files': 'ttPhasePackFiles',
+  'pack-snapshot': 'ttPhasePackSnapshot',
+  'pack-apply': 'ttPhasePackApply',
+  'pack-commit': 'ttPhasePackCommit',
+  'backup-create': 'ttPhaseBackupCreate',
+  'backup-flush': 'ttPhaseBackupFlush',
+  'backup-archive': 'ttPhaseBackupArchive',
+  'restore-safety': 'ttPhaseRestoreSafety',
+  'restore-stop': 'ttPhaseRestoreStop',
+  'restore-extract': 'ttPhaseRestoreExtract',
+};
+
+/**
+ * Map a server op-progress record to tray task fields with localized
+ * phase/detail copy. `g` is the panel.game locale dict; `sizeText`
+ * formats bytes in the active locale.
+ */
+export function opTaskPatch(
+  record: OpProgressRecord,
+  g: Record<string, string>,
+  sizeText: (bytes: number) => string,
+): Partial<TrayTask> {
+  const fmt = (template: string, vars: Record<string, string>) =>
+    (template || '').replace(/\{(\w+)\}/g, (m, key) => vars[key] ?? m);
+  const phase = g[PHASE_KEYS[record.phase] ?? ''] ?? record.phase;
+  const bits: string[] = [];
+  if (typeof record.filesDone === 'number'
+    && typeof record.filesTotal === 'number' && record.filesTotal > 0) {
+    bits.push(fmt(g.ttFilesProgress, {
+      done: String(record.filesDone), total: String(record.filesTotal),
+    }));
+  }
+  if (record.kind === 'backup-create'
+    && typeof record.bytesDone === 'number' && record.bytesDone > 0) {
+    bits.push(fmt(g.ttBackupWritten, { size: sizeText(record.bytesDone) }));
+  } else if (typeof record.bytesDone === 'number'
+    && typeof record.bytesTotal === 'number' && record.bytesTotal > 0
+    && record.phase === 'pack-files') {
+    bits.push(`${sizeText(record.bytesDone)} / ${sizeText(record.bytesTotal)}`);
+  } else if (typeof record.bytesTotal === 'number' && record.bytesTotal > 0
+    && (record.phase === 'downloading' || record.phase === 'pack-download'
+      || record.phase === 'writing' || record.phase === 'restore-safety')) {
+    bits.push(sizeText(record.bytesTotal));
+  }
+  return {
+    phase,
+    detail: bits.join(' · ') || undefined,
+    percent: opPercent(record),
+    bytesDone: record.bytesDone,
+    bytesTotal: record.bytesTotal,
+    filesDone: record.filesDone,
+    filesTotal: record.filesTotal,
+    startedAt: record.startedAt,
+  };
+}

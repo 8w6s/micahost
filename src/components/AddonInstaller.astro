@@ -106,6 +106,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
     addonDeepLinkSearch, buildPreviewSeed, filterPreviewHits,
     parseAddonDeepLink, pickLatestInstallable, versionKey,
   } from '../lib/addon-ux';
+  import {
+    OP_POLL_MS, getTaskTrayStore, opTaskPatch, type OpProgressRecord,
+    type TaskKind,
+  } from '../lib/task-tray';
+  import { formatBytes as formatByteSize } from '../lib/ui';
 
   const root = document.querySelector<HTMLElement>('[data-addons]');
   if (root) {
@@ -224,6 +229,101 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         return g.adUpstreamErr;
       }
       return err instanceof Error && err.message ? err.message : g.adLoadErr;
+    };
+
+    /* Task tray producer: installs run server-side, so the task is
+       fed by polling the existing addons state endpoint (opProgress)
+       every 2s. Leaving the page does not cancel the install; on
+       return the task rehydrates from the same record. No cancel
+       button: there is no server-side cancel to offer. */
+    const trayStore = getTaskTrayStore();
+    const traySize = (bytes: number) =>
+      formatByteSize(bytes, lang === 'en' ? 'en-US' : 'vi-VN') ?? '—';
+    let opTaskSeq = 0;
+    let activeOpTaskId: string | null = null;
+    let opPollTimer = 0;
+
+    const applyOpRecord = (record: OpProgressRecord | null) => {
+      if (!record) return;
+      if (!activeOpTaskId || !trayStore.get(activeOpTaskId)) {
+        opTaskSeq += 1;
+        activeOpTaskId = `op-${opTaskSeq}`;
+        trayStore.upsert({
+          id: activeOpTaskId,
+          kind: record.kind === 'modpack' ? 'modpack' : 'install',
+          title: record.label || g.ttInstallRunningOtherTab,
+          state: 'running', startedAt: record.startedAt,
+          note: g.ttInstallLeaveNote,
+        });
+      }
+      const task = trayStore.get(activeOpTaskId);
+      if (task && record.label && task.title === g.ttInstallRunningOtherTab) {
+        trayStore.patch(activeOpTaskId, { title: record.label });
+      }
+      trayStore.patch(activeOpTaskId, opTaskPatch(record, g, traySize));
+    };
+
+    const pollOpProgress = async () => {
+      opPollTimer = 0;
+      if (preview) return;
+      if (!document.hidden) {
+        try {
+          const result = await api('addons');
+          const addons = result.addons;
+          state.installBusy = Boolean(addons.installBusy);
+          applyOpRecord(addons.opProgress ?? null);
+          if (!addons.opProgress && !state.busy && activeOpTaskId
+            && trayStore.get(activeOpTaskId)?.state === 'running') {
+            /* Rehydrated task finished while we watched: refresh the
+               installed list so the result is visible, close the task. */
+            state.installed = addons.installed;
+            state.modpack = addons.modpack ?? null;
+            state.operable = addons.operable;
+            trayStore.patch(activeOpTaskId, {
+              state: 'done', percent: null, phase: undefined,
+              detail: undefined, note: undefined,
+            });
+            activeOpTaskId = null;
+            renderAll(null);
+          } else {
+            renderProfile();
+          }
+        } catch { /* transient poll failure: keep the last phase */ }
+      }
+      if (state.busy || state.installBusy || activeOpTaskId) {
+        opPollTimer = window.setTimeout(() => { void pollOpProgress(); }, OP_POLL_MS);
+      }
+    };
+    const ensureOpPolling = () => {
+      if (!opPollTimer && !preview) {
+        opPollTimer = window.setTimeout(() => { void pollOpProgress(); }, OP_POLL_MS);
+      }
+    };
+
+    const beginOpTask = (kind: TaskKind, title: string) => {
+      opTaskSeq += 1;
+      activeOpTaskId = `op-${opTaskSeq}`;
+      trayStore.upsert({
+        id: activeOpTaskId, kind, title, state: 'running',
+        phase: g.ttPhaseResolving, note: g.ttInstallLeaveNote,
+        startedAt: Date.now(),
+      });
+      ensureOpPolling();
+      return activeOpTaskId;
+    };
+    const finishOpTask = (
+      taskId: string, ok: boolean, detail?: string, retry?: () => void,
+    ) => {
+      trayStore.patch(taskId, ok
+        ? {
+          state: 'done', percent: null, phase: undefined,
+          detail, note: undefined,
+        }
+        : {
+          state: 'error', percent: null, phase: undefined,
+          error: detail, note: undefined, retry,
+        });
+      if (activeOpTaskId === taskId) activeOpTaskId = null;
     };
 
     const confirmDialog = async (
@@ -1044,6 +1144,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       state.busy = true;
       showFeedback(g.adInstalling);
       renderAll();
+      const taskId = beginOpTask('install', hit.title);
       try {
         const result = await api('addons-install', {
           source: hit.source, kind: hit.kind, projectId: hit.projectId,
@@ -1066,12 +1167,18 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           + (result.warning ? ` ${result.warning}` : ''),
           { actions: successActions(missing, hit.kind) },
         );
+        finishOpTask(taskId, true,
+          fmt(result.updated ? g.adUpdatedOk : g.adInstalledOk, {
+            name: result.addon.project_name, version: result.addon.version_name,
+          }));
         state.busy = false;
         renderAll('feedback');
       } catch (error) {
         const err = error as Error & { code?: string; fileName?: string };
         state.busy = false;
         if (err.code === 'addons.file-exists' && !overwrite) {
+          trayStore.remove(taskId);
+          if (activeOpTaskId === taskId) activeOpTaskId = null;
           const ok = await confirmDialog(
             /* L3: name the exact server-resolved file, not the listed one. */
             fmt(g.adOverwriteConfirm, { file: err.fileName ?? version.fileName ?? '' }),
@@ -1082,6 +1189,8 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           renderAll(null);
           restoreFocus(invokerKey);
         } else {
+          finishOpTask(taskId, false, humanError(err),
+            () => { void install(hit, version, overwrite); });
           showFeedback(humanError(err), true);
           renderAll('feedback');
         }
@@ -1099,6 +1208,8 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       if (!ok) return;
       state.busy = true;
       renderAll();
+      const taskId = beginOpTask('install', row.project_name);
+      trayStore.patch(taskId, { phase: g.ttPhaseRemoving });
       try {
         const result = await api('addons-remove', { installId: row.id, confirm: true });
         state.installed = result.addons.installed;
@@ -1108,9 +1219,12 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         state.updateCycleChecked = 0;
         state.updateRemaining = 0;
         await refreshOpenVersions();
+        finishOpTask(taskId, true,
+          fmt(g.adRemovedOk, { name: row.project_name }));
         showFeedback(fmt(g.adRemovedOk, { name: row.project_name }),
           { actions: successActions() });
       } catch (error) {
+        finishOpTask(taskId, false, humanError(error));
         showFeedback(humanError(error), true);
       } finally {
         state.busy = false;
@@ -1133,6 +1247,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       state.busy = true;
       showFeedback(g.adModpackInstalling);
       renderAll();
+      const taskId = beginOpTask('modpack', hit.title);
       try {
         const result = await api('addons-modpack-install', {
           projectId: hit.projectId, versionId: version.versionId,
@@ -1162,6 +1277,12 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
             ? fmt(g.adModpackSnapshot, { path: result.prevSnapshotPath }) : '',
           result.warning ?? '',
         ].filter(Boolean).join(' ');
+        finishOpTask(taskId, true,
+          fmt(result.updated ? g.adModpackUpdatedOk : g.adModpackInstalledOk, {
+            name: result.modpack.project_name,
+            version: result.modpack.version_name,
+            files: String(result.modpack.file_count),
+          }));
         showFeedback(
           fmt(result.updated ? g.adModpackUpdatedOk : g.adModpackInstalledOk, {
             name: result.modpack.project_name, version: result.modpack.version_name,
@@ -1171,6 +1292,9 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         );
       } catch (error) {
         const err = error as Error & { path?: string };
+        finishOpTask(taskId, false,
+          humanError(err) + (err.path ? ` (${err.path})` : ''),
+          () => { void installModpack(hit, version); });
         showFeedback(
           humanError(err) + (err.path ? ` (${err.path})` : ''), true);
       } finally {
@@ -1192,6 +1316,8 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       if (!ok) return;
       state.busy = true;
       renderAll();
+      const taskId = beginOpTask('modpack', pack.project_name);
+      trayStore.patch(taskId, { phase: g.ttPhaseRemoving });
       try {
         const result = await api('addons-modpack-remove', {
           confirm: true, packId: pack.id, versionId: pack.version_id,
@@ -1214,11 +1340,14 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
             }) : '',
           result.warning ?? '',
         ].filter(Boolean).join(' ');
+        finishOpTask(taskId, true,
+          fmt(g.adModpackRemovedOk, { name: pack.project_name }));
         showFeedback(
           fmt(g.adModpackRemovedOk, { name: pack.project_name })
           + (notes ? ` ${notes}` : ''),
           { actions: successActions() });
       } catch (error) {
+        finishOpTask(taskId, false, humanError(error));
         showFeedback(humanError(error), true);
       } finally {
         state.busy = false;
@@ -1231,6 +1360,12 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       state.busy = true;
       renderProfile();
       if (!auto) showUpdateFeedback(g.adCheckingUpdates);
+      const taskId = auto ? null : beginOpTask('update-check', g.ttUpdateCheckTitle);
+      if (taskId) {
+        trayStore.patch(taskId, {
+          phase: g.adCheckingUpdates, note: undefined,
+        });
+      }
       try {
         const result = await api('addons-update-check', {});
         /* M4: merge, don't replace — earlier batches keep their badges
@@ -1238,6 +1373,17 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         for (const update of result.updates) state.updates.set(update.installId, update);
         state.modpackUpdate = result.modpackUpdate ?? state.modpackUpdate;
         state.updateCycleChecked += result.checked;
+        if (taskId) {
+          trayStore.patch(taskId, {
+            percent: result.total > 0
+              ? Math.min(100, state.updateCycleChecked / result.total * 100)
+              : null,
+            detail: fmt(g.ttUpdateCheckDetail, {
+              checked: String(Math.min(state.updateCycleChecked, result.total)),
+              total: String(result.total),
+            }),
+          });
+        }
         if (state.updateCycleChecked >= result.total) {
           state.updateRemaining = 0;
           const doneTotal = result.total;
@@ -1258,7 +1404,18 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
             }],
           );
         }
+        if (taskId) {
+          finishOpTask(taskId, true, fmt(g.ttUpdateCheckDetail, {
+            checked: String(Math.min(
+              state.updateCycleChecked || result.total, result.total)),
+            total: String(result.total),
+          }));
+        }
       } catch (error) {
+        if (taskId) {
+          finishOpTask(taskId, false, humanError(error),
+            () => { void runUpdateCheck(); });
+        }
         if (!auto) showUpdateFeedback(humanError(error), [], true);
       } finally {
         state.busy = false;
@@ -1382,6 +1539,10 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         state.modpack = addons.modpack ?? null;
         state.operable = addons.operable;
         state.installBusy = Boolean(addons.installBusy);
+        /* Reload / other tab: a running install reappears in the tray
+           with its live phase instead of a static busy note. */
+        applyOpRecord(addons.opProgress ?? null);
+        if (state.installBusy || addons.opProgress) ensureOpPolling();
         applyDeepLink();
         el<HTMLElement>('[data-addon-main]')!.hidden = false;
         renderAll(null);
