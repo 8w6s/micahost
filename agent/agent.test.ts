@@ -16,6 +16,7 @@ import {
   restoreBackupArchiveWithin,
   deleteWithin,
   demuxDockerLogs,
+  isInterruptStopCommand,
   listFilesWithin,
   mkdirWithin,
   normalizeCreateInput,
@@ -474,5 +475,16 @@ describe('backup archives (tar.gz)', () => {
       expect(fs.existsSync(path.join(f.serverDir, 'world', 'private'))).toBe(false);
       expect(fs.readFileSync(path.join(f.serverDir, 'world', 'level.dat'), 'utf8')).toBe('level-v1');
     } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
+  });
+});
+
+describe('isInterruptStopCommand (provtest 2026-12-26)', () => {
+  test('^C is interrupt, not a literal console line', () => {
+    expect(isInterruptStopCommand('^C')).toBe(true);
+    expect(isInterruptStopCommand(' ^c ')).toBe(true);
+    expect(isInterruptStopCommand('stop')).toBe(false);
+    expect(isInterruptStopCommand('quit')).toBe(false);
+    expect(isInterruptStopCommand('')).toBe(false);
+    expect(isInterruptStopCommand(undefined)).toBe(false);
   });
 });

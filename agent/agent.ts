@@ -1149,15 +1149,27 @@ async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Respo
   return json({ ok: true, name, filesKept: keepFiles });
 }
 
+/** Pterodactyl convention: stopCommand "^C" means "interrupt the process",
+ *  not the two literal characters. Sending it to a pipe stdin does nothing
+ *  (no TTY to turn it into SIGINT), so stop/restart burned the full 10s
+ *  grace wait on every ^C egg (24 of them) before Docker stop. Treat ^C as
+ *  interrupt: skip the stdin grace and let Docker stop (SIGTERM, t=10)
+ *  do the interrupting. Found by local provisioning test 2026-12-26. */
+export function isInterruptStopCommand(stopCommand: string | undefined): boolean {
+  return (stopCommand ?? '').trim().toLowerCase() === '^c';
+}
+
 /** Power a managed server. Stop/restart first sends the egg stopCommand
  *  to the console stdin (graceful world save) and waits up to 10s for the
- *  process to exit before falling back to Docker stop (SIGTERM). */
+ *  process to exit before falling back to Docker stop (SIGTERM).
+ *  "^C" stopCommands skip the stdin step (see isInterruptStopCommand). */
 async function powerServer(server: ManagedServer, action: string): Promise<Response> {
   if (!['start', 'stop', 'restart', 'kill'].includes(action)) {
     throw new AgentError(400, 'action must be start|stop|restart|kill');
   }
   const stopCommand = server.meta?.stopCommand?.trim();
   if ((action === 'stop' || action === 'restart') && stopCommand
+    && !isInterruptStopCommand(stopCommand)
     && record(server.inspect.State).Running === true) {
     try {
       await sendCommand(server, stopCommand);
