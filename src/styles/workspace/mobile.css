@@ -72,7 +72,7 @@
   .ws-mobile-header .ws-menu {
     width: 36px;
     height: 36px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
   }
   .ws-main {
     padding: 10px 12px 24px;
@@ -294,7 +294,7 @@
   }
   .analytics-svg-wrap {
     padding: 8px 4px 4px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
   }
   .analytics-breakdowns {
     grid-template-columns: 1fr;

@@ -739,9 +739,9 @@ const activityItems = [
                     <button type="button" class="console-full-link" data-refresh-docker-logs={service.id}>{pv.reloadLogs}</button>
                   </div>
                   <p class="docker-shell-note">{lang === 'en' ? `Docker memory limit: ${memoryLimit ?? 'unlimited'}. free -h can show host RAM; check cgroups with cat /sys/fs/cgroup/memory.max (v2) or /sys/fs/cgroup/memory/memory.limit_in_bytes (v1).` : `Giới hạn RAM Docker: ${memoryLimit ?? 'không giới hạn'}. free -h có thể hiện RAM host; xem giới hạn bằng cat /sys/fs/cgroup/memory.max (v2) hoặc /sys/fs/cgroup/memory/memory.limit_in_bytes (v1).`}</p>
-                  <pre class="docker-shell-output" data-docker-shell-output style="margin:0 0 10px;padding:12px;border-radius:10px;background:#0a0d12;border:1px solid #232936;color:#dbe4f3;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.5;min-height:150px;max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-word;">{lang === 'en' ? 'Ready. Type a command below.' : 'Terminal sẵn sàng.'}</pre>
+                  <pre class="docker-shell-output" data-docker-shell-output>{lang === 'en' ? 'Ready. Type a command below.' : 'Terminal sẵn sàng.'}</pre>
                   <form data-docker-exec-form style="display:flex;gap:8px;align-items:center;">
-                    <input type="text" name="command" required maxlength="500" placeholder={lang === 'en' ? 'Enter command...' : 'Nhập lệnh shell (vd: cat /sys/fs/cgroup/memory.max)'} style="flex:1 1 auto;min-width:0;min-height:40px;padding:8px 12px;border-radius:8px;border:1px solid #2b3242;background:#0f131b;color:#eef3ff;font-family:ui-monospace,monospace;font-size:13px;" />
+                    <input type="text" name="command" required maxlength="500" placeholder={lang === 'en' ? 'Enter command...' : 'Nhập lệnh shell (vd: cat /sys/fs/cgroup/memory.max)'} class="docker-shell-input" />
                     <button type="submit" class="btn-power btn-start" style="min-height:40px;padding:0 16px;flex:none;">{lang === 'en' ? 'Run' : 'Chạy'}</button>
                   </form>
                 </section>
@@ -983,7 +983,7 @@ const activityItems = [
                 <div style="display:flex;align-items:center;gap:8px;">
                   <span class="server-panel-card-icon" style="width:28px;height:28px;"><Icon name="folder" /></span>
                   <h3 style="margin:0;font-size:15px;">{lang === 'en' ? 'File Manager' : 'Quản lý File'}</h3>
-                  <code data-fm-path style="padding:2px 8px;border-radius:6px;background:#131720;border:1px solid #262d3d;font-size:12px;color:#9ec5fe;">{service.panel_type === 'vps' ? '/root' : '/app'}</code>
+                  <code class="fm-path" data-fm-path>{service.panel_type === 'vps' ? '/root' : '/app'}</code>
                 </div>
                 {hasDockerContainer && (
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -1005,19 +1005,19 @@ const activityItems = [
                 />
               ) : (
                 <>
-                  <p data-fm-status role="status" hidden style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#162235;border:1px solid #29456b;font-size:13px;color:#cfe2ff;"></p>
+                  <p class="fm-status" data-fm-status role="status" hidden></p>
                   <div data-fm-list style="display:grid;gap:6px;">
-                    <div style="padding:12px;color:#80848e;font-size:13px;">{lang === 'en' ? 'Loading files...' : 'Đang tải danh sách file...'}</div>
+                    <div class="fm-loading">{lang === 'en' ? 'Loading files...' : 'Đang tải danh sách file...'}</div>
                   </div>
-                  <div data-fm-editor hidden style="margin-top:14px;padding-top:14px;border-top:1px solid #232936;">
+                  <div class="fm-editor" data-fm-editor hidden>
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
-                      <strong data-fm-editor-title style="font-size:13px;color:#eef3ff;"></strong>
+                      <strong class="fm-editor-title" data-fm-editor-title></strong>
                       <div style="display:flex;gap:8px;">
                         <button type="button" class="btn-power btn-start" style="min-height:34px;padding:0 12px;" data-fm-save>{lang === 'en' ? 'Save' : 'Lưu file'}</button>
                         <button type="button" class="btn-power btn-neutral" style="min-height:34px;padding:0 12px;" data-fm-close>{lang === 'en' ? 'Close' : 'Đóng'}</button>
                       </div>
                     </div>
-                    <textarea data-fm-textarea rows="14" style="width:100%;padding:12px;border-radius:8px;border:1px solid #2b3242;background:#0a0d12;color:#dbe4f3;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.5;resize:vertical;"></textarea>
+                    <textarea class="fm-textarea" data-fm-textarea rows="14"></textarea>
                   </div>
                 </>
               )}
@@ -1976,16 +1976,16 @@ const activityItems = [
         if (pathEl) pathEl.textContent = currentPath;
         const entries = data.entries ?? [];
         if (!entries.length) {
-          listEl.innerHTML = `<div style="padding:12px;color:#80848e;font-size:13px;">${vi18n.fmEmptyDir || ''}</div>`;
+          listEl.innerHTML = `<div class="fm-loading">${vi18n.fmEmptyDir || ''}</div>`;
           return;
         }
         listEl.replaceChildren(
           ...entries.map((entry) => {
             const row = document.createElement('div');
-            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;background:#131720;border:1px solid #222938;';
+            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;background:var(--surface-raised);border:1px solid var(--border);';
             const left = document.createElement('button');
             left.type = 'button';
-            left.style.cssText = 'appearance:none;background:none;border:0;color:#eef3ff;font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px;flex:1;min-width:0;word-break:break-all;';
+            left.style.cssText = 'appearance:none;background:none;border:0;color:var(--ink);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px;flex:1;min-width:0;word-break:break-all;';
             left.textContent = `${entry.isDir ? '📁' : '📄'} ${entry.name}`;
             left.addEventListener('click', () => {
               const target = currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`;
@@ -1995,12 +1995,12 @@ const activityItems = [
             const right = document.createElement('div');
             right.style.cssText = 'display:flex;align-items:center;gap:8px;flex:none;';
             const size = document.createElement('span');
-            size.style.cssText = 'font-size:11px;color:#80848e;';
+            size.style.cssText = 'font-size:11px;color:var(--dim);';
             size.textContent = entry.isDir ? 'DIR' : entry.size;
             const del = document.createElement('button');
             del.type = 'button';
             del.className = 'console-full-link';
-            del.style.color = '#f87171';
+            del.style.color = 'var(--danger)';
             del.textContent = vi18n.fmDelete || '';
             del.addEventListener('click', async () => {
               const target = currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`;

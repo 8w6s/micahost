@@ -1872,7 +1872,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
 
       const dropOverlay = document.createElement('div');
       dropOverlay.className = 'mp-drop-overlay';
-      dropOverlay.innerHTML = `<div class="mp-drop-card"><svg viewBox="0 0 64 56" width="64" height="56" aria-hidden="true"><rect x="16" y="4" width="34" height="42" rx="5" fill="#1e293b" fill-opacity="0.55" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="2"/><rect x="10" y="9" width="34" height="42" rx="5" fill="#0f172a" fill-opacity="0.72" stroke="#38bdf8" stroke-opacity="0.72" stroke-width="2"/><path d="M27 36V22m0 0-6 6m6-6 6 6" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${document.documentElement.lang === 'en' ? 'Drop files here to upload' : 'Thả tệp vào đây để tải lên'}</span><small>${document.documentElement.lang === 'en' ? 'Drag and drop multiple files at once' : 'Hỗ trợ kéo thả nhiều tệp cùng lúc'}</small></div>`;
+      dropOverlay.innerHTML = `<div class="mp-drop-card"><svg viewBox="0 0 64 56" width="64" height="56" aria-hidden="true"><rect x="16" y="4" width="34" height="42" rx="5" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-opacity="0.45" stroke-width="2"/><rect x="10" y="9" width="34" height="42" rx="5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-opacity="0.72" stroke-width="2"/><path d="M27 36V22m0 0-6 6m6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${document.documentElement.lang === 'en' ? 'Drop files here to upload' : 'Thả tệp vào đây để tải lên'}</span><small>${document.documentElement.lang === 'en' ? 'Drag and drop multiple files at once' : 'Hỗ trợ kéo thả nhiều tệp cùng lúc'}</small></div>`;
       document.body.append(dropOverlay);
       let dragDepth = 0;
       const isFileDrag = (ev: DragEvent) => Boolean(ev.dataTransfer?.types && Array.from(ev.dataTransfer.types).includes('Files'));
@@ -2321,12 +2321,12 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             const ghostPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
             if (movingDirs > 0) {
               ghostPath.setAttribute('d', 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z');
-              ghostPath.setAttribute('fill', '#1e293b');
-              ghostPath.setAttribute('stroke', '#eab308');
+              ghostPath.style.fill = 'var(--surface-hover)';
+              ghostPath.style.stroke = 'var(--warning)';
             } else {
               ghostPath.setAttribute('d', 'M9 3h6l4 4v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z');
-              ghostPath.setAttribute('fill', '#1e293b');
-              ghostPath.setAttribute('stroke', '#38bdf8');
+              ghostPath.style.fill = 'var(--surface-hover)';
+              ghostPath.style.stroke = 'var(--accent)';
             }
             ghostPath.setAttribute('stroke-width', '1.6');
             ghostPath.setAttribute('stroke-linejoin', 'round');
@@ -2335,7 +2335,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               const stackPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
               stackPath.setAttribute('d', 'M5 7v12a2 2 0 0 0 2 2h9');
               stackPath.setAttribute('fill', 'none');
-              stackPath.setAttribute('stroke', '#38bdf8');
+              stackPath.style.stroke = 'var(--accent)';
               stackPath.setAttribute('stroke-opacity', '.65');
               stackPath.setAttribute('stroke-width', '1.6');
               stackPath.setAttribute('stroke-linecap', 'round');

@@ -1327,9 +1327,9 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       gap: 7px;
       height: 32px;
       padding: 0 11px;
-      border-radius: 8px;
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      background: rgba(15, 23, 42, 0.55);
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-raised);
       color: var(--muted, var(--muted));
       font-size: 12px;
       font-weight: 600;
@@ -1344,18 +1344,18 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     }
     .ws-ui-mode-toggle:hover {
       color: var(--text, var(--ink));
-      border-color: rgba(56, 189, 248, 0.45);
+      border-color: var(--accent-border);
     }
     .ws-ui-mode-toggle .ws-ui-dot {
       width: 7px;
       height: 7px;
       border-radius: var(--radius-pill);
-      background: #64748b;
+      background: var(--dim);
     }
     .ws-ui-mode-toggle.is-beta {
       color: var(--accent);
-      background: rgba(56, 189, 248, 0.12);
-      border-color: rgba(56, 189, 248, 0.4);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
     }
     .ws-ui-mode-toggle.is-beta .ws-ui-dot {
       background: var(--accent);
@@ -1386,7 +1386,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       height: 32px;
       display: grid;
       place-items: center;
-      border-radius: 8px;
+      border-radius: var(--radius-sm);
     }
     .ws-mobile-close-btn {
       display: none;
@@ -1401,15 +1401,15 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         height: 32px;
         display: grid;
         place-items: center;
-        border-radius: 8px;
-        border: 1px solid rgba(148, 163, 184, 0.18);
-        background: rgba(15, 23, 42, 0.6);
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface-raised);
         color: var(--muted, var(--muted));
         cursor: pointer;
       }
       .ws-mobile-close-btn:hover {
-        color: var(--ink, var(--ink));
-        border-color: rgba(148, 163, 184, 0.35);
+        color: var(--ink);
+        border-color: var(--border-strong);
       }
     }
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-btn {
@@ -1419,22 +1419,22 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       gap: 10px;
       padding: 6px 8px;
       border-radius: var(--radius-sm);
-      border: 1px solid rgba(148, 163, 184, 0.14);
-      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid var(--border);
+      background: var(--surface-raised);
       color: var(--text, var(--ink));
       cursor: pointer;
       text-align: left;
       transition: background-color 0.16s ease, border-color 0.16s ease;
     }
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-btn:hover {
-      background: rgba(56, 189, 248, 0.08);
-      border-color: rgba(56, 189, 248, 0.28);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
     }
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-logo {
       width: 30px;
       height: 30px;
-      border-radius: 8px;
-      background: #1d4ed8;
+      border-radius: var(--radius-sm);
+      background: var(--accent);
       display: grid;
       place-items: center;
       flex-shrink: 0;
@@ -1471,8 +1471,8 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       z-index: 30;
       padding: 6px;
       border-radius: var(--radius-sm);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      background: #0f172a;
+      border: 1px solid var(--border);
+      background: var(--accent-soft);
       box-shadow: var(--shadow-card);
       display: grid;
       gap: 2px;
@@ -1494,7 +1494,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     }
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-item:hover,
     .workspace-shell[data-ui-mode="beta"] .ws-beta-switcher-item.active {
-      background: rgba(56, 189, 248, 0.12);
+      background: var(--accent-soft);
       color: var(--accent);
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-sidebar {
@@ -1552,12 +1552,12 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       border: 1px solid transparent !important;
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-item:hover {
-      background: rgba(255, 255, 255, 0.06) !important;
-      border-color: rgba(148, 163, 184, 0.16) !important;
+      background: var(--surface-hover) !important;
+      border-color: var(--border) !important;
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-item.active {
-      background: rgba(56, 189, 248, 0.14) !important;
-      border-color: rgba(56, 189, 248, 0.3) !important;
+      background: var(--accent-soft) !important;
+      border-color: var(--accent-border) !important;
       color: var(--accent);
     }
     .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-sidebar-foot {
@@ -1599,9 +1599,9 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       top: 0;
       width: 0;
       height: 0;
-      border-radius: 8px;
-      background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: var(--radius-sm);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
       pointer-events: none;
       opacity: 0;
       transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), width 0.22s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
@@ -1689,7 +1689,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       border-radius: var(--radius-sm);
       font-size: 14px;
       font-weight: 600;
-      color: #a3aab8;
+      color: var(--muted);
       background: transparent;
       transition:
         color 0.18s ease,
@@ -1706,7 +1706,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       bottom: 9px;
       width: 2.5px;
       border-radius: var(--radius-pill);
-      background: #ffffff;
+      background: var(--brand);
       opacity: 0;
       transform: scaleY(0.35);
       transition: opacity 0.2s ease, transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -1715,22 +1715,22 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.18s ease;
     }
     .workspace-shell[data-ui-mode="beta"] .ws-nav-item:hover {
-      background: rgba(255, 255, 255, 0.06);
-      border-color: rgba(255, 255, 255, 0.1);
-      color: #ffffff;
+      background: var(--surface-hover);
+      border-color: var(--border);
+      color: var(--ink);
       transform: translateX(4px);
     }
     .workspace-shell[data-ui-mode="beta"] .ws-nav-item:hover .icon {
       transform: scale(1.12);
-      color: #ffffff;
+      color: var(--ink);
     }
     .workspace-shell[data-ui-mode="beta"] .ws-nav-item:active {
       transform: translateX(2px) scale(0.96);
     }
     .workspace-shell[data-ui-mode="beta"] .ws-nav-item.active {
-      background: rgba(255, 255, 255, 0.09);
+      background: var(--surface-hover);
       border-color: var(--border-strong);
-      color: #ffffff;
+      color: var(--ink);
       font-weight: 700;
       box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
       transform: none;
