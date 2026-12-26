@@ -1,6 +1,12 @@
 // Legal/contact page copy (structured sections; parity checked in
 // i18n.test.ts). {email} in contact bullets is filled by the page.
 export const legalEn = {
+  "links": {
+    "/customer/support/new/": "the support ticket form",
+    "/customer/support/": "the support page",
+    "/customer/sessions/": "your sessions page",
+    "/status/": "the status page"
+  },
   "terms": {
     "title": "Terms of Service — Micahost",
     "description": "Terms for Micahost game server, code/bot, hosting and Cloud VPS services.",

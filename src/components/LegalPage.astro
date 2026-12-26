@@ -30,14 +30,9 @@ const account = Astro.locals.account;
 
 // Ux8: claim paths read as words on mobile, not raw URLs. The copy
 // still carries the real path; only the rendered label changes.
-const legalLinkLabels: Record<string, { vi: string; en: string }> = {
-  '/customer/support/new/': { vi: 'trang tạo ticket', en: 'the support ticket form' },
-  '/customer/support/': { vi: 'trang hỗ trợ', en: 'the support page' },
-  '/customer/sessions/': { vi: 'trang buổi chơi', en: 'your sessions page' },
-  '/status/': { vi: 'trang trạng thái', en: 'the status page' },
-};
+const legalLinkLabels = m.legal.links as Record<string, string>;
 const legalLinkLabel = (part: { text: string; href?: string }) =>
-  (part.href && legalLinkLabels[part.href]?.[lang]) || part.text;
+  (part.href && legalLinkLabels[part.href]) || part.text;
 ---
 <!doctype html>
 <html lang={lang}>

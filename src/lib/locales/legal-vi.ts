@@ -1,6 +1,12 @@
 // Legal/contact page copy (structured sections; parity checked in
 // i18n.test.ts). {email} in contact bullets is filled by the page.
 export const legalVi = {
+  "links": {
+    "/customer/support/new/": "trang tạo ticket",
+    "/customer/support/": "trang hỗ trợ",
+    "/customer/sessions/": "trang buổi chơi",
+    "/status/": "trang trạng thái"
+  },
   "terms": {
     "title": "Điều khoản dịch vụ — Micahost",
     "description": "Điều khoản sử dụng dịch vụ server game, code/bot, hosting và Cloud VPS tại Micahost.",

@@ -17,8 +17,8 @@ describe('ux-audit8 regressions (support/refund/legal/wallet)', () => {
   test('legal: claim paths render as words, not raw paths', () => {
     const page = read('src/components/LegalPage.astro');
     expect(page).toContain('legalLinkLabel');
-    expect(page).toContain('trang tạo ticket');
-    expect(page).toContain('the support ticket form');
+    expect(read('src/lib/locales/legal-vi.ts')).toContain('trang tạo ticket');
+    expect(read('src/lib/locales/legal-en.ts')).toContain('the support ticket form');
   });
 
   test('contact: no promised email when support inbox is unconfigured', () => {
