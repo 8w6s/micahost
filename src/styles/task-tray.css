@@ -61,11 +61,17 @@
   background: var(--accent); transition: width .25s ease;
 }
 .mica-tray.is-error .mica-tray-topline span { background: var(--danger); }
+/* Phase-only topline: moving segment, no invented percent (M2). */
+.mica-tray-topline span.is-phase {
+  animation: mica-tray-slide 1.4s ease-in-out infinite;
+}
 .mica-tray.is-done .mica-tray-topline span { background: var(--success); }
 .mica-tray-list {
   display: grid;
   max-height: min(46dvh, 420px);
   overflow-y: auto;
+  /* Scrolling the sheet to its end must not chain into the page. */
+  overscroll-behavior: contain;
   border-top: 1px solid var(--border);
 }
 .mica-tray.is-collapsed .mica-tray-list { display: none; }
@@ -186,9 +192,16 @@
     border-bottom: 1px solid var(--border-strong);
   }
   html.ws-keyboard-open .mica-tray-list { max-height: 38dvh; }
+  /* Keyboard + tray: content clears the 56px tray bar sitting above
+     the safe area. Higher specificity than the keyboard-only 24px
+     rule in mobile.css, so stylesheet order cannot flip it (L6). */
+  html.ws-keyboard-open.mica-tray-visible .workspace-shell:has(.panel-tabbar) .ws-main {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mica-tray-chevron, .mica-tray-topline span { transition: none; }
+  .mica-tray-topline span.is-phase { animation: none; width: 100% !important; opacity: .45; }
   .mica-tray-phasebar span { animation: none; width: 100%; opacity: .45; }
 }

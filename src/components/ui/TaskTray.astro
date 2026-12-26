@@ -95,6 +95,29 @@ const trayI18n = Object.fromEntries(
     const rowEls = new Map<string, HTMLElement>();
     const prevStates = new Map<string, string>();
     let renderQueued = false;
+    /* Skip no-op text writes: render runs every second and on every
+       progress tick, and rewriting identical text churns layout and
+       screen-reader live regions (bughunt12 M5). */
+    const setText = (el: HTMLElement, text: string) => {
+      if (el.textContent !== text) el.textContent = text;
+    };
+    /* Announcements queue instead of overwriting: several tasks
+       finishing in one render each get read out (bughunt12 L5). */
+    const announceQueue: string[] = [];
+    let announceTimer = 0;
+    const announce = (message: string) => {
+      if (!message) return;
+      announceQueue.push(message);
+      if (announceTimer) return;
+      const drain = () => {
+        const next = announceQueue.shift();
+        if (next === undefined) { announceTimer = 0; return; }
+        live.textContent = '';
+        window.setTimeout(() => { live.textContent = next; }, 30);
+        announceTimer = window.setTimeout(drain, 900);
+      };
+      drain();
+    };
 
     const ICONS = {
       close: '<path d="M18 6 6 18M6 6l12 12" />',
@@ -138,11 +161,11 @@ const trayI18n = Object.fromEntries(
     const updateRow = (row: HTMLElement, task: TrayTask, now: number) => {
       row.dataset.state = task.state;
       const title = row.querySelector<HTMLElement>('.mica-tray-row-title')!;
-      title.textContent = task.title;
-      title.title = task.title;
+      setText(title, task.title);
+      if (title.title !== task.title) title.title = task.title;
       const percent = row.querySelector<HTMLElement>('.mica-tray-row-percent')!;
-      percent.textContent = task.percent != null && task.state !== 'queued'
-        ? `${Math.round(task.percent)}%` : '';
+      setText(percent, task.percent != null && task.state !== 'queued'
+        ? `${Math.round(task.percent)}%` : '');
       const barHost = row.querySelector<HTMLElement>('[data-row-bar]')!;
       const barKind = task.percent != null
         ? 'progress'
@@ -166,11 +189,11 @@ const trayI18n = Object.fromEntries(
       }
       const progress = barHost.querySelector<HTMLProgressElement>('progress');
       if (progress && task.percent != null) progress.value = task.percent;
-      row.querySelector<HTMLElement>('.mica-tray-row-detail')!.textContent =
-        detailText(task, now);
+      setText(row.querySelector<HTMLElement>('.mica-tray-row-detail')!,
+        detailText(task, now));
       const note = row.querySelector<HTMLElement>('.mica-tray-row-note')!;
       note.hidden = !task.note || isTerminal(task.state);
-      note.textContent = task.note ?? '';
+      setText(note, task.note ?? '');
       const actions = row.querySelector<HTMLElement>('.mica-tray-row-actions')!;
       const signature = [
         task.state, task.cancel ? 'c' : '', task.retry ? 'r' : '',
@@ -191,13 +214,17 @@ const trayI18n = Object.fromEntries(
           btn.addEventListener('click', run);
           actions.append(btn);
         };
+        /* Callbacks resolve fresh from the store at click time: the
+           signature guard means buttons survive retry generations. */
         if (task.retry && task.state === 'error') {
           addBtn(g.ttRetry, ICONS.refresh,
-            `${g.ttRetry}: ${task.title}`, () => task.retry?.());
+            `${g.ttRetry}: ${task.title}`,
+            () => store.get(task.id)?.retry?.());
         }
         if (task.cancel && !isTerminal(task.state)) {
           addBtn(g.cancelBtn, ICONS.close,
-            fmt(g.ttCancelTask, { name: task.title }), () => task.cancel?.());
+            fmt(g.ttCancelTask, { name: task.title }),
+            () => store.get(task.id)?.cancel?.());
         }
         if (isTerminal(task.state) && !task.sample) {
           addBtn(g.ttCloseTray, ICONS.close,
@@ -222,26 +249,35 @@ const trayI18n = Object.fromEntries(
       root.classList.toggle('is-done', agg.allTerminal && !agg.hasError);
       bar.setAttribute('aria-expanded', String(expanded));
       bar.setAttribute('aria-label', expanded ? g.ttCollapse : g.ttExpand);
-      closeBtn.hidden = !agg.allTerminal;
+      /* Close dismisses finished tasks only; errors persist until
+         dismissed per task, so the button hides when only errors
+         (or active work) remain (bughunt12 L5). */
+      closeBtn.hidden = !tasks.some(
+        (t) => t.state === 'done' || t.state === 'cancelled');
 
       const activeUploads = tasks.filter(
         (t) => t.kind === 'upload' && !isTerminal(t.state)).length;
       const firstActive = tasks.find((t) => !isTerminal(t.state));
       const firstError = tasks.find((t) => t.state === 'error');
-      titleEl.textContent = tasks.length === 1
+      setText(titleEl, tasks.length === 1
         ? tasks[0].title
         : activeUploads > 0 && activeUploads === agg.active
           ? fmt(g.ttUploadingFiles, { count: String(activeUploads) })
-          : `${g.ttTitle} · ${tasks.length}`;
-      const headTask = firstError ?? firstActive ?? tasks[tasks.length - 1];
-      detailEl.textContent = detailText(headTask, now);
-      percentEl.textContent = agg.percent != null && agg.active > 0
-        ? `${Math.round(agg.percent)}%`
-        : headTask.percent != null && !isTerminal(headTask.state)
-          ? `${Math.round(headTask.percent)}%` : '';
+          : `${g.ttTitle} · ${tasks.length}`);
+      /* Live progress owns the collapsed bar; a stale error must not
+         mask it until dismissed (bughunt12 L16). Errors still tint
+         the tray and auto-expand on arrival. */
+      const headTask = firstActive ?? firstError ?? tasks[tasks.length - 1];
+      setText(detailEl, detailText(headTask, now));
+      setText(percentEl, agg.percent != null && agg.active > 0
+        ? `${Math.round(agg.percent)}%` : '');
+      /* Phase-only work gets a moving topline segment, never a fake
+         percent width (bughunt12 M2). */
+      const phaseTopline = agg.active > 0 && agg.percent == null;
+      topline.classList.toggle('is-phase', phaseTopline);
       topline.style.width = agg.percent != null
         ? `${agg.percent}%`
-        : agg.allTerminal ? '100%' : '0%';
+        : agg.allTerminal ? '100%' : phaseTopline ? '38%' : '0%';
       if (fillRect) {
         const value = agg.percent ?? (agg.allTerminal ? 100 : 0);
         const height = (1085 - 194) * value / 100;
@@ -260,20 +296,36 @@ const trayI18n = Object.fromEntries(
         }
         updateRow(row, task, now);
         const prev = prevStates.get(task.id);
-        if (prev && prev !== task.state && isTerminal(task.state)
-          && !task.sample) {
-          live.textContent = task.state === 'error'
+        /* Announce transitions AND tasks that arrive already terminal
+           (preflight rejections), which have no prior state (L5). */
+        if (prev !== task.state && isTerminal(task.state) && !task.sample) {
+          announce(task.state === 'error'
             ? `${task.title}: ${task.error ?? ''}`
-            : detailText(task, now) || task.title;
-          if (task.state === 'error' && !mobile()) expanded = true;
+            : detailText(task, now) || task.title);
+          if (task.state === 'error') expanded = true;
         }
         prevStates.set(task.id, task.state);
       }
       for (const [id, row] of rowEls) {
-        if (!seen.has(id)) { row.remove(); rowEls.delete(id); prevStates.delete(id); }
+        if (!seen.has(id)) {
+          /* Dismissing the focused row must not drop focus to <body>. */
+          const hadFocus = row.contains(document.activeElement);
+          row.remove();
+          rowEls.delete(id);
+          prevStates.delete(id);
+          if (hadFocus && tasks.length) bar.focus();
+        }
       }
-      /* Keep DOM order = store order. */
-      for (const task of tasks) list.append(rowEls.get(task.id)!);
+      /* Keep DOM order = store order, but only touch the DOM when the
+         order actually changed: appendChild on an attached row
+         removes+reinserts it and drops keyboard focus from its
+         buttons every render tick (bughunt12 M5). */
+      const wanted = tasks.map((task) => rowEls.get(task.id)!);
+      const current = [...list.children];
+      if (current.length !== wanted.length
+        || current.some((el, i) => el !== wanted[i])) {
+        for (const row of wanted) list.append(row);
+      }
     };
 
     const queueRender = () => {
@@ -287,7 +339,7 @@ const trayI18n = Object.fromEntries(
       userToggled = true;
       render();
     });
-    closeBtn.addEventListener('click', () => store.clearAll());
+    closeBtn.addEventListener('click', () => store.clearFinished());
     window.addEventListener('resize', () => {
       if (!userToggled) expanded = !mobile();
       queueRender();

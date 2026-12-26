@@ -273,7 +273,8 @@
 .mica-ui-dialog header .icon { width: 15px; height: 15px; }
 .mica-ui-dialog-body { padding: 18px; }
 
-.mica-ui-toast { position: fixed; z-index: 50; right: 22px; bottom: 22px; display: flex; align-items: center; gap: 9px; max-width: min(380px, calc(100vw - 32px)); padding: 12px 15px; border: 1px solid var(--dim); border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--ink); box-shadow: 0 15px 40px rgb(0 0 0 / 35%); font-size: 12px; opacity: 0; transform: translateY(8px); transition: opacity .16s ease, transform .16s ease; }
+/* Above the task tray (940) so feedback is never covered by it. */
+.mica-ui-toast { position: fixed; z-index: 960; right: 22px; bottom: 22px; display: flex; align-items: center; gap: 9px; max-width: min(380px, calc(100vw - 32px)); padding: 12px 15px; border: 1px solid var(--dim); border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--ink); box-shadow: 0 15px 40px rgb(0 0 0 / 35%); font-size: 12px; opacity: 0; transform: translateY(8px); transition: opacity .16s ease, transform .16s ease; }
 .mica-ui-toast[hidden] { display: none; }
 .mica-ui-toast.is-visible { opacity: 1; transform: translateY(0); }
 .mica-ui-toast .icon { width: 16px; height: 16px; color: var(--success); }
