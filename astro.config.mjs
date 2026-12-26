@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config';
 import node from '@astrojs/node';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 /**
  * Defer Monaco editor CSS until the editor actually opens
@@ -11,6 +12,15 @@ import { readFileSync } from 'node:fs';
  * build, concatenates them (rewriting the codicon font URL), and
  * emits them as one deferred asset; monaco-host injects the <link>
  * on first mount. Dev is untouched (Vite serves the CSS normally).
+ *
+ * Perf3 2026-12-27: the deferred CSS + codicon font are emitted
+ * content-hashed under /_astro/ (like every other Vite asset) and
+ * the placeholder URL in monaco-host is rewritten in the bundle.
+ * The previous fixed /monaco-editor.css + /codicon.ttf URLs could
+ * only revalidate (max-age=0 + ETag on every editor open) because
+ * caching them across a Monaco upgrade would serve stale CSS
+ * against new editor JS. Hashed names are safe for the immutable
+ * 1y Cache-Control the Caddy templates now set for /_astro/*.
  */
 function deferMonacoCss() {
   const collected = new Map();
@@ -31,27 +41,39 @@ function deferMonacoCss() {
       if (!collected.has(cleanId)) collected.set(cleanId, code);
       return { code: '', map: null };
     },
-    async generateBundle() {
+    async generateBundle(_options, bundle) {
       if (collected.size === 0) return;
+      const hash = (data) => createHash('sha256').update(data).digest('hex').slice(0, 10);
+      const codicon = [...collected.keys()].find((id) => id.endsWith('/codicon.css'));
+      let fontUrl = '/codicon.ttf';
+      if (codicon) {
+        const fontPath = codicon.replace(/codicon\.css$/, 'codicon.ttf');
+        const font = readFileSync(fontPath);
+        fontUrl = `/_astro/codicon.${hash(font)}.ttf`;
+        this.emitFile({ type: 'asset', fileName: fontUrl.slice(1), source: font });
+      }
       let css = [...collected.values()]
         .join('\n')
-        .replaceAll('url(./codicon.ttf)', 'url(/codicon.ttf)');
+        .replaceAll('url(./codicon.ttf)', `url(${fontUrl})`);
       try {
         // lightningcss ships with Vite; minify so the deferred asset
         // is no larger than the previously linked bundles.
         const { transform } = await import('lightningcss');
         css = transform({ filename: 'monaco-editor.css', code: Buffer.from(css), minify: true }).code;
       } catch { /* unminified asset is still correct */ }
-      this.emitFile({ type: 'asset', fileName: 'monaco-editor.css', source: css });
-      const codicon = [...collected.keys()].find((id) => id.endsWith('/codicon.css'));
-      if (codicon) {
-        const fontPath = codicon.replace(/codicon\.css$/, 'codicon.ttf');
-        this.emitFile({
-          type: 'asset',
-          fileName: 'codicon.ttf',
-          source: readFileSync(fontPath),
-        });
+      const cssUrl = `/_astro/monaco-editor.${hash(css)}.css`;
+      this.emitFile({ type: 'asset', fileName: cssUrl.slice(1), source: css });
+      // Rewrite the placeholder monaco-host ships with. Failing to
+      // find it would leave the editor unstyled in production, so
+      // warn loudly at build time instead of silently.
+      let replaced = 0;
+      for (const item of Object.values(bundle)) {
+        if (item.type === 'chunk' && item.code.includes('/__micahost_monaco_css__')) {
+          item.code = item.code.replaceAll('/__micahost_monaco_css__', cssUrl);
+          replaced += 1;
+        }
       }
+      if (!replaced) this.warn('micahost-defer-monaco-css: placeholder URL not found in client bundle');
     },
   };
 }

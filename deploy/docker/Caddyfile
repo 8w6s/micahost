@@ -29,6 +29,14 @@
 		reverse_proxy micahost:3001
 	}
 
+	# Content-hashed Vite assets (incl. deferred Monaco CSS/font):
+	# immutable for a year — a new build is a new URL. The app itself
+	# serves these max-age=0, so without this every asset revalidates.
+	handle /_astro/* {
+		header Cache-Control "public, max-age=31536000, immutable"
+		reverse_proxy micahost:4321
+	}
+
 	# Astro SSR: storefront, auth, checkout, webhooks, panel APIs
 	handle {
 		reverse_proxy micahost:4321

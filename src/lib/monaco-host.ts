@@ -28,8 +28,9 @@ export type MonacoInstance = {
 let workersConfigured = false;
 
 /**
- * Production builds stub Monaco's CSS imports and emit them as the
- * deferred /monaco-editor.css asset (see astro.config.mjs
+ * Production builds stub Monaco's CSS imports and emit them as a
+ * deferred content-hashed /_astro/monaco-editor.<hash>.css asset
+ * (see astro.config.mjs
  * deferMonacoCss) so panel pages don't link ~28KB gz of editor CSS
  * before the editor opens. Inject it once, on first mount. In dev
  * Vite serves Monaco CSS through the module graph as before.
@@ -69,7 +70,10 @@ export function ensureMonacoCss(doc?: Document): Promise<boolean> {
     };
     const timer = setTimeout(() => finish(false), 8_000);
     link.rel = 'stylesheet';
-    link.href = '/monaco-editor.css';
+    // Placeholder rewritten to the hashed asset URL at build time
+    // by deferMonacoCss in astro.config.mjs (perf3). In dev this
+    // branch is gated off above; the test seam never fetches it.
+    link.href = '/__micahost_monaco_css__';
     link.onload = () => { clearTimeout(timer); finish(true); };
     link.onerror = () => {
       clearTimeout(timer);
