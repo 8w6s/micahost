@@ -86,7 +86,7 @@ const panelMessages = getMessages(lang).panel.vps;
 const activityDetail = (act: CustomerActivityItem) => {
   if (act.kind === 'service') return formatLocalizedServiceEventNote(act.detail, act.action, lang, panelMessages, act.awaitingInfrastructure);
   if (lang === 'en') {
-    const paid = act.detail.match(/^Thanh toán hóa đơn (.+) bằng Ví$/);
+    const paid = act.detail.match(/^Thanh toán hóa đơn (.+) bằng [Vv]í$/);
     if (paid) return c.overview.activityWalletInvoicePaid.replace('{invoice}', paid[1]);
   }
   return act.detail;
@@ -189,11 +189,11 @@ const defaultOsLabel = (plan?: CatalogProduct) => plan?.provision_config?.os || 
 const runtimeDisplayLabel = (runtime: string) => runtime === 'Docker Tùy chỉnh' && lang === 'en' ? 'Custom Docker image' : runtime;
 const money = (stamp: number) => new Date(stamp).toLocaleDateString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' })
 const walletNote = (note: string | null | undefined) => {
-  const invoice = note?.match(/^Thanh toán hóa đơn (.+) bằng Ví$/);
+  const invoice = note?.match(/^Thanh toán hóa đơn (.+) bằng [Vv]í$/);
   return lang === 'en' && invoice ? c.wallet.paidInvoiceNote.replace('{number}', invoice[1]) : note || '—';
 };
 const invoiceServiceName = (name: string, location: string) => {
-  if (lang === 'en' && name === 'Nạp tiền vào Ví Micahost') return c.wallet.typeTopup;
+  if (lang === 'en' && /^Nạp tiền vào [Vv]í Micahost$/.test(name)) return c.wallet.typeTopup;
   return `${name} · ${location}`;
 };
 const currency = (amount: number) => new Intl.NumberFormat(dateLocale).format(amount) + ' ₫';
@@ -208,9 +208,13 @@ const serviceTypeLabel = (item: ShopService) => item.panel_type === 'vps' ? 'CLO
 const deptEnMap: Record<string, string> = { 'Dịch vụ': 'Services', 'Thanh toán': 'Billing', 'Kỹ thuật': 'Technical', 'Khác': 'General' };
 const deptLabel = (dept: string) => (lang === 'en' ? (deptEnMap[dept] ?? dept) : dept);
 const dbLabelEnMap: Record<string, string> = {
+  /* Both stored forms: writers canonicalized to lowercase ví, old
+     rows keep the capital form (bughunt12 L12). */
   'Nạp tiền vào Ví Micahost': 'Micahost Wallet Top-up',
+  'Nạp tiền vào ví Micahost': 'Micahost Wallet Top-up',
   'Ví tài khoản': 'Account Wallet',
   'Số dư Ví Micahost': 'Micahost Wallet Balance',
+  'Số dư ví Micahost': 'Micahost Wallet Balance',
 };
 const localizeDbLabel = (val: string) => (lang === 'en' ? (dbLabelEnMap[val] ?? val) : val);
 const serviceLabel = (service: ShopService) => service.is_demo === 1 ? c.common.demoData : serviceNeedsInfrastructure(service) ? c.services.awaitingInfrastructure : service.status === 'active' && service.expires_at <= Date.now() ? c.common.expired : service.status === 'active' ? c.common.active : service.status === 'pending' ? c.common.pending : service.status === 'provisioning' ? c.common.provisioning : service.status === 'failed' ? c.common.failed : service.status === 'suspended' ? c.common.suspended : service.status === 'terminated' ? c.common.terminated : service.status;

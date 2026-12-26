@@ -1196,7 +1196,7 @@ export function createShareQrInvoice(sessionId: string, accountId: number, now =
     }
     db.query(`INSERT OR IGNORE INTO catalog_products
       (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
-      VALUES (?, 'hosting', 'wallet', 'Nạp tiền vào Ví Micahost', '-', '-', '-', 'Nạp số dư ví trả trước', NULL, '[]', 0, 0, ?)`)
+      VALUES (?, 'hosting', 'wallet', 'Nạp tiền vào ví Micahost', '-', '-', '-', 'Nạp số dư ví trả trước', NULL, '[]', 0, 0, ?)`)
       .run(walletTopupProductId, now);
     const topupAmount = Math.max(me.share_amount, SESSION_QR_MIN_TOPUP_VND);
     const orderId = randomUUID();

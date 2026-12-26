@@ -55,17 +55,17 @@ export const legalVi = {
       {
         "title": "6. Trả theo giờ chơi và tự ngủ",
         "paragraphs": [
-          "Gói trả theo giờ chơi chỉ tính tiền khi server thức, theo block 15 phút, trừ vào ví Micahost. Tổng tiền giờ chơi và phí giữ world trong 30 ngày lăn không vượt trần ghi trên gói; chạm trần thì ngừng tính tiền và chơi tiếp. Server tự ngủ khi trống người chơi theo cơ chế ghi trên thẻ game."
+          "Gói trả theo giờ chơi chỉ tính tiền khi server thức, theo block 15 phút, trừ vào ví Micahost. Tổng tiền giờ chơi và phí giữ world trong 30 ngày lăn không vượt trần ghi trên gói; chạm trần của gói thì ngừng tính tiền và chơi tiếp. Trần ngân sách do chủ server tự đặt thì khác: chạm trần tự đặt, server sẽ ngủ và không đánh thức được cho tới khi chủ server nâng trần hoặc chi tiêu trong cửa sổ 30 ngày giảm xuống dưới trần. Server tự ngủ khi trống người chơi theo cơ chế ghi trên thẻ game."
         ],
         "bullets": [
-          "Khi server ngủ, phí giữ world tính theo tháng và được miễn khi số giờ thức trong 30 ngày đạt mức ghi trên gói.",
+          "Khi server ngủ, phí giữ world tính theo mức tháng ghi trên gói nhưng trừ theo ngày: mỗi ngày ngủ trừ 1/30 mức tháng (làm tròn lên). Phí được miễn khi số giờ thức trong 30 ngày đạt mức ghi trên gói.",
           "Chủ server chịu trách nhiệm giữ số dư ví đủ cho giờ chơi; link đánh thức công khai tính tiền giờ chơi vào ví chủ server theo trần chủ server đã đặt."
         ]
       },
       {
         "title": "7. Gói code/bot",
         "paragraphs": [
-          "Gói code/bot chạy trong container có trần CPU, RAM, đĩa, băng thông ra (egress) và số tiến trình theo gói; không có quyền root. Token và biến môi trường bí mật được che khi hiển thị, không ghi vào log hay bản sao lưu. Vượt trần thì tiến trình bị giới hạn; hành vi lạm dụng (đào coin, spam, tấn công) bị xử lý theo mục 3."
+          "Gói code/bot chạy trong container có trần CPU, RAM, đĩa, băng thông ra (egress) và số tiến trình theo gói; không có quyền root. Token và biến môi trường bí mật khai trong panel được che khi hiển thị, không ghi vào log hay bản sao lưu. Tệp bạn tự ghi trong workspace — kể cả tệp chứa token — là dữ liệu của bạn và được sao lưu như tệp thường. Vượt trần thì tiến trình bị giới hạn; hành vi lạm dụng (đào coin, spam, tấn công) bị xử lý theo mục 3."
         ]
       },
       {
@@ -93,7 +93,7 @@ export const legalVi = {
       {
         "title": "2. Bảo mật thông tin",
         "paragraphs": [
-          "Mật khẩu được băm một chiều; phiên đăng nhập dùng cookie HTTP-only. Token/biến bí mật của gói code/bot được che khi hiển thị và không ghi vào log hay bản sao lưu. Khóa kết nối hạ tầng chỉ nằm phía máy chủ, không gửi về trình duyệt."
+          "Mật khẩu được băm một chiều; phiên đăng nhập dùng cookie HTTP-only. Token/biến bí mật khai trong panel được che khi hiển thị và không ghi vào log hay bản sao lưu; tệp bạn tự ghi trong workspace được sao lưu như dữ liệu thường. Khóa kết nối hạ tầng được mã hóa khi lưu trữ, chỉ nằm phía máy chủ và không gửi về trình duyệt."
         ]
       },
       {

@@ -2120,7 +2120,7 @@ export function reviewPayment(
   if (outcome.approved && outcome.serviceId && !outcome.isRenewal) {
     void autoProvisionService(outcome.serviceId, adminId, false);
   } else if (outcome.approved && outcome.isTopup) {
-    void emailCustomerBilingual(outcome.accountId, `Đã nạp ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ vào Ví`, `Wallet topped up by ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND`, `Hóa đơn ${outcome.invoiceNumber} đã được xác nhận và cộng tiền vào Ví Micahost của bạn.`, `Invoice ${outcome.invoiceNumber} has been confirmed and credited to your Micahost wallet.`, '/customer/wallet/');
+    void emailCustomerBilingual(outcome.accountId, `Đã nạp ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ vào ví`, `Wallet topped up by ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND`, `Hóa đơn ${outcome.invoiceNumber} đã được xác nhận và cộng tiền vào ví Micahost của bạn.`, `Invoice ${outcome.invoiceNumber} has been confirmed and credited to your Micahost wallet.`, '/customer/wallet/');
   } else if (outcome.approved && outcome.isUpgrade && outcome.serviceId) {
     void emailCustomerBilingual(outcome.accountId, `Đã nâng cấp dịch vụ qua ${outcome.invoiceNumber}`, `Service upgraded via ${outcome.invoiceNumber}`, `Hóa đơn nâng cấp ${outcome.invoiceNumber} đã được xác nhận. Cấu hình mới đang được áp dụng cho dịch vụ của bạn.`, `Upgrade invoice ${outcome.invoiceNumber} has been confirmed. The new configuration is being applied to your service.`, `/customer/services/${outcome.serviceId}/`);
   }
@@ -2459,9 +2459,9 @@ export function settleInvoiceAutomatically(input: {
   if (outcome.reason === 'credited_to_wallet' && outcome.accountId && outcome.invoiceNumber) {
     void emailCustomerBilingual(
       outcome.accountId,
-      `Đã cộng ${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫ vào Ví`,
+      `Đã cộng ${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫ vào ví`,
       `Credited ${new Intl.NumberFormat('en-US').format(outcome.creditedAmount ?? input.amountVnd)} VND to your wallet`,
-      `Hệ thống nhận được khoản chuyển cho hóa đơn ${outcome.invoiceNumber} không còn chờ thanh toán nên đã cộng toàn bộ vào Ví Micahost của bạn để dùng cho lần thanh toán sau.`,
+      `Hệ thống nhận được khoản chuyển cho hóa đơn ${outcome.invoiceNumber} không còn chờ thanh toán nên đã cộng toàn bộ vào ví Micahost của bạn để dùng cho lần thanh toán sau.`,
       `We received a transfer for invoice ${outcome.invoiceNumber}, which is no longer awaiting payment, so the full amount was credited to your Micahost wallet for your next payment.`,
       '/customer/wallet/',
     );
@@ -2509,7 +2509,7 @@ export function settleInvoiceAutomatically(input: {
         outcome.accountId,
         `Đã xác nhận thanh toán ${outcome.invoiceNumber}`,
         `Payment confirmed ${outcome.invoiceNumber}`,
-        `Hệ thống đã ghi nhận thanh toán (${input.amountDisplay}) qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber}. Dịch vụ đang được chuyển sang hàng đợi cấp phát.${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ đã được cộng vào Ví.` : ''}`,
+        `Hệ thống đã ghi nhận thanh toán (${input.amountDisplay}) qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber}. Dịch vụ đang được chuyển sang hàng đợi cấp phát.${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ đã được cộng vào ví.` : ''}`,
         `We recorded your payment (${input.amountDisplay}) via ${providerLabel} for invoice ${outcome.invoiceNumber}. Your service is moving to the provisioning queue.${outcome.overpaidAmount ? ` The overpaid ${new Intl.NumberFormat('en-US').format(outcome.overpaidAmount)} VND was credited to your wallet.` : ''}`,
         `/customer/invoices/${input.invoiceId}/`,
       );
@@ -5093,7 +5093,7 @@ export function adminRefundInvoiceToWallet(
     outcome.accountId,
     `Hoàn tiền hóa đơn ${outcome.invoiceNumber} (+${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫)`,
     `Refund for invoice ${outcome.invoiceNumber} (+${new Intl.NumberFormat('en-US').format(outcome.amount)} VND)`,
-    `Khoản hoàn tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ cho hóa đơn ${outcome.invoiceNumber} đã được cộng vào Ví Micahost (${note}). Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
+    `Khoản hoàn tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ cho hóa đơn ${outcome.invoiceNumber} đã được cộng vào ví Micahost (${note}). Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
     `The ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND refund for invoice ${outcome.invoiceNumber} was credited to your Micahost wallet (${note}). New balance: ${new Intl.NumberFormat('en-US').format(outcome.balanceAfter)} VND.`,
     '/customer/wallet/',
   );

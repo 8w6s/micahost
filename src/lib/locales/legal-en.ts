@@ -55,17 +55,17 @@ export const legalEn = {
       {
         "title": "6. Pay-by-play hours and auto-sleep",
         "paragraphs": [
-          "Pay-by-play plans bill only while the server is awake, in 15-minute blocks, deducted from the Micahost wallet. Play-hour charges plus the world-keeping fee in a rolling 30 days do not exceed the cap stated on the plan; past the cap metering stops and play continues. The server auto-sleeps when empty, by the mechanism stated on the game card."
+          "Pay-by-play plans bill only while the server is awake, in 15-minute blocks, deducted from the Micahost wallet. Play-hour charges plus the world-keeping fee in a rolling 30 days do not exceed the cap stated on the plan; past the plan cap metering stops and play continues. An owner-set budget cap is different: reaching it puts the server to sleep and blocks waking until the owner raises the cap or rolling 30-day spend falls below it. The server auto-sleeps when empty, by the mechanism stated on the game card."
         ],
         "bullets": [
-          "While the server sleeps, the world-keeping fee is monthly and is waived when awake hours in 30 days reach the level stated on the plan.",
+          "While the server sleeps, the world-keeping fee uses the monthly rate stated on the plan but is charged daily: each asleep day costs 1/30 of the monthly rate, rounded up. It is waived when awake hours in 30 days reach the level stated on the plan.",
           "The server owner keeps enough wallet balance for play hours; a public wake link bills play hours to the owner wallet under the cap the owner set."
         ]
       },
       {
         "title": "7. Code/bot plans",
         "paragraphs": [
-          "Code/bot plans run in a container with per-plan CPU, RAM, disk, egress bandwidth and process caps; there is no root access. Tokens and secret environment variables are masked in the UI and are not written to logs or backups. Past a cap the process is limited; abuse (coin mining, spam, attacks) is handled under section 3."
+          "Code/bot plans run in a container with per-plan CPU, RAM, disk, egress bandwidth and process caps; there is no root access. Tokens and secret environment variables declared in the panel are masked in the UI and are not written to logs or backups. Files you write in the workspace yourself — including files containing tokens — are your data and are backed up like regular files. Past a cap the process is limited; abuse (coin mining, spam, attacks) is handled under section 3."
         ]
       },
       {
@@ -93,7 +93,7 @@ export const legalEn = {
       {
         "title": "2. Security & Encryption",
         "paragraphs": [
-          "Passwords are hashed one-way; login sessions use HTTP-only cookies. Code/bot tokens and secret variables are masked in the UI and not written to logs or backups. Infrastructure keys stay server-side and are not sent to the browser."
+          "Passwords are hashed one-way; login sessions use HTTP-only cookies. Tokens and secret variables declared in the panel are masked in the UI and not written to logs or backups; files you write in the workspace yourself are backed up as regular data. Infrastructure keys are encrypted at rest, stay server-side, and are not sent to the browser."
         ]
       },
       {

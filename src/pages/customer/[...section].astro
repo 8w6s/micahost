@@ -157,7 +157,7 @@ if (section === 'vi-tien' && Astro.request.method === 'POST') {
     const rawAmount = Number(form.get('amount') ?? 0);
     try {
       const topup = createWalletTopupInvoice(account.id, rawAmount);
-      void emailCustomerBilingual(account.id, `Đã tạo hóa đơn nạp Ví ${topup.number}`, `Wallet top-up invoice ${topup.number} created`, `Hóa đơn nạp ${new Intl.NumberFormat('vi-VN').format(topup.amount)} ₫ vào Ví Micahost đã được tạo.`, `A top-up invoice of ${new Intl.NumberFormat('en-US').format(topup.amount)} VND for your Micahost wallet has been created.`, `/customer/invoices/${topup.invoiceId}/`);
+      void emailCustomerBilingual(account.id, `Đã tạo hóa đơn nạp ví ${topup.number}`, `Wallet top-up invoice ${topup.number} created`, `Hóa đơn nạp ${new Intl.NumberFormat('vi-VN').format(topup.amount)} ₫ vào ví Micahost đã được tạo.`, `A top-up invoice of ${new Intl.NumberFormat('en-US').format(topup.amount)} VND for your Micahost wallet has been created.`, `/customer/invoices/${topup.invoiceId}/`);
       return Astro.redirect(`/customer/invoices/${topup.invoiceId}/`, 303);
     } catch (error) {
       console.error('topup failed:', error instanceof Error ? error.message : error);

@@ -25,7 +25,7 @@ export function formatLocalizedServiceEventNote(note: string, eventType: string,
     return label.replace('{number}', invoiceUpdate[2]);
   }
 
-  const renewed = note.match(/^Đã gia hạn (\d+) tháng$/);
+  const renewed = note.match(/^Đã gia hạn (\d+) tháng(?: · khôi phục dịch vụ sau tạm ngưng quá hạn)?$/);
   if (renewed) return messages.actEventRenewed.replace('{months}', renewed[1]);
 
   const savedOs = note.match(/^Đã lưu OS ưu tiên ([^·]+)(?: ·(.*))?$/);
@@ -37,7 +37,7 @@ export function formatLocalizedServiceEventNote(note: string, eventType: string,
     return messages.actEventOsSaved.replace('{os}', savedOs[1].trim());
   }
 
-  if (note.startsWith('Đã thanh toán tức thì bằng Số dư Ví')) return messages.actEventWalletPaid;
+  if (/^Đã thanh toán tức thì bằng [Ss]ố dư [Vv]í/.test(note)) return messages.actEventWalletPaid;
 
   if (provisioned) {
     const service = provisioned[1].trim();

@@ -30,7 +30,7 @@ function ensureWalletTopupCatalog(db: ReturnType<typeof database>, now: number) 
   db.query(`
     INSERT OR IGNORE INTO catalog_products
       (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
-    VALUES (?, 'hosting', 'wallet', 'Nạp tiền vào Ví Micahost', '-', '-', '-', 'Nạp số dư ví trả trước', NULL, '[]', 0, 0, ?)
+    VALUES (?, 'hosting', 'wallet', 'Nạp tiền vào ví Micahost', '-', '-', '-', 'Nạp số dư ví trả trước', NULL, '[]', 0, 0, ?)
   `).run(WALLET_TOPUP_PRODUCT_ID, now);
 }
 
@@ -59,7 +59,7 @@ export function createWalletTopupInvoice(accountId: number, rawAmount: number) {
     ensureWalletTopupCatalog(db, now);
     db.query(`INSERT INTO orders
       (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
-      VALUES (?, ?, ?, 'Nạp tiền vào Ví Micahost', 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
+      VALUES (?, ?, ?, 'Nạp tiền vào ví Micahost', 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
       .run(orderId, accountId, WALLET_TOPUP_PRODUCT_ID, amount, amount, now);
     // L4: chốt bonus VietQR tại lúc tạo hoá đơn.
     db.query(`INSERT INTO invoices
@@ -132,7 +132,7 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
     db.query(`INSERT INTO wallet_transactions
       (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
       VALUES (?, ?, 'payment', ?, ?, 'invoice', ?, ?, ?)`)
-      .run(randomUUID(), accountId, -invoice.amount, balanceAfter, invoice.id, `Thanh toán hóa đơn ${invoice.number} bằng Ví`, now);
+      .run(randomUUID(), accountId, -invoice.amount, balanceAfter, invoice.id, `Thanh toán hóa đơn ${invoice.number} bằng ví`, now);
 
     db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)
       VALUES (?, ?, ?, ?, 'balance', 'confirmed', ?, ?)`)
@@ -143,7 +143,7 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
       orderId: invoice.order_id,
       actorId: accountId,
       now,
-      sourceLabel: 'Đã thanh toán tức thì bằng Số dư Ví; dịch vụ chờ cấp phát',
+      sourceLabel: 'Đã thanh toán tức thì bằng số dư ví; dịch vụ chờ cấp phát',
     });
 
     const quotaBlocked = 'quotaBlocked' in transition && Boolean(transition.quotaBlocked);
@@ -172,13 +172,13 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
     accountId,
     outcome.quotaBlocked
       ? `Đã hoàn ví ${outcome.invoiceNumber} (quota gói tháng đã đầy)`
-      : `Đã thanh toán ${outcome.invoiceNumber} bằng Số dư Ví`,
+      : `Đã thanh toán ${outcome.invoiceNumber} bằng số dư ví`,
     outcome.quotaBlocked
       ? `Wallet refunded for ${outcome.invoiceNumber} (monthly quota full)`
       : `Paid ${outcome.invoiceNumber} from wallet balance`,
     outcome.quotaBlocked
-      ? `Quota gói tháng vừa đầy nên ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được cộng lại vào Ví Micahost và bạn đã vào danh sách chờ. Số dư hiện tại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`
-      : `Số tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được trừ từ Ví Micahost. Số dư còn lại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
+      ? `Quota gói tháng vừa đầy nên ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được cộng lại vào ví Micahost và bạn đã vào danh sách chờ. Số dư hiện tại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`
+      : `Số tiền ${new Intl.NumberFormat('vi-VN').format(outcome.amount)} ₫ đã được trừ từ ví Micahost. Số dư còn lại: ${new Intl.NumberFormat('vi-VN').format(outcome.balanceAfter)} ₫.`,
     outcome.quotaBlocked
       ? `The monthly-plan quota just filled up, so ${new Intl.NumberFormat('en-US').format(outcome.amount)} VND was credited back to your Micahost wallet and you joined the waitlist. Current balance: ${new Intl.NumberFormat('en-US').format(outcome.balanceAfter)} VND.`
       : `${new Intl.NumberFormat('en-US').format(outcome.amount)} VND was deducted from your Micahost wallet. Remaining balance: ${new Intl.NumberFormat('en-US').format(outcome.balanceAfter)} VND.`,
@@ -226,7 +226,7 @@ export function adminAdjustAccountBalance(targetAccountId: number, deltaAmount: 
   const formattedDeltaEn = `${outcome.delta > 0 ? '+' : ''}${new Intl.NumberFormat('en-US').format(outcome.delta)} VND`;
   void emailCustomerBilingual(
     targetAccountId,
-    `Cập nhật số dư Ví Micahost (${formattedDelta})`,
+    `Cập nhật số dư ví Micahost (${formattedDelta})`,
     `Micahost wallet balance updated (${formattedDeltaEn})`,
     `Quản trị viên đã điều chỉnh số dư Ví của bạn (${formattedDelta}). Lý do: ${note}. Số dư mới: ${new Intl.NumberFormat('vi-VN').format(outcome.nextBalance)} ₫.`,
     `An admin adjusted your wallet balance (${formattedDeltaEn}). Reason: ${note}. New balance: ${new Intl.NumberFormat('en-US').format(outcome.nextBalance)} VND.`,

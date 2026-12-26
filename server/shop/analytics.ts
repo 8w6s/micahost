@@ -69,7 +69,7 @@ export function getAdminAnalyticsSeries(daysCount = 14): AdminAnalyticsSeries {
     sepay: 'SePay QR tự động',
     crypto: 'Crypto (USDT / BTC)',
     paypal: 'PayPal Quốc tế',
-    balance: 'Số dư Ví Micahost',
+    balance: 'Số dư ví Micahost',
     bank_transfer: 'Chuyển khoản thủ công',
   };
   const kindLabels: Record<string, string> = {
