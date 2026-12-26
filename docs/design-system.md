@@ -140,4 +140,32 @@ global.css; all disabled under `prefers-reduced-motion`.
   inline `style=` colors became `.u-dim`/`.u-muted`/`.u-danger`/
   `.u-input`/`.u-pre` utilities in global.css. Remaining admin hex is
   only the brand-color config placeholders in AdminUpdates (data).
-  Panel/workspace/game-panel one-off clusters are still follow-up.
+  Panel/workspace/game-panel one-off clusters migrated in loop/slop3
+  (2026-12-26, below).
+- Panel/workspace/game-panel/console+editor-adjacent chrome migrated in
+  loop/slop3: ~900 one-off hex/rgba in `game-server-panel.css`,
+  `server-panel/*`, `workspace/*`, `ui-components.css`, `ui-kit.css`,
+  HostingPanel/Workspace/SessionRental/CardTopupPanel and ui
+  ConfirmDialog/Notification/ShortcutHelp/SftpAccess/PasswordInput now use
+  the tokens/tint pairs above (semantic map by property + hue family;
+  blue-slate neutrals → surface/raised/hover/border/muted/dim, status
+  hues → soft/border/text pairs). ServerControlPanel docker-shell +
+  file-manager inline `style=` colors became `.docker-shell-*`/`.fm-*`
+  classes; editor drag-ghost/drop-overlay use accent/warning tokens.
+  Forms unified (raised bg + `--border-strong` + accent/`--focus-ring`),
+  badges 11px/700 pill tint pairs, file-table header 11px/700 `--dim`,
+  radius literals → `--radius-*`, half-pixel sizes → scale, mono stacks
+  → `--font-mono`, decorative gradients → flat token surfaces, empty-state
+  icon boxes removed (plain `--dim` icon). Contrast fixes (computed,
+  WCAG ratio): slate text `#5b6b7f`/`#616979`/`#64748b` on surface
+  3.5–4.1:1 → `--dim` 5.20:1 (raised 4.89:1; `--dim` on
+  `--surface-hover` is 4.36:1, so hover text uses muted/ink); white on
+  start-green `#23a55a` 3.18:1 → `--on-brand` on `--success`; confirm
+  primary was white-on-white (`--brand` is white, blue fallback dead)
+  → `--on-brand` on `--brand` 19.9:1; status text on soft tints
+  5.9–9.1:1. Remaining hex in scope is intentional data/theme only:
+  console/ANSI/log + Monaco/editor surfaces, chart series (CPU/RAM/net/
+  disk, tx blue), file-type/folder icon identity, print invoice sheet,
+  mask gradients, QR white, black shadow/scrim rgba, white-alpha
+  table-row hover, and the standalone invalid-panel page (canonical
+  hex values, no token sheet).
