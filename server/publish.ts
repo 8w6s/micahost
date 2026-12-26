@@ -1491,6 +1491,27 @@ const INTEREST_SELECT = `
   SELECT i.*, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
   FROM plan_interest i JOIN catalog_products cp ON cp.id = i.product_id`;
 
+/** Bughunt22: pay-by-play services have no monthly clock — expires_at
+ *  in the past does not mean the owner stopped owning the plan. The
+ *  owned check must treat converted/product-flagged pay-by-play as
+ *  owned regardless of expires_at, or owners could re-register
+ *  interest (and get a "now on sale" email) for a plan they run.
+ *  Returns a JOIN + condition fragment; the condition takes one `?`
+ *  (now). Sleep-settings table may not exist on a fresh DB. */
+function ownedServiceSql(db: ReturnType<typeof database>): { join: string; live: string } {
+  const sleepJoin = tableExists(db, 'service_sleep_settings')
+    ? 'LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id'
+    : '';
+  const sleepCond = sleepJoin ? " OR ss.billing_type = 'pay_by_play'" : '';
+  return {
+    join: `${sleepJoin}
+      LEFT JOIN catalog_products ocp ON ocp.id = o.product_id`,
+    live: `(s.expires_at > ?${sleepCond}
+      OR (json_valid(ocp.provision_config)
+        AND json_extract(ocp.provision_config, '$.billingType') = 'pay_by_play'))`,
+  };
+}
+
 export function registerInterest(
   accountId: number,
   productId: string,
@@ -1525,11 +1546,13 @@ export function registerInterest(
   if (product.enabled === 1 && hasEnabledInfraNode(db)) {
     throw new PublishError('already-open', 'Gói này đã mở bán — bạn đặt hàng ngay được, không cần đăng ký quan tâm.');
   }
+  const ownedSql = ownedServiceSql(db);
   const owned = db.query<{ cnt: number }, [number, string, number]>(`
     SELECT COUNT(*) AS cnt FROM services s JOIN orders o ON o.id = s.order_id
+    ${ownedSql.join}
     WHERE s.account_id = ? AND o.product_id = ?
       AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
-      AND s.expires_at > ?`).get(accountId, productId, Date.now())?.cnt ?? 0;
+      AND ${ownedSql.live}`).get(accountId, productId, Date.now())?.cnt ?? 0;
   if (owned > 0) {
     throw new PublishError('already-have', 'Bạn đang dùng gói này rồi.');
   }
@@ -1659,21 +1682,28 @@ export async function notifyInterestIfSalesOpen(options: {
   if (config.waitlistNotifyMode === 'mock' && !options.notifier) return [];
   if (!hasEnabledInfraNode(db)) return [];
 
+  const ownedSql = ownedServiceSql(db);
   const claim = db.transaction((): InterestEntry[] => {
     // M3 (bughunt15): buyers who already own the plan are closed, not
     // notified — covers purchases that raced the notify trigger.
+    // Bughunt22: pay-by-play owners count even past expires_at.
     db.query(
       `UPDATE plan_interest SET status = 'withdrawn', updated_at = ?
        WHERE status IN ('active', 'notified') AND EXISTS (
          SELECT 1 FROM services s JOIN orders o ON o.id = s.order_id
+         ${ownedSql.join}
          WHERE s.account_id = plan_interest.account_id
            AND o.product_id = plan_interest.product_id
            AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
-           AND s.expires_at > ?)`,
+           AND ${ownedSql.live})`,
     ).run(now, now);
     // M3 (bughunt15): a 'mock' claim means the email never left (SMTP
     // down at launch). Retry those on a later trigger (throttled 1h so
     // a flaky transport cannot spam); a real 'email' delivery is final.
+    // Bughunt22: a 'pending' claim older than 1h means the runner died
+    // between claim and send — it was stuck forever (never emailed,
+    // never retried). Retry it the same way; at-least-once after 1h
+    // beats silently never notifying.
     const queue = db.query<Parameters<typeof interestEntryView>[0] & { email: string }, [number]>(
       `SELECT i.*, a.email, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
        FROM plan_interest i
@@ -1681,7 +1711,7 @@ export async function notifyInterestIfSalesOpen(options: {
        JOIN catalog_products cp ON cp.id = i.product_id
        WHERE cp.enabled = 1 AND (
          i.status = 'active'
-         OR (i.status = 'notified' AND i.notify_channel = 'mock'
+         OR (i.status = 'notified' AND i.notify_channel IN ('mock', 'pending')
              AND COALESCE(i.notified_at, 0) <= ?))
        ORDER BY i.created_at`,
     ).all(now - 3_600_000);
@@ -1691,8 +1721,9 @@ export async function notifyInterestIfSalesOpen(options: {
         `UPDATE plan_interest
          SET status = 'notified', notify_channel = 'pending', notified_at = ?, updated_at = ?
          WHERE id = ? AND (status = 'active'
-           OR (status = 'notified' AND notify_channel = 'mock'))`,
-      ).run(now, now, row.id);
+           OR (status = 'notified' AND notify_channel IN ('mock', 'pending')
+             AND COALESCE(notified_at, 0) <= ?))`,
+      ).run(now, now, row.id, now - 3_600_000);
       if (updated.changes !== 1) continue;
       claimed.push(interestEntryView({
         ...row, status: 'notified', notify_channel: 'pending', notified_at: now, updated_at: now,

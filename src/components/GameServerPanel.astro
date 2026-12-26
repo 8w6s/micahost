@@ -1468,6 +1468,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
           + (tab.error ? ' is-error' : '');
         el.setAttribute('role', 'tab');
         el.setAttribute('aria-selected', String(isActive));
+        // Accessible name carries path + dirty state; title alone is
+        // not reliably announced, and the nested close button's label
+        // otherwise pollutes the tab name.
+        el.setAttribute('aria-label', tab.dirty
+          ? `${tab.path} — ${editorIsEn() ? 'unsaved changes' : 'có thay đổi chưa lưu'}`
+          : tab.path);
         el.tabIndex = isActive ? 0 : -1;
         el.draggable = true;
         el.dataset.editorTab = tab.path;
@@ -1494,6 +1500,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
         const close = document.createElement('button');
         close.type = 'button';
         close.className = 'mp-editor-tab-close';
+        // Bughunt22: roving tabindex covers the tabs; every close
+        // button also being tabbable made Tab walk each open file.
+        // Keyboard close is Delete on the focused tab (APG tabs).
+        close.tabIndex = -1;
         close.title = editorIsEn() ? 'Close tab (Ctrl+W)' : 'Đóng tab (Ctrl+W)';
         close.setAttribute(
           'aria-label',
@@ -1519,6 +1529,19 @@ import { slugifySubdomain } from '../lib/addon-ux';
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             activateEditorTab(tab.path);
+          } else if (event.key === 'Delete') {
+            event.preventDefault();
+            void closeEditorTab(tab.path);
+          } else if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            const target = event.key === 'Home'
+              ? tabsState.tabs[0] : tabsState.tabs[tabsState.tabs.length - 1];
+            if (target) {
+              activateEditorTab(target.path, false);
+              editorTabsEl
+                ?.querySelector<HTMLElement>('.mp-editor-tab.is-active')
+                ?.focus();
+            }
           } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
             event.preventDefault();
             const direction = event.key === 'ArrowRight' ? 1 : -1;
@@ -1753,6 +1776,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
         );
         if (!confirmed) return false;
       }
+      // Bughunt22: re-rendering the tablist destroys the focused tab /
+      // close button; remember whether focus lived there so it can be
+      // restored instead of dropping to <body> (or stealing into the
+      // editor when an inactive tab was closed by mouse).
+      const focusInTabs = Boolean(
+        editorTabsEl?.contains(document.activeElement));
       monacoEditor?.closeFile(normalized);
       tabRecords.delete(normalized);
       tabsState = editorTabs.closeTab(tabsState, normalized);
@@ -1760,9 +1789,18 @@ import { slugifySubdomain } from '../lib/addon-ux';
         hideEditor();
         renderEditorTabs();
         syncReopenChip();
+        if (focusInTabs) {
+          root?.querySelector<HTMLElement>('[data-editor-reopen]')
+            ?.focus();
+        }
         return true;
       }
-      if (tabsState.activePath) activateEditorTab(tabsState.activePath);
+      if (tabsState.activePath && focusInTabs) {
+        activateEditorTab(tabsState.activePath, false);
+        editorTabsEl
+          ?.querySelector<HTMLElement>('.mp-editor-tab.is-active')
+          ?.focus();
+      } else if (tabsState.activePath) activateEditorTab(tabsState.activePath);
       else refreshEditorChrome(true);
       syncReopenChip();
       return true;

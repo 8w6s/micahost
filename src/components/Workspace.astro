@@ -984,6 +984,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         /* Focus after the visibility transition starts, or focus() no-ops;
            skip controls hidden at this breakpoint (sidebar-top). */
         requestAnimationFrame(() => setTimeout(() => {
+          if (!sidebar?.classList.contains('is-open')) return;
           [...(sidebar?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])') ?? [])]
             .find((el) => el.getClientRects().length > 0)?.focus();
         }, 60));

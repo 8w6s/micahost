@@ -149,6 +149,10 @@ const cryptoMethodReady = isCryptoPaymentReady({ ...cryptoSettings, fx_rates: fx
 const paypalConfigured = isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates });
 const paypalMethodReady = Boolean(paypalConfigured && paypalQuote);
 const invoicePaymentAvailable = bankMethodReady || cryptoMethodReady || paypalMethodReady;
+// Bughunt22: with a single ready method no tablist renders, so the
+// panel must not claim role=tabpanel / aria-labelledby a missing tab.
+const showGatewayTabs = [bankMethodReady, cryptoMethodReady, paypalMethodReady]
+  .filter(Boolean).length > 1;
 const checkoutAvailable = bankMethodReady || cryptoMethodReady || paypalConfigured;
 const requestedPayTab = Astro.url.searchParams.get('tab') ?? '';
 const defaultPayTab = requestedPayTab === 'crypto' && cryptoMethodReady ? 'crypto'
@@ -2066,7 +2070,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   <li class="is-active"><span>2</span><strong>{c.invoices.payStep2}</strong></li>
                   <li><span>3</span><strong>{invoice.invoice_type === 'topup' ? c.invoices.payStep3Topup : c.invoices.payStep3}</strong></li>
                 </ol>
-                {([bankMethodReady, cryptoMethodReady, paypalMethodReady].filter(Boolean).length > 1) && (
+                {showGatewayTabs && (
                 <div class="gateway-method-tabs" role="tablist" aria-label={c.invoices.selectGatewayAria}>
                   {bankMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'bank' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'bank' }]} data-gw-tab="bank" id="gw-tab-bank" aria-controls="gw-panel-bank" tabindex={defaultPayTab === 'bank' ? 0 : -1}><Icon name="qr" /> {sepayMethodReady ? c.invoices.tabSepay : c.invoices.tabBank}</button>}
                   {cryptoMethodReady && <button type="button" role="tab" aria-selected={defaultPayTab === 'crypto' ? 'true' : 'false'} class:list={['gateway-tab', { active: defaultPayTab === 'crypto' }]} data-gw-tab="crypto" id="gw-tab-crypto" aria-controls="pay-crypto" tabindex={defaultPayTab === 'crypto' ? 0 : -1}><Icon name="crypto" /> {c.invoices.tabCrypto}</button>}
@@ -2074,7 +2078,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                 </div>
                 )}
 
-                {bankMethodReady && <div class="gateway-panel" role="tabpanel" id="gw-panel-bank" aria-labelledby="gw-tab-bank" tabindex="0" data-gw-panel="bank" hidden={defaultPayTab !== 'bank'}>
+                {bankMethodReady && <div class="gateway-panel" role={showGatewayTabs ? 'tabpanel' : undefined} id="gw-panel-bank" aria-labelledby={showGatewayTabs ? 'gw-tab-bank' : undefined} tabindex={showGatewayTabs ? 0 : undefined} data-gw-panel="bank" hidden={defaultPayTab !== 'bank'}>
                   <div class="gateway-mini-steps">
                     <span><strong>1.</strong>{' '}{c.invoices.bankStep1}</span>
                     <span><strong>2.</strong>{' '}{c.invoices.bankStep2}</span>
@@ -2119,7 +2123,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   </form>
                 </div>}
 
-                {cryptoMethodReady && <div id="pay-crypto" class="gateway-panel" role="tabpanel" aria-labelledby="gw-tab-crypto" tabindex="0" data-gw-panel="crypto" hidden={defaultPayTab !== 'crypto'}>
+                {cryptoMethodReady && <div id="pay-crypto" class="gateway-panel" role={showGatewayTabs ? 'tabpanel' : undefined} aria-labelledby={showGatewayTabs ? 'gw-tab-crypto' : undefined} tabindex={showGatewayTabs ? 0 : undefined} data-gw-panel="crypto" hidden={defaultPayTab !== 'crypto'}>
                   <div class="gateway-mini-steps">
                     <span><strong>1.</strong> {c.invoices.cryptoStep1}</span>
                     <span><strong>2.</strong> {c.invoices.cryptoStep2}</span>
@@ -2188,7 +2192,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   )}
                 </div>}
 
-                {paypalMethodReady && paypalQuote && <div class="gateway-panel" role="tabpanel" id="gw-panel-paypal" aria-labelledby="gw-tab-paypal" tabindex="0" data-gw-panel="paypal" hidden={defaultPayTab !== 'paypal'}>
+                {paypalMethodReady && paypalQuote && <div class="gateway-panel" role={showGatewayTabs ? 'tabpanel' : undefined} id="gw-panel-paypal" aria-labelledby={showGatewayTabs ? 'gw-tab-paypal' : undefined} tabindex={showGatewayTabs ? 0 : undefined} data-gw-panel="paypal" hidden={defaultPayTab !== 'paypal'}>
                   <div class="gateway-quote-banner">
                     <div><span>{c.invoices.invoiceValue}</span><strong>{currency(invoice.amount)}</strong></div>
                     <div><span>{c.invoices.gatewayFee}</span><strong>{paypalQuote.feePercent}%</strong></div>

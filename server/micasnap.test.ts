@@ -945,7 +945,11 @@ test('hunt18: transient restore-lock conflict requeues instead of failing', asyn
   } finally {
     locks.releaseRestoreLock(target.serviceId);
   }
-  const counts = await snap.runPendingSnapshotImports(T0 + 120_000, fakeDeps());
+  // Bughunt22: requeue backs off 10 minutes instead of re-parsing the
+  // whole snap on every 60s tick while the restore lock is held.
+  const skipped = await snap.runPendingSnapshotImports(T0 + 120_000, fakeDeps());
+  expect(skipped.ran).toBe(0);
+  const counts = await snap.runPendingSnapshotImports(T0 + 12 * 60_000, fakeDeps());
   expect(counts.done).toBe(1);
   expect(readTree(target.dir, 'world/level.dat')).toBe('level-data-v1');
   rmSync(exported.filePath, { force: true });

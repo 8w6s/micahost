@@ -76,7 +76,11 @@ describe('a11y keyboard / screen-reader wiring', () => {
     const select = read('./custom-select.ts');
     expect(select).toContain("setAttribute('aria-activedescendant', target.id)");
     expect(select).toContain("trigger.setAttribute('aria-controls', listId)");
-    expect(select).toContain('`${baseLabel}: ${label}`');
+    expect(select).toContain('`${currentBase}: ${label}`');
+    // Bughunt22: combobox role (activedescendant honoured) + required/
+    // invalid/describedby mirrored from the hidden native select.
+    expect(select).toContain("trigger.setAttribute('role', 'combobox')");
+    expect(select).toContain("'aria-required'");
     expect(select).toContain("list.setAttribute('role', 'listbox')");
   });
 

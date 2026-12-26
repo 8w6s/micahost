@@ -59,6 +59,11 @@ const account = Astro.locals.account;
     if (open) {
       header?.classList.remove('is-pushed-up');
       if (moveFocus) menu.querySelector<HTMLElement>('a, button')?.focus();
+    } else if (menu.contains(document.activeElement)) {
+      // Bughunt22: closing with focus inside (outside click, resize)
+      // stranded focus in the hidden nav; return it to the button
+      // (when the button itself is visible at this breakpoint).
+      if (menuButton.getClientRects().length > 0) menuButton.focus();
     }
   };
   menuButton?.addEventListener('click', (event) => {

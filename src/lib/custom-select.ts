@@ -306,6 +306,9 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     for (const item of optionButtons) item.button.classList.remove('is-active');
     if (!visible.length) {
       highlightedIndex = -1;
+      // Bughunt22: filtering to zero matches left activedescendant
+      // pointing at a hidden option — SR announced a phantom choice.
+      (searchInput ?? trigger).removeAttribute('aria-activedescendant');
       return;
     }
     const clamped = ((index % visible.length) + visible.length) % visible.length;
@@ -398,6 +401,9 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
       for (const item of optionButtons) item.button.classList.remove('is-active');
       highlightedIndex = idx;
       target.classList.add('is-active');
+      // Bughunt22: keep aria-activedescendant in sync with the mouse
+      // highlight, or Enter/SR state disagrees with what is shown.
+      (searchInput ?? trigger).setAttribute('aria-activedescendant', target.id);
     }
   };
   list.addEventListener('mousemove', onMouseMove);
@@ -433,6 +439,10 @@ function enhanceSelect(select: HTMLSelectElement) {
   const trigger = document.createElement('button');
   trigger.type = 'button';
   trigger.className = 'mica-dd-trigger';
+  // Select-only combobox (APG): aria-activedescendant is only honoured
+  // on combobox/textbox roles — a plain button silently dropped the
+  // arrow-key highlight announcement in screen readers.
+  trigger.setAttribute('role', 'combobox');
   trigger.setAttribute('aria-haspopup', 'listbox');
   trigger.setAttribute('aria-expanded', 'false');
   const ariaLabel = select.getAttribute('aria-label');
@@ -449,9 +459,21 @@ function enhanceSelect(select: HTMLSelectElement) {
   const sync = () => {
     const label = selectedLabel(select);
     labelEl.textContent = label || (document.documentElement.lang === 'en' ? 'Select an option' : 'Chọn một mục');
-    if (baseLabel) trigger.setAttribute('aria-label', label ? `${baseLabel}: ${label}` : baseLabel);
+    const currentBase = select.getAttribute('aria-label') || labelText || baseLabel;
+    if (currentBase) trigger.setAttribute('aria-label', label ? `${currentBase}: ${label}` : currentBase);
     trigger.disabled = select.disabled;
     wrapper.classList.toggle('is-disabled', select.disabled);
+    // Bughunt22: the native select is 1px/opacity-0, so required /
+    // invalid / hint state living only on it never reaches the SR user
+    // focused on the trigger. Mirror it (and keep mirroring on change).
+    if (select.required) trigger.setAttribute('aria-required', 'true');
+    else trigger.removeAttribute('aria-required');
+    const invalid = select.getAttribute('aria-invalid');
+    if (invalid) trigger.setAttribute('aria-invalid', invalid);
+    else trigger.removeAttribute('aria-invalid');
+    const describedBy = select.getAttribute('aria-describedby');
+    if (describedBy) trigger.setAttribute('aria-describedby', describedBy);
+    else trigger.removeAttribute('aria-describedby');
   };
   sync();
 
@@ -486,7 +508,7 @@ function enhanceSelect(select: HTMLSelectElement) {
   const observer = new MutationObserver(() => sync());
   observer.observe(select, {
     attributes: true,
-    attributeFilter: ['disabled'],
+    attributeFilter: ['disabled', 'required', 'aria-invalid', 'aria-describedby', 'aria-label'],
     childList: true,
     subtree: true,
   });

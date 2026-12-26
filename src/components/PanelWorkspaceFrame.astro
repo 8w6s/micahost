@@ -340,6 +340,7 @@ const maskedEmail = (() => {
       /* Focus after the visibility transition starts, or focus() no-ops;
          skip controls hidden at this breakpoint (sidebar-top). */
       requestAnimationFrame(() => setTimeout(() => {
+        if (!sidebar?.classList.contains('is-open')) return;
         [...(sidebar?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])') ?? [])]
           .find((el) => el.getClientRects().length > 0)?.focus();
       }, 60));
@@ -347,7 +348,11 @@ const maskedEmail = (() => {
       mobileBtn?.focus();
     }
   };
-  document.querySelector('[data-tabbar-more]')?.addEventListener('click', () => toggleMobile(true));
+  document.querySelector('[data-tabbar-more]')?.addEventListener('click', (event) => {
+    // Keyboard open (detail 0) moves focus into the drawer like the
+    // menu button does; a tap leaves focus on the tab bar.
+    toggleMobile(true, (event as MouseEvent).detail === 0);
+  });
   /* Bottom tab bar yields to the on-screen keyboard (console input).
      Only text-entry fields count: checkbox/radio/file/search focus
      opens no software keyboard and must not hide the tab bar/tray

@@ -2,7 +2,7 @@
 import Icon from './Icon.astro';
 import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
 import { deriveDiskFeeMonthlyVnd, deriveHourlyPriceVnd, diskDailyVnd, type CatalogProduct } from '../../server/shop';
-import { monthlyCapVnd, parseRamGb } from '../../server/pricing';
+import { codeTierHourlyVnd, monthlyCapVnd, parseRamGb } from '../../server/pricing';
 
 interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
@@ -10,11 +10,20 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).planCard;
 const currency = (amount: number) => formatVndLang(amount, lang);
 const payByPlay = plan.provision_config?.billingType === 'pay_by_play';
+// Bughunt22: code pay-by-run cards must quote what metering charges
+// (fd5bfcb): tier hourly, no derived disk fee, cap = monthly price.
+// Legacy code products without hourlyPriceVnd in provision_config
+// otherwise advertised the game RAM ladder (Mini 50/h + disk + 13.750
+// cap) while metering charged 25/h, no disk, 9k cap.
+const isCode = plan.panel_type === 'code';
 const hourlyPrice = plan.provision_config?.hourlyPriceVnd
+  ?? (isCode ? codeTierHourlyVnd(plan.provision_config?.codeTier) : null)
   ?? deriveHourlyPriceVnd(plan.ram);
 const diskDaily = diskDailyVnd(plan.provision_config?.diskFeeMonthlyVnd
-  ?? deriveDiskFeeMonthlyVnd(plan.ram));
-const cap30d = parseRamGb(plan.ram) !== null ? monthlyCapVnd(plan.ram) : plan.monthly_price;
+  ?? (isCode ? 0 : deriveDiskFeeMonthlyVnd(plan.ram)));
+const cap30d = isCode
+  ? plan.monthly_price
+  : parseRamGb(plan.ram) !== null ? monthlyCapVnd(plan.ram) : plan.monthly_price;
 const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier === 'free';
 ---
 <article class="plan-card" data-plan-id={plan.id} data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>

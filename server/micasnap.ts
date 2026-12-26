@@ -1217,10 +1217,15 @@ interface PendingRow {
   expires_at: number;
   started_at: number | null;
   finished_at: number | null;
+  retry_after: number | null;
 }
 
 const PENDING_PER_ACCOUNT = 3;
 const PENDING_RUNNING_STALE_MS = 2 * 3_600_000;
+/** Bughunt22: transient requeues back off instead of re-parsing a
+ *  multi-GiB snap every 60s tick until TTL (restore/install busy can
+ *  last a while; each attempt re-validates the whole file). */
+const PENDING_REQUEUE_BACKOFF_MS = 10 * 60_000;
 
 export function ensurePendingImportSchema() {
   const db = database();
@@ -1239,7 +1244,13 @@ export function ensurePendingImportSchema() {
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     started_at INTEGER,
-    finished_at INTEGER)`);
+    finished_at INTEGER,
+    retry_after INTEGER)`);
+  const pendingCols = db.query<{ name: string }, []>(
+    'PRAGMA table_info(snap_pending_imports)').all();
+  if (!pendingCols.some((c) => c.name === 'retry_after')) {
+    db.run('ALTER TABLE snap_pending_imports ADD COLUMN retry_after INTEGER');
+  }
   /* One live queued/running import per service, enforced by the DB so
      double submits and racing ticks cannot double-run an import. */
   db.run(`CREATE UNIQUE INDEX IF NOT EXISTS snap_pending_imports_live
@@ -1302,7 +1313,7 @@ function livePendingRow(serviceId: string): PendingRow | null {
   return database().query<PendingRow, [string]>(
     `SELECT * FROM snap_pending_imports
      WHERE service_id = ? AND status IN ('queued', 'running')
-     ORDER BY created_at DESC LIMIT 1`).get(serviceId) ?? null;
+     ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(serviceId) ?? null;
 }
 
 /** Latest pending import for the panel; terminal rows stay visible for
@@ -1313,7 +1324,7 @@ export function getPendingSnapshotImport(
   ensurePendingImportSchema();
   const row = database().query<PendingRow, [string]>(
     `SELECT * FROM snap_pending_imports WHERE service_id = ?
-     ORDER BY created_at DESC LIMIT 1`).get(serviceId);
+     ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(serviceId);
   if (!row) return null;
   if (!['queued', 'running'].includes(row.status)
     && row.finished_at !== null
@@ -1494,7 +1505,7 @@ export async function submitSnapshotImport(
       size_bytes: preview.sizeBytes, sha256: preview.sha256,
       summary_json: JSON.stringify(preview.summary), status: 'queued',
       error: null, pre_import_backup_id: null, created_at: now,
-      expires_at: expiresAt, started_at: null, finished_at: null,
+      expires_at: expiresAt, started_at: null, finished_at: null, retry_after: null,
     }),
   };
 }
@@ -1624,6 +1635,7 @@ export async function runPendingSnapshotImports(
     if (counts.ran >= 20) break;
     const rowNow = clock();
     if (rowNow > row.expires_at) continue; /* expiry sweep next pass */
+    if (row.retry_after !== null && row.retry_after > rowNow) continue;
     const ctx = serviceCtx(row.service_id);
     if (ctx && ctx.account_id !== row.account_id) {
       const reason = 'Dịch vụ đã chuyển sang tài khoản khác trong lúc chờ nên bản chụp chờ nhập đã hủy. Tài khoản mới tải file lên lại nếu vẫn cần.';
@@ -1660,7 +1672,8 @@ export async function runPendingSnapshotImports(
       continue;
     }
     const claimed = db.query(
-      `UPDATE snap_pending_imports SET status = 'running', started_at = ?
+      `UPDATE snap_pending_imports
+       SET status = 'running', started_at = ?, retry_after = NULL
        WHERE id = ? AND status = 'queued'`).run(rowNow, row.id);
     if (!claimed.changes) continue;
     counts.ran += 1;
@@ -1699,8 +1712,9 @@ export async function runPendingSnapshotImports(
       if (transient) {
         const back = db.query(
           `UPDATE snap_pending_imports
-           SET status = 'queued', started_at = NULL
-           WHERE id = ? AND status = 'running'`).run(row.id);
+           SET status = 'queued', started_at = NULL, retry_after = ?
+           WHERE id = ? AND status = 'running'`)
+          .run(clock() + PENDING_REQUEUE_BACKOFF_MS, row.id);
         if (back.changes) counts.requeued += 1;
         log.info('snap.pending_requeued', {
           serviceId: row.service_id, pendingId: row.id, code,
@@ -1736,13 +1750,17 @@ export async function runPendingSnapshotImports(
   try {
     const pendingDir = join(snapConfig().tmpDir, 'pending');
     if (existsSync(pendingDir)) {
+      // Resolve both sides: a tmpDir spelling change (symlink/relative)
+      // must not make a live queued file look orphaned and get deleted
+      // an hour into its 72h TTL.
       const referenced = new Set(db.query<{ file_path: string }, []>(
         `SELECT file_path FROM snap_pending_imports
-         WHERE status IN ('queued', 'running')`).all().map((r) => r.file_path));
+         WHERE status IN ('queued', 'running')`).all()
+        .map((r) => resolve(r.file_path)));
       for (const entry of readdirSync(pendingDir, { withFileTypes: true })) {
         if (!entry.isFile()) continue;
         const filePath = join(pendingDir, entry.name);
-        if (!referenced.has(filePath)
+        if (!referenced.has(resolve(filePath))
           && Date.now() - statSync(filePath).mtimeMs > 3_600_000) {
           rmSync(filePath, { force: true });
         }

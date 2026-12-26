@@ -186,6 +186,10 @@ export function diskFeeWaived(awakeSeconds30d: number): boolean {
 }
 
 export function diskDailyVnd(diskFeeMonthlyVnd: number): number {
+  // Bughunt22: a zero monthly fee (code/bot, free tier) must stay zero
+  // per day — Math.max(1, ...) turned "no disk fee" into a real
+  // 1 VND/day charge, uncapped on the free tier (cap 0 = unlimited).
+  if (!(diskFeeMonthlyVnd > 0)) return 0;
   return Math.max(1, Math.ceil(diskFeeMonthlyVnd / 30));
 }
 
@@ -519,13 +523,16 @@ function billingType(ctx: ServiceCtx): SleepBillingType {
 }
 
 function diskFeeMonthly(ctx: ServiceCtx): number {
-  if (ctx.disk_fee_monthly_vnd && ctx.disk_fee_monthly_vnd > 0) return ctx.disk_fee_monthly_vnd;
   const product = productBilling(ctx);
-  if (product.diskFeeMonthlyVnd) return product.diskFeeMonthlyVnd;
   // Code/bot: giá niêm yết chỉ gồm block giờ thức có trần = giá tháng,
-  // không phí đĩa riêng (trang /code/ không hứa phí đĩa) — đừng suy
-  // phí đĩa game theo RAM cho dòng này.
-  if (ctx.panel_type === 'code') return 0;
+  // không phí đĩa riêng (trang /code/ không hứa phí đĩa). Bughunt22:
+  // only an explicit product fee counts — a stored disk_fee_monthly_vnd
+  // on a code row is the derived game fee convertCore used to persist
+  // before fd5bfcb, indistinguishable from an explicit snapshot, and
+  // honouring it kept charging the undisclosed fee after the fix.
+  if (ctx.panel_type === 'code') return product.diskFeeMonthlyVnd ?? 0;
+  if (ctx.disk_fee_monthly_vnd && ctx.disk_fee_monthly_vnd > 0) return ctx.disk_fee_monthly_vnd;
+  if (product.diskFeeMonthlyVnd) return product.diskFeeMonthlyVnd;
   return deriveDiskFeeMonthlyVnd(ctx.ram);
 }
 
@@ -672,7 +679,12 @@ function chargeUpTo(
 ): ChargeResult {
   const unit = meteringMinutes(ctx);
   const unitMs = unit * 60_000;
-  const price = unitPriceVnd(ctx.awake_hourly_price_vnd && ctx.awake_hourly_price_vnd > 0 ? ctx.awake_hourly_price_vnd : hourlyPrice(ctx), unit);
+  // Bughunt22: code sessions snapshot before fd5bfcb carry the game
+  // RAM-ladder rate; tier pricing is fixed/advertised, so code always
+  // meters at the current tier rate instead of the stale snapshot.
+  const price = unitPriceVnd(
+    ctx.panel_type !== 'code' && ctx.awake_hourly_price_vnd && ctx.awake_hourly_price_vnd > 0
+      ? ctx.awake_hourly_price_vnd : hourlyPrice(ctx), unit);
   const awakeSince = ctx.awake_since_at ?? now;
   let balance = db.query<{ balance: number }, [number]>(
     'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
@@ -1131,7 +1143,9 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
     // credit twice.
     const claimed = db.query(
       "UPDATE service_sleep_settings SET billing_type = 'pay_by_play', converted_at = ?, disk_fee_monthly_vnd = COALESCE(disk_fee_monthly_vnd, ?), metering_minutes = ?, updated_at = ? WHERE service_id = ? AND billing_type = 'monthly'",
-    ).run(now, product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram),
+    ).run(now, ctx.panel_type === 'code'
+        ? (product.diskFeeMonthlyVnd ?? 0)
+        : (product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram)),
       product.meteringMinutes ?? meteringMinutes(ctx), now, ctx.service_id);
     if (claimed.changes !== 1) throw new Error('Dịch vụ đã ở gói trả theo giờ chơi rồi.');
     if (credit > 0) {
@@ -1156,7 +1170,11 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
   run.immediate();
   ctx.billing_type = 'pay_by_play';
   ctx.converted_at = now;
-  if (!ctx.disk_fee_monthly_vnd) ctx.disk_fee_monthly_vnd = product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram);
+  if (!ctx.disk_fee_monthly_vnd) {
+    ctx.disk_fee_monthly_vnd = ctx.panel_type === 'code'
+      ? (product.diskFeeMonthlyVnd ?? 0)
+      : (product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram));
+  }
   if (product.meteringMinutes) ctx.metering_minutes = product.meteringMinutes;
   recordSleepEvent(db, ctx,
     `Đã chuyển sang gói trả theo giờ chơi: hoàn ${fmtVnd(credit)} phí tháng còn lại vào ví, từ nay chỉ tính giờ chơi + phí đĩa khi ngủ (${fmtVnd(diskDailyVnd(diskFeeMonthly(ctx)))}/ngày)`,

@@ -216,7 +216,9 @@ const questions = [
     const loading = new Set<string>();
 
     function rows() {
-      return document.querySelectorAll<HTMLElement>('[data-kind]');
+      // Bughunt22: scope to the plan list — a document-wide [data-kind]
+      // sweep would hide unrelated elements that reuse the attribute.
+      return planList?.querySelectorAll<HTMLElement>('[data-kind]') ?? [];
     }
 
     function renderCategory(category: string) {
@@ -308,7 +310,26 @@ const questions = [
         if ((loaded[category] ?? 0) === 0) void loadMore(category);
       }, { once: true });
     });
-    moreButton?.addEventListener('click', () => void loadMore(currentCategory));
+    moreButton?.addEventListener('click', async () => {
+      const before = new Set(
+        [...rows()].filter((row) => !row.hidden).map((row) => row.dataset.planId));
+      const wasFocused = document.activeElement === moreButton;
+      await loadMore(currentCategory);
+      // Bughunt22: the final page hides the focused show-more button,
+      // dropping keyboard focus to <body>. Move it to the first newly
+      // revealed card's order link instead.
+      if (moreButton.hidden && wasFocused) {
+        const firstNew = [...rows()].find(
+          (row) => !row.hidden && !before.has(row.dataset.planId));
+        const target = firstNew?.querySelector<HTMLElement>('a[href], button');
+        if (target) target.focus();
+        else if (firstNew) {
+          // Checkout paused: cards have no link — focus the card itself.
+          firstNew.tabIndex = -1;
+          firstNew.focus();
+        }
+      }
+    });
   </script>
 </body>
 </html>
