@@ -2,6 +2,7 @@
 import Icon from './Icon.astro';
 import type { AdminAnalyticsSeries, DailyRevenuePoint } from '../../server/shop';
 import { getMessages, resolveLang } from '../lib/i18n';
+import { niceCeil, showLabel, slotCenters, smoothAreaPath, smoothPath } from '../lib/chart';
 
 interface Props {
   days: DailyRevenuePoint[];
@@ -43,62 +44,54 @@ const sumRevenue = safeDays.reduce((acc, d) => acc + d.revenue, 0);
 const sumPaid = safeDays.reduce((acc, d) => acc + d.paidCount, 0);
 const countLabelFor = (count: number) => count === 1 ? countLabelSingular : countLabel;
 const rawMax = Math.max(...safeDays.map((d) => d.revenue), 0);
-const scaleMax = rawMax > 0 ? Math.ceil(rawMax * 1.15) : 100_000;
+const scaleMax = rawMax > 0 ? niceCeil(rawMax * 1.08) : 100_000;
 
 const width = 760;
 const height = 220;
 const padLeft = 56;
-const padRight = 24;
-const padTop = 22;
+const padRight = 16;
+const padTop = 26;
 const padBottom = 34;
 const plotW = width - padLeft - padRight;
 const plotH = height - padTop - padBottom;
 const baselineY = padTop + plotH;
 
-const barWidth = Math.max(8, Math.min(24, (plotW / safeDays.length) * 0.52));
-const innerPadX = Math.ceil(barWidth / 2) + 12;
-const usableW = Math.max(1, plotW - innerPadX * 2);
-const stepX = safeDays.length > 1 ? usableW / (safeDays.length - 1) : 0;
-
-const labelStride = safeDays.length > 18 ? 4 : safeDays.length > 8 ? 2 : 1;
+/* Sine-like smooth curve (user preference 2026-12-26): monotone cubic
+   interpolation through every data point — no bars, no step/square line,
+   and no invented peaks/valleys between days. Each point is centred in
+   its own equal date slot, so point, tick and date label share one x. */
+const centers = slotCenters(safeDays.length, padLeft, plotW);
+const slotW = plotW / safeDays.length;
+const maxIdx = safeDays.reduce((best, d, i) => (d.revenue > safeDays[best].revenue ? i : best), 0);
 const points = safeDays.map((d, idx) => {
-  const x = safeDays.length > 1 ? padLeft + innerPadX + idx * stepX : padLeft + plotW / 2;
+  const x = centers[idx];
   const ratio = Math.max(0, Math.min(1, d.revenue / scaleMax));
   const y = baselineY - ratio * plotH;
-  const barH = Math.max(d.revenue > 0 ? 3 : 0, ratio * plotH);
-  const isLast = idx === safeDays.length - 1;
-  const tooCloseToLast = !isLast && safeDays.length - 1 - idx < Math.max(1, Math.ceil(labelStride * 0.6));
-  const showLabel = isLast || (!tooCloseToLast && idx % labelStride === 0);
-  return { ...d, idx, x, y, barH, showLabel };
+  return {
+    ...d,
+    idx,
+    x,
+    y,
+    showLabel: showLabel(idx, safeDays.length),
+    // On narrow screens alternate labels hide instead of shrinking to
+    // unreadable size; the point + tooltip stay for every day.
+    altLabel: idx % 2 === 1,
+    isMax: idx === maxIdx && d.revenue > 0,
+    isLast: idx === safeDays.length - 1,
+  };
 });
 
-const ticks = [
-  { ratio: 1, val: scaleMax, dashed: true },
-  { ratio: 0.5, val: scaleMax / 2, dashed: true },
-  { ratio: 0, val: 0, dashed: false },
-].map((tick) => ({
-  ...tick,
-  y: (baselineY - tick.ratio * plotH).toFixed(1),
-  textY: (baselineY - tick.ratio * plotH + 4).toFixed(1),
-  label: formatCompact(tick.val),
+const ticks = [1, 0.5, 0].map((ratio) => ({
+  ratio,
+  val: scaleMax * ratio,
+  dashed: ratio > 0,
+  y: (baselineY - ratio * plotH).toFixed(1),
+  textY: (baselineY - ratio * plotH + 4).toFixed(1),
+  label: formatCompact(scaleMax * ratio),
 }));
 
-/* Honest step-after rendering: each day's revenue holds flat until the
-   next day, so zero days stay at zero. A smoothed curve invents peaks
-   and valleys between days that never happened. */
-const buildStepPath = (pts: Array<{ x: number; y: number }>) => {
-  if (pts.length === 0) return '';
-  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-  for (let i = 1; i < pts.length; i++) {
-    d += ` H ${pts[i].x.toFixed(1)} V ${pts[i].y.toFixed(1)}`;
-  }
-  return d;
-};
-const linePath = buildStepPath(points);
-const areaPath = points.length > 1
-  ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baselineY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baselineY.toFixed(1)} Z`
-  : '';
+const linePath = smoothPath(points);
+const areaPath = smoothAreaPath(points, baselineY);
 
 const methodTotal = byPaymentMethod.reduce((acc, item) => acc + item.amount, 0) || 1;
 const kindTotal = byProductKind.reduce((acc, item) => acc + item.amount, 0) || 1;
@@ -126,7 +119,7 @@ const humanizeMethod = (raw: string) => {
     </div>
   </header>
 
-  <div class="analytics-svg-wrap">
+  <div class="analytics-svg-wrap" data-analytics-scroll>
     <svg viewBox={`0 0 ${width} ${height}`} class="analytics-svg" role="img" aria-label={`${title}: ${ac.totalPrefix} ${formatVnd(sumRevenue)}`}>
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -160,13 +153,13 @@ const humanizeMethod = (raw: string) => {
       ))}
 
       {points.map((p) => (
-        <rect
-          x={(p.x - barWidth / 2).toFixed(1)}
-          y={(baselineY - p.barH).toFixed(1)}
-          width={barWidth.toFixed(1)}
-          height={p.barH.toFixed(1)}
-          rx="3"
-          fill={p.revenue > 0 ? 'rgba(84, 178, 252, 0.22)' : 'rgba(255,255,255,0.02)'}
+        <line
+          x1={p.x.toFixed(1)}
+          y1={padTop}
+          x2={p.x.toFixed(1)}
+          y2={baselineY}
+          stroke="rgba(255,255,255,0.045)"
+          stroke-width="1"
         />
       ))}
 
@@ -176,14 +169,35 @@ const humanizeMethod = (raw: string) => {
           d={linePath}
           fill="none"
           stroke="#38bdf8"
-          stroke-width="2"
+          stroke-width="2.5"
           stroke-linecap="round"
           stroke-linejoin="round"
         />
       )}
 
       {points.map((p) => (
-        <g class="analytics-point">
+        <g
+          class="analytics-point"
+          tabindex="0"
+          role="img"
+          aria-label={`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}
+        >
+          <title>{`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}</title>
+          <rect
+            x={(p.x - slotW / 2).toFixed(1)}
+            y={padTop}
+            width={slotW.toFixed(1)}
+            height={plotH + padBottom}
+            fill="transparent"
+          />
+          <line
+            x1={p.x.toFixed(1)}
+            y1={baselineY}
+            x2={p.x.toFixed(1)}
+            y2={baselineY + 5}
+            stroke="#4a5262"
+            stroke-width="1.5"
+          />
           <circle
             cx={p.x.toFixed(1)}
             cy={p.y.toFixed(1)}
@@ -192,17 +206,21 @@ const humanizeMethod = (raw: string) => {
             stroke="#12141a"
             stroke-width="1.5"
           />
-          <rect
-            x={(p.x - Math.max(barWidth, 24) / 2).toFixed(1)}
-            y={padTop}
-            width={Math.max(barWidth, 24).toFixed(1)}
-            height={plotH}
-            fill="transparent"
-          >
-            <title>{`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}</title>
-          </rect>
+          {(p.isMax || (p.isLast && p.revenue > 0)) && (
+            <text
+              x={p.x.toFixed(1)}
+              y={Math.max(12, p.y - 10).toFixed(1)}
+              text-anchor="middle"
+              fill="#cfe9fd"
+              font-size="11"
+              font-weight="700"
+            >
+              {formatCompact(p.revenue)}
+            </text>
+          )}
           {p.showLabel && (
             <text
+              class:list={['analytics-x-label', { 'is-alt': p.altLabel }]}
               x={p.x.toFixed(1)}
               y={height - 10}
               text-anchor="middle"
@@ -217,6 +235,8 @@ const humanizeMethod = (raw: string) => {
       ))}
     </svg>
   </div>
+
+  <p class="analytics-scroll-hint">{ac.scrollHint}</p>
 
   {(byPaymentMethod.length > 0 || byProductKind.length > 0) && (
     <div class="analytics-breakdowns">
@@ -266,3 +286,9 @@ const humanizeMethod = (raw: string) => {
     </div>
   )}
 </section>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-analytics-scroll]').forEach((el) => {
+    if (el.scrollWidth > el.clientWidth) el.scrollLeft = el.scrollWidth;
+  });
+</script>

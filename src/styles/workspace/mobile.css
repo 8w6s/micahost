@@ -301,6 +301,11 @@
     padding: 8px 4px 4px;
     border-radius: var(--radius-sm);
   }
+  /* Keep date labels readable on phones: chart keeps a minimum width and
+     scrolls sideways (starts at the latest day) instead of shrinking
+     14 labels into illegible text. */
+  .analytics-svg { min-width: 620px; }
+  .analytics-scroll-hint { display: block; }
   .analytics-breakdowns {
     grid-template-columns: 1fr;
     gap: 12px;

@@ -96,5 +96,6 @@ export const uiVi = {
     totalPrefix: 'tổng',
     byMethodTitle: 'Phân bổ theo cổng thanh toán',
     byKindTitle: 'Phân bổ theo loại dịch vụ',
+    scrollHint: 'Vuốt ngang để xem đủ các ngày.',
   },
 } as const;

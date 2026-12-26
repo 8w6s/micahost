@@ -96,5 +96,6 @@ export const uiEn = {
     totalPrefix: 'total',
     byMethodTitle: 'Breakdown by Payment Gateway',
     byKindTitle: 'Breakdown by Service Type',
+    scrollHint: 'Swipe sideways to see all days.',
   },
 } as const;

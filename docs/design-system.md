@@ -90,6 +90,35 @@ series (data colors, not chrome). No new CSS custom properties outside
 - **Dialogs/menus**: radius `--radius-lg`/`--radius`, `--shadow-pop`,
   border `--border-strong`.
 
+## Charts
+
+User preference (2026-12-26): sine-like smooth curves over sawtooth
+polylines and square/step or bar shapes for time series.
+
+- Time series (revenue/spending, CPU/RAM/network/disk) render as a smooth
+  curve with soft area fill under it, via `smoothPath`/`smoothAreaPath`
+  in `src/lib/chart.ts` — monotone cubic interpolation (Fritsch–Carlson).
+  The curve passes through every data point and never leaves a segment's
+  endpoint band: no invented peaks or valleys between samples, zero
+  stays zero. Do not hand-roll Catmull-Rom (it overshoots) or `L`-segment
+  zigzags in new chart code.
+- Alignment: each point is centred in its own equal slot
+  (`slotCenters`); point, axis tick, gridline and date label share one x.
+  Never spread points edge-to-edge with extra inner padding — that made
+  bars look shifted right of their labels (circled 2026-12-26).
+- Data points stay visible; every point has a hover/tap/focus tooltip
+  with the exact date + value (VI/EN), and the peak/latest values are
+  labelled on the chart. Y-axis maximum is a readable round number
+  (`niceCeil`).
+- Labels: every date while they fit (`showLabel`, ≤15); thin by stride
+  beyond that. On phones the chart keeps a minimum width and scrolls
+  sideways (starting at the latest day) instead of shrinking labels to
+  illegible size.
+- Bars stay only where discrete comparison is genuinely clearer than a
+  curve: breakdown shares (payment method, product kind, monthly totals)
+  as horizontal proportion bars. A day-by-day or sample-by-sample series
+  is a curve, not bars.
+
 ## Icons
 
 Original hand-drawn `mica-*` SVG only (`src/components/Icon.astro`,
