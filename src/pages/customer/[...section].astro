@@ -279,7 +279,7 @@ if (section === 'mua-server' && Astro.request.method === 'POST') {
     }
     const reason = message === 'checkout unavailable'
       ? 'payment-unavailable'
-      : message === 'game provisioning unavailable'
+      : message === 'game provisioning unavailable' || message === 'game licensing hold'
         ? 'game-unavailable'
         : message === 'insufficient balance'
         ? 'wallet-balance'

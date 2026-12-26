@@ -36,6 +36,7 @@ const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
   'insufficient balance': [402, 'insufficient balance'],
   'checkout unavailable': [503, 'checkout unavailable'],
   'product unavailable': [400, 'session product unavailable'],
+  'game licensing hold': [400, 'session product unavailable'],
   'too many collecting sessions': [429, 'too many collecting sessions'],
   'too many active sessions': [429, 'too many active sessions'],
   'idempotency conflict': [409, 'idempotency conflict'],
