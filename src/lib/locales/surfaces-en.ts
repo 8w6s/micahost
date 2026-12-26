@@ -893,6 +893,7 @@ export const surfacesEn = {
     guidanceCheckoutAmbiguous: 'Checkout may have succeeded with a lost response: billing may have started. Reconcile the order at the provider before cancelling or re-ordering.',
     guidanceBillingActive: 'The machine/order exists at the provider and is billing. Cancelling in the panel does not stop the invoice.',
     guidanceReadyDisabled: 'Node is ready but disabled (not taking customers). The machine still bills at the provider.',
+    guidanceReadyEnabled: 'Node is ready and enabled for customers. The machine is billing at the provider.',
     guidanceCancelled: 'Record cancelled. If a machine was ever ordered, check the provider console to confirm the service is cancelled and auto-renew is off.',
     lastOp: 'Last operation',
     opHealth: 'Check machine',

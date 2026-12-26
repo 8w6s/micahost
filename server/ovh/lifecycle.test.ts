@@ -289,3 +289,65 @@ test('guidance: manual node never reports provider billing', async () => {
   });
   expect(prov.cancelProvisioning(p.id).state).toBe('cancelled');
 });
+
+/* ---- bughunt7 M3/L2/L11 regressions ---- */
+
+test('M3: cancel/retry/node-op refuse while advance claim is live', async () => {
+  const p = prov.createProvisioning({
+    planId: 'rise-game-1', region: 'sgp', nodeName: nodeName(), mock: false,
+  });
+  database().query(
+    'UPDATE ovh_provisioning SET claim_token = ?, claim_expires_at = ?, service_name = ? WHERE id = ?',
+  ).run('claim-x', Date.now() + 60_000, 'svc-1', p.id);
+  expect(() => prov.cancelProvisioning(p.id, { acknowledgeBilling: true }))
+    .toThrow(/đang được chạy/);
+  await expect(prov.runNodeOperation(p.id, 'reinstall', {
+    provider: new MockProvider(), confirmText: p.nodeName,
+  })).rejects.toThrow(/đang được chạy/);
+  expect(prov.getProvisioning(p.id)!.state).toBe('selected');
+  database().query('UPDATE ovh_provisioning SET claim_expires_at = 0 WHERE id = ?').run(p.id);
+  expect(prov.cancelProvisioning(p.id, { acknowledgeBilling: true }).state).toBe('cancelled');
+});
+
+test('M3: cancel landing during checkout is not overwritten by advance', async () => {
+  const inner = new MockProvider();
+  const p = prov.createProvisioning({
+    planId: 'rise-game-1', region: 'sgp', nodeName: nodeName(), mock: false, providerId: 'mock',
+  });
+  await prov.advanceProvisioning(p.id, { provider: inner }); // -> cart_created
+  expect(prov.getProvisioning(p.id)!.state).toBe('cart_created');
+  let cancelled = false;
+  const provider = Object.create(inner) as typeof inner;
+  provider.checkout = async (cartId: string, key: string) => {
+    const order = await inner.checkout(cartId, key);
+    if (!cancelled) {
+      cancelled = true;
+      /* Simulate the claim having expired mid-checkout and admin B's
+         cancel landing before advance writes back. */
+      database().query(
+        "UPDATE ovh_provisioning SET state = 'cancelled', claim_expires_at = 0 WHERE id = ?",
+      ).run(p.id);
+    }
+    return order;
+  };
+  const after = await prov.advanceProvisioning(p.id, { provider });
+  expect(after.state).toBe('cancelled');
+});
+
+test('L2/L11: cancelled-ambiguous keeps billing warning; ready-enabled label; unknown provider rejected', () => {
+  const p = prov.createProvisioning({
+    planId: 'rise-game-1', region: 'sgp', nodeName: nodeName(), mock: false,
+  });
+  database().query('UPDATE ovh_provisioning SET checkout_attempted_at = ? WHERE id = ?')
+    .run(Date.now(), p.id);
+  const cancelled = prov.cancelProvisioning(p.id, { acknowledgeBilling: true });
+  expect(prov.provisioningGuidance(cancelled))
+    .toMatchObject({ billing: 'possible', code: 'CheckoutAmbiguous' });
+  const ready = { ...cancelled, state: 'ready' as const, orderRef: '123' };
+  expect(prov.provisioningGuidance(ready, { nodeEnabled: true }).code).toBe('ReadyEnabled');
+  expect(prov.provisioningGuidance(ready, { nodeEnabled: false }).code).toBe('ReadyDisabled');
+  expect(() => prov.createProvisioning({
+    planId: 'rise-game-1', region: 'sgp', nodeName: nodeName(), mock: false,
+    providerId: 'evil-provider',
+  })).toThrow(/Provider không hợp lệ/);
+});

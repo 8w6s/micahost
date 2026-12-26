@@ -807,6 +807,7 @@ export const surfacesVi = {
     guidanceCheckoutAmbiguous: 'Checkout có thể đã thành công nhưng mất phản hồi: có thể đã tính phí. Đối soát đơn trên nhà cung cấp trước khi hủy/đặt lại.',
     guidanceBillingActive: 'Máy/đơn đã tồn tại ở nhà cung cấp và đang tính phí. Hủy trong panel không dừng hóa đơn.',
     guidanceReadyDisabled: 'Node sẵn sàng nhưng đang tắt (chưa nhận khách). Máy vẫn tính phí ở nhà cung cấp.',
+    guidanceReadyEnabled: 'Node sẵn sàng và đang bật nhận khách. Máy đang tính phí ở nhà cung cấp.',
     guidanceCancelled: 'Đã hủy bản ghi. Nếu máy từng được đặt, kiểm tra console nhà cung cấp để chắc chắn đã hủy dịch vụ và tắt auto-renew.',
     lastOp: 'Thao tác gần nhất',
     opHealth: 'Kiểm tra máy',

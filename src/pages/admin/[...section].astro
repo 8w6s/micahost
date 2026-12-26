@@ -99,9 +99,30 @@ let rotationSnippet: { nodeName: string; snippet: string } | null = null;
 function providerForProvisioning(p: OvhProvisioning, form?: FormData): InfraProvider {
   if (p.providerId === 'mock') return new MockProvider();
   if (p.providerId === 'manual') {
-    const machineId = String(form?.get('machine_id') ?? '').trim() || p.serviceName;
-    const ip = String(form?.get('machine_ip') ?? '').trim() || p.ip;
+    const formMachineId = String(form?.get('machine_id') ?? '').trim();
+    const formIp = String(form?.get('machine_ip') ?? '').trim();
+    // L12: once a manual machine identity is recorded it is immutable
+    // via the form — health/IPs must describe the same machine that
+    // gets registered/enabled, not a swapped-in one.
+    if (p.serviceName && formMachineId && formMachineId !== p.serviceName) {
+      throw new Error(`Máy manual đã ghi nhận là ${p.serviceName}; không đổi mã máy qua form được. Hủy bản ghi và tạo lại nếu nhầm máy.`);
+    }
+    if (p.ip && formIp && formIp !== p.ip) {
+      throw new Error(`IP máy manual đã ghi nhận là ${p.ip}; không đổi IP qua form được.`);
+    }
+    const machineId = formMachineId || p.serviceName;
+    const ip = formIp || p.ip;
+    if (machineId && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(machineId)) {
+      throw new Error('Mã máy manual không hợp lệ (chữ/số/./-/_).');
+    }
+    if (ip && !/^[A-Za-z0-9][A-Za-z0-9:.-]{0,63}$/.test(ip)) {
+      throw new Error('IP/hostname máy manual không hợp lệ.');
+    }
     return new ManualProvider(machineId ? { machineId, ip } : null);
+  }
+  if (p.providerId !== 'ovh') {
+    // L11: unknown provider ids must never fall through to real OVH.
+    throw new Error(`Provider không hợp lệ: ${p.providerId}.`);
   }
   if (p.mock) return new OvhProvider(new MockOvhClient());
   const client = createOvhClient();
@@ -1806,6 +1827,9 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       // H10: ordering infra spends real money — full admin only, not bit 2.
       if (!fullAdmin) throw new Error(rm.noPermission);
       const providerId = String(form.get('provider_id') ?? 'ovh');
+      if (!['ovh', 'mock', 'manual'].includes(providerId)) {
+        throw new Error(`Provider không hợp lệ: ${providerId}.`);
+      }
       const client = providerId === 'ovh' ? createOvhClient() : null;
       // Real-logic R1: mock provisioning (explicit mock provider, or OVH
       // without a real API client) needs MICAHOST_OVH_MOCK=1 in production.
@@ -1854,6 +1878,11 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       const id = String(form.get('id') ?? '');
       const existing = getProvisioning(id);
       if (!existing) throw new Error('Không tìm thấy provisioning.');
+      if (existing.mock && !ovhMockAllowed()) {
+        throw new Error(lang === 'en'
+          ? 'This is a mock provisioning and mock is not open in production (set MICAHOST_OVH_MOCK=1 for a deliberate dry run).'
+          : 'Đây là provisioning mock và mock chưa mở ở production (đặt MICAHOST_OVH_MOCK=1 nếu chủ shop chủ động chạy thử).');
+      }
       const op = String(form.get('op') ?? '') as NodeOperation;
       if (!['health', 'ips', 'reboot', 'start', 'stop', 'reinstall', 'terminate'].includes(op)) {
         throw new Error('Thao tác node không hợp lệ.');
