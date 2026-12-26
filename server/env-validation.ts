@@ -253,6 +253,12 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     warnings.push('MICAHOST_OVH_ALLOW_ORDER=1: real OVH orders (spending) are UNLOCKED. Turn it back off after ordering.');
     if (!ovh) errors.push('MICAHOST_OVH_ALLOW_ORDER=1 but OVH API keys are not configured.');
   }
+  if (isOn(env, 'MICAHOST_OVH_MOCK')) {
+    // Real-logic R1: mock OVH provisioning is reachable in production
+    // only behind this explicit operator flag (+ admin banner). It
+    // spends nothing, so warn instead of refusing boot like card mock.
+    warnings.push('MICAHOST_OVH_MOCK=1: mock OVH provisioning (fake nodes, no spending) is ENABLED in production. Turn it off outside a deliberate dry run.');
+  }
 
   /* ---- Card top-up gateway (thẻ cào): partial config + mock guard ---- */
   checkGroup(

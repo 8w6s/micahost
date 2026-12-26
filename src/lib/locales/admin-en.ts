@@ -1669,5 +1669,7 @@ export const adminEn = {
     actual: 'actual',
     overrideRequired: 'Credit amount ₫ (required — actual face unknown)',
     defaultCredit: 'default',
+    mockBanner: 'The card gateway is MOCK: demo cards credit real wallet balance. Dev/test only — production blocks mock; switch to http mode with a real gateway before selling.',
+    mockBlockedNote: 'Settings say mock mode but no provider is active (production blocks mock / config incomplete) — card top-ups are closed to customers.',
   },
 } as const;

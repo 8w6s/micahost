@@ -38,8 +38,6 @@ export const en = {
     mobileNavAria: 'Mobile navigation',
     heroTitleTop: 'Private infrastructure',
     heroTitleBottom: 'deployed in minutes',
-    heroDesc:
-      'From Discord bots and websites to Cloud VPS and Game Servers — transparent specs, instant QR or Crypto checkout, and unified management.',
     heroExplore: 'Explore plans',
     heroOrder: 'Order now',
     heroPreviewAria: 'Game server panel preview (illustrative data)',

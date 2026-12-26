@@ -38,6 +38,10 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     )}
   </div>
   {!fullAdmin && <p class="client-alert" role="note">{t.fullAdminOnly}</p>}
+  {providerKind === 'mock' && <p class="client-alert error" role="alert">{t.mockBanner}</p>}
+  {providerKind === null && settings.enabled && settings.mode === 'mock' && (
+    <p class="client-alert" role="note">{t.mockBlockedNote}</p>
+  )}
   {rows.length === 0 ? <p class="client-alert">{t.empty}</p> : (
     <div class="ws-table-wrap">
       <table class="ws-table">

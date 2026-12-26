@@ -235,7 +235,12 @@ const reservedPct = quota.quotaRamGb > 0
             </div>
             <span class:list={['pub-badge', entry.status === 'notified' ? 'warn' : 'draft']}>
               {entry.status === 'notified'
-                ? fmt(t.waitlistNotified, { channel: entry.notify_channel || 'mock', date: entry.hold_until ? fmtDate(entry.hold_until) : '' })
+                ? fmt(
+                    // Real-logic R5: mock/pending means no email was
+                    // sent — do not claim the customer was notified.
+                    entry.notify_channel === 'email' ? t.waitlistNotified : t.waitlistHeldNoEmail,
+                    { channel: entry.notify_channel || 'mock', date: entry.hold_until ? fmtDate(entry.hold_until) : '' },
+                  )
                 : t.waitlistWaiting}
             </span>
           </div>

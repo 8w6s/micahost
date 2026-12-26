@@ -1669,5 +1669,7 @@ export const adminVi = {
     actual: 'thực tế',
     overrideRequired: 'Nhập số ghi nhận ₫ (bắt buộc — chưa rõ mệnh giá thực tế)',
     defaultCredit: 'mặc định',
+    mockBanner: 'Cổng thẻ đang là MOCK: thẻ demo ghi nhận số dư ví thật. Chỉ dùng dev/test — production chặn mock, hãy chuyển mode http với cổng thật trước khi mở bán.',
+    mockBlockedNote: 'Cấu hình đang để mode mock nhưng cổng không hoạt động (production chặn mock / chưa đủ cấu hình) — nạp thẻ đang đóng với khách.',
   },
 } as const;

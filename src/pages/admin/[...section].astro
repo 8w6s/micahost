@@ -20,6 +20,7 @@ import { listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/gu
 import { listPaymentReconciliationHolds, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
 import { cardTopupAvailability, getCardTopupSettings, listAdminCardTopups, reconcilePendingCardTopups, resolveCardTopupByAdmin, saveCardTopupSettings } from '../../../server/card-topup';
 import { collectLaunchReadiness } from '../../../server/launch-readiness';
+import { ovhMockAllowed } from '../../../server/demo-guard';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
@@ -1710,6 +1711,13 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       // H10: ordering infra spends real money — full admin only, not bit 2.
       if (!fullAdmin) throw new Error(rm.noPermission);
       const client = createOvhClient();
+      // Real-logic R1: no real OVH API = mock provisioning; in
+      // production that needs the explicit MICAHOST_OVH_MOCK=1 flag.
+      if (!client && !ovhMockAllowed()) {
+        throw new Error(lang === 'en'
+          ? 'OVH API is not configured and mock provisioning is not open in production (set MICAHOST_OVH_MOCK=1 for a deliberate dry run).'
+          : 'Chưa cấu hình API OVH thật và mock provisioning chưa mở ở production (đặt MICAHOST_OVH_MOCK=1 nếu chủ shop chủ động chạy thử).');
+      }
       const created = createProvisioning({
         planId: String(form.get('plan_id') ?? 'rise-game-1'),
         region: (String(form.get('region') ?? 'sgp') as OvhRegion),
@@ -1725,6 +1733,13 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       const id = String(form.get('id') ?? '');
       const existing = getProvisioning(id);
       if (!existing) throw new Error('Không tìm thấy provisioning.');
+      // Real-logic R1: advancing a mock provisioning is gated the same
+      // way as creating one in production.
+      if (existing.mock && !ovhMockAllowed()) {
+        throw new Error(lang === 'en'
+          ? 'This is a mock provisioning and mock is not open in production (set MICAHOST_OVH_MOCK=1 for a deliberate dry run).'
+          : 'Đây là provisioning mock và mock chưa mở ở production (đặt MICAHOST_OVH_MOCK=1 nếu chủ shop chủ động chạy thử).');
+      }
       if (existing.state === 'failed') retryProvisioning(id);
       const client = existing.mock ? new MockOvhClient() : createOvhClient();
       if (!client) throw new Error('Chưa cấu hình API OVH thật (MICAHOST_OVH_*).');
