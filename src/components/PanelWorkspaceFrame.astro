@@ -334,17 +334,29 @@ const maskedEmail = (() => {
     document.documentElement.classList.toggle('ws-drawer-open', open);
   };
   document.querySelector('[data-tabbar-more]')?.addEventListener('click', () => toggleMobile(true));
-  /* Bottom tab bar yields to the on-screen keyboard (console input). */
+  /* Bottom tab bar yields to the on-screen keyboard (console input).
+     Only text-entry fields count: checkbox/radio/file/search focus
+     opens no software keyboard and must not hide the tab bar/tray
+     (bughunt12 L7). A real keyboard also shrinks visualViewport. */
+  const TEXT_ENTRY_TYPES = new Set([
+    'text', 'search', 'email', 'password', 'tel', 'url', 'number',
+    'date', 'time', 'datetime-local', 'month', 'week',
+  ]);
+  const isTextEntry = (el: EventTarget | null): boolean => {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.closest('textarea, [contenteditable]')) return true;
+    const input = el.closest('input');
+    return Boolean(input && TEXT_ENTRY_TYPES.has(input.type));
+  };
   const syncKeyboard = () => {
     const vv = window.visualViewport;
-    const active = document.activeElement;
-    const editing = active instanceof HTMLElement && Boolean(active.closest('input, textarea, [contenteditable]'));
-    const keyboard = editing || Boolean(vv && vv.height < window.innerHeight * 0.78);
+    const keyboard = isTextEntry(document.activeElement)
+      || Boolean(vv && vv.height < window.innerHeight * 0.78);
     document.documentElement.classList.toggle('ws-keyboard-open', keyboard);
   };
   window.visualViewport?.addEventListener('resize', syncKeyboard);
   document.addEventListener('focusin', (event) => {
-    if (event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]')) {
+    if (isTextEntry(event.target)) {
       document.documentElement.classList.add('ws-keyboard-open');
     }
   });
@@ -359,6 +371,10 @@ const maskedEmail = (() => {
       toggleMobile(false);
       mobileBtn?.focus();
     }
+  });
+  /* bfcache restore must not resurrect an open drawer + scroll lock. */
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) toggleMobile(false);
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-panel-ip-toggle]').forEach((btn) => {

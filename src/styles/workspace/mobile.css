@@ -53,6 +53,11 @@
   .zy-mobile-checkout > span { color: var(--ink); font-size: 16px; font-weight: 900; white-space: nowrap; }
   .zy-mobile-checkout > button { min-width: 0; flex: 1; min-height: 46px; padding-inline: 12px; white-space: nowrap; }
   .zy-mobile-checkout > button:disabled { cursor: not-allowed; opacity: .55; }
+  .zy-mobile-checkout { transition: transform .18s ease; }
+  html.zy-keyboard-open .zy-mobile-checkout {
+    transform: translateY(calc(100% + 12px));
+    pointer-events: none;
+  }
 }
 
 /* Mobile 384px-tuned layout (from collected device telemetry: 384x685/781, DPR 2.8125) */

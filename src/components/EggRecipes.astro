@@ -251,7 +251,8 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
             </select>
           </label>
           <p class="er-error" data-er-error role="alert" hidden></p>
-          <p class="er-muted" data-er-use-status role="status" hidden></p>
+          <p class="er-muted" data-er-use-status hidden></p>
+          <span class="visually-hidden" role="status" data-er-use-live></span>
           <button class="er-primary" type="submit" data-er-use-submit><Icon name="rocket" /> {fmt(t.useSubmit, { version: detail.version })}</button>
           <small class="er-muted">{fmt(t.useWalletNote, { balance: vnd(account.balance) })}</small>
         </form>
@@ -705,6 +706,10 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       const productId = String(new FormData(useForm).get('product_id') ?? '');
       const submitBtn = useForm.querySelector<HTMLButtonElement>('[data-er-use-submit]');
       const statusEl = useForm.querySelector<HTMLElement>('[data-er-use-status]');
+      const liveEl = useForm.querySelector<HTMLElement>('[data-er-use-live]');
+      /* Announce the start once; the per-second elapsed text is
+         visual only and must not spam screen readers (L8). */
+      if (liveEl) liveEl.textContent = erCopy.useWorking || '';
       const originalSubmit = submitBtn?.innerHTML ?? '';
       const startedAt = Date.now();
       const elapsedText = () => {
@@ -734,6 +739,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = originalSubmit; }
         if (usePlanSelect) usePlanSelect.disabled = false;
         if (statusEl) statusEl.hidden = true;
+        if (liveEl) liveEl.textContent = '';
         showError(useForm, '[data-er-error]', errText(error));
       }
     });

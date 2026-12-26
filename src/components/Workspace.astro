@@ -958,11 +958,6 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       });
     });
 
-    window.addEventListener('pageshow', () => {
-      workspaceMain?.classList.remove('is-loading');
-      workspaceMain?.removeAttribute('aria-busy');
-      if (loadingStatus) loadingStatus.hidden = true;
-    });
     const setDrawer = (open: boolean) => {
       sidebar?.classList.toggle('is-open', open);
       button?.setAttribute('aria-expanded', String(open));
@@ -970,6 +965,13 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       if (backdrop) backdrop.hidden = !open;
       document.documentElement.classList.toggle('ws-drawer-open', open);
     };
+    window.addEventListener('pageshow', (event) => {
+      workspaceMain?.classList.remove('is-loading');
+      workspaceMain?.removeAttribute('aria-busy');
+      if (loadingStatus) loadingStatus.hidden = true;
+      /* bfcache restore must not resurrect drawer + scroll lock. */
+      if (event.persisted) setDrawer(false);
+    });
     button?.addEventListener('click', () => {
       if (!sidebar) return;
       setDrawer(!sidebar.classList.contains('is-open'));

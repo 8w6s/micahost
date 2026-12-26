@@ -560,8 +560,22 @@ if (Astro.request.method === 'POST') {
       const locSingleText = root.querySelector<HTMLElement>('[data-pub-loc-single-text]');
       const osSelect = root.querySelector<HTMLSelectElement>('[data-pub-os]');
       const couponInput = root.querySelector<HTMLInputElement>('[data-pub-coupon]');
-      couponInput?.addEventListener('focus', () => document.documentElement.classList.add('pub-keyboard-open'));
-      couponInput?.addEventListener('blur', () => document.documentElement.classList.remove('pub-keyboard-open'));
+      /* Every text field (coupon, SSH key, …) hides the sticky bar
+         while editing, not just the coupon input (bughunt12 L7). */
+      root.addEventListener('focusin', (event) => {
+        const el = event.target as HTMLElement;
+        if (el.closest('textarea, input[type="text"], input[type="search"], input[type="email"]')) {
+          document.documentElement.classList.add('pub-keyboard-open');
+        }
+      });
+      root.addEventListener('focusout', () => {
+        window.setTimeout(() => {
+          const active = document.activeElement as HTMLElement | null;
+          if (!active?.closest('textarea, input[type="text"], input[type="search"], input[type="email"]')) {
+            document.documentElement.classList.remove('pub-keyboard-open');
+          }
+        }, 60);
+      });
       const applyCouponBtn = root.querySelector<HTMLButtonElement>('[data-pub-apply-coupon]');
       const couponMsg = root.querySelector<HTMLElement>('[data-pub-coupon-msg]');
       const summaryName = root.querySelector<HTMLElement>('[data-pub-summary-name]');

@@ -2312,6 +2312,24 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     document.addEventListener('input', scheduleMobileCheckoutSync);
     document.addEventListener('change', scheduleMobileCheckoutSync);
     window.addEventListener('mica:order-updated', scheduleMobileCheckoutSync);
+    /* Sticky checkout bar yields to the software keyboard so it
+       cannot cover the coupon/SSH fields being edited (L7). */
+    const isCheckoutTextEntry = (el: EventTarget | null) =>
+      el instanceof HTMLElement
+      && Boolean(el.closest('[data-order-summary]'))
+      && Boolean(el.closest('textarea, input[type="text"], input[type="search"]'));
+    document.addEventListener('focusin', (event) => {
+      if (isCheckoutTextEntry(event.target)) {
+        document.documentElement.classList.add('zy-keyboard-open');
+      }
+    });
+    document.addEventListener('focusout', () => {
+      window.setTimeout(() => {
+        if (!isCheckoutTextEntry(document.activeElement)) {
+          document.documentElement.classList.remove('zy-keyboard-open');
+        }
+      }, 60);
+    });
     document.querySelector('[data-mobile-checkout-submit]')?.addEventListener('click', () => {
       const form = document.querySelector<HTMLFormElement>('[data-order-summary] .client-checkout');
       const submit = form?.querySelector<HTMLButtonElement>('[data-checkout-submit]');
@@ -2542,10 +2560,24 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
      server-rendered status every 10s instead of leaving a stale
      page. Pauses while the tab is hidden or the user is typing. */
   if (document.querySelector('[data-provisioning-refresh]')) {
+    /* Restore scroll after our own reload instead of jumping top. */
+    try {
+      const savedScroll = sessionStorage.getItem('mica-prov-scroll');
+      if (savedScroll !== null) {
+        sessionStorage.removeItem('mica-prov-scroll');
+        window.scrollTo(0, Number(savedScroll) || 0);
+      }
+    } catch { /* storage blocked: reload still works */ }
     window.setInterval(() => {
       if (document.hidden) return;
       const active = document.activeElement;
       if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+      /* Never reload under an open dialog/drawer (bughunt12 L8). */
+      if (document.querySelector('dialog[open]')) return;
+      if (document.documentElement.classList.contains('ws-drawer-open')) return;
+      try {
+        sessionStorage.setItem('mica-prov-scroll', String(window.scrollY));
+      } catch { /* ignore */ }
       window.location.reload();
     }, 10_000);
   }
