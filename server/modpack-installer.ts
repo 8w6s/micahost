@@ -568,7 +568,11 @@ export function parseModrinthSearch(json: unknown, kind: AddonKind): {
     const hit = record(raw);
     const projectId = str(hit.project_id);
     if (!MODRINTH_ID_RE.test(projectId)) return [];
-    if (str(hit.project_type) && str(hit.project_type) !== kind) return [];
+    // Multi-type projects (e.g. LuckPerms: mod+plugin) report a primary
+    // project_type plus all_project_types; accept kind membership there.
+    const types = strList(hit.all_project_types);
+    if (types.length ? !types.includes(kind)
+      : str(hit.project_type) && str(hit.project_type) !== kind) return [];
     return [{
       source: 'modrinth' as const,
       kind,

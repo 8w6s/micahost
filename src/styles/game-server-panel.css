@@ -2187,6 +2187,7 @@
   .gp-addon-search .game-power-button { flex: 1 1 100%; justify-content: center; min-height: 44px; }
   .gp-addon-kind, .gp-addon-source { min-height: 44px; }
   .gp-addon-version, .gp-addon-installed-row { flex-direction: column; align-items: stretch; }
+  .gp-addon-version-main { flex: none; }
   .gp-addon-version .game-power-button, .gp-addon-row-actions .game-power-button {
     flex: 1 1 auto; justify-content: center; min-height: 44px;
   }
