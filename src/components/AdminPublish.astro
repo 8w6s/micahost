@@ -1,18 +1,19 @@
 ---
 import Icon from './Icon.astro';
-import type { PublishCandidate, QuotaState, WaitlistEntry } from '../../server/publish';
+import type { PrecommitGateState, PublishCandidate, QuotaState, WaitlistEntry } from '../../server/publish';
 import { fmt, getMessages, intlLocale, resolveLang } from '../lib/i18n';
 
 interface Props {
   candidates: PublishCandidate[];
   quota: QuotaState;
   waitlist: WaitlistEntry[];
+  gate: PrecommitGateState;
   locations: string[];
   flash?: string;
   error?: string;
   errorDetails?: string[];
 }
-const { candidates, quota, waitlist, locations, flash = '', error = '', errorDetails = [] } = Astro.props;
+const { candidates, quota, waitlist, gate, locations, flash = '', error = '', errorDetails = [] } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).surfaces.adminPublish;
 const locale = intlLocale(lang);
@@ -224,6 +225,16 @@ const reservedPct = quota.quotaRamGb > 0
       </div>
       <span class="pub-badge draft">{fmt(t.waitlistBadge, { count: waitlist.length })}</span>
     </div>
+    <div class="pub-gate" role="status">
+      <div>
+        <small>{t.gateTitle}</small>
+        <strong>{t.gateCommitted}: {num(gate.committedMonthlyVnd)} ₫/tháng · {fmt(t.gatePercent, { percent: gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 1 }) })}</strong>
+        <span>{fmt(t.gateLead, { cost: num(gate.nodeMonthlyCostVnd), low: num(gate.gateLowVnd), high: num(gate.gateHighVnd) })}</span>
+        <span>{fmt(t.gateSold, { amount: num(gate.soldMonthlyVnd), count: gate.soldServiceCount })} · {fmt(t.gateWaitlist, { amount: num(gate.waitlistMonthlyVnd), count: gate.waitlistEntryCount, accounts: gate.waitlistAccountCount })}</span>
+        <span>{gate.gateReached ? t.gateReached : fmt(t.gateShortfall, { amount: num(gate.shortfallToGateLowVnd) })}</span>
+      </div>
+      <span class:list={['pub-badge', gate.gateReached ? 'ok' : 'warn']}>{gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 0 })}% / 60–70%</span>
+    </div>
     {waitlist.length === 0 ? (
       <p class="pub-empty"><Icon name="mica-check" /> {t.waitlistEmpty}</p>
     ) : (
@@ -402,6 +413,11 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-stats small { opacity: .75; font-weight: 600; }
   .pub-stats strong { font-size: 1.15rem; }
   .pub-stats span { font-size: .8rem; opacity: .8; }
+  .pub-gate { display: flex; flex-wrap: wrap; gap: .7rem; align-items: start; justify-content: space-between; padding: .7rem .8rem; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: var(--radius); margin-bottom: .8rem; }
+  .pub-gate > div { display: grid; gap: .15rem; min-width: min(560px, 100%); }
+  .pub-gate small { opacity: .75; font-weight: 600; }
+  .pub-gate strong { font-size: 1.05rem; }
+  .pub-gate span { font-size: .82rem; opacity: .85; }
   .pub-config { display: flex; flex-wrap: wrap; gap: .7rem; align-items: end; margin-top: 1rem; }
   .pub-config label, .pub-filter, .pub-search, .pub-override, .pub-price label { display: grid; gap: .3rem; font-size: .82rem; font-weight: 600; }
   .pub-config input, .pub-config select, .pub-filter select, .pub-search input, .pub-override input, .pub-price input {

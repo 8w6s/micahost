@@ -302,6 +302,99 @@ export function quotaState(now = Date.now()): QuotaState {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Cổng pre-commitment node đầu tiên (docs/pricing.md)                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Chi phí node đầu Rise-Game-1 Singapore ~2,07tr ₫/tháng gồm phân bổ
+ * phí cài đặt 12 tháng (docs/pricing.md, kiểm chứng 2026-12-26). Chỉ
+ * đặt node khi cam kết trước đạt ~60–70% mức này. Đây là mốc quyết
+ * định của chủ shop, không phải logic mua tự động.
+ */
+export const FIRST_NODE_MONTHLY_COST_VND = 2_070_000;
+export const FIRST_NODE_GATE_LOW_PERCENT = 60;
+export const FIRST_NODE_GATE_HIGH_PERCENT = 70;
+
+export interface PrecommitGateState {
+  nodeMonthlyCostVnd: number;
+  gateLowVnd: number;
+  gateHighVnd: number;
+  /** Doanh thu tháng của service game/code còn hạn (đã cam kết thật). */
+  soldMonthlyVnd: number;
+  soldServiceCount: number;
+  /** Tổng giá tháng các entry waitlist đang chờ/đã báo (nhu cầu chưa trả). */
+  waitlistMonthlyVnd: number;
+  waitlistEntryCount: number;
+  waitlistAccountCount: number;
+  committedMonthlyVnd: number;
+  /** % chi phí node đã có cam kết (1 chữ số thập phân). */
+  percentOfNodeCost: number;
+  /** Còn thiếu bao nhiêu để chạm mốc dưới 60% (0 nếu đã đạt). */
+  shortfallToGateLowVnd: number;
+  gateReached: boolean;
+}
+
+/**
+ * Tổng nhu cầu đã cam kết so với cổng đặt node đầu tiên, cho admin đọc
+ * một glance ở Admin → Xuất bản & quota. Chỉ đếm số thật trong DB:
+ * service tháng còn hạn (cùng bộ lọc soldMonthlyRam: loại buổi chơi +
+ * pay-by-play) cộng entry waitlist active theo giá tháng hiện tại của
+ * gói; entry của khách đã có service cùng gói không đếm hai lần.
+ */
+export function precommitGateState(now = Date.now()): PrecommitGateState {
+  const db = database();
+  ensurePublishSchema(db);
+  const hasSessions = tableExists(db, 'rental_sessions');
+  const hasSleep = tableExists(db, 'service_sleep_settings');
+  const sold = db.query<{ vnd: number | null; cnt: number }, [number]>(`
+    SELECT COALESCE(SUM(o.monthly_price), 0) AS vnd, COUNT(*) AS cnt
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    ${hasSleep ? 'LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id' : ''}
+    WHERE s.panel_type IN ('game', 'code')
+      AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
+      AND s.expires_at > ?
+      ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = s.id)' : ''}
+      ${hasSleep ? "AND COALESCE(ss.billing_type, 'monthly') != 'pay_by_play'" : ''}
+      AND COALESCE(json_extract(cp.provision_config, '$.billingType'), '') <> 'pay_by_play'
+  `).get(now);
+  const waitlist = db.query<{ vnd: number | null; cnt: number; accounts: number }, [number]>(`
+    SELECT COALESCE(SUM(cp.monthly_price), 0) AS vnd, COUNT(*) AS cnt,
+           COUNT(DISTINCT w.account_id) AS accounts
+    FROM plan_waitlist w
+    JOIN catalog_products cp ON cp.id = w.product_id
+    WHERE w.status IN ('waiting', 'notified')
+      AND cp.monthly_price > 0
+      AND NOT EXISTS (
+        SELECT 1 FROM services s JOIN orders o ON o.id = s.order_id
+        WHERE s.account_id = w.account_id AND o.product_id = w.product_id
+          AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
+          AND s.expires_at > ?
+      )
+  `).get(now);
+  const soldMonthlyVnd = Math.round(sold?.vnd ?? 0);
+  const waitlistMonthlyVnd = Math.round(waitlist?.vnd ?? 0);
+  const committedMonthlyVnd = soldMonthlyVnd + waitlistMonthlyVnd;
+  const gateLowVnd = Math.round((FIRST_NODE_MONTHLY_COST_VND * FIRST_NODE_GATE_LOW_PERCENT) / 100);
+  const gateHighVnd = Math.round((FIRST_NODE_MONTHLY_COST_VND * FIRST_NODE_GATE_HIGH_PERCENT) / 100);
+  return {
+    nodeMonthlyCostVnd: FIRST_NODE_MONTHLY_COST_VND,
+    gateLowVnd,
+    gateHighVnd,
+    soldMonthlyVnd,
+    soldServiceCount: sold?.cnt ?? 0,
+    waitlistMonthlyVnd,
+    waitlistEntryCount: waitlist?.cnt ?? 0,
+    waitlistAccountCount: waitlist?.accounts ?? 0,
+    committedMonthlyVnd,
+    percentOfNodeCost: round2((committedMonthlyVnd / FIRST_NODE_MONTHLY_COST_VND) * 100),
+    shortfallToGateLowVnd: Math.max(0, gateLowVnd - committedMonthlyVnd),
+    gateReached: committedMonthlyVnd >= gateLowVnd,
+  };
+}
+
 /**
  * Gói RAM này còn bán được trong quota không. M3: chỉ trừ phần giữ chỗ
  * waitlist của chính khách cho ĐÚNG product đang mua, và không trừ quá
