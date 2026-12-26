@@ -41,7 +41,7 @@ const statusLabel: Record<string, string> = {
   <title>{view ? t.title : t.titleFallback}</title>
 </head>
 <body>
-  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors, copyAccount: t.copyAccount, copyMemo: t.copyMemo, copied: t.copied, copyFailed: t.copyFailed, qrShown: t.qrShown, qrNameLocked: t.qrNameLocked, qrExpiresIn: t.qrExpiresIn, qrExpired: t.qrExpired, collectLeft: t.collectLeft, collectExpired: t.collectExpired, showQr: fmt(t.showQr, { amount: vnd(view?.guest_amount ?? 0) }) })}>
+  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors, copyAccount: t.copyAccount, copyMemo: t.copyMemo, copied: t.copied, copyFailed: t.copyFailed, qrShown: t.qrShown, qrNameLocked: t.qrNameLocked, qrExpiresIn: t.qrExpiresIn, qrExpired: t.qrExpired, collectLeft: t.collectLeft, collectExpired: t.collectExpired, checkPaidBtn: t.checkPaidBtn, checkPaidChecking: t.checkPaidChecking, checkPaidNotYet: t.checkPaidNotYet, showQr: fmt(t.showQr, { amount: vnd(view?.guest_amount ?? 0) }) })}>
     <header class="guest-brand">
       <span class="guest-logo"><Icon name="gamepad" /></span>
       <span><strong>Micahost</strong><small>{t.brandSub}</small></span>
@@ -75,29 +75,11 @@ const statusLabel: Record<string, string> = {
           {view.status === 'active' && view.ends_at && fmt(t.progressUntil, { endsAt: fmtTime(view.ends_at) })}
         </p>
 
-        <h2><Icon name="users" /> {t.whoPaid}</h2>
-        <ul class="guest-payers">
-          {view.payers.map((payer) => (
-            <li>
-              <span class:list={['guest-avatar', { 'is-guest': payer.is_guest }]} aria-hidden="true">
-                {payer.display_name.slice(0, 1).toUpperCase()}
-              </span>
-              <span class="guest-payer-main">
-                <strong>{payer.display_name}</strong>
-                <small>{payer.is_host ? t.hostLabel : payer.is_guest ? t.guestLabel : t.friendLabel}</small>
-              </span>
-              <span class:list={['guest-status', payer.paid ? 'is-ok' : 'is-warn']}>
-                {payer.paid ? t.paid : t.unpaid}
-              </span>
-            </li>
-          ))}
-        </ul>
-
         {canPay ? (
           <form class="guest-pay" data-guest-form>
             <h2>{fmt(t.yourShare, { amount: vnd(view.guest_amount) })}</h2>
             <label>{t.nameLabel}
-              <input data-guest-name maxlength="40" placeholder={t.namePlaceholder} autocomplete="name" />
+              <input data-guest-name maxlength="40" placeholder={t.namePlaceholder} autocomplete="name" enterkeyhint="go" />
             </label>
             <p class="guest-error" data-guest-error role="alert" hidden></p>
             <button class="guest-btn" type="submit" data-guest-pay>
@@ -121,6 +103,8 @@ const statusLabel: Record<string, string> = {
                 <div><dt>{c.qrMemo}</dt><dd data-guest-qr-memo>—</dd>
                   <button type="button" class="guest-copy" data-guest-copy="memo" aria-label={t.copyMemo}><Icon name="copy" size={14} /> {t.copyMemo}</button></div>
               </dl>
+              <button type="button" class="guest-copy guest-check-paid" data-guest-check-paid>{t.checkPaidBtn}</button>
+              <p class="guest-check-feedback" data-guest-check-feedback aria-live="polite" hidden></p>
               <small>{t.qrNote}</small>
             </div>
             <p class="guest-done" data-guest-done hidden>
@@ -136,6 +120,23 @@ const statusLabel: Record<string, string> = {
                 : t.closed}
           </p>
         )}
+        <h2><Icon name="users" /> {t.whoPaid}</h2>
+        <ul class="guest-payers">
+          {view.payers.map((payer) => (
+            <li>
+              <span class:list={['guest-avatar', { 'is-guest': payer.is_guest }]} aria-hidden="true">
+                {payer.display_name.slice(0, 1).toUpperCase()}
+              </span>
+              <span class="guest-payer-main">
+                <strong>{payer.display_name}</strong>
+                <small>{payer.is_host ? t.hostLabel : payer.is_guest ? t.guestLabel : t.friendLabel}</small>
+              </span>
+              <span class:list={['guest-status', payer.paid ? 'is-ok' : 'is-warn']}>
+                {payer.paid ? t.paid : t.unpaid}
+              </span>
+            </li>
+          ))}
+        </ul>
         <small class="guest-note">{t.registerNote.split(t.registerLink)[0]}<a href="/register/">{t.registerLink}</a>{t.registerNote.split(t.registerLink)[1]}</small>
       </section>
     )}
@@ -149,7 +150,7 @@ const statusLabel: Record<string, string> = {
     .guest-brand small { display: block; color: var(--dim); }
     .guest-logo {
       width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--radius);
-      background: var(--brand); color: var(--on-brand);
+      background: var(--surface-raised); color: var(--ink); border: 1px solid var(--border);
     }
     .guest-card {
       display: grid; gap: 14px; padding: 24px; border: 1px solid var(--border);
@@ -157,7 +158,7 @@ const statusLabel: Record<string, string> = {
     }
     .guest-card h1 { margin: 0; font-size: 26px; line-height: 1.2; }
     .guest-card h2 { margin: 8px 0 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
-    .guest-kicker { color: var(--dim); font-size: 12px; font-weight: 800; letter-spacing: .08em; }
+    .guest-kicker { color: var(--dim); font-size: 13px; font-weight: 600; }
     .guest-sub { margin: 0; color: var(--muted); line-height: 1.55; }
     .guest-progress { height: 10px; border-radius: var(--radius-pill); background: var(--surface-raised); overflow: hidden; }
     .guest-progress span { display: block; height: 100%; background: var(--success); border-radius: var(--radius-pill); }
@@ -169,7 +170,7 @@ const statusLabel: Record<string, string> = {
     }
     .guest-avatar {
       flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%;
-      background: var(--brand); color: var(--on-brand); font-weight: 800;
+      background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); font-weight: 800;
     }
     .guest-avatar.is-guest { background: var(--surface); color: inherit; border: 1px dashed var(--muted); }
     .guest-payer-main { flex: 1; min-width: 0; display: grid; }
@@ -182,7 +183,7 @@ const statusLabel: Record<string, string> = {
     .guest-pay label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
     .guest-pay input {
       min-height: 44px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
-      background: var(--surface); color: inherit; font: inherit; font-size: 15px; width: 100%; box-sizing: border-box;
+      background: var(--surface); color: inherit; font: inherit; font-size: 16px; width: 100%; box-sizing: border-box;
     }
     .guest-pay input:hover { border-color: var(--muted); }
     .guest-btn {
@@ -213,6 +214,8 @@ const statusLabel: Record<string, string> = {
     }
     .guest-copy:hover { background: var(--surface-hover); }
     .guest-qr dl div { align-items: center; flex-wrap: wrap; }
+    .guest-check-paid { flex-basis: 100%; }
+    .guest-check-feedback { flex-basis: 100%; margin: 0; color: var(--warning); font-size: 13px; line-height: 1.55; }
     .guest-note a { color: inherit; display: inline-flex; align-items: center; min-height: 44px; }
     .guest-qr-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
     .guest-qr-actions > * { flex: 1 1 140px; }
@@ -234,6 +237,7 @@ const statusLabel: Record<string, string> = {
       copied?: string; copyFailed?: string; qrShown?: string;
       collectLeft?: string; collectExpired?: string;
       qrNameLocked?: string; qrExpiresIn?: string; qrExpired?: string; showQr?: string;
+      checkPaidChecking?: string; checkPaidNotYet?: string;
     };
     const token = wrap?.dataset.guestToken ?? '';
     const vnd = (n: number) => `${new Intl.NumberFormat(guestCopy.locale || 'vi-VN').format(n)} ₫`;
@@ -316,6 +320,44 @@ const statusLabel: Record<string, string> = {
           setTimeout(() => { btn.innerHTML = original; }, 1600);
         });
       });
+      const checkBtn = document.querySelector<HTMLButtonElement>('[data-guest-check-paid]');
+      const checkFeedback = document.querySelector<HTMLElement>('[data-guest-check-feedback]');
+      const checkStatus = async (manual = false) => {
+        if (!paymentId) return;
+        try {
+          const statusRes = await fetch(
+            `/api/sessions/guest/${encodeURIComponent(token)}/?payment_id=${encodeURIComponent(paymentId)}`,
+          );
+          if (!statusRes.ok) throw new Error('status unavailable');
+          const status = (await statusRes.json()) as { status: string };
+          if (status.status === 'credited' || status.status === 'wallet_credited') { markDone(); return; }
+          if (status.status === 'expired') { expireQr(); return; }
+          if (manual && checkFeedback) {
+            checkFeedback.textContent = guestCopy.checkPaidNotYet ?? '';
+            checkFeedback.hidden = false;
+          }
+        } catch {
+          if (manual && checkFeedback) {
+            checkFeedback.textContent = guestCopy.checkPaidNotYet ?? '';
+            checkFeedback.hidden = false;
+          }
+        }
+      };
+      // Returning from the banking app checks immediately, not on the
+      // next throttled interval tick.
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && paymentId) void checkStatus();
+      });
+      checkBtn?.addEventListener('click', async () => {
+        if (checkBtn.disabled) return;
+        const label = checkBtn.textContent;
+        checkBtn.disabled = true;
+        checkBtn.textContent = guestCopy.checkPaidChecking ?? label;
+        if (checkFeedback) checkFeedback.hidden = true;
+        await checkStatus(true);
+        checkBtn.disabled = false;
+        checkBtn.textContent = label;
+      });
       const form = document.querySelector<HTMLFormElement>('[data-guest-form]')!;
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -351,17 +393,7 @@ const statusLabel: Record<string, string> = {
           const expiresAt = Number(data.expires_at) || Date.now() + 30 * 60_000;
           startCountdown(expiresAt, nameInput.value.trim());
           if (pollTimer) clearInterval(pollTimer);
-          pollTimer = setInterval(async () => {
-            try {
-              const statusRes = await fetch(
-                `/api/sessions/guest/${encodeURIComponent(token)}/?payment_id=${encodeURIComponent(paymentId)}`,
-              );
-              if (!statusRes.ok) return;
-              const status = (await statusRes.json()) as { status: string };
-              if (status.status === 'credited' || status.status === 'wallet_credited') markDone();
-              else if (status.status === 'expired') expireQr();
-            } catch { /* mất mạng tạm thời: lần poll sau thử lại */ }
-          }, 5000);
+          pollTimer = setInterval(() => { void checkStatus(); }, 5000);
         } catch (error) {
           showError(error instanceof Error ? error.message : guestCopy.genericError || 'Error');
           payBtn.disabled = false;
