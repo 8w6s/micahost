@@ -343,40 +343,18 @@ a.btn-power {
   text-decoration: none;
 }
 
-.panel-hub-kpis {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 18px;
+/* One bright action per row: white primary (Quản lý); green stays a
+   status/power semantic, not chrome. */
+.panel-hub-primary {
+  background: var(--brand);
+  color: var(--on-brand);
 }
-
-.panel-hub-kpi {
-  display: grid;
-  gap: 6px;
-  padding: 15px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-raised);
+.panel-hub-primary:hover {
+  background: var(--brand-hover);
 }
-
-.panel-hub-kpi span {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--dim);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.panel-hub-kpi strong {
-  color: var(--ink);
-  font-size: 24px;
-  letter-spacing: -0.03em;
-}
-
-.panel-hub-kpi small {
-  color: var(--muted);
-  font-size: 13px; /* panel-pill */
+.panel-hub-actions .btn-power,
+.panel-hub-cta-bar .btn-power {
+  min-height: 44px;
 }
 
 .panel-hub-list {
@@ -497,9 +475,6 @@ a.btn-power {
 }
 
 @media (max-width: 760px) {
-  .panel-hub-kpis {
-    grid-template-columns: 1fr;
-  }
   .panel-hub-row {
     grid-template-columns: 1fr;
   }

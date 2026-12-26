@@ -5,7 +5,6 @@ import '../styles/ui-components.css';
 import Icon from './Icon.astro';
 import PanelWorkspaceFrame from './PanelWorkspaceFrame.astro';
 import Badge from './ui/Badge.astro';
-import Metric from './ui/Metric.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { isVpsEnabled } from '../lib/features';
 import { getServicePanelHref, isServiceActiveReady, isServicePending, serviceNeedsInfrastructure } from '../lib/service-state';
@@ -32,15 +31,8 @@ const homeHref = isAdmin ? '/admin/' : '/customer/';
 const panelTitle = vpsEnabled ? (isAdmin ? pd.titleAdmin : pd.titleCustomer) : (isAdmin ? (isEn ? 'All Hosting Services' : 'Toàn bộ Hosting') : (isEn ? 'Hosting Control Panel' : 'Quản lý Hosting'));
 const panelHeading = vpsEnabled ? (isAdmin ? pd.h1Admin : pd.h1Customer) : (isAdmin ? (isEn ? 'All Hosting Services' : 'Toàn bộ Hosting') : (isEn ? 'My Hosting Services' : 'Danh sách Hosting'));
 const unitLabel = vpsEnabled ? pd.unitVps : (isEn ? 'services' : 'gói');
-const metricTotalLabel = vpsEnabled ? pd.metricTotal : (isEn ? 'Total Hosting' : 'Tổng gói Hosting');
-const buyBtnHref = isAdmin ? (vpsEnabled ? '/admin/infrastructure/' : '/admin/services/') : (vpsEnabled ? '/customer/order/?type=vps' : '/customer/order/?type=hosting');
-const buyBtnLabel = isAdmin ? (vpsEnabled ? pd.btnInfra : (isEn ? 'Manage Services' : 'Quản lý dịch vụ')) : (vpsEnabled ? pd.btnBuyVps : (isEn ? 'Order Hosting' : 'Mua Hosting mới'));
-const maskedEmail = (() => {
-  const [local = '', domain = ''] = accountEmail.split('@');
-  if (!domain) return accountEmail;
-  if (local.length <= 2) return `${local[0] ?? '*'}***@${domain}`;
-  return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
-})();
+const buyBtnHref = isAdmin ? (vpsEnabled ? '/admin/infrastructure/' : '/admin/services/') : (vpsEnabled ? '/customer/order/?type=vps' : '/order/');
+const buyBtnLabel = isAdmin ? (vpsEnabled ? pd.btnInfra : (isEn ? 'Manage Services' : 'Quản lý dịch vụ')) : (vpsEnabled ? pd.btnBuyVps : (isEn ? 'Order a plan' : 'Mua gói mới'));
 const serviceNeedsVm = (srv: ShopService) => serviceNeedsInfrastructure(srv);
 const activeServices = services.filter((s) => isServiceActiveReady(s));
 const pendingServices = services.filter((s) => isServicePending(s));
@@ -90,10 +82,11 @@ const statusMeta = (srv: ShopService) => {
             <span class="server-panel-pill"><Icon name="server" /> {services.length} {unitLabel}</span>
             <span class="server-panel-pill"><Icon name="check" /> {activeServices.length} {pd.pillActive}</span>
             {pendingServices.length > 0 && <span class="server-panel-pill"><Icon name="calendar" /> {pendingServices.length} {pd.pillPending}</span>}
+            {needsActionServices.length > 0 && <span class="server-panel-pill is-expiring"><Icon name="info" /> {needsActionServices.length} {pd.metricNeedAction}</span>}
           </div>
         </div>
         <div class="panel-hub-cta-bar">
-          <a class="btn-power btn-start" href={buyBtnHref}>
+          <a class="btn-power btn-neutral" href={buyBtnHref}>
             <Icon name={isAdmin ? (vpsEnabled ? 'infrastructure' : 'server') : 'plus'} /> {buyBtnLabel}
           </a>
           <a class="btn-power btn-neutral" href={homeHref}>
@@ -101,12 +94,6 @@ const statusMeta = (srv: ShopService) => {
           </a>
         </div>
       </header>
-
-      <div class="panel-hub-kpis">
-        <Metric label={metricTotalLabel} value={String(services.length)} detail={maskedEmail} icon="server" tone="blue" />
-        <Metric label={pd.metricActive} value={String(activeServices.length)} detail={pd.metricActiveDetail} icon="check" tone="green" />
-        <Metric label={pd.metricNeedAction} value={String(needsActionServices.length)} detail={pd.metricNeedActionDetail} icon="info" tone="amber" />
-      </div>
 
       {services.length ? (
         <section class="panel-hub-list" aria-label={pd.listAria}>
@@ -151,20 +138,20 @@ const statusMeta = (srv: ShopService) => {
 
                 <div class="panel-hub-actions">
                   {isWeb ? (
-                    <a class="btn-power btn-neutral" href={`/customer/services/${srv.id}/?tab=domains`} title={isEn ? 'Domains' : 'Tên miền'}>
+                    <a class="btn-power btn-neutral" href={`/customer/services/${srv.id}/?tab=domains`} title={isEn ? 'Domains' : 'Tên miền'} aria-label={isEn ? 'Domains' : 'Tên miền'}>
                       <Icon name="globe" />
                     </a>
                   ) : (
                     <>
-                      <a class="btn-power btn-neutral" href={`/panel/${srv.id}/?tab=console`} title={pd.openConsoleTitle}>
+                      <a class="btn-power btn-neutral" href={`/panel/${srv.id}/?tab=console`} title={pd.openConsoleTitle} aria-label={pd.openConsoleTitle}>
                         <Icon name="console" />
                       </a>
-                      <a class="btn-power btn-neutral" href={`/panel/${srv.id}/?tab=analytics`} title={pd.openRrdTitle}>
+                      <a class="btn-power btn-neutral" href={`/panel/${srv.id}/?tab=analytics`} title={pd.openRrdTitle} aria-label={pd.openRrdTitle}>
                         <Icon name="chart" />
                       </a>
                     </>
                   )}
-                  <a class="btn-power btn-start" href={rowHref}>
+                  <a class="btn-power panel-hub-primary" href={rowHref}>
                     {pd.manageBtn} <Icon name="arrow-right" />
                   </a>
                 </div>
@@ -179,7 +166,7 @@ const statusMeta = (srv: ShopService) => {
             <strong>{isAdmin ? pd.emptyAdminTitle : (vpsEnabled ? pd.emptyCustomerTitle : (isEn ? 'No Hosting services yet' : 'Chưa có gói Hosting nào'))}</strong>
             <p>{isAdmin ? pd.emptyAdminDesc : (vpsEnabled ? pd.emptyCustomerDesc : (isEn ? 'Order a Web or App Hosting plan to manage domains, runtime, and billing right here.' : 'Đặt mua gói Hosting để quản lý tên miền, runtime và thanh toán ngay tại đây.'))}</p>
             <div class="panel-inline-links">
-              <a class="btn-power btn-start" href={buyBtnHref}>{isAdmin ? (vpsEnabled ? pd.emptyAdminBtn : (isEn ? 'Manage Services' : 'Quản lý dịch vụ')) : (vpsEnabled ? pd.emptyCustomerBtn : (isEn ? 'Order Hosting' : 'Mua Hosting mới'))}</a>
+              <a class="btn-power panel-hub-primary" href={buyBtnHref}>{isAdmin ? (vpsEnabled ? pd.emptyAdminBtn : (isEn ? 'Manage Services' : 'Quản lý dịch vụ')) : (vpsEnabled ? pd.emptyCustomerBtn : (isEn ? 'Order a plan' : 'Mua gói mới'))}</a>
               <a class="btn-power btn-neutral" href={homeHref}>{isAdmin ? pd.btnBackAdmin : pd.emptyBackCustomer}</a>
             </div>
           </div>
