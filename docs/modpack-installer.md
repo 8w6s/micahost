@@ -1,11 +1,24 @@
 # Trình cài plugin/mod một chạm (panel Minecraft)
 
 Tab **Plugin & Mod** trong panel game server (`?tab=addons`): tìm/duyệt
-Modrinth (plugin/mod/datapack/resourcepack, và **modpack `.mrpack`** trên
-egg Modded) và Hangar (plugin PAPER), lọc theo phiên bản Minecraft +
-loader của server, cài một chạm vào thư mục đích cố định, xem danh sách
-đã cài, kiểm tra cập nhật, gỡ (có xác nhận). Không có ô nhập URL tự do
-ở bất kỳ đâu trong luồng này.
+**Modrinth — nguồn chuẩn duy nhất** cho plugin/mod/datapack/
+resourcepack (và **modpack `.mrpack`** trên egg Modded) cùng ảnh
+icon/gallery của dự án, lọc theo phiên bản Minecraft + loader của
+server, cài một chạm vào thư mục đích cố định, xem danh sách đã cài,
+kiểm tra cập nhật, gỡ (có xác nhận). Không có ô nhập URL tự do ở bất
+kỳ đâu trong luồng này.
+
+**Hangar đã gỡ** khỏi tìm kiếm/phiên bản/cài mới (2026-12-26,
+nghiên cứu `modrinth-canonical-research-2026-12-26.md`: 87/100 plugin
+Paper tải nhiều nhất trên Hangar có bản cài được trên Modrinth).
+Đường legacy có cổng chỉ còn: kiểm tra cập nhật cho bản ghi đã cài
+từ Hangar trước đây (`service_addons.source='hangar'`, giữ nguyên
+CHECK trong DB) và gỡ (không phụ thuộc nguồn). Cài/cập nhật tự động
+từ Hangar bị từ chối rõ ràng; giao diện gắn nhãn "Hangar · nguồn cũ".
+Khoảng trống đã biết — **ProtocolLib, Floodgate bản Paper, BetterRTP**
+(chưa có bản Paper trên Modrinth) — đi qua tải jar thủ công trong mục
+Tệp, giao diện nói rõ điều này thay vì để người dùng tưởng panel hỏng.
+Deep link cũ `?source=hangar` tự chuyển về Modrinth, không lỗi.
 
 ## Lọc theo cấu hình server
 
@@ -15,8 +28,7 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
 `SERVER_SOFTWARE`, `LOADER`). Quy tắc loader Modrinth:
 
 - Paper: `paper, spigot, bukkit`; Purpur: `purpur, paper, spigot, bukkit`;
-  Folia: chỉ `folia` (và tắt Hangar — build PAPER không đảm bảo
-  folia-supported).
+  Folia: chỉ `folia` (Modrinth có facet `folia` riêng).
 - Modded: đúng loader đã chọn (`fabric`/`forge`/`neoforge`).
 - Datapack: loader `datapack`; resourcepack: loader `minecraft`.
 - Bedrock và egg không phải Minecraft Java: tab hiện giải thích,
@@ -26,18 +38,16 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
 
 - Client chỉ gửi `source + kind + projectId + versionId`; mọi URL
   upstream do server dựng và tải qua `fetchArtifactCapped`
-  (`server/egg-recipes.ts`): allowlist host (Modrinth
-  `api.modrinth.com`/`cdn.modrinth.com`, Hangar
-  `hangar.papermc.io`/`hangarcdn.papermc.io`) kiểm cả redirect,
-  HTTPS DNS-pinned chống rebinding, trần 64MB/file.
+  (`server/egg-recipes.ts`): allowlist host Modrinth
+  `api.modrinth.com`/`cdn.modrinth.com` kiểm cả redirect, HTTPS
+  DNS-pinned chống rebinding, trần 64MB/file. (Host Hangar chỉ còn
+  trong đường legacy kiểm tra cập nhật/công thức đã đăng.)
 - Tương thích được **kiểm lại lúc cài** từ metadata tươi (loaders +
-  game_versions / platformDependencies), không tin kết quả search
-  hay dữ liệu client gửi.
-- Đối chiếu hash trước khi ghi: Hangar dùng `fileInfo.sha256Hash`;
-  Modrinth không công bố sha256 nên đối chiếu `hashes.sha512` +
-  kích thước. Cả hai đều ghim **sha256 của bytes đã kiểm** vào bảng
-  `service_addons` cùng version/file/thư mục đích.
-- Version Hangar chỉ có `externalUrl` bị từ chối cài tự động.
+  game_versions), không tin kết quả search hay dữ liệu client gửi.
+- Đối chiếu hash trước khi ghi: Modrinth không công bố sha256 nên
+  đối chiếu `hashes.sha512` + kích thước, rồi ghim **sha256 của
+  bytes đã kiểm** vào bảng `service_addons` cùng
+  version/file/thư mục đích.
 - Ghi file qua tên tạm + rename replace nguyên tử (không để jar ghi
   dở; cập nhật cùng tên file và ghi đè đã xác nhận đều chạy trên cả
   agent lẫn Docker — rename thường vẫn từ chối đích đã tồn tại).
@@ -65,9 +75,35 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
   thật vẫn được chọn), datapack/resourcepack lấy file `.zip` hợp lệ
   kể cả khi file primary sai đuôi.
 - Gợi ý phụ thuộc: Modrinth `dependencies` (tên tra qua
-  `/v2/projects?ids=`), Hangar `pluginDependencies.PAPER`; đánh dấu
-  đã cài/chưa cài, cảnh báo phụ thuộc bắt buộc còn thiếu sau khi cài.
-  Không tự cài đệ quy phụ thuộc.
+  `/v2/projects?ids=`); đánh dấu đã cài/chưa cài, cảnh báo phụ thuộc
+  bắt buộc còn thiếu sau khi cài. Không tự cài đệ quy phụ thuộc.
+
+## Ảnh dự án Modrinth (icon/gallery) qua cache proxy
+
+Trình duyệt **không bao giờ hotlink** `cdn.modrinth.com`. Thẻ tìm
+kiếm, danh sách đã cài và thẻ modpack hiện icon dự án; ảnh
+`featured_gallery` chỉ hiện trong khung phiên bản/chi tiết đã mở
+(không bao giờ trong danh sách — ảnh gallery nặng); màu dự án
+(`color`) làm viền nhấn + nền ô chữ cái dự phòng. Lúc cài (đơn lẻ +
+modpack), `icon_url`/`color` được ghim vào bản ghi từ metadata dự
+án Modrinth; bản ghi cũ được backfill một lần qua bulk
+`/v2/projects?ids=` khi liệt kê. Bản ghi Hangar cũ giữ ô chữ cái.
+
+Mọi ảnh đi qua `GET /api/addon-image?u=…` (đăng nhập, rate-limit
+600/phút/tài khoản) → `server/modrinth-images.ts`: allowlist đúng
+một host `cdn.modrinth.com` + đường dẫn `/data/…` ảnh, tải qua
+fetcher DNS-pinned như artifact (kiểm cả redirect), trần icon
+512KB / gallery 2MB, kiểm `Content-Type: image/*` **và** magic
+bytes khớp nhau, SVG phục vụ kèm `Content-Security-Policy: sandbox`
++ `nosniff`. Cache trong DB (`modrinth_image_cache`): URL chứa hash
+nội dung là bất biến → TTL 30 ngày (`immutable`), tên mutable kiểu
+`icon.png` → 1 ngày + revalidate ETag (`If-None-Match`/304),
+stale-if-error 7 ngày, 404/ảnh không hợp lệ negative-cache 1 giờ,
+trần dung lượng LRU 256MB, lỗi bất kỳ → ô dự phòng mica tự vẽ.
+Nhờ vậy CSP `img-src` giữ nguyên `'self'`, IP/referer của khách
+không lộ sang bên thứ ba, và CDN Modrinth sập không làm vỡ panel.
+Ghi nhãn nguồn bằng chữ thường "Modrinth" (không dùng logo —
+thương hiệu của Rinth, Inc.).
 
 ## Quyền, giới hạn, audit
 
@@ -80,8 +116,11 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
   trạng thái được kiểm tra lại sau khi tải xong, trước khi ghi.
 - Rate limit theo tài khoản+dịch vụ+thao tác: search/versions
   60/phút, install 10/10 phút, remove 20/10 phút, update-check
-  6/10 phút. Upstream còn được throttle theo host (Hangar 260ms,
-  Modrinth 120ms khoảng cách bắt đầu, hàng đợi có trần, deadline
+  6/10 phút. Upstream còn được throttle theo host (Modrinth
+  **≥200ms** khoảng cách bắt đầu — giới hạn 300 request/phút/IP của
+  Modrinth tính theo IP egress chung của cả fleet; legacy Hangar
+  260ms), tôn trọng `429` + `X-Ratelimit-Reset` (cooldown toàn host
+  + thử lại một lần khi chờ ngắn), hàng đợi có trần, deadline
   tổng 15 giây cho metadata; tải artifact tối đa 4 luồng đồng thời
   toàn hệ thống — modpack dùng tối đa một nửa số luồng (lane riêng)
   để cài đơn lẻ luôn còn chỗ, hàng đợi chờ có ngân sách riêng và
@@ -106,17 +145,27 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
   Versions: `GET /v2/project/{id}/version?loaders=[...]&game_versions=[...]`,
   file chính có `hashes.sha512` (không có sha256), `size`, `primary`;
   `dependencies[]` chỉ có id + `dependency_type`.
-- Hangar v1 ẩn danh đọc được dữ liệu public; rate limit 20 req/5s,
-  yêu cầu User-Agent có ý nghĩa. Search:
-  `GET /api/v1/projects?platform=PAPER&version=1.21.4&query&sort=downloads&limit<=25&offset`
-  trả `{pagination:{count}, result:[{name, namespace:{owner,slug},
-  avatarUrl, stats:{downloads,stars}, supportedPlatforms}]}`.
-  Versions: `GET /api/v1/projects/{slug}/versions?platform=PAPER&platformVersion=1.21.4&limit=25`
-  (gồm cả kênh Snapshot — giao diện hiện badge kênh; kiểm tra cập
-  nhật ưu tiên Release). Mỗi version: `channel{name}`, `createdAt`,
+- Rate limit Modrinth: **300 request/phút/IP**, header
+  `X-Ratelimit-Limit/Remaining/Reset`; User-Agent bắt buộc phải định
+  danh ứng dụng — mọi fetch upstream gửi
+  `8w6s/micahost/0.1.0 (+https://github.com/8w6s/micahost)`.
+  Kết quả search mang `icon_url`, `gallery`, `featured_gallery`,
+  `color`; mọi URL ảnh/file đều trên một host `cdn.modrinth.com`,
+  tên file chứa hash nội dung nên URL bất biến (cache dài hạn an
+  toàn), icon biến đổi `_96.webp` trung vị ~9KiB, gallery có thể
+  tới vài MB (không tải trong danh sách). Điều khoản API cho phép
+  hiển thị nội dung qua dịch vụ của mình, không yêu cầu ghi nguồn;
+  câu "personal, non-commercial use" ở mục IP còn mơ hồ với panel
+  trả phí — **cần email Modrinth xin xác nhận trước khi thu tiền**
+  (quyết định của chủ dự án, chưa gửi).
+- Hangar v1 (chỉ còn legacy kiểm tra cập nhật): ẩn danh đọc được
+  dữ liệu public; rate limit 20 req/5s. Versions:
+  `GET /api/v1/projects/{slug}/versions?platform=PAPER&platformVersion=1.21.4&limit=25`,
+  mỗi version có `channel{name}`, `createdAt`,
   `platformDependencies.PAPER` (dạng `1.21.x`, `1.16-1.18.2`),
-  `pluginDependencies.PAPER[]`, `downloads.PAPER{downloadUrl,
-  externalUrl, fileInfo{name,sha256Hash,sizeBytes}}`.
+  `downloads.PAPER{downloadUrl, externalUrl,
+  fileInfo{name,sha256Hash,sizeBytes}}`. Xoá hẳn đường legacy khi
+  không còn bản ghi/công thức nào tham chiếu Hangar.
 - Smoke trực tiếp từ VM dev phải đi qua proxy fake-IP (DNS trả
   198.18/15) nên fetcher DNS-pinned từ chối đúng thiết kế; smoke
   kiểm chứng hình dạng API qua proxy, còn đường tải thật dùng
@@ -231,4 +280,7 @@ cùng version là no-op an toàn.
 - Cài modpack nền (background job + tiến trình) cho pack >1GB hoặc
   mạng chậm; ghim loader version đúng theo pack lúc provision.
 - Tự cài đệ quy phụ thuộc bắt buộc; tự khởi động lại server sau cài.
-- Egg Velocity/Waterfall (Hangar VELOCITY/WATERFALL) khi có trong catalog.
+- Egg Velocity/Waterfall khi có trong catalog (Modrinth có facet
+  `velocity`/`waterfall`, không cần hồi sinh Hangar).
+- Xoá đường legacy Hangar (kiểm tra cập nhật + resolver công thức)
+  khi không còn bản ghi đã cài/công thức đã đăng nào dùng Hangar.

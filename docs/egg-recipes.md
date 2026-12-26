@@ -19,8 +19,9 @@ bằng mã/link để bạn bè dựng server giống hệt trong một chạm.
     "kind": "plugin",                     // plugin|mod|datapack|resourcepack
     "name": "LuckPerms",
     "source": { "type": "modrinth", "projectId": "luckperms", "versionId": "5.4.141" },
-    // hoặc { "type": "hangar", "projectId": "ViaVersion", "versionId": "5.9.0" }
     // hoặc { "type": "url", "url": "https://…" }  (chỉ HTTPS công khai)
+    // "hangar" đã ngừng cho công thức mới/sửa/nhập/fork (2026-12-26);
+    // chỉ công thức đã đăng trước đó còn đọc/cài được (legacy).
     "fileName": "LuckPerms-Bukkit-5.4.141.jar",
     "sha256": "<64 hex>"                  // bắt buộc với mọi nguồn
   }],
@@ -48,10 +49,16 @@ Chia sẻ hai cách, cùng một validator khi nhập:
   `world/datapacks/`, `resourcepacks/`). Lệch hash = từ chối file.
 - Nguồn URL: chỉ HTTPS, chặn localhost/IP private/host nội bộ và URL chứa
   credential. Tên file/đường dẫn config theo allowlist, chặn `..`.
-- Nguồn Modrinth/Hangar: metadata + file chỉ tải từ host allowlist
-  (Modrinth: `api.modrinth.com`/`cdn.modrinth.com`; Hangar:
-  `hangar.papermc.io`/`hangarcdn.papermc.io`), kiểm tra cả redirect, tải
-  qua HTTPS DNS-pinned (chống rebinding), giới hạn 64MB/file.
+- Nguồn Modrinth (chuẩn duy nhất cho công thức mới): metadata + file
+  chỉ tải từ host allowlist `api.modrinth.com`/`cdn.modrinth.com`,
+  kiểm tra cả redirect, tải qua HTTPS DNS-pinned (chống rebinding),
+  giới hạn 64MB/file, User-Agent định danh
+  `8w6s/micahost/0.1.0 (+https://github.com/8w6s/micahost)`, tôn
+  trọng `429` + `X-Ratelimit-Reset`. Plugin chưa có trên Modrinth
+  (vd ProtocolLib, Floodgate bản Paper, BetterRTP) dùng nguồn URL
+  HTTPS công khai. Host Hangar
+  (`hangar.papermc.io`/`hangarcdn.papermc.io`) chỉ còn trong đường
+  legacy cài công thức đã đăng.
 - **Trước khi trừ ví**: mọi artifact được resolve + tải + đối chiếu sha256
   ghim; bất kỳ lỗi nào (không tìm thấy phiên bản, lệch hash, host lạ) đều
   huỷ trước khi trừ tiền. Lỗi cấp phát/cài đặt sau khi trừ → hoàn ví tự động.
@@ -76,7 +83,16 @@ Chia sẻ hai cách, cùng một validator khi nhập:
   artifact/config qua agent/docker file API rồi khởi động lại. Lỗi sau khi
   trừ tiền → hoàn ví tự động, `install_count` chỉ tăng khi cài xong.
 
-## Nguồn Hangar (hangar.papermc.io)
+## Nguồn Hangar — legacy, chỉ công thức đã đăng (hangar.papermc.io)
+
+Từ 2026-12-26, `parseRecipe` **từ chối** artifact `source.type:
+"hangar"` ở mọi đường tạo mới (đăng, sửa ra phiên bản mới, nhập
+JSON/mã chia sẻ, fork) với lỗi ổn định `recipe hangar retired`
+(song ngữ VI/EN); tác giả chuyển thành phần đó sang Modrinth hoặc
+URL HTTPS. Công thức Hangar **đã đăng trước đó** vẫn xem/xuất/cài
+được qua đường legacy có cổng (`allowLegacyHangar` chỉ dùng khi đọc
+payload đã lưu), vẫn đối chiếu sha256 ghim trước khi trừ ví. Xoá
+resolver này khi không còn công thức đã đăng nào dùng Hangar.
 
 Sự thật API kiểm chứng 2026-12-26 từ OpenAPI công khai của Hangar
 (<https://hangar.papermc.io/v3/api-docs>, trang đọc
@@ -86,7 +102,7 @@ Sự thật API kiểm chứng 2026-12-26 từ OpenAPI công khai của Hangar
 - **Không cần auth cho dữ liệu công khai**: API cho phép dùng ẩn danh với
   thông tin public; API key/JWT chỉ cần cho nội dung không công khai.
   Micahost không lưu key Hangar nào. Hangar yêu cầu `User-Agent` có ý
-  nghĩa — installer gửi `Micahost/1.0 recipe-installer`.
+  nghĩa — installer gửi `8w6s/micahost/0.1.0 (+https://github.com/8w6s/micahost)`.
 - **Rate limit mặc định 20 request / 5 giây** (có overdraft ban đầu);
   một lần cài tốn 1 request metadata + 1 request tải file cho mỗi
   artifact Hangar, nằm trong giới hạn này ở quy mô hiện tại.
@@ -131,10 +147,12 @@ API: `GET/POST /api/recipes/`, `GET/PATCH /api/recipes/<id>/`
 
 ## Chưa làm (bước sau)
 
-- Tra cứu metadata Modrinth/Hangar để tự điền version/sha256 khi đăng
+- Tra cứu metadata Modrinth để tự điền version/sha256 khi đăng
   (hiện tác giả dán tay từ trang nguồn).
-- Egg Velocity/Waterfall + file Hangar nền tảng tương ứng (hiện chỉ
-  PAPER cho egg Minecraft Paper).
+- Egg Velocity/Waterfall (Modrinth có facet `velocity`/`waterfall`;
+  legacy Hangar chỉ PAPER cho egg Minecraft Paper).
+- Xoá resolver Hangar legacy khi không còn công thức đã đăng nào
+  tham chiếu Hangar.
 - Đánh giá sao/bình luận, egg gốc mới (Fabric/Forge…) khi có node thật.
 - Thanh toán VietQR trực tiếp cho lần dựng đầu (hiện trả bằng ví; nạp ví
   qua VietQR như thường).
