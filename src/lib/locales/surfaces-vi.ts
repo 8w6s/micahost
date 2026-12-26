@@ -499,6 +499,8 @@ export const surfacesVi = {
     myTitle: 'Buổi của tôi',
     myLead: 'Buổi bạn tạo hoặc được mời tham gia.',
     myEmpty: 'Chưa có buổi nào. Tạo buổi ở trên rồi gửi link cho nhóm.',
+    remainExtend: 'còn {label} · thêm giờ',
+    collectingShare: 'đang gom tiền · bấm để gửi link cho bạn bè',
     myRowDetail: '{name} · {hours}h · {members}/{split} người · {role}',
     roleHost: 'Bạn là chủ buổi',
     roleInvited: 'Bạn được mời',

@@ -287,7 +287,7 @@
 .wallet-page-stack { display: grid; gap: 18px; }
 .wallet-hero-card { border-color: var(--border-strong); background: var(--surface); }
 .wallet-hero-main { display: flex; align-items: center; gap: 16px; }
-.wallet-hero-balance { display: block; margin: 4px 0 6px; font-size: 28px; color: var(--accent); font-weight: 800; line-height: 1.1; }
+.wallet-hero-balance { display: block; margin: 4px 0 6px; font-size: 28px; color: var(--ink); font-weight: 700; line-height: 1.1; }
 .wallet-hero-main p { margin: 0; color: var(--muted); font-size: 13px; }
 .wallet-topup-form { display: grid; gap: 14px; }
 .wallet-presets { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -675,3 +675,13 @@
   }
 }
 
+
+/* adhd6 customer workspace clarity */
+.next-action-line { margin-top: 8px; font-weight: 600; color: var(--ink); }
+.expiry-soon { color: var(--warning); font-weight: 600; }
+.invoice-pay-btn { margin-left: 10px; white-space: nowrap; }
+
+@media (max-width: 720px) {
+  .customer-invoice-table tbody td:nth-child(5) { white-space: normal; }
+  .invoice-pay-btn { margin: 6px 0 0; min-height: 36px; }
+}
