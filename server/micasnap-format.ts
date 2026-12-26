@@ -695,7 +695,7 @@ function tarOctal(buf: Buffer, offset: number, length: number, value: number) {
   buf[offset + length - 1] = 0;
 }
 
-function tarHeader(name: string, size: number, mode: number, mtimeMs: number, typeflag: string): Buffer {
+export function tarEntryHeader(name: string, size: number, mode: number, mtimeMs: number, typeflag: string): Buffer {
   const buf = Buffer.alloc(512);
   buf.write(name.slice(0, 100), 0, 100, 'utf8');
   tarOctal(buf, 100, 8, mode || 0o644);
@@ -725,7 +725,7 @@ function tarHeader(name: string, size: number, mode: number, mtimeMs: number, ty
   return buf;
 }
 
-function paxPathChunks(name: string): Buffer[] {
+export function paxPathHeaderChunks(name: string): Buffer[] {
   const record = ` path=${name}\n`;
   let length = record.length + String(record.length).length;
   while (String(length).length + record.length !== length) {
@@ -734,7 +734,7 @@ function paxPathChunks(name: string): Buffer[] {
   const data = Buffer.from(`${length}${record}`, 'utf8');
   const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512);
   data.copy(padded);
-  return [tarHeader('pax-header', data.length, 0o644, 0, 'x'), padded];
+  return [tarEntryHeader('pax-header', data.length, 0o644, 0, 'x'), padded];
 }
 
 export interface ScannedEntry extends SnapFileEntry {
@@ -852,9 +852,9 @@ export async function filterTarGz(
       const mode = type === 'file' ? head.mode & ~0o111 : head.mode;
       const writeHeader = async (entrySize: number) => {
         if (Buffer.byteLength(name) > 100) {
-          for (const chunk of paxPathChunks(name)) await write(chunk);
+          for (const chunk of paxPathHeaderChunks(name)) await write(chunk);
         }
-        await write(tarHeader(
+        await write(tarEntryHeader(
           name, entrySize, mode, head.mtimeMs, type === 'dir' ? '5' : '0'));
       };
       if (type === 'file' && isRedactableSnapConfig(path, size)) {
