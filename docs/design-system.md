@@ -98,18 +98,70 @@ CSS sets, no emoji as icons. Sizes: 14 inline-meta, 15–16 controls/nav,
 18–20 feature, 48 service badges. Hover micro-interactions already in
 global.css; all disabled under `prefers-reduced-motion`.
 
-## Copy tone (VI/EN)
+## Copy tone (VI first, EN parity)
 
-- All copy in `src/lib/locales/*` (i18n-scan test enforces); VI and EN
-  keys always added together. Concise, sentence case, no raw codes
-  (`quota_exceeded` → a human sentence), no fake claims — illustrative
-  data is labelled demo/preview.
-- Canonical terms: **buổi** = session (3h/5h), **ví** = wallet,
-  **chia tiền** = split-bill, **tự ngủ** = auto-sleep,
-  **theo giờ chơi** = pay-by-play, **gói** = plan, **máy chủ** = server.
-  Keep `quota` only in admin/internal contexts.
-- Money: `20.000 ₫` format; prices shown must match real catalog/pricing
-  defaults (session from 20.000 ₫/3h ≤4GB — `docs/pricing.md`).
+Voice: a real shop writing plainly. Short sentences. Concrete numbers
+instead of adjectives. Say what happens, what it costs, and what happens
+if it fails. If a claim can't be measured yet (speed, uptime, ping,
+DDoS), don't claim it — say what is true now.
+
+Rules:
+- No hype words: đỉnh cao, siêu mượt, bùng nổ, đẳng cấp, hoàn hảo,
+  tuyệt vời, vượt trội, hàng đầu, số 1, rẻ/nhanh/mạnh nhất, hot,
+  xịn, premium, ultimate, seamless, effortless, world-class, amazing.
+- No instant promises: tức thì, ngay lập tức, trong vài giây, 1-click,
+  một chạm — unless the step literally completes in that click.
+  Prefer the mechanism: "hệ thống đối soát khi ngân hàng báo về".
+- No fake urgency or activity: nhanh tay, kẻo lỡ, countdown pressure,
+  "đăng mỗi ngày", "người đầu tiên". Real deadlines are fine, with the
+  exact time and what happens after.
+- No exclamation marks in UI copy. No emoji. No cute particles in
+  errors/empty states (nhé, thôi, bạn ơi, "bấm hơi nhanh"). Friendly =
+  clear + next step, not jokes.
+- Buttons say the action, not the excitement: "Đặt gói", "Thanh toán",
+  "Tạo buổi" — not "Đặt ngay", "Triển khai ngay", "Pay & Activate Now".
+- Empty states: what is empty + the one action that fills it.
+  Errors: what failed + whether anything changed (tiền/dữ liệu) +
+  next step. Never raw codes, never blame ("quá nhanh" → state the
+  limit and wait time).
+- Actor is "Micahost" in customer copy, not "hệ thống/admin/đội ngũ".
+  Internal names (MicaPanel, quota, slot, waitlist, pay-by-play,
+  quản trị tối cao) stay in admin/code.
+- EN mirrors VI meaning and plainness; don't add buzzwords in EN
+  (ideal, tailored, lightweight, real-time, just) that VI doesn't have.
+- All copy in src/lib/locales/*, VI+EN keys together (i18n-scan test
+  enforces). Demo/preview data is labelled as such.
+
+Canonical terms:
+| VI | EN | Not |
+|---|---|---|
+| buổi chơi / buổi | play session / session | phiên (login only) |
+| chia tiền | split-bill | |
+| tự ngủ / đánh thức | auto-sleep / wake | |
+| trả theo giờ chơi, trần 30 ngày | pay-by-play, 30-day cap | |
+| ví Micahost, số dư ví | Micahost wallet, wallet balance | Ví Số Dư |
+| gói | plan | |
+| server game; máy chủ (formal) | game server; server | Game Server (prose) |
+| panel | panel | MicaPanel, bảng điều khiển |
+| sao lưu / bản sao lưu | backup | Backup (prose) |
+| tệp | file | File (prose) |
+| hóa đơn, hủy | invoice, cancel | hoá đơn, huỷ |
+| danh sách chờ, hết chỗ | waitlist, full | quota/slot (customer) |
+| chủ buổi, khách mời | host, guest | |
+
+Numbers & prices:
+- VI money: 20.000 ₫ · 360 ₫/giờ · 8.000 ₫/buổi 3h. EN: 20,000 ₫.
+  Always a space before ₫; no "k" in customer copy.
+- VI decimals use comma (99,5% · 0,25 vCPU · 1,5×); EN uses dot.
+- Durations: "3h" in compact labels, "3 giờ" in sentences.
+  Ranges with en dash: 10–25 giây, 08:30–22:30 (GMT+7).
+- Prices in copy must match current pricing config (session from
+  8.000 ₫/3h ≤4GB — `docs/pricing.md`); when pricing changes, grep
+  locales for the old numbers in the same change.
+
+Error pattern: "[Việc] chưa [xong]. [Tiền/dữ liệu có đổi không].
+[Bước tiếp theo]." — e.g. "Chưa tạo được hóa đơn nạp ví. Số tiền bạn
+nhập vẫn được giữ nguyên; thử lại sau ít phút."
 
 ## Drift found (examples, fixed in loop/design)
 

@@ -3,26 +3,26 @@
 export const legalVi = {
   "terms": {
     "title": "Điều khoản dịch vụ — Micahost",
-    "description": "Điều khoản sử dụng dịch vụ Hosting, Cloud VPS và Game Server tại Micahost.",
+    "description": "Điều khoản sử dụng dịch vụ server game, code/bot, hosting và Cloud VPS tại Micahost.",
     "eyebrow": "Pháp lý",
     "heading": "Điều khoản dịch vụ",
     "updated": "Cập nhật gần nhất: Tháng 12/2026",
-    "lead": "Quy định rõ ràng về thanh toán, sử dụng tài nguyên và vận hành dịch vụ tại Micahost.",
+    "lead": "Quy định về thanh toán, buổi chơi, giờ chơi, giới hạn code/bot và vận hành dịch vụ tại Micahost.",
     "sections": [
       {
         "title": "1. Tài khoản và hiệu lực đơn hàng",
         "paragraphs": [
-          "Khách hàng chịu trách nhiệm bảo mật thông tin đăng nhập và đảm bảo thông tin liên hệ chính xác. Dịch vụ được kích hoạt ngay sau khi hệ thống xác nhận thanh toán thành công."
+          "Khách hàng chịu trách nhiệm bảo mật thông tin đăng nhập và đảm bảo thông tin liên hệ chính xác. Dịch vụ được cấp sau khi thanh toán được xác nhận; nếu chưa có máy trống, Micahost báo thời gian chờ hoặc hoàn tiền theo chính sách hoàn tiền."
         ]
       },
       {
         "title": "2. Thanh toán và thời hạn hóa đơn",
         "paragraphs": [
-          "Micahost hỗ trợ thanh toán VNĐ qua chuyển khoản ngân hàng VietQR (SePay), Ví Số Dư tài khoản và các cổng thanh toán đang kích hoạt trên hệ thống."
+          "Micahost hỗ trợ thanh toán VNĐ qua chuyển khoản ngân hàng VietQR (SePay), ví Micahost và các cổng thanh toán đang mở trên hệ thống."
         ],
         "bullets": [
           "Hóa đơn chưa thanh toán quá hạn hiển thị trên trang chi tiết sẽ tự động hết hiệu lực.",
-          "Các gói đặt trước (Pre-order) sẽ ghi rõ thời gian dự kiến giao máy chủ trước khi bạn xác nhận đặt mua."
+          "Các gói đặt trước ghi rõ thời gian dự kiến giao máy chủ trước khi bạn xác nhận đặt mua."
         ]
       },
       {
@@ -32,13 +32,46 @@ export const legalVi = {
         ],
         "bullets": [
           "Cấm tuyệt đối: tấn công DDoS/DoS, quét cổng trái phép, phát tán mã độc, lừa đảo (phishing), spam hoặc đào tiền ảo trái phép.",
-          "Dịch vụ vi phạm có thể bị tạm ngưng hoặc chấm dứt ngay lập tức mà không hoàn lại chi phí."
+          "Dịch vụ vi phạm có thể bị tạm ngưng hoặc chấm dứt mà không hoàn lại chi phí."
         ]
       },
       {
         "title": "4. Trách nhiệm sao lưu dữ liệu",
         "paragraphs": [
           "Khách hàng chủ động sao lưu dữ liệu quan trọng ra ngoài máy chủ định kỳ, đặc biệt với các gói VPS không sử dụng RAID."
+        ]
+      },
+      {
+        "title": "5. Buổi chơi và gói buổi",
+        "paragraphs": [
+          "Buổi chơi là thuê server theo buổi (3 hoặc 5 giờ) với link chia tiền. Chủ buổi trả phần của mình thì server bật; bạn bè và khách mời trả thêm sẽ cộng giờ chơi cho cả nhóm. Nếu buổi bị hủy trước khi bắt đầu, khoản đã trả được hoàn về ví của từng người; khoản khách mời đã trả được giữ ở ví chủ buổi để chủ buổi hoàn lại cho khách."
+        ],
+        "bullets": [
+          "Hết buổi, server dừng nhưng world được giữ nguyên; gia hạn trong 24 giờ để đánh thức và chơi tiếp đúng world cũ.",
+          "Gói buổi (5/10/20 buổi) có hạn dùng ghi rõ khi mua. Phần chưa dùng hoàn về ví được trước hạn; quá hạn, phần còn lại mất giá trị.",
+          "Buổi đã chơi không hoàn tiền; gói buổi đã dùng một phần chỉ hoàn phần chưa dùng theo giá mỗi buổi đã trả."
+        ]
+      },
+      {
+        "title": "6. Trả theo giờ chơi và tự ngủ",
+        "paragraphs": [
+          "Gói trả theo giờ chơi chỉ tính tiền khi server thức, theo block 15 phút, trừ vào ví Micahost. Tổng tiền giờ chơi và phí giữ world trong 30 ngày lăn không vượt trần ghi trên gói; chạm trần thì ngừng tính tiền và chơi tiếp. Server tự ngủ khi trống người chơi theo cơ chế ghi trên thẻ game."
+        ],
+        "bullets": [
+          "Khi server ngủ, phí giữ world tính theo tháng và được miễn khi số giờ thức trong 30 ngày đạt mức ghi trên gói.",
+          "Chủ server chịu trách nhiệm giữ số dư ví đủ cho giờ chơi; link đánh thức công khai tính tiền giờ chơi vào ví chủ server theo trần chủ server đã đặt."
+        ]
+      },
+      {
+        "title": "7. Gói code/bot",
+        "paragraphs": [
+          "Gói code/bot chạy trong container có trần CPU, RAM, đĩa, băng thông ra (egress) và số tiến trình theo gói; không có quyền root. Token và biến môi trường bí mật được che khi hiển thị, không ghi vào log hay bản sao lưu. Vượt trần thì tiến trình bị giới hạn; hành vi lạm dụng (đào coin, spam, tấn công) bị xử lý theo mục 3."
+        ]
+      },
+      {
+        "title": "8. Ví Micahost",
+        "paragraphs": [
+          "Số dư ví dùng để trả dịch vụ tại Micahost (hóa đơn, buổi chơi, giờ chơi). Khuyến mãi nạp ví (nếu có) được cộng thành số dư và ghi rõ trước khi nạp. Số dư ví không rút thành tiền mặt, trừ các trường hợp hoàn tiền theo chính sách hoàn tiền."
         ]
       }
     ]
@@ -54,13 +87,13 @@ export const legalVi = {
       {
         "title": "1. Dữ liệu thu thập",
         "paragraphs": [
-          "Micahost chỉ thu thập thông tin tối thiểu để cấp phát dịch vụ, đối soát thanh toán và hỗ trợ kỹ thuật: email, tên hiển thị, lịch sử hóa đơn/đơn hàng và khóa SSH công khai bạn tự tải lên."
+          "Micahost thu thập thông tin cần để cấp phát dịch vụ, đối soát thanh toán và hỗ trợ kỹ thuật: email, tên hiển thị, lịch sử hóa đơn/đơn hàng, sổ cái ví, khóa SSH công khai bạn tự tải lên, lịch sử đăng nhập (địa chỉ IP, trình duyệt/thiết bị, thời gian), cùng tên hiển thị và khoản trả của khách mời buổi chơi qua link chia tiền."
         ]
       },
       {
         "title": "2. Bảo mật thông tin",
         "paragraphs": [
-          "Mật khẩu được băm bảo mật một chiều, phiên đăng nhập sử dụng cookie HTTP-only và toàn bộ khóa kết nối hạ tầng được giữ kín trên máy chủ."
+          "Mật khẩu được băm một chiều; phiên đăng nhập dùng cookie HTTP-only. Token/biến bí mật của gói code/bot được che khi hiển thị và không ghi vào log hay bản sao lưu. Khóa kết nối hạ tầng chỉ nằm phía máy chủ, không gửi về trình duyệt."
         ]
       },
       {
@@ -77,12 +110,12 @@ export const legalVi = {
     "eyebrow": "Thanh toán & Hoàn tiền",
     "heading": "Chính sách hoàn tiền",
     "updated": "Cập nhật gần nhất: Tháng 12/2026",
-    "lead": "Đơn đầu hoàn tiền trong 72 giờ không cần lý do, cộng bảo vệ 7 ngày khi phát sinh lỗi cấp phát hoặc sai cấu hình.",
+    "lead": "Đơn đầu: hoàn trong 72 giờ, không cần lý do. Lỗi thuộc về Micahost: hoàn trong 7 ngày.",
     "sections": [
       {
         "title": "1. Hoàn tiền 72 giờ đơn đầu + lỗi hệ thống (7 ngày)",
         "paragraphs": [
-          "Đơn đầu tiên: hoàn 100% về Ví Micahost trong vòng 72 giờ kể từ khi thanh toán, không cần lý do (buổi đã chơi không hoàn; gói buổi đã dùng một phần chỉ hoàn phần chưa dùng theo giá/buổi đã trả). Sau mốc đó, khách hàng được hoàn tiền 100% về Ví Micahost hoặc tài khoản ngân hàng trong vòng 7 ngày kể từ khi thanh toán nếu lỗi thuộc về hệ thống:"
+          "Đơn đầu tiên: hoàn 100% về ví Micahost trong vòng 72 giờ kể từ khi thanh toán, không cần lý do (buổi đã chơi không hoàn; gói buổi đã dùng một phần chỉ hoàn phần chưa dùng theo giá/buổi đã trả). Sau mốc đó, khách hàng được hoàn tiền 100% về ví Micahost hoặc tài khoản ngân hàng trong vòng 7 ngày kể từ khi thanh toán nếu lỗi thuộc về hệ thống:"
         ],
         "bullets": [
           "Không thể khởi tạo hoặc bàn giao máy chủ đúng thời gian cam kết.",
@@ -99,34 +132,34 @@ export const legalVi = {
       {
         "title": "3. Thời gian xử lý",
         "paragraphs": [
-          "Hoàn về Ví Micahost được xử lý ngay sau khi xác nhận ticket; hoàn qua chuyển khoản ngân hàng trong 1–3 ngày làm việc."
+          "Hoàn về ví Micahost được xử lý sau khi ticket được xác nhận; hoàn qua chuyển khoản ngân hàng trong 1–3 ngày làm việc."
         ]
       }
     ]
   },
   "sla": {
-    "title": "Cam kết chất lượng dịch vụ (SLA) — Micahost",
-    "description": "Cam kết Uptime 99.5% và mức bồi thường credit khi gián đoạn dịch vụ tại Micahost.",
+    "title": "Mục tiêu chất lượng dịch vụ (SLA) — Micahost",
+    "description": "Mục tiêu uptime 99,5%/tháng và mức bồi thường bằng số dư ví khi gián đoạn dịch vụ tại Micahost.",
     "eyebrow": "SLA",
-    "heading": "Cam kết chất lượng dịch vụ (SLA)",
+    "heading": "Mục tiêu chất lượng dịch vụ (SLA)",
     "updated": "Cập nhật gần nhất: Tháng 12/2026",
-    "lead": "Cam kết uptime 99.5%/tháng kèm chính sách bồi thường credit rõ ràng.",
+    "lead": "Mục tiêu uptime 99,5%/tháng, bồi thường bằng số dư ví khi không đạt. Micahost chưa có số liệu vận hành thật; chính sách bồi thường áp dụng từ khi dịch vụ mở bán chính thức.",
     "sections": [
       {
-        "title": "1. Cam kết Uptime 99.5% mỗi tháng",
+        "title": "1. Mục tiêu uptime 99,5% mỗi tháng",
         "paragraphs": [
-          "Micahost cam kết độ sẵn sàng hạ tầng mạng và máy chủ vật lý đạt tối thiểu 99.5%/tháng cho các dịch vụ đang hoạt động."
+          "Micahost đặt mục tiêu độ sẵn sàng hạ tầng mạng và máy chủ đạt 99,5%/tháng cho các dịch vụ đang hoạt động. Đây là mục tiêu vận hành, chưa phải số liệu đã đo: Micahost chưa kiểm tra uptime theo thời gian thực (xem trang trạng thái)."
         ]
       },
       {
-        "title": "2. Bồi thường Credit khi gián đoạn ngoài kế hoạch",
+        "title": "2. Bồi thường bằng số dư ví khi gián đoạn ngoài kế hoạch",
         "paragraphs": [
-          "Nếu thời gian gián đoạn ngoài lịch bảo trì vượt ngưỡng cam kết, bạn có thể mở ticket để nhận credit cộng trực tiếp vào Ví:"
+          "Nếu thời gian gián đoạn ngoài lịch bảo trì vượt ngưỡng mục tiêu, bạn có thể mở ticket để nhận bồi thường cộng vào số dư ví:"
         ],
         "bullets": [
-          "Uptime 99.0% – 99.49%: cộng 10% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
-          "Uptime 98.0% – 98.99%: cộng 25% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
-          "Uptime dưới 98.0%: cộng 50% giá trị gói tháng của dịch vụ bị ảnh hưởng."
+          "Uptime 99,0% – 99,49%: cộng 10% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
+          "Uptime 98,0% – 98,99%: cộng 25% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
+          "Uptime dưới 98,0%: cộng 50% giá trị gói tháng của dịch vụ bị ảnh hưởng."
         ]
       },
       {
@@ -142,13 +175,13 @@ export const legalVi = {
     "description": "Thông tin liên hệ hỗ trợ kỹ thuật và đối soát thanh toán tại Micahost.",
     "eyebrow": "Hỗ trợ",
     "heading": "Liên hệ Micahost",
-    "updated": "Thời gian phản hồi mục tiêu: dưới 30 phút trong giờ hỗ trợ",
+    "updated": "Giờ hỗ trợ: 08:30–22:30 (GMT+7). Ticket được trả lời trong giờ hỗ trợ.",
     "lead": "Cần tư vấn chọn gói hoặc kiểm tra giao dịch? Liên hệ qua ticket hoặc email hỗ trợ bên dưới.",
     "sections": [
       {
-        "title": "1. Gửi Ticket hỗ trợ (Nhanh nhất)",
+        "title": "1. Gửi ticket hỗ trợ",
         "paragraphs": [
-          "Khách hàng đã đăng nhập có thể tạo ticket ngay trong Khu vực khách hàng để đính kèm sẵn thông tin dịch vụ và hóa đơn cần kiểm tra."
+          "Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng, đính kèm sẵn thông tin dịch vụ và hóa đơn cần kiểm tra."
         ],
         "bullets": [
           "Tạo ticket: /customer/support/new/",
@@ -162,7 +195,7 @@ export const legalVi = {
         ],
         "bullets": [
           "Email hỗ trợ: {email}",
-          "Giờ phản hồi trực tiếp: 08:30 – 22:30 (GMT+7) hàng ngày."
+          "Giờ hỗ trợ: 08:30–22:30 (GMT+7) hàng ngày."
         ]
       }
     ]

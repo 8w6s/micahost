@@ -3,26 +3,26 @@
 export const legalEn = {
   "terms": {
     "title": "Terms of Service — Micahost",
-    "description": "Micahost Terms of Service and Acceptable Use Policy.",
+    "description": "Terms for Micahost game server, code/bot, hosting and Cloud VPS services.",
     "eyebrow": "Legal",
     "heading": "Terms of Service",
     "updated": "Last updated: December 2026",
-    "lead": "Clear rules covering billing, acceptable infrastructure use, and service lifecycle at Micahost.",
+    "lead": "Rules covering billing, play sessions, play hours, code/bot limits, and service operation at Micahost.",
     "sections": [
       {
         "title": "1. Account & Order Acceptance",
         "paragraphs": [
-          "Customers must provide accurate contact information when registering and keep account credentials secure. Orders take effect once full payment is confirmed."
+          "Customers must provide accurate contact information and keep account credentials secure. The service is provisioned after payment is confirmed; if no machine is free, Micahost states the wait or refunds under the refund policy."
         ]
       },
       {
         "title": "2. Payment & Expiry",
         "paragraphs": [
-          "Payments are processed in VND via VietQR bank transfer (SePay), Account Wallet balance, or supported gateways."
+          "Payments are in VND via VietQR bank transfer (SePay), the Micahost wallet, or gateways currently enabled."
         ],
         "bullets": [
           "Unpaid invoices expire automatically at the due timestamp shown on the invoice.",
-          "Pre-order VPS services display an estimated delivery window before payment."
+          "Pre-order plans state the estimated delivery window before you confirm the order."
         ]
       },
       {
@@ -32,13 +32,46 @@ export const legalEn = {
         ],
         "bullets": [
           "Strictly prohibited: DDoS/DoS attacks, port scanning, phishing, malware distribution, or unauthorized crypto mining.",
-          "Micahost reserves the right to suspend or terminate violating services immediately without refund."
+          "Violating services may be suspended or terminated without refund."
         ]
       },
       {
         "title": "4. Data Responsibility",
         "paragraphs": [
           "Customers are responsible for maintaining off-site backups of critical application data, especially on single-disk or non-RAID VPS plans."
+        ]
+      },
+      {
+        "title": "5. Play sessions and session bundles",
+        "paragraphs": [
+          "A play session rents a server for one session (3 or 5 hours) with a split-bill link. The host pays their share and the server starts; friends and guests paying adds play hours for the whole group. If a session is cancelled before it starts, payments are refunded to each payer wallet; guest payments are held in the host wallet for the host to return to the guest."
+        ],
+        "bullets": [
+          "When the session ends the server stops but the world is kept; extend within 24 hours to wake it and continue the same world.",
+          "Session bundles (5/10/20 sessions) have an expiry stated at purchase. Unused sessions can be refunded to the wallet before expiry; after expiry the remainder loses its value.",
+          "Played sessions are not refunded; a partially used bundle refunds only the unused part at the per-session price paid."
+        ]
+      },
+      {
+        "title": "6. Pay-by-play hours and auto-sleep",
+        "paragraphs": [
+          "Pay-by-play plans bill only while the server is awake, in 15-minute blocks, deducted from the Micahost wallet. Play-hour charges plus the world-keeping fee in a rolling 30 days do not exceed the cap stated on the plan; past the cap metering stops and play continues. The server auto-sleeps when empty, by the mechanism stated on the game card."
+        ],
+        "bullets": [
+          "While the server sleeps, the world-keeping fee is monthly and is waived when awake hours in 30 days reach the level stated on the plan.",
+          "The server owner keeps enough wallet balance for play hours; a public wake link bills play hours to the owner wallet under the cap the owner set."
+        ]
+      },
+      {
+        "title": "7. Code/bot plans",
+        "paragraphs": [
+          "Code/bot plans run in a container with per-plan CPU, RAM, disk, egress bandwidth and process caps; there is no root access. Tokens and secret environment variables are masked in the UI and are not written to logs or backups. Past a cap the process is limited; abuse (coin mining, spam, attacks) is handled under section 3."
+        ]
+      },
+      {
+        "title": "8. Micahost wallet",
+        "paragraphs": [
+          "Wallet balance pays for Micahost services (invoices, play sessions, play hours). Top-up promotions, when offered, are credited as balance and stated before top-up. Wallet balance cannot be withdrawn as cash, except for refunds under the refund policy."
         ]
       }
     ]
@@ -54,13 +87,13 @@ export const legalEn = {
       {
         "title": "1. Data We Collect",
         "paragraphs": [
-          "We collect only the information needed to provision services, verify payments, and send billing or support notices: email address, display name, order/invoice records, and SSH public keys you upload."
+          "We collect the information needed to provision services, verify payments, and provide support: email address, display name, order/invoice records, wallet ledger, SSH public keys you upload, login history (IP address, browser/device, time), and the display names and payments of session guests paying through a split-bill link."
         ]
       },
       {
         "title": "2. Security & Encryption",
         "paragraphs": [
-          "Passwords are hashed securely, session cookies are HTTP-only, and infrastructure API keys remain strictly on the server."
+          "Passwords are hashed one-way; login sessions use HTTP-only cookies. Code/bot tokens and secret variables are masked in the UI and not written to logs or backups. Infrastructure keys stay server-side and are not sent to the browser."
         ]
       },
       {
@@ -77,7 +110,7 @@ export const legalEn = {
     "eyebrow": "Billing Policy",
     "heading": "Refund Policy",
     "updated": "Last updated: December 2026",
-    "lead": "72-hour no-questions refund on your first order, plus 7-day protection when infrastructure or provisioning falls short.",
+    "lead": "First order: refund within 72 hours, no questions asked. Faults on Micahost side: refund within 7 days.",
     "sections": [
       {
         "title": "1. First-order 72-hour refund + service faults (7 days)",
@@ -99,40 +132,40 @@ export const legalEn = {
       {
         "title": "3. Processing Time",
         "paragraphs": [
-          "Approved refunds to Micahost Wallet are credited immediately; bank transfer refunds are processed within 1–3 business days after ticket verification."
+          "Refunds to the Micahost wallet are processed after the ticket is confirmed; bank transfer refunds take 1-3 business days."
         ]
       }
     ]
   },
   "sla": {
-    "title": "Service Level Agreement (SLA) — Micahost",
-    "description": "Micahost 99.5% uptime commitment and service credit tiers.",
+    "title": "Service level target (SLA) — Micahost",
+    "description": "Micahost 99.5%/month uptime target and wallet-balance compensation tiers.",
     "eyebrow": "SLA",
-    "heading": "Service Level Agreement",
+    "heading": "Service level target (SLA)",
     "updated": "Last updated: December 2026",
-    "lead": "99.5% monthly availability target backed by clear wallet credit compensation.",
+    "lead": "99.5%/month uptime target, compensated in wallet balance when missed. Micahost has no real operating data yet; compensation applies from the official sales launch.",
     "sections": [
       {
-        "title": "1. 99.5% Monthly Uptime Target",
+        "title": "1. 99.5% monthly uptime target",
         "paragraphs": [
-          "Micahost targets 99.5% monthly network and compute availability across active Hosting, Cloud VPS, and Game Server nodes."
+          "Micahost targets 99.5% monthly network and server availability for active services. This is an operating target, not yet a measured figure: Micahost does not monitor uptime in real time (see the status page)."
         ]
       },
       {
-        "title": "2. SLA Service Credits",
+        "title": "2. Wallet-balance compensation for unplanned downtime",
         "paragraphs": [
-          "If verified unscheduled downtime exceeds our monthly threshold, customers may request wallet credit via support ticket:"
+          "If unplanned downtime exceeds the monthly target, you can open a ticket for compensation credited to your wallet balance:"
         ],
         "bullets": [
-          "99.0% – 99.49% uptime: 10% credit of the affected monthly service fee.",
-          "98.0% – 98.99% uptime: 25% credit of the affected monthly service fee.",
-          "Below 98.0% uptime: 50% credit of the affected monthly service fee."
+          "99.0% - 99.49% uptime: 10% of the affected monthly service fee, credited to the wallet.",
+          "98.0% - 98.99% uptime: 25% of the affected monthly service fee, credited to the wallet.",
+          "Below 98.0% uptime: 50% of the affected monthly service fee, credited to the wallet."
         ]
       },
       {
         "title": "3. Exclusions",
         "paragraphs": [
-          "Scheduled maintenance announced in advance, customer software misconfigurations, OS crashes inside VPS, or force majeure upstream outages are excluded from SLA credit calculations."
+          "Scheduled maintenance announced in advance, customer software misconfigurations, OS crashes inside a VPS, or force majeure upstream outages are excluded from downtime."
         ]
       }
     ]
@@ -142,13 +175,13 @@ export const legalEn = {
     "description": "Contact Micahost billing and technical support.",
     "eyebrow": "Support",
     "heading": "Contact Micahost",
-    "updated": "Response target: under 30 minutes during support hours",
+    "updated": "Support hours: 08:30-22:30 (GMT+7). Tickets are answered during support hours.",
     "lead": "Need help choosing a plan or checking a payment? Reach us via ticket or direct email.",
     "sections": [
       {
-        "title": "1. Support Ticket (Fastest)",
+        "title": "1. Support ticket",
         "paragraphs": [
-          "Signed-in customers can open a priority support ticket directly in the Client Area with service and invoice context attached automatically."
+          "Signed-in customers can open a support ticket in the client area with the relevant service and invoice attached."
         ],
         "bullets": [
           "Client Area: /customer/support/new/",
@@ -162,7 +195,7 @@ export const legalEn = {
         ],
         "bullets": [
           "Support Email: {email}",
-          "Operating Hours: 08:30 – 22:30 (GMT+7), daily."
+          "Support hours: 08:30-22:30 (GMT+7), daily."
         ]
       }
     ]
