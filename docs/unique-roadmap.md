@@ -56,7 +56,7 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
 
 ## Trạng thái mục 3 (prototype, nhánh loop/eggs)
 - Đã dựng end-to-end: định dạng công thức `mica-recipe/1` (egg gốc allowlist
-  + plugin/mod/datapack ghim phiên bản Modrinth/Hangar/URL kèm sha256 +
+  + plugin/mod/datapack ghim phiên bản Modrinth/URL (Hangar legacy chỉ còn công thức đã đăng) kèm sha256 +
   ghi đè cấu hình + biến), mã chia sẻ gọn `MICA1.…` + file JSON, thư viện
   công khai `/recipes/` (tìm kiếm/thẻ), trang chi tiết, đăng/sửa ra phiên
   bản mới, fork/remix giữ ghi nguồn, báo cáo tự ẩn khi đủ 3 người, một chạm
@@ -66,7 +66,7 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
   chối), chỉ install script của egg gốc được chạy, artifact phải khớp
   sha256 khi cài.
 - Chưa làm (bước sau): node tải artifact thật + verify khi cấp phát, tự
-  điền metadata Modrinth/Hangar khi đăng, đánh giá sao/bình luận.
+  điền metadata Modrinth khi đăng, đánh giá sao/bình luận.
 
 ## Nguồn hạ tầng (2026-12-26)
 OVHcloud dedicated (Rise-Game-1 @ Singapore) là nguồn node dự kiến; adapter + provisioning mock đã dựng sau cờ infra, chưa mua thật. Chi tiết: `docs/ovh-source.md`.
