@@ -43,6 +43,7 @@ export const uiEn = {
     searchRow: 'Jump to the search box on this page',
     navRow: 'Quick nav: g then a destination key (list below)',
     closeBtn: 'Close',
+    wakeRow: 'Wake the sleeping server (in the panel)',
     navCustomer: 'g d Overview · g s Services · g o Order · g w Wallet · g i Invoices · g p Play sessions',
     navAdmin: 'g d Overview · g a Action required · g p Publish · g i Invoices · g c Customers · g s Services',
   },

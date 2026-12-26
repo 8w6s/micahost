@@ -22,6 +22,7 @@ const navLine = area === 'admin' ? t.navAdmin : t.navCustomer;
     <div><dt><kbd>?</kbd></dt><dd>{t.helpRow}</dd></div>
     <div><dt><kbd>/</kbd></dt><dd>{t.searchRow}</dd></div>
     <div><dt><kbd>g</kbd> + <kbd>…</kbd></dt><dd>{t.navRow}</dd></div>
+    {area === 'panel' && <div><dt><kbd>w</kbd></dt><dd>{t.wakeRow}</dd></div>}
   </dl>
   <p class="shortcut-help-nav">{navLine}</p>
   <button type="button" class="shortcut-help-done" data-shortcut-close>{t.closeBtn}</button>
@@ -71,7 +72,15 @@ const navLine = area === 'admin' ? t.navAdmin : t.navCustomer;
 
   const dialog = document.querySelector<HTMLDialogElement>('[data-shortcut-help]');
   if (dialog) {
-    const area = (dialog.dataset.shortcutArea === 'admin' ? 'admin' : 'customer') as 'customer' | 'admin';
+    const rawArea = dialog.dataset.shortcutArea;
+    const area = (rawArea === 'admin' ? 'admin' : 'customer') as 'customer' | 'admin';
+    // Deep link ?wake=1: cuộn tới + focus nút Đánh thức, sẵn sàng 1 chạm
+    // (không tự đánh thức — tránh prefetch/link lạ khởi động tính tiền).
+    if (rawArea === 'panel' && new URLSearchParams(window.location.search).get('wake') === '1') {
+      const wakeBtn = document.querySelector<HTMLButtonElement>('[data-sleep-wake]');
+      wakeBtn?.scrollIntoView({ block: 'center' });
+      wakeBtn?.focus();
+    }
     let pendingG = false;
     let pendingTimer = 0;
     const clearPending = () => { pendingG = false; window.clearTimeout(pendingTimer); };
@@ -88,6 +97,12 @@ const navLine = area === 'admin' ? t.navAdmin : t.navCustomer;
       if (target && isTypingTarget(target.tagName, target.isContentEditable)) return;
       if (dialog.open) {
         if (event.key === '?' || event.key === 'Escape') { event.preventDefault(); dialog.close(); }
+        return;
+      }
+      // Panel: phím w đánh thức server đang ngủ (nút tự khóa khi chưa ngủ).
+      if (rawArea === 'panel' && event.key.toLowerCase() === 'w' && !pendingG) {
+        const wakeBtn = document.querySelector<HTMLButtonElement>('[data-sleep-wake]');
+        if (wakeBtn && !wakeBtn.disabled) { event.preventDefault(); wakeBtn.click(); }
         return;
       }
       if (event.key.toLowerCase() === 'g' && !pendingG) {

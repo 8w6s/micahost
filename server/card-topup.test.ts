@@ -249,3 +249,39 @@ test('HTTP provider ký md5 đúng mẫu charging v2 và map status', async () =
   expect(card.mapChargingStatus(2)).toBe('wrong_amount');
   expect(card.mapChargingStatus(3)).toBe('rejected');
 });
+
+test('bulk credit: thẻ rõ mệnh giá ghi nhận một lượt, thẻ sai mệnh giá bị bỏ qua riêng', async () => {
+  card.resetCardTopupRateLimits();
+  const mock = new card.MockCardProvider();
+  const clear1 = await card.submitCardTopup(customerId,
+    { cardType: 'viettel', denominationVnd: 50_000, serial: 'SERBULK001', pin: '111122229999' },
+    { idempotencyKey: key(), provider: mock });
+  const clear2 = await card.submitCardTopup(customerId,
+    { cardType: 'mobifone', denominationVnd: 20_000, serial: 'SERBULK002', pin: '333344449999' },
+    { idempotencyKey: key(), provider: mock });
+  const wrong = await card.submitCardTopup(customerId,
+    { cardType: 'zing', denominationVnd: 100_000, serial: 'SERBULK003', pin: '555566669999' },
+    { idempotencyKey: key(), provider: mock });
+  card.applyCardProviderResult(wrong.id,
+    { status: 'wrong_amount', providerRef: 'tx-bulk' });
+  const before = balance(customerId);
+  const result = card.resolveCardTopupsBulkByAdmin({
+    topupIds: [clear1.id, clear2.id, wrong.id, clear1.id],
+    adminId,
+    note: 'Đã đối soát cổng thẻ, ghi nhận vào ví khách.',
+  });
+  // Trùng id bị dedupe; thẻ sai mệnh giá không tự ghi nhận theo khai báo.
+  expect(result.credited).toBe(2);
+  expect(result.failed).toBe(1);
+  expect(result.creditedVnd).toBe(41_000 + 16_400);
+  expect(balance(customerId)).toBe(before + 41_000 + 16_400);
+  const wrongRow = database().query<{ status: string }, [string]>(
+    'SELECT status FROM card_topups WHERE id = ?',
+  ).get(wrong.id);
+  expect(wrongRow?.status).toBe('needs_review');
+  // Staff thường bulk cũng bị chặn từng thẻ, không credit đồng nào.
+  const staffResult = card.resolveCardTopupsBulkByAdmin({
+    topupIds: [wrong.id], adminId: staffId, note: 'staff thử bulk duyệt thẻ',
+  });
+  expect(staffResult).toEqual({ credited: 0, failed: 1, creditedVnd: 0 });
+});

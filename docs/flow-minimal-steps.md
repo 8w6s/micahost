@@ -33,7 +33,21 @@ bước ngoài hệ thống. Đo trên demo seed (`seed-demo`, ví khách
 
 ## Sau
 
-(Cập nhật sau khi cắt bước — xem bảng cuối file.)
+| Flow | Trước | Sau | Đã cắt gì |
+|---|---|---|---|
+| Duyệt game → đặt → trả → panel | 4 (+1 ví) | 3 ví / 4 QR | Wallet-first: ví đủ tiền chọn sẵn trả ví ở cả /order/ lẫn /customer/order/ (bỏ tick vẫn được, không tự bật lại). Nhớ gói/kỳ hạn/location/OS lần trước (localStorage, deep link thắng). Mã giảm giá tự áp khi rời ô/dán/Enter. |
+| Nạp ví | 3 | 2 | Preset mệnh giá 1 chạm tạo hóa đơn ngay (chưa trừ tiền, vẫn quét QR); nhớ số tiền nạp lần trước làm mặc định. |
+| Tạo buổi → mời chia tiền | 3–4 | 2 | Tạo buổi tự sao chép link mời (thông báo ở trang chi tiết), nút Chia sẻ (navigator.share, fallback copy), nhớ game/thời lượng/số người chia. |
+| Gia hạn | 4 | 2 | "Gia hạn nhanh +kỳ hạn cũ" ngay ở menu dòng/thẻ dịch vụ → hóa đơn → trả. Deep link `#gia-han`. |
+| Nâng cấp | 4 | 3 | Menu dòng → deep link `#nang-cap` mở đúng khối, gói đích rẻ nhất chọn sẵn → tạo hóa đơn → trả. |
+| Đánh thức server ngủ | 2 | 1–2 | Phím `w` trong panel; deep link `?wake=1` focus nút Đánh thức (không tự đánh thức). |
+| Dùng recipe | 3 | 2–3 | Đăng nhập kèm `next` về đúng recipe; nhớ gói lần trước; chỉ 1 gói thì ẩn select, bấm Dùng ngay. |
+| Admin xuất bản hàng loạt | n+3 | 3 | "Chọn tất cả đang hiển thị" sau lọc/tìm + "Bỏ chọn hết" → Xuất bản → xác nhận (guard server giữ nguyên). |
+| Admin hold/thẻ | 2–3/thẻ | 1/thẻ, bulk n→2 | Ghi chú duyệt thẻ điền sẵn theo hành động (vẫn bắt buộc/sửa được); bulk ghi nhận thẻ rõ mệnh giá qua đúng `resolveCardTopupsBulkByAdmin`; bulk đánh dấu hold đã xử lý kèm xác nhận + audit từng khoản. Thẻ chưa rõ mệnh giá vẫn duyệt từng thẻ. |
+| Điều hướng dashboard/panel | click menu | phím tắt | `?` mở bảng phím tắt, `/` nhảy ô tìm kiếm, `g`+phím đi nhanh (customer/admin/panel). Bỏ qua khi đang gõ. |
+
+Logic mặc định thuần ở `src/lib/flow-defaults.ts` (+ test), bulk thẻ ở
+`server/card-topup.ts` (+ test).
 
 ## Nguyên tắc giữ nguyên
 

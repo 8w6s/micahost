@@ -43,6 +43,7 @@ export const uiVi = {
     searchRow: 'Nhảy tới ô tìm kiếm trên trang',
     navRow: 'Đi nhanh: g rồi phím đích (xem danh sách dưới)',
     closeBtn: 'Đóng',
+    wakeRow: 'Đánh thức server đang ngủ (trong panel)',
     navCustomer: 'g d Tổng quan · g s Dịch vụ · g o Đặt dịch vụ · g w Ví · g i Hóa đơn · g p Buổi chơi',
     navAdmin: 'g d Tổng quan · g a Cần xử lý · g p Xuất bản · g i Hóa đơn · g c Khách hàng · g s Dịch vụ',
   },

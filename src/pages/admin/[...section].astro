@@ -18,7 +18,7 @@ import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
 import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listPublishCandidates, listWaitlistQueue, notifyWaitlistIfSlotFree, quotaState, savePublishConfig } from '../../../server/publish';
 import { listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/guest-refund-holds';
 import { listPaymentReconciliationHolds, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
-import { cardTopupAvailability, getCardTopupSettings, listAdminCardTopups, reconcilePendingCardTopups, resolveCardTopupByAdmin, saveCardTopupSettings } from '../../../server/card-topup';
+import { cardTopupAvailability, getCardTopupSettings, listAdminCardTopups, reconcilePendingCardTopups, resolveCardTopupByAdmin, resolveCardTopupsBulkByAdmin, saveCardTopupSettings } from '../../../server/card-topup';
 import { collectLaunchReadiness } from '../../../server/launch-readiness';
 
 export const prerender = false;
@@ -1591,16 +1591,11 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       // Bulk ghi nhận thẻ rõ mệnh giá: đi qua đúng resolveCardTopupByAdmin
       // từng thẻ (full-admin + audit + cap giữ nguyên); thẻ sai mệnh giá
       // sẽ lỗi riêng lẻ và được báo lại, không chặn các thẻ còn lại.
-      const cardIds = [...new Set(form.getAll('card_ids').map(String).filter(Boolean))].slice(0, 50);
-      const note = String(form.get('note') ?? '');
-      let credited = 0;
-      let failed = 0;
-      for (const cardId of cardIds) {
-        try {
-          resolveCardTopupByAdmin({ topupId: cardId, adminId: account.id, action: 'credit', note });
-          credited += 1;
-        } catch { failed += 1; }
-      }
+      const { credited, failed } = resolveCardTopupsBulkByAdmin({
+        topupIds: form.getAll('card_ids').map(String),
+        adminId: account.id,
+        note: String(form.get('note') ?? ''),
+      });
       const flash = lang === 'en'
         ? `Bulk card credit: ${credited} credited${failed ? `, ${failed} skipped (needs per-card review)` : ''}.`
         : `Duyệt thẻ hàng loạt: đã ghi nhận ${credited} thẻ${failed ? `, bỏ qua ${failed} thẻ (cần duyệt từng thẻ)` : ''}.`;
