@@ -28,7 +28,7 @@ const title = isOtpStep
       : register
         ? t.registerTitle
         : t.loginTitle;
-const submitLabel = isOtpStep
+let submitLabel = isOtpStep
   ? (isEn ? 'Verify & Sign In' : 'Xác nhận & Đăng nhập')
   : mode === 'forgot'
     ? t.forgotSubmit
@@ -55,11 +55,21 @@ const next = Astro.url.searchParams.get('next') ?? '';
 // M5: giữ ngữ cảnh khi tới từ link mời buổi chơi / đặt hàng.
 const nextContext = /^\/customer\/sessions\/join\//.test(next)
   ? (isEn ? 'After signing in you will return to the play session you were invited to.' : 'Đăng nhập xong bạn sẽ quay lại đúng buổi chơi được mời.')
-  : next.startsWith('/customer/order/')
-    ? (isEn ? 'Your selected plan is saved — after signing in you will continue checkout.' : 'Gói bạn đã chọn được giữ nguyên — đăng nhập xong bạn tiếp tục thanh toán ngay.')
+  : next.startsWith('/customer/order/') || next.startsWith('/order/')
+    ? (isEn ? 'Your selected plan is saved — after signing in you will go straight back to it. Nothing is charged yet.' : 'Gói bạn đã chọn được giữ nguyên — đăng nhập xong bạn quay lại đúng gói đó. Chưa có khoản nào bị trừ.')
     : next.startsWith('/games/')
-      ? (isEn ? 'Create an account now and you will return to this game — join the waitlist or book a session as soon as it opens. Nothing is charged yet.' : 'Tạo tài khoản xong bạn sẽ quay lại đúng game này — vào danh sách chờ hoặc đặt buổi ngay khi mở bán. Chưa có khoản nào bị trừ.')
-      : '';
+      ? (isEn ? 'You will return to this game — register interest, join the waitlist or book a session as soon as it opens. Nothing is charged yet.' : 'Bạn sẽ quay lại đúng game này — đăng ký quan tâm, vào danh sách chờ hoặc đặt buổi ngay khi mở bán. Chưa có khoản nào bị trừ.')
+      : next.startsWith('/customer/invoices/')
+        ? (isEn ? 'After signing in you will return to your invoice to finish paying.' : 'Đăng nhập xong bạn sẽ quay lại đúng hóa đơn để thanh toán tiếp.')
+        : next.startsWith('/customer/sessions/')
+          ? (isEn ? 'After signing in you will return to your play session.' : 'Đăng nhập xong bạn sẽ quay lại đúng buổi chơi của mình.')
+          : '';
+// The primary button names the real next step when returning somewhere.
+if (nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset') {
+  submitLabel = register
+    ? (isEn ? 'Create account and continue' : 'Tạo tài khoản và tiếp tục')
+    : (isEn ? 'Sign in and continue' : 'Đăng nhập và tiếp tục');
+}
 const authQuery = next ? `?next=${encodeURIComponent(next)}` : '';
 const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/auth/forgot-password' : mode === 'reset' ? '/api/auth/reset-password' : register ? '/api/auth/register' : '/api/auth/login';
 ---
@@ -84,7 +94,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
     </div>
     <section class="auth-card" aria-labelledby="auth-title">
       <h1 id="auth-title">{title}</h1>
-      <p>{isOtpStep ? (isEn ? 'Enter the 6-digit verification code sent to your email.' : 'Nhập mã xác thực 6 chữ số vừa được gửi tới email của bạn.') : mode === 'forgot' ? emailDeliveryReady ? t.forgotLeadReady : t.forgotLeadUnavailable : mode === 'reset' ? t.resetLead : register ? t.registerLead : t.loginLead}</p>
+      {!(nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset') && <p>{isOtpStep ? (isEn ? 'Enter the 6-digit verification code sent to your email.' : 'Nhập mã xác thực 6 chữ số vừa được gửi tới email của bạn.') : mode === 'forgot' ? emailDeliveryReady ? t.forgotLeadReady : t.forgotLeadUnavailable : mode === 'reset' ? t.resetLead : register ? t.registerLead : t.loginLead}</p>}
       {securitySettings.login_banner_enabled === 1 && securitySettings.login_banner_text && !isOtpStep && (
         <Notice tone="info" title={isEn ? 'Notice' : 'Thông báo'}>{securitySettings.login_banner_text}</Notice>
       )}
@@ -155,14 +165,21 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   // never in the URL, never the password); restored only into an empty
   // identifier field, then focus moves to the password field on error.
   const AUTH_ID_KEY = 'micahost:auth-identifier';
+  const AUTH_USER_KEY = 'micahost:auth-username';
   const identifierInput = document.querySelector<HTMLInputElement>('.auth-card form input[name="email"]');
+  const usernameInput = document.querySelector<HTMLInputElement>('.auth-card form input[name="username"]');
   try {
     const saved = sessionStorage.getItem(AUTH_ID_KEY);
     if (identifierInput && saved && !identifierInput.value) {
       identifierInput.value = saved.slice(0, 254);
-      if (new URLSearchParams(location.search).get('error') === 'invalid') {
+      if (new URLSearchParams(location.search).get('error') === 'invalid' && !usernameInput) {
         document.querySelector<HTMLInputElement>('.auth-card form input[name="password"]')?.focus();
       }
+    }
+    // A failed registration keeps the typed username too, not just email.
+    const savedUser = sessionStorage.getItem(AUTH_USER_KEY);
+    if (usernameInput && savedUser && !usernameInput.value) {
+      usernameInput.value = savedUser.slice(0, 32);
     }
   } catch { /* storage unavailable: form still works */ }
   document.querySelectorAll<HTMLFormElement>('.auth-card form').forEach((form) => {
@@ -187,6 +204,8 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       try {
         const identifier = form.querySelector<HTMLInputElement>('input[name="email"]')?.value.trim();
         if (identifier) sessionStorage.setItem(AUTH_ID_KEY, identifier.slice(0, 254));
+        const username = form.querySelector<HTMLInputElement>('input[name="username"]')?.value.trim();
+        if (username) sessionStorage.setItem(AUTH_USER_KEY, username.slice(0, 32));
       } catch { /* ignore */ }
       const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
       if (!button || button.disabled) return;
@@ -198,7 +217,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
 </script>
 
 <style>
-  .auth-page { width: min(100% - 40px, 420px); margin: 0 auto; padding: clamp(32px, 10vh, 96px) 0 40px; }
+  .auth-page { width: min(100% - 40px, 420px); margin: 0 auto; padding: clamp(24px, 8vh, 96px) 0 40px; }
   .brand { margin-bottom: 24px; }
   .auth-card { padding: clamp(20px, 5vw, 28px); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
   h1 { margin: 0; font-size: 26px; }
@@ -219,4 +238,11 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   .auth-oauth-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
   .auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font-size: 14px; font-weight: 700; text-decoration: none; transition: border-color .14s, background-color .14s; }
   .auth-oauth-btn:hover { border-color: var(--brand); background: var(--surface-hover); }
+  /* Register on a phone: brand + context + 4 fields + submit in one screen. */
+  @media (max-width: 560px) {
+    .auth-page { width: min(100% - 24px, 420px); padding-top: 16px; }
+    .auth-card { padding: 18px; }
+    .auth-card :global(input) { min-height: 48px; }
+    h1 { font-size: 24px; }
+  }
 </style>
