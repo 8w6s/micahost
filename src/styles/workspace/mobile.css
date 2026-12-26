@@ -301,11 +301,19 @@
     padding: 8px 4px 4px;
     border-radius: var(--radius-sm);
   }
-  /* Keep date labels readable on phones: chart keeps a minimum width and
-     scrolls sideways (starts at the latest day) instead of shrinking
-     14 labels into illegible text. */
-  .analytics-svg { min-width: 620px; }
-  .analytics-scroll-hint { display: block; }
+  /* Eval major 3: scale the whole chart into the card (viewBox), show
+     every other day label, and bump label/point sizes in viewBox units
+     so they stay readable at ~340px rendered width. No sideways scroll
+     and no horizontal page overflow. */
+  .analytics-svg { width: 100%; min-width: 0; }
+  .analytics-x-label.is-alt { display: none; }
+  .analytics-x-label, .analytics-value-label { font-size: 24px; }
+  /* Y labels are end-anchored inside the 56-unit left pad; 24px would
+     clip the first digit (250k) at the SVG edge. */
+  .analytics-y-label { font-size: 20px; }
+  .analytics-line { stroke-width: 5; }
+  .analytics-point circle { r: 8; }
+  .analytics-point:hover circle, .analytics-point:focus-visible circle { r: 11; }
   .analytics-breakdowns {
     grid-template-columns: 1fr;
     gap: 12px;

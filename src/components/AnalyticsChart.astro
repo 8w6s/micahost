@@ -130,7 +130,7 @@ const humanizeMethod = (raw: string) => {
     <p class="analytics-empty">{ac.emptyLabel}</p>
   ) : (
   <div class="analytics-chart-frame">
-  <div class="analytics-svg-wrap" data-analytics-scroll>
+  <div class="analytics-svg-wrap">
     <svg viewBox={`0 0 ${width} ${height}`} class="analytics-svg" role="img" aria-label={`${title}: ${ac.totalPrefix} ${formatVnd(sumRevenue)}`}>
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -151,6 +151,7 @@ const humanizeMethod = (raw: string) => {
             stroke-width="1"
           />
           <text
+            class="analytics-y-label"
             x={padLeft - 8}
             y={tick.textY}
             text-anchor="end"
@@ -177,6 +178,7 @@ const humanizeMethod = (raw: string) => {
       {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
       {points.length > 1 && (
         <path
+          class="analytics-line"
           d={linePath}
           fill="none"
           stroke="#38bdf8"
@@ -223,6 +225,7 @@ const humanizeMethod = (raw: string) => {
           />
           {(p.isMax || (p.isLast && p.revenue > 0)) && (
             <text
+              class="analytics-value-label"
               x={p.x.toFixed(1)}
               y={Math.max(12, p.y - 10).toFixed(1)}
               text-anchor={p.anchor}
@@ -250,18 +253,10 @@ const humanizeMethod = (raw: string) => {
       ))}
     </svg>
   </div>
-  {/* Sticky y-axis: the mobile scroll starts at the latest day, which
-      would otherwise scroll the scale labels off-screen (L6). */}
-  <div class="analytics-y-axis" aria-hidden="true">
-    {ticks.map((tick) => (
-      <span style={`top: ${((Number(tick.textY) / height) * 100).toFixed(1)}%`}>{tick.label}</span>
-    ))}
-  </div>
   <div class="analytics-tooltip" data-analytics-tooltip role="status" hidden></div>
   </div>
   )}
 
-  <p class="analytics-scroll-hint">{ac.scrollHint}</p>
 
   {(byPaymentMethod.length > 0 || byProductKind.length > 0) && (
     <div class="analytics-breakdowns">
@@ -313,13 +308,6 @@ const humanizeMethod = (raw: string) => {
 </section>
 
 <script>
-  document.querySelectorAll<HTMLElement>('[data-analytics-scroll]').forEach((el) => {
-    if (el.scrollWidth > el.clientWidth) {
-      el.scrollLeft = el.scrollWidth;
-      el.closest('.analytics-chart-frame')?.classList.add('is-scrollable');
-    }
-  });
-
   // Visible tooltip on tap / focus / hover (the SVG <title> alone shows
   // nothing on mobile tap or keyboard focus — bughunt14 L6), plus
   // arrow-key movement so the chart is a single tab stop.
