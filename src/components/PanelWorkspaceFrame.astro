@@ -133,7 +133,7 @@ const maskedEmail = (() => {
             </div>
             <div class="ws-panel-server-meta">
             <div class="ws-panel-server-id">
-              <span>{serverMeta.id || Astro.url.pathname.split('/').filter(Boolean).pop() || ''}</span>
+              <span title={serverMeta.id || Astro.url.pathname.split('/').filter(Boolean).pop() || ''}>{serverMeta.id || Astro.url.pathname.split('/').filter(Boolean).pop() || ''}</span>
               <button
                 type="button"
                 class="ws-panel-id-copy"

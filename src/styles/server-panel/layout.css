@@ -82,7 +82,7 @@
   color: var(--dim);
   font-size: 11px; /* eyebrow */
   font-weight: 800;
-  letter-spacing: .09em;
+  letter-spacing: .05em;
 }
 
 .server-panel-nav-divider {

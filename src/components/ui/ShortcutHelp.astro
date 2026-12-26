@@ -61,9 +61,12 @@ const navLine = area === 'admin' ? t.navAdmin : area === 'panel' ? t.navPanel : 
     background: var(--brand); color: var(--on-brand); font: inherit; font-weight: 700; cursor: pointer;
   }
   .shortcut-hint {
-    position: fixed; right: 14px; bottom: 10px; z-index: 40; margin: 0;
-    color: var(--muted); font-size: 12px; opacity: 0.75; pointer-events: none;
+    position: fixed; right: 14px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 40; margin: 0;
+    padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius-pill);
+    background: var(--surface-raised); color: var(--muted); font-size: 12px; pointer-events: none;
+    max-width: calc(100vw - 28px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  :global(body:has(.mica-tray:not([hidden]))) .shortcut-hint { display: none; }
   @media (max-width: 860px) { .shortcut-hint { display: none; } }
 </style>
 

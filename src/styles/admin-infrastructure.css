@@ -2,7 +2,7 @@
 .infra-head { display: flex; align-items: end; justify-content: space-between; gap: 18px; }
 .infra-head h1 { margin: 7px 0 4px; font-size: clamp(24px, 3vw, 32px); letter-spacing: -.045em; }
 .infra-head p { margin: 0; color: var(--muted); font-size: 14px; }
-.infra-kicker { color: var(--dim); font-size: 10px; font-weight: 800; letter-spacing: .12em; }
+.infra-kicker { color: var(--dim); font-size: 10px; font-weight: 800; letter-spacing: .05em; }
 .infra-link, .infra-card-head > a { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); font-size: 12px; font-weight: 700; text-decoration: none; }
 .infra-link:hover, .infra-card-head > a:hover { color: var(--ink); }
 .infra-link .icon, .infra-card-head > a .icon { font-size: 13px; }

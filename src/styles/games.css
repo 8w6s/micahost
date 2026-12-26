@@ -1,6 +1,6 @@
 /* Catalog game hot VN (/games/) — dùng biến màu của global.css. */
 .games-hero { padding-block: 56px 28px; border-bottom: 1px solid var(--border); }
-.games-hero h1 { font-size: clamp(32px, 4vw, 48px); line-height: 1.15; letter-spacing: -.02em; margin: 10px 0 14px; max-width: 720px; }
+.games-hero h1 { font-size: clamp(32px, 4vw, 48px); line-height: 1.24; letter-spacing: -.02em; margin: 10px 0 14px; max-width: 720px; }
 .games-hero h1 span { color: var(--accent); }
 .games-hero p.lead { color: var(--muted); max-width: 640px; margin: 0; font-size: 16px; }
 .games-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
@@ -56,7 +56,7 @@
 .game-detail-hero .crumbs a:hover { color: var(--ink); }
 .game-detail-head { display: flex; gap: 20px; align-items: flex-start; margin-top: 18px; }
 .game-detail-head .game-icon { width: 72px; height: 72px; border-radius: var(--radius-lg); }
-.game-detail-head h1 { margin: 0 0 8px; font-size: clamp(30px, 3.6vw, 44px); line-height: 1.15; letter-spacing: -.02em; }
+.game-detail-head h1 { margin: 0 0 8px; font-size: clamp(30px, 3.6vw, 44px); line-height: 1.24; letter-spacing: -.02em; }
 .game-detail-head p { margin: 0; color: var(--muted); max-width: 680px; }
 .game-detail-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 22px; padding-block: 36px 72px; align-items: start; }
 .game-panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 24px; margin-bottom: 22px; }

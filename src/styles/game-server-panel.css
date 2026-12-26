@@ -31,7 +31,7 @@
 .game-panel-brand img { object-fit: contain; }
 .game-panel-brand span, .game-panel-sidebar-foot > span:nth-child(2) { display: grid; gap: 3px; }
 .game-panel-brand strong { font-size: 18px; letter-spacing: -.04em; }
-.game-panel-brand small { color: var(--muted); font-size: 11px; letter-spacing: .12em; }
+.game-panel-brand small { color: var(--muted); font-size: 11px; letter-spacing: .05em; }
 
 .game-server-switcher {
   display: grid;
@@ -65,7 +65,7 @@
 
 .game-panel-nav { display: grid; align-content: start; gap: 17px; flex: 1; overflow-y: auto; }
 .game-panel-nav-group { display: grid; gap: 3px; }
-.game-panel-nav-group > span { padding: 0 10px 7px; color: var(--muted); font-size: 11px; letter-spacing: .08em; }
+.game-panel-nav-group > span { padding: 0 10px 7px; color: var(--muted); font-size: 11px; letter-spacing: .05em; }
 .game-panel-nav-item {
   position: relative;
   display: flex;
@@ -323,19 +323,19 @@
 .gp-chart-svg { position: absolute; inset: 8px 0 4px 0; width: 100%; height: calc(100% - 12px); display: block; overflow: visible; }
 .gp-chart-area-path { fill: rgba(244, 245, 247, 0.09); stroke: none; }
 .gp-chart-card.is-cpu .gp-chart-title .icon { color: var(--accent); }
-.gp-chart-card.is-cpu .gp-chart-area-path { fill: rgba(56, 189, 248, 0.14); }
+.gp-chart-card.is-cpu .gp-chart-area-path { fill: var(--accent-soft); }
 .gp-chart-card.is-cpu .gp-chart-line-path { stroke: var(--accent); }
 .gp-chart-card.is-ram .gp-chart-title .icon { color: var(--violet); }
-.gp-chart-card.is-ram .gp-chart-area-path { fill: rgba(167, 139, 250, 0.14); }
+.gp-chart-card.is-ram .gp-chart-area-path { fill: var(--violet-soft); }
 .gp-chart-card.is-ram .gp-chart-line-path { stroke: var(--violet); }
 .gp-chart-card.is-net .gp-chart-title .icon { color: var(--success); }
-.gp-chart-card.is-net .gp-chart-area-path { fill: rgba(52, 211, 153, 0.14); }
+.gp-chart-card.is-net .gp-chart-area-path { fill: var(--success-soft); }
 .gp-chart-card.is-net .gp-chart-line-path { stroke: var(--success); }
-.gp-chart-card.is-net .gp-chart-line-tx { stroke: #60a5fa; }
+.gp-chart-card.is-net .gp-chart-line-tx { stroke: var(--accent); }
 .gp-net-meta { display: inline-flex; align-items: center; gap: 6px; }
 .gp-net-dir { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
 .gp-net-dir.is-rx { color: var(--success); }
-.gp-net-dir.is-tx { color: #60a5fa; }
+.gp-net-dir.is-tx { color: var(--accent); }
 .gp-net-dir svg { display: block; flex: none; }
 .gp-net-sep { color: var(--border-strong); }
 .gp-chart-line-path { fill: none; stroke: var(--ink); stroke-width: 1.75; vector-effect: non-scaling-stroke; }
@@ -963,7 +963,8 @@
 .mp-editor-status {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px 14px;
+  min-width: 0;
   color: var(--ink-soft);
   font-family: var(--font-mono);
   font-size: 13px;
@@ -971,14 +972,18 @@
 }
 .mp-editor-status span {
   font-weight: 700;
+  padding: 2px 0;
 }
+.mp-editor-status span + span { border-left: 1px solid var(--border); padding-left: 14px; }
+.mp-editor-hint { color: var(--dim); font-weight: 500; }
 #workspace-main {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
 }
 .ws-panel-server-id {
-  display: inline-flex;
+  display: flex;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   color: var(--muted);
@@ -991,6 +996,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ws-panel-server-id > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ws-panel-id-copy {
   display: inline-flex;
   align-items: center;
@@ -2015,8 +2021,9 @@
 }
 .gp-addon-icon.is-fallback {
   display: grid; place-items: center; border: 1px solid var(--accent-border);
-  background: var(--accent-soft); color: var(--accent);
-  font-size: 18px; font-weight: 800;
+  background: linear-gradient(145deg, var(--accent-soft), var(--violet-soft));
+  color: var(--ink); font-size: 17px; font-weight: 800; line-height: 1;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
 }
 .gp-addon-hit-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .gp-addon-hit-titles strong { color: var(--ink); font-size: 15px; overflow-wrap: anywhere; }
@@ -2211,3 +2218,6 @@
 [data-game-panel][data-power-state="stopping"] .gp-copy-address {
   border-color: var(--border-strong); background: var(--surface-raised); color: var(--ink);
 }
+
+/* Reopen pill shares the tray corner: sit above it when both show. */
+body:has(.mica-tray:not([hidden])) .mp-editor-reopen { bottom: 86px; }

@@ -492,7 +492,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hero-copy { position: relative; z-index: 1; }
 .eyebrow { color: var(--muted); font-size: 13px; letter-spacing: .01em; font-weight: 600; margin: 0; }
 h1, h2, h3, p { overflow-wrap: break-word; }
-.hero h1 { font-size: clamp(36px, 4.2vw, 54px); font-weight: 600; letter-spacing: -.02em; line-height: 1.16; margin: 12px 0 16px; }
+.hero h1 { font-size: clamp(36px, 4.2vw, 54px); font-weight: 600; letter-spacing: -.02em; line-height: 1.24; margin: 12px 0 16px; }
 .hero h1 span { color: var(--accent); }
 .hero-description { color: var(--muted); font-size: 16px; line-height: 1.65; max-width: 500px; margin: 0; }
 .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
@@ -523,7 +523,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .hero-fallback-server-meta small { color: var(--dim); font-size: 12px; font-family: var(--font-mono); }
 .hero-fallback-tps { margin-left: auto; display: grid; justify-items: end; }
 .hero-fallback-tps strong { color: var(--success); font-size: 20px; font-variant-numeric: tabular-nums; }
-.hero-fallback-tps small { color: var(--dim); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+.hero-fallback-tps small { color: var(--dim); font-size: 11px; font-weight: 700; letter-spacing: .05em; }
 .hero-fallback-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .hero-fallback-stats > div { display: grid; gap: 5px; padding: 11px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .hero-fallback-stats span { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; font-weight: 600; }
@@ -556,10 +556,10 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .hero-fallback-split-amount small { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) { .hero-fallback-avatars, .hero-fallback-online { display: none; } .hero-fallback-head { gap: 8px; } .hero-fallback-title { flex: 1 1 auto; font-size: 12px; } .hero-fallback-demo { flex: none; } }
 @media (prefers-reduced-motion: reduce) { #network-globe, .hero-fallback { transition: none; } }
-.globe-caption { position: absolute; bottom: 12px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .16em; }
+.globe-caption { position: absolute; bottom: 12px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .05em; }
 .section { padding-block: 72px; }
 .section-intro { display: flex; justify-content: space-between; align-items: end; gap: 32px; margin-bottom: 24px; }
-.section-intro h2, .faq-layout h2 { margin: 8px 0 0; font-size: clamp(27px, 2.8vw, 36px); line-height: 1.2; letter-spacing: -.02em; }
+.section-intro h2, .faq-layout h2 { margin: 8px 0 0; font-size: clamp(27px, 2.8vw, 36px); line-height: 1.28; letter-spacing: -.02em; }
 .section-intro > p { max-width: 380px; margin: 0; color: var(--muted); font-size: 15px; }
 .services { padding-bottom: 72px; }
 .service-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
@@ -568,7 +568,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .service-list article + article { padding: 22px; border-left: 1px solid var(--border); }
 .service-top, .service-bottom { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .service-index { display: grid; place-items: center; width: 42px; height: 42px; color: var(--muted); background: var(--surface-raised); border-radius: var(--radius-sm); font-size: 19px; }
-.service-number, .choice-label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.service-number, .choice-label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .05em; }
 .service-list h3 { font-size: 20px; line-height: 1.25; margin: 0 0 6px; }
 .service-list p { color: var(--muted); font-size: 15px; margin: 0; }
 .service-bottom { border-top: 1px solid var(--border); padding-top: 18px; }
@@ -653,11 +653,11 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .choice-grid a .icon { transition: transform .2s ease-out; }
 .choice-grid a:hover .icon { transform: translateX(3px); }
 .choice-tip { background: var(--surface-raised); }
-.choice-tip span { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.choice-tip span { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .05em; }
 .choice-tip p { margin-top: 24px; }
 .product-guide { background: var(--bg); border-bottom: 1px solid var(--border); }
 .service-choice-grid { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-.service-choice-tag { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.service-choice-tag { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .05em; }
 .faq-section { background: var(--bg); border-top: 1px solid var(--border); }
 .faq-layout { display: grid; grid-template-columns: .8fr 1.2fr; gap: 80px; }
 .faq-intro { color: var(--muted); font-size: 15px; }
@@ -912,7 +912,7 @@ footer { border-top: 1px solid var(--border); }
 .breadcrumb:hover { color: var(--muted); }
 .breadcrumb-current { color: var(--muted); }
 .product-hero .eyebrow { margin-top: 28px; }
-.product-hero h1 { max-width: 760px; margin: 12px 0; font-size: clamp(35px, 3.6vw, 46px); line-height: 1.14; letter-spacing: -.025em; }
+.product-hero h1 { max-width: 760px; margin: 12px 0; font-size: clamp(35px, 3.6vw, 46px); line-height: 1.24; letter-spacing: -.02em; }
 .product-lead { max-width: 540px; color: var(--muted); font-size: 16px; }
 .product-summary { position: relative; display: flex; flex-direction: column; padding: 22px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .summary-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -933,7 +933,7 @@ footer { border-top: 1px solid var(--border); }
 .use-grid p, .product-next p:not(.eyebrow) { color: var(--muted); font-size: 15px; margin: 0; }
 .product-next { padding-block: 48px; border-block: 1px solid var(--border); background: var(--surface); }
 .product-next-inner { display: flex; justify-content: space-between; align-items: center; gap: 30px; }
-.product-next h2 { font-size: clamp(25px, 3vw, 35px); line-height: 1.2; margin: 12px 0; }
+.product-next h2 { font-size: clamp(25px, 3vw, 35px); line-height: 1.28; margin: 12px 0; }
 html, body { overflow-x: clip; }
 /* Header collapse (bughunt14 M1): the desktop row (brand + 6 nowrap links
    + lang toggle + sign-in/sign-up) needs ~1100px, so the menu button takes
@@ -1140,7 +1140,7 @@ html, body { overflow-x: clip; }
   .product-menu-button { min-height: 44px; padding: 6px 10px; font-size: 13px; }
   .hero-inner { padding-block: 24px 24px; }
   .hero .eyebrow { font-size: 12px; }
-  .hero h1 { font-size: 30px; line-height: 1.18; margin: 8px 0 12px; }
+  .hero h1 { font-size: 30px; line-height: 1.26; margin: 8px 0 12px; }
   .hero-description { font-size: 14px; line-height: 1.55; }
   .hero-actions { gap: 8px; margin-top: 16px; }
   .hero-actions .button,
