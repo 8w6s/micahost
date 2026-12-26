@@ -22,6 +22,35 @@ import { createHash } from 'node:crypto';
  * against new editor JS. Hashed names are safe for the immutable
  * 1y Cache-Control the Caddy templates now set for /_astro/*.
  */
+/**
+ * Bughunt23: build stamp for the /plan-cards fragment ETag. The
+ * fragment ETag hashed only plan data + lang + checkout state, so a
+ * deploy that changed only PlanCard markup, i18n strings, icons or
+ * pricing derivation revalidated to 304 forever — browsers kept the
+ * old cards until catalog data happened to change. Hash the source
+ * files that can change the rendered fragment and expose it to the
+ * fragment page via import.meta.env.
+ */
+function planFragmentBuildStamp() {
+  const files = [
+    'src/pages/plan-cards/[category].astro',
+    'src/components/PlanCard.astro',
+    'src/components/Icon.astro',
+    'src/lib/home-plans.ts',
+    'src/lib/i18n.ts',
+    'src/lib/locales/vi.ts',
+    'src/lib/locales/en.ts',
+    'server/pricing.ts',
+    'server/shop.ts',
+  ];
+  const hash = createHash('sha256');
+  for (const file of files) {
+    hash.update(file);
+    hash.update(readFileSync(new URL(file, import.meta.url)));
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
 function deferMonacoCss() {
   const collected = new Map();
   return {
@@ -38,7 +67,10 @@ function deferMonacoCss() {
       if (!cleanId.includes('node_modules/monaco-editor/') || !cleanId.endsWith('.css')) {
         return null;
       }
-      if (!collected.has(cleanId)) collected.set(cleanId, code);
+      // Bughunt23: always store the latest transform — keeping the
+      // first version served stale CSS after a Monaco change in a
+      // watch rebuild.
+      collected.set(cleanId, code);
       return { code: '', map: null };
     },
     async generateBundle(_options, bundle) {
@@ -63,6 +95,12 @@ function deferMonacoCss() {
       let css = orderedIds.map((id) => collected.get(id))
         .join('\n')
         .replaceAll('url(./codicon.ttf)', `url(${fontUrl})`);
+      // Bughunt23: fail the build if the codicon font reference was
+      // not rewritten (Monaco changed its quoting/path) — shipping
+      // it would 404 the icon font against the hashed CSS URL.
+      if (codicon && !css.includes(fontUrl)) {
+        throw new Error('micahost-defer-monaco-css: codicon font URL not rewritten in Monaco CSS');
+      }
       try {
         // lightningcss ships with Vite; minify so the deferred asset
         // is no larger than the previously linked bundles.
@@ -81,7 +119,11 @@ function deferMonacoCss() {
           replaced += 1;
         }
       }
-      if (!replaced) this.warn('micahost-defer-monaco-css: placeholder URL not found in client bundle');
+      // Bughunt23: fail loud — a warning here shipped an unstyled
+      // editor to production if the placeholder ever drifted.
+      if (!replaced) {
+        throw new Error('micahost-defer-monaco-css: placeholder URL not found in client bundle');
+      }
     },
   };
 }
@@ -92,6 +134,9 @@ export default defineConfig({
   devToolbar: { enabled: false },
   security: { checkOrigin: false },
   vite: {
+    define: {
+      'import.meta.env.MICAHOST_PLAN_FRAGMENT_BUILD': JSON.stringify(planFragmentBuildStamp()),
+    },
     plugins: [deferMonacoCss()],
     // Keep small scripts external so auth-page CSP can reject inline JavaScript.
     build: { assetsInlineLimit: 0 },

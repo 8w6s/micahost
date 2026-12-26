@@ -423,7 +423,8 @@ const allProducts = listCatalogProducts(true);
 const products = allProducts.filter((item) => isCatalogProductOrderable(item) && (vpsEnabled || item.panel_type !== 'vps'));
 const gameUnavailable = allProducts.some((item) => item.panel_type === 'game') && !products.some((item) => item.panel_type === 'game');
 const customerInvoices = listCustomerInvoices(account.id);
-const paymentAttempts = invoice ? listInvoicePaymentAttempts(invoice.id, account.id) : [];
+// Bughunt23: capped display history (latest 50 + true total).
+const paymentAttempts = invoice ? listInvoicePaymentAttempts(invoice.id, account.id, 50) : [];
 const customerOrders = listCustomerOrders(account.id);
 const customerServices = listCustomerServices(account.id);
 const service = serviceMatch ? customerServices.find((item) => item.id === serviceMatch[1]) ?? null : null;

@@ -270,6 +270,9 @@ export interface PaymentAttempt {
   reviewed_at: number | null;
   review_note: string | null;
   reviewer_email: string | null;
+  /** True attempt count for the invoice when the list is capped
+   *  to the latest rows (bughunt23); absent on uncapped lists. */
+  attempt_total?: number;
 }
 
 export interface ShopService {
@@ -1164,7 +1167,9 @@ const invoiceSelect = `SELECT i.*, COALESCE(i.invoice_type, 'service') AS invoic
  * and must never fall out of the window (creation caps keep unpaid
  * <= 20 for new accounts; legacy rows are still all returned).
  * Settled history beyond the window stays reachable by direct
- * invoice link (getCustomerInvoice is unbounded by id).
+ * invoice link (getCustomerInvoice is unbounded by id). Bughunt23:
+ * rowid tie-breaks same-due rows so the window boundary is
+ * deterministic (newest-inserted wins), not index-order luck.
  */
 export const CUSTOMER_INVOICE_LIST_LIMIT = 500;
 export function listCustomerInvoices(accountId: number, limit = CUSTOMER_INVOICE_LIST_LIMIT) {
@@ -1178,8 +1183,8 @@ export function listCustomerInvoices(accountId: number, limit = CUSTOMER_INVOICE
     LEFT JOIN payment_review_notes pr ON pr.payment_id = p.id
     LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id
     WHERE i.account_id = ? AND (i.status = 'unpaid' OR i.id IN (
-      SELECT id FROM invoices WHERE account_id = ? ORDER BY due_at DESC LIMIT ?
-    )) ORDER BY i.due_at DESC`).all(accountId, accountId, safeLimit);
+      SELECT id FROM invoices WHERE account_id = ? ORDER BY due_at DESC, rowid DESC LIMIT ?
+    )) ORDER BY i.due_at DESC, i.rowid DESC`).all(accountId, accountId, safeLimit);
 }
 
 const adminInvoiceFrom = `
@@ -1282,9 +1287,32 @@ export function getCustomerInvoiceStatus(invoiceId: string, accountId: number) {
   `).get(invoiceId, accountId) ?? null;
 }
 
-export function listInvoicePaymentAttempts(invoiceId: string, accountId?: number) {
+export const PAYMENT_ATTEMPTS_PER_INVOICE_CAP = 50;
+export function listInvoicePaymentAttempts(invoiceId: string, accountId?: number, limit?: number) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) return [];
   const db = database();
+  // Bughunt23: display callers pass a limit — attempts per invoice
+  // are unbounded (withdraw + resubmit has no cap), so an uncapped
+  // history could render thousands of rows. The latest `limit`
+  // attempts come back oldest-first with attempt_total carrying the
+  // true count. No limit = every attempt: the NOWPayments webhook
+  // finds its pending checkout attempt through this and must never
+  // lose it behind newer rows.
+  if (limit !== undefined) {
+    const safeLimit = Number.isFinite(limit)
+      ? Math.max(1, Math.min(500, Math.trunc(limit))) : PAYMENT_ATTEMPTS_PER_INVOICE_CAP;
+    return db.query<PaymentAttempt, [string, number | null, number | null, number]>(`
+      SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
+        n.note AS review_note, reviewer.email AS reviewer_email, p.attempt_total
+      FROM (SELECT payments.*, payments.rowid AS payment_rowid, COUNT(*) OVER () AS attempt_total,
+              ROW_NUMBER() OVER (ORDER BY payments.created_at DESC, payments.rowid DESC) AS rn
+            FROM payments JOIN invoices i ON i.id = payments.invoice_id
+            WHERE payments.invoice_id = ? AND (? IS NULL OR i.account_id = ?)) p
+      LEFT JOIN payment_review_notes n ON n.payment_id = p.id
+      LEFT JOIN accounts reviewer ON reviewer.id = p.reviewed_by
+      WHERE p.rn <= ? ORDER BY p.created_at, p.payment_rowid`)
+      .all(invoiceId, accountId ?? null, accountId ?? null, safeLimit);
+  }
   const query = `SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
       n.note AS review_note, reviewer.email AS reviewer_email
     FROM payments p JOIN invoices i ON i.id = p.invoice_id
@@ -1318,11 +1346,20 @@ export function listAdminPaymentAttemptsForInvoices(invoiceIds: string[]) {
   const ids = [...new Set(invoiceIds.filter((id) => /^[0-9a-f-]{36}$/i.test(id)))].slice(0, 200);
   if (!ids.length) return [];
   const placeholders = ids.map(() => '?').join(', ');
-  return database().query<PaymentAttempt, string[]>(`SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
-    n.note AS review_note, reviewer.email AS reviewer_email
-    FROM payments p LEFT JOIN payment_review_notes n ON n.payment_id = p.id
+  // Bughunt23: cap per invoice — perf3 removed the old 1,000-row
+  // global bound, and attempts per invoice are unbounded (withdraw +
+  // resubmit), so one spammed invoice could load/render thousands of
+  // history rows on the admin invoices page. Latest 50 per invoice,
+  // oldest-first, attempt_total keeps the count label honest.
+  return database().query<PaymentAttempt, [...string[], number]>(`SELECT p.id, p.invoice_id, p.reference, p.method, p.metadata, p.status, p.created_at, p.reviewed_at,
+    n.note AS review_note, reviewer.email AS reviewer_email, p.attempt_total
+    FROM (SELECT payments.*, payments.rowid AS payment_rowid,
+            COUNT(*) OVER (PARTITION BY invoice_id) AS attempt_total,
+            ROW_NUMBER() OVER (PARTITION BY invoice_id ORDER BY created_at DESC, rowid DESC) AS rn
+          FROM payments WHERE invoice_id IN (${placeholders})) p
+    LEFT JOIN payment_review_notes n ON n.payment_id = p.id
     LEFT JOIN accounts reviewer ON reviewer.id = p.reviewed_by
-    WHERE p.invoice_id IN (${placeholders}) ORDER BY p.created_at, p.rowid`).all(...ids);
+    WHERE p.rn <= ? ORDER BY p.created_at, p.payment_rowid`).all(...ids, PAYMENT_ATTEMPTS_PER_INVOICE_CAP);
 }
 
 /* Abuse caps: unpaid orders reserve location stock and coupon uses, so an
@@ -1395,7 +1432,8 @@ function expirePendingChunk(now: number, chunk: number): number {
   ).run(now, now - PENDING_PAYMENT_MAX_AGE_MS, chunk).changes;
 }
 export function expirePendingPayments(now = Date.now(), chunk = EXPIRE_PENDING_CHUNK): number {
-  const safeChunk = Math.max(1, Math.min(5000, Math.trunc(chunk) || EXPIRE_PENDING_CHUNK));
+  const safeChunk = Number.isFinite(chunk) && Math.trunc(chunk) >= 1
+    ? Math.min(5000, Math.trunc(chunk)) : EXPIRE_PENDING_CHUNK;
   let total = 0;
   for (;;) {
     const changed = expirePendingChunk(now, safeChunk);
@@ -1406,7 +1444,8 @@ export function expirePendingPayments(now = Date.now(), chunk = EXPIRE_PENDING_C
 export async function expirePendingPaymentsChunked(
   now = Date.now(), chunk = EXPIRE_PENDING_CHUNK, yieldMs = 10,
 ): Promise<number> {
-  const safeChunk = Math.max(1, Math.min(5000, Math.trunc(chunk) || EXPIRE_PENDING_CHUNK));
+  const safeChunk = Number.isFinite(chunk) && Math.trunc(chunk) >= 1
+    ? Math.min(5000, Math.trunc(chunk)) : EXPIRE_PENDING_CHUNK;
   let total = 0;
   for (;;) {
     const changed = expirePendingChunk(now, safeChunk);
@@ -3440,14 +3479,23 @@ export function adminCommerceSummary(
   // subquery form rescanned orders (no product_id index) for each of
   // the three aggregates, and with zero demo orders (the production
   // norm) the exclusion clause disappears entirely.
-  const demoOrderIds = (access.billing || access.services)
-    ? db.query<{ id: string }, []>(
-      `SELECT id FROM orders WHERE product_id = '${demoProductId}' OR product_name LIKE 'DEMO %'`,
-    ).all().map((row) => row.id)
+  // Bughunt23: probe with a LIMIT — inlining an unbounded legacy
+  // DEMO order set would build a giant placeholder list (and a
+  // per-row NOT IN scan) on every summary recompute. Past the
+  // threshold, fall back to the pre-perf3 subquery form.
+  const DEMO_INLINE_MAX = 500;
+  const demoProbe = (access.billing || access.services)
+    ? db.query<{ id: string }, [number]>(
+      `SELECT id FROM orders WHERE product_id = '${demoProductId}' OR product_name LIKE 'DEMO %' LIMIT ?`,
+    ).all(DEMO_INLINE_MAX + 1).map((row) => row.id)
     : [];
-  const demoExclusion = (column: string) => demoOrderIds.length
-    ? `${column} NOT IN (${demoOrderIds.map(() => '?').join(', ')})`
-    : '1 = 1';
+  const demoInline = demoProbe.length <= DEMO_INLINE_MAX;
+  const demoOrderIds = demoInline ? demoProbe : [];
+  const demoExclusion = (column: string) => !demoInline
+    ? `${column} NOT IN (SELECT id FROM orders WHERE product_id = '${demoProductId}' OR product_name LIKE 'DEMO %')`
+    : demoOrderIds.length
+      ? `${column} NOT IN (${demoOrderIds.map(() => '?').join(', ')})`
+      : '1 = 1';
   if (access.catalog) {
     const rows = db.query<CatalogRow, [string, string]>(
       "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %'",
@@ -3544,10 +3592,12 @@ export function adminCommerceSummaryCached(
 ): AdminCommerceSummary {
   const key = `${access.catalog ? 1 : 0}${access.billing ? 1 : 0}${access.services ? 1 : 0}`;
   const hit = adminSummaryCache.get(key);
-  if (hit && now - hit.at < ttlMs && now >= hit.at) return hit.value;
+  // Bughunt23: hand out copies — returning the cached object let any
+  // caller mutation poison the summary for every later reader.
+  if (hit && now - hit.at < ttlMs && now >= hit.at) return { ...hit.value };
   const value = adminCommerceSummary(now, access);
   adminSummaryCache.set(key, { at: now, value });
-  return value;
+  return { ...value };
 }
 
 /**

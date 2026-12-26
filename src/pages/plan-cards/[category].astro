@@ -36,8 +36,12 @@ const plans = byCategory[category].slice(offset, offset + HOME_PLAN_PAGE_SIZE);
 // stale can be served. Middleware exempts this path from the
 // logged-in no-store override.
 const lang = resolveLang(Astro.cookies, Astro.url);
+// Bughunt23: include the build stamp (hash of PlanCard/Icon/i18n/
+// pricing/home-plans sources, see astro.config.mjs) — data-only
+// ETags revalidated to 304 forever after a markup-only deploy.
+const fragmentBuild = import.meta.env.MICAHOST_PLAN_FRAGMENT_BUILD ?? 'dev';
 const etag = `"${createHash('sha256')
-  .update(JSON.stringify([category, offset, lang, total, checkoutAvailable, plans]))
+  .update(JSON.stringify([fragmentBuild, category, offset, lang, total, checkoutAvailable, plans]))
   .digest('hex').slice(0, 32)}"`;
 const fragmentHeaders = {
   'cache-control': 'private, no-cache',
@@ -49,7 +53,10 @@ const fragmentHeaders = {
   'x-plan-count': String(plans.length),
 };
 const ifNoneMatch = Astro.request.headers.get('if-none-match');
-if (ifNoneMatch && ifNoneMatch.split(',').map((tag) => tag.trim().replace(/^W\//, '')).includes(etag)) {
+const ifNoneMatchTags = ifNoneMatch
+  ? ifNoneMatch.split(',').map((tag) => tag.trim().replace(/^W\//, ''))
+  : [];
+if (ifNoneMatchTags.includes(etag) || ifNoneMatchTags.includes('*')) {
   return new Response(null, { status: 304, headers: fragmentHeaders });
 }
 for (const [name, value] of Object.entries(fragmentHeaders)) {

@@ -529,6 +529,13 @@ const EMAIL_OUTBOX_BUFFER_MAX = 20_000;
 const emailOutboxBuffer: QueuedCustomerEmail[] = [];
 let emailOutboxFlushTimer: ReturnType<typeof setTimeout> | undefined;
 let emailOutboxRetryTimer: ReturnType<typeof setTimeout> | undefined;
+// Bughunt23: after a locked-DB flush/claim failure, do not retry
+// synchronously on every enqueue/pump — each attempt blocks the
+// event loop for the full busy_timeout (5s in prod), so a sweep
+// enqueueing past the batch size stalled ~5s per mail and flooded
+// the log. One attempt per retry window; rows stay buffered.
+let emailOutboxBlockedUntil = 0;
+let emailOutboxCapWarned = false;
 const emailOutboxEnsured = new WeakSet<object>();
 
 function ensureEmailOutbox() {
@@ -560,6 +567,7 @@ function scheduleEmailOutboxRetry() {
   if (emailOutboxRetryTimer) return;
   emailOutboxRetryTimer = setTimeout(() => {
     emailOutboxRetryTimer = undefined;
+    emailOutboxBlockedUntil = 0;
     flushEmailOutboxBuffer();
     pumpEmailQueue();
     maybeResolveEmailDrain();
@@ -573,6 +581,7 @@ function scheduleEmailOutboxRetry() {
 function flushEmailOutboxBuffer(): boolean {
   if (emailOutboxFlushTimer) { clearTimeout(emailOutboxFlushTimer); emailOutboxFlushTimer = undefined; }
   if (!emailOutboxBuffer.length) return true;
+  if (Date.now() < emailOutboxBlockedUntil) return false;
   const rows = emailOutboxBuffer.slice();
   try {
     const db = ensureEmailOutbox();
@@ -587,11 +596,18 @@ function flushEmailOutboxBuffer(): boolean {
     }).immediate();
   } catch (error) {
     console.warn('shop: email outbox flush failed', error instanceof Error ? error.name : 'unknown error');
+    emailOutboxBlockedUntil = Date.now() + EMAIL_OUTBOX_RETRY_MS;
     scheduleEmailOutboxRetry();
     return false;
   }
+  emailOutboxBlockedUntil = 0;
   emailOutboxBuffer.splice(0, rows.length);
+  if (emailOutboxBuffer.length < EMAIL_OUTBOX_BUFFER_MAX) emailOutboxCapWarned = false;
   pumpEmailQueue();
+  // Bughunt23: another process may have claimed everything we just
+  // persisted (or everything that was pending) — drain waiters must
+  // re-check here, not only on local send completion, or they hang.
+  maybeResolveEmailDrain();
   return emailOutboxBuffer.length === 0;
 }
 
@@ -685,6 +701,7 @@ const bufferedEmailLogSink: EmailLogSink = (recipient, subject, status, errorMes
 };
 
 function pumpEmailQueue() {
+  if (Date.now() < emailOutboxBlockedUntil) return;
   while (emailQueueActive < EMAIL_QUEUE_CONCURRENCY) {
     let item: {
       account_id: number; vi_subject: string; en_subject: string;
@@ -696,7 +713,9 @@ function pumpEmailQueue() {
       item = ensureEmailOutbox().query<typeof item, []>(`DELETE FROM pending_customer_emails
         WHERE id = (SELECT id FROM pending_customer_emails ORDER BY created_at, rowid LIMIT 1)
         RETURNING account_id, vi_subject, en_subject, vi_body, en_body, path`).get() ?? null;
-    } catch {
+    } catch (error) {
+      console.warn('shop: email outbox claim failed', error instanceof Error ? error.name : 'unknown error');
+      emailOutboxBlockedUntil = Date.now() + EMAIL_OUTBOX_RETRY_MS;
       scheduleEmailOutboxRetry();
       return;
     }
@@ -730,7 +749,10 @@ export function enqueueCustomerEmailBilingual(
     // DB unreachable for a very long drain: bound memory like the
     // email-log buffer does. Sweep backpressure (depth > 5,000)
     // makes this unreachable in normal operation.
-    console.warn('shop: email outbox buffer cap reached, dropping oldest queued mail');
+    if (!emailOutboxCapWarned) {
+      emailOutboxCapWarned = true;
+      console.warn('shop: email outbox buffer cap reached, dropping oldest queued mail');
+    }
     emailOutboxBuffer.splice(0, emailOutboxBuffer.length - EMAIL_OUTBOX_BUFFER_MAX);
   }
   if (emailOutboxBuffer.length >= EMAIL_OUTBOX_BATCH) {
@@ -744,6 +766,7 @@ export function enqueueCustomerEmailBilingual(
 export function resumeCustomerEmailQueue(): void {
   flushEmailOutboxBuffer();
   pumpEmailQueue();
+  maybeResolveEmailDrain();
 }
 
 /** Resolves when the queued sweep mail has fully drained (tests/shutdown). */
@@ -761,5 +784,8 @@ export function customerEmailQueueDrained(): Promise<void> {
 
 export function customerEmailQueueDepth(): number {
   const pending = pendingEmailCount();
-  return emailOutboxBuffer.length + emailQueueActive + Math.max(0, pending);
+  // Bughunt23: unknown depth (DB unreachable) must read as deep, not
+  // zero — this drives sweep backpressure, which matters most
+  // exactly when the DB cannot take more mail.
+  return emailOutboxBuffer.length + emailQueueActive + (pending < 0 ? 5_001 : pending);
 }

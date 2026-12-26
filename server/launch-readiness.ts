@@ -712,12 +712,20 @@ export function collectLaunchSnapshot(
   return snapshot;
 }
 
+let launchReadinessCache: { at: number; value: LaunchReadiness } | null = null;
+
 export function collectLaunchReadiness(
   env: Record<string, string | undefined> = process.env,
 ): LaunchReadiness {
   try {
     const snapshot = collectLaunchSnapshot(env);
-    return summarizeLaunchChecks(buildLaunchChecks(snapshot), snapshot.production);
+    const value = summarizeLaunchChecks(buildLaunchChecks(snapshot), snapshot.production);
+    // Bughunt23: a fresh collect (launch section) seeds the TTL
+    // cache, so the dashboard/sidebar stop showing a blocker the
+    // admin just fixed for up to another TTL. Default env only —
+    // a caller-supplied env must not poison the shared cache.
+    if (env === process.env) launchReadinessCache = { at: Date.now(), value };
+    return value;
   } catch {
     // Collected for the sidebar badge on every full-admin page (L3):
     // a collection failure must surface as a blocker, never 500 the
@@ -737,13 +745,20 @@ export function collectLaunchReadiness(
  * every full-admin page. The badge may lag an admin fix by up to
  * the TTL; dashboard and launch sections collect fresh.
  */
-let launchReadinessCache: { at: number; value: LaunchReadiness } | null = null;
 export function collectLaunchReadinessCached(ttlMs = 30_000): LaunchReadiness {
   const now = Date.now();
-  if (launchReadinessCache && now - launchReadinessCache.at < ttlMs) {
+  // Bughunt23: clock-step guard (a backwards jump otherwise served
+  // the cache until wall time caught up) and never cache the
+  // snapshot-failure verdict — a transient DB lock must not pin a
+  // blocker badge for the whole TTL. collectLaunchReadiness seeds
+  // the cache itself on success.
+  if (launchReadinessCache && now >= launchReadinessCache.at
+    && now - launchReadinessCache.at < ttlMs) {
     return launchReadinessCache.value;
   }
   const value = collectLaunchReadiness();
-  launchReadinessCache = { at: now, value };
+  if (value.checks.length === 1 && value.checks[0].id === 'snapshot') {
+    launchReadinessCache = null;
+  }
   return value;
 }

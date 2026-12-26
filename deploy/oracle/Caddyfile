@@ -33,7 +33,13 @@ micahost.space, www.micahost.space {
   # immutable for a year — a new build is a new URL. The app itself
   # serves these max-age=0, so without this every asset revalidates.
   handle /_astro/* {
-    header Cache-Control "public, max-age=31536000, immutable"
+    # Bughunt23: match status 2xx defers the header past the
+    # proxy (otherwise the app's max-age=0 overwrites it) and
+    # keeps immutable off 404s (a cached immutable 404 for a
+    # hashed asset would survive rollback for a year).
+    header Cache-Control "public, max-age=31536000, immutable" {
+      match status 2xx
+    }
     reverse_proxy 127.0.0.1:4321
   }
 

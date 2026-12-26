@@ -1164,7 +1164,8 @@ function purgeChunk(target: PurgeTarget, chunk: number): number {
   return database().query(target.sql).run(target.cutoff, chunk).changes;
 }
 export function purgeExpiredAuthTokens(now = Date.now(), chunk = PURGE_CHUNK): number {
-  const safeChunk = Math.max(1, Math.min(5000, Math.trunc(chunk) || PURGE_CHUNK));
+  const safeChunk = Number.isFinite(chunk) && Math.trunc(chunk) >= 1
+    ? Math.min(5000, Math.trunc(chunk)) : PURGE_CHUNK;
   let total = 0;
   for (const target of purgeTargets(now)) {
     for (;;) {
@@ -1178,7 +1179,8 @@ export function purgeExpiredAuthTokens(now = Date.now(), chunk = PURGE_CHUNK): n
 export async function purgeExpiredAuthTokensChunked(
   now = Date.now(), chunk = PURGE_CHUNK, yieldMs = 10,
 ): Promise<number> {
-  const safeChunk = Math.max(1, Math.min(5000, Math.trunc(chunk) || PURGE_CHUNK));
+  const safeChunk = Number.isFinite(chunk) && Math.trunc(chunk) >= 1
+    ? Math.min(5000, Math.trunc(chunk)) : PURGE_CHUNK;
   let total = 0;
   for (const target of purgeTargets(now)) {
     for (;;) {
