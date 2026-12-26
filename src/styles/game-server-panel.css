@@ -256,7 +256,7 @@
 }
 .gp-terminal-cmd:focus-within { border-top-color: var(--accent); background: var(--surface); box-shadow: inset 0 1px 0 var(--accent); }
 .gp-cmd-prefix { color: var(--dim); font-family: var(--font-mono); font-weight: 700; font-size: 13px; }
-.gp-terminal-cmd input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--ink); font-family: var(--font-mono); font-size: 13px; }
+.gp-terminal-cmd input { flex: 1; min-width: 0; min-height: 24px; background: transparent; border: 0; outline: none; color: var(--ink); font-family: var(--font-mono); font-size: 13px; }
 .gp-terminal-cmd input:disabled { opacity: .48; cursor: not-allowed; }
 .gp-cmd-send { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); cursor: pointer; }
 .gp-cmd-send:hover:not(:disabled) { border-color: var(--dim); background: var(--surface-hover); color: var(--ink); }
@@ -1556,7 +1556,7 @@
   .game-panel-power-actions .game-power-button { min-width: 0; white-space: nowrap; }
 }
 
-.gp-log-ts { color: #5b6b7f; }
+.gp-log-ts { color: var(--dim); } /* was #5b6b7f ~3.4:1 */
 .gp-log-ok { color: var(--success); font-weight: 600; }
 .gp-log-warn-text { color: var(--warning); }
 .gp-log-metric { color: var(--accent); }

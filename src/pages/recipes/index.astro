@@ -31,7 +31,7 @@ const sort = Astro.url.searchParams.get('sort') === 'newest' ? 'newest' : 'popul
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   <PublicHeader lang={lang} active={'recipes'} />
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="product-hero"><div class="container">
       <a href="/" class="breadcrumb">{m.common.home}</a><p class="eyebrow">{t.eyebrow}</p>
       <h1>{t.heading}</h1>

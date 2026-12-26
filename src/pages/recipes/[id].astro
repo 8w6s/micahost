@@ -34,7 +34,7 @@ if (!view) Astro.response.status = 404;
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   <PublicHeader lang={lang} active={'recipes'} />
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="section"><div class="container">
       <p><a href="/recipes/" class="breadcrumb">{t.backToLibraryArrow}</a></p>
       <EggRecipes mode="detail" account={account} recipeId={recipeId} version={version} />

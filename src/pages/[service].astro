@@ -58,7 +58,7 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   {productPlans.length > 0 && !checkoutAvailable && <div class="preview-notice">{t.previewNotice}</div>}
   <PublicHeader lang={lang} active={isGameServer ? 'game-server' : 'services'} />
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="product-hero"><div class="container product-hero-grid">
       <div>
         <a href="/" class="breadcrumb">{t.home}</a><span class="breadcrumb-separator"> / </span><span class="breadcrumb-current">{title}</span>

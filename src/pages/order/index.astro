@@ -204,7 +204,7 @@ if (Astro.request.method === 'POST') {
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   <PublicHeader lang={lang} active={''} />
 
-  <main id="main" class="public-order-main">
+  <main id="main" tabindex="-1" class="public-order-main">
     <section class="container public-order-wrap">
       <div class="public-order-head">
         <a href="/services/" class="breadcrumb">{m.common.services}</a>

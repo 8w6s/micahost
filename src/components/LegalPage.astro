@@ -41,7 +41,7 @@ const account = Astro.locals.account;
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   <PublicHeader lang={lang} active={''} />
 
-  <main id="main" class="legal-main">
+  <main id="main" tabindex="-1" class="legal-main">
     <article class="container legal-wrap">
       <header class="legal-head">
         <a href="/" class="breadcrumb">{m.common.home}</a>

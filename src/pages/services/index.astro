@@ -51,7 +51,7 @@ const fromPrice = (items: typeof catalog) => {
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   <PublicHeader lang={lang} active={'services'} />
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="product-hero"><div class:list={["container product-hero-grid", { "product-hero-grid-empty": catalog.length === 0 }]}><div>
       <a href="/" class="breadcrumb">{m.common.home}</a><p class="eyebrow">{m.servicesPage.eyebrow}</p>
       <h1>{m.servicesPage.heading}</h1>

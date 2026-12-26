@@ -343,7 +343,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         </div>
       </div>
     </aside>
-    <main class="ws-main" id="workspace-main">
+    <main class="ws-main" id="workspace-main" tabindex="-1">
       <UiSkeleton variant="workspace" />
       <p class="ws-loading-status" role="status" hidden>{wsMsg.common.loading}</p>
       <div class="ws-topline">

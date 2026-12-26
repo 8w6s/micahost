@@ -82,7 +82,7 @@ const questions = [
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   {!hasPublishedPlans ? <div class="preview-notice">{m.landing.noticeEmpty}</div> : !checkoutAvailable && <div class="preview-notice">{m.landing.noticePaused}</div>}
   <PublicHeader lang={lang} />
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="hero-copy">
