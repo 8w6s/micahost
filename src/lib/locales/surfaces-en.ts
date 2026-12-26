@@ -1184,7 +1184,7 @@ export const surfacesEn = {
     notifyNow: 'Check free slots & notify waitlist now',
     notifyNote: 'Slots are also announced automatically when a monthly service ends or the quota is raised.',
     listTitle: 'Review & publish draft plans',
-    listLead: '{game} game plans + {code} code plans · {draft} drafts awaiting review · {published} on sale · {blocked} blocked (preset exceeds node). Edit prices inline, select many plans and publish at once - if one plan fails, none change (atomic), and every action is logged.',
+    listLead: '{game} game plans + {code} code plans · {draft} drafts awaiting review · {published} on sale · {blocked} blocked (preset exceeds node / hosting license). Edit prices inline, select many plans and publish at once - if one plan fails, none change (atomic), and every action is logged.',
     filter: 'Filter',
     filterAll: 'All lines',
     filterGame: 'Monthly games',

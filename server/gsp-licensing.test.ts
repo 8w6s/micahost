@@ -129,7 +129,7 @@ test('catalog: entry mang trạng thái/nhãn/thông báo GSP, draft cảnh báo
   }
   const drafts = gameDraftProducts();
   const valheimDraft = drafts.find((d) => d.provisionConfig.eggId === 'valheim')!;
-  expect(valheimDraft.publishWarning).toContain('chưa mở bán được vì giấy phép');
+  expect(valheimDraft.publishWarning).toContain('bị chặn giấy phép');
   const minecraftDraft = drafts.find((d) => d.provisionConfig.eggId === 'minecraft-paper')!;
   expect(minecraftDraft.publishWarning ?? '').toContain('Mojang');
   const palworldDraft = drafts.find((d) => d.provisionConfig.eggId === 'palworld')!;

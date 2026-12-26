@@ -243,7 +243,7 @@ export function gspBlockReasonVi(eggId: string | null | undefined, name?: string
   const policy = gspPolicyForEggId(eggId);
   if (policy.sellable) return null;
   const prefix = name ? `${name}: ` : '';
-  return `${prefix}chưa mở bán được vì giấy phép (${policy.labelVi.toLowerCase()}). ${policy.adminReasonVi} Không có override cho chặn giấy phép.`;
+  return `${prefix}bị chặn giấy phép — ${policy.labelVi.toLowerCase()}. ${policy.adminReasonVi} Không có override cho chặn giấy phép.`;
 }
 
 /** Admin warning for sellable-but-flagged games (conditions/unreviewed). */

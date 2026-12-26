@@ -1084,7 +1084,7 @@ export const surfacesVi = {
     notifyNow: 'Kiểm tra slot trống & báo waitlist ngay',
     notifyNote: 'Slot cũng tự báo khi service tháng chấm dứt hoặc khi nâng quota.',
     listTitle: 'Duyệt & xuất bản gói nháp',
-    listLead: '{game} gói game + {code} gói code · {draft} nháp chờ duyệt · {published} đang mở bán · {blocked} bị chặn (preset vượt node). Sửa giá ngay trên dòng, chọn nhiều gói rồi xuất bản một lần — lỗi một gói là không gói nào đổi (atomic), mọi thao tác ghi nhật ký.',
+    listLead: '{game} gói game + {code} gói code · {draft} nháp chờ duyệt · {published} đang mở bán · {blocked} bị chặn (preset vượt node / giấy phép bán hosting). Sửa giá ngay trên dòng, chọn nhiều gói rồi xuất bản một lần — lỗi một gói là không gói nào đổi (atomic), mọi thao tác ghi nhật ký.',
     filter: 'Lọc',
     filterAll: 'Tất cả dòng',
     filterGame: 'Game tháng',
