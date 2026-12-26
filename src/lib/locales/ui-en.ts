@@ -36,6 +36,16 @@ export const uiEn = {
     emptyWaitingDesc: 'Host and port will appear once an admin provisions the VPS. Connect with WinSCP, FileZilla, or Terminal.',
     contactSupport: 'Contact Support',
   },
+  shortcuts: {
+    title: 'Keyboard shortcuts',
+    openHint: 'Press ? for shortcuts',
+    helpRow: 'Open/close this shortcut panel',
+    searchRow: 'Jump to the search box on this page',
+    navRow: 'Quick nav: g then a destination key (list below)',
+    closeBtn: 'Close',
+    navCustomer: 'g d Overview · g s Services · g o Order · g w Wallet · g i Invoices · g p Play sessions',
+    navAdmin: 'g d Overview · g a Action required · g p Publish · g i Invoices · g c Customers · g s Services',
+  },
   confirm: {
     defaultTitle: 'Confirm Action',
     closeAria: 'Close dialog',

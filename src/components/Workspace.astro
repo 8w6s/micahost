@@ -10,6 +10,7 @@ import { isInfraEnabled, isVpsEnabled } from '../lib/features';
 import PasswordInput from './ui/PasswordInput.astro';
 import UiSkeleton from './ui/Skeleton.astro';
 import ConfirmDialog from './ui/ConfirmDialog.astro';
+import ShortcutHelp from './ui/ShortcutHelp.astro';
 import Notification from './ui/Notification.astro';
 import CustomerWorkspace from './CustomerWorkspace.astro';
 import AdminSupport from './AdminSupport.astro';
@@ -917,6 +918,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
   </div>
   <Notification stack />
   <ConfirmDialog />
+  <ShortcutHelp area={admin ? 'admin' : 'customer'} />
   <script>
     import '../lib/custom-select';
     const bodyDs = document.body.dataset;

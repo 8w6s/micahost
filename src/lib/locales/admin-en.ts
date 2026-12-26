@@ -1669,5 +1669,11 @@ export const adminEn = {
     actual: 'actual',
     overrideRequired: 'Credit amount ₫ (required — actual face unknown)',
     defaultCredit: 'default',
+    noteDefaultCredit: 'Gateway reconciled; credited to the customer wallet.',
+    noteDefaultReject: 'Card invalid after reconciliation; credit rejected.',
+    bulkTitle: 'Bulk-credit clear-value cards',
+    bulkLead: 'Tick cards with a default credit amount and credit them in one go. Cards with wrong/unknown face value still need a per-card amount.',
+    bulkCreditBtn: 'Credit selected cards',
+    bulkSelectAria: 'Select card from {email} for bulk credit',
   },
 } as const;

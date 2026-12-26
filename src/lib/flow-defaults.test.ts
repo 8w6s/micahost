@@ -1,0 +1,91 @@
+import { expect, test } from 'bun:test';
+import {
+  isTypingTarget,
+  parseSavedChoices,
+  quickRenewMonths,
+  rememberedTopupAmount,
+  resolveOrderDefaults,
+  serviceActionHref,
+  shortcutForKey,
+  walletFirstChecked,
+} from './flow-defaults';
+
+test('parseSavedChoices: hỏng/kiểu lạ -> {}, cắt chuỗi dài', () => {
+  expect(parseSavedChoices(null)).toEqual({});
+  expect(parseSavedChoices('not json')).toEqual({});
+  expect(parseSavedChoices('[1,2]')).toEqual({});
+  expect(parseSavedChoices('{"planId":" mc-pro ","term":3,"os":""}')).toEqual({ planId: 'mc-pro' });
+});
+
+const base = {
+  planIds: ['mc-starter', 'mc-pro'],
+  locationsByPlan: { 'mc-starter': ['Singapore, SG'], 'mc-pro': ['Hà Nội, VN', 'Singapore, SG'] },
+};
+
+test('resolveOrderDefaults: deep link thắng lựa chọn đã nhớ', () => {
+  expect(resolveOrderDefaults({
+    ...base,
+    url: { planId: 'mc-starter', term: '1', location: 'Singapore, SG' },
+    saved: { planId: 'mc-pro', term: '12', location: 'Hà Nội, VN' },
+  })).toEqual({ planId: 'mc-starter', term: '1', location: 'Singapore, SG' });
+});
+
+test('resolveOrderDefaults: không deep link thì dùng lựa chọn đã nhớ', () => {
+  expect(resolveOrderDefaults({
+    ...base,
+    url: {},
+    saved: { planId: 'mc-pro', term: '6', location: 'Hà Nội, VN' },
+  })).toEqual({ planId: 'mc-pro', term: '6', location: 'Hà Nội, VN' });
+});
+
+test('resolveOrderDefaults: lựa chọn nhớ không còn bán/không hợp lệ -> mặc định', () => {
+  expect(resolveOrderDefaults({
+    ...base,
+    url: {},
+    saved: { planId: 'gone', term: '99', location: 'Tokyo, JP' },
+  })).toEqual({ planId: 'mc-starter', term: '1', location: 'Singapore, SG' });
+  expect(resolveOrderDefaults({ planIds: [], locationsByPlan: {}, url: {}, saved: {} }))
+    .toEqual({ planId: null, term: '1', location: '' });
+});
+
+test('walletFirstChecked: đủ tiền chọn sẵn, thiếu tiền/không tiền thì không', () => {
+  expect(walletFirstChecked({ balance: 485_000, total: 99_000, userUnticked: false })).toBe(true);
+  expect(walletFirstChecked({ balance: 50_000, total: 99_000, userUnticked: false })).toBe(false);
+  expect(walletFirstChecked({ balance: 485_000, total: 0, userUnticked: false })).toBe(false);
+});
+
+test('walletFirstChecked: người dùng tự bỏ chọn thì không bật lại', () => {
+  expect(walletFirstChecked({ balance: 485_000, total: 99_000, userUnticked: true })).toBe(false);
+});
+
+test('rememberedTopupAmount: chỉ trong biên 10k..100tr của server', () => {
+  expect(rememberedTopupAmount('200000')).toBe(200_000);
+  expect(rememberedTopupAmount('200.000')).toBe(200_000);
+  expect(rememberedTopupAmount('5000')).toBeNull();
+  expect(rememberedTopupAmount('999999999')).toBeNull();
+  expect(rememberedTopupAmount(null)).toBeNull();
+});
+
+test('quickRenewMonths + serviceActionHref: kỳ hạn cũ, neo đúng khối', () => {
+  expect(quickRenewMonths(3)).toBe(3);
+  expect(quickRenewMonths(2)).toBe(1);
+  expect(quickRenewMonths(null)).toBe(1);
+  expect(serviceActionHref('abc 123', 'renew')).toBe('/customer/services/abc%20123/#gia-han');
+  expect(serviceActionHref('abc', 'upgrade')).toBe('/customer/services/abc/#nang-cap');
+});
+
+test('shortcutForKey: ? / và g+phím theo khu vực', () => {
+  expect(shortcutForKey('?', 'customer', false)).toEqual({ kind: 'help' });
+  expect(shortcutForKey('/', 'admin', false)).toEqual({ kind: 'search' });
+  expect(shortcutForKey('w', 'customer', true)).toEqual({ kind: 'nav', path: '/customer/wallet/' });
+  expect(shortcutForKey('a', 'admin', true)).toEqual({ kind: 'nav', path: '/admin/action-required/' });
+  expect(shortcutForKey('a', 'customer', true)).toBeNull();
+  expect(shortcutForKey('x', 'customer', false)).toBeNull();
+});
+
+test('isTypingTarget: bỏ qua phím tắt khi đang gõ', () => {
+  expect(isTypingTarget('INPUT', false)).toBe(true);
+  expect(isTypingTarget('textarea', false)).toBe(true);
+  expect(isTypingTarget('DIV', true)).toBe(true);
+  expect(isTypingTarget('BODY', false)).toBe(false);
+});

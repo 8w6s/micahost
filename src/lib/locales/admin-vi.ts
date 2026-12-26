@@ -1669,5 +1669,11 @@ export const adminVi = {
     actual: 'thực tế',
     overrideRequired: 'Nhập số ghi nhận ₫ (bắt buộc — chưa rõ mệnh giá thực tế)',
     defaultCredit: 'mặc định',
+    noteDefaultCredit: 'Đã đối soát cổng thẻ, ghi nhận vào ví khách.',
+    noteDefaultReject: 'Thẻ không hợp lệ sau đối soát, từ chối ghi nhận.',
+    bulkTitle: 'Duyệt hàng loạt thẻ rõ mệnh giá',
+    bulkLead: 'Tick các thẻ có số ghi nhận mặc định rồi ghi nhận một lần. Thẻ sai/chưa rõ mệnh giá vẫn duyệt từng thẻ với số tiền cụ thể.',
+    bulkCreditBtn: 'Ghi nhận các thẻ đã chọn',
+    bulkSelectAria: 'Chọn thẻ của {email} để duyệt hàng loạt',
   },
 } as const;
