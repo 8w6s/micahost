@@ -18,6 +18,7 @@ import type { ShopService } from '../../server/shop';
 import type { CodeEgressUsage } from '../../server/code-abuse';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes as formatByteSize } from '../lib/ui';
+import { slugifySubdomain } from '../lib/addon-ux';
 
 interface Props {
   service: ShopService | null;
@@ -467,7 +468,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </section>
 
-        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} />
+        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
       </>}
 
       {tab === 'console' && <section class="game-panel-card game-tab-card">
@@ -735,7 +736,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </section>
 
-        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} />
+        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
 
         <section class="game-panel-card gp-danger-row">
           <div>
@@ -762,6 +763,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
   import * as editorTabs from '../lib/editor-tabs';
   import { detectMonacoLanguage } from '../lib/monaco-host';
   import { formatBytes as formatByteSize } from '../lib/ui';
+import { slugifySubdomain } from '../lib/addon-ux';
 
   const root = document.querySelector<HTMLElement>('[data-game-panel]');
   if (root) {
@@ -836,6 +838,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           // Editor chrome (tab close / hide / close-all) stays usable so a
           // read-only editor can always be navigated and dismissed.
           if (control.matches('[data-editor-minimize], [data-file-close], .mp-editor-tab-close')) continue;
+          // Addon search is read-only: kind/source/search stay usable on a
+          // suspended service, consistent with the toggles beside it.
+          if (control.closest('[data-addon-search]')) continue;
           if ('disabled' in control) (control as HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).disabled = true;
         }
       };
@@ -3354,16 +3359,29 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           if (copyBtn) copyBtn.dataset.copyAddress = v.address;
         }
       };
-      const runSubdomainAction = async (action: string, body: unknown, doneMsg: string) => {
-        if (subBusy) return;
+      /* Minor 10: feedback lives inside the card the user just used,
+         not in the panel feedback hundreds of px above the viewport. */
+      const showSubFeedback = (card: HTMLElement, message: string, isError = false) => {
+        const target = card.querySelector<HTMLElement>('[data-sub-feedback]');
+        if (!target) { showFeedback(message, isError); return; }
+        target.textContent = message;
+        target.classList.toggle('error', isError);
+        target.hidden = !message;
+      };
+      const runSubdomainAction = async (
+        card: HTMLElement, action: string, body: unknown, doneMsg: string,
+      ) => {
+        if (subBusy) return false;
         subBusy = true;
         try {
           const result = await subFetch(action, body);
           subView = result.subdomain;
           renderSubdomain();
-          showFeedback(doneMsg);
+          showSubFeedback(card, doneMsg);
+          return true;
         } catch (error) {
-          showFeedback(error instanceof Error ? error.message : g.subFeatureOff, true);
+          showSubFeedback(card, error instanceof Error ? error.message : g.subFeatureOff, true);
+          return false;
         } finally {
           subBusy = false;
         }
@@ -3374,28 +3392,59 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           if (!value) return;
           try {
             await navigator.clipboard.writeText(value);
-            showFeedback(g.subCopied);
+            showSubFeedback(card, g.subCopied);
           } catch {
-            showFeedback(isEn ? 'Clipboard unavailable.' : 'Không sao chép được.', true);
+            showSubFeedback(card, isEn ? 'Clipboard unavailable.' : 'Không sao chép được.', true);
           }
         });
         const claimForm = card.querySelector<HTMLFormElement>('[data-sub-claim-form]');
         claimForm?.addEventListener('submit', (ev) => {
           ev.preventDefault();
           const input = claimForm.querySelector<HTMLInputElement>('[data-sub-input]');
-          void runSubdomainAction('subdomain-claim', { name: input?.value ?? '' }, g.subClaimed);
+          const name = (input?.value ?? '').trim().toLowerCase();
+          if (!name) { showSubFeedback(card, g.subNameRequired, true); input?.focus(); return; }
+          void runSubdomainAction(card, 'subdomain-claim', { name }, g.subClaimed);
         });
+        /* Minor 10: rename form is collapsed until asked for. */
+        const renameWrap = card.querySelector<HTMLElement>('[data-sub-rename-wrap]');
+        const renameToggle = card.querySelector<HTMLButtonElement>('[data-sub-rename-toggle]');
+        const setRenameOpen = (open: boolean) => {
+          if (renameWrap) renameWrap.hidden = !open;
+          renameToggle?.setAttribute('aria-expanded', String(open));
+          if (open) renameWrap?.querySelector<HTMLInputElement>('[data-sub-input]')?.focus();
+        };
+        renameToggle?.addEventListener('click', () => {
+          setRenameOpen(Boolean(renameWrap?.hidden));
+        });
+        card.querySelector<HTMLButtonElement>('[data-sub-rename-cancel]')
+          ?.addEventListener('click', () => {
+            setRenameOpen(false);
+            renameToggle?.focus();
+          });
         const renameForm = card.querySelector<HTMLFormElement>('[data-sub-rename-form]');
-        renameForm?.addEventListener('submit', (ev) => {
+        renameForm?.addEventListener('submit', async (ev) => {
           ev.preventDefault();
           const input = renameForm.querySelector<HTMLInputElement>('[data-sub-input]');
-          void runSubdomainAction('subdomain-rename', { name: input?.value ?? '' }, g.subRenamed);
+          const name = (input?.value ?? '').trim().toLowerCase();
+          if (!name) { showSubFeedback(card, g.subNameRequired, true); input?.focus(); return; }
+          const fqdn = subView?.baseDomain ? `${name}.${subView.baseDomain}` : name;
+          const message = g.subRenameConfirm.replace('{fqdn}', fqdn);
+          const ok = window.micaConfirm
+            ? await window.micaConfirm(message, { title: g.subRenameConfirmTitle, confirmLabel: g.subRenameBtn, danger: true })
+            : window.confirm(message);
+          if (!ok) return;
+          const done = await runSubdomainAction(card, 'subdomain-rename', { name }, g.subRenamed);
+          if (done) {
+            if (input) input.value = '';
+            setRenameOpen(false);
+            renameToggle?.focus();
+          }
         });
         card.querySelector<HTMLButtonElement>('[data-sub-release]')?.addEventListener('click', async () => {
           const ok = window.micaConfirm
             ? await window.micaConfirm(g.subReleaseConfirm, { title: g.subReleaseBtn, confirmLabel: g.subReleaseBtn, danger: true })
             : window.confirm(g.subReleaseConfirm);
-          if (ok) void runSubdomainAction('subdomain-release', { confirm: true }, g.subReleased);
+          if (ok) void runSubdomainAction(card, 'subdomain-release', { confirm: true }, g.subReleased);
         });
         /* Live availability probe, debounced; server validates again. */
         let checkTimer = 0;

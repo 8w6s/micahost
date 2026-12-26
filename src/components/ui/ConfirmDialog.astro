@@ -7,7 +7,7 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const c = getMessages(lang).ui.confirm;
 ---
 
-<dialog id="mica-confirm-dialog" class="mica-ui-dialog mica-confirm-dialog" aria-labelledby="mica-confirm-title">
+<dialog id="mica-confirm-dialog" class="mica-ui-dialog mica-confirm-dialog" aria-labelledby="mica-confirm-title" aria-describedby="mica-confirm-message">
   <header>
     <div>
       <h2 id="mica-confirm-title">{c.defaultTitle}</h2>
@@ -40,13 +40,21 @@ const c = getMessages(lang).ui.confirm;
   const titleEl = document.querySelector<HTMLElement>('#mica-confirm-title');
   const msgEl = document.querySelector<HTMLElement>('#mica-confirm-message');
   const acceptBtn = document.querySelector<HTMLButtonElement>('[data-confirm-accept]');
+  const cancelBtn = document.querySelector<HTMLButtonElement>('.mica-confirm-actions [data-confirm-cancel]');
 
   let activeResolve: ((ok: boolean) => void) | null = null;
+  /* M6: remember the invoking control so focus returns to it on close
+     instead of dropping to <body>. */
+  let invoker: HTMLElement | null = null;
 
   const finish = (ok: boolean) => {
     if (dialog?.open) dialog.close();
     const resolve = activeResolve;
     activeResolve = null;
+    if (invoker?.isConnected && !invoker.hasAttribute('disabled')) {
+      invoker.focus();
+    }
+    invoker = null;
     resolve?.(ok);
   };
 
@@ -67,6 +75,9 @@ const c = getMessages(lang).ui.confirm;
       return Promise.resolve(window.confirm(message));
     }
     if (activeResolve) finish(false);
+    invoker = document.activeElement instanceof HTMLElement
+      && document.activeElement !== document.body
+      ? document.activeElement : null;
     const isEn = document.documentElement.lang === 'en';
     titleEl.textContent = options.title ?? (isEn ? 'Confirm Action' : 'Xác nhận thao tác');
     msgEl.textContent = message;
@@ -74,7 +85,10 @@ const c = getMessages(lang).ui.confirm;
     acceptBtn.classList.toggle('danger', Boolean(options.danger));
     acceptBtn.classList.toggle('primary', !options.danger);
     dialog.showModal();
-    acceptBtn.focus();
+    /* M6: danger confirms focus Cancel — one stray Enter/Space must
+       never confirm a destructive action. Safe confirms keep the
+       primary action focused. */
+    (options.danger ? cancelBtn ?? acceptBtn : acceptBtn).focus();
     return new Promise<boolean>((resolve) => {
       activeResolve = resolve;
     });

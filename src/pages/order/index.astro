@@ -399,6 +399,7 @@ if (Astro.request.method === 'POST') {
                   <button type="submit" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled={quotaFullForPlan}>
                     <span data-pub-pay-label hidden={quotaFullForPlan}>{lang === 'en' ? 'Pay & Activate Now' : 'Thanh toán ngay'} <Icon name="arrow-right" /></span>
                     <span data-pub-quota-label hidden={!quotaFullForPlan}>{lang === 'en' ? 'Quota full — join the waitlist above' : 'Quota đầy — vào danh sách chờ ở trên'}</span>
+                    <span data-pub-processing-label hidden><span class="checkout-spinner" aria-hidden="true"></span> {c.order.submitProcessing}</span>
                   </button>
                 </form>
               ) : (
@@ -493,6 +494,7 @@ if (Astro.request.method === 'POST') {
     .public-wallet-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
     .public-continue-btn { width: 100%; justify-content: center; min-height: 48px; }
     .public-continue-btn:disabled { opacity: .55; cursor: not-allowed; }
+    .public-continue-btn[aria-busy="true"] { opacity: .85; cursor: wait; }
     .public-continue-btn[hidden] { display: none; }
     .public-badge.is-quota-full { background: rgba(217, 119, 6, 0.16); color: #f2c879; }
     .selection-notice { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -546,6 +548,7 @@ if (Astro.request.method === 'POST') {
       const checkoutBtn = root.querySelector<HTMLButtonElement>('[data-pub-checkout-btn]');
       const payLabel = root.querySelector<HTMLElement>('[data-pub-pay-label]');
       const quotaLabel = root.querySelector<HTMLElement>('[data-pub-quota-label]');
+      const processingLabel = root.querySelector<HTMLElement>('[data-pub-processing-label]');
       const waitlistProduct = root.querySelector<HTMLInputElement>('[data-pub-waitlist-product]');
       const waitlistLogin = root.querySelector<HTMLAnchorElement>('[data-pub-waitlist-login]');
 
@@ -594,8 +597,10 @@ if (Astro.request.method === 'POST') {
           if (!directForm) checkoutBtn.hidden = !quotaFull;
         }
         if (continueBtn) continueBtn.hidden = quotaFull;
-        if (payLabel) payLabel.hidden = quotaFull;
-        if (quotaLabel) quotaLabel.hidden = !quotaFull;
+        const processing = checkoutBtn?.getAttribute('aria-busy') === 'true';
+        if (payLabel) payLabel.hidden = quotaFull || processing;
+        if (quotaLabel) quotaLabel.hidden = !quotaFull || processing;
+        if (processingLabel) processingLabel.hidden = !processing;
         if (plan && waitlistProduct) waitlistProduct.value = plan.dataset.id || '';
         if (plan && waitlistLogin) {
           waitlistLogin.href = `/login/?next=${encodeURIComponent(`/order/?type=game&plan=${plan.dataset.id || ''}`)}`;
@@ -821,6 +826,14 @@ if (Astro.request.method === 'POST') {
           checkoutBtn.disabled = true;
           disabledBySubmit.add(checkoutBtn);
         }
+        /* Minor 12: locked form must look like progress, not frozen. */
+        if (checkoutBtn) {
+          checkoutBtn.setAttribute('aria-busy', 'true');
+          if (payLabel) payLabel.hidden = true;
+          if (quotaLabel) quotaLabel.hidden = true;
+          if (processingLabel) processingLabel.hidden = false;
+        }
+        directForm.setAttribute('aria-busy', 'true');
         /* Choice controls outside the form only: disabling in-form
            controls (wallet toggle) would drop them from the POST. */
         root.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
@@ -843,6 +856,8 @@ if (Astro.request.method === 'POST') {
           (el as HTMLInputElement | HTMLButtonElement | HTMLSelectElement).disabled = false;
         });
         disabledBySubmit.clear();
+        if (checkoutBtn) checkoutBtn.removeAttribute('aria-busy');
+        directForm?.removeAttribute('aria-busy');
         updateTotals();
       });
 

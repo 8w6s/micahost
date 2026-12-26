@@ -1225,3 +1225,16 @@ astro-dev-toolbar { display: none !important; }
   }
 }
 @media (max-width: 640px) { .waitlist-btn { width: 100%; justify-content: center; } }
+
+/* Checkout submit progress (UX audit2 minor 12): spinner shared by the
+   public order page and the customer workspace checkout. */
+.checkout-spinner {
+  display: inline-block; width: 14px; height: 14px; margin-right: 8px;
+  border: 2px solid currentColor; border-top-color: transparent;
+  border-radius: 50%; vertical-align: -2px;
+  animation: checkout-spin .7s linear infinite;
+}
+@keyframes checkout-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .checkout-spinner { animation: none; }
+}

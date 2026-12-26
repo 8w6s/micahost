@@ -8,9 +8,11 @@ interface Props {
   preview: boolean;
   operable: boolean;
   view: GameSubdomainView | null;
+  /** Slug suggested from the server display name (minor 10 prefill). */
+  suggestedName?: string;
 }
 
-const { lang, g, preview, operable, view } = Astro.props;
+const { lang, g, preview, operable, view, suggestedName = '' } = Astro.props;
 const sample: GameSubdomainView = {
   enabled: true,
   baseDomain: 'play.micahost.demo',
@@ -74,33 +76,44 @@ const cooldownText = v?.renameAvailableAt
       <p class="gp-sub-note" data-sub-srv-note hidden={!v.minecraft}>{g.subSrvNote}</p>
       <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
       <p class="gp-sleep-note" data-sub-error hidden={!(v.syncStatus === 'error' && v.syncError)}>{v.syncError}</p>
-      <form class="gp-sub-form" data-sub-rename-form>
-        <label class="gp-sub-input-group">
-          <span class="visually-hidden">{g.subRenameBtn}</span>
-          <input
-            type="text"
-            name="name"
-            data-sub-input
-            maxlength="32"
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck="false"
-            placeholder={g.subPlaceholder}
-            disabled={preview || !operable}
-            aria-label={g.subRenameBtn}
-          />
-          <span class="gp-sub-suffix" data-sub-suffix>.{v.baseDomain}</span>
-        </label>
-        <button type="submit" class="game-power-button" data-sub-rename disabled={preview || !operable}>
-          {g.subRenameBtn}
+      <div class="gp-sub-actions">
+        <button type="button" class="game-power-button" data-sub-rename-toggle aria-expanded="false" disabled={preview || !operable}>
+          {g.subRenameToggle}
         </button>
-        <button type="button" class="game-power-button stop" data-sub-release disabled={preview}>
+        <button type="button" class="game-power-button stop" data-sub-release disabled={preview || !operable}>
           {g.subReleaseBtn}
         </button>
-      </form>
+      </div>
+      <div class="gp-sub-rename-wrap" data-sub-rename-wrap hidden>
+        <form class="gp-sub-form" data-sub-rename-form>
+          <label class="gp-sub-input-group">
+            <span class="visually-hidden">{g.subRenameBtn}</span>
+            <input
+              type="text"
+              name="name"
+              data-sub-input
+              maxlength="32"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              placeholder={g.subPlaceholder}
+              disabled={preview || !operable}
+              aria-label={g.subRenameBtn}
+            />
+            <span class="gp-sub-suffix" data-sub-suffix>.{v.baseDomain}</span>
+          </label>
+          <button type="submit" class="game-power-button start" data-sub-rename disabled={preview || !operable}>
+            {g.subRenameBtn}
+          </button>
+          <button type="button" class="game-power-button" data-sub-rename-cancel>
+            {g.subRenameCancel}
+          </button>
+        </form>
+      </div>
       <p class="gp-sub-hint" data-sub-availability aria-live="polite"></p>
       <p class="gp-sub-hint" data-sub-cooldown hidden={!cooldownText}>{cooldownText}</p>
     </div>
+    <p class="game-panel-feedback" role="status" data-sub-feedback hidden></p>
 
     <div data-sub-unclaimed hidden={claimed}>
       <form class="gp-sub-form" data-sub-claim-form>
@@ -115,6 +128,7 @@ const cooldownText = v?.renameAvailableAt
             autocapitalize="none"
             spellcheck="false"
             placeholder={g.subPlaceholder}
+            value={preview ? '' : suggestedName}
             disabled={preview || !operable}
             aria-label={g.subClaimBtn}
           />
@@ -124,7 +138,7 @@ const cooldownText = v?.renameAvailableAt
           {g.subClaimBtn}
         </button>
       </form>
-      <p class="gp-sub-hint" data-sub-availability aria-live="polite">{g.subHint}</p>
+      <p class="gp-sub-hint" data-sub-availability aria-live="polite">{suggestedName && !preview ? `${g.subSuggestedHint} ${g.subHint}` : g.subHint}</p>
       <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
     </div>
   </section>

@@ -2,7 +2,7 @@
 import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
 import { database } from '../../../server/accounts';
-import { getSleepStatus, verifyWakeToken, wakeLinkSecret, wakePageRateLimited } from '../../../server/shop';
+import { getGameSubdomain, getSleepStatus, selectPublicWakeAddress, verifyWakeToken, wakeLinkSecret, wakePageRateLimited } from '../../../server/shop';
 import { fmt, getMessages, resolveLang } from '../../lib/i18n';
 import LangToggle from '../../components/LangToggle.astro';
 
@@ -16,14 +16,25 @@ let productName: string | null = null;
 let state: string | null = null;
 let serverAddress: string | null = null;
 if (verified) {
-  const row = database().query<{ product_name: string; display_name: string | null; hostname: string | null; ip_address: string | null }, [string]>(
-    'SELECT product_name, display_name, hostname, ip_address FROM services WHERE id = ?',
+  const row = database().query<{ product_name: string; display_name: string | null; hostname: string | null; ip_address: string | null; published_host_port: number | null }, [string]>(
+    'SELECT product_name, display_name, hostname, ip_address, published_host_port FROM services WHERE id = ?',
   ).get(verified.serviceId);
   if (row) {
     productName = row.display_name || row.product_name;
-    // Polish 3: hiện địa chỉ vào game — người cầm link đánh thức là
-    // người được mời vào chơi, "vào game thôi" mà không có địa chỉ thì kẹt.
-    serverAddress = row.hostname || row.ip_address || null;
+    /* M5: same address resolution as the panel header — synced pretty
+       subdomain first, then public host:port. Internal *.local names
+       never reach the invited friend. */
+    let syncedAddress: string | null = null;
+    try {
+      const subdomain = getGameSubdomain(verified.serviceId);
+      if (subdomain.syncStatus === 'synced') syncedAddress = subdomain.address;
+    } catch { /* subdomain table unavailable: fall back to host/IP */ }
+    serverAddress = selectPublicWakeAddress({
+      syncedAddress,
+      hostname: row.hostname,
+      ipAddress: row.ip_address,
+      port: row.published_host_port,
+    });
     state = getSleepStatus(verified.serviceId)?.state ?? 'sleeping';
   }
 }
@@ -47,11 +58,11 @@ const t = getMessages(lang).surfaces.wake;
     <main class="wake-page">
       <div class="wake-lang"><LangToggle lang={lang} /></div>
       <section class="wake-card" aria-label={t.aria}>
-        <span class="wake-icon" aria-hidden="true"><Icon name="mica-moon" size={30} /></span>
+        <span class="wake-icon" aria-hidden="true"><Icon name={awake ? 'mica-play' : 'mica-moon'} size={30} /></span>
         {productName ? (
           <>
             <h1>{productName}</h1>
-            <p class="wake-state" data-wake-state>
+            <p class="wake-state" data-wake-state role="status" aria-live="polite">
               {awake ? t.awake : t.sleeping}
             </p>
             {serverAddress && (
@@ -62,9 +73,15 @@ const t = getMessages(lang).surfaces.wake;
               </div>
             )}
             <button type="button" class="wake-button" data-wake-button disabled={awake}>
-              <Icon name="mica-play" size={16} /> {awake ? t.awakeButton : t.wakeButton}
+              <Icon name="mica-play" size={16} /> <span data-wake-button-label>{awake ? t.awakeButton : t.wakeButton}</span>
             </button>
+            <p class="wake-copy-feedback" data-wake-copy-feedback role="status" hidden></p>
             <p class="wake-note">{t.note}</p>
+          </>
+        ) : wakePageLimited ? (
+          <>
+            <h1>{t.rateLimitedHeading}</h1>
+            <p class="wake-state">{t.rateLimitedBody}</p>
           </>
         ) : (
           <>
@@ -79,53 +96,63 @@ const t = getMessages(lang).surfaces.wake;
       .wake-lang { position: absolute; top: 16px; right: 16px; }
       .wake-card {
         max-width: 430px; width: 100%; text-align: center; display: grid; gap: 14px;
-        justify-items: center; padding: 36px 28px; border-radius: 20px;
-        border: 1px solid var(--border, rgba(148, 163, 184, .25));
-        background: var(--surface, rgba(15, 23, 42, .6));
+        justify-items: center; padding: 36px 28px; border-radius: var(--radius-lg);
+        border: 1px solid var(--border);
+        background: var(--surface);
       }
       .wake-icon {
         display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--radius-lg);
-        background: color-mix(in srgb, var(--accent, #7c5cff) 18%, transparent);
-        color: var(--accent, #7c5cff);
+        background: var(--accent-soft);
+        color: var(--accent);
       }
       .wake-card h1 { margin: 0; font-size: 24px; }
-      .wake-state { margin: 0; color: var(--muted, var(--muted)); line-height: 1.55; }
+      .wake-state { margin: 0; color: var(--muted); line-height: 1.55; }
+      /* DS primary = white bg / on-brand text (was white-on-accent 2.14:1). */
       .wake-button {
         display: inline-flex; align-items: center; gap: 8px; border: 0; cursor: pointer;
-        padding: 13px 22px; border-radius: var(--radius); font-weight: 700; font-size: 15px;
-        background: var(--accent, #7c5cff); color: #fff;
+        padding: 13px 22px; border-radius: var(--radius-sm); font-weight: 700; font-size: 15px;
+        background: var(--brand); color: var(--on-brand); min-height: 48px;
       }
-      .wake-button { min-height: 48px; }
+      .wake-button:hover:not(:disabled) { background: var(--brand-hover); }
       .wake-button:disabled {
-        background: var(--surface-raised, #1a1d24); color: var(--muted, #a1a1aa);
-        border: 1px solid var(--border, rgba(148, 163, 184, .25)); cursor: default;
+        background: var(--surface-raised); color: var(--muted);
+        border: 1px solid var(--border); cursor: default;
       }
       .wake-address {
         display: grid; gap: 6px; justify-items: center; width: 100%;
-        padding: 14px; border: 1px solid var(--border, rgba(148, 163, 184, .25));
-        border-radius: var(--radius); background: var(--surface-raised, var(--surface-raised));
+        padding: 14px; border: 1px solid var(--border);
+        border-radius: var(--radius); background: var(--surface-raised);
+        box-sizing: border-box;
       }
-      .wake-address span { color: var(--dim, #83838d); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-      .wake-address code { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+      .wake-address span { color: var(--dim); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+      .wake-address code { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; font-family: var(--font-mono); }
       .wake-copy {
-        min-height: 44px; padding: 8px 16px; border-radius: 8px; cursor: pointer;
-        border: 1px solid var(--border, rgba(148, 163, 184, .25));
-        background: transparent; color: var(--ink, #f5f5f7); font: inherit; font-size: 13px; font-weight: 700;
+        min-height: 44px; padding: 8px 16px; border-radius: var(--radius-sm); cursor: pointer;
+        border: 1px solid var(--border-strong);
+        background: transparent; color: var(--ink); font: inherit; font-size: 13px; font-weight: 700;
       }
-      .wake-copy:hover { border-color: var(--brand-muted, #a1a1aa); background: #1c1c22; }
-      .wake-note { margin: 0; font-size: 13px; color: var(--muted, var(--muted)); line-height: 1.5; }
+      .wake-copy:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+      .wake-copy-feedback { margin: 0; font-size: 13px; color: var(--danger); }
+      .wake-note { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
     </style>
     <script define:vars={{ token, wakeCopy: t, wakeIsEn: lang === 'en' }}>
       const copyButton = document.querySelector('[data-wake-copy]');
       copyButton?.addEventListener('click', async () => {
         const address = document.querySelector('[data-wake-address]')?.textContent?.trim();
         if (!address) return;
+        const feedback = document.querySelector('[data-wake-copy-feedback]');
         try {
           await navigator.clipboard.writeText(address);
           const old = copyButton.textContent;
           copyButton.textContent = wakeCopy.copiedAddress;
+          if (feedback) feedback.hidden = true;
           setTimeout(() => { copyButton.textContent = old; }, 1600);
-        } catch { /* clipboard bị chặn: địa chỉ vẫn hiện để tự sao chép */ }
+        } catch {
+          if (feedback) {
+            feedback.textContent = wakeCopy.copyFailed;
+            feedback.hidden = false;
+          }
+        }
       });
       const button = document.querySelector('[data-wake-button]');
       const stateEl = document.querySelector('[data-wake-state]');
@@ -134,9 +161,14 @@ const t = getMessages(lang).surfaces.wake;
         if (stateEl) stateEl.textContent = wakeCopy.waking;
         try {
           const response = await fetch(`/api/wake/${token}/`, { method: 'POST' });
-          const result = await response.json();
-          if (result.accepted) {
+          const result = await response.json().catch(() => ({}));
+          if (response.status === 429) {
+            if (stateEl) stateEl.textContent = wakeCopy.wakeRateLimited;
+            button.disabled = false;
+          } else if (result.accepted) {
             if (stateEl) stateEl.textContent = wakeCopy.awakeNow;
+            const label = button.querySelector('[data-wake-button-label]');
+            if (label) label.textContent = wakeCopy.awakeButton;
           } else {
             if (stateEl) stateEl.textContent = wakeIsEn ? wakeCopy.wakeFailed : (result.reason || result.error || wakeCopy.wakeFailed);
             button.disabled = false;
