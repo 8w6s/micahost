@@ -63,7 +63,7 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
       </div>
       <div class="analytics-bars">
         {report.monthlySeries.map((item) => {
-          const pct = item.revenue > 0 ? Math.max(6, Math.round(clampPercent(item.revenue, maxMonthRevenue))) : 0;
+          const pct = item.revenue > 0 ? clampPercent(item.revenue, maxMonthRevenue) : 0;
           return (
             <div class="analytics-bar-row">
               <div class="analytics-bar-meta">
@@ -71,7 +71,7 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
                 <strong>{formatVnd(item.revenue)}</strong>
               </div>
               <div class="analytics-bar-track">
-                <span class="analytics-bar-fill is-ok" style={`width:${pct}%`}></span>
+                <span class="analytics-bar-fill is-ok" style={`width:${pct.toFixed(2)}%;${item.revenue > 0 ? ' min-width: 2px;' : ''}`}></span>
               </div>
             </div>
           );
@@ -89,7 +89,7 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
       {report.categoryBreakdown.length > 0 ? (
         <div class="analytics-bars">
           {report.categoryBreakdown.map((cat) => {
-            const pct = cat.revenue > 0 ? Math.max(6, Math.round(clampPercent(cat.revenue, maxCategoryRevenue))) : 0;
+            const pct = cat.revenue > 0 ? clampPercent(cat.revenue, maxCategoryRevenue) : 0;
             return (
               <div class="analytics-bar-row">
                 <div class="analytics-bar-meta">
@@ -97,7 +97,7 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
                   <strong>{formatVnd(cat.revenue)}</strong>
                 </div>
                 <div class="analytics-bar-track">
-                  <span class="analytics-bar-fill is-brand" style={`width:${pct}%`}></span>
+                  <span class="analytics-bar-fill is-brand" style={`width:${pct.toFixed(2)}%;${cat.revenue > 0 ? ' min-width: 2px;' : ''}`}></span>
                 </div>
               </div>
             );

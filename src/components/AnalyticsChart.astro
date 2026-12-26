@@ -99,12 +99,16 @@ const kindTotal = byProductKind.reduce((acc, item) => acc + item.amount, 0) || 1
 const gradId = `mica-chart-grad-${chartId.replace(/[^a-z0-9_-]/gi, '')}`;
 const humanizeMethod = (raw: string) => {
   const key = raw.trim().toLowerCase();
-  if (key === 'admin_direct') return lang === 'en' ? 'Direct Admin Provision' : 'Admin cấp trực tiếp';
-  if (key === 'bank_transfer' || key === 'bank') return lang === 'en' ? 'Bank Transfer / VietQR' : 'Chuyển khoản ngân hàng';
-  if (key === 'sepay') return lang === 'en' ? 'SePay Auto' : 'SePay tự động';
-  if (key === 'wallet') return lang === 'en' ? 'Micahost Wallet' : 'Số dư ví Micahost';
+  if (key === 'admin_direct') return lang === 'en' ? 'Granted by admin' : 'Admin cấp trực tiếp';
+  if (key === 'bank_transfer' || key === 'bank') return lang === 'en' ? 'Bank transfer / VietQR' : 'Chuyển khoản ngân hàng';
+  if (key === 'sepay') return lang === 'en' ? 'SePay (automatic)' : 'SePay tự động';
+  if (key === 'wallet' || key === 'balance') return lang === 'en' ? 'Micahost wallet balance' : 'Số dư ví Micahost';
   if (key === 'crypto') return 'Crypto';
   if (key === 'paypal') return 'PayPal';
+  if (key === 'unknown') return lang === 'en' ? 'No payment method recorded' : 'Không ghi nhận cổng thanh toán';
+  if (key === 'vps') return 'Cloud VPS';
+  if (key === 'game') return lang === 'en' ? 'Game server' : 'Server game';
+  if (key === 'web') return lang === 'en' ? 'Hosting / container' : 'Hosting / container';
   return raw;
 };
 ---

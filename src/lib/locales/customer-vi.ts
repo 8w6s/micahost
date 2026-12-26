@@ -124,7 +124,7 @@ export const customerVi = {
     openTickets: 'ticket đang mở',
     totalTickets: 'Tổng số ticket',
     spendingTitle: 'Biểu đồ chi tiêu 14 ngày gần nhất',
-    spendingSub: 'Tổng thanh toán hóa đơn và nạp ví đã ghi nhận theo từng ngày.',
+    spendingSub: 'Hóa đơn đã thanh toán theo từng ngày, không tính nạp ví.',
     spendingUnit: 'hóa đơn',
     spendingUnitOne: 'hóa đơn',
     activityTitle: 'Nhật ký hoạt động gần đây',
