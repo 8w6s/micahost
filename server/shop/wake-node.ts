@@ -164,7 +164,7 @@ export function buildWakeConfigForNode(
     }
   }
   const services: WakeNodeServiceConfig[] = [];
-  for (const [hostname, group] of byHostname) {
+  for (const [hostname, group] of [...byHostname].sort(([a], [b]) => a.localeCompare(b))) {
     if (new Set(group.map((route) => route.row.id)).size !== 1) {
       log.warn('wake_node.duplicate_hostname_excluded', { nodeId, hostname, count: group.length });
       continue;
