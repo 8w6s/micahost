@@ -1970,7 +1970,7 @@ const parentDir = (path: string) => {
 };
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-export async function installModpack(
+async function installModpackLocked(
   ctx: InstallerContext,
   input: {
     projectId: string; versionId: string;
@@ -2341,7 +2341,7 @@ export async function installModpack(
   };
 }
 
-export async function removeModpack(
+async function removeModpackLocked(
   ctx: InstallerContext,
 ): Promise<{ removed: InstalledModpack; deletedFiles: number; missingFiles: number }> {
   requireOperable(ctx);
@@ -2422,4 +2422,25 @@ export async function checkModpackUpdate(
       error: error instanceof Error ? error.message : 'Không kiểm tra được.',
     };
   }
+}
+
+/* One pack mutation at a time per service: two concurrent installs
+ * would interleave staging/journal moves and corrupt the manifest. */
+const modpackLocks = new Map<string, Promise<unknown>>();
+function withModpackLock<T>(serviceId: string, run: () => Promise<T>): Promise<T> {
+  const previous = modpackLocks.get(serviceId) ?? Promise.resolve();
+  const task = previous.then(run, run);
+  modpackLocks.set(serviceId, task.then(() => undefined, () => undefined));
+  return task;
+}
+export function installModpack(
+  ctx: InstallerContext,
+  input: Parameters<typeof installModpackLocked>[1],
+): ReturnType<typeof installModpackLocked> {
+  return withModpackLock(ctx.serviceId, () => installModpackLocked(ctx, input));
+}
+export function removeModpack(
+  ctx: InstallerContext,
+): ReturnType<typeof removeModpackLocked> {
+  return withModpackLock(ctx.serviceId, () => removeModpackLocked(ctx));
 }
