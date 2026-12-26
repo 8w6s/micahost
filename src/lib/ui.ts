@@ -9,6 +9,8 @@ export type IconName =
   | 'box'
   | 'server'
   | 'console'
+  | 'keyboard'
+  | 'share'
   | 'dashboard'
   | 'order'
   | 'invoice'

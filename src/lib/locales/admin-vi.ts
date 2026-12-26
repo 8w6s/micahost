@@ -1671,5 +1671,11 @@ export const adminVi = {
     defaultCredit: 'mặc định',
     mockBanner: 'Cổng thẻ đang là MOCK: thẻ demo ghi nhận số dư ví thật. Chỉ dùng dev/test — production chặn mock, hãy chuyển mode http với cổng thật trước khi mở bán.',
     mockBlockedNote: 'Cấu hình đang để mode mock nhưng cổng không hoạt động (production chặn mock / chưa đủ cấu hình) — nạp thẻ đang đóng với khách.',
+    noteDefaultCredit: 'Đã đối soát cổng thẻ, ghi nhận vào ví khách.',
+    noteDefaultReject: 'Thẻ không hợp lệ sau đối soát, từ chối ghi nhận.',
+    bulkTitle: 'Duyệt hàng loạt thẻ rõ mệnh giá',
+    bulkLead: 'Tick các thẻ có số ghi nhận mặc định rồi ghi nhận một lần. Thẻ sai/chưa rõ mệnh giá vẫn duyệt từng thẻ với số tiền cụ thể.',
+    bulkCreditBtn: 'Ghi nhận các thẻ đã chọn',
+    bulkSelectAria: 'Chọn thẻ của {email} để duyệt hàng loạt',
   },
 } as const;

@@ -2,6 +2,7 @@
 import '../styles/global.css';
 import '../styles/workspace.css';
 import Icon from './Icon.astro';
+import ShortcutHelp from './ui/ShortcutHelp.astro';
 import LangToggle from './LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { isVpsEnabled } from '../lib/features';
@@ -289,6 +290,7 @@ const maskedEmail = (() => {
     <slot />
   </main>
 </div>
+<ShortcutHelp area="panel" />
 
 <script>
   const shell = document.querySelector('.workspace-shell');

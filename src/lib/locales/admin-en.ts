@@ -1671,5 +1671,11 @@ export const adminEn = {
     defaultCredit: 'default',
     mockBanner: 'The card gateway is MOCK: demo cards credit real wallet balance. Dev/test only — production blocks mock; switch to http mode with a real gateway before selling.',
     mockBlockedNote: 'Settings say mock mode but no provider is active (production blocks mock / config incomplete) — card top-ups are closed to customers.',
+    noteDefaultCredit: 'Gateway reconciled; credited to the customer wallet.',
+    noteDefaultReject: 'Card invalid after reconciliation; credit rejected.',
+    bulkTitle: 'Bulk-credit clear-value cards',
+    bulkLead: 'Tick cards with a default credit amount and credit them in one go. Cards with wrong/unknown face value still need a per-card amount.',
+    bulkCreditBtn: 'Credit selected cards',
+    bulkSelectAria: 'Select card from {email} for bulk credit',
   },
 } as const;

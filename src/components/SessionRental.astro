@@ -305,6 +305,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         <span class:list={['ws-status', statusTone[view.session.status]]}>{statusLabel[view.session.status]}</span>
       </div>
 
+      {Astro.url.searchParams.get('copied') === '1' && ['collecting', 'active'].includes(view.session.status) && (
+        <p class="client-alert success" role="status">{t.inviteCopiedAuto}</p>
+      )}
       {view.session.status === 'collecting' && (
         <>
           <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
@@ -313,7 +316,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <p class="sr-progress-label">{fmt(t.progressCollecting, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount), deadline: fmtTime(view.session.collect_deadline_at)})} (<span data-sr-countdown data-target={view.session.collect_deadline_at}>…</span>)</p>
           <div class="sr-invite">
             <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button>
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button>
           </div>
           <small class="sr-note">{t.inviteNote}</small>
         </>
@@ -326,7 +329,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <p class="sr-progress-label">{fmt(t.progressActive, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount) })}</p>
           <div class="sr-invite">
             <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button>
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button>
           </div>
         </>
       )}
@@ -351,7 +354,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <p class="client-alert">{t.bundleSessionNote}</p>
           <div class="sr-invite">
             <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button>
+            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button>
           </div>
         </>
       )}
@@ -743,7 +746,24 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       const note = createForm.querySelector<HTMLElement>('[data-sr-small-share]');
       if (note) note.hidden = !(count > 1 && friend < 10000);
     };
-    [product, hours, split].forEach((el) => el.addEventListener('change', update));
+    // Nhớ game/thời lượng/số người chia lần trước.
+    try {
+      const saved = JSON.parse(localStorage.getItem('mica_session_choices') || '{}') as Record<string, string>;
+      const restore = (el: HTMLSelectElement, value?: string) => {
+        if (value && [...el.options].some((o) => o.value === value)) el.value = value;
+      };
+      restore(product, saved.productId);
+      restore(hours, saved.hours);
+      restore(split, saved.split);
+    } catch {}
+    [product, hours, split].forEach((el) => el.addEventListener('change', () => {
+      try {
+        localStorage.setItem('mica_session_choices', JSON.stringify({
+          productId: product.value, hours: hours.value, split: split.value,
+        }));
+      } catch {}
+      update();
+    }));
     update();
     createForm.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -756,7 +776,16 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           split_count: Number(data.get('split_count')),
           title: String(data.get('title') ?? ''),
         });
-        location.href = `/customer/sessions/${created.id}/`;
+        // Sao chép sẵn link mời ngay khi tạo (còn trong cử chỉ bấm nút)
+        // để chủ buổi chỉ việc dán gửi bạn bè — khỏi thêm bước bấm Copy.
+        let copied = false;
+        if (created.invite_code) {
+          try {
+            await navigator.clipboard.writeText(`${location.origin}/customer/sessions/join/${created.invite_code}/`);
+            copied = true;
+          } catch {}
+        }
+        location.href = `/customer/sessions/${created.id}/${copied ? '?copied=1' : ''}`;
       } catch (error) { showError(createForm, errText(error)); }
     });
   }
@@ -864,6 +893,14 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         return result;
       } catch (error) { showError(detail, errText(error)); return null; }
     };
+    detail.querySelectorAll('[data-sr-share]').forEach((shareBtn) =>
+      shareBtn.addEventListener('click', async () => {
+        const input = detail.querySelector<HTMLInputElement>('[data-sr-invite-url]')!;
+        try {
+          if (navigator.share) await navigator.share({ url: input.value });
+          else await navigator.clipboard.writeText(input.value);
+        } catch { input.select(); }
+      }));
     detail.querySelector('[data-sr-copy]')?.addEventListener('click', async (event) => {
       const input = detail.querySelector<HTMLInputElement>('[data-sr-invite-url]')!;
       const btn = event.currentTarget as HTMLButtonElement;

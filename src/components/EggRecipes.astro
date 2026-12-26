@@ -220,14 +220,17 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       {!account ? (
         <>
           <p class="er-muted">{fmt(t.useLoginBody, { version: detail.version })}</p>
-          <a class="er-primary" href="/login/">{t.useLogin}</a>
+          <a class="er-primary" href={`/login/?next=${encodeURIComponent(`/recipes/${detail.recipe.id}/${version ? `?version=${version}` : ''}`)}`}>{t.useLogin}</a>
         </>
       ) : products.length === 0 ? (
         <p class="er-muted">{t.useNoProducts}</p>
       ) : (
         <form data-er-use>
-          <label>{t.usePlanLabel}
-            <select name="product_id" required>
+          {products.length === 1
+            ? <input type="hidden" name="product_id" value={products[0].id} />
+            : null}
+          <label hidden={products.length === 1}>{t.usePlanLabel}
+            <select name="product_id" required disabled={products.length === 1}>
               {products.map((product) => (
                 <option value={product.id}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })}</option>
               ))}
@@ -662,6 +665,16 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       } catch (error) { showError(detailRoot, '[data-er-action-error]', errText(error)); }
     });
     const useForm = detailRoot.querySelector<HTMLFormElement>('[data-er-use]');
+    const usePlanSelect = useForm?.querySelector<HTMLSelectElement>('select[name="product_id"]');
+    try {
+      const savedPlan = localStorage.getItem('mica_recipe_plan');
+      if (usePlanSelect && savedPlan && [...usePlanSelect.options].some((o) => o.value === savedPlan)) {
+        usePlanSelect.value = savedPlan;
+      }
+    } catch {}
+    usePlanSelect?.addEventListener('change', () => {
+      try { localStorage.setItem('mica_recipe_plan', usePlanSelect.value); } catch {}
+    });
     useForm?.addEventListener('submit', async (event) => {
       event.preventDefault();
       showError(useForm, '[data-er-error]', '');

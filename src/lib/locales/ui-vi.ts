@@ -36,6 +36,17 @@ export const uiVi = {
     emptyWaitingDesc: 'Host và cổng sẽ hiện sau khi admin cấp VPS. Kết nối bằng WinSCP, FileZilla hoặc Terminal trên thiết bị của bạn.',
     contactSupport: 'Liên hệ hỗ trợ',
   },
+  shortcuts: {
+    title: 'Phím tắt',
+    openHint: 'Bấm ? để xem phím tắt',
+    helpRow: 'Mở/đóng bảng phím tắt này',
+    searchRow: 'Nhảy tới ô tìm kiếm trên trang',
+    navRow: 'Đi nhanh: g rồi phím đích (xem danh sách dưới)',
+    closeBtn: 'Đóng',
+    wakeRow: 'Đánh thức server đang ngủ (trong panel)',
+    navCustomer: 'g d Tổng quan · g s Dịch vụ · g o Đặt dịch vụ · g w Ví · g i Hóa đơn · g p Buổi chơi',
+    navAdmin: 'g d Tổng quan · g a Cần xử lý · g p Xuất bản · g i Hóa đơn · g c Khách hàng · g s Dịch vụ',
+  },
   confirm: {
     defaultTitle: 'Xác nhận thao tác',
     closeAria: 'Đóng hộp thoại',

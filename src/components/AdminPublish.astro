@@ -128,6 +128,8 @@ const reservedPct = quota.quotaRamGb > 0
 
       <div class="pub-actions">
         <span id="pub-selected-count" role="status">{t.noneSelected}</span>
+        <button class="ws-secondary" type="button" id="pub-select-visible">{t.selectVisible}</button>
+        <button class="ws-secondary" type="button" id="pub-clear-selection">{t.clearSelection}</button>
         <label class="pub-override">{t.overrideReason}
           <input name="override_reason" maxlength="300" placeholder={t.overridePlaceholder} />
         </label>
@@ -281,6 +283,20 @@ const reservedPct = quota.quotaRamGb > 0
       actionButtons.forEach((button) => { button.disabled = n === 0; });
     };
     form.addEventListener('change', updateCount);
+    // Chọn/bỏ chọn toàn bộ dòng đang hiển thị sau lọc/tìm — 1 chạm thay
+    // vì tick từng nhóm/gói. Dòng bị chặn (disabled) không bao giờ chọn.
+    document.getElementById('pub-select-visible')?.addEventListener('click', () => {
+      checks().forEach((check) => {
+        const row = check.closest('[data-pub-row]') as HTMLElement | null;
+        if (!check.disabled && row && !row.hidden) check.checked = true;
+      });
+      updateCount();
+    });
+    document.getElementById('pub-clear-selection')?.addEventListener('click', () => {
+      checks().forEach((check) => { check.checked = false; });
+      form.querySelectorAll<HTMLInputElement>('[data-pub-group-check]').forEach((c) => { c.checked = false; });
+      updateCount();
+    });
 
     const filterEl = document.getElementById('pub-filter') as HTMLSelectElement | null;
     const searchEl = document.getElementById('pub-search') as HTMLInputElement | null;

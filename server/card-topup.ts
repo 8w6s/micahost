@@ -975,3 +975,30 @@ export function resolveCardTopupByAdmin(input: {
   });
   return run.immediate();
 }
+
+/**
+ * Bulk ghi nhận thẻ rõ mệnh giá (admin "Cần xử lý"): đi qua đúng
+ * resolveCardTopupByAdmin từng thẻ — full-admin, audit, cap và thẻ
+ * sai/chưa rõ mệnh giá (requiresExplicit) vẫn lỗi riêng lẻ để duyệt
+ * tay với số tiền cụ thể, không chặn các thẻ còn lại. Tối đa 50 thẻ.
+ */
+export function resolveCardTopupsBulkByAdmin(input: {
+  topupIds: string[];
+  adminId: number;
+  note?: string;
+}): { credited: number; failed: number; creditedVnd: number } {
+  const ids = [...new Set(input.topupIds.filter(Boolean))].slice(0, 50);
+  let credited = 0;
+  let failed = 0;
+  let creditedVnd = 0;
+  for (const topupId of ids) {
+    try {
+      const resolved = resolveCardTopupByAdmin({
+        topupId, adminId: input.adminId, action: 'credit', note: input.note,
+      });
+      credited += 1;
+      creditedVnd += resolved.creditedVnd;
+    } catch { failed += 1; }
+  }
+  return { credited, failed, creditedVnd };
+}
