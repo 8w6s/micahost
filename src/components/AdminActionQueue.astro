@@ -34,35 +34,104 @@ const expiredServices = nonDemoServices.filter((item) => item.status === 'active
 const fmtVnd = (n: number) => `${new Intl.NumberFormat(intlLocale).format(n)} ₫`;
 const fmtTime = (ts: number) => new Date(ts).toLocaleString(intlLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 const totalQueue = pendingPayments.length + problemServices.length + pendingAbuse.length + openTickets.length + guestRefundHolds.length + reconciliationHolds.length;
+const holdsAmount = [...guestRefundHolds, ...reconciliationHolds].reduce((sum, h) => sum + h.amount, 0);
+const pendingAmount = pendingPayments.reduce((sum, inv) => sum + inv.amount, 0);
+const moneyAtRisk = holdsAmount + pendingAmount;
+const fmtAge = (ts: number) => {
+  const mins = Math.max(1, Math.round((now - ts) / 60000));
+  if (mins < 60) return lang === 'en' ? `${mins} min ago` : `${mins} phút trước`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return lang === 'en' ? `${hours} h ago` : `${hours} giờ trước`;
+  const days = Math.round(hours / 24);
+  return lang === 'en' ? `${days} d ago` : `${days} ngày trước`;
+};
 ---
 
 <section class="ws-stack">
   {flash && <p class="ws-notice is-ok"><Icon name="check" /> {flash}</p>}
   {error && <p class="ws-notice is-err"><Icon name="warning" /> {error}</p>}
 
-  <div class="ws-stats">
-    <a class="ws-stat" href="#pending-payments">
-      <span>{m.statPendingPay}</span>
-      <strong>{pendingPayments.length}</strong>
-    </a>
-    <a class="ws-stat" href="#problem-services">
-      <span>{m.statProblemSrv}</span>
-      <strong>{problemServices.length}</strong>
-    </a>
-    <a class="ws-stat" href="#pending-abuse">
-      <span>{m.statPendingAbuse}</span>
-      <strong>{pendingAbuse.length}</strong>
-    </a>
-    <a class="ws-stat" href="#open-tickets">
-      <span>{m.statOpenTickets}</span>
-      <strong>{openTickets.length}</strong>
-    </a>
-  </div>
+  <section class="ws-card queue-glance" aria-label={lang === 'en' ? 'Queue summary' : 'Tóm tắt hàng đợi'}>
+    <p class="queue-glance-main">
+      {totalQueue === 0
+        ? (lang === 'en' ? 'Nothing waiting. No money is stuck.' : 'Không có việc chờ. Không khoản tiền nào bị kẹt.')
+        : lang === 'en'
+          ? `${totalQueue} item(s) waiting · ${fmtVnd(moneyAtRisk)} needs a money decision`
+          : `${totalQueue} việc đang chờ · ${fmtVnd(moneyAtRisk)} cần quyết định về tiền`}
+    </p>
+    <nav class="queue-chips" aria-label={lang === 'en' ? 'Jump to queue section' : 'Đi tới mục trong hàng đợi'}>
+      {(guestRefundHolds.length + reconciliationHolds.length) > 0 && <a href="#money-holds"><strong>{guestRefundHolds.length + reconciliationHolds.length}</strong> {lang === 'en' ? 'money holds' : 'khoản tiền giữ'} · {fmtVnd(holdsAmount)}</a>}
+      <a href="#pending-payments" class:list={{ 'is-zero': pendingPayments.length === 0 }}><strong>{pendingPayments.length}</strong> {m.statPendingPay}{pendingPayments.length > 0 ? ` · ${fmtVnd(pendingAmount)}` : ''}</a>
+      <a href="#problem-services" class:list={{ 'is-zero': problemServices.length === 0 }}><strong>{problemServices.length}</strong> {m.statProblemSrv}</a>
+      <a href="#open-tickets" class:list={{ 'is-zero': openTickets.length === 0 }}><strong>{openTickets.length}</strong> {m.statOpenTickets}</a>
+      {pendingAbuse.length > 0 && <a href="#pending-abuse"><strong>{pendingAbuse.length}</strong> {m.statPendingAbuse}</a>}
+    </nav>
+  </section>
 
   {totalQueue === 0 && expiredServices.length === 0 && (
     <div class="ws-card">
       <p class="ws-empty">{m.allClear}</p>
     </div>
+  )}
+
+  {(guestRefundHolds.length > 0 || reconciliationHolds.length > 0) && (
+    <section class="ws-card" id="money-holds">
+      <div class="ws-card-head">
+        <div>
+          <h2>{lang === 'en' ? 'Money holds needing manual refund / reconciliation' : 'Khoản tiền giữ chờ hoàn / đối soát thủ công'} ({guestRefundHolds.length + reconciliationHolds.length})</h2>
+          <p class="admin-subline">{lang === 'en' ? 'Guest session money held in escrow (never credited to the host wallet) and gateway transfers that could not be auto-settled. Refund/reconcile manually, then mark resolved.' : 'Tiền khách thuê theo buổi giữ ký quỹ (không vào ví chủ phòng) và chuyển khoản cổng thanh toán chưa tự khớp được. Hoàn/đối soát thủ công rồi đánh dấu đã xử lý.'}</p>
+        </div>
+      </div>
+      <div class="ws-table-wrap">
+        <table class="ws-table">
+          <thead><tr><th><label class="holds-select-all"><input type="checkbox" id="holds-select-all" /> {lang === 'en' ? 'All' : 'Tất cả'}</label></th><th>{m.colAmount}</th><th>{lang === 'en' ? 'Source' : 'Nguồn'}</th><th>{lang === 'en' ? 'Detail' : 'Chi tiết'}</th><th>{m.colActions}</th></tr></thead>
+          <tbody>
+            {guestRefundHolds.map((hold) => (
+              <tr>
+                <td data-label={lang === 'en' ? 'Select' : 'Chọn'}><input type="checkbox" name="guest_hold_ids" value={hold.id} form="holds-bulk-form" aria-label={lang === 'en' ? 'Select guest refund hold' : 'Chọn khoản hoàn tiền khách thuê'} /></td>
+                <td data-label={m.colAmount}><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
+                <td data-label={lang === 'en' ? 'Source' : 'Nguồn'}>{lang === 'en' ? 'Guest refund hold' : 'Hoàn tiền khách thuê'}<small class="admin-subline">{hold.display_name || '—'}</small></td>
+                <td data-label={lang === 'en' ? 'Detail' : 'Chi tiết'}><code>{hold.reason}</code>{hold.invoice_id && <small class="admin-subline">invoice {hold.invoice_id.slice(0, 8)}</small>}</td>
+                <td data-label={m.colActions}>
+                  <form method="post" action="/admin/action-required/" data-confirm={lang === 'en' ? `Mark ${fmtVnd(hold.amount)} as refunded? Only after the guest actually received it outside Micahost.` : `Đánh dấu đã hoàn ${fmtVnd(hold.amount)}? Chỉ làm sau khi khách đã nhận tiền bên ngoài Micahost.`} data-confirm-title={lang === 'en' ? `Refunded ${fmtVnd(hold.amount)}` : `Đã hoàn ${fmtVnd(hold.amount)}`} data-confirm-label={lang === 'en' ? 'Mark refunded' : 'Đã hoàn'}>
+                    <input type="hidden" name="hold_id" value={hold.id} />
+                    <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Refund note' : 'Ghi chú hoàn tiền'} />
+                    <button class="ws-primary" type="submit">{lang === 'en' ? `Refunded ${fmtVnd(hold.amount)}` : `Đã hoàn ${fmtVnd(hold.amount)}`}</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+            {reconciliationHolds.map((hold) => (
+              <tr>
+                <td data-label={lang === 'en' ? 'Select' : 'Chọn'}><input type="checkbox" name="recon_hold_ids" value={hold.id} form="holds-bulk-form" aria-label={lang === 'en' ? 'Select reconciliation hold' : 'Chọn khoản đối soát'} /></td>
+                <td data-label={m.colAmount}><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
+                <td data-label={lang === 'en' ? 'Source' : 'Nguồn'}>{hold.provider}<small class="admin-subline"><code>{hold.external_id}</code></small></td>
+                <td data-label={lang === 'en' ? 'Detail' : 'Chi tiết'}><code>{hold.reason}</code><small class="admin-subline">{hold.invoice_numbers}</small></td>
+                <td data-label={m.colActions}>
+                  <form method="post" action="/admin/action-required/" data-confirm={lang === 'en' ? `Mark ${fmtVnd(hold.amount)} as reconciled? Only after matching it to a real transfer.` : `Đánh dấu đã đối soát ${fmtVnd(hold.amount)}? Chỉ làm sau khi đã khớp với chuyển khoản thật.`} data-confirm-title={lang === 'en' ? `Reconciled ${fmtVnd(hold.amount)}` : `Đã đối soát ${fmtVnd(hold.amount)}`} data-confirm-label={lang === 'en' ? 'Mark reconciled' : 'Đã đối soát'}>
+                    <input type="hidden" name="hold_id" value={hold.id} />
+                    <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Reconciliation note' : 'Ghi chú đối soát'} />
+                    <button class="ws-primary" type="submit">{lang === 'en' ? `Reconciled ${fmtVnd(hold.amount)}` : `Đã đối soát ${fmtVnd(hold.amount)}`}</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <form id="holds-bulk-form" method="post" action="/admin/action-required/" class="holds-bulk-form"
+        data-confirm={lang === 'en' ? 'Mark all selected holds as resolved? Only do this after refunding/reconciling them outside Micahost.' : 'Đánh dấu tất cả khoản đã chọn là đã xử lý? Chỉ làm sau khi đã hoàn tiền/đối soát bên ngoài Micahost.'}>
+        <input type="hidden" name="intent" value="resolve-holds-bulk" />
+        <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Shared note (optional)' : 'Ghi chú chung (tuỳ chọn)'} aria-label={lang === 'en' ? 'Shared note' : 'Ghi chú chung'} />
+        <button class="ws-primary" type="submit" id="holds-bulk-btn" disabled><Icon name="mica-check" /> <span id="holds-bulk-label">{lang === 'en' ? 'Select holds first' : 'Chọn khoản giữ trước'}</span></button>
+      </form>
+      <style>
+        .holds-bulk-form { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+        .holds-bulk-form input { flex: 1 1 220px; min-height: 44px; padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
+        .holds-bulk-form .ws-primary { min-height: 44px; }
+        #money-holds input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--brand); }
+      </style>
+    </section>
   )}
 
   <section class="ws-card" id="pending-payments">
@@ -91,15 +160,16 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
           <tbody>
             {pendingPayments.map((inv) => (
               <tr>
-                <td><strong>{inv.number}</strong><small class="admin-subline">{fmtTime(inv.due_at)}</small></td>
-                <td>{inv.email ?? `#${inv.account_id}`}</td>
-                <td>{inv.product_name}</td>
-                <td><strong>{fmtVnd(inv.amount)}</strong>{(inv.partial_paid_amount ?? 0) > 0 && <small class="admin-subline">{m.partialPaidWarnPre} {fmtVnd(inv.partial_paid_amount ?? 0)} · {m.partialRemainingPre} {fmtVnd(Math.max(0, inv.amount - (inv.partial_paid_amount ?? 0)))}</small>}</td>
-                <td><code>{inv.payment_reference || '—'}</code></td>
-                <td>
+                <td data-label={m.colInvoice}><strong>{inv.number}</strong><small class="admin-subline">{fmtTime(inv.due_at)}</small></td>
+                <td data-label={m.colCustomer}>{inv.email ?? `#${inv.account_id}`}</td>
+                <td data-label={m.colPlanContent}>{inv.product_name}</td>
+                <td data-label={m.colAmount}><strong>{fmtVnd(inv.amount)}</strong>{(inv.partial_paid_amount ?? 0) > 0 && <small class="admin-subline">{m.partialPaidWarnPre} {fmtVnd(inv.partial_paid_amount ?? 0)} · {m.partialRemainingPre} {fmtVnd(Math.max(0, inv.amount - (inv.partial_paid_amount ?? 0)))}</small>}</td>
+                <td data-label={m.colRef}><code>{inv.payment_reference || '—'}</code></td>
+                <td data-label={m.colActions}>
                   <div class="ws-inline-actions">
-                    <form method="post" action="/admin/action-required/">
-                      <input type="hidden" name="intent" value="approve-payment" />
+                    <form method="post" action="/admin/action-required/" data-confirm={(inv.partial_paid_amount ?? 0) > 0
+                      ? (lang === 'en' ? `Approve invoice ${inv.number} (${fmtVnd(inv.amount)}) with ${fmtVnd(inv.partial_paid_amount ?? 0)} already received and ${fmtVnd(Math.max(0, inv.amount - (inv.partial_paid_amount ?? 0)))} still short? The service activates now.` : `Duyệt hóa đơn ${inv.number} (${fmtVnd(inv.amount)}) khi đã nhận ${fmtVnd(inv.partial_paid_amount ?? 0)}, còn thiếu ${fmtVnd(Math.max(0, inv.amount - (inv.partial_paid_amount ?? 0)))}? Dịch vụ sẽ kích hoạt ngay.`)
+                      : (lang === 'en' ? `Approve invoice ${inv.number} for ${fmtVnd(inv.amount)}? The service activates now.` : `Duyệt hóa đơn ${inv.number} trị giá ${fmtVnd(inv.amount)}? Dịch vụ sẽ kích hoạt ngay.`)} data-confirm-title={m.approveBtn} data-confirm-label={m.approveBtn}>
                       <input type="hidden" name="invoice_id" value={inv.id} />
                       {(inv.partial_paid_amount ?? 0) > 0 && (
                         <select name="partial_disposition" required aria-label={m.partialDispositionAria}>
@@ -108,12 +178,11 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
                           <option value="credited_wallet">{m.partialCreditedOpt}</option>
                         </select>
                       )}
-                      <button class="ws-primary" type="submit">{m.approveBtn}</button>
+                      <button class="ws-primary" type="submit">{m.approveBtn} {fmtVnd(inv.amount)}</button>
                     </form>
-                    <form method="post" action="/admin/action-required/">
-                      <input type="hidden" name="intent" value="reject-payment" />
+                    <form method="post" action="/admin/action-required/" data-confirm={lang === 'en' ? `Reject the payment report for invoice ${inv.number} (${fmtVnd(inv.amount)})? The customer must report payment again.` : `Từ chối báo thanh toán của hóa đơn ${inv.number} (${fmtVnd(inv.amount)})? Khách phải báo thanh toán lại.`} data-confirm-title={m.rejectBtn} data-confirm-label={m.rejectBtn}>
                       <input type="hidden" name="invoice_id" value={inv.id} />
-                      <button class="ws-secondary" type="submit">{m.rejectBtn}</button>
+                      <button class="ws-secondary queue-reject" type="submit">{m.rejectBtn}</button>
                     </form>
                   </div>
                 </td>
@@ -125,68 +194,6 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
     )}
   </section>
 
-
-  {(guestRefundHolds.length > 0 || reconciliationHolds.length > 0) && (
-    <section class="ws-card" id="money-holds">
-      <div class="ws-card-head">
-        <div>
-          <h2>{lang === 'en' ? 'Money holds needing manual refund / reconciliation' : 'Khoản tiền giữ chờ hoàn / đối soát thủ công'} ({guestRefundHolds.length + reconciliationHolds.length})</h2>
-          <p class="admin-subline">{lang === 'en' ? 'Guest session money held in escrow (never credited to the host wallet) and gateway transfers that could not be auto-settled. Refund/reconcile manually, then mark resolved.' : 'Tiền khách thuê theo buổi giữ ký quỹ (không vào ví chủ phòng) và chuyển khoản cổng thanh toán chưa tự khớp được. Hoàn/đối soát thủ công rồi đánh dấu đã xử lý.'}</p>
-        </div>
-      </div>
-      <div class="ws-table-wrap">
-        <table class="ws-table">
-          <thead><tr><th aria-label={lang === 'en' ? 'Select for bulk resolve' : 'Chọn để xử lý hàng loạt'}></th><th>{m.colAmount}</th><th>{lang === 'en' ? 'Source' : 'Nguồn'}</th><th>{lang === 'en' ? 'Detail' : 'Chi tiết'}</th><th>{m.colActions}</th></tr></thead>
-          <tbody>
-            {guestRefundHolds.map((hold) => (
-              <tr>
-                <td><input type="checkbox" name="guest_hold_ids" value={hold.id} form="holds-bulk-form" aria-label={lang === 'en' ? 'Select guest refund hold' : 'Chọn khoản hoàn tiền khách thuê'} /></td>
-                <td><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
-                <td>{lang === 'en' ? 'Guest refund hold' : 'Hoàn tiền khách thuê'}<small class="admin-subline">{hold.display_name || '—'}</small></td>
-                <td><code>{hold.reason}</code>{hold.invoice_id && <small class="admin-subline">invoice {hold.invoice_id.slice(0, 8)}</small>}</td>
-                <td>
-                  <form method="post" action="/admin/action-required/">
-                    <input type="hidden" name="intent" value="resolve-guest-hold" />
-                    <input type="hidden" name="hold_id" value={hold.id} />
-                    <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Refund note' : 'Ghi chú hoàn tiền'} />
-                    <button class="ws-primary" type="submit">{lang === 'en' ? 'Mark refunded' : 'Đã hoàn'}</button>
-                  </form>
-                </td>
-              </tr>
-            ))}
-            {reconciliationHolds.map((hold) => (
-              <tr>
-                <td><input type="checkbox" name="recon_hold_ids" value={hold.id} form="holds-bulk-form" aria-label={lang === 'en' ? 'Select reconciliation hold' : 'Chọn khoản đối soát'} /></td>
-                <td><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
-                <td>{hold.provider}<small class="admin-subline"><code>{hold.external_id}</code></small></td>
-                <td><code>{hold.reason}</code><small class="admin-subline">{hold.invoice_numbers}</small></td>
-                <td>
-                  <form method="post" action="/admin/action-required/">
-                    <input type="hidden" name="intent" value="resolve-reconciliation-hold" />
-                    <input type="hidden" name="hold_id" value={hold.id} />
-                    <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Reconciliation note' : 'Ghi chú đối soát'} />
-                    <button class="ws-primary" type="submit">{lang === 'en' ? 'Mark reconciled' : 'Đã đối soát'}</button>
-                  </form>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <form id="holds-bulk-form" method="post" action="/admin/action-required/" class="holds-bulk-form"
-        data-confirm={lang === 'en' ? 'Mark all selected holds as resolved? Only do this after refunding/reconciling them outside Micahost.' : 'Đánh dấu tất cả khoản đã chọn là đã xử lý? Chỉ làm sau khi đã hoàn tiền/đối soát bên ngoài Micahost.'}>
-        <input type="hidden" name="intent" value="resolve-holds-bulk" />
-        <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Shared note (optional)' : 'Ghi chú chung (tuỳ chọn)'} aria-label={lang === 'en' ? 'Shared note' : 'Ghi chú chung'} />
-        <button class="ws-primary" type="submit"><Icon name="mica-check" /> {lang === 'en' ? 'Mark selected resolved' : 'Đã xử lý các khoản đã chọn'}</button>
-      </form>
-      <style>
-        .holds-bulk-form { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
-        .holds-bulk-form input { flex: 1 1 220px; min-height: 44px; padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
-        .holds-bulk-form .ws-primary { min-height: 44px; }
-        #money-holds input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--brand); }
-      </style>
-    </section>
-  )}
 
   <section class="ws-card" id="problem-services">
     <div class="ws-card-head">
@@ -214,12 +221,12 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
           <tbody>
             {problemServices.map((srv) => (
               <tr>
-                <td><strong>{srv.display_name || srv.hostname || srv.product_name}</strong><small class="admin-subline">#{srv.id.slice(0, 8)}</small></td>
-                <td>{srv.email}</td>
-                <td>{srv.panel_type.toUpperCase()} · {srv.location}</td>
-                <td><span class:list={['ws-status', srv.status === 'failed' ? 'is-err' : 'is-warn']}>{srv.status === 'failed' ? m.statusFailed : srv.status === 'provisioning' ? m.statusProvisioning : m.statusPending}</span></td>
-                <td><small>{srv.provision_error || m.noErrorInfo}</small></td>
-                <td>
+                <td data-label={m.colService}><strong>{srv.display_name || srv.hostname || srv.product_name}</strong><small class="admin-subline">#{srv.id.slice(0, 8)}</small></td>
+                <td data-label={m.colCustomer}>{srv.email}</td>
+                <td data-label={m.colTypeLoc}>{srv.panel_type.toUpperCase()} · {srv.location}</td>
+                <td data-label={m.colStatus}><span class:list={['ws-status', srv.status === 'failed' ? 'is-err' : 'is-warn']}>{srv.status === 'failed' ? m.statusFailed : srv.status === 'provisioning' ? m.statusProvisioning : m.statusPending}</span></td>
+                <td data-label={m.colError}><small>{srv.provision_error || m.noErrorInfo}</small></td>
+                <td data-label={m.colActions}>
                   <div class="ws-inline-actions">
                     {srv.status === 'provisioning' ? (
                       <button class="ws-secondary" type="button" disabled>{m.retryInProgress}</button>
@@ -264,12 +271,12 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
           <tbody>
             {pendingAbuse.map((rep) => (
               <tr>
-                <td><strong>{rep.service_label}</strong><small class="admin-subline">{rep.ip_address || m.noIp}</small></td>
-                <td>{rep.customer_email}</td>
-                <td><span class="ws-status is-err">{rep.category.toUpperCase()} · {rep.severity}</span></td>
-                <td>{rep.summary}</td>
-                <td>
-                  <form method="post" action="/admin/action-required/">
+                <td data-label={m.colServiceIp}><strong>{rep.service_label}</strong><small class="admin-subline">{rep.ip_address || m.noIp}</small></td>
+                <td data-label={m.colCustomer}>{rep.customer_email}</td>
+                <td data-label={m.colType}><span class="ws-status is-err">{rep.category.toUpperCase()} · {rep.severity}</span></td>
+                <td data-label={m.colDesc}>{rep.summary}</td>
+                <td data-label={m.colActions}>
+                  <form method="post" action="/admin/action-required/" data-confirm={lang === 'en' ? `Suspend the service in report “${rep.summary}”? The customer loses access immediately.` : `Tạm dừng dịch vụ trong báo cáo “${rep.summary}”? Khách mất quyền truy cập ngay.`} data-confirm-title={m.suspendBtn} data-confirm-label={m.suspendBtn}>
                     <input type="hidden" name="intent" value="suspend-abuse" />
                     <input type="hidden" name="report_id" value={rep.id} />
                     <button class="ws-secondary" type="submit">{m.suspendBtn}</button>
@@ -297,7 +304,7 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
           <a class="ws-item" href={`/admin/support/${t.id}/`}>
             <div>
               <strong>{t.subject}</strong>
-              <small>{t.email || `#${t.id}`} · {fmtTime(t.updated_at)}</small>
+              <small>{t.email || `#${t.id}`} · {fmtAge(t.updated_at)} · {fmtTime(t.updated_at)}</small>
             </div>
             <span class="ws-status is-warn">{m.ticketOpenBadge}</span>
           </a>
@@ -318,3 +325,40 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
     </section>
   )}
 </section>
+
+<style>
+  .queue-glance { display: grid; gap: 12px; }
+  .queue-glance-main { margin: 0; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .queue-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .queue-chips a { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .queue-chips a:hover { border-color: var(--accent); }
+  .queue-chips a.is-zero { opacity: .55; }
+  .queue-reject { color: var(--danger); }
+  .holds-select-all { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; min-height: 44px; }
+  #holds-bulk-btn:disabled { opacity: .48; cursor: not-allowed; }
+  #money-holds .ws-primary { min-height: 44px; white-space: normal; }
+  #money-holds td form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #money-holds td form input[name="note"] { flex: 1 1 140px; min-height: 44px; padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
+</style>
+<script>
+  const bulkBtn = document.getElementById('holds-bulk-btn') as HTMLButtonElement | null;
+  const bulkLabel = document.getElementById('holds-bulk-label');
+  const holdChecks = () => [...document.querySelectorAll<HTMLInputElement>('#money-holds input[name="guest_hold_ids"], #money-holds input[name="recon_hold_ids"]')];
+  const syncBulk = () => {
+    const n = holdChecks().filter((c) => c.checked).length;
+    if (bulkBtn) bulkBtn.disabled = n === 0;
+    if (bulkLabel) {
+      const en = document.documentElement.lang === 'en';
+      bulkLabel.textContent = n === 0
+        ? (en ? 'Select holds first' : 'Chọn khoản giữ trước')
+        : (en ? `Mark ${n} selected resolved` : `Đã xử lý ${n} khoản đã chọn`);
+    }
+  };
+  document.getElementById('money-holds')?.addEventListener('change', syncBulk);
+  document.getElementById('holds-select-all')?.addEventListener('change', (event) => {
+    const on = (event.target as HTMLInputElement).checked;
+    holdChecks().forEach((c) => { c.checked = on; });
+    syncBulk();
+  });
+  syncBulk();
+</script>

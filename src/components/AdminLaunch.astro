@@ -33,6 +33,11 @@ const groups: Array<{ id: LaunchGroup; label: string; icon: IconName }> = [
 const { counts } = readiness;
 const total = readiness.checks.length;
 const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0;
+// Operator order: blockers first, then warnings/manual, ready last —
+// inside every group, so the next click never hides below green rows.
+const severity: Record<LaunchStatus, number> = { block: 0, warn: 1, manual: 2, off: 3, ok: 4 };
+const blockers = readiness.checks.filter((c) => c.status === 'block');
+const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (c.status === 'warn' || c.status === 'manual') && c.href);
 ---
 <div class="lnc-stack">
   <section class:list={['ws-card', 'lnc-summary', readiness.readyToSell ? 'ready' : 'blocked']} aria-labelledby="lnc-summary-title">
@@ -52,6 +57,22 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
         {!readiness.production && <p class="lnc-dev-note">{lang === 'en' ? 'This host is not in production mode — verdicts are a preview; re-check on the real panel host.' : 'Máy này chưa ở chế độ production — kết quả chỉ là xem trước; kiểm tra lại trên panel host thật.'}</p>}
       </div>
     </div>
+    {blockers.length > 0 && (
+      <ol class="lnc-blockers" aria-label={lang === 'en' ? 'Blockers in fix order' : 'Mục chặn theo thứ tự xử lý'}>
+        {blockers.map((c, i) => (
+          <li>
+            <span class="lnc-blocker-step">{i + 1}</span>
+            <span class="lnc-blocker-name">{title(c)}</span>
+            {c.href
+              ? <a class:list={[i === 0 ? 'ws-primary' : 'ws-secondary', 'lnc-blocker-fix']} href={c.href}>{lang === 'en' ? `Fix: ${title(c)}` : `Xử lý: ${title(c)}`} <Icon name="mica-arrow-right" size={14} /></a>
+              : <span class="lnc-blocker-manual">{lang === 'en' ? 'No fix page — see detail below' : 'Không có trang xử lý — xem chi tiết bên dưới'}</span>}
+          </li>
+        ))}
+      </ol>
+    )}
+    {blockers.length === 0 && nextCheck?.href && (
+      <p class="lnc-next"><a class="ws-primary" href={nextCheck.href}>{lang === 'en' ? `Next: ${title(nextCheck)}` : `Việc tiếp theo: ${title(nextCheck)}`} <Icon name="mica-arrow-right" size={14} /></a></p>
+    )}
     <div class="lnc-counts" role="list" aria-label={lang === 'en' ? 'Checklist summary' : 'Tóm tắt checklist'}>
       <span class="lnc-badge ok" role="listitem"><Icon name="mica-check" /> {counts.ok} {statusLabel.ok}</span>
       <span class="lnc-badge warn" role="listitem"><Icon name="mica-warning" /> {counts.warn} {statusLabel.warn}</span>
@@ -65,7 +86,7 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
   </section>
 
   {groups.map((group) => {
-    const items = readiness.checks.filter((c) => c.group === group.id);
+    const items = readiness.checks.filter((c) => c.group === group.id).sort((a, b) => severity[a.status] - severity[b.status]);
     if (!items.length) return null;
     return (
       <section class="ws-card lnc-group" aria-labelledby={`lnc-${group.id}`}>
@@ -83,7 +104,7 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
                   <span class:list={['lnc-badge', c.status]}>{statusLabel[c.status]}</span>
                 </div>
                 <p>{detail(c)}</p>
-                {c.href && <a class="lnc-fix" href={c.href}>{lang === 'en' ? 'Open fix page' : 'Mở trang xử lý'} <Icon name="mica-arrow-right" size={14} /></a>}
+                {c.href && <a class="lnc-fix" href={c.href} aria-label={lang === 'en' ? `Open fix page for ${title(c)}` : `Mở trang xử lý ${title(c)}`}>{lang === 'en' ? 'Open fix page' : 'Mở trang xử lý'} <Icon name="mica-arrow-right" size={14} /></a>}
               </div>
             </li>
           ))}
@@ -101,7 +122,17 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
   .lnc-summary-main { display: flex; gap: .9rem; align-items: flex-start; }
   .lnc-summary-main h2 { margin: 0 0 .3rem; font-size: 1.2rem; }
   .lnc-summary-main p { margin: 0; opacity: .85; max-width: 72ch; }
-  .lnc-summary-icon { display: inline-flex; padding: .6rem; border-radius: var(--radius-lg); background: var(--violet-soft); }
+  .lnc-summary-icon { display: inline-flex; padding: .6rem; border-radius: var(--radius-lg); background: var(--surface-raised); color: var(--muted); }
+  .lnc-summary.blocked .lnc-summary-icon { background: var(--danger-soft); color: var(--danger); }
+  .lnc-summary.ready .lnc-summary-icon { background: var(--success-soft); color: var(--success); }
+  .lnc-blockers { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+  .lnc-blockers li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .55rem .7rem; border: 1px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-soft); }
+  .lnc-blocker-step { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-pill); background: var(--danger-solid); color: var(--ink); font-size: 12px; font-weight: 800; flex: none; }
+  .lnc-blocker-name { font-weight: 700; flex: 1 1 160px; min-width: 0; }
+  .lnc-blocker-fix { min-height: 44px; }
+  .lnc-blocker-manual { color: var(--muted); font-size: .85rem; }
+  .lnc-next { margin: 0; }
+  .lnc-next .ws-primary { min-height: 44px; }
   .lnc-dev-note { margin-top: .45rem !important; font-weight: 700; }
   .lnc-counts { display: flex; flex-wrap: wrap; gap: .45rem; }
   .lnc-badge { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .6rem; border-radius: var(--radius-pill); font-size: .78rem; font-weight: 700; white-space: nowrap; }
@@ -111,7 +142,7 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
   .lnc-badge.off { background: color-mix(in srgb, currentColor 10%, transparent); }
   .lnc-badge.manual { background: var(--accent-soft); color: var(--accent); }
   .lnc-meter { height: 10px; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); }
-  .lnc-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--violet), var(--success)); transition: width .4s ease; }
+  .lnc-meter span { display: block; height: 100%; border-radius: inherit; background: var(--success); transition: width .4s ease; }
   .lnc-group-count { font-weight: 800; opacity: .75; }
   .lnc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
   .lnc-item { display: flex; gap: .75rem; padding: .75rem .85rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: var(--radius-lg); align-items: flex-start; }

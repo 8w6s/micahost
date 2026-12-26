@@ -360,7 +360,8 @@
 .service-upgrade-form select { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 40px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; text-overflow: ellipsis; }
 .admin-refund-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; max-width: 240px; }
 .admin-refund-box[open] { min-width: 190px; }
-.admin-refund-box summary { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12px; font-weight: 700; color: var(--warning); list-style: none; white-space: nowrap; }
+.admin-refund-box summary { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); list-style: none; white-space: nowrap; min-height: 44px; }
+.admin-refund-box summary:hover { color: var(--danger); }
 .admin-refund-form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); min-width: 0; }
 .admin-refund-form input[type="text"], .admin-refund-form input:not([type]) { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 12px; }
 .admin-refund-suspend { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); cursor: pointer; }

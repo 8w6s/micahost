@@ -40,7 +40,7 @@ const soldPct = quota.quotaRamGb > 0 ? Math.min(100, (quota.soldRamGb / quota.qu
 const reservedPct = quota.quotaRamGb > 0
   ? Math.min(100 - soldPct, (quota.reservedRamGb / quota.quotaRamGb) * 100) : 0;
 ---
-<div class="pub-stack" data-pub-i18n={JSON.stringify({ noneSelected: t.noneSelected, selectedCount: t.selectedCount, pickFirst: t.pickFirst, confirmPublish: t.confirmPublish, confirmUnpublish: t.confirmUnpublish, confirmPrices: t.confirmPrices, confirmMore: t.confirmMore })}>
+<div class="pub-stack" data-pub-i18n={JSON.stringify({ noneSelected: t.noneSelected, selectedCount: t.selectedCount, pickFirst: t.pickFirst, confirmPublish: t.confirmPublish, confirmUnpublish: t.confirmUnpublish, confirmPrices: t.confirmPrices, confirmMore: t.confirmMore, remainingRamGb: quota.remainingRamGb, ramFit: lang === 'en' ? 'selected game RAM {ram} GB · {left} GB quota left' : 'RAM game đã chọn {ram} GB · quota còn {left} GB', ramOver: lang === 'en' ? 'selected game RAM {ram} GB exceeds {left} GB quota left — needs override reason' : 'RAM game đã chọn {ram} GB vượt quota còn {left} GB — cần lý do override' })}>
   {flash && <p class="client-alert success" role="status"><Icon name="mica-check" /> {flash}</p>}
   {error && (
     <div class="client-alert error" role="alert">
@@ -60,18 +60,26 @@ const reservedPct = quota.quotaRamGb > 0
       </span>
     </div>
 
+    <p class="pub-gate-line" role="status">
+      <strong>{t.gateTitle}:</strong>
+      {gate.gateReached
+        ? (lang === 'en' ? `reached — committed ${num(gate.committedMonthlyVnd)} ₫/month (${gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 0 })}% of node cost)` : `đã đạt — cam kết ${num(gate.committedMonthlyVnd)} ₫/tháng (${gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 0 })}% chi phí node)`)
+        : (lang === 'en' ? `not yet — committed ${num(gate.committedMonthlyVnd)} ₫/month, short ${num(gate.shortfallToGateLowVnd)} ₫ to the 60% gate` : `chưa đạt — cam kết ${num(gate.committedMonthlyVnd)} ₫/tháng, còn thiếu ${num(gate.shortfallToGateLowVnd)} ₫ tới cổng 60%`)}
+      <a href="#pub-waitlist-title">{lang === 'en' ? 'Waitlist & interest detail' : 'Chi tiết waitlist & quan tâm'} <Icon name="mica-arrow-right" size={14} /></a>
+    </p>
     <div class="pub-meter" role="img" aria-label={fmt(t.meterAria, { used: fmtGb(quota.usedRamGb), quota: fmtGb(quota.quotaRamGb) })}>
       <span class="pub-meter-sold" style={`width:${soldPct}%`}></span>
       <span class="pub-meter-reserved" style={`width:${reservedPct}%`}></span>
     </div>
     <div class="pub-stats">
-      <div><small>{t.statNode}</small><strong>{fmtGb(quota.config.nodeRamGb)} / {fmtGb(quota.sellableRamGb)}</strong><span>{fmt(t.statHostReserve, { ram: fmtGb(quota.config.hostReserveRamGb) })}</span></div>
-      <div><small>{fmt(t.statQuota, { percent: quota.config.quotaPercent })}</small><strong>{fmtGb(quota.quotaRamGb)}</strong><span>{quota.usedPercentOfQuota > 100 ? fmt(t.statQuotaOver, { used: fmtGb(quota.usedRamGb), quota: fmtGb(quota.quotaRamGb) }) : fmt(t.statQuotaUsed, { percent: quota.usedPercentOfQuota.toLocaleString(locale, { maximumFractionDigits: 0 }) })}</span></div>
+      <div><small>{t.statRemaining}</small><strong>{fmtGb(quota.remainingRamGb)}</strong><span>{t.statRemainingDetail}</span></div>
       <div><small>{t.statSold}</small><strong>{fmtGb(quota.soldRamGb)}</strong><span>{fmt(t.statSoldDetail, { count: quota.soldServiceCount })}</span></div>
       <div><small>{t.statWaitlist}</small><strong>{fmtGb(quota.reservedRamGb)}</strong><span>{fmt(t.statWaitlistDetail, { notified: quota.waitlistNotified, waiting: quota.waitlistWaiting })}</span></div>
-      <div><small>{t.statRemaining}</small><strong>{fmtGb(quota.remainingRamGb)}</strong><span>{t.statRemainingDetail}</span></div>
+      <div><small>{fmt(t.statQuota, { percent: quota.config.quotaPercent })}</small><strong>{fmtGb(quota.quotaRamGb)}</strong><span>{quota.usedPercentOfQuota > 100 ? fmt(t.statQuotaOver, { used: fmtGb(quota.usedRamGb), quota: fmtGb(quota.quotaRamGb) }) : fmt(t.statQuotaUsed, { percent: quota.usedPercentOfQuota.toLocaleString(locale, { maximumFractionDigits: 0 }) })}</span></div>
+      <div><small>{t.statNode}</small><strong>{fmtGb(quota.config.nodeRamGb)} / {fmtGb(quota.sellableRamGb)}</strong><span>{fmt(t.statHostReserve, { ram: fmtGb(quota.config.hostReserveRamGb) })}</span></div>
     </div>
 
+    <details class="pub-config-wrap"><summary>{lang === 'en' ? 'Quota settings & waitlist notify' : 'Cấu hình quota & báo waitlist'}</summary>
     <form class="pub-config" action="/admin/publish/" method="post">
       <input type="hidden" name="intent" value="save-quota" />
       <label>{t.cfgNodeRam}<input name="node_ram_gb" type="number" min="4" max="8192" step="1" value={quota.config.nodeRamGb} required /></label>
@@ -92,6 +100,7 @@ const reservedPct = quota.quotaRamGb > 0
       <button class="ws-secondary" type="submit"><Icon name="mica-bell" /> {t.notifyNow}</button>
       <span>{t.notifyNote}</span>
     </form>
+    </details>
   </section>
 
   <section class="ws-card" aria-labelledby="pub-list-title">
@@ -130,14 +139,18 @@ const reservedPct = quota.quotaRamGb > 0
 
       <div class="pub-actions">
         <span id="pub-selected-count" role="status">{t.noneSelected}</span>
+        <span id="pub-selected-ram" class="pub-selected-ram" role="status"></span>
         <button class="ws-secondary" type="button" id="pub-select-visible">{t.selectVisible}</button>
         <button class="ws-secondary" type="button" id="pub-clear-selection">{t.clearSelection}</button>
-        <label class="pub-override">{t.overrideReason}
-          <input name="override_reason" maxlength="300" placeholder={t.overridePlaceholder} />
-        </label>
+        <button class="ws-primary" type="button" data-pub-action="bulk-publish" disabled><Icon name="mica-rocket" /> {t.publishSelected}</button>
         <button class="ws-secondary" type="button" data-pub-action="bulk-prices" disabled><Icon name="mica-edit" /> {t.savePrices}</button>
         <button class="ws-secondary pub-danger-btn" type="button" data-pub-action="bulk-unpublish" disabled><Icon name="mica-eye-off" /> {t.unpublishSelected}</button>
-        <button class="ws-primary" type="button" data-pub-action="bulk-publish" disabled><Icon name="mica-rocket" /> {t.publishSelected}</button>
+        <details class="pub-override-wrap">
+          <summary>{t.overrideReason}</summary>
+          <label class="pub-override"><span class="sr-only">{t.overrideReason}</span>
+            <input name="override_reason" maxlength="300" placeholder={t.overridePlaceholder} />
+          </label>
+        </details>
       </div>
 
       {groups.map((group) => (
@@ -162,7 +175,7 @@ const reservedPct = quota.quotaRamGb > 0
                 data-search={`${c.name} ${c.group}`.toLowerCase()}
               >
                 <label class="pub-check">
-                  <input type="checkbox" name="ids" value={c.id} data-pub-check data-name={c.name} disabled={Boolean(c.blockReason) && !c.enabled} />
+                  <input type="checkbox" name="ids" value={c.id} data-pub-check data-name={c.name} data-ram={c.line === 'game' ? (c.ramGb ?? 0) : 0} data-enabled={c.enabled ? '1' : '0'} disabled={Boolean(c.blockReason) && !c.enabled} />
                   <span class="sr-only">{fmt(t.selectPlan, { name: c.name })}</span>
                 </label>
                 <div class="pub-main">
@@ -329,6 +342,16 @@ const reservedPct = quota.quotaRamGb > 0
         countEl.textContent = n ? fill(pubCopy.selectedCount || '', { count: n }) : pubCopy.noneSelected || '';
       }
       actionButtons.forEach((button) => { button.disabled = n === 0; });
+      const ramEl = document.getElementById('pub-selected-ram');
+      if (ramEl) {
+        const ram = selected().filter((c) => c.dataset.enabled !== '1')
+          .reduce((sum, c) => sum + (Number(c.dataset.ram) || 0), 0);
+        const left = Number(pubCopy.remainingRamGb) || 0;
+        ramEl.textContent = n && ram > 0
+          ? fill(ram > left ? pubCopy.ramOver || '' : pubCopy.ramFit || '', { ram: ram.toLocaleString(undefined, { maximumFractionDigits: 1 }), left: left.toLocaleString(undefined, { maximumFractionDigits: 1 }) })
+          : '';
+        ramEl.classList.toggle('is-over', ram > left && ram > 0);
+      }
     };
     form.addEventListener('change', updateCount);
     // Chọn/bỏ chọn toàn bộ dòng đang hiển thị sau lọc/tìm — 1 chạm thay
@@ -443,8 +466,8 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-badge.danger { background: var(--danger-soft); color: var(--danger); }
   .pub-badge.draft { background: color-mix(in srgb, currentColor 10%, transparent); }
   .pub-meter { display: flex; height: 16px; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); margin: .8rem 0; }
-  .pub-meter-sold { background: var(--violet); }
-  .pub-meter-reserved { background: repeating-linear-gradient(45deg, var(--warning-soft) 0 6px, var(--warning) 6px 12px); }
+  .pub-meter-sold { background: var(--success); }
+  .pub-meter-reserved { background: var(--warning); opacity: .55; }
   .pub-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7rem; }
   .pub-stats > div { display: grid; gap: .15rem; padding: .7rem .8rem; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: var(--radius); }
   .pub-stats small { opacity: .75; font-weight: 600; }
@@ -466,7 +489,15 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-locations { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: var(--radius); padding: .45rem .7rem; display: flex; flex-wrap: wrap; gap: .6rem; }
   .pub-locations legend { font-size: .78rem; font-weight: 700; padding: 0 .3rem; }
   .pub-locations label { display: inline-flex; gap: .3rem; align-items: center; font-size: .85rem; }
-  .pub-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; padding: .8rem; border-radius: var(--radius-lg); background: var(--violet-soft); margin-bottom: 1rem; }
+  .pub-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; padding: .8rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); margin-bottom: 1rem; position: sticky; top: 12px; z-index: 30; box-shadow: var(--shadow-card); }
+  .pub-selected-ram { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pub-selected-ram.is-over { color: var(--warning); font-weight: 700; }
+  .pub-gate-line { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin: .8rem 0 0; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: var(--radius); font-size: .9rem; }
+  .pub-gate-line a { display: inline-flex; gap: .3rem; align-items: center; font-weight: 700; min-height: 44px; }
+  .pub-config-wrap, .pub-override-wrap { margin-top: 1rem; }
+  .pub-config-wrap summary, .pub-override-wrap summary { cursor: pointer; font-weight: 700; font-size: .88rem; color: var(--muted); min-height: 44px; display: flex; align-items: center; }
+  .pub-override-wrap { flex: 1 1 100%; margin-top: 0; }
+  .pub-actions .ws-primary, .pub-actions .ws-secondary { min-height: 44px; }
   .pub-actions #pub-selected-count { font-weight: 800; padding-bottom: .55rem; }
   .pub-override { flex: 1 1 260px; }
   .pub-danger-btn { color: var(--danger); }
@@ -479,7 +510,7 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-row.published { border-color: var(--success-border); }
   .pub-row.blocked { opacity: .82; border-style: dashed; }
   .pub-check { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: pointer; }
-  .pub-check input { width: 22px; height: 22px; accent-color: var(--violet); }
+  .pub-check input { width: 22px; height: 22px; accent-color: var(--brand); }
   .pub-actions button:disabled { opacity: .48; cursor: not-allowed; }
   .pub-config input, .pub-config select, .pub-filter select, .pub-search input, .pub-override input, .pub-price input { min-height: 44px; }
   .pub-locations label { min-height: 44px; }
@@ -502,13 +533,14 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-wait-row { display: grid; grid-template-columns: auto 1fr auto; gap: .8rem; align-items: center; padding: .6rem .8rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: var(--radius-lg); }
   .pub-wait-row > div { display: grid; gap: .15rem; min-width: 0; }
   .pub-wait-row span { font-size: .83rem; opacity: .88; }
-  .pub-pos { font-weight: 900; font-size: 1.05rem; color: var(--violet); }
+  .pub-pos { font-weight: 800; font-size: 1.05rem; color: var(--muted); font-variant-numeric: tabular-nums; }
   .pub-dialog { border: none; border-radius: var(--radius-lg); padding: 1.4rem; max-width: min(520px, 92vw); }
   .pub-dialog::backdrop { background: rgb(0 0 0 / .45); }
   .pub-dialog ul { max-height: 240px; overflow: auto; margin: .6rem 0 1rem 1.1rem; }
   .pub-dialog-actions { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: flex-end; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   @media (max-width: 760px) {
+    .pub-actions { top: 64px; }
     .pub-row { grid-template-columns: auto 1fr; }
     .pub-price { grid-column: 2; justify-items: start; }
     .pub-price input { width: 160px; }
