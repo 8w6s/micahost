@@ -14,11 +14,11 @@
  * and SRV records are never proxyable anyway.
  *
  * Ownership marker: every record we create carries the comment
- * `micahost-game-subdomain service=<id>`. Reconcile only deletes records
- * carrying our marker (or, inside the dedicated game-domain namespace,
- * unmarked A/AAAA/CNAME/SRV records at exactly the claimed names — see
- * subdomain.ts). A foreign comment means a human manages that record and
- * reconcile must surface a conflict instead of overwriting it.
+ * `micahost-game-subdomain service=<id>`. Reconcile only deletes/reuses
+ * records whose comment names exactly this service (or, inside the
+ * dedicated game-domain namespace, unmarked records at exactly the
+ * current claimed name — see subdomain.ts). Another service's records
+ * and foreign comments are never touched.
  */
 
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME' | 'SRV';
@@ -73,8 +73,24 @@ export const DNS_RECORD_COMMENT_PREFIX = 'micahost-game-subdomain';
 export function dnsRecordComment(serviceId: string): string {
   return `${DNS_RECORD_COMMENT_PREFIX} service=${serviceId}`;
 }
-export function isOurDnsComment(comment: string | null | undefined): boolean {
-  return typeof comment === 'string' && comment.startsWith(DNS_RECORD_COMMENT_PREFIX);
+/** Exact owner service id from a record comment, or null. Ownership is
+ *  per-service (M2 bughunt7): a prefix match alone must never authorize
+ *  deleting/reusing a record — after a hold expires and another account
+ *  reclaims the name, the old owner's reconcile would otherwise delete
+ *  the new owner's live records. */
+export function dnsCommentServiceId(comment: string | null | undefined): string | null {
+  if (typeof comment !== 'string') return null;
+  const match = /^micahost-game-subdomain service=([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$/
+    .exec(comment.trim());
+  return match ? match[1] : null;
+}
+export function isOurDnsComment(
+  comment: string | null | undefined,
+  serviceId?: string,
+): boolean {
+  const owner = dnsCommentServiceId(comment);
+  if (owner === null) return false;
+  return serviceId === undefined || owner === serviceId;
 }
 
 /* ------------------------------------------------------------------ */
@@ -319,6 +335,10 @@ export function dnsProviderConfigState(
   return { state: 'ready', kind: 'cloudflare' };
 }
 
+/* L10: the mock is a process-wide singleton — re-instantiating it per
+   sync made dev/demo "synced" records vanish between calls. */
+let sharedMockProvider: MockDnsProvider | null = null;
+
 /** Construct the configured provider, or null when unconfigured/invalid. */
 export function dnsProviderFromEnv(
   env: Record<string, string | undefined> = process.env,
@@ -326,7 +346,10 @@ export function dnsProviderFromEnv(
 ): DnsProvider | null {
   const config = dnsProviderConfigState(env);
   if (config.state !== 'ready') return null;
-  if (config.kind === 'mock') return new MockDnsProvider();
+  if (config.kind === 'mock') {
+    sharedMockProvider ??= new MockDnsProvider();
+    return sharedMockProvider;
+  }
   return new CloudflareDnsProvider({
     zoneId: (env.MICAHOST_CLOUDFLARE_ZONE_ID ?? '').trim(),
     token: (env.MICAHOST_CLOUDFLARE_API_TOKEN ?? '').trim(),

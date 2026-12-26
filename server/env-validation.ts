@@ -127,9 +127,16 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   const gameDomainRaw = get(env, 'MICAHOST_GAME_DOMAIN').toLowerCase()
     .replace(/^\*\./, '').replace(/\.$/, '');
   if (gameDomainRaw) {
+    /* Keep in sync with gameDomain() in server/shop/subdomain.ts
+       (this module stays dependency-free): punycode labels and
+       >200-char bases are rejected there, so they must fail boot
+       here instead of silently disabling the feature (L10). */
     const labels = gameDomainRaw.split('.');
-    const validDomain = labels.length >= 2
-      && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+    const validDomain = gameDomainRaw.length <= 200
+      && !/^\d+\.\d+\.\d+\.\d+$/.test(gameDomainRaw)
+      && labels.length >= 2
+      && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)
+        && !label.startsWith('xn--'))
       && /^[a-z]{2,63}$/.test(labels[labels.length - 1])
       && !['local', 'internal', 'localhost', 'invalid', 'test', 'example'].includes(labels[labels.length - 1]);
     if (!validDomain) {

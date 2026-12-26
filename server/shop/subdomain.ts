@@ -54,6 +54,14 @@ export const SUBDOMAIN_MAX_LENGTH = 32;
 export const SUBDOMAIN_RENAME_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const SUBDOMAIN_GRACE_MS = 14 * 86_400_000;
 export const SUBDOMAIN_DNS_TTL = 300;
+/** M7 anti-squat: claim needs real remaining term (session/near-expiry
+ *  services cannot park a name behind the 14-day hold), held (not live)
+ *  names per account are capped, and total live+held is capped. */
+export const SUBDOMAIN_MIN_REMAINING_MS = 7 * 86_400_000;
+export const SUBDOMAIN_MAX_HELD_PER_ACCOUNT = 5;
+export const SUBDOMAIN_MAX_NAMES_PER_ACCOUNT = 25;
+/** M1: one sync lease per row; write-backs CAS on sync_version. */
+const SYNC_CLAIM_MS = 120_000;
 const SYNC_BATCH_LIMIT = 50;
 const SYNC_RETRY_BASE_MS = 60_000;
 const SYNC_RETRY_MAX_MS = 6 * 60 * 60 * 1000;
@@ -289,6 +297,15 @@ export function ensureSubdomainSchema(db: ReturnType<typeof database>): void {
     ON game_subdomains(lower(name)) WHERE status = 'active'`);
   db.run(`CREATE INDEX IF NOT EXISTS game_subdomains_sync_due
     ON game_subdomains(sync_status, next_retry_at)`);
+  const columns = new Set(
+    db.query<{ name: string }, []>('PRAGMA table_info(game_subdomains)').all().map((r) => r.name),
+  );
+  const addColumn = (name: string, ddl: string) => {
+    if (!columns.has(name)) db.run(`ALTER TABLE game_subdomains ADD COLUMN ${ddl}`);
+  };
+  addColumn('sync_version', 'sync_version INTEGER NOT NULL DEFAULT 0');
+  addColumn('sync_claim_token', "sync_claim_token TEXT NOT NULL DEFAULT ''");
+  addColumn('sync_claim_expires_at', 'sync_claim_expires_at INTEGER NOT NULL DEFAULT 0');
   db.run(`CREATE TABLE IF NOT EXISTS game_subdomain_holds (
     name TEXT PRIMARY KEY,
     account_id INTEGER NOT NULL,
@@ -324,6 +341,9 @@ interface SubdomainRow {
   grace_until: number | null;
   created_at: number;
   updated_at: number;
+  sync_version: number;
+  sync_claim_token: string;
+  sync_claim_expires_at: number;
 }
 
 export interface GameSubdomainView {
@@ -461,15 +481,44 @@ interface ServiceForSubdomain {
   status: string;
   docker_image: string | null;
   selected_os: string | null;
+  expires_at: number;
+}
+
+function tableExists(db: ReturnType<typeof database>, name: string): boolean {
+  return Boolean(db.query<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+  ).get(name));
+}
+
+/** Pay-by-play services have no monthly expiry (expires_at is stale). */
+function isPayByPlayService(db: ReturnType<typeof database>, serviceId: string): boolean {
+  if (tableExists(db, 'service_sleep_settings')) {
+    const row = db.query<{ billing_type: string }, [string]>(
+      'SELECT billing_type FROM service_sleep_settings WHERE service_id = ?',
+    ).get(serviceId);
+    if (row?.billing_type === 'pay_by_play') return true;
+  }
+  const row = db.query<{ provision_config: string | null }, [string]>(`
+    SELECT cp.provision_config FROM services s
+    LEFT JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE s.id = ?`).get(serviceId);
+  if (!row?.provision_config) return false;
+  try {
+    const parsed = JSON.parse(row.provision_config) as Record<string, unknown>;
+    return parsed.billingType === 'pay_by_play' || parsed.billing_type === 'pay_by_play';
+  } catch { return false; }
 }
 
 function loadEligibleService(
   db: ReturnType<typeof database>,
   serviceId: string,
   accountId: number,
+  now: number,
+  mode: 'claim' | 'rename',
 ): ServiceForSubdomain {
   const svc = db.query<ServiceForSubdomain, [string]>(
-    'SELECT id, account_id, product_name, panel_type, status, docker_image, selected_os FROM services WHERE id = ?',
+    'SELECT id, account_id, product_name, panel_type, status, docker_image, selected_os, expires_at FROM services WHERE id = ?',
   ).get(serviceId);
   if (!svc) throw new SubdomainError('not-found', 'Không tìm thấy dịch vụ.', 404);
   if (svc.account_id !== accountId) {
@@ -481,7 +530,85 @@ function loadEligibleService(
   if (svc.status !== 'active') {
     throw new SubdomainError('service-ineligible', 'Dịch vụ cần đang hoạt động mới nhận được subdomain.', 409);
   }
+  // M7: ephemeral session services must not park names behind the
+  // 14-day post-termination hold.
+  if (tableExists(db, 'rental_sessions')
+    && db.query<{ id: string }, [string]>(
+      'SELECT id FROM rental_sessions WHERE service_id = ? LIMIT 1',
+    ).get(serviceId)) {
+    throw new SubdomainError('service-ineligible',
+      'Subdomain miễn phí dành cho máy chủ game dài hạn, không áp dụng cho buổi chơi theo giờ.', 409);
+  }
+  if (!isPayByPlayService(db, serviceId)) {
+    const minRemaining = mode === 'claim' ? SUBDOMAIN_MIN_REMAINING_MS : 0;
+    if (svc.expires_at <= now + minRemaining) {
+      throw new SubdomainError('service-ineligible',
+        mode === 'claim'
+          ? 'Dịch vụ cần còn hạn ít nhất 7 ngày mới nhận được subdomain. Hãy gia hạn trước rồi thử lại.'
+          : 'Dịch vụ đã hết hạn nên không đổi tên subdomain được. Hãy gia hạn trước.', 409);
+    }
+  }
   return svc;
+}
+
+/** L10: an explicitly-off / invalid DNS provider can never sync, so
+ *  claims would only squat names. (Unconfigured/partial still allows
+ *  the operator-staging pending flow the env warning describes.) */
+function assertDnsClaimable(env: Record<string, string | undefined>): void {
+  const raw = (env.MICAHOST_DNS_PROVIDER ?? '').trim().toLowerCase();
+  if (raw === 'off' || raw === 'none') {
+    throw new SubdomainError('feature-off',
+      'Đồng bộ DNS subdomain đang tắt trên hệ thống nên chưa nhận tên được.', 409);
+  }
+  const config = dnsProviderConfigState(env);
+  if (config.state === 'invalid') {
+    throw new SubdomainError('feature-off',
+      'Cấu hình DNS subdomain đang lỗi nên chưa nhận tên được; quản trị cần sửa cấu hình trước.', 409);
+  }
+}
+
+/** M7: per-account live+held caps + release/claim shared cooldown. */
+function assertAntiSquat(
+  db: ReturnType<typeof database>,
+  input: { serviceId: string; accountId: number; name: string },
+  now: number,
+): void {
+  const live = db.query<{ name: string }, [number]>(
+    "SELECT name FROM game_subdomains WHERE account_id = ? AND status = 'active'",
+  ).all(input.accountId).map((r) => r.name.toLowerCase());
+  const held = new Set<string>();
+  for (const row of db.query<{ name: string }, [number, number]>(
+    'SELECT name FROM game_subdomain_holds WHERE account_id = ? AND hold_until > ?',
+  ).all(input.accountId, now)) held.add(row.name.toLowerCase());
+  for (const row of db.query<{ name: string }, [number, number]>(
+    `SELECT name FROM game_subdomains WHERE account_id = ? AND status = 'released'
+      AND grace_until IS NOT NULL AND grace_until > ?`,
+  ).all(input.accountId, now)) held.add(row.name.toLowerCase());
+  for (const name of live) held.delete(name);
+  const reclaimingOwn = held.has(input.name) || live.includes(input.name);
+  if (!reclaimingOwn && held.size >= SUBDOMAIN_MAX_HELD_PER_ACCOUNT) {
+    throw new SubdomainError('rate-limited',
+      `Tài khoản đang giữ chỗ ${held.size} tên subdomain vừa giải phóng/đổi tên (tối đa ${SUBDOMAIN_MAX_HELD_PER_ACCOUNT}). `
+      + 'Hãy nhận lại một tên đang giữ hoặc chờ hết thời gian giữ chỗ.', 429);
+  }
+  if (!reclaimingOwn && live.length + held.size >= SUBDOMAIN_MAX_NAMES_PER_ACCOUNT) {
+    throw new SubdomainError('rate-limited',
+      `Tài khoản đã đạt giới hạn ${SUBDOMAIN_MAX_NAMES_PER_ACCOUNT} tên subdomain (đang dùng + giữ chỗ).`, 429);
+  }
+  /* Release -> claim a *different* name on the same service shares the
+     24h rename cooldown; reclaiming the same name (undo) is immediate. */
+  const recentRelease = db.query<{ name: string; created_at: number }, [string, number]>(
+    `SELECT name, created_at FROM game_subdomain_holds
+     WHERE service_id = ? AND reason IN ('released', 'terminated') AND created_at > ?
+     ORDER BY created_at DESC LIMIT 1`,
+  ).get(input.serviceId, now - SUBDOMAIN_RENAME_COOLDOWN_MS);
+  if (recentRelease && recentRelease.name.toLowerCase() !== input.name) {
+    const hours = Math.ceil(
+      (recentRelease.created_at + SUBDOMAIN_RENAME_COOLDOWN_MS - now) / 3_600_000);
+    throw new SubdomainError('cooldown',
+      `Vừa giải phóng subdomain ${recentRelease.name} gần đây, chờ khoảng ${hours} giờ nữa mới nhận tên khác được `
+      + '(nhận lại đúng tên cũ thì được ngay).', 429);
+  }
 }
 
 function sweepExpiredHolds(db: ReturnType<typeof database>, now: number): void {
@@ -541,6 +668,7 @@ export function claimGameSubdomain(
   }
   const verdict = validateSubdomainName(input.name, base);
   if (!verdict.ok) throw new SubdomainError(verdict.code, verdict.message);
+  assertDnsClaimable(env);
   if (!claimLimiter.allow(`subdomain-claim:${input.accountId}`, 10, 3_600_000, now)
     || !claimLimiter.allow(`subdomain-claim-svc:${input.serviceId}`, 5, 3_600_000, now)) {
     throw new SubdomainError('rate-limited', 'Thao tác subdomain quá nhanh, chờ một lúc rồi thử lại.', 429);
@@ -550,7 +678,8 @@ export function claimGameSubdomain(
   const fqdn = `${verdict.name}.${base}`;
   const run = db.transaction((): SubdomainRow => {
     sweepExpiredHolds(db, now);
-    const svc = loadEligibleService(db, input.serviceId, input.accountId);
+    const svc = loadEligibleService(db, input.serviceId, input.accountId, now, 'claim');
+    assertAntiSquat(db, { serviceId: svc.id, accountId: input.accountId, name: verdict.name }, now);
     const existing = getRowByService(db, svc.id);
     if (existing) {
       throw new SubdomainError('already-claimed', `Dịch vụ đã có subdomain ${existing.fqdn}. Hãy đổi tên thay vì nhận thêm.`, 409);
@@ -603,9 +732,10 @@ export function renameGameSubdomain(
   ensureSubdomainSchema(db);
   const fqdn = `${verdict.name}.${base}`;
   let previousFqdn = '';
+  assertDnsClaimable(env);
   const run = db.transaction((): SubdomainRow => {
     sweepExpiredHolds(db, now);
-    const svc = loadEligibleService(db, input.serviceId, input.accountId);
+    const svc = loadEligibleService(db, input.serviceId, input.accountId, now, 'rename');
     const existing = getRowByService(db, svc.id);
     if (!existing) {
       throw new SubdomainError('not-found', 'Dịch vụ chưa có subdomain để đổi tên. Hãy nhận một tên trước.', 404);
@@ -621,7 +751,8 @@ export function renameGameSubdomain(
       db.query(`UPDATE game_subdomains
         SET name = ?, fqdn = ?, base_domain = ?, previous_fqdn = ?,
             sync_status = 'pending', sync_attempts = 0, next_retry_at = NULL,
-            last_error = NULL, renamed_at = ?, updated_at = ?
+            last_error = NULL, renamed_at = ?, updated_at = ?,
+            sync_version = sync_version + 1
         WHERE id = ?`)
         .run(verdict.name, fqdn, base, existing.fqdn, now, now, existing.id);
     } catch (error) {
@@ -673,7 +804,8 @@ export function releaseGameSubdomain(
     releasedFqdn = row.fqdn;
     db.query(`UPDATE game_subdomains
       SET status = 'released', sync_status = 'deleting', sync_attempts = 0,
-          next_retry_at = NULL, released_at = ?, grace_until = ?, updated_at = ?
+          next_retry_at = NULL, released_at = ?, grace_until = ?, updated_at = ?,
+          sync_version = sync_version + 1
       WHERE id = ?`)
       .run(now, now + SUBDOMAIN_GRACE_MS, now, row.id);
     db.query(`INSERT INTO game_subdomain_holds (name, account_id, service_id, reason, hold_until, created_at)
@@ -890,21 +1022,49 @@ function sanitizeSyncError(error: unknown): string {
   return message.replace(/Bearer\s+\S+/gi, 'Bearer [redacted]').slice(0, 300);
 }
 
+/**
+ * M1: a mutation (release/rename) that landed while this sync was in
+ * flight wins. The stale sync must not write its result back; instead
+ * re-queue the row in its *current* state so reconcile converges on
+ * the new name / deletion (including records the stale sync may have
+ * just created for a since-released name).
+ */
+function requeueSuperseded(
+  db: ReturnType<typeof database>,
+  row: SubdomainRow,
+  now: number,
+): void {
+  db.query(`UPDATE game_subdomains
+    SET next_retry_at = NULL, updated_at = ?,
+        sync_status = CASE
+          WHEN status = 'released' AND sync_status = 'deleted' THEN 'deleting'
+          WHEN status = 'released' AND sync_status = 'synced' THEN 'deleting'
+          ELSE sync_status END
+    WHERE id = ? AND sync_version <> ?`)
+    .run(now, row.id, row.sync_version);
+  log.warn('subdomain.dns_sync_superseded', {
+    serviceId: row.service_id, fqdn: row.fqdn,
+  });
+}
+
 function markSyncFailure(
   db: ReturnType<typeof database>,
   row: SubdomainRow,
   message: string,
   now: number,
   keepPending = false,
-): void {
+): boolean {
   const attempts = row.sync_attempts + 1;
   const backoff = Math.min(SYNC_RETRY_BASE_MS * 2 ** Math.min(attempts, 10), SYNC_RETRY_MAX_MS);
-  db.query(`UPDATE game_subdomains
+  const changed = db.query(`UPDATE game_subdomains
     SET sync_status = ?, last_error = ?, sync_attempts = ?,
         next_retry_at = ?, updated_at = ?
-    WHERE id = ?`)
+    WHERE id = ? AND sync_version = ? AND status = ?`)
     .run(keepPending ? (row.status === 'released' ? 'deleting' : 'pending') : 'error',
-      message.slice(0, 300), attempts, now + backoff, now, row.id);
+      message.slice(0, 300), attempts, now + backoff, now, row.id,
+      row.sync_version, row.status).changes;
+  if (changed !== 1) requeueSuperseded(db, row, now);
+  return changed === 1;
 }
 
 /**
@@ -912,6 +1072,14 @@ function markSyncFailure(
  * records, delete stale ours (rename leftovers, A<->CNAME switches,
  * released names). Never throws; failures land in sync_status/last_error
  * with backoff so the panel and scheduler surface them.
+ *
+ * M1: a per-row lease stops two processes syncing the same row at once
+ * (duplicate provider records), and every write-back CASes on
+ * (sync_version, status) so a release/rename landing mid-sync wins —
+ * the stale sync re-queues instead of resurrecting released DNS or
+ * marking a renamed row synced with no records for the new name.
+ * M2: only records whose comment names exactly this service are
+ * deleted/reused; another tenant's records are never touched.
  */
 export async function syncGameSubdomain(
   rowId: string,
@@ -925,13 +1093,44 @@ export async function syncGameSubdomain(
   const now = opts.now ?? Date.now();
   const db = database();
   ensureSubdomainSchema(db);
+  const claimToken = randomUUID();
+  const claimed = db.query(`UPDATE game_subdomains
+    SET sync_claim_token = ?, sync_claim_expires_at = ?
+    WHERE id = ? AND sync_claim_expires_at <= ?`)
+    .run(claimToken, now + SYNC_CLAIM_MS, rowId, now).changes;
+  if (claimed !== 1) {
+    const exists = db.query<{ id: string }, [string]>(
+      'SELECT id FROM game_subdomains WHERE id = ?').get(rowId);
+    return exists
+      ? { ok: false, error: 'sync-in-progress' }
+      : { ok: false, error: 'not-found' };
+  }
+  try {
+    return await syncClaimedSubdomain(rowId, env, now, opts.provider);
+  } finally {
+    db.query(`UPDATE game_subdomains
+      SET sync_claim_token = '', sync_claim_expires_at = 0
+      WHERE id = ? AND sync_claim_token = ?`).run(rowId, claimToken);
+  }
+}
+
+async function syncClaimedSubdomain(
+  rowId: string,
+  env: Record<string, string | undefined>,
+  now: number,
+  providerOpt: DnsProvider | null | undefined,
+): Promise<{ ok: boolean; error: string | null }> {
+  const db = database();
   const row = db.query<SubdomainRow, [string]>(
     'SELECT * FROM game_subdomains WHERE id = ?',
   ).get(rowId);
   if (!row) return { ok: false, error: 'not-found' };
-  if (row.sync_status === 'deleted') return { ok: true, error: null };
+  if (row.sync_status === 'deleted' && row.status === 'released') {
+    return { ok: true, error: null };
+  }
+  const superseded = { ok: false, error: 'superseded-by-newer-change' } as const;
 
-  const provider = opts.provider !== undefined ? opts.provider : dnsProviderFromEnv(env);
+  const provider = providerOpt !== undefined ? providerOpt : dnsProviderFromEnv(env);
   if (!provider) {
     const config = dnsProviderConfigState(env);
     const message = config.state === 'partial'
@@ -946,8 +1145,10 @@ export async function syncGameSubdomain(
   try {
     const knownRefs = parseProviderRecords(row.provider_records);
     if (row.status === 'released') {
-      /* Delete exactly the records we created (by id), plus any of ours
-         still visible at the names (partial earlier sync). */
+      /* Delete exactly the records we created (by id), plus any of this
+         service's still visible at the names (partial earlier sync).
+         Another tenant may have reclaimed the name since (M2): their
+         records carry their service id and are left alone. */
       const names = [row.fqdn, `_minecraft._tcp.${row.fqdn}`];
       const seen = new Set<string>();
       for (const ref of knownRefs) {
@@ -957,16 +1158,29 @@ export async function syncGameSubdomain(
       for (const name of names) {
         for (const existing of await provider.listByName(name)) {
           if (seen.has(existing.id)) continue;
-          if (isOurDnsComment(existing.comment)) await provider.deleteRecord(existing.id);
+          if (isOurDnsComment(existing.comment, row.service_id)) {
+            await provider.deleteRecord(existing.id);
+          }
         }
       }
-      db.query(`UPDATE game_subdomains
+      const changed = db.query(`UPDATE game_subdomains
         SET sync_status = 'deleted', provider_records = '[]', previous_fqdn = NULL,
             last_error = NULL, sync_attempts = 0, next_retry_at = NULL,
             last_synced_at = ?, updated_at = ?
-        WHERE id = ?`).run(now, now, row.id);
+        WHERE id = ? AND sync_version = ? AND status = 'released'`)
+        .run(now, now, row.id, row.sync_version).changes;
+      if (changed !== 1) { requeueSuperseded(db, row, now); return superseded; }
       log.info('subdomain.dns_deleted', { serviceId: row.service_id, fqdn: row.fqdn });
       return { ok: true, error: null };
+    }
+
+    /* L10: base domain changed since claim — never write the old fqdn
+       into the new zone. Rename migrates the row to the new base. */
+    const base = gameDomain(env);
+    if (base && row.base_domain !== base) {
+      const message = `Tên miền gốc subdomain đã đổi (${row.base_domain} → ${base}); hãy đổi tên subdomain để chuyển sang tên miền mới.`;
+      markSyncFailure(db, row, message, now, true);
+      return { ok: false, error: message };
     }
 
     const target = resolveSubdomainTarget(row.service_id, env);
@@ -976,9 +1190,9 @@ export async function syncGameSubdomain(
       return { ok: false, error: message };
     }
     const desired = buildDesiredDnsRecords({ fqdn: row.fqdn, serviceId: row.service_id, target });
+    const currentNames = new Set([row.fqdn, `_minecraft._tcp.${row.fqdn}`]);
     const namesToInspect = new Set<string>([
-      row.fqdn,
-      `_minecraft._tcp.${row.fqdn}`,
+      ...currentNames,
       ...(row.previous_fqdn
         ? [row.previous_fqdn, `_minecraft._tcp.${row.previous_fqdn}`]
         : []),
@@ -988,21 +1202,23 @@ export async function syncGameSubdomain(
     for (const name of namesToInspect) {
       existingByName.set(name, await provider.listByName(name));
     }
-    /* Foreign-comment guard: a human-managed record at our names is a
-       conflict to surface, never something to silently overwrite. */
-    for (const records of existingByName.values()) {
-      for (const existing of records) {
-        if (['A', 'AAAA', 'CNAME', 'SRV'].includes(existing.type)
-          && existing.comment && !isOurDnsComment(existing.comment)) {
-          throw new Error(`Bản ghi DNS ${existing.type} ${existing.name} đang được quản lý thủ công ngoài hệ thống; quản trị cần xử lý trước khi đồng bộ.`);
-        }
+    /* Conflict guard at the *current* names only: a human-managed or
+       another service's record there is surfaced, never overwritten.
+       At previous/leftover names, foreign records simply are not ours
+       to touch (the name may have been reclaimed — M2). */
+    for (const name of currentNames) {
+      for (const existing of existingByName.get(name) ?? []) {
+        if (!['A', 'AAAA', 'CNAME', 'SRV'].includes(existing.type)) continue;
+        if (!existing.comment) continue; // unmarked in dedicated namespace: reusable
+        if (isOurDnsComment(existing.comment, row.service_id)) continue;
+        throw new Error(`Bản ghi DNS ${existing.type} ${existing.name} đang được quản lý thủ công ngoài dịch vụ này; quản trị cần xử lý trước khi đồng bộ.`);
       }
     }
     const nextRefs: ProviderRecordRef[] = [];
-    const desiredKeys = new Set(desired.map((record) => `${record.type}:${record.name}`));
     for (const record of desired) {
       const candidates = (existingByName.get(record.name) ?? [])
-        .filter((existing) => existing.type === record.type);
+        .filter((existing) => existing.type === record.type
+          && (isOurDnsComment(existing.comment, row.service_id) || !existing.comment));
       const exact = candidates.find((existing) => recordMatchesDesired(existing, record));
       if (exact) {
         nextRefs.push({ id: exact.id, type: exact.type, name: exact.name });
@@ -1012,26 +1228,30 @@ export async function syncGameSubdomain(
       const id = await provider.upsert(record, reusable?.id);
       nextRefs.push({ id, type: record.type, name: record.name });
     }
-    /* Delete stale records of ours that are no longer desired (old name
-       after rename, address-family switch, Minecraft SRV removed). */
+    /* Delete stale records of *this service* that are no longer desired
+       (old name after rename, address-family switch, SRV removed), plus
+       unmarked records at the current names in the dedicated namespace.
+       Another tenant's / foreign-comment records are never deleted. */
     const keepIds = new Set(nextRefs.map((ref) => ref.id));
-    for (const records of existingByName.values()) {
+    for (const [name, records] of existingByName) {
       for (const existing of records) {
         if (keepIds.has(existing.id)) continue;
         if (!['A', 'AAAA', 'CNAME', 'SRV'].includes(existing.type)) continue;
-        const key = `${existing.type}:${existing.name}`;
-        if (desiredKeys.has(key) && existing.comment && !isOurDnsComment(existing.comment)) continue;
+        const ours = isOurDnsComment(existing.comment, row.service_id);
+        const unmarkedCurrent = !existing.comment && currentNames.has(name);
+        if (!ours && !unmarkedCurrent) continue;
         await provider.deleteRecord(existing.id);
       }
     }
-    db.query(`UPDATE game_subdomains
+    const changed = db.query(`UPDATE game_subdomains
       SET sync_status = 'synced', target_host = ?, target_port = ?,
           minecraft = ?, provider_records = ?, previous_fqdn = NULL,
           last_error = NULL, sync_attempts = 0, next_retry_at = NULL,
           last_synced_at = ?, updated_at = ?
-      WHERE id = ?`)
+      WHERE id = ? AND sync_version = ? AND status = 'active' AND fqdn = ?`)
       .run(target.host, target.port, target.minecraft ? 1 : 0,
-        JSON.stringify(nextRefs), now, now, row.id);
+        JSON.stringify(nextRefs), now, now, row.id, row.sync_version, row.fqdn).changes;
+    if (changed !== 1) { requeueSuperseded(db, row, now); return superseded; }
     log.info('subdomain.dns_synced', {
       serviceId: row.service_id, fqdn: row.fqdn,
       targetHost: target.host, targetPort: target.port, records: nextRefs.length,
@@ -1097,7 +1317,8 @@ export async function runSubdomainSyncTick(
   }
   const due = db.query<{ id: string }, [number, number]>(`
     SELECT id FROM game_subdomains
-    WHERE sync_status IN ('pending', 'error', 'deleting')
+    WHERE (sync_status IN ('pending', 'error', 'deleting')
+        OR (status = 'released' AND sync_status <> 'deleted'))
       AND (next_retry_at IS NULL OR next_retry_at <= ?)
     ORDER BY updated_at ASC LIMIT ?`).all(now, Math.max(1, Math.min(200, opts.limit ?? SYNC_BATCH_LIMIT)));
   /* Synced rows re-verify hourly: node migration / port change / manual
