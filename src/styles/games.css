@@ -131,3 +131,46 @@ code.game-code { background: var(--surface-raised); border: 1px solid var(--bord
   .game-port-table tbody td[data-label]:last-child { grid-column: 1 / -1; }
   .game-cta { min-height: 44px; }
 }
+
+/* Mobile UX 2026-12-26 (M2 + minor 2): catalog density, detail CTA. */
+.game-cta-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.game-cta-row .game-hero-cta, .game-cta-row .game-cta { min-height: 48px; }
+.game-cta-note { margin-top: 12px !important; font-size: 13px; line-height: 1.55; }
+.game-sticky-cta { display: none; }
+@media (max-width: 800px) {
+  .games-hero { padding-block: 24px 18px; }
+  .games-hero h1 { font-size: 28px; margin: 6px 0 8px; }
+  .games-hero p.lead { font-size: 14px; line-height: 1.55; }
+  .games-stats { gap: 6px; margin-top: 14px; }
+  .games-stats span { padding: 6px 10px; font-size: 12px; }
+  .games-toolbar { margin-block: 16px 14px; gap: 10px; }
+  .games-filters {
+    flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none;
+    -webkit-overflow-scrolling: touch; padding-right: 28px;
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
+  .games-filters::-webkit-scrollbar { display: none; }
+  .games-filters button { flex: none; min-height: 44px; padding: 8px 14px; }
+  .games-toolbar select, .games-toolbar input[type='search'] { min-height: 48px; font-size: 16px; }
+  .game-card { padding: 18px; gap: 10px; }
+  .game-card-foot { flex-wrap: wrap; }
+  .game-card-foot .game-cta { min-height: 48px; flex: 1; justify-content: center; }
+  .game-detail-hero { padding-block: 20px 20px; }
+  .game-detail-head { gap: 12px; margin-top: 8px; }
+  .game-detail-head .game-icon { width: 52px; height: 52px; }
+  .game-cta-row > * { flex: 1 1 150px; justify-content: center; }
+  .game-detail-grid { padding-block: 20px 110px; }
+  .game-sticky-cta {
+    position: fixed; z-index: 30; inset: auto 0 0;
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px max(16px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    backdrop-filter: blur(14px);
+  }
+  .game-sticky-cta > span { display: grid; font-weight: 800; white-space: nowrap; }
+  .game-sticky-cta > span small { color: var(--dim); font-size: 11px; font-weight: 600; }
+  .game-sticky-cta .button { flex: 1; justify-content: center; min-height: 48px; }
+  .game-table .game-preset-price strong { white-space: normal; line-height: 1.45; }
+}

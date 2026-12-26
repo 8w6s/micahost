@@ -4,7 +4,7 @@ import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameCatalog } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
-import { getPricingConfig, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
+import { getPricingConfig, monthlyCapVnd, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
@@ -14,7 +14,7 @@ const t = getMessages(lang).surfaces.games;
 const games = gameCatalog();
 const products = listCatalogProducts(false);
 const priceFor = (eggId: string) => {
-  const open = products.filter((p) => p.provision_config?.eggId === eggId && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0);
+  const open = products.filter((p) => p.provision_config?.eggId === eggId && p.enabled === 1 && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0);
   return open.length ? Math.min(...open.map((p) => p.monthly_price ?? 0)) : 0;
 };
 const fmtVnd = (n: number) => formatVndLang(n, lang);
@@ -52,7 +52,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
           <option value="999">{t.playersMore16}</option>
         </select>
       </label>
-      <input type="search" data-search placeholder={t.searchPlaceholder} aria-label={t.searchAria} />
+      <input type="search" data-search placeholder={t.searchPlaceholder} aria-label={t.searchAria} enterkeyhint="search" autocomplete="off" autocapitalize="none" />
       <span class="games-count" data-count data-count-label={t.countLabel} role="status"></span>
     </div>
 
@@ -85,7 +85,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
               <span class="game-price">{price > 0
                 ? fmt(t.priceFrom, { price: fmtVnd(price) })
                 : suggestedFor(game.egg.id, small.ramMb)
-                  ? fmt(t.priceDraft, { price: fmtVnd(suggestedFor(game.egg.id, small.ramMb) ?? 0), sessionPrice: fmtVnd(sessionPriceForRamVnd(small.ramMb / 1024, 3, pricingCfg)) })
+                  ? fmt(t.priceDraft, { hourly: fmtVnd(payByPlayHourlyVnd(small.ramMb / 1024, pricingCfg)), cap: fmtVnd(monthlyCapVnd(small.ramMb / 1024, pricingCfg)), sessionPrice: fmtVnd(sessionPriceForRamVnd(small.ramMb / 1024, 3, pricingCfg)) })
                   : <span class="soon">{t.priceSoon}</span>}</span>
               <a class="game-cta" href={`/games/${game.slug}/`} aria-label={fmt(t.viewConfigAria, { title: game.title })}>{t.viewConfig} <Icon name="arrow-right" /></a>
             </div>

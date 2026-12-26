@@ -754,6 +754,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         if (value && [...el.options].some((o) => o.value === value)) el.value = value;
       };
       restore(product, saved.productId);
+      // Deep link from game detail: ?product= wins over the remembered choice.
+      const wantedProduct = new URLSearchParams(location.search).get('product');
+      if (wantedProduct) restore(product, wantedProduct);
       restore(hours, saved.hours);
       restore(split, saved.split);
     } catch {}

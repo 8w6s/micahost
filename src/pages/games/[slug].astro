@@ -36,6 +36,17 @@ const sessionLabel = game ? (g.sessionLabels[game.session as keyof typeof g.sess
 const licenseLabel = game?.licenseLabel ? (g.licenseLabels[game.license as keyof typeof g.licenseLabels] || game.licenseLabel) : null;
 const blurb = game ? (g.blurbs[game.slug as keyof typeof g.blurbs] || game.blurb) : '';
 const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.eggDescriptions] || game.egg.description) : '';
+// CTA state per existing systems: monthly order needs a published,
+// orderable product; sessions need an enabled product; the waitlist
+// only accepts published monthly plans. Draft games get an honest
+// pre-launch path (account first), never a fake order/session link.
+const openProducts = products.filter((p) => p.enabled === 1 && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0);
+const sessionProducts = products.filter((p) => p.enabled === 1 && (p.monthly_price ?? 0) > 0);
+const cheapestOpen = openProducts.length ? openProducts.reduce((a, b) => ((a.monthly_price ?? 0) <= (b.monthly_price ?? 0) ? a : b)) : null;
+const cheapestSession = sessionProducts.length ? sessionProducts.reduce((a, b) => ((a.monthly_price ?? 0) <= (b.monthly_price ?? 0) ? a : b)) : null;
+const ctaState = cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft';
+const registerHref = game ? `/register/?next=${encodeURIComponent(`/games/${game.slug}/`)}` : '/register/';
+const stickyPrice = game ? fmtVnd(sessionPriceForRamVnd((game.egg.mica.resourcePresets[0]).ramMb / 1024, 3, pricingCfg)) : '';
 ---
 {game ? (
 <GamesShell title={`${game.title} — ${t.titleSuffix}`} description={blurb}>
@@ -46,6 +57,21 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
       <div>
         <h1>{game.title}</h1>
         <p>{blurb}</p>
+        <div class="game-cta-row">
+          {ctaState === 'open' && cheapestOpen && <>
+            <a class="button button-primary game-hero-cta" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
+            <a class="game-cta" href={`/customer/sessions/?product=${cheapestOpen.id}`}>{t.sessionCta}</a>
+          </>}
+          {ctaState === 'session' && cheapestSession && <>
+            <a class="button button-primary game-hero-cta" href={`/customer/sessions/?product=${cheapestSession.id}`}>{t.sessionCta} <Icon name="arrow-right" /></a>
+            <a class="game-cta" href={`/order/?type=game&plan=${cheapestSession.id}`}>{t.waitlistCta}</a>
+          </>}
+          {ctaState === 'draft' && <>
+            <a class="button button-primary game-hero-cta" href={registerHref}>{t.draftCta} <Icon name="arrow-right" /></a>
+            <a class="game-cta" href="/games/">{t.otherGames}</a>
+          </>}
+        </div>
+        <p class="game-cta-note" role="status">{ctaState === 'open' ? t.openNotice : ctaState === 'session' ? t.sessionNotice : t.draftNotice}</p>
         <div class="game-meta" style="margin-top:14px">
           {game.playersLabel && <span>{game.playersLabel.replace(/người$/, g.playersSuffix)}</span>}
           {game.tier !== 'top' && <span>{t.tierSecond}</span>}
@@ -78,11 +104,13 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
                   <td class="game-preset-price" data-label={t.colPrice}>{open
                     ? <strong>{fmt(t.priceMonthly, { price: fmtVnd(product.monthly_price ?? 0) })}</strong>
                     : suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id)
-                      ? <strong>{fmt(t.priceDraft, { price: fmtVnd(suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id) ?? 0) })}</strong>
+                      ? <strong>{fmt(t.priceDraftHourly, { hourly: fmtVnd(payByPlayHourlyVnd(preset.ramMb / 1024, pricingCfg)), cap: fmtVnd(monthlyCapVnd(preset.ramMb / 1024, pricingCfg)), session: fmtVnd(sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)) })}</strong>
                       : fmt(t.priceSessionOnly, { price: fmtVnd(sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)), hourly: fmtVnd(payByPlayHourlyVnd(preset.ramMb / 1024, pricingCfg)) })}</td>
                   <td class="game-preset-action">{open
                     ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
-                    : <span class="game-price-note">{t.priceReview}</span>}</td>
+                    : product && product.enabled === 1 && (product.monthly_price ?? 0) > 0
+                      ? <a class="game-cta" href={`/customer/sessions/?product=${product.id}`}>{t.sessionCta} <Icon name="arrow-right" /></a>
+                      : <a class="game-cta" href={registerHref}>{t.draftRowCta} <Icon name="arrow-right" /></a>}</td>
                 </tr>
               );
             })}
@@ -130,6 +158,14 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
       </div>
     </aside>
   </div></section>
+  <div class="game-sticky-cta">
+    <span>{fmt(t.stickyFrom, { price: stickyPrice })}<small>{ctaState === 'draft' ? t.priceReview : t.sessionCta}</small></span>
+    {ctaState === 'open' && cheapestOpen
+      ? <a class="button button-primary" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.orderNow}</a>
+      : ctaState === 'session' && cheapestSession
+        ? <a class="button button-primary" href={`/customer/sessions/?product=${cheapestSession.id}`}>{t.sessionCta}</a>
+        : <a class="button button-primary" href={registerHref}>{t.draftRowCta}</a>}
+  </div>
 </GamesShell>
 ) : (
 <GamesShell title={t.notFoundTitle} description={t.notFoundDescription}>
