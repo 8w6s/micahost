@@ -67,6 +67,10 @@ import {
 } from '../../../../../server/modpack-installer';
 import { modrinthImageProxyUrl } from '../../../../../server/modrinth-images';
 import { getOpOutcome, getOpProgress } from '../../../../../server/op-progress';
+import {
+  SnapError, discardSnapshotUpload, exportSnapshot, getSnapshotStatus,
+  importSnapshot, receiveSnapshotUpload, streamSnapshotFile,
+} from '../../../../../server/micasnap';
 import { isRestoreInProgress } from '../../../../../server/service-locks';
 
 export const prerender = false;
@@ -130,6 +134,8 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'game-backup-restore': { limit: 3, windowMs: 30 * 60_000 },
   'game-backup-delete': { limit: 10, windowMs: 10 * 60_000 },
   'game-backup-download': { limit: 20, windowMs: 10 * 60_000 },
+  'snap-export': { limit: 5, windowMs: 30 * 60_000 },
+  'snap-import': { limit: 3, windowMs: 30 * 60_000 },
   'file-upload': { limit: 30, windowMs: 10 * 60_000 },
   /* Handshake GET is cheap and precedes every batch/retry; sharing
      the POST bucket made a 30-file batch 429 its own tail (L3). */
@@ -175,6 +181,7 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   // pay-by-play services have no monthly expiry, so they skip this gate.
   const sleepAction = action === 'sleep' || action.startsWith('sleep-')
     || action.startsWith('game-backup')
+    || action.startsWith('snap-')
     /* Subdomain status/check/release stay available while suspended;
        claim/rename keep the active-service gate below. */
     || action === 'subdomain' || action === 'subdomain-check'
@@ -928,7 +935,7 @@ async function handleBackupGet(service: ShopService, action: string, url: URL, a
     if (action === 'game-backups') {
       const status = getBackupStatus(service.id);
       if (!status) return errJson(m, 'serverNotFound', 404);
-      return json({ backups: status });
+      return json({ backups: status, snapshot: getSnapshotStatus(service.id) });
     }
     if (action === 'game-backup-download') {
       if (actorId !== service.account_id && !isFullAdmin(actorId)) {
@@ -1002,6 +1009,95 @@ async function handleBackupPost(service: ShopService, action: string, request: R
     return backupErrorResponse(error, m, isEn);
   }
   return errJson(m, 'actionNotFound', 404);
+}
+
+/* .micasnap portable snapshot (server/micasnap.ts, docs/micasnap.md).
+   Export stays available while suspended/expired inside the 7-day
+   download window; import requires an active service (module guard).
+   Owner-or-full-admin only, like backup download/restore. */
+const SNAP_ACTIONS = new Set(['snap-status', 'snap-export', 'snap-import']);
+
+function snapErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
+  if (error instanceof SnapError) {
+    const dict = isEn ? errorsEn : errorsVi;
+    const code = `snap.${error.code}`;
+    /* VI keeps the detailed module message (file names, safety id);
+       EN maps by stable code like backups. */
+    const text = isEn
+      ? ((dict as Record<string, string>)[code] ?? m.snapFailed)
+      : error.message;
+    return json({ error: text, message: text, code }, error.status);
+  }
+  console.error('panel snap api error:', error instanceof Error ? error.message : error);
+  return errJson(m, 'snapFailed', 502);
+}
+
+async function handleSnapGet(service: ShopService, action: string, actorId: number, m: ApiMessages, isEn: boolean) {
+  try {
+    if (action === 'snap-status') {
+      const status = getSnapshotStatus(service.id);
+      if (!status) return errJson(m, 'serverNotFound', 404);
+      return json({ snapshot: status });
+    }
+    if (action === 'snap-export') {
+      if (actorId !== service.account_id && !isFullAdmin(actorId)) {
+        return errJson(m, 'snapOwnerOnly', 403);
+      }
+      const result = await exportSnapshot(service.id, { accountId: service.account_id });
+      if (actorId !== service.account_id) {
+        recordPanelOperation(service.id, actorId, `Xuất bản chụp .micasnap bởi quản trị #${actorId}`);
+      }
+      return new Response(streamSnapshotFile(result.filePath), {
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(result.sizeBytes),
+          'Content-Disposition': `attachment; filename="${result.fileName}"`,
+          'Cache-Control': 'no-store',
+          'x-mica-snap-sha256': result.sha256,
+        },
+      });
+    }
+  } catch (error) {
+    return snapErrorResponse(error, m, isEn);
+  }
+  return errJson(m, 'actionNotFound', 404);
+}
+
+async function handleSnapPost(service: ShopService, action: string, request: Request, url: URL, actorId: number, m: ApiMessages, isEn: boolean) {
+  if (actorId !== service.account_id && !isFullAdmin(actorId)) {
+    return errJson(m, 'snapOwnerOnly', 403);
+  }
+  if (action !== 'snap-import') return errJson(m, 'actionNotFound', 404);
+  if (url.searchParams.get('confirm') !== '1') {
+    return errJson(m, 'snapImportConfirm', 400);
+  }
+  let uploadPath: string | null = null;
+  try {
+    /* Raw body streams to a capped temp file (no multipart RAM copy);
+       the module validates the whole file before touching the server. */
+    uploadPath = await receiveSnapshotUpload(request.body);
+    const result = await importSnapshot(service.id, uploadPath, {
+      accountId: service.account_id, actorId,
+    });
+    if (actorId !== service.account_id) {
+      recordPanelOperation(service.id, actorId, `Nhập bản chụp .micasnap bởi quản trị #${actorId} trên dịch vụ của khách #${service.account_id}`);
+    }
+    return json({
+      imported: true,
+      files: result.files,
+      artifactsInstalled: result.artifactsInstalled,
+      modpackInstalled: result.modpackInstalled,
+      variablesApplied: result.variablesApplied,
+      preImportBackupId: result.preImportBackupId,
+      wasRunning: result.wasRunning,
+      backups: getBackupStatus(service.id),
+      snapshot: getSnapshotStatus(service.id),
+    });
+  } catch (error) {
+    return snapErrorResponse(error, m, isEn);
+  } finally {
+    if (uploadPath) discardSnapshotUpload(uploadPath);
+  }
 }
 
 /* One-click plugin/mod installer (server/modpack-installer.ts).
@@ -1249,6 +1345,9 @@ export const GET: APIRoute = async (context) => {
     if (BACKUP_ACTIONS.has(String(action))) {
       return await handleBackupGet(service, String(action), url, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
+    if (SNAP_ACTIONS.has(String(action))) {
+      return await handleSnapGet(service, String(action), account.id, m, resolveLang(context.cookies, url) === 'en');
+    }
     if (ADDON_ACTIONS.has(String(action))) {
       return await handleAddonGet(service, String(action), url, m, resolveLang(context.cookies, url) === 'en');
     }
@@ -1319,6 +1418,7 @@ export const POST: APIRoute = async (context) => {
     'file-rename', 'file-delete', 'file-chmod',
     'files-write', 'files-mkdir', 'files-delete',
     'game-backup-create', 'game-backup-restore', 'game-backup-delete',
+    'snap-export', 'snap-import',
     'backup-restore', 'snapshot-rollback',
     'sleep-now', 'sleep-wake', 'sleep-toggle', 'sleep-convert',
   ]);
@@ -1333,7 +1433,7 @@ export const POST: APIRoute = async (context) => {
     'file-chmod', 'files-write', 'files-mkdir', 'files-delete',
     'command', 'exec', 'sleep-toggle', 'sleep-convert',
     'addons-install', 'addons-remove', 'addons-modpack-install',
-    'addons-modpack-remove',
+    'addons-modpack-remove', 'snap-export', 'snap-import',
   ]);
   if (RESTORE_CONFLICT_ACTIONS.has(String(action ?? ''))
     && isRestoreInProgress(service.id)) {
@@ -1348,6 +1448,9 @@ export const POST: APIRoute = async (context) => {
     }
     if (BACKUP_ACTIONS.has(String(action))) {
       return await handleBackupPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');
+    }
+    if (SNAP_ACTIONS.has(String(action))) {
+      return await handleSnapPost(service, String(action), context.request, url, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
     if (ADDON_ACTIONS.has(String(action))) {
       return await handleAddonPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');

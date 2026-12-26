@@ -8,6 +8,7 @@ import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-re
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
 import { startBackupScheduler } from './service-backups';
+import { startSnapshotScheduler } from './micasnap';
 import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealthReport } from './health';
 import { RateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
@@ -375,6 +376,7 @@ startProxmoxProvisionScheduler();
 startSleepScheduler();
 startCodeAbuseScheduler();
 startBackupScheduler();
+startSnapshotScheduler();
 startAgentHealthScheduler();
 startCardTopupScheduler();
 /* Wake-on-join: MICAHOST_WAKE_MODE=node (proxy trên node cạnh agent,

@@ -9,7 +9,7 @@
  * command text is truncated because it can carry customer secrets.
  */
 
-const SENSITIVE_GET_ACTIONS = new Set(['file', 'files-read', 'logs']);
+const SENSITIVE_GET_ACTIONS = new Set(['file', 'files-read', 'logs', 'snap-export', 'game-backup-download']);
 
 export function shouldAuditPanelAction(
   method: string,

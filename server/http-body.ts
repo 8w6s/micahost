@@ -72,6 +72,14 @@ export function withBodyCap(request: Request, maxBytes: number): Request {
 
 export function bodyCapForPath(pathname: string): number {
   if (/^\/api\/panel\/[^/]+\/file-upload\/?$/.test(pathname)) return 65 * 1024 * 1024;
+  /* .micasnap import streams the raw file to disk; cap matches
+     MICAHOST_SNAP_MAX_BYTES in server/micasnap.ts (default 4 GiB). */
+  if (/^\/api\/panel\/[^/]+\/snap-import\/?$/.test(pathname)) {
+    const raw = Number(process.env.MICAHOST_SNAP_MAX_BYTES ?? Number.NaN);
+    return Number.isFinite(raw) && raw > 0
+      ? Math.min(64 * 1024 ** 3, Math.max(1024 * 1024, Math.trunc(raw)))
+      : 4 * 1024 ** 3;
+  }
   if (pathname.startsWith('/admin')) return 52 * 1024 * 1024;
   return 2 * 1024 * 1024;
 }
