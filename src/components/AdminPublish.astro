@@ -173,7 +173,7 @@ const reservedPct = quota.quotaRamGb > 0
                   </span>
                   {c.imagePin && (
                     <p class:list={['pub-pin', c.imagePin.kind]} title={c.imagePin.ref}>
-                      <Icon name={c.imagePin.kind === 'floating' ? 'mica-unlock' : 'mica-pin'} />
+                      <Icon name={c.imagePin.kind === 'floating' ? 'mica-warning' : 'mica-lock'} />
                       {c.imagePin.kind === 'digest'
                         ? (c.imagePin.resolvedAt
                           ? fmt(t.pinDigest, { date: fmtDate(Date.parse(c.imagePin.resolvedAt)) })
