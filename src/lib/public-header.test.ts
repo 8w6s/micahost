@@ -31,5 +31,11 @@ describe('public header collapse breakpoint (bughunt14 M1)', () => {
     expect(block).not.toBeNull();
     expect(block![1]).toContain('.product-menu-button');
     expect(block![1]).toContain('.product-nav.is-open');
+    // Eval major 1: the collapsed panel rule must outrank the desktop
+    // `.product-header nav { flex: 1 }` or the open menu stays squeezed
+    // in the header row instead of dropping below it full-width.
+    expect(block![1]).toContain('.product-header nav.product-nav');
+    expect(block![1]).toContain('flex: 0 0 100%');
+    expect(block![1]).toContain('html.menu-open');
   });
 });

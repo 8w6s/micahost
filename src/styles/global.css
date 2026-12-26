@@ -945,10 +945,16 @@ html, body { overflow-x: clip; }
 @media (max-width: 1100px) {
   .product-header-inner { gap: 8px 6px; flex-wrap: wrap; padding-block: 10px; }
   .product-menu-button { order: 2; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin-left: auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); font-weight: 700; white-space: nowrap; }
-  .product-nav { order: 3; display: none !important; flex: 0 0 100%; flex-direction: column; align-items: stretch !important; gap: 0 !important; margin: 0; padding: 8px 0 4px; border-top: 1px solid var(--border); }
-  .product-nav.is-open { display: flex !important; }
+  /* Eval major 1: `.product-header nav` (0,1,1) beat `.product-nav`
+     (0,1,0), so flex:1 kept the open menu in the header row as a
+     squeezed right-edge column. Match that specificity so the panel
+     drops below the brand row at full width. */
+  .product-header nav.product-nav { order: 3; display: none !important; flex: 0 0 100%; flex-direction: column; align-items: stretch; gap: 0; margin: 0; padding: 8px 0 4px; border-top: 1px solid var(--border); max-height: calc(100dvh - 72px); overflow-y: auto; overscroll-behavior: contain; }
+  .product-header nav.product-nav.is-open { display: flex !important; }
   .product-header nav a { min-height: 44px; padding-inline: 4px; font-size: 14px; }
-  .product-nav-actions { justify-content: space-between; width: 100%; margin: 4px 0 0; padding: 10px 4px 2px; border-top: 1px solid var(--border); }
+  .product-nav-actions { flex-wrap: wrap; justify-content: space-between; width: 100%; margin: 4px 0 0; padding: 10px 4px 2px; border-top: 1px solid var(--border); }
+  .product-nav-actions .header-login, .product-nav-actions .header-link { min-height: 44px; }
+  html.menu-open { overflow: hidden; }
 }
 @media (max-width: 1020px) {
     .header-link, .header-login { height: 38px; padding: 0 14px; font-size: 13px; }

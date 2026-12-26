@@ -41,19 +41,35 @@ const account = Astro.locals.account;
   const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
   const menuLabel = menuButton?.querySelector<HTMLElement>('[data-product-menu-label]');
 
-  const setMenuOpen = (open: boolean) => {
+  const setMenuOpen = (open: boolean, moveFocus = false) => {
     if (!menu || !menuButton) return;
     menu.classList.toggle('is-open', open);
     menuButton.setAttribute('aria-expanded', String(open));
+    // Scroll lock while the panel is open (eval major 1); the CSS only
+    // applies it under the collapse breakpoint.
+    document.documentElement.classList.toggle('menu-open', open);
     const label = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
     if (label) {
       menuButton.setAttribute('aria-label', label);
       if (menuLabel) menuLabel.textContent = label;
     }
-    if (open) header?.classList.remove('is-pushed-up');
+    if (open) {
+      header?.classList.remove('is-pushed-up');
+      if (moveFocus) menu.querySelector<HTMLElement>('a, button')?.focus();
+    }
   };
-  menuButton?.addEventListener('click', () => setMenuOpen(!menu?.classList.contains('is-open')));
+  menuButton?.addEventListener('click', (event) => {
+    const opening = !menu?.classList.contains('is-open');
+    // Keyboard activation (detail 0) moves focus into the panel; a tap
+    // leaves focus on the button so the close target stays put.
+    setMenuOpen(opening, opening && event.detail === 0);
+  });
   menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
+  document.addEventListener('click', (event) => {
+    if (menu?.classList.contains('is-open') && header && !header.contains(event.target as Node)) {
+      setMenuOpen(false);
+    }
+  });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && menu?.classList.contains('is-open')) {
       setMenuOpen(false);
