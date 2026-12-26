@@ -592,6 +592,28 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         <div class="gp-backup-list" data-backup-list aria-live="polite">
           <p class="gp-backup-empty">{g.bkLoading}</p>
         </div>
+        <div class="gp-msnap" data-msnap>
+          <div class="gp-msnap-window" data-msnap-window hidden role="alert">
+            <strong data-msnap-window-title></strong>
+            <p data-msnap-window-desc></p>
+          </div>
+          <div class="gp-msnap-head">
+            <div>
+              <h3><Icon name="archive-file" size={16} /> {g.msnapTitle}</h3>
+              <p class="gp-msnap-desc">{g.msnapDesc}</p>
+              <p class="gp-msnap-desc" data-msnap-unsupported hidden>{g.msnapUnsupported}</p>
+            </div>
+            <div class="gp-msnap-actions">
+              <button type="button" class="game-power-button" data-msnap-export disabled={preview}>
+                <Icon name="download" size={14} /> {g.msnapExportBtn}
+              </button>
+              <button type="button" class="game-power-button" data-msnap-import disabled={preview}>
+                <Icon name="upload" size={14} /> {g.msnapImportBtn}
+              </button>
+              <input type="file" accept=".micasnap" data-msnap-file hidden aria-label={g.msnapPickFile} />
+            </div>
+          </div>
+        </div>
       </section>}
 
       {tab === 'addons' && showAddons && (
@@ -3728,6 +3750,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const bkStatusLabel = (status: string) => status === 'ready' ? g.bkStatusReady : status === 'running' ? g.bkStatusRunning : g.bkStatusFailed;
       let bkBusy = false;
       let bkState: any = null;
+      let msnapState: any = null;
+      let msnapBusy = false;
       /* Task tray producer for backup create/restore: phase + bytes
          from the game-backups opProgress record, polled at 2s while
          active. Leaving the page does not cancel the backup; on
@@ -3834,7 +3858,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
           bkWatched.delete(taskId);
           if (result === 'done') {
             bkFinishTask(taskId, true,
-              outcome?.kind === 'backup-restore' ? g.bkRestored : g.bkCreated);
+              outcome?.kind === 'backup-restore' ? g.bkRestored
+                : outcome?.kind === 'snap-export' ? g.msnapExported
+                : outcome?.kind === 'snap-import' ? g.msnapImported.replace('{files}', '—').replace('{addons}', '—')
+                : g.bkCreated);
           } else {
             bkFinishTask(taskId, false, result === 'error'
               ? (outcome?.error || g.ttOutcomeFailed)
@@ -3870,8 +3897,11 @@ import { slugifySubdomain } from '../lib/addon-ux';
           if (!claimed
             && ![...bkWatched.values()].some((w) => w.claimedId === record.id)) {
             const taskId = bkBeginTask(
-              record.kind === 'backup-restore' ? 'restore' : 'backup',
-              record.kind === 'backup-restore' ? g.ttRestoreTitle : g.ttBackupTitle,
+              record.kind === 'backup-restore' || record.kind === 'snap-import' ? 'restore' : 'backup',
+              record.kind === 'backup-restore' ? g.ttRestoreTitle
+                : record.kind === 'snap-export' ? g.ttMsnapExportTitle
+                : record.kind === 'snap-import' ? g.ttMsnapImportTitle
+                : g.ttBackupTitle,
               undefined, false);
             bkWatched.get(taskId)!.claimedId = record.id;
             trayStore.patch(taskId, {
@@ -3904,12 +3934,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
           || rows.some((b) => b.status === 'running')
           || bkHasRunningWatched();
         const offsitePending = rows.some((b) => b.offsite_status === 'pending');
-        if (!active && !offsitePending && !bkBusy && !bkPollFailures) return;
+        if (!active && !offsitePending && !bkBusy && !msnapBusy && !bkPollFailures) return;
         bkPollTimer = window.setTimeout(() => {
           bkPollTimer = 0;
           if (!document.hidden) void bkLoad();
           else bkSchedulePoll();
-        }, delayOverride ?? (active || bkBusy
+        }, delayOverride ?? (active || bkBusy || msnapBusy
           ? nextPollDelay(bkPollFailures) : 5000));
       };
 
@@ -3955,6 +3985,35 @@ import { slugifySubdomain } from '../lib/addon-ux';
         if (createBtn) createBtn.disabled = preview || bkBusy || !st.supported || root.dataset.active !== 'true' || Boolean(st.cooldownUntil)
           || st.manualUsed >= st.manualSlots
           || (st.backups ?? []).some((b: any) => b.status === 'running');
+        /* .micasnap section: window countdown + export/import state. */
+        const msnapWindow = backupCard.querySelector<HTMLElement>('[data-msnap-window]');
+        const msnapExportBtn = backupCard.querySelector<HTMLButtonElement>('[data-msnap-export]');
+        const msnapImportBtn = backupCard.querySelector<HTMLButtonElement>('[data-msnap-import]');
+        const msnapUnsupported = backupCard.querySelector<HTMLElement>('[data-msnap-unsupported]');
+        const win = msnapState?.window;
+        if (msnapWindow) {
+          const showWindow = win?.state === 'download';
+          msnapWindow.hidden = !showWindow;
+          if (showWindow) {
+            const titleEl = msnapWindow.querySelector('[data-msnap-window-title]');
+            const descEl = msnapWindow.querySelector('[data-msnap-window-desc]');
+            if (titleEl) titleEl.textContent = String(g.msnapWindowTitle)
+              .replace('{days}', String(win.daysLeft ?? 0));
+            if (descEl) descEl.textContent = String(g.msnapWindowDesc)
+              .replace('{date}', bkFmtTime(win.deadline));
+          }
+        }
+        if (msnapUnsupported) msnapUnsupported.hidden = !msnapState || Boolean(msnapState.supported);
+        if (msnapExportBtn) {
+          msnapExportBtn.disabled = preview || msnapBusy || bkBusy
+            || !msnapState?.canExport;
+          /* One primary action while suspended/expired: the download. */
+          msnapExportBtn.classList.toggle('start', win?.state === 'download');
+        }
+        if (msnapImportBtn) {
+          msnapImportBtn.disabled = preview || msnapBusy || bkBusy
+            || !msnapState?.canImport;
+        }
         const list = backupCard.querySelector<HTMLElement>('[data-backup-list]');
         if (!list) return;
         list.replaceChildren();
@@ -4031,6 +4090,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
               { id: 'sample-3', kind: 'scheduled', status: 'ready', size_bytes: 1.1 * 1024 ** 3, sha256: '0123456789abcdef', skipped_paths: [], offsite_status: 'ok', created_at: now - 39 * 3_600_000 },
             ],
           };
+          msnapState = {
+            supported: true, canExport: true, canImport: true,
+            window: { state: 'active', deadline: now + 38 * 86_400_000, daysLeft: null, windowDays: 7 },
+          };
           bkRender();
           return;
         }
@@ -4038,6 +4101,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           const result = await bkFetch('game-backups');
           bkPollFailures = 0;
           bkState = result.backups;
+          if (result.snapshot) msnapState = result.snapshot;
           bkRender();
           bkSyncTray();
           bkSchedulePoll();
@@ -4129,6 +4193,104 @@ import { slugifySubdomain } from '../lib/addon-ux';
       };
       backupCard.querySelector<HTMLButtonElement>('[data-backup-create]')
         ?.addEventListener('click', () => { void bkCreate(); });
+
+      /* .micasnap export: fetch the file as a blob so errors stay in
+         the panel and the tray can follow the packing phases. */
+      const msnapExport = async (reuseTaskId?: string) => {
+        if (preview || msnapBusy) return;
+        msnapBusy = true;
+        bkRender();
+        showFeedback(g.msnapExporting);
+        const taskId = bkBeginTask('backup', g.ttMsnapExportTitle, reuseTaskId);
+        bkSchedulePoll();
+        try {
+          const response = await fetch(endpoint('snap-export'), {
+            credentials: 'same-origin', cache: 'no-store',
+          });
+          if (!response.ok) {
+            let message = g.msnapExporting;
+            try {
+              const result = await response.json();
+              if (typeof result?.error === 'string') message = result.error;
+            } catch { /* keep generic */ }
+            throw new Error(message);
+          }
+          const disposition = response.headers.get('content-disposition') ?? '';
+          const fileName = /filename="([^"]+)"/.exec(disposition)?.[1]
+            ?? 'micahost-server.micasnap';
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = fileName;
+          document.body.append(link);
+          link.click();
+          link.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+          bkFinishTask(taskId, true, g.msnapExported);
+          showFeedback(g.msnapExported);
+        } catch (error) {
+          bkFinishTask(taskId, false,
+            error instanceof Error ? error.message : g.bkLoadErr,
+            () => { void msnapExport(taskId); });
+          showFeedback(error instanceof Error ? error.message : g.bkLoadErr, true);
+        } finally {
+          msnapBusy = false;
+          bkRender();
+          bkSyncTray();
+        }
+      };
+      backupCard.querySelector<HTMLButtonElement>('[data-msnap-export]')
+        ?.addEventListener('click', () => { void msnapExport(); });
+
+      const msnapFileInput = backupCard.querySelector<HTMLInputElement>('[data-msnap-file]');
+      backupCard.querySelector<HTMLButtonElement>('[data-msnap-import]')
+        ?.addEventListener('click', () => { msnapFileInput?.click(); });
+      msnapFileInput?.addEventListener('change', () => {
+        const file = msnapFileInput.files?.[0];
+        msnapFileInput.value = '';
+        if (file) void msnapImport(file);
+      });
+      const msnapImport = async (file: File, reuseTaskId?: string) => {
+        if (preview || msnapBusy) return;
+        if (!await bkConfirm(g.msnapImportConfirm, g.msnapImportTitle, g.msnapImportConfirmBtn)) return;
+        msnapBusy = true;
+        bkBusy = true;
+        bkRender();
+        showFeedback(g.msnapImporting);
+        const taskId = bkBeginTask('restore', g.ttMsnapImportTitle, reuseTaskId);
+        bkSchedulePoll();
+        try {
+          const response = await fetch(`${endpoint('snap-import')}?confirm=1`, {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: file,
+          });
+          let result: any;
+          try { result = await response.json(); } catch { throw new Error(g.bkLoadErr); }
+          if (!response.ok) {
+            throw new Error(typeof result?.error === 'string' ? result.error : g.bkLoadErr);
+          }
+          if (result.backups) bkState = result.backups;
+          if (result.snapshot) msnapState = result.snapshot;
+          const done = String(g.msnapImported)
+            .replace('{files}', String(result.files ?? 0))
+            .replace('{addons}', String(result.artifactsInstalled ?? 0));
+          bkFinishTask(taskId, true, done);
+          showFeedback(done);
+        } catch (error) {
+          bkFinishTask(taskId, false,
+            error instanceof Error ? error.message : g.bkLoadErr,
+            () => { void msnapImport(file, taskId); });
+          showFeedback(error instanceof Error ? error.message : g.bkLoadErr, true);
+          await bkLoad();
+        } finally {
+          msnapBusy = false;
+          bkBusy = false;
+          bkRender();
+          bkSyncTray();
+        }
+      };
 
       void bkLoad();
     }

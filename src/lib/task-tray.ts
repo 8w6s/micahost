@@ -463,7 +463,8 @@ export function nextPollDelay(consecutiveFailures: number): number {
 export interface OpProgressRecord {
   /** Unique per op instance; watchers match outcomes by id. */
   id: string;
-  kind: 'addon' | 'modpack' | 'backup-create' | 'backup-restore';
+  kind: 'addon' | 'modpack' | 'backup-create' | 'backup-restore'
+    | 'snap-export' | 'snap-import';
   /** Machine phase id; the client maps it to localized copy. */
   phase: string;
   label?: string;
@@ -489,7 +490,8 @@ export const isAddonOpRecord = (
 export const isBackupOpRecord = (
   record: OpProgressRecord | null | undefined,
 ): record is OpProgressRecord =>
-  record?.kind === 'backup-create' || record?.kind === 'backup-restore';
+  record?.kind === 'backup-create' || record?.kind === 'backup-restore'
+  || record?.kind === 'snap-export' || record?.kind === 'snap-import';
 
 /**
  * A watched record disappeared (or was replaced): the terminal
@@ -539,6 +541,15 @@ const PHASE_KEYS: Record<string, string> = {
   'restore-safety': 'ttPhaseRestoreSafety',
   'restore-stop': 'ttPhaseRestoreStop',
   'restore-extract': 'ttPhaseRestoreExtract',
+  'snap-flush': 'ttPhaseMsnapFlush',
+  'snap-archive': 'ttPhaseMsnapArchive',
+  'snap-pack': 'ttPhaseMsnapPack',
+  'snap-verify': 'ttPhaseMsnapVerify',
+  'snap-safety': 'ttPhaseMsnapSafety',
+  'snap-stop': 'ttPhaseMsnapStop',
+  'snap-extract': 'ttPhaseMsnapExtract',
+  'snap-addons': 'ttPhaseMsnapAddons',
+  'snap-rollback': 'ttPhaseMsnapRollback',
 };
 
 /**
@@ -561,7 +572,7 @@ export function opTaskPatch(
       done: String(record.filesDone), total: String(record.filesTotal),
     }));
   }
-  if (record.kind === 'backup-create'
+  if ((record.kind === 'backup-create' || record.kind === 'snap-export')
     && typeof record.bytesDone === 'number' && record.bytesDone > 0) {
     bits.push(fmt(g.ttBackupWritten, { size: sizeText(record.bytesDone) }));
   } else if (typeof record.bytesDone === 'number'

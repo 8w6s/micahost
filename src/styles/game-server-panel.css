@@ -1868,6 +1868,20 @@
 .gp-backup-badge[data-status="failed"] { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
 .gp-backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .gp-backup-actions .game-power-button { min-height: 34px; padding: 6px 12px; font-size: 13px; }
+/* .micasnap portable snapshot inside the backups card */
+.gp-msnap { display: grid; gap: 10px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--border); }
+.gp-msnap-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 14px; }
+.gp-msnap-head h3 { margin: 0; font-size: 15px; font-weight: 650; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+.gp-msnap-desc { margin: 4px 0 0; font-size: 13px; line-height: 1.55; color: var(--dim); max-width: 72ch; }
+.gp-msnap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gp-msnap-window { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--warning-border); border-radius: var(--radius-sm); background: var(--warning-soft); }
+.gp-msnap-window strong { font-size: 14px; color: var(--ink); }
+.gp-msnap-window p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.gp-msnap-window[hidden] { display: none; }
+@media (max-width: 760px) {
+  .gp-msnap-actions { width: 100%; }
+  .gp-msnap-actions .game-power-button { flex: 1 1 auto; justify-content: center; }
+}
 @media (max-width: 760px) {
   .gp-backup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gp-backup-paths-stat { grid-column: span 2; }
