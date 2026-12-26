@@ -731,7 +731,9 @@ interface PinnedResponse { status: number; location: string | null; body: Uint8A
  * the custom lookup returns only IPs that passed isPrivateIp, while TLS
  * SNI / Host still use the original hostname.
  */
-function fetchPinnedOnce(url: URL, addresses: string[], cap: number, timeoutMs = 60_000): Promise<PinnedResponse> {
+function fetchPinnedOnce(
+  url: URL, addresses: string[], cap: number, timeoutMs = 60_000, deadlineAt?: number,
+): Promise<PinnedResponse> {
   return new Promise((resolvePromise, reject) => {
     const req = httpsRequest(url, {
       method: 'GET',
@@ -768,6 +770,23 @@ function fetchPinnedOnce(url: URL, addresses: string[], cap: number, timeoutMs =
     });
     req.on('timeout', () => req.destroy(new RecipeArtifactError('Tải artifact quá thời gian; chưa trừ tiền.')));
     req.on('error', reject);
+    /* M3 (bughunt8): total deadline, not just socket inactivity — a
+       slow-drip upstream (1 byte per timeout window) must not hold
+       the request (and the installer throttle slot) forever. */
+    if (deadlineAt !== undefined) {
+      const budget = deadlineAt - Date.now();
+      if (budget <= 0) {
+        req.destroy(new RecipeArtifactError('Tải artifact quá thời gian cho phép; chưa trừ tiền.'));
+      } else {
+        const timer = setTimeout(() => {
+          req.destroy(new RecipeArtifactError('Tải artifact quá thời gian cho phép; chưa trừ tiền.'));
+        }, budget);
+        timer.unref?.();
+        const clear = () => clearTimeout(timer);
+        req.on('close', clear);
+        req.on('error', clear);
+      }
+    }
     req.end();
   });
 }
@@ -797,16 +816,23 @@ export function assertAllowedArtifactHost(raw: string, allowedHosts: ReadonlySet
 export async function fetchArtifactCapped(
   url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
 ): Promise<Uint8Array> {
+  /* M3: one total deadline across DNS + every redirect hop + body.
+     Callers without an explicit deadline (metadata-sized fetches)
+     get 60s total; artifact callers pass their own budget. */
+  const totalDeadlineAt = deadlineAt ?? Date.now() + 60_000;
   let current = url;
   for (let hop = 0; hop <= 3; hop++) {
     if (allowedHosts) assertAllowedArtifactHost(current, allowedHosts);
-    const remaining = deadlineAt === undefined ? 60_000 : deadlineAt - Date.now();
+    const remaining = totalDeadlineAt - Date.now();
     if (remaining <= 0) {
       throw new RecipeArtifactError('Tải artifact quá thời gian cho phép; chưa trừ tiền.');
     }
     const target = await resolvePublicHttpsTarget(current);
+    if (totalDeadlineAt - Date.now() <= 0) {
+      throw new RecipeArtifactError('Tải artifact quá thời gian cho phép; chưa trừ tiền.');
+    }
     const res = await fetchPinnedOnce(
-      target.url, target.addresses, cap, Math.min(60_000, Math.max(1, remaining)),
+      target.url, target.addresses, cap, 60_000, totalDeadlineAt,
     );
     if (res.status >= 300 && res.status < 400) {
       if (!res.location) throw new RecipeArtifactError('Nguồn artifact chuyển hướng không hợp lệ; chưa trừ tiền.');

@@ -605,10 +605,11 @@ export async function renameAgentPath(
   containerId: string,
   fromRel: string,
   toRel: string,
+  opts: { replace?: boolean } = {},
 ): Promise<{ renamed: true }> {
   await agentJson(node, serverPath(containerId, '/files/rename'), {
     method: 'POST',
-    body: JSON.stringify({ from: fromRel, to: toRel }),
+    body: JSON.stringify({ from: fromRel, to: toRel, replace: opts.replace === true }),
   }, 15_000);
   return { renamed: true };
 }

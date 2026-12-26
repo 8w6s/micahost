@@ -22,6 +22,7 @@ import {
   deleteAgentPath,
   listAgentFiles,
   mkdirAgentPath,
+  readAgentFile,
   renameAgentPath,
   writeAgentFileBytes,
 } from './mica-agent';
@@ -29,6 +30,7 @@ import {
   deleteDockerPath,
   listDockerFiles,
   mkdirDockerPath,
+  readDockerFile,
   renameDockerPath,
   writeDockerFileBytes,
 } from './docker';
@@ -66,6 +68,17 @@ export const ADDON_SEARCH_PAGE = 20;
 const META_CAP_BYTES = 2 * 1024 * 1024;
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX_ENTRIES = 200;
+/* L5 (bughunt8): byte-bounded metadata cache too (200 x 2MB parsed
+   JSON was a ~400MB worst case). */
+const CACHE_MAX_BYTES = 16 * 1024 * 1024;
+/* M3: bounded upstream work — metadata queue per host, total metadata
+   deadline, and a global concurrent artifact-download budget. */
+const THROTTLE_MAX_QUEUE = 32;
+const THROTTLE_MAX_WAIT_MS = 15_000;
+const META_DEADLINE_MS = 15_000;
+const DOWNLOAD_MAX_CONCURRENT = 4;
+const DOWNLOAD_MAX_QUEUE = 16;
+export const ADDON_UPDATE_CHECK_LIMIT = 50;
 
 export type InstallerErrorCode =
   | 'unsupported' | 'inactive' | 'invalid' | 'not-found' | 'incompatible'
@@ -77,14 +90,20 @@ export class InstallerError extends Error {
     public readonly code: InstallerErrorCode,
     message: string,
     public readonly status = 400,
+    /** Machine-readable detail for the UI (L3: the exact file an
+     *  overwrite confirm must name, re-resolved server-side). */
+    public readonly detail?: { fileName?: string },
   ) {
     super(message);
     this.name = 'InstallerError';
   }
 }
 
-const fail = (code: InstallerErrorCode, message: string, status = 400): never => {
-  throw new InstallerError(code, message, status);
+const fail = (
+  code: InstallerErrorCode, message: string, status = 400,
+  detail?: { fileName?: string },
+): never => {
+  throw new InstallerError(code, message, status, detail);
 };
 
 /* ------------------------------------------------------------------ */
@@ -173,6 +192,8 @@ export interface InstallerContext {
   reason: InstallerReason;
   /** Mutations allowed right now (active + not expired + linked). */
   operable: boolean;
+  /** L10: service disk allowance parsed from services.disk, when known. */
+  diskBytes: number | null;
 }
 
 interface ServiceRow {
@@ -184,6 +205,7 @@ interface ServiceRow {
   docker_container_id: string | null;
   infra_node_id: string | null;
   provision_config: string | null;
+  disk: string | null;
 }
 
 function parseEnvLines(raw: string | undefined, into: Record<string, string>) {
@@ -201,7 +223,7 @@ export function getInstallerContext(serviceId: string, now = Date.now()): Instal
   const db = database();
   const row = db.query<ServiceRow, [string]>(`
     SELECT s.id, s.account_id, s.panel_type, s.status, s.expires_at,
-      s.docker_container_id, s.infra_node_id, cp.provision_config
+      s.docker_container_id, s.infra_node_id, cp.provision_config, s.disk
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
@@ -263,7 +285,20 @@ export function getInstallerContext(serviceId: string, now = Date.now()): Instal
     reason,
     operable: Boolean(profile) && row.status === 'active' && !expired
       && Boolean(row.docker_container_id && row.infra_node_id),
+    diskBytes: parseDiskBytes(row.disk),
   };
+}
+
+/** "20 GB NVMe" / "512 MB" -> bytes; null when unparseable. */
+export function parseDiskBytes(raw: string | null | undefined): number | null {
+  const match = /([\d]+(?:[.,]\d+)?)\s*(TB|GB|MB|G|M)\b/i.exec(raw ?? '');
+  if (!match) return null;
+  const value = Number(match[1].replace(',', '.'));
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const unit = match[2].toUpperCase();
+  const mult = unit.startsWith('T') ? 1024 ** 4
+    : unit.startsWith('G') ? 1024 ** 3 : 1024 ** 2;
+  return Math.floor(value * mult);
 }
 
 function requireProfile(ctx: InstallerContext): InstallerProfile {
@@ -335,6 +370,13 @@ export function ensureAddonTables() {
     CREATE INDEX IF NOT EXISTS service_addons_service
       ON service_addons(service_id, kind, project_name);
   `);
+  /* M1 backstop: two rows must never share one on-disk path. Legacy
+     duplicates (pre-lock races) would block index creation — keep the
+     installer usable and let the per-service lock prevent new ones. */
+  try {
+    db.run(`CREATE UNIQUE INDEX IF NOT EXISTS service_addons_path_unique
+      ON service_addons(service_id, target_dir, lower(file_name))`);
+  } catch { /* pre-existing duplicate paths; lock still applies */ }
   tablesReadyFor = db;
 }
 
@@ -349,14 +391,20 @@ export function listInstalledAddons(serviceId: string): InstalledAddon[] {
 /* Upstream fetch: cache + per-host throttle over the recipe fetcher   */
 /* ------------------------------------------------------------------ */
 
+export interface AddonFileEntry { name: string; size: number | null }
+
 export interface ModpackDeps {
   fetchHttp?: ArtifactHttpFetch;
   /** Min spacing between upstream API calls per host (tests set 0). */
   throttleMs?: number;
+  throttleMaxQueue?: number;
+  downloadMaxConcurrent?: number;
   ensureDir?: (ctx: InstallerContext, dir: string) => Promise<void>;
-  listFiles?: (ctx: InstallerContext, dir: string) => Promise<string[]>;
+  listFiles?: (ctx: InstallerContext, dir: string) =>
+    Promise<string[] | { entries: AddonFileEntry[]; truncated: boolean }>;
+  readFile?: (ctx: InstallerContext, relPath: string) => Promise<string>;
   writeFile?: (ctx: InstallerContext, relPath: string, bytes: Uint8Array) => Promise<void>;
-  renameFile?: (ctx: InstallerContext, from: string, to: string) => Promise<void>;
+  renameFile?: (ctx: InstallerContext, from: string, to: string, opts?: { replace?: boolean }) => Promise<void>;
   deleteFile?: (ctx: InstallerContext, relPath: string) => Promise<void>;
   now?: () => number;
 }
@@ -364,27 +412,100 @@ let deps: ModpackDeps = {};
 export function setModpackDepsForTests(next: ModpackDeps | null) {
   deps = next ?? {};
   jsonCache.clear();
-  throttleChains.clear();
+  jsonCacheBytes = 0;
+  throttleState.clear();
+  installLocks.clear();
+  downloadActive = 0;
+  downloadWaiters.length = 0;
 }
 const nowMs = () => deps.now?.() ?? Date.now();
 
-const jsonCache = new Map<string, { at: number; value: unknown }>();
-const throttleChains = new Map<string, Promise<void>>();
-const lastCallAt = new Map<string, number>();
+const jsonCache = new Map<string, { at: number; value: unknown; bytes: number }>();
+let jsonCacheBytes = 0;
+const throttleState = new Map<string, { nextSlotAt: number; pending: number }>();
 
-/** Serialize upstream API calls per host with a minimum spacing:
- *  Hangar allows 20 req/5s, Modrinth ~300/min; 260ms/120ms keeps a
- *  whole panel fleet (single process) inside both budgets. */
-function throttled<T>(host: string, spacingMs: number, run: () => Promise<T>): Promise<T> {
-  const previous = throttleChains.get(host) ?? Promise.resolve();
-  const task = previous.then(async () => {
-    const wait = (lastCallAt.get(host) ?? 0) + spacingMs - Date.now();
+/**
+ * M3 (bughunt8): token-bucket spacing per host WITHOUT serializing on
+ * fetch completion — Hangar allows 20 req/5s, Modrinth ~300/min;
+ * 260ms/120ms start spacing keeps a whole panel fleet (single
+ * process) inside both budgets, while a slow upstream response no
+ * longer blocks every later caller behind it. The queue is bounded:
+ * beyond the cap (or a >15s slot wait) callers fail fast with 429
+ * instead of piling up unbounded promises.
+ */
+async function throttled<T>(host: string, spacingMs: number, run: () => Promise<T>): Promise<T> {
+  const state = throttleState.get(host) ?? { nextSlotAt: 0, pending: 0 };
+  throttleState.set(host, state);
+  const maxQueue = deps.throttleMaxQueue ?? THROTTLE_MAX_QUEUE;
+  const now = Date.now();
+  const slotAt = Math.max(now, state.nextSlotAt);
+  if (state.pending >= maxQueue || slotAt - now > THROTTLE_MAX_WAIT_MS) {
+    throw new InstallerError('upstream',
+      'Nguồn plugin/mod đang quá tải yêu cầu, chờ một lúc rồi thử lại.', 429);
+  }
+  state.nextSlotAt = slotAt + spacingMs;
+  state.pending += 1;
+  try {
+    const wait = slotAt - now;
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    lastCallAt.set(host, Date.now());
-    return run();
-  });
-  throttleChains.set(host, task.then(() => undefined, () => undefined));
-  return task;
+  } finally {
+    state.pending -= 1;
+  }
+  return run();
+}
+
+/* M3: global artifact-download budget (RAM + bandwidth): at most N
+   concurrent 64MB downloads process-wide, bounded queue behind. */
+let downloadActive = 0;
+const downloadWaiters: Array<() => void> = [];
+async function withDownloadSlot<T>(run: () => Promise<T>): Promise<T> {
+  const maxConcurrent = deps.downloadMaxConcurrent ?? DOWNLOAD_MAX_CONCURRENT;
+  if (downloadActive >= maxConcurrent) {
+    if (downloadWaiters.length >= DOWNLOAD_MAX_QUEUE) {
+      throw new InstallerError('upstream',
+        'Đang có quá nhiều lượt tải plugin/mod cùng lúc, chờ một lúc rồi thử lại.', 429);
+    }
+    await new Promise<void>((resolve) => downloadWaiters.push(resolve));
+  }
+  downloadActive += 1;
+  try {
+    return await run();
+  } finally {
+    downloadActive -= 1;
+    downloadWaiters.shift()?.();
+  }
+}
+
+/* M1 (bughunt8): per-service install/remove mutex. The critical
+   section spans download + clash check + write + upsert, so two tabs
+   (or owner + admin) can never interleave into DB<->disk divergence.
+   Bounded waiters fail fast instead of queueing unboundedly. */
+const installLocks = new Map<string, { tail: Promise<void>; waiters: number }>();
+async function withServiceInstallLock<T>(serviceId: string, run: () => Promise<T>): Promise<T> {
+  let lock = installLocks.get(serviceId);
+  if (!lock) {
+    lock = { tail: Promise.resolve(), waiters: 0 };
+    installLocks.set(serviceId, lock);
+  }
+  if (lock.waiters >= 4) {
+    throw new InstallerError('limit',
+      'Server đang có lượt cài/gỡ plugin/mod khác đang chạy; chờ xong rồi thử lại.', 429);
+  }
+  lock.waiters += 1;
+  let release!: () => void;
+  const mine = new Promise<void>((resolve) => { release = resolve; });
+  const previous = lock.tail;
+  lock.tail = previous.then(() => mine);
+  try {
+    await previous;
+    return await run();
+  } finally {
+    lock.waiters -= 1;
+    release();
+    if (lock.waiters === 0 && installLocks.get(serviceId) === lock) {
+      installLocks.delete(serviceId);
+    }
+  }
 }
 
 function cleanRecipeMessage(message: string): string {
@@ -395,7 +516,9 @@ function cleanRecipeMessage(message: string): string {
     .trim();
 }
 
-function mapUpstreamError(error: unknown, what: string): InstallerError {
+function mapUpstreamError(
+  error: unknown, what: string, kind: 'metadata' | 'artifact' = 'artifact',
+): InstallerError {
   if (error instanceof InstallerError) return error;
   const raw = error instanceof Error ? error.message : '';
   const message = cleanRecipeMessage(raw) || `Không kết nối được tới ${what}.`;
@@ -403,7 +526,12 @@ function mapUpstreamError(error: unknown, what: string): InstallerError {
     return new InstallerError('host-blocked', message, 502);
   }
   if (/vượt giới hạn|quá giới hạn/i.test(raw)) {
-    return new InstallerError('too-large', message, 413);
+    /* L5: metadata over its 2MB cap must not read as the 64MB
+       artifact limit (the shared fetcher's message). */
+    return new InstallerError('too-large',
+      kind === 'metadata'
+        ? `Dữ liệu phiên bản từ ${what} quá lớn để xử lý; thử dự án khác hoặc thử lại sau.`
+        : message, 413);
   }
   if (/HTTP 404/.test(raw)) return new InstallerError('not-found', `Không tìm thấy trên ${what}.`, 404);
   if (/HTTP 429/.test(raw)) {
@@ -423,9 +551,11 @@ async function fetchUpstreamJson(
   const fetchHttp = deps.fetchHttp ?? fetchArtifactCapped;
   let bytes: Uint8Array;
   try {
-    bytes = await throttled(host, spacing, () => fetchHttp(url, META_CAP_BYTES, hosts));
+    /* M3: total metadata deadline (not socket inactivity). */
+    bytes = await throttled(host, spacing, () =>
+      fetchHttp(url, META_CAP_BYTES, hosts, Date.now() + META_DEADLINE_MS));
   } catch (error) {
-    throw mapUpstreamError(error, what);
+    throw mapUpstreamError(error, what, 'metadata');
   }
   let parsed: unknown;
   try {
@@ -433,11 +563,18 @@ async function fetchUpstreamJson(
   } catch {
     throw new InstallerError('upstream', `${what} trả dữ liệu không hợp lệ.`, 502);
   }
-  if (jsonCache.size >= CACHE_MAX_ENTRIES) {
+  /* L5: FIFO eviction by count AND bytes. */
+  const prior = jsonCache.get(url);
+  if (prior) { jsonCacheBytes -= prior.bytes; jsonCache.delete(url); }
+  while (jsonCache.size >= CACHE_MAX_ENTRIES
+    || jsonCacheBytes + bytes.byteLength > CACHE_MAX_BYTES) {
     const oldest = jsonCache.keys().next().value;
-    if (oldest) jsonCache.delete(oldest);
+    if (!oldest) break;
+    jsonCacheBytes -= jsonCache.get(oldest)?.bytes ?? 0;
+    jsonCache.delete(oldest);
   }
-  jsonCache.set(url, { at: nowMs(), value: parsed });
+  jsonCache.set(url, { at: nowMs(), value: parsed, bytes: bytes.byteLength });
+  jsonCacheBytes += bytes.byteLength;
   return parsed;
 }
 
@@ -446,7 +583,9 @@ async function fetchUpstreamBytes(
 ): Promise<Uint8Array> {
   const fetchHttp = deps.fetchHttp ?? fetchArtifactCapped;
   try {
-    return await fetchHttp(url, ARTIFACT_MAX_BYTES, hosts, nowMs() + 120_000);
+    /* M3: downloads share the global budget; 120s total deadline. */
+    return await withDownloadSlot(() =>
+      fetchHttp(url, ARTIFACT_MAX_BYTES, hosts, Date.now() + 120_000));
   } catch (error) {
     throw mapUpstreamError(error, what);
   }
@@ -608,6 +747,55 @@ function modrinthPrimaryFile(version: Record<string, unknown>): Record<string, u
   return files.find((f) => f.primary === true) ?? files[0] ?? null;
 }
 
+const LOADER_FILE_TOKENS = [
+  'neoforge', 'fabric', 'forge', 'quilt', 'folia', 'purpur', 'paper', 'spigot', 'bukkit',
+];
+function fileNameLoaderTokens(fileName: string): string[] {
+  const lower = fileName.toLowerCase();
+  return LOADER_FILE_TOKENS.filter((token) =>
+    new RegExp(`(^|[-_.+() ])${token}([-_.+() ]|$)`).test(lower));
+}
+
+/**
+ * M8 (bughunt8): Modrinth compatibility is version-level but files
+ * carry no loader field. A multi-loader version shipping one jar per
+ * loader (primary = fabric) must not install the fabric jar on a
+ * Forge server. Pick the file whose name names this profile's loader
+ * (or a wanted loader); when several main files exist, the version
+ * spans loaders outside the wanted set, and no file names a wanted
+ * loader, refuse instead of guessing.
+ */
+export function selectModrinthFile(
+  version: Record<string, unknown>, profile: InstallerProfile, kind: AddonKind,
+): { file: Record<string, unknown> | null; blockedReason: string | null } {
+  const files = (Array.isArray(version.files) ? version.files.map(record) : [])
+    .filter((f) => safeAddonFileName(f.filename, kind));
+  if (!files.length) return { file: modrinthPrimaryFile(version), blockedReason: 'bad-file' };
+  const main = files.filter((f) =>
+    !/[-_.](sources|javadoc|dev|api)[-_.]/i.test(String(f.filename)));
+  const candidates = main.length ? main : files;
+  if (candidates.length === 1) return { file: candidates[0], blockedReason: null };
+  const wanted = profile.loaders[kind] ?? [];
+  const byToken = (tokens: string[]) => candidates.filter((f) =>
+    fileNameLoaderTokens(String(f.filename)).some((t) => tokens.includes(t)));
+  const profileMatches = byToken([profile.loader]);
+  const wantedMatches = profileMatches.length ? profileMatches : byToken(wanted);
+  if (wantedMatches.length) {
+    return {
+      file: wantedMatches.find((f) => f.primary === true) ?? wantedMatches[0],
+      blockedReason: null,
+    };
+  }
+  const versionLoaders = strList(version.loaders).map((l) => l.toLowerCase());
+  const spansForeignLoader = versionLoaders.some((l) => !wanted.includes(l));
+  const anyLoaderNamed = candidates.some((f) =>
+    fileNameLoaderTokens(String(f.filename)).length > 0);
+  if (spansForeignLoader || anyLoaderNamed) {
+    return { file: null, blockedReason: 'loader-file' };
+  }
+  return { file: modrinthPrimaryFile(version), blockedReason: null };
+}
+
 const KIND_EXT: Record<AddonKind, string> = {
   plugin: '.jar', mod: '.jar', datapack: '.zip', resourcepack: '.zip',
 };
@@ -640,7 +828,7 @@ export function parseModrinthVersions(
     if (!MODRINTH_ID_RE.test(versionId)) return [];
     if (str(version.project_id) && str(version.project_id) !== projectId) return [];
     if (!modrinthVersionCompatible(profile, kind, version)) return [];
-    const file = modrinthPrimaryFile(version);
+    const { file, blockedReason: loaderBlocked } = selectModrinthFile(version, profile, kind);
     const fileName = file ? safeAddonFileName(file.filename, kind) : null;
     const size = file ? num(file.size) : 0;
     const dependencies = (Array.isArray(version.dependencies) ? version.dependencies : [])
@@ -671,10 +859,12 @@ export function parseModrinthVersions(
       gameVersions: strList(version.game_versions).slice(0, 12),
       loaders: strList(version.loaders).slice(0, 8),
       dependencies,
-      installable: Boolean(fileName) && size > 0 && size <= ARTIFACT_MAX_BYTES,
-      blockedReason: !fileName
-        ? 'bad-file'
-        : size > ARTIFACT_MAX_BYTES ? 'too-large' : null,
+      installable: Boolean(fileName) && !loaderBlocked
+        && size > 0 && size <= ARTIFACT_MAX_BYTES,
+      blockedReason: loaderBlocked
+        ?? (!fileName
+          ? 'bad-file'
+          : size > ARTIFACT_MAX_BYTES ? 'too-large' : null),
     }];
   }).sort((a, b) => String(b.publishedAt ?? '').localeCompare(String(a.publishedAt ?? '')))
     .slice(0, 30);
@@ -819,7 +1009,9 @@ export function parseHangarVersions(
           ? dep.externalUrl : null;
         return {
           name: str(dep.name, '—').slice(0, 80),
-          projectId: externalUrl ? null : (HANGAR_SLUG_RE.test(str(dep.name)) ? str(dep.name) : null),
+          /* L2: Hangar deps carry a display name, not a slug — never
+             guess slug = name (wrong-project hint/install target). */
+          projectId: null,
           required: dep.required === true,
           type: dep.required === true ? 'required' : 'optional',
           externalUrl,
@@ -896,15 +1088,25 @@ export async function searchAddons(
 function markDependencyInstalled(
   serviceId: string, source: AddonSource, versions: AddonVersion[],
 ) {
-  const installed = listInstalledAddons(serviceId);
-  const ids = new Set(installed.filter((r) => r.source === source).map((r) => r.project_id));
-  const names = new Set(installed.map((r) =>
-    [r.project_id.toLowerCase(), r.project_name.toLowerCase(), r.project_slug.toLowerCase()]).flat());
+  const installed = listInstalledAddons(serviceId)
+    .filter((r) => r.source === source);
+  const idsFor = (kind: AddonKind) =>
+    new Set(installed.filter((r) => r.kind === kind).map((r) => r.project_id));
+  /* L2 (bughunt8): never match on the client-supplied project_name
+     label, and never cross source/kind boundaries. Name matching is
+     only for id-less deps (Hangar) against the server-resolved
+     project id/slug of the same source. */
+  const slugsFor = (kind: AddonKind) => new Set(installed
+    .filter((r) => r.kind === kind)
+    .flatMap((r) => [r.project_id.toLowerCase(), r.project_slug.toLowerCase()])
+    .filter(Boolean));
   for (const version of versions) {
+    const ids = idsFor(version.kind);
+    const slugs = slugsFor(version.kind);
     for (const dep of version.dependencies) {
-      dep.installed = Boolean(
-        (dep.projectId && ids.has(dep.projectId)) || names.has(dep.name.toLowerCase()),
-      );
+      dep.installed = dep.projectId
+        ? ids.has(dep.projectId)
+        : slugs.has(dep.name.toLowerCase());
     }
   }
 }
@@ -962,7 +1164,10 @@ function nodeFor(ctx: InstallerContext): InfraNode {
   return node!;
 }
 const isAgent = (node: InfraNode) => node.driver === 'mica-agent';
-const dockerOpts = { confineRoot: '/app' };
+/* H2 (bughunt8): installer writes are artifacts up to 64MB, not 1MB
+   editor saves — pass the artifact cap explicitly or every real
+   plugin/mod >1MB 413s on docker-driver nodes. */
+const dockerOpts = { confineRoot: '/app', maxBytes: ARTIFACT_MAX_BYTES };
 
 const fileOps = {
   async ensureDir(ctx: InstallerContext, dir: string) {
@@ -971,15 +1176,42 @@ const fileOps = {
     if (isAgent(node)) await mkdirAgentPath(node, ctx.containerId!, dir);
     else await mkdirDockerPath(node, ctx.containerId!, `/app/${dir}`, dockerOpts);
   },
-  async listFiles(ctx: InstallerContext, dir: string): Promise<string[]> {
-    if (deps.listFiles) return deps.listFiles(ctx, dir);
+  async listFiles(
+    ctx: InstallerContext, dir: string,
+  ): Promise<{ entries: AddonFileEntry[]; truncated: boolean }> {
+    if (deps.listFiles) {
+      const result = await deps.listFiles(ctx, dir);
+      return Array.isArray(result)
+        ? { entries: result.map((name) => ({ name, size: null })), truncated: false }
+        : result;
+    }
     const node = nodeFor(ctx);
     if (isAgent(node)) {
-      const { entries } = await listAgentFiles(node, ctx.containerId!, dir);
-      return entries.filter((e) => e.type !== 'dir').map((e) => e.name);
+      /* M2: honour the agent's truncated flag — a partial listing
+         must never read as "no clash". */
+      const { entries, truncated } = await listAgentFiles(node, ctx.containerId!, dir);
+      return {
+        entries: entries.filter((e) => e.type !== 'dir')
+          .map((e) => ({ name: e.name, size: e.size })),
+        truncated: truncated === true,
+      };
     }
     const { entries } = await listDockerFiles(node, ctx.containerId!, `/app/${dir}`, dockerOpts);
-    return entries.filter((e) => !e.isDir).map((e) => e.name);
+    return {
+      entries: entries.filter((e) => !e.isDir).map((e) => ({
+        name: e.name,
+        size: /^\d+$/.test(e.size) ? Number(e.size) : null,
+      })),
+      truncated: false,
+    };
+  },
+  async readFile(ctx: InstallerContext, relPath: string): Promise<string> {
+    if (deps.readFile) return deps.readFile(ctx, relPath);
+    const node = nodeFor(ctx);
+    if (isAgent(node)) {
+      return (await readAgentFile(node, ctx.containerId!, relPath)).content;
+    }
+    return (await readDockerFile(node, ctx.containerId!, `/app/${relPath}`, dockerOpts)).content;
   },
   async writeFile(ctx: InstallerContext, relPath: string, bytes: Uint8Array) {
     if (deps.writeFile) return deps.writeFile(ctx, relPath, bytes);
@@ -987,11 +1219,17 @@ const fileOps = {
     if (isAgent(node)) await writeAgentFileBytes(node, ctx.containerId!, relPath, bytes);
     else await writeDockerFileBytes(node, ctx.containerId!, `/app/${relPath}`, bytes, dockerOpts);
   },
-  async renameFile(ctx: InstallerContext, from: string, to: string) {
-    if (deps.renameFile) return deps.renameFile(ctx, from, to);
+  async renameFile(
+    ctx: InstallerContext, from: string, to: string, opts: { replace?: boolean } = {},
+  ) {
+    if (deps.renameFile) return deps.renameFile(ctx, from, to, opts);
     const node = nodeFor(ctx);
-    if (isAgent(node)) await renameAgentPath(node, ctx.containerId!, from, to);
-    else await renameDockerPath(node, ctx.containerId!, `/app/${from}`, `/app/${to}`, dockerOpts);
+    if (isAgent(node)) {
+      await renameAgentPath(node, ctx.containerId!, from, to, opts);
+    } else {
+      await renameDockerPath(node, ctx.containerId!, `/app/${from}`, `/app/${to}`,
+        { ...dockerOpts, replace: opts.replace === true });
+    }
   },
   async deleteFile(ctx: InstallerContext, relPath: string) {
     if (deps.deleteFile) return deps.deleteFile(ctx, relPath);
@@ -1030,8 +1268,13 @@ async function resolveModrinthInstall(
     fail('incompatible',
       `Phiên bản này không khớp Minecraft ${profile.mcVersion} / ${profile.loader} của server.`, 409);
   }
-  const file = modrinthPrimaryFile(version);
+  const { file, blockedReason } = selectModrinthFile(version, profile, kind);
   const fileName = file ? safeAddonFileName(file.filename, kind) : null;
+  if (blockedReason === 'loader-file') {
+    fail('incompatible',
+      `Phiên bản này đóng gói nhiều file cho nhiều loader và không có file nào ghi rõ ${profile.loader}; `
+      + 'cài tự động có thể lấy nhầm file của loader khác nên bị chặn. Hãy tải tay đúng file từ Modrinth.', 409);
+  }
   if (!file || !fileName) fail('incompatible', 'File chính của phiên bản không hợp lệ cho loại nội dung này.', 409);
   const size = num(file!.size);
   if (size <= 0 || size > ARTIFACT_MAX_BYTES) {
@@ -1128,6 +1371,70 @@ async function resolveHangarInstall(
 }
 
 /**
+ * M4 (bughunt8): re-load the service context and re-check operable +
+ * profile identity. Called at entry and again after the (<=120s)
+ * download, before any write: suspension/expiry/termination or a
+ * container/node/loader reassignment mid-download must stop the
+ * write to the snapshotted container.
+ */
+function refreshOperableContext(ctx: InstallerContext): InstallerContext {
+  const fresh = getInstallerContext(ctx.serviceId, nowMs());
+  if (!fresh) fail('not-found', 'Không tìm thấy dịch vụ.', 404);
+  requireOperable(fresh!);
+  const before = ctx.profile;
+  const after = fresh!.profile!;
+  if (before && (before.mcVersion !== after.mcVersion
+    || before.loader !== after.loader || before.eggId !== after.eggId)) {
+    fail('incompatible',
+      'Cấu hình Minecraft/loader của server vừa thay đổi; tải lại trang rồi cài lại để lọc đúng phiên bản.', 409);
+  }
+  if (ctx.containerId && fresh!.containerId !== ctx.containerId) {
+    fail('unlinked', 'Container của server vừa thay đổi; tải lại trang rồi thử lại.', 409);
+  }
+  if (ctx.nodeId && fresh!.nodeId !== ctx.nodeId) {
+    fail('unlinked', 'Node của server vừa thay đổi; tải lại trang rồi thử lại.', 409);
+  }
+  return fresh!;
+}
+
+/**
+ * L4 (bughunt8): datapacks belong in `<level-name>/datapacks`, not
+ * always `world/datapacks`. Read level-name from server.properties
+ * (missing file/key = Minecraft default `world`); a level name that
+ * is not a single safe path segment fails closed.
+ */
+export function parseLevelName(properties: string): string | null {
+  for (const line of properties.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    if (trimmed.slice(0, eq).trim() === 'level-name') {
+      return trimmed.slice(eq + 1).trim() || null;
+    }
+  }
+  return null;
+}
+
+async function resolveTargetDir(ctx: InstallerContext, kind: AddonKind): Promise<string> {
+  if (kind !== 'datapack') return ARTIFACT_TARGET_DIRS[kind];
+  let level = 'world';
+  try {
+    const properties = await fileOps.readFile(ctx, 'server.properties');
+    level = parseLevelName(properties) ?? 'world';
+  } catch {
+    /* No server.properties yet (never booted): MC default world. */
+    return ARTIFACT_TARGET_DIRS.datapack;
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(level) || level.includes('..')) {
+    fail('invalid',
+      `level-name "${level.slice(0, 64)}" trong server.properties không phải tên thư mục an toàn; `
+      + 'sửa level-name rồi cài datapack lại.', 409);
+  }
+  return `${level}/datapacks`;
+}
+
+/**
  * One-click install (or update when the project is already installed):
  * resolve + hash-verify upstream, write via a temp name + rename so a
  * failed write never leaves a half-written jar, then pin the record.
@@ -1135,152 +1442,288 @@ async function resolveHangarInstall(
  * label; ids/version/file/hash are always re-resolved server-side.
  */
 export async function installAddon(
-  ctx: InstallerContext,
+  ctxIn: InstallerContext,
   input: {
     source: string; kind: string; projectId: string; versionId: string;
     projectName?: string; projectSlug?: string; overwrite?: boolean;
     actorId: number;
   },
 ): Promise<{ addon: InstalledAddon; updated: boolean; missingDependencies: AddonDependencyHint[]; warning: string | null }> {
-  requireOperable(ctx);
-  const profile = ctx.profile!;
-  const { source, kind } = validateKindSource(profile, input.source, input.kind);
-  validateProjectId(source, input.projectId);
-  const versionRe = source === 'modrinth' ? MODRINTH_ID_RE : HANGAR_VERSION_RE;
-  if (!versionRe.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
+  /* M1: serialize install/remove per service for the whole flow. */
+  return withServiceInstallLock(ctxIn.serviceId, async () => {
+    let ctx = refreshOperableContext(ctxIn);
+    const profile = ctx.profile!;
+    const { source, kind } = validateKindSource(profile, input.source, input.kind);
+    validateProjectId(source, input.projectId);
+    const versionRe = source === 'modrinth' ? MODRINTH_ID_RE : HANGAR_VERSION_RE;
+    if (!versionRe.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
 
-  ensureAddonTables();
-  const db = database();
-  const existing = db.query<InstalledAddon, [string, string, string, string]>(
-    'SELECT * FROM service_addons WHERE service_id = ? AND source = ? AND kind = ? AND project_id = ?',
-  ).get(ctx.serviceId, source, kind, input.projectId) ?? null;
-  if (!existing) {
-    const count = db.query<{ n: number }, [string]>(
-      'SELECT COUNT(*) AS n FROM service_addons WHERE service_id = ?',
-    ).get(ctx.serviceId)?.n ?? 0;
-    if (count >= ADDON_MAX_INSTALLED) {
-      fail('limit', `Server đã có ${ADDON_MAX_INSTALLED} plugin/mod được quản lý; gỡ bớt trước khi cài thêm.`, 409);
+    ensureAddonTables();
+    const db = database();
+    const readExisting = () => db.query<InstalledAddon, [string, string, string, string]>(
+      'SELECT * FROM service_addons WHERE service_id = ? AND source = ? AND kind = ? AND project_id = ?',
+    ).get(ctx.serviceId, source, kind, input.projectId) ?? null;
+    const assertCountCap = (existing: InstalledAddon | null) => {
+      if (existing) return;
+      const count = db.query<{ n: number }, [string]>(
+        'SELECT COUNT(*) AS n FROM service_addons WHERE service_id = ?',
+      ).get(ctx.serviceId)?.n ?? 0;
+      if (count >= ADDON_MAX_INSTALLED) {
+        fail('limit', `Server đã có ${ADDON_MAX_INSTALLED} plugin/mod được quản lý; gỡ bớt trước khi cài thêm.`, 409);
+      }
+    };
+    assertCountCap(readExisting());
+
+    const resolved = source === 'modrinth'
+      ? await resolveModrinthInstall(profile, kind, input.projectId, input.versionId)
+      : await resolveHangarInstall(profile, input.projectId, input.versionId);
+
+    /* M4: suspension/expiry/reassignment during the download stops
+       the write; M1: existing/count are re-read after the download
+       inside the lock. */
+    ctx = refreshOperableContext(ctx);
+    const existing = readExisting();
+    assertCountCap(existing);
+
+    /* L10: managed-addon disk budget on BOTH drivers (docker-direct
+       had no quota check at all), with replaced-bytes credit for the
+       row being updated. */
+    if (ctx.diskBytes) {
+      const managed = db.query<{ total: number }, [string]>(
+        'SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_addons WHERE service_id = ?',
+      ).get(ctx.serviceId)?.total ?? 0;
+      const projected = managed - (existing?.size_bytes ?? 0) + resolved.bytes.byteLength;
+      if (projected > ctx.diskBytes) {
+        fail('limit',
+          'Tổng dung lượng plugin/mod đã cài sẽ vượt dung lượng đĩa của gói dịch vụ; gỡ bớt trước khi cài thêm.', 409);
+      }
     }
-  }
 
-  const resolved = source === 'modrinth'
-    ? await resolveModrinthInstall(profile, kind, input.projectId, input.versionId)
-    : await resolveHangarInstall(profile, input.projectId, input.versionId);
-
-  const targetDir = ARTIFACT_TARGET_DIRS[kind];
-  const relPath = `${targetDir}/${resolved.fileName}`;
-  await fileOps.ensureDir(ctx, targetDir).catch(() => undefined);
-  const onDisk = await fileOps.listFiles(ctx, targetDir).catch(() => [] as string[]);
-  const clash = onDisk.find((name) => name.toLowerCase() === resolved.fileName.toLowerCase());
-  if (clash) {
+    const targetDir = await resolveTargetDir(ctx, kind);
+    const relPath = `${targetDir}/${resolved.fileName}`;
+    /* M2 (bughunt8): fail closed — a failed mkdir/list (or a
+       truncated agent listing) aborts the install instead of reading
+       as "no clash" and silently overwriting a manual/tracked file
+       once rename can replace (H1). */
+    try {
+      await fileOps.ensureDir(ctx, targetDir);
+    } catch {
+      fail('upstream', `Không tạo/mở được thư mục ${targetDir}/ trên server qua node; chưa cài gì.`, 502);
+    }
+    let listing: { entries: AddonFileEntry[]; truncated: boolean };
+    try {
+      listing = await fileOps.listFiles(ctx, targetDir);
+    } catch {
+      fail('upstream', `Không liệt kê được thư mục ${targetDir}/ trên server qua node; chưa cài gì để tránh ghi đè nhầm.`, 502);
+    }
+    if (listing!.truncated) {
+      fail('upstream',
+        `Thư mục ${targetDir}/ có quá nhiều file để kiểm tra trùng tên an toàn; dọn bớt file rồi thử lại.`, 502);
+    }
+    const clash = listing!.entries
+      .find((e) => e.name.toLowerCase() === resolved.fileName.toLowerCase())?.name;
+    /* M2: tracked-owner check runs unconditionally — another row may
+       own this path even while its file is currently missing. */
     const trackedByOther = db.query<{ id: string }, [string, string, string]>(
       `SELECT id FROM service_addons
        WHERE service_id = ? AND target_dir = ? AND lower(file_name) = lower(?)`,
     ).get(ctx.serviceId, targetDir, resolved.fileName);
     if (trackedByOther && trackedByOther.id !== existing?.id) {
       fail('file-exists',
-        `File ${resolved.fileName} đang thuộc một plugin/mod khác đã cài; gỡ bản đó trước.`, 409);
+        `File ${resolved.fileName} đang thuộc một plugin/mod khác đã cài; gỡ bản đó trước.`, 409,
+        { fileName: resolved.fileName });
     }
-    if (!trackedByOther && !input.overwrite) {
+    const ownTracked = Boolean(trackedByOther && trackedByOther.id === existing?.id);
+    if (clash && !ownTracked && !input.overwrite) {
       fail('file-exists',
-        `Đã có file ${resolved.fileName} trong ${targetDir}/ (cài tay?). Xác nhận ghi đè để tiếp tục.`, 409);
+        `Đã có file ${clash} trong ${targetDir}/ (cài tay?). Xác nhận ghi đè để tiếp tục.`, 409,
+        { fileName: clash });
     }
-  }
 
-  const tmpPath = `${targetDir}/.${resolved.fileName}.mica-tmp-${randomUUID().slice(0, 8)}`;
-  try {
-    await fileOps.writeFile(ctx, tmpPath, resolved.bytes);
-    await fileOps.renameFile(ctx, tmpPath, relPath);
-  } catch (error) {
-    await fileOps.deleteFile(ctx, tmpPath).catch(() => undefined);
-    if (error instanceof InstallerError) throw error;
-    fail('upstream', 'Không ghi được file vào server qua node; thử lại sau.', 502);
-  }
-
-  const now = nowMs();
-  const label = (input.projectName ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ')
-    .trim().slice(0, 120);
-  const slugLabel = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-  const id = existing?.id ?? randomUUID();
-  try {
-    db.query(`INSERT INTO service_addons
-      (id, service_id, source, kind, project_id, project_slug, project_name,
-       version_id, version_name, version_published_at, file_name, target_dir,
-       sha256, size_bytes, installed_by, installed_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(service_id, source, kind, project_id) DO UPDATE SET
-        project_slug = excluded.project_slug,
-        project_name = excluded.project_name,
-        version_id = excluded.version_id,
-        version_name = excluded.version_name,
-        version_published_at = excluded.version_published_at,
-        file_name = excluded.file_name,
-        target_dir = excluded.target_dir,
-        sha256 = excluded.sha256,
-        size_bytes = excluded.size_bytes,
-        installed_by = excluded.installed_by,
-        updated_at = excluded.updated_at`)
-      .run(id, ctx.serviceId, source, kind, input.projectId,
-        slugLabel || resolved.projectSlug,
-        label || resolved.projectName,
-        input.versionId, resolved.versionName, resolved.versionPublishedAt,
-        resolved.fileName, targetDir, resolved.sha256, resolved.bytes.byteLength,
-        input.actorId, existing?.installed_at ?? now, now);
-  } catch (error) {
-    // File landed but the pin did not: remove the file so disk and DB
-    // never disagree about what the installer manages.
-    await fileOps.deleteFile(ctx, relPath).catch(() => undefined);
-    throw error;
-  }
-
-  let warning: string | null = null;
-  if (existing && existing.file_name.toLowerCase() !== resolved.fileName.toLowerCase()) {
+    const suffix = randomUUID().slice(0, 8);
+    const tmpPath = `${targetDir}/.${resolved.fileName}.mica-tmp-${suffix}`;
+    /* H1 + rollback: when an authorized clash file exists, move it to
+       a backup name first, then rename the verified temp into place
+       with explicit replace semantics. If the DB pin then fails, the
+       previously working jar is restored instead of deleted. The
+       backup name is a dotfile non-jar, so a running server never
+       loads it. */
+    const backupPath = clash
+      ? `${targetDir}/.${clash}.mica-bak-${suffix}` : null;
+    let backedUp = false;
     try {
-      await fileOps.deleteFile(ctx, `${existing.target_dir}/${existing.file_name}`);
-    } catch {
-      warning = `Đã cài bản mới nhưng chưa xoá được file cũ ${existing.file_name}; xoá tay trong mục Tệp.`;
+      await fileOps.writeFile(ctx, tmpPath, resolved.bytes);
+      if (backupPath && clash) {
+        await fileOps.renameFile(ctx, `${targetDir}/${clash}`, backupPath);
+        backedUp = true;
+      }
+      await fileOps.renameFile(ctx, tmpPath, relPath, { replace: Boolean(clash) });
+    } catch (error) {
+      await fileOps.deleteFile(ctx, tmpPath).catch(() => undefined);
+      if (backedUp && backupPath && clash) {
+        await fileOps.renameFile(ctx, backupPath, `${targetDir}/${clash}`,
+          { replace: true }).catch(() => undefined);
+      }
+      if (error instanceof InstallerError) throw error;
+      fail('upstream', 'Không ghi được file vào server qua node; thử lại sau.', 502);
     }
-  }
 
-  const addon = db.query<InstalledAddon, [string]>(
-    'SELECT * FROM service_addons WHERE id = ?',
-  ).get(id)!;
-  markDependencyInstalled(ctx.serviceId, source, [{
-    dependencies: resolved.dependencies,
-  } as AddonVersion]);
-  return {
-    addon,
-    updated: Boolean(existing),
-    missingDependencies: resolved.dependencies.filter((d) => d.required && !d.installed),
-    warning,
-  };
+    const now = nowMs();
+    const label = (input.projectName ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ')
+      .trim().slice(0, 120);
+    const slugLabel = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+    const id = existing?.id ?? randomUUID();
+    try {
+      db.query(`INSERT INTO service_addons
+        (id, service_id, source, kind, project_id, project_slug, project_name,
+         version_id, version_name, version_published_at, file_name, target_dir,
+         sha256, size_bytes, installed_by, installed_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(service_id, source, kind, project_id) DO UPDATE SET
+          project_slug = excluded.project_slug,
+          project_name = excluded.project_name,
+          version_id = excluded.version_id,
+          version_name = excluded.version_name,
+          version_published_at = excluded.version_published_at,
+          file_name = excluded.file_name,
+          target_dir = excluded.target_dir,
+          sha256 = excluded.sha256,
+          size_bytes = excluded.size_bytes,
+          installed_by = excluded.installed_by,
+          updated_at = excluded.updated_at`)
+        .run(id, ctx.serviceId, source, kind, input.projectId,
+          slugLabel || resolved.projectSlug,
+          label || resolved.projectName,
+          input.versionId, resolved.versionName, resolved.versionPublishedAt,
+          resolved.fileName, targetDir, resolved.sha256, resolved.bytes.byteLength,
+          input.actorId, existing?.installed_at ?? now, now);
+    } catch (error) {
+      /* Pin failed: remove the new file and restore the backup so
+         disk and DB keep agreeing on the previously working jar. */
+      await fileOps.deleteFile(ctx, relPath).catch(() => undefined);
+      if (backedUp && backupPath && clash) {
+        await fileOps.renameFile(ctx, backupPath, `${targetDir}/${clash}`)
+          .catch(() => undefined);
+      }
+      throw error;
+    }
+    if (backedUp && backupPath) {
+      await fileOps.deleteFile(ctx, backupPath).catch(() => undefined);
+    }
+
+    let warning: string | null = null;
+    if (existing
+      && (existing.file_name.toLowerCase() !== resolved.fileName.toLowerCase()
+        || existing.target_dir !== targetDir)) {
+      try {
+        await fileOps.deleteFile(ctx, `${existing.target_dir}/${existing.file_name}`);
+      } catch {
+        warning = `Đã cài bản mới nhưng chưa xoá được file cũ ${existing.file_name}; xoá tay trong mục Tệp.`;
+      }
+    }
+    /* L4: activation honesty — a resourcepack in resourcepacks/ does
+       nothing until server.properties points at it; datapacks may
+       need /datapack enable on first load. */
+    if (kind === 'resourcepack') {
+      warning = [warning,
+        'Resource pack đã nằm trong resourcepacks/ nhưng server chỉ gửi cho người chơi khi '
+        + 'server.properties có resource-pack trỏ tới file này (kèm resource-pack-sha1); '
+        + 'chưa tự sửa server.properties.'].filter(Boolean).join(' ');
+    } else if (kind === 'datapack') {
+      warning = [warning,
+        `Datapack đã vào ${targetDir}/; nếu server đang chạy, dùng lệnh /datapack enable hoặc khởi động lại để nạp.`]
+        .filter(Boolean).join(' ');
+    }
+
+    const addon = db.query<InstalledAddon, [string]>(
+      'SELECT * FROM service_addons WHERE id = ?',
+    ).get(id)!;
+    markDependencyInstalled(ctx.serviceId, source, [{
+      kind, dependencies: resolved.dependencies,
+    } as AddonVersion]);
+    return {
+      addon,
+      updated: Boolean(existing),
+      missingDependencies: resolved.dependencies.filter((d) => d.required && !d.installed),
+      warning,
+    };
+  });
 }
 
 export async function removeAddon(
-  ctx: InstallerContext,
+  ctxIn: InstallerContext,
   input: { installId: string },
 ): Promise<{ removed: InstalledAddon; fileMissing: boolean }> {
-  requireOperable(ctx);
-  ensureAddonTables();
-  const db = database();
-  const row = db.query<InstalledAddon, [string, string]>(
-    'SELECT * FROM service_addons WHERE id = ? AND service_id = ?',
-  ).get(input.installId, ctx.serviceId);
-  if (!row) fail('not-found', 'Không tìm thấy plugin/mod đã cài này.', 404);
-  let fileMissing = false;
-  try {
-    await fileOps.deleteFile(ctx, `${row!.target_dir}/${row!.file_name}`);
-  } catch {
-    const onDisk = await fileOps.listFiles(ctx, row!.target_dir).catch(() => null);
-    if (onDisk && !onDisk.some((n) => n.toLowerCase() === row!.file_name.toLowerCase())) {
-      fileMissing = true;
-    } else {
-      fail('upstream', 'Không xoá được file trên server qua node; bản ghi vẫn giữ nguyên.', 502);
+  /* M1: same per-service lock as install — remove can no longer land
+     between an update's rename and upsert. M4: fresh context. */
+  return withServiceInstallLock(ctxIn.serviceId, async () => {
+    const ctx = refreshOperableContext(ctxIn);
+    ensureAddonTables();
+    const db = database();
+    const row = db.query<InstalledAddon, [string, string]>(
+      'SELECT * FROM service_addons WHERE id = ? AND service_id = ?',
+    ).get(input.installId, ctx.serviceId);
+    if (!row) fail('not-found', 'Không tìm thấy plugin/mod đã cài này.', 404);
+    let fileMissing = false;
+    try {
+      await fileOps.deleteFile(ctx, `${row!.target_dir}/${row!.file_name}`);
+    } catch {
+      const listing = await fileOps.listFiles(ctx, row!.target_dir).catch(() => null);
+      if (listing && !listing.truncated
+        && !listing.entries.some((e) => e.name.toLowerCase() === row!.file_name.toLowerCase())) {
+        fileMissing = true;
+      } else {
+        fail('upstream', 'Không xoá được file trên server qua node; bản ghi vẫn giữ nguyên.', 502);
+      }
+    }
+    db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
+      .run(row!.id, ctx.serviceId);
+    return { removed: row!, fileMissing };
+  });
+}
+
+export interface InstalledAddonView extends InstalledAddon {
+  /** L4: on-disk presence/size vs the pin. null = could not verify. */
+  filePresent: boolean | null;
+  fileSizeMatches: boolean | null;
+}
+
+/**
+ * L4 (bughunt8): re-verify installed rows against disk (presence +
+ * size; a full sha256 re-read would pull up to 64MB per row through
+ * the editor-capped file API). Manual replace/delete, backup
+ * restores and reinstalls surface as filePresent/fileSizeMatches
+ * false so the UI can offer repair instead of claiming installed.
+ * Best-effort: listing failures report null, never a false alarm.
+ */
+export async function listInstalledAddonViews(
+  ctx: InstallerContext,
+): Promise<InstalledAddonView[]> {
+  const rows = listInstalledAddons(ctx.serviceId);
+  if (!rows.length || !ctx.containerId || !ctx.nodeId) {
+    return rows.map((row) => ({ ...row, filePresent: null, fileSizeMatches: null }));
+  }
+  const byDir = new Map<string, AddonFileEntry[] | null>();
+  for (const dir of new Set(rows.map((r) => r.target_dir))) {
+    try {
+      const listing = await fileOps.listFiles(ctx, dir);
+      byDir.set(dir, listing.truncated ? null : listing.entries);
+    } catch {
+      byDir.set(dir, null);
     }
   }
-  db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
-    .run(row!.id, ctx.serviceId);
-  return { removed: row!, fileMissing };
+  return rows.map((row) => {
+    const entries = byDir.get(row.target_dir);
+    if (!entries) return { ...row, filePresent: null, fileSizeMatches: null };
+    const entry = entries.find(
+      (e) => e.name.toLowerCase() === row.file_name.toLowerCase());
+    if (!entry) return { ...row, filePresent: false, fileSizeMatches: false };
+    return {
+      ...row,
+      filePresent: true,
+      fileSizeMatches: entry.size === null ? null : entry.size === row.size_bytes,
+    };
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1302,11 +1745,27 @@ function pickLatest(versions: AddonVersion[]): AddonVersion | null {
     ?? installable[0] ?? null;
 }
 
+export interface AddonUpdateCheckResult {
+  updates: AddonUpdateInfo[];
+  /** L1: coverage honesty — checked of total installed. */
+  total: number;
+  checked: number;
+  truncated: boolean;
+}
+
 export async function checkAddonUpdates(
-  ctx: InstallerContext,
-): Promise<AddonUpdateInfo[]> {
-  const profile = requireProfile(ctx);
-  const installed = listInstalledAddons(ctx.serviceId).slice(0, 50);
+  ctxIn: InstallerContext,
+): Promise<AddonUpdateCheckResult> {
+  /* M4: update-check is upstream work (up to 50 version fetches);
+     gate it like install (operable, fresh context). The panel route
+     additionally requires owner-or-full-admin. */
+  const ctx = refreshOperableContext(ctxIn);
+  const profile = ctx.profile!;
+  const all = listInstalledAddons(ctx.serviceId);
+  /* Stalest-checked first so the 50 cap rotates coverage. */
+  const installed = [...all]
+    .sort((a, b) => a.updated_at - b.updated_at)
+    .slice(0, ADDON_UPDATE_CHECK_LIMIT);
   const results: AddonUpdateInfo[] = new Array(installed.length);
   let cursor = 0;
   const workers = Array.from({ length: Math.min(4, installed.length) }, async () => {
@@ -1314,6 +1773,19 @@ export async function checkAddonUpdates(
       const index = cursor++;
       const row = installed[index];
       try {
+        /* L1: rows whose kind/source the current profile no longer
+           offers (egg/loader switch) get no update suggestion that
+           install would then reject. */
+        if (!profile.kinds.includes(row.kind)
+          || (row.source === 'hangar' && !profile.hangar)) {
+          results[index] = {
+            installId: row.id, updateAvailable: false,
+            latestVersionId: null, latestVersionName: null,
+            latestPublishedAt: null,
+            error: 'Loại nội dung này không còn khớp cấu hình server hiện tại.',
+          };
+          continue;
+        }
         const versions = row.source === 'modrinth'
           ? parseModrinthVersions(
             await fetchUpstreamJson(buildModrinthVersionsUrl(profile, row.kind, row.project_id),
@@ -1323,10 +1795,14 @@ export async function checkAddonUpdates(
               HANGAR_API_HOSTS, 'Hangar'), profile, row.project_id);
         const latest = pickLatest(versions);
         const latestAt = latest?.publishedAt ? Date.parse(latest.publishedAt) : null;
+        /* L1: "newer" needs both publish dates — a delisted installed
+           version must not turn an older release into an "update"
+           (downgrade prompt). */
         const newer = Boolean(latest)
           && latest!.versionId !== row.version_id
-          && (row.version_published_at === null || latestAt === null
-            || latestAt > row.version_published_at);
+          && row.version_published_at !== null
+          && latestAt !== null && Number.isFinite(latestAt)
+          && latestAt > row.version_published_at;
         results[index] = {
           installId: row.id,
           updateAvailable: newer,
@@ -1348,5 +1824,10 @@ export async function checkAddonUpdates(
     }
   });
   await Promise.all(workers);
-  return results;
+  return {
+    updates: results,
+    total: all.length,
+    checked: installed.length,
+    truncated: all.length > installed.length,
+  };
 }

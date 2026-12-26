@@ -2351,6 +2351,11 @@ function anchorSegments(
 export interface FileOpOptions {
   denylist?: string[];
   containWithin?: string;
+  /** H1 (bughunt8): atomic replace of an existing regular-file
+   *  destination (installer temp+rename overwrite). Default rename
+   *  still refuses an existing destination (file-manager semantics);
+   *  replace never overwrites a directory or a symlink. */
+  replace?: boolean;
 }
 
 function assertNotDenied(
@@ -2535,13 +2540,23 @@ export function renameWithin(base: string, fromRel: string, toRel: string, opts:
       } catch {
         throw new AgentError(404, 'file not found');
       }
-      let dstExists = true;
+      let dstStat: ReturnType<typeof fs.lstatSync> | null = null;
       try {
-        fs.lstatSync(dst);
-      } catch {
-        dstExists = false;
+        dstStat = fs.lstatSync(dst);
+      } catch { /* destination does not exist yet */ }
+      if (dstStat && !opts.replace) {
+        throw new AgentError(409, 'destination already exists');
       }
-      if (dstExists) throw new AgentError(409, 'destination already exists');
+      if (dstStat && opts.replace) {
+        const srcStat = fs.lstatSync(src);
+        if (!srcStat.isFile() || srcStat.isSymbolicLink()
+          || !dstStat.isFile() || dstStat.isSymbolicLink()) {
+          throw new AgentError(409,
+            'replace rename only overwrites a regular file with a regular file');
+        }
+      }
+      /* POSIX rename(2) atomically replaces the destination file:
+         readers see the old or the new jar, never a missing/half one. */
       fs.renameSync(src, dst);
       return { from: from.join('/'), to: to.join('/') };
     } finally {
@@ -3576,7 +3591,10 @@ export function isAuthorizedToken(presented: string, tokens: string[]): boolean 
 
 function tokenNextLive(now = Date.now()): boolean {
   if (!config.tokenNext) return false;
-  if (!config.tokenNextExpiresAt) return true;
+  /* L7 (bughunt8): a NEXT token without an expiry (legacy/manual env)
+     must not stay live forever — fail closed; the primary token keeps
+     working and the admin re-runs rotation to get a dated NEXT. */
+  if (!config.tokenNextExpiresAt) return false;
   const expires = Date.parse(config.tokenNextExpiresAt);
   return Number.isFinite(expires) && expires > now;
 }
@@ -3743,7 +3761,7 @@ async function route(req: Request): Promise<Response> {
     if (rest === '/files/rename' && req.method === 'POST') {
       const server = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return withServerLock(server.name, () => json({ ok: true, ...renameWithin(server.dir, str(body.from), str(body.to), fileOpts(server)) }));
+      return withServerLock(server.name, () => json({ ok: true, ...renameWithin(server.dir, str(body.from), str(body.to), { ...fileOpts(server), replace: body.replace === true }) }));
     }
     if (rest === '/files/delete' && req.method === 'POST') {
       const server = await resolveManaged(id);

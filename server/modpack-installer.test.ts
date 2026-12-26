@@ -31,9 +31,22 @@ const fakeFs = {
   writeFile: async (ctx: FakeCtx, relPath: string, bytes: Uint8Array) => {
     fsFiles.set(fsKey(ctx, relPath), bytes);
   },
-  renameFile: async (ctx: FakeCtx, from: string, to: string) => {
+  readFile: async (ctx: FakeCtx, relPath: string) => {
+    const bytes = fsFiles.get(fsKey(ctx, relPath));
+    if (!bytes) throw new Error('no such file');
+    return new TextDecoder().decode(bytes);
+  },
+  /* H1: mirror real agent/Docker rename semantics — existing
+     destination refused unless replace:true (the old mock happily
+     clobbered, which hid the overwrite bug). */
+  renameFile: async (
+    ctx: FakeCtx, from: string, to: string, opts?: { replace?: boolean },
+  ) => {
     const bytes = fsFiles.get(fsKey(ctx, from));
     if (!bytes) throw new Error('rename source missing');
+    if (fsFiles.has(fsKey(ctx, to)) && !opts?.replace) {
+      throw new Error('destination already exists');
+    }
     fsFiles.delete(fsKey(ctx, from));
     fsFiles.set(fsKey(ctx, to), bytes);
   },
@@ -509,10 +522,11 @@ test('update check reports newer release, ignores same/older', async () => {
   });
   routes = [(url) => url.includes('/v2/project/projLP/version')
     ? jsonBytes([newer, modrinthVersion()]) : null];
-  let updates = await addons.checkAddonUpdates(ctx);
-  expect(updates).toHaveLength(1);
-  expect(updates[0].updateAvailable).toBe(true);
-  expect(updates[0].latestVersionName).toBe('5.5.0');
+  let check = await addons.checkAddonUpdates(ctx);
+  expect(check).toMatchObject({ total: 1, checked: 1, truncated: false });
+  expect(check.updates).toHaveLength(1);
+  expect(check.updates[0].updateAvailable).toBe(true);
+  expect(check.updates[0].latestVersionName).toBe('5.5.0');
 
   routes = [(url) => url.includes('/v2/project/projLP/version')
     ? jsonBytes([modrinthVersion()]) : null];
@@ -520,6 +534,6 @@ test('update check reports newer release, ignores same/older', async () => {
   addons.setModpackDepsForTests({
     fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0, ...fakeFs,
   } as never);
-  updates = await addons.checkAddonUpdates(ctx);
-  expect(updates[0].updateAvailable).toBe(false);
+  check = await addons.checkAddonUpdates(ctx);
+  expect(check.updates[0].updateAvailable).toBe(false);
 });
