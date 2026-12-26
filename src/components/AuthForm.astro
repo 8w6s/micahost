@@ -103,7 +103,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       {reset && <p class="auth-success" role="status">{t.resetSuccess}</p>}
       {nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset' && <Notice tone="info" title={isEn ? 'Almost there' : 'Sắp xong rồi'}>{nextContext}</Notice>}
       {message && <p class="auth-error" role="alert">{message}</p>}
-      <p class="auth-error" role="alert" data-auth-validation hidden>{isEn ? 'Please complete the highlighted fields and try again.' : 'Kiểm tra lại các ô còn thiếu hoặc chưa đúng định dạng rồi thử lại.'}</p>
+      <p class="auth-error" role="alert" id="auth-validation" data-auth-validation hidden>{isEn ? 'Please complete the highlighted fields and try again.' : 'Kiểm tra lại các ô còn thiếu hoặc chưa đúng định dạng rồi thử lại.'}</p>
       {isOtpStep ? (
         <form action={action} method="post" data-wait-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>
           {next && <input type="hidden" name="next" value={next} />}
@@ -186,6 +186,14 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
     const validationSummary = document.querySelector<HTMLElement>('[data-auth-validation]');
     const showValidationSummary = () => {
       if (validationSummary) validationSummary.hidden = false;
+      form.querySelectorAll<HTMLInputElement>('input').forEach((input) => {
+        const invalid = !input.checkValidity();
+        input.toggleAttribute('aria-invalid', invalid);
+        const describedBy = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter((id) => id && id !== 'auth-validation');
+        if (invalid) describedBy.push('auth-validation');
+        if (describedBy.length) input.setAttribute('aria-describedby', describedBy.join(' '));
+        else input.removeAttribute('aria-describedby');
+      });
       form.querySelector<HTMLElement>(':invalid')?.focus();
     };
     form.addEventListener('invalid', showValidationSummary, true);
@@ -197,7 +205,14 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
         validationSummary.hidden = true;
       }
     });
-    form.addEventListener('input', () => {
+    form.addEventListener('input', (event) => {
+      const input = event.target instanceof HTMLInputElement ? event.target : null;
+      if (input && input.checkValidity()) {
+        input.removeAttribute('aria-invalid');
+        const describedBy = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter((id) => id && id !== 'auth-validation');
+        if (describedBy.length) input.setAttribute('aria-describedby', describedBy.join(' '));
+        else input.removeAttribute('aria-describedby');
+      }
       if (validationSummary && form.checkValidity()) validationSummary.hidden = true;
     });
     form.addEventListener('submit', () => {
