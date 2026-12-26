@@ -38,8 +38,6 @@ export const vi = {
     mobileNavAria: 'Điều hướng điện thoại',
     heroTitleTop: 'Hạ tầng riêng',
     heroTitleBottom: 'triển khai trong vài phút',
-    heroDesc:
-      'Từ bot Discord, website đến Cloud VPS và Game Server — chọn cấu hình minh bạch, thanh toán QR hoặc Crypto và quản lý tập trung.',
     heroExplore: 'Xem gói nổi bật',
     heroOrder: 'Đặt hàng ngay',
     servicesEyebrow: 'DỊCH VỤ',

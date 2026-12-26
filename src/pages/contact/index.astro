@@ -5,7 +5,12 @@ import { getMessages, resolveLang, fmt } from '../../lib/i18n';
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const page = getMessages(lang).legal.contact;
-const configuredEmail = (process.env.MICAHOST_EMAIL_FROM ?? '').replace(/^.*<([^>]+)>.*/, '$1').trim() || 'support@micahost.local';
+// Real-logic R3: never present a fabricated support address. Until a
+// real From is configured, say so and point at the ticket system.
+const configuredEmail = (process.env.MICAHOST_EMAIL_FROM ?? '').replace(/^.*<([^>]+)>.*/, '$1').trim()
+  || (lang === 'en'
+    ? 'not configured yet — please open a ticket in the Client Area'
+    : 'chưa cấu hình — vui lòng gửi ticket trong Khu vực khách hàng');
 const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.paragraphs], ...('bullets' in s && s.bullets ? { bullets: (s.bullets as readonly string[]).map((b) => fmt(b, { email: configuredEmail })) } : {}) }));
 ---
 <LegalPage

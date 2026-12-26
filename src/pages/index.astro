@@ -40,6 +40,19 @@ const hostingPath = '/hosting/#cau-hinh';
 const vpsPath = '/vps/#cau-hinh';
 const checkoutAvailable = isCheckoutAvailable();
 const paymentAvailability = getPaymentAvailability();
+// Real-logic R8: the hero payment claim is built from what is actually
+// configured/open — never promise VietQR/Crypto checkout that is off.
+const payMethods = [
+  paymentAvailability.vietqr ? 'VietQR' : null,
+  paymentAvailability.crypto ? 'Crypto' : null,
+  paymentAvailability.paypal ? 'PayPal' : null,
+].filter(Boolean);
+const payClaim = checkoutAvailable && payMethods.length
+  ? (lang === 'en' ? `instant ${payMethods.join(' / ')} checkout` : `thanh toán ${payMethods.join(' / ')}`)
+  : (lang === 'en' ? 'payment methods shown at checkout' : 'phương thức thanh toán hiện ở bước thanh toán');
+const heroDesc = vpsEnabled
+  ? (lang === 'en' ? `From Discord bots and websites to Cloud VPS and Game Servers — transparent specs, ${payClaim}, and unified management.` : `Từ bot Discord, website đến Cloud VPS và Game Server — chọn cấu hình minh bạch, ${payClaim} và quản lý tập trung.`)
+  : (lang === 'en' ? `From Discord bots and websites to Game Servers — transparent specs, ${payClaim}, and one clean dashboard.` : `Từ bot Discord, website đến Game Server — chọn cấu hình minh bạch, ${payClaim} và quản lý tập trung.`);
 
 const questions = [
   vpsEnabled
@@ -89,7 +102,7 @@ const questions = [
         <div class="hero-copy">
           <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'App Hosting, Cloud VPS & Game Servers' : 'Hosting, Cloud VPS và Game Server') : (lang === 'en' ? 'App & Web Hosting' : 'Hosting & Web App')}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
-          <p class="hero-description">{vpsEnabled ? m.landing.heroDesc : (lang === 'en' ? 'From Discord bots and websites to Game Servers — transparent specs, instant VietQR or Crypto checkout, and one clean dashboard.' : 'Từ bot Discord, website đến Game Server — chọn cấu hình minh bạch, thanh toán QR hoặc Crypto và quản lý tập trung.')}</p>
+          <p class="hero-description">{heroDesc}</p>
           <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
         </div>
         <div class="hero-art" aria-hidden="true">

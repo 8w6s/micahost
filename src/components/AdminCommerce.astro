@@ -199,7 +199,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
 </details><details class="admin-product-create" data-profit-calc>
   <summary class="admin-product-summary">
     <strong>{lang === 'en' ? 'Cost & Profit Margin Calculator' : 'Bảng tính giá vốn & Lợi nhuận (AWS / OVH)'}</strong>
-    <small>{lang === 'en' ? 'Estimate net profit per plan in real time.' : 'Nhập giá vốn USD/EUR/VNĐ để tính lãi ròng và % margin theo từng gói.'}</small>
+    <small>{lang === 'en' ? 'Estimate net profit per plan in real time. Prefilled rates are editable assumptions, not live FX.' : 'Nhập giá vốn USD/EUR/VNĐ để tính lãi ròng và % margin theo từng gói. Tỷ giá điền sẵn là giả định sửa được, không phải tỷ giá thật.'}</small>
   </summary>
   <div class="admin-product-card" style="display:grid;gap:14px;">
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
@@ -327,9 +327,11 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
   const defaultMarkup = Number(ovhSettings?.markupPercent ?? 25);
   const ovhRate = ovhSettings?.exchangeRateVnd;
   const ovhCurrency = ovhSettings?.sourceCurrency;
-  const rateUsd = Number((ovhCurrency === 'USD' ? ovhRate : undefined) ?? fxRates?.USD ?? 25500);
-  const rateEur = Number((ovhCurrency === 'EUR' ? ovhRate : undefined) ?? fxRates?.EUR ?? 27500);
-  const rateSgd = Number((ovhCurrency === 'SGD' ? ovhRate : undefined) ?? 19000);
+  // Real-logic R7: no invented FX fallbacks — an unconfigured rate is 0
+  // and the margin KPI stays hidden instead of showing a fake margin.
+  const rateUsd = Number((ovhCurrency === 'USD' ? ovhRate : undefined) ?? fxRates?.USD ?? 0);
+  const rateEur = Number((ovhCurrency === 'EUR' ? ovhRate : undefined) ?? fxRates?.EUR ?? 0);
+  const rateSgd = Number((ovhCurrency === 'SGD' ? ovhRate : undefined) ?? fxRates?.SGD ?? 0);
   const roundTo = Number(ovhSettings?.roundStepVnd ?? 5000);
   const rateFor = (curr: string) => curr === 'EUR' ? rateEur : curr === 'SGD' ? rateSgd : curr === 'USD' ? rateUsd : 1;
   const linkedOvhCode = item.provision_config?.ovhPlanCode ?? '';

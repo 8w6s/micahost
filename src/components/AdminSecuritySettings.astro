@@ -34,8 +34,8 @@ const settings = getSecuritySettings();
   {settings.require_customer_login_otp === 1 && !smtpReady && (
     <p class="client-alert error" role="alert">
       {isEn
-        ? 'Email OTP is enabled, but SMTP is not configured yet. Customer login OTP will be skipped until SMTP is ready.'
-        : 'Đang bật OTP đăng nhập nhưng chưa cấu hình SMTP. Hệ thống sẽ tạm bỏ qua OTP tới khi SMTP sẵn sàng.'}
+        ? 'Email OTP is enabled, but SMTP is not configured yet. Login fails closed: customers (and admins) cannot sign in until SMTP works — configure SMTP or turn OTP off.'
+        : 'Đang bật OTP đăng nhập nhưng chưa cấu hình SMTP. Đăng nhập bị chặn (fail-closed): khách và admin không vào được tới khi SMTP hoạt động — hãy cấu hình SMTP hoặc tắt OTP.'}
     </p>
   )}
 
