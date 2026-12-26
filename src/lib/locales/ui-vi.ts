@@ -1,7 +1,7 @@
 export const uiVi = {
   demoBanner: {
     title: 'Môi trường xem thử',
-    body: 'Không chuyển tiền thật bằng thông tin thanh toán trên trang này. Giao dịch và dịch vụ đang dùng để review local.',
+    body: 'Không chuyển tiền thật bằng thông tin thanh toán trên trang này. Đây là môi trường xem thử, không phải shop thật.',
   },
   sftp: {
     eyebrow: 'TRUYỀN TỆP TỪ THIẾT BỊ CỦA BẠN',
@@ -9,7 +9,7 @@ export const uiVi = {
     noticeConnected: 'Kết nối từ thiết bị của bạn',
     noticeUnavailable: 'Chưa thể kết nối SFTP',
     noticeConnectedDesc: 'Micahost không lưu private key và chưa mở truyền tệp qua trình duyệt. Dùng ứng dụng SFTP trên máy bạn; kết nối đi thẳng tới VPS.',
-    noticeMissingHost: 'Chưa có host SFTP. Địa chỉ sẽ xuất hiện sau khi admin cấp VPS.',
+    noticeMissingHost: 'Chưa có host SFTP. Địa chỉ sẽ xuất hiện sau khi VPS được cấp.',
     portLabel: 'Cổng SFTP',
     userLabel: 'Tài khoản',
     keySaved: 'Đã lưu trong hồ sơ dịch vụ',
@@ -33,7 +33,7 @@ export const uiVi = {
     emptyWaitingTitle: 'Đang chờ cấp địa chỉ VPS',
     emptyLockedTitle: 'SFTP chưa sẵn sàng',
     emptyPreviewDesc: 'Host và cổng sẽ hiện sau khi VPS thật được cấp. Khi đó, dùng WinSCP, FileZilla hoặc Terminal trên thiết bị của bạn; Micahost không truyền tệp trong trình duyệt.',
-    emptyWaitingDesc: 'Host và cổng sẽ hiện sau khi admin cấp VPS. Kết nối bằng WinSCP, FileZilla hoặc Terminal trên thiết bị của bạn.',
+    emptyWaitingDesc: 'Host và cổng sẽ hiện sau khi VPS được cấp. Kết nối bằng WinSCP, FileZilla hoặc Terminal trên thiết bị của bạn.',
     contactSupport: 'Liên hệ hỗ trợ',
   },
   shortcuts: {

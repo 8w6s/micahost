@@ -1,7 +1,7 @@
 export const uiEn = {
   demoBanner: {
-    title: 'Local review mode',
-    body: 'Do not send real money using payment details on this site. Transactions and services are shown for local review.',
+    title: 'Preview environment',
+    body: 'Do not send real money using payment details on this page. This is a preview environment, not the real shop.',
   },
   sftp: {
     eyebrow: 'FILE TRANSFER FROM YOUR DEVICE',
