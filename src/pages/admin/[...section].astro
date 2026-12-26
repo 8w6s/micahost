@@ -1755,7 +1755,10 @@ const publishData = section === 'xuat-ban' ? {
   errorDetails: (Astro.url.searchParams.get('publish_details') ?? '').split('\n').filter(Boolean),
 } : null;
 const couponError = Astro.url.searchParams.get('coupon_error') ?? '';
-const launchReadiness = section === 'ra-mat' ? collectLaunchReadiness() : null;
+// L3 (bughunt6): collect for every full-admin admin page so the sidebar
+// blocker badge is live everywhere, not only on the launch section
+// itself (where it was previously always 0 elsewhere).
+const launchReadiness = fullAdmin ? collectLaunchReadiness() : null;
 const auditQuery = Astro.url.searchParams.get('q') ?? '';
 const auditLogs = section === 'nhat-ky' ? listAdminAuditLogs(150, auditQuery) : [];
 const analyticsSeries = section === '' ? getAdminAnalyticsSeries(14) : null;

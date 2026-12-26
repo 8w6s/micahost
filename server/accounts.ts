@@ -42,7 +42,8 @@ async function withHashSlot<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-function hashPassword(password: string) {
+/** Exported for admin-bootstrap (hash before its atomic transaction). */
+export function hashPassword(password: string) {
   return withHashSlot(() => Bun.password.hash(password, hashOptions));
 }
 
