@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokensChunked, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
-import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual } from './notifications';
+import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual, resumeCustomerEmailQueue } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
@@ -3190,6 +3190,9 @@ let scheduler: ReturnType<typeof setInterval> | undefined;
 
 export function startShopScheduler() {
   if (scheduler) return;
+  // Perf3: drain sweep mail persisted by a previous process before
+  // the first sweep adds more (durable email outbox).
+  resumeCustomerEmailQueue();
   let running = false;
   const run = async () => {
     if (running) return;

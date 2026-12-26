@@ -1,4 +1,5 @@
 import { createTransport, type Transporter } from 'nodemailer';
+import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { RateLimiter } from './rate-limit';
@@ -496,10 +497,127 @@ export async function emailCustomerBilingual(
  */
 const EMAIL_QUEUE_CONCURRENCY = 4;
 const EMAIL_QUEUE_GAP_MS = 10;
-type QueuedCustomerEmail = [number, string, string, string, string, string?];
-const emailQueue: QueuedCustomerEmail[] = [];
+type QueuedCustomerEmail = {
+  id: string; accountId: number; viSubject: string; enSubject: string;
+  viBody: string; enBody: string; path: string | null; createdAt: number;
+};
 let emailQueueActive = 0;
 let emailQueueDrainWaiters: (() => void)[] = [];
+
+/**
+ * Durable outbox (perf3 2026-12-27): queued sweep mail previously
+ * lived only in process memory, so a restart/deploy during a
+ * backlog drain (~19s for 4,500 mails measured) silently dropped
+ * every not-yet-sent renewal/cancel/suspend notice. Enqueued mail
+ * now persists to `pending_customer_emails` before dispatch:
+ * inserts are buffered and flushed 50/transaction (a per-mail
+ * autocommit insert would reintroduce the fsync lock-barging this
+ * queue exists to avoid; a crash can still lose the <=50 buffered
+ * tail). Dispatch claims a row by atomically deleting it
+ * (DELETE ... RETURNING), so web + API processes can pump the same
+ * outbox without double-sending, and semantics stay at-most-once:
+ * a crash mid-send can lose that one in-flight mail (<=4), exactly
+ * as before, but everything still queued survives and drains after
+ * restart via resumeCustomerEmailQueue() at scheduler start (or on
+ * the next enqueue). SMTP failure still ends the attempt with an
+ * email_logs row, unchanged.
+ */
+const EMAIL_OUTBOX_BATCH = 50;
+const EMAIL_OUTBOX_FLUSH_MS = 200;
+const EMAIL_OUTBOX_RETRY_MS = 1_000;
+const EMAIL_OUTBOX_BUFFER_MAX = 20_000;
+const emailOutboxBuffer: QueuedCustomerEmail[] = [];
+let emailOutboxFlushTimer: ReturnType<typeof setTimeout> | undefined;
+let emailOutboxRetryTimer: ReturnType<typeof setTimeout> | undefined;
+const emailOutboxEnsured = new WeakSet<object>();
+
+function ensureEmailOutbox() {
+  const db = database();
+  if (!emailOutboxEnsured.has(db)) {
+    db.run(`CREATE TABLE IF NOT EXISTS pending_customer_emails (
+      id TEXT PRIMARY KEY,
+      account_id INTEGER NOT NULL,
+      vi_subject TEXT NOT NULL,
+      en_subject TEXT NOT NULL,
+      vi_body TEXT NOT NULL,
+      en_body TEXT NOT NULL,
+      path TEXT,
+      created_at INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS pending_customer_emails_created ON pending_customer_emails(created_at)');
+    emailOutboxEnsured.add(db);
+  }
+  return db;
+}
+
+function scheduleEmailOutboxFlush(ms: number) {
+  if (emailOutboxFlushTimer) return;
+  emailOutboxFlushTimer = setTimeout(() => { flushEmailOutboxBuffer(); }, ms);
+  emailOutboxFlushTimer.unref?.();
+}
+
+function scheduleEmailOutboxRetry() {
+  if (emailOutboxRetryTimer) return;
+  emailOutboxRetryTimer = setTimeout(() => {
+    emailOutboxRetryTimer = undefined;
+    flushEmailOutboxBuffer();
+    pumpEmailQueue();
+    maybeResolveEmailDrain();
+  }, EMAIL_OUTBOX_RETRY_MS);
+  emailOutboxRetryTimer.unref?.();
+}
+
+/** Persist buffered mail (one transaction). Returns true when the
+ *  buffer is empty afterwards; on a locked DB the rows stay
+ *  buffered and a retry is scheduled — never dropped silently. */
+function flushEmailOutboxBuffer(): boolean {
+  if (emailOutboxFlushTimer) { clearTimeout(emailOutboxFlushTimer); emailOutboxFlushTimer = undefined; }
+  if (!emailOutboxBuffer.length) return true;
+  const rows = emailOutboxBuffer.slice();
+  try {
+    const db = ensureEmailOutbox();
+    const insert = db.query(`INSERT OR IGNORE INTO pending_customer_emails
+      (id, account_id, vi_subject, en_subject, vi_body, en_body, path, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    db.transaction(() => {
+      for (const row of rows) {
+        insert.run(row.id, row.accountId, row.viSubject, row.enSubject,
+          row.viBody, row.enBody, row.path, row.createdAt);
+      }
+    }).immediate();
+  } catch (error) {
+    console.warn('shop: email outbox flush failed', error instanceof Error ? error.name : 'unknown error');
+    scheduleEmailOutboxRetry();
+    return false;
+  }
+  emailOutboxBuffer.splice(0, rows.length);
+  pumpEmailQueue();
+  return emailOutboxBuffer.length === 0;
+}
+
+function pendingEmailCount(): number {
+  try {
+    return ensureEmailOutbox().query<{ n: number }, []>(
+      'SELECT COUNT(*) AS n FROM pending_customer_emails').get()?.n ?? 0;
+  } catch {
+    return -1; // unknown (locked DB): treat as not drained
+  }
+}
+
+function maybeResolveEmailDrain() {
+  if (!emailQueueDrainWaiters.length) return;
+  if (emailOutboxBuffer.length || emailQueueActive > 0) return;
+  const pending = pendingEmailCount();
+  if (pending !== 0) {
+    if (pending > 0) pumpEmailQueue();
+    else scheduleEmailOutboxRetry();
+    return;
+  }
+  flushEmailLogBuffer();
+  const waiters = emailQueueDrainWaiters;
+  emailQueueDrainWaiters = [];
+  for (const resolve of waiters) resolve();
+}
 
 /**
  * Queued mail's email_logs rows are buffered and flushed in one
@@ -567,24 +685,36 @@ const bufferedEmailLogSink: EmailLogSink = (recipient, subject, status, errorMes
 };
 
 function pumpEmailQueue() {
-  while (emailQueueActive < EMAIL_QUEUE_CONCURRENCY && emailQueue.length) {
-    const item = emailQueue.shift()!;
+  while (emailQueueActive < EMAIL_QUEUE_CONCURRENCY) {
+    let item: {
+      account_id: number; vi_subject: string; en_subject: string;
+      vi_body: string; en_body: string; path: string | null;
+    } | null;
+    try {
+      // Atomic claim-by-delete: another process pumping the same
+      // outbox can never claim the same row.
+      item = ensureEmailOutbox().query<typeof item, []>(`DELETE FROM pending_customer_emails
+        WHERE id = (SELECT id FROM pending_customer_emails ORDER BY created_at, rowid LIMIT 1)
+        RETURNING account_id, vi_subject, en_subject, vi_body, en_body, path`).get() ?? null;
+    } catch {
+      scheduleEmailOutboxRetry();
+      return;
+    }
+    if (!item) break;
     emailQueueActive++;
+    const claimed = item;
     void (async () => {
       try {
-        await emailCustomerBilingual(...item, bufferedEmailLogSink);
+        await emailCustomerBilingual(claimed.account_id, claimed.vi_subject,
+          claimed.en_subject, claimed.vi_body, claimed.en_body,
+          claimed.path ?? undefined, bufferedEmailLogSink);
       } catch { /* emailCustomer already logs failures */ }
       // Macrotask gap: releases the write lock long enough for a
       // waiting writer in another process to win it between sends.
       await new Promise((resolve) => setTimeout(resolve, EMAIL_QUEUE_GAP_MS));
       emailQueueActive--;
       pumpEmailQueue();
-      if (!emailQueue.length && emailQueueActive === 0) {
-        flushEmailLogBuffer();
-        const waiters = emailQueueDrainWaiters;
-        emailQueueDrainWaiters = [];
-        for (const resolve of waiters) resolve();
-      }
+      maybeResolveEmailDrain();
     })();
   }
 }
@@ -592,19 +722,44 @@ function pumpEmailQueue() {
 export function enqueueCustomerEmailBilingual(
   accountId: number, viSubject: string, enSubject: string, viBody: string, enBody: string, path?: string,
 ): void {
-  emailQueue.push([accountId, viSubject, enSubject, viBody, enBody, path]);
+  emailOutboxBuffer.push({
+    id: randomUUID(), accountId, viSubject, enSubject, viBody, enBody,
+    path: path ?? null, createdAt: Date.now(),
+  });
+  if (emailOutboxBuffer.length > EMAIL_OUTBOX_BUFFER_MAX) {
+    // DB unreachable for a very long drain: bound memory like the
+    // email-log buffer does. Sweep backpressure (depth > 5,000)
+    // makes this unreachable in normal operation.
+    console.warn('shop: email outbox buffer cap reached, dropping oldest queued mail');
+    emailOutboxBuffer.splice(0, emailOutboxBuffer.length - EMAIL_OUTBOX_BUFFER_MAX);
+  }
+  if (emailOutboxBuffer.length >= EMAIL_OUTBOX_BATCH) {
+    flushEmailOutboxBuffer();
+  } else {
+    scheduleEmailOutboxFlush(EMAIL_OUTBOX_FLUSH_MS);
+  }
+}
+
+/** Drain mail persisted by a previous process (scheduler start). */
+export function resumeCustomerEmailQueue(): void {
+  flushEmailOutboxBuffer();
   pumpEmailQueue();
 }
 
 /** Resolves when the queued sweep mail has fully drained (tests/shutdown). */
 export function customerEmailQueueDrained(): Promise<void> {
-  if (!emailQueue.length && emailQueueActive === 0) {
+  flushEmailOutboxBuffer();
+  if (!emailOutboxBuffer.length && emailQueueActive === 0 && pendingEmailCount() === 0) {
     flushEmailLogBuffer();
     return Promise.resolve();
   }
-  return new Promise((resolve) => emailQueueDrainWaiters.push(resolve));
+  const drained = new Promise<void>((resolve) => emailQueueDrainWaiters.push(resolve));
+  pumpEmailQueue();
+  maybeResolveEmailDrain();
+  return drained;
 }
 
 export function customerEmailQueueDepth(): number {
-  return emailQueue.length + emailQueueActive;
+  const pending = pendingEmailCount();
+  return emailOutboxBuffer.length + emailQueueActive + Math.max(0, pending);
 }
