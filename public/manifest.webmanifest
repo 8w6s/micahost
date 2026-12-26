@@ -1,0 +1,14 @@
+{
+  "name": "Micahost",
+  "short_name": "Micahost",
+  "description": "Thuê server game theo buổi, chia tiền VietQR, tự ngủ trả theo giờ chơi.",
+  "lang": "vi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#050507",
+  "theme_color": "#050507",
+  "icons": [
+    { "src": "/micahost-logo.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

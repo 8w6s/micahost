@@ -24,6 +24,8 @@ export const panelVi = {
     navAccount: 'Quản lý tài khoản',
     openMenu: 'Mở menu',
     closeMenu: 'Đóng menu',
+    tabbarAria: 'Điều hướng panel',
+    tabbarMore: 'Thêm',
     toggleSidebarAria: 'Thu gọn hoặc mở rộng thanh bên',
     toggleSidebarTitle: 'Thu gọn thanh bên (<<)',
     viewStore: 'Xem cửa hàng',

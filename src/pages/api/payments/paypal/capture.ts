@@ -34,7 +34,7 @@ export const GET: APIRoute = async ({ locals, url, redirect, cookies }) => {
   }
   const html = `<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="referrer" content="no-referrer" />
 <title>${t.title}</title>
 <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#111318;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif;padding:24px}main{max-width:440px;text-align:center}p{line-height:1.6;color:#aab4c0}button{background:#0070ba;color:#fff;border:0;border-radius:10px;padding:13px 26px;font-size:16px;font-weight:600;cursor:pointer}a{color:#8da9ef}</style>

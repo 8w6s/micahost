@@ -96,6 +96,10 @@ const initialClockLabel = new Intl.DateTimeFormat(dateLocale, {
   timeZone: 'Asia/Ho_Chi_Minh',
 }).format(new Date());
 
+const tabbarItems = hasPanelSidebar
+  ? (nav.length <= 5 ? nav : nav.slice(0, 4))
+  : [];
+const tabbarOverflow = hasPanelSidebar && nav.length > 5;
 const maskedEmail = (() => {
   const [local = '', domain = ''] = accountEmail.split('@');
   if (!domain) return accountEmail;
@@ -265,6 +269,22 @@ const maskedEmail = (() => {
       <button class="ws-secondary" type="submit"><Icon name="logout" /> {pMsg.common.signOut}</button>
     </form>}
   </aside>
+  {hasPanelSidebar && (
+    <nav class="panel-tabbar" aria-label={pf.tabbarAria}>
+      {tabbarItems.map((item) => (
+        <a class:list={{ active: Boolean(item.active) }} href={item.href} aria-current={item.active ? 'page' : undefined}>
+          <Icon name={item.icon} size={20} />
+          <span>{item.label}</span>
+        </a>
+      ))}
+      {tabbarOverflow && (
+        <button type="button" data-tabbar-more aria-controls="workspace-sidebar" aria-expanded="false">
+          <Icon name="menu" size={20} />
+          <span>{pf.tabbarMore}</span>
+        </button>
+      )}
+    </nav>
+  )}
   <main class="ws-main" id="workspace-main">
     <div class="ws-topline">
       <nav class="ws-breadcrumb" aria-label="Breadcrumb">
@@ -309,8 +329,24 @@ const maskedEmail = (() => {
     sidebar?.classList.toggle('is-open', open);
     mobileBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
     mobileBtn?.setAttribute('aria-label', open ? closeMenuLabel : openMenuLabel);
+    document.querySelector('[data-tabbar-more]')?.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (backdrop) backdrop.hidden = !open;
+    document.documentElement.classList.toggle('ws-drawer-open', open);
   };
+  document.querySelector('[data-tabbar-more]')?.addEventListener('click', () => toggleMobile(true));
+  /* Bottom tab bar yields to the on-screen keyboard (console input). */
+  const syncKeyboard = () => {
+    const vv = window.visualViewport;
+    const keyboard = Boolean(vv && vv.height < window.innerHeight * 0.78);
+    document.documentElement.classList.toggle('ws-keyboard-open', keyboard);
+  };
+  window.visualViewport?.addEventListener('resize', syncKeyboard);
+  document.addEventListener('focusin', (event) => {
+    if (event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]')) {
+      document.documentElement.classList.add('ws-keyboard-open');
+    }
+  });
+  document.addEventListener('focusout', () => window.setTimeout(syncKeyboard, 60));
   mobileBtn?.addEventListener('click', () => toggleMobile(!sidebar?.classList.contains('is-open')));
   backdrop?.addEventListener('click', () => toggleMobile(false));
   window.matchMedia('(min-width: 801px)').addEventListener('change', (event) => {

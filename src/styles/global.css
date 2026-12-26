@@ -1238,3 +1238,23 @@ astro-dev-toolbar { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .checkout-spinner { animation: none; }
 }
+
+/* Mobile UX 2026-12-26: one-handed tap targets + scroll-strip fade. */
+@media (max-width: 900px) {
+  .menu-button, .product-menu-button { min-height: 48px; }
+  .brand, .product-home { display: inline-flex; align-items: center; min-height: 44px; }
+  .button, .plain-link, .hero-actions .button, .hero-actions .plain-link { min-height: 48px; }
+  .footer-col a { display: flex; align-items: center; min-height: 44px; }
+  .footer-cols { gap: 8px 24px; }
+  .catalog-compare-cta, .plans-bottom a, .product-hero a[href^="#"] { min-height: 44px; }
+  .waitlist-btn { min-height: 48px; }
+  /* Horizontal strips clip with a fade instead of a hard cut. */
+  .product-header nav, .desktop-nav {
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+  }
+}
+@media (max-width: 480px) {
+  .menu-button, .product-menu-button { min-height: 48px; padding: 8px 12px; }
+  .hero-actions .button, .hero-actions .plain-link { min-height: 48px; }
+}

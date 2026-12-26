@@ -64,7 +64,9 @@ const requestedType = Astro.url.searchParams.get('type');
 const validTypes = ['vps', 'game', 'hosting'];
 if (requestedType !== null && !validTypes.includes(requestedType)) {
   return new Response(
-    `<!doctype html><html lang="${lang}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${pId.invalidTypeTitle}</title><style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#050507;color:#f5f5f7;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px}main{max-width:460px}p{font-size:20px;line-height:1.5;margin:0 0 20px}a{color:#38bdf8;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}</style></head><body><main><p>${pId.invalidTypeText}</p><a href="/">${pId.invalidTypeBack}</a></main></body></html>`,
+    `<!doctype html><html lang="${lang}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#050507" />
+  <link rel="manifest" href="/manifest.webmanifest" /><title>${pId.invalidTypeTitle}</title><style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#050507;color:#f5f5f7;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px}main{max-width:460px}p{font-size:20px;line-height:1.5;margin:0 0 20px}a{color:#38bdf8;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}</style></head><body><main><p>${pId.invalidTypeText}</p><a href="/">${pId.invalidTypeBack}</a></main></body></html>`,
     { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } },
   );
 }
@@ -479,7 +481,7 @@ const pageTitle = service.display_name || service.product_name;
 <html lang={lang}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex, nofollow" />
     <link rel="icon" type="image/png" href="/micahost-logo.png" />
     <title>{preview ? pId.previewPrefix : ''}{pageTitle}{pId.panelSuffix}</title>

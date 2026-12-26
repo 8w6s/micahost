@@ -24,6 +24,8 @@ export const panelEn = {
     navAccount: 'Account Settings',
     openMenu: 'Open menu',
     closeMenu: 'Close menu',
+    tabbarAria: 'Panel navigation',
+    tabbarMore: 'More',
     toggleSidebarAria: 'Collapse or expand sidebar',
     toggleSidebarTitle: 'Collapse sidebar (<<)',
     viewStore: 'View Store',

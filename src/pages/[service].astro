@@ -47,7 +47,9 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
   <meta charset="utf-8" />
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
 
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#050507" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="description" content={serviceRouteFound ? description : m.notFound.metaDesc} />
   <title>{serviceRouteFound ? `${title} — Micahost` : m.notFound.pageTitle}</title>
 </head>

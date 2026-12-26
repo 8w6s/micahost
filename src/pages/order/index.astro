@@ -159,7 +159,9 @@ if (Astro.request.method === 'POST') {
 <head>
   <meta charset="utf-8" />
   <link rel="icon" type="image/png" href="/micahost-logo.png" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#050507" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="description" content={vpsEnabled ? (lang === 'en' ? 'Configure your Micahost hosting, Cloud VPS, or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting, Cloud VPS hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.') : (lang === 'en' ? 'Configure your Micahost Hosting or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.')} />
   <title>{lang === 'en' ? 'Configure Order — Micahost' : 'Đặt dịch vụ nhanh — Micahost'}</title>
 </head>

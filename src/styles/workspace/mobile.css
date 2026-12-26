@@ -664,3 +664,46 @@
     justify-content: center;
   }
 }
+
+/* Mobile UX 2026-12-26 (M3/M5): drawer scroll-lock + panel bottom tab bar. */
+html.ws-drawer-open, html.ws-drawer-open body { overflow: hidden; }
+html.ws-drawer-open body { overscroll-behavior: none; }
+.ws-sidebar { overscroll-behavior: contain; }
+.panel-tabbar { display: none; }
+@media (max-width: 800px) {
+  .ws-mobile-header .ws-menu, .ws-menu { width: 48px; height: 48px; flex: none; }
+  .ws-mobile-header .ws-brand { display: inline-flex; align-items: center; min-height: 48px; }
+  .ws-nav-item { min-height: 48px; }
+  .ws-mobile-close-btn, .ws-collapse-btn { min-width: 44px; min-height: 44px; }
+  /* Close affordance stays above the backdrop while the drawer is open. */
+  html.ws-drawer-open .ws-mobile-header { z-index: 60; }
+  .ws-sidebar { overflow-y: auto; }
+  .panel-tabbar {
+    position: fixed; z-index: 40; inset: auto 0 0;
+    display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+    padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    backdrop-filter: blur(14px);
+    transition: transform .18s ease;
+  }
+  .panel-tabbar a, .panel-tabbar button {
+    display: grid; justify-items: center; align-content: center; gap: 3px;
+    min-height: 52px; min-width: 0; padding: 6px 2px;
+    border: 0; border-radius: var(--radius-sm); background: transparent;
+    color: var(--muted); font: inherit; font-size: 11px; font-weight: 700;
+    text-decoration: none; cursor: pointer;
+  }
+  .panel-tabbar a span, .panel-tabbar button span {
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .panel-tabbar a.active { background: var(--accent-soft); color: var(--ink); }
+  .panel-tabbar a.active .icon { color: var(--accent); }
+  /* Keyboard open: the bar must never cover the console input. */
+  html.ws-keyboard-open .panel-tabbar { transform: translateY(110%); pointer-events: none; }
+  .workspace-shell:has(.panel-tabbar) .ws-main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  html.ws-keyboard-open .workspace-shell:has(.panel-tabbar) .ws-main { padding-bottom: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-tabbar { transition: none; }
+}
