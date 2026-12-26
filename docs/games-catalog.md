@@ -29,7 +29,7 @@ Schema Mica Egg không có trường cho thể loại/số người/auto-sleep/l
 
 `seedCatalog()` gọi thêm `seedGameDraftProducts()`: mỗi preset của mỗi egg
 thành một `catalog_products` dạng nháp (`is_template=1`, `enabled=0`, chưa
-location) kèm **giá tháng premium gợi ý theo RAM** (2GB 79k … 16GB 569k,
+location) kèm **giá tháng gợi ý theo RAM** (2GB 55k … 16GB 319k,
 CS2 +50k phụ phí disk, preset 32GB không giá = không xuất bản tháng trên
 node 32GB; `docs/pricing.md`), gắn egg qua `provision_config.eggId` (trường mới duy
 nhất, có sanitize) kèm dockerImage/startup/cổng chính của egg. Seed dùng

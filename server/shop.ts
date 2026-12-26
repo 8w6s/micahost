@@ -1118,6 +1118,7 @@ export function calculateTermCharge(monthlyPrice: number, months: number) {
 }
 
 import { recordAdminAudit } from "./shop/coupons-audit";
+import { eggIdFromProvisionConfig, gspBlockReasonVi, gspPolicyForEggId } from './gsp-licensing';
 import { reverifyStaleServiceDomains } from './shop/domains';
 import { releaseSubdomainForTerminatedService } from './shop/subdomain';
 import {
@@ -1143,6 +1144,12 @@ export function isCatalogProductOrderable(item: CatalogProduct) {
     return Boolean(item.provision_config?.codeEggId && (item.provision_config?.dockerImage || item.provision_config?.image));
   }
   if (item.panel_type !== 'game') return true;
+  // Bughunt24: a legacy/manually-enabled plan for a non-sellable game
+  // (GSP licensing hold) is not orderable on ANY surface that gates on
+  // this flag (home, order, services, status, coupon, customer) — the
+  // /games pages already hid price/CTA, the rest advertised a buyable
+  // plan that createOrder then rejected.
+  if (!gspPolicyForEggId(item.provision_config?.eggId).sellable) return false;
   /* Game server chạy trên Docker core: cần Docker image (dockerImage,
      hoặc image trong config cũ) mới cấp phát tự động được. */
   return Boolean(item.provision_config?.dockerImage || item.provision_config?.image);
@@ -2127,6 +2134,50 @@ export function applyInvoicePaidTransition(
       return { serviceId: existing.id, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: invoiceMeta.amount };
     }
   }
+  // Bughunt24: payment-time licensing recheck. An invoice issued before
+  // a game was held (or for a legacy enabled plan) must not create,
+  // extend or upgrade a service when the money arrives — credit the
+  // wallet exactly once instead, like the quota/non-monthly paths.
+  // The already-paid term is untouched; only new money is refused.
+  {
+    const productEggId = (productId: string) => {
+      const row = db.query<{ panel_type: string; provision_config: string | null }, [string]>(
+        'SELECT panel_type, provision_config FROM catalog_products WHERE id = ?',
+      ).get(productId);
+      return row?.panel_type === 'game'
+        ? eggIdFromProvisionConfig(row.provision_config)
+        : null;
+    };
+    const orderEggId = order.panel_type === 'game' ? productEggId(order.product_id) : null;
+    const targetEggId = invoiceMeta.invoice_type === 'upgrade'
+      && invoiceMeta.upgrade_target_product_id
+      ? productEggId(invoiceMeta.upgrade_target_product_id)
+      : null;
+    const heldEggId = [orderEggId, targetEggId]
+      .find((eggId) => eggId !== null && !gspPolicyForEggId(eggId).sellable);
+    if (heldEggId !== undefined) {
+      stampWalletCredited('Đã cộng ví: game đang chặn giấy phép bán hosting');
+      creditWalletAmount(
+        db, order.account_id, invoiceMeta.amount,
+        `Cộng ví hóa đơn ${invoiceMeta.number} (game chưa mở bán vì đang chờ xác nhận quyền bán từ nhà phát hành; Micahost không thu tiền gói này)`,
+        invoiceId, now,
+      );
+      if (!existing) {
+        db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'paid'")
+          .run(order.id);
+      } else {
+        recordServiceEvent(
+          db, existing.id, actorId, 'status', existing.status, existing.status,
+          `Hóa đơn ${invoiceMeta.number} đã được cộng vào ví vì game đang chặn giấy phép bán hosting — dịch vụ giữ nguyên hạn đã trả, không gia hạn/nâng cấp thêm`,
+          now,
+        );
+      }
+      return {
+        serviceId: existing?.id, isRenewal: false, isUpgrade: false, isTopup: false,
+        isSessionShare: false, creditedAmount: invoiceMeta.amount,
+      };
+    }
+  }
   if (existing && invoiceMeta.invoice_type === 'upgrade' && invoiceMeta.upgrade_target_product_id) {
     if (existing.status === 'terminated') throw new Error('service terminated');
     // M7 (bughunt13): expired/suspended FREE code tier upgrades in place
@@ -2972,8 +3023,8 @@ function issueRenewalInvoicesChunk(
 ): { issued: number; scanned: number; nextCursor: RenewalCursor } {
   const lead = Math.max(0, Math.min(30, leadDays)) * 24 * 60 * 60 * 1000;
   const db = database();
-  const due = db.query<ShopService & { account_id: number; term_months: number; monthly_price: number; billing_anchor_at: number }, [number, string, number, number, string, number]>(`
-    SELECT s.*, o.term_months, o.monthly_price, COALESCE(o.billing_anchor_at, o.created_at) AS billing_anchor_at FROM services s JOIN orders o ON o.id = s.order_id
+  const due = db.query<ShopService & { account_id: number; term_months: number; monthly_price: number; order_product_id: string; billing_anchor_at: number }, [number, string, number, number, string, number]>(`
+    SELECT s.*, o.term_months, o.monthly_price, o.product_id AS order_product_id, COALESCE(o.billing_anchor_at, o.created_at) AS billing_anchor_at FROM services s JOIN orders o ON o.id = s.order_id
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     WHERE s.status = 'active' AND COALESCE(pref.auto_renew, 1) = 1 AND s.expires_at <= ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
       AND (s.expires_at > ? OR (s.expires_at = ? AND s.id > ?))
@@ -2989,6 +3040,14 @@ function issueRenewalInvoicesChunk(
     VALUES (?, ?, ?, ?, ?, 'unpaid', ?, ?, ?)`);
   const run = db.transaction(() => {
     for (const service of due) {
+      // Bughunt24: never issue a renewal invoice for a licensing-held
+      // game (payment-time recheck would only wallet-credit it).
+      if (service.panel_type === 'game') {
+        const cfgRow = db.query<{ provision_config: string | null }, [string]>(
+          'SELECT provision_config FROM catalog_products WHERE id = ?',
+        ).get(service.order_product_id);
+        if (!gspPolicyForEggId(eggIdFromProvisionConfig(cfgRow?.provision_config)).sellable) continue;
+      }
       const start = service.expires_at;
       const end = addBillingMonths(start, service.term_months, service.billing_anchor_at);
       const amount = calculateTermCharge(service.monthly_price, service.term_months).finalSubtotal;
@@ -3345,6 +3404,16 @@ export function createExpiredRenewalInvoice(serviceId: string, accountId: number
     const nonMonthly = nonMonthlyBillingReason(db, serviceId, service.product_id);
     if (nonMonthly === 'session') throw new Error('Dịch vụ buổi chơi gia hạn qua trang buổi chơi, không qua hóa đơn tháng.');
     if (nonMonthly === 'pay_by_play') throw new Error('Gói trả theo giờ chơi không có phí tháng nên không cần gia hạn; nạp ví để chơi tiếp.');
+    // Bughunt24: no new renewal money for a licensing-held game; the
+    // paid term runs out and the customer keeps their wallet balance.
+    if (service.panel_type === 'game') {
+      const cfgRow = db.query<{ provision_config: string | null }, [string]>(
+        'SELECT provision_config FROM catalog_products WHERE id = ?',
+      ).get(service.product_id);
+      if (!gspPolicyForEggId(eggIdFromProvisionConfig(cfgRow?.provision_config)).sellable) {
+        throw new Error('Game này chưa mở bán vì đang chờ xác nhận quyền bán từ nhà phát hành nên chưa gia hạn được. Dịch vụ giữ nguyên hạn đã trả.');
+      }
+    }
     if (service.monthly_price === 0) throw new Error('Gói Free không gia hạn được; nâng lên gói trả tiền trong trang dịch vụ để giữ dữ liệu.');
     if (service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể gia hạn.');
@@ -5597,6 +5666,15 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
     const nonMonthly = nonMonthlyBillingReason(db, serviceId, manualProductId);
     if (nonMonthly === 'session') throw new Error('Dịch vụ buổi chơi gia hạn qua trang buổi chơi, không qua hóa đơn tháng.');
     if (nonMonthly === 'pay_by_play') throw new Error('Gói trả theo giờ chơi không có phí tháng nên không cần gia hạn; nạp ví để chơi tiếp.');
+    // Bughunt24: no new renewal money for a licensing-held game.
+    if (service.panel_type === 'game') {
+      const cfgRow = db.query<{ provision_config: string | null }, [string]>(
+        'SELECT provision_config FROM catalog_products WHERE id = ?',
+      ).get(manualProductId);
+      if (!gspPolicyForEggId(eggIdFromProvisionConfig(cfgRow?.provision_config)).sellable) {
+        throw new Error('Game này chưa mở bán vì đang chờ xác nhận quyền bán từ nhà phát hành nên chưa gia hạn được. Dịch vụ giữ nguyên hạn đã trả.');
+      }
+    }
     if (service.monthly_price === 0) throw new Error('Gói Free không gia hạn được; nâng lên gói trả tiền trong trang dịch vụ để giữ dữ liệu.');
     if (service.panel_type === 'vps' && (!service.proxmox_node || !service.proxmox_vmid) && !(service.docker_container_id && service.infra_node_id) && !service.ip_address) {
       throw new Error('VPS đang chờ khởi tạo xong nên chưa thể gia hạn.');
@@ -5743,7 +5821,8 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
 
   return listCatalogProducts(true)
     .filter((plan) =>
-      plan.id !== service.product_id
+      isCatalogProductOrderable(plan)
+      && plan.id !== service.product_id
       && plan.panel_type === service.panel_type
       && plan.monthly_price !== null
       && plan.monthly_price > service.monthly_price
@@ -6289,6 +6368,12 @@ export function adminCreateDirectService(
   ).get(input.productId.trim(), demoProductId, walletTopupProductId);
   if (!row || isLegacyDemoProduct(row.id, row.name)) throw new Error('Gói dịch vụ không hợp lệ.');
   const pkg = product(row);
+  // Bughunt24: admin direct creation is not a licensing override — a
+  // held game cannot be comped/invoiced into existence either.
+  if (pkg.panel_type === 'game') {
+    const gspBlock = gspBlockReasonVi(pkg.provision_config?.eggId, pkg.name);
+    if (gspBlock) throw new Error(gspBlock);
+  }
   const monthlyPrice = pkg.monthly_price ?? 0;
   if (billingMode === 'unpaid_invoice' && monthlyPrice <= 0) {
     throw new Error('Gói chưa có giá tháng; hãy thiết lập giá trước khi tạo hóa đơn thu tiền.');
@@ -8317,6 +8402,9 @@ function resolveCustomProvisionConfig(
         return rest;
       }
     } else if (cfg.dockerImage || cfg.image) {
+      // Bughunt24: never inherit a licensing-held game's egg/image into
+      // a custom game plan (cheapest enabled template may be legacy).
+      if (panelType === 'game' && !gspPolicyForEggId(cfg.eggId).sellable) continue;
       const { ovhPlanCode, ovhSourcePrice, ovhCurrency, ovhMarkupOverride, ovhAutoSync, ovhLastSyncAt, ...rest } = cfg;
       return rest;
     }

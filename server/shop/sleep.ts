@@ -5,6 +5,7 @@ import { recordHeartbeat, recordHeartbeatError } from '../heartbeat';
 import { createLogger } from '../logger';
 import { recordSchedulerRun, recordSleepTransition } from '../metrics';
 import { RESTORE_IN_PROGRESS_MESSAGE, isRestoreInProgress } from '../service-locks';
+import { eggIdFromProvisionConfig, gspPolicyForEggId } from '../gsp-licensing';
 
 const log = createLogger({ component: 'sleep' });
 import { bilingualEmail, emailCustomer } from '../notifications';
@@ -517,6 +518,21 @@ function productBilling(ctx: ServiceCtx): ProductBilling {
 }
 
 /** Effective billing: converted service OR product flagged pay-by-play. */
+/**
+ * Bughunt24: pay-by-play is selling hosting by the hour. Converting a
+ * licensing-held game service to pay-by-play (or waking one already
+ * converted) would charge indefinitely with no monthly expiry, so both
+ * are blocked. Waking a monthly service inside its already-paid term
+ * is not new money and stays allowed.
+ */
+function licensingHeld(ctx: ServiceCtx): boolean {
+  return ctx.panel_type === 'game'
+    && !gspPolicyForEggId(eggIdFromProvisionConfig(ctx.provision_config)).sellable;
+}
+
+const LICENSING_HELD_MESSAGE =
+  'Game này đang chặn giấy phép bán hosting (chưa xác nhận được quyền bán từ nhà phát hành) nên chưa chuyển sang trả theo giờ chơi được. Dịch vụ giữ nguyên hạn đã trả.';
+
 function billingType(ctx: ServiceCtx): SleepBillingType {
   return ctx.billing_type === 'pay_by_play' || productBilling(ctx).billingType === 'pay_by_play'
     ? 'pay_by_play' : 'monthly';
@@ -1048,6 +1064,7 @@ export function getSleepStatus(
   if (!supported) wakeBlockedReason = 'Server chưa gắn Docker core nên chưa dùng được tự ngủ.';
   else if (!ctx.enabled) wakeBlockedReason = 'Chưa bật chế độ tự ngủ / trả theo giờ chơi.';
   else if (ctx.status !== 'active') wakeBlockedReason = 'Dịch vụ đang tạm ngưng hoặc đã chấm dứt nên không thể đánh thức.';
+  else if (billing === 'pay_by_play' && licensingHeld(ctx)) wakeBlockedReason = LICENSING_HELD_MESSAGE;
   else if (billing === 'monthly' && ctx.expires_at <= now) wakeBlockedReason = 'Dịch vụ đã hết hạn, cần gia hạn (hoặc chuyển sang trả theo giờ chơi) trước khi đánh thức.';
   else if (ctx.balance < minSessionCost
     && !(isDefaultCap(ctx) && effectiveSpendingCapVnd(ctx) > 0
@@ -1200,6 +1217,7 @@ export async function convertToPayByPlay(
   if (ctx.status !== 'active' || isLegacyDemoProduct(ctx.product_id, ctx.product_name)) {
     throw new Error('Dịch vụ đang tạm ngưng hoặc đã chấm dứt nên chưa chuyển được gói.');
   }
+  if (licensingHeld(ctx)) throw new Error(LICENSING_HELD_MESSAGE);
   const creditVnd = convertCore(db, ctx, now);
   // Pay-by-play always runs with auto-sleep on.
   const status = await setSleepSettings(serviceId, accountId, { enabled: true }, now, deps);
@@ -1242,6 +1260,7 @@ export async function setSleepSettings(
     if (!ctx.docker_container_id || !ctx.infra_node_id) throw new Error('Server chưa gắn Docker core nên chưa bật được tự ngủ.');
     const willConvert = ctx.billing_type !== 'pay_by_play'
       && productBilling(ctx).billingType === 'pay_by_play' && ctx.status === 'active';
+    if (willConvert && licensingHeld(ctx)) throw new Error(LICENSING_HELD_MESSAGE);
     if (!willConvert && !isOperable(ctx, now)) {
       throw new Error('Dịch vụ chưa hoạt động hoặc đã hết hạn nên chưa bật được tự ngủ.');
     }

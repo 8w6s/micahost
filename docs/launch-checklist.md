@@ -186,8 +186,9 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
   `docs/image-pinning.md` — `bun run images:pin -- --write` trước đợt
   xuất bản, `--check` hằng tháng. Đã pin 13/13 image (2026-12-26,
   gồm GHCR yolks java_21/java_25/debian) — cổng pin không còn chặn
-  gói nào; subset xuất bản được ngay ở `docs/production-deploy.md`
-  mục 4.
+  gói nào; subset xuất bản được ngay (13 gói game ≤8GB + code,
+  tính lại 2026-12-27 sau rà soát giấy phép) ở
+  `docs/production-deploy.md` mục 7.
 - [ ] Xuất bản theo đợt nhỏ trước (vd Minecraft + 1–2 game hot + code
   nếu mở), để phần còn lại dạng nháp. Gói RAM lớn bị chặn quota/RAM
   (preset chiếm nửa/cả node) không xuất bản tháng — chỉ buổi/pay-by-play.
@@ -311,7 +312,7 @@ với tài khoản giả — không tiền thật, không node thật):
 | Admin create + launch gates | tạo được (mật khẩu yếu/chứa từ phổ biến bị từ chối); ban đầu **4 mục chặn** đúng kỳ vọng |
 | Pricing preset | lưu cấu hình giá đã duyệt (360₫/h, trần 95k @4GB) qua form Admin |
 | Interest | khách đăng ký quan tâm gói game + code khi chưa có node; readout cam kết 0₫, còn thiếu 1.242.000₫ tới cổng 60% |
-| Publish subset | Minecraft Paper 3GB 75k + Terraria 2GB 55k + code Mini 9k, location Singapore; catalog API hiện đúng 3 gói |
+| Publish subset | Minecraft Paper 3GB 75k + Terraria 2GB 55k + code Mini 9k, location Singapore; catalog API hiện đúng 3 gói (diễn tập 2026-12-26, trước rà soát giấy phép — Terraria nay chặn giấy phép, subset hiện hành ở production-deploy.md mục 7) |
 | Node + quota | đăng ký node fake-agent qua Admin → Hạ tầng; probe `unknown`→`up` sau ~60s; lưu quota 32GB/30% → interest được báo một lần |
 | Launch gates sau | **0 mục chặn**, 10 sẵn sàng, 7 cảnh báo, 3 thủ công (sau fix SePay env dưới đây) |
 | Order → invoice → webhook | hóa đơn 75.000₫, webhook SePay (Apikey) settle + provision active trên node; gửi lại cùng memo với id khác → cộng ví (không settle trùng) |

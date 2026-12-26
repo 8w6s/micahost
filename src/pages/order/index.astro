@@ -58,7 +58,9 @@ const currentPlan: CatalogProduct | undefined = plansForType.find((p) => p.id ==
 // L8: only PUBLISHED plans may be named/priced in the notice — a draft
 // plan id supplied by an anon visitor must not leak its name/price.
 const requestedPlan = selection.notice === 'plan-unavailable'
-  ? publishedCatalog.find((p) => p.id === requestedPlanId)
+  // Bughunt24: never name/price a licensing-held (unorderable) plan in
+  // the unavailable notice — generic copy only.
+  ? publishedCatalog.find((p) => p.id === requestedPlanId && isCatalogProductOrderable(p))
   : undefined;
 
 const requestedTerm = Astro.url.searchParams.get('term') ?? '1';

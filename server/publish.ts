@@ -9,7 +9,7 @@ import {
   suggestedMonthlyPriceVnd,
 } from './pricing';
 import { recordAdminAudit } from './shop/coupons-audit';
-import { isPinnedDockerImage } from './games-catalog';
+import { gameEggById, isPinnedDockerImage } from './games-catalog';
 import {
   eggIdFromProvisionConfig,
   gspBlockReasonVi,
@@ -358,10 +358,20 @@ export function quotaState(now = Date.now(), opts: { snapshot?: boolean } = {}):
   const sellableRamGb = Math.max(0, config.nodeRamGb - config.hostReserveRamGb);
   const quotaRamGb = round2((sellableRamGb * config.quotaPercent) / 100);
   const sold = soldMonthlyRam(db, now);
-  const reserved = db.query<{ ram: number | null; cnt: number }, [number]>(
-    `SELECT COALESCE(SUM(ram_gb), 0) AS ram, COUNT(*) AS cnt FROM plan_waitlist
-     WHERE status = 'notified' AND hold_until > ?`,
-  ).get(now);
+  // Bughunt24: a legacy notified hold for a licensing-held game can
+  // never convert to an order — it must not eat monthly quota.
+  const reservedRows = db.query<{
+    ram_gb: number; panel_type: string | null; provision_config: string | null;
+  }, [number]>(
+    `SELECT w.ram_gb, cp.panel_type, cp.provision_config FROM plan_waitlist w
+     LEFT JOIN catalog_products cp ON cp.id = w.product_id
+     WHERE w.status = 'notified' AND w.hold_until > ?`,
+  ).all(now).filter((row) => row.panel_type !== 'game'
+    || gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable);
+  const reserved = {
+    ram: reservedRows.reduce((sum, row) => sum + row.ram_gb, 0),
+    cnt: reservedRows.length,
+  };
   const waiting = db.query<{ cnt: number }, []>(
     "SELECT COUNT(*) AS cnt FROM plan_waitlist WHERE status = 'waiting'",
   ).get()?.cnt ?? 0;
@@ -480,9 +490,11 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
       ${hasSleep ? "AND COALESCE(ss.billing_type, 'monthly') != 'pay_by_play'" : ''}
       AND COALESCE(json_extract(cp.provision_config, '$.billingType'), '') <> 'pay_by_play'
   `).get(now);
-  const waitlist = db.query<{ vnd: number | null; cnt: number; accounts: number }, [number]>(`
-    SELECT COALESCE(SUM(cp.monthly_price), 0) AS vnd, COUNT(*) AS cnt,
-           COUNT(DISTINCT w.account_id) AS accounts
+  const waitlistRows = db.query<{
+    account_id: number; monthly_price: number; panel_type: string;
+    provision_config: string | null;
+  }, [number]>(`
+    SELECT w.account_id, cp.monthly_price, cp.panel_type, cp.provision_config
     FROM plan_waitlist w
     JOIN catalog_products cp ON cp.id = w.product_id
     WHERE w.status IN ('waiting', 'notified')
@@ -493,9 +505,29 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
           AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
           AND s.expires_at > ?
       )
-  `).get(now);
+  `).all(now);
+  // Bughunt24: legacy waitlist demand for a licensing-held game is the
+  // same unsellable demand as demand-only interest — it must not count
+  // as committed toward ordering the first node. It folds into the
+  // excluded-demand readout below.
+  let waitlistMonthlyVnd = 0;
+  let waitlistEntryCount = 0;
+  let waitlistExcludedMonthlyVnd = 0;
+  let waitlistExcludedEntryCount = 0;
+  const waitlistAccounts = new Set<number>();
+  for (const row of waitlistRows) {
+    if (row.panel_type === 'game'
+      && !gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable) {
+      waitlistExcludedMonthlyVnd += row.monthly_price;
+      waitlistExcludedEntryCount += 1;
+      continue;
+    }
+    waitlistMonthlyVnd += row.monthly_price;
+    waitlistEntryCount += 1;
+    waitlistAccounts.add(row.account_id);
+  }
   const soldMonthlyVnd = Math.round(sold?.vnd ?? 0);
-  const waitlistMonthlyVnd = Math.round(waitlist?.vnd ?? 0);
+  waitlistMonthlyVnd = Math.round(waitlistMonthlyVnd);
   const committedMonthlyVnd = soldMonthlyVnd + waitlistMonthlyVnd;
   // Interest: loại khách đã có service cùng gói hoặc đang waitlist cùng
   // gói (đã tính trong committed) để committed+interest không đếm trùng.
@@ -552,16 +584,16 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
     soldMonthlyVnd,
     soldServiceCount: sold?.cnt ?? 0,
     waitlistMonthlyVnd,
-    waitlistEntryCount: waitlist?.cnt ?? 0,
-    waitlistAccountCount: waitlist?.accounts ?? 0,
+    waitlistEntryCount,
+    waitlistAccountCount: waitlistAccounts.size,
     committedMonthlyVnd,
     percentOfNodeCost: round2((committedMonthlyVnd / FIRST_NODE_MONTHLY_COST_VND) * 100),
     shortfallToGateLowVnd: Math.max(0, gateLowVnd - committedMonthlyVnd),
     gateReached: committedMonthlyVnd >= gateLowVnd,
     interestMonthlyVnd,
     interestEntryCount: interestRows.length - interestExcludedEntryCount,
-    interestExcludedMonthlyVnd,
-    interestExcludedEntryCount,
+    interestExcludedMonthlyVnd: interestExcludedMonthlyVnd + Math.round(waitlistExcludedMonthlyVnd),
+    interestExcludedEntryCount: interestExcludedEntryCount + waitlistExcludedEntryCount,
     interestAccountCount: interestAccounts.size,
     interestByPlan: [...byPlan.values()].sort((a, b) => b.monthlyVnd - a.monthlyVnd),
     committedPlusInterestMonthlyVnd,
@@ -743,6 +775,16 @@ export function listPublishCandidates(): PublishCandidate[] {
       locations,
       warning: [
         line === 'game' ? gspWarningVi(eggId) : null,
+        // Bughunt24: relabelling a plan with a sellable eggId while
+        // keeping another game's image/startup would defeat the
+        // licensing registry — surface the mismatch to the admin
+        // (warning only: a legitimately re-pinned digest also trips it).
+        line === 'game' && eggId && gameEggById(eggId)
+          && String(prov.dockerImage ?? prov.image ?? '')
+          && !Object.values(gameEggById(eggId)!.dockerImages)
+            .includes(String(prov.dockerImage ?? prov.image ?? ''))
+          ? `Docker image của gói không khớp egg ${eggId} — kiểm tra gói không bị đổi nhãn egg trong khi vẫn chạy image game khác (giấy phép tính theo egg thật).`
+          : null,
         line === 'game' && ramGb !== null
           ? monthlyPublishWarning(ramGb, pricing, config.nodeRamGb)
           : null,
@@ -1632,7 +1674,12 @@ export function registerInterest(
   }
   // Đã mở bán thật (node bật + gói xuất bản): đặt hàng luôn, không gom
   // interest nữa — tránh thổi nhu cầu ảo sau khi đã bán được.
-  if (product.enabled === 1 && hasEnabledInfraNode(db)) {
+  // Bughunt24: a legacy-enabled licensing-held plan is NOT open for
+  // sale even with a node on — demand-only interest must still register
+  // instead of telling the customer to order a blocked plan.
+  const gspSellable = product.panel_type !== 'game'
+    || gspPolicyForEggId(eggIdFromProvisionConfig(prov)).sellable;
+  if (gspSellable && product.enabled === 1 && hasEnabledInfraNode(db)) {
     throw new PublishError('already-open', 'Gói này đã mở bán — bạn đặt hàng ngay được, không cần đăng ký quan tâm.');
   }
   const ownedSql = ownedServiceSql(db);

@@ -27,7 +27,9 @@ const pveReady = proxmoxConfigured();
 const hasVpsPlans = catalog.some((p) => p.panel_type === 'vps');
 const hasHostingPlans = catalog.some((p) => p.panel_type === 'web');
 const hasGamePlans = catalog.some((p) => p.panel_type === 'game');
-const hasPublishedGamePlans = publishedCatalog.some((p) => p.panel_type === 'game');
+// Bughunt24: licensing-held legacy plans are not published game plans;
+// status must not claim game hosting merely needs a provider.
+const hasPublishedGamePlans = hasGamePlans;
 
 const services = [
   ...(vpsEnabled ? [{

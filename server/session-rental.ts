@@ -866,6 +866,30 @@ export interface SessionProductOption {
   session_extend_hourly_vnd: number;
 }
 
+
+/**
+ * Bughunt24: licensing hold applies to legacy sessions/bundles too —
+ * share payments, host cover, guest QR, extension and bundle redeem
+ * are all new money for hosting the game. Creation paths were guarded
+ * in the licensing rounds; these continuation paths were not.
+ */
+function sessionProductSellable(db: ReturnType<typeof database>, productId: string): boolean {
+  const row = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(productId);
+  // Product row gone: the session snapshot cannot prove sellability,
+  // but deleting a product must not strand paid sessions' refunds —
+  // only a known non-sellable egg blocks.
+  if (!row) return true;
+  return gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable;
+}
+
+function assertSessionSellable(db: ReturnType<typeof database>, productId: string) {
+  if (!sessionProductSellable(db, productId)) {
+    throw new Error('game licensing hold');
+  }
+}
+
 export function listSessionProducts(): SessionProductOption[] {
   ensureSessionRentalTables();
   const rows = database().query<{
@@ -1070,6 +1094,7 @@ export function joinRentalSession(code: string, accountId: number, now = Date.no
     if (!session) throw new Error('invite not found');
     const members = listMembers(db, session.id);
     if (members.some((m) => m.account_id === accountId)) return session;
+    assertSessionSellable(db, session.product_id);
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (session.status === 'collecting' && now > session.collect_deadline_at) throw new Error('session not collecting');
     if (members.length >= session.split_count) throw new Error('session full');
@@ -1263,6 +1288,7 @@ export function payShareWithWallet(sessionId: string, accountId: number, now = D
   const db = database();
   const run = db.transaction(() => {
     const { session, me } = requireMemberSession(db, sessionId, accountId);
+    assertSessionSellable(db, session.product_id);
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (me.status === 'paid') return { alreadyPaid: true, activatedServiceId: null as string | null };
     if (me.status !== 'unpaid') throw new Error('member not payable');
@@ -1290,10 +1316,14 @@ export function payShareWithWallet(sessionId: string, accountId: number, now = D
 export function createShareQrInvoice(sessionId: string, accountId: number, now = Date.now()) {
   ensureSessionRentalTables();
   sweepRentalSessions(now);
+  // Bughunt24: licensing error wins over checkout-unavailable so the
+  // customer sees the real reason (UI maps it to plain copy).
+  assertSessionSellable(database(), requireMemberSession(database(), sessionId, accountId).session.product_id);
   if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
   const db = database();
   const run = db.transaction(() => {
     const { session, me } = requireMemberSession(db, sessionId, accountId);
+    assertSessionSellable(db, session.product_id);
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (me.status === 'paid') throw new Error('already paid');
     if (me.status !== 'unpaid') throw new Error('member not payable');
@@ -1354,6 +1384,9 @@ export function syncSessionSharePayments(sessionId?: string, now = Date.now()): 
       const run = db.transaction(() => {
         const session = getSessionRow(db, row.session_id);
         if (!session || !['collecting', 'active'].includes(session.status)) return null;
+        // Bughunt24: licensing-held session — do not debit the share;
+        // the QR topup stays in the member's wallet.
+        if (!sessionProductSellable(db, session.product_id)) return null;
         const member = db.query<RentalMember, [string]>(
           "SELECT *, '' AS display_name FROM rental_session_members WHERE id = ?",
         ).get(row.member_id);
@@ -1391,6 +1424,7 @@ export function coverRemainingWithWallet(sessionId: string, accountId: number, n
   const db = database();
   const run = db.transaction(() => {
     const { session, members, me } = requireMemberSession(db, sessionId, accountId);
+    assertSessionSellable(db, session.product_id);
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     const remaining = session.total_amount - paidTotal(members) - guestCreditedTotal(db, session.id);
@@ -1542,6 +1576,7 @@ export function extendRentalSession(
   const db = database();
   const run = db.transaction(() => {
     const { session } = requireMemberSession(db, sessionId, accountId);
+    assertSessionSellable(db, session.product_id);
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['active', 'ended'].includes(session.status)) throw new Error('session not active');
     /* Kiểm tra điều kiện gia hạn/đánh thức TRƯỚC khi trừ ví (như đường QR
@@ -2019,6 +2054,7 @@ export function redeemSessionBundle(input: {
     const bundle = getBundleRow(db, input.bundleId);
     if (!bundle || bundle.account_id !== input.accountId) throw new Error('bundle not found');
     if (bundle.status !== 'active' || bundle.expires_at <= now) throw new Error('bundle not active');
+    assertSessionSellable(db, bundle.product_id);
     if (bundle.sessions_used >= bundle.sessions_total) throw new Error('bundle exhausted');
     const debited = db.query(
       `UPDATE session_bundles
@@ -2166,6 +2202,7 @@ export function createGuestLink(sessionId: string, accountId: number, now = Date
   const db = database();
   const run = db.transaction(() => {
     const { session } = requireMemberSession(db, sessionId, accountId);
+    assertSessionSellable(db, session.product_id);
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (session.bundle_id) throw new Error('bundle session covered');
@@ -2310,8 +2347,9 @@ export function createGuestQrPayment(
   ensureSessionRentalTables();
   const now = input.now ?? Date.now();
   sweepRentalSessions(now);
-  if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
   const verified = verifyGuestToken(token, now);
+  if (verified) assertSessionSellable(database(), verified.session.product_id);
+  if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
   if (!verified) throw new Error('guest link invalid');
   const displayName = (input.displayName ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
   if (displayName.length < 2 || /[<>]/.test(displayName)) throw new Error('invalid guest name');
@@ -2324,6 +2362,7 @@ export function createGuestQrPayment(
     if (!session || !['collecting', 'active'].includes(session.status)) {
       throw new Error('session not collecting');
     }
+    assertSessionSellable(db, session.product_id);
     const existing = db.query<RentalSessionPayment, [string, string]>(
       `SELECT * FROM rental_session_payments
        WHERE link_jti = ? AND guest_key_hash = ? AND status IN ('pending', 'credited')
@@ -2439,10 +2478,12 @@ export function createExtendQrInvoice(
 ) {
   ensureSessionRentalTables();
   sweepRentalSessions(now);
+  assertSessionSellable(database(), requireMemberSession(database(), sessionId, accountId).session.product_id);
   if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
   const db = database();
   const run = db.transaction(() => {
     const { session } = requireMemberSession(db, sessionId, accountId);
+    assertSessionSellable(db, session.product_id);
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (session.status === 'ended' && session.ends_at && now - session.ends_at > SESSION_WAKE_GRACE_MS) {
       throw new Error('session not active');
@@ -2521,7 +2562,8 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
         return { serviceId: null as string | null, wokeServiceId: null as string | null };
       };
       if (payment.kind === 'guest_share') {
-        if (!['collecting', 'active'].includes(session.status)) {
+        if (!['collecting', 'active'].includes(session.status)
+          || !sessionProductSellable(db, session.product_id)) {
           // M2: escrow hold, not host wallet.
           const claimed = db.query(
             "UPDATE rental_session_payments SET status = 'refunded', credited_at = ? WHERE id = ? AND status = 'pending'",
@@ -2546,9 +2588,10 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
       }
       /* extend */
       const extraHours = payment.extend_hours ?? 0;
-      const canExtend = session.status === 'active'
+      const canExtend = sessionProductSellable(db, session.product_id)
+        && (session.status === 'active'
         || (session.status === 'ended' && session.ends_at !== null
-          && now - session.ends_at <= SESSION_WAKE_GRACE_MS);
+          && now - session.ends_at <= SESSION_WAKE_GRACE_MS));
       if (!canExtend || extraHours <= 0) {
         return creditToHostWallet(
           `Hoàn ví khoản gia hạn QR buổi ${session.invite_code} (buổi đã đóng/quá hạn đánh thức)`);

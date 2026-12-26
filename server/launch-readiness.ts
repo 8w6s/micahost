@@ -252,13 +252,13 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   const lineCheck = (id: string, line: LaunchLineState, vi: string, en: string) => {
     if (line.published === 0) {
       return check(id, 'catalog', 'block', vi, en,
-        `Chưa xuất bản gói nào (${line.drafts} nháp${line.blocked ? `, ${line.blocked} bị chặn quota/RAM` : ''}). Catalog nháp mặc định không bán — duyệt giá + location rồi xuất bản.`,
-        `Nothing published yet (${line.drafts} draft(s)${line.blocked ? `, ${line.blocked} blocked by quota/RAM` : ''}). Drafts never sell by default — review price + location, then publish.`,
+        `Chưa xuất bản gói nào (${line.drafts} nháp${line.blocked ? `, ${line.blocked} bị chặn quota/RAM/giấy phép` : ''}). Catalog nháp mặc định không bán — duyệt giá + location rồi xuất bản.`,
+        `Nothing published yet (${line.drafts} draft(s)${line.blocked ? `, ${line.blocked} blocked by quota/RAM/licensing` : ''}). Drafts never sell by default — review price + location, then publish.`,
         '/admin/publish/');
     }
     return check(id, 'catalog', 'ok', vi, en,
-      `Đã xuất bản ${line.published} gói; còn ${line.drafts} nháp chưa bán${line.blocked ? `, ${line.blocked} bị chặn quota/RAM` : ''}.`,
-      `${line.published} plan(s) published; ${line.drafts} draft(s) not on sale${line.blocked ? `, ${line.blocked} blocked by quota/RAM` : ''}.`,
+      `Đã xuất bản ${line.published} gói; còn ${line.drafts} nháp chưa bán${line.blocked ? `, ${line.blocked} bị chặn quota/RAM/giấy phép` : ''}.`,
+      `${line.published} plan(s) published; ${line.drafts} draft(s) not on sale${line.blocked ? `, ${line.blocked} blocked by quota/RAM/licensing` : ''}.`,
       '/admin/publish/');
   };
   checks.push(lineCheck('publish-game', s.gameLine, 'Xuất bản gói game', 'Game plans published'));

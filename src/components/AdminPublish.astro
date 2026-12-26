@@ -26,7 +26,9 @@ const fmtDate = (ts: number) => new Date(ts).toLocaleString(locale, {
 const gameCandidates = candidates.filter((c) => c.line === 'game');
 const codeCandidates = candidates.filter((c) => c.line === 'code');
 const draftCount = candidates.filter((c) => !c.enabled && !c.blockReason).length;
-const publishedCount = candidates.filter((c) => c.enabled).length;
+// Bughunt24: a legacy-enabled licensing-blocked plan is not published
+// (matches launch-readiness); it shows in the blocked count instead.
+const publishedCount = candidates.filter((c) => c.enabled && !c.blockReason).length;
 const blockedCount = candidates.filter((c) => c.blockReason).length;
 const groupLabel = (c: PublishCandidate) => c.name.split('—')[0].split('·')[0].trim();
 const groups = [...new Map(candidates.map((c) => [`${c.line}:${c.group}`, c])).values()]

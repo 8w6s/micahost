@@ -30,12 +30,26 @@ gói trong catalog editor (`assertCatalogSaveAllowed` qua
 `saveCatalogProduct`), tạo đơn (`createOrder`, kể cả gói legacy đã bật
 tay), thuê buổi + mua gói buổi (`createRentalSession`,
 `buySessionBundle`, `listSessionProducts`), waitlist
-(`joinWaitlist`/`notifyWaitlistIfSlotFree`). Interest demand-only bị loại
-khỏi tổng cổng pre-commit (`precommitGateState.interestExcluded*`, admin
-thấy dòng riêng) và không bao giờ được báo "đã mở bán" khi game chưa bán
-được (`notifyInterestIfSalesOpen`). Trang `/games/` + `/games/<slug>/`
-hiện nhãn/thông báo giấy phép VI/EN, không hiện giá/CTA mua cho game
-chưa bán được; `held` không hiện form quan tâm.
+(`joinWaitlist`/`notifyWaitlistIfSlotFree`). Bughunt24 (2026-12-27) bịt
+các đường tiếp nối của dữ liệu legacy: cờ orderable dùng chung
+(`isCatalogProductOrderable` — home/order/services/status/coupon/
+`/api/catalog`/nâng cấp gói), admin tạo service trực tiếp, kiểm lại
+lúc tiền về (`applyInvoicePaidTransition`: hóa đơn cũ của game bị chặn
+được cộng ví đúng một lần, không tạo/gia hạn/nâng cấp), phát hành hóa
+đơn gia hạn tay + tự động, trả phần chia/cover/QR khách/gia hạn buổi/
+đổi credit gói buổi, và chuyển sang trả theo giờ chơi. Hạn đã trả của
+service cũ không bị đụng — chỉ tiền mới bị từ chối. Interest demand-only
+bị loại khỏi tổng cổng pre-commit (`precommitGateState.interestExcluded*`,
+admin thấy dòng riêng; waitlist legacy của game bị chặn cũng loại khỏi
+cam kết và gộp vào dòng loại trừ) và không bao giờ được báo "đã mở bán"
+khi game chưa bán được (`notifyInterestIfSalesOpen`). Trang `/games/` +
+`/games/<slug>/` hiện nhãn/thông báo giấy phép VI/EN, không hiện
+giá/CTA mua cho game chưa bán được; `held` không hiện form quan tâm.
+
+Publishable tính lại 2026-12-27: 7 egg bán được / 21 gói game, trong
+đó 13 gói ≤8GB xuất bản không cần override quota trên node 32GB mặc
+định, 8 gói 10–16GB cần override quota, 36 gói chặn cứng giấy phép
+(chi tiết + danh sách ở `docs/production-deploy.md` mục 7).
 
 ## Bảng game đã rà soát (kiểm chứng 2026-12-27)
 

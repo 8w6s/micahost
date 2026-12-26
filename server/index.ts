@@ -3,7 +3,7 @@ import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { isFullAdmin, sessionAccount } from './accounts';
 import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
-import { listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startSubdomainScheduler, startWakeNodeSync, startWakeProxyFromEnv } from './shop';
+import { isCatalogProductOrderable, listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startSubdomainScheduler, startWakeNodeSync, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
@@ -170,7 +170,9 @@ const app = new Elysia()
       set.status = 429;
       return { error: 'rate limited' };
     }
-    return { products: listCatalogProducts(true).map(publicCatalogProduct) };
+    // Bughunt24: public catalog must not advertise licensing-held (or
+    // otherwise unorderable) legacy plans with a price.
+    return { products: listCatalogProducts(true).filter(isCatalogProductOrderable).map(publicCatalogProduct) };
   })
   .ws('/ws/vnc', {
     open(ws) {
