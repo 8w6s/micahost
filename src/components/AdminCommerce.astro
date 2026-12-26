@@ -162,10 +162,10 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
 {saved && <p class="client-alert success" role="status">{savedMessages[savedKey] ?? m.savedDefault}</p>}
 {error && <p class="client-alert error" role="alert">{errorKey === 'service-op' ? (serviceErrorDetail || m.errServiceOp) : errorKey === 'location' ? m.errLocation : errorKey === 'product' ? m.errProduct : errorKey === 'save' ? m.errSave : errorKey === 'address' ? m.errAddress : errorKey === 'game-provision' ? m.errGameProvision : errorKey === 'hosting-provision' ? m.errHostingProvision : `${m.errDefaultPrefix} (${errorKey || m.errDefaultFallback}).`}</p>}
 
-{section === 'goi-dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.catalogTitle}</h2><p>{m.catalogSubtitle}</p></div><span class="ws-count">{catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)).length}{' '}{m.plansSellingUnit}</span></div><div class="admin-service-ops-bar" style="margin-bottom: 14px;">{ovhEnabled ? <><span class="ws-status is-ok">{m.ovhBackupOnBadge}</span><a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhConfigLink}</a><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="0" /><button class="ws-secondary" type="submit">{m.ovhDisableBtn}</button></form></> : <><small class="u-dim">{m.ovhDisabledSmall}</small><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="1" /><input type="hidden" name="open_pricing" value="1" /><button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.ovhEnableBtn}</button></form></>}</div><form class="admin-location-add" action="/admin/products/" method="post"><Field id="new-location" label={m.addLocationLabel} hint={m.addLocationHint} required><input id="new-location" name="location_name" maxlength="60" required placeholder={m.addLocationPlaceholder} /></Field><button class="ws-secondary" type="submit" name="intent" value="add-location">{m.addLocationBtn}</button></form>
+{section === 'goi-dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.catalogTitle}</h2><p>{m.catalogSubtitle}</p></div><span class="ws-count">{catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)).length}{' '}{m.plansSellingUnit}</span></div><div class="admin-service-ops-bar ac-u1">{ovhEnabled ? <><span class="ws-status is-ok">{m.ovhBackupOnBadge}</span><a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhConfigLink}</a><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="0" /><button class="ws-secondary" type="submit">{m.ovhDisableBtn}</button></form></> : <><small class="u-dim">{m.ovhDisabledSmall}</small><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="1" /><input type="hidden" name="open_pricing" value="1" /><button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.ovhEnableBtn}</button></form></>}</div><form class="admin-location-add" action="/admin/products/" method="post"><Field id="new-location" label={m.addLocationLabel} hint={m.addLocationHint} required><input id="new-location" name="location_name" maxlength="60" required placeholder={m.addLocationPlaceholder} /></Field><button class="ws-secondary" type="submit" name="intent" value="add-location">{m.addLocationBtn}</button></form>
 <details class="admin-product-create">
   <summary class="admin-product-summary"><strong>{m.sliderTitle}</strong><small>{m.sliderDesc}</small></summary>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:12px;">
+  <div class="ac-u2">
     {(['hosting', 'vps', 'game'] as const).map((kindKey) => {
       const cfg = getCustomPlanPricing()[kindKey];
       const title = kindKey === 'vps' ? 'Cloud VPS' : kindKey === 'game' ? 'Game Server' : 'Hosting';
@@ -181,15 +181,15 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           </div>
           <div class="admin-product-specs">
             <label>{m.sliderCpuPrice}<input name="cpu_price" type="number" min="0" step="1000" value={cfg.cpuPrice} required /></label>
-            <label>CPU Min / Max / Step<div style="display:flex;gap:6px;"><input name="cpu_min" type="number" min="1" value={cfg.cpuMin} style="width:33%" /><input name="cpu_max" type="number" min="1" value={cfg.cpuMax} style="width:33%" /><input name="cpu_step" type="number" min="1" value={cfg.cpuStep} style="width:33%" /></div></label>
+            <label>CPU Min / Max / Step<div class="ac-u3"><input class="ac-u4" name="cpu_min" type="number" min="1" value={cfg.cpuMin} /><input class="ac-u4" name="cpu_max" type="number" min="1" value={cfg.cpuMax} /><input class="ac-u4" name="cpu_step" type="number" min="1" value={cfg.cpuStep} /></div></label>
           </div>
           <div class="admin-product-specs">
             <label>{m.sliderRamPrice}<input name="ram_price" type="number" min="0" step="1000" value={cfg.ramPrice} required /></label>
-            <label>RAM Min / Max / Step<div style="display:flex;gap:6px;"><input name="ram_min" type="number" min="1" value={cfg.ramMin} style="width:33%" /><input name="ram_max" type="number" min="1" value={cfg.ramMax} style="width:33%" /><input name="ram_step" type="number" min="1" value={cfg.ramStep} style="width:33%" /></div></label>
+            <label>RAM Min / Max / Step<div class="ac-u3"><input class="ac-u4" name="ram_min" type="number" min="1" value={cfg.ramMin} /><input class="ac-u4" name="ram_max" type="number" min="1" value={cfg.ramMax} /><input class="ac-u4" name="ram_step" type="number" min="1" value={cfg.ramStep} /></div></label>
           </div>
           <div class="admin-product-specs">
             <label>{m.sliderDiskPrice}<input name="disk_price" type="number" min="0" step="100" value={cfg.diskPrice} required /></label>
-            <label>Disk Min / Max / Step<div style="display:flex;gap:6px;"><input name="disk_min" type="number" min="5" value={cfg.diskMin} style="width:33%" /><input name="disk_max" type="number" min="5" value={cfg.diskMax} style="width:33%" /><input name="disk_step" type="number" min="1" value={cfg.diskStep} style="width:33%" /></div></label>
+            <label>Disk Min / Max / Step<div class="ac-u3"><input class="ac-u4" name="disk_min" type="number" min="5" value={cfg.diskMin} /><input class="ac-u4" name="disk_max" type="number" min="5" value={cfg.diskMax} /><input class="ac-u4" name="disk_step" type="number" min="1" value={cfg.diskStep} /></div></label>
           </div>
           <button class="ws-primary" type="submit">{fmt(m.sliderSave, { title })}</button>
         </form>
@@ -201,8 +201,8 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
     <strong>{lang === 'en' ? 'Cost & Profit Margin Calculator' : 'Bảng tính giá vốn & Lợi nhuận (AWS / OVH)'}</strong>
     <small>{lang === 'en' ? 'Estimate net profit per plan in real time. Prefilled rates are editable assumptions, not live FX.' : 'Nhập giá vốn USD/EUR/VNĐ để tính lãi ròng và % margin theo từng gói. Tỷ giá điền sẵn là giả định sửa được, không phải tỷ giá thật.'}</small>
   </summary>
-  <div class="admin-product-card" style="display:grid;gap:14px;">
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+  <div class="admin-product-card ac-u5">
+    <div class="ac-u6">
       <label class="u-field-label">
         <span>{lang === 'en' ? 'USD → VND Rate' : 'Tỷ giá USD → VNĐ'}</span>
         <input type="number" value="25500" min="1000" step="100" data-calc-usd class="u-input" />
@@ -233,7 +233,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               <th scope="row"><strong>{p.name}</strong><small class="admin-subline">{p.cpu} · {p.ram}</small></th>
               <td data-label={lang === 'en' ? 'Sell Price' : 'Giá bán'}>{new Intl.NumberFormat('vi-VN').format(p.monthly_price ?? 0)} ₫</td>
               <td data-label={lang === 'en' ? 'Cost Input' : 'Giá vốn'}>
-                <div style="display:flex;gap:6px;align-items:center;">
+                <div class="ac-u7">
                   <input type="number" min="0" step="0.1" placeholder="0" data-calc-cost aria-label={`${lang === 'en' ? 'Cost input for' : 'Giá vốn của'} ${p.name}`} class="u-input u-input-cost" />
                   <select data-calc-unit aria-label={`${lang === 'en' ? 'Cost currency for' : 'Đơn vị giá vốn của'} ${p.name}`} class="u-input u-select-cost">
                     <option value="USD">USD</option>
@@ -383,26 +383,26 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         </Notice>
       )}
 
-      <div class="ws-card-head" style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:20px;">
+      <div class="ws-card-head ac-u8">
         <div>
           <div class="u-muted">
             <a href="/admin/products/" class="u-muted">← {lang === 'en' ? 'Products' : 'Gói dịch vụ'}</a>
             <span>/</span>
             <span>{item.name}</span>
           </div>
-          <h2 style="margin:0;">{lang === 'en' ? 'Edit' : 'Chỉnh sửa'}{' '}{item.name}</h2>
-          <p style="margin:4px 0 0;">{panelLabel} · ID: <code>{item.id}</code></p>
+          <h2 class="ac-u9">{lang === 'en' ? 'Edit' : 'Chỉnh sửa'}{' '}{item.name}</h2>
+          <p class="ac-u10">{panelLabel} · ID: <code>{item.id}</code></p>
         </div>
         <span class:list={['ws-status', { 'is-ok': item.enabled === 1 && isCatalogProductOrderable(item) }]}>
           {item.enabled && !isCatalogProductOrderable(item) ? m.statusProviderPaused : item.enabled ? m.statusSelling : item.is_template === 1 ? m.statusTemplate : m.statusDraft}
         </span>
       </div>
 
-      <form action={`/admin/products/${item.id}/`} method="post" style="display:grid;gap:20px;">
+      <form class="ac-u11" action={`/admin/products/${item.id}/`} method="post">
         <input type="hidden" name="product_id" value={item.id} />
         <input type="hidden" name="panel_type" value={item.panel_type} />
 
-        <div class="admin-modal-tabs" role="tablist" data-product-tabs style="display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--border);padding-bottom:12px;">
+        <div class="admin-modal-tabs ac-u12" role="tablist" data-product-tabs>
           <button type="button" class="is-active" data-product-tab="basic">{lang === 'en' ? 'Basic' : 'Cơ bản'}</button>
           <button type="button" data-product-tab="specs">{lang === 'en' ? 'Specs, Pricing & OVH' : 'Tài nguyên, Giá & OVH'}</button>
           <button type="button" data-product-tab="visibility">{lang === 'en' ? 'Locations & Stock' : 'Vị trí & Mở bán'}</button>
@@ -410,20 +410,20 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         </div>
 
         <div class="admin-modal-pane is-active" data-product-pane="basic">
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;">
+          <div class="ac-u13">
             <label>{m.planNameLabel}<input name="name" maxlength="80" value={item.name} required /></label>
             <label>{lang === 'en' ? 'Service Type' : 'Phân loại'}<input value={panelLabel} disabled /></label>
-            <label style="grid-column:1 / -1;">{m.descLabel}<input name="use_case" maxlength="240" value={item.use_case} required /></label>
+            <label class="ac-u14">{m.descLabel}<input name="use_case" maxlength="240" value={item.use_case} required /></label>
             <label>{m.preorderDaysLabel}<input name="preorder_days" type="number" min="1" max="90" step="1" value={item.preorder_days ?? 7} /></label>
-            <div style="display:flex;align-items:flex-end;padding-bottom:8px;">
+            <div class="ac-u15">
               <label class="admin-publish"><input type="checkbox" name="is_preorder" value="1" checked={item.is_preorder === 1} /> {m.isPreorderLabel}</label>
             </div>
           </div>
         </div>
 
         <div class="admin-modal-pane" data-product-pane="specs" hidden>
-          <div style="display:grid;gap:18px;">
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;">
+          <div class="ac-u16">
+            <div class="ac-u17">
               <label>CPU<input name="cpu" maxlength="40" value={item.cpu} required /></label>
               <label>RAM<input name="ram" maxlength="40" value={item.ram} required /></label>
               <label>{m.diskLabel}<input name="disk" maxlength="60" value={item.disk} required /></label>
@@ -436,7 +436,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
             {item.panel_type === 'game' && (
               <fieldset>
                 <legend>{m.pteroQuotaLegend}</legend>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;">
+                <div class="ac-u18">
                   <label>{m.pteroDbLabel}<input name="ptero_databases" type="number" min="0" max="100" step="1" value={item.ptero_databases} /></label>
                   <label>{m.pteroAllocLabel}<input name="ptero_allocations" type="number" min="0" max="100" step="1" value={item.ptero_allocations} /></label>
                   <label>{m.pteroBackupLabel}<input name="ptero_backups" type="number" min="0" max="100" step="1" value={item.ptero_backups} /></label>
@@ -445,7 +445,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               </fieldset>
             )}
 
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;">
+            <div class="ac-u19">
               <label>{m.priceMonthlyLabel}<input name="price" type="number" min="0" max="100000000" step="1000" value={item.monthly_price ?? ''} placeholder={m.unconfiguredPrice} /></label>
               <label>{m.setupFeeLabel}<input name="setup_fee" type="number" min="0" max="100000000" step="1000" value={item.setup_fee ?? 0} /></label>
             </div>
@@ -456,7 +456,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                   <strong>{lang === 'en' ? 'OVHcloud Cost & Profit Calculator' : 'Tham chiếu giá vốn OVHcloud & Lãi dự kiến'}</strong>
                   <small>{lang === 'en' ? 'Pick an OVH plan to compare cost, auto-fill specs, or link automatic sync.' : 'Chọn gói OVH để đối chiếu giá gốc, điền nhanh tài nguyên hoặc gắn đồng bộ giá.'}</small>
                 </div>
-                <a class="ws-secondary" style="min-height:34px;padding:6px 12px;font-size:12px;" href="/admin/pricing-sync/">{m.ovhManageLink}</a>
+                <a class="ws-secondary ac-u20" href="/admin/pricing-sync/">{m.ovhManageLink}</a>
               </div>
 
               <div class="admin-ovh-tier-pills" role="group" aria-label={lang === 'en' ? 'Filter OVH tier' : 'Lọc theo nhu cầu OVH'}>
@@ -468,7 +468,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                 <button type="button" data-ovh-tier="elite">Elite</button>
               </div>
 
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;align-items:end;">
+              <div class="ac-u21">
                 <label>
                   {lang === 'en' ? 'OVHcloud Reference Plan' : 'Gói OVHcloud tham chiếu / liên kết'}
                   <select name="ovh_plan_code" data-ovh-plan-select>
@@ -484,12 +484,12 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                   {lang === 'en' ? `Custom Markup % (default ${defaultMarkup}%)` : `Biên lợi nhuận riêng % (mặc định ${defaultMarkup}%)`}
                   <input name="ovh_markup_override" type="number" min="0" max="500" step="1" value={item.provision_config?.ovhMarkupOverride ?? ''} placeholder={`${defaultMarkup}%`} data-ovh-markup-input />
                 </label>
-                <button type="button" class="ws-secondary" data-apply-ovh-specs style="min-height:40px;" disabled={!linkedOvhCode}>
+                <button type="button" class="ws-secondary ac-u22" data-apply-ovh-specs disabled={!linkedOvhCode}>
                   {lang === 'en' ? 'Apply OVH Specs & Suggested Price' : 'Áp dụng thông số & giá gợi ý OVH'}
                 </button>
               </div>
 
-              <label class="admin-publish" style="font-size:13px;">
+              <label class="admin-publish ac-u23">
                 <input type="checkbox" name="ovh_auto_sync" value="1" checked={Boolean(item.provision_config?.ovhAutoSync)} />
                 {lang === 'en' ? 'Auto-update selling price when running OVH Price Sync' : 'Tự động cập nhật giá bán khi chạy đồng bộ OVH'}
               </label>
@@ -521,10 +521,10 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         </div>
 
         <div class="admin-modal-pane" data-product-pane="visibility" hidden>
-          <div style="display:grid;gap:16px;">
+          <div class="ac-u24">
             <fieldset>
               <legend>{m.availLocationsLegend}</legend>
-              <div style="display:flex;flex-wrap:wrap;gap:12px;">
+              <div class="ac-u25">
                 {locations.map((location) => <label class="admin-location"><input type="checkbox" name="location" value={location} checked={item.locations.includes(location)} />{location}</label>)}
               </div>
             </fieldset>
@@ -545,7 +545,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
 
         <div class="admin-modal-pane" data-product-pane="provisioning" hidden>
           {item.panel_type === 'game' ? (
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+            <div class="ac-u26">
               <label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.filter((n) => n.driver === 'docker').map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name}{node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
               <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
               <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? item.provision_config?.image ?? ''} placeholder="my-registry/game-server:latest" /></label>
@@ -562,13 +562,13 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                 <option value="15" selected={item.provision_config?.meteringMinutes !== 1}>{m.provMetering15}</option>
                 <option value="1" selected={item.provision_config?.meteringMinutes === 1}>{m.provMetering1}</option>
               </select></label>
-              <small style="grid-column:1 / -1;" class="admin-publish-note">{m.provPayByPlayNote}</small>
-              <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="SERVER_MEMORY=2048" /></label>
-              <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label>
-              <label style="grid-column:1 / -1;">Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MINECRAFT_VERSION":"latest"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
+              <small class="admin-publish-note ac-u14">{m.provPayByPlayNote}</small>
+              <label class="ac-u14">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="SERVER_MEMORY=2048" /></label>
+              <label class="ac-u14">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}}" /></label>
+              <label class="ac-u14">Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MINECRAFT_VERSION":"latest"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
             </div>
           ) : item.panel_type === 'vps' ? (
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+            <div class="ac-u26">
               <label>{m.provInfraNodeProxmox}<select name="prov_infra_node_id"><option value="">{m.provAutoCluster}</option>{infraNodes.filter((n) => n.driver === 'proxmox').map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name}{node.default_node ? ` (${node.default_node})` : ''}{node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
               <label>{m.provPveNodeOverride}<input name="prov_pve_node" value={item.provision_config?.pveNode ?? ''} placeholder={m.provPveNodePlaceholder} /></label>
               <label>Template VMID<input name="prov_template_vmid" type="number" min="100" value={item.provision_config?.templateVmid ?? ''} placeholder="9000" /></label>
@@ -577,31 +577,68 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               <label>{m.provDefaultOs}<input name="prov_os" value={item.provision_config?.os ?? ''} placeholder="Ubuntu 24.04 LTS" /></label>
             </div>
           ) : (
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+            <div class="ac-u26">
               <label>{m.provInfraNodeAssigned}<select name="prov_infra_node_id"><option value="">{m.provAutoEnabledNode}</option>{infraNodes.map((node) => <option value={node.id} selected={item.provision_config?.infraNodeId === node.id}>{node.name} ({node.driver.toUpperCase()}){node.location ? ` · ${node.location}` : ''}{node.enabled !== 1 ? ` ${m.provDisabledTag}` : ''}</option>)}</select></label>
               <label>{m.provInfraNodeOverride}<input name="prov_infra_node" value={item.provision_config?.infraNode ?? ''} placeholder="node-sg1" /></label>
               <label>Docker Image<input name="prov_docker_image" value={item.provision_config?.dockerImage ?? item.provision_config?.image ?? ''} placeholder="node:22-alpine" /></label>
               <label>Internal Port<input name="prov_port" type="number" min="1" max="65535" value={item.provision_config?.port ?? ''} placeholder="3000" /></label>
-              <label style="grid-column:1 / -1;">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label>
-              <label style="grid-column:1 / -1;">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="node index.js" /></label>
-              <label style="grid-column:1 / -1;">Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MAIN_FILE":"index.js"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
+              <label class="ac-u14">{m.provDefaultEnv}<input name="prov_env" value={item.provision_config?.env ?? ''} placeholder="NODE_ENV=production" /></label>
+              <label class="ac-u14">Startup Command<input name="prov_startup" value={item.provision_config?.startup ?? ''} placeholder="node index.js" /></label>
+              <label class="ac-u14">Environment (JSON)<textarea name="prov_environment_json" rows="2" placeholder='{"MAIN_FILE":"index.js"}'>{item.provision_config?.environmentJson ?? ''}</textarea></label>
             </div>
           )}
-          <small class="admin-publish-note" style="display:block;margin-top:12px;">{m.provHintPrefix}{' '}<a href="/admin/infrastructure/">{m.provHintLink}</a>.</small>
+          <small class="admin-publish-note ac-u27">{m.provHintPrefix}{' '}<a href="/admin/infrastructure/">{m.provHintLink}</a>.</small>
         </div>
 
-        <div style="display:flex;justify-content:flex-end;gap:12px;border-top:1px solid var(--border);padding-top:16px;">
+        <div class="ac-u28">
           <a class="ws-secondary" href="/admin/products/">{m.cancelBtn}</a>
           <button class="ws-primary" type="submit">{m.saveConfigBtn}</button>
         </div>
       </form>
       <style is:inline>
+        /* Layout utilities formerly inline style= (ui-audit3 minor 14). */
+        .ac-u1 { margin-bottom: 14px; }
+        .ac-u2 { display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:12px; }
+        .ac-u3 { display:flex;gap:6px; }
+        .ac-u4 { width:33%; }
+        .ac-u5 { display:grid;gap:14px; }
+        .ac-u6 { display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px; }
+        .ac-u7 { display:flex;gap:6px;align-items:center; }
+        .ac-u8 { border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:20px; }
+        .ac-u9 { margin:0; }
+        .ac-u10 { margin:4px 0 0; }
+        .ac-u11 { display:grid;gap:20px; }
+        .ac-u12 { display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--border);padding-bottom:12px; }
+        .ac-u13 { display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px; }
+        .ac-u14 { grid-column:1 / -1; }
+        .ac-u15 { display:flex;align-items:flex-end;padding-bottom:8px; }
+        .ac-u16 { display:grid;gap:18px; }
+        .ac-u17 { display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px; }
+        .ac-u18 { display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px; }
+        .ac-u19 { display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px; }
+        .ac-u20 { min-height:34px;padding:6px 12px;font-size:12px; }
+        .ac-u21 { display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;align-items:end; }
+        .ac-u22 { min-height:40px; }
+        .ac-u23 { font-size:13px; }
+        .ac-u24 { display:grid;gap:16px; }
+        .ac-u25 { display:flex;flex-wrap:wrap;gap:12px; }
+        .ac-u26 { display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px; }
+        .ac-u27 { display:block;margin-top:12px; }
+        .ac-u28 { display:flex;justify-content:flex-end;gap:12px;border-top:1px solid var(--border);padding-top:16px; }
+        .ac-u29 { white-space:nowrap; }
+        .ac-u30 { min-height:32px;padding:4px 10px;font-size:12px; }
+        .ac-u31 { margin-bottom: 10px; display: inline-flex; }
+        .ac-u32 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .ac-u33 { margin-bottom: 16px; }
+        .ac-u34 { margin-top:0; }
+        .ac-u35 { margin-top:16px;padding-top:16px;border-top:1px solid var(--border); }
+        .ac-u36 { display:block;margin-bottom:8px; }
         .admin-product-full-editor label {
           display: grid;
           gap: 6px;
           font-size: 13px;
           font-weight: 500;
-          color: var(--muted, var(--muted));
+          color: var(--muted);
         }
         .admin-product-full-editor input:not([type="checkbox"]):not([type="radio"]),
         .admin-product-full-editor select {
@@ -609,8 +646,8 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           min-height: 40px;
           padding: 8px 12px;
           border-radius: var(--radius-sm);
-          border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-          background: rgba(15, 23, 42, 0.65);
+          border: 1px solid var(--border-strong);
+          background: var(--surface-raised);
           color: var(--ink);
           font-size: 14px;
           outline: none;
@@ -618,14 +655,14 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         }
         .admin-product-full-editor input:not([type="checkbox"]):not([type="radio"]):focus,
         .admin-product-full-editor select:focus {
-          border-color: var(--accent, var(--accent));
+          border-color: var(--accent); box-shadow: var(--focus-ring);
         }
         .admin-product-full-editor [data-product-tabs] button {
           padding: 8px 16px;
           border-radius: var(--radius-sm);
           border: 1px solid transparent;
           background: transparent;
-          color: var(--muted, var(--muted));
+          color: var(--muted);
           font-size: 13px;
           font-weight: 600;
           cursor: pointer;
@@ -637,15 +674,15 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         }
         .admin-product-full-editor [data-product-tabs] button:hover {
           color: var(--ink);
-          background: rgba(255, 255, 255, 0.05);
+          background: var(--surface-hover);
         }
         .admin-product-full-editor [data-product-tabs] button.is-active {
           color: var(--accent);
-          background: rgba(56, 189, 248, 0.12);
-          border-color: rgba(56, 189, 248, 0.35);
+          background: var(--accent-soft);
+          border-color: var(--accent-border);
         }
         .admin-product-full-editor fieldset {
-          border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+          border: 1px solid var(--border-strong);
           border-radius: var(--radius-sm);
           padding: 14px 16px;
           margin: 0;
@@ -669,8 +706,8 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           gap: 14px;
           padding: 16px;
           border-radius: var(--radius);
-          border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
-          background: var(--surface-raised, rgba(15, 23, 42, 0.45));
+          border: 1px solid var(--border-strong);
+          background: var(--surface-raised);
         }
         .admin-ovh-calc-head {
           display: flex;
@@ -688,7 +725,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           display: block;
           margin-top: 2px;
           font-size: 12px;
-          color: var(--muted, var(--muted));
+          color: var(--muted);
         }
         .admin-ovh-tier-pills {
           display: flex;
@@ -698,9 +735,9 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         .admin-ovh-tier-pills button {
           padding: 5px 12px;
           border-radius: var(--radius-sm);
-          border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+          border: 1px solid var(--border-strong);
           background: transparent;
-          color: var(--muted, var(--muted));
+          color: var(--muted);
           font-size: 12px;
           font-weight: 600;
           cursor: pointer;
@@ -708,15 +745,15 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         }
         .admin-ovh-tier-pills button.is-active {
           color: var(--accent);
-          background: rgba(56, 189, 248, 0.12);
-          border-color: rgba(56, 189, 248, 0.35);
+          background: var(--accent-soft);
+          border-color: var(--accent-border);
         }
         .admin-ovh-kpi-grid {
           display: grid;
           grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
           gap: 10px;
           padding-top: 6px;
-          border-top: 1px solid var(--border, rgba(148, 163, 184, 0.16));
+          border-top: 1px solid var(--border);
         }
         .admin-ovh-kpi-grid[hidden] {
           display: none;
@@ -726,13 +763,13 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
           gap: 3px;
           padding: 10px 12px;
           border-radius: var(--radius-sm);
-          border: 1px solid var(--border, rgba(148, 163, 184, 0.15));
-          background: rgba(9, 11, 16, 0.55);
+          border: 1px solid var(--border);
+          background: var(--bg);
           font-variant-numeric: tabular-nums;
         }
         .admin-ovh-kpi span {
           font-size: 11px;
-          color: var(--muted, var(--muted));
+          color: var(--muted);
         }
         .admin-ovh-kpi strong {
           font-size: 16px;
@@ -863,7 +900,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
   );
 })()}
 
-{section === 'don-hang' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.ordersTitle}</h2><p>{m.ordersSubtitle}</p></div><span class="ws-count">{orders.length} {m.ordersUnit}</span></div><div class="client-table-tools"><form action="/admin/orders/" method="get"><label class="visually-hidden" for="admin-order-search">{m.orderSearchSr}</label><input id="admin-order-search" name="q" type="search" placeholder={m.orderSearchPlaceholder} value={orderQuery} /><button class="ws-secondary" type="submit">{m.searchBtn}</button></form><a class="ws-secondary" href={`/api/admin/export?type=orders&q=${encodeURIComponent(orderQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a></div>{visibleOrders.length ? <div class="ws-table-wrap admin-order-table-wrap"><table class="ws-table admin-order-table"><thead><tr><th>{m.colOrderCode}</th><th>{m.colCustomer}</th><th>{m.colProduct}</th><th>{m.colRegion}</th><th>{m.colTotal}</th><th>{m.colOrderDate}</th><th>{m.colStatusUpper}</th><th>{m.colActions}</th></tr></thead><tbody>{visibleOrders.map((order) => <tr><th scope="row">{order.id.slice(0, 8).toUpperCase()}</th><td data-label={m.colCustomer}>{order.email}</td><td data-label={m.colProduct}>{order.product_name} · {order.term_months} {m.monthsUnit}</td><td data-label={m.colRegion}>{order.location}</td><td data-label={m.colTotal} style="white-space:nowrap;">{order.is_demo === 1 ? '—' : currency(order.amount)}</td><td data-label={m.colOrderDate}>{date(order.created_at)}</td><td data-label={m.colStatusUpper}><span class:list={['ws-status', adminOrderTone(order)]}>{order.is_demo === 1 ? m.demoOrderBadge : orderStatus[order.status] ?? order.status}</span></td><td><div class="ws-inline-actions"><a class="ws-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;" href={`/admin/invoices/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Invoices' : 'Hóa đơn'}</a><a class="ws-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;" href={`/admin/services/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Services' : 'Dịch vụ'}</a>{order.status === 'pending_payment' && order.is_demo !== 1 && <form method="post" action="/admin/orders/" data-confirm={lang === 'en' ? `Cancel unpaid order #${order.id.slice(0, 8).toUpperCase()} and its unpaid invoice?` : `Hủy đơn chưa thanh toán #${order.id.slice(0, 8).toUpperCase()} và hóa đơn liên quan?`} data-confirm-title={lang === 'en' ? 'Cancel Order' : 'Hủy đơn hàng'} data-confirm-label={lang === 'en' ? 'Cancel Order' : 'Hủy đơn'}><input type="hidden" name="intent" value="cancel-order" /><input type="hidden" name="order_id" value={order.id} /><button type="submit" class="ws-btn is-sm is-danger">{lang === 'en' ? 'Cancel' : 'Hủy đơn'}</button></form>}</div></td></tr>)}</tbody></table></div> : <div class="client-empty compact"><span class="client-empty-icon"><Icon name="order" /></span><strong>{orders.length ? m.ordersEmptyMatch : m.ordersEmptyNone}</strong><p>{orders.length ? m.ordersEmptyMatchDesc : m.ordersEmptyNoneDesc}</p></div>}</section>}
+{section === 'don-hang' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.ordersTitle}</h2><p>{m.ordersSubtitle}</p></div><span class="ws-count">{orders.length} {m.ordersUnit}</span></div><div class="client-table-tools"><form action="/admin/orders/" method="get"><label class="visually-hidden" for="admin-order-search">{m.orderSearchSr}</label><input id="admin-order-search" name="q" type="search" placeholder={m.orderSearchPlaceholder} value={orderQuery} /><button class="ws-secondary" type="submit">{m.searchBtn}</button></form><a class="ws-secondary" href={`/api/admin/export?type=orders&q=${encodeURIComponent(orderQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a></div>{visibleOrders.length ? <div class="ws-table-wrap admin-order-table-wrap"><table class="ws-table admin-order-table"><thead><tr><th>{m.colOrderCode}</th><th>{m.colCustomer}</th><th>{m.colProduct}</th><th>{m.colRegion}</th><th>{m.colTotal}</th><th>{m.colOrderDate}</th><th>{m.colStatusUpper}</th><th>{m.colActions}</th></tr></thead><tbody>{visibleOrders.map((order) => <tr><th scope="row">{order.id.slice(0, 8).toUpperCase()}</th><td data-label={m.colCustomer}>{order.email}</td><td data-label={m.colProduct}>{order.product_name} · {order.term_months} {m.monthsUnit}</td><td data-label={m.colRegion}>{order.location}</td><td class="ac-u29" data-label={m.colTotal}>{order.is_demo === 1 ? '—' : currency(order.amount)}</td><td data-label={m.colOrderDate}>{date(order.created_at)}</td><td data-label={m.colStatusUpper}><span class:list={['ws-status', adminOrderTone(order)]}>{order.is_demo === 1 ? m.demoOrderBadge : orderStatus[order.status] ?? order.status}</span></td><td><div class="ws-inline-actions"><a class="ws-secondary ac-u30" href={`/admin/invoices/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Invoices' : 'Hóa đơn'}</a><a class="ws-secondary ac-u30" href={`/admin/services/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Services' : 'Dịch vụ'}</a>{order.status === 'pending_payment' && order.is_demo !== 1 && <form method="post" action="/admin/orders/" data-confirm={lang === 'en' ? `Cancel unpaid order #${order.id.slice(0, 8).toUpperCase()} and its unpaid invoice?` : `Hủy đơn chưa thanh toán #${order.id.slice(0, 8).toUpperCase()} và hóa đơn liên quan?`} data-confirm-title={lang === 'en' ? 'Cancel Order' : 'Hủy đơn hàng'} data-confirm-label={lang === 'en' ? 'Cancel Order' : 'Hủy đơn'}><input type="hidden" name="intent" value="cancel-order" /><input type="hidden" name="order_id" value={order.id} /><button type="submit" class="ws-btn is-sm is-danger">{lang === 'en' ? 'Cancel' : 'Hủy đơn'}</button></form>}</div></td></tr>)}</tbody></table></div> : <div class="client-empty compact"><span class="client-empty-icon"><Icon name="order" /></span><strong>{orders.length ? m.ordersEmptyMatch : m.ordersEmptyNone}</strong><p>{orders.length ? m.ordersEmptyMatchDesc : m.ordersEmptyNoneDesc}</p></div>}</section>}
 
 {section === 'hoa-don' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.invoicesTitle}</h2><p>{m.invoicesSubtitle}</p></div><span class="ws-count">{invoices.filter((item) => item.status === 'unpaid').length} {m.unpaidUnit}</span></div><div class="client-table-tools"><nav class="client-filter-tabs" aria-label={m.invFilterAria}><a class:list={{ active: invoiceStatus === 'all' }} href="/admin/invoices/">{m.filterAll}</a><a class:list={{ active: invoiceStatus === 'pending' }} href="?status=pending">{m.filterPending}</a><a class:list={{ active: invoiceStatus === 'overdue' }} href="?status=overdue">{m.filterOverdue}</a><a class:list={{ active: invoiceStatus === 'unpaid' }} href="?status=unpaid">{m.filterUnpaid}</a><a class:list={{ active: invoiceStatus === 'paid' }} href="?status=paid">{m.filterPaid}</a><a class:list={{ active: invoiceStatus === 'cancelled' }} href="?status=cancelled">{m.filterCancelled}</a></nav><form action="/admin/invoices/" method="get"><input type="hidden" name="status" value={invoiceStatus} /><label class="visually-hidden" for="admin-invoice-search">{m.invSearchSr}</label><input id="admin-invoice-search" name="q" type="search" placeholder={m.invSearchPlaceholder} value={invoiceQuery} /><button class="ws-secondary" type="submit">{m.searchBtn}</button><a class="ws-secondary" href={`/api/admin/export?type=invoices&status=${encodeURIComponent(invoiceStatus)}&q=${encodeURIComponent(invoiceQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a></form></div>{visibleInvoices.length ? <div class="ws-table-wrap admin-invoice-table-wrap"><table class="ws-table admin-invoice-table"><thead><tr><th>{m.colInvoice}</th><th>{m.colProduct}</th><th>{m.colAmount}</th><th>{m.colTxRef}</th><th>{m.colStatusUpper}</th><th>{m.colReconcile}</th></tr></thead><tbody>{visibleInvoices.map((item) => { const attempts = attemptsByInvoice.get(item.id) ?? []; const receive = item.payment_sepay_snapshot_version === 1 && item.payment_sepay_enabled === 1 ? { bankName: item.payment_sepay_bank_name, accountNumber: item.payment_sepay_account_number } : { bankName: item.payment_bank_name ?? paymentSettings.bank_name, accountNumber: item.payment_account_number ?? paymentSettings.account_number }; return <tr><th scope="row"><a class="ticket-subject" href={`/admin/invoices/${item.id}/`}>{item.number}</a><small class="admin-subline">{item.email}</small><small class="admin-subline">{m.duePrefix} {date(item.due_at)}</small></th><td data-label={m.colProduct}>{item.product_name} · {item.location}{item.is_demo ? <small class="admin-subline">{m.demoRecordOldNote}</small> : receive.accountNumber && <small class="admin-subline">{m.receiveAtPrefix} {receive.bankName} · {receive.accountNumber}</small>}</td><td data-label={m.colAmount}>{currency(item.amount)}{(item.partial_paid_amount ?? 0) > 0 && <small class="admin-subline">{m.partialPaidWarnPre} {currency(item.partial_paid_amount ?? 0)} · {m.partialRemainingPre} {currency(Math.max(0, item.amount - (item.partial_paid_amount ?? 0)))}</small>}</td><td data-label={m.colTxRef}>{item.payment_reference ?? m.noPaymentReported}{item.payment_method && <small class="admin-subline"><span class="ws-count">{methodLabel(item.payment_method)}</span>{formatMetaSummary(item.payment_metadata) ? ` · ${formatMetaSummary(item.payment_metadata)}` : ''}</small>}{item.service_status === 'suspended' && item.payment_status === 'pending' && <small class="admin-subline">{m.suspendedPendingNote}</small>}{attempts.length > 0 && <details class="payment-history"><summary>{attempts.length} {m.attemptsCountSuffix}</summary><ul>{attempts.map((attempt) => <li><strong>{attempt.status === 'pending' ? m.attemptPending : attempt.status === 'confirmed' ? m.attemptConfirmed : m.attemptRejected} · {methodLabel(attempt.method)}</strong><small>{date(attempt.created_at)} · {attempt.reference}</small>{formatMetaSummary(attempt.metadata) && <small>{formatMetaSummary(attempt.metadata)}</small>}{attempt.review_note && <small>{m.reasonPrefix} {attempt.review_note}</small>}{attempt.reviewer_email && <small>Admin: {attempt.reviewer_email}</small>}</li>)}</ul></details>}</td><td data-label={m.colStatusUpper}><span class:list={['ws-status', adminInvoiceTone(item)]}>{item.is_demo ? m.demoRecordBadge : item.refunded_at ? m.refundedToWallet : item.status === 'paid' ? m.invStatusPaid : item.status === 'cancelled' ? m.invStatusCancelled : item.payment_status === 'pending' ? m.invStatusPending : item.payment_status === 'rejected' ? m.invStatusRejected : item.status === 'unpaid' && item.due_at < Date.now() ? m.invStatusOverdue : m.invStatusUnpaid}</span>{item.refund_note && <small class="admin-subline">{m.refundNotePrefix} {item.refund_note}</small>}{item.payment_review_note && <small class="admin-subline">{m.rejectNotePrefix} {item.payment_review_note}</small>}</td><td data-label={m.colReconcile}>{item.is_demo ? <small class="admin-subline">{m.demoRecordCannotReconcile}</small> : item.status === 'unpaid' && item.payment_status === 'pending' ? <form class="admin-payment-actions" action="/admin/invoices/" method="post"><input type="hidden" name="invoice_id" value={item.id} />{(item.partial_paid_amount ?? 0) > 0 && <select name="partial_disposition" required aria-label={m.partialDispositionAria}><option value="">{m.partialDispositionPlaceholder}</option><option value="settled">{m.partialSettledOpt}</option><option value="credited_wallet">{m.partialCreditedOpt}</option></select>}<input name="review_note" minlength="4" maxlength="240" required placeholder={m.rejectReasonPlaceholder} aria-label={`${m.rejectReasonAriaPrefix} ${item.number}`} /><button class="ws-primary" type="submit" name="decision" value="confirm" formnovalidate>{m.confirmPaidBtn}</button><button class="ws-secondary" type="submit" name="decision" value="reject">{m.rejectBtn}</button></form> : item.status === 'paid' && !item.refunded_at && item.invoice_type !== 'topup' ? <details class="admin-refund-box"><summary><Icon name="refund" /> {m.refundBoxSummary}</summary><form class="admin-refund-form" action="/admin/invoices/" method="post" data-confirm={`${m.refundConfirmPre} ${currency(item.amount)} ${m.refundConfirmMid} ${item.number} ${m.refundConfirmPost}`} data-confirm-title={m.refundConfirmTitle} data-confirm-label={m.refundConfirmLabel}><input type="hidden" name="intent" value="refund-to-wallet" /><input type="hidden" name="invoice_id" value={item.id} /><input name="refund_note" minlength="4" maxlength="200" required placeholder={m.refundReasonPlaceholder} /><label class="admin-refund-suspend"><input type="checkbox" name="suspend_service" value="1" /> {m.refundSuspendCheck}</label><button class="ws-secondary" type="submit">{m.refundSubmitPrefix} {currency(item.amount)}</button></form></details> : '—'}</td></tr>; })}</tbody></table></div> : <div class="client-empty compact"><span class="client-empty-icon"><Icon name="invoice" /></span><strong>{invoiceStatus === 'overdue' ? m.invEmptyOverdue : invoices.length ? m.invEmptyMatch : m.invEmptyNone}</strong><p>{invoiceStatus === 'overdue' ? m.invEmptyOverdueDesc : invoices.length ? m.invEmptyMatchDesc : m.invEmptyNoneDesc}</p></div>}</section>}
 
@@ -892,11 +929,11 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
     <section class="ws-card admin-invoice-detail">
       <div class="ws-card-head no-print">
         <div>
-          <a class="ws-secondary" href="/admin/invoices/" style="margin-bottom: 10px; display: inline-flex;"><Icon name="arrow-left" /> {isEn ? 'Back to invoices' : 'Quay lại danh sách hóa đơn'}</a>
+          <a class="ws-secondary ac-u31" href="/admin/invoices/"><Icon name="arrow-left" /> {isEn ? 'Back to invoices' : 'Quay lại danh sách hóa đơn'}</a>
           <h2>{detailInvoice.number}</h2>
           <p>{detailInvoice.product_name} · {detailInvoice.location} · {detailInvoice.term_months} {m.monthsUnit}</p>
         </div>
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div class="ac-u32">
           <span class:list={['ws-status', adminInvoiceTone(detailInvoice)]}>{detailStatusLabel}</span>
           {detailInvoice.status === 'paid' && !detailInvoice.is_demo && (
             <button class="ws-secondary" type="button" data-print-invoice><Icon name="print" /> {isEn ? 'Print / PDF' : 'In / Xuất PDF'}</button>
@@ -974,9 +1011,9 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         </div>
       )}
 
-      <div class="gateway-grid-2 no-print" style="margin-bottom: 16px;">
-        <div class="ws-card" style="margin:0;">
-          <h3 style="margin-top:0;">{isEn ? 'Customer & Order' : 'Khách hàng & Đơn hàng'}</h3>
+      <div class="gateway-grid-2 no-print ac-u33">
+        <div class="ws-card ac-u9">
+          <h3 class="ac-u34">{isEn ? 'Customer & Order' : 'Khách hàng & Đơn hàng'}</h3>
           <dl class="invoice-summary">
             <div><dt>{isEn ? 'Customer' : 'Khách hàng'}</dt><dd><a class="ticket-subject" href={`/admin/customers/?q=${encodeURIComponent(detailInvoice.email ?? '')}`}>{detailInvoice.account_name || detailInvoice.email}</a> <small class="admin-subline">{detailInvoice.email} · #{detailInvoice.account_id}</small></dd></div>
             <div><dt>{isEn ? 'Order ID' : 'Mã đơn hàng'}</dt><dd><a class="ticket-subject" href={`/admin/orders/?q=${encodeURIComponent(detailInvoice.order_id.slice(0, 8))}`}>{detailInvoice.order_id}</a></dd></div>
@@ -984,8 +1021,8 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
             <div><dt>{isEn ? 'Service' : 'Dịch vụ liên quan'}</dt><dd>{detailInvoice.service_id ? <a class="ticket-subject" href={`/admin/services/?q=${encodeURIComponent(detailInvoice.service_id)}`}>{detailInvoice.service_id.slice(0, 8).toUpperCase()} ({detailInvoice.service_status ?? '—'})</a> : (detailInvoice.service_status ?? '—')}</dd></div>
           </dl>
         </div>
-        <div class="ws-card" style="margin:0;">
-          <h3 style="margin-top:0;">{isEn ? 'Billing & Payment Snapshot' : 'Chi tiết thanh toán & Đối soát'}</h3>
+        <div class="ws-card ac-u9">
+          <h3 class="ac-u34">{isEn ? 'Billing & Payment Snapshot' : 'Chi tiết thanh toán & Đối soát'}</h3>
           <dl class="invoice-summary">
             <div><dt>{isEn ? 'Amount' : 'Số tiền'}</dt><dd><strong>{currency(detailInvoice.amount)}</strong>{detailInvoice.coupon_code && (detailInvoice.discount_amount ?? 0) > 0 && <small class="admin-subline">{detailInvoice.coupon_code} (-{currency(detailInvoice.discount_amount ?? 0)})</small>}</dd></div>
             <div><dt>{isEn ? 'Due Date' : 'Hạn thanh toán'}</dt><dd>{date(detailInvoice.due_at)}</dd></div>
@@ -1008,7 +1045,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
       )}
 
       {!detailInvoice.is_demo && detailInvoice.status === 'unpaid' && detailInvoice.payment_status === 'pending' && (
-        <form class="admin-payment-actions no-print" action={`/admin/invoices/${detailInvoice.id}/`} method="post" style="margin-bottom: 16px;">
+        <form class="admin-payment-actions no-print ac-u33" action={`/admin/invoices/${detailInvoice.id}/`} method="post">
           <input type="hidden" name="invoice_id" value={detailInvoice.id} />
           {(detailInvoice.partial_paid_amount ?? 0) > 0 && (
             <select name="partial_disposition" required aria-label={m.partialDispositionAria}>
@@ -1024,7 +1061,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
       )}
 
       {!detailInvoice.is_demo && detailInvoice.status === 'paid' && !detailInvoice.refunded_at && detailInvoice.invoice_type !== 'topup' && (
-        <details class="admin-refund-box no-print" style="margin-bottom: 16px;">
+        <details class="admin-refund-box no-print ac-u33">
           <summary><Icon name="refund" /> {m.refundBoxSummary}</summary>
           <form class="admin-refund-form" action={`/admin/invoices/${detailInvoice.id}/`} method="post" data-confirm={`${m.refundConfirmPre} ${currency(detailInvoice.amount)} ${m.refundConfirmMid} ${detailInvoice.number} ${m.refundConfirmPost}`} data-confirm-title={m.refundConfirmTitle} data-confirm-label={m.refundConfirmLabel}>
             <input type="hidden" name="intent" value="refund-to-wallet" />
@@ -1036,8 +1073,8 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         </details>
       )}
 
-      <div class="ws-card no-print" style="margin:0;">
-        <h3 style="margin-top:0;">{isEn ? `Payment Attempt History (${detailAttempts.length})` : `Lịch sử đối soát & thử thanh toán (${detailAttempts.length})`}</h3>
+      <div class="ws-card no-print ac-u9">
+        <h3 class="ac-u34">{isEn ? `Payment Attempt History (${detailAttempts.length})` : `Lịch sử đối soát & thử thanh toán (${detailAttempts.length})`}</h3>
         {detailAttempts.length ? (
           <div class="ws-table-wrap">
             <table class="ws-table">
@@ -1709,9 +1746,9 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
       </div>
     </form>
     {sepayTest && <Notice tone={sepayTest === 'settled' ? 'success' : 'warning'} title={m.sepayTestTitle}>{sepayTest === 'settled' ? m.sepayTestSettled : `${m.sepayTestFailedPre} (${sepayTest}). ${m.sepayTestFailedPost}`}</Notice>}
-    <form action="/admin/settings/" method="post" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
+    <form class="ac-u35" action="/admin/settings/" method="post">
       <input type="hidden" name="intent" value="test-sepay" />
-      <strong style="display:block;margin-bottom:8px;">{m.sepayTestHeading}</strong>
+      <strong class="ac-u36">{m.sepayTestHeading}</strong>
       <div class="gateway-grid-2">
         <label>{m.sepayTestInvLabel}
           <input name="test_invoice_number" required placeholder="MICA-20261115-XXXXXX" />

@@ -423,9 +423,9 @@ const activityItems = [
       tone: statusTone === 'success' ? 'ok' : statusTone === 'warning' ? 'warn' : statusTone === 'danger' ? 'err' : undefined,
     }}
   >
-  <div class="server-panel-shell" style="display:block;min-height:auto;background:transparent;" data-preview={String(preview)}>
-    <div class="server-panel-main" style="padding:0;" data-vps-i18n={JSON.stringify({ loadingPanel: pv.loadingPanel, processing: pv.jsProcessing, forceStopMsg: pv.jsForceStopMsg, forceStopTitle: pv.jsForceStopTitle, forceStopBtn: pv.jsForceStopBtn, confirmTitle: pv.jsConfirmTitle, confirmBtn: pv.jsConfirmBtn, copiedShort: pv.jsCopiedShort, copiedTitle: pv.jsCopiedTitle, noDockerLogs: pv.jsNoDockerLogs, dockerLogsError: pv.jsDockerLogsError, sampleUnit: pv.sampleUnit, vncConnecting: pv.jsVncConnecting, vncInitErr: pv.jsVncInitErr, vncConnected: pv.jsVncConnected, vncDisconnected: pv.jsVncDisconnected, vncLost: pv.jsVncLost, vncConnErr: pv.jsVncConnErr, vncFailed: pv.jsVncFailed, fmEmptyDir: pv.jsFmEmptyDir, fmDelete: pv.jsFmDelete, fmDeleteConfirm: pv.jsFmDeleteConfirm, fmDeleteErr: pv.jsFmDeleteErr, fmLoadDirErr: pv.jsFmLoadDirErr, fmReadErr: pv.jsFmReadErr, fmSaved: pv.jsFmSaved, fmSaveErr: pv.jsFmSaveErr, fmNewFilePrompt: pv.jsFmNewFilePrompt, fmCreateErr: pv.jsFmCreateErr, fmNewDirPrompt: pv.jsFmNewDirPrompt, fmCreateDirErr: pv.jsFmCreateDirErr })}>
-      <div class="server-panel-container" style="padding:0;max-width:none;">
+  <div class="server-panel-shell scp-u1" data-preview={String(preview)}>
+    <div class="server-panel-main scp-u2" data-vps-i18n={JSON.stringify({ loadingPanel: pv.loadingPanel, processing: pv.jsProcessing, forceStopMsg: pv.jsForceStopMsg, forceStopTitle: pv.jsForceStopTitle, forceStopBtn: pv.jsForceStopBtn, confirmTitle: pv.jsConfirmTitle, confirmBtn: pv.jsConfirmBtn, copiedShort: pv.jsCopiedShort, copiedTitle: pv.jsCopiedTitle, noDockerLogs: pv.jsNoDockerLogs, dockerLogsError: pv.jsDockerLogsError, sampleUnit: pv.sampleUnit, vncConnecting: pv.jsVncConnecting, vncInitErr: pv.jsVncInitErr, vncConnected: pv.jsVncConnected, vncDisconnected: pv.jsVncDisconnected, vncLost: pv.jsVncLost, vncConnErr: pv.jsVncConnErr, vncFailed: pv.jsVncFailed, fmEmptyDir: pv.jsFmEmptyDir, fmDelete: pv.jsFmDelete, fmDeleteConfirm: pv.jsFmDeleteConfirm, fmDeleteErr: pv.jsFmDeleteErr, fmLoadDirErr: pv.jsFmLoadDirErr, fmReadErr: pv.jsFmReadErr, fmSaved: pv.jsFmSaved, fmSaveErr: pv.jsFmSaveErr, fmNewFilePrompt: pv.jsFmNewFilePrompt, fmCreateErr: pv.jsFmCreateErr, fmNewDirPrompt: pv.jsFmNewDirPrompt, fmCreateDirErr: pv.jsFmCreateDirErr })}>
+      <div class="server-panel-container scp-u3">
         <header class="server-panel-heading">
           <div class="server-panel-identity">
             <div class="server-panel-title-line">
@@ -711,22 +711,22 @@ const activityItems = [
           )}
 
           {selectedTab === 'console' && (
-            <div class="panel-tab-stack" style="display:grid;gap:16px;">
+            <div class="panel-tab-stack scp-u4">
               {hasDockerContainer && !hasProxmoxVm ? (
-                <section class="server-panel-card panel-tab-section" data-docker-shell-root data-service-id={service.id} style="padding:16px;">
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-                    <div style="display:flex;align-items:center;gap:8px;">
-                      <span class="server-panel-card-icon" style="width:28px;height:28px;"><Icon name="console" /></span>
-                      <h3 style="margin:0;font-size:15px;">{lang === 'en' ? 'Web Terminal' : 'Web Terminal'}</h3>
-                      <span class="ws-status is-ok" style="padding:2px 8px;font-size:11px;">{isRunning ? (lang === 'en' ? 'Running' : 'Đang chạy') : statusLabel}</span>
+                <section class="server-panel-card panel-tab-section scp-u5" data-docker-shell-root data-service-id={service.id}>
+                  <div class="scp-u6">
+                    <div class="scp-u7">
+                      <span class="server-panel-card-icon scp-u8"><Icon name="console" /></span>
+                      <h3 class="scp-u9">{lang === 'en' ? 'Web Terminal' : 'Web Terminal'}</h3>
+                      <span class="ws-status is-ok scp-u10">{isRunning ? (lang === 'en' ? 'Running' : 'Đang chạy') : statusLabel}</span>
                     </div>
                     <button type="button" class="console-full-link" data-refresh-docker-logs={service.id}>{pv.reloadLogs}</button>
                   </div>
                   <p class="docker-shell-note">{lang === 'en' ? `Docker memory limit: ${memoryLimit ?? 'unlimited'}. free -h can show host RAM; check cgroups with cat /sys/fs/cgroup/memory.max (v2) or /sys/fs/cgroup/memory/memory.limit_in_bytes (v1).` : `Giới hạn RAM Docker: ${memoryLimit ?? 'không giới hạn'}. free -h có thể hiện RAM host; xem giới hạn bằng cat /sys/fs/cgroup/memory.max (v2) hoặc /sys/fs/cgroup/memory/memory.limit_in_bytes (v1).`}</p>
                   <pre class="docker-shell-output" data-docker-shell-output>{lang === 'en' ? 'Ready. Type a command below.' : 'Terminal sẵn sàng.'}</pre>
-                  <form data-docker-exec-form style="display:flex;gap:8px;align-items:center;">
+                  <form class="scp-u11" data-docker-exec-form>
                     <input type="text" name="command" required maxlength="500" placeholder={lang === 'en' ? 'Enter command...' : 'Nhập lệnh shell (vd: cat /sys/fs/cgroup/memory.max)'} class="docker-shell-input" />
-                    <button type="submit" class="btn-power btn-start" style="min-height:40px;padding:0 16px;flex:none;">{lang === 'en' ? 'Run' : 'Chạy'}</button>
+                    <button type="submit" class="btn-power btn-start scp-u12">{lang === 'en' ? 'Run' : 'Chạy'}</button>
                   </form>
                 </section>
               ) : (
@@ -963,14 +963,14 @@ const activityItems = [
 
           {selectedTab === 'file-manager' && (
             <section class="server-panel-card panel-tab-section" data-docker-files-root data-service-id={service.id} data-default-path={service.panel_type === 'vps' ? '/root' : '/app'}>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <span class="server-panel-card-icon" style="width:28px;height:28px;"><Icon name="folder" /></span>
-                  <h3 style="margin:0;font-size:15px;">{lang === 'en' ? 'File Manager' : 'Quản lý File'}</h3>
+              <div class="scp-u13">
+                <div class="scp-u7">
+                  <span class="server-panel-card-icon scp-u8"><Icon name="folder" /></span>
+                  <h3 class="scp-u9">{lang === 'en' ? 'File Manager' : 'Quản lý File'}</h3>
                   <code class="fm-path" data-fm-path>{service.panel_type === 'vps' ? '/root' : '/app'}</code>
                 </div>
                 {hasDockerContainer && (
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <div class="scp-u14">
                     <button type="button" class="console-full-link" data-fm-up>.. {lang === 'en' ? 'Up' : 'Lên'}</button>
                     <button type="button" class="console-full-link" data-fm-refresh>{lang === 'en' ? 'Refresh' : 'Tải lại'}</button>
                     <button type="button" class="console-full-link" data-fm-new-file>+ {lang === 'en' ? 'New File' : 'File mới'}</button>
@@ -990,15 +990,15 @@ const activityItems = [
               ) : (
                 <>
                   <p class="fm-status" data-fm-status role="status" hidden></p>
-                  <div data-fm-list style="display:grid;gap:6px;">
+                  <div class="scp-u15" data-fm-list>
                     <div class="fm-loading">{lang === 'en' ? 'Loading files...' : 'Đang tải danh sách file...'}</div>
                   </div>
                   <div class="fm-editor" data-fm-editor hidden>
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+                    <div class="scp-u16">
                       <strong class="fm-editor-title" data-fm-editor-title></strong>
-                      <div style="display:flex;gap:8px;">
-                        <button type="button" class="btn-power btn-start" style="min-height:34px;padding:0 12px;" data-fm-save>{lang === 'en' ? 'Save' : 'Lưu file'}</button>
-                        <button type="button" class="btn-power btn-neutral" style="min-height:34px;padding:0 12px;" data-fm-close>{lang === 'en' ? 'Close' : 'Đóng'}</button>
+                      <div class="scp-u17">
+                        <button type="button" class="btn-power btn-start scp-u18" data-fm-save>{lang === 'en' ? 'Save' : 'Lưu file'}</button>
+                        <button type="button" class="btn-power btn-neutral scp-u18" data-fm-close>{lang === 'en' ? 'Close' : 'Đóng'}</button>
                       </div>
                     </div>
                     <textarea class="fm-textarea" data-fm-textarea rows="14"></textarea>
@@ -2184,3 +2184,25 @@ const activityItems = [
     });
   }
 </script>
+
+<style>
+  /* Layout utilities formerly inline style= (ui-audit3). */
+  .scp-u1 { display:block;min-height:auto;background:transparent; }
+  .scp-u2 { padding:0; }
+  .scp-u3 { padding:0;max-width:none; }
+  .scp-u4 { display:grid;gap:16px; }
+  .scp-u5 { padding:16px; }
+  .scp-u6 { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px; }
+  .scp-u7 { display:flex;align-items:center;gap:8px; }
+  .scp-u8 { width:28px;height:28px; }
+  .scp-u9 { margin:0;font-size:15px; }
+  .scp-u10 { padding:2px 8px;font-size:11px; }
+  .scp-u11 { display:flex;gap:8px;align-items:center; }
+  .scp-u12 { min-height:40px;padding:0 16px;flex:none; }
+  .scp-u13 { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px; }
+  .scp-u14 { display:flex;gap:6px;flex-wrap:wrap; }
+  .scp-u15 { display:grid;gap:6px; }
+  .scp-u16 { display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap; }
+  .scp-u17 { display:flex;gap:8px; }
+  .scp-u18 { min-height:34px;padding:0 12px; }
+</style>

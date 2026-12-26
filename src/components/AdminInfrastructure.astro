@@ -168,7 +168,7 @@ const clientI18n = {
     <section class="ws-card" aria-live="polite">
       <h3>{ovhCopy.rotateSnippetTitle.replace('{node}', rotationSnippet.nodeName)}</h3>
       <p class="infra-banner err" role="alert"><Icon name="info" /><span>{ovhCopy.rotateWarning}</span></p>
-      <pre style="overflow:auto;padding:12px;border:1px solid var(--border);border-radius: var(--radius-sm);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;">{rotationSnippet.snippet}</pre>
+      <pre class="ai-u1">{rotationSnippet.snippet}</pre>
     </section>
   )}
   <section class:list={['infra-connection', connectionResult]} aria-live="polite">
@@ -187,7 +187,7 @@ const clientI18n = {
       </p>
       {connectionConfigured && connectionTest?.version && <span class="infra-connection-version">Proxmox VE {connectionTest.version}</span>}
       {connectionConfigured && connectionTest?.checkedAt && <small class="infra-connection-time">{m.checkedAtPrefix} {connectionTest.checkedAt}</small>}
-      <div class="ws-inline-actions" style="margin-top: 8px;">
+      <div class="ws-inline-actions ai-u2">
         <span class:list={['ws-status', proxmoxPanelSettings?.source === 'none' ? 'is-warn' : 'is-ok']}>
           {proxmoxPanelSettings?.source === 'panel' ? m.srcPanel : proxmoxPanelSettings?.source === 'env' ? m.srcEnv : proxmoxPanelSettings?.source === 'node' ? m.srcNode : m.srcNone}
         </span>
@@ -208,7 +208,7 @@ const clientI18n = {
   <details class="infra-setup" open={!connectionConfigured || proxmoxSaved !== ''}>
     <summary>{m.pveSetupSummary} {proxmoxPanelSettings?.hasTokenSecret ? `(${proxmoxPanelSettings.tokenSecretMasked})` : ''}</summary>
     <p>{m.pveSetupDescPrefix} <code>••••</code>{m.pveSetupDescSuffix}</p>
-    <form class="admin-form-grid" action="/admin/infrastructure/" method="post" style="margin-top: 12px;">
+    <form class="admin-form-grid ai-u3" action="/admin/infrastructure/" method="post">
       <input type="hidden" name="intent" value="proxmox-save" />
       <label>
         <span>{m.pveUrlLabel}</span>
@@ -227,12 +227,12 @@ const clientI18n = {
       </div>
     </form>
     {proxmoxPanelSettings?.source === 'panel' && (
-      <form action="/admin/infrastructure/" method="post" style="margin-top: 8px;">
+      <form class="ai-u2" action="/admin/infrastructure/" method="post">
         <input type="hidden" name="intent" value="proxmox-clear" />
         <button class="ws-secondary" type="submit">{m.pveClearBtn}</button>
       </form>
     )}
-    <details style="margin-top: 10px;">
+    <details class="ai-u4">
       <summary class="u-dim">{m.pveEnvSummary}</summary>
       <pre><code>MICAHOST_PROXMOX_URL=https://pve.example:8006
 MICAHOST_PROXMOX_TOKEN_ID=micahost@pve!api
@@ -595,16 +595,16 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
           {m.natPortsPerVpsLabel}
           <input type="number" name="nat_ports_per_vps" min="1" max="1000" value={infraNetwork.natPortsPerVps} />
         </label>
-        <label style="grid-column: span 2;">
+        <label class="ai-u5">
           {m.panelUrlLabel}
           <input type="url" name="server_panel_url" value={infraNetwork.serverPanelUrl} placeholder="https://panel.example.com" />
         </label>
-        <label style="grid-column: span 2;">
+        <label class="ai-u5">
           {m.natPortNoteLabel}
           <input type="text" name="nat_port_note" maxlength="300" value={infraNetwork.natPortNote} placeholder={m.natPortNotePlaceholder} />
         </label>
       </div>
-      <div style="margin-top:12px;">
+      <div class="ai-u6">
         <button class="ws-primary" type="submit">{m.natSaveBtn}</button>
       </div>
     </form>
@@ -771,7 +771,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
             ))}
           </tbody>
         </table>
-        <p class="infra-muted" data-ip-empty-filter hidden style="padding: 14px 4px;">{m.ipEmptyFilter}</p>
+        <p class="infra-muted ai-u7" data-ip-empty-filter hidden>{m.ipEmptyFilter}</p>
       </div>
     ) : (
       <div class="infra-cluster-empty"><Icon name="info" /><p>{m.ipEmptyAll}</p></div>
@@ -846,7 +846,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
                       {(() => {
                         const rotation = getTokenRotation(node.id);
                         return (
-                          <div class="infra-row-actions" style="flex-wrap:wrap;">
+                          <div class="infra-row-actions ai-u8">
                             {!rotation && (
                               <form action="/admin/infrastructure/" method="post">
                                 <input type="hidden" name="intent" value="rotate-token-begin" />
@@ -992,7 +992,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
             {m.nodeDiskLabel}
             <input name="disk_gb" type="number" min="10" max="500000" value="1000" required data-node-field="disk_gb" />
           </label>
-          <label class="infra-check" style="grid-column: 1 / -1; margin-top: 6px;">
+          <label class="infra-check ai-u9">
             <input type="checkbox" name="nat_enabled" value="1" data-node-field="nat_enabled" />
             <span>{lang === 'en' ? 'Enable dedicated NAT Port Pool for this Node (Home NAT sharing)' : 'Bật chia NAT Port Pool riêng cho Node này (Bán NAT tại nhà)'}</span>
           </label>
@@ -1031,10 +1031,10 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
     </details>
 
     {infraNodes.some((n) => n.enabled === 1 && n.nat_enabled === 1) && vpsServices.filter((s) => s.status !== 'terminated').length > 0 && (
-      <form class="infra-node-form" action="/admin/infrastructure/#infra-nodes" method="post" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);">
+      <form class="infra-node-form ai-u10" action="/admin/infrastructure/#infra-nodes" method="post">
         <input type="hidden" name="intent" value="assign-nat-node" />
         <span class="client-kicker">{lang === 'en' ? 'Manual NAT Node & Port Allocation' : 'Cấp phát & Chia Node NAT thủ công'}</span>
-        <div class="infra-ip-form-grid" style="margin-top: 8px;">
+        <div class="infra-ip-form-grid ai-u2">
           <label>
             {lang === 'en' ? 'VPS Service' : 'Dịch vụ VPS'}
             <select name="service_id" required>
@@ -1228,3 +1228,17 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
     });
   });
 </script>
+
+<style>
+  /* Layout utilities formerly inline style= (ui-audit3). */
+  .ai-u1 { overflow:auto;padding:12px;border:1px solid var(--border);border-radius: var(--radius-sm);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere; }
+  .ai-u2 { margin-top: 8px; }
+  .ai-u3 { margin-top: 12px; }
+  .ai-u4 { margin-top: 10px; }
+  .ai-u5 { grid-column: span 2; }
+  .ai-u6 { margin-top:12px; }
+  .ai-u7 { padding: 14px 4px; }
+  .ai-u8 { flex-wrap:wrap; }
+  .ai-u9 { grid-column: 1 / -1; margin-top: 6px; }
+  .ai-u10 { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+</style>
