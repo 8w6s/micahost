@@ -1112,7 +1112,7 @@ export const surfacesEn = {
     estimatorVerdict: 'At this rhythm, capped play hours come to an estimated {hourly}/30 days, {diff} less than the {monthly} monthly plan. Whole sessions at {session}/30 days pay for the held place and group split-bill, not for the cheapest play hours.',
     estimatorVerdictMonthly: 'At this rhythm, capped play hours come to an estimated {hourly}/30 days against {monthly}/30 days monthly — close enough that the choice is whether you need the server up 24/7. Whole sessions at {session}/30 days pay for the held place and group split-bill.',
     refundTitle: 'First-order refund within 72 hours',
-    refundBody: 'First order: a full refund to your Micahost wallet within 72 hours of payment, no questions asked. Played sessions are not refunded; a partially used session bundle refunds only the unused part.',
+    refundBody: 'First order: a full refund to your Micahost wallet within 72 hours of payment, no questions asked — open a ticket with the invoice number. Played sessions are not refunded; a partially used session bundle refunds only the unused part.',
     refundLink: 'Refund policy',
     snapTitle: 'Your world travels with you (.micasnap)',
     snapBody: 'Export the server as one .micasnap file: the world and config travel in the file, plugins/mods installed through the panel are recorded and re-downloaded from Modrinth on import, and secret keys are excluded or redacted. After a rental expires you still have 7 days to download the file before the service ends; rent the same game again and import it to keep playing. Manually uploaded jars are not in the file — the panel says so before you export.',

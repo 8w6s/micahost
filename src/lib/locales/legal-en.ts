@@ -131,13 +131,13 @@ export const legalEn = {
       {
         "title": "2. Non-Refundable Cases",
         "paragraphs": [
-          "Refunds are not issued when changing your mind after successful delivery, or for services suspended due to Terms of Service violations."
+          "Outside the first-order 72-hour window in section 1, refunds are not issued when changing your mind after successful delivery, or for services suspended due to Terms of Service violations. Wallet top-ups are not withdrawable as cash; the first-order refund is credited to the Micahost wallet."
         ]
       },
       {
         "title": "3. Processing Time",
         "paragraphs": [
-          "Refunds to the Micahost wallet are processed after the ticket is confirmed; bank transfer refunds take 1-3 business days."
+          "How to request: sign in, open a ticket at /customer/support/new/ and include the invoice number of the order. The 72 hours run from that invoice payment time; a ticket sent inside the window counts even if processing finishes after it. Wallet refunds are processed after the ticket is confirmed, and the refunded order service stops when the refund completes — download any data or world you want to keep before sending the ticket. Bank transfer refunds (service-fault cases in section 1) take 1-3 business days."
         ]
       }
     ]

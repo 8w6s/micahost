@@ -131,13 +131,13 @@ export const legalVi = {
       {
         "title": "2. Trường hợp không hỗ trợ hoàn tiền",
         "paragraphs": [
-          "Không áp dụng hoàn tiền khi khách hàng tự đổi ý sau khi dịch vụ đã được kích hoạt đúng cam kết, hoặc dịch vụ bị khóa do vi phạm Điều khoản sử dụng."
+          "Ngoài đơn đầu trong 72 giờ ở mục 1, không áp dụng hoàn tiền khi khách hàng tự đổi ý sau khi dịch vụ đã được kích hoạt đúng cam kết, hoặc dịch vụ bị khóa do vi phạm Điều khoản sử dụng. Số dư ví đã nạp không rút lại thành tiền mặt; hoàn tiền đơn đầu ghi vào ví Micahost."
         ]
       },
       {
         "title": "3. Thời gian xử lý",
         "paragraphs": [
-          "Hoàn về ví Micahost được xử lý sau khi ticket được xác nhận; hoàn qua chuyển khoản ngân hàng trong 1–3 ngày làm việc."
+          "Cách yêu cầu: đăng nhập, mở ticket tại /customer/support/new/ và ghi số hóa đơn của đơn cần hoàn. Mốc 72 giờ tính từ thời điểm thanh toán của hóa đơn đó; ticket gửi trong mốc này vẫn được tính dù xử lý xong sau mốc. Hoàn về ví Micahost được xử lý sau khi ticket được xác nhận, và dịch vụ của đơn được hoàn sẽ dừng khi hoàn tiền hoàn tất — hãy tải dữ liệu/world cần giữ trước khi gửi ticket. Hoàn qua chuyển khoản ngân hàng (trường hợp lỗi hệ thống ở mục 1) trong 1–3 ngày làm việc."
         ]
       }
     ]
