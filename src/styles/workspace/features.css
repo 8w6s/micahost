@@ -170,16 +170,6 @@
 .ws-table td {
   vertical-align: middle;
 }
-.ws-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 24px;
-  padding: 4px 10px;
-  line-height: 1;
-  vertical-align: middle;
-  white-space: nowrap;
-}
 .service-detail-head-actions {
   display: inline-flex;
   align-items: center;

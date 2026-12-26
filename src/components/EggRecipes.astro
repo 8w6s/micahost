@@ -475,7 +475,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   .er-secondary:hover { border-color: var(--muted); background: var(--surface-hover); }
   .er-ghost-danger { background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--danger); padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
   .er-ghost-danger:hover { border-color: var(--danger-border); background: var(--danger-soft); }
-  .er-status, .er-count { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--ink-soft); border: 1px solid var(--border); font-size: 12px; font-weight: 800; white-space: nowrap; }
+  .er-status, .er-count { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--ink-soft); border: 1px solid var(--border); font-size: 11px; font-weight: 700; white-space: nowrap; }
   .er-status.is-ok { background: var(--success-soft); border-color: var(--success-border); color: var(--success); }
   .er-status.is-warn { background: var(--warning-soft); border-color: var(--warning-border); color: var(--warning); }
   .er-muted { color: var(--dim); font-size: 13px; }
@@ -517,7 +517,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   .er-empty.is-inline { padding: 28px 20px; margin-top: 16px; }
   .er-empty h2, .er-empty h3 { margin: 0; }
   .er-empty p { margin: 0; color: var(--dim); font-size: 14px; max-width: 520px; }
-  .er-empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: var(--radius-lg); background: var(--surface-raised); border: 1px solid var(--border); color: var(--muted); }
+  .er-empty-icon { display: inline-flex; align-items: center; justify-content: center; color: var(--dim); }
 
   .er-detail-head { display: flex; gap: 16px; align-items: start; flex-wrap: wrap; }
   .er-detail-title { flex: 1 1 260px; }

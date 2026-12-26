@@ -843,3 +843,415 @@ html.ws-drawer-open body { overscroll-behavior: none; }
 @media (max-width: 800px) {
   .ws-page-head .ws-home-store { min-height: 44px; }
 }
+
+/* Merged from server-panel/minimal-polish.css (ui-audit3 delete-vs-merge):
+   workspace/panel overrides live with the workspace layer they patch. */
+
+/* Sidebar container & clean typography */
+.workspace-shell .ws-sidebar {
+  border-right: 1px solid var(--border-strong);
+  background: var(--surface);
+  padding: 12px 8px;
+}
+
+.workspace-shell .ws-sidebar nav {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.workspace-shell .ws-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+}
+
+.workspace-shell .ws-nav-group + .ws-nav-group {
+  margin-top: 0;
+}
+
+.workspace-shell .ws-nav-label,
+.workspace-shell .ws-nav-group-label {
+  display: none;
+}
+
+.workspace-shell .ws-nav-item {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  margin: 0 4px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: color 0.18s ease, background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.workspace-shell .ws-nav-item::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 9px;
+  bottom: 9px;
+  width: 2.5px;
+  border-radius: var(--radius-pill);
+  background: var(--brand);
+  opacity: 0;
+  transform: scaleY(0.35);
+  transition: opacity 0.2s ease, transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.workspace-shell .ws-nav-item:hover {
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--ink);
+  transform: translateX(4px);
+}
+
+.workspace-shell .ws-nav-item:active {
+  transform: translateX(2px) scale(0.96);
+}
+
+.workspace-shell .ws-nav-item.active,
+.workspace-shell .ws-nav-item[aria-current="page"] {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: var(--shadow-card);
+  transform: none;
+}
+
+.workspace-shell .ws-nav-item.active::before,
+.workspace-shell .ws-nav-item[aria-current="page"]::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.workspace-shell .ws-nav-item .icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  opacity: 0.85;
+}
+
+.workspace-shell .ws-nav-item.active .icon,
+.workspace-shell .ws-nav-item[aria-current="page"] .icon {
+  opacity: 1;
+  color: var(--ink);
+}
+
+/* Nested sub-navigation vertical rail */
+.workspace-shell .ws-nav-sub,
+.workspace-shell .sp-subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px 15px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.workspace-shell .ws-nav-sub a,
+.workspace-shell .sp-subnav a {
+  position: relative;
+  padding: 5px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dim);
+  border-radius: var(--radius-sm);
+}
+
+.workspace-shell .ws-nav-sub a:hover,
+.workspace-shell .sp-subnav a:hover {
+  color: var(--ink);
+}
+
+.workspace-shell .ws-nav-sub a.is-active,
+.workspace-shell .ws-nav-sub a[aria-current="page"],
+.workspace-shell .sp-subnav a.is-active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.workspace-shell .ws-nav-sub a.is-active::before,
+.workspace-shell .ws-nav-sub a[aria-current="page"]::before,
+.workspace-shell .sp-subnav a.is-active::before {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+/* Clean topline & breadcrumb */
+.workspace-shell .ws-topline {
+  border-bottom: 1px solid var(--border-strong);
+  padding-bottom: 12px;
+  margin-bottom: 20px;
+}
+
+.workspace-shell .ws-breadcrumb {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.workspace-shell .ws-top-current {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.workspace-shell .ws-top-separator {
+  color: var(--dim);
+  margin: 0 2px;
+}
+
+.workspace-shell .ws-top-clock-wrap {
+  display: none;
+}
+
+.workspace-shell .ws-top-home-btn {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.workspace-shell .ws-top-home-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+/* Panel heading badge & responsive server row */
+.server-panel-shell .server-panel-app-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  color: var(--ink);
+  flex: none;
+}
+
+.server-panel-shell .server-panel-app-badge .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--ink);
+}
+
+.server-panel-shell .panel-hub-cta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.server-panel-shell .panel-hub-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) repeat(2, minmax(76px, auto)) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+
+.panel-hub-main,
+.panel-hub-name,
+.panel-hub-title {
+  min-width: 0;
+}
+
+.panel-hub-main {
+  overflow: hidden;
+}
+
+.panel-hub-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-hub-title a,
+.panel-hub-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-hub-name small {
+  display: block;
+}
+
+/* Flat cards, console frame & scrollable activity log */
+.panel-card,
+.sp-card {
+  border-color: var(--surface-raised);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.sp-console-frame,
+.panel-console-frame,
+.console-surface,
+.ws-console-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  box-shadow: none;
+}
+
+.discord-log-stream {
+  min-height: 360px;
+  max-height: 520px;
+  overflow: auto;
+  padding-right: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.discord-log-stream::-webkit-scrollbar { width: 6px; height: 6px; }
+.discord-log-stream::-webkit-scrollbar-track { background: transparent; }
+.discord-log-stream::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-pill); }
+.discord-log-stream::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+
+.discord-wide-btn { margin-top: 10px; }
+
+.panel-inline-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.panel-inline-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+.panel-inline-links a:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+
+
+/* Sidebar server switcher inside /panel/[id]/ */
+.ws-panel-switcher {
+  position: relative;
+  display: grid;
+  flex: none;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-strong);
+}
+.ws-panel-switcher-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ws-panel-switcher-trigger:hover { border-color: var(--dim); background: var(--surface-hover); }
+.ws-panel-switcher-copy { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.ws-panel-switcher-copy small { color: var(--dim); font-size: 11px; font-weight: 600; }
+.ws-panel-switcher-copy strong {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; line-height: 1.3;
+}
+.ws-panel-switcher-chevron { flex: none; color: var(--dim); transition: transform .18s ease; }
+.ws-panel-switcher.is-open .ws-panel-switcher-chevron { transform: rotate(180deg); }
+/* Menu chỉ hiện khi mở; mặc định ẩn hẳn để không chồng lên foot sidebar. */
+.ws-panel-switcher-menu {
+  position: absolute;
+  left: 0; right: 0; bottom: calc(100% + 6px);
+  z-index: 45;
+  display: none;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+[data-server-dropdown].is-open > .ws-panel-switcher-menu { display: grid; }
+.ws-panel-switcher-check { margin-left: auto; flex: none; color: var(--success); }
+/* Foot account menu (⋮) trong panel sidebar */
+.ws-foot-menu-wrap { position: relative; flex: none; margin-left: auto; }
+.ws-foot-more-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; padding: 0;
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--dim); cursor: pointer;
+}
+.ws-foot-more-btn:hover, .ws-foot-menu-wrap.is-open .ws-foot-more-btn {
+  color: var(--ink); background: var(--surface-hover); border-color: var(--border);
+}
+.ws-foot-popover { left: auto; right: 0; width: 220px; }
+.ws-foot-logout-form { margin: 0; }
+.ws-foot-logout-btn {
+  width: 100%; border: 0; background: transparent; font: inherit; cursor: pointer; text-align: left;
+}
+.ws-panel-switcher-label {
+  margin: 0 0 2px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.ws-panel-switcher-list { display: grid; gap: 2px; max-height: 120px; overflow-y: auto; }
+.workspace-shell .ws-sidebar-foot { flex: none; margin-top: 10px; padding-top: 10px; }
+.ws-panel-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+  min-width: 0;
+}
+.ws-panel-switcher-item .icon { width: 14px; height: 14px; flex: none; opacity: 0.8; }
+.ws-panel-switcher-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-panel-switcher-item:hover { background: var(--surface-hover); color: var(--ink); }
+.ws-panel-switcher-item.active { background: var(--surface-hover); border-color: var(--border-strong); color: var(--ink); }

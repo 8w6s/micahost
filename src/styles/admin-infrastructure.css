@@ -38,7 +38,7 @@
 .infra-service-head > div { display: grid; gap: 4px; min-width: 0; }
 .infra-service-head strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .infra-service-head small { overflow: hidden; color: var(--dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.infra-status { flex: 0 0 auto; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted); font-size: 10px; font-weight: 800; }
+.infra-status { flex: 0 0 auto; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--muted); font-size: 11px; font-weight: 700; }
 .infra-status.status-pending { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning); }
 .infra-status.status-provisioning { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
 .infra-status.status-failed { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
@@ -132,7 +132,7 @@
 .infra-node-card.active { border-color: var(--accent-border); background: var(--accent-soft); }
 .infra-node-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .infra-node-head strong { font-size: 13px; }
-.infra-node-badge { padding: 2px 7px; border-radius: var(--radius-pill); font-size: 10px; font-weight: 800; text-transform: uppercase; background: var(--danger-soft); color: var(--danger); }
+.infra-node-badge { padding: 4px 10px; border-radius: var(--radius-pill); font-size: 11px; font-weight: 700; background: var(--danger-soft); color: var(--danger); }
 .infra-node-badge.online { background: var(--success-soft); color: var(--success); }
 .infra-node-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; font-size: 10px; color: var(--dim); }
 .infra-node-metrics span { display: grid; gap: 2px; }

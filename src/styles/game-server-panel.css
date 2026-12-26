@@ -872,7 +872,7 @@
 .game-file-icon { display: inline-flex; width: 22px; height: 22px; flex: 0 0 22px; align-items: center; justify-content: center; line-height: 0; }
 .game-file-icon svg { display: block; width: 22px; height: 22px; }
 .game-file-preview-note { margin: 0 0 12px; color: var(--muted); font-size: 11px; }
-.game-file-preview-row { cursor: default !important; }
+.game-file-preview-row { cursor: default; }
 .game-file-preview-row .game-file-icon[data-kind="folder"] { color: var(--ink); }
 .game-file-preview-row .game-file-icon[data-kind="code"] { color: var(--ink-soft); }
 .game-file-preview-row .game-file-icon[data-kind="image"] { color: var(--ink-soft); }
@@ -1025,20 +1025,20 @@
   color: var(--success);
 }
 .gp-inline-note-form input {
-  border-radius: var(--radius-pill) !important;
-  padding: 0 14px !important;
-  min-height: 30px !important;
-  height: 30px !important;
-  font-size: 13px !important;
-  font-weight: 600 !important;
-  color: var(--ink) !important;
-  background: var(--accent-soft) !important;
-  border: 1px solid var(--accent-border) !important;
+  border-radius: var(--radius-pill);
+  padding: 0 14px;
+  min-height: 30px;
+  height: 30px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
 }
 .gp-inline-note-form input:focus {
   outline: none;
-  border-color: var(--accent) !important;
-  background: var(--accent-soft) !important;
+  border-color: var(--accent);
+  background: var(--accent-soft);
   box-shadow: var(--focus-ring);
 }
 
@@ -1111,16 +1111,16 @@
 /* Polished Startup tab (targets actual .pt-* DOM classes) */
 .pt-startup-shell .pt-card,
 .pt-startup-shell .pt-var-card {
-  padding: 18px 20px !important;
-  border: 1px solid var(--border-strong) !important;
-  border-radius: var(--radius) !important;
-  background: var(--surface) !important;
+  padding: 18px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 .pt-startup-shell .pt-card-label,
 .pt-startup-shell .pt-var-head strong {
-  color: var(--ink-soft) !important;
-  font-size: 12px !important;
-  font-weight: 700 !important;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -1134,64 +1134,64 @@
   background: var(--accent-soft);
 }
 .pt-startup-shell .pt-cmd-box code {
-  border: 0 !important;
-  background: transparent !important;
-  padding: 0 !important;
-  min-height: 0 !important;
-  color: var(--accent) !important;
-  font-size: 14px !important;
-  font-weight: 600 !important;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: 0;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
 }
 .pt-startup-shell .pt-var-input {
-  min-height: 40px !important;
-  padding: 0 13px !important;
-  font-size: 14px !important;
-  font-weight: 600 !important;
-  border-radius: var(--radius-sm) !important;
-  border: 1px solid var(--border-strong) !important;
-  background: var(--bg) !important;
-  color: var(--ink) !important;
+  min-height: 40px;
+  padding: 0 13px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink);
 }
 .pt-startup-shell .pt-var-input:focus {
-  border-color: var(--accent) !important;
+  border-color: var(--accent);
   outline: none;
   box-shadow: var(--focus-ring);
 }
 .pt-startup-shell .pt-card-hint,
 .pt-startup-shell p,
 .pt-startup-shell small {
-  color: var(--muted) !important;
-  font-size: 13px !important;
-  line-height: 1.5 !important;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 /* Polished compact Activity log */
 .gp-act-list {
-  display: grid !important;
-  gap: 0 !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  list-style: none !important;
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--surface-raised);
 }
 .gp-act-list li {
-  display: flex !important;
-  align-items: center !important;
-  gap: 14px !important;
-  padding: 12px 16px !important;
-  border: 0 !important;
-  border-bottom: 1px solid var(--border-strong) !important;
-  border-radius: 0 !important;
-  background: transparent !important;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
 }
 .gp-act-list li:last-child {
-  border-bottom: 0 !important;
+  border-bottom: 0;
 }
 .gp-act-list li:hover {
-  background: rgba(255, 255, 255, 0.025) !important;
+  background: rgba(255, 255, 255, 0.025);
 }
 .gp-act-list .gp-act-icon {
   display: inline-flex;
@@ -1220,11 +1220,11 @@
 .gp-act-list li > div {
   flex: 1 1 auto;
   min-width: 0;
-  display: flex !important;
-  flex-direction: row !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 16px !important;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
 .gp-act-list li > div > span {
   color: var(--ink-soft);
@@ -1744,7 +1744,7 @@
 }
 
 /* Free game subdomain card */
-.gp-sub-card [hidden] { display: none !important; }
+.gp-sub-card [hidden] { display: none; }
 .gp-sub-address-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .gp-sub-address { display: grid; gap: 3px; flex: 1 1 260px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
 .gp-sub-address span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
