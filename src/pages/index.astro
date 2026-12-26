@@ -48,11 +48,11 @@ const payMethods = [
   paymentAvailability.paypal ? 'PayPal' : null,
 ].filter(Boolean);
 const payClaim = checkoutAvailable && payMethods.length
-  ? (lang === 'en' ? `instant ${payMethods.join(' / ')} checkout` : `thanh toán ${payMethods.join(' / ')}`)
+  ? (lang === 'en' ? `pay by ${payMethods.join(' / ')}` : `thanh toán ${payMethods.join(' / ')}`)
   : (lang === 'en' ? 'payment methods shown at checkout' : 'phương thức thanh toán hiện ở bước thanh toán');
 const heroDesc = vpsEnabled
-  ? (lang === 'en' ? `From Discord bots and websites to Cloud VPS and Game Servers — transparent specs, ${payClaim}, and unified management.` : `Từ bot Discord, website đến Cloud VPS và Game Server — chọn cấu hình minh bạch, ${payClaim} và quản lý tập trung.`)
-  : (lang === 'en' ? `From Discord bots and websites to Game Servers — transparent specs, ${payClaim}, and one clean dashboard.` : `Từ bot Discord, website đến Game Server — chọn cấu hình minh bạch, ${payClaim} và quản lý tập trung.`);
+  ? (lang === 'en' ? `Game servers by session or play hours, code/bot, hosting and Cloud VPS. Specs and prices are listed per plan; ${payClaim}.` : `Server game theo buổi hoặc giờ chơi, code/bot, hosting và Cloud VPS. Cấu hình và giá ghi rõ theo gói; ${payClaim}.`)
+  : (lang === 'en' ? `Game servers by session or play hours, plus code/bot and hosting. Specs and prices are listed per plan; ${payClaim}.` : `Server game theo buổi hoặc giờ chơi, thêm code/bot và hosting. Cấu hình và giá ghi rõ theo gói; ${payClaim}.`);
 
 const questions = [
   vpsEnabled
@@ -102,7 +102,7 @@ const questions = [
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'App Hosting, Cloud VPS & Game Servers' : 'Hosting, Cloud VPS và Game Server') : (lang === 'en' ? 'App & Web Hosting' : 'Hosting & Web App')}</p>
+          <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'Game servers, code/bot, hosting, Cloud VPS' : 'Server game, code/bot, hosting, Cloud VPS') : (lang === 'en' ? 'Game servers, code/bot, hosting' : 'Server game, code/bot, hosting')}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{heroDesc}</p>
           <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{lang === 'en' ? 'Games' : 'Game'} <Icon name="mica-gamepad" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
@@ -154,7 +154,7 @@ const questions = [
       </div>
     </section>
     <section class="services container section" id="services">
-      <div class="section-intro"><div><p class="eyebrow">{m.landing.servicesEyebrow}</p><h2>{m.landing.servicesHeading}</h2></div><p>{vpsEnabled ? m.landing.servicesSub : (lang === 'en' ? 'Hosting and game servers tailored for your workloads.' : 'Hosting và máy chủ game tối ưu cho từng nhu cầu triển khai.')}</p></div>
+      <div class="section-intro"><div><p class="eyebrow">{m.landing.servicesEyebrow}</p><h2>{m.landing.servicesHeading}</h2></div><p>{vpsEnabled ? m.landing.servicesSub : (lang === 'en' ? 'Game servers, code/bot and hosting.' : 'Server game, code/bot và hosting.')}</p></div>
       <div class="service-list">
         <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-docker.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.hostingTitle}</h3><p>{m.landing.hostingDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(hostingPlans, 'Bot · Website · API')}</span><a href={hostingPath} aria-label={m.landing.hostingCta}>{m.landing.hostingCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
         {vpsEnabled && <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-proxmox.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.vpsTitle}</h3><p>{m.landing.vpsDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(vpsPlans, m.landing.vpsTags)}</span><a href={vpsPath} aria-label={m.landing.vpsCta}>{m.landing.vpsCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>}
