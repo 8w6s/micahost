@@ -1566,6 +1566,21 @@ export function listInterestQueue(limit = 200): InterestEntry[] {
   ).all(safe).map(interestEntryView);
 }
 
+/**
+ * M3 (bughunt15): a paid order closes the buyer's interest entry for
+ * that plan (like fulfillWaitlistForOrder) — otherwise it stays
+ * active/notified forever, eats one of the 3 interest slots, and can
+ * still draw a "now on sale" email after the purchase.
+ */
+export function fulfillInterestForOrder(accountId: number, productId: string) {
+  const db = database();
+  ensurePublishSchema(db);
+  db.query(
+    `UPDATE plan_interest SET status = 'withdrawn', updated_at = ?
+     WHERE account_id = ? AND product_id = ? AND status IN ('active', 'notified')`,
+  ).run(Date.now(), accountId, productId);
+}
+
 export type InterestNotifier = (entry: InterestEntry) => Promise<boolean>;
 
 /**
@@ -1588,20 +1603,38 @@ export async function notifyInterestIfSalesOpen(options: {
   if (!hasEnabledInfraNode(db)) return [];
 
   const claim = db.transaction((): InterestEntry[] => {
-    const queue = db.query<Parameters<typeof interestEntryView>[0] & { email: string }, []>(
+    // M3 (bughunt15): buyers who already own the plan are closed, not
+    // notified — covers purchases that raced the notify trigger.
+    db.query(
+      `UPDATE plan_interest SET status = 'withdrawn', updated_at = ?
+       WHERE status IN ('active', 'notified') AND EXISTS (
+         SELECT 1 FROM services s JOIN orders o ON o.id = s.order_id
+         WHERE s.account_id = plan_interest.account_id
+           AND o.product_id = plan_interest.product_id
+           AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
+           AND s.expires_at > ?)`,
+    ).run(now, now);
+    // M3 (bughunt15): a 'mock' claim means the email never left (SMTP
+    // down at launch). Retry those on a later trigger (throttled 1h so
+    // a flaky transport cannot spam); a real 'email' delivery is final.
+    const queue = db.query<Parameters<typeof interestEntryView>[0] & { email: string }, [number]>(
       `SELECT i.*, a.email, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
        FROM plan_interest i
        JOIN accounts a ON a.id = i.account_id
        JOIN catalog_products cp ON cp.id = i.product_id
-       WHERE i.status = 'active' AND cp.enabled = 1
+       WHERE cp.enabled = 1 AND (
+         i.status = 'active'
+         OR (i.status = 'notified' AND i.notify_channel = 'mock'
+             AND COALESCE(i.notified_at, 0) <= ?))
        ORDER BY i.created_at`,
-    ).all();
+    ).all(now - 3_600_000);
     const claimed: InterestEntry[] = [];
     for (const row of queue) {
       const updated = db.query(
         `UPDATE plan_interest
          SET status = 'notified', notify_channel = 'pending', notified_at = ?, updated_at = ?
-         WHERE id = ? AND status = 'active'`,
+         WHERE id = ? AND (status = 'active'
+           OR (status = 'notified' AND notify_channel = 'mock'))`,
       ).run(now, now, row.id);
       if (updated.changes !== 1) continue;
       claimed.push(interestEntryView({

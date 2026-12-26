@@ -685,7 +685,10 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
         overrideReason: String(form.get('override_reason') ?? ''),
       });
       // Mở bán thật (node đã bật): báo khách quan tâm một lần, kèm link đặt.
+      // M2 (bughunt15): waitlist của gói vừa xuất bản lại cũng được kiểm
+      // slot ngay, không chờ scheduler billing.
       const interestNotified = await notifyInterestIfSalesOpen();
+      await notifyWaitlistIfSlotFree().catch(() => []);
       const flash = `${fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb })}${interestNotified.length ? fmt(rm.publishInterestNotified, { count: interestNotified.length }) : ''}`;
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(flash)}`, 303);
     }

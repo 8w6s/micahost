@@ -965,6 +965,16 @@ export function saveCatalogProduct(input: {
     }
   });
   write.immediate();
+  // M2 (bughunt15): publishing through the catalog editor is a sales-open
+  // transition just like bulk publish / node enable — interest + waitlist
+  // must be notified here too, not only when an admin later clicks the
+  // manual notify button. Claim-first idempotent; never blocks the save.
+  if (visible && !input.systemGenerated && (!current || current.enabled !== 1)) {
+    void notifySalesOpenAfterNodeEnable(
+      { id: `product:${id}`, name: `xuất bản gói ${name}` },
+      input.actorId ?? null,
+    ).catch(() => {});
+  }
   return { published: Boolean(visible), id, auditDetail };
 }
 
@@ -1082,6 +1092,7 @@ import { releaseSubdomainForTerminatedService } from './shop/subdomain';
 import {
   assertCatalogSaveAllowed,
   enqueueWaitlistForQuotaBlock,
+  fulfillInterestForOrder,
   fulfillWaitlistForOrder,
   monthlyQuotaFitsDelta,
   notifyInterestIfSalesOpen,
@@ -1869,6 +1880,7 @@ export function applyInvoicePaidTransition(
     enqueueWaitlistForQuotaBlock({
       accountId: order.account_id, productId, productName, ramGb, now,
     });
+    fulfillInterestForOrder(order.account_id, productId);
     return {
       serviceId: existing?.id, isRenewal: false, isUpgrade: false, isTopup: false,
       isSessionShare: false, creditedAmount: invoiceMeta.amount, quotaBlocked: true,
@@ -2174,6 +2186,7 @@ export function applyInvoicePaidTransition(
   }
   // M5: thanh toán xong mới đóng entry waitlist của gói này.
   fulfillWaitlistForOrder(order.account_id, order.product_id);
+  fulfillInterestForOrder(order.account_id, order.product_id);
   return { serviceId, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: depositCreditedVnd, depositCreditedVnd };
 }
 
@@ -4459,11 +4472,15 @@ export function selectContainerNode(
   )[0];
 }
 
-function currentNodeAllocations(db: ReturnType<typeof database>): Map<string, NodeAllocation> {
-  const rows = db.query<{ infra_node_id: string; cpu: string; ram: string; disk: string }, []>(
+function currentNodeAllocations(
+  db: ReturnType<typeof database>,
+  excludeServiceId?: string,
+): Map<string, NodeAllocation> {
+  const rows = db.query<{ infra_node_id: string; cpu: string; ram: string; disk: string }, [string | null, string | null]>(
     `SELECT infra_node_id, cpu, ram, disk FROM services
-     WHERE infra_node_id IS NOT NULL AND status IN ('active', 'suspended', 'provisioning', 'pending')`,
-  ).all();
+     WHERE infra_node_id IS NOT NULL AND status IN ('active', 'suspended', 'provisioning', 'pending')
+       AND (? IS NULL OR id <> ?)`,
+  ).all(excludeServiceId ?? null, excludeServiceId ?? null);
   const allocations = new Map<string, NodeAllocation>();
   for (const row of rows) {
     const current = allocations.get(row.infra_node_id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
@@ -4473,6 +4490,39 @@ function currentNodeAllocations(db: ReturnType<typeof database>): Map<string, No
     allocations.set(row.infra_node_id, current);
   }
   return allocations;
+}
+
+/**
+ * M1 (bughunt15): claim the target node on the service row BEFORE the
+ * async container create, rechecking capacity inside the same immediate
+ * transaction. Previously infra_node_id was only set after creation, so
+ * two concurrent provisions both read empty allocations, both passed
+ * the capacity check, and oversold the physical node. Returns false
+ * when capacity no longer fits (caller fails the provision loudly).
+ * Admin-pinned nodes pass checkCapacity=false (respected as-is) but
+ * still reserve so automatic placement accounts for them.
+ */
+export function reserveContainerNodeForProvision(
+  serviceId: string,
+  node: Pick<InfraNode, 'id' | 'cpu_cores' | 'ram_gb' | 'disk_gb'>,
+  need: NodeAllocation,
+  checkCapacity: boolean,
+): boolean {
+  const db = database();
+  const run = db.transaction((): boolean => {
+    if (checkCapacity) {
+      const used = currentNodeAllocations(db, serviceId).get(node.id)
+        ?? { cores: 0, memoryMb: 0, diskMb: 0 };
+      if (node.cpu_cores > 0 && used.cores + need.cores > node.cpu_cores) return false;
+      if (node.ram_gb > 0 && used.memoryMb + need.memoryMb > node.ram_gb * 1024) return false;
+      if (node.disk_gb > 0 && used.diskMb + need.diskMb > node.disk_gb * 1024) return false;
+    }
+    const updated = db.query(
+      "UPDATE services SET infra_node_id = ? WHERE id = ? AND status = 'provisioning'",
+    ).run(node.id, serviceId);
+    return updated.changes === 1;
+  });
+  return run.immediate();
 }
 
 function parseSpecMb(value: string, fallbackMb: number): number {
@@ -4493,7 +4543,9 @@ export function markServiceProvisionFailed(serviceId: string, actorId: number | 
     ).get(serviceId);
     if (!svc || svc.status !== 'provisioning') return;
     const changed = db.query(
-      "UPDATE services SET status = 'failed', status_note = ? WHERE id = ? AND status = 'provisioning'"
+      `UPDATE services SET status = 'failed', status_note = ?,
+         infra_node_id = CASE WHEN docker_container_id IS NULL THEN NULL ELSE infra_node_id END
+       WHERE id = ? AND status = 'provisioning'`
     ).run(note, serviceId);
     if (changed.changes !== 1) return;
     db.query("UPDATE orders SET status = 'failed' WHERE id = ?").run(svc.order_id);
@@ -4665,6 +4717,14 @@ export async function autoProvisionService(
       throw new Error(nodes.length
         ? `Không còn node Docker/Mica Agent đủ tài nguyên tại ${row.location} cho gói này.`
         : 'Thiếu node Docker/Mica Agent đang bật trong cấu hình cấp phát.');
+    }
+    // M1 (bughunt15): reserve capacity atomically before the async
+    // create; a concurrent provision that filled the node in between
+    // fails here instead of overselling it.
+    if (!reserveContainerNodeForProvision(
+      row.id, targetNode, { cores, memoryMb, diskMb }, !configuredNode,
+    )) {
+      throw new Error(`Không còn node Docker/Mica Agent đủ tài nguyên tại ${row.location} cho gói này.`);
     }
     const envList = cfg.env
       ? cfg.env.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)
