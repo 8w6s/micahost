@@ -7,7 +7,7 @@ import PanelWorkspaceFrame from './PanelWorkspaceFrame.astro';
 import Badge from './ui/Badge.astro';
 import Notice from './ui/Notice.astro';
 import ConfirmDialog from './ui/ConfirmDialog.astro';
-import FileUploadProgress from './ui/FileUploadProgress.astro';
+import TaskTray from './ui/TaskTray.astro';
 import GameFilePreviewRows from './ui/GameFilePreviewRows.astro';
 import TableSkeletonRows from './ui/TableSkeletonRows.astro';
 import { getGameSubdomain, getInfraNetworkConfig, type GameSubdomainView } from '../../server/shop';
@@ -525,10 +525,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <button class="game-power-button start" type="submit" disabled={preview || !connected}>{lang === 'en' ? 'Pull' : 'Tải vào thư mục'}</button>
           <button class="game-power-button" type="button" data-file-pull-cancel disabled={preview || !connected}>{g.cancelBtn}</button>
         </form>
-        {preview ? <details class="game-upload-sample">
-          <summary><span>{g.uploadSampleTitle}</span><span>{g.uploadSampleBadge}</span></summary>
-          <FileUploadProgress preview={preview} fileName="world-backup-2026-11-12.zip" percent={60} detail={g.uploadSampleDetail} />
-        </details> : <FileUploadProgress preview={preview} />}
+        {preview && <p class="game-file-preview-note">{g.uploadSampleTitle} · {g.uploadSampleBadge}</p>}
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
         <form class="game-file-name-form mp-files-inline-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
         <div class="game-file-icon-templates" hidden aria-hidden="true">
@@ -753,11 +750,15 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
 </div>
 </PanelWorkspaceFrame>
 
+<TaskTray lang={lang} g={g} sample={preview && tab === 'files'} />
 <ConfirmDialog />
 
 <script>
   import '../lib/custom-select';
-  import { setUploadProgress } from '../lib/upload-progress';
+  import {
+    SpeedTracker, UPLOAD_CONCURRENCY, getTaskTrayStore, parseUploadErrorBody,
+    preflightUploads, runQueue,
+  } from '../lib/task-tray';
   import { getFileVisual } from '../lib/file-visuals';
   import { formatGameFileModified, formatGameFileSize, getGameFileDemoContent, getGameFileDemoEntries } from '../lib/game-file-preview';
   import * as editorTabs from '../lib/editor-tabs';
@@ -1817,11 +1818,6 @@ import { slugifySubdomain } from '../lib/addon-ux';
     const fileNameInput = fileNameForm?.elements.namedItem('name') as HTMLInputElement | null;
     const fileUpload = root.querySelector<HTMLInputElement>('[data-file-upload]');
     const fileUploadButton = root.querySelector<HTMLButtonElement>('[data-file-upload-button]');
-    const uploadProgress = root.querySelector<HTMLElement>('[data-upload-progress]');
-    let uploadProgressTimer: number | undefined;
-    if (uploadProgress?.dataset.demo === 'true') {
-      setUploadProgress(uploadProgress, uploadProgress.dataset.fileName ?? '', Number(uploadProgress.dataset.percent ?? 0), uploadProgress.dataset.detail ?? g.rtPreview);
-    }
     let directory = '/';
     let fileQuery = '';
     let lastSelectedFileIndex = -1;
@@ -2690,65 +2686,212 @@ import { slugifySubdomain } from '../lib/addon-ux';
     root.querySelector('[data-file-new-file]')?.addEventListener('click', () => showFileNameForm('file'));
     root.querySelector('[data-file-new-folder]')?.addEventListener('click', () => showFileNameForm('folder'));
     root.querySelector('[data-file-upload-button]')?.addEventListener('click', () => fileUpload?.click());
-    fileUpload?.addEventListener('change', async () => {
-      const files = Array.from(fileUpload.files ?? []);
-      if (!connected || !files.length) return;
-      if (fileUploadButton) fileUploadButton.disabled = true;
-      if (uploadProgressTimer) window.clearTimeout(uploadProgressTimer);
-      let uploadedCount = 0;
+    /* Upload queue -> task tray. Concurrency 2 (same-name serialized),
+       pre-flight size check against the handshake maxBytes, per-file
+       cancel/retry, speed/ETA, honest two-leg progress: XHR percent is
+       browser->panel; at 100% the phase switches to writing-to-node
+       until the response returns. One failure never kills the batch;
+       error tasks persist until dismissed. */
+    const trayStore = getTaskTrayStore();
+    let uploadSeq = 0;
+    const fmtTray = (template: string, vars: Record<string, string>) =>
+      (template || '').replace(/\{(\w+)\}/g, (m, key) => vars[key] ?? m);
 
+    const uploadOneFile = async (
+      file: File, taskId: string, targetDirectory: string,
+      handshake: { url: string; maxBytes: number },
+    ): Promise<void> => {
+      const tracker = new SpeedTracker();
+      let xhr: XMLHttpRequest | null = null;
+      let cancelled = false;
+      trayStore.patch(taskId, {
+        state: 'running', percent: 0, phase: undefined,
+        detail: `${sizeText(0)} / ${sizeText(file.size)}`,
+        error: undefined, retry: undefined,
+        cancel: () => { cancelled = true; xhr?.abort(); },
+      });
       try {
-        for (const file of files) {
-          uploadProgress?.classList.remove('is-error', 'is-complete');
-          setUploadProgress(uploadProgress, file.name, 0, `0 B / ${sizeText(file.size)}`);
-
-          const { url } = await getJson(`${endpoint('file-upload')}?directory=${encodeURIComponent(directory)}`);
-          const target = new URL(String(url));
-          target.searchParams.set('directory', directory);
+        await new Promise<void>((resolve, reject) => {
+          const target = new URL(handshake.url, window.location.origin);
+          target.searchParams.set('directory', targetDirectory);
           const form = new FormData();
           form.append('files', file);
-
-          await new Promise<void>((resolve, reject) => {
-            const upload = new XMLHttpRequest();
-            upload.open('POST', target.toString());
-            upload.timeout = 300_000;
-            upload.upload.addEventListener('progress', (event) => {
-              const percent = event.lengthComputable ? event.loaded / event.total * 100 : 0;
-              const sent = sizeText(event.loaded);
-              const total = event.lengthComputable ? sizeText(event.total) : sizeText(file.size);
-              setUploadProgress(uploadProgress, file.name, percent, `${sent} / ${total}`);
-            });
-            upload.addEventListener('load', () => upload.status >= 200 && upload.status < 300 ? resolve() : reject(new Error(`${g.jsUploadRejectedPrefix} ${file.name}.`)));
-            upload.addEventListener('error', () => reject(new Error(`${g.jsUploadLostPrefix} ${file.name}.`)));
-            upload.addEventListener('timeout', () => reject(new Error(`${g.jsUploadTimeoutPrefix} ${file.name}.`)));
-            upload.send(form);
+          xhr = new XMLHttpRequest();
+          xhr.open('POST', target.toString());
+          xhr.timeout = 300_000;
+          let lastTextAt = 0;
+          xhr.upload.addEventListener('progress', (event) => {
+            if (!event.lengthComputable) return;
+            const now = Date.now();
+            tracker.sample(event.loaded, now);
+            const percent = Math.min(100, event.loaded / event.total * 100);
+            const patch: Record<string, unknown> = {
+              percent, bytesDone: Math.min(event.loaded, file.size),
+            };
+            if (percent >= 100) {
+              /* Leg 2: panel -> node. No percent exists for this leg;
+                 say so instead of sitting at a silent 100%. */
+              patch.phase = g.ttUploadWritingNode;
+              patch.detail = sizeText(file.size);
+            } else if (now - lastTextAt >= 500) {
+              lastTextAt = now;
+              const speed = tracker.speed();
+              const eta = tracker.etaSeconds(file.size - event.loaded);
+              const bits = [`${sizeText(event.loaded)} / ${sizeText(file.size)}`];
+              if (speed > 0) bits.push(`${sizeText(speed)}/s`);
+              if (eta !== null && eta >= 3) {
+                bits.push(eta < 90
+                  ? fmtTray(g.ttEtaSeconds, { seconds: String(Math.round(eta)) })
+                  : fmtTray(g.ttEtaMinutes, { minutes: String(Math.round(eta / 60)) }));
+              }
+              patch.detail = bits.join(' · ');
+            }
+            trayStore.patch(taskId, patch);
           });
-
-          uploadedCount += 1;
-          setUploadProgress(uploadProgress, file.name, 100, `${sizeText(file.size)} · ${g.jsUploadCompleteSuffix}`);
-          uploadProgress?.classList.add('is-complete');
-        }
-
-        showFeedback(files.length === 1 ? g.jsUploadDoneOne : `${g.jsUploadDoneManyPrefix} ${files.length} ${g.jsUploadDoneManySuffix}`);
-        await loadFiles();
+          xhr.addEventListener('load', () => {
+            if (xhr!.status >= 200 && xhr!.status < 300) resolve();
+            else reject(new Error(
+              parseUploadErrorBody(xhr!.responseText)
+              ?? `${g.jsUploadRejectedPrefix} ${file.name}.`));
+          });
+          xhr.addEventListener('error', () => reject(
+            new Error(`${g.jsUploadLostPrefix} ${file.name}.`)));
+          xhr.addEventListener('timeout', () => reject(
+            new Error(`${g.jsUploadTimeoutPrefix} ${file.name}.`)));
+          xhr.addEventListener('abort', () => {
+            const err = new Error(g.ttCancelled);
+            err.name = 'AbortError';
+            reject(err);
+          });
+          xhr.send(form);
+        });
+        trayStore.patch(taskId, {
+          state: 'done', percent: 100, bytesDone: file.size,
+          phase: undefined, cancel: undefined,
+          detail: fmtTray(g.ttUploadDoneFile, { name: file.name }),
+        });
       } catch (error) {
-        const message = error instanceof Error ? error.message : g.jsUploadErr;
-        if (uploadedCount > 0) {
-          await loadFiles();
-          showFeedback(`${g.jsUploadPartialPrefix} ${uploadedCount}/${files.length} ${g.jsUploadPartialSuffix} ${message}`, true);
-        } else {
-          showFeedback(message, true);
+        if (cancelled || (error instanceof Error && error.name === 'AbortError')) {
+          trayStore.patch(taskId, {
+            state: 'cancelled', phase: undefined, cancel: undefined,
+            detail: g.ttCancelled,
+            retry: () => { void retryUpload(file, taskId, targetDirectory); },
+          });
+          return;
         }
-        uploadProgress?.classList.add('is-error');
-        if (uploadProgress) {
-          setUploadProgress(uploadProgress, uploadProgress.querySelector<HTMLElement>('[data-upload-file]')?.textContent ?? '', Number(uploadProgress.dataset.percent ?? 0), g.jsUploadFailed);
+        trayStore.patch(taskId, {
+          state: 'error', phase: undefined, cancel: undefined,
+          error: error instanceof Error ? error.message : g.jsUploadErr,
+          retry: () => { void retryUpload(file, taskId, targetDirectory); },
+        });
+        throw error;
+      }
+    };
+
+    const retryUpload = async (
+      file: File, taskId: string, targetDirectory: string,
+    ) => {
+      try {
+        const handshake = await getJson(
+          `${endpoint('file-upload')}?directory=${encodeURIComponent(targetDirectory)}`);
+        const { rejected } = preflightUploads([file], Number(handshake.maxBytes) || 0);
+        if (rejected.length) {
+          trayStore.patch(taskId, {
+            state: 'error', retry: undefined,
+            error: fmtTray(g.ttUploadTooLarge, {
+              name: file.name, size: sizeText(file.size),
+              limit: sizeText(Number(handshake.maxBytes)),
+            }),
+          });
+          return;
         }
-      } finally {
-        fileUpload.value = '';
-        if (fileUploadButton) fileUploadButton.disabled = !connected;
-        uploadProgressTimer = window.setTimeout(() => {
-          if (uploadProgress) uploadProgress.hidden = true;
-        }, 2400);
+        await uploadOneFile(file, taskId, targetDirectory, handshake);
+        await loadFiles();
+      } catch { /* error state already on the task */ }
+    };
+
+    fileUpload?.addEventListener('change', async () => {
+      const files = Array.from(fileUpload.files ?? []);
+      fileUpload.value = '';
+      if (!connected || !files.length) return;
+      const targetDirectory = directory;
+      let handshake: { url: string; maxBytes: number };
+      try {
+        handshake = await getJson(
+          `${endpoint('file-upload')}?directory=${encodeURIComponent(targetDirectory)}`);
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : g.jsUploadErr, true);
+        return;
+      }
+      const maxBytes = Number(handshake.maxBytes) || 0;
+      const { accepted, rejected } = preflightUploads(files, maxBytes);
+      for (const { file } of rejected) {
+        uploadSeq += 1;
+        trayStore.upsert({
+          id: `upload-${uploadSeq}`, kind: 'upload', title: file.name,
+          state: 'error', percent: null, bytesTotal: file.size,
+          error: fmtTray(g.ttUploadTooLarge, {
+            name: file.name, size: sizeText(file.size),
+            limit: sizeText(maxBytes),
+          }),
+          startedAt: Date.now(), finishedAt: Date.now(),
+        });
+      }
+      const queued = accepted.map((file) => {
+        uploadSeq += 1;
+        const taskId = `upload-${uploadSeq}`;
+        let cancelQueued: (() => void) | undefined;
+        const cancelledPromise = new Promise<never>((_resolve, reject) => {
+          cancelQueued = () => {
+            const err = new Error(g.ttCancelled);
+            err.name = 'AbortError';
+            reject(err);
+          };
+        });
+        trayStore.upsert({
+          id: taskId, kind: 'upload', title: file.name,
+          state: 'queued', percent: 0, bytesDone: 0, bytesTotal: file.size,
+          detail: `${g.ttUploadQueued} · ${sizeText(file.size)}`,
+          startedAt: Date.now(),
+          cancel: () => {
+            trayStore.patch(taskId, {
+              state: 'cancelled', detail: g.ttCancelled, cancel: undefined,
+              retry: () => { void retryUpload(file, taskId, targetDirectory); },
+            });
+            cancelQueued?.();
+          },
+        });
+        void cancelledPromise.catch(() => undefined);
+        return { file, taskId, cancelledPromise };
+      });
+      const results = await runQueue(
+        queued,
+        { concurrency: UPLOAD_CONCURRENCY, keyOf: (item) => item.file.name.toLowerCase() },
+        async (item) => {
+          if (trayStore.get(item.taskId)?.state === 'cancelled') return;
+          await Promise.race([
+            uploadOneFile(item.file, item.taskId, targetDirectory, handshake),
+            item.cancelledPromise,
+          ]).catch((error) => {
+            if (error instanceof Error && error.name === 'AbortError'
+              && trayStore.get(item.taskId)?.state === 'cancelled') return;
+            throw error;
+          });
+        },
+      );
+      const doneCount = queued.filter(
+        (item) => trayStore.get(item.taskId)?.state === 'done').length;
+      const failedCount = results.filter((r) => r.status === 'rejected').length
+        + rejected.length;
+      if (doneCount > 0) await loadFiles();
+      if (failedCount === 0 && doneCount > 0) {
+        showFeedback(files.length === 1
+          ? g.jsUploadDoneOne
+          : `${g.jsUploadDoneManyPrefix} ${doneCount} ${g.jsUploadDoneManySuffix}`);
+      } else if (doneCount > 0) {
+        showFeedback(
+          `${g.jsUploadPartialPrefix} ${doneCount}/${files.length} ${g.jsUploadPartialSuffix}`,
+          true);
       }
     });
     root.querySelector('[data-file-up]')?.addEventListener('click', () => {

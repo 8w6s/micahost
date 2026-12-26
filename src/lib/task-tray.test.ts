@@ -1,0 +1,201 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  DONE_LINGER_MS, SpeedTracker, TaskStore, aggregateTasks, formatElapsed,
+  opPercent, parseUploadErrorBody, percentOf, preflightUploads, runQueue,
+  type TrayTask,
+} from './task-tray';
+
+const task = (patch: Partial<TrayTask>): TrayTask => ({
+  id: 't1', kind: 'upload', title: 'a.zip', state: 'running',
+  startedAt: 1_000, ...patch,
+});
+
+describe('task store', () => {
+  test('upsert/patch/remove and listeners', () => {
+    const store = new TaskStore();
+    const seen: number[] = [];
+    const off = store.subscribe((tasks) => seen.push(tasks.length));
+    store.upsert(task({}));
+    store.patch('t1', { percent: 40, bytesDone: 40, bytesTotal: 100 });
+    expect(store.get('t1')?.percent).toBe(40);
+    store.patch('t1', { state: 'done' });
+    expect(store.get('t1')?.finishedAt).toBeGreaterThan(0);
+    store.remove('t1');
+    expect(store.list()).toHaveLength(0);
+    off();
+    store.upsert(task({ id: 't2' }));
+    expect(seen).toEqual([1, 1, 1, 0]);
+  });
+
+  test('aggregate is byte-weighted and ignores error/cancelled bytes', () => {
+    const agg = aggregateTasks([
+      task({ id: 'a', bytesDone: 50, bytesTotal: 100 }),
+      task({ id: 'b', state: 'queued', bytesDone: 0, bytesTotal: 100 }),
+      task({ id: 'c', state: 'error', bytesDone: 90, bytesTotal: 100 }),
+      task({ id: 'd', state: 'done', bytesDone: 100, bytesTotal: 100 }),
+    ]);
+    expect(agg.percent).toBeCloseTo(50);
+    expect(agg.active).toBe(2);
+    expect(agg.hasError).toBe(true);
+    expect(agg.allTerminal).toBe(false);
+  });
+
+  test('phase-only tasks yield null aggregate percent', () => {
+    const agg = aggregateTasks([
+      task({ kind: 'backup', phase: 'Đang tạo sao lưu', bytesDone: 500 }),
+    ]);
+    expect(agg.percent).toBeNull();
+  });
+
+  test('pruneTerminal keeps errors forever, prunes done after linger', () => {
+    const store = new TaskStore();
+    const now = Date.now();
+    store.upsert(task({ id: 'ok', state: 'done', finishedAt: now }));
+    store.upsert(task({ id: 'bad', state: 'error', finishedAt: now }));
+    expect(store.pruneTerminal(now + DONE_LINGER_MS - 1)).toBe(false);
+    expect(store.pruneTerminal(now + DONE_LINGER_MS + 1)).toBe(true);
+    expect(store.list().map((t) => t.id)).toEqual(['bad']);
+    // Still error-only: nothing more to prune.
+    expect(store.pruneTerminal(now + DONE_LINGER_MS * 10)).toBe(false);
+    expect(store.list()).toHaveLength(1);
+  });
+
+  test('pruneTerminal does nothing while a task is active', () => {
+    const store = new TaskStore();
+    store.upsert(task({ id: 'ok', state: 'done', finishedAt: 0 }));
+    store.upsert(task({ id: 'run', state: 'running' }));
+    expect(store.pruneTerminal(Date.now() + DONE_LINGER_MS * 10)).toBe(false);
+    expect(store.list()).toHaveLength(2);
+  });
+
+  test('hasActiveUpload only for non-terminal uploads', () => {
+    const store = new TaskStore();
+    store.upsert(task({ kind: 'install', state: 'running' }));
+    expect(store.hasActiveUpload()).toBe(false);
+    store.upsert(task({ id: 'u', kind: 'upload', state: 'queued' }));
+    expect(store.hasActiveUpload()).toBe(true);
+    store.patch('u', { state: 'cancelled' });
+    expect(store.hasActiveUpload()).toBe(false);
+  });
+});
+
+describe('preflight', () => {
+  test('rejects oversize before sending, keeps the rest', () => {
+    const files = [
+      { name: 'small.jar', size: 10 },
+      { name: 'huge.zip', size: 200 },
+      { name: 'exact.zip', size: 100 },
+    ];
+    const { accepted, rejected } = preflightUploads(files, 100);
+    expect(accepted.map((f) => f.name)).toEqual(['small.jar', 'exact.zip']);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].file.name).toBe('huge.zip');
+    expect(rejected[0].reason).toBe('too-large');
+  });
+
+  test('unknown maxBytes accepts everything', () => {
+    expect(preflightUploads([{ name: 'a', size: 10 ** 9 }], 0).rejected)
+      .toHaveLength(0);
+  });
+});
+
+describe('speed / eta / elapsed', () => {
+  test('EMA speed and ETA', () => {
+    const tracker = new SpeedTracker();
+    tracker.sample(0, 0);
+    tracker.sample(1_000_000, 1000);
+    expect(tracker.speed()).toBeCloseTo(1_000_000);
+    tracker.sample(2_000_000, 2000);
+    expect(tracker.etaSeconds(3_000_000)).toBeCloseTo(3);
+    expect(tracker.etaSeconds(0)).toBeNull();
+  });
+
+  test('no speed before two samples', () => {
+    const tracker = new SpeedTracker();
+    tracker.sample(500, 100);
+    expect(tracker.speed()).toBe(0);
+    expect(tracker.etaSeconds(500)).toBeNull();
+  });
+
+  test('formatElapsed', () => {
+    expect(formatElapsed(7_000)).toBe('0:07');
+    expect(formatElapsed(84_000)).toBe('1:24');
+    expect(formatElapsed(3_723_000)).toBe('1:02:03');
+    expect(formatElapsed(-5)).toBe('0:00');
+  });
+
+  test('percentOf never invents a denominator', () => {
+    expect(percentOf(1, 0)).toBeNull();
+    expect(percentOf(150, 100)).toBe(100);
+    expect(percentOf(25, 100)).toBe(25);
+  });
+});
+
+describe('runQueue', () => {
+  test('one failure does not kill the batch; order preserved', async () => {
+    const ran: number[] = [];
+    const results = await runQueue([1, 2, 3, 4], { concurrency: 2 },
+      async (n) => {
+        ran.push(n);
+        if (n === 2) throw new Error('bad file');
+        return n * 10;
+      });
+    expect(ran.sort()).toEqual([1, 2, 3, 4]);
+    expect(results.map((r) => r.status)).toEqual(
+      ['fulfilled', 'rejected', 'fulfilled', 'fulfilled']);
+    expect(results[0]).toEqual({ status: 'fulfilled', value: 10 });
+  });
+
+  test('concurrency cap and same-key serialization', async () => {
+    let active = 0;
+    let peak = 0;
+    const activeKeys = new Set<string>();
+    let keyClash = false;
+    const items = ['a', 'a', 'b', 'c', 'a'];
+    await runQueue(items, { concurrency: 2, keyOf: (k) => k }, async (key) => {
+      if (activeKeys.has(key)) keyClash = true;
+      activeKeys.add(key);
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active -= 1;
+      activeKeys.delete(key);
+    });
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(keyClash).toBe(false);
+  });
+
+  test('cancelled item rejects, siblings continue (retry is caller-side)', async () => {
+    const results = await runQueue(['x', 'y'], { concurrency: 1 },
+      async (name) => {
+        if (name === 'x') {
+          const err = new Error('cancelled');
+          err.name = 'AbortError';
+          throw err;
+        }
+        return name;
+      });
+    expect(results[0].status).toBe('rejected');
+    expect(results[1]).toEqual({ status: 'fulfilled', value: 'y' });
+  });
+});
+
+describe('error body + op percent', () => {
+  test('parseUploadErrorBody prefers human message', () => {
+    expect(parseUploadErrorBody('{"error":"panel.uploadTooLarge","message":"Tệp quá lớn."}'))
+      .toBe('Tệp quá lớn.');
+    expect(parseUploadErrorBody('{"error":"Hạn mức tải lên đã hết."}'))
+      .toBe('Hạn mức tải lên đã hết.');
+    expect(parseUploadErrorBody('<html>502</html>')).toBeNull();
+    expect(parseUploadErrorBody('')).toBeNull();
+  });
+
+  test('opPercent: files first, bytes second, else null', () => {
+    const base = { kind: 'modpack' as const, phase: 'download-files', startedAt: 0 };
+    expect(opPercent({ ...base, filesDone: 137, filesTotal: 412 }))
+      .toBeCloseTo(33.25, 1);
+    expect(opPercent({ ...base, bytesDone: 50, bytesTotal: 200 })).toBe(25);
+    expect(opPercent({ ...base, bytesDone: 500 })).toBeNull();
+    expect(opPercent({ ...base, filesDone: 0, filesTotal: 0 })).toBeNull();
+  });
+});

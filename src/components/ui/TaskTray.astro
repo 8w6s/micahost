@@ -1,0 +1,320 @@
+---
+import '../../styles/task-tray.css';
+import progressSvg from '../../assets/micahost_progress.svg?raw';
+
+/**
+ * Task tray: the one progress pattern for panel long operations
+ * (uploads adopt fully; installs/backups report phases; see
+ * src/lib/task-tray.ts for the model and design decisions).
+ * Desktop = 360px corner card / pill; mobile = 56px bar above the
+ * tab bar expanding to a bottom sheet (CSS in styles/task-tray.css).
+ */
+interface Props {
+  lang: 'vi' | 'en';
+  g: Record<string, string>;
+  /** Preview/demo: seed labelled sample tasks (honest numbers). */
+  sample?: boolean;
+}
+const { lang, g, sample = false } = Astro.props;
+const trayI18n = Object.fromEntries(
+  Object.entries(g).filter(([key]) => key.startsWith('tt')
+    || key === 'cancelBtn' || key === 'uploadSampleDetail' || key === 'uploadSampleBadge'));
+---
+
+<div
+  class="mica-tray is-collapsed"
+  data-task-tray
+  data-lang={lang}
+  data-sample={sample ? 'true' : 'false'}
+  data-tray-i18n={JSON.stringify(trayI18n)}
+  hidden
+>
+  <div class="mica-tray-topline" aria-hidden="true"><span data-tray-topline></span></div>
+  <div style="display:flex;align-items:stretch">
+    <button
+      type="button"
+      class="mica-tray-bar"
+      data-tray-bar
+      aria-expanded="false"
+      aria-label={g.ttExpand}
+    >
+      <span class="mica-tray-art" aria-hidden="true" set:html={progressSvg} />
+      <span class="mica-tray-head">
+        <strong data-tray-title>{g.ttTitle}</strong>
+        <small data-tray-detail></small>
+      </span>
+      <span class="mica-tray-percent" data-tray-percent></span>
+      <span class="mica-tray-chevron" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+      </span>
+    </button>
+    <button
+      type="button"
+      class="mica-tray-icon-btn"
+      data-tray-close
+      aria-label={g.ttCloseTray}
+      title={g.ttCloseTray}
+      hidden
+      style="align-self:center;margin-right:6px"
+    >
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+    </button>
+  </div>
+  <div class="mica-tray-list" data-tray-list role="list" aria-label={g.ttTitle}></div>
+  <p class="mica-tray-live" role="status" aria-live="polite" data-tray-live></p>
+</div>
+
+<script>
+  import {
+    formatElapsed, getTaskTrayStore, isTerminal,
+    type TrayTask,
+  } from '../../lib/task-tray';
+
+  const root = document.querySelector<HTMLElement>('[data-task-tray]');
+  if (root) {
+    const g: Record<string, string> = (() => {
+      try { return JSON.parse(root.dataset.trayI18n || '{}'); }
+      catch { return {}; }
+    })();
+    const fmt = (template: string, vars: Record<string, string>) =>
+      (template || '').replace(/\{(\w+)\}/g, (m, key) => vars[key] ?? m);
+    const store = getTaskTrayStore();
+    const bar = root.querySelector<HTMLButtonElement>('[data-tray-bar]')!;
+    const closeBtn = root.querySelector<HTMLButtonElement>('[data-tray-close]')!;
+    const list = root.querySelector<HTMLElement>('[data-tray-list]')!;
+    const titleEl = root.querySelector<HTMLElement>('[data-tray-title]')!;
+    const detailEl = root.querySelector<HTMLElement>('[data-tray-detail]')!;
+    const percentEl = root.querySelector<HTMLElement>('[data-tray-percent]')!;
+    const topline = root.querySelector<HTMLElement>('[data-tray-topline]')!;
+    const live = root.querySelector<HTMLElement>('[data-tray-live]')!;
+    const fillRect = root.querySelector<SVGRectElement>('#mh-progress-rect');
+
+    const mobile = () => window.matchMedia('(max-width: 800px)').matches;
+    let expanded = !mobile();
+    let userToggled = false;
+    const rowEls = new Map<string, HTMLElement>();
+    const prevStates = new Map<string, string>();
+    let renderQueued = false;
+
+    const ICONS = {
+      close: '<path d="M18 6 6 18M6 6l12 12" />',
+      refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.6L4 8M4 4v4h4M4 13a8 8 0 0 0 14.6 4.6L20 16M20 20v-4h-4" />',
+      check: '<circle cx="12" cy="12" r="8.5" /><path d="m8.5 12.2 2.3 2.3 4.7-4.8" />',
+    };
+    const icon = (path: string) =>
+      `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+
+    const detailText = (task: TrayTask, now: number): string => {
+      const parts: string[] = [];
+      if (task.state === 'error' && task.error) parts.push(task.error);
+      else if (task.detail) parts.push(task.detail);
+      else if (task.phase) parts.push(task.phase);
+      if (task.phase && task.detail && task.state !== 'error') {
+        parts[0] = `${task.phase} · ${task.detail}`;
+      }
+      if (task.state === 'running' && !task.sample) {
+        const elapsed = now - task.startedAt;
+        if (task.kind !== 'upload' || elapsed >= 5_000) {
+          parts.push(formatElapsed(elapsed));
+        }
+      }
+      return parts.join(' · ');
+    };
+
+    const buildRow = (): HTMLElement => {
+      const row = document.createElement('div');
+      row.className = 'mica-tray-row';
+      row.setAttribute('role', 'listitem');
+      row.innerHTML = `
+        <span class="mica-tray-row-title"></span>
+        <span class="mica-tray-row-percent"></span>
+        <span data-row-bar></span>
+        <p class="mica-tray-row-detail"></p>
+        <p class="mica-tray-row-note" hidden></p>
+        <div class="mica-tray-row-actions" hidden></div>`;
+      return row;
+    };
+
+    const updateRow = (row: HTMLElement, task: TrayTask, now: number) => {
+      row.dataset.state = task.state;
+      const title = row.querySelector<HTMLElement>('.mica-tray-row-title')!;
+      title.textContent = task.title;
+      title.title = task.title;
+      const percent = row.querySelector<HTMLElement>('.mica-tray-row-percent')!;
+      percent.textContent = task.percent != null && task.state !== 'queued'
+        ? `${Math.round(task.percent)}%` : '';
+      const barHost = row.querySelector<HTMLElement>('[data-row-bar]')!;
+      const barKind = task.percent != null
+        ? 'progress'
+        : task.state === 'running' ? 'phase' : 'none';
+      if (barHost.dataset.kind !== barKind) {
+        barHost.dataset.kind = barKind;
+        barHost.replaceChildren();
+        barHost.style.display = barKind === 'none' ? 'none' : 'contents';
+        if (barKind === 'progress') {
+          const progress = document.createElement('progress');
+          progress.max = 100;
+          progress.setAttribute('aria-label', task.title);
+          barHost.append(progress);
+        } else if (barKind === 'phase') {
+          const phase = document.createElement('div');
+          phase.className = 'mica-tray-phasebar';
+          phase.setAttribute('aria-hidden', 'true');
+          phase.append(document.createElement('span'));
+          barHost.append(phase);
+        }
+      }
+      const progress = barHost.querySelector<HTMLProgressElement>('progress');
+      if (progress && task.percent != null) progress.value = task.percent;
+      row.querySelector<HTMLElement>('.mica-tray-row-detail')!.textContent =
+        detailText(task, now);
+      const note = row.querySelector<HTMLElement>('.mica-tray-row-note')!;
+      note.hidden = !task.note || isTerminal(task.state);
+      note.textContent = task.note ?? '';
+      const actions = row.querySelector<HTMLElement>('.mica-tray-row-actions')!;
+      const signature = [
+        task.state, task.cancel ? 'c' : '', task.retry ? 'r' : '',
+        isTerminal(task.state) ? 'd' : '',
+      ].join(':');
+      if (actions.dataset.signature !== signature) {
+        actions.dataset.signature = signature;
+        actions.replaceChildren();
+        const addBtn = (
+          label: string, iconPath: string, aria: string, run: () => void,
+        ) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'mica-tray-action';
+          btn.setAttribute('aria-label', aria);
+          btn.innerHTML = `${icon(iconPath)}<span></span>`;
+          btn.querySelector('span')!.textContent = label;
+          btn.addEventListener('click', run);
+          actions.append(btn);
+        };
+        if (task.retry && task.state === 'error') {
+          addBtn(g.ttRetry, ICONS.refresh,
+            `${g.ttRetry}: ${task.title}`, () => task.retry?.());
+        }
+        if (task.cancel && !isTerminal(task.state)) {
+          addBtn(g.cancelBtn, ICONS.close,
+            fmt(g.ttCancelTask, { name: task.title }), () => task.cancel?.());
+        }
+        if (isTerminal(task.state) && !task.sample) {
+          addBtn(g.ttCloseTray, ICONS.close,
+            fmt(g.ttDismissTask, { name: task.title }),
+            () => store.remove(task.id));
+        }
+        actions.hidden = actions.childElementCount === 0;
+      }
+    };
+
+    const render = () => {
+      renderQueued = false;
+      const tasks = store.list();
+      const now = Date.now();
+      root.hidden = tasks.length === 0;
+      document.documentElement.classList.toggle(
+        'mica-tray-visible', tasks.length > 0);
+      if (!tasks.length) { rowEls.clear(); list.replaceChildren(); return; }
+      const agg = store.aggregate();
+      root.classList.toggle('is-collapsed', !expanded);
+      root.classList.toggle('is-error', agg.hasError);
+      root.classList.toggle('is-done', agg.allTerminal && !agg.hasError);
+      bar.setAttribute('aria-expanded', String(expanded));
+      bar.setAttribute('aria-label', expanded ? g.ttCollapse : g.ttExpand);
+      closeBtn.hidden = !agg.allTerminal;
+
+      const activeUploads = tasks.filter(
+        (t) => t.kind === 'upload' && !isTerminal(t.state)).length;
+      const firstActive = tasks.find((t) => !isTerminal(t.state));
+      const firstError = tasks.find((t) => t.state === 'error');
+      titleEl.textContent = tasks.length === 1
+        ? tasks[0].title
+        : activeUploads > 0 && activeUploads === agg.active
+          ? fmt(g.ttUploadingFiles, { count: String(activeUploads) })
+          : `${g.ttTitle} · ${tasks.length}`;
+      const headTask = firstError ?? firstActive ?? tasks[tasks.length - 1];
+      detailEl.textContent = detailText(headTask, now);
+      percentEl.textContent = agg.percent != null && agg.active > 0
+        ? `${Math.round(agg.percent)}%`
+        : headTask.percent != null && !isTerminal(headTask.state)
+          ? `${Math.round(headTask.percent)}%` : '';
+      topline.style.width = agg.percent != null
+        ? `${agg.percent}%`
+        : agg.allTerminal ? '100%' : '0%';
+      if (fillRect) {
+        const value = agg.percent ?? (agg.allTerminal ? 100 : 0);
+        const height = (1085 - 194) * value / 100;
+        fillRect.setAttribute('y', (1085 - height).toFixed(2));
+        fillRect.setAttribute('height', height.toFixed(2));
+      }
+
+      const seen = new Set<string>();
+      for (const task of tasks) {
+        seen.add(task.id);
+        let row = rowEls.get(task.id);
+        if (!row) {
+          row = buildRow();
+          rowEls.set(task.id, row);
+          list.append(row);
+        }
+        updateRow(row, task, now);
+        const prev = prevStates.get(task.id);
+        if (prev && prev !== task.state && isTerminal(task.state)
+          && !task.sample) {
+          live.textContent = task.state === 'error'
+            ? `${task.title}: ${task.error ?? ''}`
+            : detailText(task, now) || task.title;
+          if (task.state === 'error' && !mobile()) expanded = true;
+        }
+        prevStates.set(task.id, task.state);
+      }
+      for (const [id, row] of rowEls) {
+        if (!seen.has(id)) { row.remove(); rowEls.delete(id); prevStates.delete(id); }
+      }
+      /* Keep DOM order = store order. */
+      for (const task of tasks) list.append(rowEls.get(task.id)!);
+    };
+
+    const queueRender = () => {
+      if (renderQueued) return;
+      renderQueued = true;
+      requestAnimationFrame(render);
+    };
+
+    bar.addEventListener('click', () => {
+      expanded = !expanded;
+      userToggled = true;
+      render();
+    });
+    closeBtn.addEventListener('click', () => store.clearAll());
+    window.addEventListener('resize', () => {
+      if (!userToggled) expanded = !mobile();
+      queueRender();
+    }, { passive: true });
+
+    store.subscribe(queueRender);
+    window.setInterval(() => {
+      if (!store.list().length) return;
+      store.pruneTerminal();
+      queueRender();
+    }, 1000);
+
+    if (root.dataset.sample === 'true' && !store.list().length) {
+      const now = Date.now();
+      store.upsert({
+        id: 'sample-upload-1', kind: 'upload', sample: true,
+        title: 'world-backup-2026-11-12.zip', state: 'running',
+        percent: 60, bytesDone: 38.4 * 1024 ** 2, bytesTotal: 64 * 1024 ** 2,
+        detail: g.uploadSampleDetail, startedAt: now,
+      });
+      store.upsert({
+        id: 'sample-upload-2', kind: 'upload', sample: true,
+        title: 'plugins.zip', state: 'queued', percent: 0,
+        bytesDone: 0, bytesTotal: 12 * 1024 ** 2,
+        detail: g.ttUploadQueued, startedAt: now,
+      });
+    }
+    render();
+  }
+</script>
