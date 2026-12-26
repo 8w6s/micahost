@@ -2,11 +2,14 @@
 import Icon from './Icon.astro';
 
 /**
- * One-click plugin/mod installer tab (Modrinth + Hangar).
+ * One-click plugin/mod installer tab (Modrinth only; Hangar retired
+ * 2026-12-26, legacy installed rows keep update-check + remove).
  * All data flows through /api/panel/<id>/addons-*; the client only
- * sends source/kind/project/version ids — never URLs. Preview mode
- * renders seeded sample data with mutations disabled.
- * UX audit2: deep-link state (?kind=&source=&q=), one-click latest
+ * sends source/kind/project/version ids — never URLs. Project icons
+ * and featured gallery load through the same-origin cache proxy
+ * (/api/addon-image), never hotlinked from cdn.modrinth.com.
+ * Preview mode renders seeded sample data with mutations disabled.
+ * UX audit2: deep-link state (?kind=&q=), one-click latest
  * install, live search, focus restoration, honest preview filtering.
  */
 interface Props {
@@ -58,10 +61,6 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
 
     <div class="gp-addon-controls">
       <div class="gp-addon-kinds" role="group" aria-label={g.adTitle} data-addon-kinds></div>
-      <div class="gp-addon-sources" role="group" aria-label={g.adSourceModrinth} data-addon-sources hidden>
-        <button type="button" class="gp-addon-source is-active" data-addon-source="modrinth" aria-pressed="true">{g.adSourceModrinth}</button>
-        <button type="button" class="gp-addon-source" data-addon-source="hangar" aria-pressed="false">{g.adSourceHangar}</button>
-      </div>
     </div>
     <p class="gp-addon-hint" data-addon-gating-hint hidden></p>
 
@@ -83,6 +82,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       </button>
     </form>
     <p class="gp-addon-hint" data-addon-hint>{g.adBrowseHint} {g.adRestartHint}</p>
+    <p class="gp-addon-hint" data-addon-manual-hint hidden>{g.adManualHint}</p>
 
     <div class="gp-addon-results" data-addon-results aria-live="polite">
       <p class="gp-backup-empty">{g.adLoading}</p>
@@ -262,6 +262,26 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       modpack: g.adSearchPlaceholderModpack, datapack: g.adSearchPlaceholderDatapack,
       resourcepack: g.adSearchPlaceholderResourcepack,
     } as Record<string, string>)[kind] ?? g.adSearchPlaceholder;
+    /* Modrinth artwork via same-origin proxy; letter tile (tinted by
+       the project colour) when there is no icon or it fails to load. */
+    const colorHex = (color: unknown) =>
+      typeof color === 'number' && Number.isInteger(color) && color >= 0
+        ? `#${color.toString(16).padStart(6, '0')}` : null;
+    const iconTile = (iconUrl: string | null, title: string, color?: unknown) => {
+      const fallback = document.createElement('span');
+      fallback.className = 'gp-addon-icon is-fallback';
+      fallback.textContent = (title || '?').slice(0, 1).toUpperCase();
+      const hex = colorHex(color);
+      if (hex) fallback.style.backgroundColor = `${hex}33`;
+      if (!iconUrl) return fallback;
+      const img = document.createElement('img');
+      img.className = 'gp-addon-icon';
+      img.src = iconUrl;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.addEventListener('error', () => img.replaceWith(fallback));
+      return img;
+    };
     const installedFor = (source: string, kind: string, projectId: string) =>
       kind === 'modpack'
         ? (state.modpack && state.modpack.project_id === projectId
@@ -315,7 +335,6 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         btn.addEventListener('click', () => {
           if (state.kind === kind) return;
           state.kind = kind;
-          if (kind !== 'plugin') state.source = 'modrinth';
           state.openProject = null;
           syncUrl();
           renderProfile();
@@ -323,20 +342,14 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         });
         return btn;
       }));
-      const sources = el<HTMLElement>('[data-addon-sources]')!;
-      sources.hidden = !(state.profile.hangar && state.kind === 'plugin');
-      sources.querySelectorAll<HTMLButtonElement>('[data-addon-source]').forEach((btn) => {
-        const active = btn.dataset.addonSource === state.source;
-        btn.classList.toggle('is-active', active);
-        btn.setAttribute('aria-pressed', String(active));
-      });
-      /* Minor 9: say why a kind/source is absent instead of hiding it. */
+      /* Minor 9: say why a kind is absent instead of hiding it. */
       const gating = el<HTMLElement>('[data-addon-gating-hint]')!;
-      const gatingText = state.profile.loader === 'folia'
-        ? g.adNoHangarHint
-        : state.profile.modpack ? g.adNoPluginHint : g.adNoModpackHint;
-      gating.textContent = gatingText;
+      gating.textContent = state.profile.modpack
+        ? g.adNoPluginHint : g.adNoModpackHint;
       gating.hidden = preview;
+      /* Known Modrinth gaps get an honest manual-upload path. */
+      el<HTMLElement>('[data-addon-manual-hint]')!.hidden =
+        state.kind !== 'plugin';
       el<HTMLElement>('[data-addon-hint]')!.textContent = state.kind === 'modpack'
         ? g.adModpackHint
         : `${g.adBrowseHint} ${g.adRestartHint}`;
@@ -371,7 +384,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
     };
 
     /* Minor 3: missing dependency = one-click install (known project)
-       or one-click search (name only, e.g. Hangar deps). */
+       or one-click search (name only). */
     const depAction = (dep: any, kind: string): FeedbackAction => dep.projectId
       ? {
         label: fmt(g.adDepInstallBtn, { name: dep.name }),
@@ -525,22 +538,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         wrap.replaceChildren(...state.hits.map((hit) => {
           const card = document.createElement('article');
           card.className = 'gp-addon-hit';
+          const accent = colorHex(hit.color);
+          if (accent) card.style.setProperty('--addon-accent', accent);
           const head = document.createElement('div');
           head.className = 'gp-addon-hit-head';
-          if (hit.iconUrl) {
-            const img = document.createElement('img');
-            img.className = 'gp-addon-icon';
-            img.src = hit.iconUrl;
-            img.alt = '';
-            img.loading = 'lazy';
-            img.referrerPolicy = 'no-referrer';
-            head.append(img);
-          } else {
-            const fallback = document.createElement('span');
-            fallback.className = 'gp-addon-icon is-fallback';
-            fallback.textContent = (hit.title || '?').slice(0, 1).toUpperCase();
-            head.append(fallback);
-          }
+          head.append(iconTile(hit.iconUrl, hit.title, hit.color));
           const titles = document.createElement('div');
           titles.className = 'gp-addon-hit-titles';
           const title = document.createElement('strong');
@@ -558,7 +560,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           meta.textContent = [
             hit.author ? `${g.adBy} ${hit.author}` : '',
             `${fmtCount(hit.downloads)} ${g.adDownloads}`,
-            hit.source === 'hangar' ? g.adSourceHangar : g.adSourceModrinth,
+            g.adSourceModrinth,
           ].filter(Boolean).join(' · ');
           titles.append(title, meta);
           head.append(titles);
@@ -620,6 +622,17 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           card.append(actions);
 
           if (state.openProject === key) {
+            /* Featured gallery only in this expanded detail view —
+               never in list cards (gallery images are heavy). */
+            if (hit.featuredGalleryUrl) {
+              const gallery = document.createElement('img');
+              gallery.className = 'gp-addon-gallery';
+              gallery.src = hit.featuredGalleryUrl;
+              gallery.alt = '';
+              gallery.loading = 'lazy';
+              gallery.addEventListener('error', () => gallery.remove());
+              card.append(gallery);
+            }
             const list = document.createElement('div');
             list.className = 'gp-addon-versions';
             const versions = state.versions.get(key);
@@ -734,7 +747,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       previewTitle(removeBtn);
       removeBtn.addEventListener('click', () => { void removeModpack(); });
       actions.append(removeBtn);
-      item.append(main, actions);
+      item.append(iconTile(pack.iconUrl ?? null, pack.project_name, pack.color), main, actions);
       return item;
     };
 
@@ -768,18 +781,27 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         }
         const meta = document.createElement('span');
         meta.className = 'gp-addon-meta';
+        const legacyHangar = row.source === 'hangar';
         meta.textContent = [
           kindLabel(row.kind),
-          row.source === 'hangar' ? g.adSourceHangar : g.adSourceModrinth,
+          legacyHangar ? g.adSourceHangarLegacy : g.adSourceModrinth,
           `${row.target_dir}/${row.file_name}`,
           fmtBytes(row.size_bytes),
         ].filter(Boolean).join(' · ');
         if (row.sha256) meta.title = `${g.adShaLabel} ${row.sha256}`;
         main.append(title, meta);
+        if (legacyHangar) {
+          const legacyHint = document.createElement('span');
+          legacyHint.className = 'gp-addon-meta';
+          legacyHint.textContent = g.adLegacyHangarHint;
+          main.append(legacyHint);
+        }
         const actions = document.createElement('div');
         actions.className = 'gp-addon-row-actions';
         const update = state.updates.get(row.id);
-        if (needsRepair) {
+        /* Legacy Hangar rows: update-check + remove only; automatic
+           repair/update from Hangar is retired (server refuses). */
+        if (needsRepair && !legacyHangar) {
           /* Minor 8: one-click repair of the pinned version. */
           const repairBtn = document.createElement('button');
           repairBtn.type = 'button';
@@ -799,7 +821,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           });
           actions.append(repairBtn);
         }
-        if (update?.updateAvailable && update.latestVersionId) {
+        if (update?.updateAvailable && update.latestVersionId && !legacyHangar) {
           const updateBtn = document.createElement('button');
           updateBtn.type = 'button';
           updateBtn.className = 'game-power-button start';
@@ -827,7 +849,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         previewTitle(removeBtn);
         removeBtn.addEventListener('click', () => { void remove(row); });
         actions.append(removeBtn);
-        item.append(main, actions);
+        item.append(iconTile(row.iconUrl ?? null, row.project_name, row.color), main, actions);
         return item;
         }),
       );
@@ -887,7 +909,6 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
     function searchByName(name: string) {
       state.query = name;
       if (state.kind === 'modpack') state.kind = state.profile?.kinds?.[0] ?? 'plugin';
-      state.source = 'modrinth';
       state.openProject = null;
       const input = el<HTMLInputElement>('[data-addon-query]')!;
       input.value = name;
@@ -1261,16 +1282,6 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       applyQuery();
       queryInput.focus();
     });
-    root.querySelectorAll<HTMLButtonElement>('[data-addon-source]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (state.source === btn.dataset.addonSource) return;
-        state.source = btn.dataset.addonSource || 'modrinth';
-        state.openProject = null;
-        syncUrl();
-        renderProfile();
-        void search(true);
-      });
-    });
     /* Minor 6: arrow-key movement across toggle groups. */
     const arrowNav = (container: HTMLElement | null, selector: string) => {
       container?.addEventListener('keydown', (event) => {
@@ -1287,7 +1298,6 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       });
     };
     arrowNav(el<HTMLElement>('[data-addon-kinds]'), '.gp-addon-kind');
-    arrowNav(el<HTMLElement>('[data-addon-sources]'), '[data-addon-source]');
     el<HTMLButtonElement>('[data-addon-more]')!.addEventListener('click', () => {
       state.offset = state.hits.length;
       void search(false);
@@ -1300,7 +1310,6 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         ? 'modpack' : state.profile.kinds[0];
       const link = parseAddonDeepLink(window.location.search, {
         kinds: state.profile.kinds,
-        hangar: Boolean(state.profile.hangar),
         defaultKind: state.defaultKind,
       });
       state.kind = link.kind;

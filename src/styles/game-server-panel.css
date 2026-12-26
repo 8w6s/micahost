@@ -2097,7 +2097,7 @@
 .gp-egress-note-danger { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
 .gp-egress-shaping { margin: 0; font-size: 12px; color: var(--dim); }
 
-/* One-click plugin/mod installer (Modrinth + Hangar) */
+/* One-click plugin/mod installer (Modrinth canonical) */
 .gp-addon-profile {
   flex: 0 0 auto; padding: 5px 11px; border: 1px solid var(--accent-border);
   border-radius: var(--radius-pill); background: var(--accent-soft);
@@ -2107,15 +2107,15 @@
   display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: 10px; margin-top: 14px;
 }
-.gp-addon-kinds, .gp-addon-sources { display: flex; flex-wrap: wrap; gap: 6px; }
-.gp-addon-kind, .gp-addon-source {
+.gp-addon-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.gp-addon-kind {
   min-height: 40px; padding: 8px 14px; border: 1px solid var(--border);
   border-radius: var(--radius-sm); background: var(--surface-raised);
   color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
 }
-.gp-addon-kind:hover, .gp-addon-source:hover { color: var(--ink); border-color: var(--border-strong); }
+.gp-addon-kind:hover { color: var(--ink); border-color: var(--border-strong); }
 /* DS panel tabs: raised + ink active (pill/white is badges + shop). */
-.gp-addon-kind.is-active, .gp-addon-source.is-active {
+.gp-addon-kind.is-active {
   border-color: var(--border-strong); background: var(--surface-hover); color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
@@ -2171,6 +2171,13 @@
 .gp-addon-hit {
   display: flex; flex-direction: column; gap: 9px; padding: 14px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+  /* Modrinth project colour accent (set inline when known). */
+  box-shadow: inset 3px 0 0 var(--addon-accent, transparent);
+}
+.gp-addon-gallery {
+  width: 100%; max-height: 220px; object-fit: cover;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-raised);
 }
 .gp-addon-hit-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .gp-addon-icon {
@@ -2260,7 +2267,7 @@
   .gp-addon-search { flex-wrap: wrap; padding: 10px; }
   .gp-addon-search input { flex: 1 1 calc(100% - 90px); min-height: 44px; }
   .gp-addon-search .game-power-button { flex: 1 1 100%; justify-content: center; min-height: 44px; }
-  .gp-addon-kind, .gp-addon-source { min-height: 44px; }
+  .gp-addon-kind { min-height: 44px; }
   .gp-addon-version, .gp-addon-installed-row { flex-direction: column; align-items: stretch; }
   .gp-addon-version-main { flex: none; }
   .gp-addon-version .game-power-button { flex: 1 1 auto; justify-content: center; min-height: 44px; }

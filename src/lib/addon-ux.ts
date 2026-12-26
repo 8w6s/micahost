@@ -6,7 +6,9 @@
  */
 
 export type AddonKindName = 'plugin' | 'mod' | 'modpack' | 'datapack' | 'resourcepack';
-export type AddonSourceName = 'modrinth' | 'hangar';
+/** Modrinth is the only install/search source (Hangar retired
+ *  2026-12-26; legacy installed rows keep source='hangar' in DB). */
+export type AddonSourceName = 'modrinth';
 
 export const versionKey = (source: string, kind: string, projectId: string) =>
   `${source}:${kind}:${projectId}`;
@@ -22,7 +24,7 @@ export function pickLatestInstallable<T extends {
 }
 
 /* ------------------------------------------------------------------ */
-/* Deep link: ?tab=addons&kind=modpack&source=hangar&q=vault           */
+/* Deep link: ?tab=addons&kind=modpack&q=vault                         */
 /* ------------------------------------------------------------------ */
 
 export interface AddonDeepLink { kind: string; source: string; query: string }
@@ -31,7 +33,6 @@ export function parseAddonDeepLink(
   search: string,
   opts: {
     kinds: string[];
-    hangar: boolean;
     /** Default kind when the URL does not name a valid one (e.g.
      *  'modpack' when a pack is installed, else the first kind). */
     defaultKind: string;
@@ -42,11 +43,10 @@ export function parseAddonDeepLink(
   const rawKind = params.get('kind')
     ?? (params.get('addons') === 'modpack' ? 'modpack' : null);
   const kind = rawKind && opts.kinds.includes(rawKind) ? rawKind : opts.defaultKind;
-  const rawSource = params.get('source');
-  const source = rawSource === 'hangar' && opts.hangar && kind === 'plugin'
-    ? 'hangar' : 'modrinth';
+  /* ?source=hangar deep links from before the Modrinth-canonical
+     consolidation degrade gracefully to Modrinth, never crash. */
   const query = (params.get('q') ?? '').slice(0, 80);
-  return { kind, source, query };
+  return { kind, source: 'modrinth', query };
 }
 
 /** Write kind/source/q back into the URL without a navigation, keeping
@@ -60,8 +60,8 @@ export function addonDeepLinkSearch(
   params.delete('addons');
   if (state.kind && state.kind !== state.defaultKind) params.set('kind', state.kind);
   else params.delete('kind');
-  if (state.source === 'hangar') params.set('source', 'hangar');
-  else params.delete('source');
+  /* Source is always Modrinth now; drop any legacy ?source= param. */
+  params.delete('source');
   if (state.query.trim()) params.set('q', state.query.trim());
   else params.delete('q');
   const text = params.toString();
@@ -76,13 +76,14 @@ export interface PreviewHit {
   source: AddonSourceName; kind: AddonKindName; projectId: string;
   slug: string; title: string; author: string; downloads: number;
   follows: number; description: string; categories: string[];
-  iconUrl: null; installedVersion: string | null;
+  iconUrl: null; featuredGalleryUrl: null; color: number | null;
+  installedVersion: string | null;
 }
 
 export interface PreviewSeed {
   profile: {
     eggId: string; mcVersion: string; loader: string;
-    kinds: AddonKindName[]; hangar: boolean; modpack?: boolean;
+    kinds: AddonKindName[]; modpack?: boolean;
   };
   installed: Array<Record<string, unknown>>;
   modpack: Record<string, unknown> | null;
@@ -94,14 +95,16 @@ export interface PreviewSeed {
 
 const hit = (
   _lang: 'vi' | 'en',
-  partial: Omit<PreviewHit, 'iconUrl' | 'installedVersion' | 'follows'>
-    & { installedVersion?: string | null; follows?: number },
+  partial: Omit<PreviewHit,
+    'iconUrl' | 'featuredGalleryUrl' | 'color' | 'installedVersion' | 'follows'>
+    & { installedVersion?: string | null; follows?: number; color?: number | null },
 ): PreviewHit => ({
   source: partial.source, kind: partial.kind, projectId: partial.projectId,
   slug: partial.slug, title: partial.title, author: partial.author,
   downloads: partial.downloads, follows: partial.follows ?? 1_000,
   description: partial.description,
-  categories: partial.categories, iconUrl: null,
+  categories: partial.categories, iconUrl: null, featuredGalleryUrl: null,
+  color: partial.color ?? null,
   installedVersion: partial.installedVersion ?? null,
 });
 
@@ -193,7 +196,7 @@ export function buildPreviewSeed(
       profile: {
         eggId: 'minecraft-modded', mcVersion: '1.21.1', loader: 'fabric',
         kinds: ['mod', 'modpack', 'datapack', 'resourcepack'],
-        hangar: false, modpack: true,
+        modpack: true,
       },
       modpack: {
         id: 'sample-pack', project_id: 'projCozy', project_slug: 'cozy-pack',
@@ -240,13 +243,13 @@ export function buildPreviewSeed(
     hit(lang, {
       source: 'modrinth', kind: 'plugin', projectId: 'projLP', slug: 'luckperms',
       title: 'LuckPerms', author: 'Luck', downloads: 4_800_000, follows: 12_000,
-      categories: ['paper', 'spigot'], installedVersion: '5.4.141',
+      categories: ['paper', 'spigot'], installedVersion: '5.4.141', color: 0x2e7d5b,
       description: lang === 'en' ? 'Permissions plugin with web editor, groups and contexts.' : 'Plugin phân quyền với trình sửa web, nhóm và ngữ cảnh.',
     }),
     hit(lang, {
       source: 'modrinth', kind: 'plugin', projectId: 'projEss', slug: 'essentialsx',
       title: 'EssentialsX', author: 'EssentialsX Team', downloads: 2_900_000, follows: 8_400,
-      categories: ['paper', 'bukkit'],
+      categories: ['paper', 'bukkit'], color: 0xb3541e,
       description: lang === 'en' ? 'Core commands: homes, kits, economy hooks, teleport.' : 'Lệnh cốt lõi: home, kit, kinh tế, dịch chuyển.',
     }),
     hit(lang, {
@@ -262,26 +265,29 @@ export function buildPreviewSeed(
       description: lang === 'en' ? 'Live web map of your world for the whole group.' : 'Bản đồ web trực tiếp của world cho cả nhóm xem.',
     }),
     hit(lang, {
-      source: 'hangar', kind: 'plugin', projectId: 'ViaVersion', slug: 'viaversion',
+      source: 'modrinth', kind: 'plugin', projectId: 'projVV', slug: 'viaversion',
       title: 'ViaVersion', author: 'ViaVersion Team', downloads: 3_300_000,
-      categories: ['paper'], installedVersion: '5.9.0',
-      description: lang === 'en' ? 'Let players on other Minecraft versions join (via Hangar).' : 'Cho người chơi khác phiên bản Minecraft vào cùng server (qua Hangar).',
+      categories: ['paper'],
+      description: lang === 'en' ? 'Let players on other Minecraft versions join.' : 'Cho người chơi khác phiên bản Minecraft vào cùng server.',
     }),
     hit(lang, {
-      source: 'hangar', kind: 'plugin', projectId: 'ViaBackwards', slug: 'viabackwards',
+      source: 'modrinth', kind: 'plugin', projectId: 'projVB', slug: 'viabackwards',
       title: 'ViaBackwards', author: 'ViaVersion Team', downloads: 1_200_000,
       categories: ['paper'],
-      description: lang === 'en' ? 'Let older clients join newer servers (via Hangar).' : 'Cho client cũ vào server phiên bản mới hơn (qua Hangar).',
+      description: lang === 'en' ? 'Let older clients join newer servers.' : 'Cho client cũ vào server phiên bản mới hơn.',
     }),
     ...datapacks, ...resourcepacks,
   ];
   return {
     profile: {
       eggId: 'minecraft-paper', mcVersion: '1.21.4', loader: 'paper',
-      kinds: ['plugin', 'datapack', 'resourcepack'], hangar: true,
+      kinds: ['plugin', 'datapack', 'resourcepack'],
     },
     modpack: null,
     modpackUpdate: null,
+    /* ViaVersion row is a legacy Hangar install: preview teaches the
+       legacy label + remove-only state, while search hits are all
+       Modrinth (no Hangar hits in the seed). */
     installed: [
       {
         id: 'sample-lp', source: 'modrinth', kind: 'plugin', project_id: 'projLP',
@@ -323,15 +329,15 @@ export function buildPreviewSeed(
   };
 }
 
-/** Preview search honours kind + source + query, exactly like the real
- *  API — the demo must not show plugin hits under a Datapack tab (M2). */
+/** Preview search honours kind + query, exactly like the real API —
+ *  the demo must not show plugin hits under a Datapack tab (M2).
+ *  Source is always Modrinth; the field stays for call-site shape. */
 export function filterPreviewHits(
   hits: PreviewHit[],
   state: { kind: string; source: string; query: string },
 ): PreviewHit[] {
   const q = state.query.trim().toLowerCase();
   return hits.filter((h) => h.kind === state.kind
-    && h.source === state.source
     && (!q || h.title.toLowerCase().includes(q)
       || h.description.toLowerCase().includes(q)));
 }

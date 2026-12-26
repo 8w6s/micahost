@@ -65,6 +65,7 @@ import {
   isServiceInstallBusy, listAddonVersions,
   listInstalledAddonViews, removeAddon, removeModpack, searchAddons,
 } from '../../../../../server/modpack-installer';
+import { modrinthImageProxyUrl } from '../../../../../server/modrinth-images';
 
 export const prerender = false;
 
@@ -1000,8 +1001,11 @@ async function addonState(service: ShopService) {
     /* L6 (bughunt9): an install running in another tab/request is
        visible after reload instead of looking idle. */
     installBusy: getServiceInstallLockState(service.id).busy,
-    /* L4: installed rows re-verified against disk (presence/size). */
-    installed: ctx.profile ? await listInstalledAddonViews(ctx) : [],
+    /* L4: installed rows re-verified against disk (presence/size).
+       Raw CDN icon_url stays server-side; browser gets proxy URL. */
+    installed: ctx.profile
+      ? (await listInstalledAddonViews(ctx)).map(({ icon_url, ...row }) => row)
+      : [],
     /* L6: never ship the full pack row (prev_snapshot_files JSON,
        installed_by) to staff viewers — only what the UI renders. */
     modpack: pack ? {
@@ -1017,6 +1021,8 @@ async function addonState(service: ShopService) {
       file_count: pack.file_count,
       total_bytes: pack.total_bytes,
       prev_snapshot_path: pack.prev_snapshot_path,
+      iconUrl: modrinthImageProxyUrl(pack.icon_url),
+      color: pack.color,
     } : null,
   };
 }
@@ -1081,7 +1087,11 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} ${result.addon.kind} ${result.addon.project_name} ${result.addon.version_name} từ ${result.addon.source} vào ${result.addon.target_dir}/${result.addon.file_name} bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      return json({ ...result, addons: await addonState(service) });
+      const { icon_url, ...addon } = result.addon;
+      return json({
+        ...result, addon: { ...addon, iconUrl: modrinthImageProxyUrl(icon_url) },
+        addons: await addonState(service),
+      });
     }
     if (action === 'addons-modpack-install') {
       if (body?.confirm !== true) return errJson(m, 'addonsModpackConfirm', 400);

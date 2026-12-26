@@ -8,26 +8,20 @@ import {
 test('deep link: kind/source/q parsed, invalid values fall back', () => {
   const kinds = ['mod', 'modpack', 'datapack', 'resourcepack'];
   expect(parseAddonDeepLink('?tab=addons&kind=modpack&q=create', {
-    kinds, hangar: false, defaultKind: 'mod',
+    kinds, defaultKind: 'mod',
   })).toEqual({ kind: 'modpack', source: 'modrinth', query: 'create' });
   // Legacy preview param.
   expect(parseAddonDeepLink('?tab=addons&addons=modpack', {
-    kinds, hangar: false, defaultKind: 'mod',
+    kinds, defaultKind: 'mod',
   }).kind).toBe('modpack');
   // Kind the profile does not offer -> default (modpack when installed).
   expect(parseAddonDeepLink('?kind=plugin', {
-    kinds, hangar: false, defaultKind: 'modpack',
+    kinds, defaultKind: 'modpack',
   }).kind).toBe('modpack');
-  // Hangar only for plugin kind on hangar-capable profiles.
-  expect(parseAddonDeepLink('?kind=plugin&source=hangar', {
-    kinds: ['plugin', 'datapack'], hangar: true, defaultKind: 'plugin',
-  }).source).toBe('hangar');
-  expect(parseAddonDeepLink('?kind=datapack&source=hangar', {
-    kinds: ['plugin', 'datapack'], hangar: true, defaultKind: 'plugin',
-  }).source).toBe('modrinth');
-  expect(parseAddonDeepLink('?kind=plugin&source=hangar', {
-    kinds: ['plugin'], hangar: false, defaultKind: 'plugin',
-  }).source).toBe('modrinth');
+  // Legacy ?source=hangar deep links degrade to Modrinth, no crash.
+  expect(parseAddonDeepLink('?kind=plugin&source=hangar&q=via', {
+    kinds: ['plugin', 'datapack'], defaultKind: 'plugin',
+  })).toEqual({ kind: 'plugin', source: 'modrinth', query: 'via' });
 });
 
 test('deep link: writing state preserves other params, omits defaults', () => {
@@ -37,9 +31,10 @@ test('deep link: writing state preserves other params, omits defaults', () => {
   expect(addonDeepLinkSearch('?tab=addons&kind=modpack&addons=modpack', {
     kind: 'mod', source: 'modrinth', query: '', defaultKind: 'mod',
   })).toBe('?tab=addons');
-  expect(addonDeepLinkSearch('?tab=addons', {
-    kind: 'plugin', source: 'hangar', query: '', defaultKind: 'plugin',
-  })).toBe('?tab=addons&source=hangar');
+  // Legacy source param is dropped when writing state back.
+  expect(addonDeepLinkSearch('?tab=addons&source=hangar', {
+    kind: 'plugin', source: 'modrinth', query: '', defaultKind: 'plugin',
+  })).toBe('?tab=addons');
 });
 
 test('pickLatestInstallable prefers release, skips blocked', () => {
@@ -71,18 +66,19 @@ test('preview seed: version keys match lookup for every hit', () => {
   }
 });
 
-test('preview seed: kind/source toggles show matching hits only', () => {
+test('preview seed: kind toggles show matching hits only, all Modrinth', () => {
   const paper = buildPreviewSeed('vi', 'paper');
   const datapacks = filterPreviewHits(paper.hits, {
     kind: 'datapack', source: 'modrinth', query: '',
   });
   expect(datapacks.length).toBeGreaterThan(0);
   expect(datapacks.every((h) => h.kind === 'datapack')).toBe(true);
-  const hangar = filterPreviewHits(paper.hits, {
-    kind: 'plugin', source: 'hangar', query: '',
+  const plugins = filterPreviewHits(paper.hits, {
+    kind: 'plugin', source: 'modrinth', query: '',
   });
-  expect(hangar.length).toBeGreaterThan(0);
-  expect(hangar.every((h) => h.source === 'hangar')).toBe(true);
+  expect(plugins.length).toBeGreaterThan(0);
+  expect(plugins.every((h) => h.source === 'modrinth')).toBe(true);
+  expect(paper.hits.every((h) => h.source === 'modrinth')).toBe(true);
   expect(filterPreviewHits(paper.hits, {
     kind: 'plugin', source: 'modrinth', query: 'luck',
   }).map((h) => h.title)).toEqual(['LuckPerms']);
