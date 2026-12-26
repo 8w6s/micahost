@@ -1,14 +1,14 @@
 ---
-import '../styles/global.css';
-import PublicHeader from '../components/PublicHeader.astro';
-import SeoMeta from '../components/SeoMeta.astro';
-import Icon from '../components/Icon.astro';
-import LangToggle from '../components/LangToggle.astro';
-import Notice from '../components/ui/Notice.astro';
-import { proxmoxConfigured } from '../../server/proxmox';
-import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, listInfraNodes } from '../../server/shop';
-import { getMessages, resolveLang } from '../lib/i18n';
-import { isVpsEnabled } from '../lib/features';
+import '../../styles/global.css';
+import PublicHeader from '../../components/PublicHeader.astro';
+import SeoMeta from '../../components/SeoMeta.astro';
+import Icon from '../../components/Icon.astro';
+import LangToggle from '../../components/LangToggle.astro';
+import Notice from '../../components/ui/Notice.astro';
+import { proxmoxConfigured } from '../../../server/proxmox';
+import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, listInfraNodes } from '../../../server/shop';
+import { getMessages, resolveLang } from '../../lib/i18n';
+import { isVpsEnabled } from '../../lib/features';
 
 export const prerender = false;
 

@@ -17,7 +17,7 @@ const EN_BRANCH = /(lang === 'en'|lang !== 'en'|isEn|wsLang|pLang|editorIsEn|===
 // Whole-file exclusions, each with a reason. Keep this list small.
 const EXCLUDED_FILES: Record<string, string> = {
   // Internal component demo page, not a customer/admin surface.
-  'src/pages/ui-kit.astro': 'internal UI-kit demo page',
+  'src/pages/ui-kit/index.astro': 'internal UI-kit demo page',
   // Route handler: stored audit action/detail strings (mapped to EN in
   // AdminAuditLogs) + VI halves of bilingual customer emails. UI copy
   // for these sections lives in components/locales.
@@ -73,7 +73,7 @@ const ALLOWLIST: Array<[string, string, string]> = [
   ['AdminServiceHistory.astro', 'Dữ liệu giả để review giao diện', 'matches demo seed note prefix'],
   ['order/index.astro', 'Không vào được danh sách chờ', 'VI flash message; EN renders generic'],
   ['index.astro', 'Quản lý gói Hosting', 'VI branch of multi-line EN/VI ternary'],
-  ['services.astro', 'product-guide', 'VI only inside a locale-key expression'],
+  ['services/index.astro', 'product-guide', 'VI only inside a locale-key expression'],
   ['HostingPanel.astro', 'Cảnh báo: Nếu hủy', 'VI branch of EN/VI ternary'],
 ];
 

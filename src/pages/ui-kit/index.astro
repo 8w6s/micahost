@@ -1,32 +1,32 @@
 ---
-import '../styles/global.css';
-import '../styles/ui-kit.css';
-import '../styles/ui-components.css';
+import '../../styles/global.css';
+import '../../styles/ui-kit.css';
+import '../../styles/ui-components.css';
 export const prerender = false;
-import Icon from '../components/Icon.astro';
-import Button from '../components/ui/Button.astro';
-import Badge from '../components/ui/Badge.astro';
-import BrandLoader from '../components/ui/BrandLoader.astro';
-import CopyValue from '../components/ui/CopyValue.astro';
-import Dropdown from '../components/ui/Dropdown.astro';
-import EmptyState from '../components/ui/EmptyState.astro';
-import Field from '../components/ui/Field.astro';
-import Metric from '../components/ui/Metric.astro';
-import Notice from '../components/ui/Notice.astro';
-import PriceTag from '../components/ui/PriceTag.astro';
-import Progress from '../components/ui/Progress.astro';
-import ResourceControl from '../components/ui/ResourceControl.astro';
-import SectionHeader from '../components/ui/SectionHeader.astro';
-import Select from '../components/ui/Select.astro';
-import PasswordInput from '../components/ui/PasswordInput.astro';
-import Skeleton from '../components/ui/Skeleton.astro';
-import Tabs from '../components/ui/Tabs.astro';
-import TerminalDemo from '../components/ui/TerminalDemo.astro';
-import Notification from '../components/ui/Notification.astro';
+import Icon from '../../components/Icon.astro';
+import Button from '../../components/ui/Button.astro';
+import Badge from '../../components/ui/Badge.astro';
+import BrandLoader from '../../components/ui/BrandLoader.astro';
+import CopyValue from '../../components/ui/CopyValue.astro';
+import Dropdown from '../../components/ui/Dropdown.astro';
+import EmptyState from '../../components/ui/EmptyState.astro';
+import Field from '../../components/ui/Field.astro';
+import Metric from '../../components/ui/Metric.astro';
+import Notice from '../../components/ui/Notice.astro';
+import PriceTag from '../../components/ui/PriceTag.astro';
+import Progress from '../../components/ui/Progress.astro';
+import ResourceControl from '../../components/ui/ResourceControl.astro';
+import SectionHeader from '../../components/ui/SectionHeader.astro';
+import Select from '../../components/ui/Select.astro';
+import PasswordInput from '../../components/ui/PasswordInput.astro';
+import Skeleton from '../../components/ui/Skeleton.astro';
+import Tabs from '../../components/ui/Tabs.astro';
+import TerminalDemo from '../../components/ui/TerminalDemo.astro';
+import Notification from '../../components/ui/Notification.astro';
 // Full-admin-only design reference (ui-audit3 minor 13; bughunt14 L2):
 // same gate as the production demo-guard — limited staff and customers
 // get a plain 404 in dev too, guests go to login. Noindex below.
-import { isFullAdmin } from '../../server/accounts';
+import { isFullAdmin } from '../../../server/accounts';
 const uiKitAccount = Astro.locals.account;
 if (!uiKitAccount) return Astro.redirect('/login/', 303);
 if (!isFullAdmin(uiKitAccount.id)) return new Response('Not found', { status: 404 });

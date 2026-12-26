@@ -1,16 +1,16 @@
 ---
-import '../styles/global.css';
-import PublicHeader from '../components/PublicHeader.astro';
-import SeoMeta from '../components/SeoMeta.astro';
-import Icon from '../components/Icon.astro';
-import LangToggle from '../components/LangToggle.astro';
-import CatalogCompareMatrix from '../components/CatalogCompareMatrix.astro';
-import PricingCompare from '../components/PricingCompare.astro';
-import PaymentMethodStrip from '../components/PaymentMethodStrip.astro';
-import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../server/shop';
-import { getPaymentAvailability } from '../../server/payment-availability';
-import { getMessages, resolveLang } from '../lib/i18n';
-import { isVpsEnabled } from '../lib/features';
+import '../../styles/global.css';
+import PublicHeader from '../../components/PublicHeader.astro';
+import SeoMeta from '../../components/SeoMeta.astro';
+import Icon from '../../components/Icon.astro';
+import LangToggle from '../../components/LangToggle.astro';
+import CatalogCompareMatrix from '../../components/CatalogCompareMatrix.astro';
+import PricingCompare from '../../components/PricingCompare.astro';
+import PaymentMethodStrip from '../../components/PaymentMethodStrip.astro';
+import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../../server/shop';
+import { getPaymentAvailability } from '../../../server/payment-availability';
+import { getMessages, resolveLang } from '../../lib/i18n';
+import { isVpsEnabled } from '../../lib/features';
 
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
