@@ -114,6 +114,37 @@ Nguồn: https://servernewshub.com/ovhcloud-vps-2027-range-december-2026/
 - Admin: `/admin/ovh-source/` (chỉ hiện khi `MICAHOST_ENABLE_INFRA=1`) —
   bảng gói, máy tính margin, danh sách provisioning; chưa có key thật thì
   chạy mock và ghi rõ "mock, không tiêu tiền".
+- `server/providers/` — interface provider chung (`InfraProvider`:
+  quote/cart/checkout/reconcile/delivery/install/reboot/start/stop/IP/
+  health/terminate + capability flags). OVH là implementation đầu tiên
+  (bọc client đã có guard), `MockProvider` cho test/demo,
+  `ManualProvider` cho node admin tự cấp; provider tương lai cắm cùng
+  contract, contract test chạy chung cho mọi implementation. Máy vật lý
+  OVH không có start/stop và chưa có đường hủy qua API đã kiểm chứng:
+  capability khai `false`, terminate trả hướng dẫn hủy trên console +
+  cảnh báo hóa đơn vẫn chạy — không giả vờ đã hủy.
+- Provisioning chạy trên provider, ghi `provider_id`, `order_ref`,
+  quote snapshot (giá tháng + phí cài đặt lúc tạo) và thao tác gần nhất.
+  `provisioningGuidance()` phân loại rủi ro hóa đơn
+  none/possible/active/mock để UI cảnh báo trước khi bỏ bản ghi; hủy
+  sau khi đã có đơn (hoặc checkout mơ hồ) bắt admin xác nhận đã xử lý
+  hóa đơn ở nhà cung cấp. Bật node bị gate: không mock + endpoint HTTPS
+  hostname thật + health agent xanh. Thao tác node (health/IP/reboot/
+  start/stop/reinstall/terminate) xác nhận theo mức nguy hiểm
+  (đọc: tự do; nguồn: checkbox; phá hủy: gõ tên node) và ghi audit;
+  reinstall tự tắt node tới khi bootstrap lại.
+- Xoay token agent không downtime (`server/agent-rotation.ts` + agent
+  0.5): begin sinh token mới (hiện một lần, lưu mã hóa) → admin cài
+  `MICA_AGENT_TOKEN_NEXT` + restart agent (agent nhận cả hai token) →
+  confirm bằng health probe rồi panel mới đổi token, token cũ vào
+  grace 24h cho wake callback (node vẫn ký bằng token chính cũ) →
+  admin promote NEXT thành `MICA_AGENT_TOKEN`, xóa token cũ, complete.
+  Confirm thất bại thì không đổi gì.
+- Version skew (`server/agent-version.ts`): agent báo version +
+  protocol + features trên `/v1/health`; panel phân loại
+  ok/outdated/unsupported/newer. Dưới sàn hỗ trợ (0.4) thì health node
+  degraded và đẩy cấu hình wake/egress bị từ chối kèm lý do rõ ràng
+  thay vì lỗi mờ trên node.
 - Module cũ `server/ovhcloud.ts` (đồng bộ giá VPS) giữ nguyên, không liên
   quan luồng dedicated này.
 
@@ -129,14 +160,23 @@ Nguồn: https://servernewshub.com/ovhcloud-vps-2027-range-december-2026/
 4. Đặt env: `MICAHOST_ENABLE_INFRA=1`, `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY`,
    `MICAHOST_OVH_SUBSIDIARY=SG`. Kiểm tra tồn kho SGP + giá cuối ở
    configurator (gồm thuế) trước khi bật `MICAHOST_OVH_ALLOW_ORDER=1`.
-5. Admin → Nguồn OVHcloud → tạo provisioning Rise-Game-1 @ SGP. Theo dõi
-   tới `awaiting_delivery`; khi OVH giao máy, hệ thống cài OS + sinh
-   bootstrap script — chạy script qua SSH (hoặc cloud-init nếu template hỗ
-   trợ), đặt HTTPS reverse proxy (Caddy) trước cổng agent 9710.
-6. Health check xanh → node `ready`, xuất bản gói game trong Admin →
-   Products với giá đã chốt, mở bán thử cho nhóm nhỏ, theo dõi quota
-   traffic APAC + ping VN→SGP thực tế.
-7. Tắt lại `MICAHOST_OVH_ALLOW_ORDER` sau khi đặt xong.
+5. Admin → Nguồn OVHcloud → provider OVHcloud, tạo provisioning
+   Rise-Game-1 @ SGP (chỉ full admin). Kiểm tra dòng báo giá snapshot
+   (US$72/tháng + US$72 cài đặt, chưa thuế) khớp configurator. Hệ thống
+   chạy cart → checkout → chờ giao → cài OS; lỗi ở bước nào bản ghi giữ
+   đúng bước đó để retry, checkout mất phản hồi thì đối soát đơn cũ,
+   không tự đặt lại. Đừng bỏ bản ghi sau khi đã có đơn: máy đang tính
+   phí, hủy phải hủy trên OVH console + tắt auto-renew.
+6. Khi tới `bootstrapping_agent`/`health_check`: bấm "Xem script
+   bootstrap" (chứa token node, chỉ hiện một lần), chạy qua SSH trên
+   máy, đặt Caddy HTTPS 443 → `127.0.0.1:9710` với hostname thật, sửa
+   endpoint node trong Admin → Hạ tầng thành `https://<hostname>`,
+   rồi "Chạy tiếp" để health check xanh → node `ready` (vẫn tắt).
+7. Bấm "Bật node nhận khách" (gate: HTTPS hostname + health xanh),
+   xuất bản gói game trong Admin → Products với giá đã chốt, mở bán
+   thử cho nhóm nhỏ, theo dõi quota traffic APAC + ping VN→SGP thực tế.
+8. Tắt lại `MICAHOST_OVH_ALLOW_ORDER` ngay sau khi đặt xong; chỉ bật
+   lại khi chủ shop phê duyệt đơn tiếp theo.
 
 ## 4. Quyết định còn mở
 

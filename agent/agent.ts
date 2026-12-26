@@ -32,7 +32,14 @@ import {
   type WakeProxyStatus,
 } from './wake-proxy';
 
-export const AGENT_VERSION = 'mica-agent/0.4';
+export const AGENT_VERSION = 'mica-agent/0.5';
+/** Wire protocol + capability list reported on /v1/health so the
+ *  panel can gate config pushes (wake/egress) on what this agent
+ *  actually supports instead of failing with a bare 404. */
+export const AGENT_PROTOCOL = 1;
+export const AGENT_FEATURES = [
+  'egress', 'wake', 'backup-archive', 'resources', 'files', 'token-rotation',
+] as const;
 export const MAX_LOG_BYTES = 256 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
 /** Panel file-upload cap (PUT .../files/content?upload=1). Editor writes
@@ -46,6 +53,11 @@ const config = {
   port: Number(process.env.MICA_AGENT_PORT ?? 9710),
   host: process.env.MICA_AGENT_HOST ?? '0.0.0.0',
   token: process.env.MICA_AGENT_TOKEN ?? '',
+  // Rotation: during a token rotation the panel installs the new
+  // token here first; both are accepted until the admin promotes
+  // NEXT to MICA_AGENT_TOKEN and removes the old one. Wake callbacks
+  // keep signing with the primary token throughout.
+  tokenNext: process.env.MICA_AGENT_TOKEN_NEXT ?? '',
   dockerSocket: process.env.MICA_DOCKER_SOCKET ?? '/var/run/docker.sock',
   dockerHttp: (process.env.MICA_DOCKER_HTTP ?? '').replace(/\/+$/, ''), // test-only override
   dataDir: path.resolve(process.env.MICA_AGENT_DATA_DIR ?? '/var/lib/mica-agent/servers'),
@@ -3545,12 +3557,24 @@ async function restoreWakeProxy(): Promise<void> {
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 
+/** Constant-time check against every accepted token (primary +
+ *  rotation NEXT). All candidates are always compared so response
+ *  timing does not reveal which slot matched. */
+export function isAuthorizedToken(presented: string, tokens: string[]): boolean {
+  const a = Buffer.from(presented);
+  let ok = false;
+  for (const token of tokens) {
+    if (!token) continue;
+    const b = Buffer.from(token);
+    if (a.length === b.length && timingSafeEqual(a, b)) ok = true;
+  }
+  return ok;
+}
+
 function authorized(req: Request): boolean {
   const header = req.headers.get('authorization') ?? '';
   const presented = header.startsWith('Bearer ') ? header.slice(7) : '';
-  const a = Buffer.from(presented);
-  const b = Buffer.from(config.token);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return isAuthorizedToken(presented, [config.token, config.tokenNext]);
 }
 
 async function readJsonBody(req: Request): Promise<unknown> {
@@ -3598,7 +3622,10 @@ async function route(req: Request): Promise<Response> {
     const ping = await docker('/_ping').then((r) => r.ok).catch(() => false);
     const capability = await egressCapability().catch(() => null);
     return json({
-      ok: ping, agent: AGENT_VERSION, diskQuotaEnforced: config.diskQuota,
+      ok: ping, agent: AGENT_VERSION, protocol: AGENT_PROTOCOL,
+      features: [...AGENT_FEATURES],
+      tokenRotation: config.tokenNext ? 'dual' : 'single',
+      diskQuotaEnforced: config.diskQuota,
       egressShaping: config.egressShaping,
       egressCapability: capability ? { available: capability.available, reason: capability.reason, tc: capability.tc, nft: capability.nft } : null,
       wake: wakeStatus(),
@@ -3753,6 +3780,14 @@ async function route(req: Request): Promise<Response> {
 if (import.meta.main) {
   if (config.token.length < 32) {
     console.error('MICA_AGENT_TOKEN must be at least 32 characters');
+    process.exit(1);
+  }
+  if (config.tokenNext && config.tokenNext.length < 32) {
+    console.error('MICA_AGENT_TOKEN_NEXT must be at least 32 characters');
+    process.exit(1);
+  }
+  if (config.tokenNext && config.tokenNext === config.token) {
+    console.error('MICA_AGENT_TOKEN_NEXT must differ from MICA_AGENT_TOKEN');
     process.exit(1);
   }
   fs.mkdirSync(config.dataDir, { recursive: true });

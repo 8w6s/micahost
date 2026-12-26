@@ -9,6 +9,7 @@ import {
 import type { InfraNode } from './shop';
 import type { AgentContainerLimits } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
+import { agentPushRefusal, assessAgentVersion, type AgentSkew } from './agent-version';
 export type { AgentContainerLimits };
 
 /**
@@ -131,6 +132,11 @@ export interface AgentHealthProbe {
   ok: boolean;
   version: string | null;
   latencyMs: number;
+  /** Capability list from /v1/health (absent on pre-0.5 agents). */
+  features?: string[];
+  protocol?: number | null;
+  /** Panel/agent version skew assessment. */
+  skew?: AgentSkew;
 }
 
 /** Live liveness probe for the agent-health scheduler: GET /v1/health
@@ -142,13 +148,23 @@ export async function probeAgentHealth(
   timeoutMs = 5_000,
 ): Promise<AgentHealthProbe> {
   const started = performance.now();
-  const body = await agentJson<{ ok?: unknown; agent?: unknown }>(
-    node, '/v1/health', {}, timeoutMs,
-  );
+  const body = await agentJson<{
+    ok?: unknown; agent?: unknown; features?: unknown; protocol?: unknown;
+  }>(node, '/v1/health', {}, timeoutMs);
+  const version = typeof body?.agent === 'string'
+    ? body.agent.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64) || null
+    : null;
+  const features = Array.isArray(body?.features)
+    ? body.features.filter((f): f is string => typeof f === 'string')
+      .map((f) => f.replace(/[^a-z0-9-]/gi, '').slice(0, 40)).filter(Boolean).slice(0, 32)
+    : undefined;
   return {
     ok: body?.ok === true,
-    version: typeof body?.agent === 'string' ? body.agent.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64) || null : null,
+    version,
     latencyMs: Math.max(0, Math.round(performance.now() - started)),
+    features,
+    protocol: typeof body?.protocol === 'number' ? body.protocol : null,
+    skew: assessAgentVersion(version),
   };
 }
 
@@ -429,6 +445,10 @@ export async function setAgentEgressThrottle(
   containerId: string,
   action: { mbps: number } | { action: 'restore' },
 ): Promise<AgentEgressReport> {
+  // Version-skew gate: an agent below the supported floor (or without
+  // egress) gets a clear refusal, not an opaque node-side failure.
+  const refusal = agentPushRefusal(node.agent_version, null, 'egress');
+  if (refusal) throw new DockerEngineError(`Không đẩy được cấu hình egress: ${refusal}.`, 502);
   return agentJson<AgentEgressReport>(node, serverPath(containerId, '/egress'), {
     method: 'POST',
     body: JSON.stringify(action),
