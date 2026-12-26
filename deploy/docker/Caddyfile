@@ -1,0 +1,40 @@
+# Caddy for the Docker Compose path (docs/production-deploy.md §3).
+# Replace the domain, or set MICAHOST_DOMAIN in .env and use {$MICAHOST_DOMAIN}.
+# Same routing as deploy/oracle/Caddyfile, upstreams are compose services.
+{$MICAHOST_DOMAIN:micahost.space}, www.{$MICAHOST_DOMAIN:micahost.space} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@www host www.{$MICAHOST_DOMAIN:micahost.space}
+	redir @www https://{$MICAHOST_DOMAIN:micahost.space}{uri} permanent
+
+	# Elysia API process: health, metrics (token-gated in app), catalog, VNC WS
+	handle /health {
+		reverse_proxy micahost:3001
+	}
+	handle /metrics {
+		reverse_proxy micahost:3001
+	}
+	handle /api/catalog {
+		reverse_proxy micahost:3001
+	}
+	handle /ws/vnc* {
+		reverse_proxy micahost:3001
+	}
+
+	# Astro SSR: storefront, auth, checkout, webhooks, panel APIs
+	handle {
+		reverse_proxy micahost:4321
+	}
+
+	log {
+		output stdout
+	}
+}

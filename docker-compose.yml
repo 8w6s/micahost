@@ -1,0 +1,91 @@
+# Micahost production — panel host only (docs/production-deploy.md §3).
+# Game nodes are separate OVH machines running Mica Agent + Docker;
+# they are NOT part of this compose file and this host needs no Docker
+# socket access. Copy deploy/docker/.env.example to .env, fill secrets,
+# chmod 600 .env, then: docker compose up -d --build
+name: micahost
+
+services:
+  micahost:
+    build:
+      context: .
+      # Pin by digest on the host before first production build:
+      #   docker buildx imagetools inspect oven/bun:1.4-slim
+      # args:
+      #   BUN_IMAGE: oven/bun:1.4-slim@sha256:<digest>
+    image: micahost:${MICAHOST_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Container-network binds; no host ports are published for these.
+      HOST: 0.0.0.0
+      PORT: "4321"
+      MICAHOST_API_HOST: 0.0.0.0
+      MICAHOST_API_PORT: "3001"
+      # API port is reachable only from the caddy service on this
+      # compose network — that is the firewall env:check asks about.
+      MICAHOST_API_ALLOW_PUBLIC: "1"
+      MICAHOST_DB: /data/micahost.sqlite
+      MICAHOST_BACKUP_DIR: /data/backups/files
+    volumes:
+      - micahost-data:/data
+    # Panel is light (SQLite + SSR); caps stop a runaway process from
+    # starving Caddy/the host. Raise mem_limit if the host is roomy.
+    mem_limit: 1g
+    cpus: 2.0
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    networks:
+      - panel
+
+  caddy:
+    # Pin major.minor; resolve digest on host like the Bun base.
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./deploy/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 256m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    depends_on:
+      micahost:
+        condition: service_healthy
+    networks:
+      - panel
+
+volumes:
+  micahost-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  panel:
+    driver: bridge
