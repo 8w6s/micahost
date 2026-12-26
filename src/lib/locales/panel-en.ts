@@ -789,6 +789,7 @@ export const panelEn = {
     ttCollapse: 'Collapse progress',
     ttExpand: 'Open progress list',
     ttCloseTray: 'Dismiss finished progress',
+    ttDismiss: 'Dismiss',
     ttEtaSeconds: 'about {seconds}s left',
     ttEtaMinutes: 'about {minutes} min left',
     ttInstallLeaveNote: 'The install runs on the server. Leaving this page does not cancel it.',

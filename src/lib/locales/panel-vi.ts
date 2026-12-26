@@ -789,6 +789,7 @@ export const panelVi = {
     ttCollapse: 'Thu gọn tiến trình',
     ttExpand: 'Mở danh sách tiến trình',
     ttCloseTray: 'Ẩn tiến trình đã xong',
+    ttDismiss: 'Ẩn',
     ttEtaSeconds: 'còn khoảng {seconds} giây',
     ttEtaMinutes: 'còn khoảng {minutes} phút',
     ttInstallLeaveNote: 'Lượt cài chạy trên máy chủ. Rời trang không hủy lượt cài.',

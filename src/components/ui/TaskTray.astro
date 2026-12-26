@@ -227,7 +227,7 @@ const trayI18n = Object.fromEntries(
             () => store.get(task.id)?.cancel?.());
         }
         if (isTerminal(task.state) && !task.sample) {
-          addBtn(g.ttCloseTray, ICONS.close,
+          addBtn(g.ttDismiss, ICONS.close,
             fmt(g.ttDismissTask, { name: task.title }),
             () => store.remove(task.id));
         }
