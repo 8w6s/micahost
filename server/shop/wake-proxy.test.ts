@@ -320,6 +320,29 @@ test('H12: sleep-disabled service with backend up is proxied, not disconnected',
   client.destroy();
 });
 
+test('M5: blocked (suspended/expired) kicks and never splices, status stays local', async () => {
+  const backend = await mockBackend();
+  const proxy = await startWakeProxy({
+    port: 0,
+    resolve: () => target(backend.port),
+    getState: () => 'blocked',
+    wake: async () => ({ accepted: true, reason: null }),
+  });
+  closers.push(proxy.close);
+  const client = await clientSocket(proxy.port);
+  client.write(handshakePacket('smp.example.vn', 2));
+  const kicked = await readUntil(client, (buf) => buf.length > 0);
+  expect(kicked.toString('utf8')).toContain('không khả dụng');
+  client.destroy();
+  const ping = await clientSocket(proxy.port);
+  ping.write(Buffer.concat([handshakePacket('smp.example.vn', 1), encodePacket(0x00)]));
+  const motd = await readUntil(ping, (buf) => buf.length > 0);
+  expect(motd.toString('utf8')).toContain('đang ngủ');
+  ping.destroy();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(backend.received).toHaveLength(0);
+});
+
 test('H12: per-IP connection cap enforced', async () => {
   const backend = await mockBackend();
   const proxy = await startWakeProxy({

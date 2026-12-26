@@ -3,7 +3,7 @@ import { dashboard, hasStaffPermission, isFullAdmin } from '../server/accounts';
 import { demoPreviewBlocked } from '../server/demo-guard';
 import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
-import { isPaymentWebhookPath, pathNeedsAccount } from './lib/middleware-account';
+import { isServerToServerCallbackPath, pathNeedsAccount } from './lib/middleware-account';
 import { bodyCapForPath, withBodyCap } from '../server/http-body';
 import { assertProductionEnv } from '../server/env-validation';
 import { createLogger, resolveRequestId, runWithRequestId } from '../server/logger';
@@ -107,11 +107,12 @@ const handleRequest = defineMiddleware(async (context, next) => {
    * Tunnel ghi đè Host thành địa chỉ loopback. Kiểm tra form theo origin
    * công khai đã cấu hình, không lấy origin từ header proxy do client gửi.
    */
-  /* M1 (bughunt5): card callback is server-to-server like the other
-   payment webhooks (no Origin header); its HMAC signature check in the
-   handler is fail-closed in production, so exempt it from Origin too. */
-  const isPaymentWebhook = isPaymentWebhookPath(context.url.pathname);
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(context.request.method) && !isPaymentWebhook) {
+  /* Server-to-server callbacks carry no Origin header: payment webhooks
+   (bughunt5 M1: card callback) and the signed agent wake callback
+   (bughunt6 M1). Each handler's signature check is fail-closed, so
+   exempt exactly those paths from the browser Origin check. */
+  const isServerCallback = isServerToServerCallbackPath(context.url.pathname);
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(context.request.method) && !isServerCallback) {
     const origin = process.env.MICAHOST_ORIGIN ?? context.url.origin;
     const requestOrigin = context.request.headers.get('origin');
     const localDevOrigin = import.meta.env.DEV &&
@@ -165,7 +166,7 @@ const handleRequest = defineMiddleware(async (context, next) => {
   const authPage = ['/login', '/register', '/forgot-password', '/reset-password'].includes(path);
   // H2: every API route may read locals.account (recipes/code/coupons
   // were dead because they were missing from this list).
-  const needsAccount = pathNeedsAccount(path, isPaymentWebhook);
+  const needsAccount = pathNeedsAccount(path, isServerCallback);
   const publicPage = !path.startsWith('/api/') && !/\.[a-z0-9]+$/i.test(path);
   if (!needsAccount && !publicPage) return applyTokenHeaders(context.url.pathname, await next());
 

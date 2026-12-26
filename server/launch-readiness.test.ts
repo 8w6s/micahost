@@ -31,6 +31,7 @@ type Snapshot = Parameters<typeof launch.buildLaunchChecks>[0];
 function goodSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   return {
     production: true,
+    snapshotErrors: [],
     envErrors: [],
     envWarnings: [],
     demoFlagsOn: [],
@@ -220,4 +221,42 @@ test('collect: snapshot from fresh DB flags the expected blockers', () => {
   expect(byId(readiness.checks, 'admin').status).toBe('block');
   expect(byId(readiness.checks, 'demo-data').status).toBe('ok');
   expect(byId(readiness.checks, 'publish-game').status).toBe('block');
+});
+
+test('L3: dev host with zero blockers is not readyToSell', () => {
+  const checks = launch.buildLaunchChecks(goodSnapshot({ production: false }));
+  const summary = launch.summarizeLaunchChecks(checks, false);
+  expect(summary.counts.block).toBe(0);
+  expect(summary.readyToSell).toBe(false);
+  // Production twin still verdicts ready (manual drills counted, not hidden).
+  const prod = launch.summarizeLaunchChecks(launch.buildLaunchChecks(goodSnapshot()), true);
+  expect(prod.readyToSell).toBe(true);
+  expect(prod.counts.manual).toBe(3);
+});
+
+test('L4: snapshot read errors block the verdict (never fail open)', () => {
+  const checks = launch.buildLaunchChecks(goodSnapshot({
+    snapshotErrors: ['demo accounts', 'image pinning (catalog_products)'],
+  }));
+  expect(byId(checks, 'snapshot').status).toBe('block');
+  expect(byId(checks, 'snapshot').detailVi).toContain('demo accounts');
+  expect(launch.summarizeLaunchChecks(checks, true).readyToSell).toBe(false);
+});
+
+test('L4: node check requires a healthy Mica Agent, not just any enabled node', () => {
+  // Lone proxmox/docker node: enabled, but no mica-agent at all.
+  const nonAgent = launch.buildLaunchChecks(goodSnapshot({
+    enabledNodeCount: 1,
+    agents: { total: 0, up: 0, degraded: 0, down: 0, unknown: 0, stale: 0 },
+  }));
+  expect(byId(nonAgent, 'node').status).toBe('block');
+  // Health read failed entirely.
+  const unreadable = launch.buildLaunchChecks(goodSnapshot({ agents: null }));
+  expect(byId(unreadable, 'node').status).toBe('block');
+  // One healthy agent among others down: warn, not block.
+  const mixed = launch.buildLaunchChecks(goodSnapshot({
+    enabledNodeCount: 2,
+    agents: { total: 2, up: 1, degraded: 0, down: 1, unknown: 0, stale: 0 },
+  }));
+  expect(byId(mixed, 'node').status).toBe('warn');
 });

@@ -40,8 +40,12 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
       <span class="lnc-summary-icon"><Icon name={readiness.readyToSell ? 'mica-rocket' : 'mica-warning'} size={28} /></span>
       <div>
         <h2 id="lnc-summary-title">{readiness.readyToSell
-          ? (lang === 'en' ? 'No blockers — ready to open sales' : 'Không còn mục chặn — sẵn sàng mở bán')
-          : (lang === 'en' ? `${counts.block} blocker(s) before opening sales` : `Còn ${counts.block} mục chặn trước khi mở bán`)}</h2>
+          ? (lang === 'en'
+            ? `No blockers — ready to open sales${counts.warn || counts.manual ? ` (${counts.warn} warning(s), ${counts.manual} manual drill(s) remain)` : ''}`
+            : `Không còn mục chặn — sẵn sàng mở bán${counts.warn || counts.manual ? ` (còn ${counts.warn} cảnh báo, ${counts.manual} bước thủ công)` : ''}`)
+          : !readiness.production && counts.block === 0
+            ? (lang === 'en' ? 'Preview only: no blockers on this dev host — not a launch verdict' : 'Chỉ là xem trước: máy dev không còn mục chặn — chưa phải kết luận mở bán')
+            : (lang === 'en' ? `${counts.block} blocker(s) before opening sales` : `Còn ${counts.block} mục chặn trước khi mở bán`)}</h2>
         <p>{lang === 'en'
           ? 'Aggregates env validation, payment readiness, publish/quota state, node health and backup/SMTP checks. Warnings and manual drills still deserve a pass before announcing publicly. Full ordered runbook: docs/launch-checklist.md.'
           : 'Tổng hợp kiểm tra env, cổng thanh toán, xuất bản/quota, sức khỏe node và backup/SMTP. Cảnh báo và các bước thủ công vẫn nên rà xong trước khi công khai. Runbook đầy đủ theo thứ tự: docs/launch-checklist.md.'}</p>
@@ -122,7 +126,7 @@ const donePct = total ? Math.round(((counts.ok + counts.off) / total) * 100) : 0
   .lnc-item-body { display: grid; gap: .3rem; min-width: 0; }
   .lnc-item-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
   .lnc-item-body p { margin: 0; opacity: .87; overflow-wrap: anywhere; }
-  .lnc-fix { display: inline-flex; align-items: center; gap: .3rem; font-weight: 700; font-size: .86rem; width: fit-content; }
+  .lnc-fix { display: inline-flex; align-items: center; gap: .3rem; font-weight: 700; font-size: .86rem; width: fit-content; min-height: 44px; padding: .35rem .2rem; }
   @media (max-width: 640px) {
     .lnc-summary-main { flex-direction: column; }
     .lnc-item { padding: .65rem .7rem; }

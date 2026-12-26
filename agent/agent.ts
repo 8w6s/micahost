@@ -27,6 +27,7 @@ import {
   WakeProxyManager,
   createPanelWakeRequester,
   normalizeWakeConfig,
+  normalizeWakeConfigWithReport,
   type WakeConfig,
   type WakeProxyStatus,
 } from './wake-proxy';
@@ -3488,15 +3489,32 @@ async function applyWakeConfigPush(raw: unknown): Promise<Response> {
     }, 409);
   }
   let wakeConfig: WakeConfig;
+  let rejected: ReturnType<typeof normalizeWakeConfigWithReport>['rejected'];
   try {
-    wakeConfig = normalizeWakeConfig(raw);
+    // M4: per-service validation is isolated — valid services apply,
+    // invalid ones are reported back instead of freezing the node.
+    ({ config: wakeConfig, rejected } = normalizeWakeConfigWithReport(raw));
   } catch (error) {
     if (error instanceof WakeConfigError) throw new AgentError(400, error.message);
     throw error;
   }
   const result = await getWakeManager().applyConfig(wakeConfig);
   if (result.applied) persistWakeConfig(wakeConfig);
-  return json({ ok: result.applied, reason: result.reason ?? null, wake: result.status });
+  // M3: a snapshot that applied but could not bind a listener is NOT
+  // ok — the panel must see and log it (it retries on the next push,
+  // and applyConfig re-binds errored listeners). Rejected services are
+  // reported the same way for the panel to surface per service.
+  const listenerErrors = result.status.listeners.filter((l) => l.error);
+  return json({
+    ok: result.applied && listenerErrors.length === 0,
+    applied: result.applied,
+    reason: result.reason
+      ?? (listenerErrors.length
+        ? `wake listener failed: ${listenerErrors.map((l) => `:${l.port} ${l.error}`).join('; ')}`
+        : null),
+    rejected,
+    wake: result.status,
+  });
 }
 
 function wakeStatus(): WakeProxyStatus | { enabled: false } {

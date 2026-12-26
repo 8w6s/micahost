@@ -19,7 +19,7 @@ let otherNodeId: string;
 
 const TOKEN = 'a'.repeat(48);
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
-const ENV = { MICAHOST_ORIGIN: 'https://micahost.example.test' };
+const ENV = { MICAHOST_ORIGIN: 'https://micahost.example.test', MICAHOST_WAKE_MODE: 'node' };
 
 function insertService(opts: {
   hostname?: string | null;
@@ -28,6 +28,8 @@ function insertService(opts: {
   status?: string;
   node?: string;
   publishedPort?: number | null;
+  expiresAt?: number;
+  billingType?: string;
 } = {}) {
   const db = database();
   const orderId = crypto.randomUUID();
@@ -37,14 +39,14 @@ function insertService(opts: {
     .run(orderId, accountId, NOW);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id, hostname, published_host_port)
     VALUES (?, ?, ?, 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, ?, ?)`)
-    .run(serviceId, orderId, accountId, opts.status ?? 'active', NOW, NOW + 30 * 86_400_000,
+    .run(serviceId, orderId, accountId, opts.status ?? 'active', NOW, opts.expiresAt ?? Math.max(NOW, Date.now()) + 30 * 86_400_000,
       `ctr-${serviceId.slice(0, 8)}`, opts.node ?? nodeId,
       opts.hostname === undefined ? `smp-${serviceId.slice(0, 6)}.example.test` : opts.hostname,
       opts.publishedPort === undefined ? 32768 : opts.publishedPort);
   ensureSleepSchema(db);
-  db.query(`INSERT INTO service_sleep_settings (service_id, enabled, state, updated_at)
-    VALUES (?, ?, ?, ?)`)
-    .run(serviceId, opts.enabled ?? 1, opts.state ?? 'sleeping', NOW);
+  db.query(`INSERT INTO service_sleep_settings (service_id, enabled, state, updated_at, billing_type)
+    VALUES (?, ?, ?, ?, ?)`)
+    .run(serviceId, opts.enabled ?? 1, opts.state ?? 'sleeping', NOW, opts.billingType ?? 'monthly');
   return serviceId;
 }
 
@@ -234,6 +236,7 @@ test('handle: accepted wake runs guarded hook + pushes refreshed config; denial 
   const accepted = signedRequest(serviceId);
   const result = await wakeNode.handleAgentWakeRequest(accepted.body, accepted.headers, {
     now: NOW,
+    env: ENV,
     wake: async (id, source) => {
       expect(id).toBe(serviceId);
       expect(source).toBe('agent_proxy');
@@ -249,6 +252,7 @@ test('handle: accepted wake runs guarded hook + pushes refreshed config; denial 
   const deniedReq = signedRequest(serviceId);
   const denied = await wakeNode.handleAgentWakeRequest(deniedReq.body, deniedReq.headers, {
     now: NOW,
+    env: ENV,
     wake: async () => ({
       accepted: false, state: 'sleeping', etaSeconds: 0, motd: '',
       reason: 'Ví cần tối thiểu 200 ₫ để đánh thức.',
@@ -265,6 +269,7 @@ test('handle: per-service rate limit caps wake floods', async () => {
   let wakeCalls = 0;
   const deps = {
     now: NOW,
+    env: ENV,
     wake: async () => {
       wakeCalls++;
       return { accepted: false, state: 'sleeping' as const, etaSeconds: 0, motd: '', reason: 'no' };
@@ -331,6 +336,7 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
         nonce: req.headers.get('x-mica-nonce'),
         signature: req.headers.get('x-mica-signature'),
       }, {
+        env: { MICAHOST_WAKE_MODE: 'node' },
         wake: async () => {
           backend = createServer((socket) => {
             socket.on('data', (chunk: Buffer) => socket.write(chunk));
@@ -342,7 +348,7 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
           return { accepted: true, state: 'awake', etaSeconds: 25, motd: '', reason: null };
         },
         pushConfig: (n) => wakeNode.pushWakeConfigToNode(n, {
-          env: { MICAHOST_ORIGIN: `http://127.0.0.1:${panel.port}`, MICAHOST_WAKE_NODE_PORT: String(wakePort) },
+          env: { MICAHOST_ORIGIN: `http://127.0.0.1:${panel.port}`, MICAHOST_WAKE_NODE_PORT: String(wakePort), MICAHOST_WAKE_MODE: 'node' },
           fetchImpl: pushShim as unknown as typeof fetch,
         }),
       });
@@ -354,6 +360,7 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
     const env = {
       MICAHOST_ORIGIN: `http://127.0.0.1:${panel.port}`,
       MICAHOST_WAKE_NODE_PORT: String(wakePort),
+      MICAHOST_WAKE_MODE: 'node',
     };
     const pushed = await wakeNode.pushWakeConfigToNode(node, {
       env, fetchImpl: pushShim as unknown as typeof fetch,
@@ -408,4 +415,132 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
     await manager.close();
     if (backend) await new Promise<void>((r) => backend!.close(() => r()));
   }
+});
+
+test('M1: agent wake callback is origin-exempt server-to-server, exact path only', async () => {
+  const mw = await import('../../src/lib/middleware-account');
+  expect(mw.isAgentWakeCallbackPath('/api/agent/wake')).toBe(true);
+  expect(mw.isAgentWakeCallbackPath('/api/agent/wake/')).toBe(true);
+  expect(mw.isAgentWakeCallbackPath('/api/agent/wake/extra')).toBe(false);
+  expect(mw.isAgentWakeCallbackPath('/api/agent')).toBe(false);
+  expect(mw.isServerToServerCallbackPath('/api/agent/wake')).toBe(true);
+  expect(mw.isServerToServerCallbackPath('/api/payments/card/callback')).toBe(true);
+  expect(mw.isServerToServerCallbackPath('/api/auth/login')).toBe(false);
+  expect(mw.pathNeedsAccount('/api/agent/wake', true)).toBe(false);
+});
+
+test('M2: wakeMode off/panel blocks callback, config push and sync', async () => {
+  wakeNode.resetWakeCallbackReplayCache();
+  const serviceId = insertService({ hostname: 'mode-gate.example.test' });
+  const node = database().query<import('../shop').InfraNode, [string]>(
+    'SELECT * FROM infra_nodes WHERE id = ?').get(nodeId)!;
+  for (const mode of ['off', 'panel']) {
+    let wakeCalls = 0;
+    let pushCalls = 0;
+    const req = signedRequest(serviceId);
+    const result = await wakeNode.handleAgentWakeRequest(req.body, req.headers, {
+      now: NOW,
+      env: { ...ENV, MICAHOST_WAKE_MODE: mode },
+      wake: async () => {
+        wakeCalls++;
+        return { accepted: true, state: 'awake', etaSeconds: 25, motd: '', reason: null };
+      },
+      pushConfig: async () => { pushCalls++; },
+    });
+    expect(result.status).toBe(409);
+    expect(result.body.accepted).toBe(false);
+    expect(result.body.error).toContain(mode);
+    expect(wakeCalls).toBe(0);
+    expect(pushCalls).toBe(0);
+
+    let fetchCalls = 0;
+    const pushed = await wakeNode.pushWakeConfigToNode(node, {
+      now: NOW,
+      env: { ...ENV, MICAHOST_WAKE_MODE: mode },
+      fetchImpl: (async () => { fetchCalls++; return Response.json({ ok: true }); }) as unknown as typeof fetch,
+    });
+    expect(pushed.ok).toBe(false);
+    expect(pushed.error).toContain('not node');
+    expect(fetchCalls).toBe(0);
+    expect(await wakeNode.syncWakeConfigs({ env: { ...ENV, MICAHOST_WAKE_MODE: mode } })).toEqual([]);
+  }
+});
+
+test('M3: panel treats agent ok:false / listener errors / rejected as push failure', async () => {
+  const node = database().query<import('../shop').InfraNode, [string]>(
+    'SELECT * FROM infra_nodes WHERE id = ?').get(nodeId)!;
+  const pushWith = (body: unknown, status = 200) => wakeNode.pushWakeConfigToNode(node, {
+    now: NOW + 5000,
+    env: ENV,
+    fetchImpl: (async () => typeof body === 'string'
+      ? new Response(body, { status })
+      : Response.json(body, { status })) as unknown as typeof fetch,
+  });
+  const stale = await pushWith({ ok: false, applied: false, reason: 'stale version', wake: { listeners: [] } });
+  expect(stale.ok).toBe(false);
+  expect(stale.error).toContain('stale version');
+  expect(stale.error).toContain('clock');
+
+  const listener = await pushWith({
+    ok: false, applied: true, reason: 'wake listener failed: :25565 EADDRINUSE',
+    wake: { listeners: [{ port: 25565, services: 3, error: 'EADDRINUSE' }] },
+  });
+  expect(listener.ok).toBe(false);
+  expect(listener.error).toContain('EADDRINUSE');
+
+  // Even an ok:true body carrying listener errors is a failure.
+  const sneaky = await pushWith({
+    ok: true, wake: { listeners: [{ port: 25565, services: 1, error: 'EACCES' }] },
+  });
+  expect(sneaky.ok).toBe(false);
+  expect(sneaky.error).toContain('EACCES');
+
+  const rejected = await pushWith({
+    ok: true,
+    rejected: [{ serviceId: 'svc-bad', reason: 'invalid hostname for svc-bad' }],
+    wake: { listeners: [{ port: 25565, services: 1, error: null }] },
+  });
+  expect(rejected.ok).toBe(false);
+  expect(rejected.rejected).toEqual([{ serviceId: 'svc-bad', reason: 'invalid hostname for svc-bad' }]);
+
+  const nonJson = await pushWith('<html>proxy error</html>');
+  expect(nonJson.ok).toBe(false);
+  expect(nonJson.error).toContain('not JSON');
+});
+
+test('M4/M5: build excludes bad hostname, caps at 512, expired-monthly is unavailable', () => {
+  const bad = insertService({ hostname: 'bad_host.example.test' });
+  const good = insertService({ hostname: 'still-good.example.test' });
+  const expired = insertService({
+    hostname: 'expired.example.test', state: 'awake', expiresAt: NOW - 1000,
+  });
+  const payByPlayExpired = insertService({
+    hostname: 'pbp.example.test', state: 'awake', expiresAt: NOW - 1000, billingType: 'pay_by_play',
+  });
+  const config = wakeNode.buildWakeConfigForNode(nodeId, { now: NOW, env: ENV })!;
+  const byId = new Map(config.services.map((x) => [x.serviceId, x]));
+  expect(byId.has(bad)).toBe(false);
+  expect(byId.get(good)?.state).toBe('sleeping');
+  expect(byId.get(expired)?.state).toBe('unavailable');
+  expect(byId.get(payByPlayExpired)?.state).toBe('awake');
+  expect(config.services.length).toBeLessThanOrEqual(wakeNode.WAKE_MAX_SERVICES_PER_NODE);
+
+  // Cap isolation on a fresh node: 513 sleep-enabled services -> 512
+  // routed, the 513th (hostname order) excluded, node not frozen.
+  const capNodeId = crypto.randomUUID();
+  database().query(`INSERT INTO infra_nodes (id, name, driver, endpoint, auth_token, enabled, created_at, updated_at)
+    VALUES (?, 'cap-node', 'mica-agent', 'https://cap.example.test', ?, 1, 0, 0)`).run(capNodeId, TOKEN);
+  const ids: string[] = [];
+  const insertMany = database().transaction(() => {
+    for (let i = 0; i < 513; i++) {
+      ids.push(insertService({
+        hostname: `cap-${String(i).padStart(3, '0')}.example.test`, node: capNodeId,
+      }));
+    }
+  });
+  insertMany();
+  const capped = wakeNode.buildWakeConfigForNode(capNodeId, { now: NOW, env: ENV })!;
+  expect(capped.services).toHaveLength(512);
+  expect(capped.services.some((x) => x.serviceId === ids[512])).toBe(false);
+  expect(capped.services.some((x) => x.serviceId === ids[0])).toBe(true);
 });

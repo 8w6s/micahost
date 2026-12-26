@@ -61,6 +61,9 @@ export interface LaunchLineState {
 
 export interface LaunchSnapshot {
   production: boolean;
+  /** Snapshot reads that failed (bughunt6 L4): never fail open — any
+   *  entry here blocks the verdict until the underlying read works. */
+  snapshotErrors: string[];
   envErrors: string[];
   envWarnings: string[];
   demoFlagsOn: string[];
@@ -92,7 +95,9 @@ export interface LaunchSnapshot {
 
 export interface LaunchReadiness {
   production: boolean;
-  /** True when nothing blocks opening sales (warnings/manual may remain). */
+  /** True only in production with zero blockers (bughunt6 L3: a dev
+   *  host with no blockers is a preview, never "ready to sell";
+   *  warnings/manual drills may still remain and are counted). */
   readyToSell: boolean;
   counts: Record<LaunchStatus, number>;
   checks: LaunchCheck[];
@@ -106,6 +111,13 @@ const check = (
 
 export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   const checks: LaunchCheck[] = [];
+
+  if (s.snapshotErrors.length) {
+    checks.push(check('snapshot', 'core', 'block',
+      'Đọc dữ liệu checklist', 'Checklist data reads',
+      `Không đọc được: ${s.snapshotErrors.join(', ')}. Checklist không kết luận "sẵn sàng" khi dữ liệu nền lỗi — kiểm tra DB/bảng tương ứng rồi tải lại.`,
+      `Could not read: ${s.snapshotErrors.join(', ')}. The checklist never verdicts "ready" on broken underlying data — check the DB/tables and reload.`));
+  }
 
   /* ---- Core: environment + demo data + admin ---- */
   if (!s.production) {
@@ -327,13 +339,26 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       'Chưa đăng ký node nào đang bật: bán gói game/code sẽ không cấp phát được. Bootstrap node OVH + đăng ký Mica Agent trước khi mở bán.',
       'No enabled node registered: game/code plans cannot provision. Bootstrap the OVH node and register its Mica Agent before selling.',
       '/admin/infrastructure/'));
-  } else if (agents && agents.total > 0 && agents.up === 0) {
+  } else if (!agents || agents.total === 0) {
+    // L4: enabled nodes of other drivers (proxmox/docker) or a failed
+    // health read must not verdict OK — game/code provisioning needs
+    // at least one healthy Mica Agent node.
+    checks.push(check('node', 'infra', 'block',
+      'Node game (Mica Agent)', 'Game node (Mica Agent)',
+      agents
+        ? `${s.enabledNodeCount} node đang bật nhưng không có node Mica Agent nào đang bật: gói game/code cấp phát qua Mica Agent nên chưa bán được. Đăng ký/bật node Mica Agent trước khi mở bán.`
+        : 'Không đọc được sức khỏe Mica Agent (lỗi DB/bảng infra_nodes): chưa xác minh được node cấp phát. Kiểm tra DB rồi tải lại checklist.',
+      agents
+        ? `${s.enabledNodeCount} enabled node(s) but no enabled Mica Agent node: game/code plans provision through Mica Agent, so they cannot sell yet. Register/enable a Mica Agent node before selling.`
+        : 'Could not read Mica Agent health (DB/infra_nodes error): provisioning capacity is unverified. Check the DB and reload the checklist.',
+      '/admin/infrastructure/'));
+  } else if (agents.up === 0) {
     checks.push(check('node', 'infra', 'block',
       'Node game (Mica Agent)', 'Game node (Mica Agent)',
       `${s.enabledNodeCount} node đang bật nhưng không agent nào khỏe (down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}, unknown ${agents.unknown}). Kiểm tra agent/firewall trước khi mở bán.`,
       `${s.enabledNodeCount} enabled node(s) but no healthy agent (down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}, unknown ${agents.unknown}). Check the agent/firewall before selling.`,
       '/admin/infrastructure/'));
-  } else if (agents && (agents.down > 0 || agents.degraded > 0 || agents.stale > 0)) {
+  } else if (agents.down > 0 || agents.degraded > 0 || agents.stale > 0) {
     checks.push(check('node', 'infra', 'warn',
       'Node game (Mica Agent)', 'Game node (Mica Agent)',
       `${agents.up}/${agents.total} agent khỏe; còn down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}.`,
@@ -342,12 +367,8 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   } else {
     checks.push(check('node', 'infra', 'ok',
       'Node game (Mica Agent)', 'Game node (Mica Agent)',
-      agents && agents.total > 0
-        ? `${agents.up}/${agents.total} agent khỏe, sẵn sàng cấp phát.`
-        : `${s.enabledNodeCount} node đang bật (chưa có dữ liệu probe agent).`,
-      agents && agents.total > 0
-        ? `${agents.up}/${agents.total} agents healthy, ready to provision.`
-        : `${s.enabledNodeCount} enabled node(s) (no agent probe data yet).`,
+      `${agents.up}/${agents.total} agent khỏe, sẵn sàng cấp phát.`,
+      `${agents.up}/${agents.total} agents healthy, ready to provision.`,
       '/admin/infrastructure/'));
   }
 
@@ -420,41 +441,50 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
 export function summarizeLaunchChecks(checks: LaunchCheck[], production: boolean): LaunchReadiness {
   const counts: Record<LaunchStatus, number> = { ok: 0, warn: 0, block: 0, off: 0, manual: 0 };
   for (const entry of checks) counts[entry.status] += 1;
-  return { production, readyToSell: counts.block === 0, counts, checks };
+  return { production, readyToSell: production && counts.block === 0, counts, checks };
 }
 
 /* ------------------------------------------------------------------ */
 /* Snapshot collection from env + DB + existing readiness helpers      */
 /* ------------------------------------------------------------------ */
 
-function countQuery(sql: string): number {
+function countQuery(errors: string[], label: string, sql: string): number {
   try {
     return database().query<{ count: number }, []>(sql).get()?.count ?? 0;
   } catch {
+    // L4: a failed count is unknown, not zero — record it so the
+    // verdict blocks instead of reporting demo/admin/node data as OK.
+    errors.push(label);
     return 0;
   }
 }
 
-function settingSaved(key: string): boolean {
+function settingSaved(errors: string[], label: string, key: string): boolean {
   try {
     return Boolean(database()
       .query<{ key: string }, [string]>('SELECT key FROM shop_settings WHERE key = ?')
       .get(key));
   } catch {
+    errors.push(label);
     return false;
   }
 }
 
-function lineState(line: 'game' | 'code'): LaunchLineState {
-  const candidates = listPublishCandidates().filter((c) => c.line === line);
-  return {
-    published: candidates.filter((c) => c.enabled).length,
-    drafts: candidates.filter((c) => !c.enabled && !c.blockReason).length,
-    blocked: candidates.filter((c) => !c.enabled && c.blockReason).length,
-  };
+function lineState(errors: string[], line: 'game' | 'code'): LaunchLineState {
+  try {
+    const candidates = listPublishCandidates().filter((c) => c.line === line);
+    return {
+      published: candidates.filter((c) => c.enabled).length,
+      drafts: candidates.filter((c) => !c.enabled && !c.blockReason).length,
+      blocked: candidates.filter((c) => !c.enabled && c.blockReason).length,
+    };
+  } catch {
+    errors.push(`catalog ${line}`);
+    return { published: 0, drafts: 0, blocked: 0 };
+  }
 }
 
-function imagePinning(): { publishedUnpinned: string[]; draftUnpinned: number } {
+function imagePinning(errors: string[]): { publishedUnpinned: string[]; draftUnpinned: number } {
   const publishedUnpinned: string[] = [];
   let draftUnpinned = 0;
   try {
@@ -473,7 +503,7 @@ function imagePinning(): { publishedUnpinned: string[]; draftUnpinned: number } 
       if (row.enabled === 1) publishedUnpinned.push(`${row.name} (${image})`);
       else draftUnpinned += 1;
     }
-  } catch { /* catalog table absent on a brand-new DB */ }
+  } catch { errors.push('image pinning (catalog_products)'); }
   return { publishedUnpinned, draftUnpinned };
 }
 
@@ -502,47 +532,66 @@ export function collectLaunchSnapshot(
   env: Record<string, string | undefined> = process.env,
 ): LaunchSnapshot {
   const validation = validateProductionEnv(env);
-  const quota = quotaState();
-  const images = imagePinning();
+  const snapshotErrors: string[] = [];
+  let quota: Pick<QuotaState, 'config' | 'quotaRamGb' | 'remainingRamGb' | 'full'>;
+  try {
+    const state = quotaState();
+    quota = {
+      config: state.config,
+      quotaRamGb: state.quotaRamGb,
+      remainingRamGb: state.remainingRamGb,
+      full: state.full,
+    };
+  } catch {
+    snapshotErrors.push('quota');
+    quota = {
+      config: {
+        nodeRamGb: 0, hostReserveRamGb: 0, quotaPercent: 0,
+        waitlistHoldHours: 48, waitlistNotifyMode: 'auto',
+      },
+      quotaRamGb: 0,
+      remainingRamGb: 0,
+      full: true,
+    };
+  }
+  const images = imagePinning(snapshotErrors);
   const backup = backupConfig();
   const ovh = readOvhApiConfig(env);
-  return {
+  const snapshot: LaunchSnapshot = {
     production: isProductionEnv(env),
+    snapshotErrors,
     envErrors: validation.errors,
     envWarnings: validation.warnings,
     demoFlagsOn: DEMO_FLAG_KEYS.filter((key) => isOn(env, key)),
-    adminCount: countQuery("SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'"),
+    adminCount: countQuery(snapshotErrors, 'admin count',
+      "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'"),
     adminPasswordEnvSet: Boolean((env.MICAHOST_ADMIN_PASSWORD ?? '').trim()),
-    demoAccountCount: countQuery(
+    demoAccountCount: countQuery(snapshotErrors, 'demo accounts',
       `SELECT COUNT(*) AS count FROM accounts
        WHERE LOWER(email) LIKE '%@micahost.demo' OR LOWER(email) LIKE '%@example.%'
           OR LOWER(email) LIKE 'demo@%'`,
     ),
-    demoProductEnabledCount: countQuery(
+    demoProductEnabledCount: countQuery(snapshotErrors, 'demo products',
       `SELECT COUNT(*) AS count FROM catalog_products
        WHERE enabled = 1 AND (id = 'micahost-demo-vps' OR name LIKE 'DEMO %')`,
     ),
-    legacyDemoOrderCount: countQuery(
+    legacyDemoOrderCount: countQuery(snapshotErrors, 'legacy demo orders',
       `SELECT COUNT(*) AS count FROM orders
        WHERE product_id = 'micahost-demo-vps' OR product_name LIKE 'DEMO %'`,
     ),
     payments: { ...getPaymentAvailability(), cardKind: cardTopupAvailability(env).kind },
-    pricingConfigSaved: settingSaved(PRICING_CONFIG_KEY),
-    publishConfigSaved: settingSaved(PUBLISH_CONFIG_KEY),
-    quota: {
-      config: quota.config,
-      quotaRamGb: quota.quotaRamGb,
-      remainingRamGb: quota.remainingRamGb,
-      full: quota.full,
-    },
-    gameLine: lineState('game'),
-    codeLine: lineState('code'),
+    pricingConfigSaved: settingSaved(snapshotErrors, 'pricing config', PRICING_CONFIG_KEY),
+    publishConfigSaved: settingSaved(snapshotErrors, 'publish config', PUBLISH_CONFIG_KEY),
+    quota,
+    gameLine: lineState(snapshotErrors, 'game'),
+    codeLine: lineState(snapshotErrors, 'code'),
     publishedUnpinnedImages: images.publishedUnpinned,
     draftUnpinnedImageCount: images.draftUnpinned,
     infraEnabled: ovhInfraEnabled(env),
     ovhConfigured: ovh !== null,
     ovhAllowOrder: ovh?.allowOrder ?? false,
-    enabledNodeCount: countQuery('SELECT COUNT(*) AS count FROM infra_nodes WHERE enabled = 1'),
+    enabledNodeCount: countQuery(snapshotErrors, 'enabled nodes',
+      'SELECT COUNT(*) AS count FROM infra_nodes WHERE enabled = 1'),
     agents: summarizeAgentHealth(database(), Date.now()),
     backupDir: backup.dir,
     backupDirWritable: backupDirWritable(backup.dir),
@@ -551,11 +600,23 @@ export function collectLaunchSnapshot(
     metricsTokenSet: Boolean((env.MICAHOST_METRICS_TOKEN ?? '').trim() || (env.MICAHOST_HEALTH_TOKEN ?? '').trim()),
     turnstileConfigured: Boolean((env.TURNSTILE_SITE_KEY ?? '').trim() && (env.TURNSTILE_SECRET_KEY ?? '').trim()),
   };
+  return snapshot;
 }
 
 export function collectLaunchReadiness(
   env: Record<string, string | undefined> = process.env,
 ): LaunchReadiness {
-  const snapshot = collectLaunchSnapshot(env);
-  return summarizeLaunchChecks(buildLaunchChecks(snapshot), snapshot.production);
+  try {
+    const snapshot = collectLaunchSnapshot(env);
+    return summarizeLaunchChecks(buildLaunchChecks(snapshot), snapshot.production);
+  } catch {
+    // Collected for the sidebar badge on every full-admin page (L3):
+    // a collection failure must surface as a blocker, never 500 the
+    // whole admin or silently verdict ready.
+    const production = isProductionEnv(env);
+    return summarizeLaunchChecks([check('snapshot', 'core', 'block',
+      'Đọc dữ liệu checklist', 'Checklist data reads',
+      'Không thu thập được dữ liệu checklist (lỗi DB/cấu hình). Kiểm tra log panel và DB rồi tải lại.',
+      'Could not collect checklist data (DB/config error). Check the panel log and DB, then reload.')], production);
+  }
 }

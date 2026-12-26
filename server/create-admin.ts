@@ -1,5 +1,4 @@
-import { createAccount, database, normalizeEmail, validEmail } from './accounts';
-import { isProductionEnv } from './env-validation';
+import { createAdminBootstrap } from './admin-bootstrap';
 
 /**
  * First-run admin bootstrap: `bun run admin:create -- you@example.com`
@@ -7,38 +6,43 @@ import { isProductionEnv } from './env-validation';
  * visible in `ps`). There is deliberately NO default/seeded admin: a
  * fresh production DB has zero accounts until the operator runs this.
  *
- * Launch guards:
- * - Admin password must be 12–128 chars (stricter than the customer
- *   minimum of 8; this account can move money).
- * - In production, if an admin already exists, creating ANOTHER one
- *   needs the explicit MICAHOST_ADMIN_CREATE_CONFIRM=1, so a stray rerun
- *   on the live host cannot silently mint a second full admin. Dev/test
- *   seeding stays frictionless.
+ * Launch guards (logic + tests in server/admin-bootstrap.ts):
+ * - Admin password 12–128 chars AND not weak (distinct chars, character
+ *   classes or long passphrase, no common-password substrings) — this
+ *   account can move money.
+ * - If an admin already exists and the DB looks live (production env,
+ *   or any orders/services/invoices/wallet rows), creating ANOTHER one
+ *   needs MICAHOST_ADMIN_CREATE_CONFIRM=1, so a stray rerun on the live
+ *   host — even from a shell without NODE_ENV loaded — cannot silently
+ *   mint a second full admin. Dev/test seeding on an empty DB stays
+ *   frictionless.
+ * - Gate check + insert + audit-log entry are one atomic transaction.
  * - The password is operator-chosen, so no forced change on first login;
  *   instead the success message reminds to unset the env var (env:check
  *   also warns while it lingers) and to rotate it if it ever sat in a
  *   shell history / .env file longer than the bootstrap.
  */
 
-const email = normalizeEmail(process.argv[2] ?? '');
+const email = process.argv[2] ?? '';
 const password = process.env.MICAHOST_ADMIN_PASSWORD ?? '';
-if (!validEmail(email) || password.length < 12 || password.length > 128) {
-  console.error('Cần email hợp lệ và MICAHOST_ADMIN_PASSWORD dài 12–128 ký tự (mật khẩu quản trị tối thiểu 12).');
+if (!password) {
+  console.error('Cần email hợp lệ và MICAHOST_ADMIN_PASSWORD dài 12–128 ký tự, không yếu (mật khẩu quản trị).');
   process.exit(1);
 }
 
-const existingAdmins = database()
-  .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'")
-  .get()?.count ?? 0;
-if (existingAdmins > 0 && isProductionEnv() && process.env.MICAHOST_ADMIN_CREATE_CONFIRM !== '1') {
-  console.error(
-    `Đã có ${existingAdmins} tài khoản quản trị. Tạo thêm quản trị tối cao cần đặt MICAHOST_ADMIN_CREATE_CONFIRM=1 để xác nhận có chủ đích.`,
-  );
-  process.exit(1);
-}
-
-if (!await createAccount(email, password, 'admin')) {
-  console.error('Email đã được dùng. Không thay đổi quyền tài khoản hiện có.');
+const result = await createAdminBootstrap({ email, password });
+if (!result.ok) {
+  if (result.code === 'confirm-required') {
+    console.error(
+      `Đã có ${result.existingAdmins} tài khoản quản trị và DB trông như DB thật. Tạo thêm quản trị tối cao cần đặt MICAHOST_ADMIN_CREATE_CONFIRM=1 để xác nhận có chủ đích.`,
+    );
+  } else if (result.code === 'weak-password') {
+    console.error(`Mật khẩu quản trị quá yếu: ${result.reason}.`);
+  } else if (result.code === 'email-used') {
+    console.error('Email đã được dùng. Không thay đổi quyền tài khoản hiện có.');
+  } else {
+    console.error('Cần email hợp lệ và MICAHOST_ADMIN_PASSWORD dài 12–128 ký tự, không yếu (mật khẩu quản trị).');
+  }
   process.exit(1);
 }
 console.log('Đã tạo tài khoản quản trị.');

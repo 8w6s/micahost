@@ -400,7 +400,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 <template data-er-artifact-template>
   <div class="er-artifact-row">
     <label>{t.artifactKind}
-      <select data-field="kind">
+      <select data-field="kind" name="artifact_kind">
         <option value="plugin">Plugin</option>
         <option value="mod">Mod</option>
         <option value="datapack">Datapack</option>
@@ -408,29 +408,29 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       </select>
     </label>
     <label>{t.artifactName}
-      <input data-field="name" placeholder="LuckPerms" autocomplete="off" />
+      <input data-field="name" name="artifact_name" placeholder="LuckPerms" autocomplete="off" />
     </label>
     <label>{t.artifactSource}
-      <select data-field="sourceType">
+      <select data-field="sourceType" name="artifact_source_type">
         <option value="modrinth">Modrinth</option>
         <option value="hangar">Hangar</option>
         <option value="url">URL HTTPS</option>
       </select>
     </label>
-    <label>{t.artifactProject}
-      <input data-field="projectId" placeholder="luckperms" autocomplete="off" />
+    <label data-er-registry-field>{t.artifactProject}
+      <input data-field="projectId" name="artifact_project_id" placeholder="luckperms" autocomplete="off" />
     </label>
-    <label>{t.artifactVersion}
-      <input data-field="versionId" placeholder="5.4.141" autocomplete="off" />
+    <label data-er-registry-field>{t.artifactVersion}
+      <input data-field="versionId" name="artifact_version_id" placeholder="5.4.141" autocomplete="off" />
     </label>
-    <label>{t.artifactUrl}
-      <input data-field="url" placeholder="https://…" autocomplete="off" />
+    <label data-er-url-field hidden>{t.artifactUrl}
+      <input data-field="url" name="artifact_url" placeholder="https://…" autocomplete="off" />
     </label>
     <label>{t.artifactName} file
-      <input data-field="fileName" placeholder="LuckPerms-Bukkit.jar" autocomplete="off" />
+      <input data-field="fileName" name="artifact_file_name" placeholder="LuckPerms-Bukkit.jar" autocomplete="off" />
     </label>
     <label class="er-span">{t.artifactSha}
-      <input data-field="sha256" placeholder="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" autocomplete="off" spellcheck="false" />
+      <input data-field="sha256" name="artifact_sha256" placeholder="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" autocomplete="off" spellcheck="false" />
     </label>
     <small class="er-muted er-span" data-er-hangar-hint hidden>{t.hangarHint}</small>
     <button class="er-ghost-danger" type="button" data-er-remove-artifact>{t.removeArtifact}</button>
@@ -552,6 +552,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   .er-artifacts legend { font-size: 13px; font-weight: 800; padding: 0 6px; }
   .er-artifact-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); margin-bottom: 12px; }
   .er-artifact-row label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 700; }
+  .er-artifact-row label[hidden] { display: none; }
   .er-form-actions { display: flex; gap: 10px; flex-wrap: wrap; }
   .er-import { display: grid; gap: 10px; justify-items: start; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
   .er-import label { width: 100%; }
@@ -698,12 +699,25 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       const sourceSelect = node.querySelector<HTMLSelectElement>('[data-field="sourceType"]')!;
       const syncSourceHints = () => {
         const isHangar = sourceSelect.value === 'hangar';
+        const isUrl = sourceSelect.value === 'url';
         const hint = node.querySelector<HTMLElement>('[data-er-hangar-hint]');
         if (hint) hint.hidden = !isHangar;
         const project = node.querySelector<HTMLInputElement>('[data-field="projectId"]');
         const version = node.querySelector<HTMLInputElement>('[data-field="versionId"]');
         if (project) project.placeholder = isHangar ? 'ViaVersion' : 'luckperms';
         if (version) version.placeholder = isHangar ? '5.9.0' : '5.4.141';
+        // L7 (bughunt6): show only the fields the chosen source uses —
+        // URL for URL sources, project/version for Modrinth/Hangar —
+        // and disable the hidden ones so mixed-source input is
+        // impossible instead of silently ignored.
+        node.querySelectorAll<HTMLElement>('[data-er-url-field]').forEach((label) => {
+          label.hidden = !isUrl;
+          label.querySelector('input')?.toggleAttribute('disabled', !isUrl);
+        });
+        node.querySelectorAll<HTMLElement>('[data-er-registry-field]').forEach((label) => {
+          label.hidden = isUrl;
+          label.querySelector('input')?.toggleAttribute('disabled', isUrl);
+        });
       };
       sourceSelect.addEventListener('change', syncSourceHints);
       syncSourceHints();

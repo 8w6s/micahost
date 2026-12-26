@@ -11,6 +11,7 @@ import {
   encodeVarInt,
   isLocalBackendHost,
   normalizeWakeConfig,
+  normalizeWakeConfigWithReport,
   parseWakePacket,
   signWakeCallback,
   validPanelCallbackUrl,
@@ -127,32 +128,54 @@ describe('normalizeWakeConfig', () => {
     expect(cfg.services[0].versionName).toContain('Micahost');
   });
 
-  test('rejects public backend hosts (no open relay), bad callback URLs, dup routes', () => {
-    expect(() => config({ listenPort: 25565 }, { backendHost: '8.8.8.8' })).toThrow(WakeConfigError);
-    expect(() => config({ listenPort: 25565 }, { backendHost: 'evil.example.com' })).toThrow(WakeConfigError);
+  test('M4: bad services are isolated + reported, snapshot-level errors still throw', () => {
+    // Public backend host (open relay) drops only that service.
+    const relay = normalizeWakeConfigWithReport({
+      version: 1, nodeId: 'n', panelCallbackUrl: 'https://panel.example.test/x',
+      services: [
+        { serviceId: 'evil', hostname: 'evil.example.test', state: 'sleeping', backendHost: '8.8.8.8', backendPort: 1 },
+        { serviceId: 'good', hostname: 'good.example.test', state: 'sleeping', backendPort: 2 },
+      ],
+    });
+    expect(relay.config.services.map((x) => x.serviceId)).toEqual(['good']);
+    expect(relay.rejected).toHaveLength(1);
+    expect(relay.rejected[0].serviceId).toBe('evil');
+    expect(relay.rejected[0].reason).toContain('loopback/private');
+    // Bad callback URL is snapshot-level: still all-or-nothing.
     expect(() => normalizeWakeConfig({
       version: 1, nodeId: 'n', panelCallbackUrl: 'http://panel.example.test/api/agent/wake', services: [],
     })).toThrow(WakeConfigError);
-    expect(() => normalizeWakeConfig({
+    // Duplicate route: first wins, second reported (panel excludes both
+    // before pushing; agent never guesses between claimants it keeps).
+    const dup = normalizeWakeConfigWithReport({
       version: 1, nodeId: 'n', panelCallbackUrl: 'https://panel.example.test/x',
       services: [
         { serviceId: 'a', hostname: 'smp.example.test', state: 'sleeping', backendPort: 1 },
         { serviceId: 'b', hostname: 'SMP.example.test.', state: 'sleeping', backendPort: 2 },
+        { serviceId: 'c', hostname: 'bad_host.example.test', state: 'sleeping', backendPort: 3 },
       ],
-    })).toThrow(/duplicate hostname/);
+    });
+    expect(dup.config.services.map((x) => x.serviceId)).toEqual(['a']);
+    expect(dup.rejected.map((r) => r.serviceId)).toEqual(['b', 'c']);
+    expect(dup.rejected[0].reason).toContain('duplicate hostname');
+    expect(dup.rejected[1].reason).toContain('invalid hostname');
     expect(isLocalBackendHost('172.17.0.1')).toBe(true);
     expect(isLocalBackendHost('172.32.0.1')).toBe(false);
     expect(validPanelCallbackUrl('http://127.0.0.1:4321/api/agent/wake')).toBe(true);
     expect(validPanelCallbackUrl('https://user:pass@panel.example.test/x')).toBe(false);
   });
 
-  test('caps service count and motd length', () => {
+  test('M4: 513th service is dropped + reported, first 512 apply; motd capped', () => {
     const many = Array.from({ length: 513 }, (_, i) => ({
       serviceId: `svc-${i}`, hostname: `s${i}.example.test`, state: 'sleeping', backendPort: 1,
     }));
-    expect(() => normalizeWakeConfig({
+    const result = normalizeWakeConfigWithReport({
       version: 1, nodeId: 'n', panelCallbackUrl: 'https://panel.example.test/x', services: many,
-    })).toThrow(/at most 512/);
+    });
+    expect(result.config.services).toHaveLength(512);
+    expect(result.rejected).toHaveLength(1);
+    expect(result.rejected[0].serviceId).toBe('svc-512');
+    expect(result.rejected[0].reason).toContain('512');
     const cfg = config({ listenPort: 25565 }, { motd: 'x'.repeat(900) });
     expect(cfg.services[0].motd.length).toBe(512);
   });
@@ -423,5 +446,70 @@ describe('WakeProxyManager', () => {
     const kicked = await readUntil(socket, (buf) => buf.length > 0);
     expect(kicked.toString('utf8')).toContain('đang thức dậy');
     socket.destroy();
+  });
+
+  test('M5: unavailable (suspended/expired) kicks and never splices, status stays local', async () => {
+    const backend = await mockBackend();
+    const port = await freePort();
+    let wakeCalls = 0;
+    await managerWith(async () => { wakeCalls++; return { accepted: true, reason: null }; },
+      config({ listenPort: port }, { backendPort: backend.port, state: 'unavailable' }));
+    const socket = await clientSocket(port);
+    socket.write(handshakePacket('smp.example.test', 2));
+    const kicked = await readUntil(socket, (buf) => buf.length > 0);
+    expect(kicked.toString('utf8')).toContain('không khả dụng');
+    socket.destroy();
+    // Status ping is answered locally, not spliced to the still-up backend.
+    const ping = await clientSocket(port);
+    ping.write(Buffer.concat([handshakePacket('smp.example.test', 1), encodePacket(0x00)]));
+    const motd = await readUntil(ping, (buf) => buf.length > 0);
+    expect(motd.toString('utf8')).toContain('đang ngủ');
+    ping.destroy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(backend.received).toHaveLength(0);
+    expect(wakeCalls).toBe(0);
+  });
+
+  test('M3: errored listener is retried on the next apply and heals', async () => {
+    const port = await freePort();
+    // Occupy the wake port so the first bind fails (rollout race).
+    const occupier = createServer();
+    await new Promise<void>((resolve) => occupier.listen(port, '127.0.0.1', resolve));
+    const manager = new WakeProxyManager({
+      requestWake: async () => ({ accepted: false, reason: 'no' }),
+      listenHost: '127.0.0.1', pollMs: 25, holdTimeoutMs: 1000, handshakeTimeoutMs: 1000,
+    });
+    closers.push(() => manager.close());
+    const cfg = config({ version: 3, listenPort: port });
+    const first = await manager.applyConfig(cfg);
+    expect(first.applied).toBe(true);
+    expect(first.status.listeners).toHaveLength(1);
+    expect(first.status.listeners[0].error).toBeTruthy();
+    await new Promise<void>((resolve) => occupier.close(() => resolve()));
+    // Same-version identical re-push (panel retry) re-binds the listener.
+    const second = await manager.applyConfig(cfg);
+    expect(second.applied).toBe(true);
+    expect(second.status.listeners[0].error).toBeNull();
+    const socket = await clientSocket(port);
+    socket.write(Buffer.concat([handshakePacket('smp.example.test', 1), encodePacket(0x00)]));
+    const motd = await readUntil(socket, (buf) => buf.length > 0);
+    expect(motd.toString('utf8')).toContain('đang ngủ');
+    socket.destroy();
+  });
+
+  test('L8: same-version different-content snapshot is rejected', async () => {
+    const backend = await mockBackend();
+    const port = await freePort();
+    const manager = await managerWith(async () => ({ accepted: false, reason: 'no' }),
+      config({ version: 9, listenPort: port }, { backendPort: backend.port, state: 'sleeping' }));
+    const conflict = await manager.applyConfig(
+      config({ version: 9, listenPort: port }, { backendPort: backend.port, state: 'awake' }));
+    expect(conflict.applied).toBe(false);
+    expect(conflict.reason).toContain('stale version');
+    expect(manager.currentConfig()!.services[0].state).toBe('sleeping');
+    // Identical re-push still applies (listener retry path).
+    const identical = await manager.applyConfig(
+      config({ version: 9, listenPort: port }, { backendPort: backend.port, state: 'sleeping' }));
+    expect(identical.applied).toBe(true);
   });
 });
