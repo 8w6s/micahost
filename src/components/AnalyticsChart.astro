@@ -102,6 +102,8 @@ const humanizeMethod = (raw: string) => {
   if (key === 'admin_direct') return lang === 'en' ? 'Granted by admin' : 'Admin cấp trực tiếp';
   if (key === 'bank_transfer' || key === 'bank') return lang === 'en' ? 'Bank transfer / VietQR' : 'Chuyển khoản ngân hàng';
   if (key === 'sepay') return lang === 'en' ? 'SePay (automatic)' : 'SePay tự động';
+  if (key === 'vietqr') return lang === 'en' ? 'VietQR bank transfer' : 'Chuyển khoản VietQR';
+  if (key === 'card') return lang === 'en' ? 'Prepaid card' : 'Thẻ cào';
   if (key === 'wallet' || key === 'balance') return lang === 'en' ? 'Micahost wallet balance' : 'Số dư ví Micahost';
   if (key === 'crypto') return 'Crypto';
   if (key === 'paypal') return 'PayPal';
