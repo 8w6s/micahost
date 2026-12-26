@@ -1,5 +1,11 @@
 # Định giá mặc định (áp từ nghiên cứu 2026-12-26)
 
+> ⚠️ Đây là giá **mặc định trong code**, chưa phải giá bán đã duyệt.
+> Đề xuất định giá lại (game theo giờ chơi thật 350–400₫/h ở 4GB trần
+> 89–99k/tháng…, code 9/19/39/69k) đang chờ chủ shop chốt — cổng quyết
+> định ở `docs/launch-checklist.md` mục 0. Không xuất bản gói nào trước
+> khi chốt; checklist ra mắt cảnh báo tới khi cấu hình giá được lưu.
+
 Nguồn: `micahost-review/pricing-2026-12-26.md` (thị trường VN + margin node
 OVH Rise-Game-1 Singapore). Code: `server/pricing.ts` (mặc định + config
 admin sửa ở **Admin > Mã giảm giá & giá**, lưu `shop_settings.pricing_config_v1`;

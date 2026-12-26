@@ -45,6 +45,7 @@ bun -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 | Cờ sản phẩm | `MICAHOST_ENABLE_VPS/INFRA/DOMAINS` (mặc định 0) | Chỉ bật khi dùng |
 | OVH | `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY/ENDPOINT/SUBSIDIARY/PLAN_CODES`; `MICAHOST_OVH_ALLOW_ORDER=0` trừ lúc mua đã duyệt | Chỉ khi `ENABLE_INFRA=1` |
 | Khác | `MICAHOST_PROXMOX_*`, `MICAHOST_DIRECTADMIN_*`, `MICAHOST_UPDATE_PUBLIC_KEY` (private key **không** để trên panel) | Tùy tính năng |
+| Backup | `MICAHOST_BACKUP_DIR` (đĩa bền), `MICAHOST_BACKUP_OFFSITE_CMD` (rclone/restic), cadence/retention/quota ở mục 5 | Nên có offsite |
 | Observability | `MICAHOST_LOG_FORMAT` (`json`/`text`), `MICAHOST_LOG_LEVEL`, `MICAHOST_HEALTH_TOKEN`, `MICAHOST_METRICS_TOKEN`, `MICAHOST_AGENT_PROBE_INTERVAL_MS/TIMEOUT_MS` | Nên đặt token monitor (mục 6) |
 | Node | `MICA_AGENT_TOKEN` (32+, riêng từng node), `MICA_AGENT_PORT/HOST/DATA_DIR/DISK_QUOTA` trong `/etc/mica-agent.env` trên node; `MICA_AGENT_WAKE_PROXY=1` (+ `MICA_AGENT_WAKE_HOST`) khi bật wake mode node | **Có** trên node |
 
@@ -95,7 +96,7 @@ Webhook/callback cần khai ở nhà cung cấp:
 SePay `POST https://micahost.space/api/payments/sepay/webhook`
 (header `Authorization: Apikey <SEPAY_WEBHOOK_TOKEN>`),
 Google/Discord OAuth callback `…/api/auth/oauth/<provider>/callback`,
-PayPal/NOWPayments webhook theo Admin → Payments.
+PayPal/NOWPayments webhook theo Admin → Cài đặt (thanh toán).
 
 Kiểm tra sau deploy (chạy từ máy bất kỳ):
 
@@ -451,7 +452,7 @@ chưa rõ — service vẫn trỏ vào node đó.
 
 **SePay webhook down / khách chuyển khoản không tự kích hoạt.**
 Kiểm tra `journalctl -u micahost-api -u micahost-web` quanh thời điểm
-chuyển khoản, đối chiếu memo + số tiền trong Admin → Payments, xác
+chuyển khoản, đối chiếu memo + số tiền trong Admin → Cài đặt (thanh toán), xác
 nhận token webhook ở my.sepay.vn khớp `SEPAY_WEBHOOK_TOKEN`. Duyệt tay
 hóa đơn trong Admin nếu tiền đã vào; webhook gửi lại là idempotent
 (theo external_id) nên không cộng tiền hai lần.
@@ -466,7 +467,7 @@ khi service đang chạy. Đĩa node đầy: `docker system df`, log container
 trong Admin (suspend), giữ log/bằng chứng, kiểm tra các service cùng
 tài khoản/IP. Node: `docker stats`, giới hạn đã có sẵn CPU/RAM/pids +
 cap drop; code-hosting có sandbox + anti-abuse rules
-(`docs/code-hosting.md`). Báo cáo abuse xử lý trong Admin → Abuse.
+(`docs/code-hosting.md`). Báo cáo abuse xử lý trong Admin → Vi phạm.
 
 **Panel down nhưng node vẫn chạy.** Server game của khách vẫn online
 (container độc lập với panel); chỉ mất storefront/panel/billing.
@@ -486,6 +487,9 @@ ngân hàng/SePay.
 - Wake proxy mode `node` đã có (proxy trong Mica Agent, panel giữ quyền đánh thức qua callback ký); mode `panel` vẫn hairpin traffic qua panel host. Cổng game ephemeral vẫn public khi server thức (vào thẳng không đánh thức/bypass tiền được, nhưng bỏ qua proxy) — bind backend loopback-only là việc vòng sau.
 - Cổng admin/RCON trong egg bị publish như cổng game (mục 4).
 - Chưa có distributed tracing (request-id correlation trong log là mức hiện tại).
-- `MICAHOST_CONFIG_ENCRYPTION_KEY` hiện được kiểm tra lúc boot nhưng
-  code mã hóa settings dùng nó là legacy — vẫn giữ ổn định như secret.
+- `MICAHOST_CONFIG_ENCRYPTION_KEY` là khóa mã hóa at-rest đang dùng thật
+  (`server/secret-box.ts`: settings thanh toán/SMTP, token agent, env
+  của code server). Mất/đổi khóa mà không qua quy trình xoay khóa
+  (`MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS` giữ khóa cũ trong lúc
+  re-encrypt) là mất các secret đã lưu — sao lưu khóa cùng `.env` mã hóa.
 - Một panel host + một DB SQLite: chưa HA; RTO phụ thuộc restore backup.

@@ -16,31 +16,65 @@ Nguyên tắc:
 - Không bước nào trong file này tự tiêu tiền: mọi lệnh đặt hàng thật
   đều sau cờ duyệt (`MICAHOST_OVH_ALLOW_ORDER`) và quyết định 🟡.
 
-## 0. Quyết định trước khi động vào server
+## 0. Cổng quyết định của chủ shop (chỉ những việc Muse không tự chốt)
 
-- [ ] 🟡 **QUYẾT ĐỊNH — Domain**: chốt domain chính (vd `micahost.space`),
-  nhà đăng ký, có dùng Cloudflare proxy hay không (ảnh hưởng
-  `MICAHOST_TRUST_CLOUDFLARE`, deploy.md mục 2).
-- [ ] 🟡 **QUYẾT ĐỊNH — Panel host**: Oracle free tier hay VPS trả phí;
-  region gần VN; ai giữ SSH key.
-- [ ] 🟡 **QUYẾT ĐỊNH — Node OVH đầu tiên**: theo khuyến nghị
-  `docs/ovh-source.md` mục 4 (Rise-Game-1 @ Singapore, trả tháng,
-  phí cài đặt tháng đầu) hay phương án khác; ngân sách tháng đầu
-  gồm cả phí cài đặt + thuế. **Chưa mua ở bước này.**
-- [ ] 🟡 **QUYẾT ĐỊNH — Giá & quota**: thang giá tháng/buổi/pay-by-play,
-  promo tháng đầu (coupon `THANGDAU25`/`CODEMINI9K` seed sẵn đang bật —
-  giữ, sửa hay tắt), quota % RAM node cho gói tháng, margin trên chi
-  phí OVH. Giá mặc định trong code chỉ là điểm khởi đầu.
-- [ ] 🟡 **QUYẾT ĐỊNH — Kênh thanh toán mở đầu**: SePay (khuyến nghị cho
-  khách VN) là đủ, hay mở thêm crypto/PayPal/thẻ cào ngay từ đầu
-  (thẻ cào cần hợp đồng gateway — `docs/card-topup.md`).
-- [ ] 🟡 **QUYẾT ĐỊNH — Email gửi đi**: nhà cung cấp SMTP + địa chỉ From
-  (domain riêng cần SPF/DKIM), dùng cho quên mật khẩu/hóa đơn.
-- [ ] 🟡 **QUYẾT ĐỊNH — Backup offsite**: nơi chứa bản sao ngoài panel
-  (object storage/rclone/restic đích nào, giữ bao lâu).
-- [ ] 🟡 **QUYẾT ĐỊNH — Mở bán dòng nào trước**: game chắc chắn; code/bot
-  mở ngay hay chờ node còn RAM trống (checklist trong Admin coi code
-  chưa mở là "tắt chủ đích", không chặn).
+Mỗi mục: **khuyến nghị** + **nếu hoãn thì sao**. Muse không tự mua/đăng
+ký/gửi email/trả tiền thay; các mục còn lại trong file này là việc kỹ
+thuật làm được ngay khi quyết định tương ứng đã chốt.
+
+- [ ] 🟡 **Domain + Cloudflare**: chốt domain chính (vd `micahost.space`),
+  nhà đăng ký, có qua Cloudflare proxy không. *Khuyến nghị:* domain riêng
+  + Cloudflare (SSL Full (strict), `MICAHOST_TRUST_CLOUDFLARE=1`) để có
+  Turnstile/DNS game subdomain cùng hệ. *Hoãn:* chưa deploy panel thật
+  được (origin/cookie/webhook đều bám domain); dev/demo vẫn chạy.
+- [ ] 🟡 **Panel host**: Oracle free tier hay VPS trả phí, region gần VN,
+  ai giữ SSH key. *Khuyến nghị:* Oracle free tier trước (panel nhẹ,
+  SQLite), chuyển khi có khách trả tiền. *Hoãn:* như trên — chưa có nơi
+  chạy production; node OVH mua trước cũng chưa đăng ký được.
+- [ ] 🟡 **Tài khoản OVH + ngân sách node đầu tiên**: chủ shop tự tạo tài
+  khoản (subsidiary Singapore), xác minh, thêm thanh toán; duyệt ngân
+  sách tháng đầu gồm phí cài đặt + thuế. *Khuyến nghị:*
+  `docs/ovh-source.md` mục 4 — Rise-Game-1 @ Singapore trả tháng
+  (US$72 + US$72 cài đặt, chưa thuế), không cam kết 12 tháng; chỉ đặt
+  khi waitlist/pre-commit đạt ~60–70% chi phí node. *Hoãn:* catalog vẫn
+  nháp, checklist chặn ở mục Node; mọi thứ khác chuẩn bị tiếp được.
+- [ ] 🟡 **Giá bán + định vị dòng code**: giá mặc định trong code
+  (`docs/pricing.md`: buổi 20–45k, pay-by-play 200₫/GB-giờ, tháng
+  79–569k, code 19/39/69k, coupon `THANGDAU25`/`CODEMINI9K` đang bật)
+  **chưa phải giá đã duyệt** — đề xuất định giá lại (game 4GB
+  350–400₫/giờ chơi thật trần 89–99k/tháng, 8GB 650–700 trần
+  159–179k, 16GB 1.200–1.300 trần 299–349k; code 512MB–4GB
+  9/19/39/69k) đang chờ chốt, và dòng code mở ngay hay chờ RAM trống.
+  *Khuyến nghị:* chốt thang giá trước khi xuất bản bất kỳ gói nào, mở
+  game trước, code khi node còn RAM ngoài quota. *Hoãn:* không xuất bản
+  được (xuất bản = hứa giá với khách); đổi giá sau khi có khách khó hơn
+  nhiều. Lưu cấu hình đã chốt ở Admin → Mã giảm giá & giá để checklist
+  hết cảnh báo "giá mặc định".
+- [ ] 🟡 **Kênh thanh toán + cổng thẻ cào**: SePay đủ cho đợt đầu hay mở
+  thêm crypto/PayPal; thẻ cào cần hợp đồng gateway thật
+  (`docs/card-topup.md`, ghi nhận 82% mệnh giá). *Khuyến nghị:* SePay
+  duy nhất đợt đầu; thẻ cào chỉ khi có hợp đồng và đã tính phí cổng ở
+  thẻ nhỏ. *Hoãn SePay:* checklist chặn ở Cổng thanh toán — không nhận
+  tiền tự động được. *Hoãn thẻ cào:* không chặn gì, tính năng đóng sẵn.
+- [ ] 🟡 **SMTP**: nhà cung cấp + địa chỉ From (SPF/DKIM trên domain).
+  *Khuyến nghị:* SMTP theo domain chính ngay từ đầu. *Hoãn:* mở bán
+  được nhưng khách quên mật khẩu không tự đặt lại được, email
+  hóa đơn/waitlist không gửi — checklist cảnh báo, không chặn.
+- [ ] 🟡 **Backup offsite**: đích rclone/restic nào, giữ bao lâu.
+  *Khuyến nghị:* object storage rẻ + giữ 14 ngày/8 tuần/6 tháng
+  (deploy.md mục 5). *Hoãn:* backup chỉ nằm trên đĩa panel — mất panel
+  là mất cả backup; checklist cảnh báo, diễn tập restore vẫn bắt buộc.
+- [ ] 🟡 **Email làm rõ với Modrinth**: gửi email hỏi Modrinth về việc
+  dùng API/nội dung của họ trong panel thương mại (cài plugin/mod/
+  modpack cho khách trả tiền) hay tự chấp nhận rủi ro theo điều khoản
+  công khai. *Khuyến nghị:* gửi trước khi mở bán công khai, giữ lại văn
+  bản trả lời. *Hoãn:* tính năng Modrinth vẫn chạy; rủi ro là bị giới
+  hạn/thu hồi quyền truy cập API sau khi đã có khách phụ thuộc.
+- [ ] 🟡 **Push batch lên GitHub**: các commit local của vòng dev chỉ
+  push khi chủ shop duyệt một đợt (push cần thao tác phê duyệt).
+  *Khuyến nghị:* push trước khi deploy panel thật để bản production
+  khớp một mốc trên GitHub. *Hoãn:* deploy từ máy dev vẫn được, nhưng
+  mất máy là mất các commit chưa push.
 
 ## 1. Domain + TLS + panel host
 
@@ -107,8 +141,11 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
 
 - [ ] 🟡 Chủ shop tự tạo tài khoản OVH (subsidiary Singapore), xác minh
   danh tính, thêm phương thức thanh toán. Muse không làm bước này.
-- [ ] Tạo API application + Consumer Key quyền tối thiểu; điền
-  `MICAHOST_ENABLE_INFRA=1`, `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY`,
+- [ ] Bật `MICAHOST_ENABLE_INFRA=1` + restart panel (cờ này cũng mở
+  trang Admin → Hạ tầng/Nguồn OVH — kể cả node mua tay cũng cần để đăng
+  ký Mica Agent; đặt hàng thật vẫn khóa riêng bằng
+  `MICAHOST_OVH_ALLOW_ORDER`). Tạo API application + Consumer Key quyền
+  tối thiểu; điền `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY`,
   `MICAHOST_OVH_SUBSIDIARY=SG`, `MICAHOST_OVH_PLAN_CODES`.
 - [ ] Kiểm tra tồn kho Singapore + **giá cuối gồm thuế/phí cài đặt** ở
   configurator khớp ngân sách đã duyệt. Lệch → dừng, quay lại 🟡.
@@ -131,8 +168,9 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
 
 ## 6. Giá, quota, xuất bản catalog
 
-- [ ] Admin → Xuất bản & quota: lưu **cấu hình giá** đã chốt ở 🟡
-  (checklist cảnh báo nếu vẫn giá mặc định chưa từng lưu).
+- [ ] Admin → Mã giảm giá & giá: lưu **cấu hình giá** đã chốt ở 🟡
+  (checklist cảnh báo nếu vẫn giá mặc định chưa từng lưu); Admin →
+  Xuất bản & quota cho quota/xuất bản bên dưới.
 - [ ] Lưu **cấu hình quota** khớp node thật: tổng RAM node, RAM dự
   phòng host, quota % gói tháng. Node 32 GB mặc định trong code chỉ
   đúng nếu node thật là 32 GB.
@@ -215,6 +253,34 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
 - [ ] Sau mở bán: theo dõi Admin → Cần xử lý + health/metrics mỗi ngày
   tuần đầu; `MICAHOST_OVH_ALLOW_ORDER` vẫn tắt; không bật cờ demo/test
   trên production vì bất kỳ lý do debug nào (dùng máy dev/demo riêng).
+
+## Diễn tập fresh-DB gần nhất (2026-12-26, launch2)
+
+Chạy local trên DB trống + env production theo `.env.example`
+(origin `https://micahost.example.com`, secret sinh ngẫu nhiên, cổng
+web 14321/API 13001, proxy nhỏ mô phỏng đúng handle của Caddyfile:
+`/health`, `/metrics`, `/api/catalog` → API, còn lại → web):
+
+```sh
+bun run build
+bun run env:check            # exit 0; cảnh báo = SePay/Turnstile/SMTP/offsite chưa cấu hình
+MICAHOST_CARD_MOCK=1 bun run env:check   # exit 1 đúng thiết kế (mock thẻ cấm ở prod)
+MICAHOST_ADMIN_PASSWORD='…' bun run admin:create -- admin@launch2.test
+bun run server/index.ts & bun run dist/server/entry.mjs &
+bun run smoke -- http://127.0.0.1:18080  # 11/11 PASS qua proxy kiểu Caddy
+bun run db:backup -- <file> && bun run db:restore -- <file> --verify-only  # integrity ok
+```
+
+Kết quả: seed 57 draft game + 30 draft code (+3 VPS +3 web, tất cả
+`enabled=0`), coupon `THANGDAU25`/`CODEMINI9K` bật; đăng ký khách +
+đăng nhập admin được; `/admin/launch/` hiện **4 mục chặn** đúng kỳ vọng
+(cổng thanh toán, xuất bản game, xuất bản code khi game chưa bán, node
+game) + cảnh báo env/SMTP/offsite/giá/quota/pin nháp; `/health` public
+chỉ số đếm, token mở chi tiết; `/metrics` + `/api/metrics` 401 khi
+không token, 200 với token; `/panel/demo/`, `/panel/servers/demo/`,
+`/ui-kit/` đều 404. Smoke **phải** chạy qua reverse proxy kiểu Caddy —
+trỏ thẳng vào cổng web sẽ fail `/health` + `/api/catalog` (hai route
+này thuộc API process) dù hệ thống khỏe.
 
 ## Rollback khi có sự cố sau ra mắt
 

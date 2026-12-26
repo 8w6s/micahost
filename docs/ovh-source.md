@@ -173,7 +173,7 @@ Nguồn: https://servernewshub.com/ovhcloud-vps-2027-range-december-2026/
    endpoint node trong Admin → Hạ tầng thành `https://<hostname>`,
    rồi "Chạy tiếp" để health check xanh → node `ready` (vẫn tắt).
 7. Bấm "Bật node nhận khách" (gate: HTTPS hostname + health xanh),
-   xuất bản gói game trong Admin → Products với giá đã chốt, mở bán
+   xuất bản gói game trong Admin → Gói dịch vụ với giá đã chốt, mở bán
    thử cho nhóm nhỏ, theo dõi quota traffic APAC + ping VN→SGP thực tế.
 8. Tắt lại `MICAHOST_OVH_ALLOW_ORDER` ngay sau khi đặt xong; chỉ bật
    lại khi chủ shop phê duyệt đơn tiếp theo.
