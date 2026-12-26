@@ -391,3 +391,42 @@ mở bán): build image + `docker compose up` thật, Caddy TLS thật,
 bootstrap script trên node OVH thật (mới kiểm tra tĩnh `bash -n`,
 không có shellcheck trên VM), dựng server game thật trên node.
 Quyết định Wine (V Rising/Sons): `docs/image-pinning.md` mục cuối.
+
+## 9. Hỗ trợ đợt bán đầu — checklist phản hồi operator (prod5)
+
+Đường liên hệ đã có sẵn, không cần kênh ngoài: footer mọi trang công
+khai → `/contact/` (email chỉ hiện khi `MICAHOST_EMAIL_FROM` đã cấu
+hình thật, không bịa địa chỉ) + ticket trong Khu vực khách hàng
+(`/customer/support/new/`, gắn sẵn dịch vụ/hóa đơn khi bấm từ trang
+dịch vụ, panel hoặc hóa đơn). Admin thấy ticket mới ở badge số ticket
+đang mở cạnh mục Hỗ trợ trong sidebar (mọi màn admin), thẻ "Ticket
+đang mở" ở Tổng quan và hàng đợi Cần xử lý (`/admin/support/?status=open`).
+Mỗi ca dưới đây: trả lời trong ticket trước, ghi audit khi thao tác
+tiền/node, không hứa ngoài chính sách đã đăng (`/refund/`, `/sla/`).
+
+- [ ] **Hoàn tiền 72h (đơn đầu)**: xác nhận hóa đơn là đơn đầu + còn
+  trong 72 giờ từ lúc thanh toán (Admin → Hóa đơn); hoàn về ví bằng
+  nút hoàn tiền trên hóa đơn (`refund-to-wallet`, ghi lý do), buổi đã
+  chơi không hoàn, gói buổi dùng dở chỉ hoàn phần chưa dùng — đúng
+  chữ ở `/refund/` + `docs/pricing.md`. Lỗi thuộc Micahost trong
+  7 ngày cũng theo `/refund/`. Xong: trả lời ticket kèm số tiền ví đã
+  cộng; khách muốn tiền mặt thay vì ví → chờ quyết định chủ shop ở
+  mục 6, không tự hứa.
+- [ ] **Tiền kẹt / stranded payment hold**: khách chuyển tiền mà hóa
+  đơn chưa kích hoạt (sai memo, thiếu tiền, memo chứa 2 hóa đơn, sai
+  tài khoản nhận) → khoản tiền nằm ở hàng đối soát admin
+  (reconciliation hold / guest refund hold trong Cần xử lý), không
+  mất. Đối chiếu sao kê/SePay theo số tiền + memo + thời gian (mục 5),
+  rồi duyệt tay hóa đơn đúng hoặc hoàn ví; không bật
+  `MICAHOST_ALLOW_SEPAY_TEST` trên production để "sửa nhanh". Trả lời
+  ticket nêu mã hóa đơn + trạng thái đối soát, không yêu cầu khách
+  chuyển lại lần hai khi chưa rõ khoản đầu.
+- [ ] **Node down**: cảnh báo health/agent down (mục 3 bước 6) →
+  kiểm tra agent/firewall trên node, panel vẫn đăng nhập/bán được,
+  server trên node chờ agent lên; **đừng xóa/tắt node trong Admin khi
+  chưa rõ** (`docs/launch-checklist.md` mục Rollback, `docs/deploy.md`
+  mục 8). Nếu kéo dài: tạm gỡ xuất bản gói trên node đó để ngừng đơn
+  mới, mở ticket/thông báo khách bị ảnh hưởng kèm thời gian dự kiến
+  cập nhật tiếp theo, và xét hoàn/gia hạn theo `/sla/` + `/refund/`
+  khi lỗi thuộc Micahost. Node bật lại sau sửa: hệ thống tự báo
+  interest/waitlist cho gói đã xuất bản (claim-first, không báo trùng).

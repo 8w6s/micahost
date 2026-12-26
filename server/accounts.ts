@@ -837,6 +837,14 @@ export function listAllSupportTickets(status = 'all', query = '', limit = 200) {
   `).all(statusFilter, statusFilter, search, search, search, search, search, safeLimit);
 }
 
+/** Open-ticket count for the admin nav badge (prod5): cheap COUNT so
+ *  every admin section can show new tickets, not only the dashboard. */
+export function countOpenSupportTickets(): number {
+  return database().query<{ cnt: number }, []>(
+    "SELECT COUNT(*) AS cnt FROM support_tickets WHERE status = 'open'",
+  ).get()?.cnt ?? 0;
+}
+
 export function getSupportTicket(ticketId: number, accountId?: number) {
   if (!Number.isSafeInteger(ticketId) || ticketId < 1) return null;
   const store = database();

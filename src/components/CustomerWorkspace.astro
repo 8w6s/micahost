@@ -1825,6 +1825,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     </div>
     <span class:list={['ws-status', invoiceTone(invoice)]} data-invoice-status-pill>{invoiceStatusLabel(invoice)}</span>
   </div>
+  {!invoice.is_demo && <p class="invoice-help-link"><a class="ws-secondary" href={`/customer/support/new/?department=${encodeURIComponent('Thanh toán')}&subject=${encodeURIComponent(`${lang === 'en' ? 'Invoice' : 'Hóa đơn'} ${invoice.number}`)}${invoiceService ? `&service=${invoiceService.id}` : ''}`}><Icon name="support" /> {c.services.createSupportTicket}</a></p>}
   <dl class:list={["invoice-summary", invoice.invoice_type !== 'topup' && invoice.period_end > invoice.period_start && 'has-period']}>
     {invoice.invoice_type !== 'topup' && invoice.period_end > invoice.period_start && <div><dt>{c.invoices.billingPeriodLabel}</dt><dd>{money(invoice.period_start)} – {money(invoice.period_end)}</dd></div>}
     <div><dt>{c.invoices.dueDateLabel}</dt><dd>{money(invoice.due_at)}</dd></div>
