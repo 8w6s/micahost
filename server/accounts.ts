@@ -506,6 +506,10 @@ export function database() {
   // sessions had no account_id index at all.
   db!.run('CREATE INDEX IF NOT EXISTS invoices_account_status_amount ON invoices(account_id, status, amount)');
   db!.run('CREATE INDEX IF NOT EXISTS sessions_account_expiry ON sessions(account_id, expires_at)');
+  // Perf3: retention purge deletes login_history by created_at alone;
+  // the (account_id, created_at) owner index cannot serve that, so
+  // every purge scanned the whole append-only table.
+  db!.run('CREATE INDEX IF NOT EXISTS login_history_created ON login_history(created_at)');
   addColumn('orders', 'billing_anchor_at', 'billing_anchor_at INTEGER');
   addColumn('orders', 'ssh_public_key', 'ssh_public_key TEXT');
   addColumn('services', 'ssh_username', 'ssh_username TEXT');
@@ -1130,20 +1134,59 @@ export const LOGIN_HISTORY_RETENTION_DAYS = 180;
 export const EMAIL_LOG_RETENTION_DAYS = 180;
 export const ADMIN_AUDIT_RETENTION_DAYS = 730;
 
-export function purgeExpiredAuthTokens(now = Date.now()) {
-  const store = database();
-  const sessions = store.query('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
-  const resets = store.query('DELETE FROM password_reset_tokens WHERE expires_at <= ?').run(now).changes;
+/**
+ * Retention purge, chunked (perf3 2026-12-27): each table previously
+ * deleted in one statement — a post-outage/first-run backlog (60k
+ * rows measured ~230ms) held the SQLite write lock for the whole
+ * delete at scheduler start, before the chunked billing sweep even
+ * began. Deletes now commit in PURGE_CHUNK batches; the async
+ * variant yields between batches so the web process can write.
+ * Same rows, same counts; a crash mid-purge leaves the rest for the
+ * next run (every delete re-selects on its expiry predicate).
+ */
+export const PURGE_CHUNK = 500;
+type PurgeTarget = { sql: string; cutoff: number };
+function purgeTargets(now: number): PurgeTarget[] {
+  const dayMs = 86_400_000;
   // L2: login_history / email_logs / admin_audit_logs previously grew
   // forever; prune past their retention windows on the same schedule.
-  const dayMs = 86_400_000;
-  const loginHistory = store.query('DELETE FROM login_history WHERE created_at < ?')
-    .run(now - LOGIN_HISTORY_RETENTION_DAYS * dayMs).changes;
-  const emailLogs = store.query('DELETE FROM email_logs WHERE created_at < ?')
-    .run(now - EMAIL_LOG_RETENTION_DAYS * dayMs).changes;
-  const auditLogs = store.query('DELETE FROM admin_audit_logs WHERE created_at < ?')
-    .run(now - ADMIN_AUDIT_RETENTION_DAYS * dayMs).changes;
-  return sessions + resets + loginHistory + emailLogs + auditLogs;
+  return [
+    { sql: 'DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ?)', cutoff: now },
+    { sql: 'DELETE FROM password_reset_tokens WHERE token_hash IN (SELECT token_hash FROM password_reset_tokens WHERE expires_at <= ? LIMIT ?)', cutoff: now },
+    { sql: 'DELETE FROM login_history WHERE id IN (SELECT id FROM login_history WHERE created_at < ? LIMIT ?)', cutoff: now - LOGIN_HISTORY_RETENTION_DAYS * dayMs },
+    { sql: 'DELETE FROM email_logs WHERE id IN (SELECT id FROM email_logs WHERE created_at < ? LIMIT ?)', cutoff: now - EMAIL_LOG_RETENTION_DAYS * dayMs },
+    { sql: 'DELETE FROM admin_audit_logs WHERE id IN (SELECT id FROM admin_audit_logs WHERE created_at < ? LIMIT ?)', cutoff: now - ADMIN_AUDIT_RETENTION_DAYS * dayMs },
+  ];
+}
+function purgeChunk(target: PurgeTarget, chunk: number): number {
+  return database().query(target.sql).run(target.cutoff, chunk).changes;
+}
+export function purgeExpiredAuthTokens(now = Date.now(), chunk = PURGE_CHUNK): number {
+  const safeChunk = Math.max(1, Math.min(5000, Math.trunc(chunk) || PURGE_CHUNK));
+  let total = 0;
+  for (const target of purgeTargets(now)) {
+    for (;;) {
+      const changed = purgeChunk(target, safeChunk);
+      total += changed;
+      if (changed < safeChunk) break;
+    }
+  }
+  return total;
+}
+export async function purgeExpiredAuthTokensChunked(
+  now = Date.now(), chunk = PURGE_CHUNK, yieldMs = 10,
+): Promise<number> {
+  const safeChunk = Math.max(1, Math.min(5000, Math.trunc(chunk) || PURGE_CHUNK));
+  let total = 0;
+  for (const target of purgeTargets(now)) {
+    for (;;) {
+      const changed = purgeChunk(target, safeChunk);
+      total += changed;
+      if (changed < safeChunk) break;
+      await new Promise((resolve) => setTimeout(resolve, yieldMs));
+    }
+  }
+  return total;
 }
 
 export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string }) {
@@ -1153,7 +1196,10 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
   const userAgent = (meta?.userAgent ?? '').replace(/[\r\n\0]/g, ' ').trim().slice(0, 320);
   const ipAddress = (meta?.ipAddress ?? '').replace(/[\r\n\0]/g, ' ').trim().slice(0, 64);
   const store = database();
-  store.query('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+  // Perf3: bounded cleanup on the login path — a backlog of expired
+  // sessions is the retention purge's job, not one login's latency.
+  store.query(`DELETE FROM sessions WHERE token_hash IN
+    (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ${PURGE_CHUNK})`).run(now);
   store.query(
     'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress);

@@ -4,7 +4,7 @@ import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { BANKS } from 'vietqr';
-import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
+import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokensChunked, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
 import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
@@ -1376,13 +1376,42 @@ export function assertTopupCreationCaps(
  *  via the webhook path. Returns how many were expired. */
 export const PENDING_PAYMENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-export function expirePendingPayments(now = Date.now()): number {
-  const db = database();
-  const result = db.query(
+/**
+ * Chunked (perf3 2026-12-27): one UPDATE over every stale pending
+ * payment held the write lock for the whole backlog (~195ms at
+ * 20k rows measured; unbounded after a long outage) inside the
+ * otherwise-chunked billing sweep. Batches commit separately; the
+ * async variant yields between batches. Same rows transition
+ * (status CAS via the pending predicate re-selected per batch).
+ */
+export const EXPIRE_PENDING_CHUNK = 500;
+function expirePendingChunk(now: number, chunk: number): number {
+  return database().query(
     `UPDATE payments SET status = 'rejected', reviewed_at = ?
-     WHERE status = 'pending' AND created_at < ?`,
-  ).run(now, now - PENDING_PAYMENT_MAX_AGE_MS);
-  return result.changes;
+     WHERE id IN (SELECT id FROM payments
+       WHERE status = 'pending' AND created_at < ? LIMIT ?)`,
+  ).run(now, now - PENDING_PAYMENT_MAX_AGE_MS, chunk).changes;
+}
+export function expirePendingPayments(now = Date.now(), chunk = EXPIRE_PENDING_CHUNK): number {
+  const safeChunk = Math.max(1, Math.min(5000, Math.trunc(chunk) || EXPIRE_PENDING_CHUNK));
+  let total = 0;
+  for (;;) {
+    const changed = expirePendingChunk(now, safeChunk);
+    total += changed;
+    if (changed < safeChunk) return total;
+  }
+}
+export async function expirePendingPaymentsChunked(
+  now = Date.now(), chunk = EXPIRE_PENDING_CHUNK, yieldMs = 10,
+): Promise<number> {
+  const safeChunk = Math.max(1, Math.min(5000, Math.trunc(chunk) || EXPIRE_PENDING_CHUNK));
+  let total = 0;
+  for (;;) {
+    const changed = expirePendingChunk(now, safeChunk);
+    total += changed;
+    if (changed < safeChunk) return total;
+    await new Promise((resolve) => setTimeout(resolve, yieldMs));
+  }
 }
 
 /** Customer withdraws their own pending manual reference, freeing the
@@ -3103,7 +3132,7 @@ export async function runBillingSweepChunked(options: {
     await pause();
   }
 
-  const expiredPending = expirePendingPayments(now);
+  const expiredPending = await expirePendingPaymentsChunked(now, chunkSize, yieldMs);
   let cancelled = 0;
   for (;;) {
     const chunk = cancelStaleInvoicesChunk(now, options.staleInvoiceCancelDays ?? 3, chunkSize);
@@ -3169,7 +3198,7 @@ export function startShopScheduler() {
     const billingStarted = performance.now();
     try {
       const auto = getAutomationSettings();
-      const authRecords = purgeExpiredAuthTokens();
+      const authRecords = await purgeExpiredAuthTokensChunked();
       const { issued, cancelled, suspended, expiredPending, sweptPartials } =
         await runBillingSweepChunked({
           renewalLeadDays: auto.renewalLeadDays,
