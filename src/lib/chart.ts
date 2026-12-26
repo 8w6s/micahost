@@ -21,6 +21,11 @@ const fmt = (n: number) => Number(n.toFixed(1)).toString();
  * plain move for a single point.
  */
 export function smoothPath(points: ChartPoint[]): string {
+  // Non-finite samples (NaN/Infinity from a broken telemetry read) must
+  // never reach the path: one NaN coordinate invalidates the whole line
+  // in browsers (bughunt14 M4). Callers that know a sample is *missing*
+  // should use smoothSegmentedPath so the gap stays a gap.
+  points = points.filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
   if (points.length === 0) return '';
   if (points.length === 1) return `M ${fmt(points[0].x)} ${fmt(points[0].y)}`;
 
@@ -110,4 +115,40 @@ export function niceCeil(value: number): number {
     if (scaled <= step) return step * pow;
   }
   return 10 * pow;
+}
+
+/**
+ * Smooth path for a series with missing samples: `null` (or a non-finite
+ * point) breaks the line into separate segments instead of plunging to
+ * zero or bridging the gap with invented data (bughunt14 M4). A lone
+ * sample between gaps renders as a bare move — pair with dot markers if
+ * it should be visible.
+ */
+export function smoothSegmentedPath(points: Array<ChartPoint | null>): string {
+  const segments: ChartPoint[][] = [];
+  let current: ChartPoint[] = [];
+  for (const pt of points) {
+    if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+      current.push(pt);
+    } else if (current.length) {
+      segments.push(current);
+      current = [];
+    }
+  }
+  if (current.length) segments.push(current);
+  return segments.map((seg) => smoothPath(seg)).filter(Boolean).join(' ');
+}
+
+/**
+ * X positions scaled by real timestamps (not sample index), so missing
+ * time buckets keep their width instead of compressing the axis.
+ * Returns positions in [0, width]; a single/degenerate range centres.
+ */
+export function timeScaledX(times: number[], width: number): number[] {
+  const finite = times.filter((t) => Number.isFinite(t));
+  if (!finite.length) return times.map(() => width / 2);
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
+  if (max <= min) return times.map(() => width / 2);
+  return times.map((t) => (Number.isFinite(t) ? ((t - min) / (max - min)) * width : width / 2));
 }

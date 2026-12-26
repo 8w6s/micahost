@@ -30,7 +30,7 @@ import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes } from '../lib/ui';
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
 import { isVpsProvisioned } from '../lib/service-state';
-import { smoothPath } from '../lib/chart';
+import { smoothSegmentedPath, timeScaledX } from '../lib/chart';
 
 type PanelTab =
   | 'overview'
@@ -308,29 +308,38 @@ const logStamp = (value: number) => {
 
 /* Sine-like smooth curve (monotone cubic, src/lib/chart.ts): passes
    through every sample, never overshoots into invented peaks. */
-function buildSparkPath(values: number[], maxVal = 100): string {
-  if (!values.length) return '';
+/* Missing RRD samples stay missing (null -> path gap), never a plunge to
+   zero; x is scaled by sample timestamp so gaps keep their width
+   (bughunt14 M4). */
+const rrdXs = timeScaledX(rrdPoints.map((p) => p.time), 640);
+function buildSparkPath(values: Array<number | null>, maxVal = 100): string {
   const y = (val: number) => 148 - Math.min(1, Math.max(0, val / maxVal)) * 130;
-  if (values.length === 1) return `M0,${y(values[0]).toFixed(1)} L640,${y(values[0]).toFixed(1)}`;
-  return smoothPath(values.map((val, idx) => ({ x: (idx / (values.length - 1)) * 640, y: y(val) })));
+  const pts = values.map((val, idx) =>
+    val !== null && Number.isFinite(val) ? { x: rrdXs[idx] ?? 0, y: y(val) } : null);
+  const real = pts.filter((pt) => pt !== null);
+  if (real.length === 1) return `M ${real[0].x.toFixed(1)} ${real[0].y.toFixed(1)} L ${real[0].x.toFixed(1)} ${real[0].y.toFixed(1)}`;
+  return smoothSegmentedPath(pts);
 }
-
-const cpuSeries = rrdPoints.map((p) => (typeof p.cpu === 'number' ? p.cpu * 100 : 0));
-const memSeries = rrdPoints.map((p) => (typeof p.mem === 'number' && p.maxmem ? (p.mem / p.maxmem) * 100 : 0));
+const finiteOrNull = (val: number | undefined) =>
+  typeof val === 'number' && Number.isFinite(val) ? val : null;
+const cpuSeries = rrdPoints.map((p) => { const v = finiteOrNull(p.cpu); return v === null ? null : v * 100; });
+const memSeries = rrdPoints.map((p) => { const v = finiteOrNull(p.mem); return v === null || !p.maxmem ? null : (v / p.maxmem) * 100; });
 const cpuLine = buildSparkPath(cpuSeries, 100);
 const memLine = buildSparkPath(memSeries, 100);
-const netInSeries = rrdPoints.map((point) => point.netin ?? 0);
-const netOutSeries = rrdPoints.map((point) => point.netout ?? 0);
-const diskReadSeries = rrdPoints.map((point) => point.diskread ?? 0);
-const diskWriteSeries = rrdPoints.map((point) => point.diskwrite ?? 0);
-const networkMax = Math.max(1, ...netInSeries, ...netOutSeries);
-const diskMax = Math.max(1, ...diskReadSeries, ...diskWriteSeries);
+const netInSeries = rrdPoints.map((point) => finiteOrNull(point.netin));
+const netOutSeries = rrdPoints.map((point) => finiteOrNull(point.netout));
+const diskReadSeries = rrdPoints.map((point) => finiteOrNull(point.diskread));
+const diskWriteSeries = rrdPoints.map((point) => finiteOrNull(point.diskwrite));
+const seriesMax = (...series: Array<Array<number | null>>) =>
+  Math.max(1, ...series.flatMap((vals) => vals.filter((v): v is number => v !== null)));
+const networkMax = seriesMax(netInSeries, netOutSeries);
+const diskMax = seriesMax(diskReadSeries, diskWriteSeries);
 const netInLine = buildSparkPath(netInSeries, networkMax);
 const netOutLine = buildSparkPath(netOutSeries, networkMax);
 const diskReadLine = buildSparkPath(diskReadSeries, diskMax);
 const diskWriteLine = buildSparkPath(diskWriteSeries, diskMax);
-const hasNetworkRrd = rrdPoints.some((point) => typeof point.netin === 'number' || typeof point.netout === 'number');
-const hasDiskRrd = rrdPoints.some((point) => typeof point.diskread === 'number' || typeof point.diskwrite === 'number');
+const hasNetworkRrd = rrdPoints.some((point) => finiteOrNull(point.netin) !== null || finiteOrNull(point.netout) !== null);
+const hasDiskRrd = rrdPoints.some((point) => finiteOrNull(point.diskread) !== null || finiteOrNull(point.diskwrite) !== null);
 const latestRrd = rrdPoints[rrdPoints.length - 1];
 const netInLabel = formatBytes(latestRrd?.netin ?? proxmoxStatus?.netin, dateLocale);
 const netOutLabel = formatBytes(latestRrd?.netout ?? proxmoxStatus?.netout, dateLocale);
@@ -880,9 +889,9 @@ const activityItems = [
               </div>
 
               {hasDockerContainer ? (
-                <div class="panel-charts-grid" data-docker-telemetry={service.id} data-init-cpu={cpuPercent ?? 0} data-init-mem={memoryPercent ?? 0}>
+                <div class="panel-charts-grid" data-docker-telemetry={service.id} data-init-cpu={cpuPercent} data-init-mem={memoryPercent} data-no-samples-label={pv.chartNoSamples}>
                   <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>{pv.chartCpuRealtime}</strong><small data-docker-cpu-samples>1 {pv.sampleUnit}</small></div>
+                    <div class="panel-chart-head"><strong>{pv.chartCpuRealtime}</strong><small>0–100% · <span data-docker-cpu-samples>{cpuPercent !== undefined ? `1 ${pv.sampleUnit}` : pv.chartNoSamples}</span></small></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartCpuAria}>
                       <line x1="0" y1="40" x2="640" y2="40" />
                       <line x1="0" y1="80" x2="640" y2="80" />
@@ -891,7 +900,7 @@ const activityItems = [
                     </svg>
                   </div>
                   <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>{pv.chartRamRealtime}</strong><small data-docker-mem-samples>1 {pv.sampleUnit}</small></div>
+                    <div class="panel-chart-head"><strong>{pv.chartRamRealtime}</strong><small>0–100% · <span data-docker-mem-samples>{memoryPercent !== undefined ? `1 ${pv.sampleUnit}` : pv.chartNoSamples}</span></small></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartRamAria}>
                       <line x1="0" y1="40" x2="640" y2="40" />
                       <line x1="0" y1="80" x2="640" y2="80" />
@@ -903,7 +912,7 @@ const activityItems = [
               ) : proxmoxReady && rrdPoints.length > 1 ? (
                 <div class="panel-charts-grid">
                   <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>CPU (%)</strong><small>{rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <div class="panel-chart-head"><strong>CPU (%)</strong><small>0–100% · {rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label="CPU (%)">
                       <line x1="0" y1="40" x2="640" y2="40" />
                       <line x1="0" y1="80" x2="640" y2="80" />
@@ -912,7 +921,7 @@ const activityItems = [
                     </svg>
                   </div>
                   <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>{pv.chartRamTitle}</strong><small>{rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <div class="panel-chart-head"><strong>{pv.chartRamTitle}</strong><small>0–100% · {rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartRamTitle}>
                       <line x1="0" y1="40" x2="640" y2="40" />
                       <line x1="0" y1="80" x2="640" y2="80" />
@@ -1662,6 +1671,7 @@ const activityItems = [
 <script>
   import '../lib/custom-select';
   import { copyText } from '../lib/ui-client';
+  import { smoothPath } from '../lib/chart';
 
   const panelMainEl = document.querySelector<HTMLElement>('.server-panel-main');
   let vi18n: Record<string, string> = {};
@@ -1845,23 +1855,37 @@ const activityItems = [
     const memPath = dockerTelemetryEl.querySelector<SVGPathElement>('[data-docker-mem-path]');
     const cpuLabel = dockerTelemetryEl.querySelector<HTMLElement>('[data-docker-cpu-samples]');
     const memLabel = dockerTelemetryEl.querySelector<HTMLElement>('[data-docker-mem-samples]');
-    const cpuSeries = [Number(dockerTelemetryEl.dataset.initCpu ?? 0)];
-    const memSeries = [Number(dockerTelemetryEl.dataset.initMem ?? 0)];
+    // Seed only from a real SSR reading; unknown stays empty until the
+    // first poll instead of drawing a confident flat 0% history (M5).
+    // Samples carry timestamps and x is time-scaled, so a hidden-tab gap
+    // keeps its real width. The curve is the shared monotone sine.
+    type Sample = { t: number; v: number };
+    const seed = (raw: string | undefined): Sample[] => {
+      const v = raw === undefined ? NaN : Number(raw);
+      return Number.isFinite(v) ? [{ t: Date.now(), v: Math.min(100, Math.max(0, v)) }] : [];
+    };
+    const cpuSeries = seed(dockerTelemetryEl.dataset.initCpu);
+    const memSeries = seed(dockerTelemetryEl.dataset.initMem);
+    const noSamplesLabel = dockerTelemetryEl.dataset.noSamplesLabel || '';
 
-    const buildLine = (values: number[]) => {
-      const pts = values.length > 1 ? values : [values[0] ?? 0, values[0] ?? 0];
-      return pts.map((v, i) => {
-        const x = (i / Math.max(1, pts.length - 1)) * 640;
-        const clamped = Math.max(0, Math.min(100, v));
-        const y = 148 - (clamped / 100) * 136;
-        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(' ');
+    const buildLine = (samples: Sample[]) => {
+      if (!samples.length) return '';
+      // Fixed 30-sample window at the 4.5s poll cadence: early samples
+      // sit at the right edge instead of stretching across full width.
+      const windowMs = 29 * 4500;
+      const end = samples[samples.length - 1].t;
+      const pts = samples.map((sample) => ({
+        x: 640 - Math.min(1, Math.max(0, (end - sample.t) / windowMs)) * 640,
+        y: 148 - (Math.min(100, Math.max(0, sample.v)) / 100) * 136,
+      }));
+      if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+      return smoothPath(pts);
     };
     const renderSeries = () => {
       if (cpuPath) cpuPath.setAttribute('d', buildLine(cpuSeries));
       if (memPath) memPath.setAttribute('d', buildLine(memSeries));
-      if (cpuLabel) cpuLabel.textContent = `${cpuSeries.length} ${vi18n.sampleUnit || ''}`;
-      if (memLabel) memLabel.textContent = `${memSeries.length} ${vi18n.sampleUnit || ''}`;
+      if (cpuLabel) cpuLabel.textContent = cpuSeries.length ? `${cpuSeries.length} ${vi18n.sampleUnit || ''}` : noSamplesLabel;
+      if (memLabel) memLabel.textContent = memSeries.length ? `${memSeries.length} ${vi18n.sampleUnit || ''}` : noSamplesLabel;
     };
     renderSeries();
 
@@ -1872,11 +1896,11 @@ const activityItems = [
         if (!res.ok) return;
         const st = (await res.json()) as { cpuPercent?: number; memoryUsedBytes?: number; memoryLimitBytes?: number };
         if (typeof st.cpuPercent === 'number' && Number.isFinite(st.cpuPercent)) {
-          cpuSeries.push(Math.min(100, Math.max(0, st.cpuPercent)));
+          cpuSeries.push({ t: Date.now(), v: Math.min(100, Math.max(0, st.cpuPercent)) });
           if (cpuSeries.length > 30) cpuSeries.shift();
         }
         if (typeof st.memoryUsedBytes === 'number' && typeof st.memoryLimitBytes === 'number' && st.memoryLimitBytes > 0) {
-          memSeries.push(Math.min(100, Math.max(0, (st.memoryUsedBytes / st.memoryLimitBytes) * 100)));
+          memSeries.push({ t: Date.now(), v: Math.min(100, Math.max(0, (st.memoryUsedBytes / st.memoryLimitBytes) * 100)) });
           if (memSeries.length > 30) memSeries.shift();
         }
         renderSeries();

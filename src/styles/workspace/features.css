@@ -255,6 +255,12 @@
 .analytics-point:hover circle, .analytics-point:focus-visible circle { r: 5.5; }
 .analytics-point { outline: none; cursor: pointer; }
 .analytics-point:focus-visible .analytics-x-label { fill: var(--ink); }
+.analytics-chart-frame { position: relative; }
+.analytics-y-axis { display: none; position: absolute; left: 1px; top: 1px; bottom: 1px; width: 46px; pointer-events: none; background: var(--surface-raised); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.analytics-chart-frame.is-scrollable .analytics-y-axis { display: block; }
+.analytics-y-axis span { position: absolute; right: 6px; transform: translateY(-50%); color: var(--dim); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.analytics-tooltip { position: absolute; z-index: 2; transform: translate(-50%, -100%); max-width: 240px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-card); color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.analytics-empty { margin: 0; padding: 28px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--muted); font-size: 13px; text-align: center; }
 .analytics-scroll-hint { display: none; margin: -8px 0 0; color: var(--dim); font-size: 11px; }
 .analytics-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
 .analytics-breakdown-col h3 { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; color: var(--muted); }

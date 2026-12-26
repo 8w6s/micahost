@@ -350,6 +350,7 @@ export const panelVi = {
     chartCpuRealtime: 'CPU Container (%) · Realtime',
     chartRamRealtime: 'Bộ nhớ RAM (%) · Realtime',
     sampleUnit: 'mẫu',
+    chartNoSamples: 'Chưa có mẫu đo',
     chartCpuAria: 'Biểu đồ CPU Container realtime',
     chartRamAria: 'Biểu đồ RAM Container realtime',
     chartRamTitle: 'Bộ nhớ RAM (%)',

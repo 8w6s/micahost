@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { labelStride, niceCeil, showLabel, slotCenters, smoothAreaPath, smoothPath } from './chart';
+import { labelStride, niceCeil, showLabel, slotCenters, smoothAreaPath, smoothPath, smoothSegmentedPath, timeScaledX } from './chart';
 
 // Sample a cubic Bezier segment to verify the curve stays inside the
 // segment's endpoint y-band (no invented peaks/valleys).
@@ -102,5 +102,43 @@ describe('niceCeil', () => {
     expect(niceCeil(99_000)).toBe(100_000);
     expect(niceCeil(0)).toBe(1);
     expect(niceCeil(1)).toBe(1);
+  });
+});
+
+describe('missing / non-finite samples (bughunt14 M4)', () => {
+  test('NaN/Infinity points are filtered, line stays valid', () => {
+    const d = smoothPath([{ x: 0, y: 10 }, { x: 50, y: NaN }, { x: 100, y: 20 }, { x: 150, y: Infinity }]);
+    expect(d).not.toContain('NaN');
+    expect(d).not.toContain('Infinity');
+    expect(d.startsWith('M 0 10')).toBe(true);
+    expect(smoothPath([{ x: 0, y: NaN }])).toBe('');
+  });
+
+  test('null samples break the path into segments, no plunge to zero', () => {
+    const d = smoothSegmentedPath([
+      { x: 0, y: 50 }, { x: 50, y: 40 }, null, null,
+      { x: 200, y: 60 }, { x: 250, y: 55 },
+    ]);
+    // Two subpaths, each starting at its own first real sample.
+    expect(d.match(/M /g)?.length).toBe(2);
+    expect(d).toContain('M 0 50');
+    expect(d).toContain('M 200 60');
+    expect(d).not.toContain('148'); // baseline/zero y never invented
+  });
+
+  test('all-missing series renders nothing; lone sample is a bare move', () => {
+    expect(smoothSegmentedPath([null, null])).toBe('');
+    expect(smoothSegmentedPath([null, { x: 10, y: 20 }, null])).toBe('M 10 20');
+    expect(smoothSegmentedPath([{ x: 0, y: NaN }, { x: 5, y: 5 }])).toBe('M 5 5');
+  });
+
+  test('x scales by timestamp so gaps keep their width', () => {
+    // Samples at t=0,10 then a long gap to t=100: second point sits near
+    // the left, not at the midpoint index spacing would give.
+    const xs = timeScaledX([0, 10, 100], 640);
+    expect(xs[0]).toBe(0);
+    expect(xs[1]).toBe(64);
+    expect(xs[2]).toBe(640);
+    expect(timeScaledX([5, 5], 640)).toEqual([320, 320]);
   });
 });

@@ -36,14 +36,13 @@ const formatCompact = (n: number) => {
   return String(Math.round(n));
 };
 
-const safeDays: DailyRevenuePoint[] = days.length > 0
-  ? days
-  : [{ day: 'today', label: '--/--', revenue: 0, orders: 0, paidCount: 0 }];
+// Empty input is an empty state, not a fabricated '--/--' today point (L6).
+const safeDays: DailyRevenuePoint[] = days;
 
 const sumRevenue = safeDays.reduce((acc, d) => acc + d.revenue, 0);
 const sumPaid = safeDays.reduce((acc, d) => acc + d.paidCount, 0);
 const countLabelFor = (count: number) => count === 1 ? countLabelSingular : countLabel;
-const rawMax = Math.max(...safeDays.map((d) => d.revenue), 0);
+const rawMax = Math.max(0, ...safeDays.map((d) => d.revenue));
 const scaleMax = rawMax > 0 ? niceCeil(rawMax * 1.08) : 100_000;
 
 const width = 760;
@@ -61,8 +60,8 @@ const baselineY = padTop + plotH;
    and no invented peaks/valleys between days. Each point is centred in
    its own equal date slot, so point, tick and date label share one x. */
 const centers = slotCenters(safeDays.length, padLeft, plotW);
-const slotW = plotW / safeDays.length;
-const maxIdx = safeDays.reduce((best, d, i) => (d.revenue > safeDays[best].revenue ? i : best), 0);
+const slotW = safeDays.length ? plotW / safeDays.length : plotW;
+const maxIdx = safeDays.reduce((best, d, i) => (d.revenue > (safeDays[best]?.revenue ?? -Infinity) ? i : best), 0);
 const points = safeDays.map((d, idx) => {
   const x = centers[idx];
   const ratio = Math.max(0, Math.min(1, d.revenue / scaleMax));
@@ -78,6 +77,8 @@ const points = safeDays.map((d, idx) => {
     altLabel: idx % 2 === 1,
     isMax: idx === maxIdx && d.revenue > 0,
     isLast: idx === safeDays.length - 1,
+    // Keep value/date labels inside the SVG at the plot edges (L6).
+    anchor: x < padLeft + 34 ? 'start' : x > width - padRight - 34 ? 'end' : 'middle',
   };
 });
 
@@ -119,6 +120,10 @@ const humanizeMethod = (raw: string) => {
     </div>
   </header>
 
+  {safeDays.length === 0 ? (
+    <p class="analytics-empty">{ac.emptyLabel}</p>
+  ) : (
+  <div class="analytics-chart-frame">
   <div class="analytics-svg-wrap" data-analytics-scroll>
     <svg viewBox={`0 0 ${width} ${height}`} class="analytics-svg" role="img" aria-label={`${title}: ${ac.totalPrefix} ${formatVnd(sumRevenue)}`}>
       <defs>
@@ -143,7 +148,7 @@ const humanizeMethod = (raw: string) => {
             x={padLeft - 8}
             y={tick.textY}
             text-anchor="end"
-            fill="#7c8594"
+            style="fill: var(--dim)"
             font-size="11"
             font-weight="700"
           >
@@ -178,8 +183,12 @@ const humanizeMethod = (raw: string) => {
       {points.map((p) => (
         <g
           class="analytics-point"
-          tabindex="0"
+          tabindex={p.isLast ? 0 : -1}
           role="img"
+          data-analytics-point
+          data-tooltip={`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}
+          data-x-pct={((p.x / width) * 100).toFixed(2)}
+          data-y-pct={((p.y / height) * 100).toFixed(2)}
           aria-label={`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}
         >
           <title>{`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}</title>
@@ -210,7 +219,7 @@ const humanizeMethod = (raw: string) => {
             <text
               x={p.x.toFixed(1)}
               y={Math.max(12, p.y - 10).toFixed(1)}
-              text-anchor="middle"
+              text-anchor={p.anchor}
               fill="#cfe9fd"
               font-size="11"
               font-weight="700"
@@ -223,8 +232,8 @@ const humanizeMethod = (raw: string) => {
               class:list={['analytics-x-label', { 'is-alt': p.altLabel }]}
               x={p.x.toFixed(1)}
               y={height - 10}
-              text-anchor="middle"
-              fill="#8892a3"
+              text-anchor={p.anchor}
+              style="fill: var(--muted)"
               font-size="11"
               font-weight="600"
             >
@@ -235,6 +244,16 @@ const humanizeMethod = (raw: string) => {
       ))}
     </svg>
   </div>
+  {/* Sticky y-axis: the mobile scroll starts at the latest day, which
+      would otherwise scroll the scale labels off-screen (L6). */}
+  <div class="analytics-y-axis" aria-hidden="true">
+    {ticks.map((tick) => (
+      <span style={`top: ${((Number(tick.textY) / height) * 100).toFixed(1)}%`}>{tick.label}</span>
+    ))}
+  </div>
+  <div class="analytics-tooltip" data-analytics-tooltip role="status" hidden></div>
+  </div>
+  )}
 
   <p class="analytics-scroll-hint">{ac.scrollHint}</p>
 
@@ -245,7 +264,7 @@ const humanizeMethod = (raw: string) => {
           <h3><Icon name="card" /> {ac.byMethodTitle}</h3>
           <ul>
             {byPaymentMethod.map((item) => {
-              const pct = Math.max(4, Math.round((item.amount / methodTotal) * 100));
+              const pct = (item.amount / methodTotal) * 100;
               return (
                 <li>
                   <div class="analytics-bar-meta">
@@ -253,7 +272,7 @@ const humanizeMethod = (raw: string) => {
                     <strong>{formatVnd(item.amount)} <small>({item.count})</small></strong>
                   </div>
                   <div class="analytics-bar-track">
-                    <span class="analytics-bar-fill is-brand" style={`width: ${pct}%`}></span>
+                    <span class="analytics-bar-fill is-brand" style={`width: ${pct.toFixed(2)}%;${item.amount > 0 ? ' min-width: 2px;' : ''}`}></span>
                   </div>
                 </li>
               );
@@ -267,7 +286,7 @@ const humanizeMethod = (raw: string) => {
           <h3><Icon name="layers" /> {ac.byKindTitle}</h3>
           <ul>
             {byProductKind.map((item) => {
-              const pct = Math.max(4, Math.round((item.amount / kindTotal) * 100));
+              const pct = (item.amount / kindTotal) * 100;
               return (
                 <li>
                   <div class="analytics-bar-meta">
@@ -275,7 +294,7 @@ const humanizeMethod = (raw: string) => {
                     <strong>{formatVnd(item.amount)} <small>({item.count})</small></strong>
                   </div>
                   <div class="analytics-bar-track">
-                    <span class="analytics-bar-fill is-cyan" style={`width: ${pct}%`}></span>
+                    <span class="analytics-bar-fill is-cyan" style={`width: ${pct.toFixed(2)}%;${item.amount > 0 ? ' min-width: 2px;' : ''}`}></span>
                   </div>
                 </li>
               );
@@ -289,6 +308,47 @@ const humanizeMethod = (raw: string) => {
 
 <script>
   document.querySelectorAll<HTMLElement>('[data-analytics-scroll]').forEach((el) => {
-    if (el.scrollWidth > el.clientWidth) el.scrollLeft = el.scrollWidth;
+    if (el.scrollWidth > el.clientWidth) {
+      el.scrollLeft = el.scrollWidth;
+      el.closest('.analytics-chart-frame')?.classList.add('is-scrollable');
+    }
+  });
+
+  // Visible tooltip on tap / focus / hover (the SVG <title> alone shows
+  // nothing on mobile tap or keyboard focus — bughunt14 L6), plus
+  // arrow-key movement so the chart is a single tab stop.
+  document.querySelectorAll<HTMLElement>('.analytics-chart-frame').forEach((frame) => {
+    const tooltip = frame.querySelector<HTMLElement>('[data-analytics-tooltip]');
+    const points = [...frame.querySelectorAll<SVGGElement>('[data-analytics-point]')];
+    if (!tooltip || !points.length) return;
+    const show = (point: SVGGElement) => {
+      tooltip.textContent = point.dataset.tooltip ?? '';
+      tooltip.hidden = false;
+      const frameRect = frame.getBoundingClientRect();
+      const rect = point.getBoundingClientRect();
+      const left = Math.min(Math.max(rect.left + rect.width / 2 - frameRect.left, 70), frameRect.width - 70);
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${Math.max(0, rect.top - frameRect.top - 8)}px`;
+    };
+    const hide = () => { tooltip.hidden = true; };
+    points.forEach((point, idx) => {
+      point.addEventListener('pointerenter', () => show(point));
+      point.addEventListener('pointerleave', hide);
+      point.addEventListener('click', () => show(point));
+      point.addEventListener('focus', () => show(point));
+      point.addEventListener('blur', hide);
+      point.addEventListener('keydown', (event) => {
+        const next = event.key === 'ArrowRight' ? idx + 1
+          : event.key === 'ArrowLeft' ? idx - 1
+          : event.key === 'Home' ? 0
+          : event.key === 'End' ? points.length - 1
+          : -1;
+        if (next < 0 || next >= points.length) return;
+        event.preventDefault();
+        points.forEach((p) => p.setAttribute('tabindex', '-1'));
+        points[next].setAttribute('tabindex', '0');
+        points[next].focus();
+      });
+    });
   });
 </script>

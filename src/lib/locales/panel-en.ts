@@ -350,6 +350,7 @@ export const panelEn = {
     chartCpuRealtime: 'Container CPU (%) · Realtime',
     chartRamRealtime: 'Container RAM (%) · Realtime',
     sampleUnit: 'samples',
+    chartNoSamples: 'No samples yet',
     chartCpuAria: 'Realtime Container CPU chart',
     chartRamAria: 'Realtime Container RAM chart',
     chartRamTitle: 'Memory RAM (%)',

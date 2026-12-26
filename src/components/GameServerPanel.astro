@@ -3008,10 +3008,14 @@ import { slugifySubdomain } from '../lib/addon-ux';
     if (tab === 'files') void loadFiles();
 
     const CHART_POINTS = 30;
-    const cpuHistory: number[] = [];
-    const ramHistory: number[] = [];
-    const rxRateHistory: number[] = [];
-    const txRateHistory: number[] = [];
+    // Samples carry timestamps; x is time-scaled over a fixed 29s window
+    // (30 samples at the 1s poll) so early samples don't stretch across
+    // the full chart and poll gaps keep their real width (bughunt14 L7).
+    type ChartSample = { t: number; v: number };
+    const cpuHistory: ChartSample[] = [];
+    const ramHistory: ChartSample[] = [];
+    const rxRateHistory: ChartSample[] = [];
+    const txRateHistory: ChartSample[] = [];
     let lastNetSample: { rx: number; tx: number; at: number } | null = null;
 
     const formatUptime = (ms: number) => {
@@ -3025,33 +3029,38 @@ import { slugifySubdomain } from '../lib/addon-ux';
       return `${mins}m ${totalSec % 60}s`;
     };
 
-    const pushSample = (arr: number[], value: number) => {
+    const pushSample = (arr: ChartSample[], value: number) => {
       if (!Number.isFinite(value)) return;
-      arr.push(Math.max(0, value));
+      arr.push({ t: Date.now(), v: Math.max(0, value) });
       if (arr.length > CHART_POINTS) arr.shift();
     };
+    const sampleValues = (arr: ChartSample[]) => arr.map((sample) => sample.v);
 
     // Sine-like smooth curve (monotone cubic): no sawtooth zigzag, and the
     // curve never overshoots the sampled values.
-    const buildLinePath = (arr: number[], maxVal: number) => {
-      if (arr.length < 2) return '';
+    const buildLinePath = (arr: ChartSample[], maxVal: number) => {
+      if (arr.length < 2) return { line: '', area: '' };
       const safeMax = Math.max(maxVal, 1);
-      const step = 240 / (arr.length - 1);
-      return smoothPath(arr.map((v, i) => ({
-        x: i * step,
-        y: 46 - Math.min(1, v / safeMax) * 44,
-      })));
+      const windowMs = (CHART_POINTS - 1) * 1000;
+      const end = arr[arr.length - 1].t;
+      const pts = arr.map((sample) => ({
+        x: 240 - Math.min(1, Math.max(0, (end - sample.t) / windowMs)) * 240,
+        y: 46 - Math.min(1, sample.v / safeMax) * 44,
+      }));
+      const line = smoothPath(pts);
+      const area = line ? `${line} L${pts[pts.length - 1].x.toFixed(1)},48 L${pts[0].x.toFixed(1)},48 Z` : '';
+      return { line, area };
     };
 
-    const updateChartSvg = (key: string, primary: number[], maxVal: number, secondary?: number[]) => {
+    const updateChartSvg = (key: string, primary: ChartSample[], maxVal: number, secondary?: ChartSample[]) => {
       const lineEl = root.querySelector<SVGPathElement>(`[data-chart-line="${key}"]`);
       const areaEl = root.querySelector<SVGPathElement>(`[data-chart-area="${key}"]`);
-      const lineD = buildLinePath(primary, maxVal);
-      if (lineEl) lineEl.setAttribute('d', lineD);
-      if (areaEl) areaEl.setAttribute('d', lineD ? `${lineD} L240,48 L0,48 Z` : '');
+      const { line, area } = buildLinePath(primary, maxVal);
+      if (lineEl) lineEl.setAttribute('d', line);
+      if (areaEl) areaEl.setAttribute('d', area);
       if (secondary) {
         const txEl = root.querySelector<SVGPathElement>(`[data-chart-line="${key}-tx"]`);
-        if (txEl) txEl.setAttribute('d', buildLinePath(secondary, maxVal));
+        if (txEl) txEl.setAttribute('d', buildLinePath(secondary, maxVal).line);
       }
     };
 
@@ -3114,8 +3123,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
 
       if (Number.isFinite(input.cpu)) {
         pushSample(cpuHistory, input.cpu);
-        const avg = cpuHistory.reduce((s, n) => s + n, 0) / cpuHistory.length;
-        const peak = Math.max(...cpuHistory);
+        const avg = sampleValues(cpuHistory).reduce((s, n) => s + n, 0) / cpuHistory.length;
+        const peak = Math.max(...sampleValues(cpuHistory));
         const cpuChartMeta = root.querySelector<HTMLElement>('[data-chart-meta="cpu"]');
         const cpuChartVal = root.querySelector<HTMLElement>('[data-chart-val="cpu"]');
         const cpuTick = root.querySelector<HTMLElement>('[data-chart-tick="cpu"]');
@@ -3127,8 +3136,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
       }
       if (Number.isFinite(input.memory)) {
         pushSample(ramHistory, input.memory);
-        const avg = ramHistory.reduce((s, n) => s + n, 0) / ramHistory.length;
-        const peak = Math.max(...ramHistory);
+        const avg = sampleValues(ramHistory).reduce((s, n) => s + n, 0) / ramHistory.length;
+        const peak = Math.max(...sampleValues(ramHistory));
         const ramScale = Math.max(memMax, peak, 1024 * 1024);
         const ramChartMeta = root.querySelector<HTMLElement>('[data-chart-meta="ram"]');
         const ramChartVal = root.querySelector<HTMLElement>('[data-chart-val="ram"]');
@@ -3144,13 +3153,16 @@ import { slugifySubdomain } from '../lib/addon-ux';
       }
       if (Number.isFinite(input.netRx) && Number.isFinite(input.netTx)) {
         const now = Date.now();
-        if (lastNetSample && now > lastNetSample.at) {
-          const dtSec = Math.max((now - lastNetSample.at) / 1000, 0.5);
-          const rxRate = Math.max(0, (input.netRx - lastNetSample.rx) / dtSec);
-          const txRate = Math.max(0, (input.netTx - lastNetSample.tx) / dtSec);
+        if (lastNetSample && now > lastNetSample.at && input.netRx >= lastNetSample.rx && input.netTx >= lastNetSample.tx) {
+          // Real elapsed time, no floor: a 0.5s floor inflated rates on
+          // fast polls. Counter reset (restart) skips the sample instead
+          // of charting a fake 0 (L7).
+          const dtSec = (now - lastNetSample.at) / 1000;
+          const rxRate = (input.netRx - lastNetSample.rx) / dtSec;
+          const txRate = (input.netTx - lastNetSample.tx) / dtSec;
           pushSample(rxRateHistory, rxRate);
           pushSample(txRateHistory, txRate);
-          const netScale = Math.max(...rxRateHistory, ...txRateHistory, 1024);
+          const netScale = Math.max(...sampleValues(rxRateHistory), ...sampleValues(txRateHistory), 1024);
           const rxEl = root.querySelector<HTMLElement>('[data-net-rx]');
           const txEl = root.querySelector<HTMLElement>('[data-net-tx]');
           const netChartVal = root.querySelector<HTMLElement>('[data-chart-val="net"]');

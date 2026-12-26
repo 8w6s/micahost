@@ -97,5 +97,6 @@ export const uiVi = {
     byMethodTitle: 'Phân bổ theo cổng thanh toán',
     byKindTitle: 'Phân bổ theo loại dịch vụ',
     scrollHint: 'Vuốt ngang để xem đủ các ngày.',
+    emptyLabel: 'Chưa có dữ liệu trong khoảng này.',
   },
 } as const;

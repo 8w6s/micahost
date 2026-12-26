@@ -94,8 +94,9 @@ export const uiEn = {
     defaultCountLabel: 'invoices',
     daysUnit: 'days',
     totalPrefix: 'total',
-    byMethodTitle: 'Breakdown by Payment Gateway',
-    byKindTitle: 'Breakdown by Service Type',
+    byMethodTitle: 'Breakdown by payment gateway',
+    byKindTitle: 'Breakdown by service type',
     scrollHint: 'Swipe sideways to see all days.',
+    emptyLabel: 'No data in this period yet.',
   },
 } as const;
