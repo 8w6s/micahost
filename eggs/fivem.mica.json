@@ -68,6 +68,7 @@
       "sleep:txadmin-http",
       "session:caution",
       "license:fivem-key",
+      "gsp:held",
       "tier:top"
     ],
     "runtime": {

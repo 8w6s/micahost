@@ -195,6 +195,7 @@ const reservedPct = quota.quotaRamGb > 0
                     {c.soldCount > 0 && <span><Icon name="mica-users" /> {fmt(t.soldCount, { count: c.soldCount })}</span>}
                     {c.waitlistCount > 0 && <span><Icon name="mica-clock" /> {fmt(t.waitCount, { count: c.waitlistCount })}</span>}
                     {c.interestCount > 0 && <span><Icon name="mica-bell" /> {fmt(t.interestCount, { count: c.interestCount })}</span>}
+                    {c.gspLabel && <span><Icon name="mica-shield" /> {c.gspLabel}</span>}
                   </span>
                   {c.imagePin && (
                     <p class:list={['pub-pin', c.imagePin.kind]} title={c.imagePin.ref}>
@@ -255,6 +256,9 @@ const reservedPct = quota.quotaRamGb > 0
         <span>{fmt(t.gateSold, { amount: num(gate.soldMonthlyVnd), count: gate.soldServiceCount })} · {fmt(t.gateWaitlist, { amount: num(gate.waitlistMonthlyVnd), count: gate.waitlistEntryCount, accounts: gate.waitlistAccountCount })}</span>
         <span>{gate.gateReached ? t.gateReached : fmt(t.gateShortfall, { amount: num(gate.shortfallToGateLowVnd) })}</span>
         <span>{fmt(t.interestLine, { amount: num(gate.interestMonthlyVnd), count: gate.interestEntryCount, accounts: gate.interestAccountCount })}</span>
+        {gate.interestExcludedEntryCount > 0 && (
+          <span>{fmt(t.interestExcludedLine, { amount: num(gate.interestExcludedMonthlyVnd), count: gate.interestExcludedEntryCount })}</span>
+        )}
         <span>{fmt(t.interestWithGate, { amount: num(gate.committedPlusInterestMonthlyVnd), percent: gate.percentWithInterestOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 1 }) })} · {gate.shortfallWithInterestToGateLowVnd > 0 ? fmt(t.interestShortfall, { amount: num(gate.shortfallWithInterestToGateLowVnd) }) : t.interestReachedWith}</span>
         {gate.interestByPlan.length > 0 && (
           <span>{gate.interestByPlan.map((row) => `${row.productName} (${row.billingType === 'session' ? t.interestBillingSession : row.billingType === 'hourly' ? t.interestBillingHourly : t.interestBillingMonthly}): ${row.count} · ${num(row.monthlyVnd)} ₫`).join(' · ')}</span>
@@ -308,10 +312,12 @@ const reservedPct = quota.quotaRamGb > 0
               <strong>{entry.product_name}</strong>
               <span>{entry.email} · {entry.billing_type === 'session' ? t.interestBillingSession : entry.billing_type === 'hourly' ? t.interestBillingHourly : t.interestBillingMonthly} · {fmt(t.interestPerMonth, { amount: num(entry.monthlyEquivVnd) })} · {fmt(t.waitlistJoined, { date: fmtDate(entry.created_at) })}</span>
             </div>
-            <span class:list={['pub-badge', entry.status === 'notified' ? 'warn' : 'draft']}>
-              {entry.status === 'notified'
-                ? fmt(t.interestNotified, { channel: entry.notify_channel || 'mock' })
-                : t.interestActive}
+            <span class:list={['pub-badge', entry.demandOnly ? 'danger' : entry.status === 'notified' ? 'warn' : 'draft']}>
+              {entry.demandOnly
+                ? t.interestDemandOnly
+                : entry.status === 'notified'
+                  ? fmt(t.interestNotified, { channel: entry.notify_channel || 'mock' })
+                  : t.interestActive}
             </span>
           </div>
         ))}

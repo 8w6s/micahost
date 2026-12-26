@@ -951,10 +951,16 @@ export function saveCatalogProduct(input: {
   // H1 (bughunt11): opening/repricing a plan through the catalog editor
   // passes the same publish money guardrails as bulk publish.
   if (visible && !input.systemGenerated) {
+    let eggId: string | null = null;
+    try {
+      const cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null;
+      eggId = cfg?.eggId ?? null;
+    } catch { eggId = null; }
     assertCatalogSaveAllowed(input.actorId ?? null, {
       name, panelType, ram, price: input.price,
       previous: current ? { monthly_price: current.monthly_price, ram: current.ram, enabled: current.enabled } : null,
       overrideReason: input.quotaOverrideReason,
+      eggId,
     });
   }
   const locationStockJson = input.locationStock === undefined

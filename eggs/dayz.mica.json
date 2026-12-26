@@ -74,6 +74,7 @@
       "sleep:query-caution",
       "session:caution",
       "license:steam-own-game",
+      "gsp:held",
       "tier:second",
       "steam:223350"
     ],

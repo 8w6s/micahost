@@ -66,6 +66,7 @@
       "sleep:log",
       "session:yes",
       "license:none",
+      "gsp:unverified",
       "tier:top",
       "steam:105600/1281930"
     ],

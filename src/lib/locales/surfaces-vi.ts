@@ -90,6 +90,18 @@ export const surfacesVi = {
     },
     sessionLabels: { yes: '', caution: '', no: '' },
     licenseLabels: { gslt: '', 'fivem-key': '', 'steam-own-game': '', eula: '' },
+    // Trạng thái bán thương mại GSP (server/gsp-licensing.ts là bản VI gốc;
+    // '' = dùng nhãn/thông báo server, EN dịch tại surfaces-en).
+    gspLabels: {
+      allowed: '', 'allowed-conditions': '', 'consent-required': '',
+      unverified: '', held: '', unreviewed: '',
+    },
+    gspNotices: {
+      allowed: '', 'allowed-conditions': '', 'consent-required': '',
+      unverified: '', held: '', unreviewed: '',
+    },
+    gspViewCta: 'Xem cấu hình',
+    gspPriceHeld: 'Chưa mở bán',
     playersSuffix: 'người',
     blurbs: {
       'minecraft-paper': '', 'minecraft-modded': '', 'minecraft-bedrock': '',
@@ -1128,6 +1140,8 @@ export const surfacesVi = {
     interestTitle: 'Quan tâm trước mở bán (chưa phải tiền cam kết)',
     interestLead: 'Khách đăng ký quan tâm gói nháp/đã xuất bản khi chưa mở bán thật. Quy đổi tháng: gói tháng theo giá gói, buổi = 4 buổi 3h/tháng, giờ chơi = 30 giờ/tháng. Chưa thu tiền, không giữ slot — chỉ để cân nhắc đặt node, không cộng vào cam kết.',
     interestLine: 'Quan tâm: {amount} ₫/tháng quy đổi ({count} lượt, {accounts} khách) — chưa phải tiền cam kết',
+    interestExcludedLine: 'Quan tâm game chưa bán được (chờ giấy phép): {amount} ₫/tháng quy đổi ({count} lượt) — chỉ đo nhu cầu, không tính vào cổng đặt node',
+    interestDemandOnly: 'Chờ giấy phép — không tính cổng',
     interestWithGate: 'Cam kết + quan tâm: {amount} ₫/tháng · {percent}% chi phí node (tham khảo)',
     interestShortfall: 'Tính cả quan tâm còn thiếu {amount} ₫/tháng để chạm mốc 60%.',
     interestReachedWith: 'Tính cả quan tâm đã chạm mốc 60% — vẫn cần cam kết thật trước khi đặt node.',

@@ -66,6 +66,7 @@
       "sleep:log",
       "session:yes",
       "license:eula",
+      "gsp:allowed-conditions",
       "tier:top"
     ],
     "runtime": {

@@ -75,6 +75,7 @@
       "sleep:query",
       "session:yes",
       "license:gslt",
+      "gsp:held",
       "tier:top",
       "steam:730"
     ],

@@ -65,6 +65,7 @@
       "sleep:query",
       "session:yes",
       "license:none",
+      "gsp:consent-required",
       "tier:top",
       "steam:896660"
     ],

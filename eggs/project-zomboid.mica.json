@@ -65,6 +65,7 @@
       "sleep:query-caution",
       "session:caution",
       "license:none",
+      "gsp:unreviewed",
       "tier:top",
       "steam:380870"
     ],

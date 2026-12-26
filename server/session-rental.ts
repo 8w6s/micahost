@@ -3,6 +3,7 @@ import { database } from './accounts';
 import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refund-holds';
 import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
 import { deleteContainerCore } from './mica-agent';
+import { eggIdFromProvisionConfig, gspPolicyForEggId } from './gsp-licensing';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { bilingualEmail, emailCustomer } from './notifications';
 import {
@@ -875,7 +876,11 @@ export function listSessionProducts(): SessionProductOption[] {
     WHERE panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     ORDER BY monthly_price ASC, name ASC
   `).all();
-  return rows.map((row) => {
+  // GSP: non-sellable games (licensing hold) never appear as session
+  // products, even if a legacy product row is enabled.
+  return rows.filter((row) =>
+    gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable,
+  ).map((row) => {
     let locations: string[] = [];
     try {
       const parsed = JSON.parse(row.locations) as unknown;
@@ -958,6 +963,10 @@ export function createRentalSession(input: {
       WHERE id = ? AND panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     `).get(input.productId);
     if (!product || !product.monthly_price) throw new Error('product unavailable');
+    // GSP licensing hold: session rental is still selling hosting.
+    if (!gspPolicyForEggId(eggIdFromProvisionConfig(product.provision_config)).sellable) {
+      throw new Error('game licensing hold');
+    }
     let locations: string[] = [];
     try {
       const parsed = JSON.parse(product.locations) as unknown;
@@ -1938,6 +1947,9 @@ export function buySessionBundle(input: {
       WHERE id = ? AND panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     `).get(input.productId);
     if (!product || !product.monthly_price) throw new Error('product unavailable');
+    if (!gspPolicyForEggId(eggIdFromProvisionConfig(product.provision_config)).sellable) {
+      throw new Error('game licensing hold');
+    }
     const price = bundlePriceVnd(
       product.ram, input.sessionHours, input.sessions,
       sessionPriceOverrides(product.provision_config).session3hPriceVnd,

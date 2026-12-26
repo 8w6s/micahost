@@ -15,10 +15,13 @@ interface Props {
   /** Preset RAM lớn không bán tháng: ẩn lựa chọn tháng. */
   monthlyAllowed?: boolean;
   compact?: boolean;
+  /** Extra plain-language note (e.g. licensing demand-only policy). */
+  note?: string;
 }
 const {
   productId, panelType, signedIn, entry, actionPath,
   showBilling = panelType === 'game', monthlyAllowed = true, compact = false,
+  note = '',
 } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).surfaces.interest;
@@ -45,7 +48,7 @@ const loginHref = `/register/?next=${encodeURIComponent(actionPath)}`;
 ) : entry ? (
   <div class:list={['interest-box', { compact }]} role="status">
     <Icon name="mica-check" />
-    <p><strong>{t.registered}</strong> · {entry.product_name} · {billingLabel}. {compact ? '' : t.registeredNote}</p>
+    <p><strong>{t.registered}</strong> · {entry.product_name} · {billingLabel}. {compact ? '' : t.registeredNote}{note ? ` ${note}` : ''}</p>
     <form method="post" action={actionPath}>
       <input type="hidden" name="intent" value="interest-withdraw" />
       <input type="hidden" name="product_id" value={productId} />
@@ -58,7 +61,7 @@ const loginHref = `/register/?next=${encodeURIComponent(actionPath)}`;
     <Icon name="mica-bell" />
     <div>
       {!compact && <p><strong>{t.title}</strong></p>}
-      <p>{compact ? t.title : t.lead}</p>
+      <p>{compact ? t.title : t.lead}{note ? ` ${note}` : ''}</p>
     </div>
     {signedIn ? (
       <form method="post" action={actionPath} class="interest-form">

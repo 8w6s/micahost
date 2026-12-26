@@ -57,6 +57,7 @@
       "sleep:query",
       "session:yes",
       "license:none",
+      "gsp:held",
       "tier:second",
       "steam:2465200"
     ],

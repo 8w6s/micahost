@@ -75,6 +75,7 @@
       "sleep:rcon",
       "session:yes",
       "license:none",
+      "gsp:allowed",
       "tier:second"
     ],
     "runtime": {

@@ -5,7 +5,8 @@
  * tính năng). Metadata hiển thị thêm (thể loại, số người, auto-sleep,
  * session-rental, license) mã hoá trong `mica.tags` theo tiền tố
  * `genre:` / `players:` / `sleep:` / `session:` / `license:` / `tier:` /
- * `steam:` để không phát minh schema mới — xem docs/games-catalog.md.
+ * `steam:` / `gsp:` (trạng thái bán thương mại, server/gsp-licensing.ts)
+ * để không phát minh schema mới — xem docs/games-catalog.md + docs/licensing.md.
  * Module này chỉ giữ thứ tự hiển thị + câu giới thiệu ngắn cho storefront.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -16,6 +17,15 @@ import {
   monthlyPublishWarning,
   suggestedMonthlyPriceVnd,
 } from './pricing';
+import {
+  GSP_POLICIES,
+  gspBlockReasonVi,
+  gspStatusForEggId,
+  gspWarningVi,
+  type GspStatus,
+} from './gsp-licensing';
+
+export type { GspStatus } from './gsp-licensing';
 
 export interface GameCatalogEntry {
   egg: MicaEgg;
@@ -32,6 +42,14 @@ export interface GameCatalogEntry {
   sessionLabel: string;
   license: string;
   licenseLabel: string | null;
+  /** GSP commercial-sale status (server/gsp-licensing.ts, egg tag gsp:*). */
+  gspStatus: GspStatus;
+  /** VI chip label; null for unreviewed (admin-only flag, no customer claim). */
+  gspLabel: string | null;
+  /** Plain VI customer notice; null when there is nothing to disclose. */
+  gspNotice: string | null;
+  /** False = must not be published/ordered/session-booked (licensing hold). */
+  gspSellable: boolean;
   tier: 'top' | 'second';
   steamApp: string | null;
 }
@@ -147,6 +165,8 @@ export function gameCatalog(): GameCatalogEntry[] {
     const sleep = tagValue(egg, 'sleep') || 'none';
     const session = tagValue(egg, 'session') || 'caution';
     const license = tagValue(egg, 'license') || 'none';
+    const gspStatus = gspStatusForEggId(egg.id);
+    const gsp = GSP_POLICIES[gspStatus];
     return {
       egg,
       slug: egg.id,
@@ -162,6 +182,10 @@ export function gameCatalog(): GameCatalogEntry[] {
       sessionLabel: SESSION_LABELS[session] ?? session,
       license,
       licenseLabel: LICENSE_LABELS[license] ?? null,
+      gspStatus,
+      gspLabel: gspStatus === 'unreviewed' ? null : gsp.labelVi,
+      gspNotice: gsp.noticeVi || null,
+      gspSellable: gsp.sellable,
       tier: tagValue(egg, 'tier') === 'second' ? 'second' : 'top',
       steamApp: tagValue(egg, 'steam') || null,
     };
@@ -244,6 +268,7 @@ export function gameDraftProducts(): GameDraftProduct[] {
       const dockerImage = Object.values(egg.dockerImages)[0] ?? '';
       const startupTooLong = egg.startup.length > PROVISION_STARTUP_MAX_LENGTH;
       const warnings = [
+        gspBlockReasonVi(egg.id) ?? gspWarningVi(egg.id),
         monthlyPublishWarning(preset.ramMb / 1024, cfg),
         unpinnedImageWarning(dockerImage),
         startupTooLong

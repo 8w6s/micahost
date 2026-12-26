@@ -47,6 +47,7 @@
       "sleep:https-api-caution",
       "session:caution",
       "license:none",
+      "gsp:unreviewed",
       "tier:second",
       "steam:1690800"
     ],

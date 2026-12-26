@@ -70,6 +70,7 @@
       "sleep:query",
       "session:yes",
       "license:eula",
+      "gsp:allowed-conditions",
       "tier:top"
     ],
     "runtime": {

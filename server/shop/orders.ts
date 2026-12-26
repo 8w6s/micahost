@@ -22,6 +22,7 @@ import {
 } from '../shop';
 import { evaluateCoupon, normalizeCouponCode } from './coupons-audit';
 import { assertFreeTierForOrder, assertMonthlyQuotaForOrder } from '../publish';
+import { gspPolicyForEggId } from '../gsp-licensing';
 
 function findExistingOrderByIdempotencyKey(
   db: ReturnType<typeof database>,
@@ -94,6 +95,14 @@ export function createOrder(
     throw new Error('pay-by-play deposit is one month');
   }
   if (!isCatalogProductOrderable(config)) throw new Error('game provisioning unavailable');
+  // GSP licensing hold: even a legacy/manually-enabled plan for a
+  // non-sellable game (consent-required/unverified/held) cannot be
+  // ordered. Publish guardrails should prevent this state; this is the
+  // last line of defense at money time.
+  if (config.panel_type === 'game'
+    && !gspPolicyForEggId(config.provision_config?.eggId).sellable) {
+    throw new Error('game licensing hold');
+  }
   if (sshPublicKey && config.kind !== 'vps') throw new Error('invalid SSH public key');
   if (!isCheckoutAvailable() && !allowWalletCheckout) throw new Error('checkout unavailable');
 
@@ -124,6 +133,10 @@ export function createOrder(
       throw new Error('pay-by-play deposit is one month');
     }
     if (!isCatalogProductOrderable(latest)) throw new Error('game provisioning unavailable');
+    if (latest.panel_type === 'game'
+      && !gspPolicyForEggId(latest.provision_config?.eggId).sellable) {
+      throw new Error('game licensing hold');
+    }
     // Quota tháng game (docs/pricing.md): hết slot -> waitlist/buổi/pay-by-play.
     assertMonthlyQuotaForOrder({
       accountId, panelType: latest.panel_type, ram: latest.ram,

@@ -13,8 +13,13 @@ Schema Mica Egg không có trường cho thể loại/số người/auto-sleep/l
 - `mica.tags` mang tiền tố máy đọc được: `genre:<slug>`, `players:<min-max>`,
   `sleep:<phương pháp đếm người trống>`, `session:<yes|caution|no>`,
   `license:<none|eula|gslt|fivem-key|steam-own-game>`, `tier:<top|second>`,
-  `steam:<app id>`. `server/games-catalog.ts` dịch các tag này thành nhãn
-  tiếng Việt và bộ lọc storefront.
+  `steam:<app id>`, `gsp:<allowed|allowed-conditions|consent-required|
+  unverified|held|unreviewed>` (trạng thái được bán hosting thương mại
+  hay không — mirror của registry `server/gsp-licensing.ts`, xem
+  `docs/licensing.md`; `license:` là yêu cầu phía khách như GSLT/EULA,
+  `gsp:` là quyền bán của Micahost, hai việc khác nhau).
+  `server/games-catalog.ts` dịch các tag này thành nhãn tiếng Việt và bộ
+  lọc storefront.
 - `mica.ports[].description` bắt đầu bằng `Mặc định <số cổng>/<giao thức>` —
   test bắt buộc có số cổng, seed draft lấy cổng chính từ đây.
 - Preset luôn 3 mức (nhóm nhỏ / vừa / lớn), RAM+disk tăng dần; CPU tính theo
@@ -73,6 +78,13 @@ trang `/games/` chỉ hiện giá khi sản phẩm đã mở bán thật, còn l
 - **CS2/GMod cần GSLT**, **FiveM cần license key Cfx.re** (free tới giới hạn
   slot OneSync, trên nữa Element Club) — biến riêng trong egg, trang chi
   tiết hiện cảnh báo.
+- **Giấy phép bán hosting (GSP, 2026-12-27)**: Factorio được bán theo điều
+  khoản Wube; Minecraft bán theo điều kiện Mojang; Valheim chờ đồng ý bằng
+  văn bản; Terraria/Core Keeper chưa xác nhận quyền bán; FiveM/CS2/DayZ/
+  Sons of the Forest tạm giữ. Game chưa bán được bị chặn cứng xuất bản/
+  đặt hàng/thuê buổi/waitlist (không override), interest demand-only
+  không tính cổng đặt node. Chi tiết + nguồn điều khoản gốc:
+  `docs/licensing.md`.
 - **Image runtime Steam** dùng `ghcr.io/parkervcp/yolks:debian` (họ image
   yolks quen thuộc của egg Pterodactyl) — **chưa kiểm chứng** kéo/chạy được
   trên node Micahost; cần pin digest và test từng game trước khi mở bán.

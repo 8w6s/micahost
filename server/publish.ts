@@ -10,6 +10,15 @@ import {
 } from './pricing';
 import { recordAdminAudit } from './shop/coupons-audit';
 import { isPinnedDockerImage } from './games-catalog';
+import {
+  eggIdFromProvisionConfig,
+  gspBlockReasonVi,
+  gspPolicyForEggId,
+  gspWarningVi,
+  type GspStatus,
+} from './gsp-licensing';
+
+export type { GspStatus } from './gsp-licensing';
 import { imagePinStatus, type ImagePinStatus } from './image-pinning';
 import { emailCustomerBilingual } from './notifications';
 import { RateLimiter } from './rate-limit';
@@ -25,6 +34,10 @@ import { RateLimiter } from './rate-limit';
  * quota tháng. Vẫn xuất bản hàng loạt cùng màn hình này.
  *
  * Guardrail xuất bản (bulk, atomic):
+ * - Giấy phép GSP (server/gsp-licensing.ts, docs/licensing.md): game
+ *   consent-required/unverified/held chặn cứng xuất bản/đặt hàng/buổi/
+ *   waitlist, không override được; interest demand-only không tính cổng
+ *   pre-commit, held không nhận interest.
  * - Preset RAM > trần gói tháng (16GB, vd 32GB) hoặc >= RAM node: chặn cứng.
  * - Đã bán + đã giữ chỗ (waitlist đã báo) chạm quota, hoặc một gói lớn hơn
  *   phần quota còn lại: chặn trừ khi admin ghi lý do override (audit).
@@ -420,6 +433,15 @@ export interface PrecommitGateState {
   interestMonthlyVnd: number;
   interestEntryCount: number;
   interestAccountCount: number;
+  /**
+   * Interest for games that are not sellable yet (consent-required /
+   * unverified demand-only, plus any legacy held entries): shown for
+   * demand visibility but EXCLUDED from interestMonthlyVnd and every
+   * gate percentage — demand for a game Micahost cannot legally sell
+   * must not justify ordering the first node.
+   */
+  interestExcludedMonthlyVnd: number;
+  interestExcludedEntryCount: number;
   interestByPlan: Array<{
     productId: string;
     productName: string;
@@ -496,10 +518,19 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
       )
   `).all(now);
   let interestMonthlyVnd = 0;
+  let interestExcludedMonthlyVnd = 0;
+  let interestExcludedEntryCount = 0;
   const interestAccounts = new Set<number>();
   const byPlan = new Map<string, PrecommitGateState['interestByPlan'][number]>();
   for (const row of interestRows) {
     const equiv = interestMonthlyEquivVnd(row, row.billing_type);
+    // GSP: demand-only/held interest never counts toward the gate.
+    if (row.panel_type === 'game'
+      && gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).interest !== 'normal') {
+      interestExcludedMonthlyVnd += equiv;
+      interestExcludedEntryCount += 1;
+      continue;
+    }
     interestMonthlyVnd += equiv;
     interestAccounts.add(row.account_id);
     const key = `${row.product_id}:${row.billing_type}`;
@@ -528,7 +559,9 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
     shortfallToGateLowVnd: Math.max(0, gateLowVnd - committedMonthlyVnd),
     gateReached: committedMonthlyVnd >= gateLowVnd,
     interestMonthlyVnd,
-    interestEntryCount: interestRows.length,
+    interestEntryCount: interestRows.length - interestExcludedEntryCount,
+    interestExcludedMonthlyVnd,
+    interestExcludedEntryCount,
     interestAccountCount: interestAccounts.size,
     interestByPlan: [...byPlan.values()].sort((a, b) => b.monthlyVnd - a.monthlyVnd),
     committedPlusInterestMonthlyVnd,
@@ -618,8 +651,12 @@ export interface PublishCandidate {
   isTemplate: boolean;
   locations: string[];
   warning: string | null;
-  /** Chặn cứng xuất bản tháng (preset 32GB trên node 32GB...). */
+  /** Chặn cứng xuất bản tháng (preset 32GB, giấy phép GSP...). */
   blockReason: string | null;
+  /** GSP commercial-sale status of the egg (code plans: unreviewed). */
+  gspStatus: GspStatus;
+  /** VI GSP chip label for admin; null for code plans. */
+  gspLabel: string | null;
   waitlistCount: number;
   interestCount: number;
   soldCount: number;
@@ -685,6 +722,9 @@ export function listPublishCandidates(): PublishCandidate[] {
       const parsed = JSON.parse(row.locations);
       if (Array.isArray(parsed)) locations = parsed.filter((v) => typeof v === 'string');
     } catch { locations = []; }
+    const gsp = line === 'game' ? gspPolicyForEggId(eggId) : null;
+    const gspBlock = line === 'game' ? gspBlockReasonVi(eggId, row.name) : null;
+    const ramBlock = line === 'game' ? publishBlockReason(ramGb, config) : null;
     return {
       id: row.id,
       line,
@@ -701,10 +741,15 @@ export function listPublishCandidates(): PublishCandidate[] {
       enabled: row.enabled === 1,
       isTemplate: row.is_template === 1,
       locations,
-      warning: line === 'game' && ramGb !== null
-        ? monthlyPublishWarning(ramGb, pricing, config.nodeRamGb)
-        : null,
-      blockReason: line === 'game' ? publishBlockReason(ramGb, config) : null,
+      warning: [
+        line === 'game' ? gspWarningVi(eggId) : null,
+        line === 'game' && ramGb !== null
+          ? monthlyPublishWarning(ramGb, pricing, config.nodeRamGb)
+          : null,
+      ].filter(Boolean).join(' ') || null,
+      blockReason: [gspBlock, ramBlock].filter(Boolean).join(' ') || null,
+      gspStatus: gsp?.status ?? 'unreviewed',
+      gspLabel: gsp ? gsp.labelVi : null,
       waitlistCount: waitlist.get(row.id) ?? 0,
       interestCount: interest.get(row.id) ?? 0,
       soldCount: sold.get(row.id) ?? 0,
@@ -774,6 +819,8 @@ export function assertCatalogSaveAllowed(
     name: string; panelType: string; ram: string; price: number;
     previous: { monthly_price: number | null; ram: string; enabled: number } | null;
     overrideReason?: string;
+    /** Egg gắn với gói game (provision_config.eggId) cho chặn giấy phép GSP. */
+    eggId?: string | null;
   },
 ) {
   if (!validPrice(input.price)) {
@@ -789,6 +836,11 @@ export function assertCatalogSaveAllowed(
     }, input.price);
   }
   if (input.panelType !== 'game') return;
+  // GSP licensing hold: no quota override or full-admin bypass. Saving a
+  // draft (not visible) never reaches here, so admins can still prepare
+  // or unpublish a held plan.
+  const gspBlock = gspBlockReasonVi(input.eggId, input.name);
+  if (gspBlock) throw new PublishError('license-blocked', gspBlock);
   const ramGb = parseRamGb(input.ram);
   const block = publishBlockReason(ramGb);
   if (block) throw new PublishError('blocked', `${input.name}: ${block}`);
@@ -901,8 +953,18 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
       let provCfg: Record<string, unknown> = {};
       try { provCfg = JSON.parse(row.provision_config ?? '{}') ?? {}; } catch { provCfg = {}; }
       const image = String(provCfg.dockerImage ?? provCfg.image ?? '');
+      // GSP licensing hold + pin gate are both reported (an admin fixing
+      // one must not be surprised by the other); neither has an override.
+      const productErrors: string[] = [];
+      if (row.panel_type === 'game') {
+        const gspBlock = gspBlockReasonVi(eggIdFromProvisionConfig(provCfg), row.name);
+        if (gspBlock) productErrors.push(gspBlock);
+      }
       if (image && !isPinnedDockerImage(image)) {
-        errors.push(`${row.name}: Docker image "${image}" chưa pin digest/phiên bản cụ thể — chạy bun run images:pin -- --write rồi seed lại nháp, hoặc sửa image của gói trước khi xuất bản.`);
+        productErrors.push(`${row.name}: Docker image "${image}" chưa pin digest/phiên bản cụ thể — chạy bun run images:pin -- --write rồi seed lại nháp, hoặc sửa image của gói trước khi xuất bản.`);
+      }
+      if (productErrors.length) {
+        errors.push(...productErrors);
         continue;
       }
       const editedPrice = priceById.get(id);
@@ -1119,6 +1181,12 @@ export function joinWaitlist(accountId: number, productId: string): WaitlistEntr
   if (prov.billingType === 'pay_by_play') {
     throw new PublishError('not-monthly', 'Gói pay-by-play không có quota tháng — bạn đặt được ngay.');
   }
+  // GSP: a legacy/manually-enabled held plan must not collect a waitlist
+  // slot hold for a game that cannot be sold.
+  if (!gspPolicyForEggId(eggIdFromProvisionConfig(prov)).sellable) {
+    throw new PublishError('license-blocked',
+      'Game này chưa mở bán vì đang chờ xác nhận quyền bán từ nhà phát hành nên chưa nhận danh sách chờ.');
+  }
   const ramGb = parseRamGb(product.ram);
   if (ramGb === null) throw new PublishError('invalid-plan', 'Gói chưa có thông số RAM hợp lệ.');
   const existing = db.query<WaitlistEntry, [number, string]>(
@@ -1318,10 +1386,12 @@ export async function notifyWaitlistIfSlotFree(options: {
     for (const entry of queue) {
       const state = quotaState(now);
       if (state.usedRamGb + entry.ram_gb > state.quotaRamGb + 1e-9) continue;
-      const product = db.query<{ enabled: number }, [string]>(
-        'SELECT enabled FROM catalog_products WHERE id = ?',
+      const product = db.query<{ enabled: number; provision_config: string | null }, [string]>(
+        'SELECT enabled, provision_config FROM catalog_products WHERE id = ?',
       ).get(entry.product_id);
       if (!product || product.enabled !== 1) continue;
+      // GSP: never hold a slot / notify for a non-sellable game.
+      if (!gspPolicyForEggId(eggIdFromProvisionConfig(product.provision_config)).sellable) continue;
       const holdUntil = now + config.waitlistHoldHours * 3_600_000;
       const updated = db.query(
         `UPDATE plan_waitlist
@@ -1415,6 +1485,11 @@ export interface InterestEntry {
   monthlyEquivVnd: number;
   /** Gói đã xuất bản chưa (để UI hiện link đặt khi đã mở bán). */
   productEnabled: boolean;
+  /** GSP status of the plan's egg (code plans: unreviewed). */
+  gspStatus: GspStatus;
+  /** True when this interest is demand-only (game not sellable yet):
+   *  excluded from the precommit gate, notified only once sellable. */
+  demandOnly: boolean;
 }
 
 interface InterestGateRow {
@@ -1474,13 +1549,18 @@ export function hasEnabledInfraNode(db = database()): boolean {
 const interestRateLimiter = new RateLimiter();
 
 function interestEntryView(
-  row: Omit<InterestEntry, 'monthlyEquivVnd' | 'productEnabled'> & {
+  row: Omit<InterestEntry, 'monthlyEquivVnd' | 'productEnabled' | 'gspStatus' | 'demandOnly'> & {
     ram: string; monthly_price: number | null; provision_config: string | null; enabled: number;
   },
 ): InterestEntry {
   const { ram, monthly_price, provision_config, enabled, ...entry } = row;
+  const gsp = entry.panel_type === 'game'
+    ? gspPolicyForEggId(eggIdFromProvisionConfig(provision_config))
+    : null;
   return {
     ...entry,
+    gspStatus: gsp?.status ?? 'unreviewed',
+    demandOnly: gsp ? gsp.interest !== 'normal' : false,
     monthlyEquivVnd: interestMonthlyEquivVnd(
       { panel_type: entry.panel_type, ram, monthly_price, provision_config }, entry.billing_type),
     productEnabled: enabled === 1,
@@ -1533,6 +1613,15 @@ export function registerInterest(
     throw new PublishError('invalid-billing', 'Gói code/bot chỉ đăng ký quan tâm theo tháng.');
   }
   const prov = interestProvision(product.provision_config);
+  // GSP interest policy: held games take no interest at all;
+  // consent-required/unverified take demand-only interest (registered
+  // here, excluded from the precommit gate, notified only once the
+  // game is sellable and published — see docs/licensing.md).
+  if (product.panel_type === 'game'
+    && gspPolicyForEggId(eggIdFromProvisionConfig(prov)).interest === 'closed') {
+    throw new PublishError('license-held',
+      'Game này chưa mở bán và đang tạm giữ khỏi danh mục bán nên chưa nhận đăng ký quan tâm.');
+  }
   const isFreeTier = product.panel_type === 'code' && prov.codeTier === 'free';
   const equiv = interestMonthlyEquivVnd(product, billingType);
   if (equiv <= 0 && !isFreeTier) {
@@ -1717,6 +1806,12 @@ export async function notifyInterestIfSalesOpen(options: {
     ).all(now - 3_600_000);
     const claimed: InterestEntry[] = [];
     for (const row of queue) {
+      // GSP: demand-only/held interest is never notified "now on sale"
+      // while the game is not sellable, even if a legacy product row is
+      // enabled. It stays active and notifies after the status flips
+      // to sellable + the plan is published + a node is enabled.
+      if (row.panel_type === 'game'
+        && !gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable) continue;
       const updated = db.query(
         `UPDATE plan_interest
          SET status = 'notified', notify_channel = 'pending', notified_at = ?, updated_at = ?
