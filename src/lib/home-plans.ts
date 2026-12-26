@@ -23,9 +23,17 @@ export function homePlanCategory(plan: CatalogProduct): HomePlanCategory | null 
 export function loadHomePlans() {
   const vpsEnabled = isVpsEnabled();
   const publishedPlans = listCatalogProducts(true);
-  const plans = publishedPlans.filter(
-    (plan) => isCatalogProductOrderable(plan) && (vpsEnabled || plan.panel_type !== 'vps'),
-  );
+  // Bughunt21: offset pagination across SSR/fragment requests needs
+  // a total order. listCatalogProducts orders by (kind, price, name)
+  // with no tiebreak, so tied plans could repeat or vanish between
+  // pages; re-sort with id as the final key.
+  const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const plans = publishedPlans
+    .filter((plan) => isCatalogProductOrderable(plan) && (vpsEnabled || plan.panel_type !== 'vps'))
+    .sort((a, b) => byText(a.kind, b.kind)
+      || (a.monthly_price ?? 0) - (b.monthly_price ?? 0)
+      || byText(a.name, b.name)
+      || byText(a.id, b.id));
   const byCategory: Record<HomePlanCategory, CatalogProduct[]> = {
     hosting: plans.filter((plan) => homePlanCategory(plan) === 'hosting'),
     vps: vpsEnabled ? plans.filter((plan) => homePlanCategory(plan) === 'vps') : [],

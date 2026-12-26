@@ -17,7 +17,7 @@ const diskDaily = diskDailyVnd(plan.provision_config?.diskFeeMonthlyVnd
 const cap30d = parseRamGb(plan.ram) !== null ? monthlyCapVnd(plan.ram) : plan.monthly_price;
 const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier === 'free';
 ---
-<article class="plan-card" data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
+<article class="plan-card" data-plan-id={plan.id} data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
   <div class="plan-card-head">
     <span class="plan-category">{plan.panel_type === 'game' ? t.gameServer : plan.panel_type === 'code' ? 'Code / Bot' : plan.kind === 'hosting' ? t.hosting : t.vps}{payByPlay && <> · <span class="plan-paybyplay-badge"><Icon name="mica-moon" size={12} /> {lang === 'en' ? 'Pay by play hours' : 'Trả theo giờ chơi'}</span></>}</span>
     <span class="plan-icon-box" aria-hidden="true"><Icon name={plan.panel_type === 'game' ? 'gamepad' : plan.panel_type === 'code' ? 'mica-code' : plan.kind === 'hosting' ? 'docker' : 'cloud'} class="plan-icon" size={18} /></span>

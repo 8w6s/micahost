@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
-import { emailCustomerBilingual, enqueueCustomerEmailBilingual } from './notifications';
+import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
@@ -1599,11 +1599,23 @@ export async function syncServiceCorePower(
       failures.push('legacy-core: dịch vụ game chưa gắn Docker core, core cũ không còn được hỗ trợ; cần chuyển sang Docker core (Mica Agent)');
     }
   }
+  // Bughunt21: queued dispatch can run minutes after enqueue; re-check
+  // DB state immediately before the power action so a renewal/restore
+  // landing during inspect wins over a stale queued suspend (and vv).
+  const modeStillValid = () => {
+    const current = db.query<{ status: string; expires_at: number }, [string]>(
+      'SELECT status, expires_at FROM services WHERE id = ?').get(serviceId);
+    if (!current) return false;
+    return mode === 'suspend'
+      ? ['suspended', 'terminated', 'failed'].includes(current.status)
+      : current.status === 'active' && current.expires_at > Date.now();
+  };
   if (svc.docker_container_id && svc.infra_node_id) {
     const node = getInfraNode(svc.infra_node_id);
     await attempt(node?.driver === 'mica-agent' ? 'mica-agent' : 'docker', async () => {
       if (!node) throw new Error('infra node không tồn tại');
       const status = await inspectContainerCore(node, svc.docker_container_id!);
+      if (!modeStillValid()) return;
       if (mode === 'suspend' && status.state === 'running') {
         await runContainerCorePower(node, svc.docker_container_id!, 'stop');
       } else if (mode === 'restore' && status.state !== 'running' && !isRestoreInProgress(serviceId)) {
@@ -1615,6 +1627,7 @@ export async function syncServiceCorePower(
   if (svc.proxmox_node && svc.proxmox_vmid && proxmoxConfigured(svc.proxmox_node)) {
     await attempt('proxmox', async () => {
       const status = await getProxmoxVmStatus(svc.proxmox_node!, svc.proxmox_vmid!);
+      if (!modeStillValid()) return;
       if (mode === 'suspend' && status.status === 'running') {
         await runProxmoxPowerAction(svc.proxmox_node!, svc.proxmox_vmid!, 'shutdown');
       } else if (mode === 'restore' && status.status !== 'running') {
@@ -2453,8 +2466,11 @@ function sweepStrandedPartialPaymentsChunk(now: number, limit: number): number {
           hostAccountId: row.account_id, displayName: guest.display_name,
           amount: row.total, reason: 'stranded_partial', now,
         });
-        db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND disposition = 'partial'")
-          .run(row.invoice_id);
+        // Bughunt21: scope by account group — an unscoped update
+        // swallows other accounts' partial groups, which a later
+        // chunk then never credits (chunk-boundary money loss).
+        db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND account_id = ? AND disposition = 'partial'")
+          .run(row.invoice_id, row.account_id);
         continue;
       }
       creditWalletAmount(
@@ -2462,8 +2478,8 @@ function sweepStrandedPartialPaymentsChunk(now: number, limit: number): number {
         `Cộng ví khoản đã chuyển cho hóa đơn ${row.number} (hóa đơn không còn chờ thanh toán)`,
         row.invoice_id, now,
       );
-      db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND disposition = 'partial'")
-        .run(row.invoice_id);
+      db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND account_id = ? AND disposition = 'partial'")
+        .run(row.invoice_id, row.account_id);
     }
     return stranded.length;
   });
@@ -2853,7 +2869,7 @@ function issueRenewalInvoicesChunk(
       ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
     ORDER BY s.expires_at, s.id LIMIT ?
-  `).all(now + lead, demoProductId, cursor?.expiresAt ?? -1, cursor?.expiresAt ?? -1, cursor?.id ?? '', limit);
+  `).all(now + lead, demoProductId, cursor?.expiresAt ?? Number.MIN_SAFE_INTEGER, cursor?.expiresAt ?? Number.MIN_SAFE_INTEGER, cursor?.id ?? '', limit);
   let issued = 0;
   const notifications: { accountId: number; invoiceId: string; number: string; amount: number }[] = [];
   const create = db.query(`INSERT OR IGNORE INTO invoices
@@ -3029,7 +3045,17 @@ export async function runBillingSweepChunked(options: {
   const now = options.now ?? Date.now();
   const chunkSize = Math.max(1, Math.min(1000, Math.trunc(options.chunkSize ?? BILLING_SWEEP_CHUNK)));
   const yieldMs = Math.max(0, options.yieldMs ?? 25);
-  const pause = () => sweepYield(yieldMs);
+  const pause = async () => {
+    await sweepYield(yieldMs);
+    // Bughunt21: bound queued-mail memory under a slow/dead SMTP —
+    // chunks produce mail faster than the bounded queue drains.
+    // Wait for room, but never stall the sweep indefinitely.
+    let waited = 0;
+    while (customerEmailQueueDepth() > 5_000 && waited < 60_000) {
+      await sweepYield(250);
+      waited += 250;
+    }
+  };
 
   let issued = 0;
   let cursor: RenewalCursor = null;
@@ -3069,14 +3095,19 @@ export async function runBillingSweepChunked(options: {
     await pause();
   }
   const coreStopLimit = Math.max(1, Math.trunc(options.coreStopLimit ?? BILLING_CORE_STOP_LIMIT));
-  let coreStopsQueued = dispatchSuspendedCoreStops(cutoff, coreStopLimit, coreStopRotationOffset);
-  if (coreStopsQueued < coreStopLimit && coreStopRotationOffset > 0) {
+  const firstSlice = dispatchSuspendedCoreStops(cutoff, coreStopLimit, coreStopRotationOffset);
+  let coreStopsQueued = firstSlice;
+  if (firstSlice < coreStopLimit && coreStopRotationOffset > 0) {
     // Wrapped past the end of the retry set: finish this run from
     // the start so a full rotation still covers every service.
-    coreStopsQueued += dispatchSuspendedCoreStops(cutoff, coreStopLimit - coreStopsQueued, 0);
-    coreStopRotationOffset = coreStopsQueued;
+    // Bughunt21: the next offset is the wrapped slice length, not
+    // the run total — using the total permanently starved the
+    // middle slice (dispatched once, never retried).
+    const wrapped = dispatchSuspendedCoreStops(cutoff, coreStopLimit - firstSlice, 0);
+    coreStopsQueued += wrapped;
+    coreStopRotationOffset = wrapped;
   } else {
-    coreStopRotationOffset += coreStopsQueued;
+    coreStopRotationOffset += firstSlice;
   }
 
   let sweptPartials = 0;
@@ -3313,12 +3344,14 @@ export interface AdminCommerceSummary {
  * mirror those derivations exactly (non-demo rows; invoice
  * payment_status = latest payment), except counts are no longer
  * capped by the 1,000-row list limit. Staff-bit gating is the
- * caller's job: pass false for datasets the staff member cannot see
- * and those fields stay zero, as with the old empty lists.
+ * caller's job: pass false (or omit) for datasets the staff member
+ * cannot see and those fields stay zero, as with the old empty lists.
  */
 export function adminCommerceSummary(
-  now = Date.now(),
-  access: { catalog?: boolean; billing?: boolean; services?: boolean } = { catalog: true, billing: true, services: true },
+  now: number,
+  // Bughunt21: fail closed — no default-all access. Callers must
+  // pass the staff-bit gating explicitly.
+  access: { catalog?: boolean; billing?: boolean; services?: boolean } = {},
 ): AdminCommerceSummary {
   const db = database();
   const summary: AdminCommerceSummary = {
@@ -3421,21 +3454,36 @@ export function adminCommerceSummary(
  */
 export function listRecentAdminServiceHistory(limitServices = 20) {
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(limitServices) || 20));
+  // Bughunt21: pick the most recently active services first, then
+  // cap events per service in SQL — a flat LIMIT over newest events
+  // let one chatty service (core-sync retries) starve every other
+  // service out of the history entirely.
   const rows = database().query<{
     service_id: string; product_name: string; location: string; email: string;
     is_demo: number; event_type: string; note: string; created_at: number;
     actor_role: string | null;
   }, [number]>(`
+    WITH recent_services AS (
+      SELECT service_id, MAX(created_at) AS last_at, MAX(id) AS last_id
+      FROM service_events GROUP BY service_id
+      ORDER BY last_at DESC, last_id DESC LIMIT ?
+    ), ranked AS (
+      SELECT e.*, ROW_NUMBER() OVER (
+        PARTITION BY e.service_id ORDER BY e.created_at DESC, e.id DESC
+      ) AS rn
+      FROM service_events e
+      JOIN recent_services rs ON rs.service_id = e.service_id
+    )
     SELECT s.id AS service_id, s.product_name, s.location, a.email,
       (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
       e.event_type, e.note, e.created_at, actor.role AS actor_role
-    FROM service_events e
+    FROM ranked e
     JOIN services s ON s.id = e.service_id
     JOIN orders o ON o.id = s.order_id
     JOIN accounts a ON a.id = s.account_id
     LEFT JOIN accounts actor ON actor.id = e.actor_account_id
-    ORDER BY e.created_at DESC, e.id DESC
-    LIMIT ?`).all(safeLimit * 60);
+    WHERE e.rn <= 6
+    ORDER BY e.created_at DESC, e.id DESC`).all(safeLimit);
   const byService = new Map<string, {
     serviceId: string; productName: string; location: string; email: string;
     isDemo: boolean; events: { note: string; createdAt: number; actorRole: string | null }[];
@@ -6770,7 +6818,7 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
  * Returns how many services were terminated.
  */
 /** One bounded chunk; terminated rows leave the eligible set. */
-function terminateExpiredDownloadWindowChunk(now: number, windowMs: number, limit: number): number {
+function terminateExpiredDownloadWindowChunk(now: number, windowMs: number, limit: number): { selected: number; changed: number } {
   const db = database();
   const cutoff = now - Math.max(0, windowMs);
   const rows = db.query<{ id: string; account_id: number; product_name: string; order_id: string }, [number, string, number]>(`
@@ -6787,7 +6835,7 @@ function terminateExpiredDownloadWindowChunk(now: number, windowMs: number, limi
       ${sessionServiceExclusion('s')}
     ORDER BY s.expires_at, s.id LIMIT ?
   `).all(cutoff, demoProductId, limit);
-  if (!rows.length) return 0;
+  if (!rows.length) return { selected: 0, changed: 0 };
   const windowDays = Math.max(1, Math.round(windowMs / 86_400_000));
   const terminated: typeof rows = [];
   const run = db.transaction(() => {
@@ -6827,17 +6875,19 @@ function terminateExpiredDownloadWindowChunk(now: number, windowMs: number, limi
       `/customer/services/${svc.id}/`,
     );
   }
-  return terminated.length;
+  return { selected: rows.length, changed: terminated.length };
 }
 
 export function terminateExpiredDownloadWindowServices(now = Date.now(), windowMs = 7 * 86_400_000): number {
   let terminated = 0;
   for (;;) {
     const chunk = terminateExpiredDownloadWindowChunk(now, windowMs, BILLING_SWEEP_CHUNK);
-    terminated += chunk;
-    // A zero chunk also breaks CAS-loser reselection loops; the next
-    // tick retries whatever a mid-run renewal kept alive.
-    if (chunk < BILLING_SWEEP_CHUNK) break;
+    terminated += chunk.changed;
+    // Bughunt21: drain while full chunks keep making progress; a
+    // few CAS losers in a chunk must not strand the rest of the
+    // backlog until the next tick. changed===0 still breaks
+    // reselection loops; the next tick retries the remainder.
+    if (chunk.selected < BILLING_SWEEP_CHUNK || chunk.changed === 0) break;
   }
   if (terminated) void notifyWaitlistIfSlotFree().catch(() => {});
   return terminated;

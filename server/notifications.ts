@@ -517,9 +517,20 @@ type BufferedEmailLog = { recipient: string; subject: string; status: 'sent' | '
 const emailLogBuffer: BufferedEmailLog[] = [];
 let emailLogFlushTimer: ReturnType<typeof setTimeout> | undefined;
 
+const EMAIL_LOG_RETRY_MS = 1_000;
+const EMAIL_LOG_BUFFER_MAX = 5_000;
+let emailLogFlushInFlight = false;
+
+function scheduleEmailLogFlush(ms: number) {
+  if (emailLogFlushTimer) return;
+  emailLogFlushTimer = setTimeout(flushEmailLogBuffer, ms);
+  emailLogFlushTimer.unref?.();
+}
+
 function flushEmailLogBuffer() {
   if (emailLogFlushTimer) { clearTimeout(emailLogFlushTimer); emailLogFlushTimer = undefined; }
-  if (!emailLogBuffer.length) return;
+  if (!emailLogBuffer.length || emailLogFlushInFlight) return;
+  emailLogFlushInFlight = true;
   const rows = emailLogBuffer.splice(0, emailLogBuffer.length);
   try {
     const db = database();
@@ -531,7 +542,18 @@ function flushEmailLogBuffer() {
       }
     }).immediate();
   } catch (error) {
+    // Bughunt21: a locked DB (busy_timeout exceeded during a sweep
+    // backlog) must not silently drop the spliced batch — requeue
+    // and retry. Bounded: drop oldest past the cap so a dead DB
+    // cannot grow memory without limit.
     console.warn('shop: email log flush failed', error instanceof Error ? error.name : 'unknown error');
+    emailLogBuffer.unshift(...rows);
+    if (emailLogBuffer.length > EMAIL_LOG_BUFFER_MAX) {
+      emailLogBuffer.splice(0, emailLogBuffer.length - EMAIL_LOG_BUFFER_MAX);
+    }
+    scheduleEmailLogFlush(EMAIL_LOG_RETRY_MS);
+  } finally {
+    emailLogFlushInFlight = false;
   }
 }
 
@@ -539,9 +561,8 @@ const bufferedEmailLogSink: EmailLogSink = (recipient, subject, status, errorMes
   emailLogBuffer.push({ recipient, subject, status, errorMessage, at: Date.now() });
   if (emailLogBuffer.length >= EMAIL_LOG_BATCH) {
     flushEmailLogBuffer();
-  } else if (!emailLogFlushTimer) {
-    emailLogFlushTimer = setTimeout(flushEmailLogBuffer, EMAIL_LOG_FLUSH_MS);
-    emailLogFlushTimer.unref?.();
+  } else {
+    scheduleEmailLogFlush(EMAIL_LOG_FLUSH_MS);
   }
 };
 

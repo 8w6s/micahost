@@ -435,7 +435,7 @@ test('Redirect hạ tầng tiếng Việt, Admin truy cập Panel và fallback d
 
   const homeHtml = await (await get('/')).text();
   expect(homeHtml).toContain('data-filter="vps" aria-pressed="true"');
-  expect(homeHtml).toMatch(/<article class="plan-card" data-kind="vps"[^>]*>/);
+  expect(homeHtml).toMatch(/<article class="plan-card" data-plan-id="[^"]*" data-kind="vps"[^>]*>/);
   expect(homeHtml).not.toContain('data-kind="vps" hidden');
 
   const servicesHtml = await (await get('/services/')).text();

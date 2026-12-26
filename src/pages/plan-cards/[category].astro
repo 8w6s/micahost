@@ -21,8 +21,16 @@ if (!HOME_PLAN_CATEGORIES.includes(category)) {
 const offsetRaw = Number(Astro.url.searchParams.get('offset') ?? 0);
 const offset = Number.isSafeInteger(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
 const { byCategory, checkoutAvailable } = loadHomePlans();
+const total = byCategory[category].length;
 const plans = byCategory[category].slice(offset, offset + HOME_PLAN_PAGE_SIZE);
 Astro.response.headers.set('cache-control', 'private, no-store');
 Astro.response.headers.set('x-robots-tag', 'noindex');
+// Bughunt21: pagination contract — the client reconciles its SSR
+// totals against the live catalog instead of trusting stale counts
+// (a shrunk catalog otherwise left a show-more button that fetched
+// empty pages forever).
+Astro.response.headers.set('x-plan-total', String(total));
+Astro.response.headers.set('x-plan-offset', String(offset));
+Astro.response.headers.set('x-plan-count', String(plans.length));
 ---
 {plans.map((plan) => <PlanCard plan={plan} defaultKind={category} orderable={checkoutAvailable} />)}

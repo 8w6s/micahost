@@ -229,7 +229,11 @@ const questions = [
         row.hidden = row.dataset.kind !== category;
         if (!row.hidden) visibleRows += 1;
       });
-      if (emptyState) emptyState.hidden = visibleRows > 0;
+      // Bughunt21: don't flash the empty state while a category's
+      // first page is still loading (or yet to load).
+      const awaitingFirstPage = (totals[category] ?? 0) > 0 && (loaded[category] ?? 0) === 0;
+      if (emptyState) emptyState.hidden = visibleRows > 0 || loading.has(category) || awaitingFirstPage;
+      if (planList) planList.setAttribute('aria-busy', String(loading.has(category)));
       if (moreButton) {
         moreButton.hidden = (loaded[category] ?? 0) >= (totals[category] ?? 0);
         moreButton.disabled = loading.has(category);
@@ -252,16 +256,32 @@ const questions = [
           headers: { accept: 'text/html' },
         });
         if (!res.ok) return false;
+        // Reconcile stale SSR totals with the live catalog.
+        const liveTotal = Number(res.headers.get('x-plan-total'));
+        if (Number.isSafeInteger(liveTotal) && liveTotal >= 0) totals[category] = liveTotal;
         const html = await res.text();
         const template = document.createElement('template');
         template.innerHTML = html.trim();
         const cards = [...template.content.querySelectorAll<HTMLElement>('[data-kind]')];
+        // Dedupe against already-rendered cards: catalog edits
+        // between SSR and fragment fetches can shift offset pages.
+        const seen = new Set(
+          [...planList.querySelectorAll<HTMLElement>('[data-plan-id]')]
+            .map((row) => row.dataset.planId),
+        );
         for (const card of cards) {
+          if (card.dataset.planId && seen.has(card.dataset.planId)) continue;
+          if (card.dataset.planId) seen.add(card.dataset.planId);
           card.hidden = card.dataset.kind !== currentCategory;
           planList.appendChild(card);
         }
         loaded[category] = offset + cards.length;
-        return cards.length > 0;
+        if (cards.length === 0) {
+          // Exhausted (catalog shrank): stop offering show-more.
+          loaded[category] = totals[category] ?? offset;
+          return false;
+        }
+        return true;
       } catch {
         return false;
       } finally {

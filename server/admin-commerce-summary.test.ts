@@ -84,7 +84,7 @@ test('adminCommerceSummary matches list derivations and respects access flags', 
   seedService(demo, 'failed', now - DAY);
   seedInvoice(demo, 'unpaid', 99_000, now - DAY, 'pending');
 
-  const summary = shop.adminCommerceSummary(now);
+  const summary = shop.adminCommerceSummary(now, { catalog: true, billing: true, services: true });
   expect(summary.catalogTotal).toBe(2);
   expect(summary.catalogEnabledOrderable).toBe(1);
   expect(summary.ordersTotal).toBe(4);

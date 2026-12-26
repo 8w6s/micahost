@@ -34,15 +34,51 @@ let workersConfigured = false;
  * before the editor opens. Inject it once, on first mount. In dev
  * Vite serves Monaco CSS through the module graph as before.
  */
-let monacoCssInjected = false;
-function ensureMonacoCss(): void {
-  if (monacoCssInjected || typeof document === 'undefined') return;
-  monacoCssInjected = true;
-  if (!import.meta.env.PROD) return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = '/monaco-editor.css';
-  document.head.appendChild(link);
+let monacoCssState: 'idle' | 'loading' | 'loaded' = 'idle';
+let monacoCssPromise: Promise<boolean> | null = null;
+
+/**
+ * Inject the deferred Monaco stylesheet and resolve whether it
+ * loaded. Bughunt21: the previous fire-and-forget version latched
+ * on first attempt — a 404/network failure left every later editor
+ * unstyled with no retry, and mounting before the CSS arrived
+ * caused an unstyled flash + wrong initial layout. Now concurrent
+ * mounts share one load, failure/timeout resolves false (editor
+ * still mounts, unstyled fallback) and the next mount retries.
+ * Passing `doc` explicitly is a test seam and bypasses the dev gate.
+ */
+export function ensureMonacoCss(doc?: Document): Promise<boolean> {
+  if (monacoCssState === 'loaded') return Promise.resolve(true);
+  if (monacoCssPromise) return monacoCssPromise;
+  const target = doc ?? (typeof document === 'undefined' ? undefined : document);
+  if (!target) return Promise.resolve(false);
+  if (!doc && !import.meta.env.PROD) {
+    monacoCssState = 'loaded';
+    return Promise.resolve(true);
+  }
+  monacoCssState = 'loading';
+  monacoCssPromise = new Promise<boolean>((resolve) => {
+    const link = target.createElement('link');
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      monacoCssState = ok ? 'loaded' : 'idle';
+      monacoCssPromise = null;
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 8_000);
+    link.rel = 'stylesheet';
+    link.href = '/monaco-editor.css';
+    link.onload = () => { clearTimeout(timer); finish(true); };
+    link.onerror = () => {
+      clearTimeout(timer);
+      link.remove?.();
+      finish(false);
+    };
+    target.head.appendChild(link);
+  });
+  return monacoCssPromise;
 }
 
 function ensureMonacoWorkers(): void {
@@ -81,8 +117,9 @@ export async function mountMonacoEditor(
   } = {},
 ): Promise<MonacoInstance> {
   ensureMonacoWorkers();
-  ensureMonacoCss();
-  const monaco = await import('monaco-editor');
+  // Await the deferred CSS (bounded, failure-tolerant) so the editor
+  // never mounts unstyled when the asset is reachable.
+  const [, monaco] = await Promise.all([ensureMonacoCss(), import('monaco-editor')]);
 
   monaco.editor.defineTheme('micapanel-dark', {
     base: 'vs-dark',
