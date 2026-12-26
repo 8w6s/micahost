@@ -14,6 +14,7 @@ interface ActiveMenuState {
 
 const SEARCH_THRESHOLD = 8;
 let activeMenu: ActiveMenuState | null = null;
+let menuUid = 0;
 let globalListenersBound = false;
 
 function foldText(input: string): string {
@@ -95,6 +96,8 @@ function closeActiveMenu(restoreFocus = false) {
   activeMenu = null;
   current.cleanup();
   current.trigger.setAttribute('aria-expanded', 'false');
+  current.trigger.removeAttribute('aria-activedescendant');
+  current.trigger.removeAttribute('aria-controls');
   current.trigger.classList.remove('is-open');
   current.menu.remove();
   if (restoreFocus && current.trigger.isConnected) {
@@ -174,9 +177,9 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
   const isEn = document.documentElement.lang === 'en';
   const menu = document.createElement('div');
   menu.className = 'mica-dd-menu';
-  menu.setAttribute('role', 'listbox');
   const labelText = select.getAttribute('aria-label') || trigger.textContent || (isEn ? 'Options list' : 'Danh sách lựa chọn');
-  menu.setAttribute('aria-label', labelText);
+  const listId = `mica-dd-list-${++menuUid}`;
+  trigger.setAttribute('aria-controls', listId);
 
   const options = Array.from(select.options);
   let searchInput: HTMLInputElement | null = null;
@@ -188,6 +191,10 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     searchInput.type = 'search';
     searchInput.placeholder = isEn ? 'Quick filter...' : 'Tìm nhanh...';
     searchInput.setAttribute('aria-label', isEn ? 'Filter options' : 'Lọc lựa chọn');
+    searchInput.setAttribute('role', 'combobox');
+    searchInput.setAttribute('aria-expanded', 'true');
+    searchInput.setAttribute('aria-controls', listId);
+    searchInput.setAttribute('aria-autocomplete', 'list');
     searchInput.autocomplete = 'off';
     searchInput.spellcheck = false;
     searchWrap.appendChild(searchInput);
@@ -196,6 +203,9 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
 
   const list = document.createElement('div');
   list.className = 'mica-dd-list';
+  list.id = listId;
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', labelText);
 
   const optionButtons: { button: HTMLButtonElement; option: HTMLOptionElement; labelFold: string; groupEl: HTMLDivElement | null }[] = [];
   const groups: HTMLDivElement[] = [];
@@ -204,6 +214,10 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'mica-dd-option';
+    btn.id = `${listId}-opt-${option.index}`;
+    /* Highlight is exposed via aria-activedescendant on the trigger /
+       search combobox; options themselves stay out of the tab order. */
+    btn.tabIndex = -1;
     btn.setAttribute('role', 'option');
     btn.disabled = option.disabled;
     const text = document.createElement('span');
@@ -244,8 +258,11 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
       const groupWrap = document.createElement('div');
       groupWrap.className = 'mica-dd-group';
       if (child.label) {
+        groupWrap.setAttribute('role', 'group');
+        groupWrap.setAttribute('aria-label', child.label);
         const heading = document.createElement('div');
         heading.className = 'mica-dd-group-label';
+        heading.setAttribute('aria-hidden', 'true');
         heading.textContent = child.label;
         groupWrap.appendChild(heading);
       }
@@ -294,6 +311,9 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     highlightedIndex = clamped;
     const target = visible[clamped];
     target.classList.add('is-active');
+    /* Without this the arrow-key highlight was visual-only: screen
+       readers never announced which option Enter would pick. */
+    (searchInput ?? trigger).setAttribute('aria-activedescendant', target.id);
     target.scrollIntoView({ block: 'nearest' });
   };
 
@@ -325,6 +345,8 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     }
   }
 
+  let typeBuffer = '';
+  let typeAt = 0;
   const onMenuKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -338,7 +360,10 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     } else if (event.key === 'End') {
       event.preventDefault();
       setHighlight(visibleEnabledButtons().length - 1);
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'PageDown' || event.key === 'PageUp') {
+      event.preventDefault();
+      setHighlight(highlightedIndex + (event.key === 'PageDown' ? 10 : -10));
+    } else if (event.key === 'Enter' || (event.key === ' ' && !(event.target instanceof HTMLInputElement))) {
       const visible = visibleEnabledButtons();
       const target = visible[highlightedIndex];
       if (target) {
@@ -347,6 +372,19 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
       }
     } else if (event.key === 'Tab') {
       closeActiveMenu(false);
+    } else if (!searchInput && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      /* Native-select typeahead for short lists (no search box). */
+      const now = Date.now();
+      typeBuffer = now - typeAt > 700 ? event.key : typeBuffer + event.key;
+      typeAt = now;
+      const needle = foldText(typeBuffer);
+      const visible = visibleEnabledButtons();
+      const start = typeBuffer.length === 1 ? highlightedIndex + 1 : Math.max(highlightedIndex, 0);
+      for (let step = 0; step < visible.length; step++) {
+        const idx = (start + step) % visible.length;
+        const item = optionButtons.find((entry) => entry.button === visible[idx]);
+        if (item && item.labelFold.startsWith(needle)) { setHighlight(idx); break; }
+      }
     }
   };
   menu.addEventListener('keydown', onMenuKeyDown);
@@ -396,9 +434,10 @@ function enhanceSelect(select: HTMLSelectElement) {
   trigger.setAttribute('aria-haspopup', 'listbox');
   trigger.setAttribute('aria-expanded', 'false');
   const ariaLabel = select.getAttribute('aria-label');
-  const labelText = select.labels?.[0]?.textContent?.trim();
-  if (ariaLabel) trigger.setAttribute('aria-label', ariaLabel);
-  else if (labelText) trigger.setAttribute('aria-label', labelText);
+  const labelText = select.labels?.[0]?.textContent?.replace(/\s+/g, ' ').trim();
+  /* aria-label replaces content, so a label-only name hid the current
+     value from screen readers; sync() appends the selected option. */
+  const baseLabel = ariaLabel || labelText || '';
 
   const labelEl = document.createElement('span');
   labelEl.className = 'mica-dd-label';
@@ -408,6 +447,7 @@ function enhanceSelect(select: HTMLSelectElement) {
   const sync = () => {
     const label = selectedLabel(select);
     labelEl.textContent = label || (document.documentElement.lang === 'en' ? 'Select an option' : 'Chọn một mục');
+    if (baseLabel) trigger.setAttribute('aria-label', label ? `${baseLabel}: ${label}` : baseLabel);
     trigger.disabled = select.disabled;
     wrapper.classList.toggle('is-disabled', select.disabled);
   };
