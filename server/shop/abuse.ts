@@ -64,11 +64,11 @@ export interface AbuseReportRow {
   prev_service_status?: string;
 }
 
-export function listAbuseReports(statusFilter?: string): AbuseReportRow[] {
+export function listAbuseReports(statusFilter?: string, limit = 200): AbuseReportRow[] {
   const db = ensureAbuseColumns();
   const cleanFilter = statusFilter && ['pending', 'actioned', 'resolved'].includes(statusFilter) ? statusFilter : '';
   const where = cleanFilter ? 'WHERE r.status = ?' : '';
-  const stmt = db.query<AbuseReportRow, string[]>(`
+  const stmt = db.query<AbuseReportRow, Array<string | number>>(`
     SELECT r.*, a.email AS customer_email,
            COALESCE(NULLIF(s.display_name, ''), NULLIF(s.hostname, ''), o.product_name, r.service_id) AS service_label,
            COALESCE(s.status, 'unknown') AS service_status,
@@ -79,8 +79,10 @@ export function listAbuseReports(statusFilter?: string): AbuseReportRow[] {
     LEFT JOIN orders o ON o.id = s.order_id
     ${where}
     ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'actioned' THEN 1 ELSE 2 END, r.created_at DESC
+    LIMIT ?
   `);
-  return cleanFilter ? stmt.all(cleanFilter) : stmt.all();
+  const safeLimit = Math.max(1, Math.min(1000, Math.trunc(limit) || 200));
+  return cleanFilter ? stmt.all(cleanFilter, safeLimit) : stmt.all(safeLimit);
 }
 
 export function createAbuseReport(input: {
@@ -117,30 +119,22 @@ export function createAbuseReport(input: {
   const status: AbuseStatus = input.suspendNow ? 'actioned' : 'pending';
   const actionTaken = input.suspendNow ? 'Tạm ngưng dịch vụ' : '';
 
-  db.query(`
-    INSERT INTO abuse_reports (id, service_id, account_id, category, severity, summary, status, action_taken, resolution_note, created_by_admin_id, created_at, updated_at, suspended_service, prev_service_status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
-  `).run(id, svc.id, svc.account_id, category, severity, summary, status, actionTaken, input.adminId, now, now, willSuspend ? 1 : 0, svc.status);
-
-  if (willSuspend) {
-    try {
-      setServiceStatus(svc.id, 'suspended', input.adminId, note);
-    } catch (error) {
-      /* Compensate: never leave an 'actioned' report for a suspension
-         that did not happen. */
-      db.query('DELETE FROM abuse_reports WHERE id = ?').run(id);
-      throw error;
-    }
-  }
-
-  recordAdminAudit(
-    input.adminId,
-    input.suspendNow ? 'Ghi nhận vi phạm & Tạm ngưng dịch vụ' : 'Ghi nhận báo cáo vi phạm',
-    'service',
-    svc.id,
-    `[${category.toUpperCase()} / ${severity}] ${summary}`,
-    input.adminEmail,
-  );
+  const run = db.transaction(() => {
+    db.query(`
+      INSERT INTO abuse_reports (id, service_id, account_id, category, severity, summary, status, action_taken, resolution_note, created_by_admin_id, created_at, updated_at, suspended_service, prev_service_status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+    `).run(id, svc.id, svc.account_id, category, severity, summary, status, actionTaken, input.adminId, now, now, willSuspend ? 1 : 0, svc.status);
+    if (willSuspend) setServiceStatus(svc.id, 'suspended', input.adminId, note);
+    recordAdminAudit(
+      input.adminId,
+      input.suspendNow ? 'Ghi nhận vi phạm & Tạm ngưng dịch vụ' : 'Ghi nhận báo cáo vi phạm',
+      'service',
+      svc.id,
+      `[${category.toUpperCase()} / ${severity}] ${summary}`,
+      input.adminEmail,
+    );
+  });
+  run.immediate();
 
   return listAbuseReports().find((r) => r.id === id)!;
 }
@@ -153,52 +147,65 @@ export function actOnAbuseReport(input: {
   adminEmail: string;
 }) {
   const db = ensureAbuseColumns();
-  const report = db.query<{ id: string; service_id: string; account_id: number; category: string; status: string; suspended_service: number }, [string]>(
-    'SELECT id, service_id, account_id, category, status, suspended_service FROM abuse_reports WHERE id = ?'
-  ).get(input.id.trim());
-  if (!report) throw new Error('Không tìm thấy báo cáo vi phạm.');
-
   const note = input.note.trim();
   const now = Date.now();
-
-  if (input.action === 'suspend') {
-    const svc = db.query<{ status: string }, [string]>('SELECT status FROM services WHERE id = ?').get(report.service_id);
-    if (!svc) throw new Error('Không tìm thấy dịch vụ.');
-    if (svc.status !== 'active' && svc.status !== 'suspended') {
-      throw new Error(`Không thể tạm ngưng dịch vụ đang ở trạng thái ${svc.status}.`);
+  // M3 (bughunt11): CAS on report status inside one transaction with the
+  // service status change + audit. A resolved report can never suspend or
+  // reactivate again (stale re-resolve reactivating a later, unrelated
+  // suspension was the repro), and suspended_service is cleared on resolve.
+  const run = db.transaction(() => {
+    const report = db.query<{ id: string; service_id: string; category: string; status: string; suspended_service: number }, [string]>(
+      'SELECT id, service_id, category, status, suspended_service FROM abuse_reports WHERE id = ?'
+    ).get(input.id.trim());
+    if (!report) throw new Error('Không tìm thấy báo cáo vi phạm.');
+    if (report.status === 'resolved') {
+      throw new Error('Báo cáo vi phạm này đã được giải quyết trước đó.');
     }
-    const willSuspend = svc.status === 'active';
-    if (willSuspend) {
-      setServiceStatus(report.service_id, 'suspended', input.adminId, statusNote(note || 'Tạm ngưng dịch vụ do vi phạm chính sách.'));
-    }
-    db.query(`UPDATE abuse_reports
-      SET status = 'actioned', action_taken = 'Tạm ngưng dịch vụ', resolution_note = ?,
-          suspended_service = CASE WHEN ? = 1 THEN 1 ELSE suspended_service END,
-          prev_service_status = CASE WHEN ? = 1 THEN ? ELSE prev_service_status END,
-          updated_at = ?
-      WHERE id = ?`)
-      .run(note || 'Tạm ngưng dịch vụ do vi phạm chính sách.', willSuspend ? 1 : 0, willSuspend ? 1 : 0, svc.status, now, report.id);
-    recordAdminAudit(input.adminId, 'Xử phạt vi phạm (Tạm ngưng)', 'service', report.service_id, note || `Report ${report.id}`, input.adminEmail);
-    return;
-  }
 
-  if (note.length < 3) throw new Error('Vui lòng nhập ghi chú giải trình (tối thiểu 3 ký tự) khi đánh dấu đã giải quyết.');
-  const svc = db.query<{ status: string; expires_at: number }, [string]>(
-    'SELECT status, expires_at FROM services WHERE id = ?',
-  ).get(report.service_id);
-  /* Only reactivate when THIS report caused the suspension, no other
-     unresolved report also suspended it, and the service is otherwise
-     eligible (not expired). Services suspended for expiry/refund/admin
-     reasons stay suspended. */
-  const otherSuspensions = db.query<{ n: number }, [string, string]>(
-    `SELECT COUNT(*) AS n FROM abuse_reports
-     WHERE service_id = ? AND id <> ? AND status = 'actioned' AND suspended_service = 1`,
-  ).get(report.service_id, report.id)?.n ?? 0;
-  if (svc && svc.status === 'suspended' && report.suspended_service === 1
-    && otherSuspensions === 0 && svc.expires_at > now) {
-    setServiceStatus(report.service_id, 'active', input.adminId, statusNote(`Mở khóa sau xử lý vi phạm: ${note}`));
-  }
-  db.query("UPDATE abuse_reports SET status = 'resolved', resolution_note = ?, resolved_by_admin_id = ?, resolved_at = ?, updated_at = ? WHERE id = ?")
-    .run(note, input.adminId, now, now, report.id);
-  recordAdminAudit(input.adminId, 'Giải quyết báo cáo vi phạm', 'service', report.service_id, note, input.adminEmail);
+    if (input.action === 'suspend') {
+      const svc = db.query<{ status: string }, [string]>('SELECT status FROM services WHERE id = ?').get(report.service_id);
+      if (!svc) throw new Error('Không tìm thấy dịch vụ.');
+      if (svc.status !== 'active' && svc.status !== 'suspended') {
+        throw new Error(`Không thể tạm ngưng dịch vụ đang ở trạng thái ${svc.status}.`);
+      }
+      const willSuspend = svc.status === 'active';
+      const claimed = db.query(`UPDATE abuse_reports
+        SET status = 'actioned', action_taken = 'Tạm ngưng dịch vụ', resolution_note = ?,
+            suspended_service = CASE WHEN ? = 1 THEN 1 ELSE suspended_service END,
+            prev_service_status = CASE WHEN ? = 1 THEN ? ELSE prev_service_status END,
+            updated_at = ?
+        WHERE id = ? AND status IN ('pending', 'actioned')`)
+        .run(note || 'Tạm ngưng dịch vụ do vi phạm chính sách.', willSuspend ? 1 : 0, willSuspend ? 1 : 0, svc.status, now, report.id);
+      if (claimed.changes !== 1) throw new Error('Báo cáo vi phạm này đã được giải quyết trước đó.');
+      if (willSuspend) {
+        setServiceStatus(report.service_id, 'suspended', input.adminId, statusNote(note || 'Tạm ngưng dịch vụ do vi phạm chính sách.'));
+      }
+      recordAdminAudit(input.adminId, 'Xử phạt vi phạm (Tạm ngưng)', 'service', report.service_id, note || `Report ${report.id}`, input.adminEmail);
+      return;
+    }
+
+    if (note.length < 3) throw new Error('Vui lòng nhập ghi chú giải trình (tối thiểu 3 ký tự) khi đánh dấu đã giải quyết.');
+    const svc = db.query<{ status: string; expires_at: number }, [string]>(
+      'SELECT status, expires_at FROM services WHERE id = ?',
+    ).get(report.service_id);
+    const otherSuspensions = db.query<{ n: number }, [string, string]>(
+      `SELECT COUNT(*) AS n FROM abuse_reports
+       WHERE service_id = ? AND id <> ? AND status = 'actioned' AND suspended_service = 1`,
+    ).get(report.service_id, report.id)?.n ?? 0;
+    const claimed = db.query(`UPDATE abuse_reports
+      SET status = 'resolved', resolution_note = ?, resolved_by_admin_id = ?, resolved_at = ?,
+          suspended_service = 0, updated_at = ?
+      WHERE id = ? AND status IN ('pending', 'actioned')`)
+      .run(note, input.adminId, now, now, report.id);
+    if (claimed.changes !== 1) throw new Error('Báo cáo vi phạm này đã được giải quyết trước đó.');
+    /* Only reactivate when THIS report caused the suspension, no other
+       unresolved report also suspended it, and the service is otherwise
+       eligible (not expired). */
+    if (svc && svc.status === 'suspended' && report.suspended_service === 1
+      && otherSuspensions === 0 && svc.expires_at > now) {
+      setServiceStatus(report.service_id, 'active', input.adminId, statusNote(`Mở khóa sau xử lý vi phạm: ${note}`));
+    }
+    recordAdminAudit(input.adminId, 'Giải quyết báo cáo vi phạm', 'service', report.service_id, note, input.adminEmail);
+  });
+  run.immediate();
 }

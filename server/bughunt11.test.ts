@@ -164,3 +164,91 @@ test('M1+M8: dead-service upgrade credits once; live upgrade refund downgrades s
   expect(svc.ram).toBe('4 GB');
   expect(svc.status).toBe('active');
 });
+
+test('M3: stale abuse re-resolve cannot reactivate a later suspension', () => {
+  const { serviceId } = insertOrderInvoice({ productId: 'bh11-plan', amount: 1, status: 'paid' });
+  const report = shop.createAbuseReport({
+    serviceId, category: 'spam', severity: 'high', summary: 'bh11 abuse case',
+    suspendNow: true, adminId, adminEmail: 'admin11@test.local',
+  });
+  const status = () => db.query<{ status: string }, [string]>(
+    'SELECT status FROM services WHERE id = ?').get(serviceId)!.status;
+  expect(status()).toBe('suspended');
+  shop.actOnAbuseReport({ id: report.id, action: 'resolve', note: 'cleaned up', adminId, adminEmail: 'a@test.local' });
+  expect(status()).toBe('active');
+  // Unrelated suspension afterwards.
+  shop.setServiceStatus(serviceId, 'suspended', adminId, 'Unrelated admin suspension');
+  expect(() => shop.actOnAbuseReport({
+    id: report.id, action: 'resolve', note: 'again', adminId, adminEmail: 'a@test.local',
+  })).toThrow();
+  expect(status()).toBe('suspended');
+  expect(() => shop.actOnAbuseReport({
+    id: report.id, action: 'suspend', note: 'again', adminId, adminEmail: 'a@test.local',
+  })).toThrow();
+  const row = db.query<{ suspended_service: number; status: string }, [string]>(
+    'SELECT suspended_service, status FROM abuse_reports WHERE id = ?').get(report.id)!;
+  expect(row).toEqual({ suspended_service: 0, status: 'resolved' });
+});
+
+test('M4/L8: Production/prod are production; near-miss fails loud; flags unified', async () => {
+  const env = await import('./env-validation');
+  expect(env.isProductionEnv({ NODE_ENV: 'Production' })).toBe(true);
+  expect(env.isProductionEnv({ NODE_ENV: 'prod' })).toBe(true);
+  expect(env.isProductionEnv({ MICAHOST_ENV: 'PRODUCTION' })).toBe(true);
+  expect(env.isProductionEnv({ NODE_ENV: 'development' })).toBe(false);
+  const typo = env.validateProductionEnv({ NODE_ENV: 'productionn' });
+  expect(typo.errors.some((e) => e.includes('NODE_ENV'))).toBe(true);
+  const prod = env.validateProductionEnv({ NODE_ENV: 'Production' });
+  expect(prod.production).toBe(true);
+  expect(prod.errors.length).toBeGreaterThan(0);
+  expect(env.envFlagOn({ X: 'yes' }, 'X')).toBe(true);
+  expect(env.envFlagOn({ X: 'TRUE' }, 'X')).toBe(true);
+  expect(env.envFlagOn({ X: '0' }, 'X')).toBe(false);
+  // API host public bind variants
+  const base = { NODE_ENV: 'production', MICAHOST_ORIGIN: 'https://example.com', MICAHOST_CONFIG_ENCRYPTION_KEY: 'a'.repeat(64) };
+  expect(env.validateProductionEnv({ ...base, MICAHOST_API_HOST: '[::]' }).errors.some((e) => e.includes('MICAHOST_API_HOST'))).toBe(true);
+  expect(env.validateProductionEnv({ ...base, MICAHOST_API_HOST: '203.0.113.9' }).errors.some((e) => e.includes('MICAHOST_API_HOST'))).toBe(true);
+  expect(env.validateProductionEnv({ ...base, MICAHOST_API_HOST: '127.0.0.1' }).errors.some((e) => e.includes('MICAHOST_API_HOST'))).toBe(false);
+  expect(env.validateProductionEnv({ ...base, MICAHOST_CARD_PROVIDER_URL: 'http://cards.example.com' }).errors.some((e) => e.includes('MICAHOST_CARD_PROVIDER_URL'))).toBe(true);
+});
+
+test('M9: promotion/password/email/ban revoke sessions + reset + OTP artifacts', async () => {
+  const victim = insertAccount('victim11@test.local', 'customer');
+  const seedArtifacts = () => {
+    db.query("INSERT INTO sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)")
+      .run(`hash-${randomUUID()}`, victim, Date.now() + 3_600_000);
+    db.query("INSERT INTO password_reset_tokens (token_hash, account_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+      .run(`reset-${randomUUID()}`, victim, Date.now() + 3_600_000, Date.now());
+    db.query("INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at) VALUES (?, ?, 'x', '', ?, 0, ?)")
+      .run(randomUUID(), victim, Date.now() + 3_600_000, Date.now());
+  };
+  const counts = () => ({
+    sessions: db.query<{ n: number }, [number]>('SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(victim)!.n,
+    resets: db.query<{ n: number }, [number]>('SELECT COUNT(*) AS n FROM password_reset_tokens WHERE account_id = ?').get(victim)!.n,
+    otps: db.query<{ n: number }, [number]>('SELECT COUNT(*) AS n FROM login_otp_challenges WHERE account_id = ?').get(victim)!.n,
+  });
+  seedArtifacts();
+  accounts.assignStaffMember({ email: 'victim11@test.local', staffRoleId: 'bh11-bit0', actorAccountId: adminId });
+  expect(counts()).toEqual({ sessions: 0, resets: 0, otps: 0 });
+  seedArtifacts();
+  await accounts.adminUpdateCustomerAccount(victim, adminId, { email: 'victim11b@test.local', fullName: '' });
+  expect(counts()).toEqual({ sessions: 0, resets: 0, otps: 0 });
+  seedArtifacts();
+  accounts.setAccountBanStatus(victim, adminId, true, 'bh11 test ban');
+  expect(counts()).toEqual({ sessions: 0, resets: 0, otps: 0 });
+  accounts.setAccountBanStatus(victim, adminId, false);
+  // Reset-token cooldown (L7): second request keeps first link valid.
+  const first = accounts.createPasswordReset('victim11b@test.local');
+  expect(first).not.toBeNull();
+  expect(accounts.createPasswordReset('victim11b@test.local')).toBeNull();
+  expect(db.query<{ n: number }, [number]>(
+    'SELECT COUNT(*) AS n FROM password_reset_tokens WHERE account_id = ?').get(victim)!.n).toBe(1);
+});
+
+test('L9: dangerous env keys blocked in panel editor', async () => {
+  const store = await import('./env-store');
+  for (const key of ['MICAHOST_BACKUP_OFFSITE_CMD', 'NODE_ENV', 'MICAHOST_DB', 'MICAHOST_SESSION_SECRET', 'MICAHOST_CONFIG_ENCRYPTION_KEY']) {
+    expect(store.isBlockedEnvKey(key)).toBe(true);
+  }
+  expect(store.isBlockedEnvKey('MICAHOST_ORIGIN')).toBe(false);
+});

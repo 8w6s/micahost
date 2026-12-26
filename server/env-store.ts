@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 export interface EnvEntry {
@@ -71,6 +71,12 @@ function maskValue(val: string): string {
 const BLOCKED_ENV_KEYS = new Set([
   'NODE_OPTIONS', 'NODE_PATH', 'PATH', 'HOME', 'SHELL', 'IFS', 'ENV', 'BASH_ENV',
   'MICAHOST_UPDATE_PUBLIC_KEY',
+  // L9 (bughunt11): shell hook, boot mode, DB location and signing/config
+  // secrets are server-side changes — a panel edit would silently desync
+  // web vs API/scheduler processes or break decryptability on restart.
+  'MICAHOST_BACKUP_OFFSITE_CMD', 'NODE_ENV', 'MICAHOST_ENV', 'MICAHOST_DB',
+  'MICAHOST_SESSION_SECRET', 'MICAHOST_CONFIG_ENCRYPTION_KEY',
+  'MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS', 'MICAHOST_WAKE_LINK_SECRET',
 ]);
 const BLOCKED_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_'];
 
@@ -103,7 +109,28 @@ export function readEnvEntries(): EnvEntry[] {
   return entries;
 }
 
+/** L9: cross-process read-modify-write lock so concurrent env edits
+ *  cannot lose each other's updates. Bounded wait, stale lock stolen. */
+function withEnvLock<T>(fn: () => T): T {
+  const lockDir = `${ENV_PATH}.lock`;
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    try { mkdirSync(lockDir); break; } catch {
+      try {
+        if (Date.now() - statSync(lockDir).mtimeMs > 30_000) { rmSync(lockDir, { recursive: true, force: true }); continue; }
+      } catch { continue; }
+      if (Date.now() > deadline) throw new Error('Đang có thao tác sửa .env khác; thử lại sau ít giây.');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try { return fn(); } finally { rmSync(lockDir, { recursive: true, force: true }); }
+}
+
 export function upsertEnvEntry(rawKey: string, rawValue: string) {
+  return withEnvLock(() => upsertEnvEntryLocked(rawKey, rawValue));
+}
+
+function upsertEnvEntryLocked(rawKey: string, rawValue: string) {
   const key = normalizedKey(rawKey);
   assertEnvKeyAllowed(key);
   if (rawValue.length > 8192 || /[\r\n\0]/.test(rawValue)) {
@@ -134,6 +161,10 @@ export function upsertEnvEntry(rawKey: string, rawValue: string) {
 }
 
 export function deleteEnvEntry(rawKey: string) {
+  return withEnvLock(() => deleteEnvEntryLocked(rawKey));
+}
+
+function deleteEnvEntryLocked(rawKey: string) {
   const key = normalizedKey(rawKey);
   assertEnvKeyAllowed(key);
   if (!existsSync(ENV_PATH)) {

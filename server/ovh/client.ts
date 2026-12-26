@@ -1,4 +1,5 @@
 import { signOvhRequest } from '../ovhcloud';
+import { envFlagOn } from '../env-validation';
 
 /**
  * Adapter OVHcloud API v1 cho dedicated server.
@@ -31,7 +32,7 @@ export function readOvhApiConfig(env: Record<string, string | undefined> = proce
     endpoint: (env.MICAHOST_OVH_ENDPOINT?.trim() || 'https://eu.api.ovh.com/1.0').replace(/\/+$/, ''),
     appKey, appSecret, consumerKey,
     subsidiary: env.MICAHOST_OVH_SUBSIDIARY?.trim() || 'SG',
-    allowOrder: env.MICAHOST_OVH_ALLOW_ORDER?.trim() === '1',
+    allowOrder: envFlagOn(env, 'MICAHOST_OVH_ALLOW_ORDER'),
   };
 }
 

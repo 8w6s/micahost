@@ -12,6 +12,7 @@ import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
 import { isRestoreInProgress } from './service-locks';
+import { isProductionEnv } from './env-validation';
 
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -2223,7 +2224,7 @@ export function settleInvoiceAutomatically(input: {
         : undefined;
       // H4: capture sandbox không settle hoá đơn production.
       if (checkout?.mode === 'sandbox'
-        && (process.env.NODE_ENV === 'production' || process.env.MICAHOST_ENV === 'production')) {
+        && isProductionEnv()) {
         return { settled: false, reason: 'paypal_sandbox_in_production', accountId: invoice.account_id, invoiceNumber: invoice.number };
       }
       if (!checkout

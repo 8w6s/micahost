@@ -9,6 +9,7 @@ import {
 import { database } from '../../../../server/accounts';
 import { RateLimiter } from '../../../../server/rate-limit';
 import { apiErrorBody } from '../../../lib/api-error';
+import { envFlagOn } from '../../../../server/env-validation';
 
 export const prerender = false;
 
@@ -33,7 +34,7 @@ function rateLimited(ip: string, serviceId: string | null, action: 'get' | 'post
 }
 
 function clientIp(context: Parameters<APIRoute>[0]): string {
-  const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1'
+  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
     ? context.request.headers.get('cf-connecting-ip')
     : null;
   return cfIp && isIP(cfIp) ? cfIp : context.clientAddress;

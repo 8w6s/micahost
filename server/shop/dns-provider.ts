@@ -20,6 +20,7 @@
  * current claimed name — see subdomain.ts). Another service's records
  * and foreign comments are never touched.
  */
+import { isProductionEnv } from '../env-validation';
 
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME' | 'SRV';
 
@@ -307,7 +308,7 @@ export function dnsProviderConfigState(
   const provider = (env.MICAHOST_DNS_PROVIDER ?? '').trim().toLowerCase();
   if (provider === 'off' || provider === 'none') return { state: 'unconfigured' };
   if (provider === 'mock') {
-    const production = env.NODE_ENV === 'production' || env.MICAHOST_ENV === 'production';
+    const production = isProductionEnv(env);
     return production
       ? { state: 'invalid', reason: 'MICAHOST_DNS_PROVIDER=mock is not allowed in production.' }
       : { state: 'ready', kind: 'mock' };

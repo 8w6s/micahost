@@ -21,6 +21,7 @@ import { RateLimiter } from '../../../../server/rate-limit';
 import { safeCheckoutDestination } from '../../../lib/checkout';
 import { isTurnstileEnabled, verifyTurnstileToken } from '../../../lib/turnstile';
 import { clearSession, setSession } from '../../../lib/session';
+import { envFlagOn } from '../../../../server/env-validation';
 
 export const prerender = false;
 
@@ -37,7 +38,7 @@ function allowAttempt(key: string, limit: number) {
   return attempts.allow(key, limit, windowMs);
 }
 function clientIp(context: { clientAddress: string }, request: Request) {
-  const cfIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? request.headers.get('cf-connecting-ip') : null;
+  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? request.headers.get('cf-connecting-ip') : null;
   return cfIp && isIP(cfIp) ? cfIp : context.clientAddress;
 }
 function acquireHashSlot(ip: string) {
@@ -100,8 +101,14 @@ export const POST: APIRoute = async (context) => {
   if (context.locals.account) return redirect(dashboard(context.locals.account.role), 303);
   const input = await credentials(request);
   if (isTurnstileEnabled() && ['login', 'register', 'forgot-password'].includes(action ?? '')) {
+    // L7: rate-limit BEFORE the siteverify fetch so bogus tokens cannot
+    // force unbounded outbound Cloudflare calls.
+    if (!allowAttempt(`turnstile-ip:${clientIp(context, request)}`, 30)) {
+      const errTarget = action === 'register' ? '/register/?error=limit' : action === 'forgot-password' ? '/forgot-password/?error=limit' : '/login/?error=limit';
+      return redirect(errTarget, 303);
+    }
     const tsToken = input?.turnstileToken ?? '';
-    const clientIp = process.env.MICAHOST_TRUST_CLOUDFLARE === '1' ? (request.headers.get('cf-connecting-ip') ?? undefined) : undefined;
+    const clientIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? (request.headers.get('cf-connecting-ip') ?? undefined) : undefined;
     if (!(await verifyTurnstileToken(tsToken, clientIp))) {
       const errTarget = action === 'register' ? '/register/?error=captcha' : action === 'forgot-password' ? '/forgot-password/?error=captcha' : '/login/?error=captcha';
       return redirect(errTarget, 303);
@@ -135,7 +142,9 @@ export const POST: APIRoute = async (context) => {
       const reset = createPasswordReset(input.email);
       if (reset) {
         const path = `/reset-password/?token=${encodeURIComponent(reset.token)}${nextQuery}`;
-        await sendShopEmailBilingual(input.email, 'Đặt lại mật khẩu', 'Reset your password', 'Liên kết đặt lại mật khẩu có hiệu lực trong 30 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.', 'The password reset link is valid for 30 minutes. If you did not request this, ignore this email.', path);
+        // L7: do not await SMTP — response timing must not reveal whether
+        // the email exists.
+        void sendShopEmailBilingual(input.email, 'Đặt lại mật khẩu', 'Reset your password', 'Liên kết đặt lại mật khẩu có hiệu lực trong 30 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.', 'The password reset link is valid for 30 minutes. If you did not request this, ignore this email.', path).catch(() => {});
       }
     }
     return redirect(forgotRedirect, 303);

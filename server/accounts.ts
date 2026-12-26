@@ -879,6 +879,12 @@ export function createPasswordReset(email: string) {
   const token = randomBytes(32).toString('hex');
   const now = Date.now();
   const db = database();
+  // L7 (bughunt11): re-requesting within 2 minutes keeps the existing
+  // link valid instead of invalidating the victim's fresh reset email.
+  const recent = db.query<{ created_at: number }, [number, number]>(
+    'SELECT created_at FROM password_reset_tokens WHERE account_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
+  ).get(account.id, now);
+  if (recent && now - recent.created_at < 120_000) return null;
   const run = db.transaction(() => {
     db.query('DELETE FROM password_reset_tokens WHERE expires_at <= ? OR account_id = ?').run(now, account.id);
     db.query('INSERT INTO password_reset_tokens (token_hash, account_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
@@ -886,6 +892,26 @@ export function createPasswordReset(email: string) {
   });
   run.immediate();
   return { accountId: account.id, token };
+}
+
+/**
+ * M9 (bughunt11): promotion / password / email / ban changes must kill
+ * every pre-existing auth artifact, not just sessions — a live reset
+ * token or OTP challenge issued before the change must not revive
+ * access afterwards. Call inside the mutation transaction.
+ */
+function revokeAuthArtifacts(
+  db: ReturnType<typeof database>,
+  accountId: number,
+  keepSessionTokenHash?: string,
+) {
+  if (keepSessionTokenHash) {
+    db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?').run(accountId, keepSessionTokenHash);
+  } else {
+    db.query('DELETE FROM sessions WHERE account_id = ?').run(accountId);
+  }
+  db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(accountId);
+  db.query('DELETE FROM login_otp_challenges WHERE account_id = ?').run(accountId);
 }
 
 export async function resetPassword(token: string, password: string) {
@@ -904,8 +930,7 @@ export async function resetPassword(token: string, password: string) {
     ).get(hash, now);
     if (!current) return false;
     db.query('UPDATE accounts SET password_hash = ?, password_set = 1, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(passwordHash, now, current.account_id);
-    db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(current.account_id);
-    db.query('DELETE FROM sessions WHERE account_id = ?').run(current.account_id);
+    revokeAuthArtifacts(db, current.account_id);
     return true;
   });
   return run.immediate();
@@ -994,11 +1019,8 @@ export async function changePassword(accountId: number, sessionToken: string | u
   const db = database();
   const run = db.transaction(() => {
     db.query('UPDATE accounts SET password_hash = ? WHERE id = ?').run(hash, accountId);
-    if (sessionToken && /^[a-f0-9]{64}$/.test(sessionToken)) {
-      db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash != ?').run(accountId, tokenHash(sessionToken));
-    } else {
-      db.query('DELETE FROM sessions WHERE account_id = ?').run(accountId);
-    }
+    revokeAuthArtifacts(db, accountId,
+      sessionToken && /^[a-f0-9]{64}$/.test(sessionToken) ? tokenHash(sessionToken) : undefined);
   });
   run.immediate();
 }
@@ -1271,13 +1293,14 @@ export async function adminUpdateCustomerAccount(
     }
 
     let sessionsRevoked = 0;
-    if (nextHash) {
-      if (targetAccountId === actorAccountId && input.actorSessionToken && /^[a-f0-9]{64}$/.test(input.actorSessionToken)) {
-        sessionsRevoked = db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?')
-          .run(targetAccountId, tokenHash(input.actorSessionToken)).changes;
-      } else {
-        sessionsRevoked = db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId).changes;
-      }
+    const emailChanged = normalizeEmail(target.email) !== nextEmail;
+    if (nextHash || emailChanged) {
+      const keep = targetAccountId === actorAccountId && input.actorSessionToken
+        && /^[a-f0-9]{64}$/.test(input.actorSessionToken) ? tokenHash(input.actorSessionToken) : undefined;
+      sessionsRevoked = db.query<{ n: number }, [number]>(
+        'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
+      revokeAuthArtifacts(db, targetAccountId, keep);
+      if (keep) sessionsRevoked = Math.max(0, sessionsRevoked - 1);
     }
 
     return {
@@ -1315,7 +1338,7 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
     }
 
     const changed = db.query('UPDATE accounts SET role = ?, staff_role_id = NULL WHERE id = ?').run(role, targetAccountId).changes > 0;
-    if (changed) db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId);
+    if (changed) revokeAuthArtifacts(db, targetAccountId);
     return changed;
   });
   return run.immediate();
@@ -1384,7 +1407,9 @@ export function setAccountBanStatus(
 
     if (banned) {
       db.query('UPDATE accounts SET banned_at = ?, ban_reason = ? WHERE id = ?').run(Date.now(), cleanReason, targetAccountId);
-      const revokedSessions = db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId).changes;
+      const revokedSessions = db.query<{ n: number }, [number]>(
+        'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
+      revokeAuthArtifacts(db, targetAccountId);
       return { email: target.email, banned: true, reason: cleanReason, revokedSessions };
     }
 
@@ -1570,7 +1595,13 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
     assertMaskWithinActor(input.actorAccountId, BigInt(roleRow.permissions_mask || '0'));
     roleName = roleRow.name;
   }
-  db.query("UPDATE accounts SET role = 'admin', staff_role_id = ? WHERE id = ?").run(cleanRoleId, target.id);
+  const run = db.transaction(() => {
+    db.query("UPDATE accounts SET role = 'admin', staff_role_id = ? WHERE id = ?").run(cleanRoleId, target.id);
+    // M9: a pre-existing (or hijacked) customer session must not silently
+    // gain staff powers — force re-login after promotion/role change.
+    if (target.id !== input.actorAccountId) revokeAuthArtifacts(db, target.id);
+  });
+  run.immediate();
   return { email: target.email, roleName };
 }
 
@@ -1588,8 +1619,11 @@ export function revokeStaffMember(input: { targetAccountId: number; actorAccount
     assertMaskWithinActor(input.actorAccountId, targetMask,
       'Không thể thu hồi quyền của nhân sự có quyền rộng hơn quyền của chính bạn.');
   }
-  db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
-  db.query('DELETE FROM sessions WHERE account_id = ?').run(target.id);
+  const run = db.transaction(() => {
+    db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
+    revokeAuthArtifacts(db, target.id);
+  });
+  run.immediate();
   return { email: target.email };
 }
 
