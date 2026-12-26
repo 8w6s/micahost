@@ -32,8 +32,17 @@ if (container) {
   // is welcome, the
   // viewport actually shows the globe (hidden on mobile), and WebGL
   // works — otherwise skip the heavy globe.gl import entirely.
+  // Perf 2026-12-27: globe.gl is ~570KB gzip for a dim backdrop; never
+  // spend it on data-saver or slow connections, and start it at idle so
+  // it does not compete with first paint/interaction on the hero.
+  const connection = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  }).connection;
+  const slowConnection = Boolean(connection?.saveData)
+    || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType ?? '');
   const globeWanted = !matchMedia('(prefers-reduced-motion: reduce)').matches
     && matchMedia('(min-width: 801px)').matches
+    && !slowConnection
     && webglAvailable();
   if (!globeWanted && art) art.dataset.globeState = 'fallback';
   const links = [[0, 1], [0, 2], [0, 10], [1, 9], [1, 5], [2, 6], [2, 7], [7, 8], [8, 3], [8, 4], [4, 5]];
@@ -115,13 +124,18 @@ if (container) {
       // state. If the globe does arrive later it still fades in.
       const slowTimer = window.setTimeout(() => {
         if (art && art.dataset.globeReady !== 'true') art.dataset.globeState = 'slow';
-      }, 5000);
-      start()
+      }, 9000);
+      const begin = () => start()
         .catch((error) => {
           console.error('globe:', error);
           if (art) art.dataset.globeState = 'fallback';
         })
         .finally(() => window.clearTimeout(slowTimer));
+      if ('requestIdleCallback' in window) {
+        window.requestIdleCallback(begin, { timeout: 2500 });
+      } else {
+        window.setTimeout(begin, 350);
+      }
     }, { rootMargin: '200px' });
     observer.observe(element);
   }

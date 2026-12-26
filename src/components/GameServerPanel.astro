@@ -3321,7 +3321,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
     };
     if (tab === 'overview' && connected) {
       void refreshResources();
-      const poll = window.setInterval(() => { if (!document.hidden) void refreshResources(); }, 1000);
+      // Perf 2026-12-27: 2.5s (was 1s) — each poll is an agent inspect
+      // round-trip; ServerControlPanel polls at 4.5s. Chart stays live.
+      const poll = window.setInterval(() => { if (!document.hidden) void refreshResources(); }, 2500);
       window.addEventListener('pagehide', () => window.clearInterval(poll), { once: true });
     }
 
