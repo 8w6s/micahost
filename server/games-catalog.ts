@@ -15,7 +15,10 @@ import { validateMicaEgg, type MicaEgg } from './mica-egg';
 import {
   getPricingConfig,
   monthlyPublishWarning,
+  payByPlayHourlyVnd,
+  sessionPriceForRamVnd,
   suggestedMonthlyPriceVnd,
+  type PricingConfig,
 } from './pricing';
 import {
   GSP_POLICIES,
@@ -190,6 +193,41 @@ export function gameCatalog(): GameCatalogEntry[] {
       steamApp: tagValue(egg, 'steam') || null,
     };
   });
+}
+
+/** Short storefront name: "Minecraft Java — Paper/Folia/Purpur" -> "Minecraft Java". */
+export const gameShortTitle = (title: string) => title.split(' — ')[0];
+
+/**
+ * Comp6 (2026-12-27): entry pricing of the lineup Micahost may actually
+ * sell after the GSP licensing rounds, derived from the smallest preset
+ * of each sellable game + the live pricing config. Home/games hero copy
+ * anchors on this instead of a generic 4GB figure: the sellable entry is
+ * Factorio/Garry's Mod 2GB, and a hardcoded anchor both hides that entry
+ * and drifts when the pricing config changes. License-held games never
+ * contribute a price here.
+ */
+export function sellableLineupEntry(cfg: PricingConfig = getPricingConfig()) {
+  const sellable = gameCatalog().filter((g) => g.gspSellable);
+  const entries = sellable.map((g) => {
+    const ramGb = g.egg.mica.resourcePresets[0].ramMb / 1024;
+    return {
+      slug: g.slug,
+      shortTitle: gameShortTitle(g.title),
+      ramGb,
+      hourlyVnd: payByPlayHourlyVnd(ramGb, cfg),
+      session3hVnd: sessionPriceForRamVnd(ramGb, 3, cfg),
+    };
+  });
+  const minHourlyVnd = entries.length ? Math.min(...entries.map((e) => e.hourlyVnd)) : 0;
+  const minSession3hVnd = entries.length ? Math.min(...entries.map((e) => e.session3hVnd)) : 0;
+  return {
+    entries,
+    minHourlyVnd,
+    minSession3hVnd,
+    entryTitles: entries.filter((e) => e.hourlyVnd === minHourlyVnd).map((e) => e.shortTitle),
+    sellableTitles: entries.map((e) => e.shortTitle),
+  };
 }
 
 /** Full egg JSON by id for provisioning (install script, variables,

@@ -2,7 +2,7 @@
 import GamesShell from '../../components/GamesShell.astro';
 import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
-import { gameCatalog } from '../../../server/games-catalog';
+import { gameCatalog, sellableLineupEntry } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { getPricingConfig, monthlyCapVnd, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
@@ -44,6 +44,9 @@ const openCount = games.filter((g) => stateFor(g).state === 'open').length;
 // presenting every self-hostable game as part of the offer.
 const sellableCount = games.filter((g) => g.gspSellable).length;
 const notSellableCount = games.length - sellableCount;
+// Comp6: hero prices anchor on the sellable lineup's real entry
+// (smallest preset per sellable game), not a generic 4GB figure.
+const lineupEntry = sellableLineupEntry(pricingCfg);
 const suggestedFor = (eggId: string, ramMb: number) =>
   suggestedMonthlyPriceVnd(ramMb / 1024, pricingCfg, eggId);
 ---
@@ -51,13 +54,13 @@ const suggestedFor = (eggId: string, ramMb: number) =>
   <section class="games-hero"><div class="container">
     <p class="eyebrow">{t.eyebrow}</p>
     <h1>{t.headingPre}<span>{t.headingAccent}</span></h1>
-    <p class="lead">{t.lead}</p>
+    <p class="lead">{t.lead} {fmt(t.leadSellable, { games: lineupEntry.sellableTitles.join(', ') })}</p>
     <div class="games-stats">
       <span><strong>{sellableCount}</strong> {t.statSellable}</span>
       {notSellableCount > 0 && <span><strong>{notSellableCount}</strong> {t.statNotSellable}</span>}
       <span>{openCount > 0 ? <><strong>{openCount}</strong> {t.statOpen}</> : t.statDraft}</span>
-      <span>{openCount > 0 ? '' : t.draftPricePrefix}{fmt(t.statSession, { price: fmtVnd(pricingCfg.session3hVnd.le4Gb) })}</span>
-      <span>{openCount > 0 ? '' : t.draftPricePrefix}{fmt(t.statPayByPlay, { price: fmtVnd(payByPlayHourlyVnd(4, pricingCfg)) })}</span>
+      <span>{openCount > 0 ? '' : t.draftPricePrefix}{fmt(t.statSession, { price: fmtVnd(lineupEntry.minSession3hVnd) })}</span>
+      <span>{openCount > 0 ? '' : t.draftPricePrefix}{fmt(t.statPayByPlay, { price: fmtVnd(lineupEntry.minHourlyVnd), games: lineupEntry.entryTitles.join(', ') })}</span>
     </div>
     <p class="games-location-note">{getMessages(lang).surfaces.pricingCompare.pingShort}</p>
   </div></section>

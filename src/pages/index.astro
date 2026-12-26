@@ -9,6 +9,7 @@ import OrderFlowDiagram from '../components/OrderFlowDiagram.astro';
 import { getPaymentAvailability } from '../../server/payment-availability';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { HOME_PLAN_SSR_COUNT, loadHomePlans } from '../lib/home-plans';
+import { sellableLineupEntry } from '../../server/games-catalog';
 
 export const prerender = false;
 
@@ -31,6 +32,15 @@ const hasHostingPlans = hostingPlans.length > 0;
 const hasVpsPlans = vpsPlans.length > 0;
 const hasGamePlans = gamePlans.length > 0;
 const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
+// Comp6: hero price line derives from the sellable lineup's entry
+// pricing (smallest preset per sellable game + live pricing config),
+// so it cannot drift from the catalog or hide the real entry price.
+const lineupEntry = sellableLineupEntry();
+const heroPriceLine = (template: string) => template
+  .replace('{hourly}', fmtVnd(lineupEntry.minHourlyVnd))
+  .replace('{session}', fmtVnd(lineupEntry.minSession3hVnd));
+const heroPerPerson = m.landing.heroPreviewPerPerson
+  .replace('{price}', fmtVnd(Math.round(lineupEntry.minSession3hVnd / 4)));
 const summarizeGroup = (group: typeof plans, fallback: string) => {
   if (!group.length) return lang === 'en' ? 'Currently paused' : 'Chưa mở bán';
   const prices = group.map((p) => p.monthly_price ?? 0).filter((p) => p > 0);
@@ -92,7 +102,7 @@ const questions = [
           {hasPublishedPlans
             ? <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{m.landing.heroGames} <Icon name="mica-gamepad" /></a></div>
             : <div class="hero-actions"><a class="button button-primary" href="/games/">{m.landing.heroGamesInterest} <Icon name="mica-gamepad" /></a><a class="plain-link" href="#services">{m.landing.servicesHeading} <Icon name="mica-server" /></a></div>}
-          <p class="hero-price-line">{hasPublishedPlans ? m.landing.heroPreviewSessionPrice : m.landing.heroPreviewSessionPriceDraft}</p>
+          <p class="hero-price-line">{heroPriceLine(hasPublishedPlans ? m.landing.heroPreviewSessionPrice : m.landing.heroPreviewSessionPriceDraft)}</p>
         </div>
         <div class="hero-art">
           <div id="network-globe" aria-hidden="true"></div>
@@ -128,7 +138,7 @@ const questions = [
                 <i class="hero-fallback-bar is-split"><b style="width:75%"></b></i>
               </span>
               <span class="hero-fallback-avatars" aria-hidden="true"><i>M</i><i>A</i><i>K</i><i class="is-pending">?</i></span>
-              <span class="hero-fallback-split-amount"><strong>{m.landing.heroPreviewSplitPaid}</strong><small>{m.landing.heroPreviewPerPerson}</small></span>
+              <span class="hero-fallback-split-amount"><strong>{m.landing.heroPreviewSplitPaid}</strong><small>{heroPerPerson}</small></span>
             </div>
             <div class="hero-fallback-chips">
               <span><Icon name="mica-bolt" size={14} /> {m.landing.heroPreviewPayByPlay}</span>
