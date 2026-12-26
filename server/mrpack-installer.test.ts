@@ -535,7 +535,7 @@ test('update replaces pack files, removes dropped files to snapshot, unlinks sta
 
   // v2: mod-b dropped, mod-a same, config changed
   const index2 = packIndex({ versionId: '2.0.0' });
-  index2.files = (index2.files as unknown[]).slice(0, 1);
+  index2.files = index2.files.slice(0, 1);
   const zip2 = buildZip([
     { name: 'modrinth.index.json', data: jsonBytes(index2) },
     { name: 'overrides/config/cozy.toml', data: enc('cozy=v2\n') },

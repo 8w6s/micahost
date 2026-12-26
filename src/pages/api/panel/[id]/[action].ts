@@ -60,8 +60,9 @@ import {
   getBackupStatus, resolveBackupDownload, restoreServiceBackup,
 } from '../../../../../server/service-backups';
 import {
-  InstallerError, checkAddonUpdates, getInstallerContext, installAddon,
-  listAddonVersions, listInstalledAddons, removeAddon, searchAddons,
+  InstallerError, checkAddonUpdates, checkModpackUpdate, getInstalledModpack,
+  getInstallerContext, installAddon, installModpack, listAddonVersions,
+  listInstalledAddons, removeAddon, removeModpack, searchAddons,
 } from '../../../../../server/modpack-installer';
 
 export const prerender = false;
@@ -139,6 +140,8 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'addons-install': { limit: 10, windowMs: 10 * 60_000 },
   'addons-remove': { limit: 20, windowMs: 10 * 60_000 },
   'addons-update-check': { limit: 6, windowMs: 10 * 60_000 },
+  'addons-modpack-install': { limit: 3, windowMs: 10 * 60_000 },
+  'addons-modpack-remove': { limit: 6, windowMs: 10 * 60_000 },
 };
 const PANEL_DEFAULT_RATE = { limit: 240, windowMs: 60_000 };
 
@@ -956,6 +959,7 @@ async function handleBackupPost(service: ShopService, action: string, request: R
 const ADDON_ACTIONS = new Set([
   'addons', 'addons-search', 'addons-versions',
   'addons-install', 'addons-remove', 'addons-update-check',
+  'addons-modpack-install', 'addons-modpack-remove',
 ]);
 
 function addonErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
@@ -985,6 +989,7 @@ function addonState(service: ShopService) {
     operable: ctx.operable,
     profile: ctx.profile,
     installed: ctx.profile ? listInstalledAddons(service.id) : [],
+    modpack: ctx.profile?.modpack ? getInstalledModpack(service.id) : null,
   };
 }
 
@@ -1020,7 +1025,11 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
   try {
     const ctx = addonContext(service);
     if (action === 'addons-update-check') {
-      return json({ updates: await checkAddonUpdates(ctx) });
+      const [updates, modpackUpdate] = await Promise.all([
+        checkAddonUpdates(ctx),
+        checkModpackUpdate(ctx),
+      ]);
+      return json({ updates, modpackUpdate });
     }
     if (!ownerOrFullAdmin) return errJson(m, 'addonsOwnerOnly', 403);
     const body = await payload(request);
@@ -1039,6 +1048,28 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
         recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} ${result.addon.kind} ${result.addon.project_name} ${result.addon.version_name} từ ${result.addon.source} vào ${result.addon.target_dir}/${result.addon.file_name} bởi #${actorId}`);
       } catch { /* audit best-effort */ }
       return json({ ...result, addons: addonState(service) });
+    }
+    if (action === 'addons-modpack-install') {
+      if (body?.confirm !== true) return errJson(m, 'addonsModpackConfirm', 400);
+      const result = await installModpack(ctx, {
+        projectId: typeof body?.projectId === 'string' ? body.projectId : '',
+        versionId: typeof body?.versionId === 'string' ? body.versionId : '',
+        projectName: typeof body?.projectName === 'string' ? body.projectName : undefined,
+        projectSlug: typeof body?.projectSlug === 'string' ? body.projectSlug : undefined,
+        actorId,
+      });
+      try {
+        recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} modpack ${result.modpack.project_name} ${result.modpack.version_name} từ Modrinth (${result.modpack.file_count} file, snapshot cũ: ${result.prevSnapshotPath ?? 'không có'}) bởi #${actorId}`);
+      } catch { /* audit best-effort */ }
+      return json({ ...result, addons: addonState(service) });
+    }
+    if (action === 'addons-modpack-remove') {
+      if (body?.confirm !== true) return errJson(m, 'addonsRemoveConfirm', 400);
+      const result = await removeModpack(ctx);
+      try {
+        recordPanelOperation(service.id, actorId, `Gỡ modpack ${result.removed.project_name} ${result.removed.version_name} (${result.deletedFiles} file) bởi #${actorId}`);
+      } catch { /* audit best-effort */ }
+      return json({ removed: true, deletedFiles: result.deletedFiles, missingFiles: result.missingFiles, addons: addonState(service) });
     }
     if (action === 'addons-remove') {
       if (body?.confirm !== true) return errJson(m, 'addonsRemoveConfirm', 400);

@@ -1,10 +1,11 @@
 # Trình cài plugin/mod một chạm (panel Minecraft)
 
 Tab **Plugin & Mod** trong panel game server (`?tab=addons`): tìm/duyệt
-Modrinth (plugin/mod/datapack/resourcepack) và Hangar (plugin PAPER),
-lọc theo phiên bản Minecraft + loader của server, cài một chạm vào
-thư mục đích cố định, xem danh sách đã cài, kiểm tra cập nhật, gỡ
-(có xác nhận). Không có ô nhập URL tự do ở bất kỳ đâu trong luồng này.
+Modrinth (plugin/mod/datapack/resourcepack, và **modpack `.mrpack`** trên
+egg Modded) và Hangar (plugin PAPER), lọc theo phiên bản Minecraft +
+loader của server, cài một chạm vào thư mục đích cố định, xem danh sách
+đã cài, kiểm tra cập nhật, gỡ (có xác nhận). Không có ô nhập URL tự do
+ở bất kỳ đâu trong luồng này.
 
 ## Lọc theo cấu hình server
 
@@ -94,9 +95,62 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
   kiểm chứng hình dạng API qua proxy, còn đường tải thật dùng
   fetcher ghim DNS như công thức (đã có test mock HTTP).
 
+## Modpack `.mrpack` (egg Modded)
+
+Loại **Modpack** chỉ hiện trên egg `minecraft-modded`
+(Fabric/Forge/NeoForge); Paper/Purpur/Folia chạy plugin nên bị từ chối
+cả ở UI lẫn API. Tìm kiếm facet `project_type:modpack` + phiên bản +
+loader; lúc cài kiểm lại metadata tươi (loader + game_versions), tải
+`.mrpack` từ `cdn.modrinth.com` (trần 128MB), đối chiếu sha512 + kích
+thước trước khi mở.
+
+Giải nén bằng zip reader tự viết (không thêm dependency): trần 4000
+entry, từ chối symlink/entry mã hoá/path traversal/trùng tên, CRC32
+kiểm từng file trích xuất, chỉ method store/deflate. `modrinth.index.json`
+(trần 4MB) phải là formatVersion 1, `dependencies.minecraft` khớp đúng
+phiên bản server và đúng một loader khớp loader server (Quilt bị từ
+chối vì egg chưa có; loader version của pack chỉ ghi lại để hiển thị —
+egg tự cài loader mới nhất tương thích lúc provision, không ghim theo
+pack). File trong index: `env.server=unsupported` (client-only) bị bỏ
+qua; còn lại (required + optional) tải từ allowlist theo spec
+(`cdn.modrinth.com`, `github.com`, `gitlab.com`, `raw.githubusercontent.com`
++ host redirect của GitHub) qua fetcher DNS-pinned, đối chiếu sha512 +
+kích thước từng file, trần 64MB/file, 600 file, tổng 1GB. Đường dẫn
+đích chỉ dưới thư mục cho phép (`mods/` chỉ `.jar`, `config/`, `kubejs/`,
+`resourcepacks/`/`datapacks/`/`world/datapacks/` chỉ `.zip`,
+`defaultconfigs/`, `scripts/`, …), chặn basename nhạy cảm
+(`ops.json`, `whitelist.json`, `eula.txt`, `server.jar`…) và đuôi
+thực thi/script (`.sh`, `.exe`, `.dll`…); không bao giờ chạy script
+trong pack. `overrides/` áp trước, `server-overrides/` đè lên,
+`client-overrides/` không bao giờ áp lên server; overrides trần
+1000 file/128MB, file gốc (vd `server.properties`) được phép trừ danh
+sách chặn.
+
+Áp dụng theo staging + journal: mọi file tải/trích xuất + kiểm hash vào
+`.mica-modpack-staging-<rand>/` trước; chỉ khi đủ mới rename vào chỗ.
+File bị ghi đè, file pack cũ bị loại và **mod `.jar` hiện có ngoài pack**
+(chuẩn modpack: server phải chạy đúng bộ mod của pack) được chuyển vào
+bản chụp dự phòng `.mica-modpack-prev-<rand>/` (giữ một thế hệ, ghi
+trong bản ghi pack) thay vì xoá — đây là snapshot trước cài của
+`mods/`+config bị đụng tới; giao diện vẫn nhắc sao lưu toàn server
+trước pack lớn. Lỗi ở bất kỳ bước nào trước khi ghi DB đều hoàn tác
+journal theo thứ tự ngược (xoá file mới, trả file cũ từ snapshot) và
+dọn staging. Một server giữ một pack (`service_modpacks` +
+`service_modpack_files` manifest từng file kèm sha256/nguồn
+index/overrides/server-overrides); cài pack khác = thay pack cũ theo
+cùng cơ chế, cập nhật = cài phiên bản mới (file bị loại vào snapshot),
+gỡ = xoá đúng file trong manifest (world + snapshot giữ nguyên; file
+xoá không được thì giữ bản ghi để gỡ lại). Bản ghi plugin/mod đơn lẻ
+trùng file bị pack ghi đè/cách ly sẽ bị huỷ liên kết. Rate limit cài
+pack 3/10 phút, gỡ 6/10 phút; cần xác nhận rõ ràng (`confirm`) và chỉ
+chủ dịch vụ/quản trị tối cao, audit như cài plugin/mod. Kiểm tra cập
+nhật gồm cả pack. Cài đồng bộ trong một request (deadline 15 phút,
+tải 4 luồng) — pack rất lớn có thể chạm timeout của proxy phía trước,
+khi đó journal/snapshot vẫn giữ server nhất quán.
+
 ## Chưa làm
 
-- Cài modpack `.mrpack` (giải nén overrides + tải từng mod trong
-  index) — hiện cài từng plugin/mod/datapack/resourcepack.
+- Cài modpack nền (background job + tiến trình) cho pack >1GB hoặc
+  mạng chậm; ghim loader version đúng theo pack lúc provision.
 - Tự cài đệ quy phụ thuộc bắt buộc; tự khởi động lại server sau cài.
 - Egg Velocity/Waterfall (Hangar VELOCITY/WATERFALL) khi có trong catalog.

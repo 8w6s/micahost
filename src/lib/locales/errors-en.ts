@@ -153,4 +153,6 @@ export const errorsEn = {
   'addons.upstream': 'Could not reach the plugin/mod source, please retry.',
   'addons.unlinked': 'Server is not linked to a container/node yet.',
   'addons.limit': 'Server reached the managed plugin/mod limit.',
+  'addons.invalid-pack': 'The .mrpack modpack file is invalid or contains unsafe paths; nothing was written to the server.',
+  'panel.addonsModpackConfirm': 'Installing a modpack needs explicit confirmation (back up first; mods outside the pack move into the safety snapshot).',
 } as const;

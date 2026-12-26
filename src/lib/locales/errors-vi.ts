@@ -158,4 +158,6 @@ export const errorsVi = {
   'addons.upstream': 'Không kết nối được tới nguồn plugin/mod, thử lại sau.',
   'addons.unlinked': 'Server chưa gắn container/node nên chưa cài được.',
   'addons.limit': 'Server đã đạt giới hạn plugin/mod được quản lý.',
+  'addons.invalid-pack': 'File modpack .mrpack không hợp lệ hoặc chứa đường dẫn không an toàn; chưa ghi vào server.',
+  'panel.addonsModpackConfirm': 'Cài modpack cần xác nhận rõ ràng (sao lưu trước, mod cũ ngoài pack sẽ được chuyển vào bản chụp dự phòng).',
 } as const;
