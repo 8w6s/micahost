@@ -2166,6 +2166,7 @@ async function installModpackLocked(
     await ensureParent(prevPath);
     try {
       await fileOps.renameFile(ctx, target, prevPath);
+      listingCache.delete(parentDir(target) || '.');
       return prevPath;
     } catch {
       if (await existsKnown(target)) {
@@ -2204,6 +2205,7 @@ async function installModpackLocked(
       journal.push(entry);
       await ensureParent(planFile.path);
       await fileOps.renameFile(ctx, `${stagingDir}/${planFile.path}`, planFile.path);
+      listingCache.delete(parentDir(planFile.path) || '.');
       entry.appliedNew = true;
     }
   } catch (error) {
