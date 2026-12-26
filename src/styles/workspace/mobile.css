@@ -885,6 +885,13 @@ html.ws-drawer-open body { overscroll-behavior: none; }
     padding: 8px 14px;
     font-size: 12px;
   }
+  /* Card rows put the ⋮ at the left edge: open rightward, never
+     off-screen left (audit: pop at left:-112px). */
+  .row-menu-pop {
+    right: auto;
+    left: 0;
+    max-width: calc(100vw - 48px);
+  }
   .row-menu-pop a,
   .row-menu-btn {
     min-height: 44px;

@@ -49,7 +49,14 @@ const reservedPct = quota.quotaRamGb > 0
     </div>
   )}
 
-  <section class="ws-card pub-quota" aria-labelledby="pub-quota-title">
+  <nav class="pub-toc" aria-label={lang === 'en' ? 'Sections on this page' : 'Mục trong trang này'}>
+    <a href="#pub-quota">{lang === 'en' ? 'Quota' : 'Quota tháng'}</a>
+    <a href="#pub-list">{lang === 'en' ? 'Publish list' : 'Danh sách gói'} <span>{draftCount}</span></a>
+    <a href="#pub-waitlist">{lang === 'en' ? 'Waitlist' : 'Danh sách chờ'} <span>{waitlist.length}</span></a>
+    <a href="#pub-interest">{lang === 'en' ? 'Interest' : 'Quan tâm'} <span>{interest.length}</span></a>
+  </nav>
+
+  <section class="ws-card pub-quota" id="pub-quota" aria-labelledby="pub-quota-title">
     <div class="ws-card-head">
       <div>
         <h2 id="pub-quota-title"><Icon name="mica-gauge" /> {t.quotaTitle}</h2>
@@ -103,7 +110,7 @@ const reservedPct = quota.quotaRamGb > 0
     </details>
   </section>
 
-  <section class="ws-card" aria-labelledby="pub-list-title">
+  <section class="ws-card" id="pub-list" aria-labelledby="pub-list-title">
     <div class="ws-card-head">
       <div>
         <h2 id="pub-list-title"><Icon name="mica-rocket" /> {t.listTitle}</h2>
@@ -232,7 +239,7 @@ const reservedPct = quota.quotaRamGb > 0
     </form>
   </section>
 
-  <section class="ws-card" aria-labelledby="pub-waitlist-title">
+  <section class="ws-card" id="pub-waitlist" aria-labelledby="pub-waitlist-title">
     <div class="ws-card-head">
       <div>
         <h2 id="pub-waitlist-title"><Icon name="mica-clock" /> {t.waitlistTitle}</h2>
@@ -282,7 +289,7 @@ const reservedPct = quota.quotaRamGb > 0
     )}
   </section>
 
-  <section class="ws-card" aria-labelledby="pub-interest-title">
+  <section class="ws-card" id="pub-interest" aria-labelledby="pub-interest-title">
     <div class="ws-card-head">
       <div>
         <h2 id="pub-interest-title"><Icon name="mica-bell" /> {t.interestTitle}</h2>
@@ -459,6 +466,12 @@ const reservedPct = quota.quotaRamGb > 0
 
 <style>
   .pub-stack { display: grid; gap: 1rem; }
+  .pub-stack > section { scroll-margin-top: 84px; }
+  .pub-toc { position: sticky; top: 12px; z-index: 31; display: flex; gap: .4rem; overflow-x: auto; padding: .45rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--shadow-card); scrollbar-width: none; }
+  .pub-toc::-webkit-scrollbar { display: none; }
+  .pub-toc a { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 .8rem; border-radius: var(--radius-pill); color: var(--muted); font-size: .88rem; font-weight: 700; white-space: nowrap; text-decoration: none; }
+  .pub-toc a:hover, .pub-toc a:focus-visible { background: var(--surface-hover); color: var(--ink); }
+  .pub-toc a span { padding: .05rem .45rem; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--accent); font-size: .78rem; font-variant-numeric: tabular-nums; }
   .pub-stack .client-alert ul { margin: .4rem 0 0 1.2rem; }
   .pub-badge { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .6rem; border-radius: var(--radius-pill); font-size: .78rem; font-weight: 700; white-space: nowrap; }
   .pub-badge.ok { background: var(--success-soft); color: var(--success); }
@@ -489,7 +502,7 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-locations { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: var(--radius); padding: .45rem .7rem; display: flex; flex-wrap: wrap; gap: .6rem; }
   .pub-locations legend { font-size: .78rem; font-weight: 700; padding: 0 .3rem; }
   .pub-locations label { display: inline-flex; gap: .3rem; align-items: center; font-size: .85rem; }
-  .pub-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; padding: .8rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); margin-bottom: 1rem; position: sticky; top: 12px; z-index: 30; box-shadow: var(--shadow-card); }
+  .pub-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; padding: .8rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); margin-bottom: 1rem; position: sticky; top: 84px; z-index: 30; box-shadow: var(--shadow-card); }
   .pub-selected-ram { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
   .pub-selected-ram.is-over { color: var(--warning); font-weight: 700; }
   .pub-gate-line { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin: .8rem 0 0; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: var(--radius); font-size: .9rem; }
@@ -540,7 +553,9 @@ const reservedPct = quota.quotaRamGb > 0
   .pub-dialog-actions { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: flex-end; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   @media (max-width: 760px) {
-    .pub-actions { top: 64px; }
+    .pub-toc { top: 64px; }
+    .pub-stack > section { scroll-margin-top: 136px; }
+    .pub-actions { top: 136px; }
     .pub-row { grid-template-columns: auto 1fr; }
     .pub-price { grid-column: 2; justify-items: start; }
     .pub-price input { width: 160px; }

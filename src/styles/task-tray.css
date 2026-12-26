@@ -205,3 +205,10 @@
   .mica-tray-topline span.is-phase { animation: none; width: 100% !important; opacity: .45; }
   .mica-tray-phasebar span { animation: none; width: 100%; opacity: .45; }
 }
+
+/* Editor modal is the focus task: tray steps aside while it is open
+   instead of floating over its corner; progress returns on close. */
+body:has(.game-file-editor:not([hidden])) .mica-tray {
+  visibility: hidden;
+  pointer-events: none;
+}

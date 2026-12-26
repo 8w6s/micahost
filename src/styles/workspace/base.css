@@ -20,7 +20,7 @@ html { scrollbar-gutter: stable; }
 .ws-sidebar nav { flex: 1; min-height: 0; align-self: stretch; overflow-y: auto; margin-top: 8px; padding-right: 0; padding-bottom: 16px; scrollbar-width: none; }
 .ws-sidebar nav::-webkit-scrollbar { display: none; }
 .ws-nav-group + .ws-nav-group { margin-top: 10px; }
-.ws-nav-label { margin: 0 12px 6px; color: var(--dim); font-size: 12px; font-weight: 800; letter-spacing: .08em; }
+.ws-nav-label { margin: 0 12px 6px; color: var(--dim); font-size: 12px; font-weight: 800; letter-spacing: .05em; }
 .ws-nav-item { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 2px 0; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--dim); font-size: 14px; font-weight: 500; line-height: 1.25; transition: color .16s ease, background-color .16s ease, border-color .16s ease; }
 .ws-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ws-nav-item .icon { width: 16px; height: 16px; color: var(--dim); font-size: 16px; transition: color .16s ease; flex: none; }
@@ -291,7 +291,7 @@ html { scrollbar-gutter: stable; }
 .ws-footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--dim); font-size: 12px; }
 .ws-footer span { margin-inline: 4px; }
 .client-welcome { display: flex; align-items: center; justify-content: space-between; gap: 28px; margin-bottom: 16px; padding: 26px 28px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
-.client-kicker { color: var(--muted); font-size: 10px; font-weight: 900; letter-spacing: .12em; }
+.client-kicker { color: var(--muted); font-size: 10px; font-weight: 900; letter-spacing: .05em; }
 .client-welcome h2 { margin: 5px 0 3px; font-size: clamp(20px, 2.4vw, 27px); line-height: 1.25; }
 .client-welcome p, .client-order-summary > p { margin: 0; color: var(--muted); font-size: 13px; }
 .client-stats .ws-stat { transition: border-color .15s ease, transform .15s ease; }
@@ -659,8 +659,23 @@ html { scrollbar-gutter: stable; }
 .admin-publish input:checked { background-color: var(--accent); border-color: var(--accent); background-image: none; }
 .admin-publish input:checked::after { transform: translateX(14px); background: var(--brand); }
 .admin-product-card > button { justify-self: start; }
-.admin-payment-actions { display: grid; gap: 6px; min-width: 130px; }
-.admin-payment-actions input { width: 100%; min-height: 34px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 11px; }
+.admin-payment-actions { display: grid; gap: 6px; min-width: 0; }
+@media (min-width: 801px) {
+  /* Fixed layout: refund/review controls stay inside the card instead
+     of pushing the last column past the viewport (audit: right 1491px
+     on a 1440px screen). */
+  .admin-invoice-table { table-layout: fixed; }
+  .admin-invoice-table thead th:nth-child(1) { width: 16%; }
+  .admin-invoice-table thead th:nth-child(2) { width: 18%; }
+  .admin-invoice-table thead th:nth-child(3) { width: 11%; }
+  .admin-invoice-table thead th:nth-child(4) { width: 19%; }
+  .admin-invoice-table thead th:nth-child(5) { width: 13%; }
+  .admin-invoice-table thead th:nth-child(6) { width: 23%; }
+  .admin-invoice-table tbody th, .admin-invoice-table tbody td { overflow-wrap: break-word; }
+  .admin-invoice-table .admin-refund-form button { white-space: normal; }
+  .admin-invoice-table .admin-refund-box { max-width: 100%; }
+}
+ .admin-payment-actions input { box-sizing: border-box; min-width: 0; width: 100%; min-height: 34px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 11px; }
 .admin-payment-actions button { min-height: 33px; padding: 5px 8px; font-size: 10px; }
 .payment-history { margin-top: 6px; font-size: 11px; }
 .payment-history summary, .admin-connection-edit summary, .client-service-guide summary { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); font-weight: 800; cursor: pointer; }
