@@ -1,0 +1,35 @@
+---
+/**
+ * Canonical + Open Graph/Twitter share meta for public pages (prod5).
+ * Origin from MICAHOST_ORIGIN (src/lib/seo.ts), never localhost in
+ * production. Title/description stay the page's own honest copy.
+ */
+import { canonicalUrl, publicOrigin } from '../lib/seo';
+
+interface Props {
+  title: string;
+  description: string;
+  lang: string;
+  noindex?: boolean;
+}
+const { title, description, lang, noindex = false } = Astro.props;
+const origin = publicOrigin(process.env, Astro.url.origin);
+const canonical = canonicalUrl(origin, Astro.url.pathname);
+const image = `${origin}/micahost-logo.png`;
+---
+<meta name="description" content={description} />
+{noindex
+  ? <meta name="robots" content="noindex, nofollow" />
+  : <link rel="canonical" href={canonical} />}
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Micahost" />
+<meta property="og:locale" content={lang === 'en' ? 'en_US' : 'vi_VN'} />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+<meta property="og:url" content={canonical} />
+<meta property="og:image" content={image} />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={image} />
+<title>{title}</title>

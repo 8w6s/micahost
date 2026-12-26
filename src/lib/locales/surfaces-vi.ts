@@ -39,7 +39,7 @@ export const surfacesVi = {
   },
   games: {
     title: 'Thuê server game — Micahost',
-    description: 'Thuê server Minecraft, Terraria, Palworld, Rust, ARK, Valheim, CS2, FiveM và các game khác: cấu hình gợi ý theo nhóm, tự ngủ trả theo giờ chơi, thuê theo buổi chia tiền.',
+    description: 'Thuê server Minecraft, Terraria, Palworld, Rust, Valheim và các game khác: cấu hình gợi ý theo nhóm, tự ngủ trả theo giờ chơi, thuê theo buổi chia tiền.',
     eyebrow: 'Server game',
     headingPre: 'Server riêng cho ',
     headingAccent: 'game hội bạn đang chơi',

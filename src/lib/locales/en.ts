@@ -176,7 +176,7 @@ export const en = {
     billingMaint: 'Payment configuration is incomplete.',
   },
   servicesPage: {
-    metaDescription: 'Compare Hosting, Cloud VPS and Game Server plans available at Micahost.',
+    metaDescription: 'Compare Hosting, Cloud VPS and Game Server plans at Micahost: specs and prices listed per plan.',
     title: 'Micahost Services — Hosting, VPS & Game Server',
     eyebrow: 'Micahost catalog',
     heading: 'Services and pricing',

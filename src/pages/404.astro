@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import SiteNotFound from '../components/SiteNotFound.astro';
+import SeoMeta from '../components/SeoMeta.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 
 export const prerender = false;
@@ -18,8 +19,7 @@ const m = getMessages(lang);
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/micahost-logo.png" />
-    <meta name="description" content={m.notFound.metaDesc} />
-    <title>{m.notFound.pageTitle}</title>
+    <SeoMeta lang={lang} noindex title={m.notFound.pageTitle} description={m.notFound.metaDesc} />
   </head>
   <body>
     <a class="skip-link" href="#main">{m.notFound.skipToContent}</a>

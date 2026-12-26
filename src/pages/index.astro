@@ -2,6 +2,7 @@
 import '../styles/global.css';
 import Icon from '../components/Icon.astro';
 import PublicHeader from '../components/PublicHeader.astro';
+import SeoMeta from '../components/SeoMeta.astro';
 import PlanCard from '../components/PlanCard.astro';
 import PaymentMethodStrip from '../components/PaymentMethodStrip.astro';
 import OrderFlowDiagram from '../components/OrderFlowDiagram.astro';
@@ -73,8 +74,7 @@ const questions = [
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="description" content={vpsEnabled ? m.landing.metaDescription : (lang === 'en' ? 'Hosting and Game Servers for websites, apps and bots.' : 'Dịch vụ Hosting và Game Server cho website, ứng dụng và bot.')} />
-  <title>{vpsEnabled ? m.landing.title : 'Micahost — Hosting & Game Server'}</title>
+  <SeoMeta lang={lang} title={vpsEnabled ? m.landing.title : 'Micahost — Hosting & Game Server'} description={vpsEnabled ? m.landing.metaDescription : (lang === 'en' ? 'Hosting and Game Servers for websites, apps and bots.' : 'Dịch vụ Hosting và Game Server cho website, ứng dụng và bot.')} />
 </head>
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>

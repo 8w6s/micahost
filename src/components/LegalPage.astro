@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import PublicHeader from './PublicHeader.astro';
+import SeoMeta from './SeoMeta.astro';
 import Icon from './Icon.astro';
 import LangToggle from './LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
@@ -34,8 +35,7 @@ const account = Astro.locals.account;
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="description" content={description} />
-  <title>{title}</title>
+  <SeoMeta lang={lang} title={title} description={description} />
 </head>
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>

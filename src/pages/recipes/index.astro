@@ -1,6 +1,7 @@
 ---
 import '../../styles/global.css';
 import PublicHeader from '../../components/PublicHeader.astro';
+import SeoMeta from '../../components/SeoMeta.astro';
 import Icon from '../../components/Icon.astro';
 import LangToggle from '../../components/LangToggle.astro';
 import EggRecipes from '../../components/EggRecipes.astro';
@@ -25,9 +26,8 @@ const sort = Astro.url.searchParams.get('sort') === 'newest' ? 'newest' : 'popul
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="description" content={t.pageDescription} />
-  <title>{t.pageTitle}</title>
-</head>
+  <SeoMeta lang={lang} title={t.pageTitle} description={t.pageDescription} />
+  </head>
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   <PublicHeader lang={lang} active={'recipes'} />

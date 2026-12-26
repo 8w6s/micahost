@@ -1,13 +1,14 @@
 ---
 import '../styles/global.css';
 import PublicHeader from './PublicHeader.astro';
+import SeoMeta from './SeoMeta.astro';
 import '../styles/games.css';
 import Icon from './Icon.astro';
 import LangToggle from './LangToggle.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 
-interface Props { title: string; description: string }
-const { title, description } = Astro.props;
+interface Props { title: string; description: string; noindex?: boolean }
+const { title, description, noindex = false } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const account = Astro.locals.account;
 const t = getMessages(lang).surfaces.gamesShell;
@@ -20,8 +21,7 @@ const t = getMessages(lang).surfaces.gamesShell;
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="description" content={description} />
-  <title>{title}</title>
+  <SeoMeta lang={lang} title={title} description={description} noindex={noindex} />
 </head>
 <body>
   <a class="skip-link" href="#main">{t.skipToContent}</a>

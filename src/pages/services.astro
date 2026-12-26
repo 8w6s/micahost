@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import PublicHeader from '../components/PublicHeader.astro';
+import SeoMeta from '../components/SeoMeta.astro';
 import Icon from '../components/Icon.astro';
 import LangToggle from '../components/LangToggle.astro';
 import CatalogCompareMatrix from '../components/CatalogCompareMatrix.astro';
@@ -38,8 +39,7 @@ const fromPrice = (items: typeof catalog) => {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="description" content={vpsEnabled ? m.servicesPage.metaDescription : (lang === 'en' ? 'Compare hosting and game server plans available at Micahost.' : 'So sánh gói hosting và server game đang mở bán tại Micahost.')} />
-  <title>{m.servicesPage.title}</title>
+  <SeoMeta lang={lang} title={m.servicesPage.title} description={vpsEnabled ? m.servicesPage.metaDescription : (lang === 'en' ? 'Compare hosting and game server plans at Micahost.' : 'So sánh gói hosting và server game tại Micahost.')} />
 </head>
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>

@@ -1,6 +1,7 @@
 ---
 import '../../styles/global.css';
 import PublicHeader from '../../components/PublicHeader.astro';
+import SeoMeta from '../../components/SeoMeta.astro';
 import Icon from '../../components/Icon.astro';
 import LangToggle from '../../components/LangToggle.astro';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
@@ -78,8 +79,7 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="description" content={t.metaDescription} />
-  <title>Code / Bot Hosting — Micahost</title>
+  <SeoMeta lang={lang} title="Code / Bot Hosting — Micahost" description={t.metaDescription} />
 </head>
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>

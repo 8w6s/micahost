@@ -37,7 +37,7 @@ export const surfacesEn = {
   },
   games: {
     title: 'Game server hosting — Micahost',
-    description: 'Rent Minecraft, Terraria, Palworld, Rust, ARK, Valheim, CS2, FiveM and other game servers: group-size presets, auto-sleep pay-by-play, and split-bill session rental.',
+    description: 'Rent Minecraft, Terraria, Palworld, Rust, Valheim and other game servers: group-size presets, auto-sleep pay-by-play, and split-bill session rental.',
     eyebrow: 'Game servers',
     headingPre: 'A private server for ',
     headingAccent: 'the game your crew is playing',

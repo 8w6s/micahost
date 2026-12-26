@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import PublicHeader from '../components/PublicHeader.astro';
+import SeoMeta from '../components/SeoMeta.astro';
 import Icon from '../components/Icon.astro';
 import SiteNotFound from '../components/SiteNotFound.astro';
 import PlanCard from '../components/PlanCard.astro';
@@ -50,8 +51,7 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="description" content={serviceRouteFound ? description : m.notFound.metaDesc} />
-  <title>{serviceRouteFound ? `${title} — Micahost` : m.notFound.pageTitle}</title>
+  <SeoMeta lang={lang} noindex={!serviceRouteFound} title={serviceRouteFound ? `${title} — Micahost` : m.notFound.pageTitle} description={serviceRouteFound ? description : m.notFound.metaDesc} />
 </head>
 <body>
   {serviceRouteFound ? <>

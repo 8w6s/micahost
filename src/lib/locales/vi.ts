@@ -176,7 +176,7 @@ export const vi = {
     billingMaint: 'Cấu hình thanh toán chưa đầy đủ.',
   },
   servicesPage: {
-    metaDescription: 'So sánh gói server game, hosting, code/bot và Cloud VPS đang mở bán tại Micahost.',
+    metaDescription: 'So sánh gói server game, hosting, code/bot và Cloud VPS tại Micahost: cấu hình và giá ghi rõ theo gói.',
     title: 'Dịch vụ Micahost — Server game, hosting, VPS',
     eyebrow: 'Danh mục Micahost',
     heading: 'Dịch vụ và giá',

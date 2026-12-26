@@ -5,6 +5,7 @@ import { safeCheckoutDestination } from './lib/checkout';
 import { currentAccount } from './lib/session';
 import { isServerToServerCallbackPath, pathNeedsAccount } from './lib/middleware-account';
 import { legacyRedirect } from './lib/routes';
+import { isNoindexPath } from './lib/seo';
 import { isDemoPreviewPath } from '../server/demo-guard';
 import { bodyCapForPath, withBodyCap } from '../server/http-body';
 import { assertProductionEnv } from '../server/env-validation';
@@ -221,6 +222,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
       throw error;
     }
     try { response.headers.set('x-request-id', requestId); } catch { /* immutable headers */ }
+    // Prod5: admin/panel/customer/auth/demo/ui-kit/token/API answers
+    // (incl. redirects and 404s) are never indexable, meta tag or not.
+    if (isNoindexPath(context.url.pathname)) {
+      try { response.headers.set('X-Robots-Tag', 'noindex, nofollow'); } catch { /* immutable headers */ }
+    }
     if (context.url.pathname.startsWith('/api/')) {
       const durationMs = performance.now() - started;
       recordHttpRequest('web', context.url.pathname, context.request.method,
