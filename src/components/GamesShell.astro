@@ -1,9 +1,9 @@
 ---
 import '../styles/global.css';
+import PublicHeader from './PublicHeader.astro';
 import '../styles/games.css';
 import Icon from './Icon.astro';
 import LangToggle from './LangToggle.astro';
-import PublicNav from './PublicNav.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 
 interface Props { title: string; description: string }
@@ -25,18 +25,7 @@ const t = getMessages(lang).surfaces.gamesShell;
 </head>
 <body>
   <a class="skip-link" href="#main">{t.skipToContent}</a>
-  <header class="product-header"><div class="container product-header-inner">
-    <a class="brand" href="/" aria-label={t.brandAria}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
-    <nav aria-label={t.mainNavAria}>
-      <PublicNav lang={lang} active="games" />
-    </nav>
-    <div class="header-auth">
-      <LangToggle lang={lang} />
-      {account
-        ? <a class="header-link" href={account.role === 'admin' ? '/admin/' : '/customer/'}>{account.role === 'admin' ? t.admin : t.clientArea} <Icon name="arrow-right" /></a>
-        : <><a class="header-login" href="/login/">{t.signIn}</a><a class="header-link" href="/register/">{t.signUp} <Icon name="mica-user" /></a></>}
-    </div>
-  </div></header>
+  <PublicHeader lang={lang} active={'games'} />
   <main id="main"><slot /></main>
   <footer><div class="container footer-inner">
     <a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>

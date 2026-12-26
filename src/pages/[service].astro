@@ -1,7 +1,7 @@
 ---
 import '../styles/global.css';
+import PublicHeader from '../components/PublicHeader.astro';
 import Icon from '../components/Icon.astro';
-import PublicNav from '../components/PublicNav.astro';
 import SiteNotFound from '../components/SiteNotFound.astro';
 import PlanCard from '../components/PlanCard.astro';
 import CatalogCompareMatrix from '../components/CatalogCompareMatrix.astro';
@@ -57,11 +57,7 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
   {serviceRouteFound ? <>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   {productPlans.length > 0 && !checkoutAvailable && <div class="preview-notice">{t.previewNotice}</div>}
-<header class="product-header"><div class="container product-header-inner">
-    <a class="brand" href="/" aria-label={m.notFound.brandAria}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
-    <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
-    <nav class="product-nav" id="product-mobile-nav" aria-label={m.notFound.navAria}><PublicNav lang={lang} active={isGameServer ? 'game-server' : 'services'} /><div class="product-nav-actions"><LangToggle lang={lang} />{Astro.locals.account ? <a class="product-home" href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a> : <><a class="product-home" href="/login/">{m.common.signIn}</a><a class="product-home" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}</div></nav>
-  </div></header>
+  <PublicHeader lang={lang} active={isGameServer ? 'game-server' : 'services'} />
   <main id="main">
     <section class="product-hero"><div class="container product-hero-grid">
       <div>
@@ -99,24 +95,5 @@ const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format
   </main>
   <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{vpsEnabled ? m.common.brandTagline : (lang === 'en' ? 'Hosting and Game Servers for your projects.' : 'Hosting và Game Server cho dự án của bạn.')}</p></div><div class="footer-links"><a href="/hosting/">{t.hostingTitle}</a>{vpsEnabled && <a href="/vps/">{t.vpsTitle}</a>}<a href="/game-server/">{t.gameTitle}</a><a href="/status/">{m.common.status}</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/refund/">{lang === 'en' ? 'Refund' : 'Hoàn tiền'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
   </> : <SiteNotFound lang={lang} />}
-  <script>
-    const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
-    const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
-    const label = menuButton?.querySelector<HTMLElement>('[data-product-menu-label]');
-
-    const setMenuOpen = (open: boolean) => {
-      if (!menuButton || !menu) return;
-      menu.classList.toggle('is-open', open);
-      menuButton.setAttribute('aria-expanded', String(open));
-      const text = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
-      if (text) {
-        menuButton.setAttribute('aria-label', text);
-        if (label) label.textContent = text;
-      }
-    };
-
-    menuButton?.addEventListener('click', () => setMenuOpen(menuButton.getAttribute('aria-expanded') !== 'true'));
-    menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
-  </script>
 </body>
 </html>

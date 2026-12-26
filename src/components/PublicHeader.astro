@@ -1,0 +1,53 @@
+---
+/**
+ * The one canonical public header: brand + PublicNav link set + language
+ * toggle + auth buttons (bordered sign-in, white sign-up). Every public
+ * page uses this shell so the nav/auth style can never drift again
+ * (ui-audit3 major 1: home hand-rolled its own header).
+ */
+import Icon from './Icon.astro';
+import LangToggle from './LangToggle.astro';
+import PublicNav from './PublicNav.astro';
+import { getMessages, type Lang } from '../lib/i18n';
+import type { PublicNavKey } from '../lib/routes';
+
+interface Props { lang: Lang; active?: PublicNavKey | ''; sticky?: boolean }
+const { lang, active = '', sticky = false } = Astro.props;
+const m = getMessages(lang);
+const account = Astro.locals.account;
+---
+<header class:list={['product-header', { 'site-header': sticky }]}>
+  <div class="container product-header-inner">
+    <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
+    <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}>
+      <PublicNav lang={lang} active={active} />
+      <div class="product-nav-actions">
+        <LangToggle lang={lang} />
+        {account
+          ? <a class="header-link" href={account.role === 'admin' ? '/admin/' : '/customer/'}>{account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a>
+          : <><a class="header-login" href="/login/">{m.common.signIn}</a><a class="header-link" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}
+      </div>
+    </nav>
+  </div>
+</header>
+<script>
+  const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
+  const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
+  const menuLabel = menuButton?.querySelector<HTMLElement>('[data-product-menu-label]');
+  menuButton?.addEventListener('click', () => {
+    if (!menu) return;
+    const open = !menu.classList.contains('is-open');
+    menu.classList.toggle('is-open', open);
+    menuButton.setAttribute('aria-expanded', String(open));
+    const label = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
+    if (label) {
+      menuButton.setAttribute('aria-label', label);
+      if (menuLabel) menuLabel.textContent = label;
+    }
+  });
+  menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => {
+    menu.classList.remove('is-open');
+    menuButton?.setAttribute('aria-expanded', 'false');
+  }));
+</script>

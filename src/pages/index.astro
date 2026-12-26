@@ -1,7 +1,7 @@
 ---
 import '../styles/global.css';
 import Icon from '../components/Icon.astro';
-import LangToggle from '../components/LangToggle.astro';
+import PublicHeader from '../components/PublicHeader.astro';
 import PlanCard from '../components/PlanCard.astro';
 import PaymentMethodStrip from '../components/PaymentMethodStrip.astro';
 import OrderFlowDiagram from '../components/OrderFlowDiagram.astro';
@@ -79,25 +79,7 @@ const questions = [
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   {!hasPublishedPlans ? <div class="preview-notice">{m.landing.noticeEmpty}</div> : !checkoutAvailable && <div class="preview-notice">{m.landing.noticePaused}</div>}
-  <header class="site-header">
-    <div class="container header-inner">
-      <a class="brand" href="#top" aria-label={m.landing.brandTopAria}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
-      <nav class="desktop-nav" aria-label={m.landing.mainNavAria}>
-        <a href="/services/">{m.common.services}</a><a href="/games/">{lang === 'en' ? 'Games' : 'Game'}</a><a href="#plans">{m.common.plans}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>
-      </nav>
-      <div class="header-auth">
-        <LangToggle lang={lang} />
-        {Astro.locals.account
-          ? <a class="header-link" href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" class="icon-diagonal" /></a>
-          : <><a class="header-login" href="/login/">{m.common.signIn}</a><a class="header-link" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}
-      </div>
-      <button type="button" class="menu-button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /> <span data-menu-label>{m.workspace.openMenu}</span></button>
-    </div>
-    <nav class="mobile-nav container" id="mobile-nav" aria-label={m.landing.mobileNavAria}>
-      <a href="/services/">{m.common.services}</a><a href="/games/">{lang === 'en' ? 'Games' : 'Game'}</a><a href="#plans">{m.common.plans}</a><a href="/status/">{m.common.status}</a><a href="#faq">{m.common.faq}</a>{Astro.locals.account ? <a href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea}</a> : <><a href="/login/">{m.common.signIn}</a><a href="/register/">{m.common.signUp}</a></>}
-      <div style="padding-top:6px;"><LangToggle lang={lang} /></div>
-    </nav>
-  </header>
+  <PublicHeader lang={lang} sticky />
   <main id="main">
     <section class="hero" id="top">
       <div class="container hero-inner">
@@ -115,7 +97,6 @@ const questions = [
               replaces the card. Data is illustrative, labelled as such. */}
           <figure class="hero-fallback" aria-label={m.landing.heroPreviewAria}>
             <div class="hero-fallback-head">
-              <span class="hero-fallback-dots" aria-hidden="true"><i></i><i></i><i></i></span>
               <span class="hero-fallback-title"><Icon name="mica-console" size={15} /> mica-agent · Singapore</span>
               <span class="hero-fallback-demo">{m.landing.heroPreviewDemo}</span>
               <span class="hero-fallback-online"><i></i>Online</span>
@@ -225,8 +206,8 @@ const questions = [
     const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
     const rows = document.querySelectorAll<HTMLElement>('[data-kind]');
     const emptyState = document.querySelector<HTMLElement>('[data-filter-empty]');
-    const menuButton = document.querySelector<HTMLButtonElement>('.menu-button');
-    const menu = document.querySelector<HTMLElement>('#mobile-nav');
+    const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
+    const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
     const siteHeader = document.querySelector<HTMLElement>('.site-header');
 
     let lastScrollY = window.scrollY;
@@ -267,19 +248,6 @@ const questions = [
     }
 
     filters.forEach((button) => button.addEventListener('click', () => selectCategory(button.dataset.filter ?? 'hosting')));
-    const menuLabel = menuButton?.querySelector<HTMLElement>('[data-menu-label]');
-    const setMenuOpen = (open: boolean) => {
-      if (!menu || !menuButton) return;
-      menu.classList.toggle('is-open', open);
-      menuButton.setAttribute('aria-expanded', String(open));
-      const label = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
-      if (label) {
-        menuButton.setAttribute('aria-label', label);
-        if (menuLabel) menuLabel.textContent = label;
-      }
-    };
-    menuButton?.addEventListener('click', () => setMenuOpen(!menu?.classList.contains('is-open')));
-    menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
   </script>
 </body>
 </html>

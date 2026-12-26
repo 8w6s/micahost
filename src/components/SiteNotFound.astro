@@ -1,6 +1,6 @@
 ---
 import Icon from './Icon.astro';
-import LangToggle from './LangToggle.astro';
+import PublicHeader from './PublicHeader.astro';
 import { getMessages, type Lang } from '../lib/i18n';
 
 interface Props { lang?: Lang }
@@ -8,22 +8,7 @@ const { lang = 'vi' } = Astro.props;
 const m = getMessages(lang);
 ---
 
-<header class="product-header">
-  <div class="container product-header-inner">
-    <a class="brand" href="/" aria-label={m.notFound.brandAria}>
-      <img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />
-      micahost
-    </a>
-    <nav aria-label={m.notFound.navAria}>
-      <a href="/services/">{m.notFound.navServices}</a>
-      <a href="/vps/">{m.notFound.navVps}</a>
-    </nav>
-    <div style="display:flex;align-items:center;gap:10px;">
-      <LangToggle lang={lang} />
-      <a class="product-home" href="/login/">{m.notFound.clientArea} <Icon name="arrow-right" /></a>
-    </div>
-  </div>
-</header>
+<PublicHeader lang={lang} />
 
 <main id="main" class="not-found-page">
   <section class="not-found-content" aria-labelledby="not-found-title">
