@@ -117,6 +117,7 @@ export const errorsVi = {
   'panel.backupOwnerOnly': 'Chỉ chủ dịch vụ mới tải được bản sao lưu.',
   'panel.backupManageOwnerOnly': 'Chỉ chủ dịch vụ mới khôi phục/xóa bản sao lưu.',
   'panel.restoreConfirmRequired': 'Khôi phục cần xác nhận rõ ràng.',
+  'panel.restoreInProgress': 'Đang khôi phục bản sao lưu cho server này, vui lòng chờ khôi phục hoàn tất.',
   'panel.backupFailed': 'Chưa tạo được bản sao lưu. Dữ liệu không đổi; thử lại sau ít phút.',
   'panel.guardBlocked': 'Thao tác đang bị chặn tạm thời. Chờ ít phút rồi thử lại.',
   'panel.sleepFailed': 'Chưa đổi được cài đặt tự ngủ. Thử lại sau ít phút.',

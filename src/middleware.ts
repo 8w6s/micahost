@@ -22,7 +22,7 @@ if (!process.argv.some((arg) => arg === 'build' || arg.endsWith('astro'))) {
   }
 }
 
-const TOKEN_PATH = /^\/(?:wake\/|sessions\/(?:guest|join)\/|api\/wake\/|api\/sessions\/guest\/|customer\/sessions\/join\/)/;
+const TOKEN_PATH = /^\/(?:wake\/|sessions\/(?:guest|join)\/|api\/wake\/|api\/sessions\/guest\/|customer\/sessions\/join\/|reset-password(?:\/|$))/;
 function applyTokenHeaders(pathname: string, response: Response): Response {
   // L5: token-bearing URLs must not leak via Referer or sit in caches.
   if (TOKEN_PATH.test(pathname)) {

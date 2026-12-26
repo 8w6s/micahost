@@ -67,6 +67,7 @@ import {
 } from '../../../../../server/modpack-installer';
 import { modrinthImageProxyUrl } from '../../../../../server/modrinth-images';
 import { getOpOutcome, getOpProgress } from '../../../../../server/op-progress';
+import { isRestoreInProgress } from '../../../../../server/service-locks';
 
 export const prerender = false;
 
@@ -186,6 +187,15 @@ async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessage
   // regardless of the stale expires_at.
   const expired = service.expires_at <= Date.now() && !isPayByPlayService(service.id);
   if (!sleepAction && account.role !== 'admin' && (service.status !== 'active' || expired)) {
+    return { response: errJson(m, 'serviceInactive', 423) };
+  }
+  // M6 (bughunt13): limited staff (bit 2) keep read/support access, but
+  // mutations on suspended/expired services are owner-or-full-admin —
+  // starting an abuse-suspended server must not defeat the suspension.
+  const isOwner = account.id === service.account_id;
+  if (!isOwner && !isFullAdmin(account.id)
+    && context.request.method === 'POST'
+    && (service.status !== 'active' || expired)) {
     return { response: errJson(m, 'serviceInactive', 423) };
   }
   return { service, account };
@@ -736,9 +746,27 @@ async function handleWebPost(service: ShopService, action: string | undefined, r
   return handleDockerPost(service, action, request, m);
 }
 
-async function handleSleepGet(service: ShopService, m: ApiMessages) {
-  const status = getSleepStatus(service.id);
+async function handleSleepGet(service: ShopService, actorId: number, m: ApiMessages) {
+  // M6 (bughunt13): the signed wake link is a bearer credential for the
+  // owner's wallet — only owner/full-admin receive it (and balance/cap).
+  const privileged = actorId === service.account_id || isFullAdmin(actorId);
+  const status = getSleepStatus(service.id, Date.now(), { includeWakeLink: privileged });
   if (!status) return errJson(m, 'serverNotFound', 404);
+  if (!privileged) {
+    return json({ sleep: {
+      ...status,
+      wakeLinkPath: null,
+      balanceVnd: 0,
+      spendingCapVnd: 0,
+      spendingCapSetting: null,
+      capRemainingVnd: null,
+      conversionCreditVnd: 0,
+      usage30dCostVnd: 0,
+      disk30dCostVnd: 0,
+      totalCostVnd: 0,
+      sessionCostVnd: 0,
+    } });
+  }
   return json({ sleep: status });
 }
 
@@ -1214,7 +1242,7 @@ export const GET: APIRoute = async (context) => {
     } catch (error) { console.error('panel audit failed:', error); }
   }
   try {
-    if (action === 'sleep') return await handleSleepGet(service, m);
+    if (action === 'sleep') return await handleSleepGet(service, account.id, m);
     if (action === 'subdomain' || action === 'subdomain-check') {
       return await handleSubdomainGet(service, String(action), url, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
@@ -1292,11 +1320,24 @@ export const POST: APIRoute = async (context) => {
     'files-write', 'files-mkdir', 'files-delete',
     'game-backup-create', 'game-backup-restore', 'game-backup-delete',
     'backup-restore', 'snapshot-rollback',
-    'sleep-now', 'sleep-wake',
+    'sleep-now', 'sleep-wake', 'sleep-toggle', 'sleep-convert',
   ]);
   if (INSTALL_CONFLICT_ACTIONS.has(String(action ?? ''))
     && isServiceInstallBusy(service.id)) {
     return errJson(m, 'addonsInstallBusy', 409);
+  }
+  // L9 (bughunt13): file mutations and sleep conversion must not run
+  // while a backup restore is extracting into the same tree.
+  const RESTORE_CONFLICT_ACTIONS = new Set([
+    'file', 'file-upload', 'file-folder', 'file-rename', 'file-delete',
+    'file-chmod', 'files-write', 'files-mkdir', 'files-delete',
+    'command', 'exec', 'sleep-toggle', 'sleep-convert',
+    'addons-install', 'addons-remove', 'addons-modpack-install',
+    'addons-modpack-remove',
+  ]);
+  if (RESTORE_CONFLICT_ACTIONS.has(String(action ?? ''))
+    && isRestoreInProgress(service.id)) {
+    return errJson(m, 'restoreInProgress', 409);
   }
   try {
     if (action === 'sleep-toggle' || action === 'sleep-wake' || action === 'sleep-now' || action === 'sleep-convert' || action === 'sleep-link-rotate' || action === 'sleep-link-revoke') {

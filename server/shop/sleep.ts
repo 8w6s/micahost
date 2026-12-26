@@ -699,7 +699,7 @@ function chargeUpTo(
       (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
       VALUES (?, ?, 'payment', ?, ?, 'sleep_usage', ?, ?, ?)`)
       .run(walletTxId, ctx.account_id, -amount, balance, ctx.service_id,
-        `Giờ chơi ${ctx.product_name}: ${charged} × ${unit} phút (${fmtVnd(price)}/${unit} phút)`, now);
+        `Giờ chơi ${ctx.product_name}: ${charged} × ${unit} phút, tổng ${fmtVnd(amount)} (giá ${fmtVnd(price)}/${unit} phút, block chạm trần chỉ thu phần còn lại)`, now);
   }
   if (targetBlocks > ctx.charged_blocks) {
     db.query('UPDATE service_sleep_settings SET charged_blocks = ?, updated_at = ? WHERE service_id = ?')
@@ -845,7 +845,7 @@ function chargeDiskChunk(
         (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
         VALUES (?, ?, 'payment', ?, ?, 'sleep_disk', ?, ?, ?)`)
         .run(walletTxId, ctx.account_id, -amountVnd, balance, ctx.service_id,
-          `Phí đĩa khi ngủ ${ctx.product_name}: ${chargedDays} ngày × ${fmtVnd(daily)}`, now);
+          `Phí đĩa khi ngủ ${ctx.product_name}: ${chargedDays} ngày, tổng ${fmtVnd(amountVnd)} (giá ${fmtVnd(daily)}/ngày, ngày chạm trần chỉ thu phần còn lại)`, now);
     }
     db.query('UPDATE service_sleep_settings SET disk_charged_days = ?, updated_at = ? WHERE service_id = ?')
       .run(due, now, ctx.service_id);
@@ -960,11 +960,18 @@ function loadServiceBasics(db: ReturnType<typeof database>, serviceId: string) {
     WHERE s.id = ?`).get(serviceId) ?? null;
 }
 
-export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatusView | null {
+export function getSleepStatus(
+  serviceId: string,
+  now = Date.now(),
+  options: { includeWakeLink?: boolean } = {},
+): SleepStatusView | null {
   if (!isValidServiceId(serviceId)) return null;
   const db = database();
   const basics = loadServiceBasics(db, serviceId);
   if (!basics) return null;
+  // L16 (bughunt13): a plain status read must not write rows for service
+  // types that never sleep (VPS/web) — no settings row, no wake link.
+  if (basics.panel_type !== 'game' && basics.panel_type !== 'code') return null;
   ensureRow(db, serviceId, now);
   const ctx = getCtx(db, serviceId)!;
   const hourly = hourlyPrice(ctx);
@@ -974,15 +981,33 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
   const billing = billingType(ctx);
   const supported = Boolean(ctx.docker_container_id && ctx.infra_node_id)
     && !isLegacyDemoProduct(ctx.product_id, ctx.product_name);
+  // M4 (bughunt13): one 30-day window definition everywhere —
+  // period_start (when usage occurred), matching the charging path.
   const usageRow = db.query<{ sec30: number; cost30: number; disk30: number; total: number }, [number, number, number, string]>(`
-    SELECT COALESCE(SUM(CASE WHEN created_at >= ? AND kind = 'play' THEN awake_seconds ELSE 0 END), 0) AS sec30,
-      COALESCE(SUM(CASE WHEN created_at >= ? AND kind = 'play' THEN amount_vnd ELSE 0 END), 0) AS cost30,
-      COALESCE(SUM(CASE WHEN created_at >= ? AND kind = 'disk' THEN amount_vnd ELSE 0 END), 0) AS disk30,
+    SELECT COALESCE(SUM(CASE WHEN period_start >= ? AND kind = 'play' THEN awake_seconds ELSE 0 END), 0) AS sec30,
+      COALESCE(SUM(CASE WHEN period_start >= ? AND kind = 'play' THEN amount_vnd ELSE 0 END), 0) AS cost30,
+      COALESCE(SUM(CASE WHEN period_start >= ? AND kind = 'disk' THEN amount_vnd ELSE 0 END), 0) AS disk30,
       COALESCE(SUM(amount_vnd), 0) AS total
     FROM service_usage_ledger WHERE service_id = ?`).get(now - 30 * 86_400_000, now - 30 * 86_400_000, now - 30 * 86_400_000, serviceId);
   const awake = (ctx.state === 'awake' || ctx.state === 'idle_warning') && ctx.awake_since_at;
   const sessionSeconds = awake ? Math.max(0, Math.floor((now - ctx.awake_since_at!) / 1000)) : 0;
   const sessionBlocks = awake ? finalBlocks(ctx.awake_since_at!, now, unit) : 0;
+  // L2 (bughunt13): session cost is what was actually charged for this
+  // awake session (ledger), plus the not-yet-charged tail capped by
+  // wallet/cap — never blocks × price past the cap.
+  let sessionCostVnd = 0;
+  if (awake) {
+    const chargedRow = db.query<{ total: number }, [string, number]>(
+      `SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM service_usage_ledger
+       WHERE service_id = ? AND kind = 'play' AND period_start >= ?`,
+    ).get(serviceId, ctx.awake_since_at!);
+    const unchargedBlocks = Math.max(0, sessionBlocks - ctx.charged_blocks);
+    const capLeft = effectiveSpendingCapVnd(ctx) > 0
+      ? Math.max(0, effectiveSpendingCapVnd(ctx) - (usageRow?.cost30 ?? 0) - (usageRow?.disk30 ?? 0))
+      : Number.POSITIVE_INFINITY;
+    sessionCostVnd = (chargedRow?.total ?? 0)
+      + Math.min(unchargedBlocks * price, capLeft, Math.max(0, ctx.balance));
+  }
   const sleepAt = ctx.enabled && awake && ctx.last_activity_at
     ? ctx.last_activity_at + ctx.idle_minutes * 60_000 : null;
   let wakeBlockedReason: string | null = null;
@@ -1016,7 +1041,7 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
     sleepAt,
     countdownSeconds: sleepAt ? Math.max(0, Math.ceil((sleepAt - now) / 1000)) : null,
     sessionSeconds,
-    sessionCostVnd: sessionBlocks * price,
+    sessionCostVnd,
     usage30dSeconds: usageRow?.sec30 ?? 0,
     usage30dCostVnd: usageRow?.cost30 ?? 0,
     totalCostVnd: usageRow?.total ?? 0,
@@ -1047,7 +1072,7 @@ export function getSleepStatus(serviceId: string, now = Date.now()): SleepStatus
     meteringMinutes: unit,
     unitPriceVnd: price,
     minSessionCostVnd: minSessionCost,
-    wakeLinkPath: ctx.enabled === 1 ? wakeLinkPath(serviceId, process.env, now, db) : null,
+    wakeLinkPath: ctx.enabled === 1 && options.includeWakeLink ? wakeLinkPath(serviceId, process.env, now, db) : null,
     discordWebhookConfigured: discordWakeWebhookUrl() !== null,
   };
 }
@@ -1160,19 +1185,35 @@ export async function setSleepSettings(
   if (!Number.isInteger(idleMinutes) || idleMinutes < SLEEP_MIN_IDLE_MINUTES || idleMinutes > SLEEP_MAX_IDLE_MINUTES) {
     throw new Error(`Thời gian chờ ngủ cần từ ${SLEEP_MIN_IDLE_MINUTES} đến ${SLEEP_MAX_IDLE_MINUTES} phút.`);
   }
+  // L1 (bughunt13): validate every guard BEFORE mutating — a rejected
+  // toggle must not persist cap/metering changes or finalize (and
+  // re-minimum-charge) the current session.
   if (input.spendingCapVnd !== undefined) {
     const cap = input.spendingCapVnd;
     if (cap !== null && (!Number.isSafeInteger(cap) || cap < 0 || cap > 100_000_000)) {
       throw new Error('Trần chi tiêu không hợp lệ.');
     }
+  }
+  if (input.meteringMinutes !== undefined
+    && input.meteringMinutes !== 1 && input.meteringMinutes !== 15) {
+    throw new Error('Đơn vị tính tiền chỉ hỗ trợ 1 phút hoặc 15 phút.');
+  }
+  if (input.enabled) {
+    if (!ctx.docker_container_id || !ctx.infra_node_id) throw new Error('Server chưa gắn Docker core nên chưa bật được tự ngủ.');
+    const willConvert = ctx.billing_type !== 'pay_by_play'
+      && productBilling(ctx).billingType === 'pay_by_play' && ctx.status === 'active';
+    if (!willConvert && !isOperable(ctx, now)) {
+      throw new Error('Dịch vụ chưa hoạt động hoặc đã hết hạn nên chưa bật được tự ngủ.');
+    }
+  } else if (billingType(ctx) === 'pay_by_play') {
+    throw new Error('Gói trả theo giờ chơi luôn bật tự ngủ (không có phí tháng). Liên hệ hỗ trợ nếu muốn chuyển về gói tháng.');
+  }
+  if (input.spendingCapVnd !== undefined) {
     db.query('UPDATE service_sleep_settings SET spending_cap_vnd = ?, updated_at = ? WHERE service_id = ?')
-      .run(cap, now, serviceId);
-    ctx.spending_cap_vnd = cap;
+      .run(input.spendingCapVnd, now, serviceId);
+    ctx.spending_cap_vnd = input.spendingCapVnd;
   }
   if (input.meteringMinutes !== undefined) {
-    if (input.meteringMinutes !== 1 && input.meteringMinutes !== 15) {
-      throw new Error('Đơn vị tính tiền chỉ hỗ trợ 1 phút hoặc 15 phút.');
-    }
     if (input.meteringMinutes !== meteringMinutes(ctx)) {
       // Settle the current session at the old unit, then restart metering
       // at the new unit so a session never mixes two unit sizes.
@@ -1190,7 +1231,6 @@ export async function setSleepSettings(
     }
   }
   if (input.enabled) {
-    if (!ctx.docker_container_id || !ctx.infra_node_id) throw new Error('Server chưa gắn Docker core nên chưa bật được tự ngủ.');
     // Product flagged pay-by-play: enabling auto-sleep converts billing
     // (credit for the prepaid remainder, no monthly fee afterwards).
     if (ctx.billing_type !== 'pay_by_play' && productBilling(ctx).billingType === 'pay_by_play'
@@ -1218,9 +1258,6 @@ export async function setSleepSettings(
     }
     recordSleepEvent(db, ctx, `Đã bật tự ngủ / trả theo giờ chơi (ngủ sau ${idleMinutes} phút không người, ${fmtVnd(hourlyPrice(ctx))}/giờ)`, now);
   } else {
-    if (billingType(ctx) === 'pay_by_play') {
-      throw new Error('Gói trả theo giờ chơi luôn bật tự ngủ (không có phí tháng). Liên hệ hỗ trợ nếu muốn chuyển về gói tháng.');
-    }
     if (ctx.awake_since_at) finalizeSession(db, ctx, now, now, 'Giờ chơi (tắt chế độ tự ngủ)');
     // M3: disabling auto-sleep permanently revokes shared wake links.
     revokeWakeLinks(serviceId, now, db);
@@ -1422,6 +1459,14 @@ export function noteExternalPower(serviceId: string, signal: 'start' | 'stop' | 
     if ((signal === 'start' || signal === 'restart') && ctx.state === 'sleeping'
       && panelPowerGuard(serviceId, signal, now).allowed) {
       markAwake(db, ctx, now, now);
+    } else if (signal === 'restart' && (ctx.state === 'awake' || ctx.state === 'idle_warning')) {
+      // M5 (bughunt13): restart drops every player; stale presence must
+      // not keep the server awake forever. Reset evidence, restart the
+      // idle clock from the restart.
+      db.query(`UPDATE service_sleep_settings SET last_players = NULL,
+        last_log_scan_at = ?, last_net_bytes = NULL, last_activity_at = ?,
+        warning_sent_at = NULL, updated_at = ? WHERE service_id = ?`)
+        .run(now, now, now, serviceId);
     } else if ((signal === 'stop' || signal === 'kill') && (ctx.state === 'awake' || ctx.state === 'idle_warning')) {
       finalizeSession(db, ctx, now, now, 'Giờ chơi (tắt từ panel)');
       markSleeping(db, ctx, now, 'external_stop');
@@ -1591,14 +1636,29 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
   if (players === null) {
     try {
       const logs = await deps.logs(node, ctx.docker_container_id);
-      const scan = scanPlayerLogEvents(logs, ctx.last_log_scan_at ?? 0);
+      // M5 (bughunt13): a container (re)start after our last log scan
+      // invalidates persisted presence — everyone was dropped, and with
+      // query disabled there may never be leave lines. Rescan from the
+      // container start with a zero baseline. Presence evidence also
+      // expires: no confirming join/leave/list event for 2× idle window
+      // (min 30m) means unknown, not "still online".
+      const startedAtMs = Date.parse(inspect.startedAt);
+      const restarted = Number.isFinite(startedAtMs) && startedAtMs > 0
+        && ctx.last_log_scan_at !== null && startedAtMs > ctx.last_log_scan_at
+        && startedAtMs > (ctx.awake_since_at ?? 0);
+      const presenceStale = ctx.last_players !== null && ctx.last_players > 0
+        && ctx.last_log_scan_at !== null
+        && now - ctx.last_log_scan_at > Math.max(30 * 60_000, ctx.idle_minutes * 2 * 60_000);
+      const scan = scanPlayerLogEvents(logs, restarted ? startedAtMs : (ctx.last_log_scan_at ?? 0));
       if (scan.absolute !== null) players = scan.absolute;
       else if (scan.joins || scan.leaves) {
-        players = Math.max(0, (ctx.last_players ?? 0) + scan.joins - scan.leaves);
-      } else if (ctx.last_players !== null) players = ctx.last_players;
+        players = Math.max(0, (restarted ? 0 : (ctx.last_players ?? 0)) + scan.joins - scan.leaves);
+      } else if (restarted) players = 0;
+      else if (presenceStale) players = null;
+      else if (ctx.last_players !== null) players = ctx.last_players;
       if (players !== null) source = 'logs';
       db.query('UPDATE service_sleep_settings SET last_players = ?, last_log_scan_at = ?, updated_at = ? WHERE service_id = ?')
-        .run(players, scan.lastEventAt ?? ctx.last_log_scan_at, now, ctx.service_id);
+        .run(players, scan.lastEventAt ?? (restarted ? startedAtMs : ctx.last_log_scan_at), now, ctx.service_id);
       ctx.last_players = players;
       if (scan.lastEventAt) ctx.last_log_scan_at = scan.lastEventAt;
     } catch { /* logs unavailable: fall through to net-delta / unknown */ }
@@ -1668,15 +1728,31 @@ export async function runSleepTick(now = Date.now(), deps: SleepDeps = defaultDe
   const db = database();
   ensureSleepSchema(db);
   const summary: SleepTickSummary = { checked: 0, slept: 0, warned: 0, chargedVnd: 0, forcedSleep: 0, errors: 0 };
-  const rows = db.query<ServiceCtx, []>(`${CTX_SELECT} WHERE ss.enabled = 1 LIMIT 500`).all();
+  // M9 (bughunt13): snapshot ALL enabled service ids in updated_at
+  // order (least-recently-touched first) and process in chunks of 500
+  // instead of a fixed first-500 — the tail gets metered/slept too,
+  // and each service is ticked exactly once per run.
   const liveClock = Math.abs(Date.now() - now) < 5 * 60_000;
-  for (const ctx of rows) {
+  const ids = db.query<{ service_id: string }, []>(
+    'SELECT service_id FROM service_sleep_settings WHERE enabled = 1 ORDER BY updated_at ASC, service_id ASC',
+  ).all().map((r) => r.service_id);
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const chunk = ids.slice(offset, offset + 500);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = db.query<ServiceCtx, string[]>(
+      `${CTX_SELECT} WHERE ss.enabled = 1 AND ss.service_id IN (${placeholders})`,
+    ).all(...chunk);
+    const byId = new Map(rows.map((r) => [r.service_id, r]));
+    for (const id of chunk) {
+      const ctx = byId.get(id);
+      if (!ctx) continue;
     if (liveClock) now = Date.now();
     try {
       await tickOne(db, ctx, now, deps, summary);
     } catch (error) {
       summary.errors++;
       log.warn('sleep.tick_failed', { serviceId: ctx.service_id, err: error });
+    }
     }
   }
   return summary;

@@ -1004,6 +1004,20 @@ export async function createAccount(email: string, password: string, role: Role,
   }
 }
 
+/**
+ * L8 (bughunt13): canonical login rate-limit key — email-form and
+ * username-form attempts against the same account share one bucket.
+ * Unknown identifiers key on the normalized identifier itself.
+ */
+export function loginRateKey(identifier: string): string {
+  const clean = identifier.trim();
+  const byEmail = clean.includes('@');
+  const row = database().query<{ id: number }, [string]>(
+    `SELECT id FROM accounts WHERE ${byEmail ? 'email = ?' : "LOWER(username) = ? AND username <> ''"}`,
+  ).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
+  return row ? `account:${row.id}` : `identifier:${clean.toLowerCase()}`;
+}
+
 export async function authenticate(identifier: string, password: string): Promise<Account | null> {
   const clean = identifier.trim();
   const byEmail = clean.includes('@');

@@ -419,8 +419,8 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       'Turnstile is configured.')
     : check('turnstile', 'ops', 'warn',
       'Chống bot đăng nhập/đăng ký', 'Login/register bot protection',
-      'Chưa cấu hình Turnstile: đăng nhập/đăng ký chỉ còn rate limit. Nên bật trước khi công khai link.',
-      'Turnstile is not configured: login/register rely on rate limits only. Enable it before sharing the link publicly.'));
+      'Chưa cấu hình Turnstile: đăng nhập/đăng ký chỉ còn rate limit, và gói Free/promo tháng đầu/buổi đầu dễ bị tạo nhiều tài khoản để lấy lại. Bật trước khi công khai link.',
+      'Turnstile is not configured: login/register rely on rate limits only, and the free tier / first-month / first-session promos are multi-account farmable. Enable it before sharing the link publicly.'));
 
   checks.push(s.metricsTokenSet
     ? check('observability', 'ops', 'ok',

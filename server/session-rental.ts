@@ -944,12 +944,22 @@ export function createRentalSession(input: {
     let isPromo = 0;
     if (cfg.promo.firstSessionEnabled && input.durationHours === 3
       && ramGb !== null && ramGb <= 4 && totalAmount > cfg.promo.firstSessionVnd) {
-      const paidBefore = db.query<{ n: number }, [number, number]>(`
+      // L7 (bughunt13): a promo session the host paid for then cancelled
+      // (full refund) still consumed the promo — eligibility does not
+      // recycle. Bundle history counts only non-refunded bundles.
+      const paidBefore = db.query<{ n: number }, [number, number, number]>(`
         SELECT COUNT(*) AS n FROM rental_session_members m
         JOIN rental_sessions s ON s.id = m.session_id
         WHERE m.account_id = ? AND m.is_host = 1 AND m.status = 'paid'
-        UNION ALL SELECT COUNT(*) FROM session_bundles WHERE account_id = ?
-      `).all(input.hostAccountId, input.hostAccountId)
+        UNION ALL SELECT COUNT(*) FROM rental_sessions
+          WHERE host_account_id = ? AND is_promo = 1
+            AND status IN ('cancelled', 'expired')
+            AND EXISTS (SELECT 1 FROM rental_session_members m2
+              WHERE m2.session_id = rental_sessions.id AND m2.is_host = 1
+                AND m2.paid_amount > 0)
+        UNION ALL SELECT COUNT(*) FROM session_bundles
+          WHERE account_id = ? AND status <> 'refunded'
+      `).all(input.hostAccountId, input.hostAccountId, input.hostAccountId)
         .reduce((sum, row) => sum + row.n, 0);
       // M6: chỉ MỘT buổi promo đang gom tiền mỗi tài khoản — tạo 5 buổi
       // promo trước khi trả không còn khóa được 5 lần giá 9k.
@@ -1085,9 +1095,19 @@ function requireMemberSession(
   return { session, members, me };
 }
 
+let lastViewSweepAt = 0;
+function sweepForRead(nowMs: number) {
+  // L16 (bughunt13): read paths throttle sweeps like the list does;
+  // scheduler + action paths still sweep immediately.
+  if (nowMs - lastViewSweepAt >= 5_000) {
+    lastViewSweepAt = nowMs;
+    sweepRentalSessions(nowMs);
+  }
+}
+
 export function getRentalSessionView(sessionId: string, accountId: number): RentalSessionView | null {
   ensureSessionRentalTables();
-  sweepRentalSessions();
+  sweepForRead(Date.now());
   syncSessionSharePayments(sessionId);
   const db = database();
   const session = getSessionRow(db, sessionId);
@@ -1369,6 +1389,18 @@ function applyExtension(
     if (activeCount >= SESSION_MAX_ACTIVE_PER_HOST) throw new Error('too many active sessions');
   }
   if (!woke && session.status !== 'active') throw new Error('session not active');
+  // L6 (bughunt13): extension must not resurrect a terminated service or
+  // unsuspend an admin/abuse suspension — only the session-ended
+  // suspension is lifted by waking.
+  const svc = db.query<{ status: string; status_note: string | null }, [string]>(
+    'SELECT status, status_note FROM services WHERE id = ?',
+  ).get(session.service_id);
+  if (!svc || svc.status === 'terminated') throw new Error('session not active');
+  const sessionEndedSuspend = svc.status === 'suspended'
+    && /Hết buổi chơi|Hết giờ buổi chơi/.test(svc.status_note ?? '');
+  if (svc.status === 'suspended' && !sessionEndedSuspend) {
+    throw new Error('service suspended');
+  }
   const periodStart = woke ? now : session.ends_at;
   const newEndsAt = periodStart + extraHours * 3_600_000;
   db.query(`UPDATE rental_sessions
@@ -1377,9 +1409,9 @@ function applyExtension(
     WHERE id = ?`)
     .run(newEndsAt, now, newEndsAt, now, session.id);
   db.query(`UPDATE services SET expires_at = ?,
-      status = CASE WHEN status = 'suspended' THEN 'active' ELSE status END,
-      status_note = CASE WHEN status = 'suspended' THEN NULL ELSE status_note END
-    WHERE id = ?`).run(newEndsAt, session.service_id);
+      status = CASE WHEN status = 'suspended' AND ? = 1 THEN 'active' ELSE status END,
+      status_note = CASE WHEN status = 'suspended' AND ? = 1 THEN NULL ELSE status_note END
+    WHERE id = ?`).run(newEndsAt, sessionEndedSuspend ? 1 : 0, sessionEndedSuspend ? 1 : 0, session.service_id);
   db.query('UPDATE orders SET amount = amount + ? WHERE id = ?').run(price, session.order_id);
   db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
     SELECT id, ?, 'renewal', status, status, ?, ? FROM services WHERE id = ?`)
@@ -1536,13 +1568,16 @@ async function sendWarningEmails(
  */
 async function stopEndedSessionContainers(now: number): Promise<number> {
   const db = database();
-  const rows = db.query<RentalSession & { docker_container_id: string | null; infra_node_id: string | null; proxmox_node: string | null; proxmox_vmid: number | null }, [number]>(
+  // L13 (bughunt13): no 7-day retry window — a node down longer still
+  // gets its ended containers stopped before retention delete.
+  const rows = db.query<RentalSession & { docker_container_id: string | null; infra_node_id: string | null; proxmox_node: string | null; proxmox_vmid: number | null }, []>(
     `SELECT s.*, sv.docker_container_id, sv.infra_node_id, sv.proxmox_node, sv.proxmox_vmid
      FROM rental_sessions s
      LEFT JOIN services sv ON sv.id = s.service_id
      WHERE s.status = 'ended' AND s.power_synced_at IS NULL AND s.power_attempts < 30
-       AND s.ends_at IS NOT NULL AND s.ends_at > ?`,
-  ).all(now - 7 * 86_400_000);
+       AND s.ends_at IS NOT NULL
+     ORDER BY s.ends_at ASC LIMIT 500`,
+  ).all();
   let stopped = 0;
   for (const row of rows) {
     const hasCore = Boolean((row.docker_container_id && row.infra_node_id)
@@ -1594,7 +1629,7 @@ export async function terminateRetainedSessions(now = Date.now()): Promise<numbe
     JOIN services sv ON sv.id = s.service_id
     WHERE s.status = 'ended' AND s.ends_at IS NOT NULL AND s.ends_at <= ?
       AND sv.status <> 'terminated'
-    LIMIT 50
+    ORDER BY s.ends_at ASC LIMIT 50
   `).all(cutoff);
   let terminated = 0;
   for (const session of rows) {
@@ -1652,9 +1687,17 @@ export function sweepRentalSessions(now = Date.now()): {
 } {
   ensureSessionRentalTables();
   const db = database();
-  const stale = db.query<RentalSession, [number]>(
-    "SELECT * FROM rental_sessions WHERE status = 'collecting' AND collect_deadline_at < ? LIMIT 500",
-  ).all(now);
+  // M9 (bughunt13): drain in oldest-first chunks until exhausted — a
+  // backlog past 500 must not starve the tail forever.
+  const stale: RentalSession[] = [];
+  for (;;) {
+    const chunk = db.query<RentalSession, [number, number]>(
+      `SELECT * FROM rental_sessions WHERE status = 'collecting' AND collect_deadline_at < ?
+       ORDER BY collect_deadline_at ASC, id ASC LIMIT 500 OFFSET ?`,
+    ).all(now, stale.length);
+    stale.push(...chunk);
+    if (chunk.length < 500) break;
+  }
   let expired = 0;
   for (const session of stale) {
     const run = db.transaction(() => {
@@ -1668,12 +1711,17 @@ export function sweepRentalSessions(now = Date.now()): {
   /* H6: clock is paused while unprovisioned. Settle manual provisions
      (shift clock), refund sessions past the provision deadline, and never
      "end" a session that never got a server. */
-  const unprovisioned = db.query<RentalSession & { service_status: string | null }, []>(`
-    SELECT s.*, sv.status AS service_status FROM rental_sessions s
-    LEFT JOIN services sv ON sv.id = s.service_id
-    WHERE s.status = 'active' AND s.provisioned_at IS NULL AND s.service_id IS NOT NULL
-    LIMIT 500
-  `).all();
+  const unprovisioned: Array<RentalSession & { service_status: string | null }> = [];
+  for (;;) {
+    const chunk = db.query<RentalSession & { service_status: string | null }, [number]>(`
+      SELECT s.*, sv.status AS service_status FROM rental_sessions s
+      LEFT JOIN services sv ON sv.id = s.service_id
+      WHERE s.status = 'active' AND s.provisioned_at IS NULL AND s.service_id IS NOT NULL
+      ORDER BY s.created_at ASC, s.id ASC LIMIT 500 OFFSET ?
+    `).all(unprovisioned.length);
+    unprovisioned.push(...chunk);
+    if (chunk.length < 500) break;
+  }
   for (const session of unprovisioned) {
     if (session.service_status === 'active' || session.service_status === 'failed'
       || session.service_status === 'terminated') {
@@ -1688,9 +1736,16 @@ export function sweepRentalSessions(now = Date.now()): {
       run.immediate();
     }
   }
-  const finished = db.query<RentalSession, [number]>(
-    "SELECT * FROM rental_sessions WHERE status = 'active' AND provisioned_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at <= ? LIMIT 500",
-  ).all(now);
+  const finished: RentalSession[] = [];
+  for (;;) {
+    const chunk = db.query<RentalSession, [number, number]>(
+      `SELECT * FROM rental_sessions WHERE status = 'active' AND provisioned_at IS NOT NULL
+         AND ends_at IS NOT NULL AND ends_at <= ?
+       ORDER BY ends_at ASC, id ASC LIMIT 500 OFFSET ?`,
+    ).all(now, finished.length);
+    finished.push(...chunk);
+    if (chunk.length < 500) break;
+  }
   let ended = 0;
   for (const session of finished) {
     const run = db.transaction(() => {
@@ -2104,7 +2159,7 @@ export function shortDisplayName(name: string): string {
 }
 
 export function getGuestSessionView(token: string, now = Date.now()): GuestSessionView | null {
-  sweepRentalSessions(now);
+  sweepForRead(now);
   syncSessionPayments(undefined, now);
   const verified = verifyGuestToken(token, now);
   if (!verified) return null;
@@ -2420,7 +2475,7 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
     try {
       outcome = run.immediate();
     } catch (error) {
-      if (error instanceof Error && error.message === 'too many active sessions') {
+      if (error instanceof Error && ['too many active sessions', 'service suspended', 'session not active'].includes(error.message)) {
         try {
           const fallback = db.transaction(() => {
             const payment = db.query<RentalSessionPayment, [string]>(
@@ -2446,7 +2501,7 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
             if (claimed.changes !== 1) return false;
             const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
             walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
-              `Hoàn ví khoản gia hạn QR buổi ${session.invite_code} (chủ buổi đã đạt trần buổi đang chạy)`, now);
+              `Hoàn ví khoản gia hạn QR buổi ${session.invite_code} (buổi không gia hạn được lúc này)`, now);
             return true;
           });
           if (fallback.immediate()) synced += 1;

@@ -8,6 +8,7 @@ import {
   createPasswordReset,
   dashboard,
   getSecuritySettings,
+  loginRateKey,
   normalizeEmail,
   normalizeUsername,
   resetPassword,
@@ -121,6 +122,12 @@ export const POST: APIRoute = async (context) => {
     if (!input || !challenge || !/^\d{6}$/.test(input.otp)) {
       return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
     }
+    // L8 (bughunt13): route-level OTP attempt limit on top of the
+    // per-challenge attempt cap.
+    if (!allowAttempt(`otp-ip:${clientIp(context, request)}`, 20)
+      || !allowAttempt(`otp-challenge:${challenge}`, 10)) {
+      return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
+    }
     const verified = verifyLoginOtpChallenge(challenge, input.otp);
     if (!verified) {
       return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
@@ -183,7 +190,7 @@ export const POST: APIRoute = async (context) => {
   if (!input || !identifierValid || !input.password || input.password.length > 128) return fail('invalid', input?.next);
   if (register && input.hasUsername && !validUsername(input.username)) return fail('username', input.next);
   if (register && (!validNewPassword(input.password) || input.password !== input.confirmation)) return fail('password', input.next);
-  const rateKey = register ? input.email : input.identifier.toLowerCase();
+  const rateKey = register ? input.email : loginRateKey(input.identifier);
   if (!allowAttempt(`${flow}-email:${rateKey}`, 12) || !acquireHashSlot(ip)) return fail('limit', input.next);
 
   try {

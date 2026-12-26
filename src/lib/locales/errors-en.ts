@@ -112,6 +112,7 @@ export const errorsEn = {
   'panel.backupOwnerOnly': 'Only the service owner can download backups.',
   'panel.backupManageOwnerOnly': 'Only the service owner can restore or delete backups.',
   'panel.restoreConfirmRequired': 'Restore requires explicit confirmation.',
+  'panel.restoreInProgress': 'A backup restore is in progress for this server; wait for it to finish.',
   'panel.backupFailed': 'Backup operation failed.',
   'panel.guardBlocked': 'This action is currently blocked, please try again later.',
   'panel.sleepFailed': 'Auto-sleep action failed. Please try again in a few minutes.',
