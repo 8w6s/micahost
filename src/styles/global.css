@@ -895,7 +895,7 @@ footer { border-top: 1px solid var(--border); }
 .product-menu-button { display: none; }
 .product-nav-actions { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
 .product-header-inner { min-height: 68px; display: flex; align-items: center; gap: 36px; }
-.product-header nav { display: flex; align-self: stretch; align-items: center; gap: 26px; }
+.product-header nav { display: flex; flex: 1; min-width: 0; align-self: stretch; align-items: center; gap: 26px; }
 .product-header nav a { display: flex; align-items: center; align-self: stretch; color: var(--muted); border-bottom: 2px solid transparent; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .product-header nav a[aria-current='page'] { color: var(--ink); border-color: var(--muted); }
 .product-hero { background: var(--bg); border-bottom: 1px solid var(--border); }
@@ -932,6 +932,23 @@ footer { border-top: 1px solid var(--border); }
 .product-next-inner { display: flex; justify-content: space-between; align-items: center; gap: 30px; }
 .product-next h2 { font-size: clamp(25px, 3vw, 35px); line-height: 1.2; margin: 12px 0; }
 html, body { overflow-x: clip; }
+/* Header collapse (bughunt14 M1): the desktop row (brand + 6 nowrap links
+   + lang toggle + sign-in/sign-up) needs ~1100px, so the menu button takes
+   over at 1100px — the old 800px breakpoint clipped sign-in/sign-up off
+   tablet widths. Keep in sync with HEADER_COLLAPSE_MAX_WIDTH in
+   src/lib/public-header.ts (asserted by public-header.test.ts). */
+@media (max-width: 1280px) {
+  .product-header-inner { gap: 20px; }
+  .product-header nav { gap: 16px; }
+}
+@media (max-width: 1100px) {
+  .product-header-inner { gap: 8px 6px; flex-wrap: wrap; padding-block: 10px; }
+  .product-menu-button { order: 2; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin-left: auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); font-weight: 700; white-space: nowrap; }
+  .product-nav { order: 3; display: none !important; flex: 0 0 100%; flex-direction: column; align-items: stretch !important; gap: 0 !important; margin: 0; padding: 8px 0 4px; border-top: 1px solid var(--border); }
+  .product-nav.is-open { display: flex !important; }
+  .product-header nav a { min-height: 44px; padding-inline: 4px; font-size: 14px; }
+  .product-nav-actions { justify-content: space-between; width: 100%; margin: 4px 0 0; padding: 10px 4px 2px; border-top: 1px solid var(--border); }
+}
 @media (max-width: 1020px) {
     .header-link, .header-login { height: 38px; padding: 0 14px; font-size: 13px; }
 }
@@ -973,12 +990,6 @@ html, body { overflow-x: clip; }
   .faq-layout { grid-template-columns: 1fr; gap: 24px; }
   .footer-inner { align-items: start; flex-direction: column; }
   .footer-links { flex-wrap: wrap; gap: 4px 16px; }
-  .product-header-inner { gap: 8px 6px; flex-wrap: wrap; padding-block: 10px; }
-  .product-menu-button { order: 2; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin-left: auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); font-weight: 700; white-space: nowrap; }
-  .product-nav { order: 3; display: none !important; flex: 0 0 100%; flex-direction: column; align-items: stretch !important; gap: 0 !important; margin: 0; padding: 8px 0 4px; border-top: 1px solid var(--border); }
-  .product-nav.is-open { display: flex !important; }
-  .product-header nav a { min-height: 44px; padding-inline: 4px; font-size: 14px; }
-  .product-nav-actions { justify-content: space-between; width: 100%; margin: 4px 0 0; padding: 10px 4px 2px; border-top: 1px solid var(--border); }
     .product-hero-grid { grid-template-columns: 1fr; gap: 32px; padding-block: 40px 48px; }
   .product-hero .eyebrow { margin-top: 28px; }
   .product-hero h1 { font-size: clamp(32px, 8vw, 42px); }

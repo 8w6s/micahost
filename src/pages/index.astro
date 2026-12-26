@@ -79,7 +79,7 @@ const questions = [
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   {!hasPublishedPlans ? <div class="preview-notice">{m.landing.noticeEmpty}</div> : !checkoutAvailable && <div class="preview-notice">{m.landing.noticePaused}</div>}
-  <PublicHeader lang={lang} sticky />
+  <PublicHeader lang={lang} />
   <main id="main">
     <section class="hero" id="top">
       <div class="container hero-inner">
@@ -206,29 +206,6 @@ const questions = [
     const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
     const rows = document.querySelectorAll<HTMLElement>('[data-kind]');
     const emptyState = document.querySelector<HTMLElement>('[data-filter-empty]');
-    const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
-    const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
-    const siteHeader = document.querySelector<HTMLElement>('.site-header');
-
-    let lastScrollY = window.scrollY;
-    const syncHeaderScroll = () => {
-      if (!siteHeader) return;
-      const y = window.scrollY;
-      if (y <= 32 || menu?.classList.contains('is-open')) {
-        siteHeader.classList.remove('is-following', 'is-pushed-up');
-        lastScrollY = y;
-        return;
-      }
-      if (y > lastScrollY + 4) {
-        siteHeader.classList.add('is-following');
-        siteHeader.classList.remove('is-pushed-up');
-      } else if (y < lastScrollY - 4) {
-        siteHeader.classList.add('is-pushed-up');
-        siteHeader.classList.remove('is-following');
-      }
-      lastScrollY = y;
-    };
-    window.addEventListener('scroll', syncHeaderScroll, { passive: true });
 
     function selectCategory(category: string) {
       filters.forEach((button) => {

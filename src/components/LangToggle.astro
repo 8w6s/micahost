@@ -15,7 +15,6 @@ const nextLang: Lang = lang === 'en' ? 'vi' : 'en';
   data-lang-toggle={nextLang}
   aria-label={lang === 'en' ? 'Chuyển sang Tiếng Việt' : 'Switch to English'}
   title={lang === 'en' ? 'Chuyển sang Tiếng Việt' : 'Switch to English'}
-  aria-pressed={lang === 'en'}
 >
   <span class:list={[{ active: lang === 'vi' }]}>VI</span>
   <span aria-hidden="true">/</span>

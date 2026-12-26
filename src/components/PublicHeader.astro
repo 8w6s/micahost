@@ -11,12 +11,14 @@ import PublicNav from './PublicNav.astro';
 import { getMessages, type Lang } from '../lib/i18n';
 import type { PublicNavKey } from '../lib/routes';
 
-interface Props { lang: Lang; active?: PublicNavKey | ''; sticky?: boolean }
-const { lang, active = '', sticky = false } = Astro.props;
+interface Props { lang: Lang; active?: PublicNavKey | '' }
+const { lang, active = '' } = Astro.props;
 const m = getMessages(lang);
 const account = Astro.locals.account;
 ---
-<header class:list={['product-header', { 'site-header': sticky }]}>
+<!-- Sticky on every public page (bughunt14 L1): one canonical header,
+     hide-on-scroll-down / show-on-scroll-up handled in the script below. -->
+<header class="product-header site-header">
   <div class="container product-header-inner">
     <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
@@ -32,12 +34,15 @@ const account = Astro.locals.account;
   </div>
 </header>
 <script>
+  import { HEADER_COLLAPSE_MAX_WIDTH, nextHeaderScrollState, type HeaderScrollState } from '../lib/public-header';
+
+  const header = document.querySelector<HTMLElement>('.site-header');
   const menuButton = document.querySelector<HTMLButtonElement>('.product-menu-button');
   const menu = document.querySelector<HTMLElement>('#product-mobile-nav');
   const menuLabel = menuButton?.querySelector<HTMLElement>('[data-product-menu-label]');
-  menuButton?.addEventListener('click', () => {
-    if (!menu) return;
-    const open = !menu.classList.contains('is-open');
+
+  const setMenuOpen = (open: boolean) => {
+    if (!menu || !menuButton) return;
     menu.classList.toggle('is-open', open);
     menuButton.setAttribute('aria-expanded', String(open));
     const label = open ? menuButton.dataset.closeLabel : menuButton.dataset.openLabel;
@@ -45,9 +50,31 @@ const account = Astro.locals.account;
       menuButton.setAttribute('aria-label', label);
       if (menuLabel) menuLabel.textContent = label;
     }
+    if (open) header?.classList.remove('is-pushed-up');
+  };
+  menuButton?.addEventListener('click', () => setMenuOpen(!menu?.classList.contains('is-open')));
+  menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && menu?.classList.contains('is-open')) {
+      setMenuOpen(false);
+      menuButton?.focus();
+    }
   });
-  menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => {
-    menu.classList.remove('is-open');
-    menuButton?.setAttribute('aria-expanded', 'false');
-  }));
+  // Resizing/rotating past the collapse breakpoint must not leave a stale
+  // open menu + aria-expanded="true" on the now-hidden button (L1).
+  const desktopQuery = window.matchMedia(`(min-width: ${HEADER_COLLAPSE_MAX_WIDTH + 1}px)`);
+  const onBreakpointChange = () => { if (desktopQuery.matches) setMenuOpen(false); };
+  desktopQuery.addEventListener?.('change', onBreakpointChange);
+
+  let lastScrollY = window.scrollY;
+  let scrollState: HeaderScrollState = 'top';
+  const syncHeaderScroll = () => {
+    if (!header) return;
+    const y = window.scrollY;
+    scrollState = nextHeaderScrollState(y, lastScrollY, menu?.classList.contains('is-open') ?? false, scrollState);
+    header.classList.toggle('is-pushed-up', scrollState === 'hidden');
+    header.classList.toggle('is-following', scrollState === 'visible');
+    lastScrollY = y;
+  };
+  window.addEventListener('scroll', syncHeaderScroll, { passive: true });
 </script>
