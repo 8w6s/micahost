@@ -3425,7 +3425,12 @@ export async function restoreBackupArchiveFileWithin(
           seenTypes.set(key, type);
           count += 1;
           if (count > maxEntries) throw new AgentError(413, `backup exceeds ${maxEntries} entries`);
-          bytes += head.typeflag === '5' ? 0 : head.size;
+          // Dir entries never carry data; a declared size is a lie
+          // that would otherwise be discarded uncounted.
+          if (type === 'dir' && head.size !== 0) {
+            throw new AgentError(400, `archive directory entry declares data: ${key.slice(0, 80)}`);
+          }
+          bytes += head.size;
           if (bytes > maxBytes) throw new AgentError(413, `backup exceeds ${maxBytes} bytes`);
           reader.copyData(head.size, null);
         }

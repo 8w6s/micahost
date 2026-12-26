@@ -65,20 +65,36 @@ const invalid = (message: string) => new SnapError('invalid', message, 400);
 /* Path + denylist rules (shared by export filtering and import)       */
 /* ------------------------------------------------------------------ */
 
-/** Canonical relative path or null: no absolute, `..`, backslash, NUL,
- *  empty/dot segments. Dirs lose their trailing slash. */
+const RESERVED_SEGMENT_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+/** Canonical relative path or null: no absolute/drive, `..`, backslash,
+ *  control chars, empty/dot segments, Windows reserved names, or
+ *  trailing dot/space segments (case-insensitive filesystems would
+ *  mangle those). Dirs lose their trailing slash. */
 export function canonicalSnapPath(raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw || raw.length > 1024) return null;
-  if (raw.includes('\\') || raw.includes('\0') || raw.startsWith('/')) return null;
+  if (raw.includes('\\') || /[\0-\x1f\x7f]/.test(raw)
+    || raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) return null;
   const trimmed = raw.endsWith('/') ? raw.slice(0, -1) : raw;
   if (!trimmed) return null;
   const segments = trimmed.split('/');
-  if (segments.some((s) => !s || s === '.' || s === '..')) return null;
+  if (segments.some((s) => !s || s === '.' || s === '..'
+    || s.endsWith('.') || s.endsWith(' ')
+    || RESERVED_SEGMENT_RE.test(s))) return null;
   return segments.join('/');
 }
 
-const SECRET_BASENAME_RE = /^(\.env($|\.(?!example$|sample$|template$))|forwarding\.secret|velocity\.toml|paper-global\.yml|user_jvm_args\.txt|id_rsa.*|.*\.(pem|key|p12|pfx))$/i;
+/** Case/unicode fold for collision checks: two paths that differ only
+ *  by case or NFC/NFD form collide on case-insensitive filesystems. */
+export function snapPathFold(path: string): string {
+  return path.normalize('NFC').toLowerCase();
+}
+
+const SECRET_BASENAME_RE = /^(\.env($|\.(?!example$|sample$|template$))|forwarding\.secret|velocity\.toml|paper-global\.yml|user_jvm_args\.txt|id_(rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk)(?!\.pub$).*|\.npmrc|\.pypirc|\.netrc|\.git-credentials|auth\.json|.*\.(pem|key|p12|pfx|jks|keystore|ppk|kdbx))$/i;
 const SECRET_WORD_RE = /(secret|token|password|passwd|credential)/i;
+const SECRET_SEGMENTS = new Set([
+  '.git', '.ssh', '.gnupg', '.aws', '.azure', 'secrets',
+]);
 
 /** Files that must never ride in a snapshot, on export or import.
  *  Extends the agent backup rules (.env* skipped, egg denylist) with
@@ -88,10 +104,84 @@ export function isSecretSnapPath(path: string): boolean {
   const base = segments[segments.length - 1];
   if (SECRET_BASENAME_RE.test(base)) return true;
   if (SECRET_WORD_RE.test(base)) return true;
-  if (segments.some((s) => s === '.git')) return true;
+  if (segments.some((s) => SECRET_SEGMENTS.has(s.toLowerCase()))) return true;
   if (segments.some((s) => s.startsWith('.mica-modpack-staging-')
     || s.startsWith('.mica-modpack-prev-'))) return true;
   return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* Config-content redaction (export side)                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Config files that legitimately ride in a snapshot can still carry
+ * secrets in their content (rcon.password, plugin DB/Discord tokens).
+ * At export, small text configs are rewritten with known secret-key
+ * values blanked. This is best-effort by key name — a secret stored
+ * under an unrecognized key, or inside a binary/large file, can still
+ * ride along (documented residual in docs/micasnap.md).
+ */
+const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|cfg|conf|ini)$/i;
+const REDACT_MAX_BYTES = 1024 * 1024;
+const SECRET_KEY_SEGMENTS = new Set([
+  'password', 'passwd', 'token', 'secret', 'credential', 'credentials',
+  'apikey', 'privatekey',
+]);
+/** Suffix segments that make a secret-ish key a policy knob, not a value. */
+const NON_SECRET_SUFFIXES = new Set([
+  'expiry', 'expiration', 'length', 'required', 'enabled', 'timeout',
+  'format', 'algorithm', 'min', 'max', 'policy', 'strength',
+]);
+
+function isSecretConfigKey(rawKey: string): boolean {
+  /* Split on separators and camelCase boundaries:
+     rcon.password / BotToken / mySQLPassword all expose the secret word. */
+  const parts = rawKey
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .toLowerCase().split(/[-_.]+/).filter(Boolean);
+  const idx = parts.findIndex((p, i) => SECRET_KEY_SEGMENTS.has(p)
+    || ((p === 'api' || p === 'private') && parts[i + 1] === 'key'));
+  if (idx < 0) return false;
+  const after = parts.slice(idx + 1)
+    .filter((p) => !(p === 'key' && (parts[idx] === 'api' || parts[idx] === 'private')));
+  return !after.some((p) => NON_SECRET_SUFFIXES.has(p));
+}
+
+const CONFIG_LINE_RE = /^(\s*["']?)([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*)(.*)$/;
+const URL_CREDENTIAL_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi;
+
+/** Blank secret-key values in a config text. Returns null when the
+ *  path is not a redactable config; otherwise the rewritten text and
+ *  how many values were blanked. */
+export function redactSnapConfigText(
+  path: string, text: string,
+): { text: string; redactions: number } | null {
+  if (!REDACTABLE_CONFIG_RE.test(path)) return null;
+  let redactions = 0;
+  const lines = text.split('\n').map((line) => {
+    const match = CONFIG_LINE_RE.exec(line);
+    if (match && isSecretConfigKey(match[2])) {
+      const value = match[4].trim().replace(/,$/, '');
+      const bare = value.replace(/^["']|["']$/g, '');
+      if (bare && !/^(true|false|null|none|changeme|example)$/i.test(bare)) {
+        redactions += 1;
+        const comma = match[4].trimEnd().endsWith(',') ? ',' : '';
+        const quoted = /^["']/.test(value);
+        return `${match[1]}${match[2]}${match[3]}${quoted ? '""' : ''}${comma}`;
+      }
+    }
+    return line.replace(URL_CREDENTIAL_RE, (_m, scheme: string) => {
+      redactions += 1;
+      return `${scheme}REDACTED@`;
+    });
+  });
+  return { text: lines.join('\n'), redactions };
+}
+
+export function isRedactableSnapConfig(path: string, size: number): boolean {
+  return size <= REDACT_MAX_BYTES && REDACTABLE_CONFIG_RE.test(path);
 }
 
 const EXECUTABLE_RE = /\.(sh|bash|zsh|exe|dll|so|dylib|bat|cmd|ps1|com|msi|appimage)$/i;
@@ -156,7 +246,7 @@ export interface SnapManifest {
   files: SnapFileEntry[];
   artifacts: SnapArtifact[];
   modpack: SnapModpack | null;
-  excluded: { secretFiles: number; unmanagedJars: string[] };
+  excluded: { secretFiles: number; redactedFiles: number; unmanagedJars: string[] };
   payload: {
     codec: 'tar+gzip';
     sizeBytes: number;
@@ -218,8 +308,13 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
     const entries = Object.entries(m.variables as Record<string, unknown>);
     if (entries.length > 64) throw invalid('Manifest có quá nhiều biến cấu hình.');
     for (const [key, value] of entries) {
+      /* Shell metacharacters and a leading dash (argument injection
+         into JVM/game flags when the variable is substituted into the
+         startup command) are refused outright, not silently dropped
+         at apply time. Export never emits either. */
       if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key) || typeof value !== 'string'
-        || value.length > 512 || /[\0-\x1f\x7f]/.test(value)) {
+        || value.length > 512 || /[\0-\x1f\x7f]/.test(value)
+        || /[;&|`$<>\n\r\\'"]/.test(value) || /^\s*--?[A-Za-z]/.test(value)) {
         throw invalid('Manifest có biến cấu hình không hợp lệ.');
       }
       variables[key] = value;
@@ -246,6 +341,7 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
   }
   const files: SnapFileEntry[] = [];
   const seen = new Map<string, 'file' | 'dir'>();
+  const seenFold = new Map<string, string>();
   let totalBytes = 0;
   for (const entry of m.files as unknown[]) {
     const e = (entry ?? {}) as Record<string, unknown>;
@@ -260,12 +356,22 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
       throw new SnapError('too-large', 'File .micasnap có đường dẫn quá sâu.', 413);
     }
     if (seen.has(path)) throw invalid('Manifest có đường dẫn trùng lặp.');
+    const fold = snapPathFold(path);
+    if (seenFold.has(fold)) {
+      throw invalid('Manifest có đường dẫn xung đột hoa/thường hoặc chuẩn hóa Unicode.');
+    }
+    seenFold.set(fold, path);
     for (let i = 1; i < path.split('/').length; i++) {
       if (seen.get(path.split('/').slice(0, i).join('/')) === 'file') {
         throw invalid('Manifest có đường dẫn nằm dưới một tệp.');
       }
     }
     seen.set(path, type);
+    /* Payload files are never executable (export strips the bits);
+       an exec bit in a hand-built manifest is refused. */
+    if (type === 'file' && (mode & 0o111) !== 0) {
+      throw invalid('Manifest có tệp mang quyền thực thi, đã từ chối.');
+    }
     if (type === 'dir' && size !== 0) throw invalid('Manifest có thư mục khai báo kích thước.');
     const sha256 = type === 'file' ? str(e.sha256, 64) : null;
     if (type === 'file' && (!sha256 || !SHA256_RE.test(sha256))) {
@@ -288,6 +394,9 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
     throw invalid('Manifest có danh sách plugin/mod không hợp lệ.');
   }
   const artifacts: SnapArtifact[] = [];
+  const seenArtifacts = new Set<string>();
+  const seenArtifactPaths = new Set<string>();
+  let artifactBytes = 0;
   for (const entry of m.artifacts as unknown[]) {
     const a = (entry ?? {}) as Record<string, unknown>;
     const kind = ['plugin', 'mod', 'datapack', 'resourcepack'].includes(String(a.kind))
@@ -299,12 +408,39 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
     const sha256 = str(a.sha256, 64);
     const sha512 = a.sha512 === null || a.sha512 === undefined ? null : str(a.sha512, 128);
     const sizeBytes = nonNegInt(a.sizeBytes);
+    /* The installer re-resolves target dir + file name from Modrinth,
+       but a self-contradictory manifest (duplicate project, target
+       outside the kind's folder, non-jar plugin name, size outside
+       the installer's per-artifact cap) is refused here so import
+       never installs a set different from the one declared. */
+    const targetOk = kind !== null && targetDir !== null && (
+      kind === 'plugin' ? targetDir === 'plugins'
+        : kind === 'mod' ? targetDir === 'mods'
+          : kind === 'resourcepack' ? targetDir === 'resourcepacks'
+            : /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/datapacks$/.test(targetDir));
+    const fileOk = kind !== null && fileName !== null
+      && canonicalSnapPath(fileName) === fileName
+      && !isSecretSnapPath(fileName)
+      && (kind === 'plugin' || kind === 'mod'
+        ? /\.jar$/i.test(fileName) : /\.zip$/i.test(fileName));
     if (a.source !== 'modrinth' || !kind || !projectId || !ID_RE.test(projectId)
-      || !versionId || !ID_RE.test(versionId) || !fileName
-      || fileName.includes('/') || fileName.includes('\\')
-      || !targetDir || !sha256 || !SHA256_RE.test(sha256)
-      || (sha512 !== null && !SHA512_RE.test(sha512)) || sizeBytes === null) {
+      || !versionId || !ID_RE.test(versionId) || !fileName || !fileOk
+      || !targetDir || !targetOk || !sha256 || !SHA256_RE.test(sha256)
+      || (sha512 !== null && !SHA512_RE.test(sha512)) || sizeBytes === null
+      || sizeBytes === 0 || sizeBytes > 64 * 1024 * 1024) {
       throw invalid('Manifest có plugin/mod không hợp lệ.');
+    }
+    const artifactKey = `${kind}:${projectId.toLowerCase()}`;
+    const artifactPath = snapPathFold(`${targetDir}/${fileName}`);
+    if (seenArtifacts.has(artifactKey) || seenArtifactPaths.has(artifactPath)) {
+      throw invalid('Manifest có plugin/mod trùng lặp hoặc xung đột đường dẫn.');
+    }
+    seenArtifacts.add(artifactKey);
+    seenArtifactPaths.add(artifactPath);
+    artifactBytes += sizeBytes;
+    if (artifactBytes > caps.maxTotalBytes) {
+      throw new SnapError('too-large',
+        'Tổng dung lượng plugin/mod trong bản chụp vượt quá giới hạn.', 413);
     }
     artifacts.push({
       source: 'modrinth', kind, projectId, versionId, fileName, targetDir,
@@ -334,6 +470,7 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
 
   const excludedRaw = (m.excluded ?? {}) as Record<string, unknown>;
   const secretFiles = nonNegInt(excludedRaw.secretFiles) ?? 0;
+  const redactedFiles = nonNegInt(excludedRaw.redactedFiles) ?? 0;
   const unmanagedJars = Array.isArray(excludedRaw.unmanagedJars)
     ? excludedRaw.unmanagedJars
       .filter((v): v is string => typeof v === 'string' && v.length <= 255
@@ -370,7 +507,7 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
     files,
     artifacts,
     modpack,
-    excluded: { secretFiles, unmanagedJars },
+    excluded: { secretFiles, redactedFiles, unmanagedJars },
     payload: {
       codec: 'tar+gzip', sizeBytes: payloadSize, sha256: payloadSha,
       entries: payloadEntries, totalBytes: payloadTotal,
@@ -394,17 +531,29 @@ interface TarHead {
   typeflag: string;
 }
 
-/** Pull-based byte reader over an async chunk source (gunzip stream). */
+/** Pull-based byte reader over an async chunk source (gunzip stream).
+ *  Every decompressed byte pulled counts against `maxDecompressed`:
+ *  headers, padding, dropped entries and extended headers included,
+ *  so a gzip bomb is bounded no matter which entry type carries it. */
 class ChunkReader {
   private chunks: Buffer[] = [];
   private buffered = 0;
   private done = false;
-  constructor(private iterator: AsyncIterator<Buffer>) {}
+  private decompressed = 0;
+  constructor(
+    private iterator: AsyncIterator<Buffer>,
+    private maxDecompressed: number,
+  ) {}
 
   async readExact(length: number): Promise<Buffer | null> {
     while (this.buffered < length && !this.done) {
       const { done, value } = await this.iterator.next();
       if (done) { this.done = true; break; }
+      this.decompressed += value.length;
+      if (this.decompressed > this.maxDecompressed) {
+        throw new SnapError('too-large',
+          'Payload .micasnap giải nén vượt quá dung lượng cho phép.', 413);
+      }
       this.chunks.push(value);
       this.buffered += value.length;
     }
@@ -462,10 +611,18 @@ function parseTarNumber(buf: Buffer, offset: number, length: number): number {
   return Number.parseInt(text, 8);
 }
 
+/** Header/padding allowance on top of file-data bytes: two 512-byte
+ *  blocks per entry (header + padding, pax header included). */
+function headerAllowance(caps: SnapCaps): number {
+  return (caps.maxEntries * 2 + 64) * 1024 + 1024 * 1024;
+}
+
 async function* tarEntries(
   reader: ChunkReader,
+  caps: SnapCaps,
 ): AsyncGenerator<{ head: TarHead; copyData: ChunkReader['copy'] }> {
   let pendingName: string | null = null;
+  let headers = 0;
   for (;;) {
     const header = await reader.readExact(512);
     if (!header) return;
@@ -482,6 +639,13 @@ async function* tarEntries(
     const mtimeMs = parseTarNumber(header, 136, 12) * 1000;
     const typeflag = String.fromCharCode(header[156] || 0x30);
     if (typeflag === 'x' || typeflag === 'g' || typeflag === 'L') {
+      /* Extended headers count toward the entry cap: an archive of
+         nothing but pax/global headers is still bounded. Their bytes
+         also count toward the reader's decompressed cap. */
+      headers += 1;
+      if (headers > caps.maxEntries) {
+        throw new SnapError('too-large', 'File .micasnap có quá nhiều mục tar.', 413);
+      }
       if (size > 1024 * 1024) throw invalid('Payload tar có header mở rộng quá lớn.');
       const parts: Buffer[] = [];
       await reader.copy(size, async (chunk) => { parts.push(chunk); }, null);
@@ -503,7 +667,9 @@ async function* tarEntries(
   }
 }
 
-function gunzipReader(filePath: string, start = 0, end?: number): ChunkReader {
+function gunzipReader(
+  filePath: string, maxDecompressed: number, start = 0, end?: number,
+): ChunkReader {
   const input = createReadStream(filePath, { start, ...(end !== undefined ? { end } : {}) });
   const gunzip = createGunzip();
   input.on('error', (error) => gunzip.destroy(error));
@@ -511,11 +677,12 @@ function gunzipReader(filePath: string, start = 0, end?: number): ChunkReader {
   const iterator = (async function* () {
     try {
       for await (const chunk of gunzip) yield chunk as Buffer;
-    } catch {
+    } catch (error) {
+      if (error instanceof SnapError) throw error;
       throw invalid('Payload trong file .micasnap không giải nén được.');
     }
   })();
-  return new ChunkReader(iterator);
+  return new ChunkReader(iterator, maxDecompressed);
 }
 
 /* --- minimal ustar writer (pax path for long names), same shape as
@@ -577,7 +744,9 @@ function checkEntryShape(
   head: TarHead,
   caps: SnapCaps,
   seen: Map<string, 'file' | 'dir'>,
-): { path: string; type: 'file' | 'dir' } {
+  seenFold: Map<string, string>,
+  allowDuplicate = false,
+): { path: string; type: 'file' | 'dir'; duplicate: boolean } {
   if (head.typeflag !== '0' && head.typeflag !== '\0' && head.typeflag !== '5') {
     throw invalid('File .micasnap chứa loại mục không được phép (link/thiết bị).');
   }
@@ -589,9 +758,27 @@ function checkEntryShape(
     throw new SnapError('too-large', 'File .micasnap có đường dẫn quá sâu.', 413);
   }
   const type = head.typeflag === '5' ? 'dir' : 'file';
+  /* A dir entry declaring data bytes is a size lie (gzip bomb /
+     payload corruption); real writers always declare 0. */
+  if (type === 'dir' && head.size !== 0) {
+    throw invalid('File .micasnap có thư mục khai báo kích thước dữ liệu.');
+  }
   const prior = seen.get(path);
   if (prior && prior !== type) {
     throw invalid('File .micasnap có đường dẫn vừa là tệp vừa là thư mục.');
+  }
+  /* Duplicate payload entries are refused on import: a repeated path
+     could mask a manifest file that is missing from the payload.
+     Export filtering tolerates agent-archive duplicates (overlapping
+     backup paths) and keeps the first occurrence. */
+  const duplicate = prior !== undefined;
+  if (duplicate && !allowDuplicate) {
+    throw invalid('File .micasnap có đường dẫn trùng lặp trong payload.');
+  }
+  const fold = snapPathFold(path);
+  const foldPrior = seenFold.get(fold);
+  if (foldPrior !== undefined && foldPrior !== path) {
+    throw invalid('File .micasnap có đường dẫn xung đột hoa/thường hoặc chuẩn hóa Unicode.');
   }
   const segments = path.split('/');
   for (let i = 1; i < segments.length; i++) {
@@ -600,21 +787,30 @@ function checkEntryShape(
     }
   }
   seen.set(path, type);
-  return { path, type };
+  seenFold.set(fold, path);
+  return { path, type, duplicate };
 }
 
 /**
  * Rewrite a tar.gz keeping only entries `keep` accepts, hashing kept
  * files. Used at export to strip secrets/jars/managed addon binaries
- * from the agent archive. Duplicate paths keep the first occurrence.
+ * from the agent archive, blank known secret keys inside small text
+ * configs, and strip executable bits from payload files. Duplicate
+ * paths keep the first occurrence. Kept and dropped bytes/entries
+ * are both capped, and every decompressed byte counts toward the
+ * reader cap, so a crafted agent archive cannot bomb the panel.
  */
 export async function filterTarGz(
   inPath: string,
   outPath: string,
   keep: (entry: { path: string; type: 'file' | 'dir'; size: number }) => boolean,
   caps: SnapCaps,
-): Promise<{ entries: ScannedEntry[]; totalBytes: number; dropped: string[] }> {
-  const reader = gunzipReader(inPath);
+): Promise<{
+  entries: ScannedEntry[]; totalBytes: number; dropped: string[];
+  redactedFiles: number;
+}> {
+  const reader = gunzipReader(
+    inPath, caps.maxTotalBytes * 2 + headerAllowance(caps));
   const gzip = createGzip({ level: 6 });
   const out = createWriteStream(outPath, { flags: 'wx', mode: 0o600 });
   gzip.pipe(out);
@@ -624,36 +820,78 @@ export async function filterTarGz(
   const entries: ScannedEntry[] = [];
   const dropped: string[] = [];
   const seen = new Map<string, 'file' | 'dir'>();
+  const seenFold = new Map<string, string>();
   const keptPaths = new Set<string>();
   let totalBytes = 0;
+  let droppedBytes = 0;
+  let redactedFiles = 0;
   try {
-    for await (const { head, copyData } of tarEntries(reader)) {
-      const { path, type } = checkEntryShape(head, caps, seen);
+    for await (const { head, copyData } of tarEntries(reader, caps)) {
+      const { path, type, duplicate } = checkEntryShape(
+        head, caps, seen, seenFold, true);
       const size = type === 'dir' ? 0 : head.size;
-      if (keptPaths.has(path) || !keep({ path, type, size })) {
+      if (duplicate || keptPaths.has(path) || !keep({ path, type, size })) {
         dropped.push(path);
+        if (dropped.length > caps.maxEntries) {
+          throw new SnapError('too-large', 'Server có quá nhiều tệp để xuất .micasnap.', 413);
+        }
+        droppedBytes += head.size;
+        if (droppedBytes > caps.maxTotalBytes) {
+          throw new SnapError('too-large',
+            'Dữ liệu server giải nén vượt quá dung lượng xuất .micasnap.', 413);
+        }
         await copyData(head.size, null, null);
         continue;
       }
       if (entries.length + 1 > caps.maxEntries) {
         throw new SnapError('too-large', 'Server có quá nhiều tệp để xuất .micasnap.', 413);
       }
+      keptPaths.add(path);
+      const name = path + (type === 'dir' ? '/' : '');
+      const mode = type === 'file' ? head.mode & ~0o111 : head.mode;
+      const writeHeader = async (entrySize: number) => {
+        if (Buffer.byteLength(name) > 100) {
+          for (const chunk of paxPathChunks(name)) await write(chunk);
+        }
+        await write(tarHeader(
+          name, entrySize, mode, head.mtimeMs, type === 'dir' ? '5' : '0'));
+      };
+      if (type === 'file' && isRedactableSnapConfig(path, size)) {
+        /* Buffer small text configs so secret values can be blanked
+           before they reach the payload; size/hash describe the
+           redacted bytes actually written. */
+        const parts: Buffer[] = [];
+        await copyData(head.size, async (chunk) => { parts.push(chunk); }, null);
+        const original = Buffer.concat(parts);
+        const redacted = redactSnapConfigText(path, original.toString('utf8'));
+        const body = redacted && redacted.redactions > 0
+          ? Buffer.from(redacted.text, 'utf8') : original;
+        if (redacted && redacted.redactions > 0) redactedFiles += 1;
+        totalBytes += body.length;
+        if (totalBytes > caps.maxTotalBytes) {
+          throw new SnapError('too-large', 'Server vượt quá dung lượng xuất .micasnap.', 413);
+        }
+        await writeHeader(body.length);
+        await write(body);
+        const pad = (512 - (body.length % 512)) % 512;
+        if (pad) await write(Buffer.alloc(pad));
+        entries.push({
+          path, type, size: body.length, mode, mtimeMs: head.mtimeMs,
+          sha256: createHash('sha256').update(body).digest('hex'),
+        });
+        continue;
+      }
       totalBytes += size;
       if (totalBytes > caps.maxTotalBytes) {
         throw new SnapError('too-large', 'Server vượt quá dung lượng xuất .micasnap.', 413);
       }
-      keptPaths.add(path);
-      const name = path + (type === 'dir' ? '/' : '');
-      if (Buffer.byteLength(name) > 100) {
-        for (const chunk of paxPathChunks(name)) await write(chunk);
-      }
-      await write(tarHeader(name, size, head.mode, head.mtimeMs, type === 'dir' ? '5' : '0'));
+      await writeHeader(size);
       const hash = type === 'file' ? createHash('sha256') : null;
       await copyData(head.size, async (chunk) => { await write(chunk); }, hash);
       const pad = (512 - (size % 512)) % 512;
       if (pad) await write(Buffer.alloc(pad));
       entries.push({
-        path, type, size, mode: head.mode, mtimeMs: head.mtimeMs,
+        path, type, size, mode, mtimeMs: head.mtimeMs,
         sha256: hash ? hash.digest('hex') : null,
       });
     }
@@ -668,7 +906,7 @@ export async function filterTarGz(
     out.destroy();
     throw error;
   }
-  return { entries, totalBytes, dropped };
+  return { entries, totalBytes, dropped, redactedFiles };
 }
 
 /** Scan a payload tar.gz (or a slice of a .micasnap) and hash entries. */
@@ -677,14 +915,16 @@ export async function scanTarGz(
   caps: SnapCaps,
   range?: { start: number; size: number },
 ): Promise<{ entries: ScannedEntry[]; totalBytes: number }> {
+  const maxDecompressed = caps.maxTotalBytes + headerAllowance(caps);
   const reader = range
-    ? gunzipReader(filePath, range.start, range.start + range.size - 1)
-    : gunzipReader(filePath);
+    ? gunzipReader(filePath, maxDecompressed, range.start, range.start + range.size - 1)
+    : gunzipReader(filePath, maxDecompressed);
   const entries: ScannedEntry[] = [];
   const seen = new Map<string, 'file' | 'dir'>();
+  const seenFold = new Map<string, string>();
   let totalBytes = 0;
-  for await (const { head, copyData } of tarEntries(reader)) {
-    const { path, type } = checkEntryShape(head, caps, seen);
+  for await (const { head, copyData } of tarEntries(reader, caps)) {
+    const { path, type } = checkEntryShape(head, caps, seen, seenFold);
     if (entries.length + 1 > caps.maxEntries) {
       throw new SnapError('too-large', 'File .micasnap có quá nhiều tệp.', 413);
     }
@@ -862,10 +1102,21 @@ export async function parseSnapFile(
       'Danh sách tệp trong payload không khớp manifest.', 400);
   }
   const byPath = new Map(manifest.files.map((f) => [f.path, f]));
+  const scannedPaths = new Set(scanned.entries.map((e) => e.path));
+  /* Bidirectional: every manifest file must be present in the
+     payload exactly once (scan already refused duplicates), so a
+     repeated entry cannot mask a missing file. */
+  for (const file of manifest.files) {
+    if (!scannedPaths.has(file.path)) {
+      throw new SnapError('checksum',
+        `Tệp ${file.path.slice(0, 80)} trong manifest thiếu ở payload.`, 400);
+    }
+  }
   for (const entry of scanned.entries) {
     const expected = byPath.get(entry.path);
     if (!expected || expected.type !== entry.type
       || expected.size !== entry.size
+      || expected.mode !== entry.mode
       || expected.sha256 !== entry.sha256) {
       throw new SnapError('checksum',
         `Tệp ${entry.path.slice(0, 80)} không khớp checksum trong manifest.`, 400);
