@@ -64,7 +64,7 @@ html { scrollbar-gutter: stable; }
 .ws-panel-server-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .workspace-shell.is-collapsed .ws-panel-server-card { display: none; }
 .ws-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; letter-spacing: .02em; }
-.ws-breadcrumb a { color: var(--muted); transition: color .15s ease; }
+.ws-breadcrumb a { color: var(--muted); transition: color .15s ease; display: inline-flex; align-items: center; min-height: 24px; }
 .ws-breadcrumb a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .ws-breadcrumb .ws-top-current { color: var(--ink); font-weight: 800; }
 .ws-top-home-btn { min-height: 32px; padding: 6px 12px; font-size: 13px; gap: 6px; border-color: var(--border-strong); background: var(--surface-hover); }

@@ -424,6 +424,7 @@
 .admin-proxmox-power-bar button { grid-column: auto !important; min-height: 32px; padding: 5px 11px; font-size: 12px; }
 .admin-proxmox-two-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; min-width: 0; }
 .admin-service-status-form { flex: 1 1 100%; }
+.admin-service-status-form input, .admin-service-status-form select { min-height: 36px; }
 
 @media (max-width: 800px) {
   .admin-quick-pool-form,
