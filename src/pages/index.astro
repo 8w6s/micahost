@@ -105,7 +105,7 @@ const questions = [
           <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'App Hosting, Cloud VPS & Game Servers' : 'Hosting, Cloud VPS và Game Server') : (lang === 'en' ? 'App & Web Hosting' : 'Hosting & Web App')}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{heroDesc}</p>
-          <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
+          <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{lang === 'en' ? 'Hot games' : 'Game hot'} <Icon name="mica-gamepad" /></a><a class="plain-link" href={Astro.locals.account?.role === 'admin' ? '/admin/products/' : Astro.locals.account ? '/customer/order/' : '/order/'}>{Astro.locals.account?.role === 'admin' ? m.workspace.navAdmin.products : m.landing.heroOrder} <Icon name="mica-shop" /></a></div>
         </div>
         <div class="hero-art">
           <div id="network-globe" aria-hidden="true"></div>

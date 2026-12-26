@@ -750,3 +750,57 @@ html.ws-drawer-open body { overscroll-behavior: none; }
   .wallet-topup-inputs input { font-size: 16px; min-height: 52px; }
   .wallet-topup-inputs .ws-primary { min-height: 52px; }
 }
+
+
+/* Mobile UX 2026-12-26 (minor 6/7): dashboard + services touch targets. */
+@media (max-width: 800px) {
+  .dash-feed-tabs {
+    flex: 1 1 100%;
+    width: 100%;
+    scroll-padding-right: 36px;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+  .dash-feed-tab {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .dash-feed-tab .icon { display: none; }
+  .ws-card-head > a:not(.ws-primary):not(.ws-secondary),
+  .dash-feed-foot a,
+  .dash-feed-subhead a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    padding: 4px 6px;
+  }
+  .ticket-subject {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 44px;
+    padding-block: 3px;
+  }
+  .client-view-switch a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 14px;
+    font-size: 12px;
+  }
+  .row-menu-pop a,
+  .row-menu-btn {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+  .ws-card .client-table-tools form input[type="search"] {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  .ws-card .client-table-tools form button { min-height: 48px; }
+}

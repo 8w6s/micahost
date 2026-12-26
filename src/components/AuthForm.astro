@@ -57,7 +57,9 @@ const nextContext = /^\/customer\/sessions\/join\//.test(next)
   ? (isEn ? 'After signing in you will return to the play session you were invited to.' : 'Đăng nhập xong bạn sẽ quay lại đúng buổi chơi được mời.')
   : next.startsWith('/customer/order/')
     ? (isEn ? 'Your selected plan is saved — after signing in you will continue checkout.' : 'Gói bạn đã chọn được giữ nguyên — đăng nhập xong bạn tiếp tục thanh toán ngay.')
-    : '';
+    : next.startsWith('/games/')
+      ? (isEn ? 'Create an account now and you will return to this game — join the waitlist or book a session as soon as it opens. Nothing is charged yet.' : 'Tạo tài khoản xong bạn sẽ quay lại đúng game này — vào danh sách chờ hoặc đặt buổi ngay khi mở bán. Chưa có khoản nào bị trừ.')
+      : '';
 const authQuery = next ? `?next=${encodeURIComponent(next)}` : '';
 const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/auth/forgot-password' : mode === 'reset' ? '/api/auth/reset-password' : register ? '/api/auth/register' : '/api/auth/login';
 ---
@@ -91,12 +93,13 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       {reset && <p class="auth-success" role="status">{t.resetSuccess}</p>}
       {nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset' && <Notice tone="info" title={isEn ? 'Almost there' : 'Sắp xong rồi'}>{nextContext}</Notice>}
       {message && <p class="auth-error" role="alert">{message}</p>}
+      <p class="auth-error" role="alert" data-auth-validation hidden>{isEn ? 'Please complete the highlighted fields and try again.' : 'Bạn kiểm tra lại các ô còn thiếu hoặc chưa đúng định dạng rồi thử lại nhé.'}</p>
       {isOtpStep ? (
         <form action={action} method="post" data-wait-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>
           {next && <input type="hidden" name="next" value={next} />}
           <input type="hidden" name="challenge_id" value={otpChallenge} />
           <label for="otp">{isEn ? '6-digit OTP code' : 'Mã OTP 6 chữ số'}</label>
-          <input id="otp" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
+          <input id="otp" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="123456" />
           <button class="button button-primary" type="submit" data-submit-label={submitLabel} data-loading-label={isEn ? 'Verifying…' : 'Đang xác thực…'}>{submitLabel}</button>
         </form>
       ) : (mode !== 'reset' || token) && !(mode === 'forgot' && !emailDeliveryReady) && <form action={action} method="post" data-wait-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>
@@ -105,14 +108,14 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
         {register && (
           <>
             <label for="username">{isEn ? 'Username' : 'Tên đăng nhập'}</label>
-            <input id="username" name="username" type="text" autocomplete="username" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_.-]{3,32}" required placeholder={isEn ? 'e.g. nguyenvana' : 'vd: nguyenvana'} />
+            <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_.-]{3,32}" required placeholder={isEn ? 'e.g. nguyenvana' : 'vd: nguyenvana'} />
             <small class="auth-hint">{isEn ? 'Used for sign-in and as your initial display name.' : 'Dùng để đăng nhập và làm tên hiển thị ban đầu.'}</small>
           </>
         )}
         {mode !== 'reset' && (
           <>
             <label for="email">{register || mode === 'forgot' ? t.emailLabel : (isEn ? 'Email or username' : 'Email hoặc tên đăng nhập')}</label>
-            <input id="email" name="email" type={register || mode === 'forgot' ? 'email' : 'text'} autocomplete={register ? 'email' : 'username'} maxlength="254" required />
+            <input id="email" name="email" type={register || mode === 'forgot' ? 'email' : 'text'} inputmode="email" autocomplete={register ? 'email' : 'username'} autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint={mode === 'forgot' ? 'send' : 'next'} maxlength="254" required />
           </>
         )}
         {mode !== 'forgot' && <><label for="password">{mode === 'reset' ? t.newPasswordLabel : t.passwordLabel}</label><PasswordInput id="password" name="password" autocomplete={register || mode === 'reset' ? 'new-password' : 'current-password'} minLength={register || mode === 'reset' ? 8 : undefined} maxLength={128} required describedBy={register || mode === 'reset' ? 'password-hint' : undefined} />{(register || mode === 'reset') && <small class="auth-hint" id="password-hint">{t.passwordHint}</small>}</>}
@@ -163,6 +166,23 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
     }
   } catch { /* storage unavailable: form still works */ }
   document.querySelectorAll<HTMLFormElement>('.auth-card form').forEach((form) => {
+    const validationSummary = document.querySelector<HTMLElement>('[data-auth-validation]');
+    const showValidationSummary = () => {
+      if (validationSummary) validationSummary.hidden = false;
+      form.querySelector<HTMLElement>(':invalid')?.focus();
+    };
+    form.addEventListener('invalid', showValidationSummary, true);
+    form.querySelector<HTMLButtonElement>('button[type="submit"]')?.addEventListener('click', (event) => {
+      if (!form.checkValidity()) {
+        event.preventDefault();
+        showValidationSummary();
+      } else if (validationSummary) {
+        validationSummary.hidden = true;
+      }
+    });
+    form.addEventListener('input', () => {
+      if (validationSummary && form.checkValidity()) validationSummary.hidden = true;
+    });
     form.addEventListener('submit', () => {
       try {
         const identifier = form.querySelector<HTMLInputElement>('input[name="email"]')?.value.trim();
@@ -185,18 +205,18 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   p { margin: 6px 0 20px; color: var(--muted); font-size: 14px; }
   form { display: grid; gap: 8px; }
   label { color: var(--ink); font-size: 14px; font-weight: 700; }
-  .auth-card :global(input) { width: 100%; min-height: 44px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
+  .auth-card :global(input) { width: 100%; min-height: 52px; font-size: 16px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
   .button { margin-top: 8px; }
   .auth-hint { margin-top: -4px; color: var(--muted); font-size: 12px; line-height: 1.4; }
   .auth-error { padding: 10px 12px; border-radius: 8px; background: #43252d; color: #ffc5cf; }
   .auth-success { padding: 10px 12px; border-radius: 8px; background: #17392e; color: #b6f2d2; }
   .auth-switch { margin: 18px 0 0; text-align: center; }
-  .auth-switch a { color: var(--muted); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; transition: color .14s ease; }
+  .auth-switch a { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 6px; color: var(--muted); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; transition: color .14s ease; }
   .auth-switch a:hover { color: var(--ink); }
   .auth-oauth { margin-top: 16px; display: grid; gap: 12px; }
   .auth-oauth-sep { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
   .auth-oauth-sep::before, .auth-oauth-sep::after { content: ''; flex: 1; height: 1px; background: var(--border); }
   .auth-oauth-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
-  .auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font-size: 14px; font-weight: 700; text-decoration: none; transition: border-color .14s, background-color .14s; }
+  .auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font-size: 14px; font-weight: 700; text-decoration: none; transition: border-color .14s, background-color .14s; }
   .auth-oauth-btn:hover { border-color: var(--brand); background: #181e2a; }
 </style>
