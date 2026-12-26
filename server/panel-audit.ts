@@ -51,8 +51,10 @@ export function panelAuditDetail(
   const from = clean(body?.from);
   const to = clean(body?.to);
   if (from || to) parts.push(`rename=${from}->${to}`);
-  const name = clean(body?.name);
-  if (name && (action.startsWith('snapshot') || action === 'file-folder' || action.startsWith('subdomain-'))) parts.push(`name=${name}`);
+  const name = clean(body?.name) || clean(url.searchParams.get('name') ?? '');
+  if (name && (action.startsWith('snapshot') || action === 'file-folder' || action.startsWith('subdomain-')
+    || action === 'world-import' || action === 'world-preview'
+    || action === 'snap-import' || action === 'snap-preview')) parts.push(`name=${name}`);
   const volid = clean(body?.volid, 160);
   if (volid) parts.push(`volid=${volid}`);
   const signal = clean(body?.signal, 20);

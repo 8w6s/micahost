@@ -139,4 +139,10 @@ test('H11: chunked body without Content-Length is capped while streaming', async
   expect(await withBodyCap(under, 64).text()).toBe('hello world');
   expect(bodyCapForPath('/api/panel/svc1/file-upload')).toBe(65 * 1024 * 1024);
   expect(bodyCapForPath('/api/recipes')).toBe(2 * 1024 * 1024);
+  /* Raw-file panel uploads stream to disk with their own caps;
+     snap-preview/world-preview must not fall back to 2 MiB. */
+  expect(bodyCapForPath('/api/panel/svc1/snap-preview')).toBe(4 * 1024 ** 3);
+  expect(bodyCapForPath('/api/panel/svc1/snap-import')).toBe(4 * 1024 ** 3);
+  expect(bodyCapForPath('/api/panel/svc1/world-preview')).toBe(4 * 1024 ** 3);
+  expect(bodyCapForPath('/api/panel/svc1/world-import')).toBe(4 * 1024 ** 3);
 });

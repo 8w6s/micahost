@@ -508,6 +508,11 @@ export interface CreateBackupOptions {
   /** Internal: this create IS the pre-restore safety copy of the
    *  restore holding the lock (M4); external creates are refused. */
   fromRestore?: boolean;
+  /** Internal: archive these paths instead of the egg backup paths.
+   *  World import uses it so the safety copy also covers a custom
+   *  level-name world folder the egg paths do not name; the row
+   *  records them, so restore/rollback cover exactly the same set. */
+  pathsOverride?: string[];
 }
 
 export async function createServiceBackup(
@@ -545,6 +550,17 @@ async function createServiceBackupInner(
   }
   const support = supportInfo(ctx);
   if (!support.supported || !support.node || !ctx.docker_container_id) {
+    throw new BackupError('unsupported',
+      'Sao lưu tệp chỉ hỗ trợ server trên node Mica Agent với egg có đường dẫn sao lưu.', 409);
+  }
+  const archivePaths = options.pathsOverride?.length
+    ? [...new Set(options.pathsOverride.filter((path) =>
+      typeof path === 'string' && path && path.length <= 512
+      && !path.startsWith('/') && !path.includes('\\')
+      && !path.split('/').some((segment) => !segment || segment === '.' || segment === '..')
+      && !/(^|\/)\.env($|\.)/.test(path)))]
+    : support.paths;
+  if (!archivePaths.length) {
     throw new BackupError('unsupported',
       'Sao lưu tệp chỉ hỗ trợ server trên node Mica Agent với egg có đường dẫn sao lưu.', 409);
   }
@@ -615,7 +631,7 @@ async function createServiceBackupInner(
     db.query(`INSERT INTO service_backups
       (id, service_id, account_id, kind, status, paths_json, created_at)
       VALUES (?, ?, ?, ?, 'running', ?, ?)`)
-      .run(backupId, serviceId, ctx.account_id, kind, JSON.stringify(support.paths), now);
+      .run(backupId, serviceId, ctx.account_id, kind, JSON.stringify(archivePaths), now);
   } catch (error) {
     // Unique partial index: another process claimed this service.
     if (String(error).includes('UNIQUE') || String(error).includes('constraint')) {
@@ -638,7 +654,7 @@ async function createServiceBackupInner(
       }
     }
     progress.update({ phase: 'backup-archive', bytesDone: 0 });
-    const archive = await deps.archive(support.node, ctx.docker_container_id, support.paths);
+    const archive = await deps.archive(support.node, ctx.docker_container_id, archivePaths);
     mkdirSync(dirname(finalPath), { recursive: true });
     const hash = createHash('sha256');
     let size = 0;

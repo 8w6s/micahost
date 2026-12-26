@@ -74,6 +74,10 @@ import {
   submitSnapshotImport,
 } from '../../../../../server/micasnap';
 import { isRestoreInProgress } from '../../../../../server/service-locks';
+import {
+  WorldImportError, discardWorldUpload, getWorldImportStatus,
+  importWorldZip, previewWorldImport, receiveWorldUpload,
+} from '../../../../../server/world-import';
 
 export const prerender = false;
 
@@ -139,6 +143,8 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'snap-export': { limit: 5, windowMs: 30 * 60_000 },
   'snap-import': { limit: 3, windowMs: 30 * 60_000 },
   'snap-preview': { limit: 6, windowMs: 30 * 60_000 },
+  'world-import': { limit: 3, windowMs: 30 * 60_000 },
+  'world-preview': { limit: 6, windowMs: 30 * 60_000 },
   'file-upload': { limit: 30, windowMs: 10 * 60_000 },
   /* Handshake GET is cheap and precedes every batch/retry; sharing
      the POST bucket made a 30-file batch 429 its own tail (L3). */
@@ -945,7 +951,7 @@ async function handleBackupGet(service: ShopService, action: string, url: URL, a
       if (snapshot?.pendingImport?.status === 'queued') {
         kickPendingSnapshotImports();
       }
-      return json({ backups: status, snapshot });
+      return json({ backups: status, snapshot, worldImport: getWorldImportStatus(service.id) });
     }
     if (action === 'game-backup-download') {
       if (actorId !== service.account_id && !isFullAdmin(actorId)) {
@@ -1146,6 +1152,70 @@ async function handleSnapPost(service: ShopService, action: string, request: Req
     return snapErrorResponse(error, m, isEn);
   } finally {
     if (uploadPath && !consumed) discardSnapshotUpload(uploadPath);
+  }
+}
+
+/* Minecraft world .zip import (server/world-import.ts,
+   docs/world-import.md). Owner-or-full-admin only, like snap import;
+   preview validates + summarizes, import needs confirm=1 and either
+   replaces the world (safety backup first) or fails untouched. */
+const WORLD_ACTIONS = new Set(['world-preview', 'world-import']);
+
+function worldErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
+  if (error instanceof WorldImportError) {
+    const dict = isEn ? errorsEn : errorsVi;
+    const code = `world.${error.code}`;
+    /* VI keeps the detailed module message (file names, safety id);
+       EN maps by stable code like backups/snap. */
+    const text = isEn
+      ? ((dict as Record<string, string>)[code] ?? m.worldFailed)
+      : error.message;
+    return json({ error: text, message: text, code }, error.status);
+  }
+  console.error('panel world api error:', error instanceof Error ? error.message : error);
+  return errJson(m, 'worldFailed', 502);
+}
+
+async function handleWorldPost(service: ShopService, action: string, request: Request, url: URL, actorId: number, m: ApiMessages, isEn: boolean) {
+  if (actorId !== service.account_id && !isFullAdmin(actorId)) {
+    return errJson(m, 'worldOwnerOnly', 403);
+  }
+  if (action === 'world-import' && url.searchParams.get('confirm') !== '1') {
+    return errJson(m, 'worldImportConfirm', 400);
+  }
+  let uploadPath: string | null = null;
+  try {
+    /* Raw body streams to a capped temp file (no multipart RAM copy);
+       the module validates the whole zip before touching the server. */
+    uploadPath = await receiveWorldUpload(request.body);
+    if (action === 'world-preview') {
+      const preview = await previewWorldImport(service.id, uploadPath, {
+        accountId: service.account_id,
+      });
+      return json({ preview, worldImport: getWorldImportStatus(service.id) });
+    }
+    const result = await importWorldZip(service.id, uploadPath, {
+      accountId: service.account_id, actorId,
+      fileName: url.searchParams.get('name') ?? undefined,
+    });
+    if (actorId !== service.account_id) {
+      recordPanelOperation(service.id, actorId, `Nhập world .zip bởi quản trị #${actorId} trên dịch vụ của khách #${service.account_id}`);
+    }
+    return json({
+      imported: true,
+      files: result.files,
+      bytes: result.bytes,
+      targetPaths: result.targetPaths,
+      preImportBackupId: result.preImportBackupId,
+      wasRunning: result.wasRunning,
+      summary: result.summary,
+      backups: getBackupStatus(service.id),
+      worldImport: getWorldImportStatus(service.id),
+    });
+  } catch (error) {
+    return worldErrorResponse(error, m, isEn);
+  } finally {
+    if (uploadPath) discardWorldUpload(uploadPath);
   }
 }
 
@@ -1467,7 +1537,7 @@ export const POST: APIRoute = async (context) => {
     'file-rename', 'file-delete', 'file-chmod',
     'files-write', 'files-mkdir', 'files-delete',
     'game-backup-create', 'game-backup-restore', 'game-backup-delete',
-    'snap-export', 'snap-import',
+    'snap-export', 'snap-import', 'world-import',
     'backup-restore', 'snapshot-rollback',
     'sleep-now', 'sleep-wake', 'sleep-toggle', 'sleep-convert',
   ]);
@@ -1482,7 +1552,7 @@ export const POST: APIRoute = async (context) => {
     'file-chmod', 'files-write', 'files-mkdir', 'files-delete',
     'command', 'exec', 'sleep-toggle', 'sleep-convert',
     'addons-install', 'addons-remove', 'addons-modpack-install',
-    'addons-modpack-remove', 'snap-export', 'snap-import',
+    'addons-modpack-remove', 'snap-export', 'snap-import', 'world-import',
   ]);
   if (RESTORE_CONFLICT_ACTIONS.has(String(action ?? ''))
     && isRestoreInProgress(service.id)) {
@@ -1500,6 +1570,9 @@ export const POST: APIRoute = async (context) => {
     }
     if (SNAP_ACTIONS.has(String(action))) {
       return await handleSnapPost(service, String(action), context.request, url, account.id, m, resolveLang(context.cookies, url) === 'en');
+    }
+    if (WORLD_ACTIONS.has(String(action))) {
+      return await handleWorldPost(service, String(action), context.request, url, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
     if (ADDON_ACTIONS.has(String(action))) {
       return await handleAddonPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');
