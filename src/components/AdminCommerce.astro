@@ -629,8 +629,6 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         .ac-u26 { display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px; }
         .ac-u27 { display:block;margin-top:12px; }
         .ac-u28 { display:flex;justify-content:flex-end;gap:12px;border-top:1px solid var(--border);padding-top:16px; }
-        .ac-u29 { white-space:nowrap; }
-        .ac-u30 { min-height:32px;padding:4px 10px;font-size:12px; }
         .ac-u31 { margin-bottom: 10px; display: inline-flex; }
         .ac-u32 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
         .ac-u33 { margin-bottom: 16px; }
@@ -904,7 +902,92 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
   );
 })()}
 
-{section === 'don-hang' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.ordersTitle}</h2><p>{pendingPaymentOrders.length > 0 ? (lang === 'en' ? `${pendingPaymentOrders.length} order(s) waiting for payment · ${currency(sumAmount(pendingPaymentOrders))} not collected yet` : `${pendingPaymentOrders.length} đơn chờ thanh toán · ${currency(sumAmount(pendingPaymentOrders))} chưa thu`) : m.ordersSubtitle}</p></div>{pendingPaymentOrders.length > 0 ? <a class="ws-primary" href="/admin/invoices/?status=pending">{lang === 'en' ? 'Review pending payments' : 'Duyệt thanh toán chờ'} <Icon name="arrow-right" /></a> : <span class="ws-count">{orders.length} {m.ordersUnit}</span>}</div><div class="client-table-tools"><form action="/admin/orders/" method="get"><label class="visually-hidden" for="admin-order-search">{m.orderSearchSr}</label><input id="admin-order-search" name="q" type="search" placeholder={m.orderSearchPlaceholder} value={orderQuery} /><button class="ws-secondary" type="submit">{m.searchBtn}</button></form><a class="ws-secondary" href={`/api/admin/export?type=orders&q=${encodeURIComponent(orderQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a></div>{visibleOrders.length ? <div class="ws-table-wrap admin-order-table-wrap"><table class="ws-table admin-order-table"><thead><tr><th>{m.colOrderCode}</th><th>{m.colCustomer}</th><th>{m.colProduct}</th><th>{m.colRegion}</th><th>{m.colTotal}</th><th>{m.colOrderDate}</th><th>{m.colStatusUpper}</th><th>{m.colActions}</th></tr></thead><tbody>{visibleOrders.map((order) => <tr><th scope="row">{order.id.slice(0, 8).toUpperCase()}</th><td data-label={m.colCustomer}>{order.email}</td><td data-label={m.colProduct}>{order.product_name} · {order.term_months} {m.monthsUnit}</td><td data-label={m.colRegion}>{order.location}</td><td class="ac-u29" data-label={m.colTotal}>{order.is_demo === 1 ? '—' : currency(order.amount)}</td><td data-label={m.colOrderDate}>{date(order.created_at)}</td><td data-label={m.colStatusUpper}><span class:list={['ws-status', adminOrderTone(order)]}>{order.is_demo === 1 ? m.demoOrderBadge : orderStatus[order.status] ?? order.status}</span></td><td><div class="ws-inline-actions"><a class="ws-secondary ac-u30" href={`/admin/invoices/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Invoices' : 'Hóa đơn'}</a><a class="ws-secondary ac-u30" href={`/admin/services/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Services' : 'Dịch vụ'}</a>{order.status === 'pending_payment' && order.is_demo !== 1 && <form method="post" action="/admin/orders/" data-confirm={lang === 'en' ? `Cancel unpaid order #${order.id.slice(0, 8).toUpperCase()} and its unpaid invoice?` : `Hủy đơn chưa thanh toán #${order.id.slice(0, 8).toUpperCase()} và hóa đơn liên quan?`} data-confirm-title={lang === 'en' ? 'Cancel Order' : 'Hủy đơn hàng'} data-confirm-label={lang === 'en' ? 'Cancel Order' : 'Hủy đơn'}><input type="hidden" name="intent" value="cancel-order" /><input type="hidden" name="order_id" value={order.id} /><button type="submit" class="ws-btn is-sm is-danger">{lang === 'en' ? 'Cancel' : 'Hủy đơn'}</button></form>}</div></td></tr>)}</tbody></table></div> : <div class="client-empty compact"><span class="client-empty-icon"><Icon name="order" /></span><strong>{orders.length ? m.ordersEmptyMatch : m.ordersEmptyNone}</strong><p>{orders.length ? m.ordersEmptyMatchDesc : m.ordersEmptyNoneDesc}</p></div>}</section>}
+{section === 'don-hang' && (
+  <section class="ws-card">
+    <div class="ws-card-head">
+      <div>
+        <h2>{m.ordersTitle}</h2>
+        <p>{pendingPaymentOrders.length > 0 ? (lang === 'en' ? `${pendingPaymentOrders.length} order(s) waiting for payment · ${currency(sumAmount(pendingPaymentOrders))} not collected yet` : `${pendingPaymentOrders.length} đơn chờ thanh toán · ${currency(sumAmount(pendingPaymentOrders))} chưa thu`) : m.ordersSubtitle}</p>
+      </div>
+      {pendingPaymentOrders.length > 0
+        ? <a class="ws-primary" href="/admin/invoices/?status=pending">{lang === 'en' ? 'Review pending payments' : 'Duyệt thanh toán chờ'} <Icon name="arrow-right" /></a>
+        : <span class="ws-count">{orders.length} {m.ordersUnit}</span>}
+    </div>
+    <div class="client-table-tools">
+      <form action="/admin/orders/" method="get">
+        <label class="visually-hidden" for="admin-order-search">{m.orderSearchSr}</label>
+        <input id="admin-order-search" name="q" type="search" placeholder={m.orderSearchPlaceholder} value={orderQuery} />
+        <button class="ws-secondary" type="submit">{m.searchBtn}</button>
+      </form>
+      <a class="ws-secondary" href={`/api/admin/export?type=orders&q=${encodeURIComponent(orderQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a>
+    </div>
+    {visibleOrders.length ? (
+      <div class="ws-table-wrap admin-order-table-wrap">
+        <table class="ws-table admin-order-table">
+          <thead>
+            <tr>
+              <th>{m.colOrderCode}</th>
+              <th>{m.colCustomer}</th>
+              <th>{m.colProduct}</th>
+              <th>{m.colTotal}</th>
+              <th>{m.colStatusUpper}</th>
+              <th>{m.colActions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleOrders.map((order) => {
+              /* One primary action per row, chosen by state: unpaid or
+                 cancelled orders lead to the invoice, live orders to the
+                 service. The other link and cancel stay quiet text so the
+                 status badge is never crowded or overlapped. */
+              const invoicesFirst = order.status === 'pending_payment' || order.status === 'cancelled';
+              const invoiceLink = (
+                <a class={invoicesFirst ? 'admin-order-primary' : 'admin-order-link'} href={`/admin/invoices/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Invoices' : 'Hóa đơn'}</a>
+              );
+              const serviceLink = (
+                <a class={invoicesFirst ? 'admin-order-link' : 'admin-order-primary'} href={`/admin/services/?q=${encodeURIComponent(order.email ?? '')}`}>{lang === 'en' ? 'Services' : 'Dịch vụ'}</a>
+              );
+              return (
+                <tr>
+                  <th scope="row">
+                    <span class="admin-order-code">{order.id.slice(0, 8).toUpperCase()}</span>
+                    <span class="admin-order-sub">{date(order.created_at)}</span>
+                  </th>
+                  <td data-label={m.colCustomer} title={order.email}>{order.email}</td>
+                  <td data-label={m.colProduct}>
+                    {order.product_name} · {order.term_months} {m.monthsUnit}
+                    <span class="admin-order-sub">{order.location}</span>
+                  </td>
+                  <td class="admin-order-total" data-label={m.colTotal}>{order.is_demo === 1 ? '—' : currency(order.amount)}</td>
+                  <td data-label={m.colStatusUpper}><span class:list={['ws-status', adminOrderTone(order)]}>{order.is_demo === 1 ? m.demoOrderBadge : orderStatus[order.status] ?? order.status}</span></td>
+                  <td data-label={m.colActions}>
+                    <div class="admin-order-actions">
+                      {invoicesFirst ? invoiceLink : serviceLink}
+                      {invoicesFirst ? serviceLink : invoiceLink}
+                      {order.status === 'pending_payment' && order.is_demo !== 1 && (
+                        <form method="post" action="/admin/orders/" data-confirm={lang === 'en' ? `Cancel unpaid order #${order.id.slice(0, 8).toUpperCase()} and its unpaid invoice?` : `Hủy đơn chưa thanh toán #${order.id.slice(0, 8).toUpperCase()} và hóa đơn liên quan?`} data-confirm-title={lang === 'en' ? 'Cancel Order' : 'Hủy đơn hàng'} data-confirm-label={lang === 'en' ? 'Cancel Order' : 'Hủy đơn'}>
+                          <input type="hidden" name="intent" value="cancel-order" />
+                          <input type="hidden" name="order_id" value={order.id} />
+                          <button type="submit" class="admin-order-link is-danger">{lang === 'en' ? 'Cancel' : 'Hủy đơn'}</button>
+                        </form>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div class="client-empty compact">
+        <span class="client-empty-icon"><Icon name="order" /></span>
+        <strong>{orders.length ? m.ordersEmptyMatch : m.ordersEmptyNone}</strong>
+        <p>{orders.length ? m.ordersEmptyMatchDesc : m.ordersEmptyNoneDesc}</p>
+      </div>
+    )}
+  </section>
+)}
 
 {section === 'hoa-don' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.invoicesTitle}</h2><p>{pendingReviewInvoices.length > 0 || overdueInvoices.length > 0 ? [pendingReviewInvoices.length > 0 ? (lang === 'en' ? `${pendingReviewInvoices.length} payment report(s) to review · ${currency(sumAmount(pendingReviewInvoices))}` : `${pendingReviewInvoices.length} báo thanh toán chờ duyệt · ${currency(sumAmount(pendingReviewInvoices))}`) : '', overdueInvoices.length > 0 ? (lang === 'en' ? `${overdueInvoices.length} overdue · ${currency(sumAmount(overdueInvoices))}` : `${overdueInvoices.length} hóa đơn quá hạn · ${currency(sumAmount(overdueInvoices))}`) : ''].filter(Boolean).join(' · ') : m.invoicesSubtitle}</p></div>{pendingReviewInvoices.length > 0 && invoiceStatus !== 'pending' ? <a class="ws-primary" href="?status=pending">{lang === 'en' ? 'Review pending first' : 'Duyệt mục chờ trước'} <Icon name="arrow-right" /></a> : <span class="ws-count">{invoices.filter((item) => item.status === 'unpaid').length} {m.unpaidUnit}</span>}</div><div class="client-table-tools"><nav class="client-filter-tabs" aria-label={m.invFilterAria}><a class:list={{ active: invoiceStatus === 'all' }} href="/admin/invoices/">{m.filterAll}</a><a class:list={{ active: invoiceStatus === 'pending' }} href="?status=pending">{m.filterPending}{pendingReviewInvoices.length > 0 ? ` (${pendingReviewInvoices.length})` : ''}</a><a class:list={{ active: invoiceStatus === 'overdue' }} href="?status=overdue">{m.filterOverdue}{overdueInvoices.length > 0 ? ` (${overdueInvoices.length})` : ''}</a><a class:list={{ active: invoiceStatus === 'unpaid' }} href="?status=unpaid">{m.filterUnpaid}</a><a class:list={{ active: invoiceStatus === 'paid' }} href="?status=paid">{m.filterPaid}</a><a class:list={{ active: invoiceStatus === 'cancelled' }} href="?status=cancelled">{m.filterCancelled}</a></nav><form action="/admin/invoices/" method="get"><input type="hidden" name="status" value={invoiceStatus} /><label class="visually-hidden" for="admin-invoice-search">{m.invSearchSr}</label><input id="admin-invoice-search" name="q" type="search" placeholder={m.invSearchPlaceholder} value={invoiceQuery} /><button class="ws-secondary" type="submit">{m.searchBtn}</button><a class="ws-secondary" href={`/api/admin/export?type=invoices&status=${encodeURIComponent(invoiceStatus)}&q=${encodeURIComponent(invoiceQuery)}`}><Icon name="export" /> {m.exportCsvBtn}</a></form></div>{visibleInvoices.length ? <div class="ws-table-wrap admin-invoice-table-wrap"><table class="ws-table admin-invoice-table"><thead><tr><th>{m.colInvoice}</th><th>{m.colProduct}</th><th>{m.colAmount}</th><th>{m.colTxRef}</th><th>{m.colStatusUpper}</th><th>{m.colReconcile}</th></tr></thead><tbody>{visibleInvoices.map((item) => { const attempts = attemptsByInvoice.get(item.id) ?? []; const receive = item.payment_sepay_snapshot_version === 1 && item.payment_sepay_enabled === 1 ? { bankName: item.payment_sepay_bank_name, accountNumber: item.payment_sepay_account_number } : { bankName: item.payment_bank_name ?? paymentSettings.bank_name, accountNumber: item.payment_account_number ?? paymentSettings.account_number }; return <tr><th scope="row"><a class="ticket-subject" href={`/admin/invoices/${item.id}/`}>{item.number}</a><small class="admin-subline">{item.email}</small><small class="admin-subline">{m.duePrefix} {date(item.due_at)}</small></th><td data-label={m.colProduct}>{item.product_name} · {item.location}{item.is_demo ? <small class="admin-subline">{m.demoRecordOldNote}</small> : receive.accountNumber && <small class="admin-subline">{m.receiveAtPrefix} {receive.bankName} · {receive.accountNumber}</small>}</td><td data-label={m.colAmount}>{currency(item.amount)}{(item.partial_paid_amount ?? 0) > 0 && <small class="admin-subline">{m.partialPaidWarnPre} {currency(item.partial_paid_amount ?? 0)} · {m.partialRemainingPre} {currency(Math.max(0, item.amount - (item.partial_paid_amount ?? 0)))}</small>}</td><td data-label={m.colTxRef}>{item.payment_reference ?? m.noPaymentReported}{item.payment_method && <small class="admin-subline"><span class="ws-count">{methodLabel(item.payment_method)}</span>{formatMetaSummary(item.payment_metadata) ? ` · ${formatMetaSummary(item.payment_metadata)}` : ''}</small>}{item.service_status === 'suspended' && item.payment_status === 'pending' && <small class="admin-subline">{m.suspendedPendingNote}</small>}{attempts.length > 0 && <details class="payment-history"><summary>{attempts.length} {m.attemptsCountSuffix}</summary><ul>{attempts.map((attempt) => <li><strong>{attempt.status === 'pending' ? m.attemptPending : attempt.status === 'confirmed' ? m.attemptConfirmed : m.attemptRejected} · {methodLabel(attempt.method)}</strong><small>{date(attempt.created_at)} · {attempt.reference}</small>{formatMetaSummary(attempt.metadata) && <small>{formatMetaSummary(attempt.metadata)}</small>}{attempt.review_note && <small>{m.reasonPrefix} {attempt.review_note}</small>}{attempt.reviewer_email && <small>Admin: {attempt.reviewer_email}</small>}</li>)}</ul></details>}</td><td data-label={m.colStatusUpper}><span class:list={['ws-status', adminInvoiceTone(item)]}>{item.is_demo ? m.demoRecordBadge : item.refunded_at ? m.refundedToWallet : item.status === 'paid' ? m.invStatusPaid : item.status === 'cancelled' ? m.invStatusCancelled : item.payment_status === 'pending' ? m.invStatusPending : item.payment_status === 'rejected' ? m.invStatusRejected : item.status === 'unpaid' && item.due_at < Date.now() ? m.invStatusOverdue : m.invStatusUnpaid}</span>{item.refund_note && <small class="admin-subline">{m.refundNotePrefix} {item.refund_note}</small>}{item.payment_review_note && <small class="admin-subline">{m.rejectNotePrefix} {item.payment_review_note}</small>}</td><td data-label={m.colReconcile}>{item.is_demo ? <small class="admin-subline">{m.demoRecordCannotReconcile}</small> : item.status === 'unpaid' && item.payment_status === 'pending' ? <form class="admin-payment-actions" action="/admin/invoices/" method="post"><input type="hidden" name="invoice_id" value={item.id} />{(item.partial_paid_amount ?? 0) > 0 && <select name="partial_disposition" required aria-label={m.partialDispositionAria}><option value="">{m.partialDispositionPlaceholder}</option><option value="settled">{m.partialSettledOpt}</option><option value="credited_wallet">{m.partialCreditedOpt}</option></select>}<input name="review_note" minlength="4" maxlength="240" required placeholder={m.rejectReasonPlaceholder} aria-label={`${m.rejectReasonAriaPrefix} ${item.number}`} /><button class="ws-primary" type="submit" name="decision" value="confirm" formnovalidate>{m.confirmPaidBtn}</button><button class="ws-secondary" type="submit" name="decision" value="reject">{m.rejectBtn}</button></form> : item.status === 'paid' && !item.refunded_at && item.invoice_type !== 'topup' ? <details class="admin-refund-box"><summary><Icon name="refund" /> {m.refundBoxSummary}</summary><form class="admin-refund-form" action="/admin/invoices/" method="post" data-confirm={`${m.refundConfirmPre} ${currency(item.amount)} ${m.refundConfirmMid} ${item.number} ${m.refundConfirmPost}`} data-confirm-title={m.refundConfirmTitle} data-confirm-label={m.refundConfirmLabel}><input type="hidden" name="intent" value="refund-to-wallet" /><input type="hidden" name="invoice_id" value={item.id} /><input name="refund_note" minlength="4" maxlength="200" required placeholder={m.refundReasonPlaceholder} /><label class="admin-refund-suspend"><input type="checkbox" name="suspend_service" value="1" /> {m.refundSuspendCheck}</label><button class="ws-secondary" type="submit">{m.refundSubmitPrefix} {currency(item.amount)}</button></form></details> : '—'}</td></tr>; })}</tbody></table></div> : <div class="client-empty compact"><span class="client-empty-icon"><Icon name="invoice" /></span><strong>{invoiceStatus === 'overdue' ? m.invEmptyOverdue : invoices.length ? m.invEmptyMatch : m.invEmptyNone}</strong><p>{invoiceStatus === 'overdue' ? m.invEmptyOverdueDesc : invoices.length ? m.invEmptyMatchDesc : m.invEmptyNoneDesc}</p></div>}</section>}
 
