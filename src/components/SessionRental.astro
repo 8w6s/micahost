@@ -203,7 +203,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {products.length === 0 ? (
         <p class="client-alert">{t.noProducts}</p>
       ) : (
-        <form class="sr-form" data-sr-create data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-5h-factor={pricingCfg.session5hFactor}>
+        <form class="sr-form" data-sr-create data-account-id={String(account.id)} data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-5h-factor={pricingCfg.session5hFactor}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
@@ -305,9 +305,6 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         <span class:list={['ws-status', statusTone[view.session.status]]}>{statusLabel[view.session.status]}</span>
       </div>
 
-      {Astro.url.searchParams.get('copied') === '1' && ['collecting', 'active'].includes(view.session.status) && (
-        <p class="client-alert success" role="status">{t.inviteCopiedAuto}</p>
-      )}
       {view.session.status === 'collecting' && (
         <>
           <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
@@ -677,6 +674,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 </style>
 
 <script>
+    import { rememberedKey, unwrapRemembered, wrapRemembered } from '../lib/flow-defaults';
   const srCopy = JSON.parse(document.querySelector<HTMLElement>('[data-sr-i18n]')?.dataset.srI18n || '{}') as Record<string, any>;
   // Map stable API error code -> locale string; EN never shows raw VI.
   const apiErrText = (data: Record<string, any>) => (typeof data.code === 'string' && srCopy.errors?.[data.code]) || (srCopy.locale === 'en-US' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error'));
@@ -747,8 +745,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       if (note) note.hidden = !(count > 1 && friend < 10000);
     };
     // Nhớ game/thời lượng/số người chia lần trước.
+    const sessionChoicesKey = rememberedKey('mica_session_choices',
+      Number(createForm.dataset.accountId || 0) || null);
+    try { localStorage.removeItem('mica_session_choices'); } catch {}
     try {
-      const saved = JSON.parse(localStorage.getItem('mica_session_choices') || '{}') as Record<string, string>;
+      const saved = JSON.parse(unwrapRemembered(localStorage.getItem(sessionChoicesKey)) || '{}') as Record<string, string>;
       const restore = (el: HTMLSelectElement, value?: string) => {
         if (value && [...el.options].some((o) => o.value === value)) el.value = value;
       };
@@ -758,9 +759,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     } catch {}
     [product, hours, split].forEach((el) => el.addEventListener('change', () => {
       try {
-        localStorage.setItem('mica_session_choices', JSON.stringify({
+        localStorage.setItem(sessionChoicesKey, wrapRemembered(JSON.stringify({
           productId: product.value, hours: hours.value, split: split.value,
-        }));
+        })));
       } catch {}
       update();
     }));
@@ -776,16 +777,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           split_count: Number(data.get('split_count')),
           title: String(data.get('title') ?? ''),
         });
-        // Sao chép sẵn link mời ngay khi tạo (còn trong cử chỉ bấm nút)
-        // để chủ buổi chỉ việc dán gửi bạn bè — khỏi thêm bước bấm Copy.
-        let copied = false;
-        if (created.invite_code) {
-          try {
-            await navigator.clipboard.writeText(`${location.origin}/customer/sessions/join/${created.invite_code}/`);
-            copied = true;
-          } catch {}
-        }
-        location.href = `/customer/sessions/${created.id}/${copied ? '?copied=1' : ''}`;
+        /* L9: never overwrite the clipboard unasked — the detail page
+           has explicit Copy/Share buttons for the invite link. */
+        location.href = `/customer/sessions/${created.id}/`;
       } catch (error) { showError(createForm, errText(error)); }
     });
   }

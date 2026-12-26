@@ -271,6 +271,7 @@ export const customerEn = {
     paymentUnavailable: 'Payment gateways are not configured yet, so renewal invoices cannot be created. Please contact support.',
     renewalErr: 'Could not update renewal settings or service is not eligible.',
     renewalPendingErr: 'A renewal invoice is currently awaiting verification and cannot be changed.',
+    renewalExistsErr: 'A renewal invoice for a different term is already awaiting payment. Pay or cancel that invoice under Invoices before creating a new term (the system never auto-cancels an issued invoice/QR).',
     renewalUpdated: 'Renewal billing preference updated.',
     reinstallSaved: 'Preferred OS saved. SSH key settings were updated where supported.',
     reinstallErrFallback: 'Could not save the preferred OS or update the SSH key right now.',

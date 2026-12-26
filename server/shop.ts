@@ -4544,7 +4544,9 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
       if (open.term_months === requestedMonths) {
         return { id: open.id, number: open.number, amount: open.amount, created: false };
       }
-      db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(open.id);
+      /* L8: never silently cancel a different-term open invoice — its
+         QR may already be shared. The user pays/cancels it first. */
+      throw new Error('renewal invoice exists different term');
     }
 
     const latest = db.query<{ period_start: number }, [string]>(

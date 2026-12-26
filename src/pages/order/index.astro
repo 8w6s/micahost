@@ -259,7 +259,7 @@ if (Astro.request.method === 'POST') {
       )}
 
       {plansForType.length && currentPlan ? (
-        <div class="public-order-grid" data-public-order data-is-signed-in={account ? '1' : '0'} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon}>
+        <div class="public-order-grid" data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon}>
           <div class="public-order-plans">
             {plansForType.map((plan) => (
               <label class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-os={defaultOsForPlan(plan)} data-quota-full={quotaFullFor(plan) ? '1' : '0'}>
@@ -512,7 +512,7 @@ if (Astro.request.method === 'POST') {
   </style>
 
   <script>
-    import { parseSavedChoices, resolveOrderDefaults, walletFirstChecked } from '../../lib/flow-defaults';
+    import { createSequenceGuard, createSubmitGuard, parseSavedChoices, rememberedKey, resolveOrderDefaults, unwrapRemembered, walletFirstChecked, wrapRemembered } from '../../lib/flow-defaults';
     const root = document.querySelector<HTMLElement>('[data-public-order]');
     if (root) {
       const TERM_RATES: Record<number, number> = { 1: 0, 3: 0.05, 6: 0.10, 12: 0.15 };
@@ -559,6 +559,8 @@ if (Astro.request.method === 'POST') {
       const walletToggle = root.querySelector<HTMLInputElement>('[data-pub-wallet-toggle]');
 
       let couponDiscount = 0;
+      const couponGuard = createSequenceGuard();
+      const submitGuard = createSubmitGuard();
       let walletUnticked = false;
       walletToggle?.addEventListener('change', () => { walletUnticked = !walletToggle.checked; });
       let appliedCouponCode = '';
@@ -607,7 +609,9 @@ if (Astro.request.method === 'POST') {
           if (directLoc) directLoc.value = loc;
           if (directOs) directOs.value = os;
           if (directCoupon) directCoupon.value = appliedCouponCode;
-          if (directKey && typeof crypto.randomUUID === 'function') directKey.value = crypto.randomUUID();
+          /* M5: idempotency key is minted once per page intent (server
+             render) and NEVER rotated on totals sync — a resubmit must
+             replay the same order, not debit twice. */
           if (walletToggle) {
             const enough = walletBal >= grand && grand > 0;
             walletToggle.disabled = !enough;
@@ -664,8 +668,18 @@ if (Astro.request.method === 'POST') {
       };
 
       const checkCoupon = async (silent = false) => {
+        const ticket = couponGuard.next();
         const code = (couponInput?.value || '').trim().toUpperCase();
         const plan = activePlanEl();
+        const captured = {
+          code,
+          productId: plan?.dataset.id || '',
+          term: termInput?.value || '1',
+        };
+        const stillCurrent = () => couponGuard.isCurrent(ticket)
+          && (couponInput?.value || '').trim().toUpperCase() === captured.code
+          && (activePlanEl()?.dataset.id || '') === captured.productId
+          && (termInput?.value || '1') === captured.term;
         if (!code || !plan) {
           couponDiscount = 0;
           appliedCouponCode = '';
@@ -685,6 +699,7 @@ if (Astro.request.method === 'POST') {
           });
           const res = await fetch(`/api/coupons/validate?${qs.toString()}`, { headers: { Accept: 'application/json' } });
           const data = (await res.json()) as { valid?: boolean; discount?: number; code?: string; error?: string };
+          if (!stillCurrent()) return; // M6: stale response, a newer check owns the total
           if (data.valid && typeof data.discount === 'number') {
             couponDiscount = data.discount;
             appliedCouponCode = data.code || code;
@@ -703,22 +718,25 @@ if (Astro.request.method === 'POST') {
             }
           }
         } catch {
+          if (!stillCurrent()) return;
           couponDiscount = 0;
           appliedCouponCode = '';
         }
-        updateTotals();
+        if (stillCurrent()) updateTotals();
       };
 
-      const savedKey = `mica_order_${kind}`;
+      const savedKey = rememberedKey(`mica_order_${kind}`,
+        Number(root.dataset.accountId || 0) || null);
+      try { localStorage.removeItem(`mica_order_${kind}`); } catch {}
       const saveChoices = () => {
         try {
           const plan = activePlanEl();
-          localStorage.setItem(savedKey, JSON.stringify({
+          localStorage.setItem(savedKey, wrapRemembered(JSON.stringify({
             planId: plan?.dataset.id || '',
             term: termInput?.value || '1',
             location: locSelect?.value || '',
             os: osSelect?.value || '',
-          }));
+          })));
         } catch {}
       };
 
@@ -731,6 +749,11 @@ if (Astro.request.method === 'POST') {
             b.classList.toggle('active', active);
             b.setAttribute('aria-pressed', String(active));
           });
+          /* M6: clear the old term's discount synchronously so the
+             displayed total never understates while revalidating. */
+          couponDiscount = 0;
+          appliedCouponCode = '';
+          if (couponMsg) couponMsg.hidden = true;
           saveChoices();
           updateTotals();
           if (couponInput?.value.trim()) void checkCoupon(true);
@@ -760,11 +783,39 @@ if (Astro.request.method === 'POST') {
         if (event.key === 'Enter') { event.preventDefault(); void checkCoupon(false); }
       });
 
+      /* M5: first submit locks the form (button + choice controls);
+         a second click/Enter cannot mint a second order/debit. */
+      directForm?.addEventListener('submit', (event) => {
+        if (!submitGuard.tryAcquire()) { event.preventDefault(); return; }
+        couponGuard.invalidate();
+        if (checkoutBtn) checkoutBtn.disabled = true;
+        /* Choice controls outside the form only: disabling in-form
+           controls (wallet toggle) would drop them from the POST. */
+        root.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
+          'input:not([type="hidden"]), button, select',
+        ).forEach((el) => {
+          if (el !== checkoutBtn && directForm.contains(el)) return;
+          el.disabled = true;
+        });
+      });
+      window.addEventListener('pageshow', (event) => {
+        if (!event.persisted) return;
+        submitGuard.release();
+        if (checkoutBtn) checkoutBtn.disabled = false;
+        root.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
+          'input:not([type="hidden"]), button, select',
+        ).forEach((el) => {
+          if (el !== checkoutBtn && directForm?.contains(el)) return;
+          el.disabled = false;
+        });
+        updateTotals();
+      });
+
       // Mặc định thông minh: nhớ gói/kỳ hạn/location/OS lần trước;
       // deep link trên URL luôn thắng lựa chọn đã nhớ.
       try {
         const params = new URLSearchParams(window.location.search);
-        const saved = parseSavedChoices(localStorage.getItem(savedKey));
+        const saved = parseSavedChoices(unwrapRemembered(localStorage.getItem(savedKey)));
         const locationsByPlan: Record<string, string[]> = {};
         planItems.forEach((item) => {
           try { locationsByPlan[item.dataset.id || ''] = JSON.parse(item.dataset.locations || '[]'); } catch {}

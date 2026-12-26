@@ -523,7 +523,6 @@ export const surfacesEn = {
     inviteAria: 'Friend invite link',
     copyLink: 'Copy link',
     shareLink: 'Share',
-    inviteCopiedAuto: 'Session created — the invite link is copied, just paste it to your friends.',
     inviteNote: 'Send this link to friends. Pay your share and the server starts immediately — no waiting to collect in full. Friends paying adds play hours.',
     guestBoxTitle: 'Guest link — friends need no account',
     guestBoxBody: 'Friends open the link, see who paid, and scan VietQR for the fixed share (minimum {min}; paying more becomes extra play hours). Guest payments add hours like members. Creating a new link revokes the old one.',

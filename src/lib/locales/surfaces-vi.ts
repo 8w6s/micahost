@@ -458,7 +458,6 @@ export const surfacesVi = {
     inviteAria: 'Link mời bạn bè',
     copyLink: 'Sao chép link',
     shareLink: 'Chia sẻ',
-    inviteCopiedAuto: 'Đã tạo buổi — link mời đã được sao chép, dán gửi bạn bè là xong.',
     inviteNote: 'Gửi link này cho bạn bè. Bạn trả phần của mình là server bật ngay — không cần chờ gom đủ. Bạn bè trả thêm sẽ cộng thêm giờ chơi.',
     guestBoxTitle: 'Link khách mời — bạn không cần tài khoản',
     guestBoxBody: 'Bạn bè mở link, thấy ai đã trả và quét VietQR đúng phần chia cố định (tối thiểu {min}, trả hơn thành thêm giờ chơi). Khoản khách trả cộng giờ như thành viên. Tạo link mới sẽ thu hồi link cũ.',

@@ -513,3 +513,20 @@ test('M10 domains: competing pending claims, first verified wins, sensitive port
     { id: limited.id, accountId: customerId }, async () => [[limited.verification_token!]],
   )).rejects.toThrow(/quá nhiều lần/);
 });
+
+test('L8 bughunt7: renew never silently cancels different-term open invoice', () => {
+  const now = Date.now();
+  const { serviceId } = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY });
+  const first = shop.createManualRenewalInvoice(serviceId, customerId, 1);
+  expect(first.created).toBe(true);
+  /* Same term replays the open invoice (quick-renew dedupe). */
+  const again = shop.createManualRenewalInvoice(serviceId, customerId, 1);
+  expect(again).toMatchObject({ id: first.id, created: false });
+  /* Different term must not cancel the issued invoice/QR. */
+  expect(() => shop.createManualRenewalInvoice(serviceId, customerId, 12))
+    .toThrow('renewal invoice exists different term');
+  const row = database().query<{ status: string }, [string]>(
+    'SELECT status FROM invoices WHERE id = ?',
+  ).get(first.id);
+  expect(row?.status).toBe('unpaid');
+});

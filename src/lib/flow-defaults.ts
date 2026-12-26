@@ -147,3 +147,81 @@ export function shortcutForKey(
 export function isTypingTarget(tagName: string, isContentEditable: boolean): boolean {
   return isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tagName.toUpperCase());
 }
+
+/* ------------------------------------------------------------------ */
+/* bughunt7 M5/M6/L7: checkout honesty guards (pure, unit-tested)       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Sequence guard for async coupon validation (M6): each request takes
+ * a ticket; only the latest ticket may apply its response, so an
+ * out-of-order reply for a previous plan/term/code can never make the
+ * displayed total (or wallet-first tick) understate the real charge.
+ */
+export interface SequenceGuard {
+  next(): number;
+  isCurrent(ticket: number): boolean;
+  invalidate(): void;
+}
+export function createSequenceGuard(): SequenceGuard {
+  let current = 0;
+  return {
+    next: () => ++current,
+    isCurrent: (ticket) => ticket === current,
+    invalidate: () => { current += 1; },
+  };
+}
+
+/**
+ * One-shot submit guard (M5/L8): first submit wins; double-tap /
+ * re-submit while the POST is in flight is refused. The idempotency
+ * key stays stable for the whole page intent, so even a resubmit that
+ * slips through replays the same order instead of double-debiting.
+ */
+export interface SubmitGuard {
+  tryAcquire(): boolean;
+  release(): void;
+  readonly locked: boolean;
+}
+export function createSubmitGuard(): SubmitGuard {
+  let locked = false;
+  return {
+    tryAcquire: () => {
+      if (locked) return false;
+      locked = true;
+      return true;
+    },
+    release: () => { locked = false; },
+    get locked() { return locked; },
+  };
+}
+
+/** L7: remembered choices are scoped per account (shared-browser leak)
+ *  and expire, so a stale 12-month term cannot re-arm months later. */
+export const REMEMBERED_TTL_MS = 30 * 86_400_000;
+export function rememberedKey(base: string, accountId: number | null | undefined): string {
+  return accountId && Number.isSafeInteger(accountId) && accountId > 0
+    ? `${base}_a${accountId}`
+    : `${base}_anon`;
+}
+export function wrapRemembered(value: string, now = Date.now()): string {
+  return JSON.stringify({ v: value, at: now });
+}
+/** Unwrap a remembered value; legacy unscoped/plain or expired -> null. */
+export function unwrapRemembered(
+  raw: string | null | undefined,
+  now = Date.now(),
+  ttlMs = REMEMBERED_TTL_MS,
+): string | null {
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw) as unknown;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const { v, at } = data as { v?: unknown; at?: unknown };
+    if (typeof v !== 'string' || typeof at !== 'number') return null;
+    if (!Number.isFinite(at) || at > now + 60_000 || now - at > ttlMs) return null;
+    return v;
+  } catch {
+    return null;
+  }
+}
