@@ -465,14 +465,19 @@ async function withDownloadSlot<T>(run: () => Promise<T>): Promise<T> {
       throw new InstallerError('upstream',
         'Đang có quá nhiều lượt tải plugin/mod cùng lúc, chờ một lúc rồi thử lại.', 429);
     }
+    /* Slot is transferred directly from the finishing download:
+       downloadActive stays constant, so a new caller cannot slip
+       between the decrement and the waiter's resumption. */
     await new Promise<void>((resolve) => downloadWaiters.push(resolve));
+  } else {
+    downloadActive += 1;
   }
-  downloadActive += 1;
   try {
     return await run();
   } finally {
-    downloadActive -= 1;
-    downloadWaiters.shift()?.();
+    const next = downloadWaiters.shift();
+    if (next) next();
+    else downloadActive -= 1;
   }
 }
 
@@ -775,6 +780,11 @@ export function selectModrinthFile(
     !/[-_.](sources|javadoc|dev|api)[-_.]/i.test(String(f.filename)));
   const candidates = main.length ? main : files;
   if (candidates.length === 1) return { file: candidates[0], blockedReason: null };
+  /* Datapack/resourcepack have a single loader facet; per-loader
+     file splitting is a plugin/mod shape only. */
+  if (kind !== 'plugin' && kind !== 'mod') {
+    return { file: modrinthPrimaryFile(version), blockedReason: null };
+  }
   const wanted = profile.loaders[kind] ?? [];
   const byToken = (tokens: string[]) => candidates.filter((f) =>
     fileNameLoaderTokens(String(f.filename)).some((t) => tokens.includes(t)));
