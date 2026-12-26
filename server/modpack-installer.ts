@@ -4,21 +4,22 @@ import { database } from './accounts';
 import {
   ARTIFACT_TARGET_DIRS,
   type ArtifactKind,
-  type RecipeArtifact,
 } from './egg-recipe';
 import {
   ARTIFACT_MAX_BYTES,
   HANGAR_API_HOSTS,
-  HANGAR_DOWNLOAD_HOSTS,
   MODRINTH_API_HOSTS,
   MODRINTH_DOWNLOAD_HOSTS,
   RecipeArtifactError,
   assertAllowedArtifactHost,
   fetchArtifactCapped,
   rateLimitWaitMs,
-  resolveHangarDownload,
   type ArtifactHttpFetch,
 } from './egg-recipes';
+import {
+  modrinthImageProxyUrl,
+  safeModrinthImageUrl,
+} from './modrinth-images';
 import { gameEggById } from './games-catalog';
 import {
   deleteAgentPath,
@@ -41,24 +42,33 @@ import { getInfraNode, isPayByPlayService, type InfraNode } from './shop';
 /**
  * One-click modpack/plugin installer for the Minecraft panel.
  *
- * Browse/search Modrinth (plugin/mod/datapack/resourcepack) and Hangar
- * (PAPER plugins only), filtered by the service's Minecraft version +
- * loader/software taken from the egg/service config, then install into
- * the fixed target folder (ARTIFACT_TARGET_DIRS) through the agent /
- * Docker file API.
+ * Browse/search Modrinth — the canonical (only) source for
+ * plugin/mod/datapack/resourcepack/modpack and for project artwork —
+ * filtered by the service's Minecraft version + loader/software taken
+ * from the egg/service config, then install into the fixed target
+ * folder (ARTIFACT_TARGET_DIRS) through the agent / Docker file API.
+ *
+ * Hangar was removed as a search/versions/install source
+ * (2026-12-26, Modrinth-canonical consolidation). A gated legacy path
+ * remains ONLY for update-check of already-installed Hangar rows
+ * (service_addons.source='hangar'); remove stays source-agnostic and
+ * the DB CHECK keeps 'hangar' while such rows may exist. New installs
+ * from Hangar are refused; known Modrinth gaps (ProtocolLib,
+ * Floodgate Paper build, BetterRTP) go through manual jar upload.
  *
  * Safety (same artifact rules as community recipes, egg-recipes.ts):
  * - No free-form URLs anywhere in this flow: the client only sends
  *   source + kind + project id + version id. Every upstream URL is
  *   built here and fetched through the host-allowlisted, DNS-pinned,
  *   size-capped fetcher (redirect hops re-checked).
- * - Hash verification before anything is written: Hangar fileInfo
- *   sha256, Modrinth file sha512 (Modrinth publishes no sha256); the
- *   sha256 of the verified bytes is pinned in service_addons either way.
+ * - Hash verification before anything is written: Modrinth file
+ *   sha512 (Modrinth publishes no sha256); the sha256 of the verified
+ *   bytes is pinned in service_addons either way.
  * - Compatibility is re-validated at install time against the live
  *   version metadata (loaders + game versions), never trusted from
  *   the search response or the client.
- * - External-only Hangar versions are refused (no off-allowlist fetch).
+ * - Project icons/gallery are served through the same-origin cache
+ *   proxy (server/modrinth-images.ts), never hotlinked.
  */
 
 export type AddonKind = ArtifactKind;
@@ -126,9 +136,6 @@ export interface InstallerProfile {
   loaders: Partial<Record<InstallerKind, string[]>>;
   /** .mrpack modpack install (modded egg only; Paper cannot run mods). */
   modpack: boolean;
-  /** Hangar PAPER plugins (not for Folia: PAPER builds are not
-   *  guaranteed folia-supported). */
-  hangar: boolean;
 }
 
 export type InstallerReason = 'ok' | 'not-minecraft' | 'bedrock' | 'no-egg' | 'bad-version';
@@ -172,7 +179,6 @@ export function resolveInstallerProfile(
         kinds: ['plugin', 'datapack', 'resourcepack'],
         loaders: { plugin: pluginLoaders, ...shared },
         modpack: false,
-        hangar: loader !== 'folia',
       },
     };
   }
@@ -185,7 +191,6 @@ export function resolveInstallerProfile(
       kinds: ['mod', 'modpack', 'datapack', 'resourcepack'],
       loaders: { mod: [loader], modpack: [loader], ...shared },
       modpack: true,
-      hangar: false,
     },
   };
 }
@@ -352,6 +357,12 @@ export interface InstalledAddon {
   updated_at: number;
   /** UX M4: last update-check attempt; drives rotation past the cap. */
   last_checked_at: number | null;
+  /** Modrinth project icon (cdn.modrinth.com URL) pinned at install
+   *  time; null for legacy Hangar rows / pre-artwork installs. The
+   *  browser only ever sees the same-origin proxy URL. */
+  icon_url: string | null;
+  /** Modrinth project colour (0xRRGGBB) for the fallback tile. */
+  color: number | null;
 }
 
 let tablesReadyFor: ReturnType<typeof database> | null = null;
@@ -378,6 +389,8 @@ export function ensureAddonTables() {
       installed_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       last_checked_at INTEGER,
+      icon_url TEXT,
+      color INTEGER,
       UNIQUE (service_id, source, kind, project_id)
     );
     CREATE INDEX IF NOT EXISTS service_addons_service
@@ -403,7 +416,9 @@ export function ensureAddonTables() {
       prev_snapshot_files TEXT NOT NULL DEFAULT '[]',
       installed_by INTEGER,
       installed_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      icon_url TEXT,
+      color INTEGER
     );
     CREATE TABLE IF NOT EXISTS service_modpack_files (
       modpack_id TEXT NOT NULL REFERENCES service_modpacks(id) ON DELETE CASCADE,
@@ -431,6 +446,23 @@ export function ensureAddonTables() {
   );
   if (!addonColumns.has('last_checked_at')) {
     db.run('ALTER TABLE service_addons ADD COLUMN last_checked_at INTEGER');
+  }
+  /* Modrinth-canonical artwork migration (older DBs). */
+  if (!addonColumns.has('icon_url')) {
+    db.run('ALTER TABLE service_addons ADD COLUMN icon_url TEXT');
+  }
+  if (!addonColumns.has('color')) {
+    db.run('ALTER TABLE service_addons ADD COLUMN color INTEGER');
+  }
+  const packColumns = new Set(
+    db.query<{ name: string }, []>('PRAGMA table_info(service_modpacks)')
+      .all().map((row) => row.name),
+  );
+  if (!packColumns.has('icon_url')) {
+    db.run('ALTER TABLE service_modpacks ADD COLUMN icon_url TEXT');
+  }
+  if (!packColumns.has('color')) {
+    db.run('ALTER TABLE service_modpacks ADD COLUMN color INTEGER');
   }
   tablesReadyFor = db;
 }
@@ -724,14 +756,6 @@ async function withServiceInstallLock<T>(
   }
 }
 
-function cleanRecipeMessage(message: string): string {
-  return message
-    .replace(/;\s*chưa trừ tiền\.?/gi, '.')
-    .replace(/\s*Chưa trừ tiền\.?/gi, '')
-    .replace(/\.\./g, '.')
-    .trim();
-}
-
 function mapUpstreamError(
   error: unknown, what: string, kind: 'metadata' | 'artifact' = 'artifact',
 ): InstallerError {
@@ -865,7 +889,13 @@ export interface AddonSearchHit {
   author: string;
   downloads: number;
   follows: number;
+  /** Same-origin proxy URL for the Modrinth project icon. */
   iconUrl: string | null;
+  /** Same-origin proxy URL for the featured gallery image; only
+   *  rendered in the expanded version/detail view, never in lists. */
+  featuredGalleryUrl: string | null;
+  /** Modrinth project colour (0xRRGGBB) for the fallback tile. */
+  color: number | null;
   categories: string[];
   updatedAt: string | null;
   installedVersion: string | null;
@@ -905,28 +935,29 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0
 const strList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 
-/** Icons only from the registries' own CDNs (no arbitrary hotlinks). */
-function safeIconUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string' || !raw) return null;
-  try {
-    const url = new URL(raw);
-    const host = url.hostname.toLowerCase();
-    if (url.protocol !== 'https:') return null;
-    if (host === 'cdn.modrinth.com' || host === 'hangarcdn.papermc.io'
-      || host === 'hangar.papermc.io') return url.toString();
-  } catch { /* ignore */ }
-  return null;
+/** Modrinth colour is a 0xRRGGBB integer; anything else is dropped. */
+function safeColor(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isInteger(raw)
+    && raw >= 0 && raw <= 0xffffff ? raw : null;
 }
 
 const MODRINTH_ID_RE = /^[A-Za-z0-9_-]{2,64}$/;
-const HANGAR_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const HANGAR_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 
 function validateKindSource(
   profile: InstallerProfile, source: string, kind: string,
   opts: { allowModpack?: boolean } = {},
-): { source: AddonSource; kind: InstallerKind } {
-  if (source !== 'modrinth' && source !== 'hangar') fail('invalid', 'Nguồn không hợp lệ.');
+): { source: 'modrinth'; kind: InstallerKind } {
+  /* Hangar retired as an install/search source: old clients and
+     deep links get a clear, stable refusal instead of a dead path.
+     Already-installed Hangar rows keep update-check + remove. */
+  if (source === 'hangar') {
+    fail('incompatible',
+      'Nguồn Hangar đã ngừng hỗ trợ cài mới; Micahost dùng Modrinth làm nguồn plugin/mod. '
+      + 'Plugin chưa có trên Modrinth (vd ProtocolLib, Floodgate bản Paper, BetterRTP) '
+      + 'hãy tải file jar lên thủ công trong mục Tệp.', 409);
+  }
+  if (source !== 'modrinth') fail('invalid', 'Nguồn không hợp lệ.');
   if (kind !== 'modpack' && !ADDON_KINDS.includes(kind as AddonKind)) {
     fail('invalid', 'Loại nội dung không hợp lệ.');
   }
@@ -938,15 +969,11 @@ function validateKindSource(
       ? 'Modpack .mrpack chỉ cài được trên server Modded (Fabric/Forge/NeoForge); server Paper/Purpur/Folia chạy plugin, không chạy mod.'
       : `Server ${profile.loader} không dùng loại ${kind}.`, 409);
   }
-  if (source === 'hangar' && (kind !== 'plugin' || !profile.hangar)) {
-    fail('incompatible', 'Hangar chỉ có plugin PAPER cho server Paper/Purpur.', 409);
-  }
-  return { source: source as AddonSource, kind: kind as InstallerKind };
+  return { source: 'modrinth', kind: kind as InstallerKind };
 }
 
-function validateProjectId(source: AddonSource, projectId: string) {
-  const re = source === 'modrinth' ? MODRINTH_ID_RE : HANGAR_SLUG_RE;
-  if (!re.test(projectId)) fail('invalid', 'Mã dự án không hợp lệ.');
+function validateProjectId(projectId: string) {
+  if (!MODRINTH_ID_RE.test(projectId)) fail('invalid', 'Mã dự án không hợp lệ.');
 }
 
 /* ---------------- Modrinth ---------------- */
@@ -990,7 +1017,9 @@ export function parseModrinthSearch(json: unknown, kind: InstallerKind): {
       author: str(hit.author).slice(0, 80),
       downloads: num(hit.downloads),
       follows: num(hit.follows),
-      iconUrl: safeIconUrl(hit.icon_url),
+      iconUrl: modrinthImageProxyUrl(hit.icon_url),
+      featuredGalleryUrl: modrinthImageProxyUrl(hit.featured_gallery),
+      color: safeColor(hit.color),
       categories: strList(hit.display_categories).slice(0, 6),
       updatedAt: typeof hit.date_modified === 'string' ? hit.date_modified : null,
       installedVersion: null,
@@ -1164,51 +1193,13 @@ export function parseModrinthVersions(
     .slice(0, 30);
 }
 
-/* ---------------- Hangar ---------------- */
-
-export function buildHangarSearchUrl(
-  profile: InstallerProfile, query: string, offset: number,
-): string {
-  const params = new URLSearchParams({
-    platform: 'PAPER',
-    version: profile.mcVersion,
-    sort: query ? 'downloads' : 'downloads',
-    limit: String(ADDON_SEARCH_PAGE),
-    offset: String(offset),
-  });
-  if (query) params.set('query', query);
-  return `https://hangar.papermc.io/api/v1/projects?${params}`;
-}
-
-export function parseHangarSearch(json: unknown): { hits: AddonSearchHit[]; total: number } {
-  const root = record(json);
-  const pagination = record(root.pagination);
-  const hits = (Array.isArray(root.result) ? root.result : []).flatMap((raw) => {
-    const project = record(raw);
-    const namespace = record(project.namespace);
-    const slug = str(namespace.slug) || str(project.name);
-    if (!HANGAR_SLUG_RE.test(slug)) return [];
-    if (str(project.visibility) && str(project.visibility) !== 'public') return [];
-    const stats = record(project.stats);
-    const settings = record(project.settings);
-    return [{
-      source: 'hangar' as const,
-      kind: 'plugin' as const,
-      projectId: slug,
-      slug,
-      title: str(project.name, slug).slice(0, 120),
-      description: str(project.description).slice(0, 300),
-      author: str(namespace.owner).slice(0, 80),
-      downloads: num(stats.downloads),
-      follows: num(stats.stars),
-      iconUrl: safeIconUrl(project.avatarUrl),
-      categories: [str(project.category)].filter(Boolean),
-      updatedAt: typeof project.lastUpdated === 'string' ? project.lastUpdated : null,
-      installedVersion: null,
-    }];
-  });
-  return { hits, total: num(pagination.count) };
-}
+/* -------- Hangar (gated legacy: update-check only) -------- */
+/* Search/versions/install from Hangar were removed 2026-12-26.
+   What remains below exists solely so checkAddonUpdates can still
+   report newer versions for already-installed Hangar rows during
+   the deprecation window. Delete this section (plus the recipe
+   Hangar resolver) once no service_addons rows / published recipes
+   reference Hangar. */
 
 /**
  * Hangar platformDependencies entries: exact ("1.21.4"), wildcard
@@ -1369,30 +1360,25 @@ export async function searchAddons(
   input: { source: string; kind: string; query?: string; offset?: number },
 ): Promise<{ hits: AddonSearchHit[]; total: number; offset: number }> {
   const profile = requireProfile(ctx);
-  const { source, kind } = validateKindSource(profile, input.source, input.kind);
+  const { kind } = validateKindSource(profile, input.source, input.kind);
   const query = (input.query ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80);
   const offset = Math.min(10_000, Math.max(0, Math.floor(input.offset ?? 0) || 0));
-  const result = source === 'modrinth'
-    ? parseModrinthSearch(
-      await fetchUpstreamJson(buildModrinthSearchUrl(profile, kind, query, offset),
-        MODRINTH_API_HOSTS, 'Modrinth'), kind)
-    : parseHangarSearch(
-      await fetchUpstreamJson(buildHangarSearchUrl(profile, query, offset),
-        HANGAR_API_HOSTS, 'Hangar'));
+  const result = parseModrinthSearch(
+    await fetchUpstreamJson(buildModrinthSearchUrl(profile, kind, query, offset),
+      MODRINTH_API_HOSTS, 'Modrinth'), kind);
   return { hits: markInstalled(ctx.serviceId, result.hits), total: result.total, offset };
 }
 
 function markDependencyInstalled(
-  serviceId: string, source: AddonSource, versions: AddonVersion[],
+  serviceId: string, versions: AddonVersion[],
 ) {
   const installed = listInstalledAddons(serviceId)
-    .filter((r) => r.source === source);
+    .filter((r) => r.source === 'modrinth');
   const idsFor = (kind: InstallerKind) =>
     new Set(installed.filter((r) => r.kind === kind).map((r) => r.project_id));
   /* L2 (bughunt8): never match on the client-supplied project_name
-     label, and never cross source/kind boundaries. Name matching is
-     only for id-less deps (Hangar) against the server-resolved
-     project id/slug of the same source. */
+     label, and never cross kind boundaries. Name matching is only
+     for id-less deps against the server-resolved project id/slug. */
   const slugsFor = (kind: InstallerKind) => new Set(installed
     .filter((r) => r.kind === kind)
     .flatMap((r) => [r.project_id.toLowerCase(), r.project_slug.toLowerCase()])
@@ -1413,21 +1399,17 @@ export async function listAddonVersions(
   input: { source: string; kind: string; projectId: string },
 ): Promise<AddonVersion[]> {
   const profile = requireProfile(ctx);
-  const { source, kind } = validateKindSource(profile, input.source, input.kind);
-  validateProjectId(source, input.projectId);
-  const versions = source === 'modrinth'
-    ? kind === 'modpack'
-      ? parseModpackVersions(
-        await fetchUpstreamJson(buildModrinthVersionsUrl(profile, kind, input.projectId),
-          MODRINTH_API_HOSTS, 'Modrinth'), profile, input.projectId)
-      : parseModrinthVersions(
-        await fetchUpstreamJson(buildModrinthVersionsUrl(profile, kind, input.projectId),
-          MODRINTH_API_HOSTS, 'Modrinth'), profile, kind, input.projectId)
-    : parseHangarVersions(
-      await fetchUpstreamJson(buildHangarVersionsUrl(profile, input.projectId),
-        HANGAR_API_HOSTS, 'Hangar'), profile, input.projectId);
-  if (source === 'modrinth') await resolveModrinthDependencyNames(versions);
-  markDependencyInstalled(ctx.serviceId, source, versions);
+  const { kind } = validateKindSource(profile, input.source, input.kind);
+  validateProjectId(input.projectId);
+  const versions = kind === 'modpack'
+    ? parseModpackVersions(
+      await fetchUpstreamJson(buildModrinthVersionsUrl(profile, kind, input.projectId),
+        MODRINTH_API_HOSTS, 'Modrinth'), profile, input.projectId)
+    : parseModrinthVersions(
+      await fetchUpstreamJson(buildModrinthVersionsUrl(profile, kind, input.projectId),
+        MODRINTH_API_HOSTS, 'Modrinth'), profile, kind, input.projectId);
+  await resolveModrinthDependencyNames(versions);
+  markDependencyInstalled(ctx.serviceId, versions);
   return versions;
 }
 
@@ -1590,12 +1572,35 @@ const fileOps = {
 interface ResolvedInstall {
   projectSlug: string;
   projectName: string;
+  iconUrl: string | null;
+  color: number | null;
   versionName: string;
   versionPublishedAt: number | null;
   fileName: string;
   bytes: Uint8Array;
   sha256: string;
   dependencies: AddonDependencyHint[];
+}
+
+/** Project artwork/name from Modrinth, best-effort: an artwork
+ *  failure must never fail an install whose file verified. */
+async function fetchModrinthArtwork(projectId: string): Promise<{
+  iconUrl: string | null; color: number | null; slug: string; title: string;
+}> {
+  try {
+    const json = await fetchUpstreamJson(
+      `https://api.modrinth.com/v2/project/${encodeURIComponent(projectId)}`,
+      MODRINTH_API_HOSTS, 'Modrinth');
+    const project = record(json);
+    return {
+      iconUrl: safeModrinthImageUrl(project.icon_url),
+      color: safeColor(project.color),
+      slug: str(project.slug).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64),
+      title: str(project.title).slice(0, 120),
+    };
+  } catch {
+    return { iconUrl: null, color: null, slug: '', title: '' };
+  }
 }
 
 async function resolveModrinthInstall(
@@ -1641,75 +1646,17 @@ async function resolveModrinthInstall(
     fail('hash-mismatch', 'File tải về không khớp sha512/kích thước trên Modrinth; chưa ghi vào server.', 502);
   }
   const parsed = parseModrinthVersions([json], profile, kind, projectId)[0];
+  const artwork = await fetchModrinthArtwork(projectId);
   return {
-    projectSlug: '',
-    projectName: str(version.name, projectId).slice(0, 120),
+    projectSlug: artwork.slug,
+    projectName: artwork.title || str(version.name, projectId).slice(0, 120),
+    iconUrl: artwork.iconUrl,
+    color: artwork.color,
     versionName: str(version.version_number, versionId).slice(0, 80),
     versionPublishedAt: parsed?.publishedAt ? Date.parse(parsed.publishedAt) || null : null,
     fileName: fileName!,
     bytes,
     sha256: createHash('sha256').update(bytes).digest('hex'),
-    dependencies: parsed?.dependencies ?? [],
-  };
-}
-
-async function resolveHangarInstall(
-  profile: InstallerProfile, projectId: string, versionId: string,
-): Promise<ResolvedInstall> {
-  const json = await fetchUpstreamJson(
-    `https://hangar.papermc.io/api/v1/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}`,
-    HANGAR_API_HOSTS, 'Hangar', { fresh: true });
-  const version = record(json);
-  if (!hangarVersionCompatible(profile, version)) {
-    fail('incompatible',
-      `Phiên bản này không có file PAPER cho Minecraft ${profile.mcVersion}.`, 409);
-  }
-  const entry = hangarPaperEntry(version)!;
-  if (typeof entry.downloadUrl !== 'string' || !entry.downloadUrl) {
-    fail('external-only',
-      'Phiên bản này chỉ có link tải ngoài Hangar nên không cài tự động được.', 409);
-  }
-  const fileInfo = record(entry.fileInfo);
-  const pinnedSha = str(fileInfo.sha256Hash).toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(pinnedSha)) {
-    fail('hash-mismatch', 'Hangar không cung cấp sha256 để đối chiếu file.', 502);
-  }
-  // Reuse the recipe Hangar resolver: visibility, exact version, PAPER
-  // file, hosted-only, host allowlist, hash/size pins.
-  const artifact: RecipeArtifact = {
-    kind: 'plugin',
-    name: projectId,
-    source: { type: 'hangar', projectId, versionId },
-    fileName: safeAddonFileName(fileInfo.name, 'plugin') ?? 'plugin.jar',
-    sha256: pinnedSha,
-    sizeBytes: num(fileInfo.sizeBytes) || undefined,
-  };
-  let resolved;
-  try {
-    resolved = resolveHangarDownload(artifact, json);
-  } catch (error) {
-    const message = cleanRecipeMessage(error instanceof Error ? error.message : '');
-    if (/externalUrl|link tải ngoài/i.test(message)) fail('external-only', message, 409);
-    if (/host Hangar cho phép/i.test(message)) fail('host-blocked', message, 502);
-    if (/64MB/i.test(message)) fail('too-large', message, 413);
-    fail('incompatible', message || 'Phiên bản Hangar không cài tự động được.', 409);
-  }
-  const fileName = safeAddonFileName(resolved!.fileName, 'plugin');
-  if (!fileName) fail('incompatible', 'Tên file trên Hangar không hợp lệ.', 409);
-  const bytes = await fetchUpstreamBytes(resolved!.downloadUrl, HANGAR_DOWNLOAD_HOSTS, 'Hangar');
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  if (bytes.byteLength !== resolved!.sizeBytes || sha256 !== resolved!.sha256) {
-    fail('hash-mismatch', 'File tải về không khớp sha256/kích thước trên Hangar; chưa ghi vào server.', 502);
-  }
-  const parsed = parseHangarVersions({ result: [json] }, profile, projectId)[0];
-  return {
-    projectSlug: projectId,
-    projectName: projectId,
-    versionName: str(version.name, versionId).slice(0, 80),
-    versionPublishedAt: parsed?.publishedAt ? Date.parse(parsed.publishedAt) || null : null,
-    fileName: fileName!,
-    bytes,
-    sha256,
     dependencies: parsed?.dependencies ?? [],
   };
 }
@@ -1799,9 +1746,8 @@ export async function installAddon(
     const profile = ctx.profile!;
     const { source, kind: kindRaw } = validateKindSource(profile, input.source, input.kind, { allowModpack: false });
     const kind = kindRaw as AddonKind;
-    validateProjectId(source, input.projectId);
-    const versionRe = source === 'modrinth' ? MODRINTH_ID_RE : HANGAR_VERSION_RE;
-    if (!versionRe.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
+    validateProjectId(input.projectId);
+    if (!MODRINTH_ID_RE.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
 
     ensureAddonTables();
     const db = database();
@@ -1819,9 +1765,8 @@ export async function installAddon(
     };
     assertCountCap(readExisting());
 
-    const resolved = source === 'modrinth'
-      ? await resolveModrinthInstall(profile, kind, input.projectId, input.versionId)
-      : await resolveHangarInstall(profile, input.projectId, input.versionId);
+    const resolved = await resolveModrinthInstall(
+      profile, kind, input.projectId, input.versionId);
 
     /* M4: suspension/expiry/reassignment during the download stops
        the write; M1: existing/count are re-read after the download
@@ -1941,8 +1886,8 @@ export async function installAddon(
       db.query(`INSERT INTO service_addons
         (id, service_id, source, kind, project_id, project_slug, project_name,
          version_id, version_name, version_published_at, file_name, target_dir,
-         sha256, size_bytes, installed_by, installed_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         sha256, size_bytes, installed_by, installed_at, updated_at, icon_url, color)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(service_id, source, kind, project_id) DO UPDATE SET
           project_slug = excluded.project_slug,
           project_name = excluded.project_name,
@@ -1954,13 +1899,16 @@ export async function installAddon(
           sha256 = excluded.sha256,
           size_bytes = excluded.size_bytes,
           installed_by = excluded.installed_by,
-          updated_at = excluded.updated_at`)
+          updated_at = excluded.updated_at,
+          icon_url = COALESCE(excluded.icon_url, service_addons.icon_url),
+          color = COALESCE(excluded.color, service_addons.color)`)
         .run(id, ctx.serviceId, source, kind, input.projectId,
           slugLabel || resolved.projectSlug,
           label || resolved.projectName,
           input.versionId, resolved.versionName, resolved.versionPublishedAt,
           resolved.fileName, targetDir, resolved.sha256, resolved.bytes.byteLength,
-          input.actorId, existing?.installed_at ?? now, now);
+          input.actorId, existing?.installed_at ?? now, now,
+          resolved.iconUrl, resolved.color);
     } catch (error) {
       /* Pin failed: remove the new file and restore the backup so
          disk and DB keep agreeing on the previously working jar. */
@@ -2010,7 +1958,7 @@ export async function installAddon(
     const addon = db.query<InstalledAddon, [string]>(
       'SELECT * FROM service_addons WHERE id = ?',
     ).get(id)!;
-    markDependencyInstalled(ctx.serviceId, source, [{
+    markDependencyInstalled(ctx.serviceId, [{
       kind, dependencies: resolved.dependencies,
     } as AddonVersion]);
     return {
@@ -2068,6 +2016,59 @@ export interface InstalledAddonView extends InstalledAddon {
   /** L4: on-disk presence/size vs the pin. null = could not verify. */
   filePresent: boolean | null;
   fileSizeMatches: boolean | null;
+  /** Same-origin proxy URL for the pinned Modrinth icon. */
+  iconUrl: string | null;
+}
+
+/**
+ * Backfill Modrinth artwork for rows installed before icon pinning
+ * (one bulk /v2/projects call, chunked; best-effort, never fails the
+ * listing). Legacy Hangar rows are skipped — they keep the letter
+ * tile until removed/reinstalled from Modrinth.
+ */
+async function backfillArtwork(serviceId: string): Promise<void> {
+  const db = database();
+  const missingAddons = db.query<{ id: string; project_id: string }, [string]>(
+    `SELECT id, project_id FROM service_addons
+     WHERE service_id = ? AND source = 'modrinth' AND icon_url IS NULL`,
+  ).all(serviceId);
+  const pack = getInstalledModpack(serviceId);
+  const packMissing = pack && !pack.icon_url ? pack : null;
+  const ids = [...new Set([
+    ...missingAddons.map((row) => row.project_id),
+    ...(packMissing ? [packMissing.project_id] : []),
+  ])];
+  if (!ids.length) return;
+  try {
+    const byId = new Map<string, { iconUrl: string | null; color: number | null }>();
+    for (let i = 0; i < ids.length; i += 50) {
+      const params = new URLSearchParams({ ids: JSON.stringify(ids.slice(i, i + 50)) });
+      const json = await fetchUpstreamJson(
+        `https://api.modrinth.com/v2/projects?${params}`, MODRINTH_API_HOSTS, 'Modrinth');
+      for (const raw of Array.isArray(json) ? json : []) {
+        const project = record(raw);
+        if (str(project.id)) {
+          byId.set(str(project.id), {
+            iconUrl: safeModrinthImageUrl(project.icon_url),
+            color: safeColor(project.color),
+          });
+        }
+      }
+    }
+    const updateAddon = db.query(
+      'UPDATE service_addons SET icon_url = ?, color = COALESCE(color, ?) WHERE id = ?');
+    for (const row of missingAddons) {
+      const art = byId.get(row.project_id);
+      if (art?.iconUrl) updateAddon.run(art.iconUrl, art.color, row.id);
+    }
+    if (packMissing) {
+      const art = byId.get(packMissing.project_id);
+      if (art?.iconUrl) {
+        db.query('UPDATE service_modpacks SET icon_url = ?, color = COALESCE(color, ?) WHERE id = ?')
+          .run(art.iconUrl, art.color, packMissing.id);
+      }
+    }
+  } catch { /* artwork is cosmetic; letter tile meanwhile */ }
 }
 
 /**
@@ -2081,9 +2082,13 @@ export interface InstalledAddonView extends InstalledAddon {
 export async function listInstalledAddonViews(
   ctx: InstallerContext,
 ): Promise<InstalledAddonView[]> {
+  await backfillArtwork(ctx.serviceId);
   const rows = listInstalledAddons(ctx.serviceId);
+  const view = (row: InstalledAddon) => ({
+    ...row, iconUrl: modrinthImageProxyUrl(row.icon_url),
+  });
   if (!rows.length || !ctx.containerId || !ctx.nodeId) {
-    return rows.map((row) => ({ ...row, filePresent: null, fileSizeMatches: null }));
+    return rows.map((row) => ({ ...view(row), filePresent: null, fileSizeMatches: null }));
   }
   const byDir = new Map<string, AddonFileEntry[] | null>();
   for (const dir of new Set(rows.map((r) => r.target_dir))) {
@@ -2096,12 +2101,12 @@ export async function listInstalledAddonViews(
   }
   return rows.map((row) => {
     const entries = byDir.get(row.target_dir);
-    if (!entries) return { ...row, filePresent: null, fileSizeMatches: null };
+    if (!entries) return { ...view(row), filePresent: null, fileSizeMatches: null };
     const entry = entries.find(
       (e) => e.name.toLowerCase() === row.file_name.toLowerCase());
-    if (!entry) return { ...row, filePresent: false, fileSizeMatches: false };
+    if (!entry) return { ...view(row), filePresent: false, fileSizeMatches: false };
     return {
-      ...row,
+      ...view(row),
       filePresent: true,
       fileSizeMatches: entry.size === null ? null : entry.size === row.size_bytes,
     };
@@ -2159,11 +2164,12 @@ export async function checkAddonUpdates(
       const index = cursor++;
       const row = installed[index];
       try {
-        /* L1: rows whose kind/source the current profile no longer
-           offers (egg/loader switch) get no update suggestion that
-           install would then reject. */
+        /* L1: rows whose kind the current profile no longer offers
+           (egg/loader switch) get no update suggestion. Legacy
+           Hangar rows keep update-check (gated legacy path) except
+           on Folia, where PAPER builds were never guaranteed. */
         if (!profile.kinds.includes(row.kind)
-          || (row.source === 'hangar' && !profile.hangar)) {
+          || (row.source === 'hangar' && profile.loader === 'folia')) {
           results[index] = {
             installId: row.id, updateAvailable: false,
             latestVersionId: null, latestVersionName: null,
@@ -2310,6 +2316,9 @@ export interface InstalledModpack {
   installed_by: number | null;
   installed_at: number;
   updated_at: number;
+  /** Modrinth project icon pinned at install time (see InstalledAddon). */
+  icon_url: string | null;
+  color: number | null;
 }
 
 export interface ModpackFileRecord {
@@ -3069,8 +3078,9 @@ async function installModpackBody(
     fail('incompatible',
       'Modpack .mrpack chỉ cài được trên server Modded (Fabric/Forge/NeoForge).', 409);
   }
-  validateProjectId('modrinth', input.projectId);
+  validateProjectId(input.projectId);
   if (!MODRINTH_ID_RE.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
+  const artwork = await fetchModrinthArtwork(input.projectId);
 
   // Fresh version metadata; compatibility re-validated, never trusted
   // from search/client (same rule as single-file installs).
@@ -3383,8 +3393,8 @@ async function installModpackBody(
          version_id, version_name, version_published_at, pack_file_name,
          pack_sha256, mc_version, loader, loader_version, file_count,
          total_bytes, prev_snapshot_path, prev_snapshot_files,
-         installed_by, installed_at, updated_at)
-        VALUES (?, ?, 'modrinth', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         installed_by, installed_at, updated_at, icon_url, color)
+        VALUES (?, ?, 'modrinth', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(service_id) DO UPDATE SET
           project_id = excluded.project_id,
           project_slug = excluded.project_slug,
@@ -3402,9 +3412,11 @@ async function installModpackBody(
           prev_snapshot_path = excluded.prev_snapshot_path,
           prev_snapshot_files = excluded.prev_snapshot_files,
           installed_by = excluded.installed_by,
-          updated_at = excluded.updated_at`)
-        .run(packId, ctx.serviceId, input.projectId, slugLabel,
-          label || plan.packName || input.projectId,
+          updated_at = excluded.updated_at,
+          icon_url = COALESCE(excluded.icon_url, service_modpacks.icon_url),
+          color = COALESCE(excluded.color, service_modpacks.color)`)
+        .run(packId, ctx.serviceId, input.projectId, slugLabel || artwork.slug,
+          label || artwork.title || plan.packName || input.projectId,
           input.versionId, parsedVersion!.versionName,
           parsedVersion!.publishedAt ? Date.parse(parsedVersion!.publishedAt) || null : null,
           parsedVersion!.fileName,
@@ -3413,7 +3425,8 @@ async function installModpackBody(
           plan.files.length, planTotalBytes,
           prevSnapshotFiles.length ? prevDir : null,
           JSON.stringify(prevSnapshotFiles),
-          input.actorId, existing?.installed_at ?? now, now);
+          input.actorId, existing?.installed_at ?? now, now,
+          artwork.iconUrl, artwork.color);
       db.query('DELETE FROM service_modpack_files WHERE service_id = ?')
         .run(ctx.serviceId);
       const insertFile = db.query(`INSERT INTO service_modpack_files

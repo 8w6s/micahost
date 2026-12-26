@@ -182,13 +182,11 @@ afterAll(() => {
 test('profile: paper loaders, folia strict, modded loader, bedrock unsupported', () => {
   const paper = addons.resolveInstallerProfile('minecraft-paper', { MINECRAFT_VERSION: '1.21.4' });
   expect(paper.profile?.loaders.plugin).toEqual(['paper', 'spigot', 'bukkit']);
-  expect(paper.profile?.hangar).toBe(true);
   expect(paper.profile?.kinds).toEqual(['plugin', 'datapack', 'resourcepack']);
 
   const folia = addons.resolveInstallerProfile('minecraft-paper',
     { MINECRAFT_VERSION: '1.21.4', SERVER_SOFTWARE: 'folia' });
   expect(folia.profile?.loaders.plugin).toEqual(['folia']);
-  expect(folia.profile?.hangar).toBe(false);
 
   const purpur = addons.resolveInstallerProfile('minecraft-paper',
     { MINECRAFT_VERSION: '1.21.4', SERVER_SOFTWARE: 'purpur' });
@@ -198,7 +196,6 @@ test('profile: paper loaders, folia strict, modded loader, bedrock unsupported',
     { MINECRAFT_VERSION: '1.21.1', LOADER: 'neoforge' });
   expect(modded.profile?.loaders.mod).toEqual(['neoforge']);
   expect(modded.profile?.kinds).toEqual(['mod', 'modpack', 'datapack', 'resourcepack']);
-  expect(modded.profile?.hangar).toBe(false);
 
   expect(addons.resolveInstallerProfile('minecraft-bedrock', {}).reason).toBe('bedrock');
   expect(addons.resolveInstallerProfile('rust', {}).reason).toBe('not-minecraft');
@@ -235,10 +232,6 @@ test('modrinth search URL carries project_type + version + loader facets', () =>
   ]);
   expect(url.searchParams.get('offset')).toBe('20');
 
-  const hangar = new URL(addons.buildHangarSearchUrl(profile!, 'via', 0));
-  expect(hangar.searchParams.get('platform')).toBe('PAPER');
-  expect(hangar.searchParams.get('version')).toBe('1.21.4');
-  expect(hangar.searchParams.get('query')).toBe('via');
 });
 
 test('hangar platform version matching: exact, wildcard, ranges', () => {
@@ -290,6 +283,8 @@ test('search hits are normalised, icon host allowlisted, installed flag merged',
         project_id: 'projLP', slug: 'luckperms', title: 'LuckPerms',
         description: 'Permissions', author: 'Luck', downloads: 10, follows: 2,
         icon_url: 'https://cdn.modrinth.com/data/projLP/icon.png',
+        featured_gallery: 'https://cdn.modrinth.com/data/projLP/images/shot_350.webp',
+        color: 0x336699,
         project_type: 'mod', all_project_types: ['mod', 'plugin'],
         display_categories: ['paper'],
         date_modified: '2026-12-01T00:00:00Z',
@@ -297,24 +292,51 @@ test('search hits are normalised, icon host allowlisted, installed flag merged',
       {
         project_id: 'projEvil', slug: 'evil', title: 'Evil', description: '',
         author: 'x', downloads: 1, follows: 0,
-        icon_url: 'https://tracker.example/pixel.png',
+        icon_url: 'https://hangarcdn.papermc.io/plugins/Evil/icon.png',
+        featured_gallery: 'https://tracker.example/shot.png',
+        color: 'red',
         project_type: 'plugin', display_categories: [],
       },
     ],
   }) : null];
   const result = await addons.searchAddons(ctx, { source: 'modrinth', kind: 'plugin', query: 'luck' });
   expect(result.total).toBe(2);
-  expect(result.hits[0].iconUrl).toContain('cdn.modrinth.com');
+  /* Browser only ever sees the same-origin proxy URL, never the CDN. */
+  expect(result.hits[0].iconUrl).toStartWith('/api/addon-image?u=');
+  expect(decodeURIComponent(result.hits[0].iconUrl!))
+    .toContain('https://cdn.modrinth.com/data/projLP/icon.png');
+  expect(result.hits[0].featuredGalleryUrl).toStartWith('/api/addon-image?u=');
+  expect(result.hits[0].color).toBe(0x336699);
   expect(result.hits[1].iconUrl).toBeNull();
+  expect(result.hits[1].featuredGalleryUrl).toBeNull();
+  expect(result.hits[1].color).toBeNull();
   expect(result.hits[0].installedVersion).toBeNull();
   const searchCall = httpCalls.find((c) => c.url.includes('/v2/search'))!;
   expect(searchCall.hosts).toEqual(['api.modrinth.com']);
 });
 
-test('kind/source gating: mod on paper, hangar on folia/modded rejected', async () => {
+test('kind/source gating: mod on paper rejected; hangar retired everywhere', async () => {
   const paperCtx = addons.getInstallerContext(insertService('paper-1214'), T0)!;
   await expect(addons.searchAddons(paperCtx, { source: 'modrinth', kind: 'mod' }))
     .rejects.toMatchObject({ code: 'incompatible' });
+  /* Hangar search/versions/install are gone (Modrinth canonical):
+     clear stable refusal naming the manual-upload path, no fetch. */
+  const before = httpCalls.length;
+  for (const attempt of [
+    () => addons.searchAddons(paperCtx, { source: 'hangar', kind: 'plugin' }),
+    () => addons.listAddonVersions(paperCtx,
+      { source: 'hangar', kind: 'plugin', projectId: 'ViaVersion' }),
+    () => addons.installAddon(paperCtx, {
+      source: 'hangar', kind: 'plugin', projectId: 'ViaVersion',
+      versionId: '5.9.0', actorId: ownerId,
+    }),
+  ]) {
+    const error = await attempt().then(() => null, (e: unknown) => e);
+    expect((error as { code?: string }).code).toBe('incompatible');
+    expect((error as Error).message).toContain('Hangar đã ngừng');
+    expect((error as Error).message).toContain('ProtocolLib');
+  }
+  expect(httpCalls.length).toBe(before);
   const foliaCtx = addons.getInstallerContext(insertService('paper-folia'), T0)!;
   await expect(addons.searchAddons(foliaCtx, { source: 'hangar', kind: 'plugin' }))
     .rejects.toMatchObject({ code: 'incompatible' });
@@ -413,29 +435,77 @@ test('datapack installs into world/datapacks as zip; jar rejected for datapack',
   expect(addons.safeAddonFileName('a/b.jar', 'plugin')).toBeNull();
 });
 
-test('hangar install verifies sha256; external-only version refused', async () => {
+test('legacy hangar row: update-check + remove still work, reinstall refused', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  addons.listInstalledAddons(serviceId); // ensure tables
+  fsFiles.set(`${serviceId}:plugins/ViaVersion.jar`,
+    new TextEncoder().encode('viaversion-jar'));
+  database().query(`INSERT INTO service_addons
+    (id, service_id, source, kind, project_id, project_slug, project_name,
+     version_id, version_name, version_published_at, file_name, target_dir,
+     sha256, size_bytes, installed_by, installed_at, updated_at)
+    VALUES ('legacy-vv', ?, 'hangar', 'plugin', 'ViaVersion', 'viaversion',
+     'ViaVersion', '5.8.0', '5.8.0', ?, 'ViaVersion.jar', 'plugins', ?, ?, ?, ?, ?)`)
+    .run(serviceId, Date.parse('2026-11-01T00:00:00Z'), sha256('viaversion-jar'),
+      'viaversion-jar'.length, ownerId, T0, T0);
+
+  /* Gated legacy path: update-check still queries Hangar versions. */
+  routes = [(url) => url.includes('/api/v1/projects/ViaVersion/versions')
+    ? jsonBytes({ result: [hangarVersion()] }) : null];
+  const check = await addons.checkAddonUpdates(ctx);
+  expect(check.updates).toHaveLength(1);
+  expect(check.updates[0].updateAvailable).toBe(true);
+  expect(check.updates[0].latestVersionName).toBe('5.9.0');
+
+  /* But installing/updating from Hangar is refused (see gating test),
+     and remove stays source-agnostic. */
+  const removed = await addons.removeAddon(ctx, { installId: 'legacy-vv' });
+  expect(removed.removed.source).toBe('hangar');
+  expect(removed.fileMissing).toBe(false);
+  expect(hasFile(serviceId, 'plugins/ViaVersion.jar')).toBe(false);
+  expect(addons.listInstalledAddons(serviceId)).toHaveLength(0);
+});
+
+test('install pins Modrinth icon/color; views expose proxy URL; backfill fills old rows', async () => {
   const serviceId = insertService('paper-1214');
   const ctx = addons.getInstallerContext(serviceId, T0)!;
   routes = [
-    (url) => url.includes('/api/v1/projects/ViaVersion/versions/5.9.0')
-      ? jsonBytes(hangarVersion()) : null,
-    (url) => url.startsWith('https://hangarcdn.papermc.io/')
-      ? new TextEncoder().encode('viaversion-jar') : null,
+    (url) => url.includes('/v2/version/') ? jsonBytes(modrinthVersion()) : null,
+    (url) => url.includes('/v2/project/projLP') ? jsonBytes({
+      id: 'projLP', slug: 'luckperms', title: 'LuckPerms',
+      icon_url: 'https://cdn.modrinth.com/data/projLP/icon.png', color: 0x224466,
+    }) : null,
+    (url) => url.startsWith('https://cdn.modrinth.com/')
+      ? new TextEncoder().encode('luckperms-jar-bytes') : null,
   ];
   const result = await addons.installAddon(ctx, {
-    source: 'hangar', kind: 'plugin', projectId: 'ViaVersion', versionId: '5.9.0',
-    projectName: 'ViaVersion', actorId: ownerId,
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1',
+    actorId: ownerId,
   });
-  expect(result.addon.sha256).toBe(sha256('viaversion-jar'));
-  expect(hasFile(serviceId, 'plugins/ViaVersion.jar')).toBe(true);
+  expect(result.addon.icon_url).toBe('https://cdn.modrinth.com/data/projLP/icon.png');
+  expect(result.addon.color).toBe(0x224466);
+  expect(result.addon.project_slug).toBe('luckperms');
 
-  routes = [(url) => url.includes('/versions/9.9.9') ? jsonBytes(hangarVersion({
-    name: '9.9.9',
-    downloads: { PAPER: { downloadUrl: null, externalUrl: 'https://example.com/x.jar', fileInfo: null } },
-  })) : null];
-  await expect(addons.installAddon(ctx, {
-    source: 'hangar', kind: 'plugin', projectId: 'ViaVersion', versionId: '9.9.9', actorId: ownerId,
-  })).rejects.toMatchObject({ code: 'external-only' });
+  const views = await addons.listInstalledAddonViews(ctx);
+  expect(views[0].iconUrl).toStartWith('/api/addon-image?u=');
+
+  /* Pre-artwork row: backfilled via one bulk projects call. */
+  database().query(`INSERT INTO service_addons
+    (id, service_id, source, kind, project_id, project_slug, project_name,
+     version_id, version_name, version_published_at, file_name, target_dir,
+     sha256, size_bytes, installed_by, installed_at, updated_at)
+    VALUES ('old-ess', ?, 'modrinth', 'plugin', 'projEss', 'essentialsx',
+     'EssentialsX', 'verEss1', '2.21.1', ?, 'EssentialsX.jar', 'plugins', ?, 10, ?, ?, ?)`)
+    .run(serviceId, T0, sha256('ess'), ownerId, T0, T0);
+  routes = [(url) => url.includes('/v2/projects?') ? jsonBytes([{
+    id: 'projEss', slug: 'essentialsx', title: 'EssentialsX',
+    icon_url: 'https://cdn.modrinth.com/data/projEss/icon.png', color: 0x111111,
+  }]) : null];
+  const views2 = await addons.listInstalledAddonViews(ctx);
+  const ess = views2.find((row) => row.id === 'old-ess')!;
+  expect(ess.icon_url).toBe('https://cdn.modrinth.com/data/projEss/icon.png');
+  expect(ess.iconUrl).toStartWith('/api/addon-image?u=');
 });
 
 test('update replaces file and removes old filename; remove deletes file + record', async () => {
