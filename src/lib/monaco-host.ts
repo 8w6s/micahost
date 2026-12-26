@@ -27,6 +27,24 @@ export type MonacoInstance = {
 
 let workersConfigured = false;
 
+/**
+ * Production builds stub Monaco's CSS imports and emit them as the
+ * deferred /monaco-editor.css asset (see astro.config.mjs
+ * deferMonacoCss) so panel pages don't link ~28KB gz of editor CSS
+ * before the editor opens. Inject it once, on first mount. In dev
+ * Vite serves Monaco CSS through the module graph as before.
+ */
+let monacoCssInjected = false;
+function ensureMonacoCss(): void {
+  if (monacoCssInjected || typeof document === 'undefined') return;
+  monacoCssInjected = true;
+  if (!import.meta.env.PROD) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = '/monaco-editor.css';
+  document.head.appendChild(link);
+}
+
 function ensureMonacoWorkers(): void {
   if (workersConfigured || typeof self === 'undefined') return;
   workersConfigured = true;
@@ -63,6 +81,7 @@ export async function mountMonacoEditor(
   } = {},
 ): Promise<MonacoInstance> {
   ensureMonacoWorkers();
+  ensureMonacoCss();
   const monaco = await import('monaco-editor');
 
   monaco.editor.defineTheme('micapanel-dark', {

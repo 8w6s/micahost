@@ -3330,7 +3330,10 @@ export function adminCommerceSummary(
     servicesProvisioning: 0, servicesExpiredActive: 0, servicesGame: 0,
     servicesHosting: 0, servicesVps: 0, servicesActionBadge: 0,
   };
-  const nonDemoOrder = `(o.product_id <> '${demoProductId}' AND o.product_name NOT LIKE 'DEMO %')`;
+  // Demo exclusion as a tiny NOT IN set instead of joining orders
+  // per row (the join + correlated latest-payment subqueries made
+  // this aggregate ~57ms on the seeded DB).
+  const demoOrders = `(SELECT id FROM orders WHERE product_id = '${demoProductId}' OR product_name LIKE 'DEMO %')`;
   if (access.catalog) {
     const rows = db.query<CatalogRow, [string, string]>(
       "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %'",
@@ -3345,29 +3348,38 @@ export function adminCommerceSummary(
   if (access.billing) {
     const orders = db.query<{ total: number; pending: number }, []>(`
       SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN o.status = 'pending_payment' THEN 1 ELSE 0 END), 0) AS pending
-      FROM orders o WHERE ${nonDemoOrder}`).get();
+        COALESCE(SUM(CASE WHEN status = 'pending_payment' THEN 1 ELSE 0 END), 0) AS pending
+      FROM orders
+      WHERE product_id <> '${demoProductId}' AND product_name NOT LIKE 'DEMO %'`).get();
     summary.ordersTotal = orders?.total ?? 0;
     summary.ordersPendingPayment = orders?.pending ?? 0;
-    const latestPayment = `(SELECT p.status FROM payments p WHERE p.invoice_id = i.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1)`;
     const invoices = db.query<{
-      total: number; pending_count: number; pending_amount: number; paid_count: number;
-      paid_revenue: number; overdue_count: number;
+      total: number; paid_count: number; paid_revenue: number; overdue_count: number;
     }, [number]>(`
       SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN ${latestPayment} = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
-        COALESCE(SUM(CASE WHEN ${latestPayment} = 'pending' THEN i.amount ELSE 0 END), 0) AS pending_amount,
-        COALESCE(SUM(CASE WHEN i.status = 'paid' AND i.refunded_at IS NULL THEN 1 ELSE 0 END), 0) AS paid_count,
-        COALESCE(SUM(CASE WHEN i.status = 'paid' AND i.refunded_at IS NULL THEN i.amount ELSE 0 END), 0) AS paid_revenue,
-        COALESCE(SUM(CASE WHEN i.status = 'unpaid' AND COALESCE(${latestPayment}, '') <> 'pending' AND i.due_at < ? THEN 1 ELSE 0 END), 0) AS overdue_count
-      FROM invoices i JOIN orders o ON o.id = i.order_id
-      WHERE ${nonDemoOrder}`).get(now);
+        COALESCE(SUM(CASE WHEN status = 'paid' AND refunded_at IS NULL THEN 1 ELSE 0 END), 0) AS paid_count,
+        COALESCE(SUM(CASE WHEN status = 'paid' AND refunded_at IS NULL THEN amount ELSE 0 END), 0) AS paid_revenue,
+        COALESCE(SUM(CASE WHEN status = 'unpaid' AND due_at < ? AND NOT EXISTS (
+          SELECT 1 FROM payments p WHERE p.invoice_id = invoices.id AND p.status = 'pending'
+            AND NOT EXISTS (SELECT 1 FROM payments p2 WHERE p2.invoice_id = invoices.id
+              AND (p2.created_at > p.created_at
+                OR (p2.created_at = p.created_at AND p2.rowid > p.rowid)))
+        ) THEN 1 ELSE 0 END), 0) AS overdue_count
+      FROM invoices WHERE order_id NOT IN ${demoOrders}`).get(now);
     summary.invoicesTotal = invoices?.total ?? 0;
-    summary.invoicesPendingPaymentCount = invoices?.pending_count ?? 0;
-    summary.invoicesPendingPaymentAmount = invoices?.pending_amount ?? 0;
     summary.invoicesPaidCount = invoices?.paid_count ?? 0;
     summary.invoicesPaidRevenue = invoices?.paid_revenue ?? 0;
     summary.invoicesOverdueCount = invoices?.overdue_count ?? 0;
+    // Latest-payment-pending, driven from the (small) pending set.
+    const pending = db.query<{ count: number; amount: number }, []>(`
+      SELECT COUNT(*) AS count, COALESCE(SUM(i.amount), 0) AS amount
+      FROM payments p JOIN invoices i ON i.id = p.invoice_id
+      WHERE p.status = 'pending' AND i.order_id NOT IN ${demoOrders}
+        AND NOT EXISTS (SELECT 1 FROM payments p2 WHERE p2.invoice_id = p.invoice_id
+          AND (p2.created_at > p.created_at
+            OR (p2.created_at = p.created_at AND p2.rowid > p.rowid)))`).get();
+    summary.invoicesPendingPaymentCount = pending?.count ?? 0;
+    summary.invoicesPendingPaymentAmount = pending?.amount ?? 0;
   }
   if (access.services) {
     const services = db.query<{
@@ -3376,17 +3388,16 @@ export function adminCommerceSummary(
       hosting: number; vps: number; action_badge: number;
     }, [number, number]>(`
       SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN s.status = 'active' AND s.expires_at > ? THEN 1 ELSE 0 END), 0) AS active,
-        COALESCE(SUM(CASE WHEN s.status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
-        COALESCE(SUM(CASE WHEN s.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
-        COALESCE(SUM(CASE WHEN s.status = 'provisioning' THEN 1 ELSE 0 END), 0) AS provisioning,
-        COALESCE(SUM(CASE WHEN s.status = 'active' AND s.expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired_active,
-        COALESCE(SUM(CASE WHEN s.panel_type = 'game' THEN 1 ELSE 0 END), 0) AS game,
-        COALESCE(SUM(CASE WHEN s.panel_type = 'web' THEN 1 ELSE 0 END), 0) AS hosting,
-        COALESCE(SUM(CASE WHEN s.kind = 'vps' THEN 1 ELSE 0 END), 0) AS vps,
-        COALESCE(SUM(CASE WHEN s.status IN ('failed', 'pending', 'provisioning') THEN 1 ELSE 0 END), 0) AS action_badge
-      FROM services s JOIN orders o ON o.id = s.order_id
-      WHERE ${nonDemoOrder}`).get(now, now);
+        COALESCE(SUM(CASE WHEN status = 'active' AND expires_at > ? THEN 1 ELSE 0 END), 0) AS active,
+        COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+        COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
+        COALESCE(SUM(CASE WHEN status = 'provisioning' THEN 1 ELSE 0 END), 0) AS provisioning,
+        COALESCE(SUM(CASE WHEN status = 'active' AND expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired_active,
+        COALESCE(SUM(CASE WHEN panel_type = 'game' THEN 1 ELSE 0 END), 0) AS game,
+        COALESCE(SUM(CASE WHEN panel_type = 'web' THEN 1 ELSE 0 END), 0) AS hosting,
+        COALESCE(SUM(CASE WHEN kind = 'vps' THEN 1 ELSE 0 END), 0) AS vps,
+        COALESCE(SUM(CASE WHEN status IN ('failed', 'pending', 'provisioning') THEN 1 ELSE 0 END), 0) AS action_badge
+      FROM services WHERE order_id NOT IN ${demoOrders}`).get(now, now);
     summary.servicesTotal = services?.total ?? 0;
     summary.servicesActive = services?.active ?? 0;
     summary.servicesFailed = services?.failed ?? 0;
