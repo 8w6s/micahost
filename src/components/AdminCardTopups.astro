@@ -48,16 +48,16 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
         <tbody>
           {rows.map((row) => (
             <tr>
-              <td class="tabular">{dateFmt(row.created_at)}</td>
-              <td>{row.account_email}</td>
-              <td>{row.card_type} · …{row.serial_last4}</td>
-              <td class="tabular">{fmt(row.denomination_vnd)}
+              <td class="tabular" data-label={c.colTime}>{dateFmt(row.created_at)}</td>
+              <td data-label={t.customer}>{row.account_email}</td>
+              <td data-label={t.card}>{row.card_type} · …{row.serial_last4}</td>
+              <td class="tabular" data-label={t.face}>{fmt(row.denomination_vnd)}
                 {row.actual_denomination_vnd && row.actual_denomination_vnd !== row.denomination_vnd
                   ? ` (${t.actual} ${fmt(row.actual_denomination_vnd)})` : ''}</td>
-              <td class="tabular"><strong>{adminCardCreditBasis(row).defaultVnd !== null ? fmt(adminCardCreditBasis(row).defaultVnd!) : '—'}</strong> ({row.credit_bps / 100}%{row.actual_denomination_vnd ? ` · ${t.actual}` : ''})</td>
-              <td><span class:list={['ws-status', row.status === 'needs_review' ? 'is-warn' : 'is-info']}>
+              <td class="tabular" data-label={t.credit}><strong>{adminCardCreditBasis(row).defaultVnd !== null ? fmt(adminCardCreditBasis(row).defaultVnd!) : '—'}</strong> ({row.credit_bps / 100}%{row.actual_denomination_vnd ? ` · ${t.actual}` : ''})</td>
+              <td data-label={t.status}><span class:list={['ws-status', row.status === 'needs_review' ? 'is-warn' : 'is-info']}>
                 {statusLabel(row.status)}</span></td>
-              <td>
+              <td class="card-resolve-cell">
                 {fullAdmin && (
                   <form class="card-resolve-form" action="/admin/action-required/" method="post">
                     <input type="hidden" name="intent" value="card-resolve" />
@@ -104,13 +104,15 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     </form>
   )}
   <style>
-    .card-resolve-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .card-resolve-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 340px; }
     .card-resolve-form input {
-      min-height: 34px; padding: 5px 9px; border: 1px solid #3a414d; border-radius: 7px;
+      min-height: 40px; padding: 5px 9px; border: 1px solid #3a414d; border-radius: 7px;
       background: var(--bg); color: var(--ink); font: inherit; font-size: 12px;
+      flex: 1 1 150px; min-width: 0; box-sizing: border-box;
     }
+    .card-resolve-form input[name="credit_override"] { flex-basis: 190px; }
     .card-resolve-form .ws-primary, .card-resolve-form .ws-secondary {
-      min-height: 34px; padding: 5px 10px; font-size: 12px;
+      min-height: 40px; padding: 5px 10px; font-size: 12px;
     }
     .card-settings-form {
       margin-top: 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -125,6 +127,31 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     }
     .card-settings-form .card-toggle { display: flex; align-items: center; gap: 9px; }
     .card-settings-form .card-toggle input { width: 17px; min-height: 17px; height: 17px; }
-    @media (max-width: 640px) { .card-settings-form { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 640px) {
+      .card-settings-form { grid-template-columns: minmax(0, 1fr); }
+      /* L6 (bughunt6): queue rows stack into cards — no sideways table
+         scroll to reach denomination/status/resolve on a phone, and
+         resolve controls get 44px touch targets. */
+      .ws-table-wrap { overflow: visible; }
+      .ws-table, .ws-table tbody, .ws-table tr, .ws-table td { display: block; width: 100%; box-sizing: border-box; }
+      .ws-table thead { display: none; }
+      .ws-table tr {
+        border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+        border-radius: 14px; padding: 10px 12px; margin-bottom: 12px;
+      }
+      .ws-table td {
+        display: flex; justify-content: space-between; align-items: center;
+        gap: 12px; padding: 6px 0; border: 0; overflow-wrap: anywhere;
+      }
+      .ws-table td::before {
+        content: attr(data-label); font-weight: 700; font-size: 12px;
+        opacity: .72; flex: none;
+      }
+      .ws-table td.card-resolve-cell { display: block; }
+      .ws-table td.card-resolve-cell::before { content: none; }
+      .card-resolve-form { min-width: 0; display: grid; grid-template-columns: 1fr 1fr; }
+      .card-resolve-form input { grid-column: 1 / -1; min-height: 44px; font-size: 14px; }
+      .card-resolve-form .ws-primary, .card-resolve-form .ws-secondary { min-height: 44px; font-size: 13px; }
+    }
   </style>
 </section>
