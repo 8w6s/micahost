@@ -969,7 +969,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
 
   const walletAfterTopupHtml = await (await get('/customer/wallet/', buyerCookie)).text();
   expect(walletAfterTopupHtml).toContain('456.000 ₫'); // 150k + nạp 300k + bonus VietQR 2% (6k)
-  expect(walletAfterTopupHtml).toContain('Nạp Ví');
+  expect(walletAfterTopupHtml).toContain('Nạp ví');
 
   const payByBalanceRes = await fetch(origin + couponInvLoc, {
     method: 'POST',
@@ -1084,7 +1084,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   expect(saveUpgradePkg.status).toBe(303);
 
   const svcWithUpgradeHtml = await (await get(`/customer/services/${buyerServiceId}/`, buyerCookie)).text();
-  expect(svcWithUpgradeHtml).toContain('Nâng cấp cấu hình gói');
+  expect(svcWithUpgradeHtml).toContain('Nâng cấp gói');
   expect(svcWithUpgradeHtml).toContain('VPS Pro Upgrade');
   expect(svcWithUpgradeHtml).toContain('150.000 ₫');
 

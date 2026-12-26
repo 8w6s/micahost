@@ -261,7 +261,7 @@ export const surfacesVi = {
     },
   },
   code: {
-    metaDescription: 'Thuê chạy code/tool có giới hạn tại Micahost: bot Discord/Telegram, worker Node/Bun/Python, cron tool. CPU/RAM/egress rõ ràng theo gói, không root, token được che.',
+    metaDescription: 'Thuê chạy code/tool tại Micahost: bot Discord/Telegram, worker Node/Bun/Python, cron tool. Trần CPU/RAM/egress theo gói, không root, token được che.',
     eyebrow: 'Chạy thuê code/tool',
     heading: 'Chạy bot, worker và cron tool với giới hạn theo gói.',
     lead: 'Chọn loại (Discord, Telegram, Node/Bun/Python worker, cron), chọn gói Free/Mini/Standard/Plus/Pro, nhập token trong panel để chạy. CPU, RAM, đĩa, băng thông và số tiến trình đều có trần theo gói — không root, không đào coin, không spam.',
@@ -427,7 +427,7 @@ export const surfacesVi = {
     noticeOpen: 'Mở buổi chơi',
     noticeDismiss: 'Đã hiểu',
     noticeEndingSoonTitle: 'Buổi chơi sắp hết giờ (còn ~{minutes} phút)',
-    noticeEndingSoonBody: 'Buổi sắp hết giờ. Gia hạn thêm bằng ví hoặc quét VietQR ngay trên trang buổi chơi để chơi tiếp — world được giữ nguyên. Hết giờ server sẽ dừng nhưng vẫn đánh thức lại được trong 24 giờ.',
+    noticeEndingSoonBody: 'Buổi sắp hết giờ. Gia hạn bằng ví hoặc quét VietQR trên trang buổi chơi để chơi tiếp — world được giữ nguyên. Hết giờ server sẽ dừng nhưng vẫn đánh thức lại được trong 24 giờ.',
     bundlesTitle: 'Gói buổi chơi',
     bundleBuyToggle: 'Mua gói buổi chơi',
     bundlesLead: 'Gói 5/10/20 buổi, giảm 5–15% (giá buổi theo RAM: 3h từ 8.000 ₫ cho gói ≤4GB, 5h = 1,5×). Đổi 1 buổi từ gói để bật server; bạn bè vào miễn phí theo số ghế. Phần chưa dùng hoàn về ví trước hạn gói; quá hạn, phần còn lại mất giá trị.',
