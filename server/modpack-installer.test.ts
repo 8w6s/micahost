@@ -502,6 +502,10 @@ test('install pins Modrinth icon/color; views expose proxy URL; backfill fills o
     id: 'projEss', slug: 'essentialsx', title: 'EssentialsX',
     icon_url: 'https://cdn.modrinth.com/data/projEss/icon.png', color: 0x111111,
   }]) : null];
+  /* Bughunt10 M6: backfill is background — first list may predate
+     it; after it settles the next list shows the icon. */
+  await addons.listInstalledAddonViews(ctx);
+  await addons.waitForArtworkBackfill(serviceId);
   const views2 = await addons.listInstalledAddonViews(ctx);
   const ess = views2.find((row) => row.id === 'old-ess')!;
   expect(ess.icon_url).toBe('https://cdn.modrinth.com/data/projEss/icon.png');
@@ -736,6 +740,218 @@ test('modrinth rate limit: long 429 reset surfaces human error and cools host do
     expect((second as { code?: string }).code).toBe('upstream');
     expect(calls).toBe(1);
   } finally {
+    addons.setModpackDepsForTests({
+      fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0, ...fakeFs,
+    } as never);
+  }
+});
+
+/* ---------------- bughunt10 regressions ---------------- */
+
+function insertAddonRow(serviceId: string, row: Record<string, unknown>) {
+  const merged = {
+    id: crypto.randomUUID(), source: 'modrinth', kind: 'plugin',
+    project_id: 'projX', project_slug: 'x', project_name: 'X',
+    version_id: 'verX', version_name: '1.0', file_name: 'X.jar',
+    target_dir: 'plugins', size_bytes: 10, ...row,
+  };
+  database().query(`INSERT INTO service_addons
+    (id, service_id, source, kind, project_id, project_slug, project_name,
+     version_id, version_name, version_published_at, file_name, target_dir,
+     sha256, size_bytes, installed_by, installed_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(merged.id, serviceId, merged.source, merged.kind, merged.project_id,
+      merged.project_slug, merged.project_name, merged.version_id,
+      merged.version_name, T0, merged.file_name, merged.target_dir,
+      sha256(String(merged.id)), merged.size_bytes, ownerId, T0, T0);
+  return merged.id as string;
+}
+
+function viaVersionModrinthRoutes(fileName: string, bytes: string) {
+  routes = [
+    (url) => url.includes('/v2/search') ? jsonBytes({
+      total_hits: 1,
+      hits: [{
+        project_id: 'projVV', slug: 'viaversion', title: 'ViaVersion',
+        description: '', author: 'ViaVersion Team', downloads: 10, follows: 1,
+        icon_url: null, featured_gallery: null, color: null,
+        project_type: 'plugin', all_project_types: ['plugin'],
+        display_categories: ['paper'],
+      }],
+    }) : null,
+    (url) => url.includes('/v2/version/') ? jsonBytes(modrinthVersion({
+      id: 'verVV1', project_id: 'projVV', version_number: '5.9.0',
+      dependencies: [],
+      files: [{
+        url: `https://cdn.modrinth.com/data/projVV/versions/verVV1/${fileName}`,
+        filename: fileName, primary: true, size: bytes.length,
+        hashes: { sha512: sha512(bytes) },
+      }],
+    })) : null,
+    (url) => url.includes('/v2/project/projVV') ? jsonBytes({
+      id: 'projVV', slug: 'viaversion', title: 'ViaVersion',
+      icon_url: 'https://cdn.modrinth.com/data/projVV/icon.png', color: 0x445566,
+    }) : null,
+    (url) => url.startsWith('https://cdn.modrinth.com/')
+      ? new TextEncoder().encode(bytes) : null,
+  ];
+}
+
+test('M4: search marks legacy row installed; install migrates, no duplicate jar/row', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  addons.listInstalledAddons(serviceId);
+  insertAddonRow(serviceId, {
+    id: 'legacy-vv-mig', source: 'hangar', project_id: 'ViaVersion',
+    project_slug: 'viaversion', project_name: 'ViaVersion',
+    version_id: '5.8.0', version_name: '5.8.0', file_name: 'ViaVersion.jar',
+  });
+  fsFiles.set(`${serviceId}:plugins/ViaVersion.jar`,
+    new TextEncoder().encode('old-hangar-jar'));
+  viaVersionModrinthRoutes('ViaVersion-5.9.0.jar', 'modrinth-vv-jar');
+
+  const search = await addons.searchAddons(ctx,
+    { source: 'modrinth', kind: 'plugin', query: 'viaversion' });
+  expect(search.hits[0].installedVersion).toBe('5.8.0');
+  expect(search.hits[0].installedViaLegacy).toBe(true);
+
+  const result = await addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projVV', versionId: 'verVV1',
+    projectName: 'ViaVersion', projectSlug: 'viaversion', actorId: ownerId,
+  });
+  expect(result.updated).toBe(true);
+  expect(result.warning).toContain('Hangar cũ');
+  const rows = addons.listInstalledAddons(serviceId);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].source).toBe('modrinth');
+  expect(hasFile(serviceId, 'plugins/ViaVersion.jar')).toBe(false);
+  expect(hasFile(serviceId, 'plugins/ViaVersion-5.9.0.jar')).toBe(true);
+});
+
+test('M4: same-filename legacy jar migrates without overwrite confirm', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  addons.listInstalledAddons(serviceId);
+  insertAddonRow(serviceId, {
+    id: 'legacy-vv-same', source: 'hangar', project_id: 'ViaVersion',
+    project_slug: 'viaversion', project_name: 'ViaVersion',
+    version_id: '5.8.0', version_name: '5.8.0', file_name: 'ViaVersion.jar',
+  });
+  fsFiles.set(`${serviceId}:plugins/ViaVersion.jar`,
+    new TextEncoder().encode('old-hangar-jar'));
+  viaVersionModrinthRoutes('ViaVersion.jar', 'modrinth-vv-jar');
+  const result = await addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projVV', versionId: 'verVV1',
+    projectSlug: 'viaversion', actorId: ownerId,
+  });
+  expect(result.addon.file_name).toBe('ViaVersion.jar');
+  expect(addons.listInstalledAddons(serviceId)).toHaveLength(1);
+  expect(new TextDecoder().decode(
+    fsFiles.get(`${serviceId}:plugins/ViaVersion.jar`))).toBe('modrinth-vv-jar');
+});
+
+test('M4: removing legacy row sharing a path keeps the Modrinth jar', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  addons.listInstalledAddons(serviceId);
+  /* Simulate pre-unique-index duplicate rows sharing one path. */
+  database().run('DROP INDEX IF EXISTS service_addons_path_unique');
+  try {
+    insertAddonRow(serviceId, {
+      id: 'legacy-shared', source: 'hangar', project_id: 'ViaVersion',
+      project_slug: 'viaversion', project_name: 'ViaVersion',
+      version_id: '5.8.0', version_name: '5.8.0', file_name: 'ViaVersion.jar',
+    });
+    insertAddonRow(serviceId, {
+      id: 'modrinth-shared', source: 'modrinth', project_id: 'projVV',
+      project_slug: 'viaversion', project_name: 'ViaVersion',
+      version_id: 'verVV1', version_name: '5.9.0', file_name: 'ViaVersion.jar',
+    });
+    fsFiles.set(`${serviceId}:plugins/ViaVersion.jar`,
+      new TextEncoder().encode('modrinth-vv-jar'));
+    const removed = await addons.removeAddon(ctx, { installId: 'legacy-shared' });
+    expect(removed.fileKeptForOtherRow).toBe(true);
+    expect(hasFile(serviceId, 'plugins/ViaVersion.jar')).toBe(true);
+    const rows = addons.listInstalledAddons(serviceId);
+    expect(rows.map((r) => r.id)).toEqual(['modrinth-shared']);
+  } finally {
+    database().query('DELETE FROM service_addons WHERE service_id = ?').run(serviceId);
+    database().run(`CREATE UNIQUE INDEX IF NOT EXISTS service_addons_path_unique
+      ON service_addons(service_id, target_dir, lower(file_name))`);
+  }
+});
+
+test('M6: backfill is non-blocking, terminal for icon-less, backfills colour', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  addons.listInstalledAddons(serviceId);
+  insertAddonRow(serviceId, {
+    id: 'no-icon-row', project_id: 'projNoIcon', project_slug: 'noicon',
+    project_name: 'NoIcon', file_name: 'NoIcon.jar',
+  });
+  let releaseBulk!: () => void;
+  const bulkGate = new Promise<void>((resolve) => { releaseBulk = resolve; });
+  let bulkCalls = 0;
+  routes = [(url) => {
+    if (!url.includes('/v2/projects?')) return null;
+    bulkCalls += 1;
+    return bulkGate.then(() => jsonBytes([{
+      id: 'projNoIcon', slug: 'noicon', title: 'NoIcon',
+      icon_url: null, color: 0x123456,
+    }])) as never;
+  }];
+  /* The installed list must not wait for the cosmetic bulk fetch. */
+  const winner = await Promise.race([
+    addons.listInstalledAddonViews(ctx).then(() => 'listed'),
+    new Promise((resolve) => setTimeout(() => resolve('stalled'), 500)),
+  ]);
+  expect(winner).toBe('listed');
+  releaseBulk();
+  await addons.waitForArtworkBackfill(serviceId);
+  const row = addons.listInstalledAddons(serviceId)
+    .find((r) => r.id === 'no-icon-row')!;
+  expect(row.icon_url).toBeNull();
+  expect(row.color).toBe(0x123456);
+  expect(row.artwork_checked_at).not.toBeNull();
+  /* Terminal: even with the attempt throttle reset, no re-query. */
+  addons.setModpackDepsForTests({
+    fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0, ...fakeFs,
+  } as never);
+  await addons.listInstalledAddonViews(ctx);
+  await addons.waitForArtworkBackfill(serviceId);
+  expect(bulkCalls).toBe(1);
+});
+
+test('L5: slow artwork does not stall install completion inside the lock', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  let releaseArtwork!: () => void;
+  const artworkGate = new Promise<void>((resolve) => { releaseArtwork = resolve; });
+  routes = [
+    (url) => url.includes('/v2/version/') ? jsonBytes(modrinthVersion()) : null,
+    (url) => url.includes('/v2/project/projLP')
+      ? artworkGate.then(() => jsonBytes({
+        id: 'projLP', slug: 'luckperms', title: 'LuckPerms',
+        icon_url: 'https://cdn.modrinth.com/data/projLP/icon.png', color: 1,
+      })) as never : null,
+    (url) => url.startsWith('https://cdn.modrinth.com/')
+      ? new TextEncoder().encode('luckperms-jar-bytes') : null,
+  ];
+  addons.setModpackDepsForTests({
+    fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0,
+    artworkTimeoutMs: 50, ...fakeFs,
+  } as never);
+  try {
+    const started = Date.now();
+    const result = await addons.installAddon(ctx, {
+      source: 'modrinth', kind: 'plugin', projectId: 'projLP',
+      versionId: 'verLP1', actorId: ownerId,
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(result.addon.icon_url).toBeNull();
+    expect(result.addon.artwork_checked_at).toBeNull(); // backfill may fill later
+  } finally {
+    releaseArtwork();
     addons.setModpackDepsForTests({
       fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0, ...fakeFs,
     } as never);

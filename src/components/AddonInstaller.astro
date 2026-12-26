@@ -265,12 +265,13 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
     /* Modrinth artwork via same-origin proxy; letter tile (tinted by
        the project colour) when there is no icon or it fails to load. */
     const colorHex = (color: unknown) =>
-      typeof color === 'number' && Number.isInteger(color) && color >= 0
+      typeof color === 'number' && Number.isInteger(color)
+        && color >= 0 && color <= 0xffffff
         ? `#${color.toString(16).padStart(6, '0')}` : null;
     const iconTile = (iconUrl: string | null, title: string, color?: unknown) => {
       const fallback = document.createElement('span');
       fallback.className = 'gp-addon-icon is-fallback';
-      fallback.textContent = (title || '?').slice(0, 1).toUpperCase();
+      fallback.textContent = ([...(title || '?')][0] ?? '?').toUpperCase();
       const hex = colorHex(color);
       if (hex) fallback.style.backgroundColor = `${hex}33`;
       if (!iconUrl) return fallback;
@@ -282,12 +283,19 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       img.addEventListener('error', () => img.replaceWith(fallback));
       return img;
     };
-    const installedFor = (source: string, kind: string, projectId: string) =>
+    /* Bughunt10 M4: a legacy Hangar row with the same slug counts
+       as installed for the Modrinth hit — installing migrates it. */
+    const installedFor = (source: string, kind: string, projectId: string, slug?: string) =>
       kind === 'modpack'
         ? (state.modpack && state.modpack.project_id === projectId
           ? state.modpack : undefined)
         : state.installed.find((row) =>
-          row.source === source && row.kind === kind && row.project_id === projectId);
+          row.source === source && row.kind === kind && row.project_id === projectId)
+          ?? (slug ? state.installed.find((row) =>
+            row.source === 'hangar' && row.kind === kind
+            && (row.project_id?.toLowerCase() === slug.toLowerCase()
+              || row.project_slug?.toLowerCase() === slug.toLowerCase()))
+            : undefined);
     const mutationsDisabled = () => preview || state.busy || state.installBusy || !state.operable || !canManage;
     const previewTitle = (btn: HTMLButtonElement) => {
       if (preview) btn.title = g.adPreviewDisabled;
@@ -348,8 +356,10 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         ? g.adNoPluginHint : g.adNoModpackHint;
       gating.hidden = preview;
       /* Known Modrinth gaps get an honest manual-upload path. */
-      el<HTMLElement>('[data-addon-manual-hint]')!.hidden =
-        state.kind !== 'plugin';
+      const manualHint = el<HTMLElement>('[data-addon-manual-hint]')!;
+      manualHint.hidden = false;
+      manualHint.textContent = state.kind === 'plugin'
+        ? g.adManualHint : g.adManualHintGeneric;
       el<HTMLElement>('[data-addon-hint]')!.textContent = state.kind === 'modpack'
         ? g.adModpackHint
         : `${g.adBrowseHint} ${g.adRestartHint}`;
@@ -478,7 +488,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       const deps = depHint(version);
       if (deps) main.append(deps);
 
-      const installed = installedFor(hit.source, hit.kind, hit.projectId);
+      const installed = installedFor(hit.source, hit.kind, hit.projectId, hit.slug);
       const isCurrent = installed?.version_id === version.versionId;
       /* L4: current version stays reinstallable when the on-disk
          file is missing/changed vs the pin (repair path). */
@@ -547,12 +557,14 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           titles.className = 'gp-addon-hit-titles';
           const title = document.createElement('strong');
           title.textContent = hit.title;
-          const installed = installedFor(hit.source, hit.kind, hit.projectId);
+          const installed = installedFor(hit.source, hit.kind, hit.projectId, hit.slug);
           if (installed) {
             const badge = document.createElement('span');
             badge.className = 'gp-addon-badge';
             badge.dataset.tone = 'ok';
-            badge.textContent = fmt(g.adInstalledBadge, { version: installed.version_name });
+            badge.textContent = fmt(
+              installed.source === 'hangar' ? g.adInstalledLegacyBadge : g.adInstalledBadge,
+              { version: installed.version_name });
             title.append(' ', badge);
           }
           const meta = document.createElement('span');
@@ -628,7 +640,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
               const gallery = document.createElement('img');
               gallery.className = 'gp-addon-gallery';
               gallery.src = hit.featuredGalleryUrl;
-              gallery.alt = '';
+              gallery.alt = fmt(g.adGalleryAlt, { name: hit.title });
               gallery.loading = 'lazy';
               gallery.addEventListener('error', () => gallery.remove());
               card.append(gallery);
@@ -1013,7 +1025,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         renderAll('feedback');
         return;
       }
-      const installed = installedFor(hit.source, hit.kind, hit.projectId);
+      const installed = installedFor(hit.source, hit.kind, hit.projectId, hit.slug);
       if (installed && installed.version_id === latest.versionId
         && installed.filePresent !== false && installed.fileSizeMatches !== false) {
         showFeedback(fmt(g.adAlreadyLatest, {

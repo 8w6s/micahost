@@ -78,6 +78,7 @@ export interface PreviewHit {
   follows: number; description: string; categories: string[];
   iconUrl: null; featuredGalleryUrl: null; color: number | null;
   installedVersion: string | null;
+  installedViaLegacy: boolean;
 }
 
 export interface PreviewSeed {
@@ -96,8 +97,8 @@ export interface PreviewSeed {
 const hit = (
   _lang: 'vi' | 'en',
   partial: Omit<PreviewHit,
-    'iconUrl' | 'featuredGalleryUrl' | 'color' | 'installedVersion' | 'follows'>
-    & { installedVersion?: string | null; follows?: number; color?: number | null },
+    'iconUrl' | 'featuredGalleryUrl' | 'color' | 'installedVersion' | 'installedViaLegacy' | 'follows'>
+    & { installedVersion?: string | null; installedViaLegacy?: boolean; follows?: number; color?: number | null },
 ): PreviewHit => ({
   source: partial.source, kind: partial.kind, projectId: partial.projectId,
   slug: partial.slug, title: partial.title, author: partial.author,
@@ -106,6 +107,7 @@ const hit = (
   categories: partial.categories, iconUrl: null, featuredGalleryUrl: null,
   color: partial.color ?? null,
   installedVersion: partial.installedVersion ?? null,
+  installedViaLegacy: partial.installedViaLegacy ?? false,
 });
 
 /** One generic installable version per hit so every preview card's
@@ -267,7 +269,7 @@ export function buildPreviewSeed(
     hit(lang, {
       source: 'modrinth', kind: 'plugin', projectId: 'projVV', slug: 'viaversion',
       title: 'ViaVersion', author: 'ViaVersion Team', downloads: 3_300_000,
-      categories: ['paper'],
+      categories: ['paper'], installedVersion: '5.9.0', installedViaLegacy: true,
       description: lang === 'en' ? 'Let players on other Minecraft versions join.' : 'Cho người chơi khác phiên bản Minecraft vào cùng server.',
     }),
     hit(lang, {

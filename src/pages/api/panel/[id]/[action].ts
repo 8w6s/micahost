@@ -1004,7 +1004,7 @@ async function addonState(service: ShopService) {
     /* L4: installed rows re-verified against disk (presence/size).
        Raw CDN icon_url stays server-side; browser gets proxy URL. */
     installed: ctx.profile
-      ? (await listInstalledAddonViews(ctx)).map(({ icon_url, ...row }) => row)
+      ? (await listInstalledAddonViews(ctx)).map(({ icon_url, artwork_checked_at, ...row }) => row)
       : [],
     /* L6: never ship the full pack row (prev_snapshot_files JSON,
        installed_by) to staff viewers — only what the UI renders. */
@@ -1087,7 +1087,7 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} ${result.addon.kind} ${result.addon.project_name} ${result.addon.version_name} từ ${result.addon.source} vào ${result.addon.target_dir}/${result.addon.file_name} bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      const { icon_url, ...addon } = result.addon;
+      const { icon_url, artwork_checked_at, ...addon } = result.addon;
       return json({
         ...result, addon: { ...addon, iconUrl: modrinthImageProxyUrl(icon_url) },
         addons: await addonState(service),
@@ -1105,7 +1105,7 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} modpack ${result.modpack.project_name} ${result.modpack.version_name} từ Modrinth (${result.modpack.file_count} file, snapshot cũ: ${result.prevSnapshotPath ?? 'không có'}) bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      const { icon_url: _packIconUrl, ...modpack } = result.modpack;
+      const { icon_url: _packIconUrl, artwork_checked_at: _packChecked, ...modpack } = result.modpack;
       return json({
         ...result,
         modpack: { ...modpack, iconUrl: modrinthImageProxyUrl(result.modpack.icon_url) },
@@ -1142,7 +1142,7 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `Gỡ ${result.removed.kind} ${result.removed.project_name} ${result.removed.version_name} (${result.removed.target_dir}/${result.removed.file_name}) bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      return json({ removed: true, fileMissing: result.fileMissing, addons: await addonState(service) });
+      return json({ removed: true, fileMissing: result.fileMissing, fileKeptForOtherRow: result.fileKeptForOtherRow, addons: await addonState(service) });
     }
   } catch (error) {
     return addonErrorResponse(error, m, isEn);

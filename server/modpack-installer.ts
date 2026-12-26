@@ -373,6 +373,10 @@ export interface InstalledAddon {
   icon_url: string | null;
   /** Modrinth project colour (0xRRGGBB) for the fallback tile. */
   color: number | null;
+  /** Bughunt10 M6: artwork backfill reached a terminal answer for
+   *  this row (icon/colour known, or project has none) at this
+   *  time; null = not yet checked, backfill may run once. */
+  artwork_checked_at: number | null;
 }
 
 let tablesReadyFor: ReturnType<typeof database> | null = null;
@@ -401,6 +405,7 @@ export function ensureAddonTables() {
       last_checked_at INTEGER,
       icon_url TEXT,
       color INTEGER,
+      artwork_checked_at INTEGER,
       UNIQUE (service_id, source, kind, project_id)
     );
     CREATE INDEX IF NOT EXISTS service_addons_service
@@ -428,7 +433,8 @@ export function ensureAddonTables() {
       installed_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       icon_url TEXT,
-      color INTEGER
+      color INTEGER,
+      artwork_checked_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS service_modpack_files (
       modpack_id TEXT NOT NULL REFERENCES service_modpacks(id) ON DELETE CASCADE,
@@ -464,6 +470,9 @@ export function ensureAddonTables() {
   if (!addonColumns.has('color')) {
     db.run('ALTER TABLE service_addons ADD COLUMN color INTEGER');
   }
+  if (!addonColumns.has('artwork_checked_at')) {
+    db.run('ALTER TABLE service_addons ADD COLUMN artwork_checked_at INTEGER');
+  }
   const packColumns = new Set(
     db.query<{ name: string }, []>('PRAGMA table_info(service_modpacks)')
       .all().map((row) => row.name),
@@ -473,6 +482,9 @@ export function ensureAddonTables() {
   }
   if (!packColumns.has('color')) {
     db.run('ALTER TABLE service_modpacks ADD COLUMN color INTEGER');
+  }
+  if (!packColumns.has('artwork_checked_at')) {
+    db.run('ALTER TABLE service_modpacks ADD COLUMN artwork_checked_at INTEGER');
   }
   tablesReadyFor = db;
 }
@@ -506,6 +518,8 @@ export interface ModpackDeps {
   downloadQueueWaitMs?: number;
   packMemoryMaxBytes?: number;
   phaseDeadlineMs?: number;
+  /** Test seam: cap on cosmetic artwork wait inside install (L5). */
+  artworkTimeoutMs?: number;
   readFile?: (ctx: InstallerContext, relPath: string) => Promise<string>;
   writeFile?: (ctx: InstallerContext, relPath: string, bytes: Uint8Array) => Promise<void>;
   renameFile?: (ctx: InstallerContext, from: string, to: string, opts?: { replace?: boolean }) => Promise<void>;
@@ -519,6 +533,7 @@ export function setModpackDepsForTests(next: ModpackDeps | null) {
   jsonCacheBytes = 0;
   resetUpstreamThrottleForTests();
   backfillAttemptAt.clear();
+  backfillInFlight.clear();
   installLocks.clear();
   downloadActiveByLane.single = 0;
   downloadActiveByLane.pack = 0;
@@ -901,6 +916,9 @@ export interface AddonSearchHit {
   categories: string[];
   updatedAt: string | null;
   installedVersion: string | null;
+  /** Bughunt10 M4: installedVersion comes from a legacy Hangar row
+   *  with the same slug; installing this hit migrates/replaces it. */
+  installedViaLegacy: boolean;
 }
 
 export interface AddonDependencyHint {
@@ -1025,6 +1043,7 @@ export function parseModrinthSearch(json: unknown, kind: InstallerKind): {
       categories: strList(hit.display_categories).slice(0, 6),
       updatedAt: typeof hit.date_modified === 'string' ? hit.date_modified : null,
       installedVersion: null,
+      installedViaLegacy: false,
     }];
   });
   return { hits, total: num(root.total_hits) };
@@ -1348,11 +1367,29 @@ function markInstalled(serviceId: string, hits: AddonSearchHit[]): AddonSearchHi
   const installed = listInstalledAddons(serviceId);
   const byKey = new Map(installed.map((row) =>
     [`${row.source}:${row.kind}:${row.project_id}`, row.version_name]));
+  /* Bughunt10 M4: a legacy Hangar row (project_id = Hangar slug)
+     for the same project must mark the Modrinth hit installed —
+     otherwise the natural search->install path duplicates the jar.
+     Slug match is same-kind only; installing then migrates. */
+  const legacyBySlug = new Map(installed
+    .filter((row) => row.source === 'hangar')
+    .flatMap((row) => [row.project_id, row.project_slug]
+      .filter(Boolean)
+      .map((slug) => [`${row.kind}:${slug.toLowerCase()}`, row.version_name] as const)));
   const pack = getInstalledModpack(serviceId);
   for (const hit of hits) {
-    hit.installedVersion = byKey.get(`${hit.source}:${hit.kind}:${hit.projectId}`)
+    const exact = byKey.get(`${hit.source}:${hit.kind}:${hit.projectId}`)
       ?? (hit.kind === 'modpack' && pack && pack.project_id === hit.projectId
         ? pack.version_name : null);
+    if (exact !== null) {
+      hit.installedVersion = exact;
+      hit.installedViaLegacy = false;
+      continue;
+    }
+    const legacy = hit.slug
+      ? legacyBySlug.get(`${hit.kind}:${hit.slug.toLowerCase()}`) : undefined;
+    hit.installedVersion = legacy ?? null;
+    hit.installedViaLegacy = legacy !== undefined;
   }
   return hits;
 }
@@ -1374,14 +1411,16 @@ export async function searchAddons(
 function markDependencyInstalled(
   serviceId: string, versions: AddonVersion[],
 ) {
-  const installed = listInstalledAddons(serviceId)
-    .filter((r) => r.source === 'modrinth');
+  const allInstalled = listInstalledAddons(serviceId);
+  const installed = allInstalled.filter((r) => r.source === 'modrinth');
   const idsFor = (kind: InstallerKind) =>
     new Set(installed.filter((r) => r.kind === kind).map((r) => r.project_id));
   /* L2 (bughunt8): never match on the client-supplied project_name
      label, and never cross kind boundaries. Name matching is only
      for id-less deps against the server-resolved project id/slug. */
-  const slugsFor = (kind: InstallerKind) => new Set(installed
+  /* Legacy Hangar rows count for slug/name deps (M4): the plugin is
+     on disk even though its row predates Modrinth ids. */
+  const slugsFor = (kind: InstallerKind) => new Set(allInstalled
     .filter((r) => r.kind === kind)
     .flatMap((r) => [r.project_id.toLowerCase(), r.project_slug.toLowerCase()])
     .filter(Boolean));
@@ -1576,6 +1615,9 @@ interface ResolvedInstall {
   projectName: string;
   iconUrl: string | null;
   color: number | null;
+  /** Artwork endpoint answered for this exact project (icon/colour
+   *  may legitimately be null then and replace any stale pin). */
+  artworkOk: boolean;
   versionName: string;
   versionPublishedAt: number | null;
   fileName: string;
@@ -1586,28 +1628,62 @@ interface ResolvedInstall {
 
 /** Project artwork/name from Modrinth, best-effort: an artwork
  *  failure must never fail an install whose file verified. */
-async function fetchModrinthArtwork(projectId: string): Promise<{
+interface ModrinthArtwork {
+  ok: boolean;
   iconUrl: string | null; color: number | null; slug: string; title: string;
-}> {
+}
+const NO_ARTWORK: ModrinthArtwork = {
+  ok: false, iconUrl: null, color: null, slug: '', title: '',
+};
+async function fetchModrinthArtwork(projectId: string): Promise<ModrinthArtwork> {
   try {
     const json = await fetchUpstreamJson(
       `https://api.modrinth.com/v2/project/${encodeURIComponent(projectId)}`,
       MODRINTH_API_HOSTS, 'Modrinth');
     const project = record(json);
+    /* L5: never pin another project's artwork/name. */
+    if (str(project.id) !== projectId) return NO_ARTWORK;
     return {
+      ok: true,
       iconUrl: safeModrinthImageUrl(project.icon_url),
       color: safeColor(project.color),
       slug: str(project.slug).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64),
       title: str(project.title).slice(0, 120),
     };
   } catch {
-    return { iconUrl: null, color: null, slug: '', title: '' };
+    return NO_ARTWORK;
+  }
+}
+
+/**
+ * L5 (bughunt10): artwork is cosmetic and fetched inside the
+ * per-service install lock; cap how long install completion (and
+ * every queued op on that service) waits for it. Started in
+ * parallel with the version/download work; on timeout the install
+ * proceeds without artwork and backfill (M6) fills it in later.
+ */
+async function artworkWithinBudget(
+  pending: Promise<ModrinthArtwork>,
+): Promise<ModrinthArtwork> {
+  const budgetMs = deps.artworkTimeoutMs ?? 3_000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<ModrinthArtwork>((resolve) => {
+        timer = setTimeout(() => resolve(NO_ARTWORK), budgetMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 async function resolveModrinthInstall(
   profile: InstallerProfile, kind: AddonKind, projectId: string, versionId: string,
 ): Promise<ResolvedInstall> {
+  const artworkPending = fetchModrinthArtwork(projectId);
   const json = await fetchUpstreamJson(
     `https://api.modrinth.com/v2/version/${encodeURIComponent(versionId)}`,
     MODRINTH_API_HOSTS, 'Modrinth', { fresh: true });
@@ -1648,12 +1724,13 @@ async function resolveModrinthInstall(
     fail('hash-mismatch', 'File tải về không khớp sha512/kích thước trên Modrinth; chưa ghi vào server.', 502);
   }
   const parsed = parseModrinthVersions([json], profile, kind, projectId)[0];
-  const artwork = await fetchModrinthArtwork(projectId);
+  const artwork = await artworkWithinBudget(artworkPending);
   return {
     projectSlug: artwork.slug,
     projectName: artwork.title || str(version.name, projectId).slice(0, 120),
     iconUrl: artwork.iconUrl,
     color: artwork.color,
+    artworkOk: artwork.ok,
     versionName: str(version.version_number, versionId).slice(0, 80),
     versionPublishedAt: parsed?.publishedAt ? Date.parse(parsed.publishedAt) || null : null,
     fileName: fileName!,
@@ -1765,7 +1842,19 @@ export async function installAddon(
         fail('limit', `Server đã có ${ADDON_MAX_INSTALLED} plugin/mod được quản lý; gỡ bớt trước khi cài thêm.`, 409);
       }
     };
-    assertCountCap(readExisting());
+    /* Bughunt10 M4: legacy Hangar row(s) for the same slug are
+       migrated/replaced by this install, never duplicated. The
+       client slug is only a pre-download hint for the count cap;
+       the binding match below uses the server-resolved slug. */
+    const readLegacy = (slug: string): InstalledAddon[] => slug
+      ? db.query<InstalledAddon, [string, string, string, string]>(
+        `SELECT * FROM service_addons
+         WHERE service_id = ? AND source = 'hangar' AND kind = ?
+           AND (lower(project_id) = lower(?) OR lower(project_slug) = lower(?))`,
+      ).all(ctx.serviceId, kind, slug, slug)
+      : [];
+    const slugHint = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+    assertCountCap(readExisting() ?? readLegacy(slugHint)[0] ?? null);
 
     const resolved = await resolveModrinthInstall(
       profile, kind, input.projectId, input.versionId);
@@ -1775,7 +1864,8 @@ export async function installAddon(
        inside the lock. */
     ctx = refreshOperableContext(ctx);
     const existing = readExisting();
-    assertCountCap(existing);
+    const legacyRows = readLegacy(resolved.projectSlug || slugHint);
+    assertCountCap(existing ?? legacyRows[0] ?? null);
 
     /* L10: managed-addon disk budget on BOTH drivers (docker-direct
        had no quota check at all), with replaced-bytes credit for the
@@ -1788,7 +1878,9 @@ export async function installAddon(
          the same disk allowance as single addons. */
       const packBytes = getInstalledModpack(ctx.serviceId)?.total_bytes ?? 0;
       const projected = managed + packBytes
-        - (existing?.size_bytes ?? 0) + resolved.bytes.byteLength;
+        - (existing?.size_bytes ?? 0)
+        - legacyRows.reduce((sum, row) => sum + row.size_bytes, 0)
+        + resolved.bytes.byteLength;
       if (projected > ctx.diskBytes) {
         fail('disk-limit',
           'Tổng dung lượng plugin/mod (kèm modpack nếu có) sẽ vượt dung lượng đĩa của gói dịch vụ; gỡ bớt trước khi cài thêm.', 409);
@@ -1839,12 +1931,17 @@ export async function installAddon(
       `SELECT id FROM service_addons
        WHERE service_id = ? AND target_dir = ? AND lower(file_name) = lower(?)`,
     ).get(ctx.serviceId, targetDir, resolved.fileName);
-    if (trackedByOther && trackedByOther.id !== existing?.id) {
+    const legacyIds = new Set(legacyRows.map((row) => row.id));
+    if (trackedByOther && trackedByOther.id !== existing?.id
+      && !legacyIds.has(trackedByOther.id)) {
       fail('file-exists',
         `File ${resolved.fileName} đang thuộc một plugin/mod khác đã cài; gỡ bản đó trước.`, 409,
         { fileName: resolved.fileName });
     }
-    const ownTracked = Boolean(trackedByOther && trackedByOther.id === existing?.id);
+    /* The legacy jar at this path is being replaced by the
+       migration, so it needs no manual-overwrite confirm. */
+    const ownTracked = Boolean(trackedByOther
+      && (trackedByOther.id === existing?.id || legacyIds.has(trackedByOther.id)));
     if (clash && !ownTracked && !input.overwrite) {
       fail('file-exists',
         `Đã có file ${clash} trong ${targetDir}/ (cài tay?). Xác nhận ghi đè để tiếp tục.`, 409,
@@ -1885,11 +1982,21 @@ export async function installAddon(
     const slugLabel = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
     const id = existing?.id ?? randomUUID();
     try {
-      db.query(`INSERT INTO service_addons
+      /* Pin + legacy-row removal in ONE transaction: the unique
+         path index forbids the Modrinth row coexisting with a
+         same-path legacy row, and a failed pin must roll the
+         legacy row back (the backup jar is restored below). */
+      const pin = db.transaction(() => {
+        for (const legacy of legacyRows) {
+          db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
+            .run(legacy.id, ctx.serviceId);
+        }
+        db.query(`INSERT INTO service_addons
         (id, service_id, source, kind, project_id, project_slug, project_name,
          version_id, version_name, version_published_at, file_name, target_dir,
-         sha256, size_bytes, installed_by, installed_at, updated_at, icon_url, color)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         sha256, size_bytes, installed_by, installed_at, updated_at, icon_url, color,
+         artwork_checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(service_id, source, kind, project_id) DO UPDATE SET
           project_slug = excluded.project_slug,
           project_name = excluded.project_name,
@@ -1902,15 +2009,25 @@ export async function installAddon(
           size_bytes = excluded.size_bytes,
           installed_by = excluded.installed_by,
           updated_at = excluded.updated_at,
-          icon_url = COALESCE(excluded.icon_url, service_addons.icon_url),
-          color = COALESCE(excluded.color, service_addons.color)`)
+          icon_url = CASE WHEN ? THEN excluded.icon_url
+            ELSE COALESCE(excluded.icon_url, service_addons.icon_url) END,
+          color = CASE WHEN ? THEN excluded.color
+            ELSE COALESCE(excluded.color, service_addons.color) END,
+          artwork_checked_at = CASE WHEN ? THEN excluded.artwork_checked_at
+            ELSE NULL END`)
         .run(id, ctx.serviceId, source, kind, input.projectId,
           slugLabel || resolved.projectSlug,
           label || resolved.projectName,
           input.versionId, resolved.versionName, resolved.versionPublishedAt,
           resolved.fileName, targetDir, resolved.sha256, resolved.bytes.byteLength,
           input.actorId, existing?.installed_at ?? now, now,
-          resolved.iconUrl, resolved.color);
+          resolved.iconUrl, resolved.color,
+          resolved.artworkOk ? now : null,
+          resolved.artworkOk ? 1 : 0,
+          resolved.artworkOk ? 1 : 0,
+          resolved.artworkOk ? 1 : 0);
+      });
+      pin.immediate();
     } catch (error) {
       /* Pin failed: remove the new file and restore the backup so
          disk and DB keep agreeing on the previously working jar. */
@@ -1926,6 +2043,27 @@ export async function installAddon(
     }
 
     let warning: string | null = null;
+    /* M4 migration: the Modrinth jar is pinned; now drop the legacy
+       Hangar row(s) and their jar (unless it is the very path just
+       written). Failure to delete the old jar warns for manual
+       cleanup instead of resurrecting the duplicate row. */
+    for (const legacy of legacyRows) {
+      const legacyPath = `${legacy.target_dir}/${legacy.file_name}`;
+      if (legacyPath.toLowerCase() !== relPath.toLowerCase()) {
+        try {
+          await fileOps.deleteFile(ctx, legacyPath);
+        } catch {
+          warning = [warning,
+            `Đã thay thế bản Hangar cũ nhưng chưa xoá được file cũ ${legacy.file_name}; xoá tay trong mục Tệp.`]
+            .filter(Boolean).join(' ');
+        }
+      }
+    }
+    if (legacyRows.length) {
+      warning = [warning,
+        `Đã thay thế bản cài Hangar cũ (${legacyRows[0].project_name} ${legacyRows[0].version_name}) bằng bản Modrinth.`]
+        .filter(Boolean).join(' ');
+    }
     /* M5: an extra mod beside a pack is allowed but not durable —
        the next pack install/update quarantines stray mods/.jar. */
     if (activePack && kind === 'mod') {
@@ -1965,7 +2103,7 @@ export async function installAddon(
     } as AddonVersion]);
     return {
       addon,
-      updated: Boolean(existing),
+      updated: Boolean(existing || legacyRows.length),
       missingDependencies: resolved.dependencies.filter((d) => d.required && !d.installed),
       warning,
     };
@@ -1975,7 +2113,11 @@ export async function installAddon(
 export async function removeAddon(
   ctxIn: InstallerContext,
   input: { installId: string },
-): Promise<{ removed: InstalledAddon; fileMissing: boolean }> {
+): Promise<{
+  removed: InstalledAddon; fileMissing: boolean;
+  /** Another installed row owns the same path: row removed, jar kept. */
+  fileKeptForOtherRow: boolean;
+}> {
   /* M1: same per-service lock as install — remove can no longer land
      between an update's rename and upsert. M4: fresh context. */
   return withServiceInstallLock(ctxIn.serviceId, async () => {
@@ -1996,6 +2138,19 @@ export async function removeAddon(
         `File này thuộc modpack ${pack.project_name} đang cài; gỡ/cập nhật modpack thay vì gỡ bản ghi đơn lẻ này.`, 409,
         { fileName: row!.file_name, path: `${row!.target_dir}/${row!.file_name}` });
     }
+    /* Bughunt10 M4: duplicate rows can share one path (legacy
+       Hangar row + Modrinth row from before migration dedupe).
+       Removing one must never delete the jar the other row owns. */
+    const sharedOwner = db.query<{ id: string }, [string, string, string, string]>(
+      `SELECT id FROM service_addons
+       WHERE service_id = ? AND id <> ? AND target_dir = ?
+         AND lower(file_name) = lower(?)`,
+    ).get(ctx.serviceId, row!.id, row!.target_dir, row!.file_name);
+    if (sharedOwner) {
+      db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
+        .run(row!.id, ctx.serviceId);
+      return { removed: row!, fileMissing: false, fileKeptForOtherRow: true };
+    }
     let fileMissing = false;
     try {
       await fileOps.deleteFile(ctx, `${row!.target_dir}/${row!.file_name}`);
@@ -2010,7 +2165,7 @@ export async function removeAddon(
     }
     db.query('DELETE FROM service_addons WHERE id = ? AND service_id = ?')
       .run(row!.id, ctx.serviceId);
-    return { removed: row!, fileMissing };
+    return { removed: row!, fileMissing, fileKeptForOtherRow: false };
   });
 }
 
@@ -2024,36 +2179,58 @@ export interface InstalledAddonView extends InstalledAddon {
 
 /**
  * Backfill Modrinth artwork for rows installed before icon pinning
- * (one bulk /v2/projects call, chunked; best-effort, never fails the
- * listing). Legacy Hangar rows are skipped — they keep the letter
- * tile until removed/reinstalled from Modrinth.
+ * (one bulk /v2/projects call, chunked; best-effort, never fails
+ * the listing). Legacy Hangar rows are skipped — they keep the
+ * letter tile until migrated/removed.
+ *
+ * Bughunt10 M6: this runs in the BACKGROUND — listInstalledAddonViews
+ * never awaits it, so a slow/429-ing upstream cannot stall the
+ * installed list behind a cosmetic icon fetch (next load shows the
+ * icons). A successful bulk answer is terminal per row
+ * (artwork_checked_at): icon-less projects and colour are recorded
+ * once instead of re-queried every 10 minutes forever, and colour
+ * backfills independently of icon presence. Failed attempts retry
+ * at most every 10 minutes per service; the attempt map is pruned.
  */
 const backfillAttemptAt = new Map<string, number>();
+const backfillInFlight = new Map<string, Promise<void>>();
+
 async function backfillArtwork(serviceId: string): Promise<void> {
-  /* A down upstream must not stall every installed-list load:
-     retry a failed/empty backfill at most every 10 minutes. */
-  const lastAttempt = backfillAttemptAt.get(serviceId) ?? 0;
-  if (nowMs() - lastAttempt < 600_000) return;
+  const now = nowMs();
+  /* Prune stale attempt entries so the map cannot grow unboundedly
+     (one entry per service ever listed). */
+  for (const [id, at] of backfillAttemptAt) {
+    if (now - at >= 600_000) backfillAttemptAt.delete(id);
+  }
+  if (now - (backfillAttemptAt.get(serviceId) ?? 0) < 600_000) return;
+  ensureAddonTables();
   const db = database();
   const missingAddons = db.query<{ id: string; project_id: string }, [string]>(
     `SELECT id, project_id FROM service_addons
-     WHERE service_id = ? AND source = 'modrinth' AND icon_url IS NULL`,
+     WHERE service_id = ? AND source = 'modrinth'
+       AND artwork_checked_at IS NULL
+       AND (icon_url IS NULL OR color IS NULL)`,
   ).all(serviceId);
   const pack = getInstalledModpack(serviceId);
-  const packMissing = pack && !pack.icon_url ? pack : null;
+  const packMissing = pack && pack.artwork_checked_at === null
+    && (!pack.icon_url || pack.color === null) ? pack : null;
   const ids = [...new Set([
     ...missingAddons.map((row) => row.project_id),
     ...(packMissing ? [packMissing.project_id] : []),
   ])];
   if (!ids.length) return;
-  backfillAttemptAt.set(serviceId, nowMs());
-  try {
-    const byId = new Map<string, { iconUrl: string | null; color: number | null }>();
-    for (let i = 0; i < ids.length; i += 50) {
-      const params = new URLSearchParams({ ids: JSON.stringify(ids.slice(i, i + 50)) });
+  backfillAttemptAt.set(serviceId, now);
+  const byId = new Map<string, { iconUrl: string | null; color: number | null }>();
+  const answered = new Set<string>();
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    try {
+      const params = new URLSearchParams({ ids: JSON.stringify(chunk) });
       const json = await fetchUpstreamJson(
         `https://api.modrinth.com/v2/projects?${params}`, MODRINTH_API_HOSTS, 'Modrinth');
-      for (const raw of Array.isArray(json) ? json : []) {
+      if (!Array.isArray(json)) continue;
+      for (const id of chunk) answered.add(id);
+      for (const raw of json) {
         const project = record(raw);
         if (str(project.id)) {
           byId.set(str(project.id), {
@@ -2062,21 +2239,45 @@ async function backfillArtwork(serviceId: string): Promise<void> {
           });
         }
       }
-    }
-    const updateAddon = db.query(
-      'UPDATE service_addons SET icon_url = ?, color = COALESCE(color, ?) WHERE id = ?');
-    for (const row of missingAddons) {
-      const art = byId.get(row.project_id);
-      if (art?.iconUrl) updateAddon.run(art.iconUrl, art.color, row.id);
-    }
-    if (packMissing) {
-      const art = byId.get(packMissing.project_id);
-      if (art?.iconUrl) {
-        db.query('UPDATE service_modpacks SET icon_url = ?, color = COALESCE(color, ?) WHERE id = ?')
-          .run(art.iconUrl, art.color, packMissing.id);
-      }
-    }
-  } catch { /* artwork is cosmetic; letter tile meanwhile */ }
+    } catch { /* chunk stays unchecked; throttled retry later */ }
+  }
+  if (!answered.size) return;
+  const checkedAt = nowMs();
+  /* Terminal per answered row: pin what the project has (icon
+     and/or colour, independently), record the check either way. */
+  const updateAddon = db.query(
+    `UPDATE service_addons
+     SET icon_url = COALESCE(icon_url, ?), color = COALESCE(color, ?),
+         artwork_checked_at = ?
+     WHERE id = ?`);
+  for (const row of missingAddons) {
+    if (!answered.has(row.project_id)) continue;
+    const art = byId.get(row.project_id);
+    updateAddon.run(art?.iconUrl ?? null, art?.color ?? null, checkedAt, row.id);
+  }
+  if (packMissing && answered.has(packMissing.project_id)) {
+    const art = byId.get(packMissing.project_id);
+    db.query(
+      `UPDATE service_modpacks
+       SET icon_url = COALESCE(icon_url, ?), color = COALESCE(color, ?),
+           artwork_checked_at = ?
+       WHERE id = ?`,
+    ).run(art?.iconUrl ?? null, art?.color ?? null, checkedAt, packMissing.id);
+  }
+}
+
+/** Fire-and-forget backfill trigger (M6); deduped per service. */
+function scheduleArtworkBackfill(serviceId: string): void {
+  if (backfillInFlight.has(serviceId)) return;
+  const pending = backfillArtwork(serviceId)
+    .catch(() => undefined)
+    .finally(() => backfillInFlight.delete(serviceId));
+  backfillInFlight.set(serviceId, pending);
+}
+
+/** Test seam: wait for a scheduled background backfill to settle. */
+export async function waitForArtworkBackfill(serviceId: string): Promise<void> {
+  await backfillInFlight.get(serviceId);
 }
 
 /**
@@ -2090,7 +2291,8 @@ async function backfillArtwork(serviceId: string): Promise<void> {
 export async function listInstalledAddonViews(
   ctx: InstallerContext,
 ): Promise<InstalledAddonView[]> {
-  await backfillArtwork(ctx.serviceId);
+  /* M6: cosmetic artwork never blocks the installed list. */
+  scheduleArtworkBackfill(ctx.serviceId);
   const rows = listInstalledAddons(ctx.serviceId);
   const view = (row: InstalledAddon) => ({
     ...row, iconUrl: modrinthImageProxyUrl(row.icon_url),
@@ -2327,6 +2529,7 @@ export interface InstalledModpack {
   /** Modrinth project icon pinned at install time (see InstalledAddon). */
   icon_url: string | null;
   color: number | null;
+  artwork_checked_at: number | null;
 }
 
 export interface ModpackFileRecord {
@@ -3088,7 +3291,9 @@ async function installModpackBody(
   }
   validateProjectId(input.projectId);
   if (!MODRINTH_ID_RE.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
-  const artwork = await fetchModrinthArtwork(input.projectId);
+  /* L5: artwork runs parallel to the pack download and is only
+     awaited (capped) at pin time, never blocking the install. */
+  const artworkPending = fetchModrinthArtwork(input.projectId);
 
   // Fresh version metadata; compatibility re-validated, never trusted
   // from search/client (same rule as single-file installs).
@@ -3388,6 +3593,7 @@ async function installModpackBody(
   const prevSnapshotFiles = journal
     .filter((entry) => entry.prevPath)
     .map((entry) => entry.target);
+  const artwork = await artworkWithinBudget(artworkPending);
   const now = nowMs();
   const label = (input.projectName ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ')
     .trim().slice(0, 120);
@@ -3401,8 +3607,8 @@ async function installModpackBody(
          version_id, version_name, version_published_at, pack_file_name,
          pack_sha256, mc_version, loader, loader_version, file_count,
          total_bytes, prev_snapshot_path, prev_snapshot_files,
-         installed_by, installed_at, updated_at, icon_url, color)
-        VALUES (?, ?, 'modrinth', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         installed_by, installed_at, updated_at, icon_url, color, artwork_checked_at)
+        VALUES (?, ?, 'modrinth', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(service_id) DO UPDATE SET
           project_id = excluded.project_id,
           project_slug = excluded.project_slug,
@@ -3421,8 +3627,12 @@ async function installModpackBody(
           prev_snapshot_files = excluded.prev_snapshot_files,
           installed_by = excluded.installed_by,
           updated_at = excluded.updated_at,
-          icon_url = COALESCE(excluded.icon_url, service_modpacks.icon_url),
-          color = COALESCE(excluded.color, service_modpacks.color)`)
+          icon_url = CASE WHEN ? THEN excluded.icon_url
+            ELSE COALESCE(excluded.icon_url, service_modpacks.icon_url) END,
+          color = CASE WHEN ? THEN excluded.color
+            ELSE COALESCE(excluded.color, service_modpacks.color) END,
+          artwork_checked_at = CASE WHEN ? THEN excluded.artwork_checked_at
+            ELSE NULL END`)
         .run(packId, ctx.serviceId, input.projectId, slugLabel || artwork.slug,
           label || artwork.title || plan.packName || input.projectId,
           input.versionId, parsedVersion!.versionName,
@@ -3434,7 +3644,8 @@ async function installModpackBody(
           prevSnapshotFiles.length ? prevDir : null,
           JSON.stringify(prevSnapshotFiles),
           input.actorId, existing?.installed_at ?? now, now,
-          artwork.iconUrl, artwork.color);
+          artwork.iconUrl, artwork.color, artwork.ok ? now : null,
+          artwork.ok ? 1 : 0, artwork.ok ? 1 : 0, artwork.ok ? 1 : 0);
       db.query('DELETE FROM service_modpack_files WHERE service_id = ?')
         .run(ctx.serviceId);
       const insertFile = db.query(`INSERT INTO service_modpack_files

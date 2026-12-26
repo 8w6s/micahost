@@ -2175,14 +2175,14 @@
   box-shadow: inset 3px 0 0 var(--addon-accent, transparent);
 }
 .gp-addon-gallery {
-  width: 100%; max-height: 220px; object-fit: cover;
+  width: 100%; aspect-ratio: 16 / 9; max-height: 220px; object-fit: cover;
   border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--surface-raised);
 }
 .gp-addon-hit-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .gp-addon-icon {
   width: 42px; height: 42px; flex: 0 0 42px; border-radius: var(--radius-sm);
-  object-fit: cover; background: var(--surface-raised);
+  object-fit: contain; background: var(--surface-raised);
 }
 .gp-addon-icon.is-fallback {
   display: grid; place-items: center; border: 1px solid var(--accent-border);
