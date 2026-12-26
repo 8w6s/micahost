@@ -2,6 +2,14 @@
 .server-panel-main.is-loading .server-panel-skeleton { display: grid; }
 .server-panel-main.is-loading .server-panel-view { display: none; }
 .server-panel-preview-controls { min-inline-size: 0; width: 100%; margin: 0; padding: 0; border: 0; }
+/* Banners keep clear space before the next card at every viewport —
+   the locked-actions notice used to sit flush on the resources card
+   heading (circled 2026-12-26). Same rule for in-view notices. */
+.server-panel-container > .mica-ui-notice,
+.server-panel-view > .mica-ui-notice,
+.server-panel-view > .server-panel-operation-message {
+  margin-bottom: 16px;
+}
 .server-panel-shell[data-preview="true"] .server-panel-power-actions button:disabled { cursor: not-allowed; opacity: 1; filter: none; border-color: var(--border-strong); background: var(--surface-hover); color: var(--muted); box-shadow: none; }
 .server-panel-shell[data-preview="true"] .server-panel-preview-controls button:disabled { cursor: not-allowed; opacity: .36; filter: grayscale(1); box-shadow: none; }
 .server-panel-shell[data-preview="true"] .server-panel-preview-controls input:disabled,

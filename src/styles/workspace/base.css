@@ -41,6 +41,14 @@ html { scrollbar-gutter: stable; }
 .ws-user-menu-item.is-danger:hover { background: var(--danger-soft); color: var(--danger); }
 .ws-user-menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
 .ws-panel-server-card { margin: 8px 0 4px; padding: 11px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); display: grid; gap: 6px; }
+.ws-panel-server-card { min-width: 0; box-sizing: border-box; }
+.ws-panel-server-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ws-panel-server-id { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
+.ws-panel-server-id > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-panel-id-copy { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.ws-panel-id-copy:hover { border-color: var(--dim); color: var(--ink); }
+.ws-panel-id-copy.is-copied { border-color: var(--success-border); color: var(--success); }
+.ws-panel-server-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-panel-server-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
 .ws-panel-server-head strong { font-size: 14px; color: var(--ink); min-width: 0; }
 .ws-panel-server-card small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

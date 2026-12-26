@@ -687,7 +687,8 @@ html.ws-drawer-open body { overscroll-behavior: none; }
   .ws-mobile-close-btn, .ws-collapse-btn { min-width: 44px; min-height: 44px; }
   /* Close affordance stays above the backdrop while the drawer is open. */
   html.ws-drawer-open .ws-mobile-header { z-index: 60; }
-  .ws-sidebar { overflow-y: auto; }
+  .ws-sidebar { overflow-y: auto; padding-top: calc(80px + env(safe-area-inset-top)); }
+  .ws-sidebar-top { display: none; }
   .panel-tabbar {
     position: fixed; z-index: 40; inset: auto 0 0;
     display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
