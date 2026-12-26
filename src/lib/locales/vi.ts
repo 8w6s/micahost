@@ -39,6 +39,7 @@ export const vi = {
     heroTitleTop: 'Server game cho nhóm bạn',
     heroTitleBottom: 'thuê theo buổi, chia tiền VietQR',
     heroExplore: 'Xem gói',
+    heroGames: 'Xem game',
     heroOrder: 'Đặt gói',
     heroPreviewAria: 'Xem trước panel server game (dữ liệu minh họa)',
     heroPreviewDemo: 'Xem trước',

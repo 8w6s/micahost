@@ -36,7 +36,8 @@ const summarizeGroup = (group: typeof plans, fallback: string) => {
   const priceText = minP ? (lang === 'en' ? `from ${fmtVnd(minP)}/mo` : `từ ${fmtVnd(minP)}/tháng`) : fallback;
   return [countText, priceText, locs].filter(Boolean).join(' · ');
 };
-const defaultCategory: 'hosting' | 'vps' | 'game' = hasHostingPlans ? 'hosting' : hasVpsPlans ? 'vps' : 'game';
+// Hero sells game servers first: catalog opens on game plans, not hosting.
+const defaultCategory: 'hosting' | 'vps' | 'game' = hasGamePlans ? 'game' : hasHostingPlans ? 'hosting' : 'vps';
 const hostingPath = '/hosting/#cau-hinh';
 const vpsPath = '/vps/#cau-hinh';
 const checkoutAvailable = isCheckoutAvailable();
@@ -87,7 +88,8 @@ const questions = [
           <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'Game servers, code/bot, hosting, Cloud VPS' : 'Server game, code/bot, hosting, Cloud VPS') : (lang === 'en' ? 'Game servers, code/bot, hosting' : 'Server game, code/bot, hosting')}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{heroDesc}</p>
-          <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{lang === 'en' ? 'Games' : 'Game'} <Icon name="mica-gamepad" /></a></div>
+          <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{m.landing.heroGames} <Icon name="mica-gamepad" /></a></div>
+          <p class="hero-price-line">{m.landing.heroPreviewSessionPrice}</p>
         </div>
         <div class="hero-art">
           <div id="network-globe" aria-hidden="true"></div>
@@ -126,7 +128,6 @@ const questions = [
               <span class="hero-fallback-split-amount"><strong>{m.landing.heroPreviewSplitPaid}</strong><small>{m.landing.heroPreviewPerPerson}</small></span>
             </div>
             <div class="hero-fallback-chips">
-              <span><Icon name="mica-clock" size={14} /> {m.landing.heroPreviewSessionPrice}</span>
               <span><Icon name="mica-bolt" size={14} /> {m.landing.heroPreviewPayByPlay}</span>
               <span><Icon name="mica-moon" size={14} /> {m.landing.heroPreviewAutoSleep}</span>
             </div>
@@ -145,7 +146,7 @@ const questions = [
     </section>
     <section class="plans-section section" id="plans"><div class="container">
       <div class="section-intro"><div><p class="eyebrow">{m.landing.plansEyebrow}</p><h2>{vpsEnabled ? m.landing.plansHeading : (lang === 'en' ? 'App Hosting & Game Servers' : 'Gói Hosting & máy chủ game')}</h2></div></div>
-      {hasPublishedPlans && <div class="plan-toolbar"><div class="filters" role="group" aria-label={m.landing.filterAria}><button type="button" data-filter="hosting" aria-pressed={defaultCategory === 'hosting' ? 'true' : 'false'}><Icon name="docker" /> {m.landing.filterHosting}</button>{vpsEnabled && <button type="button" data-filter="vps" aria-pressed={defaultCategory === 'vps' ? 'true' : 'false'}><Icon name="cloud" /> {m.landing.filterVps}</button>}{hasGamePlans && <button type="button" data-filter="game" aria-pressed={defaultCategory === 'game' ? 'true' : 'false'}><Icon name="gamepad" /> {m.landing.filterGame}</button>}</div>{!checkoutAvailable && <p><span aria-hidden="true"></span> {m.landing.ordersPaused}</p>}</div>}
+      {hasPublishedPlans && <div class="plan-toolbar"><div class="filters" role="group" aria-label={m.landing.filterAria}>{hasHostingPlans && <button type="button" data-filter="hosting" aria-pressed={defaultCategory === 'hosting' ? 'true' : 'false'}><Icon name="docker" /> {m.landing.filterHosting}</button>}{vpsEnabled && <button type="button" data-filter="vps" aria-pressed={defaultCategory === 'vps' ? 'true' : 'false'}><Icon name="cloud" /> {m.landing.filterVps}</button>}{hasGamePlans && <button type="button" data-filter="game" aria-pressed={defaultCategory === 'game' ? 'true' : 'false'}><Icon name="gamepad" /> {m.landing.filterGame}</button>}</div>{!checkoutAvailable && <p><span aria-hidden="true"></span> {m.landing.ordersPaused}</p>}</div>}
       {plans.length ? <><div class="plan-list">{plans.map((plan) => <PlanCard plan={plan} defaultKind={defaultCategory} orderable={checkoutAvailable} />)}</div><div class="catalog-empty plans-empty plan-filter-empty" data-filter-empty role="status" hidden><span class="catalog-empty-icon" aria-hidden="true"><Icon name="server" /></span><div><h3>{m.landing.filterEmptyTitle}</h3><p>{m.landing.filterEmptyDesc}</p></div><a href="/services/">{m.landing.browseServices} <Icon name="arrow-right" /></a></div></> : <div class="catalog-empty plans-empty" role="status"><span class="catalog-empty-icon" aria-hidden="true"><Icon name="server" /></span><div><span class="catalog-empty-label">{m.landing.catalogUpdating}</span><h3>{m.landing.noPlansTitle}</h3><p>{m.landing.noPlansDesc}</p></div><a href="/services/">{m.landing.browseServices} <Icon name="arrow-right" /></a></div>}
       <div class="plans-bottom">{hasPublishedPlans && <p class="plans-note">{m.landing.plansNote}</p>}<div><a href={hostingPath}>{m.landing.compareHosting} <Icon name="arrow-right" /></a>{vpsEnabled && <a href={vpsPath}>{m.landing.compareVps} <Icon name="arrow-right" /></a>}</div></div>
     </div></section>

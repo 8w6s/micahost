@@ -39,6 +39,7 @@ export const en = {
     heroTitleTop: 'Game servers for your group',
     heroTitleBottom: 'rent by the session, split by VietQR',
     heroExplore: 'View plans',
+    heroGames: 'Browse games',
     heroOrder: 'Order',
     heroPreviewAria: 'Game server panel preview (illustrative data)',
     heroPreviewDemo: 'Preview',
