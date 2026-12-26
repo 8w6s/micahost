@@ -1,0 +1,524 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
+import { createHash } from 'node:crypto';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const dbPath = join(tmpdir(), `micahost-addons-${crypto.randomUUID()}.sqlite`);
+const originalDbPath = process.env.MICAHOST_DB;
+const T0 = Date.UTC(2026, 11, 26, 3, 0, 0);
+
+let database: typeof import('./accounts').database;
+let closeDatabase: typeof import('./accounts').closeDatabase;
+let addons: typeof import('./modpack-installer');
+let ownerId: number;
+let nodeId: string;
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const sha512 = (text: string) => createHash('sha512').update(text).digest('hex');
+
+/* ---------------- fake node filesystem ---------------- */
+const fsFiles = new Map<string, Uint8Array>();
+type FakeCtx = { serviceId: string };
+const fsKey = (ctx: FakeCtx, relPath: string) => `${ctx.serviceId}:${relPath}`;
+const fakeFs = {
+  ensureDir: async () => {},
+  listFiles: async (ctx: FakeCtx, dir: string) => [...fsFiles.keys()]
+    .filter((path) => path.startsWith(`${ctx.serviceId}:${dir}/`)
+      && !path.slice(ctx.serviceId.length + dir.length + 2).includes('/'))
+    .map((path) => path.slice(ctx.serviceId.length + dir.length + 2)),
+  writeFile: async (ctx: FakeCtx, relPath: string, bytes: Uint8Array) => {
+    fsFiles.set(fsKey(ctx, relPath), bytes);
+  },
+  renameFile: async (ctx: FakeCtx, from: string, to: string) => {
+    const bytes = fsFiles.get(fsKey(ctx, from));
+    if (!bytes) throw new Error('rename source missing');
+    fsFiles.delete(fsKey(ctx, from));
+    fsFiles.set(fsKey(ctx, to), bytes);
+  },
+  deleteFile: async (ctx: FakeCtx, relPath: string) => {
+    if (!fsFiles.delete(fsKey(ctx, relPath))) throw new Error('no such file');
+  },
+};
+const hasFile = (serviceId: string, relPath: string) => fsFiles.has(`${serviceId}:${relPath}`);
+
+/* ---------------- mock upstream HTTP ---------------- */
+const httpCalls: Array<{ url: string; hosts: string[] }> = [];
+type Route = (url: string) => Uint8Array | null;
+let routes: Route[] = [];
+const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+const mockFetch = async (url: string, _cap: number, allowedHosts?: ReadonlySet<string>) => {
+  httpCalls.push({ url, hosts: [...(allowedHosts ?? [])] });
+  if (allowedHosts) {
+    // Mirror the real fetcher: non-allowlisted hosts never get a request.
+    const { assertAllowedArtifactHost } = await import('./egg-recipes');
+    assertAllowedArtifactHost(url, allowedHosts);
+  }
+  for (const route of routes) {
+    const hit = route(url);
+    if (hit) return hit;
+  }
+  throw new Error(`HTTP 404 for ${url}`);
+};
+
+function modrinthVersion(overrides: Record<string, unknown> = {}) {
+  const bytes = 'luckperms-jar-bytes';
+  return {
+    id: 'verLP1',
+    project_id: 'projLP',
+    name: 'LuckPerms 5.4',
+    version_number: '5.4.141',
+    version_type: 'release',
+    date_published: '2026-12-01T00:00:00Z',
+    downloads: 1234,
+    game_versions: ['1.21.4'],
+    loaders: ['paper'],
+    dependencies: [
+      { project_id: 'projVault', version_id: null, dependency_type: 'required' },
+      { project_id: 'projOpt', version_id: null, dependency_type: 'optional' },
+    ],
+    files: [{
+      url: 'https://cdn.modrinth.com/data/projLP/versions/verLP1/LuckPerms.jar',
+      filename: 'LuckPerms.jar',
+      primary: true,
+      size: bytes.length,
+      hashes: { sha1: 'x', sha512: sha512(bytes) },
+    }],
+    ...overrides,
+  };
+}
+
+function hangarVersion(overrides: Record<string, unknown> = {}) {
+  const bytes = 'viaversion-jar';
+  return {
+    id: 42,
+    name: '5.9.0',
+    visibility: 'public',
+    createdAt: '2026-12-02T00:00:00Z',
+    channel: { name: 'Release' },
+    stats: { totalDownloads: 999 },
+    platformDependencies: { PAPER: ['1.21.x'] },
+    pluginDependencies: {
+      PAPER: [{ name: 'ViaBackwards', required: false, externalUrl: null, projectId: 7 }],
+    },
+    downloads: {
+      PAPER: {
+        downloadUrl: 'https://hangarcdn.papermc.io/plugins/ViaVersion/ViaVersion/versions/5.9.0/PAPER/ViaVersion.jar',
+        externalUrl: null,
+        fileInfo: { name: 'ViaVersion.jar', sizeBytes: bytes.length, sha256Hash: sha256(bytes) },
+      },
+    },
+    ...overrides,
+  };
+}
+
+function insertProduct(id: string, provisionConfig: Record<string, unknown>) {
+  database().query(`INSERT INTO catalog_products
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES (?, 'hosting', 'game', ?, '2 vCPU', '4 GB', '20 GB', 'game', 72000, '[]', 1, 0, ?, ?)`)
+    .run(id, id, JSON.stringify(provisionConfig), T0);
+}
+
+function insertService(productId: string, opts: { status?: string; expiresAt?: number } = {}) {
+  const db = database();
+  const orderId = crypto.randomUUID();
+  const serviceId = crypto.randomUUID();
+  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+    VALUES (?, ?, ?, 'Minecraft', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', 1, 72000, 72000, 'active', ?)`)
+    .run(orderId, ownerId, productId, T0);
+  db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id)
+    VALUES (?, ?, ?, 'Minecraft', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?)`)
+    .run(serviceId, orderId, ownerId, opts.status ?? 'active', T0,
+      opts.expiresAt ?? T0 + 30 * 86_400_000, `ctr-${serviceId.slice(0, 8)}`, nodeId);
+  return serviceId;
+}
+
+beforeAll(async () => {
+  process.env.MICAHOST_DB = dbPath;
+  ({ database, closeDatabase } = await import('./accounts'));
+  addons = await import('./modpack-installer');
+  const db = database();
+  ownerId = Number(db.query("INSERT INTO accounts (email, password_hash, role) VALUES (?, 'test', 'customer')")
+    .run('addon-owner@example.test').lastInsertRowid);
+  nodeId = crypto.randomUUID();
+  db.query(`INSERT INTO infra_nodes (id, name, driver, endpoint, auth_token, enabled, created_at, updated_at)
+    VALUES (?, 'agent-1', 'mica-agent', 'http://127.0.0.1:9710', 'x', 1, ?, ?)`).run(nodeId, T0, T0);
+  insertProduct('paper-1214', { eggId: 'minecraft-paper', env: 'MINECRAFT_VERSION=1.21.4' });
+  insertProduct('paper-folia', { eggId: 'minecraft-paper', env: 'MINECRAFT_VERSION=1.21.4\nSERVER_SOFTWARE=folia' });
+  insertProduct('modded-fabric', { eggId: 'minecraft-modded', env: 'MINECRAFT_VERSION=1.21.1\nLOADER=fabric' });
+  insertProduct('bedrock', { eggId: 'minecraft-bedrock' });
+  addons.setModpackDepsForTests({
+    fetchHttp: mockFetch as never,
+    throttleMs: 0,
+    now: () => T0,
+    ...fakeFs,
+  } as never);
+});
+
+afterAll(() => {
+  addons.setModpackDepsForTests(null);
+  closeDatabase();
+  for (const suffix of ['', '-shm', '-wal']) rmSync(`${dbPath}${suffix}`, { force: true });
+  if (originalDbPath === undefined) delete process.env.MICAHOST_DB;
+  else process.env.MICAHOST_DB = originalDbPath;
+});
+
+/* ---------------- profile / filtering ---------------- */
+
+test('profile: paper loaders, folia strict, modded loader, bedrock unsupported', () => {
+  const paper = addons.resolveInstallerProfile('minecraft-paper', { MINECRAFT_VERSION: '1.21.4' });
+  expect(paper.profile?.loaders.plugin).toEqual(['paper', 'spigot', 'bukkit']);
+  expect(paper.profile?.hangar).toBe(true);
+  expect(paper.profile?.kinds).toEqual(['plugin', 'datapack', 'resourcepack']);
+
+  const folia = addons.resolveInstallerProfile('minecraft-paper',
+    { MINECRAFT_VERSION: '1.21.4', SERVER_SOFTWARE: 'folia' });
+  expect(folia.profile?.loaders.plugin).toEqual(['folia']);
+  expect(folia.profile?.hangar).toBe(false);
+
+  const purpur = addons.resolveInstallerProfile('minecraft-paper',
+    { MINECRAFT_VERSION: '1.21.4', SERVER_SOFTWARE: 'purpur' });
+  expect(purpur.profile?.loaders.plugin).toEqual(['purpur', 'paper', 'spigot', 'bukkit']);
+
+  const modded = addons.resolveInstallerProfile('minecraft-modded',
+    { MINECRAFT_VERSION: '1.21.1', LOADER: 'neoforge' });
+  expect(modded.profile?.loaders.mod).toEqual(['neoforge']);
+  expect(modded.profile?.kinds).toEqual(['mod', 'datapack', 'resourcepack']);
+  expect(modded.profile?.hangar).toBe(false);
+
+  expect(addons.resolveInstallerProfile('minecraft-bedrock', {}).reason).toBe('bedrock');
+  expect(addons.resolveInstallerProfile('rust', {}).reason).toBe('not-minecraft');
+  expect(addons.resolveInstallerProfile(null, {}).reason).toBe('no-egg');
+  expect(addons.resolveInstallerProfile('minecraft-paper', { MINECRAFT_VERSION: '../etc' }).reason)
+    .toBe('bad-version');
+});
+
+test('context resolves version from product env over egg default; overrides win', () => {
+  const serviceId = insertService('paper-1214');
+  let ctx = addons.getInstallerContext(serviceId, T0)!;
+  expect(ctx.profile?.mcVersion).toBe('1.21.4');
+  expect(ctx.operable).toBe(true);
+
+  addons.ensureAddonTables();
+  database().run(`CREATE TABLE IF NOT EXISTS service_env_overrides (
+    service_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY (service_id, key))`);
+  database().query('INSERT INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')
+    .run(serviceId, 'MINECRAFT_VERSION', '1.21.3');
+  ctx = addons.getInstallerContext(serviceId, T0)!;
+  expect(ctx.profile?.mcVersion).toBe('1.21.3');
+});
+
+test('modrinth search URL carries project_type + version + loader facets', () => {
+  const { profile } = addons.resolveInstallerProfile('minecraft-paper', { MINECRAFT_VERSION: '1.21.4' });
+  const url = new URL(addons.buildModrinthSearchUrl(profile!, 'plugin', 'luck perms', 20));
+  expect(url.hostname).toBe('api.modrinth.com');
+  const facets = JSON.parse(url.searchParams.get('facets')!);
+  expect(facets).toEqual([
+    ['project_type:plugin'],
+    ['versions:1.21.4'],
+    ['categories:paper', 'categories:spigot', 'categories:bukkit'],
+  ]);
+  expect(url.searchParams.get('offset')).toBe('20');
+
+  const hangar = new URL(addons.buildHangarSearchUrl(profile!, 'via', 0));
+  expect(hangar.searchParams.get('platform')).toBe('PAPER');
+  expect(hangar.searchParams.get('version')).toBe('1.21.4');
+  expect(hangar.searchParams.get('query')).toBe('via');
+});
+
+test('hangar platform version matching: exact, wildcard, ranges', () => {
+  expect(addons.hangarVersionMatches('1.21.4', '1.21.4')).toBe(true);
+  expect(addons.hangarVersionMatches('1.21.x', '1.21.4')).toBe(true);
+  expect(addons.hangarVersionMatches('1.21.x', '1.20.4')).toBe(false);
+  expect(addons.hangarVersionMatches('1.21', '1.21.4')).toBe(true);
+  expect(addons.hangarVersionMatches('1.16-1.18.2', '1.17.1')).toBe(true);
+  expect(addons.hangarVersionMatches('1.16-1.18.2', '1.18.2')).toBe(true);
+  expect(addons.hangarVersionMatches('1.16-1.18.2', '1.21.4')).toBe(false);
+  expect(addons.hangarVersionMatches('1.20-1.21.x', '1.21.4')).toBe(true);
+  expect(addons.hangarVersionMatches('1.20-1.21.x', '1.22.1')).toBe(false);
+  expect(addons.hangarVersionMatches('garbage', '1.21.4')).toBe(false);
+});
+
+test('version parsing filters incompatible loaders/versions and external hangar files', () => {
+  const { profile } = addons.resolveInstallerProfile('minecraft-paper', { MINECRAFT_VERSION: '1.21.4' });
+  const versions = addons.parseModrinthVersions([
+    modrinthVersion(),
+    modrinthVersion({ id: 'verOld', game_versions: ['1.20.1'] }),
+    modrinthVersion({ id: 'verFabric', loaders: ['fabric'] }),
+    modrinthVersion({ id: 'verSpigot', loaders: ['spigot'] }),
+  ], profile!, 'plugin', 'projLP');
+  expect(versions.map((v) => v.versionId).sort()).toEqual(['verLP1', 'verSpigot']);
+  expect(versions[0].dependencies[0].required).toBe(true);
+
+  const hangar = addons.parseHangarVersions({ result: [
+    hangarVersion(),
+    hangarVersion({ name: '5.8.0', platformDependencies: { PAPER: ['1.20.x'] } }),
+    hangarVersion({
+      name: '5.9.1',
+      downloads: { PAPER: { downloadUrl: null, externalUrl: 'https://example.com/x.jar', fileInfo: null } },
+    }),
+  ] }, profile!, 'ViaVersion');
+  expect(hangar.map((v) => v.versionId)).toEqual(['5.9.0', '5.9.1']);
+  expect(hangar[1].installable).toBe(false);
+  expect(hangar[1].blockedReason).toBe('external-only');
+});
+
+/* ---------------- search / versions over mock HTTP ---------------- */
+
+test('search hits are normalised, icon host allowlisted, installed flag merged', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  routes = [(url) => url.includes('/v2/search') ? jsonBytes({
+    total_hits: 2,
+    hits: [
+      {
+        project_id: 'projLP', slug: 'luckperms', title: 'LuckPerms',
+        description: 'Permissions', author: 'Luck', downloads: 10, follows: 2,
+        icon_url: 'https://cdn.modrinth.com/data/projLP/icon.png',
+        project_type: 'plugin', display_categories: ['paper'],
+        date_modified: '2026-12-01T00:00:00Z',
+      },
+      {
+        project_id: 'projEvil', slug: 'evil', title: 'Evil', description: '',
+        author: 'x', downloads: 1, follows: 0,
+        icon_url: 'https://tracker.example/pixel.png',
+        project_type: 'plugin', display_categories: [],
+      },
+    ],
+  }) : null];
+  const result = await addons.searchAddons(ctx, { source: 'modrinth', kind: 'plugin', query: 'luck' });
+  expect(result.total).toBe(2);
+  expect(result.hits[0].iconUrl).toContain('cdn.modrinth.com');
+  expect(result.hits[1].iconUrl).toBeNull();
+  expect(result.hits[0].installedVersion).toBeNull();
+  const searchCall = httpCalls.find((c) => c.url.includes('/v2/search'))!;
+  expect(searchCall.hosts).toEqual(['api.modrinth.com']);
+});
+
+test('kind/source gating: mod on paper, hangar on folia/modded rejected', async () => {
+  const paperCtx = addons.getInstallerContext(insertService('paper-1214'), T0)!;
+  await expect(addons.searchAddons(paperCtx, { source: 'modrinth', kind: 'mod' }))
+    .rejects.toMatchObject({ code: 'incompatible' });
+  const foliaCtx = addons.getInstallerContext(insertService('paper-folia'), T0)!;
+  await expect(addons.searchAddons(foliaCtx, { source: 'hangar', kind: 'plugin' }))
+    .rejects.toMatchObject({ code: 'incompatible' });
+  const bedrockCtx = addons.getInstallerContext(insertService('bedrock'), T0)!;
+  expect(bedrockCtx.profile).toBeNull();
+  await expect(addons.searchAddons(bedrockCtx, { source: 'modrinth', kind: 'plugin' }))
+    .rejects.toMatchObject({ code: 'unsupported' });
+});
+
+/* ---------------- install safety ---------------- */
+
+function modrinthRoutes(version: Record<string, unknown>, bytes = 'luckperms-jar-bytes') {
+  routes = [
+    (url) => url.includes('/v2/version/') ? jsonBytes(version) : null,
+    (url) => url.startsWith('https://cdn.modrinth.com/')
+      ? new TextEncoder().encode(bytes) : null,
+  ];
+}
+
+test('install modrinth plugin: sha512 verified, sha256 pinned, plugins/ folder, dep hint', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  modrinthRoutes(modrinthVersion());
+  const result = await addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1',
+    projectName: 'LuckPerms', projectSlug: 'luckperms', actorId: ownerId,
+  });
+  expect(result.updated).toBe(false);
+  expect(result.addon.file_name).toBe('LuckPerms.jar');
+  expect(result.addon.target_dir).toBe('plugins');
+  expect(result.addon.sha256).toBe(sha256('luckperms-jar-bytes'));
+  expect(result.addon.version_name).toBe('5.4.141');
+  expect(new TextDecoder().decode(fsFiles.get(`${serviceId}:plugins/LuckPerms.jar`))).toBe('luckperms-jar-bytes');
+  // Required dependency Vault is not installed yet -> hint surfaced.
+  expect(result.missingDependencies.map((d) => d.projectId)).toEqual(['projVault']);
+  expect(addons.listInstalledAddons(serviceId)).toHaveLength(1);
+});
+
+test('install refuses hash mismatch and writes nothing', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  modrinthRoutes(modrinthVersion(), 'tampered-bytes-xxxx');
+  await expect(addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1', actorId: ownerId,
+  })).rejects.toMatchObject({ code: 'hash-mismatch' });
+  expect(addons.listInstalledAddons(serviceId)).toHaveLength(0);
+});
+
+test('install refuses non-allowlisted download host before fetching it', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  const version = modrinthVersion();
+  (version.files as Array<Record<string, unknown>>)[0].url = 'https://evil.example/LuckPerms.jar';
+  modrinthRoutes(version);
+  const before = httpCalls.length;
+  await expect(addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1', actorId: ownerId,
+  })).rejects.toMatchObject({ code: 'host-blocked' });
+  expect(httpCalls.slice(before).some((c) => c.url.includes('evil.example'))).toBe(false);
+});
+
+test('install re-validates compatibility against live metadata', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  modrinthRoutes(modrinthVersion({ game_versions: ['1.20.1'] }));
+  await expect(addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1', actorId: ownerId,
+  })).rejects.toMatchObject({ code: 'incompatible' });
+  modrinthRoutes(modrinthVersion({ project_id: 'projOther' }));
+  await expect(addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1', actorId: ownerId,
+  })).rejects.toMatchObject({ code: 'not-found' });
+});
+
+test('datapack installs into world/datapacks as zip; jar rejected for datapack', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  const bytes = 'datapack-zip-bytes';
+  const version = modrinthVersion({
+    id: 'verDP1', project_id: 'projDP', version_number: '2.0',
+    loaders: ['datapack'], dependencies: [],
+    files: [{
+      url: 'https://cdn.modrinth.com/data/projDP/versions/verDP1/cool-dp.zip',
+      filename: 'cool-dp.zip', primary: true, size: bytes.length,
+      hashes: { sha512: sha512(bytes) },
+    }],
+  });
+  modrinthRoutes(version, bytes);
+  const result = await addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'datapack', projectId: 'projDP', versionId: 'verDP1', actorId: ownerId,
+  });
+  expect(result.addon.target_dir).toBe('world/datapacks');
+  expect(hasFile(serviceId, 'world/datapacks/cool-dp.zip')).toBe(true);
+  expect(addons.safeAddonFileName('evil.jar', 'datapack')).toBeNull();
+  expect(addons.safeAddonFileName('../evil.jar', 'plugin')).toBeNull();
+  expect(addons.safeAddonFileName('a/b.jar', 'plugin')).toBeNull();
+});
+
+test('hangar install verifies sha256; external-only version refused', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  routes = [
+    (url) => url.includes('/api/v1/projects/ViaVersion/versions/5.9.0')
+      ? jsonBytes(hangarVersion()) : null,
+    (url) => url.startsWith('https://hangarcdn.papermc.io/')
+      ? new TextEncoder().encode('viaversion-jar') : null,
+  ];
+  const result = await addons.installAddon(ctx, {
+    source: 'hangar', kind: 'plugin', projectId: 'ViaVersion', versionId: '5.9.0',
+    projectName: 'ViaVersion', actorId: ownerId,
+  });
+  expect(result.addon.sha256).toBe(sha256('viaversion-jar'));
+  expect(hasFile(serviceId, 'plugins/ViaVersion.jar')).toBe(true);
+
+  routes = [(url) => url.includes('/versions/9.9.9') ? jsonBytes(hangarVersion({
+    name: '9.9.9',
+    downloads: { PAPER: { downloadUrl: null, externalUrl: 'https://example.com/x.jar', fileInfo: null } },
+  })) : null];
+  await expect(addons.installAddon(ctx, {
+    source: 'hangar', kind: 'plugin', projectId: 'ViaVersion', versionId: '9.9.9', actorId: ownerId,
+  })).rejects.toMatchObject({ code: 'external-only' });
+});
+
+test('update replaces file and removes old filename; remove deletes file + record', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  modrinthRoutes(modrinthVersion());
+  const first = await addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1',
+    projectName: 'LuckPerms', actorId: ownerId,
+  });
+
+  const v2Bytes = 'luckperms-v2-bytes!';
+  const v2 = modrinthVersion({
+    id: 'verLP2', version_number: '5.5.0', date_published: '2026-12-20T00:00:00Z',
+    files: [{
+      url: 'https://cdn.modrinth.com/data/projLP/versions/verLP2/LuckPerms-5.5.jar',
+      filename: 'LuckPerms-5.5.jar', primary: true, size: v2Bytes.length,
+      hashes: { sha512: sha512(v2Bytes) },
+    }],
+  });
+  modrinthRoutes(v2, v2Bytes);
+  const updated = await addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP2',
+    projectName: 'LuckPerms', actorId: ownerId,
+  });
+  expect(updated.updated).toBe(true);
+  expect(updated.addon.id).toBe(first.addon.id);
+  expect(updated.addon.version_name).toBe('5.5.0');
+  expect(hasFile(serviceId, 'plugins/LuckPerms-5.5.jar')).toBe(true);
+  expect(hasFile(serviceId, 'plugins/LuckPerms.jar')).toBe(false);
+  expect(addons.listInstalledAddons(serviceId)).toHaveLength(1);
+
+  const removed = await addons.removeAddon(ctx, { installId: first.addon.id });
+  expect(removed.fileMissing).toBe(false);
+  expect(hasFile(serviceId, 'plugins/LuckPerms-5.5.jar')).toBe(false);
+  expect(addons.listInstalledAddons(serviceId)).toHaveLength(0);
+  await expect(addons.removeAddon(ctx, { installId: first.addon.id }))
+    .rejects.toMatchObject({ code: 'not-found' });
+});
+
+test('untracked existing file needs overwrite confirmation', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  fsFiles.set(`${serviceId}:plugins/LuckPerms.jar`, new TextEncoder().encode('manual'));
+  modrinthRoutes(modrinthVersion());
+  await expect(addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1', actorId: ownerId,
+  })).rejects.toMatchObject({ code: 'file-exists' });
+  const ok = await addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1',
+    overwrite: true, actorId: ownerId,
+  });
+  expect(ok.addon.file_name).toBe('LuckPerms.jar');
+});
+
+test('suspended / expired services cannot install or remove', async () => {
+  const suspended = addons.getInstallerContext(
+    insertService('paper-1214', { status: 'suspended' }), T0)!;
+  expect(suspended.operable).toBe(false);
+  modrinthRoutes(modrinthVersion());
+  await expect(addons.installAddon(suspended, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1', actorId: ownerId,
+  })).rejects.toMatchObject({ code: 'inactive' });
+  await expect(addons.removeAddon(suspended, { installId: 'x' }))
+    .rejects.toMatchObject({ code: 'inactive' });
+
+  const expired = addons.getInstallerContext(
+    insertService('paper-1214', { expiresAt: T0 - 1000 }), T0)!;
+  await expect(addons.installAddon(expired, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1', actorId: ownerId,
+  })).rejects.toMatchObject({ code: 'inactive' });
+});
+
+test('update check reports newer release, ignores same/older', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  modrinthRoutes(modrinthVersion());
+  await addons.installAddon(ctx, {
+    source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP1',
+    projectName: 'LuckPerms', actorId: ownerId,
+  });
+  const newer = modrinthVersion({
+    id: 'verLP2', version_number: '5.5.0', date_published: '2026-12-20T00:00:00Z',
+  });
+  routes = [(url) => url.includes('/v2/project/projLP/version')
+    ? jsonBytes([newer, modrinthVersion()]) : null];
+  let updates = await addons.checkAddonUpdates(ctx);
+  expect(updates).toHaveLength(1);
+  expect(updates[0].updateAvailable).toBe(true);
+  expect(updates[0].latestVersionName).toBe('5.5.0');
+
+  routes = [(url) => url.includes('/v2/project/projLP/version')
+    ? jsonBytes([modrinthVersion()]) : null];
+  // Bust the 60s metadata cache between scenarios.
+  addons.setModpackDepsForTests({
+    fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0, ...fakeFs,
+  } as never);
+  updates = await addons.checkAddonUpdates(ctx);
+  expect(updates[0].updateAvailable).toBe(false);
+});
