@@ -154,7 +154,10 @@ export function createProvisioning(input: {
   providerId?: string;
 }): OvhProvisioning {
   ensureTable();
-  const providerId = input.providerId ?? (input.mock ? 'ovh' : 'ovh');
+  const providerId = input.providerId ?? 'ovh';
+  if (!['ovh', 'mock', 'manual'].includes(providerId)) {
+    throw new Error(`Provider không hợp lệ: ${providerId}. Chỉ chấp nhận ovh, mock hoặc manual.`);
+  }
   if (providerId === 'manual') {
     return createManualProvisioning(input);
   }
@@ -256,6 +259,35 @@ function patch(id: string, fields: Partial<Row>): void {
   if (!entries.length) return;
   const sql = `UPDATE ovh_provisioning SET ${entries.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`;
   database().query(sql).run(...entries.map(([, v]) => v as string | number | null), Date.now(), id);
+}
+
+/**
+ * M3: state transitions CAS on the state the step started from. A
+ * cancel (or any other transition) landing while a provider call was
+ * in flight wins — the stale advance must not resurrect the record.
+ * Returns false when the row moved on; callers abort quietly.
+ */
+function patchFromState(id: string, fromState: ProvisionState, fields: Partial<Row>): boolean {
+  const entries = Object.entries(fields);
+  if (!entries.length) return true;
+  const sql = `UPDATE ovh_provisioning SET ${entries.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND state = ?`;
+  return database().query(sql)
+    .run(...entries.map(([, v]) => v as string | number | null), Date.now(), id, fromState)
+    .changes === 1;
+}
+
+/** M3: cancel/retry/mutating node-ops refuse while an advance claim is
+ *  live, instead of racing the in-flight provider call. */
+export function assertNoActiveAdvanceClaim(id: string, now = Date.now()): void {
+  ensureTable();
+  const row = database().query<{ claim_expires_at: number }, [string]>(
+    'SELECT claim_expires_at FROM ovh_provisioning WHERE id = ?',
+  ).get(id);
+  if (row && row.claim_expires_at > now) {
+    throw new Error(
+      'Provisioning đang được chạy một bước (advance) bởi quản trị khác. '
+      + 'Chờ bước đó xong rồi thử lại, tránh hủy/thao tác chồng lên checkout đang bay.');
+  }
 }
 
 /** Script bootstrap chạy trên node sau khi cài OS: Docker + Mica Agent + systemd. */
@@ -366,19 +398,21 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
   if (p.state === 'ready' || p.state === 'failed' || p.state === 'cancelled') return p;
   const provider = resolveAdvanceProvider(deps);
   const plan = findOvhPlan(p.planId);
+  // M3: every write in this step CASes on the starting state.
+  const step = (fields: Partial<Row>) => patchFromState(id, p.state, fields);
   try {
     switch (p.state) {
       case 'selected': {
         // Snapshot existing machines so delivery can be resolved by diff (H9).
         const known = await provider.listMachines().catch(() => [] as string[]);
-        patch(id, { known_servers: JSON.stringify(known) });
+        if (!step({ known_servers: JSON.stringify(known) })) return getProvisioning(id)!;
         const cart = p.cartId
           ? { cartId: p.cartId }
           : await provider.createCart({
             planId: p.planId, region: p.region,
             nodeName: p.nodeName, idempotencyKey: p.idempotencyKey,
           });
-        patch(id, { cart_id: cart.cartId, state: 'cart_created', attempts: p.attempts + 1 });
+        step({ cart_id: cart.cartId, state: 'cart_created', attempts: p.attempts + 1 });
         break;
       }
       case 'cart_created': {
@@ -392,15 +426,16 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
               + 'không tự checkout lại để tránh đơn trùng. Kiểm tra đơn trên nhà cung cấp rồi đối soát thủ công.',
             );
           }
-          patch(id, {
+          step({
             order_ref: found.orderId,
             order_id: /^\d+$/.test(found.orderId) ? Number(found.orderId) : null,
             state: 'ordered', attempts: p.attempts + 1,
           });
           break;
         }
-        // Persist intent BEFORE the money-moving call.
-        patch(id, { checkout_attempted_at: Date.now() });
+        // Persist intent BEFORE the money-moving call. CAS first: if a
+        // cancel landed, never reach checkout at all (M3).
+        if (!step({ checkout_attempted_at: Date.now() })) return getProvisioning(id)!;
         let order;
         try {
           order = await provider.checkout(p.cartId, p.idempotencyKey);
@@ -410,11 +445,11 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
           const status = err instanceof OvhApiError ? err.status
             : err instanceof ProviderError ? err.status : undefined;
           if (status !== undefined && status >= 400) {
-            patch(id, { checkout_attempted_at: null });
+            step({ checkout_attempted_at: null });
           }
           throw err;
         }
-        patch(id, {
+        step({
           order_ref: order.orderId,
           order_id: /^\d+$/.test(order.orderId) ? Number(order.orderId) : null,
           state: 'ordered', attempts: p.attempts + 1,
@@ -422,7 +457,7 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
         break;
       }
       case 'ordered':
-        patch(id, { state: 'awaiting_delivery' });
+        step({ state: 'awaiting_delivery' });
         break;
       case 'awaiting_delivery': {
         const delivery = await provider.pollDelivery(p.orderRef);
@@ -440,7 +475,7 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
         }
         if (!serviceName) return p; // chưa giao, chờ lần advance sau
         const machine = await provider.getMachine(serviceName);
-        patch(id, {
+        step({
           service_name: machine.machineId, ip: machine.ip,
           // Providers without OS install (manual) skip straight to bootstrap.
           state: provider.capabilities.reinstall ? 'installing_os' : 'bootstrapping_agent',
@@ -460,22 +495,22 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
             const task = await provider.installOs(p.serviceName, deps.osTemplate ?? 'debian12_64', p.nodeName);
             taskRef = task.taskId;
           }
-          patch(id, {
+          step({
             install_task_ref: taskRef,
             install_task_id: /^\d+$/.test(taskRef) ? Number(taskRef) : null,
           });
         }
         const done = await provider.getTask(p.serviceName, taskRef);
         if (done.status === 'error' || done.status === 'cancelled') {
-          patch(id, { install_task_ref: '', install_task_id: null });
+          step({ install_task_ref: '', install_task_id: null });
           throw new Error(`Cài OS thất bại (task ${taskRef}: ${done.status}).`);
         }
         if (done.status !== 'done') return getProvisioning(id)!;
-        patch(id, { state: 'bootstrapping_agent' });
+        step({ state: 'bootstrapping_agent' });
         break;
       }
       case 'bootstrapping_agent':
-        patch(id, { state: 'registering_node' });
+        step({ state: 'registering_node' });
         break;
       case 'registering_node': {
         // L4: always register DISABLED. Mock nodes (TEST-NET IP) must never
@@ -497,18 +532,20 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
           ...specs,
           enabled: false,
         });
-        patch(id, { infra_node_id: node.id, state: 'health_check' });
+        step({ infra_node_id: node.id, state: 'health_check' });
         break;
       }
       case 'health_check': {
         const ok = deps.healthCheck ? await deps.healthCheck(p) : provider.kind === 'mock';
         if (!ok) throw new Error('Mica Agent chưa phản hồi health check.');
-        patch(id, { state: 'ready', error: '' });
+        step({ state: 'ready', error: '' });
         break;
       }
     }
   } catch (err) {
-    patch(id, {
+    // A cancelled/moved-on row keeps its state; failure must not
+    // resurrect it as 'failed' either (M3).
+    step({
       state: 'failed', failed_from: p.state,
       error: err instanceof Error ? err.message : 'Lỗi không rõ',
       attempts: p.attempts + 1,
@@ -532,7 +569,8 @@ export function retryProvisioning(id: string): OvhProvisioning {
   const p = getProvisioning(id);
   if (!p) throw new Error('Không tìm thấy provisioning.');
   if (p.state !== 'failed' || !p.failedFrom) return p;
-  patch(id, { state: p.failedFrom, failed_from: null, error: '' });
+  assertNoActiveAdvanceClaim(id);
+  patchFromState(id, 'failed', { state: p.failedFrom, failed_from: null, error: '' });
   return getProvisioning(id)!;
 }
 
@@ -545,7 +583,7 @@ export type BillingRisk = 'mock' | 'none' | 'possible' | 'active';
 export interface ProvisioningGuidance {
   billing: BillingRisk;
   /** i18n key suffix under surfaces.ovh (guidance<code>). */
-  code: 'Mock' | 'Manual' | 'BeforeOrder' | 'CheckoutAmbiguous' | 'BillingActive' | 'ReadyDisabled' | 'Cancelled';
+  code: 'Mock' | 'Manual' | 'BeforeOrder' | 'CheckoutAmbiguous' | 'BillingActive' | 'ReadyDisabled' | 'ReadyEnabled' | 'Cancelled';
   canRetry: boolean;
   canCancel: boolean;
   /** Cancel needs the admin to acknowledge billing may continue. */
@@ -556,7 +594,10 @@ export interface ProvisioningGuidance {
  *  can warn before anyone abandons a record that is already billing.
  *  Fail-closed: an attempted checkout with no reconciled order counts
  *  as possibly billing, never as free. */
-export function provisioningGuidance(p: OvhProvisioning): ProvisioningGuidance {
+export function provisioningGuidance(
+  p: OvhProvisioning,
+  opts: { nodeEnabled?: boolean } = {},
+): ProvisioningGuidance {
   if (p.mock) {
     return { billing: 'mock', code: 'Mock', canRetry: p.state === 'failed', canCancel: p.state !== 'cancelled', cancelNeedsBillingAck: false };
   }
@@ -570,10 +611,19 @@ export function provisioningGuidance(p: OvhProvisioning): ProvisioningGuidance {
     };
   }
   if (p.state === 'cancelled') {
+    // L2: cancelling after an ambiguous checkout does not make the
+    // possible paid order disappear — keep warning.
+    if (!p.orderRef && p.checkoutAttemptedAt) {
+      return { billing: 'possible', code: 'CheckoutAmbiguous', canRetry: false, canCancel: false, cancelNeedsBillingAck: false };
+    }
     return { billing: p.orderRef ? 'active' : 'none', code: 'Cancelled', canRetry: false, canCancel: false, cancelNeedsBillingAck: false };
   }
   if (p.state === 'ready') {
-    return { billing: 'active', code: 'ReadyDisabled', canRetry: false, canCancel: true, cancelNeedsBillingAck: true };
+    return {
+      billing: 'active',
+      code: opts.nodeEnabled ? 'ReadyEnabled' : 'ReadyDisabled',
+      canRetry: false, canCancel: true, cancelNeedsBillingAck: true,
+    };
   }
   if (p.orderRef) {
     return { billing: 'active', code: 'BillingActive', canRetry: p.state === 'failed', canCancel: true, cancelNeedsBillingAck: true };
@@ -619,6 +669,7 @@ export function cancelProvisioning(
   const p = getProvisioning(id);
   if (!p) throw new Error('Không tìm thấy provisioning.');
   if (p.state === 'cancelled') return p;
+  assertNoActiveAdvanceClaim(id);
   const guidance = provisioningGuidance(p);
   if (guidance.cancelNeedsBillingAck && !options.acknowledgeBilling) {
     throw new Error(
@@ -626,8 +677,10 @@ export function cancelProvisioning(
       + 'hãy hủy dịch vụ trên console nhà cung cấp trước, rồi xác nhận đã hiểu để hủy bản ghi.',
     );
   }
+  if (!patchFromState(id, p.state, { state: 'cancelled', failed_from: null, error: '' })) {
+    throw new Error('Trạng thái provisioning vừa thay đổi, hãy tải lại rồi thử lại.');
+  }
   disableRegisteredNode(p, options.actor);
-  patch(id, { state: 'cancelled', failed_from: null, error: '' });
   const done = getProvisioning(id)!;
   audit(options.actor, 'Hủy provisioning node', done,
     guidance.billing === 'none' || guidance.billing === 'mock'
@@ -702,6 +755,9 @@ export async function runNodeOperation(
   if (!p) throw new Error('Không tìm thấy provisioning.');
   if (p.state === 'cancelled') throw new Error('Provisioning đã hủy.');
   if (!p.serviceName) throw new Error('Chưa có máy được giao cho provisioning này.');
+  // M3: mutating ops (reinstall/terminate/power) must not race an
+  // in-flight advance; read-only health/ips may run anytime.
+  if (op !== 'health' && op !== 'ips') assertNoActiveAdvanceClaim(id);
   const provider = options.provider;
   const destructive = op === 'reinstall' || op === 'terminate';
   if (destructive && (options.confirmText ?? '').trim() !== p.nodeName) {
@@ -749,8 +805,8 @@ export async function runNodeOperation(
         const result = await provider.terminate(p.serviceName, { confirm: true });
         detail = result.guidance;
         if (result.terminated) {
+          patchFromState(id, p.state, { state: 'cancelled', failed_from: null, error: '' });
           disableRegisteredNode(p, options.actor);
-          patch(id, { state: 'cancelled', failed_from: null, error: '' });
         }
         break;
       }

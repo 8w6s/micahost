@@ -31,7 +31,7 @@ export function safeCheckoutDestination(value: string) {
     params.set(name, item);
   }
 
-  if (params.has('type') && !['hosting', 'vps', 'game'].includes(params.get('type')!)) return '';
+  if (params.has('type') && !['hosting', 'vps', 'game', 'code'].includes(params.get('type')!)) return '';
   if (params.has('plan') && !/^[a-z0-9-]{1,60}$/i.test(params.get('plan')!)) return '';
   if (params.has('term') && !['1', '3', '6', '12'].includes(params.get('term')!)) return '';
   if (params.has('coupon') && !/^[a-z0-9_-]{1,32}$/i.test(params.get('coupon')!)) return '';

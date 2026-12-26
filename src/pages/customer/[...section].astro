@@ -146,7 +146,7 @@ if (serviceMatch && Astro.request.method === 'POST') {
     if (intent === 'upgrade-plan') {
       return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=upgrade`, 303);
     }
-    const reason = message === 'payment pending' ? 'renewal-payment-pending' : message === 'checkout unavailable' ? 'payment-unavailable' : 'renewal';
+    const reason = message === 'payment pending' ? 'renewal-payment-pending' : message === 'renewal invoice exists different term' ? 'renewal-exists' : message === 'checkout unavailable' ? 'payment-unavailable' : 'renewal';
     return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=${reason}`, 303);
   }
 }

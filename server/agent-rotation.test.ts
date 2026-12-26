@@ -52,7 +52,7 @@ test('version skew: ok/outdated/unsupported/newer/unknown + feature gating', () 
   expect(assessAgentVersion('mica-agent/0.4')).toBe('outdated');
   expect(assessAgentVersion('mica-agent/0.3')).toBe('unsupported');
   expect(assessAgentVersion('mica-agent/0.6')).toBe('newer');
-  expect(assessAgentVersion('mica-agent/1.0')).toBe('newer');
+  expect(assessAgentVersion('mica-agent/1.0')).toBe('unsupported'); // major = breaking (L4)
   expect(assessAgentVersion(null)).toBe('unknown');
   expect(assessAgentVersion('garbage')).toBe('unsupported');
 
@@ -62,11 +62,18 @@ test('version skew: ok/outdated/unsupported/newer/unknown + feature gating', () 
   expect(agentSupportsFeature('mica-agent/0.5', ['wake'], 'egress')).toBe(false);
   expect(agentSupportsFeature(null, null, 'wake')).toBe(false);
 
-  expect(agentPushRefusal('mica-agent/0.3', null, 'wake')).toContain('below supported floor');
+  expect(agentPushRefusal('mica-agent/0.3', null, 'wake')).toContain('not supported');
   expect(agentPushRefusal('mica-agent/0.4', null, 'token-rotation')).toContain('does not support');
   expect(agentPushRefusal('mica-agent/0.4', null, 'wake')).toBeNull();
   expect(agentPushRefusal(null, null, 'wake')).toBeNull(); // first contact allowed
   expect(agentPushRefusal('mica-agent/0.6', null, 'wake')).toBeNull();
+  // L4: protocol mismatch / major bump refuse pushes; reported
+  // features win over version inference.
+  expect(assessAgentVersion('mica-agent/0.5', 2)).toBe('unsupported');
+  expect(assessAgentVersion('mica-agent/0.5', 1)).toBe('ok');
+  expect(agentPushRefusal('mica-agent/0.5', ['wake'], 'wake', 2)).toContain('not supported');
+  expect(agentPushRefusal('mica-agent/1.0', ['wake'], 'wake', 1)).toContain('not supported');
+  expect(agentPushRefusal('mica-agent/0.5', ['egress'], 'wake', 1)).toContain('does not support');
 });
 
 test('rotation: begin stores encrypted, failed confirm changes nothing', async () => {
@@ -142,7 +149,10 @@ test('rotation: confirm swaps panel token, grace keeps wake callbacks verifying'
   // No cancel after swap; complete wipes grace and old token dies.
   expect(() => rotation.cancelTokenRotation(nodeId)).toThrow('không hủy được');
   expect(() => rotation.beginTokenRotation(nodeId)).toThrow('ân hạn');
-  rotation.completeTokenRotation(nodeId, { actor: actor() });
+  await rotation.completeTokenRotation(nodeId, {
+    actor: actor(),
+    probe: async (candidate) => candidate.auth_token === node.auth_token,
+  });
   expect(rotation.getTokenRotation(nodeId)).toBeNull();
   expect(rotation.wakeGraceToken(nodeId)).toBeNull();
   expect(wakeNode.verifyAgentWakeRequest(body, sign(OLD_TOKEN, 'nonce-old-2'), now).ok).toBe(false);
@@ -153,4 +163,71 @@ test('rotation: confirm swaps panel token, grace keeps wake callbacks verifying'
   expect(actions).toContain('Bắt đầu xoay token Mica Agent');
   expect(actions).toContain('Xác nhận xoay token Mica Agent');
   expect(actions).toContain('Hoàn tất xoay token Mica Agent');
+});
+
+/* ---- bughunt7 M4/L3 regressions ---- */
+
+test('M4: begin refuses to overwrite pending; confirm CAS vs concurrent cancel', async () => {
+  const begun = rotation.beginTokenRotation(nodeId, { actor: actor() });
+  expect(begun.envSnippet).toContain('MICA_AGENT_TOKEN_NEXT_EXPIRES_AT=');
+  expect(() => rotation.beginTokenRotation(nodeId, { actor: actor() }))
+    .toThrow(/đang chờ xác nhận/);
+  const tokenBefore = shop.getInfraNode(nodeId)!.auth_token;
+  /* Cancel lands while confirm is probing: confirm must not swap. */
+  await expect(rotation.confirmTokenRotation(nodeId, {
+    actor: actor(),
+    probe: async () => { rotation.cancelTokenRotation(nodeId); return true; },
+  })).rejects.toThrow(/vừa thay đổi/);
+  expect(shop.getInfraNode(nodeId)!.auth_token).toBe(tokenBefore);
+  expect(rotation.getTokenRotation(nodeId)).toBeNull();
+});
+
+test('M4/L3: pending expires; complete probes old token actually removed', async () => {
+  const t0 = Date.now();
+  rotation.beginTokenRotation(nodeId, { actor: actor(), now: t0 });
+  await expect(rotation.confirmTokenRotation(nodeId, {
+    actor: actor(), now: t0 + rotation.ROTATION_PENDING_TTL_MS + 1,
+    probe: async () => true,
+  })).rejects.toThrow(/hết hạn/);
+  expect(rotation.getTokenRotation(nodeId)).toBeNull();
+
+  const begun = rotation.beginTokenRotation(nodeId, { actor: actor() });
+  const oldToken = shop.getInfraNode(nodeId)!.auth_token;
+  await rotation.confirmTokenRotation(nodeId, {
+    actor: actor(), probe: async () => true,
+  });
+  expect(shop.getInfraNode(nodeId)!.auth_token).toBe(begun.newToken);
+  expect(rotation.wakeGraceToken(nodeId)).toBe(oldToken);
+  /* Old token still accepted on agent -> complete refused. */
+  await expect(rotation.completeTokenRotation(nodeId, {
+    actor: actor(), probe: async () => true,
+  })).rejects.toThrow(/vẫn chấp nhận token cũ/);
+  expect(rotation.getTokenRotation(nodeId)?.state).toBe('grace');
+  /* Old rejected, current accepted -> complete wipes grace. */
+  await rotation.completeTokenRotation(nodeId, {
+    actor: actor(),
+    probe: async (candidate) => candidate.auth_token === begun.newToken,
+  });
+  expect(rotation.getTokenRotation(nodeId)).toBeNull();
+  expect(rotation.wakeGraceToken(nodeId)).toBeNull();
+});
+
+test('M4: legacy partial swap recovery does not store new token as grace', async () => {
+  const begun = rotation.beginTokenRotation(nodeId, { actor: actor() });
+  /* Simulate pre-atomic crash: panel already swapped, row still pending. */
+  const node = shop.getInfraNode(nodeId)!;
+  shop.saveInfraNode({
+    id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
+    authToken: begun.newToken, location: node.location,
+    cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
+    enabled: node.enabled === 1,
+  });
+  const confirmed = await rotation.confirmTokenRotation(nodeId, {
+    actor: actor(), probe: async () => true,
+  });
+  expect(confirmed.state).toBe('grace');
+  expect(rotation.wakeGraceToken(nodeId)).toBeNull();
+  await rotation.completeTokenRotation(nodeId, {
+    actor: actor(), probe: async () => true,
+  });
 });

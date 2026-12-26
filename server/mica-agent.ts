@@ -9,7 +9,7 @@ import {
 import type { InfraNode } from './shop';
 import type { AgentContainerLimits } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
-import { agentPushRefusal, assessAgentVersion, type AgentSkew } from './agent-version';
+import { agentPushRefusal, assessAgentVersion, parseAgentFeatures, type AgentSkew } from './agent-version';
 export type { AgentContainerLimits };
 
 /**
@@ -158,13 +158,14 @@ export async function probeAgentHealth(
     ? body.features.filter((f): f is string => typeof f === 'string')
       .map((f) => f.replace(/[^a-z0-9-]/gi, '').slice(0, 40)).filter(Boolean).slice(0, 32)
     : undefined;
+  const protocol = typeof body?.protocol === 'number' ? body.protocol : null;
   return {
     ok: body?.ok === true,
     version,
     latencyMs: Math.max(0, Math.round(performance.now() - started)),
     features,
-    protocol: typeof body?.protocol === 'number' ? body.protocol : null,
-    skew: assessAgentVersion(version),
+    protocol,
+    skew: assessAgentVersion(version, protocol),
   };
 }
 
@@ -447,7 +448,8 @@ export async function setAgentEgressThrottle(
 ): Promise<AgentEgressReport> {
   // Version-skew gate: an agent below the supported floor (or without
   // egress) gets a clear refusal, not an opaque node-side failure.
-  const refusal = agentPushRefusal(node.agent_version, null, 'egress');
+  const refusal = agentPushRefusal(
+    node.agent_version, parseAgentFeatures(node.agent_features), 'egress', node.agent_protocol);
   if (refusal) throw new DockerEngineError(`Không đẩy được cấu hình egress: ${refusal}.`, 502);
   return agentJson<AgentEgressReport>(node, serverPath(containerId, '/egress'), {
     method: 'POST',

@@ -139,7 +139,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 )}
 
 {mode === 'detail' && detail && (
-  <div class="er-stack" data-er-detail data-recipe-id={detail.recipe.id} data-version={detail.version}>
+  <div class="er-stack" data-er-detail data-account-id={account ? String(account.id) : ''} data-recipe-id={detail.recipe.id} data-version={detail.version}>
     <section class="er-panel">
       <div class="er-detail-head">
         <span class="er-egg-badge is-big" style={`--egg:${baseEggById(detail.recipe.base_egg_id)?.color ?? '#38bdf8'}`}>
@@ -581,6 +581,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 </style>
 
 <script>
+    import { rememberedKey, unwrapRemembered, wrapRemembered } from '../lib/flow-defaults';
   const erCopy = JSON.parse(document.querySelector<HTMLElement>('[data-er-i18n]')?.dataset.erI18n || '{}') as Record<string, any>;
   const apiErrText = (data: Record<string, any>) => (typeof data.code === 'string' && erCopy.errors?.[data.code]) || (erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error'));
   const showError = (root: Element | null, selector: string, message: string) => {
@@ -666,14 +667,17 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     });
     const useForm = detailRoot.querySelector<HTMLFormElement>('[data-er-use]');
     const usePlanSelect = useForm?.querySelector<HTMLSelectElement>('select[name="product_id"]');
+    const recipePlanKey = rememberedKey('mica_recipe_plan',
+      Number(detailRoot.dataset.accountId || 0) || null);
+    try { localStorage.removeItem('mica_recipe_plan'); } catch {}
     try {
-      const savedPlan = localStorage.getItem('mica_recipe_plan');
+      const savedPlan = unwrapRemembered(localStorage.getItem(recipePlanKey));
       if (usePlanSelect && savedPlan && [...usePlanSelect.options].some((o) => o.value === savedPlan)) {
         usePlanSelect.value = savedPlan;
       }
     } catch {}
     usePlanSelect?.addEventListener('change', () => {
-      try { localStorage.setItem('mica_recipe_plan', usePlanSelect.value); } catch {}
+      try { localStorage.setItem(recipePlanKey, wrapRemembered(usePlanSelect.value)); } catch {}
     });
     useForm?.addEventListener('submit', async (event) => {
       event.preventDefault();

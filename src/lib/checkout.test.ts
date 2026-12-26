@@ -23,3 +23,8 @@ test('keeps session invite links through login, rejects lookalikes', () => {
   expect(safeCheckoutDestination('/customer/sessions/join/../../admin/')).toBe('');
   expect(safeCheckoutDestination('/customer/sessions/')).toBe('');
 });
+
+test('L5: type=code checkout return survives login allowlist', () => {
+  expect(safeCheckoutDestination('/customer/order/?type=code&plan=discord-bot&term=1'))
+    .toBe('/customer/order/?type=code&plan=discord-bot&term=1');
+});

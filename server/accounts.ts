@@ -540,6 +540,8 @@ export function database() {
   addColumn('infra_nodes', 'agent_last_error', 'agent_last_error TEXT');
   addColumn('infra_nodes', 'agent_version', 'agent_version TEXT');
   addColumn('infra_nodes', 'agent_next_probe_at', 'agent_next_probe_at INTEGER');
+  addColumn('infra_nodes', 'agent_features', 'agent_features TEXT');
+  addColumn('infra_nodes', 'agent_protocol', 'agent_protocol INTEGER');
   addColumn('services', 'docker_container_id', 'docker_container_id TEXT');
   addColumn('services', 'docker_image', 'docker_image TEXT');
   addColumn('services', 'workspace_root', 'workspace_root TEXT');

@@ -58,6 +58,9 @@ const config = {
   // NEXT to MICA_AGENT_TOKEN and removes the old one. Wake callbacks
   // keep signing with the primary token throughout.
   tokenNext: process.env.MICA_AGENT_TOKEN_NEXT ?? '',
+  // L3: pending NEXT expires (panel snippet sets this); an abandoned
+  // rotation must not leave a second live credential forever.
+  tokenNextExpiresAt: process.env.MICA_AGENT_TOKEN_NEXT_EXPIRES_AT ?? '',
   dockerSocket: process.env.MICA_DOCKER_SOCKET ?? '/var/run/docker.sock',
   dockerHttp: (process.env.MICA_DOCKER_HTTP ?? '').replace(/\/+$/, ''), // test-only override
   dataDir: path.resolve(process.env.MICA_AGENT_DATA_DIR ?? '/var/lib/mica-agent/servers'),
@@ -3571,10 +3574,20 @@ export function isAuthorizedToken(presented: string, tokens: string[]): boolean 
   return ok;
 }
 
+function tokenNextLive(now = Date.now()): boolean {
+  if (!config.tokenNext) return false;
+  if (!config.tokenNextExpiresAt) return true;
+  const expires = Date.parse(config.tokenNextExpiresAt);
+  return Number.isFinite(expires) && expires > now;
+}
+
 function authorized(req: Request): boolean {
   const header = req.headers.get('authorization') ?? '';
   const presented = header.startsWith('Bearer ') ? header.slice(7) : '';
-  return isAuthorizedToken(presented, [config.token, config.tokenNext]);
+  return isAuthorizedToken(presented, [
+    config.token,
+    tokenNextLive() ? config.tokenNext : '',
+  ]);
 }
 
 async function readJsonBody(req: Request): Promise<unknown> {
@@ -3624,7 +3637,7 @@ async function route(req: Request): Promise<Response> {
     return json({
       ok: ping, agent: AGENT_VERSION, protocol: AGENT_PROTOCOL,
       features: [...AGENT_FEATURES],
-      tokenRotation: config.tokenNext ? 'dual' : 'single',
+      tokenRotation: tokenNextLive() ? 'dual' : 'single',
       diskQuotaEnforced: config.diskQuota,
       egressShaping: config.egressShaping,
       egressCapability: capability ? { available: capability.available, reason: capability.reason, tc: capability.tc, nft: capability.nft } : null,
@@ -3788,6 +3801,11 @@ if (import.meta.main) {
   }
   if (config.tokenNext && config.tokenNext === config.token) {
     console.error('MICA_AGENT_TOKEN_NEXT must differ from MICA_AGENT_TOKEN');
+    process.exit(1);
+  }
+  if (config.tokenNextExpiresAt
+    && !Number.isFinite(Date.parse(config.tokenNextExpiresAt))) {
+    console.error('MICA_AGENT_TOKEN_NEXT_EXPIRES_AT must be an ISO timestamp');
     process.exit(1);
   }
   fs.mkdirSync(config.dataDir, { recursive: true });

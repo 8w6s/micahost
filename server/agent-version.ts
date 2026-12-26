@@ -9,12 +9,15 @@
  * - unsupported: below the floor (or unparseable) — health degrades,
  *                config pushes (wake/egress) refuse with a clear
  *                reason instead of failing opaquely on the node
- * - newer:       agent ahead of panel — warn to upgrade the panel;
- *                pushes still allowed (protocol is additive)
+ * - newer:       agent minor ahead of panel — warn to upgrade the
+ *                panel; pushes still allowed. A higher MAJOR or a
+ *                different wire protocol is unsupported (breaking).
  * - unknown:     never probed yet
  */
 export const PANEL_AGENT_VERSION = 'mica-agent/0.5';
 export const MIN_SUPPORTED_AGENT_VERSION = 'mica-agent/0.4';
+/** Wire protocol this panel speaks (agent AGENT_PROTOCOL). */
+export const PANEL_AGENT_PROTOCOL = 1;
 
 export type AgentSkew = 'unknown' | 'ok' | 'outdated' | 'unsupported' | 'newer';
 
@@ -28,16 +31,34 @@ function compare(a: { major: number; minor: number }, b: { major: number; minor:
   return a.major !== b.major ? a.major - b.major : a.minor - b.minor;
 }
 
-export function assessAgentVersion(version: string | null | undefined): AgentSkew {
+export function assessAgentVersion(
+  version: string | null | undefined,
+  protocol?: number | null,
+): AgentSkew {
+  // L4: a different wire protocol is breaking regardless of version
+  // string; a higher MAJOR is breaking too (minor bumps are additive).
+  if (protocol !== null && protocol !== undefined
+    && protocol !== PANEL_AGENT_PROTOCOL) return 'unsupported';
   if (!version) return 'unknown';
   const parsed = parseAgentVersion(version);
   if (!parsed) return 'unsupported';
   const current = parseAgentVersion(PANEL_AGENT_VERSION)!;
   const floor = parseAgentVersion(MIN_SUPPORTED_AGENT_VERSION)!;
+  if (parsed.major !== current.major) return 'unsupported';
   if (compare(parsed, floor) < 0) return 'unsupported';
   if (compare(parsed, current) < 0) return 'outdated';
   if (compare(parsed, current) > 0) return 'newer';
   return 'ok';
+}
+
+/** Parse the stored JSON feature list (agent-health persists it). */
+export function parseAgentFeatures(raw: string | null | undefined): string[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((f): f is string => typeof f === 'string').slice(0, 32);
+  } catch { return null; }
 }
 
 /** Features each agent generation is known to carry, for agents too
@@ -67,10 +88,12 @@ export function agentPushRefusal(
   version: string | null | undefined,
   reportedFeatures: string[] | null | undefined,
   feature: string,
+  protocol?: number | null,
 ): string | null {
-  const skew = assessAgentVersion(version);
+  const skew = assessAgentVersion(version, protocol);
   if (skew === 'unsupported') {
-    return `agent version ${version} is below supported floor ${MIN_SUPPORTED_AGENT_VERSION}; upgrade the agent on the node`;
+    return `agent version ${version ?? '?'} (protocol ${protocol ?? '?'}) is not supported by this panel `
+      + `(floor ${MIN_SUPPORTED_AGENT_VERSION}, protocol ${PANEL_AGENT_PROTOCOL}); upgrade the agent or the panel`;
   }
   if (skew !== 'unknown' && !agentSupportsFeature(version, reportedFeatures, feature)) {
     return `agent ${version} does not support ${feature}; upgrade the agent on the node`;

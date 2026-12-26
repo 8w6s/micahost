@@ -142,3 +142,10 @@ describe('internal links point at canonical routes only', () => {
     }
   });
 });
+
+test('L5: demo aliases canonicalize to demo previews (middleware 404s them in prod)', () => {
+  expect(legacyRedirect('/game-servers/demo')).toBe('/panel/demo');
+  expect(legacyRedirect('/customer/panel/servers/demo')).toBe('/panel/servers/demo');
+  expect(legacyRedirect('/admin/panel/demo')).toBe('/panel/demo');
+  expect(legacyRedirect('/sessions/join/AB3K9XYZ')).toBe('/customer/sessions/join/AB3K9XYZ');
+});

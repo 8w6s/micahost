@@ -89,3 +89,57 @@ test('isTypingTarget: bỏ qua phím tắt khi đang gõ', () => {
   expect(isTypingTarget('DIV', true)).toBe(true);
   expect(isTypingTarget('BODY', false)).toBe(false);
 });
+
+import {
+  createSequenceGuard,
+  createSubmitGuard,
+  rememberedKey,
+  unwrapRemembered,
+  wrapRemembered,
+  REMEMBERED_TTL_MS,
+} from './flow-defaults';
+
+test('M6 sequence guard: only latest coupon response applies', () => {
+  const guard = createSequenceGuard();
+  const first = guard.next();
+  const second = guard.next();
+  expect(guard.isCurrent(first)).toBe(false);
+  expect(guard.isCurrent(second)).toBe(true);
+  guard.invalidate();
+  expect(guard.isCurrent(second)).toBe(false);
+});
+
+test('M5 submit guard: double submit refused until release', () => {
+  const guard = createSubmitGuard();
+  expect(guard.tryAcquire()).toBe(true);
+  expect(guard.tryAcquire()).toBe(false);
+  expect(guard.locked).toBe(true);
+  guard.release();
+  expect(guard.tryAcquire()).toBe(true);
+});
+
+test('L7 remembered: account-scoped keys, expiry, legacy plain rejected', () => {
+  expect(rememberedKey('mica_order_game', 7)).toBe('mica_order_game_a7');
+  expect(rememberedKey('mica_order_game', null)).toBe('mica_order_game_anon');
+  const now = 1_700_000_000_000;
+  const wrapped = wrapRemembered('{"term":"12"}', now);
+  expect(unwrapRemembered(wrapped, now + 1000)).toBe('{"term":"12"}');
+  expect(unwrapRemembered(wrapped, now + REMEMBERED_TTL_MS + 1)).toBeNull();
+  expect(unwrapRemembered('{"term":"12"}', now)).toBeNull();
+  expect(unwrapRemembered('200000', now)).toBeNull();
+  expect(unwrapRemembered(null, now)).toBeNull();
+});
+
+import { shouldIgnoreShortcut } from './flow-defaults';
+
+test('L6 shouldIgnoreShortcut: modal/IME/repeat/interactive focus', () => {
+  const base = { tagName: 'BODY', isContentEditable: false };
+  expect(shouldIgnoreShortcut(base)).toBe(false);
+  expect(shouldIgnoreShortcut({ ...base, modalOpen: true })).toBe(true);
+  expect(shouldIgnoreShortcut({ ...base, isComposing: true })).toBe(true);
+  expect(shouldIgnoreShortcut({ ...base, repeat: true })).toBe(true);
+  expect(shouldIgnoreShortcut({ tagName: 'BUTTON', isContentEditable: false })).toBe(true);
+  expect(shouldIgnoreShortcut({ tagName: 'A', isContentEditable: false })).toBe(true);
+  expect(shouldIgnoreShortcut({ tagName: 'INPUT', isContentEditable: false })).toBe(true);
+  expect(shortcutForKey('d', 'panel', true)).toEqual({ kind: 'nav', path: '/panel/' });
+});

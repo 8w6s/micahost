@@ -21,6 +21,7 @@ import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
 import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listPublishCandidates, listWaitlistQueue, notifyWaitlistIfSlotFree, quotaState, savePublishConfig } from '../../../server/publish';
 import { listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/guest-refund-holds';
 import { listPaymentReconciliationHolds, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
+import { resolveHoldsBulk } from '../../../server/payment-holds-bulk';
 import { cardTopupAvailability, getCardTopupSettings, listAdminCardTopups, reconcilePendingCardTopups, resolveCardTopupByAdmin, resolveCardTopupsBulkByAdmin, saveCardTopupSettings } from '../../../server/card-topup';
 import { collectLaunchReadiness } from '../../../server/launch-readiness';
 import { ovhMockAllowed } from '../../../server/demo-guard';
@@ -99,9 +100,30 @@ let rotationSnippet: { nodeName: string; snippet: string } | null = null;
 function providerForProvisioning(p: OvhProvisioning, form?: FormData): InfraProvider {
   if (p.providerId === 'mock') return new MockProvider();
   if (p.providerId === 'manual') {
-    const machineId = String(form?.get('machine_id') ?? '').trim() || p.serviceName;
-    const ip = String(form?.get('machine_ip') ?? '').trim() || p.ip;
+    const formMachineId = String(form?.get('machine_id') ?? '').trim();
+    const formIp = String(form?.get('machine_ip') ?? '').trim();
+    // L12: once a manual machine identity is recorded it is immutable
+    // via the form — health/IPs must describe the same machine that
+    // gets registered/enabled, not a swapped-in one.
+    if (p.serviceName && formMachineId && formMachineId !== p.serviceName) {
+      throw new Error(`Máy manual đã ghi nhận là ${p.serviceName}; không đổi mã máy qua form được. Hủy bản ghi và tạo lại nếu nhầm máy.`);
+    }
+    if (p.ip && formIp && formIp !== p.ip) {
+      throw new Error(`IP máy manual đã ghi nhận là ${p.ip}; không đổi IP qua form được.`);
+    }
+    const machineId = formMachineId || p.serviceName;
+    const ip = formIp || p.ip;
+    if (machineId && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(machineId)) {
+      throw new Error('Mã máy manual không hợp lệ (chữ/số/./-/_).');
+    }
+    if (ip && !/^[A-Za-z0-9][A-Za-z0-9:.-]{0,63}$/.test(ip)) {
+      throw new Error('IP/hostname máy manual không hợp lệ.');
+    }
     return new ManualProvider(machineId ? { machineId, ip } : null);
+  }
+  if (p.providerId !== 'ovh') {
+    // L11: unknown provider ids must never fall through to real OVH.
+    throw new Error(`Provider không hợp lệ: ${p.providerId}.`);
   }
   if (p.mock) return new OvhProvider(new MockOvhClient());
   const client = createOvhClient();
@@ -344,7 +366,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
         await confirmTokenRotation(nodeId, { actor });
         return Astro.redirect('/admin/infrastructure/?node_saved=1#infra-nodes', 303);
       } else if (intent === 'rotate-token-complete') {
-        completeTokenRotation(nodeId, { actor });
+        await completeTokenRotation(nodeId, { actor, force: form.get('force') === '1' });
         return Astro.redirect('/admin/infrastructure/?node_saved=1#infra-nodes', 303);
       } else if (intent === 'rotate-token-cancel') {
         cancelTokenRotation(nodeId, { actor });
@@ -1602,29 +1624,29 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(lang === 'en' ? 'Hold marked resolved.' : 'Đã đánh dấu khoản giữ là đã xử lý.')}`, 303);
     }
     if (intent === 'resolve-holds-bulk') {
-      // Bulk đánh dấu hold đã xử lý: cùng guard quyền + audit từng khoản
-      // như xử lý lẻ; khoản nào đã xử lý trước thì bỏ qua, báo số lượng.
+      // Bulk đánh dấu hold đã xử lý: resolve+audit trong cùng transaction
+      // từng khoản (L1), lỗi một khoản không chặn các khoản còn lại,
+      // và báo rõ nếu vượt trần 50.
       if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
-      const note = String(form.get('note') ?? '').slice(0, 200);
-      const guestIds = [...new Set(form.getAll('guest_hold_ids').map(String).filter(Boolean))].slice(0, 50);
-      const reconIds = [...new Set(form.getAll('recon_hold_ids').map(String).filter(Boolean))].slice(0, 50);
-      let resolved = 0;
-      for (const holdId of guestIds) {
-        if (resolveGuestRefundHold(holdId, account.id, note)) {
-          recordAdminAudit(account.id, 'Đã hoàn tiền khách thuê (hold)', 'payment-hold', holdId, note, account.email);
-          resolved += 1;
-        }
-      }
-      for (const holdId of reconIds) {
-        if (resolvePaymentReconciliationHold(holdId, account.id, note)) {
-          recordAdminAudit(account.id, 'Đã đối soát khoản giữ cổng thanh toán', 'payment-hold', holdId, note, account.email);
-          resolved += 1;
-        }
-      }
-      const total = guestIds.length + reconIds.length;
-      const flash = lang === 'en'
-        ? `Bulk holds: ${resolved}/${total} marked resolved.`
-        : `Khoản giữ hàng loạt: đã xử lý ${resolved}/${total} khoản.`;
+      const result = resolveHoldsBulk({
+        guestHoldIds: form.getAll('guest_hold_ids').map(String),
+        reconHoldIds: form.getAll('recon_hold_ids').map(String),
+        adminId: account.id,
+        adminEmail: account.email,
+        note: String(form.get('note') ?? ''),
+      });
+      const truncNote = result.truncated
+        ? (lang === 'en'
+          ? ` ${result.truncated} beyond the 50 cap were not attempted — submit again for the rest.`
+          : ` ${result.truncated} khoản vượt trần 50 chưa xử lý — gửi lại để xử lý tiếp.`)
+        : '';
+      const failNote = result.failed
+        ? (lang === 'en' ? ` ${result.failed} failed.` : ` ${result.failed} khoản lỗi.`)
+        : '';
+      const flash = (lang === 'en'
+        ? `Bulk holds: ${result.resolved}/${result.total} marked resolved.`
+        : `Khoản giữ hàng loạt: đã xử lý ${result.resolved}/${result.total} khoản.`)
+        + failNote + truncNote;
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(flash)}`, 303);
     }
     if (intent === 'suspend-abuse') {
@@ -1647,14 +1669,20 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       // Bulk ghi nhận thẻ rõ mệnh giá: đi qua đúng resolveCardTopupByAdmin
       // từng thẻ (full-admin + audit + cap giữ nguyên); thẻ sai mệnh giá
       // sẽ lỗi riêng lẻ và được báo lại, không chặn các thẻ còn lại.
-      const { credited, failed } = resolveCardTopupsBulkByAdmin({
+      const bulk = resolveCardTopupsBulkByAdmin({
         topupIds: form.getAll('card_ids').map(String),
         adminId: account.id,
         note: String(form.get('note') ?? ''),
       });
       const flash = lang === 'en'
-        ? `Bulk card credit: ${credited} credited${failed ? `, ${failed} skipped (needs per-card review)` : ''}.`
-        : `Duyệt thẻ hàng loạt: đã ghi nhận ${credited} thẻ${failed ? `, bỏ qua ${failed} thẻ (cần duyệt từng thẻ)` : ''}.`;
+        ? `Bulk card credit: ${bulk.credited} credited`
+          + `${bulk.alreadyCredited ? `, ${bulk.alreadyCredited} already credited` : ''}`
+          + `${bulk.failed ? `, ${bulk.failed} skipped (needs per-card review)` : ''}`
+          + `${bulk.truncated ? `, ${bulk.truncated} beyond the 50 cap not attempted` : ''}.`
+        : `Duyệt thẻ hàng loạt: đã ghi nhận ${bulk.credited} thẻ`
+          + `${bulk.alreadyCredited ? `, ${bulk.alreadyCredited} thẻ đã ghi nhận trước đó` : ''}`
+          + `${bulk.failed ? `, bỏ qua ${bulk.failed} thẻ (cần duyệt từng thẻ)` : ''}`
+          + `${bulk.truncated ? `, ${bulk.truncated} thẻ vượt trần 50 chưa xử lý` : ''}.`;
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(flash)}`, 303);
     }
     if (intent === 'card-reconcile') {
@@ -1806,6 +1834,9 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       // H10: ordering infra spends real money — full admin only, not bit 2.
       if (!fullAdmin) throw new Error(rm.noPermission);
       const providerId = String(form.get('provider_id') ?? 'ovh');
+      if (!['ovh', 'mock', 'manual'].includes(providerId)) {
+        throw new Error(`Provider không hợp lệ: ${providerId}.`);
+      }
       const client = providerId === 'ovh' ? createOvhClient() : null;
       // Real-logic R1: mock provisioning (explicit mock provider, or OVH
       // without a real API client) needs MICAHOST_OVH_MOCK=1 in production.
@@ -1854,6 +1885,11 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
       const id = String(form.get('id') ?? '');
       const existing = getProvisioning(id);
       if (!existing) throw new Error('Không tìm thấy provisioning.');
+      if (existing.mock && !ovhMockAllowed()) {
+        throw new Error(lang === 'en'
+          ? 'This is a mock provisioning and mock is not open in production (set MICAHOST_OVH_MOCK=1 for a deliberate dry run).'
+          : 'Đây là provisioning mock và mock chưa mở ở production (đặt MICAHOST_OVH_MOCK=1 nếu chủ shop chủ động chạy thử).');
+      }
       const op = String(form.get('op') ?? '') as NodeOperation;
       if (!['health', 'ips', 'reboot', 'start', 'stop', 'reinstall', 'terminate'].includes(op)) {
         throw new Error('Thao tác node không hợp lệ.');

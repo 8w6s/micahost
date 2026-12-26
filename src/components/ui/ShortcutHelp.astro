@@ -8,7 +8,7 @@ interface Props {
 const { area } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).ui.shortcuts;
-const navLine = area === 'admin' ? t.navAdmin : t.navCustomer;
+const navLine = area === 'admin' ? t.navAdmin : area === 'panel' ? t.navPanel : t.navCustomer;
 ---
 
 <dialog class="shortcut-help" data-shortcut-help data-shortcut-area={area} aria-labelledby="shortcut-help-title">
@@ -68,12 +68,12 @@ const navLine = area === 'admin' ? t.navAdmin : t.navCustomer;
 </style>
 
 <script>
-  import { isTypingTarget, shortcutForKey } from '../../lib/flow-defaults';
+  import { shouldIgnoreShortcut, shortcutForKey } from '../../lib/flow-defaults';
 
   const dialog = document.querySelector<HTMLDialogElement>('[data-shortcut-help]');
   if (dialog) {
     const rawArea = dialog.dataset.shortcutArea;
-    const area = (rawArea === 'admin' ? 'admin' : 'customer') as 'customer' | 'admin';
+    const area = (rawArea === 'admin' || rawArea === 'panel' ? rawArea : 'customer') as 'customer' | 'admin' | 'panel';
     // Deep link ?wake=1: cuộn tới + focus nút Đánh thức, sẵn sàng 1 chạm
     // (không tự đánh thức — tránh prefetch/link lạ khởi động tính tiền).
     if (rawArea === 'panel' && new URLSearchParams(window.location.search).get('wake') === '1') {
@@ -93,12 +93,25 @@ const navLine = area === 'admin' ? t.navAdmin : t.navCustomer;
 
     document.addEventListener('keydown', (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      if (target && isTypingTarget(target.tagName, target.isContentEditable)) return;
       if (dialog.open) {
-        if (event.key === '?' || event.key === 'Escape') { event.preventDefault(); dialog.close(); }
+        if ((event.key === '?' || event.key === 'Escape') && !event.repeat && !event.isComposing) {
+          event.preventDefault(); dialog.close();
+        }
         return;
       }
+      const target = event.target as HTMLElement | null;
+      /* L6: never fire over another open modal, during IME, on
+         key-repeat, or from interactive-element focus. */
+      const modalOpen = Boolean(document.querySelector(
+        'dialog[open], [aria-modal="true"]:not([hidden])',
+      ));
+      if (shouldIgnoreShortcut({
+        tagName: target?.tagName ?? 'BODY',
+        isContentEditable: Boolean(target?.isContentEditable),
+        isComposing: event.isComposing,
+        repeat: event.repeat,
+        modalOpen,
+      })) { clearPending(); return; }
       // Panel: phím w đánh thức server đang ngủ (nút tự khóa khi chưa ngủ).
       if (rawArea === 'panel' && event.key.toLowerCase() === 'w' && !pendingG) {
         const wakeBtn = document.querySelector<HTMLButtonElement>('[data-sleep-wake]');
@@ -117,9 +130,9 @@ const navLine = area === 'admin' ? t.navAdmin : t.navCustomer;
       event.preventDefault();
       if (action.kind === 'help') dialog.showModal();
       else if (action.kind === 'search') {
-        const input = document.querySelector<HTMLInputElement>(
+        const input = [...document.querySelectorAll<HTMLInputElement>(
           'input[type="search"], input[name="q"], [data-shortcut-search]',
-        );
+        )].find((el) => !el.disabled && el.offsetParent !== null);
         input?.focus();
         input?.select();
       } else if (action.kind === 'nav') {

@@ -271,6 +271,7 @@ export const customerVi = {
     paymentUnavailable: 'Micahost chưa cấu hình đủ thông tin nhận thanh toán nên chưa thể tạo hóa đơn gia hạn. Gửi yêu cầu hỗ trợ để được hướng dẫn.',
     renewalErr: 'Không đổi được cài đặt gia hạn hoặc dịch vụ không ở trạng thái cho phép gia hạn.',
     renewalPendingErr: 'Hóa đơn gia hạn đang được đối soát nên chưa thể thay đổi. Liên hệ hỗ trợ nếu bạn đã chuyển khoản nhầm.',
+    renewalExistsErr: 'Đã có hóa đơn gia hạn kỳ hạn khác đang chờ thanh toán. Hãy thanh toán hoặc hủy hóa đơn đó trong mục Hóa đơn trước khi tạo kỳ hạn mới (hệ thống không tự hủy hóa đơn/QR đã tạo).',
     renewalUpdated: 'Đã cập nhật cài đặt tạo hóa đơn gia hạn.',
     reinstallSaved: 'Đã lưu OS ưu tiên và xử lý SSH Key theo cấu hình máy chủ.',
     reinstallErrFallback: 'Không thể lưu OS ưu tiên hoặc cập nhật SSH Key lúc này.',

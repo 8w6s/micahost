@@ -4,6 +4,7 @@ import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordAgentProbe, recordSchedulerRun, type GaugeSample } from './metrics';
 import { probeAgentHealth, type AgentHealthProbe } from './mica-agent';
+import { parseAgentFeatures } from './agent-version';
 import type { InfraNode } from './shop';
 
 /**
@@ -30,6 +31,8 @@ export interface AgentHealthRow {
   consecutiveFailures: number;
   lastError: string | null;
   version: string | null;
+  features: string[] | null;
+  protocol: number | null;
   nextProbeAt: number | null;
   /** Probed before, but not recently (scheduler wedged / long backoff). */
   stale: boolean;
@@ -79,6 +82,8 @@ interface StoredRow {
   agent_last_error: string | null;
   agent_version: string | null;
   agent_next_probe_at: number | null;
+  agent_features?: string | null;
+  agent_protocol?: number | null;
 }
 
 function toRow(row: StoredRow, now: number, intervalMs: number): AgentHealthRow {
@@ -93,6 +98,8 @@ function toRow(row: StoredRow, now: number, intervalMs: number): AgentHealthRow 
     consecutiveFailures: row.agent_consecutive_failures ?? 0,
     lastError: row.agent_last_error,
     version: row.agent_version,
+    features: parseAgentFeatures(row.agent_features),
+    protocol: row.agent_protocol ?? null,
     nextProbeAt: row.agent_next_probe_at,
     stale: isAgentHealthStale(row.agent_last_probe_at, now, intervalMs),
   };
@@ -100,7 +107,23 @@ function toRow(row: StoredRow, now: number, intervalMs: number): AgentHealthRow 
 
 const HEALTH_COLUMNS = `id, agent_status, agent_last_seen_at, agent_last_probe_at,
   agent_latency_ms, agent_consecutive_failures, agent_last_error, agent_version,
+  agent_next_probe_at, agent_features, agent_protocol`;
+const HEALTH_COLUMNS_LEGACY = `id, agent_status, agent_last_seen_at, agent_last_probe_at,
+  agent_latency_ms, agent_consecutive_failures, agent_last_error, agent_version,
   agent_next_probe_at`;
+
+/** Pre-migration DBs lack agent_features/agent_protocol: fall back. */
+function queryHealthRows(db: Database, where: string): StoredRow[] {
+  try {
+    return db.query<StoredRow, []>(
+      `SELECT ${HEALTH_COLUMNS} FROM infra_nodes WHERE ${where}`,
+    ).all();
+  } catch {
+    return db.query<StoredRow, []>(
+      `SELECT ${HEALTH_COLUMNS_LEGACY} FROM infra_nodes WHERE ${where}`,
+    ).all();
+  }
+}
 
 /** Health rows for enabled mica-agent nodes, keyed by node id (admin UI).
  *  Returns an empty map on a pre-migration DB instead of throwing. */
@@ -110,9 +133,7 @@ export function listAgentHealth(
   intervalMs = agentProbeIntervalMs(),
 ): Map<string, AgentHealthRow> {
   try {
-    const rows = db.query<StoredRow, []>(
-      `SELECT ${HEALTH_COLUMNS} FROM infra_nodes WHERE driver = 'mica-agent'`,
-    ).all();
+    const rows = queryHealthRows(db, "driver = 'mica-agent'");
     return new Map(rows.map((row) => [row.id, toRow(row, now, intervalMs)]));
   } catch {
     return new Map();
@@ -127,9 +148,7 @@ export function summarizeAgentHealth(
   intervalMs = agentProbeIntervalMs(),
 ): AgentHealthSummary | null {
   try {
-    const rows = db.query<StoredRow, []>(
-      `SELECT ${HEALTH_COLUMNS} FROM infra_nodes WHERE driver = 'mica-agent' AND enabled = 1`,
-    ).all();
+    const rows = queryHealthRows(db, "driver = 'mica-agent' AND enabled = 1");
     const summary: AgentHealthSummary = {
       total: rows.length, up: 0, degraded: 0, down: 0, unknown: 0, stale: 0,
     };
@@ -224,15 +243,31 @@ export async function probeDueAgentNodes(deps: AgentProbeDeps = {}): Promise<Age
         const version = result.version
           ? result.version.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64) || null
           : null;
-        db.query(`UPDATE infra_nodes SET agent_status = ?, agent_last_seen_at = ?,
-            agent_last_probe_at = ?, agent_latency_ms = ?, agent_consecutive_failures = ?,
-            agent_last_error = ?, agent_version = COALESCE(?, agent_version),
-            agent_next_probe_at = ? WHERE id = ?`)
-          .run(status, now, now, result.latencyMs, failures,
-            unsupported
-              ? `Agent version ${result.version ?? '?'} below supported floor; upgrade agent`
-              : result.ok ? null : 'Agent reachable but Docker ping failed',
-            version, now + agentProbeBackoffMs(failures, intervalMs), node.id);
+        /* L4: persist reported features/protocol so push gates use
+           what the agent actually reported, not version inference.
+           Absent (pre-0.5/downgrade) clears to NULL. */
+        const errorText = unsupported
+          ? `Agent version ${result.version ?? '?'} (protocol ${result.protocol ?? '?'}) not supported by this panel; upgrade agent or panel`
+          : result.ok ? null : 'Agent reachable but Docker ping failed';
+        try {
+          db.query(`UPDATE infra_nodes SET agent_status = ?, agent_last_seen_at = ?,
+              agent_last_probe_at = ?, agent_latency_ms = ?, agent_consecutive_failures = ?,
+              agent_last_error = ?, agent_version = COALESCE(?, agent_version),
+              agent_features = ?, agent_protocol = ?,
+              agent_next_probe_at = ? WHERE id = ?`)
+            .run(status, now, now, result.latencyMs, failures, errorText, version,
+              result.features ? JSON.stringify(result.features) : null,
+              result.protocol ?? null,
+              now + agentProbeBackoffMs(failures, intervalMs), node.id);
+        } catch {
+          // Pre-migration schema without agent_features/agent_protocol.
+          db.query(`UPDATE infra_nodes SET agent_status = ?, agent_last_seen_at = ?,
+              agent_last_probe_at = ?, agent_latency_ms = ?, agent_consecutive_failures = ?,
+              agent_last_error = ?, agent_version = COALESCE(?, agent_version),
+              agent_next_probe_at = ? WHERE id = ?`)
+            .run(status, now, now, result.latencyMs, failures, errorText, version,
+              now + agentProbeBackoffMs(failures, intervalMs), node.id);
+        }
         if (previous !== status) {
           log.info('agent-health.transition', {
             nodeId: node.id, nodeName: node.name, from: previous, to: status,

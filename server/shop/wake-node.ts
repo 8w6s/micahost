@@ -6,7 +6,7 @@ import { listInfraNodes, type InfraNode } from '../shop';
 import { ensureSleepSchema, parseProductBilling, requestWakeOnJoin, sleepingMotd } from './sleep';
 import { wakeMode } from './wake-proxy';
 import { ensureSubdomainSchema } from './subdomain';
-import { agentPushRefusal } from '../agent-version';
+import { agentPushRefusal, parseAgentFeatures } from '../agent-version';
 import { wakeGraceToken } from '../agent-rotation';
 
 /**
@@ -132,8 +132,9 @@ export function buildWakeConfigForNode(
     state: string | null; sleep_enabled: number | null;
     subdomain_fqdn: string | null; expires_at: number;
     billing_type: string | null; provision_config: string | null;
+    created_at: number;
   }, [string]>(`
-    SELECT s.id, s.product_name, s.display_name, s.hostname, s.status,
+    SELECT s.id, s.product_name, s.display_name, s.hostname, s.status, s.created_at,
       s.published_host_port, ss.state, ss.enabled AS sleep_enabled,
       g.fqdn AS subdomain_fqdn, s.expires_at, ss.billing_type,
       cp.provision_config
@@ -166,7 +167,20 @@ export function buildWakeConfigForNode(
     }
   }
   const services: WakeNodeServiceConfig[] = [];
-  for (const [hostname, group] of [...byHostname].sort(([a], [b]) => a.localeCompare(b))) {
+  /* M7 cap fairness: when routes exceed the per-node cap, keep
+     sleep-enabled services first, then oldest services — alphabetical
+     hostname order let early-alphabet squatted names evict legitimate
+     hostnames. Output is re-sorted by hostname below. */
+  const orderedRoutes = [...byHostname].sort(([aHost, a], [bHost, b]) => {
+    const aSleep = a.some((r) => r.row.sleep_enabled === 1) ? 0 : 1;
+    const bSleep = b.some((r) => r.row.sleep_enabled === 1) ? 0 : 1;
+    if (aSleep !== bSleep) return aSleep - bSleep;
+    const aCreated = Math.min(...a.map((r) => r.row.created_at ?? 0));
+    const bCreated = Math.min(...b.map((r) => r.row.created_at ?? 0));
+    if (aCreated !== bCreated) return aCreated - bCreated;
+    return aHost.localeCompare(bHost);
+  });
+  for (const [hostname, group] of orderedRoutes) {
     if (new Set(group.map((route) => route.row.id)).size !== 1) {
       log.warn('wake_node.duplicate_hostname_excluded', { nodeId, hostname, count: group.length });
       continue;
@@ -259,7 +273,8 @@ export async function pushWakeConfigToNode(
   }
   // Version-skew gate: refuse clearly instead of pushing wake config
   // at an agent too old to understand it (stale config ages out).
-  const refusal = agentPushRefusal(node.agent_version, null, 'wake');
+  const refusal = agentPushRefusal(
+    node.agent_version, parseAgentFeatures(node.agent_features), 'wake', node.agent_protocol);
   if (refusal) return { ok: false, error: refusal, services: 0 };
   const config = buildWakeConfigForNode(node.id, opts);
   if (!config) {

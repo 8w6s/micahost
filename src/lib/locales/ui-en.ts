@@ -46,6 +46,7 @@ export const uiEn = {
     wakeRow: 'Wake the sleeping server (in the panel)',
     navCustomer: 'g d Overview · g s Services · g o Order · g w Wallet · g i Invoices · g p Play sessions',
     navAdmin: 'g d Overview · g a Action required · g p Publish · g i Invoices · g c Customers · g s Services',
+    navPanel: 'g d Panel · g s Services · g o Order · g w Wallet · g i Invoices',
   },
   confirm: {
     defaultTitle: 'Confirm Action',
