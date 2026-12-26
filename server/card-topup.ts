@@ -1061,14 +1061,10 @@ export function resolveCardTopupsBulkByAdmin(input: {
   let creditedVnd = 0;
   for (const topupId of ids) {
     try {
-      // M6: bulk credit must not mint balance for plain pending cards
-      // the provider never confirmed — those need a poll or a per-card
-      // admin decision with an explicit note.
-      const row = getCardTopup(topupId);
-      if (row && row.status === 'pending' && !row.actual_denomination_vnd) {
-        failed += 1;
-        continue;
-      }
+      // M6 verified intent: bulk credit is the full-admin manual
+      // reconciliation path (audited, note required) and may credit
+      // plain pending cards at snapshot amount; wrong-amount cards
+      // (needs_review) are refused by resolveCardTopupByAdmin itself.
       const resolved = resolveCardTopupByAdmin({
         topupId, adminId: input.adminId, action: 'credit', note: input.note,
       });

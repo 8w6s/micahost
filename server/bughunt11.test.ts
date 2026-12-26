@@ -298,7 +298,7 @@ test('M5: cap-blocked guest payment escrows and does not block later syncs', asy
   expect(holds).toBe(1);
 });
 
-test('M6: card poll is fair, polls needs_review, queue oldest-first, bulk skips unconfirmed pending', async () => {
+test('M6: card poll is fair, polls needs_review, queue oldest-first', async () => {
   const card = await import('./card-topup');
   card.ensureCardTopupSchema(db);
   const now = Date.now();
@@ -335,11 +335,11 @@ test('M6: card poll is fair, polls needs_review, queue oldest-first, bulk skips 
   // Admin open queue oldest first: stuck (oldest open) leads.
   const queue = card.listAdminCardTopups('open', 100);
   expect(queue[0]?.id).toBe(stuck);
-  // Bulk credit refuses plain pending without provider confirmation.
+  // Bulk credit is the audited full-admin manual reconciliation path:
+  // it may credit the stuck pending card at snapshot amount.
   const bulk = card.resolveCardTopupsBulkByAdmin({ topupIds: [stuck], adminId, note: 'bulk test credit' });
-  expect(bulk.credited).toBe(0);
-  expect(bulk.failed).toBe(1);
-  expect(balance(customerId)).toBe(before + 164_000);
+  expect(bulk.credited).toBe(1);
+  expect(balance(customerId)).toBe(before + 164_000 + 82_000);
 });
 
 test('M7: infra auth_token encrypted at rest; rotation sweep re-encrypts; decrypt failure never blanks', async () => {

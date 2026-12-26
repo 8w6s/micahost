@@ -1560,14 +1560,21 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
       WHERE id = ? AND status = 'ended' AND power_synced_at IS NULL
         AND (power_claim_until IS NULL OR power_claim_until < ?)`).run(now + 120_000, row.id, now);
     if (claimed.changes !== 1) continue;
+    let synced = false;
     try {
       const result = await powerSyncImpl(row.service_id, 'suspend');
       if (result.failures.length === 0) {
         db.query('UPDATE rental_sessions SET power_synced_at = ?, power_claim_until = NULL WHERE id = ? AND status = ?')
           .run(now, row.id, 'ended');
         stopped += 1;
+        synced = true;
       }
     } catch { /* Lần sweep sau thử lại (power_attempts đã tăng). */ }
+    // Claim only guards the attempt itself; a failed attempt must be
+    // retryable by the next sweep, not after the claim window.
+    if (!synced) {
+      db.query('UPDATE rental_sessions SET power_claim_until = NULL WHERE id = ?').run(row.id);
+    }
   }
   return stopped;
 }

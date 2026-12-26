@@ -405,7 +405,7 @@ export async function advanceProvisioning(id: string, deps: AdvanceDeps): Promis
   } finally {
     inFlight.delete(id);
     database().query(
-      "UPDATE ovh_provisioning SET claim_token = '', claim_expires_at = 0 WHERE id = ? AND claim_token = ?",
+        "UPDATE ovh_provisioning SET claim_token = '', claim_expires_at = 0 WHERE id = ? AND claim_token = ?",
     ).run(id, claimToken);
   }
 }
@@ -919,7 +919,7 @@ export async function runNodeOperation(
   } finally {
     if (opClaimToken) {
       database().query(
-        'UPDATE ovh_provisioning SET claim_token = NULL, claim_expires_at = 0 WHERE id = ? AND claim_token = ?',
+        "UPDATE ovh_provisioning SET claim_token = '', claim_expires_at = 0 WHERE id = ? AND claim_token = ?",
       ).run(id, opClaimToken);
     }
   }
