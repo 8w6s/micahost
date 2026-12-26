@@ -785,14 +785,18 @@ function parseLocationStock(raw: unknown): Record<string, number> {
   return out;
 }
 
-function getUsedLocationSlotsMap(): Map<string, number> {
-  const rows = database().query<{ product_id: string; location: string; cnt: number }, []>(`
+function getUsedLocationSlotsMap(productIds: string[]): Map<string, number> {
+  // Perf 2026-12-27: only products with a numeric location-stock limit
+  // read this map (see product()); the old version grouped every order
+  // ever placed on every catalog render (homepage/games/order/API).
+  const rows = database().query<{ product_id: string; location: string; cnt: number }, string[]>(`
     SELECT o.product_id, o.location, COUNT(*) AS cnt
     FROM orders o
     LEFT JOIN services s ON s.order_id = o.id
     WHERE o.status != 'cancelled' AND (s.id IS NULL OR s.status != 'terminated')
+      AND o.product_id IN (${productIds.map(() => '?').join(', ')})
     GROUP BY o.product_id, o.location
-  `).all();
+  `).all(...productIds);
   const map = new Map<string, number>();
   for (const r of rows) {
     map.set(`${r.product_id}::${r.location}`, r.cnt);
@@ -861,7 +865,10 @@ export function listCatalogProducts(availableOnly = false) {
     : database().query<CatalogRow, [string, string]>(
         "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' ORDER BY kind, CASE WHEN monthly_price > 0 THEN 0 ELSE 1 END, monthly_price ASC, name ASC"
       ).all(demoProductId, walletTopupProductId);
-  const usedMap = getUsedLocationSlotsMap();
+  const stockedIds = rows
+    .filter((row) => Object.keys(parseLocationStock(row.location_stock)).length > 0)
+    .map((row) => row.id);
+  const usedMap = stockedIds.length ? getUsedLocationSlotsMap(stockedIds) : undefined;
   return rows.map((row) => product(row, usedMap));
 }
 
