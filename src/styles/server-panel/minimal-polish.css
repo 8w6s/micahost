@@ -2,8 +2,8 @@
 
 /* Sidebar container & clean typography */
 .workspace-shell .ws-sidebar {
-  border-right: 1px solid #1f232b;
-  background: #0b0d11;
+  border-right: 1px solid var(--border-strong);
+  background: var(--surface);
   padding: 12px 8px;
 }
 
@@ -43,7 +43,7 @@
   margin: 0 4px 0 0;
   font-size: 14px;
   font-weight: 600;
-  color: #a3aab8;
+  color: var(--muted);
   transition: color 0.18s ease, background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -55,16 +55,16 @@
   bottom: 9px;
   width: 2.5px;
   border-radius: var(--radius-pill);
-  background: #ffffff;
+  background: var(--brand);
   opacity: 0;
   transform: scaleY(0.35);
   transition: opacity 0.2s ease, transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .workspace-shell .ws-nav-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--ink);
   transform: translateX(4px);
 }
 
@@ -74,9 +74,9 @@
 
 .workspace-shell .ws-nav-item.active,
 .workspace-shell .ws-nav-item[aria-current="page"] {
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--surface-hover);
   border-color: var(--border-strong);
-  color: #ffffff;
+  color: var(--ink);
   font-weight: 700;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
   transform: none;
@@ -149,7 +149,7 @@
 
 /* Clean topline & breadcrumb */
 .workspace-shell .ws-topline {
-  border-bottom: 1px solid #1f232b;
+  border-bottom: 1px solid var(--border-strong);
   padding-bottom: 12px;
   margin-bottom: 20px;
 }
@@ -165,7 +165,7 @@
 }
 
 .workspace-shell .ws-top-separator {
-  color: #3f4552;
+  color: var(--dim);
   margin: 0 2px;
 }
 
@@ -180,12 +180,12 @@
   font-weight: 600;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: #111318;
+  background: var(--surface-raised);
   color: var(--ink);
 }
 
 .workspace-shell .ws-top-home-btn:hover {
-  background: #191d24;
+  background: var(--surface-hover);
   border-color: var(--border-strong);
 }
 
@@ -197,8 +197,8 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-sm);
-  background: #14171f;
-  border: 1px solid #272b34;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
   color: var(--ink);
   flex: none;
 }
@@ -267,7 +267,7 @@
 .ws-console-box {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 12px;
   box-shadow: none;
 }
@@ -283,7 +283,7 @@
 .discord-log-stream::-webkit-scrollbar { width: 6px; height: 6px; }
 .discord-log-stream::-webkit-scrollbar-track { background: transparent; }
 .discord-log-stream::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-pill); }
-.discord-log-stream::-webkit-scrollbar-thumb:hover { background: #434b5c; }
+.discord-log-stream::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
 
 .discord-wide-btn { margin-top: 10px; }
 
@@ -299,18 +299,18 @@
   gap: 6px;
   padding: 7px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: #111318;
-  color: #c8d0dc;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink-soft);
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
 }
 .panel-inline-links a:hover {
-  background: #191d24;
-  border-color: #3a414f;
-  color: #ffffff;
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
   transform: translateY(-1px);
 }
 
@@ -330,7 +330,7 @@
   gap: 4px;
   margin-top: 8px;
   padding-top: 10px;
-  border-top: 1px solid #1f232b;
+  border-top: 1px solid var(--border-strong);
 }
 .ws-panel-switcher-trigger {
   display: flex;
@@ -347,9 +347,9 @@
   text-align: left;
   cursor: pointer;
 }
-.ws-panel-switcher-trigger:hover { border-color: #3f485b; background: #1a1f2a; }
+.ws-panel-switcher-trigger:hover { border-color: var(--dim); background: var(--surface-hover); }
 .ws-panel-switcher-copy { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.ws-panel-switcher-copy small { color: #6f7887; font-size: 11px; font-weight: 600; }
+.ws-panel-switcher-copy small { color: var(--dim); font-size: 11px; font-weight: 600; }
 .ws-panel-switcher-copy strong {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 13px; line-height: 1.3;
@@ -378,11 +378,11 @@
 .ws-foot-more-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 30px; height: 30px; padding: 0;
-  border: 1px solid transparent; border-radius: 8px;
+  border: 1px solid transparent; border-radius: var(--radius-sm);
   background: transparent; color: var(--dim); cursor: pointer;
 }
 .ws-foot-more-btn:hover, .ws-foot-menu-wrap.is-open .ws-foot-more-btn {
-  color: #fff; background: rgba(255, 255, 255, .06); border-color: var(--border);
+  color: var(--ink); background: var(--surface-hover); border-color: var(--border);
 }
 .ws-foot-popover { left: auto; right: 0; width: 220px; }
 .ws-foot-logout-form { margin: 0; }
@@ -394,7 +394,7 @@
   padding: 0 10px;
   font-size: 11px;
   font-weight: 600;
-  color: #6f7887;
+  color: var(--dim);
 }
 .ws-panel-switcher-list { display: grid; gap: 2px; max-height: 120px; overflow-y: auto; }
 .workspace-shell .ws-sidebar-foot { flex: none; margin-top: 10px; padding-top: 10px; }
@@ -413,5 +413,5 @@
 }
 .ws-panel-switcher-item .icon { width: 14px; height: 14px; flex: none; opacity: 0.8; }
 .ws-panel-switcher-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-panel-switcher-item:hover { background: rgba(255, 255, 255, 0.05); color: var(--ink); }
-.ws-panel-switcher-item.active { background: rgba(255, 255, 255, 0.08); border-color: #313846; color: #ffffff; }
+.ws-panel-switcher-item:hover { background: var(--surface-hover); color: var(--ink); }
+.ws-panel-switcher-item.active { background: var(--surface-hover); border-color: var(--border-strong); color: var(--ink); }

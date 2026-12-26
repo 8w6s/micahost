@@ -79,9 +79,9 @@ const {
     gap: 10px;
     padding: 12px 12px 12px 14px;
     border-radius: var(--radius-sm);
-    border: 1px solid rgba(148, 163, 184, 0.16);
-    background: #13161d;
-    color: #eef0f5;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+    color: var(--ink);
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
     overflow: hidden;
     pointer-events: auto;
@@ -98,9 +98,9 @@ const {
     width: 3px;
     background: var(--accent);
   }
-  .mica-notify-item.is-success .mica-notify-accent { background: #4cc38a; }
+  .mica-notify-item.is-success .mica-notify-accent { background: var(--success); }
   .mica-notify-item.is-warning .mica-notify-accent { background: var(--warning); }
-  .mica-notify-item.is-danger .mica-notify-accent { background: #e5484d; }
+  .mica-notify-item.is-danger .mica-notify-accent { background: var(--danger-solid); }
 
   .mica-notify-icon {
     width: 28px;
@@ -109,12 +109,12 @@ const {
     display: grid;
     place-items: center;
     flex-shrink: 0;
-    background: rgba(56, 189, 248, 0.12);
+    background: var(--accent-soft);
     color: var(--accent);
   }
-  .mica-notify-item.is-success .mica-notify-icon { background: rgba(76, 195, 138, 0.12); color: #4cc38a; }
-  .mica-notify-item.is-warning .mica-notify-icon { background: rgba(245, 158, 11, 0.12); color: var(--warning); }
-  .mica-notify-item.is-danger .mica-notify-icon { background: rgba(229, 72, 77, 0.14); color: var(--danger); }
+  .mica-notify-item.is-success .mica-notify-icon { background: var(--success-soft); color: var(--success); }
+  .mica-notify-item.is-warning .mica-notify-icon { background: var(--warning-soft); color: var(--warning); }
+  .mica-notify-item.is-danger .mica-notify-icon { background: var(--danger-soft); color: var(--danger); }
 
   .mica-notify-body {
     flex: 1;
@@ -132,18 +132,18 @@ const {
     font-size: 13px;
     font-weight: 600;
     line-height: 1.3;
-    color: #eef0f5;
+    color: var(--ink);
   }
   .mica-notify-head time {
     font-size: 11px;
-    color: #7a8296;
+    color: var(--muted);
     white-space: nowrap;
   }
   .mica-notify-body p {
     margin: 0;
     font-size: 13px;
     line-height: 1.45;
-    color: #a3a9b8;
+    color: var(--muted);
     overflow-wrap: anywhere;
   }
   .mica-notify-action {
@@ -164,7 +164,7 @@ const {
     border-radius: var(--radius-sm);
     border: 0;
     background: transparent;
-    color: #7a8296;
+    color: var(--muted);
     display: grid;
     place-items: center;
     flex-shrink: 0;
@@ -172,8 +172,8 @@ const {
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .mica-notify-close:hover {
-    background: rgba(255, 255, 255, 0.06);
-    color: #eef0f5;
+    background: var(--surface-hover);
+    color: var(--ink);
   }
   .mica-notify-close:focus-visible {
     outline: 2px solid var(--accent);
@@ -185,13 +185,13 @@ const {
     right: 0;
     bottom: 0;
     height: 2px;
-    background: rgba(56, 189, 248, 0.5);
+    background: var(--accent);
     transform-origin: left center;
     animation: mica-notify-timer linear forwards;
   }
-  .mica-notify-item.is-success .mica-notify-progress { background: rgba(76, 195, 138, 0.55); }
-  .mica-notify-item.is-warning .mica-notify-progress { background: rgba(245, 158, 11, 0.55); }
-  .mica-notify-item.is-danger .mica-notify-progress { background: rgba(229, 72, 77, 0.6); }
+  .mica-notify-item.is-success .mica-notify-progress { background: var(--success); }
+  .mica-notify-item.is-warning .mica-notify-progress { background: var(--warning); }
+  .mica-notify-item.is-danger .mica-notify-progress { background: var(--danger); }
   .mica-notify-item:hover .mica-notify-progress {
     animation-play-state: paused;
   }

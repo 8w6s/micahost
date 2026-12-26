@@ -12,8 +12,8 @@
   width: 100%;
   min-height: 36px;
   padding: 8px 12px;
-  border: 1px solid #2e3038;
-  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
   background: var(--border);
   color: var(--ink-soft);
   font-size: 13px;
@@ -21,8 +21,8 @@
 }
 
 .discord-wide-btn:hover {
-  background: #2c2f36;
-  color: #ffffff;
+  background: var(--surface-hover);
+  color: var(--ink);
 }
 
 .discord-wide-btn .icon {
@@ -59,7 +59,7 @@
 .console-status-badge {
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  background: rgba(35, 165, 90, .16);
+  background: var(--success-soft);
   color: var(--success);
   font-size: 10px;
   font-weight: 800;
@@ -82,8 +82,8 @@
   padding: 5px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #1a1f2b;
-  color: #6ea8fe;
+  background: var(--surface-hover);
+  color: var(--accent);
   font: inherit;
   font-size: 12px;
   font-weight: 700;
@@ -95,9 +95,9 @@
 }
 
 .console-full-link:hover {
-  background: #232a3a;
-  border-color: #3f4b63;
-  color: #9ec5fe;
+  background: var(--surface-hover);
+  border-color: var(--dim);
+  color: var(--ink);
 }
 
 @media (max-width: 560px) {
@@ -139,9 +139,9 @@
   max-height: 280px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #3a4354 transparent;
+  scrollbar-color: var(--border-strong) transparent;
   padding: 6px 0 12px;
-  font: 11.5px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: 12px/1.65 var(--font-mono);
 }
 
 .discord-log-stream::-webkit-scrollbar,
@@ -153,13 +153,102 @@
 
 .discord-log-stream::-webkit-scrollbar-thumb,
 .docker-shell-output::-webkit-scrollbar-thumb {
-  background: #3a4354;
+  background: var(--border-strong);
   border-radius: var(--radius-pill);
 }
 
 .docker-shell-output {
+  margin: 0 0 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 150px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
   scrollbar-width: thin;
-  scrollbar-color: #3a4354 transparent;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.docker-shell-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.docker-shell-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+/* Docker file manager (was inline styles in ServerControlPanel) */
+.fm-path {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.fm-status {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.fm-loading {
+  padding: 12px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.fm-editor {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.fm-editor-title {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.fm-textarea {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.fm-textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 .docker-shell-note {
@@ -182,7 +271,7 @@
 }
 
 .log-lvl.info {
-  color: #5899fb;
+  color: var(--accent);
 }
 
 .log-message {
@@ -195,7 +284,7 @@
 
 .panel-resource-card .discord-card-head p {
   margin: 4px 0 0;
-  color: #9298a4;
+  color: var(--muted);
   font-size: 13px;
 }
 
@@ -206,7 +295,7 @@
 }
 
 .panel-resource-item + .panel-resource-item {
-  border-left: 1px solid #292d35;
+  border-left: 1px solid var(--border-strong);
   padding-left: 24px;
   margin-left: 24px;
 }
@@ -225,11 +314,11 @@
 }
 
 .panel-resource-top span {
-  color: #aeb4bf;
+  color: var(--muted);
 }
 
 .panel-resource-top strong {
-  color: #f3f5f8;
+  color: var(--ink);
   font-size: 17px;
   font-variant-numeric: tabular-nums;
 }
@@ -237,7 +326,7 @@
 
 
 .panel-resource-item small {
-  color: #9298a4;
+  color: var(--muted);
   font-size: 13px; /* panel-pill */
 }
 
@@ -254,19 +343,19 @@
   gap: 8px;
   margin-top: 18px;
   padding: 18px;
-  border: 1px solid #292d35;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: #191b20;
+  background: var(--surface-raised);
 }
 
 .server-panel-feature-empty strong {
-  color: #f3f5f8;
+  color: var(--ink);
   font-size: 14px;
 }
 
 .server-panel-feature-empty p {
   margin: 0;
-  color: #a1a7b1;
+  color: var(--muted);
   font-size: 13px;
   line-height: 1.65;
 }
@@ -300,15 +389,20 @@
   gap: 10px;
 }
 
-.server-panel-card-icon,
-.server-panel-empty-icon {
+.server-panel-card-icon {
   display: grid;
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 8px;
-  background: rgba(9, 49, 141, .26);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
   color: var(--muted);
+}
+
+.server-panel-empty-icon {
+  display: grid;
+  place-items: center;
+  color: var(--dim);
 }
 
 .server-panel-eyebrow {
@@ -335,7 +429,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 11px 0;
-  border-top: 1px solid #24262c;
+  border-top: 1px solid var(--border-strong);
   font-size: 13px;
 }
 
@@ -371,23 +465,23 @@
   gap: 14px;
   margin-top: 14px;
   padding: 12px 14px;
-  border: 1px solid #2b2d34;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: #1b1c20;
+  background: var(--surface-raised);
 }
 
 .network-ssh-box code {
   display: block;
   margin-top: 4px;
   color: var(--ink-soft);
-  font: 12px ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: 12px var(--font-mono);
   overflow-wrap: anywhere;
 }
 
 .network-ssh-box button,
 .server-panel-empty-tab button {
   padding: 7px 12px;
-  border: 1px solid #31343c;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--border);
   color: var(--ink-soft);
@@ -412,9 +506,7 @@
 }
 
 .server-panel-empty-icon {
-  width: 42px;
-  height: 42px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .server-panel-empty-tab h3 {
@@ -430,7 +522,7 @@
 }
 
 .panel-console-unavailable a {
-  color: #8fb2ff;
+  color: var(--accent);
   font-size: 13px;
   font-weight: 700;
 }
@@ -452,7 +544,7 @@
   align-items: start;
   gap: 10px;
   padding: 12px 0;
-  border-top: 1px solid #24262c;
+  border-top: 1px solid var(--border-strong);
 }
 
 .server-panel-activity li > div {
@@ -479,7 +571,7 @@
 }
 
 .server-panel-activity-dot.done {
-  background: #23a55a;
+  background: var(--success);
 }
 
 .server-panel-unsupported {
@@ -489,15 +581,15 @@
   max-width: 680px;
   margin: 56px auto;
   padding: 20px;
-  border: 1px solid #2b2d34;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: #141518;
+  background: var(--surface-raised);
   color: var(--ink);
 }
 
 .server-panel-unsupported a {
   margin-left: auto;
-  color: #5899fb;
+  color: var(--accent);
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
@@ -532,7 +624,7 @@
   }
   .panel-resource-item + .panel-resource-item {
     border-left: 0;
-    border-top: 1px solid #292d35;
+    border-top: 1px solid var(--border-strong);
     padding: 18px 0 0;
     margin: 0;
   }
