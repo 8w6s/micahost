@@ -1,7 +1,7 @@
 ---
 import GamesShell from '../../components/GamesShell.astro';
 import InterestBox from '../../components/InterestBox.astro';
-import { PublishError, hasEnabledInfraNode, myInterests, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
+import { PublishError, hasEnabledInfraNode, monthlySlotFits, myInterests, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
 import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameBySlug } from '../../../server/games-catalog';
@@ -106,9 +106,26 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
 // non-sellable game shows no order/session CTA and no buyable price.
 const openProducts = gspSellable ? products.filter((p) => p.enabled === 1 && isRealProduct(p) && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0) : [];
 const sessionProducts = gspSellable ? products.filter((p) => p.enabled === 1 && isRealProduct(p) && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0 && parseRamGb(p.ram) !== null) : [];
-const cheapestOpen = openProducts.length ? openProducts.reduce((a, b) => ((a.monthly_price ?? 0) <= (b.monthly_price ?? 0) ? a : b)) : null;
+// Ux7: published is not orderable while the monthly quota is full — the
+// detail page said "Đang mở bán / Đặt gói" and /order/ then only offered
+// the waitlist. Mirror the order page quota rule (pay-by-play exempt,
+// a notified waitlist hold for this account still fits).
+const quotaFullCache = new Map<string, boolean>();
+const quotaFull = (p: (typeof products)[number]) => {
+  const cached = quotaFullCache.get(p.id);
+  if (cached !== undefined) return cached;
+  const ramGb = parseRamGb(p.ram);
+  const full = Boolean(ramGb !== null
+    && p.provision_config?.billingType !== 'pay_by_play'
+    && !monthlySlotFits(ramGb, account?.id, Date.now(), p.id, { snapshot: true }));
+  quotaFullCache.set(p.id, full);
+  return full;
+};
+const fittingOpen = openProducts.filter((p) => !quotaFull(p));
+const cheapestOpen = (fittingOpen.length ? fittingOpen : openProducts).length
+  ? (fittingOpen.length ? fittingOpen : openProducts).reduce((a, b) => ((a.monthly_price ?? 0) <= (b.monthly_price ?? 0) ? a : b)) : null;
 const cheapestSession = sessionProducts.length ? sessionProducts.reduce((a, b) => (sessionPriceOf(a) <= sessionPriceOf(b) ? a : b)) : null;
-const ctaState = !gspSellable ? 'license' : cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft';
+const ctaState = !gspSellable ? 'license' : fittingOpen.length ? 'open' : openProducts.length ? 'quota' : cheapestSession ? 'session' : 'draft';
 // Bughunt28: comp7 quoted the smallest preset in the pay/session facts
 // even when that preset's product was disabled/broken and only a larger
 // preset was actually orderable/session-bookable — entry-price bait,
@@ -121,6 +138,7 @@ const presetBuyable = (preset: (typeof presetsByRam)[number]) => {
   const product = productForPreset(preset);
   return Boolean(gspSellable && product && product.enabled === 1 && isRealProduct(product)
     && isCatalogProductOrderable(product) && (product.monthly_price ?? 0) > 0
+    && !quotaFull(product)
     && parseRamGb(product.ram) === preset.ramMb / 1024);
 };
 const payFactPreset = presetsByRam.find(presetBuyable) ?? presetsByRam[0];
@@ -140,7 +158,7 @@ const sessionFrom = cheapestSession
 // session price beside it was the middle preset's.
 const heroPrice = ctaState === 'license'
   ? g.gspPriceHeld
-  : ctaState === 'open' && cheapestOpen
+  : (ctaState === 'open' || ctaState === 'quota') && cheapestOpen
   ? fmt(t.heroPriceOpen, { price: fmtVnd(cheapestOpen.monthly_price ?? 0), session: sessionFrom })
   : ctaState === 'session'
     ? fmt(t.heroPriceSession, { session: sessionFrom })
@@ -157,7 +175,7 @@ const heroPrice = ctaState === 'license'
         <p>{blurb}</p>
         <p class="game-hero-price">
           <span class:list={['game-badge', ctaState === 'open' && 'open', ctaState === 'session' && 'session']}>
-            {ctaState === 'open' ? t.stateOpen : ctaState === 'session' ? t.stateSession : ctaState === 'license' ? (gspLabel ?? t.stateDraft) : t.stateDraft}
+            {ctaState === 'open' ? t.stateOpen : ctaState === 'quota' ? t.stateQuotaFull : ctaState === 'session' ? t.stateSession : ctaState === 'license' ? (gspLabel ?? t.stateDraft) : t.stateDraft}
           </span>
           <strong>{heroPrice}</strong>
         </p>
@@ -165,6 +183,12 @@ const heroPrice = ctaState === 'license'
           {ctaState === 'open' && cheapestOpen && <>
             <a class="button button-primary game-hero-cta" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
             <a class="game-cta" href={`/customer/sessions/?product=${cheapestOpen.id}`}>{t.sessionCta}</a>
+          </>}
+          {ctaState === 'quota' && cheapestOpen && <>
+            {cheapestSession
+              ? <a class="button button-primary game-hero-cta" href={`/customer/sessions/?product=${cheapestSession.id}`}>{t.sessionCta} <Icon name="arrow-right" /></a>
+              : <a class="button button-primary game-hero-cta" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.waitlistCta} <Icon name="arrow-right" /></a>}
+            {cheapestSession && <a class="game-cta" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.waitlistCta}</a>}
           </>}
           {ctaState === 'session' && cheapestSession && <>
             <a class="button button-primary game-hero-cta" href={`/customer/sessions/?product=${cheapestSession.id}`}>{t.sessionCta} <Icon name="arrow-right" /></a>
@@ -182,7 +206,7 @@ const heroPrice = ctaState === 'license'
             <a class="game-cta" href="/games/">{t.otherGames}</a>
           </>}
         </div>
-        <p class="game-cta-note" role="status">{ctaState === 'license' ? gspNotice : ctaState === 'open' ? t.openNotice : ctaState === 'session' ? t.sessionNotice : t.draftNotice}</p>
+        <p class="game-cta-note" role="status">{ctaState === 'license' ? gspNotice : ctaState === 'open' ? t.openNotice : ctaState === 'quota' ? t.quotaNotice : ctaState === 'session' ? t.sessionNotice : t.draftNotice}</p>
         <div class="game-meta" style="margin-top:14px">
           {game.playersLabel && <span>{game.playersLabel.replace(/người$/, g.playersSuffix)}</span>}
           {licenseLabel && <span>{licenseLabel}</span>}
@@ -236,7 +260,7 @@ const heroPrice = ctaState === 'license'
                         actionPath={`/games/${game.slug}/`} compact
                         monthlyAllowed={suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id) !== null} />
                     : open
-                      ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
+                      ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{quotaFull(product) ? t.waitlistCta : t.orderNow} <Icon name="arrow-right" /></a>
                       : !gspSellable
                         ? <span>{g.gspPriceHeld}</span>
                         : <a class="game-cta" href={registerHref}>{t.draftRowCta} <Icon name="arrow-right" /></a>}</td>
@@ -295,15 +319,19 @@ const heroPrice = ctaState === 'license'
   <div class="game-sticky-cta">
     <span>{ctaState === 'license'
       ? t.stateDraft
-      : ctaState === 'open' && cheapestOpen
+      : (ctaState === 'open' || ctaState === 'quota') && cheapestOpen
       ? fmt(t.stickyFrom, { price: `${fmtVnd(cheapestOpen.monthly_price ?? 0)}${lang === 'en' ? '/month' : '/tháng'}` })
       : ctaState === 'session'
         ? fmt(t.stickyFrom, { price: sessionFrom })
-        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}</small></span>
+        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'quota' ? t.stickyQuotaNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}</small></span>
     {ctaState === 'license' && game.gspStatus === 'held'
       ? <a class="button button-primary" href="/games/">{t.otherGames}</a>
       : ctaState === 'open' && cheapestOpen
       ? <a class="button button-primary" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.orderNow}</a>
+      : ctaState === 'quota' && cheapestSession
+        ? <a class="button button-primary" href={`/customer/sessions/?product=${cheapestSession.id}`}>{t.sessionCta}</a>
+      : ctaState === 'quota' && cheapestOpen
+        ? <a class="button button-primary" href={`/order/?type=game&plan=${cheapestOpen.id}`}>{t.waitlistCta}</a>
       : ctaState === 'session' && cheapestSession
         ? <a class="button button-primary" href={`/customer/sessions/?product=${cheapestSession.id}`}>{t.sessionCta}</a>
         : <a class="button button-primary" href={account ? '#presets' : registerHref}>{account ? it.registerBtn : t.draftRowCta}</a>}

@@ -420,7 +420,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div class="gp-sleep-title">
               <span class="gp-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
               <div>
-                <h2>{lang === 'en' ? 'Auto-sleep · Pay by play hours' : 'Tự ngủ · Trả theo giờ chơi'}</h2>
+                <h2 data-sleep-title>{lang === 'en' ? 'Auto-sleep · Pay by play hours' : 'Tự ngủ · Trả theo giờ chơi'}</h2>
                 <p data-sleep-desc>{preview
                   ? (lang === 'en' ? 'Sample: sleeps after 15 idle minutes, billed per started 15-minute block.' : 'Mẫu: ngủ sau 15 phút không người chơi, tính tiền theo block 15 phút đã bắt đầu.')
                   : (lang === 'en' ? 'Sleeps when nobody is playing; you only pay for awake time from your wallet.' : 'Server tự ngủ khi không còn người chơi; bạn chỉ trả tiền thời gian server thức từ ví.')}</p>
@@ -449,9 +449,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <label class="gp-sleep-toggle">
               <input type="checkbox" data-sleep-toggle disabled={preview} />
               <span class="gp-sleep-switch" aria-hidden="true"></span>
-              <span>{lang === 'en' ? 'Enable auto-sleep' : 'Bật tự ngủ'}</span>
+              <span data-sleep-toggle-label>{lang === 'en' ? 'Enable auto-sleep' : 'Bật tự ngủ'}</span>
             </label>
-            <label class="gp-sleep-idle">
+            <label class="gp-sleep-idle" data-sleep-idle-wrap>
               <span>{lang === 'en' ? 'Sleep after' : 'Ngủ sau'}</span>
               <select data-sleep-idle disabled={preview}>
                 <option value="5">5 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
@@ -724,7 +724,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div class="gp-sleep-title">
               <span class="gp-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
               <div>
-                <h2>{lang === 'en' ? 'Auto-sleep · Pay by play hours' : 'Tự ngủ · Trả theo giờ chơi'}</h2>
+                <h2 data-sleep-title>{lang === 'en' ? 'Auto-sleep · Pay by play hours' : 'Tự ngủ · Trả theo giờ chơi'}</h2>
                 <p data-sleep-desc>{preview
                   ? (lang === 'en' ? 'Sample: sleeps after 15 idle minutes, billed per started 15-minute block.' : 'Mẫu: ngủ sau 15 phút không người chơi, tính tiền theo block 15 phút đã bắt đầu.')
                   : (lang === 'en' ? 'Sleeps when nobody is playing; you only pay for awake time from your wallet.' : 'Server tự ngủ khi không còn người chơi; bạn chỉ trả tiền thời gian server thức từ ví.')}</p>
@@ -753,9 +753,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <label class="gp-sleep-toggle">
               <input type="checkbox" data-sleep-toggle disabled={preview} />
               <span class="gp-sleep-switch" aria-hidden="true"></span>
-              <span>{lang === 'en' ? 'Enable auto-sleep' : 'Bật tự ngủ'}</span>
+              <span data-sleep-toggle-label>{lang === 'en' ? 'Enable auto-sleep' : 'Bật tự ngủ'}</span>
             </label>
-            <label class="gp-sleep-idle">
+            <label class="gp-sleep-idle" data-sleep-idle-wrap>
               <span>{lang === 'en' ? 'Sleep after' : 'Ngủ sau'}</span>
               <select data-sleep-idle disabled={preview}>
                 <option value="5">5 {lang === 'en' ? 'min idle' : 'phút trống'}</option>
@@ -3430,6 +3430,23 @@ import { slugifySubdomain } from '../lib/addon-ux';
           else if (st.enabled) { pillState = 'awake'; pillText = st.players !== null && st.players > 0 ? `${isEn ? 'Awake' : '\u0110ang th\u1ee9c'} \u00b7 ${st.players} ${isEn ? 'playing' : 'ng\u01b0\u1eddi ch\u01a1i'}` : (isEn ? 'Awake' : '\u0110ang th\u1ee9c'); }
           if (pill) pill.dataset.state = pillState;
           if (label) label.textContent = pillText;
+          /* Ux7: sleep:none games (Rust) never idle-sleep — plain copy,
+             no idle control, toggle means metering not auto-sleep. */
+          const noAutoSleep = Boolean(st.autoSleepDisabled);
+          const titleEl = card.querySelector<HTMLElement>('[data-sleep-title]');
+          if (titleEl) titleEl.textContent = noAutoSleep
+            ? (isEn ? 'Pay by running hours' : 'Trả theo giờ máy chạy')
+            : (isEn ? 'Auto-sleep \u00b7 Pay by play hours' : 'T\u1ef1 ng\u1ee7 \u00b7 Tr\u1ea3 theo gi\u1edd ch\u01a1i');
+          const descEl = card.querySelector<HTMLElement>('[data-sleep-desc]');
+          if (descEl && card.closest('[data-game-panel]')?.dataset.preview !== 'true') descEl.textContent = noAutoSleep
+            ? (isEn ? 'This game does not auto-sleep (raids and wipes continue while you are offline). You pay for running time from your wallet; stop the server in the panel when nobody plays to stop the meter.' : 'Game n\u00e0y kh\u00f4ng t\u1ef1 ng\u1ee7 (raid/wipe v\u1eabn di\u1ec5n ra khi b\u1ea1n offline). B\u1ea1n tr\u1ea3 theo gi\u1edd m\u00e1y ch\u1ea1y t\u1eeb v\u00ed; t\u1eafc m\u00e1y trong panel khi kh\u00f4ng ch\u01a1i \u0111\u1ec3 ng\u1eebng t\u00ednh gi\u1edd.')
+            : (isEn ? 'Sleeps when nobody is playing; you only pay for awake time from your wallet.' : 'Server t\u1ef1 ng\u1ee7 khi kh\u00f4ng c\u00f2n ng\u01b0\u1eddi ch\u01a1i; b\u1ea1n ch\u1ec9 tr\u1ea3 ti\u1ec1n th\u1eddi gian server th\u1ee9c t\u1eeb v\u00ed.');
+          const toggleLabel = card.querySelector<HTMLElement>('[data-sleep-toggle-label]');
+          if (toggleLabel) toggleLabel.textContent = noAutoSleep
+            ? (isEn ? 'Meter running hours' : 'T\u00ednh ti\u1ec1n theo gi\u1edd ch\u1ea1y')
+            : (isEn ? 'Enable auto-sleep' : 'B\u1eadt t\u1ef1 ng\u1ee7');
+          const idleWrap = card.querySelector<HTMLElement>('[data-sleep-idle-wrap]');
+          if (idleWrap) idleWrap.hidden = noAutoSleep;
           const unitMin = st.meteringMinutes ?? st.blockMinutes ?? 15;
           const unitPrice = st.unitPriceVnd ?? st.blockPriceVnd;
           setText('[data-sleep-rate]', unitMin === 1
@@ -3458,11 +3475,15 @@ import { slugifySubdomain } from '../lib/addon-ux';
               const text = card.querySelector('[data-sleep-convert-text]');
               if (text) text.textContent = st.doubleBillingWarning
                 ? (isEn
-                  ? `Warning: this is still a monthly plan, so play-hour charges stack on top of the ${fmtVnd(st.monthlyPriceVnd)}/month fee. Switch to pay-by-play to drop the monthly fee: the unused remainder (about ${fmtVnd(st.conversionCreditVnd)}) is credited back to your wallet, then you only pay play time plus a ${fmtVnd(st.diskDailyVnd)}/day disk fee while asleep.`
-                  : `C\u1ea3nh b\u00e1o tr\u00f9ng ti\u1ec1n: server v\u1eabn \u1edf g\u00f3i th\u00e1ng n\u00ean ti\u1ec1n gi\u1edd ch\u01a1i \u0111ang c\u1ed9ng th\u00eam tr\u00ean ph\u00ed ${fmtVnd(st.monthlyPriceVnd)}/th\u00e1ng. Chuy\u1ec3n sang tr\u1ea3 theo gi\u1edd ch\u01a1i \u0111\u1ec3 b\u1ecf ph\u00ed th\u00e1ng: ph\u1ea7n th\u00e1ng c\u00f2n l\u1ea1i (kho\u1ea3ng ${fmtVnd(st.conversionCreditVnd)}) \u0111\u01b0\u1ee3c ho\u00e0n v\u00e0o v\u00ed, sau \u0111\u00f3 ch\u1ec9 tr\u1ea3 gi\u1edd ch\u01a1i + ph\u00ed \u0111\u0129a ${fmtVnd(st.diskDailyVnd)}/ng\u00e0y khi ng\u1ee7.`)
+                  ? (noAutoSleep
+                    ? `Warning: this is still a monthly plan, so running-hour charges stack on top of the ${fmtVnd(st.monthlyPriceVnd)}/month fee. Switch to pay-by-play to drop the monthly fee: the unused remainder (about ${fmtVnd(st.conversionCreditVnd)}) is credited back to your wallet, then you only pay running time plus a ${fmtVnd(st.diskDailyVnd)}/day disk fee while stopped.`
+                    : `Warning: this is still a monthly plan, so play-hour charges stack on top of the ${fmtVnd(st.monthlyPriceVnd)}/month fee. Switch to pay-by-play to drop the monthly fee: the unused remainder (about ${fmtVnd(st.conversionCreditVnd)}) is credited back to your wallet, then you only pay play time plus a ${fmtVnd(st.diskDailyVnd)}/day disk fee while asleep.`)
+                  : `C\u1ea3nh b\u00e1o tr\u00f9ng ti\u1ec1n: server v\u1eabn \u1edf g\u00f3i th\u00e1ng n\u00ean ti\u1ec1n gi\u1edd ch\u01a1i \u0111ang c\u1ed9ng th\u00eam tr\u00ean ph\u00ed ${fmtVnd(st.monthlyPriceVnd)}/th\u00e1ng. Chuy\u1ec3n sang tr\u1ea3 theo gi\u1edd ch\u01a1i \u0111\u1ec3 b\u1ecf ph\u00ed th\u00e1ng: ph\u1ea7n th\u00e1ng c\u00f2n l\u1ea1i (kho\u1ea3ng ${fmtVnd(st.conversionCreditVnd)}) \u0111\u01b0\u1ee3c ho\u00e0n v\u00e0o v\u00ed, sau \u0111\u00f3 ch\u1ec9 tr\u1ea3 gi\u1edd ch\u01a1i + ph\u00ed \u0111\u0129a ${fmtVnd(st.diskDailyVnd)}/ng\u00e0y khi ${noAutoSleep ? 't\u1eafc m\u00e1y' : 'ng\u1ee7'}.`)
                 : (isEn
-                  ? `Still on the monthly plan (${fmtVnd(st.monthlyPriceVnd)}/month). Enabling auto-sleep alone would stack play charges on top; switch to pay-by-play instead and get about ${fmtVnd(st.conversionCreditVnd)} of unused monthly fee back into your wallet.`
-                  : `Server \u0111ang \u1edf g\u00f3i th\u00e1ng (${fmtVnd(st.monthlyPriceVnd)}/th\u00e1ng). Ch\u1ec9 b\u1eadt t\u1ef1 ng\u1ee7 s\u1ebd b\u1ecb c\u1ed9ng th\u00eam ti\u1ec1n gi\u1edd ch\u01a1i; h\u00e3y chuy\u1ec3n sang tr\u1ea3 theo gi\u1edd ch\u01a1i \u0111\u1ec3 \u0111\u01b0\u1ee3c ho\u00e0n kho\u1ea3ng ${fmtVnd(st.conversionCreditVnd)} ph\u00ed th\u00e1ng c\u00f2n l\u1ea1i v\u00e0o v\u00ed.`);
+                  ? (noAutoSleep
+                    ? `Still on the monthly plan (${fmtVnd(st.monthlyPriceVnd)}/month). Metering running hours alone would stack charges on top; switch to pay-by-play instead and get about ${fmtVnd(st.conversionCreditVnd)} of unused monthly fee back into your wallet.`
+                    : `Still on the monthly plan (${fmtVnd(st.monthlyPriceVnd)}/month). Enabling auto-sleep alone would stack play charges on top; switch to pay-by-play instead and get about ${fmtVnd(st.conversionCreditVnd)} of unused monthly fee back into your wallet.`)
+                  : `Server \u0111ang \u1edf g\u00f3i th\u00e1ng (${fmtVnd(st.monthlyPriceVnd)}/th\u00e1ng). ${noAutoSleep ? 'Ch\u1ec9 b\u1eadt t\u00ednh ti\u1ec1n theo gi\u1edd ch\u1ea1y s\u1ebd b\u1ecb c\u1ed9ng th\u00eam ti\u1ec1n gi\u1edd m\u00e1y ch\u1ea1y' : 'Ch\u1ec9 b\u1eadt t\u1ef1 ng\u1ee7 s\u1ebd b\u1ecb c\u1ed9ng th\u00eam ti\u1ec1n gi\u1edd ch\u01a1i'}; h\u00e3y chuy\u1ec3n sang tr\u1ea3 theo gi\u1edd ch\u01a1i \u0111\u1ec3 \u0111\u01b0\u1ee3c ho\u00e0n kho\u1ea3ng ${fmtVnd(st.conversionCreditVnd)} ph\u00ed th\u00e1ng c\u00f2n l\u1ea1i v\u00e0o v\u00ed.`);
               const convertBtn = card.querySelector<HTMLButtonElement>('[data-sleep-convert]');
               if (convertBtn) convertBtn.disabled = sleepBusy;
             }
@@ -3480,7 +3501,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             // Pay-by-play always keeps auto-sleep on (no monthly fee to fall back to).
             toggle.disabled = sleepBusy || !st.supported || st.billingType === 'pay_by_play';
           }
-          if (idle) { idle.value = String(st.idleMinutes); idle.disabled = sleepBusy || !st.enabled; idle.dispatchEvent(new Event('change')); }
+          if (idle) { idle.value = String(st.idleMinutes); idle.disabled = sleepBusy || !st.enabled || noAutoSleep; idle.dispatchEvent(new Event('change')); }
           const capSel = card.querySelector<HTMLSelectElement>('[data-sleep-cap]');
           if (capSel) {
             capSel.value = st.spendingCapSetting === null ? 'default' : String(st.spendingCapSetting);

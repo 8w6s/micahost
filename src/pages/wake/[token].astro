@@ -14,6 +14,7 @@ const token = String(Astro.params.token ?? '');
 const verified = wakePageLimited ? null : verifyWakeToken(token, wakeLinkSecret(), Date.now(), database());
 let productName: string | null = null;
 let state: string | null = null;
+let canWake = false;
 let serverAddress: string | null = null;
 if (verified) {
   const row = database().query<{ product_name: string; display_name: string | null; hostname: string | null; ip_address: string | null; published_host_port: number | null }, [string]>(
@@ -35,12 +36,21 @@ if (verified) {
       ipAddress: row.ip_address,
       port: row.published_host_port,
     });
-    state = getSleepStatus(verified.serviceId)?.state ?? 'sleeping';
+    const sleepStatus = getSleepStatus(verified.serviceId);
+    state = sleepStatus?.state ?? 'sleeping';
+    canWake = Boolean(sleepStatus?.canWake);
   }
 }
 if (wakePageLimited) Astro.response.status = 429;
 else if (!productName) Astro.response.status = 404;
 const awake = state === 'awake' || state === 'idle_warning';
+// Ux7: waking/stopping/blocked used to render as "sleeping, press wake"
+// with a live button that could only fail. Blocked stays generic — the
+// wakeBlockedReason carries the owner's wallet/cap details.
+const wakeView = awake ? 'awake'
+  : state === 'waking' ? 'waking'
+  : state === 'stopping' ? 'stopping'
+  : canWake ? 'sleeping' : 'blocked';
 const lang = resolveLang(Astro.cookies, Astro.url);
 const messages = getMessages(lang);
 const t = messages.surfaces.wake;
@@ -66,7 +76,7 @@ const t = messages.surfaces.wake;
           <>
             <h1>{productName}</h1>
             <p class="wake-state" data-wake-state role="status" aria-live="polite">
-              {awake ? t.awake : t.sleeping}
+              {wakeView === 'awake' ? t.awake : wakeView === 'waking' ? t.waking : wakeView === 'stopping' ? t.stopping : wakeView === 'blocked' ? t.blocked : t.sleeping}
             </p>
             {serverAddress && (
               <div class="wake-address">
@@ -77,9 +87,13 @@ const t = messages.surfaces.wake;
             )}
             {awake ? (
               <p class="wake-awake-status"><Icon name="mica-play" size={16} /> {t.awakeButton}</p>
-            ) : (
+            ) : wakeView === 'sleeping' ? (
               <button type="button" class="wake-button" data-wake-button>
                 <Icon name="mica-play" size={16} /> <span data-wake-button-label>{t.wakeButton}</span>
+              </button>
+            ) : (
+              <button type="button" class="wake-button" disabled>
+                <Icon name="mica-moon" size={16} /> <span>{wakeView === 'waking' ? t.awakeButton : t.wakeButton}</span>
               </button>
             )}
             <p class="wake-copy-feedback" data-wake-copy-feedback role="status" hidden></p>

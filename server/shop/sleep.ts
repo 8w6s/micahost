@@ -965,6 +965,9 @@ function markAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, awakeSince:
 export interface SleepStatusView {
   supported: boolean;
   enabled: boolean;
+  /** Ux7: egg-tagged sleep:none (Rust) never idle-sleeps; the panel must
+   *  say so instead of promising auto-sleep + an idle control. */
+  autoSleepDisabled: boolean;
   state: SleepState;
   idleMinutes: number;
   hourlyPriceVnd: number;
@@ -1096,6 +1099,7 @@ export function getSleepStatus(
   return {
     supported,
     enabled: ctx.enabled === 1,
+    autoSleepDisabled: eggAutoSleepDisabled(ctx),
     state: ctx.state,
     idleMinutes: ctx.idle_minutes,
     hourlyPriceVnd: hourly,

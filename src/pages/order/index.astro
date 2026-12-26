@@ -128,7 +128,7 @@ const quotaFullFor = (plan: CatalogProduct) => {
   const full = Boolean(
     ramGb !== null
     && plan.provision_config?.billingType !== 'pay_by_play'
-    && !monthlySlotFits(ramGb, account?.id, Date.now(), undefined, { snapshot: true }),
+    && !monthlySlotFits(ramGb, account?.id, Date.now(), plan.id, { snapshot: true }),
   );
   quotaFullCache.set(plan.id, full);
   return full;
@@ -1081,6 +1081,19 @@ if (Astro.request.method === 'POST') {
         }
         updateTotals();
       } catch {}
+      /* Ux7: a deep-linked plan can sit far below the fold (mobile:
+         third card at ~1,324px) while the sticky CTA acts on it — the
+         buyer saw another plan first and could join its waitlist.
+         Bring the selected plan into view on load. */
+      if (new URLSearchParams(window.location.search).get('plan')) {
+        const selected = root.querySelector<HTMLElement>('[data-pub-plan].selected');
+        if (selected) {
+          const rect = selected.getBoundingClientRect();
+          if (rect.top > window.innerHeight * 0.6 || rect.bottom < 0) {
+            selected.scrollIntoView({ block: 'center' });
+          }
+        }
+      }
       if (couponInput?.value.trim()) void checkCoupon(true);
     }
 
