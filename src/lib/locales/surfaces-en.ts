@@ -1154,7 +1154,7 @@ export const surfacesEn = {
     waitlistEmpty: 'No customers on the waitlist yet.',
     gateTitle: 'First-node gate (pre-commitment)',
     gateLead: 'Monthly commitments so far (active services + waitlist) vs the first node at ~{cost} VND/month. Order the node only at {low}-{high} VND/month (60-70%).',
-    gateCommitted: 'Committed',
+    gateCommitted: 'Committed {amount} VND/month',
     gatePercent: '{percent}% of node cost',
     gateSold: 'Active services: {amount} VND/month ({count} services)',
     gateWaitlist: 'Waitlist: {amount} VND/month ({count} entries, {accounts} customers)',

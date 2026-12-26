@@ -228,7 +228,7 @@ const reservedPct = quota.quotaRamGb > 0
     <div class="pub-gate" role="status">
       <div>
         <small>{t.gateTitle}</small>
-        <strong>{t.gateCommitted}: {num(gate.committedMonthlyVnd)} ₫/tháng · {fmt(t.gatePercent, { percent: gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 1 }) })}</strong>
+        <strong>{fmt(t.gateCommitted, { amount: num(gate.committedMonthlyVnd) })} · {fmt(t.gatePercent, { percent: gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 1 }) })}</strong>
         <span>{fmt(t.gateLead, { cost: num(gate.nodeMonthlyCostVnd), low: num(gate.gateLowVnd), high: num(gate.gateHighVnd) })}</span>
         <span>{fmt(t.gateSold, { amount: num(gate.soldMonthlyVnd), count: gate.soldServiceCount })} · {fmt(t.gateWaitlist, { amount: num(gate.waitlistMonthlyVnd), count: gate.waitlistEntryCount, accounts: gate.waitlistAccountCount })}</span>
         <span>{gate.gateReached ? t.gateReached : fmt(t.gateShortfall, { amount: num(gate.shortfallToGateLowVnd) })}</span>

@@ -62,7 +62,8 @@ describe('normalizeCreateInput', () => {
       ports: [{ containerPort: 25565 }, { containerPort: 25565, protocol: 'udp' }],
       start: false,
     });
-    expect(n.image).toBe('ghcr.io/pterodactyl/yolks:java_21');
+    // Image đã pin digest trong egg (docs/image-pinning.md) — ref đầy đủ.
+    expect(n.image).toMatch(/^ghcr\.io\/pterodactyl\/yolks:java_21@sha256:[0-9a-f]{64}$/);
     expect(n.startup).toContain('-jar paper.jar nogui');
     expect(n.templates['eula.txt']).toBe('eula=true\n');
     expect(n.start).toBe(false);

@@ -1060,7 +1060,7 @@ export const surfacesVi = {
     waitlistEmpty: 'Chưa có khách nào trong danh sách chờ.',
     gateTitle: 'Cổng đặt node đầu tiên (pre-commitment)',
     gateLead: 'Cam kết tháng đã có (service còn hạn + danh sách chờ) so với chi phí node đầu ~{cost} ₫/tháng. Chỉ đặt node khi đạt {low}–{high} ₫/tháng (60–70%).',
-    gateCommitted: 'Đã cam kết',
+    gateCommitted: 'Đã cam kết {amount} ₫/tháng',
     gatePercent: '{percent}% chi phí node',
     gateSold: 'Service còn hạn: {amount} ₫/tháng ({count} service)',
     gateWaitlist: 'Danh sách chờ: {amount} ₫/tháng ({count} lượt chờ, {accounts} khách)',
