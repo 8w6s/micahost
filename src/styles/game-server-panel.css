@@ -119,7 +119,9 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 10px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 4px 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
@@ -131,7 +133,7 @@
 }
 .game-address-chip:hover { border-color: var(--dim); background: var(--surface-hover); }
 .game-address-chip:disabled { border-color: var(--border-strong); background: var(--surface-raised); color: var(--muted); cursor: not-allowed; opacity: .48; }
-.game-address-chip code { color: var(--ink); font-family: var(--font-mono); font-size: 11px; }
+.game-address-chip code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-family: var(--font-mono); font-size: 11px; }
 .game-address-chip span { color: var(--ink-soft); font-size: 12px; font-weight: 600; }
 .game-address-chip:disabled code,
 .game-address-chip:disabled span { color: var(--muted); }

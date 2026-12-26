@@ -266,7 +266,7 @@ select option, select optgroup { background-color: var(--surface-raised); color:
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  min-height: 34px;
+  min-height: 40px;
   padding: 7px 10px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -1117,7 +1117,7 @@ html, body { overflow-x: clip; }
   .product-header-inner { min-height: 52px; padding-block: 8px; }
   .brand { font-size: 20px; gap: 7px; }
   .brand-symbol { width: 30px; height: 30px; }
-  .product-menu-button { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+  .product-menu-button { min-height: 44px; padding: 6px 10px; font-size: 13px; }
   .hero-inner { padding-block: 24px 24px; }
   .hero .eyebrow { font-size: 12px; }
   .hero h1 { font-size: 30px; line-height: 1.18; margin: 8px 0 12px; }

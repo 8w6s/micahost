@@ -17,7 +17,7 @@ new UI must use these tokens/patterns instead of inventing values.
 | `--surface-raised` | `#141419` | inputs, raised/hover surfaces |
 | `--surface-hover` | `#1f1f27` | hover on raised |
 | `--border` | `rgba(255,255,255,.09)` | default 1px border/divider |
-| `--border-strong` | `#3a414d` | input/control borders (dominant solid) |
+| `--border-strong` | `#3f3f46` | input/control borders (dominant solid) |
 | `--ink` | `#f5f5f7` | primary text |
 | `--muted` | `#a1a1aa` | secondary text |
 | `--dim` | `#83838d` | tertiary text (WCAG AA on bg/surface) |
@@ -53,7 +53,8 @@ series (data colors, not chrome). No new CSS custom properties outside
   13 control/body-small (dominant) · 14 body · 15 workspace body ·
   16 lead · 18/20/22 headings · `clamp()` for hero/section titles.
 - Weights: 500 nav, 600 headings/emphasis, 700 buttons/labels, 800 eyebrows.
-- Spacing: 4px grid; gaps 6/8/10/12/16/24; card padding 18 (compact 13),
+- Spacing: 4px grid; gaps 6/8/10/12/14/16/24 (14px is the canonical
+  card gap/padding step, ui-audit3); card padding 18 (compact 13),
   section padding-block 72 desktop. Numbers: `tabular-nums`.
 
 ## Component patterns (use `src/components/ui/*` + these classes)
@@ -85,7 +86,8 @@ series (data colors, not chrome). No new CSS custom properties outside
   radius `--radius`, icon + title + one-line hint + optional action);
   loading = skeleton shimmer (disabled under reduced-motion);
   error = `Notice` danger tone with a human sentence + retry action.
-- **Toasts/alerts**: `Toast`/`Notice`/`Notification` — tinted tone bg,
+- **Toasts/alerts**: `Notice` (inline) + `Notification` (toast stack,
+  `window.micaNotify`) — tinted tone bg,
   1px tone border, radius `--radius-sm`, 13px; never raw error codes.
 - **Dialogs/menus**: radius `--radius-lg`/`--radius`, `--shadow-pop`,
   border `--border-strong`.
@@ -250,3 +252,26 @@ nhập vẫn được giữ nguyên; thử lại sau ít phút."
   mask gradients, QR white, black shadow/scrim rgba, white-alpha
   table-row hover, and the standalone invalid-panel page (canonical
   hex values, no token sheet).
+
+- ui-audit3 fix round (loop/uifix3, 2026-12-26): one `PublicHeader`
+  (brand + `PublicNav` link set + lang toggle + bordered sign-in/white
+  sign-up) for home and every public page — no hand-rolled headers.
+  Admin-infra/EggRecipes/order/OrderFlowDiagram/AuthForm palettes moved
+  to the tint pairs (infra primary was 2.53:1, now white/on-brand
+  19.9:1). `--brand-muted` alias deleted; `--ink-soft`/`--border-strong`
+  revalued to neutral zinc. Undefined `--surface-2`/`--panel`/`--text`
+  fixed. Disabled opacity is `.48` everywhere; focus is accent border +
+  `--focus-ring` everywhere; radio/checkbox checked is white/on-brand
+  like primary buttons. Radius: no 5px tier exists in code (audit count
+  did not reproduce); 4px remains for micro chips/code, pill is
+  `--radius-pill` only. `zy-*` classes renamed `gp-*`. `/ui-kit/` is
+  admin-only + noindex; Card/DangerCard/DataTable/Dialog/FlowHint/Toast
+  deleted (Button/Skeleton/TerminalDemo/BrandLoader stay — real
+  surfaces use them). `minimal-polish.css` merged into
+  `workspace/mobile.css`. Remaining literal shadows are scrims, inset
+  rings and status-dot halos (data/effect, not card elevation);
+  remaining hex is the intentional data set above plus standalone
+  pages (invalid panel, PayPal capture) that cannot load the token
+  sheet. Button/badge/card class families remain per-surface
+  (geometry/tones converged; renaming 35 families is churn without
+  visual change — revisit only when a surface is rewritten).

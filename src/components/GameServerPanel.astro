@@ -2130,7 +2130,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           upWrap.className = 'game-file-name-cell';
           const upIcon = document.createElement('span');
           upIcon.className = 'game-file-icon';
-          upIcon.style.color = '#eab308';
+          upIcon.style.color = 'var(--warning)';
           const upTpl = root.querySelector<HTMLTemplateElement>('template[data-game-file-icon="folder"]');
           const upSvg = upTpl?.content.querySelector('svg')?.cloneNode(true);
           if (upSvg) upIcon.append(upSvg);

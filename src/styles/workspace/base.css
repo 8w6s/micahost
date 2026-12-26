@@ -45,7 +45,7 @@ html { scrollbar-gutter: stable; }
 .ws-panel-server-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .ws-panel-server-id { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
 .ws-panel-server-id > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-panel-id-copy { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.ws-panel-id-copy { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); cursor: pointer; }
 .ws-panel-id-copy:hover { border-color: var(--dim); color: var(--ink); }
 .ws-panel-id-copy.is-copied { border-color: var(--success-border); color: var(--success); }
 .ws-panel-server-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -869,7 +869,7 @@ html { scrollbar-gutter: stable; }
   .service-help-link { align-items: start; flex-direction: column; }
   .workspace-shell { flex-direction: column; }
   .ws-mobile-header { position: sticky; top: 0; z-index: 12; display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--surface); }
-  .ws-menu { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--ink); cursor: pointer; }
+  .ws-menu { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--ink); cursor: pointer; }
   .ws-backdrop:not([hidden]) { position: fixed; z-index: 45; inset: 0; display: block; padding: 0; border: 0; background: rgba(3, 5, 10, .68); backdrop-filter: blur(2px); cursor: pointer; }
   .ws-menu-bars, .ws-menu-bars::before, .ws-menu-bars::after { display: block; width: 17px; height: 1.5px; border-radius: 2px; background: currentColor; transition: top .18s ease, transform .18s ease, opacity .18s ease; }
   .ws-menu-bars { position: relative; opacity: .55; }
