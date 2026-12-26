@@ -2,40 +2,88 @@ import { createHash } from 'node:crypto';
 import { database } from './accounts';
 import {
   fetchArtifactWithMeta,
+  rateLimitWaitMs,
   type ArtifactFetchMeta,
 } from './egg-recipes';
+import {
+  UpstreamThrottleBusy,
+  noteUpstreamCooldown,
+  throttledUpstream,
+  upstreamCooldownUntil,
+  upstreamSpacingMs,
+} from './upstream-throttle';
 
 /**
  * Server-side cache proxy for Modrinth project artwork (icons +
  * featured gallery). Modrinth is the canonical addon source and its
  * images all live on the single host cdn.modrinth.com; the browser
  * never hotlinks it — panel <img> tags point at /api/addon-image,
- * which serves bytes from this cache. That keeps CSP img-src 'self',
- * hides customer IPs/referers from a third party, survives CDN
- * outages (stale-if-error), and enforces size/format caps.
+ * which serves bytes from this cache. That hides customer
+ * IPs/referers from a third party, survives CDN outages
+ * (stale-if-error), and enforces size/format/dimension caps. (No
+ * panel-wide CSP is sent today; the proxy response itself carries
+ * `default-src 'none'; sandbox` + nosniff, which is what contains
+ * third-party SVG markup on direct navigation. If a panel CSP is
+ * added later, img-src 'self' suffices because of this proxy.)
  *
- * Safety: only https://cdn.modrinth.com/data/... image URLs that
- * came from Modrinth API responses are fetched, through the same
- * host-allowlisted, DNS-pinned, size-capped fetcher as artifacts
- * (redirect hops re-checked). Content-Type must be an image type
- * AND match the sniffed magic bytes. Any failure serves the mica
- * fallback tile instead of a broken image.
+ * Safety: only https://cdn.modrinth.com/data/... image URLs are
+ * fetched, through the same host-allowlisted, DNS-pinned,
+ * size-capped fetcher as artifacts, with the image-path allowlist
+ * re-asserted on every redirect hop (bughunt10 L2). Content-Type
+ * must be an image type AND match the sniffed magic bytes, and the
+ * header-declared canvas must fit the dimension caps below
+ * (bughunt10 M3: a tiny file claiming 100000x100000 is a decode
+ * bomb for every panel viewer). SVG with script/foreignObject/
+ * event handlers is rejected outright, on top of the sandbox CSP.
+ * Any failure serves the mica fallback tile instead of a broken
+ * image.
  *
- * Cache policy (research 2026-12-26): hash-named URLs are immutable
- * -> 30d TTL; legacy mutable names (icon.png) -> 1d + ETag
- * revalidation; stale-if-error up to 7d past expiry; 404/invalid
- * negative-cached 1h; LRU byte cap on the table.
+ * Cache policy (research 2026-12-26; bughunt10 M1/M2/L1):
+ * - Positive rows persist in SQLite, bounded by BOTH a byte cap
+ *   (256MB incl. per-row overhead) and a row cap, evicted
+ *   least-recently-accessed first. Byte/row totals are maintained
+ *   incrementally in memory — no full-table SUM per store.
+ * - Negative results (404 / invalid content, 1h) and transient
+ *   failures (5xx/429/timeout, 60s backoff) live ONLY in a capped
+ *   in-memory map: enumeration of arbitrary allowlist-shaped URLs
+ *   can no longer mint unbounded 0-byte DB rows or force a
+ *   synchronous SQLite write per request, and a CDN outage is not
+ *   hammered once per page load (stale-if-error loads back off
+ *   too). Legacy negative DB rows from before this change are
+ *   pruned in background batches and never served.
+ * - Upstream image fetches share the per-host spacing/cooldown
+ *   budget (server/upstream-throttle.ts) plus a global concurrency
+ *   cap with a bounded queue; a CDN 429 cools the host down.
+ * - Hash-named URLs (anchored 40-hex filename) are immutable ->
+ *   30d TTL; mutable names (icon.png) -> 1d + ETag revalidation;
+ *   stale-if-error up to 7d past expiry, served with a short
+ *   browser max-age so stale bytes are never re-armed for a full
+ *   TTL.
  */
 
 export const MODRINTH_IMAGE_HOSTS: ReadonlySet<string> = new Set(['cdn.modrinth.com']);
 export const MODRINTH_ICON_MAX_BYTES = 512 * 1024;
 export const MODRINTH_GALLERY_MAX_BYTES = 2 * 1024 * 1024;
+/** Canvas caps (bughunt10 M3): icons are small tiles, gallery shots
+ *  may be full screenshots; both far below decode-bomb territory. */
+export const MODRINTH_ICON_MAX_DIMENSION = 2048;
+export const MODRINTH_ICON_MAX_PIXELS = 4 * 1024 * 1024;
+export const MODRINTH_GALLERY_MAX_DIMENSION = 8192;
+export const MODRINTH_GALLERY_MAX_PIXELS = 25_000_000;
 const HASH_TTL_MS = 30 * 86_400_000;
 const MUTABLE_TTL_MS = 86_400_000;
 const STALE_IF_ERROR_MS = 7 * 86_400_000;
 const NEGATIVE_TTL_MS = 3_600_000;
+const TRANSIENT_BACKOFF_MS = 60_000;
 const CACHE_MAX_BYTES = 256 * 1024 * 1024;
+const CACHE_MAX_ROWS = 20_000;
+const ROW_OVERHEAD_BYTES = 256;
+const NEGATIVE_MAX_ENTRIES = 2048;
 const FETCH_DEADLINE_MS = 15_000;
+const FETCH_MAX_CONCURRENT = 6;
+const FETCH_MAX_QUEUE = 64;
+const FETCH_MAX_WAIT_MS = 10_000;
+const IMAGE_HOST = 'cdn.modrinth.com';
 
 const IMAGE_PATH_RE =
   /^\/data\/[A-Za-z0-9_-]{2,64}\/(images\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(webp|png|jpe?g|gif|svg)$/i;
@@ -47,7 +95,7 @@ export function parseModrinthImageUrl(raw: unknown): URL | null {
   try { url = new URL(raw); } catch { return null; }
   if (url.protocol !== 'https:' || url.username || url.password
     || (url.port && url.port !== '443')
-    || url.hostname.toLowerCase() !== 'cdn.modrinth.com'
+    || url.hostname.toLowerCase() !== IMAGE_HOST
     || url.search || url.hash
     || !IMAGE_PATH_RE.test(url.pathname)
     || url.pathname.includes('..')) return null;
@@ -66,7 +114,12 @@ export function modrinthImageProxyUrl(raw: unknown): string | null {
 }
 
 const isGalleryPath = (url: URL) => url.pathname.includes('/images/');
-const isHashNamed = (url: URL) => /[0-9a-f]{40}/i.test(url.pathname.split('/').pop() ?? '');
+/* Anchored (bughunt10 L1): the whole filename must be the 40-hex
+   content hash (optionally _96-style size suffix), not merely
+   contain 40 hex chars somewhere in a mutable name. */
+const HASH_NAMED_RE = /^[0-9a-f]{40}([_-][A-Za-z0-9]{1,16})?\.[a-z0-9]+$/i;
+const isHashNamed = (url: URL) =>
+  HASH_NAMED_RE.test(url.pathname.split('/').pop() ?? '');
 const ttlFor = (url: URL) => (isHashNamed(url) ? HASH_TTL_MS : MUTABLE_TTL_MS);
 const capFor = (url: URL) =>
   (isGalleryPath(url) ? MODRINTH_GALLERY_MAX_BYTES : MODRINTH_ICON_MAX_BYTES);
@@ -101,18 +154,27 @@ export interface ModrinthImageResult {
 
 type FetchMeta = (
   url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
-  opts?: { headers?: Record<string, string> },
+  opts?: { headers?: Record<string, string>; validateUrl?: (url: string) => boolean },
 ) => Promise<ArtifactFetchMeta>;
 
 export interface ModrinthImageDeps {
   fetchMeta?: FetchMeta;
   now?: () => number;
   cacheMaxBytes?: number;
+  cacheMaxRows?: number;
+  negativeMaxEntries?: number;
+  /** CDN start-spacing (tests set 0); default upstreamSpacingMs. */
+  imageSpacingMs?: number;
+  imageMaxConcurrent?: number;
+  transientBackoffMs?: number;
 }
 let deps: ModrinthImageDeps = {};
 export function setModrinthImageDepsForTests(next: ModrinthImageDeps | null) {
   deps = next ?? {};
   inFlight.clear();
+  failureCache.clear();
+  fetchActive = 0;
+  fetchWaiters.length = 0;
 }
 const nowMs = () => deps.now?.() ?? Date.now();
 
@@ -125,9 +187,15 @@ interface CacheRow {
   fetched_at: number;
   expires_at: number;
   negative: number;
+  accessed_at: number | null;
 }
 
 let tableReadyFor: ReturnType<typeof database> | null = null;
+/* Incremental cache accounting (bughunt10 M1): totals are read once
+   per DB handle, then maintained on every store/evict — the old
+   SUM(LENGTH(bytes)) full-table scan per store is gone. */
+let cacheStats: { db: ReturnType<typeof database>; bytes: number; rows: number } | null = null;
+
 function ensureImageCacheTable() {
   const db = database();
   if (tableReadyFor === db) return;
@@ -140,12 +208,48 @@ function ensureImageCacheTable() {
       etag TEXT,
       fetched_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
-      negative INTEGER NOT NULL DEFAULT 0
+      negative INTEGER NOT NULL DEFAULT 0,
+      accessed_at INTEGER
     );
-    CREATE INDEX IF NOT EXISTS modrinth_image_cache_fetched
-      ON modrinth_image_cache(fetched_at);
+  `);
+  const columns = new Set(
+    db.query<{ name: string }, []>('PRAGMA table_info(modrinth_image_cache)')
+      .all().map((row) => row.name),
+  );
+  if (!columns.has('accessed_at')) {
+    db.run('ALTER TABLE modrinth_image_cache ADD COLUMN accessed_at INTEGER');
+  }
+  db.run(`
+    CREATE INDEX IF NOT EXISTS modrinth_image_cache_accessed
+      ON modrinth_image_cache(negative, accessed_at, fetched_at);
   `);
   tableReadyFor = db;
+  const totals = db.query<{ bytes: number; rows: number }, [number]>(`
+    SELECT COALESCE(SUM(LENGTH(bytes) + ?), 0) AS bytes, COUNT(*) AS rows
+    FROM modrinth_image_cache WHERE negative = 0`).get(ROW_OVERHEAD_BYTES);
+  cacheStats = { db, bytes: totals?.bytes ?? 0, rows: totals?.rows ?? 0 };
+  pruneLegacyNegativeRows(db);
+}
+
+/* Pre-bughunt10 negative rows persisted in the DB (unbounded under
+   enumeration). They are never served; delete them in background
+   batches so a huge legacy table cannot stall a request. */
+function pruneLegacyNegativeRows(db: ReturnType<typeof database>) {
+  const batch = () => {
+    try {
+      if (database() !== db) return;
+      const deleted = db.query(`
+        DELETE FROM modrinth_image_cache WHERE url_hash IN (
+          SELECT url_hash FROM modrinth_image_cache
+          WHERE negative <> 0 LIMIT 5000)`).run();
+      if (deleted.changes >= 5000) {
+        const timer = setTimeout(batch, 250);
+        timer.unref?.();
+      }
+    } catch { /* best-effort cleanup; rows are ignored either way */ }
+  };
+  const timer = setTimeout(batch, 0);
+  timer.unref?.();
 }
 
 const IMAGE_MIME_TYPES = new Set([
@@ -176,58 +280,231 @@ export function sniffImageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-function fallbackResult(): ModrinthImageResult {
+/**
+ * Header-declared canvas size per format (bughunt10 M3), without
+ * decoding. Null = unparseable/truncated header (rejected for
+ * raster formats; SVG may legitimately declare no size).
+ */
+export function parseImageDimensions(
+  bytes: Uint8Array, mime: string,
+): { width: number; height: number } | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (mime === 'image/png') {
+    /* IHDR must be the first chunk: length(4) type(4) w(4) h(4). */
+    if (bytes.length < 24) return null;
+    const type = new TextDecoder().decode(bytes.slice(12, 16));
+    if (type !== 'IHDR') return null;
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  }
+  if (mime === 'image/gif') {
+    if (bytes.length < 10) return null;
+    return { width: view.getUint16(6, true), height: view.getUint16(8, true) };
+  }
+  if (mime === 'image/jpeg') {
+    /* Walk segments to the first Start-Of-Frame. */
+    let offset = 2;
+    while (offset + 4 <= bytes.length) {
+      if (bytes[offset] !== 0xff) return null;
+      const marker = bytes[offset + 1];
+      if (marker === 0xda) return null; // SOS before any SOF
+      const standalone = marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9);
+      if (standalone) { offset += 2; continue; }
+      const length = view.getUint16(offset + 2);
+      if (length < 2 || offset + 2 + length > bytes.length) return null;
+      const isSof = marker >= 0xc0 && marker <= 0xcf
+        && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (isSof) {
+        if (length < 7) return null;
+        return {
+          height: view.getUint16(offset + 5),
+          width: view.getUint16(offset + 7),
+        };
+      }
+      offset += 2 + length;
+    }
+    return null;
+  }
+  if (mime === 'image/webp') {
+    if (bytes.length < 21) return null;
+    const chunk = new TextDecoder().decode(bytes.slice(12, 16));
+    if (chunk === 'VP8X') {
+      if (bytes.length < 30) return null;
+      const le24 = (at: number) =>
+        bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16);
+      return { width: le24(24) + 1, height: le24(27) + 1 };
+    }
+    if (chunk === 'VP8L') {
+      if (bytes.length < 25 || bytes[20] !== 0x2f) return null;
+      const bits = view.getUint32(21, true);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    if (chunk === 'VP8 ') {
+      if (bytes.length < 30
+        || bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null;
+      return {
+        width: view.getUint16(26, true) & 0x3fff,
+        height: view.getUint16(28, true) & 0x3fff,
+      };
+    }
+    return null;
+  }
+  if (mime === 'image/svg+xml') {
+    const text = new TextDecoder().decode(bytes.slice(0, 4096));
+    const svgTag = /<svg\b[^>]*>/i.exec(text)?.[0] ?? '';
+    const attr = (name: string) => {
+      const match = new RegExp(`\\b${name}\\s*=\\s*["']([0-9]+(?:\\.[0-9]+)?)(?:px)?["']`, 'i')
+        .exec(svgTag);
+      return match ? Number(match[1]) : null;
+    };
+    const width = attr('width');
+    const height = attr('height');
+    if (width && height) return { width, height };
+    const viewBox = /\bviewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i
+      .exec(svgTag);
+    if (viewBox) return { width: Number(viewBox[1]), height: Number(viewBox[2]) };
+    return null;
+  }
+  return null;
+}
+
+/** Script-bearing SVG is refused even though the sandbox CSP and
+ *  <img> context already neutralise it (defence in depth, M3). */
+function svgHasActiveContent(bytes: Uint8Array): boolean {
+  const text = new TextDecoder().decode(bytes);
+  return /<\s*(script|foreignObject|iframe|object|embed)\b/i.test(text)
+    || /\bon[a-z]+\s*=/i.test(text)
+    || /(?:href|xlink:href)\s*=\s*["']\s*javascript:/i.test(text);
+}
+
+function dimensionsAllowed(
+  bytes: Uint8Array, mime: string, gallery: boolean,
+): boolean {
+  const dims = parseImageDimensions(bytes, mime);
+  if (!dims) return mime === 'image/svg+xml';
+  const maxDim = gallery ? MODRINTH_GALLERY_MAX_DIMENSION : MODRINTH_ICON_MAX_DIMENSION;
+  const maxPixels = gallery ? MODRINTH_GALLERY_MAX_PIXELS : MODRINTH_ICON_MAX_PIXELS;
+  return dims.width > 0 && dims.height > 0
+    && dims.width <= maxDim && dims.height <= maxDim
+    && dims.width * dims.height <= maxPixels;
+}
+
+function fallbackResult(maxAgeSeconds: number): ModrinthImageResult {
   const bytes = new TextEncoder().encode(MICA_IMAGE_FALLBACK_SVG);
   return {
     status: 200,
     bytes,
     contentType: 'image/svg+xml',
-    cacheControl: 'private, max-age=3600',
+    cacheControl: `private, max-age=${maxAgeSeconds}`,
     etag: `"${createHash('sha256').update(bytes).digest('hex')}"`,
     fallback: true,
   };
 }
 
-function serveRow(row: CacheRow, url: URL): ModrinthImageResult {
+function serveRow(row: CacheRow, url: URL, stale = false): ModrinthImageResult {
   const bytes = new Uint8Array(row.bytes);
+  /* Browser TTL tracks the remaining server TTL (never re-armed
+     past expiry); stale-if-error gets a short max-age (L1). */
+  const remaining = Math.max(0, Math.floor((row.expires_at - nowMs()) / 1000));
   return {
     status: 200,
     bytes,
     contentType: row.content_type,
-    cacheControl: isHashNamed(url)
-      ? 'private, max-age=2592000, immutable'
-      : 'private, max-age=86400',
+    cacheControl: stale
+      ? 'private, max-age=60'
+      : `private, max-age=${remaining}${isHashNamed(url) ? ', immutable' : ''}`,
     etag: `"${createHash('sha256').update(bytes).digest('hex')}"`,
     fallback: false,
   };
 }
 
-function storeRow(row: CacheRow) {
+function storeRow(row: CacheRow, prior: CacheRow | null) {
   const db = database();
+  ensureImageCacheTable();
+  const stats = cacheStats!;
   db.query(`INSERT INTO modrinth_image_cache
-      (url_hash, url, content_type, bytes, etag, fetched_at, expires_at, negative)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      (url_hash, url, content_type, bytes, etag, fetched_at, expires_at, negative, accessed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT(url_hash) DO UPDATE SET
         url = excluded.url, content_type = excluded.content_type,
         bytes = excluded.bytes, etag = excluded.etag,
         fetched_at = excluded.fetched_at, expires_at = excluded.expires_at,
-        negative = excluded.negative`)
+        negative = 0, accessed_at = excluded.accessed_at`)
     .run(row.url_hash, row.url, row.content_type, row.bytes, row.etag,
-      row.fetched_at, row.expires_at, row.negative);
-  /* LRU byte cap: evict oldest-fetched until back under budget. */
-  const cap = deps.cacheMaxBytes ?? CACHE_MAX_BYTES;
-  for (;;) {
-    const total = db.query<{ n: number }, []>(
-      'SELECT COALESCE(SUM(LENGTH(bytes)), 0) AS n FROM modrinth_image_cache',
-    ).get()?.n ?? 0;
-    if (total <= cap) return;
-    const oldest = db.query<{ url_hash: string }, [string]>(
-      `SELECT url_hash FROM modrinth_image_cache
-       WHERE url_hash <> ? ORDER BY fetched_at ASC LIMIT 1`,
-    ).get(row.url_hash);
-    if (!oldest) return;
-    db.query('DELETE FROM modrinth_image_cache WHERE url_hash = ?').run(oldest.url_hash);
+      row.fetched_at, row.expires_at, row.fetched_at);
+  const priorCounted = prior && !prior.negative
+    ? prior.bytes.byteLength + ROW_OVERHEAD_BYTES : 0;
+  stats.bytes += row.bytes.byteLength + ROW_OVERHEAD_BYTES - priorCounted;
+  if (!prior || prior.negative) stats.rows += 1;
+  /* Byte + row caps (M1): evict least-recently-accessed in batches,
+     using the incremental totals — no SUM scan, and negative rows
+     (memory-only now) can no longer evade the budget. */
+  const byteCap = deps.cacheMaxBytes ?? CACHE_MAX_BYTES;
+  const rowCap = deps.cacheMaxRows ?? CACHE_MAX_ROWS;
+  while (stats.bytes > byteCap || stats.rows > rowCap) {
+    const victims = db.query<{ url_hash: string; n: number }, [string]>(`
+      SELECT url_hash, LENGTH(bytes) + ${ROW_OVERHEAD_BYTES} AS n
+      FROM modrinth_image_cache
+      WHERE negative = 0 AND url_hash <> ?
+      ORDER BY COALESCE(accessed_at, fetched_at) ASC, fetched_at ASC
+      LIMIT 50`).all(row.url_hash);
+    if (!victims.length) return; // only the just-stored row remains
+    const placeholders = victims.map(() => '?').join(',');
+    db.query(`DELETE FROM modrinth_image_cache WHERE url_hash IN (${placeholders})`)
+      .run(...victims.map((v) => v.url_hash));
+    for (const victim of victims) {
+      stats.bytes -= victim.n;
+      stats.rows -= 1;
+    }
   }
+}
+
+/* Failure backoff (M1/M2): negative (404/invalid, 1h) and transient
+   (5xx/429/timeout/queue-full, 60s) results are memory-only and
+   count-capped, so enumeration writes nothing to SQLite. */
+interface FailureEntry { expiresAt: number; negative: boolean }
+const failureCache = new Map<string, FailureEntry>();
+function noteFailure(urlHash: string, negative: boolean, ttlMs: number) {
+  failureCache.delete(urlHash);
+  failureCache.set(urlHash, { expiresAt: nowMs() + ttlMs, negative });
+  const cap = deps.negativeMaxEntries ?? NEGATIVE_MAX_ENTRIES;
+  while (failureCache.size > cap) {
+    const oldest = failureCache.keys().next().value;
+    if (oldest === undefined) break;
+    failureCache.delete(oldest);
+  }
+}
+function activeFailure(urlHash: string): FailureEntry | null {
+  const entry = failureCache.get(urlHash);
+  if (!entry) return null;
+  if (entry.expiresAt <= nowMs()) {
+    failureCache.delete(urlHash);
+    return null;
+  }
+  return entry;
+}
+
+/* Global upstream concurrency cap with bounded queue (M2): a page
+   full of cold icons (or an enumeration burst) cannot open
+   unbounded CDN fetches; overflow serves fallback/stale. */
+let fetchActive = 0;
+const fetchWaiters: Array<() => void> = [];
+async function acquireFetchSlot(): Promise<(() => void) | null> {
+  const cap = Math.max(1, deps.imageMaxConcurrent ?? FETCH_MAX_CONCURRENT);
+  if (fetchActive >= cap) {
+    if (fetchWaiters.length >= FETCH_MAX_QUEUE) return null;
+    await new Promise<void>((resolve) => fetchWaiters.push(resolve));
+    /* Slot ownership was handed over by the releaser. */
+  } else {
+    fetchActive += 1;
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = fetchWaiters.shift();
+    if (next) next();
+    else fetchActive -= 1;
+  };
 }
 
 const inFlight = new Map<string, Promise<ModrinthImageResult>>();
@@ -237,52 +514,85 @@ async function loadImage(url: URL, row: CacheRow | null): Promise<ModrinthImageR
   const urlText = url.toString();
   const urlHash = createHash('sha256').update(urlText).digest('hex');
   const fetchMeta = deps.fetchMeta ?? fetchArtifactWithMeta;
-  const negative = () => {
-    storeRow({
-      url_hash: urlHash, url: urlText, content_type: '',
-      bytes: new Uint8Array(0), etag: null,
-      fetched_at: now, expires_at: now + NEGATIVE_TTL_MS, negative: 1,
-    });
-    return fallbackResult();
+  const staleRow = row && !row.negative && now < row.expires_at + STALE_IF_ERROR_MS
+    ? row : null;
+  const backoffMs = deps.transientBackoffMs ?? TRANSIENT_BACKOFF_MS;
+  const failWith = (negative: boolean, ttlMs: number): ModrinthImageResult => {
+    noteFailure(urlHash, negative, ttlMs);
+    if (staleRow) return serveRow(staleRow, url, true);
+    return fallbackResult(negative ? 3600 : 60);
   };
+
+  const release = await acquireFetchSlot();
+  if (!release) return failWith(false, backoffMs);
   let meta: ArtifactFetchMeta;
   try {
-    meta = await fetchMeta(
+    meta = await throttledUpstream(IMAGE_HOST, {
+      spacingMs: deps.imageSpacingMs ?? upstreamSpacingMs(IMAGE_HOST),
+      maxQueue: FETCH_MAX_QUEUE,
+      maxWaitMs: FETCH_MAX_WAIT_MS,
+    }, () => fetchMeta(
       urlText, capFor(url), MODRINTH_IMAGE_HOSTS, Date.now() + FETCH_DEADLINE_MS,
-      row?.etag && !row.negative
-        ? { headers: { 'if-none-match': row.etag } } : {},
-    );
+      {
+        ...(row?.etag && !row.negative
+          ? { headers: { 'if-none-match': row.etag } } : {}),
+        /* L2: redirect hops must stay on an image path, not just
+           on the CDN host. */
+        validateUrl: (candidate) => parseModrinthImageUrl(candidate) !== null,
+      },
+    ));
   } catch (error) {
-    const status = (error as { status?: unknown })?.status;
-    /* Stale-if-error: a recently-expired copy beats a placeholder. */
-    if (row && !row.negative && now < row.expires_at + STALE_IF_ERROR_MS) {
-      return serveRow(row, url);
+    if (error instanceof UpstreamThrottleBusy) {
+      const cooldownLeft = upstreamCooldownUntil(IMAGE_HOST) - Date.now();
+      return failWith(false, Math.max(backoffMs, Math.min(cooldownLeft, 300_000)));
     }
-    if (status === 404) return negative();
-    return fallbackResult();
+    const status = (error as { status?: unknown })?.status;
+    if (status === 404) return failWith(true, NEGATIVE_TTL_MS);
+    if (status === 429) {
+      /* CDN rate limit: cool the host down for every caller (M2). */
+      const wait = rateLimitWaitMs(error) ?? 60_000;
+      noteUpstreamCooldown(IMAGE_HOST, wait);
+      return failWith(false, Math.max(backoffMs, Math.min(wait, 300_000)));
+    }
+    return failWith(false, backoffMs);
+  } finally {
+    release();
   }
-  if (meta.status === 304 && row && !row.negative) {
-    const refreshed: CacheRow = {
-      ...row, fetched_at: now, expires_at: now + ttlFor(url),
-    };
-    storeRow(refreshed);
-    return serveRow(refreshed, url);
+
+  if (meta.status === 304) {
+    if (row && !row.negative) {
+      const refreshed: CacheRow = {
+        ...row,
+        etag: meta.etag ?? row.etag,
+        fetched_at: now,
+        expires_at: now + ttlFor(url),
+        accessed_at: now,
+      };
+      storeRow(refreshed, row);
+      failureCache.delete(urlHash);
+      return serveRow(refreshed, url);
+    }
+    /* 304 to a request that sent no If-None-Match (L8): transient,
+       never negative-cache a healthy URL for an hour. */
+    return failWith(false, backoffMs);
   }
-  const declared = (meta.contentType ?? '').split(';')[0].trim().toLowerCase();
+  const declaredRaw = (meta.contentType ?? '').split(';')[0].trim().toLowerCase();
+  const declared = declaredRaw === 'image/jpg' ? 'image/jpeg' : declaredRaw;
   const sniffed = sniffImageMime(meta.bytes);
   if (!IMAGE_MIME_TYPES.has(declared) || sniffed !== declared
-    || meta.bytes.byteLength === 0 || meta.bytes.byteLength > capFor(url)) {
-    if (row && !row.negative && now < row.expires_at + STALE_IF_ERROR_MS) {
-      return serveRow(row, url);
-    }
-    return negative();
+    || meta.bytes.byteLength === 0 || meta.bytes.byteLength > capFor(url)
+    || !dimensionsAllowed(meta.bytes, declared, isGalleryPath(url))
+    || (declared === 'image/svg+xml' && svgHasActiveContent(meta.bytes))) {
+    return failWith(true, NEGATIVE_TTL_MS);
   }
   const fresh: CacheRow = {
     url_hash: urlHash, url: urlText, content_type: declared,
     bytes: meta.bytes, etag: meta.etag,
     fetched_at: now, expires_at: now + ttlFor(url), negative: 0,
+    accessed_at: now,
   };
-  storeRow(fresh);
+  storeRow(fresh, row);
+  failureCache.delete(urlHash);
   return serveRow(fresh, url);
 }
 
@@ -294,7 +604,7 @@ async function loadImage(url: URL, row: CacheRow | null): Promise<ModrinthImageR
 export async function getModrinthImage(rawUrl: string): Promise<ModrinthImageResult> {
   const url = parseModrinthImageUrl(rawUrl);
   if (!url) {
-    return { ...fallbackResult(), status: 400, cacheControl: 'private, no-store' };
+    return { ...fallbackResult(0), status: 400, cacheControl: 'private, no-store' };
   }
   ensureImageCacheTable();
   const urlText = url.toString();
@@ -303,10 +613,26 @@ export async function getModrinthImage(rawUrl: string): Promise<ModrinthImageRes
     'SELECT * FROM modrinth_image_cache WHERE url_hash = ?',
   ).get(urlHash) ?? null;
   const now = nowMs();
-  if (row && row.expires_at > now) {
-    if (!row.negative) return serveRow(row, url);
-    const fallback = fallbackResult();
-    return isGalleryPath(url) ? { ...fallback, status: 404 } : fallback;
+  if (row && !row.negative && row.expires_at > now) {
+    /* LRU touch, throttled to hourly so hits stay read-only. */
+    if (now - (row.accessed_at ?? row.fetched_at) > 3_600_000) {
+      try {
+        database().query(
+          'UPDATE modrinth_image_cache SET accessed_at = ? WHERE url_hash = ?',
+        ).run(now, urlHash);
+      } catch { /* touch is best-effort */ }
+    }
+    return serveRow(row, url);
+  }
+  const failure = activeFailure(urlHash);
+  if (failure) {
+    const staleRow = row && !row.negative && now < row.expires_at + STALE_IF_ERROR_MS
+      ? row : null;
+    const result = staleRow
+      ? serveRow(staleRow, url, true)
+      : fallbackResult(failure.negative ? 3600 : 60);
+    return result.fallback && isGalleryPath(url)
+      ? { ...result, status: 404 as const } : result;
   }
   const pending = inFlight.get(urlHash);
   if (pending) return pending;

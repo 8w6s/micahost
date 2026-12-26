@@ -20,6 +20,16 @@ import {
   modrinthImageProxyUrl,
   safeModrinthImageUrl,
 } from './modrinth-images';
+import {
+  MODRINTH_API_SPACING_MS,
+  HANGAR_API_SPACING_MS,
+  UpstreamThrottleBusy,
+  expireUpstreamCooldown,
+  noteUpstreamCooldown,
+  resetUpstreamThrottleForTests,
+  throttledUpstream,
+  upstreamSpacingMs,
+} from './upstream-throttle';
 import { gameEggById } from './games-catalog';
 import {
   deleteAgentPath,
@@ -507,8 +517,7 @@ export function setModpackDepsForTests(next: ModpackDeps | null) {
   deps = next ?? {};
   jsonCache.clear();
   jsonCacheBytes = 0;
-  throttleState.clear();
-  hostCooldownUntil.clear();
+  resetUpstreamThrottleForTests();
   backfillAttemptAt.clear();
   installLocks.clear();
   downloadActiveByLane.single = 0;
@@ -521,49 +530,38 @@ const nowMs = () => deps.now?.() ?? Date.now();
 
 const jsonCache = new Map<string, { at: number; value: unknown; bytes: number }>();
 let jsonCacheBytes = 0;
-const throttleState = new Map<string, { nextSlotAt: number; pending: number }>();
-/** Per-host 429 cooldown: no new upstream call starts before this. */
-const hostCooldownUntil = new Map<string, number>();
 
 /**
- * Modrinth rate limit is 300 req/min per IP (whole fleet behind one
- * egress IP shares it): sustained start spacing must be >=200ms.
- * Legacy Hangar update-check keeps its 260ms (20 req/5s).
+ * Start-spacing + 429 cooldown live in server/upstream-throttle.ts,
+ * shared with recipe resolution and the image proxy (bughunt10 M5):
+ * Modrinth API 240ms (250/min, margin under the 300/min/IP fleet
+ * limit), legacy Hangar 260ms. Re-exported for tests/docs.
  */
-export const MODRINTH_SPACING_MS = 200;
-export const HANGAR_SPACING_MS = 260;
-export function upstreamSpacingMs(host: string): number {
-  return host.includes('hangar') ? HANGAR_SPACING_MS : MODRINTH_SPACING_MS;
-}
+export const MODRINTH_SPACING_MS = MODRINTH_API_SPACING_MS;
+export const HANGAR_SPACING_MS = HANGAR_API_SPACING_MS;
+export { upstreamSpacingMs };
 
 /**
- * M3 (bughunt8): token-bucket spacing per host WITHOUT serializing on
- * fetch completion — start spacing keeps a whole panel fleet (single
- * process) inside the upstream budget, while a slow upstream
- * response no longer blocks every later caller behind it. The queue
- * is bounded: beyond the cap (or a >15s slot wait, incl. a 429
- * cooldown) callers fail fast with 429 instead of piling up
- * unbounded promises.
+ * Token-bucket spacing per host WITHOUT serializing on fetch
+ * completion. The queue is bounded: beyond the cap (or a >15s slot
+ * wait, incl. a 429 cooldown — re-checked after the slot sleep, so
+ * already-queued waiters honour a cooldown noted while they waited)
+ * callers fail fast with 429 instead of piling up.
  */
 async function throttled<T>(host: string, spacingMs: number, run: () => Promise<T>): Promise<T> {
-  const state = throttleState.get(host) ?? { nextSlotAt: 0, pending: 0 };
-  throttleState.set(host, state);
-  const maxQueue = deps.throttleMaxQueue ?? THROTTLE_MAX_QUEUE;
-  const now = Date.now();
-  const slotAt = Math.max(now, state.nextSlotAt, hostCooldownUntil.get(host) ?? 0);
-  if (state.pending >= maxQueue || slotAt - now > THROTTLE_MAX_WAIT_MS) {
-    throw new InstallerError('upstream',
-      'Nguồn plugin/mod đang quá tải yêu cầu, chờ một lúc rồi thử lại.', 429);
-  }
-  state.nextSlotAt = slotAt + spacingMs;
-  state.pending += 1;
   try {
-    const wait = slotAt - now;
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-  } finally {
-    state.pending -= 1;
+    return await throttledUpstream(host, {
+      spacingMs,
+      maxQueue: deps.throttleMaxQueue ?? THROTTLE_MAX_QUEUE,
+      maxWaitMs: THROTTLE_MAX_WAIT_MS,
+    }, run);
+  } catch (error) {
+    if (error instanceof UpstreamThrottleBusy) {
+      throw new InstallerError('upstream',
+        'Nguồn plugin/mod đang quá tải yêu cầu, chờ một lúc rồi thử lại.', 429);
+    }
+    throw error;
   }
-  return run();
 }
 
 /* M3 (bughunt8) + M2 (bughunt9): global artifact-download budget
@@ -808,15 +806,18 @@ async function fetchUpstreamJson(
        429 copy instead of holding the request. */
     const wait = rateLimitWaitMs(error);
     if (wait === null) throw mapUpstreamError(error, what, 'metadata');
-    hostCooldownUntil.set(host, Date.now() + wait);
+    /* Shared cooldown: queued waiters and the recipe/image paths
+       honour it too (bughunt10 M5), not just this retry. */
+    const notedUntil = noteUpstreamCooldown(host, wait);
     if (wait > 10_000) throw mapUpstreamError(error, what, 'metadata');
     await (deps.sleep ?? ((ms: number) =>
       new Promise((resolve) => setTimeout(resolve, ms))))(wait);
+    expireUpstreamCooldown(host, notedUntil);
     try {
       bytes = await attempt();
     } catch (retryError) {
       const retryWait = rateLimitWaitMs(retryError);
-      if (retryWait !== null) hostCooldownUntil.set(host, Date.now() + retryWait);
+      if (retryWait !== null) noteUpstreamCooldown(host, retryWait);
       throw mapUpstreamError(retryError, what, 'metadata');
     }
   }

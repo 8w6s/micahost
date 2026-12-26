@@ -9,7 +9,8 @@ const limiter = new RateLimiter();
 /**
  * Same-origin cache proxy for Modrinth project artwork (icons +
  * featured gallery). The browser only ever loads images from here —
- * never hotlinks cdn.modrinth.com — so CSP img-src stays 'self'.
+ * never hotlinks cdn.modrinth.com. No panel-wide CSP is sent today;
+ * this response's own sandbox CSP (below) contains third-party SVG.
  * Signed-in only (panel surface), rate-limited per account; the
  * upstream URL is allowlist-validated in server/modrinth-images.ts
  * and any failure serves the mica fallback tile.
@@ -31,8 +32,14 @@ export const GET: APIRoute = async (context) => {
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'Referrer-Policy': 'no-referrer',
   };
-  if (result.status === 200
-    && context.request.headers.get('if-none-match') === result.etag) {
+  /* If-None-Match may be a list and/or weak (W/"...") (bughunt10 L1). */
+  const ifNoneMatch = context.request.headers.get('if-none-match');
+  const etagMatches = ifNoneMatch !== null && ifNoneMatch.split(',')
+    .some((candidate) => {
+      const tag = candidate.trim().replace(/^W\//, '');
+      return tag === '*' || tag === result.etag;
+    });
+  if (result.status === 200 && etagMatches) {
     return new Response(null, { status: 304, headers });
   }
   return new Response(result.bytes as BodyInit, { status: result.status, headers });

@@ -35,6 +35,14 @@ import {
 import { autoProvisionService, getInfraNode } from './shop';
 import { idempotencyFingerprint, runIdempotent, runIdempotentSync } from './idempotency';
 import { assertMonthlyQuotaForOrder } from './publish';
+import {
+  UpstreamThrottleBusy,
+  expireUpstreamCooldown,
+  noteUpstreamCooldown,
+  resetUpstreamThrottleForTests,
+  throttledUpstream,
+  upstreamSpacingMs,
+} from './upstream-throttle';
 
 /**
  * Thư viện công thức egg cộng đồng (docs/unique-roadmap.md mục 3).
@@ -713,20 +721,57 @@ const sleepMs = (ms: number): Promise<void> =>
  * One retry after a 429, waiting out X-Ratelimit-Reset (clamped).
  * The wait never crosses the caller's deadline: if it would, the
  * original 429 surfaces immediately instead of burning the budget.
+ *
+ * Bughunt10 M5: registry API calls (api.modrinth.com /
+ * hangar.papermc.io — recipe artifact resolution) go through the
+ * shared per-host start-spacing + cooldown in
+ * server/upstream-throttle.ts, the same budget the panel installer
+ * uses, instead of firing unspaced (a 64-artifact recipe was 64
+ * back-to-back /v2/version/ calls). A 429 here cools the host down
+ * for every queued caller, and a cooldown noted elsewhere delays
+ * this call's slot. CDN/URL artifact downloads are not API calls
+ * and keep their own download-slot budget in the installer.
  */
+const REGISTRY_API_HOSTS = new Set(['api.modrinth.com', 'hangar.papermc.io']);
 export async function fetchWithRateLimitBackoff(
   fetchHttp: ArtifactHttpFetch,
   url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
   sleep: (ms: number) => Promise<void> = sleepMs,
+  opts: { spacingMs?: number } = {},
 ): Promise<Uint8Array> {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { /* fetcher rejects */ }
+  const spaced = REGISTRY_API_HOSTS.has(host);
+  const attempt = async (): Promise<Uint8Array> => {
+    if (!spaced) return fetchHttp(url, cap, allowedHosts, deadlineAt);
+    const maxWaitMs = deadlineAt !== undefined
+      ? Math.max(0, Math.min(30_000, deadlineAt - Date.now()))
+      : 30_000;
+    try {
+      return await throttledUpstream(host, {
+        spacingMs: opts.spacingMs ?? upstreamSpacingMs(host),
+        maxQueue: 64,
+        maxWaitMs,
+      }, () => fetchHttp(url, cap, allowedHosts, deadlineAt));
+    } catch (error) {
+      if (error instanceof UpstreamThrottleBusy) {
+        throw new RecipeArtifactError(
+          'Nguồn artifact đang giới hạn tốc độ, chờ một lúc rồi thử lại; chưa trừ tiền.',
+          { status: 429 });
+      }
+      throw error;
+    }
+  };
   try {
-    return await fetchHttp(url, cap, allowedHosts, deadlineAt);
+    return await attempt();
   } catch (error) {
     const wait = rateLimitWaitMs(error);
     if (wait === null) throw error;
+    const notedUntil = spaced ? noteUpstreamCooldown(host, wait) : 0;
     if (deadlineAt !== undefined && Date.now() + wait >= deadlineAt) throw error;
     await sleep(wait);
-    return fetchHttp(url, cap, allowedHosts, deadlineAt);
+    if (spaced) expireUpstreamCooldown(host, notedUntil);
+    return attempt();
   }
 }
 const BLOCKED_CONFIG_BASENAMES = new Set([
@@ -746,6 +791,8 @@ export interface RecipeInstallDeps {
   fetchHttp?: ArtifactHttpFetch;
   /** Test seam: shrink the overall artifact-download deadline (L2). */
   downloadDeadlineMs?: number;
+  /** Test seam: registry API start-spacing (tests may set 0). */
+  upstreamSpacingMs?: number;
   provision?: (serviceId: string, accountId: number) => Promise<unknown>;
   installFiles?: (input: {
     serviceId: string;
@@ -756,6 +803,7 @@ export interface RecipeInstallDeps {
 let recipeInstallDeps: RecipeInstallDeps = {};
 export function setRecipeInstallDepsForTests(deps: RecipeInstallDeps | null) {
   recipeInstallDeps = deps ?? {};
+  resetUpstreamThrottleForTests();
 }
 
 function isPrivateIp(ip: string): boolean {
@@ -907,7 +955,15 @@ export interface ArtifactFetchMeta {
  */
 export async function fetchArtifactWithMeta(
   url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
-  opts: { headers?: Record<string, string> } = {},
+  opts: {
+    headers?: Record<string, string>;
+    /** Bughunt10 L2: re-validate every URL (initial + each redirect
+     *  hop) beyond the host allowlist — e.g. the image proxy
+     *  re-asserts the Modrinth image path so a CDN redirect to a
+     *  different path is never cached under the requested URL.
+     *  Return false to refuse before any request to that hop. */
+    validateUrl?: (url: string) => boolean;
+  } = {},
 ): Promise<ArtifactFetchMeta> {
   /* M3: one total deadline across DNS + every redirect hop + body.
      Callers without an explicit deadline (metadata-sized fetches)
@@ -916,6 +972,10 @@ export async function fetchArtifactWithMeta(
   let current = url;
   for (let hop = 0; hop <= 3; hop++) {
     if (allowedHosts) assertAllowedArtifactHost(current, allowedHosts);
+    if (opts.validateUrl && !opts.validateUrl(current)) {
+      throw new RecipeArtifactError(
+        'Nguồn artifact chuyển hướng tới đường dẫn không cho phép; chưa trừ tiền.');
+    }
     const remaining = totalDeadlineAt - Date.now();
     if (remaining <= 0) {
       throw new RecipeArtifactError('Tải artifact quá thời gian cho phép; chưa trừ tiền.');
@@ -1085,7 +1145,8 @@ export async function downloadHangarArtifact(
   let meta: Uint8Array;
   try {
     meta = await fetchWithRateLimitBackoff(
-      fetchHttp, metaUrl, 2 * 1024 * 1024, HANGAR_API_HOSTS, deadlineAt);
+      fetchHttp, metaUrl, 2 * 1024 * 1024, HANGAR_API_HOSTS, deadlineAt,
+      sleepMs, { spacingMs: recipeInstallDeps.upstreamSpacingMs });
   } catch (error) {
     const why = error instanceof Error ? error.message : 'lỗi không xác định';
     throw new RecipeArtifactError(
@@ -1129,6 +1190,8 @@ async function downloadArtifactDefault(
       1024 * 1024,
       MODRINTH_API_HOSTS,
       deadlineAt,
+      sleepMs,
+      { spacingMs: recipeInstallDeps.upstreamSpacingMs },
     );
     let parsed: { files?: Array<{ url?: string; primary?: boolean; filename?: string }> };
     try {
