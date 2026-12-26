@@ -622,6 +622,10 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS email_logs_created ON email_logs(created_at DESC);
   `);
+  // L14: ip_pool backfill runs ONCE (marker) — every-boot sync
+  // resurrected admin-deleted entries for services with ip_address.
+  const ipPoolSynced = db.query<{ value: string }, []>(
+    "SELECT value FROM shop_settings WHERE key = 'ip_pool_synced_v1'").get();
   db!.run(`
     INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at)
     SELECT
@@ -633,7 +637,8 @@ export function database() {
     FROM sessions s
     WHERE s.token_hash <> ''
       AND NOT EXISTS (SELECT 1 FROM login_history h WHERE h.token_hash = s.token_hash);
-
+  `);
+  if (!ipPoolSynced) db!.run(`
     INSERT OR IGNORE INTO ip_pool
       (id, ip_address, cidr_prefix, gateway, node, location, bridge, status, service_id, notes, created_at, updated_at)
     SELECT
@@ -657,33 +662,59 @@ export function database() {
       AND o.product_id <> 'micahost-demo-vps'
       AND o.product_name NOT LIKE 'DEMO %'
       AND NOT EXISTS (SELECT 1 FROM ip_pool ip WHERE ip.ip_address = TRIM(s.ip_address));
+    INSERT OR IGNORE INTO shop_settings (key, value, updated_at)
+    VALUES ('ip_pool_synced_v1', '1', 0);
   `);
-  const abuseDdl = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'abuse_reports'").get()?.sql ?? '';
+  // L14: stranded abuse_reports_v2 from a crash mid-rebuild: recover
+  // it instead of creating an empty abuse_reports next boot.
+  const tableExists = (name: string) => Boolean(db!.query<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  if (tableExists('abuse_reports_v2')) {
+    const v2Count = db!.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM abuse_reports_v2').get()?.n ?? 0;
+    const mainCount = tableExists('abuse_reports')
+      ? db!.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM abuse_reports').get()?.n ?? 0
+      : -1;
+    if (mainCount <= 0 && v2Count > 0) {
+      db!.run('DROP TABLE IF EXISTS abuse_reports; ALTER TABLE abuse_reports_v2 RENAME TO abuse_reports;');
+    } else {
+      db!.run('DROP TABLE abuse_reports_v2;');
+    }
+  }
+  const abuseDdl = db!.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'abuse_reports'").get()?.sql ?? '';
   if (abuseDdl && !abuseDdl.includes('phishing')) {
-    db.run(`
-      PRAGMA foreign_keys = OFF;
-      CREATE TABLE abuse_reports_v2 (
-        id TEXT PRIMARY KEY,
-        service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
-        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        category TEXT NOT NULL CHECK (category IN ('ddos', 'spam', 'phishing', 'malware', 'scanning', 'bruteforce', 'mining', 'dmca', 'proxy_tor', 'resource_abuse', 'tos_violation', 'other')),
-        severity TEXT NOT NULL DEFAULT 'medium' CHECK (severity IN ('low', 'medium', 'high')),
-        summary TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'actioned', 'resolved')),
-        action_taken TEXT NOT NULL DEFAULT '',
-        resolution_note TEXT NOT NULL DEFAULT '',
-        created_by_admin_id INTEGER REFERENCES accounts(id),
-        resolved_by_admin_id INTEGER REFERENCES accounts(id),
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        resolved_at INTEGER
-      );
-      INSERT INTO abuse_reports_v2 SELECT * FROM abuse_reports;
-      DROP TABLE abuse_reports;
-      ALTER TABLE abuse_reports_v2 RENAME TO abuse_reports;
-      CREATE INDEX IF NOT EXISTS abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
-      PRAGMA foreign_keys = ON;
-    `);
+    const cols = db!.query<{ name: string }, []>('PRAGMA table_info(abuse_reports)').all()
+      .map((c) => c.name);
+    const targetCols = ['id', 'service_id', 'account_id', 'category', 'severity', 'summary',
+      'status', 'action_taken', 'resolution_note', 'created_by_admin_id',
+      'resolved_by_admin_id', 'created_at', 'updated_at', 'resolved_at']
+      .filter((c) => cols.includes(c));
+    const migrate = db!.transaction(() => {
+      db!.run(`
+        CREATE TABLE abuse_reports_v2 (
+          id TEXT PRIMARY KEY,
+          service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+          account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          category TEXT NOT NULL CHECK (category IN ('ddos', 'spam', 'phishing', 'malware', 'scanning', 'bruteforce', 'mining', 'dmca', 'proxy_tor', 'resource_abuse', 'tos_violation', 'other')),
+          severity TEXT NOT NULL DEFAULT 'medium' CHECK (severity IN ('low', 'medium', 'high')),
+          summary TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'actioned', 'resolved')),
+          action_taken TEXT NOT NULL DEFAULT '',
+          resolution_note TEXT NOT NULL DEFAULT '',
+          created_by_admin_id INTEGER REFERENCES accounts(id),
+          resolved_by_admin_id INTEGER REFERENCES accounts(id),
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          resolved_at INTEGER
+        );
+        INSERT INTO abuse_reports_v2 (${targetCols.join(', ')})
+          SELECT ${targetCols.join(', ')} FROM abuse_reports;
+        DROP TABLE abuse_reports;
+        ALTER TABLE abuse_reports_v2 RENAME TO abuse_reports;
+        CREATE INDEX IF NOT EXISTS abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
+      `);
+    });
+    db!.run('PRAGMA foreign_keys = OFF;');
+    try { migrate.immediate(); } finally { db!.run('PRAGMA foreign_keys = ON;'); }
   }
   // L8: stamp schema version so backup/restore can refuse newer files.
   const userVersion = db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;

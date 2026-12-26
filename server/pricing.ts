@@ -206,8 +206,58 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
     if (src.topupBonusBps !== undefined && Number(src.topupBonusBps) > 1_000) {
       throw new Error('Bonus nạp ví tối đa 10%.');
     }
+    // L3 (bughunt11): out-of-range present values are rejected, never
+    // silently reset/clamped to defaults (validation behavior only).
+    const range = (label: string, value: unknown, min: number, max: number) => {
+      if (value === undefined) return;
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < min || n > max) {
+        throw new Error(`Giá trị cấu hình giá ${label} ngoài khoảng ${min}–${max}.`);
+      }
+    };
+    range('session5hFactor', src.session5hFactor, 1, 3);
+    range('payByPlayPerGbHourVnd', src.payByPlayPerGbHourVnd, 1, 100_000);
+    range('diskFeeBaseMonthlyVnd', src.diskFeeBaseMonthlyVnd, 0, 100_000_000);
+    range('diskFeePerGbMonthlyVnd', src.diskFeePerGbMonthlyVnd, 0, 100_000_000);
+    range('diskWaiverAwakeHoursMonthly', src.diskWaiverAwakeHoursMonthly, 0, 744);
+    range('cs2DiskSurchargeMonthlyVnd', src.cs2DiskSurchargeMonthlyVnd, 0, 100_000_000);
+    range('monthlyMaxRamGb', src.monthlyMaxRamGb, 1, 128);
+    range('monthlyQuotaPercentOfNode', src.monthlyQuotaPercentOfNode, 1, 100);
+    range('topupBonusMinVnd', src.topupBonusMinVnd, 1_000, 100_000_000);
+    range('topupBonusBps', src.topupBonusBps, 0, 1_000);
+    range('cardTopupCreditBps', src.cardTopupCreditBps, 1, 10_000);
+    range('splitBillTopupPushVnd', src.splitBillTopupPushVnd, 0, 100_000_000);
+    const groupRanges: Record<string, [number, number]> = {
+      session3hVnd: [1, 100_000_000],
+      sessionExtendHourlyVnd: [1, 100_000_000],
+      bundleDiscountBps: [0, 9_000],
+    };
+    for (const [group, [min, max]] of Object.entries(groupRanges)) {
+      const value = src[group];
+      if (value && typeof value === 'object') {
+        for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+          range(`${group}.${key}`, entry, min, max);
+        }
+      }
+    }
+    if (src.promo && typeof src.promo === 'object') {
+      const promo = src.promo as Record<string, unknown>;
+      range('promo.firstSessionVnd', promo.firstSessionVnd, 1, 100_000_000);
+      range('promo.firstMonthDiscountPercent', promo.firstMonthDiscountPercent, 1, 90);
+      range('promo.codeMiniFirstMonthVnd', promo.codeMiniFirstMonthVnd, 1, 100_000_000);
+      range('promo.codeMiniTrialDays', promo.codeMiniTrialDays, 0, 90);
+      range('promo.refundWindowHours', promo.refundWindowHours, 1, 24 * 30);
+    }
+    if (src.monthlyLadderVnd && typeof src.monthlyLadderVnd === 'object') {
+      for (const [gb, price] of Object.entries(src.monthlyLadderVnd as Record<string, unknown>)) {
+        if (!/^\d{1,3}$/.test(gb) || Number(gb) < 1 || Number(gb) > 128) {
+          throw new Error(`Bậc thang giá tháng ${gb}GB không hợp lệ.`);
+        }
+        range(`monthlyLadderVnd.${gb}`, price, 1, 100_000_000);
+      }
+    }
     // Nested numeric groups get the same reject-don't-reset treatment.
-    for (const group of ['session3hVnd', 'bundleDiscountBps', 'promo', 'extendTiersVnd']) {
+    for (const group of ['session3hVnd', 'sessionExtendHourlyVnd', 'bundleDiscountBps', 'promo']) {
       const value = src[group];
       if (value && typeof value === 'object') {
         for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
@@ -239,11 +289,22 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
         `Tháng đầu gói game giảm ${cfg.promo.firstMonthDiscountPercent}% (một lần/tài khoản, trong quota slot tháng; gia hạn giá đầy đủ)`,
         PROMO_COUPON_FIRST_MONTH,
       );
+      // L3: base price comes from the live Code Mini catalog plan, not a
+      // hardcoded 19k that drifts when the plan is repriced.
+      const codeMiniBase = db.query<{ monthly_price: number | null }, []>(
+        `SELECT monthly_price FROM catalog_products
+         WHERE panel_type = 'code' AND monthly_price > 0
+           AND (id LIKE '%mini%' OR name LIKE '%Mini%')
+         ORDER BY monthly_price ASC LIMIT 1`,
+      ).get()?.monthly_price ?? 19_000;
+      if (cfg.promo.codeMiniFirstMonthVnd >= codeMiniBase) {
+        throw new Error('Giá Code Mini tháng đầu phải thấp hơn giá gói Code Mini hiện tại.');
+      }
       db.query(
         `UPDATE coupons SET discount_type = 'fixed', discount_value = ?, description = ?
          WHERE code = ?`,
       ).run(
-        Math.max(1, 19_000 - cfg.promo.codeMiniFirstMonthVnd),
+        Math.max(1, codeMiniBase - cfg.promo.codeMiniFirstMonthVnd),
         `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
         PROMO_COUPON_CODE_MINI,
       );

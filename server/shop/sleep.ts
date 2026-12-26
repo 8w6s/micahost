@@ -371,6 +371,7 @@ interface SleepRow {
   last_sleep_at: number | null;
   last_wake_at: number | null;
   sleep_reason: string | null;
+  awake_hourly_price_vnd: number | null;
   updated_at: number;
 }
 
@@ -448,6 +449,8 @@ export function ensureSleepSchema(db: ReturnType<typeof database>) {
   addCol('metering_minutes', `metering_minutes INTEGER NOT NULL DEFAULT ${SLEEP_BLOCK_MINUTES}`);
   addCol('disk_charged_days', 'disk_charged_days INTEGER NOT NULL DEFAULT 0');
   addCol('converted_at', 'converted_at INTEGER');
+  // L12: hourly price snapshot for the current awake session.
+  addCol('awake_hourly_price_vnd', 'awake_hourly_price_vnd INTEGER');
   const ledgerCols = db.query<{ name: string }, []>('PRAGMA table_info(service_usage_ledger)').all();
   if (!ledgerCols.some((c) => c.name === 'kind')) {
     db.run("ALTER TABLE service_usage_ledger ADD COLUMN kind TEXT NOT NULL DEFAULT 'play'");
@@ -540,7 +543,7 @@ export function effectiveSpendingCapVnd(ctx: { spending_cap_vnd: number | null; 
 
 function usage30dCost(db: ReturnType<typeof database>, serviceId: string, now: number): number {
   return db.query<{ total: number }, [string, number]>(
-    "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM service_usage_ledger WHERE service_id = ? AND kind = 'play' AND created_at >= ?",
+    "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM service_usage_ledger WHERE service_id = ? AND kind = 'play' AND period_start >= ?",
   ).get(serviceId, now - 30 * 86_400_000)?.total ?? 0;
 }
 
@@ -625,7 +628,7 @@ function chargeUpTo(
 ): ChargeResult {
   const unit = meteringMinutes(ctx);
   const unitMs = unit * 60_000;
-  const price = unitPriceVnd(hourlyPrice(ctx), unit);
+  const price = unitPriceVnd(ctx.awake_hourly_price_vnd && ctx.awake_hourly_price_vnd > 0 ? ctx.awake_hourly_price_vnd : hourlyPrice(ctx), unit);
   const awakeSince = ctx.awake_since_at ?? now;
   let balance = db.query<{ balance: number }, [number]>(
     'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
@@ -707,10 +710,22 @@ function meterAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numbe
 /** Final charge for a session ending at `end` (sleep/stop/disable/expire). */
 function finalizeSession(db: ReturnType<typeof database>, ctx: ServiceCtx, end: number, now: number, note: string): ChargeResult | null {
   if (!ctx.awake_since_at) return null;
-  const target = finalBlocks(ctx.awake_since_at, end, meteringMinutes(ctx));
+  const unit = meteringMinutes(ctx);
+  const target = finalBlocks(ctx.awake_since_at, end, unit);
   if (target <= ctx.charged_blocks) return null;
-  const run = db.transaction(() => chargeUpTo(db, ctx, target, end, now, note));
-  return run.immediate();
+  // L12: same catch-up cap as meterAwake — a finalize after long
+  // downtime must not shock-bill (or loop) the whole backlog.
+  const catchupUnits = SLEEP_MAX_CATCHUP_BLOCKS * (SLEEP_BLOCK_MINUTES / unit);
+  const cappedTarget = Math.min(target, ctx.charged_blocks + catchupUnits);
+  const run = db.transaction(() => chargeUpTo(db, ctx, cappedTarget, end, now, note));
+  const result = run.immediate();
+  if (cappedTarget < target) {
+    db.query('UPDATE service_sleep_settings SET charged_blocks = ?, updated_at = ? WHERE service_id = ?')
+      .run(target, now, ctx.service_id);
+    ctx.charged_blocks = target;
+    recordSleepEvent(db, ctx, `Giờ chơi: bỏ qua ${target - cappedTarget} đơn vị truy thu vượt giới hạn khi chốt phiên sau thời gian hệ thống gián đoạn`, now);
+  }
+  return result;
 }
 
 /**
@@ -754,7 +769,7 @@ function chargeDiskChunk(
      chơi thật thì không thấy phí giữ world). Đánh giá tại thời điểm tính
      phí; ngày đã tính trước khi đạt mốc không hoàn lại. */
   const awake30d = db.query<{ sec: number }, [string, number]>(
-    "SELECT COALESCE(SUM(awake_seconds), 0) AS sec FROM service_usage_ledger WHERE service_id = ? AND kind = 'play' AND created_at >= ?",
+    "SELECT COALESCE(SUM(awake_seconds), 0) AS sec FROM service_usage_ledger WHERE service_id = ? AND kind = 'play' AND period_start >= ?",
   ).get(ctx.service_id, end - 30 * DAY_MS)?.sec ?? 0;
   const waived = diskFeeWaived(awake30d);
   const daily = waived ? 0 : diskDailyVnd(diskFeeMonthly(ctx));
@@ -827,10 +842,13 @@ function markAwake(db: ReturnType<typeof database>, ctx: ServiceCtx, awakeSince:
   // Settle the disk fee for the sleep stretch that just ended (no-op for
   // monthly services / short naps inside the grace hour).
   if (ctx.state === 'sleeping' && ctx.last_sleep_at) chargeDiskDays(db, ctx, now, now, true);
+  const snapshotPrice = hourlyPrice(ctx);
   db.query(`UPDATE service_sleep_settings SET state = 'awake', awake_since_at = ?, charged_blocks = 0,
+    awake_hourly_price_vnd = ?,
     last_activity_at = ?, last_players = NULL, last_net_bytes = NULL, warning_sent_at = NULL,
     low_balance_warned_at = NULL, last_wake_at = ?, sleep_reason = NULL, updated_at = ? WHERE service_id = ?`)
-    .run(awakeSince, now, now, now, ctx.service_id);
+    .run(awakeSince, snapshotPrice, now, now, now, ctx.service_id);
+  ctx.awake_hourly_price_vnd = snapshotPrice;
   ctx.state = 'awake';
   ctx.awake_since_at = awakeSince;
   ctx.charged_blocks = 0;
@@ -1000,6 +1018,18 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
   if (ctx.billing_type === 'pay_by_play') {
     throw new Error('Dịch vụ đã ở gói trả theo giờ chơi rồi.');
   }
+  // L12: an overdue unpaid renewal or one with a pending payment must
+  // settle first — converting now would double-bill (monthly invoice
+  // later paid on top of play charges) or forgive a consumed period.
+  const blocking = db.query<{ n: number }, [string, number]>(`
+    SELECT COUNT(*) AS n FROM invoices
+    WHERE order_id = ? AND status = 'unpaid'
+      AND (period_start <= ? OR EXISTS (
+        SELECT 1 FROM payments WHERE payments.invoice_id = invoices.id AND payments.status = 'pending'))`,
+  ).get(ctx.order_id, now)?.n ?? 0;
+  if (blocking > 0) {
+    throw new Error('Đang có hóa đơn gia hạn chưa thanh toán (quá hạn hoặc đang chờ xác nhận thanh toán). Hãy thanh toán/hủy hóa đơn đó trước khi chuyển sang trả theo giờ chơi.');
+  }
   const credit = paidConversionCreditVnd(db, ctx, now);
   const product = productBilling(ctx);
   const run = db.transaction(() => {
@@ -1101,8 +1131,8 @@ export async function setSleepSettings(
       // at the new unit so a session never mixes two unit sizes.
       if (ctx.enabled && ctx.awake_since_at) {
         finalizeSession(db, ctx, now, now, 'Giờ chơi (đổi đơn vị tính tiền)');
-        db.query('UPDATE service_sleep_settings SET metering_minutes = ?, awake_since_at = ?, charged_blocks = 0, updated_at = ? WHERE service_id = ?')
-          .run(input.meteringMinutes, now, now, serviceId);
+        db.query('UPDATE service_sleep_settings SET metering_minutes = ?, awake_since_at = ?, charged_blocks = 0, awake_hourly_price_vnd = ?, updated_at = ? WHERE service_id = ?')
+          .run(input.meteringMinutes, now, hourlyPrice(ctx), now, serviceId);
         ctx.awake_since_at = now;
         ctx.charged_blocks = 0;
       } else {
@@ -1584,8 +1614,10 @@ export async function runSleepTick(now = Date.now(), deps: SleepDeps = defaultDe
   const db = database();
   ensureSleepSchema(db);
   const summary: SleepTickSummary = { checked: 0, slept: 0, warned: 0, chargedVnd: 0, forcedSleep: 0, errors: 0 };
-  const rows = db.query<ServiceCtx, []>(`${CTX_SELECT} WHERE ss.enabled = 1`).all();
+  const rows = db.query<ServiceCtx, []>(`${CTX_SELECT} WHERE ss.enabled = 1 LIMIT 500`).all();
+  const liveClock = Math.abs(Date.now() - now) < 5 * 60_000;
   for (const ctx of rows) {
+    if (liveClock) now = Date.now();
     try {
       await tickOne(db, ctx, now, deps, summary);
     } catch (error) {

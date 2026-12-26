@@ -547,25 +547,58 @@ export async function createPaymentQr(invoice: Pick<InvoiceRow, 'number' | 'amou
 
 let seeded = false;
 
+/**
+ * L4 (bughunt11): seed-once marker. Deleted promo coupons / draft
+ * templates must not resurrect on restart. Existing DBs (catalog or
+ * coupons already present, no marker yet) are treated as seeded.
+ * Draft provision-config refresh still runs every boot.
+ */
+export function catalogSeededOnce(db = database()): boolean {
+  const marker = db.query<{ value: string }, []>(
+    "SELECT value FROM shop_settings WHERE key = 'catalog_seeded_v1'").get();
+  if (marker) return true;
+  const existing = db.query<{ n: number }, [string, string]>(`
+    SELECT (SELECT COUNT(*) FROM catalog_products)
+         + (SELECT COUNT(*) FROM coupons WHERE code IN (?, ?)) AS n`,
+  ).get(PROMO_COUPON_FIRST_MONTH, PROMO_COUPON_CODE_MINI)?.n ?? 0;
+  if (existing > 0) {
+    db.query(`INSERT OR IGNORE INTO shop_settings (key, value, updated_at) VALUES ('catalog_seeded_v1', '1', ?)`)
+      .run(Date.now());
+    return true;
+  }
+  return false;
+}
+
+function markCatalogSeeded(db: ReturnType<typeof database>) {
+  db.query(`INSERT OR IGNORE INTO shop_settings (key, value, updated_at) VALUES ('catalog_seeded_v1', '1', ?)`)
+    .run(Date.now());
+}
+
 export function seedCatalog() {
   const db = database();
   if (seeded) return;
+  const alreadySeeded = catalogSeededOnce(db);
   const insert = db.query(`
     INSERT OR IGNORE INTO catalog_products
       (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', 0, 1, ?)
   `);
   const markTemplate = db.query("UPDATE catalog_products SET is_template = 1 WHERE id = ? AND monthly_price IS NULL AND enabled = 0 AND locations = '[]'");
-  for (const plan of plans) {
-    const id = plan.name.toLowerCase().replace(/\s+/g, '-');
-    const panelType = plan.kind === 'vps' ? 'vps' : 'web';
-    insert.run(id, plan.kind, panelType, plan.name, plan.cpu, plan.ram, plan.disk, plan.use, Date.now());
-    markTemplate.run(id);
+  if (!alreadySeeded) {
+    for (const plan of plans) {
+      const id = plan.name.toLowerCase().replace(/\s+/g, '-');
+      const panelType = plan.kind === 'vps' ? 'vps' : 'web';
+      insert.run(id, plan.kind, panelType, plan.name, plan.cpu, plan.ram, plan.disk, plan.use, Date.now());
+      markTemplate.run(id);
+    }
   }
-  seedGameDraftProducts();
+  seedGameDraftProducts(!alreadySeeded);
   /* Code/tool draft products (egg x tier, disabled until admin publishes). */
-  seedCodeCatalogDrafts(db);
-  seedPromoCoupons(db);
+  seedCodeCatalogDrafts(db, !alreadySeeded);
+  if (!alreadySeeded) {
+    seedPromoCoupons(db);
+    markCatalogSeeded(db);
+  }
   seeded = true;
 }
 
@@ -588,7 +621,10 @@ export function seedPromoCoupons(db = database()) {
   insert.run(
     PROMO_COUPON_CODE_MINI,
     `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
-    'fixed', Math.max(1, 19_000 - cfg.promo.codeMiniFirstMonthVnd), 'all', Date.now(),
+    'fixed', Math.max(1, (db.query<{ monthly_price: number | null }, []>(
+      `SELECT monthly_price FROM catalog_products WHERE panel_type = 'code' AND monthly_price > 0
+         AND (id LIKE '%mini%' OR name LIKE '%Mini%') ORDER BY monthly_price ASC LIMIT 1`,
+    ).get()?.monthly_price ?? 19_000) - cfg.promo.codeMiniFirstMonthVnd), 'all', Date.now(),
   );
 }
 
@@ -600,7 +636,7 @@ export function seedPromoCoupons(db = database()) {
  * draft vẫn chưa mở bán: không bao giờ ghi đè giá/trạng thái admin đã đặt.
  * Trả về số dòng đã xét.
  */
-export function seedGameDraftProducts() {
+export function seedGameDraftProducts(allowInsert = true) {
   const db = database();
   const insert = db.query(`
     INSERT OR IGNORE INTO catalog_products
@@ -622,9 +658,11 @@ export function seedGameDraftProducts() {
   `);
   const drafts = gameDraftProducts();
   for (const draft of drafts) {
-    insert.run(draft.id, draft.name, draft.cpu, draft.ram, draft.disk, draft.useCase,
-      draft.suggestedMonthlyPriceVnd,
-      draft.databases, draft.allocations, JSON.stringify(draft.provisionConfig), Date.now());
+    if (allowInsert) {
+      insert.run(draft.id, draft.name, draft.cpu, draft.ram, draft.disk, draft.useCase,
+        draft.suggestedMonthlyPriceVnd,
+        draft.databases, draft.allocations, JSON.stringify(draft.provisionConfig), Date.now());
+    }
     if (draft.suggestedMonthlyPriceVnd) {
       fillSuggested.run(draft.suggestedMonthlyPriceVnd, draft.id);
     }
@@ -2527,6 +2565,14 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
       const amount = calculateTermCharge(service.monthly_price, service.term_months).finalSubtotal;
       if (!Number.isSafeInteger(amount) || amount < 1) continue;
       const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+      // L14: a manual renewal invoice for an overlapping period is
+      // already payable — issuing the auto one too double-bills.
+      const overlappingOpen = db.query<{ id: string }, [string, number, number]>(`
+        SELECT id FROM invoices WHERE order_id = ? AND status = 'unpaid'
+          AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup')
+          AND period_start < ? AND period_end > ? LIMIT 1`,
+      ).get(service.order_id, end, start);
+      if (overlappingOpen) continue;
       const previous = db.query<{ id: string; number: string; status: string }, [string, number]>(
         'SELECT id, number, status FROM invoices WHERE order_id = ? AND period_start = ?'
       ).get(service.order_id, start);
@@ -2536,8 +2582,9 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
          * Hóa đơn quá hạn đã đóng phải giữ nguyên trạng thái đã hủy.
          */
         if (service.expires_at <= now) continue;
-        db.query("UPDATE invoices SET status = 'unpaid', due_at = ?, paid_at = NULL WHERE id = ?")
-          .run(now + 24 * 60 * 60 * 1000, previous.id);
+        // L14: reopen with CURRENT amount/period, not the stale snapshot.
+        db.query("UPDATE invoices SET status = 'unpaid', due_at = ?, paid_at = NULL, amount = ?, period_end = ? WHERE id = ?")
+          .run(now + 24 * 60 * 60 * 1000, amount, end, previous.id);
         snapshotInvoicePaymentDetails(db, previous.id);
         recordServiceEvent(db, service.id, null, 'renewal_invoice', service.status, service.status, `Đã mở lại hóa đơn gia hạn ${previous.number}`, now);
         issued++;
@@ -2545,7 +2592,11 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
         continue;
       }
       const invoiceId = randomUUID();
-      const result = create.run(invoiceId, service.order_id, service.account_id, number, amount, start, start, end);
+      // L14: scheduler down past lead+grace must not issue an already
+      // past-due invoice that the same run cancels (double email):
+      // due date gets at least 24h from issue.
+      const dueAt = Math.max(start, now + 24 * 60 * 60 * 1000);
+      const result = create.run(invoiceId, service.order_id, service.account_id, number, amount, dueAt, start, end);
       if (result.changes) {
         snapshotInvoicePaymentDetails(db, invoiceId);
         issued++;

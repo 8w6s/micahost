@@ -581,7 +581,7 @@ export function codeDraftProducts() {
 
 /** Insert draft code products (enabled=0, template) if missing. Never
  *  overwrites an admin-edited/published product. */
-export function seedCodeCatalogDrafts(db = database()) {
+export function seedCodeCatalogDrafts(db = database(), allowInsert = true) {
   const insert = db.query(`INSERT OR IGNORE INTO catalog_products
     (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
     VALUES (?, 'hosting', 'code', ?, ?, ?, ?, ?, ?, '[]', 0, 1, ?, ?)`);
@@ -593,8 +593,10 @@ export function seedCodeCatalogDrafts(db = database()) {
   `);
   for (const p of codeDraftProducts()) {
     const provisionJson = JSON.stringify(p.provisionConfig);
-    insert.run(p.id, p.name, p.cpu, p.ram, p.disk, p.useCase, p.monthlyPriceVnd,
-      provisionJson, Date.now());
+    if (allowInsert) {
+      insert.run(p.id, p.name, p.cpu, p.ram, p.disk, p.useCase, p.monthlyPriceVnd,
+        provisionJson, Date.now());
+    }
     refreshDraft.run(provisionJson, p.id, provisionJson);
   }
 }

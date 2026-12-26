@@ -46,11 +46,20 @@ export function resolveHoldsBulk(input: {
   let resolved = 0;
   let failed = 0;
   let skipped = 0;
-  const attempt = (resolve: () => boolean, action: string, holdId: string) => {
+  const holdAmount = (table: string, holdId: string): number | null => {
+    try {
+      return db.query<{ amount: number }, [string]>(
+        `SELECT amount FROM ${table} WHERE id = ?`).get(holdId)?.amount ?? null;
+    } catch { return null; }
+  };
+  const attempt = (resolve: () => boolean, action: string, holdId: string, amount: number | null) => {
     try {
       const run = db.transaction((): boolean => {
         if (!resolve()) return false;
-        recordAdminAudit(input.adminId, action, 'payment-hold', holdId, note, input.adminEmail ?? '');
+        // L6: audit detail carries the money amount.
+        recordAdminAudit(input.adminId, action, 'payment-hold', holdId,
+          `${amount !== null ? `${amount} VND` : 'amount unknown'}${note ? ` · ${note}` : ''}`,
+          input.adminEmail ?? '');
         return true;
       });
       if (run.immediate()) resolved += 1;
@@ -63,12 +72,14 @@ export function resolveHoldsBulk(input: {
     attempt(
       () => resolveGuestRefundHold(holdId, input.adminId, note, now),
       'Đã hoàn tiền khách thuê (hold)', holdId,
+      holdAmount('rental_guest_refund_holds', holdId),
     );
   }
   for (const holdId of reconBatch) {
     attempt(
       () => resolvePaymentReconciliationHold(holdId, input.adminId, note, now),
       'Đã đối soát khoản giữ cổng thanh toán', holdId,
+      holdAmount('payment_reconciliation_holds', holdId),
     );
   }
   return { resolved, total, truncated, failed, skipped };

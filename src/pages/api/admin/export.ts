@@ -42,9 +42,14 @@ export const GET: APIRoute = (context) => {
 
   let csvBody = '';
   let filename = `micahost-${type}-${stamp}.csv`;
+  // L14: exports cap at list limits — mark truncation in-file instead
+  // of silently dropping rows.
+  let truncatedAt = 0;
 
   if (type === 'invoices') {
-    const rows = listAdminInvoices().filter((item) =>
+    const allInvoices = listAdminInvoices();
+    if (allInvoices.length >= 1000) truncatedAt = 1000;
+    const rows = allInvoices.filter((item) =>
       (statusFilter === 'all' || (statusFilter === 'pending' ? item.status === 'unpaid' && item.payment_status === 'pending' : statusFilter === 'overdue' ? item.status === 'unpaid' && item.payment_status !== 'pending' && item.due_at < Date.now() : item.status === statusFilter))
       && (!query || `${item.number} ${item.email ?? ''} ${item.product_name} ${item.payment_reference ?? ''} ${item.payment_method ?? ''}`.toLocaleLowerCase('vi').includes(query)),
     );
@@ -67,7 +72,9 @@ export const GET: APIRoute = (context) => {
       ]),
     );
   } else if (type === 'orders') {
-    const rows = listAdminOrders().filter((o) =>
+    const allOrders = listAdminOrders();
+    if (allOrders.length >= 1000) truncatedAt = 1000;
+    const rows = allOrders.filter((o) =>
       !query || `${o.id} ${o.email ?? ''} ${o.product_name} ${o.location}`.toLocaleLowerCase('vi').includes(query),
     );
     csvBody = toCsv(
@@ -98,7 +105,9 @@ export const GET: APIRoute = (context) => {
     );
   } else if (type === 'services') {
     const now = Date.now();
-    const rows = listAdminServices().filter((s) =>
+    const allServices = listAdminServices();
+    if (allServices.length >= 1000) truncatedAt = 1000;
+    const rows = allServices.filter((s) =>
       (statusFilter === 'all'
         ? true
         : s.is_demo !== 1 && (statusFilter === 'expired' ? s.status === 'active' && s.expires_at <= now : statusFilter === 'active' ? s.status === 'active' && s.expires_at > now : s.status === statusFilter))
@@ -146,12 +155,16 @@ export const GET: APIRoute = (context) => {
     );
   } else if (type === 'audit') {
     const rows = listAdminAuditLogs(500, query);
+    if (rows.length >= 500) truncatedAt = 500;
     csvBody = toCsv(
       ['ID', 'Thoi gian', 'Admin', 'Hanh dong', 'Doi tuong', 'Target ID', 'Chi tiet'],
       rows.map((l) => [l.id, formatIso(l.created_at), l.actor_email, l.action, l.target_type, l.target_id, l.detail]),
     );
   }
 
+  if (truncatedAt) {
+    csvBody += `"TRUNCATED: export capped at ${truncatedAt} rows - narrow the filter and export again"\r\n`;
+  }
   recordAdminAudit(
     account.id,
     'admin.export_csv',

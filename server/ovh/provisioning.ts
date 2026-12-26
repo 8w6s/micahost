@@ -833,6 +833,18 @@ export async function runNodeOperation(
   // M3: mutating ops (reinstall/terminate/power) must not race an
   // in-flight advance; read-only health/ips may run anytime.
   if (op !== 'health' && op !== 'ips') assertNoActiveAdvanceClaim(id);
+  // L14 (bughunt11): no reboot/stop/reinstall/terminate while customer
+  // services are active on the registered node.
+  if ((op === 'reboot' || op === 'stop' || op === 'reinstall' || op === 'terminate')
+    && p.infraNodeId) {
+    const active = database().query<{ n: number }, [string]>(
+      "SELECT COUNT(*) AS n FROM services WHERE infra_node_id = ? AND status = 'active'",
+    ).get(p.infraNodeId)?.n ?? 0;
+    if (active > 0) {
+      throw new Error(
+        `Node đang có ${active} dịch vụ khách đang hoạt động — di chuyển/dừng các dịch vụ đó trước khi ${op}.`);
+    }
+  }
   const provider = options.provider;
   const destructive = op === 'reinstall' || op === 'terminate';
   if (destructive && (options.confirmText ?? '').trim() !== p.nodeName) {
@@ -845,6 +857,18 @@ export async function runNodeOperation(
   let detail = '';
   let ips: string[] | undefined;
   let taskId: string | undefined;
+  // L14: op-vs-op lock via the same DB claim advance uses.
+  let opClaimToken: string | null = null;
+  if (op !== 'health' && op !== 'ips') {
+    opClaimToken = crypto.randomUUID();
+    const claimed = database().query(
+      `UPDATE ovh_provisioning SET claim_token = ?, claim_expires_at = ?
+       WHERE id = ? AND claim_expires_at <= ?`,
+    ).run(opClaimToken, Date.now() + 5 * 60_000, id, Date.now());
+    if (claimed.changes !== 1) {
+      throw new Error('Đang có thao tác node khác chạy trên provisioning này. Chờ xong rồi thử lại.');
+    }
+  }
   try {
     switch (op) {
       case 'health': {
@@ -866,12 +890,14 @@ export async function runNodeOperation(
         break;
       }
       case 'reinstall': {
+        // L14: leave placement BEFORE the provider call — if disabling
+        // after threw, the OS reinstall was already sent while the
+        // node stayed enabled. On provider failure the node stays
+        // disabled (safe side; admin re-enables after checking).
+        disableRegisteredNode(p, options.actor);
         const task = await provider.installOs(
           p.serviceName, options.osTemplate ?? 'debian12_64', p.nodeName);
         taskId = task.taskId;
-        // Agent + customer data are gone with the OS: node must leave
-        // placement until bootstrap runs again and admin re-enables.
-        disableRegisteredNode(p, options.actor);
         detail = `Đã gửi reinstall OS (task ${task.taskId}). Node đã tắt: chạy lại bootstrap `
           + 'Mica Agent sau khi cài xong rồi bật node lại.';
         break;
@@ -890,6 +916,12 @@ export async function runNodeOperation(
     audit(options.actor, `Thao tác node thất bại: ${op}`, p,
       err instanceof Error ? err.message.slice(0, 200) : 'lỗi không rõ');
     throw err;
+  } finally {
+    if (opClaimToken) {
+      database().query(
+        'UPDATE ovh_provisioning SET claim_token = NULL, claim_expires_at = 0 WHERE id = ? AND claim_token = ?',
+      ).run(id, opClaimToken);
+    }
   }
   patch(id, { last_op: op, last_op_at: Date.now(), last_op_detail: detail.slice(0, 500) });
   const done = getProvisioning(id)!;

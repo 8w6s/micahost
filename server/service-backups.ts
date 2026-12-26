@@ -157,6 +157,19 @@ export function ensureBackupSchema(db: ReturnType<typeof database>) {
     CREATE INDEX IF NOT EXISTS service_backups_service ON service_backups(service_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS service_backups_status ON service_backups(status, created_at DESC);
   `);
+  // L10 (bughunt11): cross-process claim — at most one running backup
+  // per service, enforced by the DB, not an in-process Set. Legacy
+  // duplicate running rows: keep newest, fail the rest first.
+  db.exec(`
+    UPDATE service_backups SET status = 'failed',
+      error = 'Trùng bản sao lưu đang chạy (dọn khi nâng cấp)', completed_at = created_at
+    WHERE status = 'running' AND id NOT IN (
+      SELECT id FROM service_backups b WHERE b.status = 'running'
+        AND b.created_at = (SELECT MAX(created_at) FROM service_backups
+          WHERE service_id = b.service_id AND status = 'running'));
+    CREATE UNIQUE INDEX IF NOT EXISTS service_backups_one_running
+      ON service_backups(service_id) WHERE status = 'running';
+  `);
   schemaReadyFor = db;
 }
 
@@ -573,10 +586,18 @@ export async function createServiceBackup(
   }
 
   const backupId = randomUUID();
-  db.query(`INSERT INTO service_backups
-    (id, service_id, account_id, kind, status, paths_json, created_at)
-    VALUES (?, ?, ?, ?, 'running', ?, ?)`)
-    .run(backupId, serviceId, ctx.account_id, kind, JSON.stringify(support.paths), now);
+  try {
+    db.query(`INSERT INTO service_backups
+      (id, service_id, account_id, kind, status, paths_json, created_at)
+      VALUES (?, ?, ?, ?, 'running', ?, ?)`)
+      .run(backupId, serviceId, ctx.account_id, kind, JSON.stringify(support.paths), now);
+  } catch (error) {
+    // Unique partial index: another process claimed this service.
+    if (String(error).includes('UNIQUE') || String(error).includes('constraint')) {
+      throw new BackupError('conflict', 'Đang có một bản sao lưu đang chạy cho server này.', 409);
+    }
+    throw error;
+  }
 
   inFlightServices.add(serviceId);
   const finalPath = assertArtifactInside(cfg, artifactPath(cfg, serviceId, backupId));
@@ -623,7 +644,8 @@ export async function createServiceBackup(
     const completedAt = options.now ?? Date.now();
     db.query(`UPDATE service_backups SET status = 'ready', size_bytes = ?, sha256 = ?,
       included_json = ?, skipped_json = ?, entries = ?, completed_at = ?, error = NULL
-      WHERE id = ?`)
+      WHERE id = ? AND (status = 'running'
+        OR (status = 'failed' AND error = 'Panel khởi động lại trong lúc sao lưu'))`)
       .run(size, sha256, JSON.stringify(archive.included), JSON.stringify(archive.skipped),
         archive.entries, completedAt, backupId);
     recordBackupEvent(db, ctx,
@@ -639,7 +661,8 @@ export async function createServiceBackup(
     rmSync(tmpPath, { force: true });
     rmSync(finalPath, { force: true });
     const message = error instanceof Error ? error.message : String(error);
-    db.query(`UPDATE service_backups SET status = 'failed', error = ?, completed_at = ? WHERE id = ?`)
+    db.query(`UPDATE service_backups SET status = 'failed', error = ?, completed_at = ?
+      WHERE id = ? AND status = 'running'`)
       .run(message.slice(0, 500), options.now ?? Date.now(), backupId);
     recordBackupEvent(db, ctx, `Sao lưu ${kind} thất bại: ${message.slice(0, 200)}`, options.now ?? Date.now());
     recordBackupOutcome(kind, 'failed');
@@ -971,18 +994,53 @@ export function sweepBackupArtifacts(now = Date.now(), cfg = backupConfig()): nu
   return removed;
 }
 
+let backupTickRunning = false;
+
 export async function runBackupSchedulerTick(
   now = Date.now(),
   deps: BackupDeps = defaultDeps,
+): Promise<{ attempted: number; succeeded: number; failed: number }> {
+  // L10: overlapping ticks (slow tick + interval) must not double-run.
+  if (backupTickRunning) return { attempted: 0, succeeded: 0, failed: 0 };
+  backupTickRunning = true;
+  try {
+    return await runBackupSchedulerTickInner(now, deps);
+  } finally {
+    backupTickRunning = false;
+  }
+}
+
+async function runBackupSchedulerTickInner(
+  now: number,
+  deps: BackupDeps,
 ): Promise<{ attempted: number; succeeded: number; failed: number }> {
   const db = database();
   ensureBackupSchema(db);
   ensureSleepSchema(db);
   const cfg = backupConfig();
-  // Recover rows orphaned by a panel restart mid-backup.
-  db.query(`UPDATE service_backups SET status = 'failed',
-      error = 'Panel khởi động lại trong lúc sao lưu', completed_at = ?
-    WHERE status = 'running' AND created_at < ?`).run(now, now - STALE_RUNNING_MS);
+  // Recover rows orphaned by a panel restart mid-backup. Never mark a
+  // backup genuinely streaming in THIS process (L10); a cross-process
+  // long backup that later completes still wins via completion CAS.
+  const staleRows = db.query<{ id: string; service_id: string }, [number]>(
+    "SELECT id, service_id FROM service_backups WHERE status = 'running' AND created_at < ?",
+  ).all(now - STALE_RUNNING_MS);
+  for (const row of staleRows) {
+    if (inFlightServices.has(row.service_id)) continue;
+    db.query(`UPDATE service_backups SET status = 'failed',
+        error = 'Panel khởi động lại trong lúc sao lưu', completed_at = ?
+      WHERE id = ? AND status = 'running'`).run(now, row.id);
+  }
+  // L10: offsite 'pending' orphaned by a restart never recovered —
+  // re-kick ready rows whose hook is not running in this process.
+  if (cfg.offsiteCmd) {
+    const pending = db.query<BackupRow, []>(
+      `SELECT * FROM service_backups WHERE status = 'ready' AND offsite_status = 'pending'
+       ORDER BY created_at ASC LIMIT 20`,
+    ).all();
+    for (const row of pending) {
+      if (!offsiteInFlight.has(row.id)) kickOffsite(toBackup(row), cfg, deps);
+    }
+  }
   try { sweepBackupArtifacts(now, cfg); } catch (error) {
     log.error('backup.artifact_sweep_failed', { err: error });
   }

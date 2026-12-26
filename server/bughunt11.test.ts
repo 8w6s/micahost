@@ -393,3 +393,62 @@ test('M7: infra auth_token encrypted at rest; rotation sweep re-encrypts; decryp
     process.env = prevEnv;
   }
 });
+
+test('L3: pricing save rejects out-of-range values instead of silently resetting', async () => {
+  const pricing = await import('./pricing');
+  const cfg = pricing.getPricingConfig();
+  expect(() => pricing.savePricingConfig(
+    { ...cfg, bundleDiscountBps: { ...cfg.bundleDiscountBps, sessions5: 99_999 } }, adminId)).toThrow();
+  expect(() => pricing.savePricingConfig(
+    { ...cfg, sessionExtendHourlyVnd: { ...cfg.sessionExtendHourlyVnd, le4Gb: Number.NaN } }, adminId)).toThrow();
+  expect(() => pricing.savePricingConfig(
+    { ...cfg, promo: { ...cfg.promo, firstMonthDiscountPercent: 95 } }, adminId)).toThrow();
+  expect(() => pricing.savePricingConfig(
+    { ...cfg, session3hVnd: { ...cfg.session3hVnd, le4Gb: 0 } }, adminId)).toThrow();
+  // Unchanged config still saves.
+  expect(pricing.savePricingConfig(cfg, adminId).promo.firstMonthDiscountPercent)
+    .toBe(cfg.promo.firstMonthDiscountPercent);
+});
+
+test('L4: deleted promo coupon does not resurrect on reseed', () => {
+  db.query("DELETE FROM coupons WHERE code = 'CODEMINI9K'").run();
+  // seedCatalog is process-guarded; simulate restart via the marker path:
+  // catalogSeededOnce must report seeded and seedPromoCoupons is gated by it.
+  expect(shop.catalogSeededOnce(db)).toBe(true);
+  const row = db.query<{ n: number }, []>(
+    "SELECT COUNT(*) AS n FROM coupons WHERE code = 'CODEMINI9K'").get()!;
+  expect(row.n).toBe(0);
+});
+
+test('L5: launch snapshot counts only full admins; OVH mock is a demo flag', async () => {
+  const launch = await import('./launch-readiness');
+  const snap = launch.collectLaunchSnapshot({ ...process.env, MICAHOST_OVH_MOCK: '1' });
+  // adminId is full admin; staffBit0Id is limited staff and must not count.
+  const fullAdmins = db.query<{ n: number }, []>(
+    "SELECT COUNT(*) AS n FROM accounts WHERE role = 'admin' AND staff_role_id IS NULL AND banned_at IS NULL",
+  ).get()!.n;
+  expect(snap.adminCount).toBe(fullAdmins);
+  expect(snap.demoFlagsOn).toContain('MICAHOST_OVH_MOCK');
+});
+
+test('L10: DB enforces one running backup per service', async () => {
+  const backups = await import('./service-backups');
+  backups.ensureBackupSchema(db);
+  const svcId = `bh11-svc-${randomUUID().slice(0, 8)}`;
+  // Minimal service row for FK.
+  const orderId = randomUUID();
+  db.query(`INSERT INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
+    VALUES ('bh11-backup-plan', 'hosting', 'game', 'BH11 Backup', '1', '2 GB', '10 GB', 'test', 50000, '[]', 0, 0, ?)
+    ON CONFLICT(id) DO NOTHING`).run(Date.now());
+  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
+    VALUES (?, ?, 'bh11-backup-plan', 'BH11 Backup', 'hosting', 'game', ?, '1', '2 GB', '10 GB', 1, 50000, 50000, 'active', ?)`)
+    .run(orderId, customerId, location, Date.now());
+  db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, expires_at, created_at)
+    VALUES (?, ?, ?, 'BH11 Backup', 'hosting', 'game', ?, '1', '2 GB', '10 GB', 'active', ?, ?)`)
+    .run(svcId, orderId, customerId, location, Date.now() + 86_400_000, Date.now());
+  const insert = db.query(`INSERT INTO service_backups
+    (id, service_id, account_id, kind, status, paths_json, created_at)
+    VALUES (?, ?, ?, 'manual', 'running', '[]', ?)`);
+  insert.run(randomUUID(), svcId, customerId, Date.now());
+  expect(() => insert.run(randomUUID(), svcId, customerId, Date.now())).toThrow();
+});

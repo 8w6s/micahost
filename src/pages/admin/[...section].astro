@@ -872,10 +872,13 @@ if (Astro.request.method === 'POST' && section === 'env') {
     const envKey = String(form.get('key') ?? '').trim();
     if (intent === 'delete') {
       deleteEnvEntry(envKey);
-      recordAdminAudit(account.id, 'env.delete', 'environment', envKey, '', account.email);
+      recordAdminAudit(account.id, 'env.delete', 'environment', envKey, 'cleared', account.email);
     } else {
-      upsertEnvEntry(envKey, String(form.get('value') ?? ''));
-      recordAdminAudit(account.id, 'env.upsert', 'environment', envKey, '', account.email);
+      const envValue = String(form.get('value') ?? '');
+      upsertEnvEntry(envKey, envValue);
+      // L6: detail beyond the key, never the value itself.
+      recordAdminAudit(account.id, 'env.upsert', 'environment', envKey,
+        envValue ? `set (${envValue.length} chars)` : 'set (empty)', account.email);
     }
     return Astro.redirect('/admin/env/?saved=1', 303);
   } catch (err) {
@@ -1350,16 +1353,18 @@ const canAbuse = hasStaffPermission(account.id, 3);
 const tickets = !canTickets ? [] : section === 'ho-tro' ? listAllSupportTickets(ticketStatus, ticketQuery) : ['can-xu-ly', ''].includes(section) ? listAllSupportTickets('open') : [];
 const replies = ticket ? listSupportReplies(ticket.id) : [];
 const ticketError = Astro.url.searchParams.has('error') ? rm.ticketUpdateErr : '';
+const canCatalog = hasStaffPermission(account.id, 0);
 const commerce = {
-  catalog: listCatalogProducts(),
+  // L14: load each dataset only for staff bits that can see it.
+  catalog: canCatalog || canBilling || canServices ? listCatalogProducts() : [],
   orders: canBilling ? listAdminOrders() : [],
   invoices: canBilling ? listAdminInvoices() : [],
   paymentAttempts: canBilling ? listAdminPaymentAttempts() : [], // L14: billing data only for billing bit
   services: canServices ? listAdminServices() : [],
-  paymentSettings: getPaymentSettings(),
-  sepaySettings: getSepaySettings(),
-  cryptoSettings: getCryptoSettings(),
-  paypalSettings: getPaypalSettings(),
+  paymentSettings: fullAdmin ? getPaymentSettings() : null,
+  sepaySettings: fullAdmin ? getSepaySettings() : null,
+  cryptoSettings: fullAdmin ? getCryptoSettings() : null,
+  paypalSettings: fullAdmin ? getPaypalSettings() : null,
   fxRates: getFxRates(),
   checkoutAvailable: isCheckoutAvailable(),
   directAdminConfigured: directAdminConfigured(),
@@ -1487,15 +1492,8 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
       if (!hasStaffPermission(account.id, 1)) throw new Error(rm.noPermission);
       const deltaAmount = Number(form.get('delta_amount') ?? 0);
       const note = String(form.get('note') ?? '');
-      const res = adminAdjustAccountBalance(targetId, deltaAmount, note, account.id);
-      recordAdminAudit(
-        account.id,
-        res.delta >= 0 ? 'Cộng số dư Ví' : 'Trừ số dư Ví',
-        'account',
-        String(targetId),
-        `${res.email}: ${res.delta >= 0 ? '+' : ''}${res.delta} -> ${res.nextBalance} (${note.trim()})`,
-        account.email,
-      );
+      // Audit is written inside adminAdjustAccountBalance's transaction.
+      adminAdjustAccountBalance(targetId, deltaAmount, note, account.id);
       return Astro.redirect('/admin/customers/?saved=1', 303);
     }
   } catch (error) {
