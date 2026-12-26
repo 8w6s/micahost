@@ -512,7 +512,7 @@ if (Astro.request.method === 'POST') {
   </style>
 
   <script>
-    import { createSequenceGuard, createSubmitGuard, parseSavedChoices, rememberedKey, resolveOrderDefaults, unwrapRemembered, walletFirstChecked, wrapRemembered } from '../../lib/flow-defaults';
+    import { checkoutFingerprint, createCheckoutIntentTracker, createSequenceGuard, createSubmitGuard, parseSavedChoices, rememberedKey, resolveOrderDefaults, unwrapRemembered, walletFirstChecked, wrapRemembered } from '../../lib/flow-defaults';
     const root = document.querySelector<HTMLElement>('[data-public-order]');
     if (root) {
       const TERM_RATES: Record<number, number> = { 1: 0, 3: 0.05, 6: 0.10, 12: 0.15 };
@@ -555,7 +555,25 @@ if (Astro.request.method === 'POST') {
       const directLoc = root.querySelector<HTMLInputElement>('[data-direct-location]');
       const directOs = root.querySelector<HTMLInputElement>('[data-direct-os]');
       const directCoupon = root.querySelector<HTMLInputElement>('[data-direct-coupon]');
+      const directKey = root.querySelector<HTMLInputElement>('[data-direct-key]');
       const walletToggle = root.querySelector<HTMLInputElement>('[data-pub-wallet-toggle]');
+      /* M6 (bughunt8): key rotates only when intent changes AFTER a
+         submit attempt (see flow-defaults tracker). */
+      const intentTracker = createCheckoutIntentTracker();
+      const disabledBySubmit = new Set<HTMLElement>();
+      const intentFingerprint = () => checkoutFingerprint({
+        product: directProduct?.value || '',
+        term: directTerm?.value || '',
+        location: directLoc?.value || '',
+        os: directOs?.value || '',
+        coupon: (directCoupon?.value || '').trim().toUpperCase(),
+        wallet: walletToggle?.checked ? '1' : '0',
+      });
+      const syncCheckoutKey = () => {
+        if (!directKey) return;
+        directKey.value = intentTracker.keyFor(
+          intentFingerprint(), directKey.value, () => crypto.randomUUID());
+      };
 
       let couponDiscount = 0;
       const couponGuard = createSequenceGuard();
@@ -608,9 +626,10 @@ if (Astro.request.method === 'POST') {
           if (directLoc) directLoc.value = loc;
           if (directOs) directOs.value = os;
           if (directCoupon) directCoupon.value = appliedCouponCode;
-          /* M5: idempotency key is minted once per page intent (server
-             render) and NEVER rotated on totals sync — a resubmit must
-             replay the same order, not debit twice. */
+          /* M5/M6: idempotency key is minted once per page intent
+             (server render) and never rotated by totals sync alone —
+             a resubmit replays the same order. It rotates only when
+             intent fields changed after a submit attempt. */
           if (walletToggle) {
             const enough = walletBal >= grand && grand > 0;
             walletToggle.disabled = !enough;
@@ -618,6 +637,7 @@ if (Astro.request.method === 'POST') {
             const note = root.querySelector<HTMLElement>('[data-pub-wallet-note]');
             if (note) note.hidden = !walletToggle.checked;
           }
+          syncCheckoutKey();
         }
       };
 
@@ -787,26 +807,34 @@ if (Astro.request.method === 'POST') {
       directForm?.addEventListener('submit', (event) => {
         if (!submitGuard.tryAcquire()) { event.preventDefault(); return; }
         couponGuard.invalidate();
-        if (checkoutBtn) checkoutBtn.disabled = true;
+        syncCheckoutKey();
+        if (directKey) intentTracker.noteAttempt(intentFingerprint(), directKey.value);
+        if (checkoutBtn && !checkoutBtn.disabled) {
+          checkoutBtn.disabled = true;
+          disabledBySubmit.add(checkoutBtn);
+        }
         /* Choice controls outside the form only: disabling in-form
            controls (wallet toggle) would drop them from the POST. */
         root.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
           'input:not([type="hidden"]), button, select',
         ).forEach((el) => {
           if (el !== checkoutBtn && directForm.contains(el)) return;
-          el.disabled = true;
+          if (!el.disabled) {
+            el.disabled = true;
+            disabledBySubmit.add(el);
+          }
         });
       });
       window.addEventListener('pageshow', (event) => {
         if (!event.persisted) return;
         submitGuard.release();
-        if (checkoutBtn) checkoutBtn.disabled = false;
-        root.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
-          'input:not([type="hidden"]), button, select',
-        ).forEach((el) => {
-          if (el !== checkoutBtn && directForm?.contains(el)) return;
-          el.disabled = false;
+        /* M6: re-enable only what the submit disabled — controls
+           disabled for other reasons (quota/wallet) stay as-is until
+           updateTotals re-syncs them. */
+        disabledBySubmit.forEach((el) => {
+          (el as HTMLInputElement | HTMLButtonElement | HTMLSelectElement).disabled = false;
         });
+        disabledBySubmit.clear();
         updateTotals();
       });
 
