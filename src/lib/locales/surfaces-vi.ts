@@ -370,7 +370,7 @@ export const surfacesVi = {
     rulesEyebrow: 'Chống lạm dụng',
     rulesHeading: 'Quy định sử dụng Code/Bot Hosting',
     rulesLead: 'Giới hạn kỹ thuật đi kèm quy định rõ ràng. Hệ thống gắn cờ tự động (CPU ghim liên tục, vượt trần egress); Micahost quyết định xử lý.',
-    billingNote: 'Thuê tháng bằng VietQR/ví như gói thường (Mini tháng đầu 4.500 ₫ với mã CODEMINI50). Hoặc bật tự ngủ: bot/tool ngủ khi không có sự kiện, trả theo block 15 phút thức (Mini 25 ₫/giờ · Standard 50 ₫/giờ · Plus 100 ₫/giờ · Pro 175 ₫/giờ), trần 30 ngày bằng giá tháng. Cron tool ngủ giữa các lần chạy. Nạp ví VietQR từ 100.000 ₫ được cộng thêm 2% số dư.',
+    billingNote: 'Thuê tháng bằng VietQR/ví như gói thường (Mini tháng đầu 4.500 ₫ với mã CODEMINI50). Hoặc bật tự ngủ: bot/tool ngủ khi không có sự kiện, trả theo block 15 phút thức (Mini 25 ₫/giờ · Standard 50 ₫/giờ · Plus 100 ₫/giờ · Pro 175 ₫/giờ), trần 30 ngày bằng giá tháng. Cron tool ngủ giữa các lần chạy.',
     addonTitle: 'Dùng kèm server game, hoặc chạy riêng',
     addonBody: 'Code/bot hợp nhất khi đi kèm server game của nhóm: bot Discord/Telegram báo lịch và nhắc buổi chơi, cron chạy việc theo lịch như sao lưu hay nhắc việc, worker nhận webhook. Cùng ví Micahost với server game; không có server game vẫn đặt riêng được.',
     sandboxTitle: 'Giới hạn sandbox ghi rõ theo gói',

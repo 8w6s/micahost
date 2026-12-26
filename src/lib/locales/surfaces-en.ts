@@ -419,7 +419,7 @@ export const surfacesEn = {
     rulesEyebrow: 'Anti-abuse',
     rulesHeading: 'Code/Bot Hosting usage rules',
     rulesLead: 'Technical limits come with clear rules. The system auto-flags abuse (CPU pinned at cap, egress over the cap); Micahost decides the outcome.',
-    billingNote: 'Monthly by VietQR/wallet like regular plans (Mini first month 4,500 ₫ with code CODEMINI50). Or enable auto-sleep: the bot/tool sleeps between events and pays per 15-minute awake block (Mini 25 ₫/hour · Standard 50 ₫/hour · Plus 100 ₫/hour · Pro 175 ₫/hour), with a 30-day cap equal to the monthly price. Cron tools sleep between scheduled runs. VietQR wallet top-ups from 100,000 ₫ earn +2% bonus balance.',
+    billingNote: 'Monthly by VietQR/wallet like regular plans (Mini first month 4,500 ₫ with code CODEMINI50). Or enable auto-sleep: the bot/tool sleeps between events and pays per 15-minute awake block (Mini 25 ₫/hour · Standard 50 ₫/hour · Plus 100 ₫/hour · Pro 175 ₫/hour), with a 30-day cap equal to the monthly price. Cron tools sleep between scheduled runs.',
     addonTitle: 'An add-on to a game server, or on its own',
     addonBody: 'Code/bot hosting fits best next to your group game server: a Discord/Telegram bot for schedules and session reminders, cron for timed jobs such as backups or reminders, a worker for webhooks. It uses the same Micahost wallet as game servers, and you can also order it on its own.',
     sandboxTitle: 'Sandbox limits, stated per plan',

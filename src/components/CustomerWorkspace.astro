@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import type { Account, SupportReply, SupportTicket, SupportTicketRow } from '../../server/accounts';
 import { VPS_OS_OPTIONS, WEB_RUNTIME_OPTIONS, calculateTermCharge, getCustomPlanPricing, getInfraNetworkConfig, resolveServiceConnectionView, type CatalogProduct, type CustomerActivityItem, type CustomerSshKey, type DailyRevenuePoint, type InvoiceRow, type PaymentAttempt, type PaymentSettings, type ServiceDomainRow, type ServiceEvent, type ShopOrder, type ShopService, type UpgradePlanOption, type WalletTransaction } from '../../server/shop';
 import { getModularUiConfig } from '../../server/updates';
+import { getPricingConfig } from '../../server/pricing';
 import { CRYPTO_COINS, SUPPORTED_FIATS, getFxRates, type CryptoQuote, type CryptoSettings, type FiatCode, type PaypalSettings, type SepaySettings } from '../../server/payments';
 import { myInterests } from '../../server/publish';
 import { isCryptoDirectPaymentReady, isCryptoPaymentReady, isNowPaymentsReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
@@ -222,6 +223,11 @@ const walletNote = (note: string | null | undefined) => localizeWalletNote(note,
   invoiceRefund: c.wallet.noteInvoiceRefund,
   recipe: c.wallet.noteRecipe,
   recipeRefund: c.wallet.noteRecipeRefund,
+  sessionPay: c.wallet.noteSessionPay,
+  sessionExtend: c.wallet.noteSessionExtend,
+  bundleBuy: c.wallet.noteBundleBuy,
+  walletCredit: c.wallet.noteWalletCredit,
+  upgradeDiffRefund: c.wallet.noteUpgradeDiffRefund,
 });
 const invoiceServiceName = (name: string, location: string) => {
   if (lang === 'en' && /^Nạp tiền vào [Vv]í Micahost$/.test(name)) return c.wallet.typeTopup;
@@ -340,6 +346,19 @@ const walletDueInvoices = actionableUnpaid.filter((i) => i.invoice_type !== 'top
 const walletDueTotal = walletDueInvoices.reduce((sum, i) => sum + i.amount, 0);
 const walletShortfall = walletShortfallFor(actionableUnpaid, walletBalance);
 const topupEnoughAmount = walletShortfall > 0 ? Math.max(10_000, Math.ceil(walletShortfall / 10_000) * 10_000) : 0;
+// Bughunt31: checkoutAvailable also turns on for PayPal/crypto-only
+// shops, but the top-up bonus is VietQR-only at settlement and a
+// scratch card credits only part of face value — copy must key on
+// the rail that is actually open, with pricing-config percentages.
+const pricingCfg = getPricingConfig();
+const cardOnlyTopup = !checkoutAvailable && Boolean(cardTopup?.available);
+const cardCreditPercent = (cardTopup?.creditBps ?? pricingCfg.cardTopupCreditBps) / 100;
+const cardFaceNeeded = cardOnlyTopup && walletShortfall > 0 && cardCreditPercent > 0
+  ? Math.ceil(walletShortfall * 100 / cardCreditPercent / 10_000) * 10_000 : 0;
+const topupBonusPercent = pricingCfg.topupBonusBps / 100;
+const walletTopupHint = lang === 'en'
+  ? `${bankMethodReady && topupBonusPercent > 0 ? `VietQR top-ups from ${currency(pricingCfg.topupBonusMinVnd)} earn +${topupBonusPercent}% bonus balance. ` : 'The VietQR top-up bonus does not apply to the payment methods open right now. '}Topping up 20,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups credit ${cardCreditPercent}% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits ${currency(Math.floor(20_000 * cardCreditPercent / 100))}.`
+  : `${bankMethodReady && topupBonusPercent > 0 ? `Nạp ví VietQR từ ${currency(pricingCfg.topupBonusMinVnd)} được tặng thêm ${topupBonusPercent}% số dư. ` : 'Ưu đãi tặng thêm khi nạp VietQR không áp dụng cho phương thức thanh toán đang mở. '}Nạp một lần từ 20.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận ${cardCreditPercent}% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận ${currency(Math.floor(20_000 * cardCreditPercent / 100))}.`;
 const earliestUnpaid = actionableUnpaid[0] ?? null;
 const daysUntil = (stamp: number) => daysUntilStamp(stamp);
 const expiryText = (stamp: number) => {
@@ -1735,7 +1754,9 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           <p>{walletShortfall > 0
             ? (!checkoutAvailable && !cardTopup?.available
               ? (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — wallet is short ${currency(walletShortfall)} and top-ups are not open yet` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — ví còn thiếu ${currency(walletShortfall)}, nạp ví chưa mở`)
-              : (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — top up ${currency(topupEnoughAmount)} to cover them all` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — nạp ${currency(topupEnoughAmount)} là đủ trả hết`))
+              : cardOnlyTopup
+                ? (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — wallet is short ${currency(walletShortfall)}; scratch cards credit ${cardCreditPercent}% of face value, so about ${currency(cardFaceNeeded)} in cards covers it` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — ví còn thiếu ${currency(walletShortfall)}; thẻ cào chỉ ghi nhận ${cardCreditPercent}% mệnh giá nên cần khoảng ${currency(cardFaceNeeded)} thẻ mới đủ`)
+                : (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — top up ${currency(topupEnoughAmount)} to cover them all` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — nạp ${currency(topupEnoughAmount)} là đủ trả hết`))
             : (lang === 'en' ? `Covers all ${walletDueInvoices.length} unpaid invoices (${currency(walletDueTotal)})` : `Đủ trả ${walletDueInvoices.length} hóa đơn chưa trả (${currency(walletDueTotal)})`)}</p>
         ) : <p>{c.wallet.balanceDesc}</p>}
       </div>
@@ -1770,12 +1791,10 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <button class="ws-primary" type="submit" disabled={!checkoutAvailable}><Icon name="wallet-plus" /> {c.wallet.createTopupBtn} <Icon name="arrow-right" /></button>
       </div>
     </form>}
-    {checkoutAvailable && <p class="client-alert" role="note">{lang === 'en'
-      ? 'VietQR top-ups from 100,000 ₫ earn +2% bonus balance. Topping up 20,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups credit 82% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits 16,400 ₫.'
-      : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 20.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 9.000 ₫ nên nạp VietQR thay vì thẻ nhỏ.'}</p>}
+    {checkoutAvailable && <p class="client-alert" role="note">{walletTopupHint}</p>}
   </section>
 
-  {cardTopup && <CardTopupPanel checkoutAvailable={checkoutAvailable} available={cardTopup.available} kind={cardTopup.kind} creditBps={cardTopup.creditBps} history={cardTopup.history} flash={cardTopup.flash} error={cardTopup.error} />}
+  {cardTopup && <CardTopupPanel checkoutAvailable={bankMethodReady} available={cardTopup.available} kind={cardTopup.kind} creditBps={cardTopup.creditBps} history={cardTopup.history} flash={cardTopup.flash} error={cardTopup.error} />}
   <section class="ws-card" data-wallet-history>
     <div class="ws-card-head">
       <div>
