@@ -1140,6 +1140,11 @@ export function deleteCustomerSshKey(accountId: number, keyId: string) {
 }
 
 export function isCatalogProductOrderable(item: CatalogProduct) {
+  // Bughunt27: a game/code plan with no sales location can never be
+  // ordered (createOrder requires the location on the product), so
+  // every surface gating on this flag advertised a dead order link.
+  if ((item.panel_type === 'game' || item.panel_type === 'code')
+    && !item.locations?.some((loc) => loc.trim())) return false;
   if (item.panel_type === 'code') {
     return Boolean(item.provision_config?.codeEggId && (item.provision_config?.dockerImage || item.provision_config?.image));
   }

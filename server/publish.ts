@@ -702,6 +702,10 @@ export interface PublishCandidate {
   soldCount: number;
   /** Trạng thái pin Docker image của gói (digest/tag/floating + ngày resolve). */
   imagePin: ImagePinStatus | null;
+  /** Bughunt27: enabled AND genuinely orderable (priced/free, located,
+   *  pinned image, code egg, readable RAM, no block) — the admin
+   *  "published" count/badge/filter must use this, not enabled=1. */
+  orderable: boolean;
 }
 
 interface CandidateRow {
@@ -765,6 +769,8 @@ export function listPublishCandidates(): PublishCandidate[] {
     const gsp = line === 'game' ? gspPolicyForEggId(eggId) : null;
     const gspBlock = line === 'game' ? gspBlockReasonVi(eggId, row.name) : null;
     const ramBlock = line === 'game' ? publishBlockReason(ramGb, config) : null;
+    const blockReason = [gspBlock, ramBlock].filter(Boolean).join(' ') || null;
+    const imagePin = imagePinStatus(String(prov.dockerImage ?? prov.image ?? ''));
     return {
       id: row.id,
       line,
@@ -797,13 +803,20 @@ export function listPublishCandidates(): PublishCandidate[] {
           ? monthlyPublishWarning(ramGb, pricing, config.nodeRamGb)
           : null,
       ].filter(Boolean).join(' ') || null,
-      blockReason: [gspBlock, ramBlock].filter(Boolean).join(' ') || null,
+      blockReason,
       gspStatus: gsp?.status ?? 'unreviewed',
       gspLabel: gsp ? gsp.labelVi : null,
       waitlistCount: waitlist.get(row.id) ?? 0,
       interestCount: interest.get(row.id) ?? 0,
       soldCount: sold.get(row.id) ?? 0,
-      imagePin: imagePinStatus(String(prov.dockerImage ?? prov.image ?? '')),
+      imagePin,
+      orderable: !blockReason && ramGb !== null
+        && imagePin !== null && imagePin.kind !== 'floating'
+        && productSalesOpen({
+          panel_type: row.panel_type, monthly_price: row.monthly_price,
+          locations: row.locations, enabled: row.enabled,
+          is_template: row.is_template, provision_config: row.provision_config,
+        }),
     };
   });
   return candidates.sort((a, b) =>
@@ -1009,6 +1022,19 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
       if (row.panel_type === 'game') {
         const gspBlock = gspBlockReasonVi(eggIdFromProvisionConfig(provCfg), row.name);
         if (gspBlock) productErrors.push(gspBlock);
+      }
+      // Bughunt27: publishing must not enable a plan createOrder /
+      // provisioning then rejects — no image, code plan without a
+      // code egg, or unreadable RAM (game RAM already blocks via
+      // publishBlockReason; code RAM was unchecked).
+      if (!image) {
+        productErrors.push(`${row.name}: chưa có Docker image trong cấu hình cấp phát — gói xuất bản sẽ không cấp phát được. Sửa image của gói trước khi xuất bản.`);
+      }
+      if (row.panel_type === 'code' && !provCfg.codeEggId) {
+        productErrors.push(`${row.name}: gói code/bot chưa gắn code egg — không cấp phát được. Gắn egg trước khi xuất bản.`);
+      }
+      if (parseRamGb(row.ram) === null) {
+        productErrors.push(`${row.name}: không đọc được RAM của gói — kiểm tra lại thông số trước khi xuất bản.`);
       }
       if (image && !isPinnedDockerImage(image)) {
         productErrors.push(`${row.name}: Docker image "${image}" chưa pin digest/phiên bản cụ thể — chạy bun run images:pin -- --write rồi seed lại nháp, hoặc sửa image của gói trước khi xuất bản.`);
@@ -1543,8 +1569,13 @@ export interface InterestEntry {
   updated_at: number;
   /** Quy đổi tháng theo giá hiện tại (0 cho gói free). */
   monthlyEquivVnd: number;
-  /** Gói đã xuất bản chưa (để UI hiện link đặt khi đã mở bán). */
+  /** Gói đã xuất bản chưa (enabled=1; KHÔNG đủ để hứa "đã mở bán"). */
   productEnabled: boolean;
+  /** Bughunt27: live "now on sale" truth — plan genuinely orderable
+   *  (productSalesOpen) AND a container node is enabled right now.
+   *  A notified entry whose node was disabled / plan broken after the
+   *  notice must not keep promising an orderable plan. */
+  salesOpen: boolean;
   /** GSP status of the plan's egg (code plans: unreviewed). */
   gspStatus: GspStatus;
   /** True when this interest is demand-only (game not sellable yet):
@@ -1647,10 +1678,11 @@ function productSalesOpen(row: {
 const interestRateLimiter = new RateLimiter();
 
 function interestEntryView(
-  row: Omit<InterestEntry, 'monthlyEquivVnd' | 'productEnabled' | 'gspStatus' | 'demandOnly'> & {
+  row: Omit<InterestEntry, 'monthlyEquivVnd' | 'productEnabled' | 'salesOpen' | 'gspStatus' | 'demandOnly'> & {
     ram: string; monthly_price: number | null; provision_config: string | null; enabled: number;
     is_template?: number; locations?: string; banned_at?: number | null;
   },
+  nodeOn: boolean = hasEnabledInfraNode(),
 ): InterestEntry {
   const {
     ram, monthly_price, provision_config, enabled,
@@ -1666,11 +1698,17 @@ function interestEntryView(
     monthlyEquivVnd: interestMonthlyEquivVnd(
       { panel_type: entry.panel_type, ram, monthly_price, provision_config }, entry.billing_type),
     productEnabled: enabled === 1,
+    salesOpen: nodeOn && productSalesOpen({
+      panel_type: entry.panel_type, monthly_price,
+      locations: _locations ?? '[]', enabled,
+      is_template: _isTemplate ?? 0, provision_config,
+    }),
   };
 }
 
 const INTEREST_SELECT = `
-  SELECT i.*, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
+  SELECT i.*, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled,
+         cp.is_template, cp.locations
   FROM plan_interest i JOIN catalog_products cp ON cp.id = i.product_id`;
 
 /** Bughunt22: pay-by-play services have no monthly clock — expires_at
@@ -1827,10 +1865,11 @@ export function withdrawInterest(accountId: number, productId: string): boolean 
 export function myInterests(accountId: number): InterestEntry[] {
   const db = database();
   ensurePublishSchema(db);
+  const nodeOn = hasEnabledInfraNode(db);
   return db.query<Parameters<typeof interestEntryView>[0], [number]>(
     `${INTEREST_SELECT} WHERE i.account_id = ? AND i.status IN ('active', 'notified')
      ORDER BY i.created_at`,
-  ).all(accountId).map(interestEntryView);
+  ).all(accountId).map((row) => interestEntryView(row, nodeOn));
 }
 
 /** Danh sách quan tâm cho admin (không public — tránh thổi nhu cầu). */
@@ -1838,14 +1877,16 @@ export function listInterestQueue(limit = 200): InterestEntry[] {
   const db = database();
   ensurePublishSchema(db);
   const safe = Math.max(1, Math.min(500, Math.trunc(limit) || 200));
+  const nodeOn = hasEnabledInfraNode(db);
   return db.query<Parameters<typeof interestEntryView>[0] & { email: string }, [number]>(
-    `SELECT i.*, a.email, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
+    `SELECT i.*, a.email, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled,
+            cp.is_template, cp.locations
      FROM plan_interest i
      JOIN accounts a ON a.id = i.account_id
      JOIN catalog_products cp ON cp.id = i.product_id
      WHERE i.status IN ('active', 'notified')
      ORDER BY i.created_at LIMIT ?`,
-  ).all(safe).map(interestEntryView);
+  ).all(safe).map((row) => interestEntryView(row, nodeOn));
 }
 
 /**

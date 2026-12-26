@@ -354,7 +354,10 @@ const myInterestEntries = section === '' ? myInterests(account.id) : [];
 // Ux6: three different promises — notified+enabled is orderable now,
 // normal interest gets a launch notice, demand-only (licensing) may
 // never open and must not be promised one.
-const interestOpen = myInterestEntries.filter((e) => e.status === 'notified' && e.productEnabled && !e.demandOnly);
+// Bughunt27: salesOpen is the live truth (orderable plan + container
+// node on now); notified+enabled alone kept promising "now on sale"
+// after the node was disabled or the plan broke.
+const interestOpen = myInterestEntries.filter((e) => e.status === 'notified' && e.salesOpen && !e.demandOnly);
 const interestWaiting = myInterestEntries.filter((e) => !interestOpen.includes(e) && !e.demandOnly);
 const interestDemandOnly = myInterestEntries.filter((e) => e.demandOnly);
 const interestLine = [

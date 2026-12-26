@@ -28,7 +28,9 @@ const codeCandidates = candidates.filter((c) => c.line === 'code');
 const draftCount = candidates.filter((c) => !c.enabled && !c.blockReason).length;
 // Bughunt24: a legacy-enabled licensing-blocked plan is not published
 // (matches launch-readiness); it shows in the blocked count instead.
-const publishedCount = candidates.filter((c) => c.enabled && !c.blockReason).length;
+// Bughunt27: enabled-but-unorderable (template / no price / no
+// location / floating image / no code egg) is not published either.
+const publishedCount = candidates.filter((c) => c.orderable).length;
 const blockedCount = candidates.filter((c) => c.blockReason).length;
 const groupLabel = (c: PublishCandidate) => c.name.split('—')[0].split('·')[0].trim();
 const groups = [...new Map(candidates.map((c) => [`${c.line}:${c.group}`, c])).values()]
@@ -175,7 +177,7 @@ const reservedPct = quota.quotaRamGb > 0
               <strong>{group.line === 'game' ? t.groupGame : t.groupCode} · {group.label}</strong>
             </label>
             <span>
-              {fmt(t.groupPublished, { published: group.items.filter((i) => i.enabled).length, total: group.items.length })}
+              {fmt(t.groupPublished, { published: group.items.filter((i) => i.orderable).length, total: group.items.length })}
               {group.items.some((i) => i.blockReason) && fmt(t.groupBlocked, { count: group.items.filter((i) => i.blockReason).length })}
             </span>
           </div>
@@ -185,7 +187,7 @@ const reservedPct = quota.quotaRamGb > 0
                 class:list={['pub-row', { blocked: Boolean(c.blockReason), published: c.enabled }]}
                 data-pub-row
                 data-line={c.line}
-                data-state={c.blockReason ? 'blocked' : c.enabled ? 'published' : 'draft'}
+                data-state={c.blockReason ? 'blocked' : c.orderable ? 'published' : 'draft'}
                 data-search={`${c.name} ${c.group}`.toLowerCase()}
               >
                 <label class="pub-check">
@@ -246,8 +248,8 @@ const reservedPct = quota.quotaRamGb > 0
                     <small>{fmt(t.suggested, { price: num(c.suggestedPriceVnd) })}</small>
                   )}
                 </div>
-                <span class:list={['pub-badge', c.blockReason ? 'danger' : c.enabled ? 'ok' : 'draft']}>
-                  {c.blockReason ? t.badgeBlocked : c.enabled ? t.badgePublished : t.badgeDraft}
+                <span class:list={['pub-badge', c.blockReason ? 'danger' : c.orderable ? 'ok' : c.enabled ? 'warn' : 'draft']}>
+                  {c.blockReason ? t.badgeBlocked : c.orderable ? t.badgePublished : c.enabled ? (lang === 'en' ? 'Enabled, not orderable' : 'Đã bật, chưa đặt được') : t.badgeDraft}
                 </span>
               </div>
             ))}

@@ -105,7 +105,7 @@ const eggDescription = game ? (t.eggDescriptions[game.slug as keyof typeof t.egg
 // GSP licensing hold wins over any legacy enabled product row: a
 // non-sellable game shows no order/session CTA and no buyable price.
 const openProducts = gspSellable ? products.filter((p) => p.enabled === 1 && isRealProduct(p) && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0) : [];
-const sessionProducts = gspSellable ? products.filter((p) => p.enabled === 1 && isRealProduct(p) && (p.monthly_price ?? 0) > 0 && parseRamGb(p.ram) !== null) : [];
+const sessionProducts = gspSellable ? products.filter((p) => p.enabled === 1 && isRealProduct(p) && isCatalogProductOrderable(p) && (p.monthly_price ?? 0) > 0 && parseRamGb(p.ram) !== null) : [];
 const cheapestOpen = openProducts.length ? openProducts.reduce((a, b) => ((a.monthly_price ?? 0) <= (b.monthly_price ?? 0) ? a : b)) : null;
 const cheapestSession = sessionProducts.length ? sessionProducts.reduce((a, b) => (sessionPriceOf(a) <= sessionPriceOf(b) ? a : b)) : null;
 const ctaState = !gspSellable ? 'license' : cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft';

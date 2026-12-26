@@ -31,7 +31,7 @@ function insertProduct(id: string, panelType: string, ram: string, price: number
     VALUES (?, 'hosting', ?, ?, '2 vCPU', ?, '40 GB NVMe', 'Gói kiểm thử xuất bản', ?, ?, ?, 1, ?, ?)`)
     .run(id, panelType, `Gói ${id}`, ram, price,
       enabled ? JSON.stringify([location]) : '[]', enabled,
-      JSON.stringify({ eggId: 'minecraft-paper', dockerImage: 'itzg/minecraft-server:latest@sha256:' + 'a'.repeat(64) }),
+      JSON.stringify({ eggId: 'minecraft-paper', codeEggId: 'discord-bot', dockerImage: 'itzg/minecraft-server:latest@sha256:' + 'a'.repeat(64) }),
       Date.now());
 }
 

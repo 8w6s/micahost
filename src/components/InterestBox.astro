@@ -31,7 +31,7 @@ const billingLabel = entry
   : '';
 const loginHref = `/register/?next=${encodeURIComponent(actionPath)}`;
 ---
-{entry && entry.status === 'notified' && entry.productEnabled ? (
+{entry && entry.status === 'notified' && entry.salesOpen ? (
   <div class:list={['interest-box', { compact }]} role="status">
     <Icon name="mica-bell" />
     <p><strong>{t.openNow}</strong> {entry.product_name} · {billingLabel}</p>

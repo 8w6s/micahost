@@ -614,34 +614,58 @@ function nodeCoverage(errors: string[], all?: ReturnType<typeof listPublishCandi
       && !c.isTemplate && c.priceVnd !== null && c.priceVnd > 0 && c.locations.length > 0
       && c.imagePin !== null && c.imagePin.kind !== 'floating' && !c.blockReason);
     if (!published.length) return { nodeCoverageOk: true, nodeCoverageDetail: '', nodeCoverageDetailVi: '' };
-    const nodes = database().query<{ location: string; ram_gb: number }, []>(
-      "SELECT location, ram_gb FROM infra_nodes WHERE enabled = 1 AND driver = 'mica-agent'",
+    const nodes = database().query<{ location: string; ram_gb: number; agent_status: string | null }, []>(
+      "SELECT location, ram_gb, agent_status FROM infra_nodes WHERE enabled = 1 AND driver = 'mica-agent'",
     ).all();
     // Bughunt26: placement matches locations case-insensitively, and a
     // blank-location node covers no named location (it previously
     // passed coverage while provisioning silently fell back to it).
+    // Bughunt27: coverage is per-location — placement stays in the
+    // declared location when any node declares it, so a big node in
+    // Frankfurt never covers a 16GB Singapore plan, and a down /
+    // degraded agent (Docker ping failed / unsupported version)
+    // covers nothing even when another location's agent is up.
+    // 'unknown' (not probed yet) still counts: the node check above
+    // blocks until at least one agent is up, and the scheduler
+    // probes on boot.
     const norm = (loc: string) => loc.trim().toLowerCase();
-    const locations = new Set(nodes.map((n) => norm(n.location)).filter(Boolean));
-    const maxNodeRam = Math.max(0, ...nodes.map((n) => n.ram_gb || 0));
-    const missing = [...new Set(published.flatMap((c) => c.locations))]
-      .filter((loc) => !locations.has(norm(loc)));
-    const maxPlanRam = Math.max(0, ...published.map((c) => c.ramGb ?? 0));
+    const usable = nodes.filter((n) => n.agent_status !== 'down' && n.agent_status !== 'degraded');
+    const maxRamByLocation = new Map<string, number>();
+    for (const node of usable) {
+      const loc = norm(node.location);
+      if (!loc) continue;
+      maxRamByLocation.set(loc, Math.max(maxRamByLocation.get(loc) ?? 0, node.ram_gb || 0));
+    }
     const problems: string[] = [];
     const problemsVi: string[] = [];
     if (!nodes.length) {
       problems.push('no enabled mica-agent node');
       problemsVi.push('chưa có node Mica Agent nào đang bật');
     }
-    if (missing.length) {
-      problems.push(`no node in: ${missing.join(', ')}`);
-      problemsVi.push(`chưa có node ở: ${missing.join(', ')}`);
+    // Largest published plan per location must fit a usable node
+    // in that same location.
+    const needByLocation = new Map<string, { label: string; ramGb: number }>();
+    for (const plan of published) {
+      for (const loc of plan.locations) {
+        const key = norm(loc);
+        const current = needByLocation.get(key);
+        if (!current || (plan.ramGb ?? 0) > current.ramGb) {
+          needByLocation.set(key, { label: loc, ramGb: plan.ramGb ?? 0 });
+        }
+      }
     }
-    if (maxPlanRam > 0 && maxNodeRam <= 0) {
-      problems.push('enabled mica-agent node RAM is unknown (0GB)');
-      problemsVi.push('chưa biết RAM của node Mica Agent đang bật (0GB)');
-    } else if (maxPlanRam > maxNodeRam) {
-      problems.push(`largest published plan ${maxPlanRam}GB > largest node ${maxNodeRam}GB`);
-      problemsVi.push(`gói đã xuất bản lớn nhất ${maxPlanRam}GB > node lớn nhất ${maxNodeRam}GB`);
+    for (const [key, need] of needByLocation) {
+      const maxNodeRam = maxRamByLocation.get(key);
+      if (maxNodeRam === undefined) {
+        problems.push(`no usable node in: ${need.label}`);
+        problemsVi.push(`chưa có node dùng được ở: ${need.label}`);
+      } else if (need.ramGb > 0 && maxNodeRam <= 0) {
+        problems.push(`enabled mica-agent node RAM is unknown (0GB) in: ${need.label}`);
+        problemsVi.push(`chưa biết RAM của node Mica Agent đang bật (0GB) ở: ${need.label}`);
+      } else if (need.ramGb > maxNodeRam) {
+        problems.push(`largest published plan in ${need.label} ${need.ramGb}GB > largest usable node there ${maxNodeRam}GB`);
+        problemsVi.push(`gói đã xuất bản lớn nhất ở ${need.label} ${need.ramGb}GB > node dùng được lớn nhất ở đó ${maxNodeRam}GB`);
+      }
     }
     return { nodeCoverageOk: problems.length === 0, nodeCoverageDetail: problems.join('; '), nodeCoverageDetailVi: problemsVi.join('; ') };
   } catch {

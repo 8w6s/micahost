@@ -33,7 +33,11 @@ const stateFor = (game: (typeof games)[number]) => {
   const cheapest = (list: typeof mine, key: (p: (typeof mine)[number]) => number) =>
     list.length ? list.reduce((a, b) => (key(a) <= key(b) ? a : b)) : null;
   const cheapestOpen = cheapest(open, (p) => p.monthly_price ?? 0);
-  const cheapestSession = cheapest(mine, (p) => sessionPriceForRamVnd(p.ram, 3, pricingCfg, p.provision_config?.session3hPriceVnd));
+  // Bughunt27: session-bookable means listSessionProducts would list
+  // it (location + image via isCatalogProductOrderable), not merely
+  // enabled+priced — imageless/location-less rows promised a session
+  // CTA that createRentalSession rejects.
+  const cheapestSession = cheapest(open, (p) => sessionPriceForRamVnd(p.ram, 3, pricingCfg, p.provision_config?.session3hPriceVnd));
   return {
     state: !game.gspSellable ? 'license'
       : cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft',

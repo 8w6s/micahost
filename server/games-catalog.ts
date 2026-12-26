@@ -244,6 +244,7 @@ export interface LineupProductLike {
   is_template: number;
   monthly_price: number | null;
   ram: string;
+  locations?: string[];
   provision_config: {
     eggId?: string;
     dockerImage?: string;
@@ -260,9 +261,10 @@ export interface LineupProductLike {
  * "draft" label when ANY plan (even hosting-only, or only Rust 8GB)
  * was published, advertising a live 200 ₫/h / 8.000 ₫ session that
  * nobody could buy. Session-live mirrors listSessionProducts
- * (enabled, non-template, monthly_price > 0, sellable egg);
- * hourly-live additionally needs a provisionable Docker image
- * (isCatalogProductOrderable). Template/custom/disabled/license-held
+ * (enabled, non-template, monthly_price > 0, sellable egg, real
+ * location, provisionable Docker image — bughunt27: imageless /
+ * location-less rows set a live session price nobody could book);
+ * hourly-live needs the same. Template/custom/disabled/license-held
  * rows and unreadable RAM never contribute. Null = not live; callers
  * fall back to the draft lineup entry WITH its draft label.
  */
@@ -284,6 +286,8 @@ export function liveLineupEntry(
     const title = titles.get(p.provision_config?.eggId ?? '');
     const ramGb = parseRamGb(p.ram);
     if (!title || ramGb === null) continue;
+    if (!p.locations?.some((loc) => loc.trim())) continue;
+    if (!(p.provision_config?.dockerImage || p.provision_config?.image)) continue;
     session.push({
       title,
       price: posInt(p.provision_config?.session3hPriceVnd)

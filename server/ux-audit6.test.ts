@@ -102,7 +102,8 @@ describe('ux-audit6 regressions (admin launch/publish + customer interest/sessio
     expect(src).toContain('chỉ báo nếu sau này bán được');
     expect(src).toContain('only notify if it can be sold later');
     // Notified + enabled interest is actionable from home.
-    expect(src).toContain("e.status === 'notified' && e.productEnabled");
+    // Bughunt27: live salesOpen (orderable + node on), not enabled=1.
+    expect(src).toContain("e.status === 'notified' && e.salesOpen");
   });
 
   test('session list: mobile row cannot squeeze the title to a sliver', () => {

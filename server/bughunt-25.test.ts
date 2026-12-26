@@ -16,6 +16,7 @@ const product = (over: Partial<P> = {}): P => ({
   is_template: 0,
   monthly_price: 55_000,
   ram: '2 GB',
+  locations: ['Singapore, SG'],
   provision_config: { eggId: 'factorio', dockerImage: 'example/factorio:1.0' },
   ...over,
 });
@@ -77,11 +78,13 @@ describe('bughunt25 live lineup entry derivation', () => {
     expect(live.minSession3hVnd).toBeNull();
   });
 
-  test('session-live without docker image is not hourly-live', () => {
+  test('session-live without docker image is not live at all (bughunt27)', () => {
+    // listSessionProducts excludes imageless rows, so an imageless
+    // plan must not set a live session price either.
     const live = liveLineupEntry([
       product({ provision_config: { eggId: 'factorio' } }),
     ], cfg);
-    expect(live.minSession3hVnd).toBe(8_000);
+    expect(live.minSession3hVnd).toBeNull();
     expect(live.minHourlyVnd).toBeNull();
   });
 
