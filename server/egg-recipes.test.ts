@@ -762,3 +762,39 @@ test('L2: overall download deadline bounds a slow-drip artifact, no charge', asy
     expect(balanceOf(friendId)).toBe(200_000);
   } finally { restoreDefaultDeps(); }
 });
+
+test('upstream UA identifies micahost; 429 backoff honours X-Ratelimit-Reset', async () => {
+  expect(recipes.MICAHOST_USER_AGENT).toMatch(/^8w6s\/micahost\/\d+\.\d+\.\d+ \(.+\)$/);
+  const err429 = new recipes.RecipeArtifactError('HTTP 429',
+    { status: 429, rateLimitResetSeconds: 7 });
+  expect(recipes.rateLimitWaitMs(err429)).toBe(7000);
+  expect(recipes.rateLimitWaitMs(new Error('HTTP 404'))).toBeNull();
+  expect(recipes.rateLimitWaitMs(new recipes.RecipeArtifactError('HTTP 429',
+    { status: 429, rateLimitResetSeconds: 9999 }))).toBe(60_000);
+
+  let calls = 0;
+  const sleeps: number[] = [];
+  const bytes = await recipes.fetchWithRateLimitBackoff(
+    (async () => {
+      calls += 1;
+      if (calls === 1) throw err429;
+      return new TextEncoder().encode('ok');
+    }) as never,
+    'https://api.modrinth.com/v2/version/x', 1024, recipes.MODRINTH_API_HOSTS,
+    Date.now() + 120_000,
+    async (ms: number) => { sleeps.push(ms); },
+  );
+  expect(new TextDecoder().decode(bytes)).toBe('ok');
+  expect(sleeps).toEqual([7000]);
+
+  // Wait that would cross the deadline: original 429 surfaces, no retry.
+  calls = 0;
+  const error = await recipes.fetchWithRateLimitBackoff(
+    (async () => { calls += 1; throw err429; }) as never,
+    'https://api.modrinth.com/v2/version/x', 1024, recipes.MODRINTH_API_HOSTS,
+    Date.now() + 1000,
+    async () => { throw new Error('must not sleep'); },
+  ).then(() => null, (e: unknown) => e);
+  expect(error).toBe(err429);
+  expect(calls).toBe(1);
+});

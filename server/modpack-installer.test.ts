@@ -605,3 +605,69 @@ test('UX M3: upstream DNS failure maps to human copy, no fetcher jargon', async 
     } as never);
   }
 });
+
+test('modrinth rate limit: >=200ms spacing, 429 reset honoured with one retry', async () => {
+  expect(addons.MODRINTH_SPACING_MS).toBeGreaterThanOrEqual(200);
+  expect(addons.upstreamSpacingMs('api.modrinth.com')).toBe(addons.MODRINTH_SPACING_MS);
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  const sleeps: number[] = [];
+  let calls = 0;
+  const { RecipeArtifactError } = await import('./egg-recipes');
+  addons.setModpackDepsForTests({
+    fetchHttp: (async (url: string) => {
+      calls += 1;
+      if (calls === 1) {
+        throw new RecipeArtifactError('Không tải được artifact (HTTP 429); chưa trừ tiền.',
+          { status: 429, rateLimitResetSeconds: 1 });
+      }
+      return jsonBytes({ total_hits: 0, hits: [] });
+    }) as never,
+    throttleMs: 0, now: () => T0,
+    sleep: async (ms: number) => { sleeps.push(ms); },
+    ...fakeFs,
+  } as never);
+  try {
+    const result = await addons.searchAddons(ctx, { source: 'modrinth', kind: 'plugin', query: 'x' });
+    expect(result.hits).toEqual([]);
+    expect(calls).toBe(2);
+    expect(sleeps).toEqual([1000]);
+  } finally {
+    addons.setModpackDepsForTests({
+      fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0, ...fakeFs,
+    } as never);
+  }
+});
+
+test('modrinth rate limit: long 429 reset surfaces human error and cools host down', async () => {
+  const serviceId = insertService('paper-1214');
+  const ctx = addons.getInstallerContext(serviceId, T0)!;
+  let calls = 0;
+  const { RecipeArtifactError } = await import('./egg-recipes');
+  addons.setModpackDepsForTests({
+    fetchHttp: (async () => {
+      calls += 1;
+      throw new RecipeArtifactError('Không tải được artifact (HTTP 429); chưa trừ tiền.',
+        { status: 429, rateLimitResetSeconds: 60 });
+    }) as never,
+    throttleMs: 0, now: () => T0,
+    sleep: async () => { throw new Error('must not sleep for a long reset'); },
+    ...fakeFs,
+  } as never);
+  try {
+    const error = await addons.searchAddons(ctx, { source: 'modrinth', kind: 'plugin' })
+      .then(() => null, (e: unknown) => e);
+    expect((error as { code?: string }).code).toBe('upstream');
+    expect((error as Error).message).toContain('giới hạn tốc độ');
+    expect(calls).toBe(1);
+    // Cooldown: the next call fails fast without touching upstream.
+    const second = await addons.searchAddons(ctx, { source: 'modrinth', kind: 'plugin', query: 'y' })
+      .then(() => null, (e: unknown) => e);
+    expect((second as { code?: string }).code).toBe('upstream');
+    expect(calls).toBe(1);
+  } finally {
+    addons.setModpackDepsForTests({
+      fetchHttp: mockFetch as never, throttleMs: 0, now: () => T0, ...fakeFs,
+    } as never);
+  }
+});

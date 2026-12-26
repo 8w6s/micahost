@@ -660,9 +660,67 @@ export const RECIPE_ARTIFACT_DOWNLOAD_DEADLINE_MS = 180_000;
  * charged and the message says why.
  */
 export class RecipeArtifactError extends Error {
-  constructor(message: string) {
+  /** Upstream HTTP status when the failure came from a response. */
+  public readonly status?: number;
+  /** X-Ratelimit-Reset (seconds) on a 429, when upstream sent it. */
+  public readonly rateLimitResetSeconds?: number;
+  constructor(
+    message: string,
+    opts: { status?: number; rateLimitResetSeconds?: number } = {},
+  ) {
     super(message);
     this.name = 'RecipeArtifactError';
+    this.status = opts.status;
+    this.rateLimitResetSeconds = opts.rateLimitResetSeconds;
+  }
+}
+
+/**
+ * Identifying User-Agent for every upstream registry/CDN fetch.
+ * Modrinth requires a unique UA (recommended form
+ * `github_username/project_name/version (contact)`) and may block
+ * library-only agents; Hangar asks for a meaningful UA too. The
+ * contact is the public repo until micahost has a public domain.
+ */
+export const MICAHOST_USER_AGENT =
+  '8w6s/micahost/0.1.0 (+https://github.com/8w6s/micahost)';
+
+/** 429 backoff wait: honour X-Ratelimit-Reset, clamped to [1s, 60s];
+ *  5s default when upstream sent no reset header. Null = not a 429. */
+export function rateLimitWaitMs(error: unknown): number | null {
+  const message = error instanceof Error ? error.message : '';
+  /* Only upstream-fetch errors count: other error types carry a
+     `status` field meaning our own HTTP response status (e.g. the
+     installer's queue-full 429), which must not trigger a retry. */
+  const upstream429 = (error instanceof RecipeArtifactError && error.status === 429)
+    || /HTTP 429/.test(message);
+  if (!upstream429) return null;
+  const reset = (error as { rateLimitResetSeconds?: unknown })?.rateLimitResetSeconds;
+  const seconds = typeof reset === 'number' && Number.isFinite(reset) && reset > 0
+    ? reset : 5;
+  return Math.min(60_000, Math.max(1_000, Math.ceil(seconds * 1000)));
+}
+
+const sleepMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * One retry after a 429, waiting out X-Ratelimit-Reset (clamped).
+ * The wait never crosses the caller's deadline: if it would, the
+ * original 429 surfaces immediately instead of burning the budget.
+ */
+export async function fetchWithRateLimitBackoff(
+  fetchHttp: ArtifactHttpFetch,
+  url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
+  sleep: (ms: number) => Promise<void> = sleepMs,
+): Promise<Uint8Array> {
+  try {
+    return await fetchHttp(url, cap, allowedHosts, deadlineAt);
+  } catch (error) {
+    const wait = rateLimitWaitMs(error);
+    if (wait === null) throw error;
+    if (deadlineAt !== undefined && Date.now() + wait >= deadlineAt) throw error;
+    await sleep(wait);
+    return fetchHttp(url, cap, allowedHosts, deadlineAt);
   }
 }
 const BLOCKED_CONFIG_BASENAMES = new Set([
@@ -724,7 +782,14 @@ export async function resolvePublicHttpsTarget(raw: string): Promise<{ url: URL;
   return { url, addresses: addresses.map((a) => a.address) };
 }
 
-interface PinnedResponse { status: number; location: string | null; body: Uint8Array }
+interface PinnedResponse {
+  status: number;
+  location: string | null;
+  body: Uint8Array;
+  contentType: string | null;
+  etag: string | null;
+  rateLimitResetSeconds: number | null;
+}
 
 /**
  * HTTPS GET with DNS pinned to the validated addresses (M6 anti-rebinding):
@@ -733,11 +798,15 @@ interface PinnedResponse { status: number; location: string | null; body: Uint8A
  */
 function fetchPinnedOnce(
   url: URL, addresses: string[], cap: number, timeoutMs = 60_000, deadlineAt?: number,
+  extraHeaders: Record<string, string> = {},
 ): Promise<PinnedResponse> {
   return new Promise((resolvePromise, reject) => {
     const req = httpsRequest(url, {
       method: 'GET',
-      headers: { 'user-agent': 'Micahost/1.0 recipe-installer', 'accept-encoding': 'identity' },
+      headers: {
+        'user-agent': MICAHOST_USER_AGENT, 'accept-encoding': 'identity',
+        ...extraHeaders,
+      },
       timeout: timeoutMs,
       lookup: ((_hostname: string, options: unknown, callback: unknown) => {
         const cb = (typeof options === 'function' ? options : callback) as
@@ -761,11 +830,19 @@ function fetchPinnedOnce(
         }
         chunks.push(chunk);
       });
-      res.on('end', () => resolvePromise({
-        status: res.statusCode ?? 0,
-        location: typeof res.headers.location === 'string' ? res.headers.location : null,
-        body: Buffer.concat(chunks),
-      }));
+      res.on('end', () => {
+        const resetRaw = res.headers['x-ratelimit-reset'];
+        const reset = typeof resetRaw === 'string' ? Number(resetRaw) : NaN;
+        resolvePromise({
+          status: res.statusCode ?? 0,
+          location: typeof res.headers.location === 'string' ? res.headers.location : null,
+          body: Buffer.concat(chunks),
+          contentType: typeof res.headers['content-type'] === 'string'
+            ? res.headers['content-type'] : null,
+          etag: typeof res.headers.etag === 'string' ? res.headers.etag : null,
+          rateLimitResetSeconds: Number.isFinite(reset) && reset > 0 ? reset : null,
+        });
+      });
       res.on('error', reject);
     });
     req.on('timeout', () => req.destroy(new RecipeArtifactError('Tải artifact quá thời gian; chưa trừ tiền.')));
@@ -808,14 +885,24 @@ export function assertAllowedArtifactHost(raw: string, allowedHosts: ReadonlySet
   return url;
 }
 
+export interface ArtifactFetchMeta {
+  status: number;
+  bytes: Uint8Array;
+  contentType: string | null;
+  etag: string | null;
+}
+
 /**
- * Host-allowlisted, DNS-pinned, size-capped HTTPS GET shared with the
- * panel modpack/plugin installer (server/modpack-installer.ts) so both
- * paths enforce identical artifact-download safety.
+ * Same allowlisted/DNS-pinned/capped fetch, but returns response
+ * metadata (status/content-type/etag) for callers that validate or
+ * revalidate content (Modrinth image cache proxy). 2xx and 304
+ * resolve; other statuses throw RecipeArtifactError carrying the
+ * status (+ X-Ratelimit-Reset on 429) so callers can back off.
  */
-export async function fetchArtifactCapped(
+export async function fetchArtifactWithMeta(
   url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
-): Promise<Uint8Array> {
+  opts: { headers?: Record<string, string> } = {},
+): Promise<ArtifactFetchMeta> {
   /* M3: one total deadline across DNS + every redirect hop + body.
      Callers without an explicit deadline (metadata-sized fetches)
      get 60s total; artifact callers pass their own budget. */
@@ -832,19 +919,44 @@ export async function fetchArtifactCapped(
       throw new RecipeArtifactError('Tải artifact quá thời gian cho phép; chưa trừ tiền.');
     }
     const res = await fetchPinnedOnce(
-      target.url, target.addresses, cap, 60_000, totalDeadlineAt,
+      target.url, target.addresses, cap, 60_000, totalDeadlineAt, opts.headers,
     );
+    if (res.status === 304) {
+      return { status: 304, bytes: res.body, contentType: res.contentType, etag: res.etag };
+    }
     if (res.status >= 300 && res.status < 400) {
       if (!res.location) throw new RecipeArtifactError('Nguồn artifact chuyển hướng không hợp lệ; chưa trừ tiền.');
       current = new URL(res.location, current).toString();
       continue;
     }
     if (res.status < 200 || res.status >= 300) {
-      throw new RecipeArtifactError(`Không tải được artifact (HTTP ${res.status}); chưa trừ tiền.`);
+      throw new RecipeArtifactError(
+        `Không tải được artifact (HTTP ${res.status}); chưa trừ tiền.`,
+        {
+          status: res.status,
+          rateLimitResetSeconds: res.rateLimitResetSeconds ?? undefined,
+        },
+      );
     }
-    return res.body;
+    return { status: res.status, bytes: res.body, contentType: res.contentType, etag: res.etag };
   }
   throw new RecipeArtifactError('Nguồn artifact chuyển hướng quá nhiều lần; chưa trừ tiền.');
+}
+
+/**
+ * Host-allowlisted, DNS-pinned, size-capped HTTPS GET shared with the
+ * panel modpack/plugin installer (server/modpack-installer.ts) so both
+ * paths enforce identical artifact-download safety.
+ */
+export async function fetchArtifactCapped(
+  url: string, cap: number, allowedHosts?: ReadonlySet<string>, deadlineAt?: number,
+): Promise<Uint8Array> {
+  const meta = await fetchArtifactWithMeta(url, cap, allowedHosts, deadlineAt);
+  if (meta.status === 304) {
+    throw new RecipeArtifactError('Không tải được artifact (HTTP 304); chưa trừ tiền.',
+      { status: 304 });
+  }
+  return meta.bytes;
 }
 
 /* ------------------------------------------------------------------ */
@@ -965,7 +1077,8 @@ export async function downloadHangarArtifact(
     + `${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}`;
   let meta: Uint8Array;
   try {
-    meta = await fetchHttp(metaUrl, 2 * 1024 * 1024, HANGAR_API_HOSTS, deadlineAt);
+    meta = await fetchWithRateLimitBackoff(
+      fetchHttp, metaUrl, 2 * 1024 * 1024, HANGAR_API_HOSTS, deadlineAt);
   } catch (error) {
     const why = error instanceof Error ? error.message : 'lỗi không xác định';
     throw new RecipeArtifactError(
@@ -1003,7 +1116,8 @@ async function downloadArtifactDefault(
     return fetchHttp(artifact.source.url!, ARTIFACT_MAX_BYTES, undefined, deadlineAt);
   }
   if (artifact.source.type === 'modrinth') {
-    const meta = await fetchHttp(
+    const meta = await fetchWithRateLimitBackoff(
+      fetchHttp,
       `https://api.modrinth.com/v2/version/${encodeURIComponent(artifact.source.versionId!)}`,
       1024 * 1024,
       MODRINTH_API_HOSTS,

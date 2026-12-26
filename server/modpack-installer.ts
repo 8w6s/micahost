@@ -15,6 +15,7 @@ import {
   RecipeArtifactError,
   assertAllowedArtifactHost,
   fetchArtifactCapped,
+  rateLimitWaitMs,
   resolveHangarDownload,
   type ArtifactHttpFetch,
 } from './egg-recipes';
@@ -451,6 +452,8 @@ export interface ModpackDeps {
   fetchHttp?: ArtifactHttpFetch;
   /** Min spacing between upstream API calls per host (tests set 0). */
   throttleMs?: number;
+  /** Test seam: 429 backoff sleep (defaults to real setTimeout). */
+  sleep?: (ms: number) => Promise<void>;
   throttleMaxQueue?: number;
   downloadMaxConcurrent?: number;
   ensureDir?: (ctx: InstallerContext, dir: string) => Promise<void>;
@@ -473,6 +476,7 @@ export function setModpackDepsForTests(next: ModpackDeps | null) {
   jsonCache.clear();
   jsonCacheBytes = 0;
   throttleState.clear();
+  hostCooldownUntil.clear();
   installLocks.clear();
   downloadActiveByLane.single = 0;
   downloadActiveByLane.pack = 0;
@@ -485,22 +489,35 @@ const nowMs = () => deps.now?.() ?? Date.now();
 const jsonCache = new Map<string, { at: number; value: unknown; bytes: number }>();
 let jsonCacheBytes = 0;
 const throttleState = new Map<string, { nextSlotAt: number; pending: number }>();
+/** Per-host 429 cooldown: no new upstream call starts before this. */
+const hostCooldownUntil = new Map<string, number>();
+
+/**
+ * Modrinth rate limit is 300 req/min per IP (whole fleet behind one
+ * egress IP shares it): sustained start spacing must be >=200ms.
+ * Legacy Hangar update-check keeps its 260ms (20 req/5s).
+ */
+export const MODRINTH_SPACING_MS = 200;
+export const HANGAR_SPACING_MS = 260;
+export function upstreamSpacingMs(host: string): number {
+  return host.includes('hangar') ? HANGAR_SPACING_MS : MODRINTH_SPACING_MS;
+}
 
 /**
  * M3 (bughunt8): token-bucket spacing per host WITHOUT serializing on
- * fetch completion — Hangar allows 20 req/5s, Modrinth ~300/min;
- * 260ms/120ms start spacing keeps a whole panel fleet (single
- * process) inside both budgets, while a slow upstream response no
- * longer blocks every later caller behind it. The queue is bounded:
- * beyond the cap (or a >15s slot wait) callers fail fast with 429
- * instead of piling up unbounded promises.
+ * fetch completion — start spacing keeps a whole panel fleet (single
+ * process) inside the upstream budget, while a slow upstream
+ * response no longer blocks every later caller behind it. The queue
+ * is bounded: beyond the cap (or a >15s slot wait, incl. a 429
+ * cooldown) callers fail fast with 429 instead of piling up
+ * unbounded promises.
  */
 async function throttled<T>(host: string, spacingMs: number, run: () => Promise<T>): Promise<T> {
   const state = throttleState.get(host) ?? { nextSlotAt: 0, pending: 0 };
   throttleState.set(host, state);
   const maxQueue = deps.throttleMaxQueue ?? THROTTLE_MAX_QUEUE;
   const now = Date.now();
-  const slotAt = Math.max(now, state.nextSlotAt);
+  const slotAt = Math.max(now, state.nextSlotAt, hostCooldownUntil.get(host) ?? 0);
   if (state.pending >= maxQueue || slotAt - now > THROTTLE_MAX_WAIT_MS) {
     throw new InstallerError('upstream',
       'Nguồn plugin/mod đang quá tải yêu cầu, chờ một lúc rồi thử lại.', 429);
@@ -751,15 +768,32 @@ async function fetchUpstreamJson(
   const cached = opts.fresh ? undefined : jsonCache.get(url);
   if (cached && nowMs() - cached.at < CACHE_TTL_MS) return cached.value;
   const host = new URL(url).hostname;
-  const spacing = deps.throttleMs ?? (host.includes('hangar') ? 260 : 120);
+  const spacing = deps.throttleMs ?? upstreamSpacingMs(host);
   const fetchHttp = deps.fetchHttp ?? fetchArtifactCapped;
   let bytes: Uint8Array;
+  const attempt = () => throttled(host, spacing, () =>
+    fetchHttp(url, META_CAP_BYTES, hosts, Date.now() + META_DEADLINE_MS));
   try {
     /* M3: total metadata deadline (not socket inactivity). */
-    bytes = await throttled(host, spacing, () =>
-      fetchHttp(url, META_CAP_BYTES, hosts, Date.now() + META_DEADLINE_MS));
+    bytes = await attempt();
   } catch (error) {
-    throw mapUpstreamError(error, what, 'metadata');
+    /* Rate-limit compliance: honour 429 + X-Ratelimit-Reset — cool
+       the whole host down for the reset window and retry this call
+       once when the wait is short; a long reset surfaces the human
+       429 copy instead of holding the request. */
+    const wait = rateLimitWaitMs(error);
+    if (wait === null) throw mapUpstreamError(error, what, 'metadata');
+    hostCooldownUntil.set(host, Date.now() + wait);
+    if (wait > 10_000) throw mapUpstreamError(error, what, 'metadata');
+    await (deps.sleep ?? ((ms: number) =>
+      new Promise((resolve) => setTimeout(resolve, ms))))(wait);
+    try {
+      bytes = await attempt();
+    } catch (retryError) {
+      const retryWait = rateLimitWaitMs(retryError);
+      if (retryWait !== null) hostCooldownUntil.set(host, Date.now() + retryWait);
+      throw mapUpstreamError(retryError, what, 'metadata');
+    }
   }
   let parsed: unknown;
   try {
