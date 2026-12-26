@@ -7,8 +7,8 @@
  * probe. Page areas that gate on auth (admin/customer/panel/auth pages)
  * are included as before.
  */
-export function pathNeedsAccount(path: string, isPaymentWebhook = false): boolean {
-  if (isPaymentWebhook) return false;
+export function pathNeedsAccount(path: string, isServerCallback = false): boolean {
+  if (isServerCallback) return false;
   if (/^\/(?:admin|customer|panel)(?:\/|$)/.test(path)) return true;
   if (['/login', '/register', '/forgot-password', '/reset-password'].includes(path)) return true;
   if (path === '/api/health') return false;
@@ -21,4 +21,20 @@ export function pathNeedsAccount(path: string, isPaymentWebhook = false): boolea
  *  Signature verification stays in each handler. */
 export function isPaymentWebhookPath(path: string): boolean {
   return /^\/api\/payments\/(?:(?:sepay|crypto|paypal)\/webhook|card\/callback)\/?$/.test(path);
+}
+
+/** Signed Mica Agent -> panel wake callback (bughunt6 M1): the agent's
+ *  fetch sends no Origin header, so without this exemption middleware
+ *  403'd every callback before the handler's fail-closed HMAC +
+ *  timestamp + nonce + service-belongs-to-node checks could run, and
+ *  node wake mode was dead end-to-end. Exact path only. */
+export function isAgentWakeCallbackPath(path: string): boolean {
+  return /^\/api\/agent\/wake\/?$/.test(path);
+}
+
+/** Every server-to-server callback exempt from the browser Origin check
+ *  and from session-account loading. Each handler authenticates by
+ *  signature instead; nothing here weakens browser CSRF protection. */
+export function isServerToServerCallbackPath(path: string): boolean {
+  return isPaymentWebhookPath(path) || isAgentWakeCallbackPath(path);
 }

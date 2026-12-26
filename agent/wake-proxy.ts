@@ -121,10 +121,32 @@ export function validPanelCallbackUrl(raw: string): boolean {
   return host === 'localhost' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 }
 
-/** Validate + normalize a panel-pushed config snapshot. Throws
- *  WakeConfigError on anything malformed; the caller keeps the previous
- *  config (fail closed) instead of applying a partial one. */
-export function normalizeWakeConfig(raw: unknown): WakeConfig {
+export interface WakeRejectedService {
+  serviceId: string;
+  reason: string;
+}
+
+export interface NormalizedWakeConfig {
+  config: WakeConfig;
+  /** Per-service entries dropped by validation (bughunt6 M4). */
+  rejected: WakeRejectedService[];
+}
+
+/**
+ * Validate + normalize a panel-pushed config snapshot.
+ *
+ * Snapshot-level fields (version/nodeId/callback URL/listen port) are
+ * all-or-nothing: malformed means throw WakeConfigError and the caller
+ * keeps the previous config. Per-service entries are isolated
+ * (bughunt6 M4): one bad hostname, a duplicate route, or the 513th
+ * service must not freeze wake routing for every other tenant on the
+ * node, so invalid entries are dropped and reported in `rejected`
+ * while the valid remainder applies. Duplicate serviceId/route keeps
+ * the first entry and rejects later claimants (never guess a tenant:
+ * the panel excludes duplicate hostnames entirely before pushing, so a
+ * duplicate here is already a panel bug worth surfacing loudly).
+ */
+export function normalizeWakeConfigWithReport(raw: unknown): NormalizedWakeConfig {
   const input = record(raw);
   const version = Number(input.version);
   if (!Number.isFinite(version) || version < 0) throw new WakeConfigError('version must be a non-negative number');
@@ -137,47 +159,61 @@ export function normalizeWakeConfig(raw: unknown): WakeConfig {
   const listenPort = input.listenPort === undefined ? WAKE_DEFAULT_LISTEN_PORT : validPort(input.listenPort);
   if (!listenPort) throw new WakeConfigError('listenPort is invalid');
   if (!Array.isArray(input.services)) throw new WakeConfigError('services must be an array');
-  if (input.services.length > WAKE_MAX_SERVICES) {
-    throw new WakeConfigError(`at most ${WAKE_MAX_SERVICES} services`);
-  }
   const services: WakeServiceConfig[] = [];
+  const rejected: WakeRejectedService[] = [];
   const seenService = new Set<string>();
   const seenRoute = new Set<string>();
   for (const item of input.services) {
     const svc = record(item);
     const serviceId = str(svc.serviceId).trim();
-    if (!SERVICE_ID_RE.test(serviceId)) throw new WakeConfigError(`invalid serviceId: ${serviceId.slice(0, 40)}`);
-    if (seenService.has(serviceId)) throw new WakeConfigError(`duplicate serviceId: ${serviceId}`);
-    seenService.add(serviceId);
+    const reject = (reason: string) => {
+      // Cap the report too: a pathological snapshot cannot make the
+      // agent echo an unbounded rejection list back to the panel.
+      if (rejected.length < WAKE_MAX_SERVICES) {
+        rejected.push({ serviceId: serviceId.slice(0, 128) || '(missing)', reason });
+      }
+    };
+    if (services.length >= WAKE_MAX_SERVICES) {
+      reject(`over the ${WAKE_MAX_SERVICES}-service cap for one node`);
+      continue;
+    }
+    if (!SERVICE_ID_RE.test(serviceId)) { reject(`invalid serviceId: ${serviceId.slice(0, 40)}`); continue; }
+    if (seenService.has(serviceId)) { reject(`duplicate serviceId: ${serviceId}`); continue; }
     const hostname = str(svc.hostname).trim().toLowerCase().replace(/\.$/, '');
     if (!hostname || hostname.length > 253 || hostname.includes('..') || !HOSTNAME_RE.test(hostname)) {
-      throw new WakeConfigError(`invalid hostname for ${serviceId}`);
+      reject(`invalid hostname for ${serviceId}`);
+      continue;
     }
     const svcListenPort = svc.listenPort === undefined || svc.listenPort === null
       ? undefined
       : validPort(svc.listenPort) ?? undefined;
     if (svc.listenPort !== undefined && svc.listenPort !== null && !svcListenPort) {
-      throw new WakeConfigError(`invalid listenPort for ${serviceId}`);
+      reject(`invalid listenPort for ${serviceId}`);
+      continue;
     }
-    // M13 parity: two services claiming one hostname on one listener
-    // fails the whole push closed rather than guessing a tenant.
     const routeKey = `${svcListenPort ?? listenPort}:${hostname}`;
-    if (seenRoute.has(routeKey)) throw new WakeConfigError(`duplicate hostname route: ${hostname}`);
-    seenRoute.add(routeKey);
+    if (seenRoute.has(routeKey)) { reject(`duplicate hostname route: ${hostname}`); continue; }
     const backendHost = str(svc.backendHost, '127.0.0.1').trim();
     if (!isLocalBackendHost(backendHost)) {
-      throw new WakeConfigError(`backendHost for ${serviceId} must be loopback/private`);
+      reject(`backendHost for ${serviceId} must be loopback/private`);
+      continue;
     }
     const backendPort = svc.backendPort === null || svc.backendPort === undefined
       ? null
       : validPort(svc.backendPort);
     if (svc.backendPort !== null && svc.backendPort !== undefined && !backendPort) {
-      throw new WakeConfigError(`invalid backendPort for ${serviceId}`);
+      reject(`invalid backendPort for ${serviceId}`);
+      continue;
     }
     const state = str(svc.state);
     if (state !== 'awake' && state !== 'sleeping' && state !== 'unavailable') {
-      throw new WakeConfigError(`invalid state for ${serviceId}`);
+      reject(`invalid state for ${serviceId}`);
+      continue;
     }
+    // Claim id/route only once the entry is known valid, so a broken
+    // first claimant cannot block a later valid entry for the route.
+    seenService.add(serviceId);
+    seenRoute.add(routeKey);
     const maxPlayersRaw = Number(svc.maxPlayers ?? 20);
     services.push({
       serviceId,
@@ -193,7 +229,16 @@ export function normalizeWakeConfig(raw: unknown): WakeConfig {
       ...(svcListenPort ? { listenPort: svcListenPort } : {}),
     });
   }
-  return { version, nodeId, panelCallbackUrl, listenPort, services };
+  return {
+    config: { version, nodeId, panelCallbackUrl, listenPort, services },
+    rejected,
+  };
+}
+
+/** Config only (persisted-config restore, tests). Per-service rejects
+ *  are dropped; snapshot-level malformation still throws. */
+export function normalizeWakeConfig(raw: unknown): WakeConfig {
+  return normalizeWakeConfigWithReport(raw).config;
 }
 
 /* ------------------------------------------------------------------ */
@@ -519,6 +564,17 @@ function tryConnect(host: string, port: number, timeoutMs: number): Promise<Sock
   });
 }
 
+/** Key-order-insensitive JSON for same-version snapshot comparison. */
+function canonicalConfigJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalConfigJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalConfigJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
 export class WakeProxyManager {
   private readonly opts: Required<Omit<WakeProxyManagerOptions, 'log'>> & Pick<WakeProxyManagerOptions, 'log'>;
   private config: WakeConfig | null = null;
@@ -556,11 +612,22 @@ export class WakeProxyManager {
   }
 
   /** Apply a validated snapshot. Stale versions are ignored (a delayed
-   *  retry must not resurrect a removed service). Listener bind failures
-   *  are reported in status, never thrown into the agent's HTTP path. */
+   *  retry must not resurrect a removed service), and a same-version
+   *  snapshot with different content is rejected too (bughunt6 L8: the
+   *  version is monotonic, so equal-but-different can only be a replay
+   *  or a panel clock collision). An identical same-version re-push is
+   *  accepted so listener retries below still run. Listener bind
+   *  failures are reported in status, never thrown into the agent's
+   *  HTTP path, and errored listeners are retried on every apply
+   *  (bughunt6 M3: a port briefly held during rollout must heal on the
+   *  next 60s push, not stay dead until agent restart). */
   async applyConfig(config: WakeConfig): Promise<{ applied: boolean; reason?: string; status: WakeProxyStatus }> {
     if (this.config && config.version < this.config.version) {
       return { applied: false, reason: 'stale version', status: this.status() };
+    }
+    if (this.config && config.version === this.config.version
+      && canonicalConfigJson(config) !== canonicalConfigJson(this.config)) {
+      return { applied: false, reason: 'stale version (same version, different content)', status: this.status() };
     }
     this.config = config;
     this.configAppliedAt = this.opts.now();
@@ -572,8 +639,16 @@ export class WakeProxyManager {
     }
     const wantedPorts = new Set(config.services.map((s) => s.listenPort ?? config.listenPort));
     // Open new listeners first so a port move never drops the service.
+    // Errored entries are closed and re-bound (M3 retry).
     for (const port of wantedPorts) {
-      if (!this.listeners.has(port)) await this.openListener(port);
+      const existing = this.listeners.get(port);
+      if (!existing || existing.error) {
+        if (existing) {
+          this.listeners.delete(port);
+          try { existing.server.close(); } catch { /* never listened */ }
+        }
+        await this.openListener(port);
+      }
     }
     for (const [port, entry] of [...this.listeners]) {
       if (!wantedPorts.has(port)) {
@@ -749,10 +824,11 @@ export class WakeProxyManager {
     hs: WakeHandshake,
     initial: Buffer,
   ) {
-    // Awake servers answer themselves (real player count); sleeping ones
-    // are answered locally so pings never wake or bill. Panel unreachable
-    // changes nothing here: MOTD comes from the last pushed config.
-    if (service.state !== 'sleeping' && service.backendPort) {
+    // Awake servers answer themselves (real player count); sleeping and
+    // unavailable ones are answered locally so pings never wake, bill,
+    // or leak a suspended/expired backend that is still up (M5). Panel
+    // unreachable changes nothing here: MOTD comes from the last config.
+    if (service.state === 'awake' && service.backendPort) {
       const backend = await tryConnect(service.backendHost, service.backendPort, 3_000);
       if (backend) { splice(client, backend, initial); return; }
     }
@@ -827,13 +903,12 @@ export class WakeProxyManager {
     };
 
     if (service.state === 'unavailable') {
-      // Sleep-disabled/unknown service whose backend is up must be
-      // proxied, not disconnected (panel-proxy parity).
-      const backend = service.backendPort
-        ? await tryConnect(service.backendHost, service.backendPort, 3_000)
-        : null;
-      client.off('data', onHoldData);
-      if (backend && !client.destroyed) { splice(client, backend, getBuffer()); return; }
+      // M5: the panel only pushes sleep-enabled services, so
+      // 'unavailable' means suspended/expired/failed — never splice,
+      // even if the container is still accepting TCP (failed stop,
+      // suspend race, manual docker start). The panel guard is
+      // authoritative; enforcement must not rest on the stop having
+      // succeeded. Kick always.
       kick(KICK_UNAVAILABLE);
       return;
     }
@@ -862,9 +937,14 @@ export class WakeProxyManager {
     // service must not be spliced to a stale port (M13).
     const deadline = Date.now() + this.opts.holdTimeoutMs;
     let backend: Socket | null = null;
+    let becameUnavailable = false;
     while (!client.destroyed && Date.now() < deadline) {
       const live = this.liveService(service.serviceId);
-      if (!live) break;
+      // Removed or newly suspended/expired mid-hold: never splice (M5).
+      if (!live || live.state === 'unavailable') {
+        becameUnavailable = live?.state === 'unavailable';
+        break;
+      }
       if (live.backendPort) {
         backend = await tryConnect(live.backendHost, live.backendPort, 2_000);
         if (backend) break;
@@ -873,7 +953,7 @@ export class WakeProxyManager {
     }
     client.off('data', onHoldData);
     if (!backend) {
-      kick(KICK_WAKING);
+      kick(becameUnavailable ? KICK_UNAVAILABLE : KICK_WAKING);
       return;
     }
     splice(client, backend, getBuffer());

@@ -229,7 +229,11 @@ Agent poll cổng backend (127.0.0.1:<published>) ──> replay bytes + splice
 | (không đặt) | `panel` nếu có `MICAHOST_WAKE_PROXY_PORT`, ngược lại `off` | Tương thích ngược |
 
 Chỉ một mode chạy tại một thời điểm. Đổi mode = đổi env + restart API
-(panel) / agent (node) + đổi DNS SRV; không đổi dữ liệu.
+(panel) / agent (node) + đổi DNS SRV; không đổi dữ liệu. Panel cưỡng chế
+mode ở cả callback lẫn config push: mode `off`/`panel` thì callback ký
+hợp lệ cũng bị từ chối 409 và panel không đẩy snapshot nữa, nên config
+cũ còn lưu trên node không tự duy trì được (agent vẫn phục vụ MOTD/kick
+từ config cũ cho tới khi restart hoặc đổi DNS).
 
 ## Đồng bộ config panel → agent
 
@@ -242,11 +246,17 @@ Chỉ một mode chạy tại một thời điểm. Đổi mode = đổi env + r
   (`awake`/`sleeping`/`unavailable`), cổng backend đã publish.
 - Chỉ service bật tự ngủ + có hostname + có container mới được route.
   Trùng hostname trên cùng node → **cả hai bị loại** (không đoán tenant,
-  M13), log cảnh báo để admin sửa. Service suspended đẩy dạng
-  `unavailable`; terminated không đẩy.
+  M13), log cảnh báo để admin sửa. Service suspended/hết hạn tháng đẩy
+  dạng `unavailable` (agent kick, **không bao giờ splice** kể cả khi
+  container còn chạy — guard phía panel là chuẩn); terminated không đẩy.
+  Hostname/id không hợp lệ hoặc service thứ 513 trở đi bị loại từng cái
+  kèm log cảnh báo, không làm đóng băng snapshot của cả node.
 - Agent validate snapshot chặt (≤512 service, backend chỉ loopback/RFC1918
   — không thành open TCP relay, callback URL https hoặc http loopback,
-  MOTD/hostname có cap) và giữ config cũ nếu snapshot hỏng. Config được
+  MOTD/hostname có cap): lỗi cấp snapshot (version/node/callback) giữ
+  config cũ; lỗi từng service chỉ loại service đó và báo `rejected` về
+  panel. Listener bind lỗi được thử lại ở mỗi lần push và báo
+  `ok: false` để panel log cảnh báo thay vì tưởng đồng bộ thành công. Config được
   lưu bền trên node (`.wake-config.json`, không chứa secret) để MOTD +
   kick rõ ràng vẫn hoạt động khi agent restart giữa lúc panel down.
 - Một listener cho mỗi `listenPort`, multiplex theo hostname trong

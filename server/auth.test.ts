@@ -39,13 +39,13 @@ const EXTERNAL_ENV_KEYS = new Set([
   'MICAHOST_CUSTOM_GAME_IMAGE', 'MICAHOST_CUSTOM_GAME_STARTUP', 'MICAHOST_CUSTOM_VPS_IMAGE',
   'MICAHOST_CUSTOM_VPS_PVE_NODE', 'MICAHOST_CUSTOM_VPS_TEMPLATE_VMID', 'MICAHOST_CUSTOM_WEB_IMAGE',
   'MICAHOST_NAT_PUBLIC_HOST', 'MICAHOST_SERVER_PANEL_URL', 'MICAHOST_VNC_WS_URL',
-  'MICAHOST_UPDATE_PRIVATE_KEY', 'MICAHOST_UPDATE_PUBLIC_KEY',
+  'MICAHOST_UPDATE_PRIVATE_KEY', 'MICAHOST_UPDATE_PUBLIC_KEY', 'MICAHOST_WAKE_MODE', 'MICAHOST_WAKE_PROXY_PORT',
 ]);
 const ambientEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) =>
     !EXTERNAL_ENV_KEYS.has(key) && !EXTERNAL_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))),
 );
-const env = { ...ambientEnv, HOST: '127.0.0.1', MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1' };
+const env = { ...ambientEnv, HOST: '127.0.0.1', MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1', MICAHOST_WAKE_MODE: 'node' };
 const password = 'test-only-pw-12345';
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let closeDatabase: typeof import('./accounts').closeDatabase | undefined;
@@ -158,6 +158,24 @@ function session(response: Response) {
   expect(cookie).toContain('SameSite=Lax');
   return cookie!.split(';')[0];
 }
+
+test('M1 bughunt6: agent wake callback qua middleware không cần Origin, route thường vẫn bị chặn', async () => {
+  // The agent's fetch sends no Origin header: the signed callback must
+  // reach its handler (401 missing signature), not die at the
+  // middleware Origin check (403) like it did before the exemption.
+  const wake = await fetch(`${origin}/api/agent/wake`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ v: 1, nodeId: 'smoke-node', serviceId: 'smoke-service' }),
+  });
+  expect(wake.status).toBe(401);
+  const wakeBody = await wake.json() as { accepted?: boolean; error?: string };
+  expect(wakeBody.accepted).toBe(false);
+  expect(wakeBody.error).toContain('signature');
+  // Contrast: an ordinary browser POST without Origin is still 403.
+  const logout = await fetch(`${origin}/api/auth/logout`, { method: 'POST' });
+  expect(logout.status).toBe(403);
+});
 
 test('Dashboard yêu cầu phiên đăng nhập', async () => {
   for (const path of ['/customer/services/', '/admin/products/', '/panel/']) {

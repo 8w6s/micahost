@@ -12,6 +12,9 @@
  *   GET /             storefront renders
  *   GET /api/metrics  gated: 401/403 without token/admin session
  *   GET /wake/<bad>   invalid wake token is 404 (never wakes anything)
+ *   POST /api/agent/wake  unsigned agent callback reaches the handler
+ *                     (401 missing signature, or 409 wake mode off) —
+ *                     never the middleware Origin 403 (bughunt6 M1)
  *   GET /panel/demo/ + /ui-kit/  demo previews locked (404) in production;
  *                     set SMOKE_ALLOW_DEMO=1 only when smoking a demo host
  */
@@ -36,13 +39,16 @@ async function fetchCheck(
   name: string,
   path: string,
   validate: (response: Response, body: string) => string | null,
+  init: { method?: string; body?: string; headers?: Record<string, string> } = {},
 ): Promise<CheckResult> {
   const url = new URL(path, base).toString();
   try {
     const response = await fetch(url, {
+      method: init.method,
+      body: init.body,
       redirect: 'follow',
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { 'user-agent': 'micahost-smoke/1.0' },
+      headers: { 'user-agent': 'micahost-smoke/1.0', ...init.headers },
     });
     const body = await response.text();
     const problem = validate(response, body);
@@ -106,6 +112,19 @@ const checks: Array<Promise<CheckResult>> = [
       return `HTTP ${response.status}, expected 401/403 unauthenticated`;
     }
     return null;
+  }),
+  fetchCheck('agent-wake-callback-reaches-handler', '/api/agent/wake', (response) => {
+    // No Origin header (like the agent's fetch): middleware must exempt
+    // this signed-callback path. 401 = handler rejected the missing
+    // signature; 409 = wake mode is not node. 403 = Origin check ate it.
+    if (response.status !== 401 && response.status !== 409) {
+      return `HTTP ${response.status}, expected 401/409 from the wake handler (403 means middleware Origin check blocked the agent callback)`;
+    }
+    return null;
+  }, {
+    method: 'POST',
+    body: JSON.stringify({ v: 1, nodeId: 'smoke', serviceId: 'smoke' }),
+    headers: { 'content-type': 'application/json' },
   }),
   fetchCheck('wake-invalid-token', '/wake/smoke-invalid-token', (response) => {
     // 429 = wake rate limiter already tripped; either way nothing woke.

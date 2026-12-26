@@ -44,8 +44,10 @@ export interface WakeProxyOptions {
   port: number;
   host?: string;
   resolve: (address: string, port: number) => Promise<WakeTarget | null> | WakeTarget | null;
-  /** 'awake' splices immediately; anything else goes through wake(). */
-  getState: (serviceId: string) => Promise<'awake' | 'sleeping' | 'unavailable'> | 'awake' | 'sleeping' | 'unavailable';
+  /** 'awake' splices; 'sleeping' goes through wake(); 'unavailable'
+   *  (sleep-disabled) splices if the backend is up; 'blocked'
+   *  (suspended/expired, bughunt6 M5) kicks and never splices. */
+  getState: (serviceId: string) => Promise<'awake' | 'sleeping' | 'unavailable' | 'blocked'> | 'awake' | 'sleeping' | 'unavailable' | 'blocked';
   wake: (serviceId: string) => Promise<{ accepted: boolean; reason: string | null }>;
   motd?: (target: WakeTarget) => string;
   maxPlayers?: number;
@@ -238,12 +240,13 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
   try { target = await opts.resolve(hs.address, hs.port); } catch { target = null; }
   if (!target) { client.destroy(); return; }
 
-  const state = await Promise.resolve(opts.getState(target.serviceId)).catch(() => 'unavailable' as const);
+  const state = await Promise.resolve(opts.getState(target.serviceId)).catch(() => 'blocked' as const);
 
   if (hs.nextState === 1) {
-    // Status ping: awake servers answer themselves (real player count);
-    // sleeping ones are answered locally so pings never wake/bill.
-    if (state !== 'sleeping' && target.backendPort) {
+    // Status ping: awake (and sleep-disabled) servers answer themselves
+    // (real player count); sleeping/blocked ones are answered locally so
+    // pings never wake, bill, or leak a suspended backend (M5).
+    if (state !== 'sleeping' && state !== 'blocked' && target.backendPort) {
       const backend = await tryConnect(target.backendHost, target.backendPort, 3_000);
       if (backend) { splice(client, backend, buffer); return; }
     }
@@ -307,6 +310,16 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
     if (buffer.length > opts.maxHoldBytes) client.destroy();
   };
   client.on('data', onHoldData);
+
+  if (state === 'blocked') {
+    // M5: suspended/expired — kick always, never splice, even if the
+    // container still accepts TCP (failed stop / suspend race).
+    client.off('data', onHoldData);
+    if (!client.destroyed) {
+      client.end(buildLoginDisconnectPacket('Server hiện không khả dụng. Thử lại sau hoặc liên hệ chủ server.'));
+    }
+    return;
+  }
 
   if (state === 'unavailable') {
     // H12: sleep-disabled (or unknown) service whose backend is up must
@@ -527,7 +540,13 @@ export function startWakeProxyFromEnv(): boolean {
     resolve: (address) => resolveWakeTargetByHostname(address),
     getState: (serviceId) => {
       const status = getSleepStatus(serviceId);
-      if (!status || !status.enabled) return 'unavailable';
+      if (!status) return 'blocked';
+      // M5: panel guard authoritative — suspended/failed and
+      // expired-monthly never splice, sleep-enabled or not.
+      // Pay-by-play has no monthly expiry (H4).
+      if (status.serviceStatus !== 'active') return 'blocked';
+      if (status.billingType === 'monthly' && status.expiresAt <= Date.now()) return 'blocked';
+      if (!status.enabled) return 'unavailable';
       return status.state === 'awake' || status.state === 'idle_warning' ? 'awake' : 'sleeping';
     },
     wake: async (serviceId) => {

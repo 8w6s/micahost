@@ -3,7 +3,7 @@ import { database } from '../accounts';
 import { createLogger } from '../logger';
 import { RateLimiter } from '../rate-limit';
 import { listInfraNodes, type InfraNode } from '../shop';
-import { ensureSleepSchema, requestWakeOnJoin, sleepingMotd } from './sleep';
+import { ensureSleepSchema, parseProductBilling, requestWakeOnJoin, sleepingMotd } from './sleep';
 import { wakeMode } from './wake-proxy';
 
 /**
@@ -38,6 +38,14 @@ export const WAKE_CALLBACK_MAX_SKEW_MS = 120_000;
 const NONCE_CACHE_MAX = 10_000;
 const PUSH_TIMEOUT_MS = 10_000;
 const PUSH_RESPONSE_CAP = 64 * 1024;
+/** Mirror of agent WAKE_MAX_SERVICES: panel caps before pushing so the
+ *  513th service is excluded loudly here, not rejected node-wide (M4). */
+export const WAKE_MAX_SERVICES_PER_NODE = 512;
+/** Mirrors of the agent's per-service validation (agent/wake-proxy.ts):
+ *  panel filters with a loud log per excluded service so one legacy bad
+ *  hostname cannot freeze the whole node snapshot (M4). */
+const WAKE_HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+const WAKE_SERVICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
 export interface WakeNodeServiceConfig {
   serviceId: string;
@@ -99,9 +107,11 @@ function nextConfigVersion(nodeId: string, now: number): number {
  * Build the config snapshot for one node from the panel DB. Only
  * sleep-enabled services with a hostname + container are routed;
  * duplicate hostnames on the node are excluded entirely (M13: never
- * guess a tenant). Suspended/terminated services are pushed as
- * 'unavailable' (MOTD/kick, backend proxied only if somehow up) or
- * dropped when terminated.
+ * guess a tenant), as are services whose hostname/id would fail agent
+ * validation and any beyond the 512-per-node cap — each exclusion is
+ * logged per service (M4) instead of poisoning the whole snapshot.
+ * Non-active and expired-monthly services are pushed as 'unavailable'
+ * (agent kicks, never splices — M5) or dropped when terminated.
  */
 export function buildWakeConfigForNode(
   nodeId: string,
@@ -115,12 +125,16 @@ export function buildWakeConfigForNode(
   const rows = db.query<{
     id: string; product_name: string; display_name: string | null;
     hostname: string; status: string; published_host_port: number | null;
-    state: string;
+    state: string; expires_at: number; billing_type: string | null;
+    provision_config: string | null;
   }, [string]>(`
     SELECT s.id, s.product_name, s.display_name, s.hostname, s.status,
-      s.published_host_port, ss.state
+      s.published_host_port, ss.state, s.expires_at, ss.billing_type,
+      cp.provision_config
     FROM services s
     JOIN service_sleep_settings ss ON ss.service_id = s.id
+    LEFT JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
     WHERE s.infra_node_id = ?
       AND ss.enabled = 1
       AND s.hostname IS NOT NULL AND s.hostname <> ''
@@ -141,8 +155,32 @@ export function buildWakeConfigForNode(
       continue;
     }
     const row = group[0];
+    // M4 isolation: exclude (loudly, per service) anything the agent
+    // would reject, and cap the snapshot at the agent's limit.
+    if (!WAKE_SERVICE_ID_RE.test(row.id)) {
+      log.warn('wake_node.service_excluded', { nodeId, serviceId: row.id, hostname, reason: 'invalid serviceId' });
+      continue;
+    }
+    if (!hostname || hostname.length > 253 || hostname.includes('..') || !WAKE_HOSTNAME_RE.test(hostname)) {
+      log.warn('wake_node.service_excluded', { nodeId, serviceId: row.id, hostname, reason: 'invalid hostname' });
+      continue;
+    }
+    if (services.length >= WAKE_MAX_SERVICES_PER_NODE) {
+      log.warn('wake_node.service_excluded', {
+        nodeId, serviceId: row.id, hostname,
+        reason: `over the ${WAKE_MAX_SERVICES_PER_NODE}-service cap for one node`,
+      });
+      continue;
+    }
     const productName = row.display_name?.trim() || row.product_name;
-    const state = row.status !== 'active'
+    // M5 panel guard is authoritative: suspended/failed AND
+    // expired-monthly services are 'unavailable' (agent kicks, never
+    // splices), even if their container is still up. Pay-by-play has
+    // no monthly expiry (H4), so it is exempt from the expiry check.
+    const payByPlay = row.billing_type === 'pay_by_play'
+      || parseProductBilling(row.provision_config).billingType === 'pay_by_play';
+    const expiredMonthly = !payByPlay && row.expires_at <= now;
+    const state = row.status !== 'active' || expiredMonthly
       ? 'unavailable' as const
       : row.state === 'awake' || row.state === 'idle_warning'
         ? 'awake' as const
@@ -177,10 +215,25 @@ export function buildWakeConfigForNode(
 
 /** Push one snapshot to a node. Never throws: sync is best-effort and
  *  the next tick retries; the agent keeps serving the last config. */
+export interface WakePushResult {
+  ok: boolean;
+  error: string | null;
+  services: number;
+  /** Services the agent dropped in per-service validation (M4). */
+  rejected?: Array<{ serviceId: string; reason: string }>;
+}
+
 export async function pushWakeConfigToNode(
   node: InfraNode,
   opts: { fetchImpl?: typeof fetch; now?: number; env?: Record<string, string | undefined> } = {},
-): Promise<{ ok: boolean; error: string | null; services: number }> {
+): Promise<WakePushResult> {
+  // M2: only node mode may push snapshots. In off/panel mode a stale
+  // agent config must age out, not be refreshed forever by callbacks
+  // or a stray sync call.
+  const mode = wakeMode(opts.env);
+  if (mode !== 'node') {
+    return { ok: false, error: `wake mode is ${mode}, not node (config push disabled)`, services: 0 };
+  }
   if (node.driver !== 'mica-agent' || !node.enabled) {
     return { ok: false, error: 'not an enabled mica-agent node', services: 0 };
   }
@@ -204,29 +257,105 @@ export async function pushWakeConfigToNode(
       cache: 'no-store',
       signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
     });
-    // Drain with a cap so a broken agent cannot stream into the panel.
+    // Read with a cap so a broken agent cannot stream into the panel,
+    // and PARSE the body (M3): the agent answers 200 with
+    // {ok:false, reason, rejected, wake:{listeners:[{error}]}} for
+    // stale-version rejections and listener bind failures — checking
+    // only res.ok logged those as successful syncs while wake routing
+    // was dead or frozen (e.g. panel clock behind the persisted
+    // config version after a restart).
+    let text = '';
+    let oversized = false;
     if (res.body) {
       const reader = res.body.getReader();
+      const decoder = new TextDecoder();
       let total = 0;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         total += value.length;
         if (total > PUSH_RESPONSE_CAP) {
+          oversized = true;
           await reader.cancel().catch(() => {});
           break;
         }
+        text += decoder.decode(value, { stream: true });
       }
+      text += decoder.decode();
     }
     if (!res.ok) {
       // 409 = wake proxy disabled on the node (operator has not opted
       // in). Expected during rollout; log once per sync at warn level.
+      let detail = '';
+      try {
+        const parsed = JSON.parse(text) as { error?: unknown };
+        if (typeof parsed.error === 'string') detail = `: ${parsed.error.slice(0, 200)}`;
+      } catch { /* non-JSON error body */ }
       return {
         ok: false,
         error: res.status === 409
           ? 'wake proxy disabled on node (MICA_AGENT_WAKE_PROXY)'
-          : `agent returned ${res.status}`,
+          : `agent returned ${res.status}${detail}`,
         services: config.services.length,
+      };
+    }
+    if (oversized) {
+      return { ok: false, error: 'agent wake config response too large', services: config.services.length };
+    }
+    let parsed: {
+      ok?: unknown; reason?: unknown; rejected?: unknown;
+      wake?: { listeners?: Array<{ port?: unknown; error?: unknown }> };
+    };
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      return { ok: false, error: 'agent wake config response was not JSON', services: config.services.length };
+    }
+    const rejected = Array.isArray(parsed.rejected)
+      ? parsed.rejected
+        .filter((r): r is { serviceId: string; reason: string } =>
+          Boolean(r) && typeof r === 'object'
+          && typeof (r as { serviceId?: unknown }).serviceId === 'string'
+          && typeof (r as { reason?: unknown }).reason === 'string')
+        .slice(0, WAKE_MAX_SERVICES_PER_NODE)
+        .map((r) => ({ serviceId: r.serviceId.slice(0, 128), reason: r.reason.slice(0, 200) }))
+      : [];
+    for (const entry of rejected) {
+      log.warn('wake_node.service_rejected_by_agent', {
+        nodeId: node.id, serviceId: entry.serviceId, reason: entry.reason,
+      });
+    }
+    const listenerErrors = (parsed.wake?.listeners ?? [])
+      .filter((l) => typeof l?.error === 'string' && l.error)
+      .map((l) => `:${String(l.port ?? '?')} ${String(l.error).slice(0, 160)}`);
+    if (parsed.ok !== true) {
+      const reason = typeof parsed.reason === 'string' && parsed.reason
+        ? parsed.reason.slice(0, 300)
+        : 'agent reported ok:false';
+      return {
+        ok: false,
+        error: reason.includes('stale version')
+          ? `agent rejected config as stale version (${reason}); check panel/agent clocks`
+          : `agent did not apply wake config: ${reason}`,
+        services: config.services.length,
+        ...(rejected.length ? { rejected } : {}),
+      };
+    }
+    if (listenerErrors.length) {
+      return {
+        ok: false,
+        error: `wake listener failed on node: ${listenerErrors.join('; ')}`,
+        services: config.services.length,
+        ...(rejected.length ? { rejected } : {}),
+      };
+    }
+    if (rejected.length) {
+      return {
+        ok: false,
+        error: `agent rejected ${rejected.length} service(s): `
+          + rejected.slice(0, 3).map((r) => `${r.serviceId} (${r.reason})`).join('; '),
+        services: config.services.length,
+        rejected,
       };
     }
     return { ok: true, error: null, services: config.services.length };
@@ -242,7 +371,8 @@ export async function pushWakeConfigToNode(
 /** Push fresh snapshots to every enabled Mica Agent node. */
 export async function syncWakeConfigs(
   opts: { fetchImpl?: typeof fetch; now?: number; env?: Record<string, string | undefined> } = {},
-): Promise<Array<{ nodeId: string; ok: boolean; error: string | null; services: number }>> {
+): Promise<Array<{ nodeId: string } & WakePushResult>> {
+  if (wakeMode(opts.env) !== 'node') return [];
   const results = [];
   for (const node of listInfraNodes()) {
     if (node.driver !== 'mica-agent' || !node.enabled) continue;
@@ -419,10 +549,27 @@ export async function handleAgentWakeRequest(
   headers: AgentWakeHeaders,
   deps: {
     now?: number;
+    env?: Record<string, string | undefined>;
     wake?: typeof requestWakeOnJoin;
     pushConfig?: (node: InfraNode) => Promise<unknown>;
   } = {},
 ): Promise<AgentWakeResponse> {
+  // M2: mode gate first — in off/panel mode a node holding a stale
+  // persisted config must not wake anything (or get a fresh snapshot
+  // pushed back perpetuating it), however valid its signature is.
+  // Denial shape matches a normal refusal so the agent kicks with a
+  // clear reason and briefly caches it instead of hammering.
+  const mode = wakeMode(deps.env);
+  if (mode !== 'node') {
+    return {
+      status: 409,
+      body: {
+        accepted: false,
+        reason: 'Tính năng đánh thức khi vào game đang tắt trên hệ thống. Thử lại sau hoặc liên hệ chủ server.',
+        error: `wake mode is ${mode}, not node`,
+      },
+    };
+  }
   const now = deps.now ?? Date.now();
   const verified = verifyAgentWakeRequest(rawBody, headers, now);
   if (!verified.ok) {
@@ -438,7 +585,7 @@ export async function handleAgentWakeRequest(
   // Refresh the node's snapshot regardless of outcome (denial may mean
   // state changed panel-side, e.g. suspended). Fire-and-forget: the
   // player is being held, do not add a round-trip to their join.
-  const push = deps.pushConfig ?? ((n: InfraNode) => pushWakeConfigToNode(n));
+  const push = deps.pushConfig ?? ((n: InfraNode) => pushWakeConfigToNode(n, { env: deps.env }));
   void Promise.resolve(push(node)).catch(() => {});
   return {
     status: result.accepted ? 200 : 409,
