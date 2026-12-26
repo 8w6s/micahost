@@ -83,28 +83,17 @@ thể GC digest không còn tag trỏ tới sau thời gian dài — `--check` p
 hiện sớm; rollback xa hơn vài tháng nên kiểm tra digest còn tồn tại
 trước khi hứa với khách.
 
-## Trạng thái đợt pin đầu (2026-12-26)
+## Trạng thái pin (cập nhật 2026-12-26, vòng prod2)
 
-10/13 image duy nhất đã pin (toàn bộ Docker Hub: `debian:bookworm-slim`,
-`alpine:3.19`, `ubuntu:24.04`, `oven/bun:1`, `node:22-slim`,
-`node:20-slim`, `python:3.12-slim`, `python:3.11-slim`,
-`trueosiris/vrising:latest`,
-`jammsen/sons-of-the-forest-dedicated-server:latest`).
-
-Chưa resolve được trong môi trường dev hiện tại (proxy egress chặn
-response manifest đã xác thực của GHCR — request treo tới timeout, cả
-`curl` lẫn Bun; token ẩn danh vẫn lấy được): 
-`ghcr.io/parkervcp/yolks:debian` (mọi game SteamCMD),
-`ghcr.io/pterodactyl/yolks:java_21`, `ghcr.io/pterodactyl/yolks:java_25`
-(Minecraft Java). Chạy trên máy dev/node không qua proxy chặn manifest:
-
-```sh
-bun run images:pin -- --write --only minecraft-paper,minecraft-modded,terraria
-# hoặc toàn bộ: bun run images:pin -- --write --strict
-```
-
-rồi commit diff egg + `image-pins.json`. Tới lúc đó các gói dùng yolks
-GHCR vẫn bị cổng pin chặn xuất bản — đúng thiết kế, đừng gỡ cổng.
+**13/13 image duy nhất đã pin digest**, gồm 3 image GHCR yolks trước
+đây bị proxy egress chặn manifest — lần chạy lại 2026-12-26 resolve
+được qua registry API ẩn danh: `ghcr.io/pterodactyl/yolks:java_21`,
+`ghcr.io/pterodactyl/yolks:java_25`, `ghcr.io/parkervcp/yolks:debian`
+(digest trong `eggs/image-pins.json`). Toàn bộ 67 lượt dùng image
+trong 29 egg đều resolved, 0 unresolved (`images:pin -- --write
+--strict`). Hệ quả: cổng pin không còn chặn gói game/code nào; thứ
+còn giữ gói ở nháp là quota/license (xem `docs/production-deploy.md`
+mục 4).
 
 Chưa thuộc phạm vi đợt này: `CUSTOM_WEB_RUNTIME_IMAGES` trong
 `server/shop.ts` (runtime web tùy chỉnh `node:22-alpine`…) chưa pin —

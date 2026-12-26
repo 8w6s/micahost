@@ -178,10 +178,10 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
   `@sha256:…` hoặc tag major.minor cho gói sẽ xuất bản (checklist
   **chặn** nếu gói đang bán dùng image trôi như `:latest`). Quy trình:
   `docs/image-pinning.md` — `bun run images:pin -- --write` trước đợt
-  xuất bản, `--check` hằng tháng. Đợt đầu đã pin 10/13 image; 3 image
-  GHCR yolks còn chờ chạy `--write` trên máy không bị proxy chặn
-  manifest (xem mục trạng thái trong docs/image-pinning.md) — gói dùng
-  yolks chưa xuất bản được tới lúc đó.
+  xuất bản, `--check` hằng tháng. Đã pin 13/13 image (2026-12-26,
+  gồm GHCR yolks java_21/java_25/debian) — cổng pin không còn chặn
+  gói nào; subset xuất bản được ngay ở `docs/production-deploy.md`
+  mục 4.
 - [ ] Xuất bản theo đợt nhỏ trước (vd Minecraft + 1–2 game hot + code
   nếu mở), để phần còn lại dạng nháp. Gói RAM lớn bị chặn quota/RAM
   (preset chiếm nửa/cả node) không xuất bản tháng — chỉ buổi/pay-by-play.

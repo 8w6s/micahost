@@ -89,8 +89,16 @@ Việc còn phải làm trên máy có Docker trước khi tin image: mục 3 b�
 
 Node đầu Rise-Game-1 Singapore ~US$72/tháng + US$72 cài đặt (chưa thuế,
 `docs/ovh-source.md` mục 1). Chỉ đặt khi waitlist/cam kết trước đạt
-~60–70% chi phí node tháng đầu; chưa đạt thì panel vẫn deploy được,
-catalog để nháp, chưa hứa ngày mở bán.
+~60–70% chi phí node tháng đầu (~1,24–1,45tr ₫/tháng trên ~2,07tr);
+chưa đạt thì panel vẫn deploy được, catalog để nháp, chưa hứa ngày mở
+bán. Admin → Xuất bản & quota, thẻ danh sách chờ, hiện readout cổng
+này một glance: cam kết tháng (service còn hạn + waitlist theo giá
+tháng) so với mốc 60–70%, còn thiếu bao nhiêu. Lưu ý cơ chế hiện tại:
+khách chỉ vào được waitlist khi gói đã xuất bản **và** quota tháng đã
+đầy cho gói đó (cần tài khoản; khách chưa đăng nhập được mời đăng
+nhập rồi quay lại trang đặt) — trước khi có node, nhu cầu thu qua
+xuất bản + bán/đặt trước, waitlist là hàng tràn quota, không phải
+danh sách quan tâm tự do.
 
 ### Bước 1 — Panel host (Oracle free tier hoặc VPS nhỏ gần VN)
 
@@ -197,7 +205,8 @@ Entrypoint production + DB mới: **4 mục chặn** ở `/admin/launch/` —
 (56 nháp + 1 chặn quota/RAM), (3) chưa xuất bản gói code (50 nháp),
 (4) chưa có node game. Cảnh báo: env tính năng tắt (SePay/Turnstile/
 SMTP/offsite), giá mặc định đã duyệt chưa lưu, quota giả định 32 GB,
-42 nháp chưa pin image, chưa có backup thành công. Đây là trạng thái
+chưa có backup thành công. (Cảnh báo 42 nháp chưa pin image đã hết
+từ vòng prod2: pin đủ 13/13 image, xem dưới.) Đây là trạng thái
 đúng thiết kế: không bán được gì cho tới khi chủ shop chốt domain/host,
 SePay, node và bấm xuất bản. Luồng mua→trả→cấp→panel→sleep→wake được
 phủ bởi test tự động hiện có (shop-billing, publish, pricing,
@@ -249,3 +258,43 @@ Cần tài khoản SePay thật của chủ shop (Muse không đăng ký thay):
 Ngoài ra vẫn chờ quyết ở `docs/launch-checklist.md` mục 0: domain +
 Cloudflare, panel host, tài khoản/ngân sách OVH, SMTP, backup offsite,
 email làm rõ Modrinth, push batch GitHub.
+
+## 7. Diễn tập first-sale (prod2, 2026-12-26) + click-path operator
+
+Diễn tập trên DB throwaway (seed fresh → lưu giá đã duyệt → xuất bản
+subset → mở storefront như khách): **publishable ngay hôm nay** khi
+đã pin đủ image — game **28 gói** xuất bản không cần override (15
+game, ≤8GB, giá 55–169k/tháng; gồm Minecraft Paper/Modded/Bedrock,
+Terraria, Valheim, Palworld 8GB, Rust 8GB, Project Zomboid 8GB, ARK
+Evolved 6GB, Core Keeper, Factorio, Garry's Mod, 7 Days to Die 8GB,
+Satisfactory 8GB, V Rising Wine) + code **50/50 gói** (10 egg ×
+Free/Mini/Standard/Plus/Pro 0/9/19/39/69k; free pool 5% node = 1,6GB
+≈ 6 gói Free). Còn lại giữ nháp có lý do: 16 gói game 10–16GB chỉ
+xuất bản khi admin ghi lý do override quota (quota tháng 30% = 8,4GB
+nên đặt tháng vẫn chờ slot/waitlist tới khi node/quota lớn hơn), 12
+gói CS2/FiveM/DayZ/Sons of the Forest giữ vì license/điều khoản
+thương mại, 1 gói Palworld 32GB chặn cứng trên node 32GB. Diễn tập
+đã xuất bản 28 game + 25 code (5 egg code), catalog/game/code/order
+hiện giá thật (360₫/h + trần 95k cho 4GB, code từ 9k), gói nháp
+CS2 không hiện giá tháng, DB fresh không có sản phẩm DEMO/tài khoản
+seed/gói nào bật sẵn.
+
+Click-path từ DB production trống tới buổi bán đầu tiên (chi tiết
+từng bước ở mục 3 + `docs/launch-checklist.md`, không lặp lại):
+
+1. Deploy panel (mục 3 bước 1–2) → tạo admin đầu tiên → đăng nhập,
+   kiểm `/admin/launch/` còn đúng các mục chặn kỳ vọng.
+2. Admin → Mã giảm giá & giá: lưu cấu hình giá đã duyệt (preset
+   "Giá đã duyệt 26/12/2026" nếu DB cũ) → Admin → Xuất bản & quota:
+   quota khớp node thật, xuất bản subset trên (đợt đầu có thể hẹp
+   hơn: Minecraft + Terraria/Valheim + code), location Singapore.
+3. Điền SePay env + khai webhook (mục 5) → mục Cổng thanh toán xanh.
+4. Cổng tiền mục 3 bước 0: readout pre-commitment ở thẻ waitlist
+   (Admin → Xuất bản & quota) chạm 60–70% mới đặt node OVH (bước 3),
+   đăng ký Mica Agent, node health xanh, tắt lại cờ đặt hàng.
+5. Backup + restore drill (bước 5), smoke từ máy ngoài, demo route
+   404 khi chưa đăng nhập.
+6. Test tiền thật khoản nhỏ nhất (mục 5): mua gói rẻ nhất bằng tài
+   khoản khách của mình → webhook kích hoạt → server dựng trên node
+   → vào game được → hoàn tiền vào ví. Xanh hết mới công khai link;
+   bán thử nhóm nhỏ/waitlist trước (launch-checklist mục 10).
