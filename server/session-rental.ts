@@ -1158,14 +1158,89 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
     sweepRentalSessions(nowMs);
   }
   const db = database();
-  const rows = db.query<RentalSession, [number]>(`
-    SELECT s.* FROM rental_sessions s
+  const idRows = db.query<{ id: string }, [number]>(`
+    SELECT s.id FROM rental_sessions s
     JOIN rental_session_members m ON m.session_id = s.id AND m.account_id = ? AND m.status <> 'left'
     ORDER BY s.created_at DESC LIMIT 50
   `).all(accountId);
-  return rows
-    .map((row) => getRentalSessionView(row.id, accountId))
-    .filter((view): view is RentalSessionView => view !== null);
+  if (!idRows.length) return [];
+  // Perf 2026-12-27: was getRentalSessionView() per row — each re-ran
+  // syncSessionSharePayments(sessionId) plus ~6 queries (~400 queries,
+  // 67ms median for 50 sessions seeded). One global sync (same sweep
+  // the 60s scheduler runs) + batched reads build identical views.
+  syncSessionSharePayments(undefined, nowMs);
+  const ids = idRows.map((row) => row.id);
+  const marks = ids.map(() => '?').join(', ');
+  const sessions = new Map(
+    db.query<RentalSession, string[]>(`SELECT * FROM rental_sessions WHERE id IN (${marks})`)
+      .all(...ids).map((row) => [row.id, row]),
+  );
+  const membersBySession = new Map<string, RentalMember[]>();
+  for (const member of db.query<RentalMember, string[]>(`
+    SELECT m.*,
+      CASE
+        WHEN TRIM(COALESCE(a.full_name, '')) <> '' THEN a.full_name
+        WHEN TRIM(COALESCE(a.username, '')) <> '' THEN a.username
+        ELSE substr(a.email, 1, instr(a.email, '@') - 1)
+      END AS display_name
+    FROM rental_session_members m
+    JOIN accounts a ON a.id = m.account_id
+    WHERE m.session_id IN (${marks}) AND m.status <> 'left'
+    ORDER BY m.session_id, m.is_host DESC, m.joined_at ASC
+  `).all(...ids)) {
+    const list = membersBySession.get(member.session_id) ?? [];
+    list.push(member);
+    membersBySession.set(member.session_id, list);
+  }
+  const guestPaymentsBySession = new Map<string, RentalSessionPayment[]>();
+  const guestPaidBySession = new Map<string, number>();
+  for (const payment of db.query<RentalSessionPayment, string[]>(
+    `SELECT * FROM rental_session_payments WHERE session_id IN (${marks}) ORDER BY session_id, created_at ASC`,
+  ).all(...ids)) {
+    if (payment.kind !== 'guest_share') continue;
+    const list = guestPaymentsBySession.get(payment.session_id) ?? [];
+    list.push(payment);
+    guestPaymentsBySession.set(payment.session_id, list);
+    if (payment.status === 'credited') {
+      guestPaidBySession.set(payment.session_id, (guestPaidBySession.get(payment.session_id) ?? 0) + payment.amount);
+    }
+  }
+  const serviceIds = [...sessions.values()].map((row) => row.service_id).filter((id): id is string => Boolean(id));
+  const serviceStatus = new Map<string, string>();
+  if (serviceIds.length) {
+    for (const row of db.query<{ id: string; status: string }, string[]>(
+      `SELECT id, status FROM services WHERE id IN (${serviceIds.map(() => '?').join(', ')})`,
+    ).all(...serviceIds)) serviceStatus.set(row.id, row.status);
+  }
+  const guestLinkSessions = new Set(
+    db.query<{ session_id: string }, (string | number)[]>(
+      `SELECT DISTINCT session_id FROM rental_guest_links
+       WHERE session_id IN (${marks}) AND revoked_at IS NULL AND expires_at > ?`,
+    ).all(...ids, nowMs).map((row) => row.session_id),
+  );
+  const views: RentalSessionView[] = [];
+  for (const id of ids) {
+    const session = sessions.get(id);
+    if (!session) continue;
+    const members = membersBySession.get(id) ?? [];
+    const me = members.find((m) => m.account_id === accountId) ?? null;
+    if (!me) continue;
+    const guestPaid = guestPaidBySession.get(id) ?? 0;
+    const paid = paidTotal(members) + guestPaid;
+    views.push({
+      session,
+      members,
+      paid_total: paid,
+      guest_paid_total: guestPaid,
+      guest_payments: guestPaymentsBySession.get(id) ?? [],
+      remaining_amount: Math.max(0, session.total_amount - paid),
+      is_host: session.host_account_id === accountId,
+      my_member: me,
+      service_status: session.service_id ? serviceStatus.get(session.service_id) ?? null : null,
+      has_guest_link: guestLinkSessions.has(id),
+    });
+  }
+  return views;
 }
 
 /** Trả phần của mình bằng số dư ví. Kích hoạt buổi nếu đủ tiền. */
