@@ -1850,7 +1850,7 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   expect(clientVpsCompareHtml).toContain('So sánh toàn bộ gói dịch vụ');
   expect(clientVpsOrderHtml).toContain('data-wallet-checkout');
 
-  // 5. Thanh toán tức thì bằng Số dư Ví ngay lúc tạo đơn trên /customer/order/
+  // 5. Trả bằng số dư ví ngay lúc tạo đơn trên /customer/order/
   const adjustWalletRes = await fetch(origin + '/admin/customers/', {
     method: 'POST',
     redirect: 'manual',
@@ -1886,7 +1886,7 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   const instantLoc = instantWalletRes.headers.get('location') ?? '';
   expect(instantLoc).toMatch(/^\/customer\/invoices\/[^/]+\/\?paid_balance=1$/);
   const instantInvHtml = await (await get(instantLoc, victimActiveCookie)).text();
-  expect(instantInvHtml).toContain('Đã thanh toán tức thì hóa đơn bằng Số dư Ví Micahost!');
+  expect(instantInvHtml).toContain('Đã trả hóa đơn bằng số dư ví.');
 
   const adminExpiringRes = await get('/admin/services/?status=expiring', adminCookie);
   expect(adminExpiringRes.status).toBe(200);

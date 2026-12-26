@@ -93,7 +93,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       {reset && <p class="auth-success" role="status">{t.resetSuccess}</p>}
       {nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset' && <Notice tone="info" title={isEn ? 'Almost there' : 'Sắp xong rồi'}>{nextContext}</Notice>}
       {message && <p class="auth-error" role="alert">{message}</p>}
-      <p class="auth-error" role="alert" data-auth-validation hidden>{isEn ? 'Please complete the highlighted fields and try again.' : 'Bạn kiểm tra lại các ô còn thiếu hoặc chưa đúng định dạng rồi thử lại nhé.'}</p>
+      <p class="auth-error" role="alert" data-auth-validation hidden>{isEn ? 'Please complete the highlighted fields and try again.' : 'Kiểm tra lại các ô còn thiếu hoặc chưa đúng định dạng rồi thử lại.'}</p>
       {isOtpStep ? (
         <form action={action} method="post" data-wait-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>
           {next && <input type="hidden" name="next" value={next} />}

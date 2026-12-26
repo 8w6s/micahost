@@ -87,7 +87,7 @@ export const POST: APIRoute = async (context) => {
     state: result.state === 'awake' || result.state === 'idle_warning' ? 'awake' : 'sleeping',
     etaSeconds: result.accepted ? result.etaSeconds : null,
     // Generic refusal: never disclose wallet/cap/suspension specifics.
-    reason: result.accepted ? null : 'Chưa đánh thức được lúc này. Nhờ chủ server kiểm tra trong panel Micahost nhé.',
+    reason: result.accepted ? null : 'Chưa đánh thức được lúc này. Nhờ chủ server kiểm tra trong panel Micahost.',
     reason_code: result.accepted ? null : 'wake refused',
   }, result.accepted ? 200 : 409);
 };

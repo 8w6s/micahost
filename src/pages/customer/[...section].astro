@@ -363,7 +363,7 @@ if (invoice && Astro.request.method === 'POST') {
       return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=pending`, 303);
     }
     submitPaymentReference(invoice.id, account.id, String(form.get('reference') ?? ''));
-    void emailCustomerBilingual(account.id, `Đã nhận thông tin thanh toán ${invoice.number}`, `Payment details received for ${invoice.number}`, `Micahost đã nhận mã giao dịch bạn gửi cho hóa đơn ${invoice.number}. Admin sẽ đối chiếu tiền về trước khi xác nhận dịch vụ.`, `Micahost received the transaction reference you sent for invoice ${invoice.number}. An admin will reconcile the incoming payment before confirming your service.`, `/customer/invoices/${invoice.id}/`);
+    void emailCustomerBilingual(account.id, `Đã nhận thông tin thanh toán ${invoice.number}`, `Payment details received for ${invoice.number}`, `Micahost đã nhận mã giao dịch bạn gửi cho hóa đơn ${invoice.number}. Micahost đối chiếu tiền về rồi xác nhận dịch vụ.`, `Micahost received the transaction reference you sent for invoice ${invoice.number}. Micahost will reconcile the incoming payment before confirming your service.`, `/customer/invoices/${invoice.id}/`);
     return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=pending`, 303);
   } catch (caught) {
     const msg = caught instanceof Error ? caught.message : '';

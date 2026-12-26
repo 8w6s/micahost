@@ -328,7 +328,7 @@ export function parseDiskBytes(raw: string | null | undefined): number | null {
 
 function requireProfile(ctx: InstallerContext): InstallerProfile {
   if (!ctx.profile) {
-    fail('unsupported', 'Server này chưa hỗ trợ cài plugin/mod một chạm (cần Minecraft Java Paper hoặc Modded).', 409);
+    fail('unsupported', 'Server này chưa hỗ trợ cài plugin/mod tự động (cần Minecraft Java Paper hoặc Modded).', 409);
   }
   return ctx.profile!;
 }

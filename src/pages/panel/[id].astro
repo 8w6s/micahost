@@ -393,8 +393,8 @@ if (isGame) {
       }
     } catch {
       gameConnectionError = lang === 'en'
-        ? 'Failed to fetch data from MicaPanel. Reload or check node status.'
-        : 'Không lấy được dữ liệu từ MicaPanel. Thử tải lại hoặc kiểm tra trạng thái node.';
+        ? 'Could not load server data. Reload the page or contact support.'
+        : 'Không tải được dữ liệu máy chủ. Tải lại trang hoặc liên hệ hỗ trợ.';
     }
   } else if (isLegacyCore) {
     gameConnectionError = lang === 'en'

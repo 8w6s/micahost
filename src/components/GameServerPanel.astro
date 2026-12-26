@@ -602,7 +602,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div class="game-card-heading gp-card-head-compact">
               <div>
                 <h2>{lang === 'en' ? 'Server Information' : 'Thông tin server'}</h2>
-                <p>{lang === 'en' ? 'Display name and description shown in MicaPanel.' : 'Tên và mô tả hiển thị trong danh sách server.'}</p>
+                <p>{lang === 'en' ? 'Display name and description shown in the server list.' : 'Tên và mô tả hiển thị trong danh sách server.'}</p>
               </div>
             </div>
             <form class="gp-settings-form" data-settings-rename>
@@ -3508,7 +3508,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       if (btn) btn.disabled = true;
       try {
         await postJson(endpoint('settings-rename'), { name: String(fd.get('name') ?? ''), description: String(fd.get('description') ?? '') });
-        showFeedback(isEn ? 'Server name updated on MicaPanel.' : 'Đã cập nhật tên server trên MicaPanel.');
+        showFeedback(isEn ? 'Server name updated.' : 'Đã cập nhật tên server.');
       } catch (err) {
         showFeedback(err instanceof Error ? err.message : (isEn ? 'Could not rename server.' : 'Lỗi đổi tên server.'), true);
       } finally {

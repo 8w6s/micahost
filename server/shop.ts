@@ -2473,7 +2473,7 @@ export function settleInvoiceAutomatically(input: {
         outcome.accountId,
         `Đã cộng ví ${outcome.invoiceNumber} (quota gói tháng đã đầy)`,
         `Wallet credited for ${outcome.invoiceNumber} (monthly quota full)`,
-        `Hệ thống đã nhận thanh toán cho hóa đơn ${outcome.invoiceNumber}, nhưng quota gói tháng vừa đầy nên toàn bộ số tiền đã được cộng vào Ví Micahost và bạn đã vào danh sách chờ. Có slot trống, Micahost sẽ báo để bạn đặt lại bằng số dư ví.`,
+        `Micahost đã nhận thanh toán cho hóa đơn ${outcome.invoiceNumber}, nhưng gói tháng vừa hết chỗ nên toàn bộ số tiền đã được cộng vào ví Micahost và bạn đã vào danh sách chờ. Có chỗ trống, Micahost sẽ báo để bạn đặt lại bằng số dư ví.`,
         `We received payment for invoice ${outcome.invoiceNumber}, but the monthly-plan quota just filled up, so the full amount was credited to your Micahost wallet and you joined the waitlist. When a slot opens we will let you know so you can order again with your wallet balance.`,
         '/customer/wallet/',
       );
@@ -2482,7 +2482,7 @@ export function settleInvoiceAutomatically(input: {
         outcome.accountId,
         `Nạp ví thành công +${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫`,
         `Wallet top-up successful +${new Intl.NumberFormat('en-US').format(outcome.creditedAmount ?? input.amountVnd)} VND`,
-        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber} và cộng tiền trực tiếp vào Ví Micahost.`,
+        `Micahost đã nhận ${input.amountDisplay} qua ${providerLabel} cho hóa đơn ${outcome.invoiceNumber} và cộng tiền vào ví Micahost.`,
         `We received ${input.amountDisplay} via ${providerLabel} for invoice ${outcome.invoiceNumber} and credited it directly to your Micahost wallet.`,
         '/customer/wallet/',
       );
@@ -2491,7 +2491,7 @@ export function settleInvoiceAutomatically(input: {
         outcome.accountId,
         `Đã nhận khoản buổi chơi (${outcome.invoiceNumber})`,
         `Session payment received (${outcome.invoiceNumber})`,
-        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel} cho buổi chơi của bạn và ghi nhận vào buổi (cộng giờ chơi/gia hạn).${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ được giữ để hoàn lại cho người chuyển.` : ''}`,
+        `Micahost đã nhận ${input.amountDisplay} qua ${providerLabel} cho buổi chơi của bạn và ghi nhận vào buổi (cộng giờ chơi/gia hạn).${outcome.overpaidAmount ? ` Phần chuyển thừa ${new Intl.NumberFormat('vi-VN').format(outcome.overpaidAmount)} ₫ được giữ để hoàn lại cho người chuyển.` : ''}`,
         `We received ${input.amountDisplay} via ${providerLabel} for your play session and applied it to the session (added play time / extension).${outcome.overpaidAmount ? ` The overpaid ${new Intl.NumberFormat('en-US').format(outcome.overpaidAmount)} VND is held for refund to the sender.` : ''}`,
         '/customer/sessions/',
       );
@@ -2500,7 +2500,7 @@ export function settleInvoiceAutomatically(input: {
         outcome.accountId,
         `Nâng cấp dịch vụ thành công (${outcome.invoiceNumber})`,
         `Service upgrade successful (${outcome.invoiceNumber})`,
-        `Hệ thống đã nhận ${input.amountDisplay} qua ${providerLabel}. Cấu hình gói mới đang được áp dụng cho dịch vụ của bạn.`,
+        `Micahost đã nhận ${input.amountDisplay} qua ${providerLabel}. Cấu hình gói mới đang được áp dụng cho dịch vụ của bạn.`,
         `We received ${input.amountDisplay} via ${providerLabel}. The new plan configuration is being applied to your service.`,
         `/customer/services/${outcome.serviceId}/`,
       );
@@ -5457,7 +5457,7 @@ export function adminCreateDirectService(
       customer.id,
       `Hóa đơn mới ${outcome.invoiceNumber} từ Micahost`,
       `New invoice ${outcome.invoiceNumber} from Micahost`,
-      `Quản trị viên đã tạo đơn dịch vụ ${pkg.name} (${months} tháng). Vui lòng hoàn tất thanh toán hóa đơn ${outcome.invoiceNumber}.`,
+      `Micahost đã tạo đơn dịch vụ ${pkg.name} (${months} tháng) cho bạn. Hoàn tất thanh toán hóa đơn ${outcome.invoiceNumber} để bắt đầu.`,
       `An admin created a ${pkg.name} service order (${months} months). Please complete payment for invoice ${outcome.invoiceNumber}.`,
       `/customer/invoices/${outcome.invoiceId}/`,
     );

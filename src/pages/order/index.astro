@@ -162,8 +162,8 @@ if (Astro.request.method === 'POST') {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="description" content={vpsEnabled ? (lang === 'en' ? 'Configure your Micahost hosting, Cloud VPS, or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting, Cloud VPS hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.') : (lang === 'en' ? 'Configure your Micahost Hosting or Game Server plan before checkout.' : 'Tùy chỉnh cấu hình Hosting hoặc Game Server Micahost và xem tạm tính trước khi thanh toán.')} />
-  <title>{lang === 'en' ? 'Configure Order — Micahost' : 'Đặt dịch vụ nhanh — Micahost'}</title>
+  <meta name="description" content={vpsEnabled ? (lang === 'en' ? 'Configure your Micahost hosting, Cloud VPS, or game server plan before checkout.' : 'Chọn cấu hình hosting, Cloud VPS hoặc server game Micahost và xem tạm tính trước khi thanh toán.') : (lang === 'en' ? 'Configure your Micahost hosting or game server plan before checkout.' : 'Chọn cấu hình hosting hoặc server game Micahost và xem tạm tính trước khi thanh toán.')} />
+  <title>{lang === 'en' ? 'Order a service — Micahost' : 'Đặt dịch vụ — Micahost'}</title>
 </head>
 <body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
@@ -177,8 +177,8 @@ if (Astro.request.method === 'POST') {
     <section class="container public-order-wrap">
       <div class="public-order-head">
         <a href="/services/" class="breadcrumb">{m.common.services}</a>
-        <h1>{lang === 'en' ? 'Fast Order Setup' : 'Đặt dịch vụ nhanh'}</h1>
-        <p>{lang === 'en' ? 'Pick your plan and cycle in seconds. Advanced options are tucked neatly below.' : 'Chọn gói và chu kỳ thanh toán trong vài giây. Tùy chọn nâng cao nằm gọn bên dưới khi cần.'}</p>
+        <h1>{lang === 'en' ? 'Order a service' : 'Đặt dịch vụ'}</h1>
+        <p>{lang === 'en' ? 'Choose a plan and billing cycle.' : 'Chọn gói và chu kỳ thanh toán.'}</p>
       </div>
 
       <nav class="public-kind-tabs" aria-label={c.order.kindAria}>
@@ -198,10 +198,10 @@ if (Astro.request.method === 'POST') {
                 {requestedPlan
                   ? (lang === 'en'
                     ? <> — “{requestedPlan.name}”{requestedPlan.monthly_price ? ` (${currency(requestedPlan.monthly_price)}${c.common.perMonth})` : ''} cannot be ordered right now, so we selected <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}) instead. Please check the specs and price before paying.</>
-                    : <> — “{requestedPlan.name}”{requestedPlan.monthly_price ? ` (${currency(requestedPlan.monthly_price)}${c.common.perMonth})` : ''} hiện chưa đặt được nên Micahost đã chọn sẵn <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}) để bạn tham khảo. Kiểm tra lại cấu hình và giá trước khi thanh toán nhé.</>)
+                    : <> — “{requestedPlan.name}”{requestedPlan.monthly_price ? ` (${currency(requestedPlan.monthly_price)}${c.common.perMonth})` : ''} hiện chưa đặt được nên Micahost đã chọn sẵn <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}) để bạn tham khảo. Kiểm tra lại cấu hình và giá trước khi thanh toán.</>)
                   : (lang === 'en'
                     ? <> — that plan no longer exists, so we selected <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}) instead. Please check the specs and price before paying.</>
-                    : <> — gói đó không còn tồn tại nên Micahost đã chọn sẵn <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}). Kiểm tra lại cấu hình và giá trước khi thanh toán nhé.</>)}
+                    : <> — gói đó không còn tồn tại nên Micahost đã chọn sẵn <strong>{currentPlan.name}</strong> ({currency(currentPlan.monthly_price ?? 0)}{c.common.perMonth}). Kiểm tra lại cấu hình và giá trước khi thanh toán.</>)}
               </p>
             ) : (
               <p>
@@ -270,7 +270,7 @@ if (Astro.request.method === 'POST') {
                     <input type="radio" name="pub_plan" value={plan.id} checked={currentPlan.id === plan.id} />
                     <strong>{plan.name}</strong>
                     {plan.is_preorder === 1 && <span class="public-badge">{c.order.preorderBadge}</span>}
-                    {quotaFullFor(plan) && <span class="public-badge is-quota-full">{lang === 'en' ? 'Quota full · waitlist' : 'Quota đầy · chờ slot'}</span>}
+                    {quotaFullFor(plan) && <span class="public-badge is-quota-full">{lang === 'en' ? 'Monthly full · waitlist' : 'Gói tháng hết chỗ · danh sách chờ'}</span>}
                   </div>
                   <span class="public-plan-price"><strong>{currency(plan.monthly_price ?? 0)}</strong><small>{c.common.perMonth}</small></span>
                 </div>
@@ -364,10 +364,10 @@ if (Astro.request.method === 'POST') {
 
               <div class="public-quota-block" data-pub-quota-block hidden={!quotaFullForPlan}>
                 <p role="status">
-                  <strong>{lang === 'en' ? 'Monthly quota is full for this plan.' : 'Quota gói tháng của gói này đang đầy.'}</strong>
+                  <strong>{lang === 'en' ? 'Monthly places for this plan are full.' : 'Gói tháng của cấu hình này tạm hết chỗ.'}</strong>
                   {' '}{lang === 'en'
-                    ? 'Checkout is paused for this plan — join the waitlist and we will hold a slot for you, or play now with a split-bill session.'
-                    : 'Tạm chưa đặt mua được gói này — vào danh sách chờ để Micahost giữ slot khi có chỗ trống, hoặc chơi ngay theo buổi chia tiền.'}
+                    ? 'This plan cannot be ordered right now — join the waitlist and Micahost will hold a place for you, or play a split-bill session.'
+                    : 'Tạm chưa đặt mua được gói này — vào danh sách chờ để Micahost giữ chỗ khi có chỗ trống, hoặc chơi theo buổi chia tiền.'}
                 </p>
                 {account ? (
                   <form method="post" action="/order/">
@@ -380,7 +380,7 @@ if (Astro.request.method === 'POST') {
                     <Icon name="mica-bell" /> {lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ'}
                   </a>
                 )}
-                <a class="public-quota-session-link" href="/customer/sessions/">{lang === 'en' ? 'Play now with split-bill sessions' : 'Chơi ngay theo buổi chia tiền'} <Icon name="arrow-right" /></a>
+                <a class="public-quota-session-link" href="/customer/sessions/">{lang === 'en' ? 'Play a split-bill session' : 'Chơi theo buổi chia tiền'} <Icon name="arrow-right" /></a>
               </div>
               {checkoutState.reason === 'checkout-paused' ? (
                 <p class="catalog-order-note" role="status">{m.servicesPage.checkoutPaused}</p>
@@ -400,14 +400,14 @@ if (Astro.request.method === 'POST') {
                   {canPayWallet && <small class="public-wallet-note" data-pub-wallet-note>{c.order.walletFirstNote}</small>}
                   <button type="submit" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled={quotaFullForPlan}>
                     <span data-pub-pay-label hidden={quotaFullForPlan}>{canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')} <Icon name="arrow-right" /></span>
-                    <span data-pub-quota-label hidden={!quotaFullForPlan}>{lang === 'en' ? 'Quota full — join the waitlist above' : 'Quota đầy — vào danh sách chờ ở trên'}</span>
+                    <span data-pub-quota-label hidden={!quotaFullForPlan}>{lang === 'en' ? 'Monthly full — join the waitlist above' : 'Gói tháng hết chỗ — vào danh sách chờ ở trên'}</span>
                     <span data-pub-processing-label hidden><span class="checkout-spinner" aria-hidden="true"></span> {c.order.submitProcessing}</span>
                   </button>
                 </form>
               ) : (
                 <>
                   <button type="button" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled hidden={!quotaFullForPlan}>
-                    {lang === 'en' ? 'Quota full — join the waitlist above' : 'Quota đầy — vào danh sách chờ ở trên'}
+                    {lang === 'en' ? 'Monthly full — join the waitlist above' : 'Gói tháng hết chỗ — vào danh sách chờ ở trên'}
                   </button>
                   <a class="button button-primary public-continue-btn" href={initialContinueHref} data-pub-continue hidden={quotaFullForPlan}>
                     {account
@@ -418,9 +418,9 @@ if (Astro.request.method === 'POST') {
               )}
               <div class="public-sticky-bar" data-pub-sticky-bar>
                 <span class="public-sticky-total"><small>{c.order.totalLabel}</small><strong data-pub-sticky-total>{currency(initialTotal)}</strong></span>
-                <button type="button" class="button button-primary public-sticky-btn" data-pub-sticky-btn disabled={quotaFullForPlan}>{quotaFullForPlan ? (lang === 'en' ? 'Quota full' : 'Quota đầy') : canDirectCheckout ? (canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')) : (account ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng') : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán'))}</button>
+                <button type="button" class="button button-primary public-sticky-btn" data-pub-sticky-btn disabled={quotaFullForPlan}>{quotaFullForPlan ? (lang === 'en' ? 'Monthly full' : 'Hết chỗ tháng') : canDirectCheckout ? (canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')) : (account ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng') : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán'))}</button>
               </div>
-              <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates invoice immediately with VietQR ready.' : 'Tạo hóa đơn và hiện mã VietQR ngay lập tức.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cấu hình bạn chọn được giữ nguyên sau khi đăng nhập.')}</small>
+              <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates the invoice and shows the VietQR code.' : 'Bấm để tạo hóa đơn và hiện mã VietQR.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cấu hình bạn chọn được giữ nguyên sau khi đăng nhập.')}</small>
             </div>
           </aside>
         </div>
