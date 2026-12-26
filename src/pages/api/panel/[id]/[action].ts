@@ -130,6 +130,9 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'game-backup-delete': { limit: 10, windowMs: 10 * 60_000 },
   'game-backup-download': { limit: 20, windowMs: 10 * 60_000 },
   'file-upload': { limit: 30, windowMs: 10 * 60_000 },
+  /* Handshake GET is cheap and precedes every batch/retry; sharing
+     the POST bucket made a 30-file batch 429 its own tail (L3). */
+  'file-upload-handshake': { limit: 60, windowMs: 10 * 60_000 },
   'sleep-wake': { limit: 10, windowMs: 60_000 },
   'sleep-now': { limit: 10, windowMs: 60_000 },
   'sleep-link-rotate': { limit: 5, windowMs: 60_000 },
@@ -148,10 +151,14 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
 };
 const PANEL_DEFAULT_RATE = { limit: 240, windowMs: 60_000 };
 
-function panelRateLimited(accountId: number, serviceId: string, action: string): boolean {
-  const rule = PANEL_RATE_LIMITS[action] ?? PANEL_DEFAULT_RATE;
+function panelRateLimited(
+  accountId: number, serviceId: string, action: string, method = 'POST',
+): boolean {
+  const bucket = action === 'file-upload' && method === 'GET'
+    ? 'file-upload-handshake' : action;
+  const rule = PANEL_RATE_LIMITS[bucket] ?? PANEL_DEFAULT_RATE;
   return !panelLimiter.allow(
-    `panel:${accountId}:${serviceId}:${action}`,
+    `panel:${accountId}:${serviceId}:${bucket}`,
     rule.limit,
     rule.windowMs,
   );
@@ -335,6 +342,12 @@ function uploadBytesAllowed(accountId: number, serviceId: string, bytes: number)
   return true;
 }
 
+/** Give quota back when an upload is abandoned before any write. */
+function uploadBytesRelease(accountId: number, serviceId: string, bytes: number): void {
+  const window = uploadByteWindows.get(`${accountId}:${serviceId}`);
+  if (window) window.bytes = Math.max(0, window.bytes - bytes);
+}
+
 async function handleGameDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
@@ -380,8 +393,17 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     if (!uploadBytesAllowed(actorId, service.id, totalBytes)) {
       return errJson(m, 'rateLimited', 429);
     }
+    /* Client cancelled while the body was in flight: do not write
+       to the node at all, and refund the byte quota (bughunt12 L2).
+       A cancel after this point may still land — the tray copy says
+       so instead of claiming the file was not written. */
+    if (request.signal.aborted) {
+      uploadBytesRelease(actorId, service.id, totalBytes);
+      return json({ cancelled: true }, 499);
+    }
     const saved: string[] = [];
     for (const { file, name } of planned) {
+      if (request.signal.aborted) break;
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (isAgentNode(node)) {
         await writeAgentFileBytes(node, containerId, toAgentGameRel(`${directory}/${name}`), bytes);
@@ -1037,7 +1059,22 @@ async function addonState(service: ShopService) {
 async function handleAddonGet(service: ShopService, action: string, url: URL, m: ApiMessages, isEn: boolean) {
   try {
     const ctx = addonContext(service);
-    if (action === 'addons') return json({ addons: await addonState(service) });
+    if (action === 'addons') {
+      /* Tray poll (?poll=1) needs only busy/progress/outcome; the
+         full state re-lists installed addons from disk per target
+         dir, which at 2s cadence is the expensive part (L10). */
+      if (url.searchParams.get('poll') === '1') {
+        const ctx2 = addonContext(service);
+        return json({ addons: {
+          supported: Boolean(ctx2.profile),
+          operable: ctx2.operable,
+          installBusy: getServiceInstallLockState(service.id).busy,
+          opProgress: getOpProgress(service.id),
+          opOutcome: getOpOutcome(service.id),
+        } });
+      }
+      return json({ addons: await addonState(service) });
+    }
     if (action === 'addons-search') {
       const result = await searchAddons(ctx, {
         source: url.searchParams.get('source') ?? 'modrinth',
@@ -1164,7 +1201,7 @@ export const GET: APIRoute = async (context) => {
   if (result.response) return result.response;
   const { service, account } = result;
   const action = context.params.action;
-  if (panelRateLimited(account.id, service.id, String(action ?? ''))) {
+  if (panelRateLimited(account.id, service.id, String(action ?? ''), 'GET')) {
     return errJson(m, 'rateLimited', 429);
   }
   // M1: staff reading customer files/logs leaves an audit trail.

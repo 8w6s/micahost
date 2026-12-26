@@ -341,20 +341,26 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       if (preview) return;
       if (!document.hidden) {
         try {
-          const result = await api('addons');
+          /* Light poll: busy/progress/outcome only, no installed-list
+             disk scan every 2s (bughunt12 L10). */
+          const result = await api('addons', undefined, { poll: '1' });
           const addons = result.addons;
           opPollFailures = 0;
           state.installBusy = Boolean(addons.installBusy);
+          state.operable = addons.operable;
           const record = isAddonOpRecord(addons.opProgress)
             ? addons.opProgress : null;
           const resolved = resolveWatchedOps(
             record, addons.opOutcome ?? null);
           applyOpRecord(record);
           if (resolved) {
-            /* Refresh so the installed list shows the real result. */
-            state.installed = addons.installed;
-            state.modpack = addons.modpack ?? null;
-            state.operable = addons.operable;
+            /* One full refresh so the installed list shows the
+               real result. */
+            const full = await api('addons');
+            state.installed = full.addons.installed;
+            state.modpack = full.addons.modpack ?? null;
+            state.operable = full.addons.operable;
+            state.installBusy = Boolean(full.addons.installBusy);
             renderAll(null);
           } else {
             renderProfile();
