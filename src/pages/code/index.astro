@@ -147,14 +147,18 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
       </div>
     </section>
 
-    <section class="section container" id="dinh-vi-gia">
-      <div class="section-intro"><div><p class="eyebrow">{t.positionEyebrow}</p><h2>{t.positionHeading}</h2></div></div>
+    <section class="section container code-details-section" id="dinh-vi-gia">
+      <details class="code-details">
+        <summary><span><span class="eyebrow">{t.positionEyebrow}</span><strong>{t.positionHeading}</strong></span><span class="code-details-toggle">{t.detailsToggle}</span></summary>
       <p class="code-position-body">{fmt(t.positionBody, { mini: fmtVnd(CODE_TIERS[0].monthlyPriceVnd), standard: fmtVnd(CODE_TIERS[1].monthlyPriceVnd), plus: fmtVnd(CODE_TIERS[2].monthlyPriceVnd), pro: fmtVnd(CODE_TIERS[3].monthlyPriceVnd) })}</p>
       <p class="code-position-note">{t.positionNote}</p>
+      </details>
     </section>
 
-    <section class="section container" id="token">
-      <div class="section-intro"><div><p class="eyebrow">{t.tokenEyebrow}</p><h2>{t.tokenHeading}</h2></div><p>{t.tokenLead}</p></div>
+    <section class="section container code-details-section" id="token">
+      <details class="code-details">
+        <summary><span><span class="eyebrow">{t.tokenEyebrow}</span><strong>{t.tokenHeading}</strong></span><span class="code-details-toggle">{t.detailsToggle}</span></summary>
+        <p class="code-details-lead">{t.tokenLead}</p>
       <div class="code-env-card" aria-label={t.envCardAria}>
         <p class="code-env-title"><Icon name="mica-key" size={16} /> {fmt(t.envTitle, { name: discordEgg.name })} <span>{t.envExample}</span></p>
         {discordEgg.variables.map((v) => (
@@ -166,17 +170,27 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
         ))}
         <p class="code-env-note">{t.envNote}</p>
       </div>
+      </details>
     </section>
 
-    <section class="section container" id="quy-dinh">
-      <div class="section-intro"><div><p class="eyebrow">{t.rulesEyebrow}</p><h2>{t.rulesHeading}</h2></div><p>{t.rulesLead}</p></div>
+    <section class="section container code-details-section" id="quy-dinh">
+      <details class="code-details">
+        <summary><span><span class="eyebrow">{t.rulesEyebrow}</span><strong>{t.rulesHeading}</strong></span><span class="code-details-toggle">{t.detailsToggle}</span></summary>
+        <p class="code-details-lead">{t.rulesLead}</p>
       <div class="code-rules-grid">
         {CODE_TOS_RULES_VI.map((rule, index) => (
           <article class="code-rule-card"><h3><Icon name="mica-shield" size={16} /> {t.rules[index]?.title || rule.title}</h3><p>{t.rules[index]?.body || rule.body}</p></article>
         ))}
       </div>
       <p class="code-billing-note"><Icon name="mica-wallet" size={16} /> {t.billingNote}</p>
+      </details>
     </section>
+    <div class="code-sticky-cta">
+      <span>{published.length && checkoutAvailable ? t.summaryFrom.replace('{price}', fmtVnd(CODE_TIERS[0].monthlyPriceVnd)) : t.stickyClosedNote}</span>
+      {published.length && checkoutAvailable
+        ? <a class="button button-primary" href="/order/?type=code">{t.stickyOrder}</a>
+        : <a class="button button-primary" href="/register/?next=%2Fcode%2F">{t.stickyRegister}</a>}
+    </div>
   </main>
   <footer><div class="container footer-inner"><div><a class="brand" href="/"><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a><p>{t.footerTagline}</p></div><div class="footer-links"><a href="/hosting/">Hosting</a><a href="/game-server/">Game Server</a><a href="/code/">Code / Bot</a><a href="/terms/">{lang === 'en' ? 'Terms' : 'Điều khoản'}</a><a href="/privacy/">{lang === 'en' ? 'Privacy' : 'Bảo mật'}</a><a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a></div><p class="footer-note">© 2026 Micahost</p></div></footer>
   <script>
@@ -192,6 +206,15 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
     };
     menuButton?.addEventListener('click', () => setMenuOpen(menuButton.getAttribute('aria-expanded') !== 'true'));
     menu?.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setMenuOpen(false)));
+    const openCodeDetails = () => {
+      const id = location.hash.replace('#', '');
+      const section = id ? document.getElementById(id) : null;
+      section?.querySelector('details')?.setAttribute('open', '');
+    };
+    document.querySelectorAll<HTMLAnchorElement>('a[href^="#"]').forEach((link) => {
+      link.addEventListener('click', () => requestAnimationFrame(openCodeDetails));
+    });
+    openCodeDetails();
   </script>
   <style>
     .code-egg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
@@ -230,6 +253,48 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
     .code-position-body { color: var(--muted); font-size: 15px; line-height: 1.65; max-width: 78ch; margin: 0; }
     .code-position-note { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .code-details-section { padding-block: 10px; }
+    .code-details { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 4px 18px; }
+    .code-details > summary {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      min-height: 56px; padding: 10px 0; cursor: pointer; list-style: none;
+    }
+    .code-details > summary::-webkit-details-marker { display: none; }
+    .code-details > summary > span:first-child { display: grid; gap: 3px; min-width: 0; }
+    .code-details > summary .eyebrow { margin: 0; }
+    .code-details > summary strong { font-size: 18px; line-height: 1.3; }
+    .code-details-toggle { flex: none; color: var(--muted); font-size: 13px; font-weight: 800; }
+    .code-details-toggle::after { content: ' +'; font-size: 16px; }
+    .code-details[open] .code-details-toggle::after { content: ' −'; }
+    .code-details-lead { color: var(--muted); font-size: 14px; line-height: 1.6; margin: 0 0 16px; }
+    .code-details[open] { padding-bottom: 18px; }
+    .code-sticky-cta { display: none; }
+    @media (max-width: 800px) {
+      .product-hero { padding-block: 18px 8px; }
+      .product-hero .eyebrow { margin-top: 14px; }
+      .product-hero h1 { font-size: 30px; margin: 8px 0; }
+      .product-lead { font-size: 14px; line-height: 1.55; }
+      .product-summary { padding: 16px; }
+      .summary-main h2 { font-size: 20px; }
+      .summary-main p { font-size: 13px; line-height: 1.5; }
+      .summary-tags { display: none; }
+      .section { padding-block: 28px; }
+      .section-intro { margin-bottom: 14px; }
+      .code-egg-card, .code-tier-card, .code-rule-card, .code-env-card { padding: 16px; }
+      .code-egg-card h3, .code-tier-card h3, .code-rule-card h3 { margin-top: 10px; }
+      .code-tier-card ul { gap: 6px; margin-bottom: 10px; }
+      main { padding-bottom: 92px; }
+      .code-sticky-cta {
+        position: fixed; z-index: 30; inset: auto 0 0;
+        display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
+        padding: 10px max(14px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+        border-top: 1px solid var(--border);
+        background: color-mix(in srgb, var(--surface) 96%, transparent);
+        backdrop-filter: blur(14px);
+      }
+      .code-sticky-cta > span { color: var(--muted); font-size: 12px; line-height: 1.4; }
+      .code-sticky-cta .button { min-height: 52px; white-space: nowrap; }
+    }
     @media (max-width: 640px) {
       .code-egg-grid, .code-tier-grid, .code-rules-grid { grid-template-columns: 1fr; }
       /* Minor 8: bảng giới hạn cuộn ngang có gợi ý mép + cột đầu dính. */

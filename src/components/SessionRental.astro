@@ -105,7 +105,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 })}></div>
 
 {mode === 'list' && (
-  <div class="sr-stack">
+  <div class:list={["sr-stack", { "has-sessions": mySessions.length > 0 }]}>
     {notices.map((notice) => (
       <p class="client-alert warn sr-notice" role="status">
         <Icon name="bell" /> <strong>{noticeCopy(notice).title}</strong> {noticeCopy(notice).body}
@@ -121,6 +121,8 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         </div>
       </div>
       {products.length > 0 && (
+        <details class="sr-bundle-details">
+          <summary>{t.bundleBuyToggle}</summary>
         <form class="sr-form" data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-5h-factor={pricingCfg.session5hFactor} data-sr-bundle-bps={JSON.stringify({ 5: pricingCfg.bundleDiscountBps.sessions5, 10: pricingCfg.bundleDiscountBps.sessions10, 20: pricingCfg.bundleDiscountBps.sessions20 })}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
@@ -155,6 +157,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> {fmt(t.bundleBuy, { balance: vnd(account.balance ?? 0) })}</button>
           <small class="sr-note">{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[0]}<a href="/customer/wallet/">{t.bundleTopupLink}</a>{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[1]}</small>
         </form>
+        </details>
       )}
       {myBundles.length > 0 && (
         <ul class="sr-bundle-list">
@@ -663,6 +666,30 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   .sr-avatar.is-guest { background: var(--surface-raised); color: inherit; border: 1px dashed var(--brand-muted); }
   .sr-extend-qr { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: start; }
   .sr-extend-qr .sr-qr { flex-basis: 100%; }
+  .sr-bundle-details { margin-top: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+  .sr-bundle-details > summary {
+    display: flex; align-items: center; min-height: 52px; padding: 10px 16px;
+    font-weight: 800; cursor: pointer; list-style: none;
+  }
+  .sr-bundle-details > summary::-webkit-details-marker { display: none; }
+  .sr-bundle-details > summary::after { content: '+'; margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1; }
+  .sr-bundle-details[open] > summary::after { content: '−'; }
+  .sr-bundle-details > .sr-form { margin: 0; padding: 0 16px 16px; }
+  @media (max-width: 800px) {
+    /* Existing sessions are the returning user's first job; create follows,
+       bundle purchase stays last and collapsed. */
+    .sr-stack.has-sessions .sr-sec-mine { order: 1; }
+    .sr-stack.has-sessions .sr-sec-create { order: 2; }
+    .sr-form { gap: 10px; margin-top: 12px; }
+    .sr-form select, .sr-form input, .sr-join-row input, .sr-invite input, .sr-extend select {
+      min-height: 48px; font-size: 16px;
+    }
+    .sr-price-box { padding: 12px; gap: 8px; }
+    .sr-price-box strong { font-size: 16px; }
+    .sr-note a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 4px; }
+    .sr-session-row { min-height: 56px; padding: 12px; }
+    .sr-bundle-actions select { min-height: 48px; font-size: 16px; }
+  }
   @media (max-width: 720px) {
     .sr-form { grid-template-columns: 1fr; }
     .sr-price-box { grid-template-columns: 1fr; }
