@@ -59,7 +59,11 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
   động lại server (giao diện nhắc rõ; không tự restart).
 - Version Modrinth nhiều loader đóng gói nhiều jar: chọn file ghi rõ
   loader của server; không xác định được thì chặn thay vì lấy file
-  chính của loader khác.
+  chính của loader khác. Kể cả version chỉ có một file, nếu tên file
+  ghi loader khác (vd `coolmod-forge.jar` trên Fabric) cũng bị chặn;
+  jar sources/javadoc/dev không bao giờ là file chính (fabric-api
+  thật vẫn được chọn), datapack/resourcepack lấy file `.zip` hợp lệ
+  kể cả khi file primary sai đuôi.
 - Gợi ý phụ thuộc: Modrinth `dependencies` (tên tra qua
   `/v2/projects?ids=`), Hangar `pluginDependencies.PAPER`; đánh dấu
   đã cài/chưa cài, cảnh báo phụ thuộc bắt buộc còn thiếu sau khi cài.
@@ -79,7 +83,10 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
   6/10 phút. Upstream còn được throttle theo host (Hangar 260ms,
   Modrinth 120ms khoảng cách bắt đầu, hàng đợi có trần, deadline
   tổng 15 giây cho metadata; tải artifact tối đa 4 luồng đồng thời
-  toàn hệ thống, deadline tổng 120 giây) + cache metadata 60 giây
+  toàn hệ thống — modpack dùng tối đa một nửa số luồng (lane riêng)
+  để cài đơn lẻ luôn còn chỗ, hàng đợi chờ có ngân sách riêng và
+  deadline tải 120 giây chỉ bắt đầu khi đã có luồng, slot-bận được
+  thử lại trong deadline thay vì làm hỏng cả pack) + cache metadata 60 giây
   có trần số lượng lẫn dung lượng (riêng lúc cài luôn lấy tươi).
 - Audit: cài/gỡ thành công ghi `service_events` (ai, plugin/mod gì,
   version, nguồn, đường dẫn); nhân sự thao tác trên dịch vụ khách còn
@@ -139,34 +146,85 @@ kích thước từng file, trần 64MB/file, 600 file, tổng 1GB. Đường d�
 đích chỉ dưới thư mục cho phép (`mods/` chỉ `.jar`, `config/`, `kubejs/`,
 `resourcepacks/`/`datapacks/`/`world/datapacks/` chỉ `.zip`,
 `defaultconfigs/`, `scripts/`, …), chặn basename nhạy cảm
-(`ops.json`, `whitelist.json`, `eula.txt`, `server.jar`…) và đuôi
+(`ops.json`, `whitelist.json`, `eula.txt`, `server.jar`,
+`user_jvm_args.txt`, `velocity.toml`, `forwarding.secret`,
+`paper-global.yml`…), mọi đoạn đường dẫn bắt đầu bằng dấu chấm
+(`.env`, `config/.env`, `.git/…`), thư mục gốc viết hoa (`Mods/` —
+Minecraft không nạp, manifest sẽ nói dối) và đuôi
 thực thi/script (`.sh`, `.exe`, `.dll`…); không bao giờ chạy script
 trong pack. `overrides/` áp trước, `server-overrides/` đè lên,
 `client-overrides/` không bao giờ áp lên server; overrides trần
 1000 file/128MB, file gốc (vd `server.properties`) được phép trừ danh
-sách chặn.
+sách chặn. Entry zip ngoài chuẩn (vd `Overrides/` viết hoa) không
+được áp nhưng được đếm + nêu tên trong kết quả/giao diện thay vì im
+lặng bỏ qua. Zip reader từ chối thêm: header cục bộ lệch mục lục
+(tên/method/CRC), zip nhiều đĩa, mục lục vượt kích thước khai báo,
+dữ liệu lạ ở đầu file (SFX), tên entry mã hoá cũ không phải UTF-8/ASCII.
+
+Trước khi tải body pack, file `.mrpack` lớn hơn toàn bộ đĩa gói bị từ
+chối ngay; sau khi parse plan và **trước khi tải file index**, ngân
+sách đĩa được kiểm: pack + bản chụp dự phòng (file bị thay/cách ly/
+loại, tính theo kích thước thật trên đĩa, file pack cũ được trừ vì
+chuyển vào snapshot chứ không nhân đôi) + snapshot thế hệ trước +
+addon đơn lẻ không bị đụng tới phải vừa đĩa gói, nếu không từ chối
+với con số MB cụ thể (`disk-limit`, song ngữ). Tối đa 2 pack cài đồng
+thời toàn hệ thống theo ngân sách RAM 256MB (body pack + buffer
+staging). Hiện diện/kích thước mọi đường dẫn sẽ đụng tới được kiểm
+trước (một listing mỗi thư mục cha): listing lỗi/bị cắt (kể cả Docker
+exec vượt trần output — cờ `truncated` được truyền lên) hoặc đích đang
+là thư mục thì hủy trước khi di chuyển bất cứ thứ gì, không đoán
+"file không tồn tại".
 
 Áp dụng theo staging + journal: mọi file tải/trích xuất + kiểm hash vào
 `.mica-modpack-staging-<rand>/` trước; chỉ khi đủ mới rename vào chỗ.
-File bị ghi đè, file pack cũ bị loại và **mod `.jar` hiện có ngoài pack**
-(chuẩn modpack: server phải chạy đúng bộ mod của pack) được chuyển vào
-bản chụp dự phòng `.mica-modpack-prev-<rand>/` (giữ một thế hệ, ghi
-trong bản ghi pack) thay vì xoá — đây là snapshot trước cài của
-`mods/`+config bị đụng tới; giao diện vẫn nhắc sao lưu toàn server
-trước pack lớn. Lỗi ở bất kỳ bước nào trước khi ghi DB đều hoàn tác
-journal theo thứ tự ngược (xoá file mới, trả file cũ từ snapshot) và
-dọn staging. Một server giữ một pack (`service_modpacks` +
+Commit chạy song song có trần (6 rename đồng thời, hai pha: chuyển
+file cũ vào snapshot rồi rename file mới), dọn staging/snapshot cũ
+bằng một lệnh xoá đệ quy thay vì từng file; các pha ghi staging/
+commit/dọn có deadline riêng (tổng 30 phút, tải 15 phút). Agent cache
+tổng dung lượng quota theo delta ghi (TTL 10 giây/256 lần ghi) thay vì
+quét toàn cây mỗi file. File bị ghi đè, file pack cũ bị loại và
+**mod `.jar` hiện có ngoài pack** (chuẩn modpack: server phải chạy
+đúng bộ mod của pack) được chuyển vào bản chụp dự phòng
+`.mica-modpack-prev-<rand>/` (giữ một thế hệ, ghi trong bản ghi pack)
+thay vì xoá — đây là snapshot trước cài của `mods/`+config bị đụng
+tới; giao diện vẫn nhắc sao lưu toàn server trước pack lớn. Lỗi ở bất
+kỳ bước nào trước khi ghi DB đều hoàn tác journal (xoá file mới, trả
+file cũ từ snapshot) và dọn staging.
+
+Khóa cài/gỡ theo dịch vụ có timeout chờ 45 giây (`busy` song ngữ) thay
+vì xếp hàng vô hạn: thao tác xếp hàng sau pack lớn hoặc lỗi nhanh,
+hoặc bị kiểm tra ý định cũ — gỡ pack phải khớp đúng pack/version đã
+xác nhận, cài lại đúng project+version vừa được lượt trước cài xong
+(thử lại sau timeout proxy) là no-op để không phá snapshot gốc. Trong
+lúc cài/gỡ đang chạy, API panel chặn thao tác file/nguồn/console/
+backup-restore của cùng dịch vụ (409) và giao diện hiện trạng thái
+đang cài sau khi tải lại trang. Cài đơn lẻ không ghi đè được file
+thuộc manifest pack, mod cài thêm cạnh pack được cảnh báo sẽ bị cách
+ly khi cập nhật pack; bản ghi addon trùng file bị pack ghi đè/cách
+ly/loại bỏ đều bị huỷ liên kết.
+
+Một server giữ một pack (`service_modpacks` +
 `service_modpack_files` manifest từng file kèm sha256/nguồn
 index/overrides/server-overrides); cài pack khác = thay pack cũ theo
-cùng cơ chế, cập nhật = cài phiên bản mới (file bị loại vào snapshot),
-gỡ = xoá đúng file trong manifest (world + snapshot giữ nguyên; file
-xoá không được thì giữ bản ghi để gỡ lại). Bản ghi plugin/mod đơn lẻ
-trùng file bị pack ghi đè/cách ly sẽ bị huỷ liên kết. Rate limit cài
+cùng cơ chế, cập nhật = cài phiên bản mới (file bị loại vào snapshot).
+Gỡ pack: file manifest còn đúng kích thước ghim mới bị xoá, file đã
+bị sửa sau khi cài (kích thước lệch) được giữ lại và báo rõ; snapshot
+được **khôi phục** về chỗ cũ (mod cách ly + config cũ quay lại) rồi
+dọn cây snapshot — chỉ khi đích đã bị chiếm lại thì snapshot mới giữ
+lại kèm cảnh báo nêu đường dẫn, không mồ côi im lặng. World không bị
+đụng tới; file xoá không được thì giữ bản ghi để gỡ lại. Kiểm tra cập
+nhật gồm cả pack, chỉ gợi ý khi ngày phát hành mới hơn thật (thiếu
+ngày = không gợi ý hạ cấp) và bị gate operable như cài. Loader version
+của pack được ghi + cảnh báo lúc cài là server không ghim đúng phiên
+bản đó; Minecraft phải khớp đúng phiên bản (không nới `1.21` cho
+`1.21.4` — mod có thể không tương thích). Node Docker cần server đang
+chạy mới cài/gỡ được (exec vào container) và lỗi nêu rõ điều đó
+(`not-running`); node agent làm được khi server tắt. Rate limit cài
 pack 3/10 phút, gỡ 6/10 phút; cần xác nhận rõ ràng (`confirm`) và chỉ
-chủ dịch vụ/quản trị tối cao, audit như cài plugin/mod. Kiểm tra cập
-nhật gồm cả pack. Cài đồng bộ trong một request (deadline 15 phút,
-tải 4 luồng) — pack rất lớn có thể chạm timeout của proxy phía trước,
-khi đó journal/snapshot vẫn giữ server nhất quán.
+chủ dịch vụ/quản trị tối cao, audit như cài plugin/mod. Cài đồng bộ
+trong một request — pack rất lớn có thể chạm timeout của proxy phía
+trước, khi đó journal/snapshot vẫn giữ server nhất quán và thử lại
+cùng version là no-op an toàn.
 
 ## Chưa làm
 

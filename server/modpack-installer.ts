@@ -1451,7 +1451,7 @@ async function nodeOp<T>(run: () => Promise<T>): Promise<T> {
 
 const fileOps = {
   async ensureDir(ctx: InstallerContext, dir: string) {
-    if (deps.ensureDir) return deps.ensureDir(ctx, dir);
+    if (deps.ensureDir) return nodeOp(() => deps.ensureDir!(ctx, dir));
     const node = nodeFor(ctx);
     await nodeOp(async () => {
       if (isAgent(node)) await mkdirAgentPath(node, ctx.containerId!, dir);
@@ -1460,7 +1460,7 @@ const fileOps = {
   },
   async listFiles(ctx: InstallerContext, dir: string): Promise<FileListing> {
     if (deps.listFiles) {
-      const result = await deps.listFiles(ctx, dir);
+      const result = await nodeOp(() => deps.listFiles!(ctx, dir));
       return Array.isArray(result)
         ? { entries: result.map((name) => ({ name, size: null })), truncated: false, directories: [] }
         : { directories: [], ...result };
@@ -1492,7 +1492,7 @@ const fileOps = {
     };
   },
   async readFile(ctx: InstallerContext, relPath: string): Promise<string> {
-    if (deps.readFile) return deps.readFile(ctx, relPath);
+    if (deps.readFile) return nodeOp(() => deps.readFile!(ctx, relPath));
     const node = nodeFor(ctx);
     return nodeOp(async () => {
       if (isAgent(node)) {
@@ -1502,7 +1502,7 @@ const fileOps = {
     });
   },
   async writeFile(ctx: InstallerContext, relPath: string, bytes: Uint8Array) {
-    if (deps.writeFile) return deps.writeFile(ctx, relPath, bytes);
+    if (deps.writeFile) return nodeOp(() => deps.writeFile!(ctx, relPath, bytes));
     const node = nodeFor(ctx);
     await nodeOp(async () => {
       if (isAgent(node)) await writeAgentFileBytes(node, ctx.containerId!, relPath, bytes);
@@ -1512,7 +1512,7 @@ const fileOps = {
   async renameFile(
     ctx: InstallerContext, from: string, to: string, opts: { replace?: boolean } = {},
   ) {
-    if (deps.renameFile) return deps.renameFile(ctx, from, to, opts);
+    if (deps.renameFile) return nodeOp(() => deps.renameFile!(ctx, from, to, opts));
     const node = nodeFor(ctx);
     await nodeOp(async () => {
       if (isAgent(node)) {
@@ -1524,7 +1524,7 @@ const fileOps = {
     });
   },
   async deleteFile(ctx: InstallerContext, relPath: string) {
-    if (deps.deleteFile) return deps.deleteFile(ctx, relPath);
+    if (deps.deleteFile) return nodeOp(() => deps.deleteFile!(ctx, relPath));
     const node = nodeFor(ctx);
     await nodeOp(async () => {
       if (isAgent(node)) await deleteAgentPath(node, ctx.containerId!, relPath);

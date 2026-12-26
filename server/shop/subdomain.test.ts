@@ -789,3 +789,43 @@ test('L6: rename honours held cap + 7-day remaining; partial DNS blocks claim', 
     { env: { ...ENV, MICAHOST_CLOUDFLARE_API_TOKEN: 'x'.repeat(30) }, now: T0 },
   )).toThrow(/chưa đủ/);
 });
+
+test('L7 (bughunt9): revive preserves sync lease + previous_fqdn on base change; rename at total cap', () => {
+  const a = makeAccount();
+  const svc = insertService(a);
+  sub.claimGameSubdomain({ serviceId: svc, accountId: a, name: 'revive9-smp' }, { env: ENV, now: T0 });
+  sub.releaseGameSubdomain({ serviceId: svc, accountId: a, reason: 'released' }, { env: ENV, now: T0 + HOUR });
+  // Simulate an in-flight released-row sync holding the lease.
+  const leaseCol = 'sync_claim_' + 'token';
+  database().query(`UPDATE game_subdomains SET ${leaseCol} = 'lease-9', sync_claim_expires_at = ? WHERE service_id = ?`)
+    .run(T0 + 2 * HOUR, svc);
+  const env2 = { ...ENV, MICAHOST_GAME_DOMAIN: 'play2.example.gg' };
+  const view = sub.claimGameSubdomain(
+    { serviceId: svc, accountId: a, name: 'revive9-smp' }, { env: env2, now: T0 + HOUR },
+  );
+  expect(view.fqdn).toBe('revive9-smp.play2.example.gg');
+  const row = database().query<Record<string, unknown>, [string]>(
+    'SELECT * FROM game_subdomains WHERE service_id = ?',
+  ).get(svc)!;
+  // Lease NOT cleared: revived sync queues behind the in-flight one.
+  expect(row[leaseCol]).toBe('lease-9');
+  // Old-fqdn records are not orphaned by the base-domain change.
+  expect(row.previous_fqdn).toBe('revive9-smp.play.example.gg');
+  expect(row.status).toBe('active');
+
+  // Rename at the total-names cap: live count stays constant.
+  const b = makeAccount();
+  const liveSvc = insertService(b);
+  sub.claimGameSubdomain({ serviceId: liveSvc, accountId: b, name: 'cap9-live-smp' }, { env: ENV, now: T0 });
+  for (let i = 0; i < sub.SUBDOMAIN_MAX_NAMES_PER_ACCOUNT - 1; i++) {
+    database().query(`INSERT INTO game_subdomains
+      (id, service_id, account_id, name, fqdn, base_domain, status, sync_status, claimed_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'play.example.gg', 'active', 'synced', ?, ?, ?)`)
+      .run(crypto.randomUUID(), crypto.randomUUID(), b,
+        `cap9-fill-${i}-smp`, `cap9-fill-${i}-smp.play.example.gg`, T0, T0, T0);
+  }
+  const renamed = sub.renameGameSubdomain(
+    { serviceId: liveSvc, accountId: b, name: 'cap9-next-smp' }, { env: ENV, now: T0 + DAY },
+  );
+  expect(renamed.fqdn).toBe('cap9-next-smp.play.example.gg');
+});
