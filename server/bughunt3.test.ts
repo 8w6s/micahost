@@ -262,11 +262,11 @@ test('M9: requireIdempotencyKey rejects missing/invalid keys', () => {
 
 test('M7: pricing config syncs seeded promo coupons, preserves disabled', () => {
   shop.seedPromoCoupons(db);
-  db.query("UPDATE coupons SET enabled = 0 WHERE code = 'CODEMINI9K'").run();
+  db.query("UPDATE coupons SET enabled = 0 WHERE code = 'CODEMINI50'").run();
   const cfg = pricing.getPricingConfig();
   pricing.savePricingConfig({
     ...cfg,
-    promo: { ...cfg.promo, firstMonthDiscountPercent: 40, codeMiniFirstMonthVnd: 12_000 },
+    promo: { ...cfg.promo, firstMonthDiscountPercent: 40, codeMiniFirstMonthVnd: 2_700 },
   }, adminId);
   const thangDau = db.query<{ discount_value: number; description: string; enabled: number }, []>(
     "SELECT discount_value, description, enabled FROM coupons WHERE code = 'THANGDAU25'",
@@ -274,9 +274,9 @@ test('M7: pricing config syncs seeded promo coupons, preserves disabled', () => 
   expect(thangDau.discount_value).toBe(40);
   expect(thangDau.description).toContain('40%');
   const codeMini = db.query<{ discount_value: number; enabled: number }, []>(
-    "SELECT discount_value, enabled FROM coupons WHERE code = 'CODEMINI9K'",
+    "SELECT discount_value, enabled FROM coupons WHERE code = 'CODEMINI50'",
   ).get()!;
-  expect(codeMini.discount_value).toBe(7_000);
+  expect(codeMini.discount_value).toBe(70); // Mini 9.000 -> 2.700 = -70%
   expect(codeMini.enabled).toBe(0);
   // Restore defaults for later tests.
   pricing.savePricingConfig(cfg, adminId);

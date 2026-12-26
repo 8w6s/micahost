@@ -80,14 +80,14 @@ test('catalog đủ top tier + second tier, slug duy nhất', () => {
   expect(gameBySlug('lien-quan')).toBeNull();
 });
 
-test('giá gợi ý draft: thang premium theo RAM, CS2 +50k disk, 32GB không bán tháng', () => {
+test('giá gợi ý draft: thang trần theo RAM, CS2 +50k disk, 32GB không bán tháng', () => {
   const drafts = gameDraftProducts();
   const byEggRam = (eggId: string, ram: string) =>
     drafts.find((d) => d.provisionConfig.eggId === eggId && d.ram === ram);
-  expect(byEggRam('minecraft-paper', '3 GB')?.suggestedMonthlyPriceVnd).toBe(115_000);
-  expect(byEggRam('minecraft-paper', '6 GB')?.suggestedMonthlyPriceVnd).toBe(219_000);
-  expect(byEggRam('cs2', '4 GB')?.suggestedMonthlyPriceVnd).toBe(149_000 + 50_000);
-  expect(byEggRam('cs2', '8 GB')?.suggestedMonthlyPriceVnd).toBe(289_000 + 50_000);
+  expect(byEggRam('minecraft-paper', '3 GB')?.suggestedMonthlyPriceVnd).toBe(75_000);
+  expect(byEggRam('minecraft-paper', '6 GB')?.suggestedMonthlyPriceVnd).toBe(135_000);
+  expect(byEggRam('cs2', '4 GB')?.suggestedMonthlyPriceVnd).toBe(95_000 + 50_000);
+  expect(byEggRam('cs2', '8 GB')?.suggestedMonthlyPriceVnd).toBe(169_000 + 50_000);
   const pal32 = byEggRam('palworld', '32 GB');
   expect(pal32?.suggestedMonthlyPriceVnd).toBeNull();
   expect(pal32?.publishWarning).toContain('không xuất bản');

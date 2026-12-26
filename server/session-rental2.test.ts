@@ -90,18 +90,18 @@ afterAll(() => {
 });
 
 test('bundle math: discount per pack, per-session rounds down to 100, total divides evenly', () => {
-  // Buổi 3h gói 4GB = sàn 20.000 ₫; bundle giảm -5/-10/-15%.
+  // Buổi 3h gói 4GB = sàn 8.000 ₫; bundle giảm -5/-10/-15%.
   expect(rental.bundlePriceVnd('4 GB', 3, 5)).toMatchObject({
-    listPerSession: 20_000, pricePerSession: 19_000, total: 95_000, saved: 5_000, validDays: 90,
+    listPerSession: 8_000, pricePerSession: 7_600, total: 38_000, saved: 2_000, validDays: 90,
   });
   expect(rental.bundlePriceVnd('4 GB', 3, 10)).toMatchObject({
-    pricePerSession: 18_000, total: 180_000, saved: 20_000, validDays: 180,
+    pricePerSession: 7_200, total: 72_000, saved: 8_000, validDays: 180,
   });
   expect(rental.bundlePriceVnd('4 GB', 3, 20)).toMatchObject({
-    pricePerSession: 17_000, total: 340_000, saved: 60_000, validDays: 365,
+    pricePerSession: 6_800, total: 136_000, saved: 24_000, validDays: 365,
   });
-  // Tier 12GB: giá lẻ 35.000, gói 5 giảm 5% -> 33.200/buổi (tròn xuống 100).
-  expect(rental.bundlePriceVnd('12 GB', 3, 5).pricePerSession).toBe(33_200);
+  // Tier 12GB: giá lẻ 20.000, gói 5 giảm 5% -> 19.000/buổi.
+  expect(rental.bundlePriceVnd('12 GB', 3, 5).pricePerSession).toBe(19_000);
   for (const sessions of [5, 10, 20]) {
     const price = rental.bundlePriceVnd('8 GB', 4, sessions);
     expect(price.total).toBe(price.pricePerSession * sessions);
@@ -116,8 +116,8 @@ test('bundle buy with wallet, redeem activates covered session, friend joins fre
   const bundle = rental.buySessionBundle({
     accountId: hostId, productId: PRODUCT_ID, sessionHours: 3, sessions: 5,
   });
-  expect(bundle.price_paid).toBe(95_000);
-  expect(balanceOf(hostId)).toBe(5_000);
+  expect(bundle.price_paid).toBe(38_000);
+  expect(balanceOf(hostId)).toBe(62_000);
   expect(bundle.status).toBe('active');
 
   const session = rental.redeemSessionBundle({
@@ -127,7 +127,7 @@ test('bundle buy with wallet, redeem activates covered session, friend joins fre
   expect(session.bundle_id).toBe(bundle.id);
   expect(session.ends_at! - session.starts_at!).toBe(3 * 3_600_000);
   const view = rental.getRentalSessionView(session.id, hostId)!;
-  expect(view.paid_total).toBe(20_000); // giá lẻ buổi 3h 4GB, host bao trọn
+  expect(view.paid_total).toBe(8_000); // giá lẻ buổi 3h 4GB, host bao trọn
   expect(view.remaining_amount).toBe(0);
 
   // Bạn vào theo ghế miễn phí, không phải trả phần chia.
@@ -150,11 +150,11 @@ test('bundle refund returns unused sessions at paid per-session price; expiry ki
   const bundle = rental.buySessionBundle({
     accountId: hostId, productId: PRODUCT_ID, sessionHours: 3, sessions: 10,
   });
-  expect(balanceOf(hostId)).toBe(320_000); // 500.000 - gói 10 buổi 180.000
+  expect(balanceOf(hostId)).toBe(428_000); // 500.000 - gói 10 buổi 72.000
   rental.redeemSessionBundle({ bundleId: bundle.id, accountId: hostId, splitCount: 2 });
   const refund = rental.refundSessionBundle(bundle.id, hostId);
-  expect(refund).toMatchObject({ refundedSessions: 9, refundAmount: 9 * 18_000 });
-  expect(balanceOf(hostId)).toBe(320_000 + 162_000);
+  expect(refund).toMatchObject({ refundedSessions: 9, refundAmount: 9 * 7_200 });
+  expect(balanceOf(hostId)).toBe(428_000 + 64_800);
   expect(() => rental.refundSessionBundle(bundle.id, hostId)).toThrow('bundle not active');
   expect(() => rental.redeemSessionBundle({ bundleId: bundle.id, accountId: hostId }))
     .toThrow('bundle not active');
@@ -202,12 +202,11 @@ test('guest link: signed token, tamper/revoke rejected, view leaks no private fi
   const view = rental.getGuestSessionView(token)!;
   expect(view.title).toBe('Tối nay sinh tồn');
   expect(view.host_display_name).toBe('Chủ Buổi Hai');
-  expect(view.total_amount).toBe(30_000); // buổi 5h gói 4GB = 1,5× sàn
-  // Phần chia 7.500 > QR khách tối thiểu 2.000 nên khách trả đúng phần chia.
-  expect(view.guest_amount).toBe(7_500);
-  // Sàn 20.000/chia tối đa 10 người -> phần chia mới luôn >= 2.000 (= mức
-  // tối thiểu khách ở chia 10); mức tối thiểu chỉ còn bind buổi cũ trước
-  // khi nâng sàn (tổng 5.000, phần chia 1.250 -> khách trả 2.000).
+  expect(view.total_amount).toBe(12_000); // buổi 5h gói 4GB = 1,5× sàn
+  // Phần chia 3.000 > QR khách tối thiểu 2.000 nên khách trả đúng phần chia.
+  expect(view.guest_amount).toBe(3_000);
+  // Sàn buổi 8.000 chia 10 người -> phần chia 800 < tối thiểu khách
+  // 2.000 nên khách trả 2.000, phần dư thành giờ chơi thêm.
   expect(rental.guestShareAmountVnd(
     { total_amount: 20_000, split_count: 10 } as unknown as Parameters<typeof rental.guestShareAmountVnd>[0], 0,
   )).toBe(2_000);
@@ -249,7 +248,7 @@ test('guest VietQR: fixed amount, idempotent key, credit adds time like member p
   const session = rental.createRentalSession({
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 5, splitCount: 4,
   });
-  // Host trả phần mình 7.500/30.000 -> bật ngay 1,25 giờ.
+  // Host trả phần mình 3.000/12.000 -> bật ngay 1,25 giờ.
   rental.payShareWithWallet(session.id, hostId);
   let view = rental.getRentalSessionView(session.id, hostId)!;
   expect(view.session.ends_at! - view.session.starts_at!).toBe(1.25 * 3_600_000);
@@ -266,7 +265,7 @@ test('guest VietQR: fixed amount, idempotent key, credit adds time like member p
   const payment = rental.createGuestQrPayment(token, {
     displayName: 'Minh Anh', guestKey: 'guest-key-123456',
   });
-  expect(payment.amount).toBe(7_500);
+  expect(payment.amount).toBe(3_000);
   expect(payment.reused).toBe(false);
   // Bấm lại cùng guest_key: dùng lại QR cũ, không sinh hoá đơn trùng.
   const retry = rental.createGuestQrPayment(token, {
@@ -280,18 +279,18 @@ test('guest VietQR: fixed amount, idempotent key, credit adds time like member p
   expect(invoice).toEqual({ invoice_type: 'session_share', status: 'unpaid' });
 
   // SePay xác nhận đúng số tiền cố định; webhook trùng bị chặn.
-  const settled = settleInvoice(payment.invoiceId!, 7_500, 'sepay-guest-1');
+  const settled = settleInvoice(payment.invoiceId!, 3_000, 'sepay-guest-1');
   expect(settled.settled).toBe(true);
   expect(settled.isSessionShare).toBe(true);
-  expect(settleInvoice(payment.invoiceId!, 7_500, 'sepay-guest-1').reason).toBe('duplicate');
+  expect(settleInvoice(payment.invoiceId!, 3_000, 'sepay-guest-1').reason).toBe('duplicate');
   // Tiền khách không đi qua ví host.
   expect(balanceOf(hostId)).toBe(hostBalanceAfterPay);
 
   expect(rental.syncSessionPayments(session.id)).toBe(1);
   view = rental.getRentalSessionView(session.id, hostId)!;
-  expect(view.guest_paid_total).toBe(7_500);
-  expect(view.paid_total).toBe(7_500 + 7_500);
-  // +7.500/30.000 của 5 giờ = +1,25 giờ chơi.
+  expect(view.guest_paid_total).toBe(3_000);
+  expect(view.paid_total).toBe(3_000 + 3_000);
+  // +3.000/12.000 của 5 giờ = +1,25 giờ chơi.
   expect(view.session.ends_at! - view.session.starts_at!).toBe(2.5 * 3_600_000);
   expect(view.guest_payments[0]?.display_name).toBe('Minh Anh');
   // Sync lại / tạo QR lại cùng key không cộng giờ hai lần.
@@ -306,7 +305,7 @@ test('guest VietQR: fixed amount, idempotent key, credit adds time like member p
   // Trang khách thấy khách đã trả trong danh sách ai đã trả.
   const guestView = rental.getGuestSessionView(token)!;
   expect(guestView.payers.some((p) => p.is_guest && p.display_name === 'Minh Anh' && p.paid)).toBe(true); // họ + tên gọi, không cắt còn một từ
-  expect(guestView.paid_total).toBe(15_000);
+  expect(guestView.paid_total).toBe(6_000);
 });
 
 test('guest pays while collecting; host activation counts guest money; cancel escrows guest refund (M2)', () => {
@@ -318,14 +317,14 @@ test('guest pays while collecting; host activation counts guest money; cancel es
   const payment = rental.createGuestQrPayment(token, {
     displayName: 'Khách Sớm', guestKey: 'guest-key-early-1',
   });
-  expect(payment.amount).toBe(15_000); // phần chia 15.000 (buổi 5h 30.000/chia 2)
-  settleInvoice(payment.invoiceId!, 15_000, 'sepay-guest-early');
+  expect(payment.amount).toBe(6_000); // phần chia 6.000 (buổi 5h 12.000/chia 2)
+  settleInvoice(payment.invoiceId!, 6_000, 'sepay-guest-early');
   expect(rental.syncSessionPayments(session.id)).toBe(1);
   // Host chưa trả: buổi chưa bật dù khách đã trả.
   let view = rental.getRentalSessionView(session.id, hostId)!;
   expect(view.session.status).toBe('collecting');
-  expect(view.paid_total).toBe(15_000);
-  // Host trả phần mình -> bật đủ 5 giờ (15.000 khách + 15.000 host).
+  expect(view.paid_total).toBe(6_000);
+  // Host trả phần mình -> bật đủ 5 giờ (6.000 khách + 6.000 host).
   rental.payShareWithWallet(session.id, hostId);
   view = rental.getRentalSessionView(session.id, hostId)!;
   expect(view.session.status).toBe('active');
@@ -377,7 +376,7 @@ test('extend by QR one-tap: reuse pending QR, sync extends session', () => {
   const before = rental.getRentalSessionView(session.id, hostId)!.session.ends_at!;
   expect(() => rental.createExtendQrInvoice(session.id, friendId, 1)).toThrow('session not found');
   const invoice = rental.createExtendQrInvoice(session.id, hostId, 2);
-  expect(invoice.amount).toBe(10_000); // gia hạn 2h × 5.000 (4GB), không chạm sàn buổi
+  expect(invoice.amount).toBe(4_000); // gia hạn 2h × 2.000 (4GB), không chạm sàn buổi
   expect(rental.createExtendQrInvoice(session.id, hostId, 2).invoiceId).toBe(invoice.invoiceId);
   settleInvoice(invoice.invoiceId, invoice.amount, 'sepay-extend-1');
   expect(rental.syncSessionPayments(session.id)).toBe(1);
@@ -519,13 +518,13 @@ test('H5: session service gets no renewal invoice, no expiry suspension; activat
     hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 3, splitCount: 2,
   });
   rental.joinRentalSession(session.invite_code, friendId);
-  rental.payShareWithWallet(session.id, hostId); // host share only: 10.000 of 20.000
+  rental.payShareWithWallet(session.id, hostId); // host share only: 4.000 of 8.000
   const view = rental.getRentalSessionView(session.id, hostId)!;
   expect(view.session.status).toBe('active');
   const invoice = database().query<{ amount: number; invoice_type: string; status: string }, [string]>(
     'SELECT amount, invoice_type, status FROM invoices WHERE order_id = ?',
   ).get(view.session.order_id!)!;
-  expect(invoice).toEqual({ amount: 10_000, invoice_type: 'session', status: 'paid' });
+  expect(invoice).toEqual({ amount: 4_000, invoice_type: 'session', status: 'paid' });
   // Make the service look like an ordinary active monthly service near expiry.
   database().query("UPDATE services SET status = 'active' WHERE id = ?").run(view.session.service_id!);
   database().query('UPDATE rental_sessions SET provisioned_at = starts_at WHERE id = ?').run(session.id);
@@ -552,8 +551,8 @@ test('H6: unprovisioned session auto-refunds shares after deadline; clock shifts
   rental.joinRentalSession(session.invite_code, friendId);
   rental.payShareWithWallet(session.id, friendId);
   rental.payShareWithWallet(session.id, hostId);
-  expect(balanceOf(hostId)).toBe(90_000);
-  expect(balanceOf(friendId)).toBe(90_000);
+  expect(balanceOf(hostId)).toBe(96_000);
+  expect(balanceOf(friendId)).toBe(96_000);
   const view = rental.getRentalSessionView(session.id, hostId)!;
   // Service stays pending past the provision deadline -> full refund.
   rental.sweepRentalSessions(view.session.provision_deadline_at! + 1000);
