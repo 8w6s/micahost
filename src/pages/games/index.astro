@@ -3,6 +3,7 @@ import GamesShell from '../../components/GamesShell.astro';
 import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameCatalog, liveLineupEntry, sellableLineupEntry } from '../../../server/games-catalog';
+import { monthlySlotFits } from '../../../server/publish';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { getPricingConfig, monthlyCapVnd, parseRamGb, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
@@ -32,7 +33,14 @@ const stateFor = (game: (typeof games)[number]) => {
   const open = mine.filter((p) => isCatalogProductOrderable(p));
   const cheapest = (list: typeof mine, key: (p: (typeof mine)[number]) => number) =>
     list.length ? list.reduce((a, b) => (key(a) <= key(b) ? a : b)) : null;
-  const cheapestOpen = cheapest(open, (p) => p.monthly_price ?? 0);
+  // Bughunt29: ux7 made the detail page quota-truthful but cards here
+  // still said "Đang mở bán / Đặt gói" into a waitlist-only order page
+  // (the real pre-launch state). Mirror the detail quota rule:
+  // pay-by-play exempt, a notified waitlist hold for this account fits.
+  const fitting = open.filter((p) => p.provision_config?.billingType === 'pay_by_play'
+    || monthlySlotFits(parseRamGb(p.ram)!, account?.id, Date.now(), p.id, { snapshot: true }));
+  const cheapestOpen = cheapest(fitting, (p) => p.monthly_price ?? 0);
+  const cheapestQuota = cheapest(open, (p) => p.monthly_price ?? 0);
   // Bughunt27: session-bookable means listSessionProducts would list
   // it (location + image via isCatalogProductOrderable), not merely
   // enabled+priced — imageless/location-less rows promised a session
@@ -40,8 +48,8 @@ const stateFor = (game: (typeof games)[number]) => {
   const cheapestSession = cheapest(open, (p) => sessionPriceForRamVnd(p.ram, 3, pricingCfg, p.provision_config?.session3hPriceVnd));
   return {
     state: !game.gspSellable ? 'license'
-      : cheapestOpen ? 'open' : cheapestSession ? 'session' : 'draft',
-    cheapestOpen, cheapestSession,
+      : cheapestOpen ? 'open' : cheapestQuota ? 'quota' : cheapestSession ? 'session' : 'draft',
+    cheapestOpen, cheapestQuota, cheapestSession,
     price: cheapestOpen?.monthly_price ?? 0,
   } as const;
 };
@@ -104,10 +112,10 @@ const suggestedFor = (eggId: string, ramMb: number) =>
 
     <div class="games-grid" data-grid>
       {[...games].sort((a, b) => {
-        const rank = { open: 0, session: 1, draft: 2, license: 3 } as const;
+        const rank = { open: 0, quota: 1, session: 2, draft: 3, license: 4 } as const;
         return rank[stateFor(a).state] - rank[stateFor(b).state];
       }).map((game) => {
-        const { state, cheapestOpen, cheapestSession, price } = stateFor(game);
+        const { state, cheapestOpen, cheapestQuota, cheapestSession, price } = stateFor(game);
         const gspLabel = game.gspLabel ? (t.gspLabels[game.gspStatus] || game.gspLabel) : null;
         const byRam = [...game.egg.mica.resourcePresets].sort((a, b) => a.ramMb - b.ramMb);
         const small = byRam[0];
@@ -119,7 +127,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
             <div class="game-card-top">
               <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={28} /></span>
               <span class:list={['game-badge', state === 'open' && 'open', state === 'session' && 'session']}>
-                {state === 'open' ? t.stateOpen : state === 'session' ? t.stateSession : state === 'license' ? (gspLabel ?? t.stateDraft) : t.stateDraft}
+                {state === 'open' ? t.stateOpen : state === 'quota' ? t.stateQuotaFull : state === 'session' ? t.stateSession : state === 'license' ? (gspLabel ?? t.stateDraft) : t.stateDraft}
               </span>
             </div>
             <h2><a href={`/games/${game.slug}/`}>{game.title}</a></h2>
@@ -141,7 +149,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
                 ? <span class="soon">{t.gspPriceHeld}</span>
                 : state === 'open'
                 ? <strong>{fmt(t.priceFrom, { price: fmtVnd(price) })}</strong>
-                : state === 'session' && cheapestSession
+                : (state === 'session' || state === 'quota') && cheapestSession
                   ? <strong>{fmt(t.priceSessionFrom, { price: fmtVnd(sessionPriceForRamVnd(cheapestSession.ram, 3, pricingCfg, cheapestSession.provision_config?.session3hPriceVnd)) })}</strong>
                   : suggestedFor(game.egg.id, small.ramMb)
                     ? fmt(t.priceDraft, { hourly: fmtVnd(payByPlayHourlyVnd(small.ramMb / 1024, pricingCfg)), cap: fmtVnd(monthlyCapVnd(small.ramMb / 1024, pricingCfg)), sessionPrice: fmtVnd(sessionPriceForRamVnd(small.ramMb / 1024, 3, pricingCfg)) })
@@ -150,8 +158,10 @@ const suggestedFor = (eggId: string, ramMb: number) =>
                 ? <a class="game-cta" href={`/games/${game.slug}/`} aria-label={`${t.gspViewCta} ${game.title}`}>{t.gspViewCta} <Icon name="arrow-right" /></a>
                 : state === 'open' && cheapestOpen
                 ? <a class="game-cta is-primary" href={`/order/?type=game&plan=${cheapestOpen.id}`} aria-label={`${t.orderCta} ${game.title}`}>{t.orderCta} <Icon name="arrow-right" /></a>
-                : state === 'session' && cheapestSession
+                : (state === 'session' || state === 'quota') && cheapestSession
                   ? <a class="game-cta is-primary" href={`/customer/sessions/?product=${cheapestSession.id}`} aria-label={`${t.sessionCta} ${game.title}`}>{t.sessionCta} <Icon name="arrow-right" /></a>
+                : state === 'quota' && cheapestQuota
+                  ? <a class="game-cta is-primary" href={`/order/?type=game&plan=${cheapestQuota.id}`} aria-label={`${t.waitlistCta} ${game.title}`}>{t.waitlistCta} <Icon name="arrow-right" /></a>
                   : <a class="game-cta is-primary" href={account ? `/games/${game.slug}/#presets` : `/register/?next=${encodeURIComponent(`/games/${game.slug}/#presets`)}`} aria-label={`${t.interestCta} ${game.title}`}>{t.interestCta} <Icon name="arrow-right" /></a>}
             </div>
           </article>

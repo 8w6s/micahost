@@ -134,15 +134,21 @@ const ctaState = !gspSellable ? 'license' : fittingOpen.length ? 'open' : openPr
 // the preset, not just a name-suffix fallback product); fall back to the
 // entry preset only while nothing is on sale (draft prices, labelled).
 const presetsByRam = game ? [...game.egg.mica.resourcePresets].sort((a, b) => a.ramMb - b.ramMb) : [];
-const presetBuyable = (preset: (typeof presetsByRam)[number]) => {
+// Bughunt29: sessions are quota-exempt, so the session fact must not
+// skip a quota-full preset that is session-bookable (it contradicted
+// the hero session price and dropped the first-session promo). The
+// pay fact quotes the smallest preset that fits the quota, else the
+// smallest orderable (waitlistable) one — never a disabled entry.
+const presetOrderable = (preset: (typeof presetsByRam)[number]) => {
   const product = productForPreset(preset);
   return Boolean(gspSellable && product && product.enabled === 1 && isRealProduct(product)
     && isCatalogProductOrderable(product) && (product.monthly_price ?? 0) > 0
-    && !quotaFull(product)
     && parseRamGb(product.ram) === preset.ramMb / 1024);
 };
-const payFactPreset = presetsByRam.find(presetBuyable) ?? presetsByRam[0];
-const sessionFactPreset = presetsByRam.find(presetBuyable) ?? presetsByRam[0];
+const presetBuyable = (preset: (typeof presetsByRam)[number]) =>
+  presetOrderable(preset) && !quotaFull(productForPreset(preset)!);
+const payFactPreset = presetsByRam.find(presetBuyable) ?? presetsByRam.find(presetOrderable) ?? presetsByRam[0];
+const sessionFactPreset = presetsByRam.find(presetOrderable) ?? presetsByRam[0];
 const registerHref = game ? `/register/?next=${encodeURIComponent(`/games/${game.slug}/#presets`)}` : '/register/';
 const sessionFrom = cheapestSession
   ? fmtVnd(sessionPriceOf(cheapestSession))

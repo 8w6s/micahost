@@ -228,7 +228,7 @@ if (Astro.request.method === 'POST') {
       </nav>
 
       {selection.notice !== 'none' && currentPlan && (
-        <section class="waitlist-banner selection-notice" role="status">
+        <section class="waitlist-banner selection-notice" role="status" data-selection-notice={selection.notice}>
           <Icon name="mica-info" />
           <div>
             {selection.notice === 'plan-unavailable' ? (
@@ -1084,10 +1084,18 @@ if (Astro.request.method === 'POST') {
       /* Ux7: a deep-linked plan can sit far below the fold (mobile:
          third card at ~1,324px) while the sticky CTA acts on it — the
          buyer saw another plan first and could join its waitlist.
-         Bring the selected plan into view on load. */
-      if (new URLSearchParams(window.location.search).get('plan')) {
+         Bring the selected plan into view on load. Bughunt29: never
+         after a waitlist/interest POST redirect (the confirmation
+         banner is at the top) and never for a substituted plan (the
+         "we selected X instead" banner must stay in view, and the
+         centred card must be the one the link actually named). */
+      const params = new URLSearchParams(window.location.search);
+      const planParam = params.get('plan');
+      if (planParam && !params.get('waitlist') && !params.get('interest')
+        && !window.location.hash
+        && !document.querySelector('[data-selection-notice="plan-unavailable"]')) {
         const selected = root.querySelector<HTMLElement>('[data-pub-plan].selected');
-        if (selected) {
+        if (selected && selected.dataset.id === planParam) {
           const rect = selected.getBoundingClientRect();
           if (rect.top > window.innerHeight * 0.6 || rect.bottom < 0) {
             selected.scrollIntoView({ block: 'center' });

@@ -165,7 +165,7 @@ test('publish: bulk publish refuses imageless / egg-less / unreadable-RAM plans'
 describe('games catalog/session surfaces', () => {
   test('location-less plans are not orderable; session CTA needs orderable plan', () => {
     const base = {
-      panel_type: 'game', locations: [] as string[],
+      panel_type: 'game', locations: [] as string[], ram: '4 GB',
       provision_config: { eggId: 'factorio', dockerImage: IMG },
     };
     expect(shop.isCatalogProductOrderable(base as never)).toBe(false);

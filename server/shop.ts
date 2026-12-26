@@ -1155,6 +1155,11 @@ export function isCatalogProductOrderable(item: CatalogProduct) {
   // /games pages already hid price/CTA, the rest advertised a buyable
   // plan that createOrder then rejected.
   if (!gspPolicyForEggId(item.provision_config?.eggId).sellable) return false;
+  // Bughunt29: unreadable RAM can never be sold — createOrder
+  // fail-closes monthly quota on it, joinWaitlist rejects it, and
+  // session pricing excludes it — yet every surface gating on this
+  // flag advertised it as open with a dead order/waitlist CTA.
+  if (parseRamGb(item.ram) === null) return false;
   /* Game server chạy trên Docker core: cần Docker image (dockerImage,
      hoặc image trong config cũ) mới cấp phát tự động được. */
   return Boolean(item.provision_config?.dockerImage || item.provision_config?.image);
