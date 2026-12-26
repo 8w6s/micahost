@@ -135,6 +135,8 @@ export function ensurePublishSchema(db = database()) {
       ON plan_waitlist(account_id, product_id) WHERE status IN ('waiting', 'notified');
     CREATE INDEX IF NOT EXISTS plan_waitlist_queue
       ON plan_waitlist(product_id, status, created_at);
+    CREATE INDEX IF NOT EXISTS plan_waitlist_account_product_status
+      ON plan_waitlist(account_id, product_id, status, created_at);
     CREATE TABLE IF NOT EXISTS plan_interest (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

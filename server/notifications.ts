@@ -370,18 +370,22 @@ export async function verifySmtpConnection(): Promise<SmtpConnectionResult> {
   }
 }
 
-export async function sendShopEmailDetailed(to: string, subject: string, body: string, path?: string): Promise<{ ok: boolean; error?: string }> {
+export type EmailLogSink = (recipient: string, subject: string, status: 'sent' | 'failed', errorMessage?: string) => void;
+
+export async function sendShopEmailDetailed(
+  to: string, subject: string, body: string, path?: string, logSink: EmailLogSink = recordEmailLog,
+): Promise<{ ok: boolean; error?: string }> {
   const cleanTo = to.trim();
   if (!isValidEmailAddressSpec(cleanTo)) {
     const err = 'Địa chỉ email người nhận không hợp lệ.';
-    recordEmailLog(cleanTo || '(empty)', subject, 'failed', err);
+    logSink(cleanTo || '(empty)', subject, 'failed', err);
     return { ok: false, error: err };
   }
   try {
     const active = await mailTransport();
     if (!active) {
       const err = 'Chưa cấu hình SMTP.';
-      recordEmailLog(cleanTo, subject, 'failed', err);
+      logSink(cleanTo, subject, 'failed', err);
       return { ok: false, error: err };
     }
     const origin = process.env.MICAHOST_ORIGIN ?? 'http://localhost:4321';
@@ -400,13 +404,13 @@ export async function sendShopEmailDetailed(to: string, subject: string, body: s
       subject: `[Micahost] ${subject}`,
       text: `${body}${link ? `\n\nXem chi tiết / View details: ${link}` : ''}`,
     });
-    recordEmailLog(cleanTo, subject, 'sent');
+    logSink(cleanTo, subject, 'sent');
     return { ok: true };
   } catch (error) {
     resetMailTransport();
     console.warn('shop: email delivery failed', error instanceof Error ? error.name : 'unknown error');
     const err = error instanceof Error ? error.message.slice(0, 220) : 'Gửi email thất bại.';
-    recordEmailLog(cleanTo, subject, 'failed', err);
+    logSink(cleanTo, subject, 'failed', err);
     return {
       ok: false,
       error: err,
@@ -426,18 +430,18 @@ export async function sendTestShopEmail(to: string): Promise<{ ok: boolean; erro
   );
 }
 
-export async function sendShopEmail(to: string, subject: string, body: string, path?: string) {
-  const result = await sendShopEmailDetailed(to, subject, body, path);
+export async function sendShopEmail(to: string, subject: string, body: string, path?: string, logSink?: EmailLogSink) {
+  const result = await sendShopEmailDetailed(to, subject, body, path, logSink);
   return result.ok;
 }
 
-export async function emailCustomer(accountId: number, subject: string, body: string, path?: string) {
+export async function emailCustomer(accountId: number, subject: string, body: string, path?: string, logSink?: EmailLogSink) {
   try {
     const account = database().query<{ email: string }, [number]>(
       'SELECT email FROM accounts WHERE id = ?',
     ).get(accountId);
     if (!account) return false;
-    return await sendShopEmail(account.email, subject, body, path);
+    return await sendShopEmail(account.email, subject, body, path, logSink);
   } catch (error) {
     console.warn('shop: customer email lookup failed', error instanceof Error ? error.name : 'unknown error');
     return false;
@@ -468,7 +472,118 @@ export async function sendShopEmailBilingual(
 
 export async function emailCustomerBilingual(
   accountId: number, viSubject: string, enSubject: string, viBody: string, enBody: string, path?: string,
+  logSink?: EmailLogSink,
 ) {
   const { subject, body } = bilingualEmail(viSubject, enSubject, viBody, enBody);
-  return emailCustomer(accountId, subject, body, path);
+  return emailCustomer(accountId, subject, body, path, logSink);
+}
+
+/**
+ * Bounded fire-and-forget queue for sweep notifications (perf 2026-12-27).
+ *
+ * A post-outage billing backlog can owe thousands of customer emails.
+ * Firing them all with `void emailCustomerBilingual(...)` runs each
+ * call's synchronous part (account lookup + email_logs insert, an
+ * autocommit fsync under synchronous=FULL) as one giant microtask
+ * chain: the event loop is blocked for ~a minute and the SQLite write
+ * lock is barged continuously, so the web process's first write hits
+ * `database is locked` after its 5s busy_timeout. This queue drains at
+ * bounded concurrency with a macrotask yield + small gap after every
+ * send, so timers, HTTP and other processes' writers interleave.
+ * Delivery semantics are unchanged (same mail, same email_logs rows);
+ * only dispatch timing is smoothed. Callers that need the send result
+ * keep using emailCustomerBilingual directly.
+ */
+const EMAIL_QUEUE_CONCURRENCY = 4;
+const EMAIL_QUEUE_GAP_MS = 10;
+type QueuedCustomerEmail = [number, string, string, string, string, string?];
+const emailQueue: QueuedCustomerEmail[] = [];
+let emailQueueActive = 0;
+let emailQueueDrainWaiters: (() => void)[] = [];
+
+/**
+ * Queued mail's email_logs rows are buffered and flushed in one
+ * transaction per batch: a per-send autocommit insert is an fsync
+ * (~20ms on the bench VM) that barges the SQLite write lock even at
+ * bounded concurrency, starving other processes' writers past their
+ * busy_timeout. Batching cuts lock acquisitions ~50x. Trade-off: a
+ * crash can lose the last buffered batch (<=50 rows / 200ms) of log
+ * lines for mail already sent — acceptable for a delivery log, and
+ * direct (non-queued) sends still log immediately.
+ */
+const EMAIL_LOG_BATCH = 50;
+const EMAIL_LOG_FLUSH_MS = 200;
+type BufferedEmailLog = { recipient: string; subject: string; status: 'sent' | 'failed'; errorMessage: string; at: number };
+const emailLogBuffer: BufferedEmailLog[] = [];
+let emailLogFlushTimer: ReturnType<typeof setTimeout> | undefined;
+
+function flushEmailLogBuffer() {
+  if (emailLogFlushTimer) { clearTimeout(emailLogFlushTimer); emailLogFlushTimer = undefined; }
+  if (!emailLogBuffer.length) return;
+  const rows = emailLogBuffer.splice(0, emailLogBuffer.length);
+  try {
+    const db = database();
+    const insert = db.query('INSERT INTO email_logs (recipient, subject, status, error_message, created_at) VALUES (?, ?, ?, ?, ?)');
+    db.transaction(() => {
+      for (const row of rows) {
+        insert.run(row.recipient.trim().slice(0, 180), row.subject.trim().slice(0, 200),
+          row.status, row.errorMessage.trim().slice(0, 240), row.at);
+      }
+    }).immediate();
+  } catch (error) {
+    console.warn('shop: email log flush failed', error instanceof Error ? error.name : 'unknown error');
+  }
+}
+
+const bufferedEmailLogSink: EmailLogSink = (recipient, subject, status, errorMessage = '') => {
+  emailLogBuffer.push({ recipient, subject, status, errorMessage, at: Date.now() });
+  if (emailLogBuffer.length >= EMAIL_LOG_BATCH) {
+    flushEmailLogBuffer();
+  } else if (!emailLogFlushTimer) {
+    emailLogFlushTimer = setTimeout(flushEmailLogBuffer, EMAIL_LOG_FLUSH_MS);
+    emailLogFlushTimer.unref?.();
+  }
+};
+
+function pumpEmailQueue() {
+  while (emailQueueActive < EMAIL_QUEUE_CONCURRENCY && emailQueue.length) {
+    const item = emailQueue.shift()!;
+    emailQueueActive++;
+    void (async () => {
+      try {
+        await emailCustomerBilingual(...item, bufferedEmailLogSink);
+      } catch { /* emailCustomer already logs failures */ }
+      // Macrotask gap: releases the write lock long enough for a
+      // waiting writer in another process to win it between sends.
+      await new Promise((resolve) => setTimeout(resolve, EMAIL_QUEUE_GAP_MS));
+      emailQueueActive--;
+      pumpEmailQueue();
+      if (!emailQueue.length && emailQueueActive === 0) {
+        flushEmailLogBuffer();
+        const waiters = emailQueueDrainWaiters;
+        emailQueueDrainWaiters = [];
+        for (const resolve of waiters) resolve();
+      }
+    })();
+  }
+}
+
+export function enqueueCustomerEmailBilingual(
+  accountId: number, viSubject: string, enSubject: string, viBody: string, enBody: string, path?: string,
+): void {
+  emailQueue.push([accountId, viSubject, enSubject, viBody, enBody, path]);
+  pumpEmailQueue();
+}
+
+/** Resolves when the queued sweep mail has fully drained (tests/shutdown). */
+export function customerEmailQueueDrained(): Promise<void> {
+  if (!emailQueue.length && emailQueueActive === 0) {
+    flushEmailLogBuffer();
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => emailQueueDrainWaiters.push(resolve));
+}
+
+export function customerEmailQueueDepth(): number {
+  return emailQueue.length + emailQueueActive;
 }

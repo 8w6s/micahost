@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokens, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
-import { emailCustomerBilingual } from './notifications';
+import { emailCustomerBilingual, enqueueCustomerEmailBilingual } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
@@ -1642,6 +1642,75 @@ function scheduleCorePowerSync(serviceId: string, mode: 'suspend' | 'restore') {
 }
 
 /**
+ * Bounded queue for sweep core-power syncs (perf 2026-12-27). The
+ * expiry sweep retries stop-sync for every suspended service; firing
+ * them all with `void syncServiceCorePower(...)` runs each legacy-core
+ * branch synchronously (service_events insert = autocommit fsync), so
+ * a backlog blocks the event loop and barges the SQLite write lock
+ * for tens of seconds. Same smoothing as the customer-email queue:
+ * bounded concurrency, macrotask gap after each item, dedupe of
+ * identical queued work. syncServiceCorePower stays idempotent and
+ * re-checks DB state, so delayed dispatch changes no semantics.
+ */
+const CORE_SYNC_CONCURRENCY = 2;
+const CORE_SYNC_GAP_MS = 15;
+const coreSyncQueue: { serviceId: string; mode: 'suspend' | 'restore' }[] = [];
+const coreSyncQueuedKeys = new Set<string>();
+let coreSyncActive = 0;
+let coreSyncDrainWaiters: (() => void)[] = [];
+
+function pumpCoreSyncQueue() {
+  while (coreSyncActive < CORE_SYNC_CONCURRENCY && coreSyncQueue.length) {
+    const item = coreSyncQueue.shift()!;
+    coreSyncActive++;
+    void (async () => {
+      try {
+        await syncServiceCorePower(item.serviceId, item.mode);
+      } catch { /* syncServiceCorePower records failures itself */ }
+      await new Promise((resolve) => setTimeout(resolve, CORE_SYNC_GAP_MS));
+      coreSyncQueuedKeys.delete(`${item.mode}:${item.serviceId}`);
+      coreSyncActive--;
+      pumpCoreSyncQueue();
+      if (!coreSyncQueue.length && coreSyncActive === 0) {
+        const waiters = coreSyncDrainWaiters;
+        coreSyncDrainWaiters = [];
+        for (const resolve of waiters) resolve();
+      }
+    })();
+  }
+}
+
+export function enqueueCorePowerSync(serviceId: string, mode: 'suspend' | 'restore'): void {
+  const key = `${mode}:${serviceId}`;
+  if (coreSyncQueuedKeys.has(key)) return;
+  coreSyncQueuedKeys.add(key);
+  coreSyncQueue.push({ serviceId, mode });
+  pumpCoreSyncQueue();
+}
+
+/** Resolves when queued core-power syncs have drained (tests/shutdown). */
+export function corePowerSyncQueueDrained(): Promise<void> {
+  if (!coreSyncQueue.length && coreSyncActive === 0) return Promise.resolve();
+  return new Promise((resolve) => coreSyncDrainWaiters.push(resolve));
+}
+
+/**
+ * Billing sweep chunking (perf 2026-12-27): every sweep phase commits
+ * in bounded chunks instead of one backlog-sized transaction, and the
+ * scheduler's async sweep yields to the event loop (and releases the
+ * SQLite write lock) between chunks. A post-outage backlog therefore
+ * drains over seconds without starving the web process past its 5s
+ * busy_timeout. Money semantics are unchanged: each row's transition
+ * is the same CAS/idempotent update as before, chunk boundaries only
+ * split commit points, and a crash mid-sweep leaves the remaining
+ * rows for the next run exactly like a crash mid-transaction did
+ * (already-committed chunks are not re-processed because every phase
+ * selects on the pre-transition status).
+ */
+export const BILLING_SWEEP_CHUNK = 100;
+const sweepYield = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
  * Áp cấu hình gói (CPU/RAM/disk trong DB) xuống core thật sau nâng cấp.
  * Proxmox: update resources. Docker/Mica Agent: update API áp CPU/RAM
  * ngay cho container đang chạy; quota đĩa (StorageOpt) chỉ đặt được lúc
@@ -2363,16 +2432,18 @@ function creditWalletAmount(
 
 /** Cộng ví các khoản trả thiếu bị kẹt khi hóa đơn không còn unpaid nữa
  *  (hủy quá hạn, hoặc đã trả bằng kênh khác). Trả về số hóa đơn đã quét. */
-export function sweepStrandedPartialPayments(now = Date.now()): number {
+/** One bounded chunk; credited/held rows leave the 'partial' set. */
+function sweepStrandedPartialPaymentsChunk(now: number, limit: number): number {
   const db = database();
   ensureGatewayLedger(db);
   const run = db.transaction(() => {
-    const stranded = db.query<{ invoice_id: string; account_id: number; number: string; total: number }, []>(`
+    const stranded = db.query<{ invoice_id: string; account_id: number; number: string; total: number }, [number]>(`
       SELECT l.invoice_id, l.account_id, i.number, SUM(l.amount_vnd) AS total
       FROM gateway_payment_ledger l JOIN invoices i ON i.id = l.invoice_id
       WHERE l.disposition = 'partial' AND i.status <> 'unpaid'
       GROUP BY l.invoice_id, l.account_id, i.number
-    `).all();
+      LIMIT ?
+    `).all(limit);
     for (const row of stranded) {
       // M1: partial kẹt của khách mời vào refund hold, không vào ví host.
       const guest = guestPaymentForInvoice(db, row.invoice_id);
@@ -2397,6 +2468,15 @@ export function sweepStrandedPartialPayments(now = Date.now()): number {
     return stranded.length;
   });
   return run.immediate();
+}
+
+export function sweepStrandedPartialPayments(now = Date.now()): number {
+  let swept = 0;
+  for (;;) {
+    const chunk = sweepStrandedPartialPaymentsChunk(now, BILLING_SWEEP_CHUNK);
+    swept += chunk;
+    if (chunk < BILLING_SWEEP_CHUNK) return swept;
+  }
 }
 
 export function settleInvoiceAutomatically(input: {
@@ -2753,17 +2833,27 @@ function sessionServiceExclusion(serviceAlias: string): string {
     : '';
 }
 
-export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
+type RenewalCursor = { expiresAt: number; id: string } | null;
+
+/** One bounded chunk of renewal issuance. Cursor-paginated by
+ *  (expires_at, id) because skipped services (overlapping manual
+ *  invoice, invalid amount, expired cancelled invoice) stay in the
+ *  due set and must be scanned once per run, not re-selected. */
+function issueRenewalInvoicesChunk(
+  now: number, leadDays: number, cursor: RenewalCursor, limit: number,
+): { issued: number; scanned: number; nextCursor: RenewalCursor } {
   const lead = Math.max(0, Math.min(30, leadDays)) * 24 * 60 * 60 * 1000;
   const db = database();
-  const due = db.query<ShopService & { account_id: number; term_months: number; monthly_price: number; billing_anchor_at: number }, [number, string]>(`
+  const due = db.query<ShopService & { account_id: number; term_months: number; monthly_price: number; billing_anchor_at: number }, [number, string, number, number, string, number]>(`
     SELECT s.*, o.term_months, o.monthly_price, COALESCE(o.billing_anchor_at, o.created_at) AS billing_anchor_at FROM services s JOIN orders o ON o.id = s.order_id
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     WHERE s.status = 'active' AND COALESCE(pref.auto_renew, 1) = 1 AND s.expires_at <= ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
+      AND (s.expires_at > ? OR (s.expires_at = ? AND s.id > ?))
       AND (s.panel_type <> 'vps' OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL) OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL) OR s.ip_address IS NOT NULL)
       ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
-  `).all(now + lead, demoProductId);
+    ORDER BY s.expires_at, s.id LIMIT ?
+  `).all(now + lead, demoProductId, cursor?.expiresAt ?? -1, cursor?.expiresAt ?? -1, cursor?.id ?? '', limit);
   let issued = 0;
   const notifications: { accountId: number; invoiceId: string; number: string; amount: number }[] = [];
   const create = db.query(`INSERT OR IGNORE INTO invoices
@@ -2818,28 +2908,51 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
   });
   run.immediate();
   for (const item of notifications) {
-    void emailCustomerBilingual(item.accountId, `Hóa đơn gia hạn ${item.number}`, `Renewal invoice ${item.number}`, `Hóa đơn gia hạn dịch vụ của bạn đã được tạo. Số tiền: ${new Intl.NumberFormat('vi-VN').format(item.amount)} ₫. Vui lòng thanh toán trước ngày đến hạn hiển thị trong tài khoản.`, `A renewal invoice for your service has been created. Amount: ${new Intl.NumberFormat('en-US').format(item.amount)} VND. Please pay before the due date shown in your account.`, `/customer/invoices/${item.invoiceId}/`);
+    enqueueCustomerEmailBilingual(item.accountId, `Hóa đơn gia hạn ${item.number}`, `Renewal invoice ${item.number}`, `Hóa đơn gia hạn dịch vụ của bạn đã được tạo. Số tiền: ${new Intl.NumberFormat('vi-VN').format(item.amount)} ₫. Vui lòng thanh toán trước ngày đến hạn hiển thị trong tài khoản.`, `A renewal invoice for your service has been created. Amount: ${new Intl.NumberFormat('en-US').format(item.amount)} VND. Please pay before the due date shown in your account.`, `/customer/invoices/${item.invoiceId}/`);
   }
-  return issued;
+  const last = due[due.length - 1];
+  return {
+    issued,
+    scanned: due.length,
+    nextCursor: last ? { expiresAt: last.expires_at, id: last.id } : cursor,
+  };
 }
 
-export function cancelStaleInvoices(now = Date.now(), graceDays = 3) {
-  expirePendingPayments(now);
+export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
+  let issued = 0;
+  let cursor: RenewalCursor = null;
+  for (;;) {
+    const chunk = issueRenewalInvoicesChunk(now, leadDays, cursor, BILLING_SWEEP_CHUNK);
+    issued += chunk.issued;
+    cursor = chunk.nextCursor;
+    if (chunk.scanned < BILLING_SWEEP_CHUNK) return issued;
+  }
+}
+
+/** One bounded chunk of stale-invoice cancellation. Cancelled rows
+ *  leave the stale set, so no cursor is needed; the caller loops
+ *  until a short chunk. expirePendingPayments runs once per full
+ *  run in the wrappers, not per chunk. */
+function cancelStaleInvoicesChunk(now: number, graceDays: number, limit: number): number {
   const grace = Math.max(1, Math.min(14, graceDays)) * 24 * 60 * 60 * 1000;
   const db = database();
   const run = db.transaction(() => {
     // L3: hoá đơn đơn-coupon hủy ngay khi quá due_at (2h) để nhả lượt
     // coupon; hoá đơn thường giữ ân hạn graceDays như cũ.
-    const stale = db.query<{ id: string; order_id: string; account_id: number; number: string }, [number, number]>(`
+    const stale = db.query<{ id: string; order_id: string; account_id: number; number: string }, [number, number, number]>(`
       UPDATE invoices SET status = 'cancelled'
-      WHERE status = 'unpaid'
-        AND (due_at < ?
-          OR (due_at < ? AND EXISTS (
-            SELECT 1 FROM orders o WHERE o.id = invoices.order_id
-              AND o.coupon_code IS NOT NULL AND o.status = 'pending_payment')))
-        AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.invoice_id = invoices.id AND payments.status = 'pending')
+      WHERE id IN (
+        SELECT id FROM invoices
+        WHERE status = 'unpaid'
+          AND (due_at < ?
+            OR (due_at < ? AND EXISTS (
+              SELECT 1 FROM orders o WHERE o.id = invoices.order_id
+                AND o.coupon_code IS NOT NULL AND o.status = 'pending_payment')))
+          AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.invoice_id = invoices.id AND payments.status = 'pending')
+        ORDER BY due_at LIMIT ?
+      )
       RETURNING id, order_id, account_id, number
-    `).all(now - grace, now);
+    `).all(now - grace, now, limit);
     return stale.map((invoice) => {
       const service = db.query<{ id: string }, [string]>(
         'SELECT id FROM services WHERE order_id = ?'
@@ -2864,9 +2977,117 @@ export function cancelStaleInvoices(now = Date.now(), graceDays = 3) {
     const nextEn = invoice.serviceId
       ? 'Open the service in your account if you want to create a new renewal invoice.'
       : 'Open the store in your account if you still want to order a plan.';
-    void emailCustomerBilingual(invoice.account_id, `Hóa đơn ${invoice.number} đã quá hạn`, `Invoice ${invoice.number} has expired`, `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn và không có giao dịch đang đối soát. ${next}`, `Invoice ${invoice.number} was cancelled because it expired with no payment being reconciled. ${nextEn}`, path);
+    enqueueCustomerEmailBilingual(invoice.account_id, `Hóa đơn ${invoice.number} đã quá hạn`, `Invoice ${invoice.number} has expired`, `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn và không có giao dịch đang đối soát. ${next}`, `Invoice ${invoice.number} was cancelled because it expired with no payment being reconciled. ${nextEn}`, path);
   }
   return cancelled.length;
+}
+
+export function cancelStaleInvoices(now = Date.now(), graceDays = 3) {
+  expirePendingPayments(now);
+  let cancelled = 0;
+  for (;;) {
+    const chunk = cancelStaleInvoicesChunk(now, graceDays, BILLING_SWEEP_CHUNK);
+    cancelled += chunk;
+    if (chunk < BILLING_SWEEP_CHUNK) return cancelled;
+  }
+}
+
+export interface BillingSweepResult {
+  issued: number;
+  cancelled: number;
+  suspended: number;
+  expiredPending: number;
+  sweptPartials: number;
+  coreStopsQueued: number;
+}
+
+/** Rotation offset for the suspended core-stop retry set, which does
+ *  not shrink as it is processed. In-memory only: a restart simply
+ *  re-queues from the oldest expiry, and dispatch dedupes. */
+let coreStopRotationOffset = 0;
+export const BILLING_CORE_STOP_LIMIT = 500;
+
+/**
+ * Async chunked billing sweep used by the scheduler (perf
+ * 2026-12-27). Same phases, order and per-row transitions as the
+ * sync functions (which admin maintenance/tests still call), but
+ * every phase commits in BILLING_SWEEP_CHUNK-sized transactions and
+ * yields `yieldMs` between chunks so the web process can take the
+ * SQLite write lock and this process can serve HTTP while a
+ * post-outage backlog drains. Customer mail and core-power syncs
+ * are dispatched through their bounded queues, not awaited here.
+ */
+export async function runBillingSweepChunked(options: {
+  now?: number;
+  renewalLeadDays?: number;
+  staleInvoiceCancelDays?: number;
+  suspendGraceHours?: number;
+  chunkSize?: number;
+  yieldMs?: number;
+  coreStopLimit?: number;
+} = {}): Promise<BillingSweepResult> {
+  const now = options.now ?? Date.now();
+  const chunkSize = Math.max(1, Math.min(1000, Math.trunc(options.chunkSize ?? BILLING_SWEEP_CHUNK)));
+  const yieldMs = Math.max(0, options.yieldMs ?? 25);
+  const pause = () => sweepYield(yieldMs);
+
+  let issued = 0;
+  let cursor: RenewalCursor = null;
+  for (;;) {
+    const chunk = issueRenewalInvoicesChunk(now, options.renewalLeadDays ?? 7, cursor, chunkSize);
+    issued += chunk.issued;
+    cursor = chunk.nextCursor;
+    if (chunk.scanned < chunkSize) break;
+    await pause();
+  }
+
+  const expiredPending = expirePendingPayments(now);
+  let cancelled = 0;
+  for (;;) {
+    const chunk = cancelStaleInvoicesChunk(now, options.staleInvoiceCancelDays ?? 3, chunkSize);
+    cancelled += chunk;
+    if (chunk < chunkSize) break;
+    await pause();
+  }
+
+  const cutoff = now - Math.max(0, Math.min(720, options.suspendGraceHours ?? 24)) * 3_600_000;
+  let suspended = 0;
+  for (;;) {
+    const chunk = suspendExpiredChunk(now, cutoff, chunkSize);
+    suspended += chunk.changed;
+    if (chunk.selected < chunkSize || chunk.changed === 0) break;
+    await pause();
+  }
+  for (;;) {
+    const chunk = failStaleProvisioningChunk(now, cutoff, chunkSize);
+    if (chunk.selected < chunkSize || chunk.changed === 0) break;
+    await pause();
+  }
+  for (;;) {
+    const chunk = terminateStaleFailedChunk(now, chunkSize);
+    if (chunk.selected < chunkSize || chunk.changed === 0) break;
+    await pause();
+  }
+  const coreStopLimit = Math.max(1, Math.trunc(options.coreStopLimit ?? BILLING_CORE_STOP_LIMIT));
+  let coreStopsQueued = dispatchSuspendedCoreStops(cutoff, coreStopLimit, coreStopRotationOffset);
+  if (coreStopsQueued < coreStopLimit && coreStopRotationOffset > 0) {
+    // Wrapped past the end of the retry set: finish this run from
+    // the start so a full rotation still covers every service.
+    coreStopsQueued += dispatchSuspendedCoreStops(cutoff, coreStopLimit - coreStopsQueued, 0);
+    coreStopRotationOffset = coreStopsQueued;
+  } else {
+    coreStopRotationOffset += coreStopsQueued;
+  }
+
+  let sweptPartials = 0;
+  for (;;) {
+    const chunk = sweepStrandedPartialPaymentsChunk(now, chunkSize);
+    sweptPartials += chunk;
+    if (chunk < chunkSize) break;
+    await pause();
+  }
+
+  return { issued, cancelled, suspended, expiredPending, sweptPartials, coreStopsQueued };
 }
 
 let scheduler: ReturnType<typeof setInterval> | undefined;
@@ -2882,11 +3103,12 @@ export function startShopScheduler() {
     try {
       const auto = getAutomationSettings();
       const authRecords = purgeExpiredAuthTokens();
-      const issued = issueRenewalInvoices(Date.now(), auto.renewalLeadDays);
-      const cancelled = cancelStaleInvoices(Date.now(), auto.staleInvoiceCancelDays);
-      const suspended = suspendExpiredServices(Date.now(), auto.suspendGraceHours);
-      const expiredPending = expirePendingPayments();
-      const sweptPartials = sweepStrandedPartialPayments();
+      const { issued, cancelled, suspended, expiredPending, sweptPartials } =
+        await runBillingSweepChunked({
+          renewalLeadDays: auto.renewalLeadDays,
+          staleInvoiceCancelDays: auto.staleInvoiceCancelDays,
+          suspendGraceHours: auto.suspendGraceHours,
+        });
       // M5: slot trống do hết hạn/hủy/hold hết hạn cũng phải báo waitlist,
       // không chỉ khi admin bấm tay hay chấm dứt dịch vụ.
       const notifiedWaitlist = await notifyWaitlistIfSlotFree().catch(() => []);
@@ -6194,10 +6416,15 @@ export async function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAdd
   return outcome;
 }
 
-export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
-  const cutoff = now - Math.max(0, Math.min(720, graceHours)) * 3_600_000;
+type ExpiredServiceRow = { id: string; account_id: number; product_name: string };
+
+/** One bounded chunk of active->suspended expiry transitions.
+ *  Emails go only to rows whose CAS actually landed (the unchunked
+ *  version also mailed CAS losers, e.g. a service renewed between
+ *  select and update). */
+function suspendExpiredChunk(now: number, cutoff: number, limit: number): { selected: number; changed: number } {
   const db = database();
-  const expiredRows = db.query<{ id: string; account_id: number; product_name: string }, [number, string]>(`
+  const expiredRows = db.query<ExpiredServiceRow, [number, string, number]>(`
     SELECT s.id, s.account_id, s.product_name
     FROM services s
     JOIN orders o ON o.id = s.order_id
@@ -6207,27 +6434,42 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND o.product_name NOT LIKE 'DEMO %'
       ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
-  `).all(cutoff, demoProductId);
-
-  if (expiredRows.length) {
-    const run = db.transaction(() => {
-      for (const svc of expiredRows) {
-        const changed = db.query("UPDATE services SET status = 'suspended', status_note = 'Tự động tạm ngưng do quá hạn gia hạn' WHERE id = ? AND status = 'active'")
-          .run(svc.id);
-        if (changed.changes) {
-          recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: Tự động tạm ngưng do quá hạn gia hạn`, now);
-        }
+    ORDER BY s.expires_at, s.id LIMIT ?
+  `).all(cutoff, demoProductId, limit);
+  if (!expiredRows.length) return { selected: 0, changed: 0 };
+  const suspended: ExpiredServiceRow[] = [];
+  const run = db.transaction(() => {
+    for (const svc of expiredRows) {
+      const changed = db.query("UPDATE services SET status = 'suspended', status_note = 'Tự động tạm ngưng do quá hạn gia hạn' WHERE id = ? AND status = 'active'")
+        .run(svc.id);
+      if (changed.changes) {
+        recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: Tự động tạm ngưng do quá hạn gia hạn`, now);
+        suspended.push(svc);
       }
-    });
-    run.immediate();
+    }
+  });
+  run.immediate();
+  for (const svc of suspended) {
+    enqueueCustomerEmailBilingual(
+      svc.account_id,
+      `Dịch vụ ${svc.product_name} đã bị tạm ngưng do quá hạn`,
+      `Service ${svc.product_name} suspended for non-payment`,
+      `Dịch vụ ${svc.product_name} đã hết hạn thanh toán và vừa được chuyển sang trạng thái tạm ngưng. Gia hạn để khôi phục, hoặc tải bản chụp .micasnap trong mục Sao lưu của panel trong vòng 7 ngày kể từ ngày hết hạn — sau đó dịch vụ sẽ bị chấm dứt.`,
+      `Service ${svc.product_name} passed its payment deadline and has been suspended. Renew to restore it, or download a .micasnap snapshot from the panel Backups tab within 7 days of expiry — after that the service is terminated.`,
+      `/customer/services/${svc.id}/`,
+    );
   }
+  return { selected: expiredRows.length, changed: suspended.length };
+}
 
-  /* Expiry for non-active statuses: pending/provisioning services whose
-     paid term already elapsed must not keep provisioning or holding disk;
-     failed services are terminated after a 30-day retention window so
-     their IP/allocations are released. Suspended services keep their
-     data for renewal (existing behavior) and are stopped below. */
-  const staleProvisioning = db.query<{ id: string; status: string; product_name: string }, [number, string]>(`
+/* Expiry for non-active statuses: pending/provisioning services whose
+   paid term already elapsed must not keep provisioning or holding disk;
+   failed services are terminated after a 30-day retention window so
+   their IP/allocations are released. Suspended services keep their
+   data for renewal (existing behavior) and are stopped below. */
+function failStaleProvisioningChunk(now: number, cutoff: number, limit: number): { selected: number; changed: number } {
+  const db = database();
+  const staleProvisioning = db.query<{ id: string; status: string; product_name: string }, [number, string, number]>(`
     SELECT s.id, s.status, s.product_name
     FROM services s JOIN orders o ON o.id = s.order_id
     WHERE s.status IN ('pending', 'provisioning')
@@ -6236,25 +6478,30 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND o.product_name NOT LIKE 'DEMO %'
       ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
-  `).all(cutoff, demoProductId);
-  if (staleProvisioning.length) {
-    const run = db.transaction(() => {
-      for (const svc of staleProvisioning) {
-        const changed = db.query(
-          "UPDATE services SET status = 'failed', status_note = 'Hết hạn trong lúc chờ cấp phát' WHERE id = ? AND status IN ('pending', 'provisioning')",
-        ).run(svc.id);
-        if (changed.changes) {
-          recordServiceEvent(db, svc.id, null, 'status', svc.status, 'failed', `${svc.product_name}: hết hạn trong lúc chờ cấp phát, dừng cấp phát`, now);
-        }
-      }
-    });
-    run.immediate();
+    ORDER BY s.expires_at, s.id LIMIT ?
+  `).all(cutoff, demoProductId, limit);
+  if (!staleProvisioning.length) return { selected: 0, changed: 0 };
+  const failed: string[] = [];
+  const run = db.transaction(() => {
     for (const svc of staleProvisioning) {
-      void syncServiceCorePower(svc.id, 'suspend').catch(() => {});
+      const changed = db.query(
+        "UPDATE services SET status = 'failed', status_note = 'Hết hạn trong lúc chờ cấp phát' WHERE id = ? AND status IN ('pending', 'provisioning')",
+      ).run(svc.id);
+      if (changed.changes) {
+        recordServiceEvent(db, svc.id, null, 'status', svc.status, 'failed', `${svc.product_name}: hết hạn trong lúc chờ cấp phát, dừng cấp phát`, now);
+        failed.push(svc.id);
+      }
     }
-  }
+  });
+  run.immediate();
+  for (const id of failed) enqueueCorePowerSync(id, 'suspend');
+  return { selected: staleProvisioning.length, changed: failed.length };
+}
+
+function terminateStaleFailedChunk(now: number, limit: number): { selected: number; changed: number } {
+  const db = database();
   const retentionCutoff = now - 30 * 24 * 60 * 60 * 1000;
-  const staleFailed = db.query<{ id: string; product_name: string }, [number, number, string]>(`
+  const staleFailed = db.query<{ id: string; product_name: string }, [number, number, string, number]>(`
     SELECT s.id, s.product_name
     FROM services s JOIN orders o ON o.id = s.order_id
     WHERE s.status = 'failed'
@@ -6267,27 +6514,36 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND o.product_name NOT LIKE 'DEMO %'
       ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
-  `).all(retentionCutoff, retentionCutoff, demoProductId);
-  if (staleFailed.length) {
-    const run = db.transaction(() => {
-      for (const svc of staleFailed) {
-        const changed = db.query(
-          "UPDATE services SET status = 'terminated', status_note = 'Chấm dứt sau 30 ngày cấp phát thất bại' WHERE id = ? AND status = 'failed'",
-        ).run(svc.id);
-        if (changed.changes) {
-          syncServiceIpAssignment(db, svc.id, null);
-          recordServiceEvent(db, svc.id, null, 'status', 'failed', 'terminated', `${svc.product_name}: chấm dứt sau thời gian lưu giữ 30 ngày`, now);
-        }
+    ORDER BY s.expires_at, s.id LIMIT ?
+  `).all(retentionCutoff, retentionCutoff, demoProductId, limit);
+  if (!staleFailed.length) return { selected: 0, changed: 0 };
+  let changedCount = 0;
+  const run = db.transaction(() => {
+    for (const svc of staleFailed) {
+      const changed = db.query(
+        "UPDATE services SET status = 'terminated', status_note = 'Chấm dứt sau 30 ngày cấp phát thất bại' WHERE id = ? AND status = 'failed'",
+      ).run(svc.id);
+      if (changed.changes) {
+        changedCount++;
+        syncServiceIpAssignment(db, svc.id, null);
+        recordServiceEvent(db, svc.id, null, 'status', 'failed', 'terminated', `${svc.product_name}: chấm dứt sau thời gian lưu giữ 30 ngày`, now);
       }
-    });
-    run.immediate();
-  }
+    }
+  });
+  run.immediate();
+  return { selected: staleFailed.length, changed: changedCount };
+}
 
-  /* Dừng máy ở mọi core (Docker/Proxmox). Quét cả dịch vụ đã suspended
-     quá hạn để retry các lần dừng core thất bại trước đó, các dịch vụ bị
-     suspend từ trước khi có đồng bộ core, và service game cũ chưa gắn
-     Docker core (sync sẽ ghi sự kiện core cũ không còn được hỗ trợ). */
-  const toStop = db.query<{ id: string }, [number, string]>(`
+/* Dừng máy ở mọi core (Docker/Proxmox). Quét cả dịch vụ đã suspended
+   quá hạn để retry các lần dừng core thất bại trước đó, các dịch vụ bị
+   suspend từ trước khi có đồng bộ core, và service game cũ chưa gắn
+   Docker core (sync sẽ ghi sự kiện core cũ không còn được hỗ trợ).
+   Rows stay 'suspended', so the async sweep bounds this retry set
+   per run and rotates through it (offset); the sync wrapper queues
+   the whole set. Dispatch is queued either way. */
+function dispatchSuspendedCoreStops(cutoff: number, limit: number, offset: number): number {
+  const db = database();
+  const toStop = db.query<{ id: string }, [number, string, number, number]>(`
     SELECT s.id
     FROM services s
     JOIN orders o ON o.id = s.order_id
@@ -6301,22 +6557,30 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
       ${sessionServiceExclusion('s')}
-  `).all(cutoff, demoProductId);
-  for (const svc of toStop) {
-    void syncServiceCorePower(svc.id, 'suspend');
-  }
+    ORDER BY s.expires_at, s.id LIMIT ? OFFSET ?
+  `).all(cutoff, demoProductId, limit, offset);
+  for (const svc of toStop) enqueueCorePowerSync(svc.id, 'suspend');
+  return toStop.length;
+}
 
-  for (const svc of expiredRows) {
-    void emailCustomerBilingual(
-      svc.account_id,
-      `Dịch vụ ${svc.product_name} đã bị tạm ngưng do quá hạn`,
-      `Service ${svc.product_name} suspended for non-payment`,
-      `Dịch vụ ${svc.product_name} đã hết hạn thanh toán và vừa được chuyển sang trạng thái tạm ngưng. Gia hạn để khôi phục, hoặc tải bản chụp .micasnap trong mục Sao lưu của panel trong vòng 7 ngày kể từ ngày hết hạn — sau đó dịch vụ sẽ bị chấm dứt.`,
-      `Service ${svc.product_name} passed its payment deadline and has been suspended. Renew to restore it, or download a .micasnap snapshot from the panel Backups tab within 7 days of expiry — after that the service is terminated.`,
-      `/customer/services/${svc.id}/`,
-    );
+export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
+  const cutoff = now - Math.max(0, Math.min(720, graceHours)) * 3_600_000;
+  let suspended = 0;
+  for (;;) {
+    const chunk = suspendExpiredChunk(now, cutoff, BILLING_SWEEP_CHUNK);
+    suspended += chunk.changed;
+    if (chunk.selected < BILLING_SWEEP_CHUNK || chunk.changed === 0) break;
   }
-  return expiredRows.length;
+  for (;;) {
+    const chunk = failStaleProvisioningChunk(now, cutoff, BILLING_SWEEP_CHUNK);
+    if (chunk.selected < BILLING_SWEEP_CHUNK || chunk.changed === 0) break;
+  }
+  for (;;) {
+    const chunk = terminateStaleFailedChunk(now, BILLING_SWEEP_CHUNK);
+    if (chunk.selected < BILLING_SWEEP_CHUNK || chunk.changed === 0) break;
+  }
+  dispatchSuspendedCoreStops(cutoff, -1, 0);
+  return suspended;
 }
 
 /**
@@ -6330,10 +6594,11 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
  * demo and still-paid/active services are never touched here.
  * Returns how many services were terminated.
  */
-export function terminateExpiredDownloadWindowServices(now = Date.now(), windowMs = 7 * 86_400_000): number {
+/** One bounded chunk; terminated rows leave the eligible set. */
+function terminateExpiredDownloadWindowChunk(now: number, windowMs: number, limit: number): number {
   const db = database();
   const cutoff = now - Math.max(0, windowMs);
-  const rows = db.query<{ id: string; account_id: number; product_name: string; order_id: string }, [number, string]>(`
+  const rows = db.query<{ id: string; account_id: number; product_name: string; order_id: string }, [number, string, number]>(`
     SELECT s.id, s.account_id, s.product_name, s.order_id
     FROM services s
     JOIN orders o ON o.id = s.order_id
@@ -6345,7 +6610,8 @@ export function terminateExpiredDownloadWindowServices(now = Date.now(), windowM
       AND o.product_name NOT LIKE 'DEMO %'
       ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
-  `).all(cutoff, demoProductId);
+    ORDER BY s.expires_at, s.id LIMIT ?
+  `).all(cutoff, demoProductId, limit);
   if (!rows.length) return 0;
   const windowDays = Math.max(1, Math.round(windowMs / 86_400_000));
   const terminated: typeof rows = [];
@@ -6371,13 +6637,13 @@ export function terminateExpiredDownloadWindowServices(now = Date.now(), windowM
   });
   run.immediate();
   for (const svc of terminated) {
-    void syncServiceCorePower(svc.id, 'suspend').catch(() => {});
+    enqueueCorePowerSync(svc.id, 'suspend');
     try {
       releaseSubdomainForTerminatedService(svc.id);
     } catch (error) {
       log.warn('subdomain.release_on_window_terminate_failed', { serviceId: svc.id, err: error });
     }
-    void emailCustomerBilingual(
+    enqueueCustomerEmailBilingual(
       svc.account_id,
       `Dịch vụ ${svc.product_name} đã chấm dứt sau ${windowDays} ngày hết hạn`,
       `Service ${svc.product_name} terminated ${windowDays} days after expiry`,
@@ -6386,8 +6652,20 @@ export function terminateExpiredDownloadWindowServices(now = Date.now(), windowM
       `/customer/services/${svc.id}/`,
     );
   }
-  if (terminated.length) void notifyWaitlistIfSlotFree().catch(() => {});
   return terminated.length;
+}
+
+export function terminateExpiredDownloadWindowServices(now = Date.now(), windowMs = 7 * 86_400_000): number {
+  let terminated = 0;
+  for (;;) {
+    const chunk = terminateExpiredDownloadWindowChunk(now, windowMs, BILLING_SWEEP_CHUNK);
+    terminated += chunk;
+    // A zero chunk also breaks CAS-loser reselection loops; the next
+    // tick retries whatever a mid-run renewal kept alive.
+    if (chunk < BILLING_SWEEP_CHUNK) break;
+  }
+  if (terminated) void notifyWaitlistIfSlotFree().catch(() => {});
+  return terminated;
 }
 
 export function runAdminMaintenanceTasks(adminId: number) {

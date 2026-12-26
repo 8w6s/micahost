@@ -495,6 +495,17 @@ export function database() {
   db!.run("CREATE INDEX IF NOT EXISTS invoices_admin_list ON invoices((CASE status WHEN 'unpaid' THEN 0 ELSE 1 END), due_at)");
   db!.run("CREATE INDEX IF NOT EXISTS services_admin_list ON services((CASE status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END), created_at)");
   db!.run('CREATE INDEX IF NOT EXISTS orders_created ON orders(created_at DESC)');
+  // Perf 2026-12-27 (billing backlog): sweep per-row lookups by
+  // order_id (cancel-stale service check, renewal overlap/previous
+  // invoice) scanned services/invoices per row without these.
+  db!.run('CREATE INDEX IF NOT EXISTS services_order ON services(order_id)');
+  db!.run('CREATE INDEX IF NOT EXISTS invoices_order_period ON invoices(order_id, period_start, period_end)');
+  // listAccountsWithStats correlated subqueries: without
+  // (account_id, status, amount) the planner picked invoices_status_due
+  // and scanned every paid invoice per account (3.6s at 2k accounts);
+  // sessions had no account_id index at all.
+  db!.run('CREATE INDEX IF NOT EXISTS invoices_account_status_amount ON invoices(account_id, status, amount)');
+  db!.run('CREATE INDEX IF NOT EXISTS sessions_account_expiry ON sessions(account_id, expires_at)');
   addColumn('orders', 'billing_anchor_at', 'billing_anchor_at INTEGER');
   addColumn('orders', 'ssh_public_key', 'ssh_public_key TEXT');
   addColumn('services', 'ssh_username', 'ssh_username TEXT');
