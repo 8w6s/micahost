@@ -464,6 +464,7 @@ export const customerVi = {
     submitPreorder: 'Đặt trước và thanh toán',
     submitOrder: 'Đặt hàng & tạo hóa đơn',
     submitWallet: 'Đặt & Thanh toán ngay bằng Ví',
+    submitProcessing: 'Đang xử lý đơn…',
     paymentNotReadyNote: 'Chưa thể tạo đơn vì Micahost chưa cấu hình tài khoản nhận thanh toán.',
     cancelAnytimeNote: 'Hóa đơn chưa thanh toán tự động hết hạn sau 24 giờ và có thể hủy bất cứ lúc nào.',
   },

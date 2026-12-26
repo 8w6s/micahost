@@ -6,6 +6,8 @@ import Icon from './Icon.astro';
  * All data flows through /api/panel/<id>/addons-*; the client only
  * sends source/kind/project/version ids — never URLs. Preview mode
  * renders seeded sample data with mutations disabled.
+ * UX audit2: deep-link state (?kind=&source=&q=), one-click latest
+ * install, live search, focus restoration, honest preview filtering.
  */
 interface Props {
   lang: 'vi' | 'en';
@@ -44,16 +46,24 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
   <p class="gp-sleep-note" data-addon-readonly hidden>{g.adReadOnly}</p>
   <p class="gp-sleep-note" data-addon-suspended hidden>{g.adSuspended}</p>
   <p class="gp-sleep-note" data-addon-busy hidden>{g.adInstallBusyNote}</p>
-  <p class="game-panel-feedback" role="status" data-addon-feedback hidden></p>
+  <div class="game-panel-feedback gp-addon-feedback" role="status" tabindex="-1" data-addon-feedback hidden></div>
 
   <div data-addon-main hidden>
+    <div class="gp-addon-summary">
+      <a class="gp-addon-summary-count" href="#addon-installed" data-addon-summary-count>{g.adInstalledCount}</a>
+      <button type="button" class="game-power-button" data-addon-check-updates data-focus-key="check-updates">
+        <Icon name="refresh" size={14} /> <span data-addon-check-label>{g.adCheckUpdatesBtn}</span>
+      </button>
+    </div>
+
     <div class="gp-addon-controls">
-      <div class="gp-addon-kinds" role="tablist" data-addon-kinds></div>
-      <div class="gp-addon-sources" data-addon-sources hidden>
-        <button type="button" class="gp-addon-source is-active" data-addon-source="modrinth">{g.adSourceModrinth}</button>
-        <button type="button" class="gp-addon-source" data-addon-source="hangar">{g.adSourceHangar}</button>
+      <div class="gp-addon-kinds" role="group" aria-label={g.adTitle} data-addon-kinds></div>
+      <div class="gp-addon-sources" role="group" aria-label={g.adSourceModrinth} data-addon-sources hidden>
+        <button type="button" class="gp-addon-source is-active" data-addon-source="modrinth" aria-pressed="true">{g.adSourceModrinth}</button>
+        <button type="button" class="gp-addon-source" data-addon-source="hangar" aria-pressed="false">{g.adSourceHangar}</button>
       </div>
     </div>
+    <p class="gp-addon-hint" data-addon-gating-hint hidden></p>
 
     <form class="gp-addon-search" data-addon-search>
       <span class="gp-addon-search-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
@@ -63,8 +73,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         placeholder={g.adSearchPlaceholder}
         maxlength="80"
         autocomplete="off"
-        aria-label={g.adSearchBtn}
+        aria-label={g.adSearchLabel}
       />
+      <button type="button" class="gp-addon-clear" data-addon-clear aria-label={g.adClearSearch} title={g.adClearSearch} hidden>
+        <Icon name="close" size={14} />
+      </button>
       <button type="submit" class="game-power-button start" data-addon-search-btn>
         <Icon name="search" size={14} /> {g.adSearchBtn}
       </button>
@@ -78,12 +91,10 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       <button type="button" class="game-power-button" data-addon-more>{g.adMoreBtn}</button>
     </div>
 
-    <div class="gp-addon-installed-head">
-      <h3><Icon name="modpack" size={15} /> {g.adInstalledTitle}</h3>
-      <button type="button" class="game-power-button" data-addon-check-updates>
-        <Icon name="refresh" size={14} /> {g.adCheckUpdatesBtn}
-      </button>
+    <div class="gp-addon-installed-head" id="addon-installed" tabindex="-1">
+      <h3><Icon name="modpack" size={15} /> {g.adInstalledTitle} <span class="gp-addon-installed-count" data-addon-installed-count></span></h3>
     </div>
+    <div class="game-panel-feedback gp-addon-feedback" role="status" data-addon-update-feedback hidden></div>
     <div class="gp-addon-installed" data-addon-installed aria-live="polite">
       <p class="gp-backup-empty">{g.adLoading}</p>
     </div>
@@ -91,6 +102,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
 </section>
 
 <script>
+  import {
+    addonDeepLinkSearch, buildPreviewSeed, filterPreviewHits,
+    parseAddonDeepLink, pickLatestInstallable, versionKey,
+  } from '../lib/addon-ux';
+
   const root = document.querySelector<HTMLElement>('[data-addons]');
   if (root) {
     const g: Record<string, string> = (() => {
@@ -112,23 +128,73 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       operable: boolean; installBusy: boolean;
       source: string; kind: string; query: string; offset: number;
       total: number; hits: Hit[]; busy: boolean;
-      versions: Map<string, any[]>; openProject: string | null;
+      versions: Map<string, any[]>; versionsError: Set<string>;
+      openProject: string | null;
       updates: Map<string, any>;
+      searchError: string | null;
+      defaultKind: string;
+      updateCycleChecked: number; updateRemaining: number;
     } = {
       profile: null, installed: [], modpack: null, modpackUpdate: null,
       operable: root.dataset.operable === 'true', installBusy: false,
       source: 'modrinth', kind: 'plugin', query: '', offset: 0,
       total: 0, hits: [], busy: false,
-      versions: new Map(), openProject: null, updates: new Map(),
+      versions: new Map(), versionsError: new Set(), openProject: null,
+      updates: new Map(), searchError: null, defaultKind: 'plugin',
+      updateCycleChecked: 0, updateRemaining: 0,
     };
 
     const el = <T extends HTMLElement>(selector: string) =>
       root.querySelector<T>(selector);
     const feedback = el<HTMLElement>('[data-addon-feedback]')!;
-    const showFeedback = (message: string, isError = false) => {
-      feedback.textContent = message;
-      feedback.classList.toggle('error', isError);
-      feedback.hidden = !message;
+    const updateFeedback = el<HTMLElement>('[data-addon-update-feedback]')!;
+
+    type FeedbackAction = { label: string; focusKey?: string; onClick: () => void };
+    const renderFeedback = (
+      target: HTMLElement, message: string, isError: boolean,
+      actions: FeedbackAction[] = [],
+    ) => {
+      target.replaceChildren();
+      if (!message && !actions.length) { target.hidden = true; return; }
+      const text = document.createElement('span');
+      text.textContent = message;
+      target.append(text);
+      for (const action of actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'game-power-button start gp-addon-feedback-action';
+        btn.textContent = action.label;
+        if (action.focusKey) btn.dataset.focusKey = action.focusKey;
+        btn.addEventListener('click', action.onClick);
+        target.append(btn);
+      }
+      target.classList.toggle('error', isError);
+      target.hidden = false;
+    };
+    const showFeedback = (
+      message: string,
+      opts: boolean | { error?: boolean; actions?: FeedbackAction[] } = false,
+    ) => {
+      const normalized = typeof opts === 'boolean' ? { error: opts } : opts;
+      renderFeedback(feedback, message, Boolean(normalized.error), normalized.actions ?? []);
+    };
+    const showUpdateFeedback = (
+      message: string, actions: FeedbackAction[] = [], isError = false,
+    ) => renderFeedback(updateFeedback, message, isError, actions);
+
+    /* M6: re-rendering must not drop keyboard focus to <body>. Capture
+       the focused control's stable key, restore its replacement. */
+    const captureFocusKey = (): string | null => {
+      const active = document.activeElement as HTMLElement | null;
+      return active && root.contains(active) ? active.dataset.focusKey ?? null : null;
+    };
+    const restoreFocus = (key: string | null) => {
+      if (!key) return false;
+      const target = root.querySelector<HTMLElement>(
+        `[data-focus-key="${CSS.escape(key)}"]:not(:disabled)`);
+      if (!target) return false;
+      target.focus();
+      return true;
     };
 
     const api = async (action: string, body?: unknown, params?: Record<string, string>) => {
@@ -151,13 +217,23 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       }
       return data;
     };
+    /* M3: upstream failures get human copy, never raw server jargon. */
+    const humanError = (error: unknown): string => {
+      const err = error as Error & { code?: string };
+      if (err?.code === 'addons.upstream' || err?.code === 'addons.host-blocked') {
+        return g.adUpstreamErr;
+      }
+      return err instanceof Error && err.message ? err.message : g.adLoadErr;
+    };
 
-    const confirmDialog = async (message: string, title: string, confirmLabel: string) => {
+    const confirmDialog = async (
+      message: string, title: string, confirmLabel: string, danger = true,
+    ) => {
       const w = window as unknown as {
         micaConfirm?: (m: string, o: object) => Promise<boolean>;
       };
       return w.micaConfirm
-        ? w.micaConfirm(message, { title, confirmLabel, danger: true })
+        ? w.micaConfirm(message, { title, confirmLabel, danger })
         : window.confirm(message);
     };
 
@@ -181,6 +257,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       plugin: g.adKindPlugin, mod: g.adKindMod, modpack: g.adKindModpack,
       datapack: g.adKindDatapack, resourcepack: g.adKindResourcepack,
     } as Record<string, string>)[kind] ?? kind;
+    const placeholderFor = (kind: string) => ({
+      plugin: g.adSearchPlaceholderPlugin, mod: g.adSearchPlaceholderMod,
+      modpack: g.adSearchPlaceholderModpack, datapack: g.adSearchPlaceholderDatapack,
+      resourcepack: g.adSearchPlaceholderResourcepack,
+    } as Record<string, string>)[kind] ?? g.adSearchPlaceholder;
     const installedFor = (source: string, kind: string, projectId: string) =>
       kind === 'modpack'
         ? (state.modpack && state.modpack.project_id === projectId
@@ -188,144 +269,33 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         : state.installed.find((row) =>
           row.source === source && row.kind === kind && row.project_id === projectId);
     const mutationsDisabled = () => preview || state.busy || state.installBusy || !state.operable || !canManage;
-
-    /* ---------- seeded preview data ---------- */
-    const seedPreviewModpack = () => {
-      state.profile = {
-        eggId: 'minecraft-modded', mcVersion: '1.21.1', loader: 'fabric',
-        kinds: ['mod', 'modpack', 'datapack', 'resourcepack'],
-        hangar: false, modpack: true,
-      };
-      state.kind = 'modpack';
-      state.modpack = {
-        id: 'sample-pack', project_id: 'projCozy', project_slug: 'cozy-pack',
-        project_name: 'Cozy Pack', version_id: 'verCozy1', version_name: '1.4.2',
-        mc_version: '1.21.1', loader: 'fabric', loader_version: '0.16.9',
-        file_count: 87, total_bytes: 412_000_000,
-        prev_snapshot_path: '.mica-modpack-prev-a1b2c3d4',
-      };
-      state.modpackUpdate = {
-        installId: 'sample-pack', updateAvailable: true,
-        latestVersionId: 'verCozy2', latestVersionName: '1.5.0',
-      };
-      state.installed = [{
-        id: 'sample-sodium', source: 'modrinth', kind: 'mod', project_id: 'projSodium',
-        project_name: 'Sodium', version_id: 'verSodium1', version_name: '0.6.0',
-        file_name: 'sodium-fabric-0.6.0.jar', target_dir: 'mods',
-        sha256: 'b2c3d4e5f6a7b8c9', size_bytes: 1_100_000,
-      }];
-      state.hits = [
-        {
-          source: 'modrinth', kind: 'modpack', projectId: 'projCozy', slug: 'cozy-pack',
-          title: 'Cozy Pack', author: 'Cozy Team', downloads: 2_400_000, follows: 18_000,
-          description: lang === 'en'
-            ? 'Cozy farming + building pack tuned for small friend servers.'
-            : 'Pack nông trại + xây dựng ấm cúng, tối ưu cho server nhóm bạn nhỏ.',
-          categories: ['fabric', 'optimization'], iconUrl: null, installedVersion: '1.4.2',
-        },
-        {
-          source: 'modrinth', kind: 'modpack', projectId: 'projCreate', slug: 'create-astral',
-          title: 'Create: Astral', author: 'Laskyyy', downloads: 1_900_000, follows: 9_500,
-          description: lang === 'en'
-            ? 'Create machinery with a space progression and custom recipes.'
-            : 'Máy móc Create với tiến trình vũ trụ và công thức tuỳ biến.',
-          categories: ['fabric', 'technology'], iconUrl: null, installedVersion: null,
-        },
-        {
-          source: 'modrinth', kind: 'modpack', projectId: 'projProm', slug: 'prominence',
-          title: 'Prominence II', author: 'ElocinDev', downloads: 3_100_000, follows: 22_000,
-          description: lang === 'en'
-            ? 'RPG pack with quests, bosses and skill trees for co-op.'
-            : 'Pack RPG với nhiệm vụ, boss và cây kỹ năng cho chơi co-op.',
-          categories: ['fabric', 'adventure'], iconUrl: null, installedVersion: null,
-        },
-      ];
-      state.total = state.hits.length;
-      (state as any).seedHits = state.hits;
-      state.versions.set('modrinth:projCreate', [
-        {
-          source: 'modrinth', kind: 'modpack', projectId: 'projCreate',
-          versionId: 'verCreate1', versionName: '2.1.0', versionType: 'release',
-          publishedAt: '2026-12-15T00:00:00Z', downloads: 210_000,
-          fileName: 'create-astral-2.1.0.mrpack', sizeBytes: 18_400_000,
-          gameVersions: ['1.21.1'], loaders: ['fabric'], dependencies: [],
-          installable: true, blockedReason: null,
-        },
-      ]);
+    const previewTitle = (btn: HTMLButtonElement) => {
+      if (preview) btn.title = g.adPreviewDisabled;
     };
-    const seedPreview = () => {
-      if (new URLSearchParams(window.location.search).get('addons') === 'modpack') {
-        seedPreviewModpack();
-        return;
-      }
-      state.profile = {
-        eggId: 'minecraft-paper', mcVersion: '1.21.4', loader: 'paper',
-        kinds: ['plugin', 'datapack', 'resourcepack'], hangar: true,
-      };
-      state.installed = [
-        {
-          id: 'sample-lp', source: 'modrinth', kind: 'plugin', project_id: 'projLP',
-          project_name: 'LuckPerms', version_id: 'verLP1', version_name: '5.4.141',
-          file_name: 'LuckPerms-Bukkit-5.4.141.jar', target_dir: 'plugins',
-          sha256: 'a1b2c3d4e5f6a7b8c9d0', size_bytes: 1_450_000,
-        },
-        {
-          id: 'sample-vv', source: 'hangar', kind: 'plugin', project_id: 'ViaVersion',
-          project_name: 'ViaVersion', version_id: '5.9.0', version_name: '5.9.0',
-          file_name: 'ViaVersion-5.9.0.jar', target_dir: 'plugins',
-          sha256: 'f6e5d4c3b2a19876', size_bytes: 5_200_000,
-        },
-      ];
-      state.updates.set('sample-lp', {
-        installId: 'sample-lp', updateAvailable: true,
-        latestVersionId: 'verLP2', latestVersionName: '5.5.0',
+
+    const syncUrl = () => {
+      const search = addonDeepLinkSearch(window.location.search, {
+        kind: state.kind, source: state.source, query: state.query,
+        defaultKind: state.defaultKind,
       });
-      state.hits = [
-        {
-          source: 'modrinth', kind: 'plugin', projectId: 'projLP', slug: 'luckperms',
-          title: 'LuckPerms', author: 'Luck', downloads: 4_800_000, follows: 12_000,
-          description: lang === 'en'
-            ? 'Permissions plugin with web editor, groups and contexts.'
-            : 'Plugin phân quyền với trình sửa web, nhóm và ngữ cảnh.',
-          categories: ['paper', 'spigot'], iconUrl: null, installedVersion: '5.4.141',
-        },
-        {
-          source: 'modrinth', kind: 'plugin', projectId: 'projEss', slug: 'essentialsx',
-          title: 'EssentialsX', author: 'EssentialsX Team', downloads: 2_900_000, follows: 8_400,
-          description: lang === 'en'
-            ? 'Core commands: homes, kits, economy hooks, teleport.'
-            : 'Lệnh cốt lõi: home, kit, kinh tế, dịch chuyển.',
-          categories: ['paper', 'bukkit'], iconUrl: null, installedVersion: null,
-        },
-        {
-          source: 'modrinth', kind: 'plugin', projectId: 'projGS', slug: 'geyser',
-          title: 'Geyser', author: 'GeyserMC', downloads: 1_700_000, follows: 6_100,
-          description: lang === 'en'
-            ? 'Let Bedrock / phone players join your Java server.'
-            : 'Cho người chơi Bedrock / điện thoại vào cùng server Java.',
-          categories: ['paper'], iconUrl: null, installedVersion: null,
-        },
-        {
-          source: 'modrinth', kind: 'plugin', projectId: 'projDyn', slug: 'dynmap',
-          title: 'Dynmap', author: 'mikeprimm', downloads: 980_000, follows: 3_200,
-          description: lang === 'en'
-            ? 'Live web map of your world for the whole group.'
-            : 'Bản đồ web trực tiếp của world cho cả nhóm xem.',
-          categories: ['paper', 'spigot'], iconUrl: null, installedVersion: null,
-        },
-      ];
-      state.total = state.hits.length;
-      (state as any).seedHits = state.hits;
-      state.versions.set('modrinth:plugin:projEss', [
-        {
-          source: 'modrinth', kind: 'plugin', projectId: 'projEss', versionId: 'verEss1',
-          versionName: '2.21.1', versionType: 'release', publishedAt: '2026-12-10T00:00:00Z',
-          downloads: 120_000, fileName: 'EssentialsX-2.21.1.jar', sizeBytes: 4_100_000,
-          gameVersions: ['1.21.4'], loaders: ['paper'],
-          dependencies: [{ name: 'Vault', projectId: 'projVault', required: true, type: 'required', installed: false }],
-          installable: true, blockedReason: null,
-        },
-      ]);
+      window.history.replaceState(null, '', `${window.location.pathname}${search}${window.location.hash}`);
+    };
+
+    /* ---------- seeded preview data (lib/addon-ux, tested) ---------- */
+    let seedHits: Hit[] = [];
+    const seedPreview = () => {
+      const params = new URLSearchParams(window.location.search);
+      const rawKind = params.get('kind');
+      const variant = params.get('addons') === 'modpack'
+        || rawKind === 'mod' || rawKind === 'modpack' ? 'modded' : 'paper';
+      const seed = buildPreviewSeed(lang, variant);
+      state.profile = seed.profile;
+      state.installed = seed.installed;
+      state.modpack = seed.modpack;
+      state.modpackUpdate = seed.modpackUpdate;
+      state.updates = new Map(seed.updates);
+      seedHits = seed.hits;
+      state.versions = new Map(seed.versions);
     };
 
     /* ---------- rendering ---------- */
@@ -340,13 +310,14 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         btn.type = 'button';
         btn.className = `gp-addon-kind${kind === state.kind ? ' is-active' : ''}`;
         btn.textContent = kindLabel(kind);
-        btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', String(kind === state.kind));
+        btn.setAttribute('aria-pressed', String(kind === state.kind));
+        btn.dataset.focusKey = `kind-${kind}`;
         btn.addEventListener('click', () => {
           if (state.kind === kind) return;
           state.kind = kind;
           if (kind !== 'plugin') state.source = 'modrinth';
           state.openProject = null;
+          syncUrl();
           renderProfile();
           void search(true);
         });
@@ -355,22 +326,73 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       const sources = el<HTMLElement>('[data-addon-sources]')!;
       sources.hidden = !(state.profile.hangar && state.kind === 'plugin');
       sources.querySelectorAll<HTMLButtonElement>('[data-addon-source]').forEach((btn) => {
-        btn.classList.toggle('is-active', btn.dataset.addonSource === state.source);
+        const active = btn.dataset.addonSource === state.source;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
       });
+      /* Minor 9: say why a kind/source is absent instead of hiding it. */
+      const gating = el<HTMLElement>('[data-addon-gating-hint]')!;
+      const gatingText = state.profile.loader === 'folia'
+        ? g.adNoHangarHint
+        : state.profile.modpack ? g.adNoPluginHint : g.adNoModpackHint;
+      gating.textContent = gatingText;
+      gating.hidden = preview;
       el<HTMLElement>('[data-addon-hint]')!.textContent = state.kind === 'modpack'
         ? g.adModpackHint
         : `${g.adBrowseHint} ${g.adRestartHint}`;
-      el<HTMLElement>('[data-addon-readonly]')!.hidden = preview || canManage;
-      el<HTMLElement>('[data-addon-suspended]')!.hidden = preview || state.operable;
-      el<HTMLElement>('[data-addon-busy]')!.hidden = preview || !state.installBusy;
+      const queryInput = el<HTMLInputElement>('[data-addon-query]')!;
+      queryInput.placeholder = placeholderFor(state.kind);
+      /* Minor 9: one notice at a time, highest priority first. */
+      const showSuspended = !preview && !state.operable;
+      const showReadOnly = !preview && !showSuspended && !canManage;
+      const showBusy = !preview && !showSuspended && !showReadOnly && state.installBusy;
+      el<HTMLElement>('[data-addon-suspended]')!.hidden = !showSuspended;
+      el<HTMLElement>('[data-addon-readonly]')!.hidden = !showReadOnly;
+      el<HTMLElement>('[data-addon-busy]')!.hidden = !showBusy;
       const checkBtn = el<HTMLButtonElement>('[data-addon-check-updates]');
-      if (checkBtn) checkBtn.disabled = preview || !canManage || !state.operable;
+      if (checkBtn) {
+        checkBtn.disabled = preview || !canManage || !state.operable || state.busy;
+        previewTitle(checkBtn);
+        const label = checkBtn.querySelector<HTMLElement>('[data-addon-check-label]');
+        if (label) {
+          label.textContent = state.updateRemaining > 0
+            ? fmt(g.adCheckNextBtn, { count: String(state.updateRemaining) })
+            : g.adCheckUpdatesBtn;
+        }
+      }
+      const installedTotal = state.installed.length + (state.modpack ? 1 : 0);
+      const summaryCount = el<HTMLElement>('[data-addon-summary-count]');
+      if (summaryCount) {
+        summaryCount.textContent = fmt(g.adInstalledCount, { count: String(installedTotal) });
+        summaryCount.setAttribute('aria-label', g.adInstalledAnchor);
+      }
+      const headCount = el<HTMLElement>('[data-addon-installed-count]');
+      if (headCount) headCount.textContent = `(${installedTotal})`;
     };
+
+    /* Minor 3: missing dependency = one-click install (known project)
+       or one-click search (name only, e.g. Hangar deps). */
+    const depAction = (dep: any, kind: string): FeedbackAction => dep.projectId
+      ? {
+        label: fmt(g.adDepInstallBtn, { name: dep.name }),
+        focusKey: `dep-${dep.projectId}`,
+        onClick: () => {
+          void installLatest({
+            source: 'modrinth', kind, projectId: dep.projectId,
+            title: dep.name, slug: '',
+          });
+        },
+      }
+      : {
+        label: fmt(g.adDepSearchBtn, { name: dep.name }),
+        focusKey: `dep-search-${dep.name}`,
+        onClick: () => searchByName(dep.name),
+      };
 
     const depHint = (version: any) => {
       const deps = version.dependencies ?? [];
       if (!deps.length) return null;
-      const wrap = document.createElement('p');
+      const wrap = document.createElement('div');
       wrap.className = 'gp-addon-deps';
       const required = deps.filter((d: any) => d.required);
       const incompatible = deps.filter((d: any) => d.type === 'incompatible');
@@ -386,12 +408,33 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       if (incompatible.length) {
         parts.push(`${g.adDepsIncompatible} ${incompatible.map((d: any) => d.name).join(', ')}`);
       }
-      wrap.textContent = parts.join(' · ');
+      const text = document.createElement('span');
+      text.textContent = parts.join(' · ');
+      wrap.append(text);
+      for (const dep of required.filter((d: any) => !d.installed)) {
+        const action = depAction(dep, version.kind);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gp-addon-dep-chip';
+        btn.textContent = action.label;
+        btn.dataset.focusKey = action.focusKey ?? '';
+        btn.disabled = mutationsDisabled();
+        previewTitle(btn);
+        btn.addEventListener('click', action.onClick);
+        wrap.append(btn);
+      }
       if (required.some((d: any) => !d.installed) || incompatible.length) wrap.classList.add('is-missing');
       return wrap;
     };
 
-    const versionRow = (hit: Hit, version: any) => {
+    const versionTypeLabel = (type: string) => {
+      if (/release/i.test(type)) return g.adVersionRelease;
+      if (/beta/i.test(type)) return g.adVersionBeta;
+      if (/alpha/i.test(type)) return g.adVersionAlpha;
+      return type;
+    };
+
+    const versionRow = (hit: Hit, version: any, recommendedId: string | null) => {
       const row = document.createElement('div');
       row.className = 'gp-addon-version';
       const main = document.createElement('div');
@@ -401,8 +444,15 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       const badge = document.createElement('span');
       badge.className = 'gp-addon-badge';
       badge.dataset.tone = /release/i.test(version.versionType) ? 'ok' : 'warn';
-      badge.textContent = version.versionType;
+      badge.textContent = versionTypeLabel(version.versionType);
       title.append(' ', badge);
+      if (recommendedId && version.versionId === recommendedId) {
+        const rec = document.createElement('span');
+        rec.className = 'gp-addon-badge';
+        rec.dataset.tone = 'ok';
+        rec.textContent = g.adRecommended;
+        title.append(' ', rec);
+      }
       const meta = document.createElement('span');
       meta.className = 'gp-addon-meta';
       meta.textContent = [
@@ -424,6 +474,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'game-power-button start';
+      btn.dataset.focusKey = `install-${versionKey(hit.source, hit.kind, hit.projectId)}-${version.versionId}`;
       if (!version.installable) {
         btn.textContent = version.blockedReason === 'external-only'
           ? g.adExternalOnly
@@ -434,10 +485,13 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         btn.textContent = fmt(g.adInstalledBadge, { version: version.versionName });
         btn.disabled = true;
       } else {
-        btn.textContent = hit.kind === 'modpack' && !installed
-          ? g.adModpackInstallBtn
-          : installed ? g.adUpdateBtn : g.adInstallBtn;
+        btn.textContent = needsRepair
+          ? g.adRepairBtn
+          : hit.kind === 'modpack' && !installed
+            ? g.adModpackInstallBtn
+            : installed ? g.adUpdateBtn : g.adInstallBtn;
         btn.disabled = mutationsDisabled();
+        previewTitle(btn);
         btn.addEventListener('click', () => {
           void (hit.kind === 'modpack' ? installModpack(hit, version) : install(hit, version));
         });
@@ -448,7 +502,21 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
 
     const renderResults = () => {
       const wrap = el<HTMLElement>('[data-addon-results]')!;
-      if (!state.hits.length) {
+      if (state.searchError) {
+        /* M3: error instead of the contradictory empty state + retry. */
+        const box = document.createElement('div');
+        box.className = 'gp-addon-search-error';
+        const text = document.createElement('p');
+        text.textContent = state.searchError;
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'game-power-button start';
+        retry.textContent = g.adRetryBtn;
+        retry.dataset.focusKey = 'search-retry';
+        retry.addEventListener('click', () => { void search(true); });
+        box.append(text, retry);
+        wrap.replaceChildren(box);
+      } else if (!state.hits.length) {
         const empty = document.createElement('p');
         empty.className = 'gp-backup-empty';
         empty.textContent = g.adEmpty;
@@ -500,7 +568,21 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
             const desc = document.createElement('p');
             desc.className = 'gp-addon-desc';
             desc.textContent = hit.description;
+            desc.title = hit.description;
             card.append(desc);
+            if (hit.description.length > 170) {
+              const expand = document.createElement('button');
+              expand.type = 'button';
+              expand.className = 'gp-addon-desc-toggle';
+              expand.textContent = g.adDescExpand;
+              expand.setAttribute('aria-expanded', 'false');
+              expand.addEventListener('click', () => {
+                const open = desc.classList.toggle('is-expanded');
+                expand.textContent = open ? g.adDescCollapse : g.adDescExpand;
+                expand.setAttribute('aria-expanded', String(open));
+              });
+              card.append(expand);
+            }
           }
           if (hit.categories?.length) {
             const chips = document.createElement('div');
@@ -513,19 +595,48 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
             card.append(chips);
           }
 
-          const key = `${hit.source}:${hit.kind}:${hit.projectId}`;
+          const key = versionKey(hit.source, hit.kind, hit.projectId);
+          const actions = document.createElement('div');
+          actions.className = 'gp-addon-card-actions';
+          /* Minor 2: the 95% path is one click on the card. */
+          const latestBtn = document.createElement('button');
+          latestBtn.type = 'button';
+          latestBtn.className = 'game-power-button start';
+          latestBtn.dataset.focusKey = `latest-${key}`;
+          latestBtn.textContent = hit.kind === 'modpack'
+            ? g.adModpackLatestBtn
+            : installed ? g.adUpdateLatestBtn : g.adInstallLatestBtn;
+          latestBtn.disabled = mutationsDisabled();
+          previewTitle(latestBtn);
+          latestBtn.addEventListener('click', () => { void installLatest(hit); });
           const toggle = document.createElement('button');
           toggle.type = 'button';
           toggle.className = 'game-power-button gp-addon-versions-btn';
+          toggle.dataset.focusKey = `versions-${key}`;
+          toggle.setAttribute('aria-expanded', String(state.openProject === key));
           toggle.textContent = state.openProject === key ? g.adHideVersionsBtn : g.adVersionsBtn;
           toggle.addEventListener('click', () => { void toggleVersions(hit); });
-          card.append(toggle);
+          actions.append(latestBtn, toggle);
+          card.append(actions);
 
           if (state.openProject === key) {
             const list = document.createElement('div');
             list.className = 'gp-addon-versions';
             const versions = state.versions.get(key);
-            if (!versions) {
+            if (state.versionsError.has(key)) {
+              const box = document.createElement('div');
+              box.className = 'gp-addon-search-error';
+              const text = document.createElement('p');
+              text.textContent = g.adVersionsErr;
+              const retry = document.createElement('button');
+              retry.type = 'button';
+              retry.className = 'game-power-button start';
+              retry.textContent = g.adRetryBtn;
+              retry.dataset.focusKey = `versions-retry-${key}`;
+              retry.addEventListener('click', () => { void toggleVersions(hit, true); });
+              box.append(text, retry);
+              list.append(box);
+            } else if (!versions) {
               const loading = document.createElement('p');
               loading.className = 'gp-backup-empty';
               loading.textContent = g.adLoading;
@@ -536,7 +647,9 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
               empty.textContent = g.adNoVersions;
               list.append(empty);
             } else {
-              list.append(...versions.map((version: any) => versionRow(hit, version)));
+              const recommended = pickLatestInstallable(versions);
+              list.append(...versions.map((version: any) =>
+                versionRow(hit, version, recommended?.versionId ?? null)));
             }
             card.append(list);
           }
@@ -544,7 +657,25 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         }));
       }
       el<HTMLElement>('[data-addon-more-wrap]')!.hidden =
-        preview || state.hits.length >= state.total;
+        preview || Boolean(state.searchError) || state.hits.length >= state.total;
+    };
+
+    const updateBadge = (update: any) => {
+      if (!update) return null;
+      const badge = document.createElement('span');
+      badge.className = 'gp-addon-badge';
+      if (update.error) {
+        /* M4: per-item check failure is visible, not silent. */
+        badge.dataset.tone = 'warn';
+        badge.textContent = g.adUpdateCheckErrBadge;
+      } else if (update.updateAvailable) {
+        badge.dataset.tone = 'warn';
+        badge.textContent = fmt(g.adUpdateAvailable, { version: update.latestVersionName ?? '' });
+      } else {
+        badge.dataset.tone = 'ok';
+        badge.textContent = g.adUpToDate;
+      }
+      return badge;
     };
 
     const modpackCard = () => {
@@ -560,37 +691,29 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       packBadge.dataset.tone = 'ok';
       packBadge.textContent = g.adModpackBadge;
       title.append(' ', packBadge);
-      const update = state.modpackUpdate;
-      if (update?.updateAvailable) {
-        const badge = document.createElement('span');
-        badge.className = 'gp-addon-badge';
-        badge.dataset.tone = 'warn';
-        badge.textContent = fmt(g.adUpdateAvailable, { version: update.latestVersionName ?? '' });
-        title.append(' ', badge);
-      } else if (update && !update.error) {
-        const badge = document.createElement('span');
-        badge.className = 'gp-addon-badge';
-        badge.dataset.tone = 'ok';
-        badge.textContent = g.adUpToDate;
-        title.append(' ', badge);
-      }
+      const badge = updateBadge(state.modpackUpdate);
+      if (badge) title.append(' ', badge);
       const meta = document.createElement('span');
       meta.className = 'gp-addon-meta';
       meta.textContent = [
         `Minecraft ${pack.mc_version} · ${pack.loader}${pack.loader_version ? ` ${pack.loader_version}` : ''}`,
         fmt(g.adModpackFiles, { count: String(pack.file_count) }),
         fmtBytes(pack.total_bytes),
-        pack.prev_snapshot_path ? `${pack.prev_snapshot_path}/` : '',
       ].filter(Boolean).join(' · ');
+      /* Polish 2: snapshot path is detail, not headline meta. */
+      if (pack.prev_snapshot_path) meta.title = `${pack.prev_snapshot_path}/`;
       main.append(title, meta);
       const actions = document.createElement('div');
       actions.className = 'gp-addon-row-actions';
+      const update = state.modpackUpdate;
       if (update?.updateAvailable && update.latestVersionId) {
         const updateBtn = document.createElement('button');
         updateBtn.type = 'button';
         updateBtn.className = 'game-power-button start';
+        updateBtn.dataset.focusKey = 'update-modpack';
         updateBtn.textContent = g.adUpdateBtn;
         updateBtn.disabled = mutationsDisabled();
+        previewTitle(updateBtn);
         updateBtn.addEventListener('click', () => {
           void installModpack(
             {
@@ -604,9 +727,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       }
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
-      removeBtn.className = 'game-power-button stop';
+      removeBtn.className = 'game-power-button gp-addon-remove-btn';
+      removeBtn.dataset.focusKey = 'remove-modpack';
       removeBtn.textContent = g.adRemoveBtn;
       removeBtn.disabled = mutationsDisabled();
+      previewTitle(removeBtn);
       removeBtn.addEventListener('click', () => { void removeModpack(); });
       actions.append(removeBtn);
       item.append(main, actions);
@@ -631,26 +756,15 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         main.className = 'gp-addon-version-main';
         const title = document.createElement('strong');
         title.textContent = `${row.project_name} ${row.version_name}`;
-        const update = state.updates.get(row.id);
-        if (update?.updateAvailable) {
-          const badge = document.createElement('span');
-          badge.className = 'gp-addon-badge';
-          badge.dataset.tone = 'warn';
-          badge.textContent = fmt(g.adUpdateAvailable, { version: update.latestVersionName ?? '' });
-          title.append(' ', badge);
-        } else if (update && !update.error) {
-          const badge = document.createElement('span');
-          badge.className = 'gp-addon-badge';
-          badge.dataset.tone = 'ok';
-          badge.textContent = g.adUpToDate;
-          title.append(' ', badge);
-        }
-        if (row.filePresent === false || row.fileSizeMatches === false) {
-          const badge = document.createElement('span');
-          badge.className = 'gp-addon-badge';
-          badge.dataset.tone = 'warn';
-          badge.textContent = g.adFileMissing;
-          title.append(' ', badge);
+        const badge = updateBadge(state.updates.get(row.id));
+        if (badge) title.append(' ', badge);
+        const needsRepair = row.filePresent === false || row.fileSizeMatches === false;
+        if (needsRepair) {
+          const missing = document.createElement('span');
+          missing.className = 'gp-addon-badge';
+          missing.dataset.tone = 'warn';
+          missing.textContent = g.adFileMissing;
+          title.append(' ', missing);
         }
         const meta = document.createElement('span');
         meta.className = 'gp-addon-meta';
@@ -659,17 +773,40 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           row.source === 'hangar' ? g.adSourceHangar : g.adSourceModrinth,
           `${row.target_dir}/${row.file_name}`,
           fmtBytes(row.size_bytes),
-          row.sha256 ? `${g.adShaLabel} ${String(row.sha256).slice(0, 12)}…` : '',
         ].filter(Boolean).join(' · ');
+        if (row.sha256) meta.title = `${g.adShaLabel} ${row.sha256}`;
         main.append(title, meta);
         const actions = document.createElement('div');
         actions.className = 'gp-addon-row-actions';
+        const update = state.updates.get(row.id);
+        if (needsRepair) {
+          /* Minor 8: one-click repair of the pinned version. */
+          const repairBtn = document.createElement('button');
+          repairBtn.type = 'button';
+          repairBtn.className = 'game-power-button start';
+          repairBtn.dataset.focusKey = `repair-${row.id}`;
+          repairBtn.textContent = g.adRepairBtn;
+          repairBtn.disabled = mutationsDisabled();
+          previewTitle(repairBtn);
+          repairBtn.addEventListener('click', () => {
+            void install(
+              {
+                source: row.source, kind: row.kind, projectId: row.project_id,
+                title: row.project_name, slug: row.project_slug,
+              },
+              { versionId: row.version_id, versionName: row.version_name, fileName: row.file_name },
+            );
+          });
+          actions.append(repairBtn);
+        }
         if (update?.updateAvailable && update.latestVersionId) {
           const updateBtn = document.createElement('button');
           updateBtn.type = 'button';
           updateBtn.className = 'game-power-button start';
+          updateBtn.dataset.focusKey = `update-${row.id}`;
           updateBtn.textContent = g.adUpdateBtn;
           updateBtn.disabled = mutationsDisabled();
+          previewTitle(updateBtn);
           updateBtn.addEventListener('click', () => {
             void install(
               {
@@ -683,9 +820,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         }
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
-        removeBtn.className = 'game-power-button stop';
+        removeBtn.className = 'game-power-button gp-addon-remove-btn';
+        removeBtn.dataset.focusKey = `remove-${row.id}`;
         removeBtn.textContent = g.adRemoveBtn;
         removeBtn.disabled = mutationsDisabled();
+        previewTitle(removeBtn);
         removeBtn.addEventListener('click', () => { void remove(row); });
         actions.append(removeBtn);
         item.append(main, actions);
@@ -694,7 +833,12 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       );
     };
 
-    const renderAll = () => { renderProfile(); renderResults(); renderInstalled(); };
+    const renderAll = (focus: 'preserve' | 'feedback' | null = 'preserve') => {
+      const key = focus === 'preserve' ? captureFocusKey() : null;
+      renderProfile(); renderResults(); renderInstalled();
+      if (focus === 'feedback') feedback.focus();
+      else if (key) restoreFocus(key);
+    };
 
     /* ---------- actions ---------- */
     /* L3: sequence guard — a slow earlier search must not overwrite
@@ -703,17 +847,13 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
     async function search(reset: boolean) {
       const seq = ++searchSeq;
       if (preview) {
-        const q = state.query.toLowerCase();
-        const all = (state as any).seedHits ?? state.hits;
-        state.hits = q
-          ? all.filter((hit: Hit) =>
-            hit.title.toLowerCase().includes(q) || hit.description.toLowerCase().includes(q))
-          : all;
+        state.hits = filterPreviewHits(seedHits, state);
         state.total = state.hits.length;
+        state.searchError = null;
         renderResults();
         return;
       }
-      if (reset) { state.offset = 0; state.hits = []; }
+      if (reset) { state.offset = 0; state.hits = []; state.searchError = null; }
       const wrap = el<HTMLElement>('[data-addon-results]')!;
       if (reset) {
         const loading = document.createElement('p');
@@ -729,38 +869,145 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         if (seq !== searchSeq) return;
         state.hits = reset ? result.hits : [...state.hits, ...result.hits];
         state.total = result.total;
+        state.searchError = null;
         renderResults();
       } catch (error) {
         if (seq !== searchSeq) return;
-        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
-        if (reset) renderResults();
+        if (reset) {
+          state.hits = [];
+          state.searchError = humanError(error);
+          renderResults();
+          restoreFocus('search-retry');
+        } else {
+          showFeedback(humanError(error), true);
+        }
       }
     }
 
-    async function toggleVersions(hit: Hit) {
-      const key = `${hit.source}:${hit.kind}:${hit.projectId}`;
-      if (state.openProject === key) {
+    function searchByName(name: string) {
+      state.query = name;
+      if (state.kind === 'modpack') state.kind = state.profile?.kinds?.[0] ?? 'plugin';
+      state.source = 'modrinth';
+      state.openProject = null;
+      const input = el<HTMLInputElement>('[data-addon-query]')!;
+      input.value = name;
+      el<HTMLElement>('[data-addon-clear]')!.hidden = false;
+      syncUrl();
+      renderProfile();
+      void search(true);
+      input.focus();
+    }
+
+    async function fetchVersions(hit: Hit, force = false): Promise<any[]> {
+      const key = versionKey(hit.source, hit.kind, hit.projectId);
+      if (!force && state.versions.has(key)) return state.versions.get(key)!;
+      const result = await api('addons-versions', undefined, {
+        source: hit.source, kind: hit.kind, projectId: hit.projectId,
+      });
+      state.versions.set(key, result.versions);
+      state.versionsError.delete(key);
+      return result.versions;
+    }
+
+    async function toggleVersions(hit: Hit, force = false) {
+      const key = versionKey(hit.source, hit.kind, hit.projectId);
+      if (!force && state.openProject === key) {
         state.openProject = null;
-        renderResults();
+        renderAll();
         return;
       }
       state.openProject = key;
-      renderResults();
+      state.versionsError.delete(key);
+      renderAll();
       if (preview || state.versions.has(key)) return;
       try {
-        const result = await api('addons-versions', undefined, {
-          source: hit.source, kind: hit.kind, projectId: hit.projectId,
-        });
-        state.versions.set(key, result.versions);
-      } catch (error) {
-        state.versions.set(key, []);
-        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+        await fetchVersions(hit, force);
+      } catch {
+        state.versionsError.add(key);
       }
-      renderResults();
+      renderAll();
+    }
+
+    /* M1: after a mutation the open version panel must resolve with
+       fresh data (new "Đã cài x.y" state), never stuck on loading. */
+    async function refreshOpenVersions() {
+      if (!state.openProject || preview) return;
+      const [source, kind, projectId] = state.openProject.split(':');
+      state.versions.delete(state.openProject);
+      try {
+        await fetchVersions({ source, kind, projectId }, true);
+      } catch {
+        state.versionsError.add(state.openProject);
+      }
+    }
+
+    /* Minor 4: restart/start action reuses the panel power button, so
+       confirm copy, guards and state handling stay in one place. */
+    const powerAction = (): FeedbackAction | null => {
+      const restart = document.querySelector<HTMLButtonElement>('[data-power="restart"]');
+      if (restart && !restart.disabled) {
+        return {
+          label: g.adRestartNowBtn, focusKey: 'restart-now',
+          onClick: () => restart.click(),
+        };
+      }
+      const start = document.querySelector<HTMLButtonElement>('[data-power="start"]');
+      if (start && !start.disabled) {
+        return {
+          label: g.adStartNowBtn, focusKey: 'restart-now',
+          onClick: () => start.click(),
+        };
+      }
+      return null;
+    };
+    const successActions = (missingDeps: any[] = [], kind = state.kind) => {
+      const actions: FeedbackAction[] = missingDeps
+        .map((dep) => depAction(dep, kind));
+      const power = powerAction();
+      if (power) actions.push(power);
+      return actions;
+    };
+
+    async function installLatest(hit: Hit) {
+      if (mutationsDisabled()) return;
+      state.busy = true;
+      showFeedback(g.adInstalling);
+      renderAll();
+      let versions: any[];
+      try {
+        versions = preview ? (state.versions.get(
+          versionKey(hit.source, hit.kind, hit.projectId)) ?? [])
+          : await fetchVersions(hit);
+      } catch (error) {
+        state.busy = false;
+        showFeedback(humanError(error), true);
+        renderAll('feedback');
+        return;
+      }
+      state.busy = false;
+      const latest = pickLatestInstallable(versions);
+      if (!latest) {
+        showFeedback(g.adNoInstallable, true);
+        state.openProject = versionKey(hit.source, hit.kind, hit.projectId);
+        renderAll('feedback');
+        return;
+      }
+      const installed = installedFor(hit.source, hit.kind, hit.projectId);
+      if (installed && installed.version_id === latest.versionId
+        && installed.filePresent !== false && installed.fileSizeMatches !== false) {
+        showFeedback(fmt(g.adAlreadyLatest, {
+          name: hit.title, version: latest.versionName,
+        }));
+        renderAll('feedback');
+        return;
+      }
+      if (hit.kind === 'modpack') await installModpack(hit, latest);
+      else await install(hit, latest);
     }
 
     async function install(hit: Hit, version: any, overwrite = false) {
       if (mutationsDisabled()) return;
+      const invokerKey = captureFocusKey();
       state.busy = true;
       showFeedback(g.adInstalling);
       renderAll();
@@ -774,32 +1021,37 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         state.operable = result.addons.operable;
         state.installBusy = Boolean(result.addons.installBusy);
         state.updates.delete(result.addon.id);
-        state.versions.clear();
-        const missing = (result.missingDependencies ?? [])
-          .map((d: any) => d.name).join(', ');
+        state.updateCycleChecked = 0;
+        state.updateRemaining = 0;
+        await refreshOpenVersions();
+        const missing = result.missingDependencies ?? [];
+        const missingNames = missing.map((d: any) => d.name).join(', ');
         showFeedback(
           fmt(result.updated ? g.adUpdatedOk : g.adInstalledOk, {
             name: result.addon.project_name, version: result.addon.version_name,
-          }) + (missing ? ` ${g.adDepsRequired} ${missing} (${g.adDepMissing}).` : '')
+          }) + (missingNames ? ` ${g.adDepsRequired} ${missingNames} (${g.adDepMissing}).` : '')
           + (result.warning ? ` ${result.warning}` : ''),
+          { actions: successActions(missing, hit.kind) },
         );
+        state.busy = false;
+        renderAll('feedback');
       } catch (error) {
         const err = error as Error & { code?: string; fileName?: string };
+        state.busy = false;
         if (err.code === 'addons.file-exists' && !overwrite) {
-          state.busy = false;
           const ok = await confirmDialog(
             /* L3: name the exact server-resolved file, not the listed one. */
             fmt(g.adOverwriteConfirm, { file: err.fileName ?? version.fileName ?? '' }),
-            g.adOverwriteTitle, g.adOverwriteBtn,
+            g.adOverwriteTitle, g.adOverwriteBtn, true,
           );
           if (ok) return install(hit, version, true);
           showFeedback('');
+          renderAll(null);
+          restoreFocus(invokerKey);
         } else {
-          showFeedback(err.message || g.adLoadErr, true);
+          showFeedback(humanError(err), true);
+          renderAll('feedback');
         }
-      } finally {
-        state.busy = false;
-        renderAll();
       }
     }
 
@@ -809,7 +1061,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         fmt(g.adRemoveConfirm, {
           name: row.project_name, version: row.version_name, file: row.file_name,
         }),
-        g.adRemoveTitle, g.adRemoveBtn,
+        g.adRemoveTitle, g.adRemoveBtn, true,
       );
       if (!ok) return;
       state.busy = true;
@@ -820,24 +1072,29 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         state.operable = result.addons.operable;
         state.installBusy = Boolean(result.addons.installBusy);
         state.updates.delete(row.id);
-        state.versions.clear();
-        showFeedback(fmt(g.adRemovedOk, { name: row.project_name }));
+        state.updateCycleChecked = 0;
+        state.updateRemaining = 0;
+        await refreshOpenVersions();
+        showFeedback(fmt(g.adRemovedOk, { name: row.project_name }),
+          { actions: successActions() });
       } catch (error) {
-        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+        showFeedback(humanError(error), true);
       } finally {
         state.busy = false;
-        renderAll();
+        renderAll('feedback');
       }
     }
 
     async function installModpack(hit: Hit, version: any) {
       if (mutationsDisabled()) return;
+      /* M6: modpack install is the primary intended action
+         (snapshot-backed), not a danger-red destructive one. */
       const ok = await confirmDialog(
         fmt(g.adModpackConfirm, {
           name: hit.title, version: version.versionName ?? version.versionId ?? '',
           mc: state.profile?.mcVersion ?? '', loader: state.profile?.loader ?? '',
         }),
-        g.adModpackConfirmTitle, g.adModpackInstallBtn,
+        g.adModpackConfirmTitle, g.adModpackInstallBtn, false,
       );
       if (!ok) return;
       state.busy = true;
@@ -853,7 +1110,9 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         state.operable = result.addons.operable;
         state.installBusy = Boolean(result.addons.installBusy);
         state.modpackUpdate = null;
-        state.versions.clear();
+        state.updateCycleChecked = 0;
+        state.updateRemaining = 0;
+        await refreshOpenVersions();
         const skippedClient = (result.stats?.skippedClientFiles ?? 0)
           + (result.stats?.clientOverrideFiles ?? 0);
         const notes = [
@@ -875,14 +1134,15 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
             name: result.modpack.project_name, version: result.modpack.version_name,
             files: String(result.modpack.file_count),
           }) + (notes ? ` ${notes}` : ''),
+          { actions: successActions() },
         );
       } catch (error) {
         const err = error as Error & { path?: string };
         showFeedback(
-          (err.message || g.adLoadErr) + (err.path ? ` (${err.path})` : ''), true);
+          humanError(err) + (err.path ? ` (${err.path})` : ''), true);
       } finally {
         state.busy = false;
-        renderAll();
+        renderAll('feedback');
       }
     }
 
@@ -894,7 +1154,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           name: pack.project_name, version: pack.version_name,
           files: String(pack.file_count),
         }),
-        g.adModpackRemoveTitle, g.adRemoveBtn,
+        g.adModpackRemoveTitle, g.adRemoveBtn, true,
       );
       if (!ok) return;
       state.busy = true;
@@ -908,7 +1168,9 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         state.operable = result.addons.operable;
         state.installBusy = Boolean(result.addons.installBusy);
         state.modpackUpdate = null;
-        state.versions.clear();
+        state.updateCycleChecked = 0;
+        state.updateRemaining = 0;
+        await refreshOpenVersions();
         const notes = [
           result.restoredFiles
             ? fmt(g.adModpackRestored, { count: String(result.restoredFiles) }) : '',
@@ -921,9 +1183,50 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         ].filter(Boolean).join(' ');
         showFeedback(
           fmt(g.adModpackRemovedOk, { name: pack.project_name })
-          + (notes ? ` ${notes}` : ''));
+          + (notes ? ` ${notes}` : ''),
+          { actions: successActions() });
       } catch (error) {
-        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+        showFeedback(humanError(error), true);
+      } finally {
+        state.busy = false;
+        renderAll('feedback');
+      }
+    }
+
+    async function runUpdateCheck(auto = false) {
+      if (preview || state.busy || !canManage || !state.operable) return;
+      state.busy = true;
+      renderProfile();
+      if (!auto) showUpdateFeedback(g.adCheckingUpdates);
+      try {
+        const result = await api('addons-update-check', {});
+        /* M4: merge, don't replace — earlier batches keep their badges
+           while "kiểm tra tiếp" covers the remainder. */
+        for (const update of result.updates) state.updates.set(update.installId, update);
+        state.modpackUpdate = result.modpackUpdate ?? state.modpackUpdate;
+        state.updateCycleChecked += result.checked;
+        if (state.updateCycleChecked >= result.total) {
+          state.updateRemaining = 0;
+          const doneTotal = result.total;
+          state.updateCycleChecked = 0;
+          showUpdateFeedback(result.total > result.checked || !auto
+            ? fmt(g.adUpdateCheckDone, { total: String(doneTotal) }) : '');
+        } else {
+          state.updateRemaining = result.total - state.updateCycleChecked;
+          showUpdateFeedback(
+            fmt(g.adUpdateCheckPartial, {
+              checked: String(state.updateCycleChecked),
+              total: String(result.total),
+            }),
+            [{
+              label: fmt(g.adCheckNextBtn, { count: String(state.updateRemaining) }),
+              focusKey: 'check-next',
+              onClick: () => { void runUpdateCheck(); },
+            }],
+          );
+        }
+      } catch (error) {
+        if (!auto) showUpdateFeedback(humanError(error), [], true);
       } finally {
         state.busy = false;
         renderAll();
@@ -931,58 +1234,126 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
     }
 
     /* ---------- wiring ---------- */
+    const queryInput = el<HTMLInputElement>('[data-addon-query]')!;
+    const clearBtn = el<HTMLButtonElement>('[data-addon-clear]')!;
+    let liveTimer = 0;
+    const applyQuery = () => {
+      state.query = queryInput.value.trim();
+      state.openProject = null;
+      syncUrl();
+      void search(true);
+    };
     el<HTMLFormElement>('[data-addon-search]')!.addEventListener('submit', (event) => {
       event.preventDefault();
-      state.query = el<HTMLInputElement>('[data-addon-query]')!.value.trim();
-      state.openProject = null;
-      void search(true);
+      window.clearTimeout(liveTimer);
+      applyQuery();
+    });
+    /* Minor 5: debounced live search, no submit click needed. */
+    queryInput.addEventListener('input', () => {
+      clearBtn.hidden = !queryInput.value;
+      window.clearTimeout(liveTimer);
+      liveTimer = window.setTimeout(applyQuery, 350);
+    });
+    clearBtn.addEventListener('click', () => {
+      queryInput.value = '';
+      clearBtn.hidden = true;
+      window.clearTimeout(liveTimer);
+      applyQuery();
+      queryInput.focus();
     });
     root.querySelectorAll<HTMLButtonElement>('[data-addon-source]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (state.source === btn.dataset.addonSource) return;
         state.source = btn.dataset.addonSource || 'modrinth';
         state.openProject = null;
+        syncUrl();
         renderProfile();
         void search(true);
       });
     });
+    /* Minor 6: arrow-key movement across toggle groups. */
+    const arrowNav = (container: HTMLElement | null, selector: string) => {
+      container?.addEventListener('keydown', (event) => {
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+        const buttons = [...container.querySelectorAll<HTMLButtonElement>(selector)]
+          .filter((btn) => !btn.disabled && btn.offsetParent !== null);
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        if (index < 0 || !buttons.length) return;
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0
+          : event.key === 'End' ? buttons.length - 1
+            : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[next].focus();
+      });
+    };
+    arrowNav(el<HTMLElement>('[data-addon-kinds]'), '.gp-addon-kind');
+    arrowNav(el<HTMLElement>('[data-addon-sources]'), '[data-addon-source]');
     el<HTMLButtonElement>('[data-addon-more]')!.addEventListener('click', () => {
       state.offset = state.hits.length;
       void search(false);
     });
-    el<HTMLButtonElement>('[data-addon-check-updates]')!.addEventListener('click', async () => {
-      if (preview || state.busy) return;
-      state.busy = true;
-      showFeedback(g.adCheckingUpdates);
+    el<HTMLButtonElement>('[data-addon-check-updates]')!
+      .addEventListener('click', () => { void runUpdateCheck(); });
+
+    const applyDeepLink = () => {
+      state.defaultKind = state.modpack && state.profile.kinds.includes('modpack')
+        ? 'modpack' : state.profile.kinds[0];
+      const link = parseAddonDeepLink(window.location.search, {
+        kinds: state.profile.kinds,
+        hangar: Boolean(state.profile.hangar),
+        defaultKind: state.defaultKind,
+      });
+      state.kind = link.kind;
+      state.source = link.source;
+      state.query = link.query;
+      queryInput.value = link.query;
+      clearBtn.hidden = !link.query;
+    };
+
+    /* Click-count: update badges precomputed once per session so
+       "Cập nhật" is a single click; manual check stays available.
+       Guarded by sessionStorage so tab revisits don't burn the
+       update-check rate limit. */
+    const maybeAutoCheck = () => {
+      if (preview || !canManage || !state.operable) return;
+      if (!state.installed.length && !state.modpack) return;
       try {
-        const result = await api('addons-update-check', {});
-        state.updates = new Map(result.updates.map((u: any) => [u.installId, u]));
-        state.modpackUpdate = result.modpackUpdate ?? null;
-        showFeedback(result.truncated
-          ? fmt(g.adUpdateCheckPartial, {
-            checked: String(result.checked), total: String(result.total),
-          })
-          : '');
-      } catch (error) {
-        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
-      } finally {
-        state.busy = false;
-        renderAll();
-      }
-    });
+        const key = `mica-addon-autocheck:${serverId}`;
+        const last = Number(sessionStorage.getItem(key) ?? 0);
+        if (Date.now() - last < 10 * 60_000) return;
+        sessionStorage.setItem(key, String(Date.now()));
+      } catch { /* storage blocked: still check once this load */ }
+      void runUpdateCheck(true);
+    };
 
     const init = async () => {
       if (preview) {
         seedPreview();
+        applyDeepLink();
         el<HTMLElement>('[data-addon-main]')!.hidden = false;
-        renderAll();
+        renderAll(null);
+        void search(true);
         return;
       }
       try {
         const result = await api('addons');
         const addons = result.addons;
         if (!addons.supported) {
-          el<HTMLElement>('[data-addon-unsupported]')!.hidden = false;
+          /* Minor 9: copy follows the actual gating reason. */
+          const unsupported = el<HTMLElement>('[data-addon-unsupported]')!;
+          unsupported.textContent = ({
+            bedrock: g.adUnsupportedBedrock,
+            'no-egg': g.adUnsupportedNoEgg,
+            'bad-version': g.adUnsupportedBadVersion,
+            'not-minecraft': g.adUnsupportedNotMinecraft,
+          } as Record<string, string>)[addons.reason] ?? g.adUnsupported;
+          unsupported.hidden = false;
+          document.querySelectorAll<HTMLElement>('a[href*="tab=addons"] span, a[href*="tab=addons"]')
+            .forEach((node) => {
+              if (node.childElementCount === 0 && node.textContent?.trim() === g.tabAddons) {
+                node.textContent = g.adTabGeneric;
+              }
+            });
           return;
         }
         state.profile = addons.profile;
@@ -990,12 +1361,19 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         state.modpack = addons.modpack ?? null;
         state.operable = addons.operable;
         state.installBusy = Boolean(addons.installBusy);
-        state.kind = state.profile.kinds[0];
+        applyDeepLink();
         el<HTMLElement>('[data-addon-main]')!.hidden = false;
-        renderAll();
+        renderAll(null);
         await search(true);
+        maybeAutoCheck();
       } catch (error) {
-        showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
+        showFeedback(humanError(error), {
+          error: true,
+          actions: [{
+            label: g.adRetryBtn, focusKey: 'init-retry',
+            onClick: () => { void init(); },
+          }],
+        });
       }
     };
     void init();

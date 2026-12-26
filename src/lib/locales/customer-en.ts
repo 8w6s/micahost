@@ -464,6 +464,7 @@ export const customerEn = {
     submitPreorder: 'Preorder & Checkout',
     submitOrder: 'Place order & create invoice',
     submitWallet: 'Order & Pay with Wallet',
+    submitProcessing: 'Processing your order…',
     paymentNotReadyNote: 'Checkout is unavailable because no payment gateway is configured.',
     cancelAnytimeNote: 'Unpaid invoices expire after 24 hours and can be cancelled anytime.',
   },
