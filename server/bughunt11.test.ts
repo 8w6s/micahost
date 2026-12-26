@@ -246,7 +246,9 @@ test('M9: promotion/password/email/ban revoke sessions + reset + OTP artifacts',
 });
 
 test('L9: dangerous env keys blocked in panel editor', async () => {
-  const store = await import('./env-store');
+  // Query suffix: do not pin env-store's cwd-resolved .env path before
+  // env-store.test.ts imports it from its temp dir in the full suite.
+  const store = await import('./env-store?bughunt11=1' as string) as typeof import('./env-store');
   for (const key of ['MICAHOST_BACKUP_OFFSITE_CMD', 'NODE_ENV', 'MICAHOST_DB', 'MICAHOST_SESSION_SECRET', 'MICAHOST_CONFIG_ENCRYPTION_KEY']) {
     expect(store.isBlockedEnvKey(key)).toBe(true);
   }
