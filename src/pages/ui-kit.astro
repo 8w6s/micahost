@@ -7,15 +7,10 @@ import Icon from '../components/Icon.astro';
 import Button from '../components/ui/Button.astro';
 import Badge from '../components/ui/Badge.astro';
 import BrandLoader from '../components/ui/BrandLoader.astro';
-import Card from '../components/ui/Card.astro';
 import CopyValue from '../components/ui/CopyValue.astro';
-import DangerCard from '../components/ui/DangerCard.astro';
-import DataTable from '../components/ui/DataTable.astro';
-import Dialog from '../components/ui/Dialog.astro';
 import Dropdown from '../components/ui/Dropdown.astro';
 import EmptyState from '../components/ui/EmptyState.astro';
 import Field from '../components/ui/Field.astro';
-import FlowHint from '../components/ui/FlowHint.astro';
 import Metric from '../components/ui/Metric.astro';
 import Notice from '../components/ui/Notice.astro';
 import PriceTag from '../components/ui/PriceTag.astro';
@@ -26,8 +21,11 @@ import Select from '../components/ui/Select.astro';
 import PasswordInput from '../components/ui/PasswordInput.astro';
 import Skeleton from '../components/ui/Skeleton.astro';
 import Tabs from '../components/ui/Tabs.astro';
-import Toast from '../components/ui/Toast.astro';
 import TerminalDemo from '../components/ui/TerminalDemo.astro';
+import Notification from '../components/ui/Notification.astro';
+// Admin-only design reference (ui-audit3 minor 13): was public and kept
+// dead components alive. Non-admins go to login; noindex below.
+if (Astro.locals.account?.role !== 'admin') return Astro.redirect('/login/', 303);
 ---
 
 <html lang="vi">
@@ -37,7 +35,7 @@ import TerminalDemo from '../components/ui/TerminalDemo.astro';
   <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="/manifest.webmanifest" />
     <title>Thư viện component · Micahost</title>
-    <meta name="description" content="Thư viện component tái sử dụng của Micahost." />
+    <meta name="robots" content="noindex, nofollow" />
   </head>
   <body class="ui-kit-body">
     <div class="ui-kit-shell">
@@ -72,7 +70,7 @@ import TerminalDemo from '../components/ui/TerminalDemo.astro';
           <section id="buttons" class="ui-kit-section">
             <SectionHeader eyebrow="01 / ACTIONS" title="Nút và trạng thái" description="Nút có cấp bậc rõ; trạng thái dùng màu có nghĩa và giữ cùng một kiểu ở mọi màn hình." />
             <div class="ui-kit-two-col">
-              <Card>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Button variants</h3><p>Các nút chính, phụ, nguy hiểm và icon-only.</p></div><Badge tone="info">4 biến thể</Badge></div>
                 <div class="ui-kit-button-row">
                   <Button variant="primary" attributes={{ 'data-ui-toast': 'Đã gửi thao tác demo.' }}><Icon name="plus" />Tạo VPS</Button>
@@ -81,9 +79,9 @@ import TerminalDemo from '../components/ui/TerminalDemo.astro';
                   <Button variant="icon" aria-label="Làm mới" title="Làm mới" attributes={{ 'data-ui-toast': 'Đã làm mới bản xem trước.' }}><Icon name="refresh" /></Button>
                 </div>
                 <div class="ui-kit-muted-row"><span>Giá gói mẫu</span><PriceTag amount={69000} period="tháng" /></div>
-              </Card>
+              </section>
 
-              <Card>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Trạng thái</h3><p>Badge gọn cho dịch vụ, task và cảnh báo.</p></div></div>
                 <div class="ui-kit-badge-row">
                   <Badge tone="success" dot>Đang hoạt động</Badge>
@@ -111,7 +109,7 @@ import TerminalDemo from '../components/ui/TerminalDemo.astro';
                     <div class="ui-kit-tab-details"><span>Hôm qua</span><strong>Đã thay đổi cấu hình mạng</strong></div>
                   </div>
                 </Tabs>
-              </Card>
+              </section>
             </div>
           </section>
 
@@ -124,31 +122,31 @@ import TerminalDemo from '../components/ui/TerminalDemo.astro';
               <Metric label="Network" value="12.5 MiB/s" detail="RX hiện tại" icon="network" tone="amber" />
             </div>
             <div class="ui-kit-two-col ui-kit-data-row">
-              <Card>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Mức sử dụng</h3><p>Bar có trạng thái accessible và giá trị giới hạn.</p></div></div>
                 <div class="ui-kit-progress-list">
                   <Progress label="CPU" value={42} max={100} displayValue="1.7 vCPU" displayMax="4 vCPU" />
                   <Progress label="RAM" value={3.2} max={8} displayValue="3.2 GiB" displayMax="8 GiB" tone="green" />
                   <Progress label="Ổ đĩa" value={64} max={100} displayValue="64 GiB" displayMax="100 GiB" tone="amber" />
                 </div>
-              </Card>
-              <Card>
+              </section>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Network allocations</h3><p>Bảng có trạng thái, địa chỉ và thao tác theo hàng.</p></div><Button variant="secondary" attributes={{ 'data-ui-toast': 'Mở form cấp port demo.' }}><Icon name="plus" />Thêm port</Button></div>
-                <DataTable label="Danh sách network allocation">
+                <div class="mica-ui-table-wrap"><table aria-label="Danh sách network allocation">
                   <thead><tr><th>Address</th><th>Port</th><th>Trạng thái</th></tr></thead>
                   <tbody>
                     <tr><td><strong>ams-edge-01</strong><small>Primary allocation</small></td><td>25565</td><td><Badge tone="success" dot>Đang dùng</Badge></td></tr>
                     <tr><td><strong>ams-edge-01</strong><small>TCP · Public</small></td><td>19132</td><td><Badge tone="neutral">Sẵn sàng</Badge></td></tr>
                   </tbody>
-                </DataTable>
-              </Card>
+                </table></div>
+              </section>
             </div>
           </section>
 
           <section id="forms" class="ui-kit-section">
             <SectionHeader eyebrow="03 / INPUTS" title="Biểu mẫu" description="Nhóm label, trợ giúp và lỗi dùng chung; resource control đồng bộ slider với ô số." />
             <div class="ui-kit-two-col">
-              <Card>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Field states</h3><p>Label luôn nằm ngoài control để dễ quét.</p></div></div>
                 <div class="ui-kit-form-grid">
                   <Field id="demo-hostname" label="Tên máy chủ" hint="Tên này chỉ dùng trong bảng điều khiển." required>
@@ -171,8 +169,8 @@ import TerminalDemo from '../components/ui/TerminalDemo.astro';
                   </Field>
                 </div>
                 <label class="ui-kit-switch"><input type="checkbox" checked /><span></span><span>Tự tạo hóa đơn gia hạn</span></label>
-              </Card>
-              <Card>
+              </section>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Resource allocation</h3><p>Pattern từ Altare: slider, số nhập và tổng hiện tại.</p></div><Badge tone="info">RAM</Badge></div>
                 <ResourceControl id="demo-memory" label="Bộ nhớ" value={6} min={1} max={16} unit="GiB" hint="Ứng dụng sẽ dùng tối đa mức RAM này." />
                 <div class="ui-kit-pool-summary"><span>Đang cấp <strong data-demo-allocation>6 GiB</strong></span><span>Còn lại <strong>10 GiB</strong></span></div>
@@ -180,88 +178,73 @@ import TerminalDemo from '../components/ui/TerminalDemo.astro';
                   <Button variant="secondary" disabled>Đặt lại</Button>
                   <Button variant="primary" attributes={{ 'data-ui-toast': 'Đã lưu mức tài nguyên demo.' }}>Lưu thay đổi</Button>
                 </div>
-              </Card>
+              </section>
             </div>
           </section>
 
           <section id="feedback" class="ui-kit-section">
             <SectionHeader eyebrow="04 / FEEDBACK" title="Phản hồi và trạng thái rỗng" description="Thông báo nên giải thích điều gì xảy ra và đưa ra bước tiếp theo." />
             <div class="ui-kit-two-col">
-              <Card>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Notice</h3><p>Cùng cấu trúc, tone đổi theo mức độ.</p></div></div>
                 <div class="ui-kit-notice-list">
                   <Notice tone="success" title="Snapshot đã tạo">Có thể khôi phục máy chủ từ danh sách snapshot.</Notice>
                   <Notice tone="warning" title="Sắp hết hạn">VPS sẽ hết hạn sau 3 ngày.</Notice>
                   <Notice tone="danger" title="Không thể kết nối">Kiểm tra node và thông tin đăng nhập Proxmox.</Notice>
                 </div>
-              </Card>
-              <Card>
+              </section>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Empty state</h3><p>Icon đúng ngữ cảnh, lý do và hành động tiếp theo.</p></div></div>
                 <EmptyState icon="backup" title="Chưa có bản sao lưu" description="Tạo backup đầu tiên để có thể khôi phục dữ liệu khi cần." actionLabel="Tạo backup" />
-              </Card>
+              </section>
             </div>
-            <Card class="ui-kit-skeleton-card">
+            <section class="mica-ui-card mica-ui-card-normal ui-kit-skeleton-card">
               <div class="ui-kit-card-title"><div><h3>Skeleton loading</h3><p>Giữ đúng hình khối nội dung trong lúc tải.</p></div></div>
               <Skeleton />
-            </Card>
+            </section>
           </section>
 
           <section id="overlays" class="ui-kit-section">
             <SectionHeader eyebrow="05 / OVERLAYS" title="Menu, copy và hộp thoại" description="Các thao tác phụ nằm gần nội dung; hành động nguy hiểm được tách khỏi luồng chính." />
             <div class="ui-kit-two-col">
-              <Card>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Action menu</h3><p>Menu native đóng/mở được bằng bàn phím.</p></div><Dropdown label="Thao tác" items={[{ label: 'Mở console' }, { label: 'Tạo snapshot' }, { label: 'Xem nhật ký' }]} /></div>
                 <CopyValue label="SSH command" value="ssh root@198.51.100.24" note="Địa chỉ mẫu thuộc dải documentation." />
                 <div class="ui-kit-inline-actions">
-                  <Button variant="secondary" attributes={{ 'data-ui-open-dialog': 'demo-dialog' }}>Mở hộp thoại</Button>
-                  <Button variant="secondary" attributes={{ 'data-ui-toast': 'Thông báo đã được dùng lại từ helper.' }}>Hiện toast</Button>
+                  <Button variant="secondary" attributes={{ 'data-ui-toast': 'Thông báo đã được dùng lại từ helper.' }}>Hiện thông báo</Button>
                 </div>
-              </Card>
-              <Card>
+              </section>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Danger zone</h3><p>Hậu quả nêu rõ; action đứng riêng.</p></div></div>
-                <DangerCard title="Cài lại hệ điều hành" description="Dữ liệu trên ổ đĩa sẽ bị xóa khi thao tác được xác nhận.">
+                <section class="mica-ui-danger-card"><div><h3>Cài lại hệ điều hành</h3><p>Dữ liệu trên ổ đĩa sẽ bị xóa khi thao tác được xác nhận.</p></div><div class="mica-ui-danger-actions">
                   <Button slot="actions" variant="danger" attributes={{ 'data-ui-toast': 'Đây là nút demo, không có server nào bị thay đổi.' }}>Cài lại VPS</Button>
-                </DangerCard>
-                <div class="ui-kit-dialog-trigger">
-                  <Button variant="primary" attributes={{ 'data-ui-open-dialog': 'demo-dialog' }}><Icon name="settings" />Chỉnh cấu hình</Button>
-                </div>
-              </Card>
+                </div></section>
+              </section>
             </div>
-            <Card>
-              <div class="ui-kit-card-title"><div><h3>Toast</h3><p>Phản hồi nhanh sau khi copy hoặc lưu cấu hình.</p></div></div>
-              <Button variant="secondary" attributes={{ 'data-ui-toast': 'Cấu hình đã được lưu trong bản demo.' }}>Thử toast</Button>
-            </Card>
+            <section class="mica-ui-card mica-ui-card-normal">
+              <div class="ui-kit-card-title"><div><h3>Thông báo</h3><p>Phản hồi nhanh sau khi copy hoặc lưu cấu hình.</p></div></div>
+              <Button variant="secondary" attributes={{ 'data-ui-toast': 'Cấu hình đã được lưu trong bản demo.' }}>Thử thông báo</Button>
+            </section>
           </section>
 
           <section id="console" class="ui-kit-section">
             <SectionHeader eyebrow="06 / LOADING & CONSOLE" title="Loader và terminal" description="Loader dùng asset Micahost; terminal chỉ phản hồi lệnh mẫu để review luồng nhập." />
             <div class="ui-kit-two-col">
-              <Card>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Brand loader</h3><p>Được dùng trong skeleton khi chuyển giữa các mục.</p></div></div>
                 <BrandLoader size={104} />
-              </Card>
-              <Card>
+              </section>
+              <section class="mica-ui-card mica-ui-card-normal">
                 <div class="ui-kit-card-title"><div><h3>Terminal demo</h3><p>Cho thấy lệnh được nhập, gửi và phản hồi ra sao.</p></div></div>
-                <FlowHint>Thử `help`, `status` hoặc `clear`. Lệnh không được gửi lên server.</FlowHint>
+                <p class="mica-ui-flow-hint" role="note"><Icon name="info" /><span>Thử `help`, `status` hoặc `clear`. Lệnh không được gửi lên server.</span></p>
                 <TerminalDemo />
-              </Card>
+              </section>
             </div>
           </section>
         </div>
       </main>
     </div>
-
-    <Dialog id="demo-dialog" title="Cấu hình máy chủ" description="Một hộp thoại gọn cho tác vụ cần nhập thêm thông tin.">
-      <div class="ui-kit-dialog-fields">
-        <Field id="dialog-name" label="Tên gợi nhớ"><input id="dialog-name" class="ui-kit-input" value="ams-edge-01" /></Field>
-        <Field id="dialog-region" label="Khu vực"><Select id="dialog-region" value="nl" options={[{ value: 'nl', label: 'Amsterdam, NL' }, { value: 'sg', label: 'Singapore, SG' }]} /></Field>
-      </div>
-      <div class="ui-kit-form-actions">
-        <Button variant="secondary" attributes={{ 'data-ui-dialog-close': '' }}>Hủy</Button>
-        <Button variant="primary" attributes={{ 'data-ui-dialog-close': '', 'data-ui-toast': 'Đã lưu thay đổi minh họa.' }}>Lưu cấu hình</Button>
-      </div>
-    </Dialog>
-    <Toast />
+    <Notification stack />
 
     <script>
       document.querySelectorAll<HTMLElement>('[data-ui-resource]').forEach((control) => {

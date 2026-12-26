@@ -16,19 +16,8 @@ export function bindUiInteractions() {
   if (typeof document === 'undefined' || uiInteractionsBound) return;
   uiInteractionsBound = true;
 
-  const toast = document.querySelector<HTMLElement>('.mica-ui-toast');
-  const message = toast?.querySelector<HTMLElement>('[data-ui-toast-message]');
-  let toastTimer = 0;
-  const showToast = (text: string) => {
-    if (!toast || !message) return;
-    window.clearTimeout(toastTimer);
-    message.textContent = text;
-    toast.hidden = false;
-    requestAnimationFrame(() => toast.classList.add('is-visible'));
-    toastTimer = window.setTimeout(() => {
-      toast.classList.remove('is-visible');
-      window.setTimeout(() => { toast.hidden = true; }, 180);
-    }, 2400);
+  const showToast = (text: string, tone: 'success' | 'danger' = 'success') => {
+    window.micaNotify?.({ tone, message: text, duration: 2400 });
   };
 
   const selectTab = (tab: HTMLButtonElement, focus = false) => {
@@ -71,9 +60,10 @@ export function bindUiInteractions() {
     const copyButton = target.closest<HTMLElement>('[data-ui-copy]');
     if (copyButton?.dataset.uiCopy) {
       const isEn = document.documentElement.lang === 'en';
-      showToast(await copyText(copyButton.dataset.uiCopy)
+      const copied = await copyText(copyButton.dataset.uiCopy);
+      showToast(copied
         ? (isEn ? 'Copied.' : 'Đã sao chép.')
-        : (isEn ? 'Unable to copy this value.' : 'Không thể sao chép nội dung này.'));
+        : (isEn ? 'Unable to copy this value.' : 'Không thể sao chép nội dung này.'), copied ? 'success' : 'danger');
     }
 
     const toastButton = target.closest<HTMLElement>('[data-ui-toast]');

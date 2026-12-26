@@ -264,6 +264,9 @@
 .mica-ui-table-wrap tbody tr:hover { background: var(--surface-hover); }
 .mica-ui-table-wrap td small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; }
 
+
+/* Above the task tray (940) so feedback is never covered by it. */
+
 .mica-ui-dialog { width: min(460px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-pop); }
 .mica-ui-dialog::backdrop { background: rgb(3 5 9 / 68%); backdrop-filter: blur(3px); }
 .mica-ui-dialog > header { display: flex; justify-content: space-between; gap: 18px; padding: 18px; border-bottom: 1px solid var(--border); }
@@ -273,11 +276,6 @@
 .mica-ui-dialog header .icon { width: 15px; height: 15px; }
 .mica-ui-dialog-body { padding: 18px; }
 
-/* Above the task tray (940) so feedback is never covered by it. */
-.mica-ui-toast { position: fixed; z-index: 960; right: 22px; bottom: 22px; display: flex; align-items: center; gap: 9px; max-width: min(380px, calc(100vw - 32px)); padding: 12px 15px; border: 1px solid var(--dim); border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--ink); box-shadow: var(--shadow-pop); font-size: 12px; opacity: 0; transform: translateY(8px); transition: opacity .16s ease, transform .16s ease; }
-.mica-ui-toast[hidden] { display: none; }
-.mica-ui-toast.is-visible { opacity: 1; transform: translateY(0); }
-.mica-ui-toast .icon { width: 16px; height: 16px; color: var(--success); }
 
 .mica-ui-danger-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); }
 .mica-ui-danger-card h3 { margin: 0; color: var(--ink); font-size: 12px; }
@@ -306,7 +304,6 @@
 .mica-ui-terminal form button .icon { width: 15px; height: 15px; }
 .mica-ui-terminal > p { margin: 0; padding: 0 14px 12px; color: var(--muted); font-size: 10px; }
 
-@media (prefers-reduced-motion: reduce) { .mica-ui-toast { transition: none; } }
 
 @media (max-width: 620px) {
   .mica-ui-section-heading { align-items: start; flex-direction: column; }
