@@ -96,11 +96,18 @@ export function aggregateTasks(tasks: readonly TrayTask[]): TaskAggregate {
     if (task.state === 'done') agg.done += 1;
     if (task.state === 'error') { agg.errors += 1; agg.hasError = true; }
     if (!isTerminal(task.state)) agg.allTerminal = false;
+    /* Only tasks with BOTH real byte counts enter the aggregate.
+       Phase-only producers set bytesTotal alone (known artifact size,
+       unknown progress); counting them invented a 0% header and
+       dragged real uploads toward zero (bughunt12 M2). Error and
+       cancelled bytes stay in both sides: dropping them when a big
+       upload failed made the header jump forward as if work had
+       completed. Their bytesDone is frozen at failure time. */
     if (typeof task.bytesTotal === 'number' && task.bytesTotal > 0
-      && task.state !== 'error' && task.state !== 'cancelled') {
+      && typeof task.bytesDone === 'number') {
       hasBytes = true;
       bytesTotal += task.bytesTotal;
-      bytesDone += Math.min(task.bytesDone ?? 0, task.bytesTotal);
+      bytesDone += Math.min(Math.max(task.bytesDone, 0), task.bytesTotal);
     }
   }
   agg.active = agg.queued + agg.running;
@@ -109,10 +116,20 @@ export function aggregateTasks(tasks: readonly TrayTask[]): TaskAggregate {
     : null;
   /* A single active task's own percent wins over the byte aggregate:
      a modpack row reports file-count percent (137/412 = 33%) while
-     its bytes would give 53% — header and row must agree. */
+     its bytes would give 53% — header and row must agree. A single
+     phase-only task keeps percent null (phase + elapsed topline). */
   const activeTasks = tasks.filter((t) => !isTerminal(t.state));
-  if (activeTasks.length === 1 && activeTasks[0].percent != null) {
-    agg.percent = activeTasks[0].percent;
+  const byteTasks = tasks.filter((t) =>
+    typeof t.bytesTotal === 'number' && t.bytesTotal > 0
+    && typeof t.bytesDone === 'number');
+  if (activeTasks.length === 1
+    && byteTasks.every((t) => t.id === activeTasks[0].id)) {
+    agg.percent = activeTasks[0].percent ?? null;
+  } else if (activeTasks.some((t) => t.percent == null)) {
+    /* Mixed batch: some active work has no honest percent, so a
+       byte-only header number would claim to cover all of it.
+       Show phase/elapsed instead of a scoped percent. */
+    agg.percent = null;
   }
   return agg;
 }
@@ -149,9 +166,19 @@ export class TaskStore {
   patch(id: string, patch: Partial<TrayTask>): TrayTask | undefined {
     const task = this.get(id);
     if (!task) return undefined;
+    const wasTerminal = isTerminal(task.state);
     Object.assign(task, patch);
-    if (patch.state && isTerminal(patch.state) && !task.finishedAt) {
-      task.finishedAt = Date.now();
+    if (patch.state && isTerminal(patch.state)) {
+      /* Fresh finish (or terminal -> terminal, e.g. error -> cancelled)
+         restarts the linger clock. */
+      if (!wasTerminal || patch.finishedAt === undefined) {
+        task.finishedAt = patch.finishedAt ?? Date.now();
+      }
+    } else if (patch.state && wasTerminal) {
+      /* Retry reuses the task: clear the old finish so the result
+         lingers normally, and restart elapsed from the retry (L1). */
+      task.finishedAt = undefined;
+      if (patch.startedAt === undefined) task.startedAt = Date.now();
     }
     this.emit();
     return task;
@@ -192,14 +219,17 @@ export class TaskStore {
    */
   pruneTerminal(now = Date.now()): boolean {
     if (!this.tasks.length) return false;
-    if (this.tasks.some((t) => t.sample)) return false;
-    const agg = this.aggregate();
-    if (!agg.allTerminal) return false;
+    /* Sample tasks never prune, but they must not block pruning real
+       tasks that coexist with them (bughunt12 L11). */
+    const real = this.tasks.filter((t) => !t.sample);
+    if (!real.length) return false;
+    if (real.some((t) => !isTerminal(t.state))) return false;
     const lastFinish = Math.max(
-      ...this.tasks.map((t) => t.finishedAt ?? t.startedAt));
+      ...real.map((t) => t.finishedAt ?? t.startedAt));
     if (now - lastFinish < DONE_LINGER_MS) return false;
     const before = this.tasks.length;
-    this.tasks = this.tasks.filter((t) => t.state === 'error');
+    this.tasks = this.tasks.filter(
+      (t) => t.sample || t.state === 'error');
     if (this.tasks.length !== before) { this.emit(); return true; }
     return false;
   }
@@ -232,11 +262,16 @@ export function getTaskTrayStore(): TaskStore {
 /* Upload helpers                                                      */
 /* ------------------------------------------------------------------ */
 
-export interface UploadCandidate { name: string; size: number }
+export interface UploadCandidate {
+  name: string;
+  size: number;
+  /** Dropped folder (detected via DataTransferItem entry), not a file. */
+  isDirectory?: boolean;
+}
 
 export interface PreflightResult<T extends UploadCandidate> {
   accepted: T[];
-  rejected: Array<{ file: T; reason: 'too-large' }>;
+  rejected: Array<{ file: T; reason: 'too-large' | 'directory' }>;
 }
 
 /** Reject oversize files before any byte is sent (handshake maxBytes). */
@@ -247,7 +282,9 @@ export function preflightUploads<T extends UploadCandidate>(
   const accepted: T[] = [];
   const rejected: PreflightResult<T>['rejected'] = [];
   for (const file of files) {
-    if (maxBytes > 0 && file.size > maxBytes) {
+    if (file.isDirectory) {
+      rejected.push({ file, reason: 'directory' });
+    } else if (maxBytes > 0 && file.size > maxBytes) {
       rejected.push({ file, reason: 'too-large' });
     } else {
       accepted.push(file);
@@ -271,18 +308,34 @@ export class SpeedTracker {
     const dt = (now - this.lastAt) / 1000;
     if (dt < 0.15) return; // too close together: jitter, keep last mark
     const instant = Math.max(0, (loaded - this.lastLoaded) / dt);
-    this.ema = this.ema === 0 ? instant : this.ema * 0.65 + instant * 0.35;
+    /* Weight by elapsed time: after a long stall the next sample must
+       dominate the pre-stall EMA instead of blending with it. */
+    const alpha = Math.min(0.9, Math.max(0.35, dt / 3));
+    this.ema = this.ema === 0 ? instant : this.ema * (1 - alpha) + instant * alpha;
     this.lastLoaded = loaded;
     this.lastAt = now;
   }
 
-  /** Bytes/second, 0 until measurable. */
-  speed(): number { return this.ema; }
+  /**
+   * Bytes/second, 0 until measurable. With `now`, the reading decays
+   * during a stall (no progress events arrive to decay it) and reads
+   * unknown after 5s without a sample instead of freezing optimistic
+   * (bughunt12 L4).
+   */
+  speed(now?: number): number {
+    if (this.ema <= 0) return 0;
+    if (now === undefined || this.lastAt === null) return this.ema;
+    const idleMs = now - this.lastAt;
+    if (idleMs > 5_000) return 0;
+    if (idleMs <= 0) return this.ema;
+    return this.ema * Math.exp(-idleMs / 3_000);
+  }
 
   /** Seconds remaining, or null when speed is unknown/unstable. */
-  etaSeconds(remainingBytes: number): number | null {
-    if (this.ema <= 0 || remainingBytes <= 0) return null;
-    const eta = remainingBytes / this.ema;
+  etaSeconds(remainingBytes: number, now?: number): number | null {
+    const speed = this.speed(now);
+    if (speed <= 0 || remainingBytes <= 0) return null;
+    const eta = remainingBytes / speed;
     return Number.isFinite(eta) ? eta : null;
   }
 }
@@ -322,9 +375,64 @@ export function parseUploadErrorBody(responseText: string): string | null {
 }
 
 /**
- * Bounded-concurrency queue: one failure never kills the batch, and
- * items sharing a key (same file name) never run at the same time.
- * Results are settled-style, in input order.
+ * One bounded-concurrency queue per panel. Batches, retries and later
+ * drops all enqueue into the SAME instance, so the concurrency cap
+ * and same-key (same file name) serialization hold across batches —
+ * a second batch or a retry can never race a same-name sibling or
+ * push total concurrency past the cap (bughunt12 M4). One failure
+ * never kills the queue; the key is released either way.
+ */
+export class UploadQueue {
+  private pending: Array<{
+    key: string | undefined;
+    run: () => Promise<unknown>;
+    resolve: (value: never) => void;
+    reject: (reason: unknown) => void;
+  }> = [];
+  private runningKeys = new Set<string>();
+  private running = 0;
+  private readonly concurrency: number;
+
+  constructor(concurrency: number) {
+    this.concurrency = Math.max(1, concurrency);
+  }
+
+  get activeCount(): number { return this.running + this.pending.length; }
+
+  enqueue<T>(key: string | undefined, run: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.pending.push({
+        key,
+        run: run as () => Promise<unknown>,
+        resolve: resolve as (value: never) => void,
+        reject,
+      });
+      this.pump();
+    });
+  }
+
+  private pump(): void {
+    for (let i = 0; i < this.pending.length && this.running < this.concurrency;) {
+      const item = this.pending[i];
+      if (item.key !== undefined && this.runningKeys.has(item.key)) {
+        i += 1;
+        continue;
+      }
+      this.pending.splice(i, 1);
+      this.running += 1;
+      if (item.key !== undefined) this.runningKeys.add(item.key);
+      item.run().then(item.resolve, item.reject).finally(() => {
+        this.running -= 1;
+        if (item.key !== undefined) this.runningKeys.delete(item.key);
+        this.pump();
+      });
+    }
+  }
+}
+
+/**
+ * Bounded-concurrency batch helper on top of UploadQueue. Results
+ * are settled-style, in input order.
  */
 export async function runQueue<T, R>(
   items: readonly T[],
@@ -333,37 +441,19 @@ export async function runQueue<T, R>(
 ): Promise<Array<
   { status: 'fulfilled'; value: R } | { status: 'rejected'; reason: unknown }
 >> {
-  const results: Array<
-    { status: 'fulfilled'; value: R } | { status: 'rejected'; reason: unknown }
-  > = new Array(items.length);
-  const pending = items.map((item, index) => ({ item, index }));
-  const runningKeys = new Set<string>();
-  let running = 0;
-  const concurrency = Math.max(1, options.concurrency);
+  const queue = new UploadQueue(options.concurrency);
+  return Promise.all(items.map((item, index) =>
+    queue.enqueue(options.keyOf?.(item), () => run(item, index)).then(
+      (value) => ({ status: 'fulfilled' as const, value }),
+      (reason: unknown) => ({ status: 'rejected' as const, reason }),
+    )));
+}
 
-  await new Promise<void>((resolveAll) => {
-    const pump = () => {
-      if (!pending.length && running === 0) { resolveAll(); return; }
-      for (let i = 0; i < pending.length && running < concurrency;) {
-        const { item, index } = pending[i];
-        const key = options.keyOf?.(item);
-        if (key !== undefined && runningKeys.has(key)) { i += 1; continue; }
-        pending.splice(i, 1);
-        running += 1;
-        if (key !== undefined) runningKeys.add(key);
-        run(item, index).then(
-          (value) => { results[index] = { status: 'fulfilled', value }; },
-          (reason) => { results[index] = { status: 'rejected', reason }; },
-        ).finally(() => {
-          running -= 1;
-          if (key !== undefined) runningKeys.delete(key);
-          pump();
-        });
-      }
-    };
-    pump();
-  });
-  return results;
+/** Poll delay with backoff: 2s, 4s, 8s, … capped at 30s. One
+ *  transient failure must neither kill polling nor hammer a 429. */
+export function nextPollDelay(consecutiveFailures: number): number {
+  if (consecutiveFailures <= 0) return OP_POLL_MS;
+  return Math.min(30_000, OP_POLL_MS * 2 ** consecutiveFailures);
 }
 
 /* ------------------------------------------------------------------ */
@@ -371,6 +461,8 @@ export async function runQueue<T, R>(
 /* ------------------------------------------------------------------ */
 
 export interface OpProgressRecord {
+  /** Unique per op instance; watchers match outcomes by id. */
+  id: string;
   kind: 'addon' | 'modpack' | 'backup-create' | 'backup-restore';
   /** Machine phase id; the client maps it to localized copy. */
   phase: string;
@@ -380,6 +472,37 @@ export interface OpProgressRecord {
   bytesDone?: number;
   bytesTotal?: number;
   startedAt: number;
+  updatedAt?: number;
+  /** Set only on the terminal outcome copy (opOutcome field). */
+  outcome?: 'done' | 'error';
+  error?: string;
+  finishedAt?: number;
+}
+
+/** Kind guards: each producer claims only its own records, so a
+ *  backup never spawns a duplicate "install" task and vice versa
+ *  (bughunt12 M3). */
+export const isAddonOpRecord = (
+  record: OpProgressRecord | null | undefined,
+): record is OpProgressRecord =>
+  record?.kind === 'addon' || record?.kind === 'modpack';
+export const isBackupOpRecord = (
+  record: OpProgressRecord | null | undefined,
+): record is OpProgressRecord =>
+  record?.kind === 'backup-create' || record?.kind === 'backup-restore';
+
+/**
+ * A watched record disappeared (or was replaced): the terminal
+ * outcome decides done vs error, matched by record id. No matching
+ * outcome = unknown (panel restart, stale expiry, outcome TTL) —
+ * never report success on disappearance alone (bughunt12 M1).
+ */
+export function resolveOpDisappearance(
+  claimedId: string | null | undefined,
+  outcome: OpProgressRecord | null | undefined,
+): 'done' | 'error' | 'unknown' {
+  if (!claimedId || !outcome || outcome.id !== claimedId) return 'unknown';
+  return outcome.outcome === 'done' ? 'done' : 'error';
 }
 
 /**
@@ -447,7 +570,7 @@ export function opTaskPatch(
     bits.push(`${sizeText(record.bytesDone)} / ${sizeText(record.bytesTotal)}`);
   } else if (typeof record.bytesTotal === 'number' && record.bytesTotal > 0
     && (record.phase === 'downloading' || record.phase === 'pack-download'
-      || record.phase === 'writing' || record.phase === 'restore-safety')) {
+      || record.phase === 'writing')) {
     bits.push(sizeText(record.bytesTotal));
   }
   return {
@@ -458,6 +581,8 @@ export function opTaskPatch(
     bytesTotal: record.bytesTotal,
     filesDone: record.filesDone,
     filesTotal: record.filesTotal,
-    startedAt: record.startedAt,
+    /* No startedAt: a nested record (safety backup inside restore)
+       must not restart the task's elapsed clock. Producers set
+       startedAt when creating the task. */
   };
 }
