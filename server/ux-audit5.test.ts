@@ -23,8 +23,8 @@ describe('ux-audit5 regressions (catalog/home/order after GSP licensing)', () =>
 
   test('license detail shows no buyable prices in the sidebar or unsure panel', () => {
     const src = read('src/pages/games/[slug].astro');
-    expect(src).toContain("ctaState !== 'license' && <li><Icon name=\"moon\"");
-    expect(src).toContain("ctaState !== 'license' && <li><Icon name=\"users\"");
+    expect(src).toContain("ctaState !== 'license' && payFactPreset && <li><Icon name=\"moon\"");
+    expect(src).toContain("ctaState !== 'license' && sessionFactPreset && <li><Icon name=\"users\"");
     expect(src).toContain("ctaState !== 'license' && (");
     expect(src).toContain('t.demandOnlyFact');
     expect(src).toContain('t.notForSaleTitle');

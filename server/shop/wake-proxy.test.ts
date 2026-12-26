@@ -394,8 +394,15 @@ test('M13: resolver fails closed on duplicate hostname, uses persisted port', as
   const { join } = await import('node:path');
   const dir = mkdtempSync(join(tmpdir(), 'micahost-wake-'));
   const originalDb = process.env.MICAHOST_DB;
-  process.env.MICAHOST_DB = join(dir, 'test.sqlite');
   const { database, closeDatabase } = await import('../accounts');
+  // Bughunt28: database() is a process singleton — in the full suite a
+  // previous file's still-open DB (with the unique live-hostname index
+  // already created by an earlier resolve) leaked into this test, so
+  // inserting the legacy duplicate hostname threw UNIQUE instead of
+  // exercising the resolver's fail-closed path. Close any leaked
+  // singleton first so this test really gets its fresh throwaway DB.
+  closeDatabase();
+  process.env.MICAHOST_DB = join(dir, 'test.sqlite');
   try {
     const db = database();
     const accountId = Number(db.query(

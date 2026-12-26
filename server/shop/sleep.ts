@@ -6,6 +6,7 @@ import { createLogger } from '../logger';
 import { recordSchedulerRun, recordSleepTransition } from '../metrics';
 import { RESTORE_IN_PROGRESS_MESSAGE, isRestoreInProgress } from '../service-locks';
 import { eggIdFromProvisionConfig, gspPolicyForEggId } from '../gsp-licensing';
+import { gameEggById } from '../games-catalog';
 
 const log = createLogger({ component: 'sleep' });
 import { bilingualEmail, emailCustomer } from '../notifications';
@@ -518,6 +519,21 @@ function productBilling(ctx: ServiceCtx): ProductBilling {
 }
 
 /** Effective billing: converted service OR product flagged pay-by-play. */
+/**
+ * Bughunt28: egg-tagged sleep:none games (Rust — raids/wipes keep
+ * happening while offline) must never idle-auto-sleep. Pay-by-play
+ * forces sleep-settings enabled=1 for metering, and the tick used to
+ * idle-sleep every enabled service, contradicting the storefront's
+ * "Không tự ngủ" + comp7's pay-per-running-hour / manual-stop copy.
+ * Metering, low-balance/cap/suspended force-sleep and manual panel
+ * stop still apply; only the idle detector is skipped.
+ */
+function eggAutoSleepDisabled(ctx: ServiceCtx): boolean {
+  if (ctx.panel_type !== 'game') return false;
+  const egg = gameEggById(eggIdFromProvisionConfig(ctx.provision_config));
+  return egg?.mica.tags.includes('sleep:none') ?? false;
+}
+
 /**
  * Bughunt24: pay-by-play is selling hosting by the hour. Converting a
  * licensing-held game service to pay-by-play (or waking one already
@@ -1058,7 +1074,7 @@ export function getSleepStatus(
     sessionCostVnd = (chargedRow?.total ?? 0)
       + Math.min(unchargedBlocks * price, capLeft, Math.max(0, ctx.balance));
   }
-  const sleepAt = ctx.enabled && awake && ctx.last_activity_at
+  const sleepAt = ctx.enabled && awake && ctx.last_activity_at && !eggAutoSleepDisabled(ctx)
     ? ctx.last_activity_at + ctx.idle_minutes * 60_000 : null;
   let wakeBlockedReason: string | null = null;
   if (!supported) wakeBlockedReason = 'Server chưa gắn Docker core nên chưa dùng được tự ngủ.';
@@ -1315,7 +1331,9 @@ export async function setSleepSettings(
     } else {
       markSleeping(db, ctx, now, 'enabled_while_stopped');
     }
-    recordSleepEvent(db, ctx, `Đã bật tự ngủ / trả theo giờ chơi (ngủ sau ${idleMinutes} phút không người, ${fmtVnd(hourlyPrice(ctx))}/giờ)`, now);
+    recordSleepEvent(db, ctx, eggAutoSleepDisabled(ctx)
+      ? `Đã bật trả theo giờ máy chạy (game này không tự ngủ khi vắng người; tắt máy trong panel để ngừng tính giờ, ${fmtVnd(hourlyPrice(ctx))}/giờ)`
+      : `Đã bật tự ngủ / trả theo giờ chơi (ngủ sau ${idleMinutes} phút không người, ${fmtVnd(hourlyPrice(ctx))}/giờ)`, now);
   } else {
     if (ctx.awake_since_at) finalizeSession(db, ctx, now, now, 'Giờ chơi (tắt chế độ tự ngủ)');
     // M3: disabling auto-sleep permanently revokes shared wake links.
@@ -1678,6 +1696,18 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
         `Your wallet balance (${fmtVnd(ctx.balance)}) does not cover the next ${unit} minutes of play (${fmtVnd(price)}). Top up so the server does not sleep mid-session.`);
       deps.notify(ctx.account_id, mail.subject, mail.body, '/customer/wallet/');
     }
+  }
+
+  /* Bughunt28: sleep:none eggs (Rust) meter per running hour and stop
+     only manually (or on billing/suspension guards above) — no idle
+     detection, warning, or auto-sleep. Clear any legacy idle_warning. */
+  if (eggAutoSleepDisabled(ctx)) {
+    if (ctx.state === 'idle_warning') {
+      db.query("UPDATE service_sleep_settings SET state = 'awake', warning_sent_at = NULL, updated_at = ? WHERE service_id = ?")
+        .run(now, ctx.service_id);
+      ctx.state = 'awake';
+    }
+    return;
   }
 
   /* Idle detection */

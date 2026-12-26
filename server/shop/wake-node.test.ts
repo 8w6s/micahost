@@ -73,6 +73,14 @@ function signedRequest(serviceId: string, opts: {
   };
 }
 
+/* Bughunt28: poll a condition instead of fixed sleeps — under full-suite
+ * CPU load a 10-100ms sleep races fire-and-forget pushes/state flips. */
+async function waitFor(cond: () => boolean, ms = 10_000): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+  return cond();
+}
+
 beforeAll(async () => {
   process.env.MICAHOST_DB = dbPath;
   ({ database, closeDatabase } = await import('../accounts'));
@@ -246,7 +254,7 @@ test('handle: accepted wake runs guarded hook + pushes refreshed config; denial 
   });
   expect(result.status).toBe(200);
   expect(result.body.accepted).toBe(true);
-  await new Promise((r) => setTimeout(r, 10));
+  expect(await waitFor(() => pushes.length === 1)).toBe(true);
   expect(pushes).toEqual([nodeId]);
 
   const deniedReq = signedRequest(serviceId);
@@ -294,16 +302,25 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
   wakeNode.resetWakeCallbackReplayCache();
 
   // Free ports for the wake listener and the (not yet started) backend.
-  const freePort = async () => {
-    const srv = createServer();
-    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
-    const addr = srv.address();
-    const port = typeof addr === 'object' && addr ? addr.port : 0;
-    await new Promise<void>((r) => srv.close(() => r()));
-    return port;
+  // Bughunt28 flake (comp7 full suite): freePort() releases the port
+  // before the manager binds it, so the mock panel's Bun.serve({port:0})
+  // or a parallel test's ephemeral allocation could grab wakePort in
+  // between -> listener EADDRINUSE -> pushed.ok=false at the first
+  // expect. Ports are therefore mutually excluded, the panel is created
+  // before the push (below), and the initial push retries on a fresh
+  // port when the listener bind loses the race.
+  const freePort = async (exclude: number[] = []) => {
+    for (;;) {
+      const srv = createServer();
+      await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      await new Promise<void>((r) => srv.close(() => r()));
+      if (port && !exclude.includes(port)) return port;
+    }
   };
-  const wakePort = await freePort();
-  const backendPort = await freePort();
+  let wakePort = await freePort();
+  let backendPort = await freePort([wakePort]);
   const serviceId = insertService({
     hostname: 'e2e.example.test', state: 'sleeping', publishedPort: backendPort,
   });
@@ -316,7 +333,7 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
   const manager: InstanceType<typeof WakeProxyManager> = new WakeProxyManager({
     listenHost: '127.0.0.1',
     pollMs: 25,
-    holdTimeoutMs: 5000,
+    holdTimeoutMs: 15_000,
     requestWake: createPanelWakeRequester({
       agentToken: TOKEN,
       getConfig: (): ReturnType<InstanceType<typeof WakeProxyManager>['currentConfig']> => manager.currentConfig(),
@@ -338,11 +355,25 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
       }, {
         env: { MICAHOST_WAKE_MODE: 'node' },
         wake: async () => {
-          backend = createServer((socket) => {
-            socket.on('data', (chunk: Buffer) => socket.write(chunk));
-            socket.on('error', () => {});
-          });
-          await new Promise<void>((r) => backend!.listen(backendPort, '127.0.0.1', r));
+          // Same released-port race as wakePort: if backendPort was
+          // grabbed while sleeping, take a fresh port and persist it so
+          // the push-after-wake config carries the real backend port
+          // (the agent re-reads the live entry while holding the login).
+          for (let attempt = 0; ; attempt++) {
+            backend = createServer((socket) => {
+              socket.on('data', (chunk: Buffer) => socket.write(chunk));
+              socket.on('error', () => {});
+            });
+            const listened = await new Promise<boolean>((r) => {
+              backend!.once('error', () => r(false));
+              backend!.listen(backendPort, '127.0.0.1', () => r(true));
+            });
+            if (listened) break;
+            if (attempt >= 7) throw new Error(`backend port ${backendPort} unavailable`);
+            backendPort = await freePort([wakePort, panel.port ?? 0]);
+            database().query('UPDATE services SET published_host_port = ? WHERE id = ?')
+              .run(backendPort, serviceId);
+          }
           database().query("UPDATE service_sleep_settings SET state = 'awake' WHERE service_id = ?")
             .run(serviceId);
           return { accepted: true, state: 'awake', etaSeconds: 25, motd: '', reason: null };
@@ -362,9 +393,17 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
       MICAHOST_WAKE_NODE_PORT: String(wakePort),
       MICAHOST_WAKE_MODE: 'node',
     };
-    const pushed = await wakeNode.pushWakeConfigToNode(node, {
+    let pushed = await wakeNode.pushWakeConfigToNode(node, {
       env, fetchImpl: pushShim as unknown as typeof fetch,
     });
+    for (let attempt = 0; !pushed.ok && /listener|EADDRINUSE|EACCES/.test(pushed.error ?? '') && attempt < 7; attempt++) {
+      wakePort = await freePort([backendPort, panel.port ?? 0]);
+      env.MICAHOST_WAKE_NODE_PORT = String(wakePort);
+      pushed = await wakeNode.pushWakeConfigToNode(node, {
+        env, fetchImpl: pushShim as unknown as typeof fetch,
+      });
+    }
+    expect(pushed.error).toBeNull();
     expect(pushed.ok).toBe(true);
     expect(manager.status().sleeping).toBeGreaterThanOrEqual(1);
 
@@ -375,22 +414,29 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
         encodeVarInt(767), encodeMcString('e2e.example.test'), port, encodeVarInt(nextState),
       ]));
     };
-    const readAll = (socket: InstanceType<typeof import('node:net').Socket>, ms = 3000) =>
+    // Read until the expected bytes arrive (fragmentation-safe), not a
+    // fixed window: the old 100ms-after-first-chunk resolve could cut a
+    // fragmented echo, and 3s total was shorter than the hold timeout
+    // under load. Deadline stays inside the 30s test timeout.
+    const readUntil = (socket: InstanceType<typeof import('node:net').Socket>,
+      pred: (buf: Buffer) => boolean, ms = 12_000) =>
       new Promise<Buffer>((resolve) => {
         let buf = Buffer.alloc(0);
-        const timer = setTimeout(() => resolve(buf), ms);
+        const done = () => { clearTimeout(timer); resolve(buf); };
+        const timer = setTimeout(done, ms);
         socket.on('data', (chunk: Buffer) => {
           buf = Buffer.concat([buf, chunk]);
-          if (buf.length > 0 && ms > 500) { clearTimeout(timer); setTimeout(() => resolve(buf), 100); }
+          if (pred(buf)) done();
         });
-        socket.on('close', () => { clearTimeout(timer); resolve(buf); });
+        socket.on('close', done);
+        socket.on('error', done);
       });
 
     // Status ping: sleeping MOTD, backend still down, no wake yet.
     const ping = connect(wakePort, '127.0.0.1');
     await new Promise<void>((r) => ping.once('connect', r));
     ping.write(Buffer.concat([handshake(1), encodePacket(0x00)]));
-    const motd = await readAll(ping);
+    const motd = await readUntil(ping, (b) => b.toString('utf8').includes('đang ngủ'));
     expect(motd.toString('utf8')).toContain('đang ngủ');
     ping.destroy();
     expect(backend).toBeNull();
@@ -400,15 +446,16 @@ test('e2e mock panel+agent: config push, MOTD, signed wake callback, byte replay
     await new Promise<void>((r) => login.once('connect', r));
     const loginBytes = encodePacket(0x00, encodeMcString('Steve'));
     login.write(Buffer.concat([handshake(2), loginBytes]));
-    const echoed = await readAll(login);
+    const echoed = await readUntil(login, (b) => b.includes(loginBytes));
     expect(echoed.includes(loginBytes)).toBe(true);
     expect(backend).not.toBeNull();
     login.destroy();
 
-    // Push-after-wake flipped the agent-side state to awake.
-    await new Promise((r) => setTimeout(r, 100));
-    const entry = manager.currentConfig()!.services.find((s) => s.serviceId === serviceId);
-    expect(entry?.state).toBe('awake');
+    // Push-after-wake flipped the agent-side state to awake (fire-and-
+    // forget push: poll, do not sleep a fixed 100ms).
+    const flipped = await waitFor(() =>
+      manager.currentConfig()?.services.find((s) => s.serviceId === serviceId)?.state === 'awake');
+    expect(flipped).toBe(true);
     expect(manager.status().wakeAccepted).toBe(1);
   } finally {
     panel.stop(true);
