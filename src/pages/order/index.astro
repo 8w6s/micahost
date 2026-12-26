@@ -115,14 +115,21 @@ const initialContinueHref = currentPlan
 // Quota gói tháng game: hết slot thì mời vào danh sách chờ thay vì đặt mua.
 // Tính cho từng gói (RAM khác nhau) để đổi gói phía client vẫn đúng trạng
 // thái nút thanh toán (M1).
+// Perf 2026-12-27: template asks quotaFullFor(plan) 3x per card; memoize
+// per plan within the render (quotaState itself is also snapshot-cached).
+const quotaFullCache = new Map<string, boolean>();
 const quotaFullFor = (plan: CatalogProduct) => {
   if (planType !== 'game') return false;
+  const cached = quotaFullCache.get(plan.id);
+  if (cached !== undefined) return cached;
   const ramGb = parseRamGb(plan.ram);
-  return Boolean(
+  const full = Boolean(
     ramGb !== null
     && plan.provision_config?.billingType !== 'pay_by_play'
-    && !monthlySlotFits(ramGb, account?.id),
+    && !monthlySlotFits(ramGb, account?.id, Date.now(), undefined, { snapshot: true }),
   );
+  quotaFullCache.set(plan.id, full);
+  return full;
 };
 const quotaFullForPlan = currentPlan ? quotaFullFor(currentPlan) : false;
 const checkoutState = quotaCheckoutState({

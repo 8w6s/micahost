@@ -191,17 +191,44 @@ export interface QuotaState {
   freeRemainingRamGb: number;
 }
 
+/**
+ * Perf 2026-12-27: product ids whose provision_config carries a marker,
+ * resolved once over the small catalog instead of json_extract() on every
+ * service row (quota scans run per order-page render). LIKE is only a
+ * prefilter; the parsed config decides, same semantics as json_extract.
+ */
+function productIdsWithConfig(
+  db: ReturnType<typeof database>,
+  marker: string,
+  matches: (config: Record<string, unknown>) => boolean,
+): string[] {
+  const rows = db.query<{ id: string; provision_config: string | null }, [string]>(
+    'SELECT id, provision_config FROM catalog_products WHERE provision_config LIKE ?',
+  ).all(`%${marker}%`);
+  const ids: string[] = [];
+  for (const row of rows) {
+    try {
+      const config = JSON.parse(row.provision_config ?? '{}') as Record<string, unknown>;
+      if (config && typeof config === 'object' && matches(config)) ids.push(row.id);
+    } catch { /* config hỏng: json_extract cũ cũng trả NULL */ }
+  }
+  return ids;
+}
+
+const placeholders = (ids: string[]) => ids.map(() => '?').join(', ');
+
 /** RAM free tier code đang chiếm (service còn hạn, tier 'free'). */
 export function freePoolUsage(db = database(), now = Date.now()) {
-  const rows = db.query<{ ram: string }, [number]>(`
+  const freeIds = productIdsWithConfig(db, 'codeTier', (c) => c.codeTier === 'free');
+  if (!freeIds.length) return { ramGb: 0, count: 0 };
+  const rows = db.query<{ ram: string }, (number | string)[]>(`
     SELECT s.ram FROM services s
     JOIN orders o ON o.id = s.order_id
-    LEFT JOIN catalog_products cp ON cp.id = o.product_id
     WHERE s.panel_type = 'code'
       AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
       AND s.expires_at > ?
-      AND json_extract(cp.provision_config, '$.codeTier') = 'free'
-  `).all(now);
+      AND o.product_id IN (${placeholders(freeIds)})
+  `).all(now, ...freeIds);
   let ramGb = 0;
   for (const row of rows) ramGb += parseRamGb(row.ram) ?? 0;
   return { ramGb: round2(ramGb), count: rows.length };
@@ -243,15 +270,15 @@ export function assertFreeTierForOrder(input: {
 }) {
   const now = input.now ?? Date.now();
   const db = database();
-  const mine = db.query<{ n: number }, [number, number]>(`
+  const freeIds = productIdsWithConfig(db, 'codeTier', (c) => c.codeTier === 'free');
+  const mine = freeIds.length ? db.query<{ n: number }, (number | string)[]>(`
     SELECT COUNT(*) AS n FROM services s
     JOIN orders o ON o.id = s.order_id
-    LEFT JOIN catalog_products cp ON cp.id = o.product_id
     WHERE s.account_id = ? AND s.panel_type = 'code'
       AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
       AND s.expires_at > ?
-      AND json_extract(cp.provision_config, '$.codeTier') = 'free'
-  `).get(input.accountId, now)?.n ?? 0;
+      AND o.product_id IN (${placeholders(freeIds)})
+  `).get(input.accountId, now, ...freeIds)?.n ?? 0 : 0;
   if (mine > 0) throw new Error('free tier already active');
   const ramGb = parseRamGb(input.ram);
   if (ramGb === null) throw new Error('free pool full');
@@ -265,19 +292,19 @@ export function assertFreeTierForOrder(input: {
 export function soldMonthlyRam(db = database(), now = Date.now()) {
   const hasSessions = tableExists(db, 'rental_sessions');
   const hasSleep = tableExists(db, 'service_sleep_settings');
-  const rows = db.query<{ panel_type: string; ram: string }, [number]>(`
+  const payByPlayIds = productIdsWithConfig(db, 'pay_by_play', (c) => c.billingType === 'pay_by_play');
+  const rows = db.query<{ panel_type: string; ram: string }, (number | string)[]>(`
     SELECT s.panel_type, s.ram
     FROM services s
     JOIN orders o ON o.id = s.order_id
-    LEFT JOIN catalog_products cp ON cp.id = o.product_id
     ${hasSleep ? 'LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id' : ''}
     WHERE s.panel_type IN ('game', 'code')
       AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
       AND s.expires_at > ?
       ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = s.id)' : ''}
       ${hasSleep ? "AND COALESCE(ss.billing_type, 'monthly') != 'pay_by_play'" : ''}
-      AND COALESCE(json_extract(cp.provision_config, '$.billingType'), '') <> 'pay_by_play'
-  `).all(now);
+      ${payByPlayIds.length ? `AND o.product_id NOT IN (${placeholders(payByPlayIds)})` : ''}
+  `).all(now, ...payByPlayIds);
   let gameRamGb = 0;
   let gameCount = 0;
   let codeRamGb = 0;
@@ -289,10 +316,30 @@ export function soldMonthlyRam(db = database(), now = Date.now()) {
   return { gameRamGb: round2(gameRamGb), gameCount, codeRamGb: round2(codeRamGb) };
 }
 
-export function quotaState(now = Date.now()): QuotaState {
+/**
+ * Perf 2026-12-27: the order page asked quotaState() once per plan card
+ * (x3 template calls each) and every call rescanned all services —
+ * ~31s render at 56 game plans / 3k services. Render/read paths now
+ * share a 2s snapshot via { snapshot: true } (order-page render only).
+ * Every other caller — money paths (order assert, payment settle,
+ * waitlist claim/join recheck), admin, publish — rescans by default,
+ * so quota enforcement inside transactions stays exact. Explicit
+ * historical/future `now` (tests) bypasses the snapshot too.
+ */
+const QUOTA_CACHE_TTL_MS = 2_000;
+let quotaCache: { db: object; at: number; configKey: string; state: QuotaState } | null = null;
+
+export function quotaState(now = Date.now(), opts: { snapshot?: boolean } = {}): QuotaState {
   const db = database();
   ensurePublishSchema(db);
   const config = getPublishConfig();
+  const cacheable = Boolean(opts.snapshot) && Math.abs(now - Date.now()) <= QUOTA_CACHE_TTL_MS;
+  const configKey = cacheable ? JSON.stringify(config) : '';
+  if (cacheable && quotaCache && quotaCache.db === db
+    && quotaCache.configKey === configKey
+    && Date.now() - quotaCache.at <= QUOTA_CACHE_TTL_MS) {
+    return quotaCache.state;
+  }
   const sellableRamGb = Math.max(0, config.nodeRamGb - config.hostReserveRamGb);
   const quotaRamGb = round2((sellableRamGb * config.quotaPercent) / 100);
   const sold = soldMonthlyRam(db, now);
@@ -307,7 +354,7 @@ export function quotaState(now = Date.now()): QuotaState {
   const usedRamGb = round2(sold.gameRamGb + reservedRamGb);
   const remainingRamGb = round2(Math.max(0, quotaRamGb - usedRamGb));
   const free = freePoolState(now);
-  return {
+  const state: QuotaState = {
     config,
     sellableRamGb: round2(sellableRamGb),
     quotaRamGb,
@@ -327,6 +374,8 @@ export function quotaState(now = Date.now()): QuotaState {
     freeServiceCount: free.serviceCount,
     freeRemainingRamGb: free.remainingRamGb,
   };
+  if (cacheable) quotaCache = { db, at: Date.now(), configKey, state };
+  return state;
 }
 
 /* ------------------------------------------------------------------ */
@@ -497,9 +546,10 @@ export function monthlySlotFits(
   accountId?: number,
   now = Date.now(),
   productId?: string,
+  opts: { snapshot?: boolean } = {},
 ): boolean {
   if (!Number.isFinite(ramGb) || ramGb <= 0) return false;
-  const state = quotaState(now);
+  const state = quotaState(now, opts);
   let ownReserved = 0;
   if (accountId && productId) {
     ownReserved = database().query<{ ram: number | null }, [number, string, number]>(

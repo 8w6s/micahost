@@ -483,6 +483,12 @@ export function database() {
   db!.run("UPDATE catalog_products SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
   db!.run("UPDATE orders SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
   db!.run("UPDATE services SET panel_type = COALESCE((SELECT panel_type FROM orders WHERE orders.id = services.order_id), CASE WHEN services.kind = 'vps' THEN 'vps' ELSE 'web' END) WHERE panel_type = 'web'");
+  // Perf 2026-12-27: quota/sleep scans filter panel_type+status+expiry;
+  // billing sweeps filter status+expiry; admin/stale invoice lists sort
+  // by status+due_at. Without these every sweep/render scanned the tables.
+  db!.run('CREATE INDEX IF NOT EXISTS services_panel_status_expiry ON services(panel_type, status, expires_at)');
+  db!.run('CREATE INDEX IF NOT EXISTS services_status_expiry ON services(status, expires_at)');
+  db!.run('CREATE INDEX IF NOT EXISTS invoices_status_due ON invoices(status, due_at)');
   addColumn('orders', 'billing_anchor_at', 'billing_anchor_at INTEGER');
   addColumn('orders', 'ssh_public_key', 'ssh_public_key TEXT');
   addColumn('services', 'ssh_username', 'ssh_username TEXT');
