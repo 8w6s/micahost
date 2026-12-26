@@ -478,11 +478,34 @@ describe('backup archives (tar.gz)', () => {
   });
 });
 
+describe('StopSignal for ^C eggs (bughunt14 M3)', () => {
+  test('spec sets StopSignal=SIGINT + label only for interrupt eggs', () => {
+    const interrupt = normalizeCreateInput({
+      egg: { ...bunBotEgg, stopCommand: '^C' }, name: 'bot-int',
+      resources: { cpu: 50, ramMb: 512, diskMb: 2048 },
+    });
+    const spec = buildContainerSpec(interrupt, { serverDir: '/data/bot-int', networkName: null, diskQuota: false }) as any;
+    expect(spec.StopSignal).toBe('SIGINT');
+    expect(spec.Labels['mica.stop-signal']).toBe('SIGINT');
+
+    const plain = normalizeCreateInput({
+      egg: { ...bunBotEgg, stopCommand: 'stop' }, name: 'bot-plain2',
+      resources: { cpu: 50, ramMb: 512, diskMb: 2048 },
+    });
+    const plainSpec = buildContainerSpec(plain, { serverDir: '/data/bot-plain2', networkName: null, diskQuota: false }) as any;
+    expect(plainSpec.StopSignal).toBeUndefined();
+    expect(plainSpec.Labels['mica.stop-signal']).toBeUndefined();
+  });
+});
+
 describe('isInterruptStopCommand (provtest 2026-12-26)', () => {
   test('^C is interrupt, not a literal console line', () => {
     expect(isInterruptStopCommand('^C')).toBe(true);
     expect(isInterruptStopCommand(' ^c ')).toBe(true);
+    expect(isInterruptStopCommand('^C^C')).toBe(true);
+    expect(isInterruptStopCommand('^C ^c')).toBe(true);
     expect(isInterruptStopCommand('stop')).toBe(false);
+    expect(isInterruptStopCommand('^C stop')).toBe(false);
     expect(isInterruptStopCommand('quit')).toBe(false);
     expect(isInterruptStopCommand('')).toBe(false);
     expect(isInterruptStopCommand(undefined)).toBe(false);

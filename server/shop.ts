@@ -4761,6 +4761,7 @@ export async function autoProvisionService(
         port: exposedPort,
         env: envList,
         hardening: codeHardening,
+        stopCommand: fullEgg?.stopCommand,
       });
     }
     if ('diskQuotaEnforced' in created && created.diskQuotaEnforced === false && diskMb > 0) {

@@ -244,6 +244,8 @@ export async function provisionDockerContainer(
      *  devicemapper); silently skipped on other drivers so provisioning
      *  never breaks. See resolveDiskQuotaMb for env overrides. */
     diskMb?: number;
+    /** Egg stop command; "^C" sets StopSignal=SIGINT at create (M3). */
+    stopCommand?: string;
     hardening?: DockerHardening;
   },
 ): Promise<{ containerId: string; ipAddress: string; hostPort?: number; diskQuotaEnforced: boolean }> {
@@ -334,8 +336,14 @@ export async function provisionDockerContainer(
         AttachStdin: true,
         StdinOnce: false,
         Tty: false,
+        ...(isInterruptStopCommand(input.stopCommand) ? { StopSignal: 'SIGINT' } : {}),
         ...(input.hardening ? { User: input.hardening.user } : {}),
-        Labels: { 'mica.managed': 'true', 'mica.name': input.name, ...(input.hardening?.labels ?? {}) },
+        Labels: {
+          'mica.managed': 'true',
+          'mica.name': input.name,
+          ...(isInterruptStopCommand(input.stopCommand) ? { 'mica.stop-signal': 'SIGINT' } : {}),
+          ...(input.hardening?.labels ?? {}),
+        },
         HostConfig: {
           Memory: memoryBytes,
           /* No extra swap beyond the RAM limit. */
@@ -563,7 +571,46 @@ export async function runDockerContainerPower(
   containerId: string,
   action: 'start' | 'stop' | 'restart' | 'kill',
 ): Promise<void> {
+  if (action === 'stop' || action === 'restart') {
+    // ^C eggs (StopSignal/label set at create) save on SIGINT: interrupt
+    // first, wait for exit, Docker stop only as fallback (bughunt14 M3).
+    // Covers panel stop/restart and auto-sleep, which funnel here.
+    const info = await dockerJson<Record<string, any>>(
+      node, `/containers/${encodeURIComponent(containerId)}/json`, {}, 10_000,
+    ).catch(() => null);
+    const wantsInterrupt = info?.Config?.StopSignal === 'SIGINT'
+      || info?.Config?.Labels?.['mica.stop-signal'] === 'SIGINT';
+    if (wantsInterrupt && info?.State?.Running) {
+      await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/kill?signal=SIGINT`, { method: 'POST' }, 10_000)
+        .catch((error: unknown) => {
+          if (error instanceof DockerEngineError && (error.status === 304 || error.status === 409)) return;
+          throw error;
+        });
+      const deadline = Date.now() + 10_000;
+      let exited = false;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const fresh = await dockerJson<Record<string, any>>(
+          node, `/containers/${encodeURIComponent(containerId)}/json`, {}, 5_000,
+        ).catch(() => null);
+        if (!fresh || !fresh.State?.Running) { exited = true; break; }
+      }
+      if (!exited) {
+        await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/stop?t=10`, { method: 'POST' }, 30_000);
+      }
+      if (action === 'stop') return;
+      await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/start`, { method: 'POST' });
+      return;
+    }
+    await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/${action}?t=10`, { method: 'POST' }, 30_000);
+    return;
+  }
   await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/${action}`, { method: 'POST' });
+}
+
+/** Send SIGINT to a container (console-typed ^C on the Docker driver). */
+export async function interruptDockerContainer(node: InfraNode, containerId: string): Promise<void> {
+  await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/kill?signal=SIGINT`, { method: 'POST' }, 10_000);
 }
 
 function decodeDockerStream(buffer: Uint8Array): string {
@@ -718,6 +765,16 @@ export async function execDockerContainerCommand(
   return execDockerArgv(node, containerId, ['/bin/sh', '-c', clean]);
 }
 
+/**
+ * Pterodactyl convention: egg stopCommand "^C" means interrupt (SIGINT),
+ * not literal console text and not Docker's default SIGTERM. Mirror of
+ * agent/agent.ts isInterruptStopCommand (agent is standalone).
+ * bughunt14 M3.
+ */
+export function isInterruptStopCommand(stopCommand: string | undefined | null): boolean {
+  return /^(\^c\s*)+$/i.test((stopCommand ?? '').trim());
+}
+
 export function validateConsoleCommand(command: string): string {
   const clean = command.trim();
   if (!clean || clean.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(clean)) {
@@ -747,6 +804,11 @@ export async function sendDockerConsoleCommand(
   );
   if (!info?.State?.Running) {
     throw new DockerEngineError('Server chưa chạy nên không gửi được lệnh console.', 409);
+  }
+  if (isInterruptStopCommand(clean)) {
+    // Console-typed ^C means interrupt, not literal stdin text (M3).
+    await interruptDockerContainer(node, containerId);
+    return;
   }
   if (!info?.Config?.OpenStdin || !info?.Config?.AttachStdin) {
     throw new DockerEngineError(

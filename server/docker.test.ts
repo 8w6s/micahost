@@ -10,6 +10,9 @@ import {
   resolveDiskQuotaMb,
   updateDockerContainerLimits,
   provisionDockerContainer,
+  runDockerContainerPower,
+  sendDockerConsoleCommand,
+  isInterruptStopCommand,
   SYMLINK_GUARD_SCRIPT,
   SSH_KEY_SYNC_SCRIPT,
   DockerEngineError,
@@ -239,5 +242,81 @@ describe('provision idempotency + isolation (medium #16/#29)', () => {
     expect(SSH_KEY_SYNC_SCRIPT).toContain('mica managed ssh key');
     expect(SSH_KEY_SYNC_SCRIPT).not.toContain('>> /root/.ssh/authorized_keys');
     expect(SSH_KEY_SYNC_SCRIPT).toContain('base64 -d');
+  });
+});
+
+describe('^C interrupt stop (bughunt14 M3)', () => {
+  test('isInterruptStopCommand variants', () => {
+    expect(isInterruptStopCommand('^C')).toBe(true);
+    expect(isInterruptStopCommand(' ^c^C ')).toBe(true);
+    expect(isInterruptStopCommand('stop')).toBe(false);
+    expect(isInterruptStopCommand(undefined)).toBe(false);
+  });
+
+  function fakeDaemon(stopSignal: string | undefined) {
+    const calls: string[] = [];
+    let running = true;
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        calls.push(`${req.method} ${url.pathname}${url.search}`);
+        if (url.pathname.endsWith('/json')) {
+          return Response.json({
+            Id: 'c1', State: { Running: running },
+            Config: { OpenStdin: true, AttachStdin: true, StopSignal: stopSignal, Labels: {} },
+          });
+        }
+        if (url.pathname.endsWith('/kill')) { running = false; return new Response(null, { status: 204 }); }
+        if (url.pathname.endsWith('/stop') || url.pathname.endsWith('/start')) {
+          running = url.pathname.endsWith('/start');
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({ message: 'unhandled' }, { status: 404 });
+      },
+    });
+    const node = {
+      id: 'n1', name: 'test', driver: 'docker',
+      endpoint: `http://127.0.0.1:${server.port}`, auth_token: '',
+    } as unknown as InfraNode;
+    return { server, node, calls };
+  }
+
+  test('stop on a SIGINT container sends kill?signal=SIGINT, never plain stop', async () => {
+    const { server, node, calls } = fakeDaemon('SIGINT');
+    try {
+      await runDockerContainerPower(node, 'c1', 'stop');
+      expect(calls).toContain('POST /containers/c1/kill?signal=SIGINT');
+      expect(calls.some((c) => c.includes('/stop'))).toBe(false);
+    } finally { server.stop(true); }
+  });
+
+  test('restart interrupts then starts', async () => {
+    const { server, node, calls } = fakeDaemon('SIGINT');
+    try {
+      await runDockerContainerPower(node, 'c1', 'restart');
+      const killIdx = calls.findIndex((c) => c.includes('kill?signal=SIGINT'));
+      const startIdx = calls.findIndex((c) => c.endsWith('/start'));
+      expect(killIdx).toBeGreaterThanOrEqual(0);
+      expect(startIdx).toBeGreaterThan(killIdx);
+    } finally { server.stop(true); }
+  });
+
+  test('plain container keeps Docker stop with grace', async () => {
+    const { server, node, calls } = fakeDaemon(undefined);
+    try {
+      await runDockerContainerPower(node, 'c1', 'stop');
+      expect(calls).toContain('POST /containers/c1/stop?t=10');
+      expect(calls.some((c) => c.includes('kill'))).toBe(false);
+    } finally { server.stop(true); }
+  });
+
+  test('console-typed ^C signals SIGINT instead of stdin text', async () => {
+    const { server, node, calls } = fakeDaemon(undefined);
+    try {
+      await sendDockerConsoleCommand(node, 'c1', '^C');
+      expect(calls).toContain('POST /containers/c1/kill?signal=SIGINT');
+      expect(calls.some((c) => c.includes('/attach'))).toBe(false);
+    } finally { server.stop(true); }
   });
 });

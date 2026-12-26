@@ -443,6 +443,7 @@ export function buildContainerSpec(
       'mica.managed': 'true',
       'mica.server': n.name,
       'mica.egg': n.eggId,
+      ...(isInterruptStopCommand(n.stopCommand) ? { 'mica.stop-signal': 'SIGINT' } : {}),
       ...(n.limits?.labels ?? {}),
     },
     ...(n.limits ? { User: n.limits.user } : {}),
@@ -451,6 +452,9 @@ export function buildContainerSpec(
     AttachStdin: true,
     StdinOnce: false,
     Tty: false,
+    // ^C eggs save on SIGINT: make Docker's own stop/restart send it
+    // instead of the default SIGTERM (bughunt14 M3).
+    ...(isInterruptStopCommand(n.stopCommand) ? { StopSignal: 'SIGINT' } : {}),
     HostConfig: {
       Memory: memoryBytes,
       MemorySwap: memoryBytes, // no swap beyond the RAM limit
@@ -1053,7 +1057,7 @@ async function createServer(raw: unknown): Promise<Response> {
       if (!(error instanceof AgentError) || error.status !== 409) throw error;
       const orphan = await resolveManaged(n.name).catch(() => null);
       if (!orphan) throw error;
-      await docker(`/containers/${encodeURIComponent(orphan.id)}/stop?t=5`, { method: 'POST' }, 20_000).catch(() => {});
+      await (isInterruptStopCommand(orphan.meta?.stopCommand) ? interruptContainer(orphan.id) : docker(`/containers/${encodeURIComponent(orphan.id)}/stop?t=5`, { method: 'POST' }, 20_000)).catch(() => {});
       await dockerJson(`/containers/${encodeURIComponent(orphan.id)}?force=1&v=0`, { method: 'DELETE' }, 30_000);
       created = await createContainer();
     }
@@ -1134,7 +1138,7 @@ async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Respo
     // away; the .egress state file is kept across delete/recreate so a
     // reinstall cannot reset the monthly quota meter.
     await sampleEgress(server).catch(() => null);
-    await docker(`/containers/${encodeURIComponent(server.id)}/stop?t=10`, { method: 'POST' }, 20_000).catch(() => {});
+    await (isInterruptStopCommand(server.meta?.stopCommand) ? interruptContainer(server.id) : docker(`/containers/${encodeURIComponent(server.id)}/stop?t=10`, { method: 'POST' }, 20_000)).catch(() => {});
     await dockerJson(`/containers/${encodeURIComponent(server.id)}?force=1&v=0`, { method: 'DELETE' })
       .catch((error: unknown) => {
         if (!(error instanceof AgentError) || error.status !== 404) throw error;
@@ -1156,7 +1160,37 @@ async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Respo
  *  interrupt: skip the stdin grace and let Docker stop (SIGTERM, t=10)
  *  do the interrupting. Found by local provisioning test 2026-12-26. */
 export function isInterruptStopCommand(stopCommand: string | undefined): boolean {
-  return (stopCommand ?? '').trim().toLowerCase() === '^c';
+  return /^(\^c\s*)+$/i.test((stopCommand ?? '').trim());
+}
+
+/** Wait until the container exits (or the grace runs out). */
+async function waitForContainerExit(id: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const inspect = await dockerJson<Record<string, any>>(
+      `/containers/${encodeURIComponent(id)}/json`, undefined, 5_000,
+    ).catch(() => null);
+    if (!inspect || record(inspect.State).Running !== true) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
+/**
+ * Graceful interrupt for ^C eggs (bughunt14 M3): SIGINT first — that is
+ * what Pterodactyl ^C means and what these games save on — wait for exit,
+ * and only then fall back to Docker stop (SIGTERM, then SIGKILL at t=10).
+ * Works for existing containers created before StopSignal was set.
+ */
+async function interruptContainer(id: string): Promise<void> {
+  const res = await docker(`/containers/${encodeURIComponent(id)}/kill?signal=SIGINT`, { method: 'POST' }, 10_000);
+  if (res.status === 404) throw new AgentError(404, 'container not found');
+  if (!res.ok && res.status !== 304 && res.status !== 409) {
+    const { bytes } = await readCapped(res, 8192);
+    throw new AgentError(502, `interrupt failed (${res.status}): ${new TextDecoder().decode(bytes).slice(0, 200)}`);
+  }
+  if (await waitForContainerExit(id, 10_000)) return;
+  await powerContainer(id, 'stop');
 }
 
 /** Power a managed server. Stop/restart first sends the egg stopCommand
@@ -1168,28 +1202,31 @@ async function powerServer(server: ManagedServer, action: string): Promise<Respo
     throw new AgentError(400, 'action must be start|stop|restart|kill');
   }
   const stopCommand = server.meta?.stopCommand?.trim();
-  if ((action === 'stop' || action === 'restart') && stopCommand
-    && !isInterruptStopCommand(stopCommand)
-    && record(server.inspect.State).Running === true) {
+  const running = record(server.inspect.State).Running === true;
+  let gracefullyStopped = false;
+  if ((action === 'stop' || action === 'restart') && running && isInterruptStopCommand(stopCommand)) {
+    // ^C egg: SIGINT + grace + Docker-stop fallback (M3). Every caller
+    // (panel stop/restart, auto-sleep, backup, session end) funnels here.
+    await interruptContainer(server.id);
+    gracefullyStopped = true;
+  } else if ((action === 'stop' || action === 'restart') && stopCommand && running) {
     try {
       await sendCommand(server, stopCommand);
-      for (let attempt = 0; attempt < 20; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        const inspect = await dockerJson<Record<string, any>>(
-          `/containers/${encodeURIComponent(server.id)}/json`, undefined, 5_000,
-        ).catch(() => null);
-        if (!inspect || record(inspect.State).Running !== true) break;
-      }
+      gracefullyStopped = await waitForContainerExit(server.id, 10_000);
     } catch { /* fall through to Docker stop */ }
   }
   if (action === 'stop' || action === 'kill' || action === 'restart') {
     await sampleEgress(server).catch(() => null);
   }
   if (action === 'restart') {
-    await powerContainer(server.id, 'stop').catch(() => {});
+    if (!gracefullyStopped) await powerContainer(server.id, 'stop').catch(() => {});
     const started = await powerContainer(server.id, 'start');
     await reapplyEgressAfterStart(server.id);
     return started;
+  }
+  if (action === 'stop' && gracefullyStopped) {
+    await removeEgressForServer(server).catch(() => {});
+    return json({ ok: true, action });
   }
   const result = await powerContainer(server.id, action);
   if (action === 'start') await reapplyEgressAfterStart(server.id);
@@ -2142,6 +2179,15 @@ async function sendCommand(server: ManagedServer, rawCommand: string): Promise<R
   }
   const state = record(server.inspect.State);
   if (state.Running !== true) throw new AgentError(409, 'server is not running');
+  if (isInterruptStopCommand(command)) {
+    // A user typing ^C in the console means interrupt (M3); literal
+    // stdin text would do nothing while reporting success.
+    const res = await docker(`/containers/${encodeURIComponent(server.id)}/kill?signal=SIGINT`, { method: 'POST' }, 10_000);
+    if (!res.ok && res.status !== 304 && res.status !== 409) {
+      throw new AgentError(502, `interrupt failed (${res.status})`);
+    }
+    return json({ ok: true, interrupt: true });
+  }
   const cfg = record(server.inspect.Config);
   if (!cfg.OpenStdin || !cfg.AttachStdin) {
     throw new AgentError(409, 'container was created without stdin console; recreate it to send commands');
