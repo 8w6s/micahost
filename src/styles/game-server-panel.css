@@ -133,7 +133,8 @@
 }
 .game-address-chip:hover { border-color: var(--dim); background: var(--surface-hover); }
 .game-address-chip:disabled { border-color: var(--border-strong); background: var(--surface-raised); color: var(--muted); cursor: not-allowed; opacity: .48; }
-.game-address-chip code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-family: var(--font-mono); font-size: 11px; }
+/* Eval minor: the connect address must never truncate — it wraps. */
+.game-address-chip code { min-width: 0; overflow-wrap: anywhere; white-space: normal; text-align: left; color: var(--ink); font-family: var(--font-mono); font-size: 11px; }
 .game-address-chip span { color: var(--ink-soft); font-size: 12px; font-weight: 600; }
 .game-address-chip:disabled code,
 .game-address-chip:disabled span { color: var(--muted); }
@@ -288,6 +289,9 @@
 .gp-stat-label-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--dim); font-weight: 600; }
 .gp-stat-label { font-size: 11px; color: var(--dim); font-weight: 600; }
 .gp-stat-val { font-size: 13px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Eval minor: the connect address is copied by hand too — wrap it
+   instead of truncating with an ellipsis. */
+.gp-stat-val.mono-ip { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
 .gp-stat-val.mono-ip { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.02em; }
 .gp-ip-actions { display: inline-flex; align-items: center; gap: 4px; }
 .gp-mini-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: 0 0 24px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--muted); line-height: 0; cursor: pointer; }

@@ -376,20 +376,12 @@ const freeVcpu = lang === 'en'
     }
     @media (max-width: 640px) {
       .code-egg-grid, .code-tier-grid, .code-rules-grid { grid-template-columns: 1fr; }
-      /* Minor 8: bảng giới hạn cuộn ngang có gợi ý mép + cột đầu dính. */
-      .code-table-wrap {
-        mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
-        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
-        padding-right: 36px;
-      }
-      .code-table { min-width: 520px; }
-      .code-table th, .code-table td { padding: 10px 12px; }
-      .code-table thead th:first-child,
-      .code-table tbody th {
-        position: sticky; left: 0; z-index: 1;
-        background: var(--surface); box-shadow: 8px 0 12px -8px rgba(0, 0, 0, .55);
-      }
-      .code-table thead th:first-child { background: var(--surface-raised); }
+      /* Eval minor: the limits table fits the phone width instead of
+         scrolling sideways at 533px — smaller type/padding, values wrap. */
+      .code-table-wrap { overflow-x: visible; }
+      .code-table { min-width: 0; width: 100%; font-size: 12px; }
+      .code-table th, .code-table td { padding: 8px 6px; overflow-wrap: anywhere; }
+      .code-table thead th { background: var(--surface-raised); }
     }
   </style>
 </body>

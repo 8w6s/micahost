@@ -678,9 +678,11 @@ footer { border-top: 1px solid var(--border); }
 .footer-links a { display: inline-flex; min-height: 44px; align-items: center; white-space: nowrap; }
 .footer-grid { display: grid; grid-template-columns: minmax(200px, 1.1fr) 2.9fr; gap: 48px; padding-block: 48px; align-items: start; }
 .footer-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
-.footer-col { display: flex; flex-direction: column; gap: 10px; }
+.footer-col { display: flex; flex-direction: column; gap: 2px; }
 .footer-col h4 { margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 700; }
-.footer-col a { color: var(--muted); font-size: 13px; transition: color .14s ease; }
+/* Eval minor: footer links were 21px tall — 44px tap targets at
+   every width, not just under the mobile breakpoint. */
+.footer-col a { display: flex; align-items: center; min-height: 44px; color: var(--muted); font-size: 13px; transition: color .14s ease; }
 .footer-col a:hover { color: var(--ink); }
 @media (max-width: 900px) { .footer-grid { grid-template-columns: 1fr; gap: 32px; } .footer-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 1.15em; height: 1.15em; line-height: 1; overflow: visible; }
