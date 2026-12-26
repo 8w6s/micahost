@@ -315,7 +315,8 @@ export function snapshotVariables(
     if (!variable.userViewable || SECRET_KEY_RE.test(key)) continue;
     const value = env[key];
     if (typeof value !== 'string' || value.length > 512
-      || SHELL_META_RE.test(value) || /[\0-\x1f\x7f]/.test(value)) continue;
+      || SHELL_META_RE.test(value) || /[\0-\x1f\x7f]/.test(value)
+      || /^\s*--?[A-Za-z]/.test(value)) continue;
     out[key] = value;
   }
   return out;
@@ -572,7 +573,10 @@ async function exportSnapshotInner(
     progress.update({ phase: 'snap-pack', bytesDone: undefined });
     let secretFiles = 0;
     const filtered = await filterTarGz(rawPath, payloadPath, ({ path, type }) => {
-      if (type === 'file' && isSecretSnapPath(path)) { secretFiles += 1; return false; }
+      if (isSecretSnapPath(path)) {
+        if (type === 'file') secretFiles += 1;
+        return false;
+      }
       if (managedPaths.has(path)) return false;
       if (type === 'file' && isForbiddenPayloadPath(path)) {
         if (isAddonJarPath(path)) {
@@ -608,7 +612,10 @@ async function exportSnapshotInner(
         projectSlug: pack.project_slug, projectName: pack.project_name,
         versionId: pack.version_id, versionName: pack.version_name,
       } : null,
-      excluded: { secretFiles, unmanagedJars: unmanagedJars.slice(0, 200) },
+      excluded: {
+        secretFiles, redactedFiles: filtered.redactedFiles,
+        unmanagedJars: unmanagedJars.slice(0, 200),
+      },
       payload: {
         codec: 'tar+gzip',
         entries: filtered.entries.length,
@@ -676,14 +683,14 @@ async function importSnapshotInner(
   const now = options.now ?? Date.now();
   const deps = options.deps ?? defaultDeps;
   const cfg = snapConfig();
-  const ctx = serviceCtx(serviceId);
+  let ctx = serviceCtx(serviceId);
   if (!ctx) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
   assertOwner(ctx, options.accountId);
   if (!operable(ctx, now)) {
     throw new SnapError('inactive',
       'Chỉ nhập bản chụp khi dịch vụ đang hoạt động và chưa hết hạn. Gia hạn trước nếu đã hết hạn.', 423);
   }
-  const support = assertSupported(ctx);
+  let support = assertSupported(ctx);
   if (inFlight.has(serviceId)) {
     throw new SnapError('conflict', 'Đang có một lượt xuất/nhập bản chụp chạy cho server này.', 409);
   }
@@ -692,56 +699,97 @@ async function importSnapshotInner(
       'Đang cài/gỡ plugin/mod trên server này, chờ xong rồi nhập bản chụp.', 409);
   }
 
-  /* Phase 1: validate everything before touching the target. */
-  progress.update({ phase: 'snap-verify' });
-  const parsed = await parseSnapFile(snapPath, capsFor(cfg, ctx.disk));
-  const { manifest } = parsed;
-  if (manifest.egg.id !== support.eggId) {
-    throw new SnapError('egg-mismatch',
-      `Bản chụp thuộc egg ${manifest.egg.id}, server này dùng egg ${support.eggId ?? 'khác'}. Chỉ nhập vào server cùng loại.`, 409);
-  }
-  const allowedPaths = new Set(support.paths);
-  for (const path of manifest.paths) {
-    if (!allowedPaths.has(path)) {
-      throw new SnapError('invalid',
-        `Bản chụp chứa đường dẫn ${path.slice(0, 80)} không thuộc egg của server này.`, 400);
-    }
-  }
-  for (const file of manifest.files) {
-    const inside = manifest.paths.some(
-      (p) => file.path === p || file.path.startsWith(`${p}/`));
-    if (!inside) {
-      throw new SnapError('invalid',
-        `Bản chụp chứa tệp ngoài các đường dẫn đã khai báo: ${file.path.slice(0, 80)}`, 400);
-    }
-  }
-  const installerCtx = getInstallerContext(serviceId, now);
-  if (manifest.artifacts.length || manifest.modpack) {
-    const profile = installerCtx?.profile;
-    if (!profile || !manifest.game
-      || profile.mcVersion !== manifest.game.version
-      || profile.loader !== manifest.game.loader) {
-      throw new SnapError('egg-mismatch',
-        'Phiên bản Minecraft/loader của server không khớp bản chụp nên không cài lại được plugin/mod. Đổi server về đúng phiên bản trong bản chụp trước.', 409);
-    }
-  }
-
-  if (!acquireRestoreLock(serviceId)) {
-    throw new SnapError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
-  }
+  /* Hold the in-flight slot from before parsing: parsing a multi-GB
+     file takes a while, and export/another import must not start in
+     that window. State is re-checked after parsing, before the
+     restore lock is taken, so expiry/suspension/reassignment during
+     the parse aborts the import untouched. */
   inFlight.add(serviceId);
   const payloadPath = tmpPath(cfg, '.payload.tar.gz');
   let safety: ServiceBackup | null = null;
   let wroteFiles = false;
-  const oldAddons = listInstalledAddons(serviceId);
-  const oldPack = getInstalledModpack(serviceId);
+  let restoreLocked = false;
+  let oldAddons: InstalledAddon[] = [];
+  let oldPack: ReturnType<typeof getInstalledModpack> = null;
+  let oldPackFiles: ReturnType<typeof listModpackFiles> = [];
+  let oldEnvOverrides = new Map<string, string>();
+  let manifestKeys: string[] = [];
   try {
+    /* Phase 1: validate everything before touching the target. */
+    progress.update({ phase: 'snap-verify' });
+    const parsed = await parseSnapFile(snapPath, capsFor(cfg, ctx.disk));
+    const { manifest } = parsed;
+    manifestKeys = Object.keys(manifest.variables);
+
+    const fresh = serviceCtx(serviceId);
+    if (!fresh) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
+    assertOwner(fresh, options.accountId);
+    if (!operable(fresh, options.now ?? Date.now())) {
+      throw new SnapError('inactive',
+        'Dịch vụ đã thay đổi trạng thái trong lúc kiểm tra file; nhập bản chụp đã hủy, dữ liệu chưa bị đụng.', 423);
+    }
+    const freshSupport = assertSupported(fresh);
+    if (freshSupport.eggId !== support.eggId
+      || fresh.docker_container_id !== ctx.docker_container_id
+      || fresh.infra_node_id !== ctx.infra_node_id) {
+      throw new SnapError('conflict',
+        'Server đã thay đổi trong lúc kiểm tra file; nhập bản chụp đã hủy, dữ liệu chưa bị đụng.', 409);
+    }
+    ctx = fresh;
+    support = freshSupport;
+    if (isServiceInstallBusy(serviceId)) {
+      throw new SnapError('conflict',
+        'Đang cài/gỡ plugin/mod trên server này, chờ xong rồi nhập bản chụp.', 409);
+    }
+
+    if (manifest.egg.id !== support.eggId) {
+      throw new SnapError('egg-mismatch',
+        `Bản chụp thuộc egg ${manifest.egg.id}, server này dùng egg ${support.eggId ?? 'khác'}. Chỉ nhập vào server cùng loại.`, 409);
+    }
+    const allowedPaths = new Set(support.paths);
+    for (const path of manifest.paths) {
+      if (!allowedPaths.has(path)) {
+        throw new SnapError('invalid',
+          `Bản chụp chứa đường dẫn ${path.slice(0, 80)} không thuộc egg của server này.`, 400);
+      }
+    }
+    for (const file of manifest.files) {
+      const inside = manifest.paths.some(
+        (p) => file.path === p || file.path.startsWith(`${p}/`));
+      if (!inside) {
+        throw new SnapError('invalid',
+          `Bản chụp chứa tệp ngoài các đường dẫn đã khai báo: ${file.path.slice(0, 80)}`, 400);
+      }
+    }
+    const installerCtx = getInstallerContext(serviceId, now);
+    if (manifest.artifacts.length || manifest.modpack) {
+      const profile = installerCtx?.profile;
+      if (!profile || !manifest.game
+        || profile.mcVersion !== manifest.game.version
+        || profile.loader !== manifest.game.loader) {
+        throw new SnapError('egg-mismatch',
+          'Phiên bản Minecraft/loader của server không khớp bản chụp nên không cài lại được plugin/mod. Đổi server về đúng phiên bản trong bản chụp trước.', 409);
+      }
+    }
+
+    if (!acquireRestoreLock(serviceId)) {
+      throw new SnapError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
+    }
+    restoreLocked = true;
+    oldAddons = listInstalledAddons(serviceId);
+    oldPack = getInstalledModpack(serviceId);
+    oldPackFiles = oldPack ? listModpackFiles(serviceId) : [];
+    oldEnvOverrides = captureEnvOverrides(serviceId, manifestKeys);
+
     progress.update({ phase: 'snap-safety' });
     safety = await deps.safetyBackup(serviceId, ctx.account_id);
 
     progress.update({ phase: 'snap-stop' });
-    const wasRunning = await deps.inspectRunning(support.node, ctx.docker_container_id!)
-      .catch(() => false);
+    /* Inspect failure aborts before any write: treating it as
+       "stopped" would bounce off the agent's running-check after
+       wroteFiles is set and trigger a spurious rollback alarm. */
+    const wasRunning = await deps.inspectRunning(
+      support.node, ctx.docker_container_id!);
     if (wasRunning) {
       await deps.power(support.node, ctx.docker_container_id!, 'stop');
       noteExternalPower(serviceId, 'stop', now);
@@ -780,9 +828,13 @@ async function importSnapshotInner(
     }
     for (const artifact of manifest.artifacts) {
       const { addon } = await deps.installAddon(installerCtx!, artifact, actorId);
-      if (addon.sha256 !== artifact.sha256) {
+      if (addon.sha256 !== artifact.sha256
+        || addon.size_bytes !== artifact.sizeBytes
+        || addon.file_name.toLowerCase() !== artifact.fileName.toLowerCase()
+        || (artifact.kind !== 'datapack'
+          && addon.target_dir !== artifact.targetDir)) {
         throw new SnapError('checksum',
-          `Plugin/mod ${artifact.projectName || artifact.projectId} tải lại không khớp checksum trong bản chụp.`, 502);
+          `Plugin/mod ${artifact.projectName || artifact.projectId} tải lại không khớp bản chụp (checksum/kích thước/đường dẫn).`, 502);
       }
       installed += 1;
       progress.update({ filesDone: installed });
@@ -805,7 +857,8 @@ async function importSnapshotInner(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (wroteFiles && safety) {
-      /* Roll back to the pre-import safety backup, files + addon rows. */
+      /* Roll back to the pre-import safety backup: files, addon rows,
+         modpack row + file records, and env overrides. */
       try {
         progress.update({ phase: 'snap-rollback' });
         const safetyFile = resolveBackupDownload(serviceId, safety.id, ctx.account_id);
@@ -814,7 +867,8 @@ async function importSnapshotInner(
           safety.paths.length ? safety.paths : support.paths,
           fileReadableStream(safetyFile.filePath),
           capsFor(cfg, ctx.disk).maxTotalBytes);
-        restoreAddonRows(serviceId, oldAddons, oldPack?.id ?? null);
+        restoreAddonRows(serviceId, oldAddons, oldPack, oldPackFiles);
+        restoreEnvOverrides(serviceId, manifestKeys, oldEnvOverrides);
         recordSnapEvent(ctx,
           `Nhập bản chụp thất bại (${message.slice(0, 160)}); đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,
           options.now ?? Date.now());
@@ -839,14 +893,52 @@ async function importSnapshotInner(
   } finally {
     rmSync(payloadPath, { force: true });
     inFlight.delete(serviceId);
-    releaseRestoreLock(serviceId);
+    if (restoreLocked) releaseRestoreLock(serviceId);
   }
+}
+function captureEnvOverrides(
+  serviceId: string, keys: string[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!keys.length) return out;
+  try {
+    const db = database();
+    const has = db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_env_overrides'",
+    ).get();
+    if (!has) return out;
+    for (const row of db.query<{ key: string; value: string }, [string]>(
+      'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
+    ).all(serviceId)) {
+      if (keys.includes(row.key)) out.set(row.key, row.value);
+    }
+  } catch { /* best-effort */ }
+  return out;
+}
+
+function restoreEnvOverrides(
+  serviceId: string, keys: string[], captured: Map<string, string>,
+) {
+  if (!keys.length) return;
+  try {
+    const db = database();
+    for (const key of keys) {
+      db.query('DELETE FROM service_env_overrides WHERE service_id = ? AND key = ?')
+        .run(serviceId, key);
+      const value = captured.get(key);
+      if (value !== undefined) {
+        db.query('INSERT OR REPLACE INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')
+          .run(serviceId, key, value);
+      }
+    }
+  } catch { /* best-effort; files already restored */ }
 }
 
 function restoreAddonRows(
   serviceId: string,
   oldAddons: InstalledAddon[],
-  _oldPackId: string | null,
+  oldPack: ReturnType<typeof getInstalledModpack>,
+  oldPackFiles: ReturnType<typeof listModpackFiles>,
 ) {
   const db = database();
   try {
@@ -867,18 +959,65 @@ function restoreAddonRows(
           addon.last_checked_at, addon.icon_url, addon.color,
           addon.artwork_checked_at);
     }
-    /* Modpack row is not resurrected: its manifest files were restored
-       with the payload, but pack bookkeeping (prev snapshot) may not
-       match; the owner can reinstall the pack from the addons tab. */
+    /* Resurrect the modpack row + its file records too: the safety
+       restore brought the pack's files back, so bookkeeping must
+       describe them again instead of forcing a manual reinstall. */
+    if (oldPack) {
+      db.query(`INSERT OR IGNORE INTO service_modpacks
+        (id, service_id, source, project_id, project_slug, project_name,
+         version_id, version_name, version_published_at, pack_file_name,
+         pack_sha256, mc_version, loader, loader_version, file_count,
+         total_bytes, prev_snapshot_path, prev_snapshot_files,
+         installed_by, installed_at, updated_at, icon_url, color,
+         artwork_checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(oldPack.id, serviceId, oldPack.source, oldPack.project_id,
+          oldPack.project_slug, oldPack.project_name, oldPack.version_id,
+          oldPack.version_name, oldPack.version_published_at,
+          oldPack.pack_file_name, oldPack.pack_sha256, oldPack.mc_version,
+          oldPack.loader, oldPack.loader_version, oldPack.file_count,
+          oldPack.total_bytes, oldPack.prev_snapshot_path,
+          oldPack.prev_snapshot_files, oldPack.installed_by,
+          oldPack.installed_at, oldPack.updated_at, oldPack.icon_url,
+          oldPack.color, oldPack.artwork_checked_at);
+      for (const file of oldPackFiles) {
+        db.query(`INSERT OR IGNORE INTO service_modpack_files
+          (modpack_id, service_id, rel_path, origin, sha256, size_bytes)
+          VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(oldPack.id, serviceId, file.rel_path, file.origin,
+            file.sha256, file.size_bytes);
+      }
+    }
   } catch { /* rollback of rows is best-effort; files already restored */ }
+}
+
+/** Egg variable rules (in:/integer/min:/max:) gate imported values,
+ *  same shapes the recipe validator enforces. */
+function variableValueAllowed(rules: string, value: string): boolean {
+  const parts = rules.split('|').map((r) => r.trim());
+  if (parts.includes('secret')) return false;
+  const inRule = parts.find((r) => r.startsWith('in:'));
+  if (inRule && !inRule.slice(3).split(',').includes(value)) return false;
+  if (parts.includes('integer')) {
+    if (!/^-?\d+$/.test(value)) return false;
+    const n = Number(value);
+    const min = parts.find((r) => r.startsWith('min:'));
+    const max = parts.find((r) => r.startsWith('max:'));
+    if (min && n < Number(min.slice(4))) return false;
+    if (max && Number(max.slice(4)) >= 10 && n > Number(max.slice(4))) return false;
+  } else {
+    const max = parts.find((r) => r.startsWith('max:'));
+    if (max && value.length > Number(max.slice(4))) return false;
+  }
+  return true;
 }
 
 function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] {
   const { egg } = eggForCtx(ctx);
   if (!egg) return [];
-  const editable = new Set(egg.variables
+  const editable = new Map(egg.variables
     .filter((v) => v.userEditable && v.userViewable)
-    .map((v) => v.envVariable));
+    .map((v) => [v.envVariable, v]));
   const applied: string[] = [];
   const db = database();
   try {
@@ -887,8 +1026,10 @@ function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] 
       key TEXT NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY (service_id, key))`);
     for (const [key, value] of Object.entries(manifest.variables)) {
-      if (!editable.has(key) || SECRET_KEY_RE.test(key)
-        || SHELL_META_RE.test(value)) continue;
+      const variable = editable.get(key);
+      if (!variable || SECRET_KEY_RE.test(key)
+        || SHELL_META_RE.test(value) || /^\s*--?[A-Za-z]/.test(value)
+        || !variableValueAllowed(variable.rules, value)) continue;
       db.query('INSERT OR REPLACE INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')
         .run(ctx.id, key, value);
       applied.push(key);

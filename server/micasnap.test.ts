@@ -351,7 +351,7 @@ test('tampered, traversal and oversize snapshots are rejected untouched', async 
     worldIncluded: false,
     files: filtered.entries.map(({ mtimeMs: _m, ...e }) => e),
     artifacts: [], modpack: null,
-    excluded: { secretFiles: 0, unmanagedJars: [] },
+    excluded: { secretFiles: 0, redactedFiles: 0, unmanagedJars: [] },
     payload: {
       codec: 'tar+gzip' as const, entries: filtered.entries.length,
       totalBytes: filtered.totalBytes,
@@ -403,7 +403,7 @@ test('payload jar in a hand-built snapshot is rejected', async () => {
     includedPaths: ['world', 'plugins'], worldIncluded: true,
     files: filtered.entries.map(({ mtimeMs: _m, ...e }) => e),
     artifacts: [], modpack: null,
-    excluded: { secretFiles: 0, unmanagedJars: [] },
+    excluded: { secretFiles: 0, redactedFiles: 0, unmanagedJars: [] },
     payload: {
       codec: 'tar+gzip', entries: filtered.entries.length,
       totalBytes: filtered.totalBytes,
@@ -469,4 +469,113 @@ test('window scheduler terminates only expiry-suspended past deadline', () => {
   } finally {
     delete process.env.MICAHOST_SNAP_WINDOW_DELETE;
   }
+});
+
+/* --- Bughunt 17 service-level cases --- */
+
+test('H3 export redacts config secrets and drops secret-segment files', async () => {
+  const source = insertService({
+    files: {
+      'world/level.dat': 'level',
+      'server.properties': 'motd=hi\nrcon.password=rcon-secret-value\n',
+      'plugins/DiscordSRV/config.yml': 'BotToken: discord-secret-value\n',
+      'plugins/DiscordSRV/secrets/db.txt': 'segment-secret-value',
+      'config/id_ed25519': 'private-key-value',
+      'config/.npmrc': '//registry/:_authToken=npm-secret-value',
+    },
+  });
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const parsed = await format.parseSnapFile(
+    exported.filePath, format.DEFAULT_SNAP_CAPS);
+  const payloadPath = join(workDir, 'h3-payload.tar.gz');
+  await format.extractSnapPayload(exported.filePath, parsed, payloadPath);
+  const { gunzipSync } = await import('node:zlib');
+  const text = gunzipSync(readFileSync(payloadPath)).toString('utf8');
+  for (const secret of [
+    'rcon-secret-value', 'discord-secret-value', 'segment-secret-value',
+    'private-key-value', 'npm-secret-value',
+  ]) {
+    expect(text).not.toContain(secret);
+  }
+  expect(text).toContain('motd=hi');
+  expect(exported.manifest.excluded.redactedFiles).toBeGreaterThanOrEqual(2);
+  expect(exported.manifest.files.some(
+    (f) => f.path.includes('secrets/'))).toBe(false);
+  rmSync(exported.filePath, { force: true });
+});
+
+test('M1 inspect failure aborts import before any write', async () => {
+  const source = insertService({ files: SOURCE_FILES });
+  seedAddonRow(source.serviceId);
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const target = insertService({ files: { 'world/level.dat': 'keep-me' } });
+  const deps = fakeDeps();
+  deps.inspectRunning = async () => { throw new Error('agent unreachable'); };
+  await expect(snap.importSnapshot(target.serviceId, exported.filePath, {
+    accountId, now: T0, deps,
+  })).rejects.toThrow(/agent unreachable/);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('keep-me');
+  rmSync(exported.filePath, { force: true });
+});
+
+test('M2 rollback resurrects modpack row, pack files and addon rows', async () => {
+  const source = insertService({ files: SOURCE_FILES });
+  seedAddonRow(source.serviceId);
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const target = insertService({
+    files: { 'world/level.dat': 'before-import', 'plugins/Old.jar': 'old' },
+  });
+  seedAddonRow(target.serviceId);
+  const installer = await import('./modpack-installer');
+  installer.getInstalledModpack(target.serviceId); // ensure tables
+  const packId = crypto.randomUUID();
+  database().query(`INSERT INTO service_modpacks
+    (id, service_id, source, project_id, project_slug, project_name,
+     version_id, version_name, pack_file_name, pack_sha256, mc_version,
+     loader, loader_version, file_count, total_bytes, prev_snapshot_files,
+     installed_by, installed_at, updated_at)
+    VALUES (?, ?, 'modrinth', 'packproj', 'pack', 'Pack', 'packv1', '1.0',
+     'pack.mrpack', ?, '1.21.4', 'paper', '', 1, 10, '[]', ?, ?, ?)`)
+    .run(packId, target.serviceId, sha256('pack'), accountId, T0, T0);
+  database().query(`INSERT INTO service_modpack_files
+    (modpack_id, service_id, rel_path, origin, sha256, size_bytes)
+    VALUES (?, ?, 'plugins/Old.jar', 'index', ?, 3)`)
+    .run(packId, target.serviceId, sha256('old'));
+  const deps = fakeDeps();
+  deps.installAddon = async () => { throw new Error('modrinth down'); };
+  await expect(snap.importSnapshot(target.serviceId, exported.filePath, {
+    accountId, now: T0, deps,
+  })).rejects.toThrow(/đã được khôi phục/);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('before-import');
+  const pack = installer.getInstalledModpack(target.serviceId);
+  expect(pack?.id).toBe(packId);
+  expect(installer.listModpackFiles(target.serviceId)).toHaveLength(1);
+  expect(installer.listInstalledAddons(target.serviceId)).toHaveLength(1);
+  rmSync(exported.filePath, { force: true });
+});
+
+test('M3 artifact size mismatch fails import and rolls back', async () => {
+  const source = insertService({ files: SOURCE_FILES });
+  seedAddonRow(source.serviceId);
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const target = insertService({ files: { 'world/level.dat': 'before-import' } });
+  const deps = fakeDeps();
+  const realInstall = deps.installAddon;
+  deps.installAddon = async (ctx, artifact, actorId) => {
+    const result = await realInstall(ctx, artifact, actorId);
+    return { addon: { ...result.addon, size_bytes: artifact.sizeBytes + 1 } };
+  };
+  await expect(snap.importSnapshot(target.serviceId, exported.filePath, {
+    accountId, now: T0, deps,
+  })).rejects.toThrow(/đã được khôi phục/);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('before-import');
+  rmSync(exported.filePath, { force: true });
 });

@@ -44,7 +44,7 @@ gzip), không thêm dependency. Manifest có trường `payload.codec =
                    "fileName": "…jar", "targetDir": "plugins",
                    "sha256": "…", "sha512": null, "sizeBytes": 123 } ],
   "modpack": null,                                       // hoặc {projectId, versionId, …}
-  "excluded": { "secretFiles": 2, "unmanagedJars": ["SomePlugin.jar"] },
+  "excluded": { "secretFiles": 2, "redactedFiles": 1, "unmanagedJars": ["SomePlugin.jar"] },
   "payload": { "codec": "tar+gzip", "sizeBytes": 123, "sha256": "…",
                "entries": 42, "totalBytes": 456 },
   "service": { "panelType": "game", "productName": "Minecraft Paper" }
@@ -72,8 +72,24 @@ Loại trừ bắt buộc (đếm số lượng trong `excluded.secretFiles`, kh
   lọc lại lần nữa;
 - `forwarding.secret`, `velocity.toml`, `paper-global.yml` (chứa velocity
   secret), `user_jvm_args.txt`, mọi file tên khớp
-  `*secret*`, `*token*`, `*password*`, `*.pem`, `*.key`, `id_rsa*`;
-- thư mục `.git/`, `.mica-modpack-staging-*`, `.mica-modpack-prev-*`;
+  `*secret*`, `*token*`, `*password*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
+  `*.jks`, `*.keystore`, `*.ppk`, `*.kdbx`, khóa riêng SSH
+  (`id_rsa*`/`id_ed25519*`/`id_ecdsa*`/`id_dsa*`, trừ `.pub`), `.npmrc`,
+  `.pypirc`, `.netrc`, `.git-credentials`, `auth.json`;
+- thư mục `.git/`, `.ssh/`, `.gnupg/`, `.aws/`, `.azure/`, `secrets/`
+  (bất kỳ cấp nào), `.mica-modpack-staging-*`, `.mica-modpack-prev-*`;
+- **bí mật trong nội dung config**: file config text nhỏ (≤1 MiB,
+  `.properties/.yml/.yaml/.toml/.json/.cfg/.conf/.ini`, gồm
+  `server.properties` và `plugins/*/config.yml`) được viết lại khi xuất
+  với giá trị của khóa bí mật đã biết bị xóa trắng (`rcon.password`,
+  `*password*`, `*token*`, `*secret*`, `api-key`… theo đoạn khóa, kể cả
+  camelCase như `mySQLPassword`/`BotToken`) và mật khẩu trong URL
+  `scheme://user:pass@` bị che; số file đã che ghi ở
+  `excluded.redactedFiles`. Đây là best-effort theo tên khóa: bí mật
+  nằm dưới khóa không nhận diện được, hoặc trong file nhị phân/lớn hơn
+  1 MiB, vẫn có thể đi theo file — khách chia sẻ file cho người khác
+  cần tự rà soát config. Khi nhập lại server của mình, các khóa đã che
+  cần điền lại (vd đặt lại `rcon.password`);
 - **binary addon được quản lý** (plugin/mod/datapack/resourcepack đã cài
   qua panel và file thuộc manifest modpack): không đóng vào payload, chỉ
   ghi project/version id trong manifest. Khi nhập, panel tải lại từ
@@ -97,10 +113,20 @@ không bao giờ vào manifest.
   đường dẫn tối đa 64, một entry tối đa trần giải nén.
 - Nhập: kiểm magic/version, whole-file checksum, checksum payload,
   checksum từng entry, schema manifest, path traversal (đường dẫn tuyệt
-  đối/`..`/backslash/NUL đều từ chối), entry không phải file/dir thường
-  (symlink/hardlink/device từ chối), trùng đường dẫn, file/dir xung đột,
-  jar trong `plugins/`/`mods/` và đuôi thực thi/script
-  (`.sh/.exe/.dll/.so/.bat/.cmd/.ps1`) bị **từ chối toàn bộ file** —
+  đối/ổ đĩa `C:`/`..`/backslash/ký tự điều khiển/tên dành riêng Windows/
+  dấu chấm-khoảng trắng cuối đoạn đều từ chối), entry không phải
+  file/dir thường (symlink/hardlink/device từ chối), trùng đường dẫn
+  trong payload (kể cả trùng để che file manifest thiếu — kiểm hai
+  chiều manifest ↔ payload), xung đột hoa/thường hoặc chuẩn hóa
+  Unicode, file/dir xung đột, thư mục khai báo kích thước dữ liệu,
+  mode payload lệch manifest, file mang quyền thực thi (xuất tự gỡ bit
+  thực thi), artifact trùng project/xung đột đường dẫn đích/kích thước
+  ngoài trần trình cài, biến chứa shell metachar hoặc giá trị dạng cờ
+  (`-Xmx…`) — tất cả bị **từ chối toàn bộ file**. Mọi byte giải nén
+  (header, padding, pax/global header, entry bị loại) đều tính vào
+  trần nên gzip bomb bị chặn theo trần, không theo kích thước khai.
+  Jar trong `plugins/`/`mods/` và đuôi thực thi/script
+  (`.sh/.exe/.dll/.so/.bat/.cmd/.ps1`) cũng bị **từ chối toàn bộ file** —
   script trong payload không bao giờ được chạy; chúng chỉ là file thường
   trong sandbox của egg như mọi file khách tự tải lên mục Tệp.
   Mọi kiểm tra chạy **trước** khi đụng vào server đích.
@@ -159,8 +185,13 @@ từ file là bước sau.
    userEditable; có hiệu lực ở lần cấp phát/tạo lại container tiếp theo,
    giao diện nói rõ).
 6. Lỗi sau khi đã ghi file (vd Modrinth sập, hash lệch): tự khôi phục lại
-   bản an toàn trước nhập và báo rõ; nếu cả khôi phục an toàn cũng lỗi thì
-   báo id bản an toàn để hỗ trợ xử lý tay. Tiến trình hiện ở task tray
+   bản an toàn trước nhập (file + bản ghi addon + bản ghi modpack/kèm
+   danh sách file của pack + env override của các biến trong manifest)
+   và báo rõ; nếu cả khôi phục an toàn cũng lỗi thì báo id bản an toàn
+   để hỗ trợ xử lý tay. Lượt nhập giữ chỗ in-flight từ trước khi kiểm
+   tra file (xuất/nhập khác không chen vào lúc parse file lớn) và kiểm
+   lại trạng thái/chủ sở hữu/install-busy sau parse; kiểm tra server
+   đang chạy mà lỗi thì hủy trước khi ghi, không đoán là đã dừng. Tiến trình hiện ở task tray
    theo pha: kiểm tra file → sao lưu an toàn → dừng server → ghi file →
    tải lại plugin/mod → xong.
 
