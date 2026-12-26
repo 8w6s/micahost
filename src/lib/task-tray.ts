@@ -107,6 +107,13 @@ export function aggregateTasks(tasks: readonly TrayTask[]): TaskAggregate {
   agg.percent = hasBytes && bytesTotal > 0
     ? Math.max(0, Math.min(100, (bytesDone / bytesTotal) * 100))
     : null;
+  /* A single active task's own percent wins over the byte aggregate:
+     a modpack row reports file-count percent (137/412 = 33%) while
+     its bytes would give 53% — header and row must agree. */
+  const activeTasks = tasks.filter((t) => !isTerminal(t.state));
+  if (activeTasks.length === 1 && activeTasks[0].percent != null) {
+    agg.percent = activeTasks[0].percent;
+  }
   return agg;
 }
 
@@ -185,6 +192,7 @@ export class TaskStore {
    */
   pruneTerminal(now = Date.now()): boolean {
     if (!this.tasks.length) return false;
+    if (this.tasks.some((t) => t.sample)) return false;
     const agg = this.aggregate();
     if (!agg.allTerminal) return false;
     const lastFinish = Math.max(

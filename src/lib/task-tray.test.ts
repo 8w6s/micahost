@@ -242,3 +242,22 @@ describe('opTaskPatch', () => {
     expect(patch.percent).toBeNull();
   });
 });
+
+describe('aggregate header percent', () => {
+  test('single active task percent wins over byte aggregate', () => {
+    const agg = aggregateTasks([
+      task({
+        kind: 'modpack', percent: 33,
+        bytesDone: 486, bytesTotal: 920, filesDone: 137, filesTotal: 412,
+      }),
+    ]);
+    expect(agg.percent).toBe(33);
+  });
+
+  test('sample tasks are never pruned', () => {
+    const store = new TaskStore();
+    store.upsert(task({ state: 'done', sample: true, finishedAt: 0 }));
+    expect(store.pruneTerminal(Date.now() + DONE_LINGER_MS * 10)).toBe(false);
+    expect(store.list()).toHaveLength(1);
+  });
+});
