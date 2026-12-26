@@ -52,7 +52,15 @@ function deferMonacoCss() {
         fontUrl = `/_astro/codicon.${hash(font)}.ttf`;
         this.emitFile({ type: 'asset', fileName: fontUrl.slice(1), source: font });
       }
-      let css = [...collected.values()]
+      // Deterministic order by path. Transform/module order varies
+      // between builds, which changed the content hash (busting the
+      // immutable cache) on every deploy with identical Monaco CSS.
+      // Monaco's per-widget CSS has no cross-file same-selector
+      // conflicts that depend on order (checked 0.58: only @keyframes
+      // stops and !important), and the previous concatenation order
+      // was already effectively random per build.
+      const orderedIds = [...collected.keys()].sort();
+      let css = orderedIds.map((id) => collected.get(id))
         .join('\n')
         .replaceAll('url(./codicon.ttf)', `url(${fontUrl})`);
       try {
