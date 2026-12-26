@@ -35,7 +35,7 @@ function sampleRecipe(): MicaRecipe {
       },
       {
         kind: 'plugin', name: 'Dynmap',
-        source: { type: 'hangar', projectId: 'dynmap', versionId: '3.7' },
+        source: { type: 'modrinth', projectId: 'dynmap', versionId: '3.7' },
         fileName: 'Dynmap-3.7.jar', sha256: sha('dynmap-jar'),
       },
       {
@@ -197,4 +197,30 @@ test('M5/L6: variables/config/kind subset checks and deep-nesting guard', () => 
       expect(eggVars.has(key)).toBe(true);
     }
   }
+});
+
+test('hangar artifacts: creation rejected, legacy read/export/plan allowed', () => {
+  const legacyRaw = {
+    schema: 'mica-recipe/1', name: 'SMP Hangar cũ', description: '',
+    baseEggId: 'minecraft-paper', tags: ['smp'],
+    artifacts: [{
+      kind: 'plugin', name: 'ViaVersion',
+      source: { type: 'hangar', projectId: 'ViaVersion', versionId: '5.9.0' },
+      fileName: 'ViaVersion-5.9.0.jar', sha256: sha('viaversion-jar'),
+    }],
+    configOverrides: {}, variables: {},
+  };
+  expect(() => parseRecipe(legacyRaw)).toThrow('hangar source retired');
+  const legacy = parseRecipe(legacyRaw, { allowLegacyHangar: true });
+  expect(legacy.artifacts[0].source.type).toBe('hangar');
+  /* Already-published legacy recipe stays exportable/hashable/plannable. */
+  expect(exportRecipeJson(legacy)).toContain('"hangar"');
+  expect(recipeContentHash(legacy)).toHaveLength(64);
+  expect(buildInstallPlan(legacy).some((step) => step.type === 'download-artifact'))
+    .toBe(true);
+  /* But importing it back (JSON or share code) is creation: rejected. */
+  expect(() => importRecipeJson(exportRecipeJson(legacy)))
+    .toThrow('hangar source retired');
+  expect(() => decodeShareCode(encodeShareCode(legacy)))
+    .toThrow('hangar source retired');
 });

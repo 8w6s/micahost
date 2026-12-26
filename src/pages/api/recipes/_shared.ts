@@ -42,7 +42,7 @@ export function recipeErrorResponse(error: unknown): Response {
   const mapped = ERROR_MESSAGES[message];
   if (mapped) return apiError(mapped[1], mapped[0]);
   if (error instanceof RecipeArtifactError) {
-    // L1 (bughunt6): pre-charge artifact failures (Hangar external-only,
+    // L1 (bughunt6): pre-charge artifact failures (legacy Hangar external-only,
     // hash mismatch, non-Paper egg, source down, deadline) are a 422
     // with the VI detail preserved, not a generic 500. EN clients
     // render the localized text by code; nobody was charged.
@@ -50,6 +50,9 @@ export function recipeErrorResponse(error: unknown): Response {
       apiErrorBody('recipe artifact unavailable', {}, message),
       { status: 422 },
     );
+  }
+  if (message === 'invalid recipe: hangar source retired') {
+    return apiError('recipe hangar retired', 400);
   }
   if (message.startsWith('invalid recipe:') || message.startsWith('invalid share code:')) {
     // Detail (egg/plugin/sha256 reason) stays in the VI message for

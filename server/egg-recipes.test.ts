@@ -405,7 +405,9 @@ test('M8: use/fork idempotency keys replay without double charge/copy', async ()
 });
 
 /* ------------------------------------------------------------------ */
-/* Hangar artifact resolution (mock HTTP; no live dependency)          */
+/* Hangar artifact resolution — gated legacy (mock HTTP)               */
+/* New recipes reject Hangar; already-published ones still install,   */
+/* seeded directly in DB below to simulate pre-retirement publishes.  */
 /* ------------------------------------------------------------------ */
 
 const HANGAR_BYTES = 'viaversion-jar-bytes';
@@ -428,6 +430,30 @@ function hangarPayload(name: string, overrides: Record<string, unknown> = {}) {
     variables: { MINECRAFT_VERSION: '26.3' },
     ...overrides,
   };
+}
+
+async function seedLegacyHangarRecipe(
+  ownerAccountId: number, payloadObj: ReturnType<typeof hangarPayload>,
+) {
+  const { parseRecipe, encodeShareCode, recipeContentHash } =
+    await import('./egg-recipe');
+  const payload = parseRecipe(payloadObj, { allowLegacyHangar: true });
+  recipes.ensureEggRecipeTables();
+  const db = database();
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  db.query(`INSERT INTO egg_recipes
+    (id, owner_account_id, name, description, base_egg_id, tags, visibility,
+     current_version, forked_from_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'public', 1, NULL, ?, ?)`)
+    .run(id, ownerAccountId, payload.name, payload.description, payload.baseEggId,
+      JSON.stringify(payload.tags), now, now);
+  db.query(`INSERT INTO egg_recipe_versions
+    (recipe_id, version, payload, share_code, content_hash, changelog, created_at)
+    VALUES (?, 1, ?, ?, ?, 'legacy seed', ?)`)
+    .run(id, JSON.stringify(payload), encodeShareCode(payload),
+      recipeContentHash(payload), now);
+  return recipes.getRecipe(id, null)!;
 }
 
 function hangarVersionJson(overrides: Record<string, unknown> = {}) {
@@ -583,7 +609,7 @@ test('Hangar download via mock HTTP: pinned API URL, allowlists, byte hash check
 
 test('use recipe with Hangar artifact: verified before charge, then installed', async () => {
   const owner = freshOwner('hangar-ok@example.test');
-  const view = recipes.publishRecipe({ ownerAccountId: owner, payload: hangarPayload('Bản Hangar cài được') });
+  const view = await seedLegacyHangarRecipe(owner, hangarPayload('Bản Hangar cài được'));
   const { calls, fetchHttp } = mockHangarHttp(hangarVersionJson());
   const installsBefore = installedFiles.length;
   recipes.setRecipeInstallDepsForTests({
@@ -610,7 +636,7 @@ test('use recipe with Hangar artifact: verified before charge, then installed', 
 
 test('Hangar hash mismatch / resolution failure charge nothing (pre-charge ordering)', async () => {
   const owner = freshOwner('hangar-bad@example.test');
-  const view = recipes.publishRecipe({ ownerAccountId: owner, payload: hangarPayload('Bản Hangar lệch hash') });
+  const view = await seedLegacyHangarRecipe(owner, hangarPayload('Bản Hangar lệch hash'));
   const installsBefore = recipes.listMyInstalls(outsiderId).length;
   setBalance(outsiderId, 200_000);
 
@@ -652,7 +678,7 @@ test('Hangar hash mismatch / resolution failure charge nothing (pre-charge order
 
 test('Hangar install failure after charge refunds in full (Modrinth parity)', async () => {
   const owner = freshOwner('hangar-refund@example.test');
-  const view = recipes.publishRecipe({ ownerAccountId: owner, payload: hangarPayload('Bản Hangar lỗi cài') });
+  const view = await seedLegacyHangarRecipe(owner, hangarPayload('Bản Hangar lỗi cài'));
   const { fetchHttp } = mockHangarHttp(hangarVersionJson());
   recipes.setRecipeInstallDepsForTests({
     fetchHttp,
@@ -677,10 +703,8 @@ test('Hangar install failure after charge refunds in full (Modrinth parity)', as
 
 test('Hangar artifact on a non-Paper egg is refused before any HTTP or charge', async () => {
   const owner = freshOwner('hangar-cs2@example.test');
-  const view = recipes.publishRecipe({
-    ownerAccountId: owner,
-    payload: hangarPayload('Bản Hangar sai egg', { baseEggId: 'cs2', variables: {} }),
-  });
+  const view = await seedLegacyHangarRecipe(
+    owner, hangarPayload('Bản Hangar sai egg', { baseEggId: 'cs2', variables: {} }));
   database().query(`INSERT INTO catalog_products
     (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
     VALUES ('egg-test-cs2', 'hosting', 'game', 'CS2', '2 vCPU', '4 GB', '20 GB', 'Chơi', 120000, '["Singapore"]', 1, 0, ?, 0)
@@ -797,4 +821,38 @@ test('upstream UA identifies micahost; 429 backoff honours X-Ratelimit-Reset', a
   ).then(() => null, (e: unknown) => e);
   expect(error).toBe(err429);
   expect(calls).toBe(1);
+});
+
+test('new hangar recipes rejected: publish/update/import/fork, clear error', async () => {
+  const owner = freshOwner('hangar-reject@example.test');
+  expect(() => recipes.publishRecipe({
+    ownerAccountId: owner, payload: hangarPayload('Bản Hangar mới'),
+  })).toThrow('hangar source retired');
+
+  const legacy = await seedLegacyHangarRecipe(owner, hangarPayload('Bản Hangar đã đăng'));
+  expect(() => recipes.updateRecipe({
+    recipeId: legacy.recipe.id, ownerAccountId: owner,
+    payload: hangarPayload('Bản Hangar đã đăng v2'),
+  })).toThrow('hangar source retired');
+  expect(() => recipes.forkRecipe({
+    recipeId: legacy.recipe.id, accountId: friendId,
+  })).toThrow('hangar source retired');
+  expect(() => recipes.importRecipe({
+    accountId: owner, json: JSON.stringify(hangarPayload('Bản Hangar nhập')),
+  })).toThrow('hangar source retired');
+  expect(() => recipes.importRecipe({
+    accountId: owner, shareCode: legacy.share_code,
+  })).toThrow('hangar source retired');
+
+  /* API mapping: stable code with VI/EN copy, not a generic 500. */
+  const { recipeErrorResponse } = await import('../src/pages/api/recipes/_shared');
+  let caught: unknown;
+  try {
+    recipes.publishRecipe({ ownerAccountId: owner, payload: hangarPayload('Bản Hangar mới 2') });
+  } catch (error) { caught = error; }
+  const response = recipeErrorResponse(caught);
+  expect(response.status).toBe(400);
+  const body = await response.json() as { code: string; error: string };
+  expect(body.code).toBe('recipe hangar retired');
+  expect(body.error).toContain('Hangar đã ngừng');
 });

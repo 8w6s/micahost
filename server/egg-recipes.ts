@@ -214,7 +214,7 @@ function toView(
     recipe: row,
     tags: parseTags(row.tags),
     version,
-    payload: parseRecipe(JSON.parse(versionRow.payload)),
+    payload: parseRecipe(JSON.parse(versionRow.payload), { allowLegacyHangar: true }),
     share_code: versionRow.share_code,
     content_hash: versionRow.content_hash,
     versions,
@@ -450,7 +450,12 @@ export function forkRecipe(input: {
       ? input.version : source.current_version;
     const versionRow = getVersionRow(db, source.id, version);
     if (!versionRow) throw new Error('recipe version not found');
-    const payload = parseRecipe(JSON.parse(versionRow.payload));
+    const payload = parseRecipe(JSON.parse(versionRow.payload), { allowLegacyHangar: true });
+    /* Fork creates a new recipe: Hangar artifacts must migrate to
+       Modrinth/URL first (already-published original still installs). */
+    if (payload.artifacts.some((artifact) => artifact.source.type === 'hangar')) {
+      throw new Error('invalid recipe: hangar source retired');
+    }
     payload.name = `${payload.name} (remix)`.slice(0, 80);
     payload.attribution = {
       forkedFromName: source.name,
@@ -961,7 +966,8 @@ export async function fetchArtifactCapped(
 }
 
 /* ------------------------------------------------------------------ */
-/* Hangar (hangar.papermc.io) artifact resolution                      */
+/* Hangar artifact resolution (gated legacy: already-published        */
+/* recipes only — new recipes reject Hangar in parseRecipe)           */
 /*                                                                     */
 /* Facts verified 2026-12-26 against the public OpenAPI document      */
 /* (https://hangar.papermc.io/v3/api-docs) + live read-only smoke;    */
@@ -1297,7 +1303,7 @@ export async function useRecipe(input: {
     ? input.version : row.current_version;
   const versionRow = getVersionRow(db, row.id, version);
   if (!versionRow) throw new Error('recipe version not found');
-  const payload = parseRecipe(JSON.parse(versionRow.payload));
+  const payload = parseRecipe(JSON.parse(versionRow.payload), { allowLegacyHangar: true });
   const plan: InstallPlanStep[] = buildInstallPlan(payload);
   void plan;
 

@@ -1,7 +1,7 @@
 {
   "schema": "mica-recipe/1",
   "name": "SMP sinh tồn nhóm bạn (mẫu)",
-  "description": "Công thức mẫu: Paper + LuckPerms + Dynmap. Hash là ví dụ minh hoạ — khi đăng thật hãy lấy sha256 của đúng file từ Modrinth/Hangar.",
+  "description": "Công thức mẫu: Paper + LuckPerms + Dynmap. Hash là ví dụ minh hoạ — khi đăng thật hãy lấy sha256 của đúng file từ Modrinth.",
   "baseEggId": "minecraft-paper",
   "runtimeVersion": "26.3",
   "tags": [
@@ -25,7 +25,7 @@
       "kind": "plugin",
       "name": "Dynmap",
       "source": {
-        "type": "hangar",
+        "type": "modrinth",
         "projectId": "dynmap",
         "versionId": "3.7"
       },

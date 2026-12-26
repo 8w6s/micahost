@@ -186,7 +186,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
                 <td><Icon name={kindIcon[artifact.kind]} /> <strong>{artifact.name}</strong><small>{kindLabel[artifact.kind]}</small></td>
                 <td>{artifact.source.type === 'url'
                   ? <span class="er-mono">{artifact.source.url}</span>
-                  : <>{artifact.source.type === 'modrinth' ? 'Modrinth' : 'Hangar (PAPER)'} · {artifact.source.projectId} @ {artifact.source.versionId}</>}</td>
+                  : <>{artifact.source.type === 'modrinth' ? 'Modrinth' : t.hangarLegacyLabel} · {artifact.source.projectId} @ {artifact.source.versionId}</>}</td>
                 <td class="er-mono">{ARTIFACT_TARGET_DIRS[artifact.kind]}/{artifact.fileName}</td>
                 <td class="er-mono" title={artifact.sha256}>{artifact.sha256.slice(0, 12)}…</td>
               </tr>
@@ -416,7 +416,6 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     <label>{t.artifactSource}
       <select data-field="sourceType" name="artifact_source_type">
         <option value="modrinth">Modrinth</option>
-        <option value="hangar">Hangar</option>
         <option value="url">URL HTTPS</option>
       </select>
     </label>
@@ -435,7 +434,6 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     <label class="er-span">{t.artifactSha}
       <input data-field="sha256" name="artifact_sha256" placeholder="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" autocomplete="off" spellcheck="false" />
     </label>
-    <small class="er-muted er-span" data-er-hangar-hint hidden>{t.hangarHint}</small>
     <button class="er-ghost-danger" type="button" data-er-remove-artifact>{t.removeArtifact}</button>
   </div>
 </template>
@@ -706,7 +704,11 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         };
         set('kind', artifact.kind);
         set('name', artifact.name);
-        set('sourceType', artifact.source?.type);
+        /* Legacy Hangar artifacts open as Modrinth for editing: the
+           author verifies slug/version/sha256 on Modrinth (or picks
+           URL) before saving — server rejects new Hangar pins. */
+        set('sourceType', artifact.source?.type === 'hangar'
+          ? 'modrinth' : artifact.source?.type);
         set('projectId', artifact.source?.projectId);
         set('versionId', artifact.source?.versionId);
         set('url', artifact.source?.url);
@@ -715,16 +717,9 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       }
       const sourceSelect = node.querySelector<HTMLSelectElement>('[data-field="sourceType"]')!;
       const syncSourceHints = () => {
-        const isHangar = sourceSelect.value === 'hangar';
         const isUrl = sourceSelect.value === 'url';
-        const hint = node.querySelector<HTMLElement>('[data-er-hangar-hint]');
-        if (hint) hint.hidden = !isHangar;
-        const project = node.querySelector<HTMLInputElement>('[data-field="projectId"]');
-        const version = node.querySelector<HTMLInputElement>('[data-field="versionId"]');
-        if (project) project.placeholder = isHangar ? 'ViaVersion' : 'luckperms';
-        if (version) version.placeholder = isHangar ? '5.9.0' : '5.4.141';
         // L7 (bughunt6): show only the fields the chosen source uses —
-        // URL for URL sources, project/version for Modrinth/Hangar —
+        // URL for URL sources, project/version for Modrinth —
         // and disable the hidden ones so mixed-source input is
         // impossible instead of silently ignored.
         node.querySelectorAll<HTMLElement>('[data-er-url-field]').forEach((label) => {

@@ -62,6 +62,7 @@ export const errorsEn = {
   'recipe insufficient balance': 'Insufficient wallet balance for the first month. Top up and try again.',
   'monthly quota full': 'The monthly-plan quota is full. Join the waitlist or use session / pay-by-play rental.',
   'invalid recipe': 'Invalid recipe. Check the base egg, plugin/mod sources and sha256 hashes.',
+  'recipe hangar retired': 'Hangar is retired for new, edited or imported recipes. Switch that component to Modrinth (or a public HTTPS URL) and try again; previously published Hangar recipes still install.',
   'recipe artifact unavailable': 'Could not download a recipe plugin/mod (the external source is unavailable or does not match the pinned version). You were not charged; try again later or tell the recipe author.',
   'recipe import rate limited': 'Importing recipes too quickly, please wait a moment and try again.',
   'env owner only edit': 'Only the service owner or a full admin can edit environment variables/tokens.',

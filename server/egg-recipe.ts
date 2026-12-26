@@ -8,7 +8,8 @@ import { isNonPublicIpAddress } from './ip-ranges';
  *
  * Công thức ("recipe") là lớp chia sẻ nằm TRÊN Mica Egg gốc:
  *   egg gốc (allowlist của Micahost) + plugin/mod/datapack ghim đúng phiên bản
- *   (nguồn Modrinth/Hangar/URL + sha256) + ghi đè cấu hình + biến.
+ *   (nguồn Modrinth/URL + sha256; Hangar chỉ còn đọc được ở công
+ *   thức đã đăng trước 2026-12-26) + ghi đè cấu hình + biến.
  *
  * Nguyên tắc an toàn (bài học Hydrodactyl, competitor-research mục 5):
  * - Công thức KHÔNG BAO GIỜ chứa script: mọi khóa kiểu installScript/script/
@@ -373,9 +374,9 @@ export interface RecipeArtifact {
   name: string;
   source: {
     type: ArtifactSourceType;
-    /** Modrinth project id/slug hoặc Hangar project slug. */
+    /** Modrinth project id/slug (Hangar slug ở công thức cũ). */
     projectId?: string;
-    /** Modrinth version id hoặc Hangar version name — ghim đúng bản. */
+    /** Modrinth version id (Hangar version name ở công thức cũ). */
     versionId?: string;
     /** Chỉ cho source.type = 'url' (HTTPS, host công khai). */
     url?: string;
@@ -474,7 +475,20 @@ const record = (v: unknown): Record<string, unknown> =>
  * Không tin bất kỳ trường nào ngoài schema: trường lạ bị bỏ, trường cấm
  * (script/startup/image...) khiến toàn bộ công thức bị từ chối.
  */
-export function parseRecipe(raw: unknown): MicaRecipe {
+export interface ParseRecipeOptions {
+  /**
+   * Read an already-published recipe that pins Hangar artifacts
+   * (gated legacy path: view/install/export of pre-2026-12-26
+   * recipes). Creation paths (publish/update/import/fork) must NOT
+   * set this — new Hangar artifacts are rejected, Modrinth is the
+   * canonical source.
+   */
+  allowLegacyHangar?: boolean;
+}
+
+export function parseRecipe(
+  raw: unknown, opts: ParseRecipeOptions = {},
+): MicaRecipe {
   const forbidden = findForbiddenKey(raw, '$');
   if (forbidden) throw new Error(`invalid recipe: forbidden field ${forbidden}`);
   const input = record(raw);
@@ -524,6 +538,9 @@ export function parseRecipe(raw: unknown): MicaRecipe {
     if (!SHA256_RE.test(sha256)) throw new Error(`invalid recipe: artifact[${index}].sha256`);
     const type = str(source.type) as ArtifactSourceType;
     const cleanSource: RecipeArtifact['source'] = { type };
+    if (type === 'hangar' && !opts.allowLegacyHangar) {
+      throw new Error('invalid recipe: hangar source retired');
+    }
     if (type === 'modrinth' || type === 'hangar') {
       const projectId = str(source.projectId ?? source.project_id).trim();
       const versionId = str(source.versionId ?? source.version_id).trim();
@@ -648,7 +665,7 @@ export function canonicalRecipeJson(recipe: MicaRecipe): string {
     }
     return value;
   };
-  return JSON.stringify(sort(parseRecipe(recipe)));
+  return JSON.stringify(sort(parseRecipe(recipe, { allowLegacyHangar: true })));
 }
 
 export function recipeContentHash(recipe: MicaRecipe): string {
@@ -657,7 +674,7 @@ export function recipeContentHash(recipe: MicaRecipe): string {
 
 /** Export file JSON chia sẻ (*.mica-recipe.json). */
 export function exportRecipeJson(recipe: MicaRecipe): string {
-  return `${JSON.stringify(parseRecipe(recipe), null, 2)}\n`;
+  return `${JSON.stringify(parseRecipe(recipe, { allowLegacyHangar: true }), null, 2)}\n`;
 }
 
 export function importRecipeJson(text: string): MicaRecipe {
@@ -719,7 +736,7 @@ export interface InstallPlanStep {
  * verifyArtifactBytes trước khi dùng.
  */
 export function buildInstallPlan(recipe: MicaRecipe): InstallPlanStep[] {
-  const clean = parseRecipe(recipe);
+  const clean = parseRecipe(recipe, { allowLegacyHangar: true });
   const base = baseEggById(clean.baseEggId)!;
   const steps: InstallPlanStep[] = [{
     type: 'base-egg-install',
