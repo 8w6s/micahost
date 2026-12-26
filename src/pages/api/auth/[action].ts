@@ -108,8 +108,8 @@ export const POST: APIRoute = async (context) => {
       return redirect(errTarget, 303);
     }
     const tsToken = input?.turnstileToken ?? '';
-    const clientIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? (request.headers.get('cf-connecting-ip') ?? undefined) : undefined;
-    if (!(await verifyTurnstileToken(tsToken, clientIp))) {
+    const turnstileIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? (request.headers.get('cf-connecting-ip') ?? undefined) : undefined;
+    if (!(await verifyTurnstileToken(tsToken, turnstileIp))) {
       const errTarget = action === 'register' ? '/register/?error=captcha' : action === 'forgot-password' ? '/forgot-password/?error=captcha' : '/login/?error=captcha';
       return redirect(errTarget, 303);
     }

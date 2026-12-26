@@ -1361,10 +1361,12 @@ const commerce = {
   invoices: canBilling ? listAdminInvoices() : [],
   paymentAttempts: canBilling ? listAdminPaymentAttempts() : [], // L14: billing data only for billing bit
   services: canServices ? listAdminServices() : [],
-  paymentSettings: fullAdmin ? getPaymentSettings() : null,
-  sepaySettings: fullAdmin ? getSepaySettings() : null,
-  cryptoSettings: fullAdmin ? getCryptoSettings() : null,
-  paypalSettings: fullAdmin ? getPaypalSettings() : null,
+  // Payment-gateway settings (incl. masked secrets) load only for
+  // full admins; other staff get empty shapes.
+  paymentSettings: fullAdmin ? getPaymentSettings() : ({} as ReturnType<typeof getPaymentSettings>),
+  sepaySettings: fullAdmin ? getSepaySettings() : ({} as ReturnType<typeof getSepaySettings>),
+  cryptoSettings: fullAdmin ? getCryptoSettings() : ({} as ReturnType<typeof getCryptoSettings>),
+  paypalSettings: fullAdmin ? getPaypalSettings() : ({} as ReturnType<typeof getPaypalSettings>),
   fxRates: getFxRates(),
   checkoutAvailable: isCheckoutAvailable(),
   directAdminConfigured: directAdminConfigured(),
