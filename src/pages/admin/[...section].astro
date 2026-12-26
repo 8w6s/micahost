@@ -689,7 +689,7 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
       // slot ngay, không chờ scheduler billing.
       const interestNotified = await notifyInterestIfSalesOpen();
       await notifyWaitlistIfSlotFree().catch(() => []);
-      const flash = `${fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb })}${interestNotified.length ? fmt(rm.publishInterestNotified, { count: interestNotified.length }) : ''}`;
+      const flash = `${fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { maximumFractionDigits: 1 }) })}${interestNotified.length ? fmt(rm.publishInterestNotified, { count: interestNotified.length }) : ''}`;
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(flash)}`, 303);
     }
     return Astro.redirect('/admin/publish/', 303);

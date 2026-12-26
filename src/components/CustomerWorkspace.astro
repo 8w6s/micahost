@@ -141,7 +141,7 @@ const keptTopupAmount = (() => {
   const shortfall = walletShortfallFor(invoices.filter((i) => i.status === 'unpaid' && i.is_demo !== 1 && i.payment_status !== 'pending'), account.balance ?? 0);
   return shortfall > 0 ? Math.max(10_000, Math.ceil(shortfall / 10_000) * 10_000) : 200_000;
 })();
-const keptTopupAmountText = new Intl.NumberFormat('vi-VN').format(keptTopupAmount);
+const keptTopupAmountText = new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN').format(keptTopupAmount);
 const sepayMethodReady = isSepayPaymentReady(sepaySettings);
 const manualBankMethodReady = Boolean(paymentSettings.bank_name && paymentSettings.account_number && paymentSettings.account_name);
 const bankMethodReady = sepayMethodReady || manualBankMethodReady;
@@ -346,7 +346,7 @@ const accountSummary = [
   totalActiveServices ? `${totalActiveServices} ${totalActiveServices === 1 ? c.overview.runningSummaryOne : c.overview.runningSummary}` : '',
   pendingServiceCount ? `${pendingServiceCount} ${pendingServiceCount === 1 ? c.overview.waitingSummaryOne : c.overview.waitingSummary}` : '',
   unpaidInvoices.length ? `${unpaidInvoices.length} ${c.overview.pendingInvoicesSuffix} (${currency(unpaidTotal)})` : '',
-].filter(Boolean).join(' · ') || c.overview.emptyWelcome;
+].filter(Boolean).join(' · ') || (vpsEnabled ? c.overview.emptyWelcome : (lang === 'en' ? 'Choose hosting or a game server to create a service.' : 'Chọn hosting hoặc server game để tạo dịch vụ.'));
 
 const serviceTone = (item: ShopService) => {
   if (item.is_demo === 1) return '';
@@ -1667,7 +1667,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <p>{c.wallet.topupSub}</p>
       </div>
     </div>
-    {!checkoutAvailable && <Notice tone="warning" title={c.wallet.topupUnavailableTitle}>{c.wallet.topupUnavailableDesc}{' '}<a class="ticket-subject" style="margin-left:4px;white-space:nowrap;" href="/customer/support/">{c.wallet.topupUnavailableLink} <Icon name="arrow-right" /></a></Notice>}
+    {!checkoutAvailable && <Notice tone="warning" title={cardTopup?.available ? (lang === 'en' ? 'VietQR top-ups are not configured yet' : 'Chưa cấu hình nạp VietQR') : c.wallet.topupUnavailableTitle}>{cardTopup?.available ? (lang === 'en' ? 'Scratch-card top-ups below still work.' : 'Bạn vẫn nạp được bằng thẻ cào ở mục bên dưới.') : c.wallet.topupUnavailableDesc}{' '}<a class="ticket-subject" style="margin-left:4px;white-space:nowrap;" href="/customer/support/">{c.wallet.topupUnavailableLink} <Icon name="arrow-right" /></a></Notice>}
     {walletErrorText && <p class="client-alert error" role="alert">{walletErrorText}</p>}
     <form class="wallet-topup-form" action="/customer/wallet/" method="post" data-account-id={String(account.id)} data-topup-amount-error={c.wallet.topupAmountError} novalidate>
       <input type="hidden" name="intent" value="topup" />
@@ -1688,12 +1688,12 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <button class="ws-primary" type="submit" disabled={!checkoutAvailable}><Icon name="wallet-plus" /> {c.wallet.createTopupBtn} <Icon name="arrow-right" /></button>
       </div>
     </form>
-    <p class="client-alert" role="note">{lang === 'en'
+    {checkoutAvailable && <p class="client-alert" role="note">{lang === 'en'
       ? 'VietQR top-ups from 100,000 ₫ earn +2% bonus balance. Topping up 20,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups credit 82% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits 16,400 ₫.'
-      : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 20.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 9.000 ₫ nên nạp VietQR thay vì thẻ nhỏ.'}</p>
+      : 'Nạp ví VietQR từ 100.000 ₫ được tặng thêm 2% số dư. Nạp một lần từ 20.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận 82% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận 16.400 ₫, nên gói Code Mini 9.000 ₫ nên nạp VietQR thay vì thẻ nhỏ.'}</p>}
   </section>
 
-  {cardTopup && <CardTopupPanel available={cardTopup.available} kind={cardTopup.kind} creditBps={cardTopup.creditBps} history={cardTopup.history} flash={cardTopup.flash} error={cardTopup.error} />}
+  {cardTopup && <CardTopupPanel checkoutAvailable={checkoutAvailable} available={cardTopup.available} kind={cardTopup.kind} creditBps={cardTopup.creditBps} history={cardTopup.history} flash={cardTopup.flash} error={cardTopup.error} />}
   <section class="ws-card" data-wallet-history>
     <div class="ws-card-head">
       <div>

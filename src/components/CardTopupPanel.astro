@@ -10,13 +10,15 @@ import {
 
 interface Props {
   available: boolean;
+  /** VietQR/checkout rail above is usable (for the unavailable copy). */
+  checkoutAvailable?: boolean;
   kind: 'mock' | 'http' | null;
   creditBps: number;
   history: CardTopupRow[];
   flash: string;
   error: string;
 }
-const { available, kind, creditBps, history, flash, error } = Astro.props;
+const { available, kind, creditBps, history, flash, error, checkoutAvailable = true } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const c = getMessages(lang).customer.wallet;
 const fmt = (n: number) => `${new Intl.NumberFormat(intlLocale(lang)).format(n)} ₫`;
@@ -55,7 +57,7 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
   {kind === 'mock' && available && (
     <Notice tone="warning" title={c.cardTitle}>{c.cardMockNote}</Notice>
   )}
-  {!available && <p class="client-alert" role="note">{c.cardUnavailable}</p>}
+  {!available && <p class="client-alert" role="note">{checkoutAvailable ? c.cardUnavailable : (lang === 'en' ? 'Scratch-card top-ups are not open yet either.' : 'Nạp thẻ cào cũng chưa mở.')}</p>}
   {flashText && <p class="client-alert" role="status">{flashText}</p>}
   {errorText && <p class="client-alert error" role="alert">{errorText}</p>}
   {available && <form class="card-topup-form" action="/customer/wallet/" method="post" data-card-form>

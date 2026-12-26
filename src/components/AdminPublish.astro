@@ -40,7 +40,7 @@ const soldPct = quota.quotaRamGb > 0 ? Math.min(100, (quota.soldRamGb / quota.qu
 const reservedPct = quota.quotaRamGb > 0
   ? Math.min(100 - soldPct, (quota.reservedRamGb / quota.quotaRamGb) * 100) : 0;
 ---
-<div class="pub-stack" data-pub-i18n={JSON.stringify({ noneSelected: t.noneSelected, selectedCount: t.selectedCount, pickFirst: t.pickFirst, confirmPublish: t.confirmPublish, confirmUnpublish: t.confirmUnpublish, confirmPrices: t.confirmPrices, confirmMore: t.confirmMore, remainingRamGb: quota.remainingRamGb, ramFit: lang === 'en' ? 'selected game RAM {ram} GB · {left} GB quota left' : 'RAM game đã chọn {ram} GB · quota còn {left} GB', ramOver: lang === 'en' ? 'selected game RAM {ram} GB exceeds {left} GB quota left — needs override reason' : 'RAM game đã chọn {ram} GB vượt quota còn {left} GB — cần lý do override' })}>
+<div class="pub-stack" data-pub-i18n={JSON.stringify({ noneSelected: t.noneSelected, selectedCount: t.selectedCount, pickFirst: t.pickFirst, confirmPublish: t.confirmPublish, confirmUnpublish: t.confirmUnpublish, confirmPrices: t.confirmPrices, confirmMore: t.confirmMore, remainingRamGb: quota.remainingRamGb, locale, ramFit: lang === 'en' ? 'selected game RAM {ram} GB · {left} GB quota left' : 'RAM game đã chọn {ram} GB · quota còn {left} GB', ramOver: lang === 'en' ? 'selected game RAM {ram} GB exceeds {left} GB quota left — needs override reason' : 'RAM game đã chọn {ram} GB vượt quota còn {left} GB — cần lý do override' })}>
   {flash && <p class="client-alert success" role="status"><Icon name="mica-check" /> {flash}</p>}
   {error && (
     <div class="client-alert error" role="alert">
@@ -355,7 +355,7 @@ const reservedPct = quota.quotaRamGb > 0
           .reduce((sum, c) => sum + (Number(c.dataset.ram) || 0), 0);
         const left = Number(pubCopy.remainingRamGb) || 0;
         ramEl.textContent = n && ram > 0
-          ? fill(ram > left ? pubCopy.ramOver || '' : pubCopy.ramFit || '', { ram: ram.toLocaleString(undefined, { maximumFractionDigits: 1 }), left: left.toLocaleString(undefined, { maximumFractionDigits: 1 }) })
+          ? fill(ram > left ? pubCopy.ramOver || '' : pubCopy.ramFit || '', { ram: ram.toLocaleString(pubCopy.locale || undefined, { maximumFractionDigits: 1 }), left: left.toLocaleString(pubCopy.locale || undefined, { maximumFractionDigits: 1 }) })
           : '';
         ramEl.classList.toggle('is-over', ram > left && ram > 0);
       }

@@ -15,6 +15,7 @@ import {
   SESSION_MAX_HOURS,
   SESSION_MAX_SPLIT,
   SESSION_GUEST_MIN_VND,
+  guestShareAmountVnd,
   SESSION_WAKE_GRACE_MS,
   SESSION_MIN_PRICE_VND,
 } from '../../server/session-rental';
@@ -348,10 +349,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         </>
       )}
 
-      {view.is_host && !view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && (
+      {view.is_host && !view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && view.remaining_amount > 0 && (
         <div class="sr-guest-box">
           <h3><Icon name="users" /> {t.guestBoxTitle}</h3>
-          <p>{fmt(t.guestBoxBody, { min: vnd(SESSION_GUEST_MIN_VND) })}</p>
+          <p>{fmt(t.guestBoxBody, { amount: vnd(guestShareAmountVnd(view.session, view.paid_total)), min: vnd(SESSION_GUEST_MIN_VND) })}</p>
           <div class="sr-invite">
             <input readonly value="" placeholder={view.has_guest_link ? t.guestPlaceholderActive : t.guestPlaceholderNone} data-sr-guest-url aria-label={t.guestAria} />
             <button class="ws-secondary" type="button" data-sr-guest-create><Icon name="key" /> {view.has_guest_link ? t.guestCreateNew : t.guestCreate}</button>

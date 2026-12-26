@@ -26,7 +26,7 @@ const billingLabel = entry
   ? entry.billing_type === 'session' ? t.billingSession
     : entry.billing_type === 'hourly' ? t.billingHourly : t.billingMonthly
   : '';
-const loginHref = `/login/?next=${encodeURIComponent(actionPath)}`;
+const loginHref = `/register/?next=${encodeURIComponent(actionPath)}`;
 ---
 {entry && entry.status === 'notified' && entry.productEnabled ? (
   <div class:list={['interest-box', { compact }]} role="status">

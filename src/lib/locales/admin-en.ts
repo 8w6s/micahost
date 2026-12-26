@@ -1576,7 +1576,7 @@ export const adminEn = {
     publishPricesSaved: 'Saved prices for {count} plans.',
     publishPricesSame: 'Prices unchanged.',
     publishUnpublished: 'Unpublished {count} plans. Existing customers are not affected.',
-    publishPublished: 'Published {count} plans{override}. Monthly quota remaining: {ram}GB.',
+    publishPublished: 'Published {count} plans{override}. Monthly quota remaining: {ram} GB.',
     publishOverrideNote: ' (quota override used, logged)',
     publishFailed: 'Publish action failed.',
     ovhPricingSaved: 'OVH source pricing configuration saved.',

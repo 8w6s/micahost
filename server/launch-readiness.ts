@@ -170,8 +170,9 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   if (demoProblems.length) {
     checks.push(check('demo-data', 'core', s.production ? 'block' : 'warn',
       'Dữ liệu demo', 'Demo data',
-      `Không được tồn tại khi mở bán thật: ${demoProblems.join('; ')}. Trang preview demo (/panel/demo, /ui-kit) đã bị khóa 404 ở production trừ quản trị tối cao.`,
-      `Must not exist when taking real money: ${demoProblemsEn.join('; ')}. Demo preview pages (/panel/demo, /ui-kit) already 404 in production except for full admins.`));
+      `Không được tồn tại khi mở bán thật: ${demoProblems.join('; ')}. Trang preview demo (/panel/demo, /ui-kit) đã bị khóa 404 ở production trừ quản trị tối cao.${s.demoAccountCount > 0 ? ' Xử lý: mở trang khách hàng (đã lọc micahost.demo) và xóa/khóa các tài khoản demo.' : ''}`,
+      `Must not exist when taking real money: ${demoProblemsEn.join('; ')}. Demo preview pages (/panel/demo, /ui-kit) already 404 in production except for full admins.${s.demoAccountCount > 0 ? ' Fix: open Customers (filtered to micahost.demo) and delete/lock the demo accounts.' : ''}`,
+      s.demoAccountCount > 0 ? '/admin/customers/?q=micahost.demo' : s.demoProductEnabledCount > 0 ? '/admin/publish/' : '/admin/env/'));
   } else {
     checks.push(check('demo-data', 'core', 'ok',
       'Dữ liệu demo', 'Demo data',

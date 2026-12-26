@@ -1576,7 +1576,7 @@ export const adminVi = {
     publishPricesSaved: 'Đã lưu giá cho {count} gói.',
     publishPricesSame: 'Giá không thay đổi.',
     publishUnpublished: 'Đã gỡ xuất bản {count} gói. Khách đã mua không bị ảnh hưởng.',
-    publishPublished: 'Đã xuất bản {count} gói{override}. Quota tháng còn {ram}GB.',
+    publishPublished: 'Đã xuất bản {count} gói{override}. Quota tháng còn {ram} GB.',
     publishOverrideNote: ' (có override quota, đã ghi nhật ký)',
     publishFailed: 'Thao tác xuất bản thất bại.',
     ovhPricingSaved: 'Đã lưu cấu hình giá nguồn OVH.',
