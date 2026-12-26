@@ -1795,10 +1795,11 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   expect(analyticsHtml).toContain('Doanh thu thuần tích lũy');
   expect(analyticsHtml).toContain('Doanh thu định kỳ (MRR)');
   expect(analyticsHtml).toContain('Doanh thu 6 tháng gần nhất');
-  // Đường SVG của chart dùng step-after (H/V) để ngày doanh thu 0 nằm
-  // đúng mức 0; đường cong Bezier bịa đỉnh/đáy giữa các ngày.
-  expect(analyticsHtml).toMatch(/<path d="M[^"]* H [^"]* V [^"]*" fill="none" stroke="#38bdf8"/);
-  expect(analyticsHtml).not.toMatch(/<path d="M[^"]* C [^"]*" fill="none" stroke="#38bdf8"/);
+  // Biểu đồ dạng sine mượt (user chọn 2026-12-26): monotone cubic qua
+  // mọi điểm dữ liệu, không vượt dải giá trị giữa hai ngày (không bịa
+  // đỉnh/đáy), ngày doanh thu 0 vẫn nằm đúng mức 0. Không còn step H/V.
+  expect(analyticsHtml).toMatch(/<path d="M[^"]* C [^"]*" fill="none" stroke="#38bdf8"/);
+  expect(analyticsHtml).not.toMatch(/<path d="M[^"]* H [^"]* V [^"]*" fill="none" stroke="#38bdf8"/);
 
   const automationGet = await get('/admin/automation/', adminCookie);
   expect(automationGet.status).toBe(200);
