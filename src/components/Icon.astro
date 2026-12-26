@@ -9,7 +9,7 @@ interface Props {
   size?: number | string;
 }
 
-const customIcons: Record<MicaIconName, string> = {
+const customIcons: Partial<Record<MicaIconName, string>> = {
   'mica-arrow-right': '<path class="ic-shaft" d="M5 12h14" /><path class="ic-head" d="m13 6 6 6-6 6" />',
   'mica-arrow-left': '<path class="ic-shaft" d="M19 12H5" /><path class="ic-head" d="m11 6-6 6 6 6" />',
   'mica-box': '<path d="M12 3.4 19.8 7.7v8.6L12 20.6l-7.8-4.3V7.7Z" /><path d="m4.4 7.9 7.6 4.1 7.6-4.1M12 12v8.4" />',

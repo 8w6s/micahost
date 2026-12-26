@@ -128,7 +128,14 @@ export type IconName =
   | 'history'
   | 'signal'
   | 'moon'
-  | 'link';
+  | 'link'
+  | 'chevron-down'
+  | 'chevron-right'
+  | 'more-vertical'
+  | 'sidebar'
+  | 'sort'
+  | 'check-circle'
+  | 'x-circle';
 
 export function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ');
