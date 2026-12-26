@@ -537,6 +537,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <button type="button" class="ide-icon-btn" data-files-refresh title={g.refreshBtn} aria-label={g.refreshBtn} disabled={preview || !connected}><Icon name="refresh" size={14} /></button>
             <button class="game-power-button" type="button" data-file-new-file disabled={preview || !connected}><Icon name="file" size={14} /> {lang === 'en' ? 'New file' : 'Tệp mới'}</button>
             <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}><Icon name="folder" size={14} /> {lang === 'en' ? 'Folder' : 'Thư mục'}</button>
+            <a class="game-power-button" href={preview ? '/panel/demo/?tab=backups#world-import' : `/panel/${serverId}/?tab=backups#world-import`} title={g.wiDesc}><Icon name="archive-file" size={14} /> {lang === 'en' ? 'Import world .zip' : 'Nhập world .zip'}</a>
             <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}>{lang === 'en' ? 'Upload' : 'Tải lên'}</button>
             <input type="file" data-file-upload multiple hidden disabled={preview || !connected} />
           </div>
@@ -631,6 +632,22 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                 <Icon name="upload" size={14} /> {g.msnapImportBtn}
               </button>
               <input type="file" accept=".micasnap" data-msnap-file hidden aria-label={g.msnapPickFile} />
+            </div>
+          </div>
+        </div>
+        <div class="gp-msnap gp-world-import" data-world-import id="world-import">
+          <div class="gp-msnap-head">
+            <div>
+              <h3><Icon name="archive-file" size={16} /> {g.wiTitle}</h3>
+              <p class="gp-msnap-desc">{g.wiDesc}</p>
+              {preview && <p class="gp-msnap-desc" role="note">{lang === 'en' ? 'Preview only — world import unlocks on a real server.' : 'Bản xem trước — nhập world mở trên server thật.'}</p>}
+              <p class="gp-msnap-desc" data-world-unsupported hidden></p>
+            </div>
+            <div class="gp-msnap-actions">
+              <button type="button" class="game-power-button" data-world-import-btn disabled={preview} title={preview ? (lang === 'en' ? 'Preview only — available on a real server' : 'Bản xem trước — mở trên server thật') : undefined}>
+                <Icon name="upload" size={14} /> {g.wiImportBtn}
+              </button>
+              <input type="file" accept=".zip,application/zip" data-world-file hidden aria-label={g.wiPickFile} />
             </div>
           </div>
         </div>
@@ -3772,6 +3789,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
       let bkState: any = null;
       let msnapState: any = null;
       let msnapBusy = false;
+      let wiState: any = null;
+      let wiBusy = false;
       /* Task tray producer for backup create/restore: phase + bytes
          from the game-backups opProgress record, polled at 2s while
          active. Leaving the page does not cancel the backup; on
@@ -3841,14 +3860,18 @@ import { slugifySubdomain } from '../lib/addon-ux';
         /* Resolve watched tasks whose record/row finished. */
         for (const [taskId, watched] of [...bkWatched]) {
           /* Safety -> restore transfer applies to local tasks too. */
-          if (watched.claimedId && record?.kind === 'backup-restore'
+          if (watched.claimedId && record
+            && ['backup-restore', 'snap-import', 'world-import'].includes(record.kind)
             && record.id !== watched.claimedId
             && outcome?.id === watched.claimedId
             && outcome.kind === 'backup-create'
             && outcome.outcome === 'done') {
             watched.claimedId = record.id;
             trayStore.patch(taskId, {
-              kind: 'restore', title: g.ttRestoreTitle,
+              kind: 'restore',
+              title: record.kind === 'snap-import' ? g.ttMsnapImportTitle
+                : record.kind === 'world-import' ? g.ttWorldImportTitle
+                : g.ttRestoreTitle,
             });
             continue;
           }
@@ -3881,6 +3904,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
               outcome?.kind === 'backup-restore' ? g.bkRestored
                 : outcome?.kind === 'snap-export' ? g.msnapExported
                 : outcome?.kind === 'snap-import' ? g.msnapImported.replace('{files}', '—').replace('{addons}', '—')
+                : outcome?.kind === 'world-import' ? g.wiImported.replace('{files}', '—').replace('{paths}', 'world')
                 : g.bkCreated);
           } else {
             bkFinishTask(taskId, false, result === 'error'
@@ -3917,10 +3941,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
           if (!claimed
             && ![...bkWatched.values()].some((w) => w.claimedId === record.id)) {
             const taskId = bkBeginTask(
-              record.kind === 'backup-restore' || record.kind === 'snap-import' ? 'restore' : 'backup',
+              record.kind === 'backup-restore' || record.kind === 'snap-import'
+                || record.kind === 'world-import' ? 'restore' : 'backup',
               record.kind === 'backup-restore' ? g.ttRestoreTitle
                 : record.kind === 'snap-export' ? g.ttMsnapExportTitle
                 : record.kind === 'snap-import' ? g.ttMsnapImportTitle
+                : record.kind === 'world-import' ? g.ttWorldImportTitle
                 : g.ttBackupTitle,
               undefined, false);
             bkWatched.get(taskId)!.claimedId = record.id;
@@ -3955,13 +3981,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
           || rows.some((b) => b.status === 'running')
           || bkHasRunningWatched() || pendingLive;
         const offsitePending = rows.some((b) => b.offsite_status === 'pending');
-        if (!active && !offsitePending && !bkBusy && !msnapBusy && !bkPollFailures) return;
+        if (!active && !offsitePending && !bkBusy && !msnapBusy && !wiBusy && !bkPollFailures) return;
         bkPollTimer = window.setTimeout(() => {
           bkPollTimer = 0;
           if (!document.hidden) void bkLoad();
           else bkSchedulePoll();
-        }, delayOverride ?? (active || bkBusy || msnapBusy
-          ? (pendingLive && !isBackupOpRecord(bkState?.opProgress) && !bkBusy && !msnapBusy
+        }, delayOverride ?? (active || bkBusy || msnapBusy || wiBusy
+          ? (pendingLive && !isBackupOpRecord(bkState?.opProgress) && !bkBusy && !msnapBusy && !wiBusy
             ? 5000 : nextPollDelay(bkPollFailures)) : 5000));
       };
 
@@ -4075,8 +4101,25 @@ import { slugifySubdomain } from '../lib/addon-ux';
           /* One primary action while suspended/expired: the download. */
           msnapExportBtn.classList.toggle('start', win?.state === 'download');
         }
+        const wiBtn = backupCard.querySelector<HTMLButtonElement>('[data-world-import-btn]');
+        const wiUnsupported = backupCard.querySelector<HTMLElement>('[data-world-unsupported]');
+        if (wiUnsupported) {
+          const reason = wiState?.reason;
+          const note = !wiState ? ''
+            : reason === 'bedrock' ? g.wiBedrock
+            : reason === 'not-minecraft' ? g.wiNotMinecraft
+            : !wiState.supported ? g.wiUnsupported
+            : !wiState.canImport ? g.wiInactive
+            : '';
+          wiUnsupported.hidden = !note;
+          wiUnsupported.textContent = note;
+        }
+        if (wiBtn) {
+          wiBtn.disabled = preview || wiBusy || bkBusy || msnapBusy
+            || !wiState?.canImport;
+        }
         if (msnapImportBtn) {
-          msnapImportBtn.disabled = preview || msnapBusy || bkBusy
+          msnapImportBtn.disabled = preview || msnapBusy || bkBusy || wiBusy
             || !(msnapState?.canImport || msnapState?.canQueueImport)
             || ['queued', 'running'].includes(pending?.status);
         }
@@ -4156,6 +4199,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
               { id: 'sample-3', kind: 'scheduled', status: 'ready', size_bytes: 1.1 * 1024 ** 3, sha256: '0123456789abcdef', skipped_paths: [], offsite_status: 'ok', created_at: now - 39 * 3_600_000 },
             ],
           };
+          wiState = { supported: true, reason: 'ok', canImport: true };
           msnapState = {
             supported: true, canExport: true, canImport: true, canQueueImport: true,
             serviceStatus: 'active', pendingImport: null,
@@ -4169,6 +4213,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           bkPollFailures = 0;
           bkState = result.backups;
           if (result.snapshot) msnapState = result.snapshot;
+          if (result.worldImport) wiState = result.worldImport;
           bkRender();
           bkSyncTray();
           bkSchedulePoll();
@@ -4438,6 +4483,140 @@ import { slugifySubdomain } from '../lib/addon-ux';
             bkRender();
           }
         });
+
+      /* World .zip import: preview (structure + layout summary) ->
+         confirm -> upload with progress -> server phases in the tray
+         via the game-backups poll, like snap import. */
+      const wiFileInput = backupCard.querySelector<HTMLInputElement>('[data-world-file]');
+      backupCard.querySelector<HTMLButtonElement>('[data-world-import-btn]')
+        ?.addEventListener('click', () => { wiFileInput?.click(); });
+      wiFileInput?.addEventListener('change', () => {
+        const file = wiFileInput.files?.[0];
+        wiFileInput.value = '';
+        if (file) void wiImport(file);
+      });
+      const wiSummaryText = (summary: any) => {
+        const lines: string[] = [];
+        const worldName = summary.levelName || summary.sourceName;
+        if (worldName) lines.push(String(g.wiPreviewWorld).replace('{name}', String(worldName)));
+        if (summary.minecraftVersion) {
+          lines.push(String(g.wiPreviewVersion)
+            .replace('{version}', String(summary.minecraftVersion)));
+        }
+        lines.push(String(g.wiPreviewFiles)
+          .replace('{files}', String(summary.fileCount))
+          .replace('{size}', bkFmtBytes(summary.totalBytes)));
+        lines.push(String(g.wiPreviewTarget)
+          .replace('{paths}', (summary.targetPaths ?? []).join(', ')));
+        const dims: string[] = [];
+        if (summary.dimensions?.nether) dims.push(g.wiDimNether);
+        if (summary.dimensions?.end) dims.push(g.wiDimEnd);
+        if (summary.dimensions?.dimInside) dims.push(g.wiDimInside);
+        if (dims.length) {
+          lines.push(String(g.wiPreviewDims).replace('{dims}', dims.join(' · ')));
+        }
+        lines.push(String(g.wiPreviewRegions)
+          .replace('{regions}', String(summary.regionFiles ?? 0))
+          .replace('{players}', String(summary.playerFiles ?? 0))
+          .replace('{datapacks}', String(summary.datapacks ?? 0)));
+        if (summary.lastPlayedAt) {
+          lines.push(String(g.wiPreviewLastPlayed)
+            .replace('{date}', bkFmtTime(summary.lastPlayedAt)));
+        }
+        if (summary.ignoredCount) {
+          lines.push(String(g.wiPreviewIgnored)
+            .replace('{count}', String(summary.ignoredCount))
+            .replace('{names}', (summary.ignoredTopLevel ?? []).join(', ')));
+        }
+        for (const warning of summary.warnings ?? []) lines.push(String(warning));
+        lines.push(g.wiPreviewConfirm);
+        return lines.join('\n');
+      };
+      const wiPostFile = (action: string, file: File, taskId?: string) =>
+        new Promise<any>((resolvePost, rejectPost) => {
+          const xhr = new XMLHttpRequest();
+          const query = action === 'world-import'
+            ? `?confirm=1&name=${encodeURIComponent(file.name)}`
+            : `?name=${encodeURIComponent(file.name)}`;
+          xhr.open('POST', `${endpoint(action)}${query}`);
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.responseType = 'json';
+          if (taskId) {
+            xhr.upload.addEventListener('progress', (event) => {
+              if (!event.lengthComputable) return;
+              trayStore.patch(taskId, {
+                phase: g.wiImporting,
+                percent: Math.min(100, Math.round((event.loaded / event.total) * 100)),
+                bytesDone: event.loaded,
+                bytesTotal: event.total,
+              });
+            });
+            xhr.upload.addEventListener('load', () => {
+              /* Upload done: server phases (verify/convert/safety/
+                 extract) take over through the poll. */
+              trayStore.patch(taskId, { percent: null, phase: g.ttPhaseWorldVerify });
+            });
+          }
+          xhr.addEventListener('load', () => {
+            const result = xhr.response;
+            if (xhr.status >= 200 && xhr.status < 300) resolvePost(result);
+            else rejectPost(new Error(
+              typeof result?.error === 'string' ? result.error : g.bkLoadErr));
+          });
+          xhr.addEventListener('error', () => rejectPost(new Error(g.bkLoadErr)));
+          xhr.send(file);
+        });
+      const wiImport = async (file: File, reuseTaskId?: string) => {
+        if (preview || wiBusy) return;
+        wiBusy = true;
+        bkRender();
+        showFeedback(g.wiChecking);
+        let summary: any;
+        try {
+          const checked = await wiPostFile('world-preview', file);
+          summary = checked.preview.summary;
+          if (checked.worldImport) wiState = checked.worldImport;
+        } catch (error) {
+          wiBusy = false;
+          bkRender();
+          showFeedback(error instanceof Error ? error.message : g.bkLoadErr, true);
+          return;
+        }
+        const confirmed = await bkConfirm(
+          wiSummaryText(summary), g.wiPreviewTitle, g.wiPreviewConfirmBtn);
+        if (!confirmed) {
+          wiBusy = false;
+          bkRender();
+          return;
+        }
+        bkBusy = true;
+        bkRender();
+        showFeedback(g.wiImporting);
+        const taskId = bkBeginTask('restore', g.ttWorldImportTitle, reuseTaskId);
+        bkSchedulePoll();
+        try {
+          const result = await wiPostFile('world-import', file, taskId);
+          if (result.backups) bkState = result.backups;
+          if (result.worldImport) wiState = result.worldImport;
+          const done = String(g.wiImported)
+            .replace('{files}', String(result.files ?? 0))
+            .replace('{paths}', (result.targetPaths ?? []).join(', '));
+          bkFinishTask(taskId, true, done);
+          showFeedback(done);
+        } catch (error) {
+          bkFinishTask(taskId, false,
+            error instanceof Error ? error.message : g.bkLoadErr,
+            () => { void wiImport(file, taskId); });
+          showFeedback(error instanceof Error ? error.message : g.bkLoadErr, true);
+          await bkLoad();
+        } finally {
+          wiBusy = false;
+          bkBusy = false;
+          bkRender();
+          bkSyncTray();
+          bkSchedulePoll();
+        }
+      };
 
       void bkLoad();
     }

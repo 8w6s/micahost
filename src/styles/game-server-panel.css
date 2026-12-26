@@ -1876,6 +1876,7 @@
 .gp-backup-actions .game-power-button { min-height: 34px; padding: 6px 12px; font-size: 13px; }
 /* .micasnap portable snapshot inside the backups card */
 .gp-msnap { display: grid; gap: 10px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--border); }
+.gp-world-import { scroll-margin-top: 90px; }
 .gp-msnap-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 14px; }
 .gp-msnap-head h3 { margin: 0; font-size: 15px; font-weight: 650; color: var(--ink); display: flex; align-items: center; gap: 8px; }
 .gp-msnap-desc { margin: 4px 0 0; font-size: 13px; line-height: 1.55; color: var(--dim); max-width: 72ch; }

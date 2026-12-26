@@ -264,6 +264,8 @@ Cấu hình (env của API process, mặc định trong ngoặc):
 | `MICAHOST_BACKUP_OFFSITE_CMD` | Lệnh copy offsite sau mỗi bản sao lưu (dưới) |
 | `MICAHOST_BACKUP_OFFSITE_TIMEOUT_MINUTES` | Timeout lệnh offsite (30) |
 | `MICA_AGENT_BACKUP_MAX_BYTES` | (trên node) Cap một archive, mặc định 32GiB |
+| `MICAHOST_WORLD_IMPORT_MAX_BYTES` | Trần file world .zip khách tải lên (mặc định 4GiB; docs/world-import.md) |
+| `MICAHOST_WORLD_IMPORT_TMP_DIR` | Thư mục tạm nhập world trên panel (mặc định `<backup dir>/world-import-tmp`) |
 
 ### Offsite hook (rclone/restic)
 

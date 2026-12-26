@@ -464,7 +464,7 @@ export interface OpProgressRecord {
   /** Unique per op instance; watchers match outcomes by id. */
   id: string;
   kind: 'addon' | 'modpack' | 'backup-create' | 'backup-restore'
-    | 'snap-export' | 'snap-import';
+    | 'snap-export' | 'snap-import' | 'world-import';
   /** Machine phase id; the client maps it to localized copy. */
   phase: string;
   label?: string;
@@ -491,7 +491,8 @@ export const isBackupOpRecord = (
   record: OpProgressRecord | null | undefined,
 ): record is OpProgressRecord =>
   record?.kind === 'backup-create' || record?.kind === 'backup-restore'
-  || record?.kind === 'snap-export' || record?.kind === 'snap-import';
+  || record?.kind === 'snap-export' || record?.kind === 'snap-import'
+  || record?.kind === 'world-import';
 
 /**
  * A watched record disappeared (or was replaced): the terminal
@@ -550,6 +551,12 @@ const PHASE_KEYS: Record<string, string> = {
   'snap-extract': 'ttPhaseMsnapExtract',
   'snap-addons': 'ttPhaseMsnapAddons',
   'snap-rollback': 'ttPhaseMsnapRollback',
+  'world-verify': 'ttPhaseWorldVerify',
+  'world-convert': 'ttPhaseWorldConvert',
+  'world-safety': 'ttPhaseWorldSafety',
+  'world-stop': 'ttPhaseWorldStop',
+  'world-extract': 'ttPhaseWorldExtract',
+  'world-rollback': 'ttPhaseWorldRollback',
 };
 
 /**
@@ -577,7 +584,7 @@ export function opTaskPatch(
     bits.push(fmt(g.ttBackupWritten, { size: sizeText(record.bytesDone) }));
   } else if (typeof record.bytesDone === 'number'
     && typeof record.bytesTotal === 'number' && record.bytesTotal > 0
-    && record.phase === 'pack-files') {
+    && (record.phase === 'pack-files' || record.phase === 'world-convert')) {
     bits.push(`${sizeText(record.bytesDone)} / ${sizeText(record.bytesTotal)}`);
   } else if (typeof record.bytesTotal === 'number' && record.bytesTotal > 0
     && (record.phase === 'downloading' || record.phase === 'pack-download'

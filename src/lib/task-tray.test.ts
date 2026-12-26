@@ -208,6 +208,7 @@ import { opTaskPatch } from './task-tray';
 describe('opTaskPatch', () => {
   const g = {
     ttPhasePackFiles: 'Đang tải tệp của modpack',
+    ttPhaseWorldConvert: 'Đang giải nén và kiểm tra world',
     ttPhaseBackupArchive: 'Đang đóng gói sao lưu',
     ttPhaseDownloading: 'Đang tải tệp…',
     ttFilesProgress: '{done}/{total} tệp',
@@ -235,6 +236,17 @@ describe('opTaskPatch', () => {
     }, g, size);
     expect(patch.detail).toBe('đã ghi 1240 MB');
     expect(patch.percent).toBeNull();
+  });
+
+  test('world import convert: phase + counts + real percent', () => {
+    const patch = opTaskPatch({
+      id: 'op-w', kind: 'world-import', phase: 'world-convert', startedAt: 5,
+      filesDone: 40, filesTotal: 80,
+      bytesDone: 100 * 1024 ** 2, bytesTotal: 200 * 1024 ** 2,
+    }, g, size);
+    expect(patch.phase).toBe('Đang giải nén và kiểm tra world');
+    expect(patch.detail).toBe('40/80 tệp · 100 MB / 200 MB');
+    expect(patch.percent).toBe(50);
   });
 
   test('addon download: size known, percent stays null until staged counts', () => {
@@ -410,6 +422,8 @@ describe('op outcome + kind guards (bughunt12 M1/M3/M7)', () => {
     expect(isAddonOpRecord(record({ kind: 'modpack' }))).toBe(true);
     expect(isAddonOpRecord(record({ kind: 'backup-create' }))).toBe(false);
     expect(isBackupOpRecord(record({ kind: 'backup-restore' }))).toBe(true);
+    expect(isBackupOpRecord(record({ kind: 'world-import' }))).toBe(true);
+    expect(isAddonOpRecord(record({ kind: 'world-import' }))).toBe(false);
     expect(isBackupOpRecord(record({ kind: 'addon' }))).toBe(false);
     expect(isAddonOpRecord(null)).toBe(false);
   });
