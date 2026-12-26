@@ -206,6 +206,7 @@ export const vi = {
     gameCtaPlans: 'Xem gói server game',
     gameCtaLearn: 'Tìm hiểu server game',
     cardOpen: '{count} gói đang mở bán · từ {price}/tháng',
+    cardOpenNoPrice: '{count} gói đang mở bán',
     cardClosed: 'Chưa có gói mở bán',
     payMethodsEyebrow: 'THANH TOÁN',
     payMethodsHeading: 'Cách thanh toán',

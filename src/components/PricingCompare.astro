@@ -34,6 +34,7 @@ const session = sessionPriceForRamVnd(RAM, 3, cfg);
 const session5h = sessionPriceForRamVnd(RAM, 5, cfg);
 const extend = sessionExtendPriceVnd(RAM, 1, cfg);
 const first = cfg.promo.firstSessionVnd;
+const promoOn = cfg.promo.firstSessionEnabled;
 const hourly = payByPlayHourlyVnd(RAM, cfg);
 const cap = monthlyCapVnd(RAM, cfg);
 const disk = diskFeeMonthlyForRamVnd(RAM, cfg);
@@ -94,11 +95,14 @@ const estVerdict = est.monthlyMinusHourlyVnd > 0
     <article class="pc-card">
       <h3><Icon name="mica-users" size={18} /> {t.colSession}</h3>
       <p class="pc-price">{fmt(t.sessionPrice, { price: vnd(session) })}</p>
-      <p class="pc-sub">{fmt(t.sessionSub, { price5h: vnd(session5h), extend: vnd(extend), first: vnd(first) })}</p>
+      <p class="pc-sub">{promoOn ? fmt(t.sessionSub, { price5h: vnd(session5h), extend: vnd(extend), first: vnd(first) }) : fmt(t.sessionSubNoPromo, { price5h: vnd(session5h), extend: vnd(extend) })}</p>
       <p class="pc-row"><strong>{t.rowFit}:</strong> {t.fitSession}</p>
-      <p class="pc-row"><strong>{t.rowExample}:</strong> {fmt(t.exampleSession, {
+      <p class="pc-row"><strong>{t.rowExample}:</strong> {promoOn ? fmt(t.exampleSession, {
         price: vnd(session), total: vnd(session * 8),
-        perPerson: vnd(Math.ceil(session / 4)), firstPerPerson: vnd(Math.ceil(first / 4)),
+        perPerson: vnd(Math.floor(session / 4)), firstPerPerson: vnd(Math.floor(first / 4)),
+      }) : fmt(t.exampleSessionNoPromo, {
+        price: vnd(session), total: vnd(session * 8),
+        perPerson: vnd(Math.floor(session / 4)),
       })}</p>
       <a class="plain-link" href="/customer/sessions/">{t.ctaSession} <Icon name="arrow-right" /></a>
     </article>
@@ -188,7 +192,7 @@ const estVerdict = est.monthlyMinusHourlyVnd > 0
   <div class="pc-notes">
     <article>
       <h3><Icon name="mica-qr" size={16} /> {t.splitTitle}</h3>
-      <p>{fmt(t.splitBody, { perPerson: vnd(Math.ceil(session / 4)), price: vnd(session) })}</p>
+      <p>{fmt(t.splitBody, { perPerson: vnd(Math.floor(session / 4)), price: vnd(session) })}</p>
     </article>
     <article>
       <h3><Icon name="mica-network" size={16} /> {t.pingTitle}</h3>

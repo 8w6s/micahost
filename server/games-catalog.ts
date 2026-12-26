@@ -15,6 +15,7 @@ import { validateMicaEgg, type MicaEgg } from './mica-egg';
 import {
   getPricingConfig,
   monthlyPublishWarning,
+  parseRamGb,
   payByPlayHourlyVnd,
   sessionPriceForRamVnd,
   suggestedMonthlyPriceVnd,
@@ -208,9 +209,12 @@ export const gameShortTitle = (title: string) => title.split(' — ')[0];
  * contribute a price here.
  */
 export function sellableLineupEntry(cfg: PricingConfig = getPricingConfig()) {
-  const sellable = gameCatalog().filter((g) => g.gspSellable);
+  const sellable = gameCatalog().filter(
+    (g) => g.gspSellable && g.egg.mica.resourcePresets.length > 0);
   const entries = sellable.map((g) => {
-    const ramGb = g.egg.mica.resourcePresets[0].ramMb / 1024;
+    // Bughunt25: smallest preset by RAM, not by file order — an egg
+    // listing presets largest-first must not raise the entry price.
+    const ramGb = Math.min(...g.egg.mica.resourcePresets.map((p) => p.ramMb)) / 1024;
     return {
       slug: g.slug,
       shortTitle: gameShortTitle(g.title),
@@ -227,6 +231,83 @@ export function sellableLineupEntry(cfg: PricingConfig = getPricingConfig()) {
     minSession3hVnd,
     entryTitles: entries.filter((e) => e.hourlyVnd === minHourlyVnd).map((e) => e.shortTitle),
     sellableTitles: entries.map((e) => e.shortTitle),
+  };
+}
+
+/** Structural subset of a catalog product row (server/shop.ts
+ *  CatalogProduct) — kept local so this module stays importable from
+ *  shop.ts without a cycle. */
+export interface LineupProductLike {
+  id: string;
+  panel_type: string;
+  enabled: number;
+  is_template: number;
+  monthly_price: number | null;
+  ram: string;
+  provision_config: {
+    eggId?: string;
+    dockerImage?: string;
+    image?: string;
+    session3hPriceVnd?: number;
+    hourlyPriceVnd?: number;
+  } | null;
+}
+
+/**
+ * Bughunt25: entry pricing that is actually buyable right now, derived
+ * from published catalog products (per-product overrides included) —
+ * the comp6 hero anchored on draft preset prices and dropped its
+ * "draft" label when ANY plan (even hosting-only, or only Rust 8GB)
+ * was published, advertising a live 200 ₫/h / 8.000 ₫ session that
+ * nobody could buy. Session-live mirrors listSessionProducts
+ * (enabled, non-template, monthly_price > 0, sellable egg);
+ * hourly-live additionally needs a provisionable Docker image
+ * (isCatalogProductOrderable). Template/custom/disabled/license-held
+ * rows and unreadable RAM never contribute. Null = not live; callers
+ * fall back to the draft lineup entry WITH its draft label.
+ */
+export function liveLineupEntry(
+  products: LineupProductLike[],
+  cfg: PricingConfig = getPricingConfig(),
+) {
+  const titles = new Map(
+    gameCatalog().filter((g) => g.gspSellable)
+      .map((g) => [g.slug, gameShortTitle(g.title)]));
+  const posInt = (v: unknown) =>
+    Number.isSafeInteger(v) && (v as number) > 0 && (v as number) <= 100_000_000
+      ? (v as number) : null;
+  const session: Array<{ title: string; price: number }> = [];
+  const hourly: Array<{ title: string; price: number }> = [];
+  for (const p of products) {
+    if (p.panel_type !== 'game' || p.enabled !== 1 || p.is_template === 1
+      || p.id.startsWith('custom-') || (p.monthly_price ?? 0) <= 0) continue;
+    const title = titles.get(p.provision_config?.eggId ?? '');
+    const ramGb = parseRamGb(p.ram);
+    if (!title || ramGb === null) continue;
+    session.push({
+      title,
+      price: posInt(p.provision_config?.session3hPriceVnd)
+        ?? sessionPriceForRamVnd(ramGb, 3, cfg),
+    });
+    if (p.provision_config?.dockerImage || p.provision_config?.image) {
+      hourly.push({
+        title,
+        price: posInt(p.provision_config?.hourlyPriceVnd)
+          ?? payByPlayHourlyVnd(ramGb, cfg),
+      });
+    }
+  }
+  const minOf = (list: Array<{ title: string; price: number }>) =>
+    list.length ? Math.min(...list.map((e) => e.price)) : null;
+  const minSession3hVnd = minOf(session);
+  const minHourlyVnd = minOf(hourly);
+  const titlesAt = (list: Array<{ title: string; price: number }>, min: number | null) =>
+    [...new Set(list.filter((e) => e.price === min).map((e) => e.title))];
+  return {
+    minSession3hVnd,
+    minHourlyVnd,
+    entryTitles: titlesAt(hourly, minHourlyVnd),
+    sessionTitles: titlesAt(session, minSession3hVnd),
   };
 }
 

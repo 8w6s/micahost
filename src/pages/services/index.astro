@@ -27,13 +27,18 @@ const gameServers = catalog.filter((item) => item.panel_type === 'game');
 const fmtVnd = (n: number) => new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN').format(n) + ' ₫';
 const codePlans = catalog.filter((item) => item.panel_type === 'code');
 const cardStatus = (items: typeof catalog) => {
-  const prices = items.map((item) => item.monthly_price ?? 0).filter((price) => price > 0);
+  // Bughunt25: pay-by-play monthly_price is a cap anchor, not a fee.
+  const prices = items.filter((item) => item.provision_config?.billingType !== 'pay_by_play')
+    .map((item) => item.monthly_price ?? 0).filter((price) => price > 0);
   return prices.length
     ? m.servicesPage.cardOpen.replace('{count}', String(items.length)).replace('{price}', fmtVnd(Math.min(...prices)))
-    : m.servicesPage.cardClosed;
+    : items.length
+      ? m.servicesPage.cardOpenNoPrice.replace('{count}', String(items.length))
+      : m.servicesPage.cardClosed;
 };
 const fromPrice = (items: typeof catalog) => {
-  const prices = items.map((item) => item.monthly_price ?? 0).filter((price) => price > 0);
+  const prices = items.filter((item) => item.provision_config?.billingType !== 'pay_by_play')
+    .map((item) => item.monthly_price ?? 0).filter((price) => price > 0);
   return prices.length ? ` · ${lang === 'en' ? 'from' : 'từ'} ${fmtVnd(Math.min(...prices))}${lang === 'en' ? '/mo' : '/tháng'}` : '';
 };
 ---

@@ -33,7 +33,7 @@ describe('competitor-refresh6 sellable lineup entry pricing', () => {
 
   test('home and games hero derive prices instead of hardcoding 4GB/360', () => {
     const home = read('src/pages/index.astro');
-    expect(home).toContain('sellableLineupEntry()');
+    expect(home).toContain('sellableLineupEntry(pricingCfg)');
     expect(home).toContain('heroPriceLine');
     const games = read('src/pages/games/index.astro');
     expect(games).toContain('sellableLineupEntry(pricingCfg)');

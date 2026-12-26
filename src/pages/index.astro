@@ -7,9 +7,10 @@ import PlanCard from '../components/PlanCard.astro';
 import PaymentMethodStrip from '../components/PaymentMethodStrip.astro';
 import OrderFlowDiagram from '../components/OrderFlowDiagram.astro';
 import { getPaymentAvailability } from '../../server/payment-availability';
-import { getMessages, resolveLang } from '../lib/i18n';
+import { formatVndLang, getMessages, resolveLang } from '../lib/i18n';
 import { HOME_PLAN_SSR_COUNT, loadHomePlans } from '../lib/home-plans';
-import { sellableLineupEntry } from '../../server/games-catalog';
+import { liveLineupEntry, sellableLineupEntry } from '../../server/games-catalog';
+import { getPricingConfig } from '../../server/pricing';
 
 export const prerender = false;
 
@@ -17,7 +18,7 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
 // Perf 2026-12-27: SSR only the first slice of the default category;
 // other categories/remainder lazy-load from /plan-cards/[category].
-const { vpsEnabled, plans, byCategory, gameUnavailable, defaultCategory, checkoutAvailable } = loadHomePlans();
+const { vpsEnabled, plans, publishedPlans, byCategory, gameUnavailable, defaultCategory, checkoutAvailable } = loadHomePlans();
 const hasPublishedPlans = plans.length > 0;
 const hostingPlans = byCategory.hosting;
 const vpsPlans = byCategory.vps;
@@ -31,19 +32,30 @@ const planTotals = {
 const hasHostingPlans = hostingPlans.length > 0;
 const hasVpsPlans = vpsPlans.length > 0;
 const hasGamePlans = gamePlans.length > 0;
-const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' ₫';
-// Comp6: hero price line derives from the sellable lineup's entry
-// pricing (smallest preset per sellable game + live pricing config),
-// so it cannot drift from the catalog or hide the real entry price.
-const lineupEntry = sellableLineupEntry();
+const fmtVnd = (n: number) => formatVndLang(n, lang);
+// Comp6 + bughunt25: hero price line derives from entry pricing that
+// is actually buyable (published game products, overrides included);
+// the draft lineup entry is shown only with its draft label. The old
+// gate (any published plan, even hosting-only) advertised draft
+// Factorio prices as live while only e.g. Rust 8GB was on sale.
+const pricingCfg = getPricingConfig();
+const lineupEntry = sellableLineupEntry(pricingCfg);
+const liveEntry = liveLineupEntry(publishedPlans, pricingCfg);
+const heroLive = liveEntry.minHourlyVnd !== null && liveEntry.minSession3hVnd !== null;
+const heroHourlyVnd = heroLive ? liveEntry.minHourlyVnd! : lineupEntry.minHourlyVnd;
+const heroSessionVnd = heroLive ? liveEntry.minSession3hVnd! : lineupEntry.minSession3hVnd;
 const heroPriceLine = (template: string) => template
-  .replace('{hourly}', fmtVnd(lineupEntry.minHourlyVnd))
-  .replace('{session}', fmtVnd(lineupEntry.minSession3hVnd));
+  .replace('{hourly}', fmtVnd(heroHourlyVnd))
+  .replace('{session}', fmtVnd(heroSessionVnd));
+// splitShares floors the friend share (host absorbs rounding).
 const heroPerPerson = m.landing.heroPreviewPerPerson
-  .replace('{price}', fmtVnd(Math.round(lineupEntry.minSession3hVnd / 4)));
+  .replace('{price}', fmtVnd(Math.floor(heroSessionVnd / 4)));
 const summarizeGroup = (group: typeof plans, fallback: string) => {
   if (!group.length) return lang === 'en' ? 'Currently paused' : 'Chưa mở bán';
-  const prices = group.map((p) => p.monthly_price ?? 0).filter((p) => p > 0);
+  // Bughunt25: pay-by-play plans carry no monthly fee (monthly_price
+  // is the cap anchor) — they must not set a "from X/month" claim.
+  const prices = group.filter((p) => p.provision_config?.billingType !== 'pay_by_play')
+    .map((p) => p.monthly_price ?? 0).filter((p) => p > 0);
   const minP = prices.length ? Math.min(...prices) : 0;
   const locs = Array.from(new Set(group.flatMap((p) => p.locations))).filter(Boolean).join(', ');
   const countText = lang === 'en' ? `${group.length} plans` : `${group.length} gói`;
@@ -102,7 +114,7 @@ const questions = [
           {hasPublishedPlans
             ? <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{m.landing.heroGames} <Icon name="mica-gamepad" /></a></div>
             : <div class="hero-actions"><a class="button button-primary" href="/games/">{m.landing.heroGamesInterest} <Icon name="mica-gamepad" /></a><a class="plain-link" href="#services">{m.landing.servicesHeading} <Icon name="mica-server" /></a></div>}
-          <p class="hero-price-line">{heroPriceLine(hasPublishedPlans ? m.landing.heroPreviewSessionPrice : m.landing.heroPreviewSessionPriceDraft)}</p>
+          <p class="hero-price-line">{heroPriceLine(heroLive ? m.landing.heroPreviewSessionPrice : m.landing.heroPreviewSessionPriceDraft)}</p>
         </div>
         <div class="hero-art">
           <div id="network-globe" aria-hidden="true"></div>

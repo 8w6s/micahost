@@ -2,9 +2,9 @@
 import GamesShell from '../../components/GamesShell.astro';
 import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
-import { gameCatalog, sellableLineupEntry } from '../../../server/games-catalog';
+import { gameCatalog, liveLineupEntry, sellableLineupEntry } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
-import { getPricingConfig, monthlyCapVnd, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
+import { getPricingConfig, monthlyCapVnd, parseRamGb, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 
 export const prerender = false;
@@ -22,7 +22,13 @@ const pricingCfg = getPricingConfig();
 // a legacy product row is enabled. The card must say which in one glance.
 const stateFor = (game: (typeof games)[number]) => {
   const eggId = game.egg.id;
-  const mine = products.filter((p) => p.provision_config?.eggId === eggId && p.enabled === 1 && (p.monthly_price ?? 0) > 0);
+  // Bughunt25: template drafts and generated custom-* artifacts are
+  // rejected by createOrder/createRentalSession, so they must never
+  // make a card look open/session-bookable; unreadable RAM would throw
+  // in session pricing and 500 the whole catalog.
+  const mine = products.filter((p) => p.provision_config?.eggId === eggId && p.enabled === 1
+    && p.is_template !== 1 && !p.id.startsWith('custom-')
+    && (p.monthly_price ?? 0) > 0 && parseRamGb(p.ram) !== null);
   const open = mine.filter((p) => isCatalogProductOrderable(p));
   const cheapest = (list: typeof mine, key: (p: (typeof mine)[number]) => number) =>
     list.length ? list.reduce((a, b) => (key(a) <= key(b) ? a : b)) : null;
@@ -47,6 +53,15 @@ const notSellableCount = games.length - sellableCount;
 // Comp6: hero prices anchor on the sellable lineup's real entry
 // (smallest preset per sellable game), not a generic 4GB figure.
 const lineupEntry = sellableLineupEntry(pricingCfg);
+// Bughunt25: each hero price is live only if that component is really
+// buyable (published product, overrides included); otherwise it keeps
+// the draft prefix. One open Rust plan no longer launders the draft
+// Factorio entry price into a live claim.
+const liveEntry = liveLineupEntry(products, pricingCfg);
+const heroSessionVnd = liveEntry.minSession3hVnd ?? lineupEntry.minSession3hVnd;
+const heroHourlyVnd = liveEntry.minHourlyVnd ?? lineupEntry.minHourlyVnd;
+const heroEntryTitles = liveEntry.minHourlyVnd !== null
+  ? liveEntry.entryTitles : lineupEntry.entryTitles;
 const suggestedFor = (eggId: string, ramMb: number) =>
   suggestedMonthlyPriceVnd(ramMb / 1024, pricingCfg, eggId);
 ---
@@ -59,8 +74,8 @@ const suggestedFor = (eggId: string, ramMb: number) =>
       <span><strong>{sellableCount}</strong> {t.statSellable}</span>
       {notSellableCount > 0 && <span><strong>{notSellableCount}</strong> {t.statNotSellable}</span>}
       <span>{openCount > 0 ? <><strong>{openCount}</strong> {t.statOpen}</> : t.statDraft}</span>
-      <span>{openCount > 0 ? '' : t.draftPricePrefix}{fmt(t.statSession, { price: fmtVnd(lineupEntry.minSession3hVnd) })}</span>
-      <span>{openCount > 0 ? '' : t.draftPricePrefix}{fmt(t.statPayByPlay, { price: fmtVnd(lineupEntry.minHourlyVnd), games: lineupEntry.entryTitles.join(', ') })}</span>
+      <span>{liveEntry.minSession3hVnd !== null ? '' : t.draftPricePrefix}{fmt(t.statSession, { price: fmtVnd(heroSessionVnd) })}</span>
+      <span>{liveEntry.minHourlyVnd !== null ? '' : t.draftPricePrefix}{fmt(t.statPayByPlay, { price: fmtVnd(heroHourlyVnd), games: heroEntryTitles.join(', ') })}</span>
     </div>
     <p class="games-location-note">{getMessages(lang).surfaces.pricingCompare.pingShort}</p>
   </div></section>
@@ -90,8 +105,9 @@ const suggestedFor = (eggId: string, ramMb: number) =>
       }).map((game) => {
         const { state, cheapestOpen, cheapestSession, price } = stateFor(game);
         const gspLabel = game.gspLabel ? (t.gspLabels[game.gspStatus] || game.gspLabel) : null;
-        const small = game.egg.mica.resourcePresets[0];
-        const recommended = game.egg.mica.resourcePresets[1] ?? small;
+        const byRam = [...game.egg.mica.resourcePresets].sort((a, b) => a.ramMb - b.ramMb);
+        const small = byRam[0];
+        const recommended = byRam[1] ?? small;
         return (
           <article class="game-card" style={`--game-color:${game.egg.mica.color}`}
             data-genre={game.genre} data-max-players={game.maxPlayers}

@@ -322,7 +322,9 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
     errors.push(`mica.tags must be at most ${EGG_LIMITS.tags} short strings`);
   }
   const presets = Array.isArray(mica.resourcePresets) ? mica.resourcePresets : null;
-  if (presets === null || presets.length > 16
+  // Bughunt25: an egg with zero presets passed validation and then
+  // crashed every surface deriving entry pricing/specs from presets[0].
+  if (presets === null || presets.length === 0 || presets.length > 16
     || presets.some((preset) => !preset || typeof preset !== 'object'
       || !(preset.cpu > 0 && preset.cpu <= 6400)
       || !(preset.ramMb >= 64 && preset.ramMb <= 1024 * 1024)

@@ -38,7 +38,9 @@ const otherTitle = otherKind === 'hosting' ? t.hostingTitle : otherKind === 'gam
 const otherPlansAvailable = isGameServer
   ? availablePlans.some((plan) => plan.panel_type === 'web' || (vpsEnabled && plan.panel_type === 'vps'))
   : availablePlans.some((plan) => plan.panel_type === (otherKind === 'hosting' ? 'web' : otherKind === 'game-server' ? 'game' : 'vps'));
-const prices = productPlans.map((plan) => plan.monthly_price ?? 0).filter((p) => p > 0);
+// Bughunt25: pay-by-play monthly_price is a cap anchor, not a fee.
+const prices = productPlans.filter((plan) => plan.provision_config?.billingType !== 'pay_by_play')
+  .map((plan) => plan.monthly_price ?? 0).filter((p) => p > 0);
 const lowestPrice = prices.length ? Math.min(...prices) : 0;
 const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ${t.perMonthSuffix}`;
 ---

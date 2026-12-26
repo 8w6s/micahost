@@ -206,6 +206,7 @@ export const en = {
     gameCtaPlans: 'View game server plans',
     gameCtaLearn: 'About game servers',
     cardOpen: '{count} plans on sale · from {price}/month',
+    cardOpenNoPrice: '{count} plans on sale',
     cardClosed: 'No plans on sale yet',
     payMethodsEyebrow: 'PAYMENT',
     payMethodsHeading: 'Ways to pay',
