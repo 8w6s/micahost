@@ -146,6 +146,18 @@ test('launch: OVH order flag unlocked and dead agents surface correctly', () => 
   expect(byId(checks, 'node').status).toBe('block');
   const infraOff = launch.buildLaunchChecks(goodSnapshot({ infraEnabled: false, ovhConfigured: false }));
   expect(byId(infraOff, 'ovh').status).toBe('off');
+  // launch2: infra flag also hides node registration, so the off/node
+  // checks must route to env, not the hidden infrastructure page.
+  expect(byId(infraOff, 'ovh').href).toBe('/admin/env/');
+  const noNodeInfraOff = launch.buildLaunchChecks(goodSnapshot({
+    infraEnabled: false, ovhConfigured: false, enabledNodeCount: 0,
+    agents: { total: 0, up: 0, degraded: 0, down: 0, unknown: 0, stale: 0 },
+  }));
+  expect(byId(noNodeInfraOff, 'node').status).toBe('block');
+  expect(byId(noNodeInfraOff, 'node').href).toBe('/admin/env/');
+  expect(byId(noNodeInfraOff, 'node').detailEn).toContain('MICAHOST_ENABLE_INFRA');
+  // Pricing config is saved on the coupons page, not publish.
+  expect(byId(checks, 'pricing').href).toBe('/admin/coupons/');
 });
 
 test('launch: backup dir unwritable blocks; no offsite/SMTP warns', () => {

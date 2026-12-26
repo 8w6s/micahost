@@ -233,12 +233,12 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       'Cấu hình giá', 'Pricing config',
       'Đã lưu cấu hình giá riêng (thang giá tháng, giá buổi, pay-by-play, promo).',
       'A saved pricing config exists (monthly ladder, session, pay-by-play, promo).',
-      '/admin/publish/')
+      '/admin/coupons/')
     : check('pricing', 'money', 'warn',
       'Cấu hình giá', 'Pricing config',
-      'Đang dùng giá mặc định trong code, chưa từng lưu cấu hình giá riêng. Rà lại thang giá/promo rồi lưu một lần để chốt quyết định giá.',
-      'Still on in-code default prices; no pricing config was ever saved. Review the ladder/promo and save once to lock in the pricing decision.',
-      '/admin/publish/'));
+      'Đang dùng giá mặc định trong code, chưa từng lưu cấu hình giá riêng. Rà lại thang giá/promo ở Admin → Mã giảm giá & giá rồi lưu một lần để chốt quyết định giá.',
+      'Still on in-code default prices; no pricing config was ever saved. Review the ladder/promo in Admin → Coupons & pricing and save once to lock in the pricing decision.',
+      '/admin/coupons/'));
 
   /* ---- Catalog: publish state per line + quota + images ---- */
   const lineCheck = (id: string, line: LaunchLineState, vi: string, en: string) => {
@@ -310,8 +310,9 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   if (!s.infraEnabled) {
     checks.push(check('ovh', 'infra', 'off',
       'Nguồn OVHcloud', 'OVHcloud source',
-      'MICAHOST_ENABLE_INFRA đang tắt: chưa nối API OVH (đặt hàng node làm tay theo docs/launch-checklist.md). Bật khi muốn cấp phát node qua panel.',
-      'MICAHOST_ENABLE_INFRA is off: OVH API not connected (order the node manually per docs/launch-checklist.md). Enable it to provision nodes from the panel.'));
+      'MICAHOST_ENABLE_INFRA đang tắt: chưa nối API OVH và trang Admin → Hạ tầng/Nguồn OVH đang ẩn — kể cả node mua tay cũng phải bật cờ này mới đăng ký Mica Agent được. Bật cờ (đặt hàng thật vẫn khóa riêng bằng MICAHOST_OVH_ALLOW_ORDER) trước khi bootstrap node.',
+      'MICAHOST_ENABLE_INFRA is off: the OVH API is not connected and Admin → Infrastructure/OVH source are hidden — even a manually bought node needs this flag on before its Mica Agent can be registered. Enable it (real ordering stays separately locked by MICAHOST_OVH_ALLOW_ORDER) before bootstrapping the node.',
+      '/admin/env/'));
   } else if (!s.ovhConfigured) {
     checks.push(check('ovh', 'infra', 'warn',
       'Nguồn OVHcloud', 'OVHcloud source',
@@ -336,9 +337,13 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   if (s.enabledNodeCount === 0) {
     checks.push(check('node', 'infra', 'block',
       'Node game (Mica Agent)', 'Game node (Mica Agent)',
-      'Chưa đăng ký node nào đang bật: bán gói game/code sẽ không cấp phát được. Bootstrap node OVH + đăng ký Mica Agent trước khi mở bán.',
-      'No enabled node registered: game/code plans cannot provision. Bootstrap the OVH node and register its Mica Agent before selling.',
-      '/admin/infrastructure/'));
+      s.infraEnabled
+        ? 'Chưa đăng ký node nào đang bật: bán gói game/code sẽ không cấp phát được. Bootstrap node OVH + đăng ký Mica Agent trước khi mở bán.'
+        : 'Chưa đăng ký node nào đang bật và MICAHOST_ENABLE_INFRA đang tắt nên trang đăng ký node đang ẩn: bật cờ này trong .env (restart panel), bootstrap node OVH rồi đăng ký Mica Agent trước khi mở bán.',
+      s.infraEnabled
+        ? 'No enabled node registered: game/code plans cannot provision. Bootstrap the OVH node and register its Mica Agent before selling.'
+        : 'No enabled node registered and MICAHOST_ENABLE_INFRA is off, so the node registration page is hidden: enable the flag in .env (restart the panel), bootstrap the OVH node, then register its Mica Agent before selling.',
+      s.infraEnabled ? '/admin/infrastructure/' : '/admin/env/'));
   } else if (!agents || agents.total === 0) {
     // L4: enabled nodes of other drivers (proxmox/docker) or a failed
     // health read must not verdict OK — game/code provisioning needs

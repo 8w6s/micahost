@@ -147,3 +147,21 @@ test('free game subdomain DNS config is all-or-nothing in production', () => {
   expect(noProvider.errors).toEqual([]);
   expect(noProvider.warnings.some((w) => w.includes('MICAHOST_GAME_DOMAIN'))).toBe(true);
 });
+
+test('encryption-key rotation PREVIOUS is validated and warned (launch2)', () => {
+  const bad = validateProductionEnv({ ...validProd, MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS: 'not-hex' });
+  expect(bad.errors.some((e) => e.includes('MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS'))).toBe(true);
+  const rotating = validateProductionEnv({
+    ...validProd,
+    MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS: 'a'.repeat(63) + 'b',
+  });
+  expect(rotating.errors).toEqual([]);
+  expect(rotating.warnings.some((w) => w.includes('rotation is in progress'))).toBe(true);
+  const same = validateProductionEnv({
+    ...validProd,
+    MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS: validProd.MICAHOST_CONFIG_ENCRYPTION_KEY,
+  });
+  expect(same.warnings.some((w) => w.includes('rotation is a no-op'))).toBe(true);
+  const badBackup = validateProductionEnv({ ...validProd, MICAHOST_BACKUP_GLOBAL_MAX_GIB: '-1' });
+  expect(badBackup.errors.some((e) => e.includes('MICAHOST_BACKUP_GLOBAL_MAX_GIB'))).toBe(true);
+});

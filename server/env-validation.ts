@@ -98,6 +98,18 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     errors.push('MICAHOST_CONFIG_ENCRYPTION_KEY must be 64 hex chars (32 bytes). Generate: bun -e "console.log(require(\'node:crypto\').randomBytes(32).toString(\'hex\'))" — keep it stable across deploys/migrations.');
   }
 
+  // secret-box rotation: PREVIOUS decrypts old ciphertexts only; a
+  // malformed value would fail closed at first secret read, so catch
+  // it at boot, and warn while a rotation is still in flight.
+  const previousKey = get(env, 'MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS');
+  if (previousKey && !/^[a-f0-9]{64}$/i.test(previousKey)) {
+    errors.push('MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS must be 64 hex chars when set (it decrypts secrets stored under the old key during rotation).');
+  } else if (previousKey && previousKey.toLowerCase() === get(env, 'MICAHOST_CONFIG_ENCRYPTION_KEY').toLowerCase()) {
+    warnings.push('MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS equals the current key: rotation is a no-op; remove PREVIOUS.');
+  } else if (previousKey) {
+    warnings.push('MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS is set: a key rotation is in progress. Remove it once stored secrets have been re-encrypted under the current key.');
+  }
+
   if (get(env, 'MICAHOST_DB') === ':memory:') {
     errors.push('MICAHOST_DB=:memory: would lose all data on restart; point it at a persistent file.');
   }
@@ -294,7 +306,8 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     'MICAHOST_BACKUP_INTERVAL_HOURS', 'MICAHOST_BACKUP_KEEP_SCHEDULED',
     'MICAHOST_BACKUP_MANUAL_SLOTS', 'MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES',
     'MICAHOST_BACKUP_QUOTA_DISK_FACTOR', 'MICAHOST_BACKUP_CONCURRENCY',
-    'MICAHOST_BACKUP_OFFSITE_TIMEOUT_MINUTES',
+    'MICAHOST_BACKUP_OFFSITE_TIMEOUT_MINUTES', 'MICAHOST_BACKUP_GLOBAL_MAX_GIB',
+    'MICAHOST_BACKUP_RETENTION_DAYS',
   ]) {
     const raw = get(env, key);
     if (raw && (!Number.isInteger(Number(raw)) || Number(raw) < 0)) {
