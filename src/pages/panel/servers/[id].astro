@@ -1,8 +1,0 @@
----
-export const prerender = false;
-const id = String(Astro.params.id ?? '');
-const params = new URLSearchParams(Astro.url.search);
-if (id === 'demo' && !params.has('type')) params.set('type', 'vps');
-const qs = params.toString();
-return Astro.redirect(`/panel/${encodeURIComponent(id)}/${qs ? `?${qs}` : ''}`, 308);
----

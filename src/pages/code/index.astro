@@ -1,9 +1,9 @@
 ---
 import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
+import PublicNav from '../../components/PublicNav.astro';
 import LangToggle from '../../components/LangToggle.astro';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
-import { isVpsEnabled } from '../../lib/features';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../../server/shop';
 import {
   CODE_TIERS,
@@ -17,7 +17,6 @@ export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang);
 const t = m.surfaces.code;
-const vpsEnabled = isVpsEnabled();
 const eggs = loadCodeEggs().map(publicCodeEgg);
 const published = listCatalogProducts(true).filter((p) => p.panel_type === 'code' && isCatalogProductOrderable(p));
 const checkoutAvailable = isCheckoutAvailable();
@@ -40,7 +39,7 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
   <header class="product-header"><div class="container product-header-inner">
     <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
-    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/">Hosting</a>{vpsEnabled && <a href="/vps/">Cloud VPS</a>}<a href="/game-server/">Game Server</a><a href="/code/" aria-current="page">Code / Bot</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} />{Astro.locals.account ? <a class="product-home" href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a> : <><a class="product-home" href="/login/">{m.common.signIn}</a><a class="product-home" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}</div></nav>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><PublicNav lang={lang} active={'code'} /><div class="product-nav-actions"><LangToggle lang={lang} />{Astro.locals.account ? <a class="product-home" href={Astro.locals.account.role === 'admin' ? '/admin/' : '/customer/'}>{Astro.locals.account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a> : <><a class="product-home" href="/login/">{m.common.signIn}</a><a class="product-home" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}</div></nav>
   </div></header>
   <main id="main">
     <section class="product-hero"><div class="container product-hero-grid">

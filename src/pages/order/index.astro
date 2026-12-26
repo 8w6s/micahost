@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
+import PublicNav from '../../components/PublicNav.astro';
 import LangToggle from '../../components/LangToggle.astro';
 import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, VPS_OS_OPTIONS, WEB_RUNTIME_OPTIONS, type CatalogProduct } from '../../../server/shop';
 import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
@@ -167,7 +168,7 @@ if (Astro.request.method === 'POST') {
   <header class="product-header"><div class="container product-header-inner">
     <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
     <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
-    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><a href="/hosting/#cau-hinh">Hosting</a>{vpsEnabled && <a href="/vps/#cau-hinh">Cloud VPS</a>}<a href="/game-server/#cau-hinh">Game Server</a><a href="/status/">{m.common.status}</a><div class="product-nav-actions"><LangToggle lang={lang} />{account ? <a class="product-home" href={account.role === 'admin' ? '/admin/' : '/customer/'}>{account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a> : <><a class="product-home" href="/login/">{m.common.signIn}</a><a class="product-home" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}</div></nav>
+    <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}><PublicNav lang={lang} active={''} /><div class="product-nav-actions"><LangToggle lang={lang} />{account ? <a class="product-home" href={account.role === 'admin' ? '/admin/' : '/customer/'}>{account.role === 'admin' ? m.common.adminArea : m.common.clientArea} <Icon name="arrow-right" /></a> : <><a class="product-home" href="/login/">{m.common.signIn}</a><a class="product-home" href="/register/">{m.common.signUp} <Icon name="mica-user" /></a></>}</div></nav>
   </div></header>
 
   <main id="main" class="public-order-main">
@@ -230,7 +231,7 @@ if (Astro.request.method === 'POST') {
             {!waitlistFlash && !myWaitlistEntry && quotaFullForPlan && (
               <p>
                 <strong>{wl.quotaFull}</strong>{account && quota ? ` (${fmtGb(quota.usedRamGb)} / ${fmtGb(quota.quotaRamGb)})` : ''}.
-                <>{wl.quotaFullLead}<a href="/sessions/">{wl.quotaFullSessions}</a>{wl.quotaFullTail}</>
+                <>{wl.quotaFullLead}<a href="/customer/sessions/">{wl.quotaFullSessions}</a>{wl.quotaFullTail}</>
               </p>
             )}
           </div>
@@ -377,7 +378,7 @@ if (Astro.request.method === 'POST') {
                     <Icon name="mica-bell" /> {lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ'}
                   </a>
                 )}
-                <a class="public-quota-session-link" href="/sessions/">{lang === 'en' ? 'Play now with split-bill sessions' : 'Chơi ngay theo buổi chia tiền'} <Icon name="arrow-right" /></a>
+                <a class="public-quota-session-link" href="/customer/sessions/">{lang === 'en' ? 'Play now with split-bill sessions' : 'Chơi ngay theo buổi chia tiền'} <Icon name="arrow-right" /></a>
               </div>
               {checkoutState.reason === 'checkout-paused' ? (
                 <p class="catalog-order-note" role="status">{m.servicesPage.checkoutPaused}</p>

@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import Icon from '../components/Icon.astro';
+import PublicNav from '../components/PublicNav.astro';
 import LangToggle from '../components/LangToggle.astro';
 import Notice from '../components/ui/Notice.astro';
 import { proxmoxConfigured } from '../../server/proxmox';
@@ -106,10 +107,7 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
       <a class="brand" href="/" aria-label={m.common.home}><img class="brand-symbol" src="/micahost-logo.png" alt="" width="40" height="40" />micahost</a>
       <button class="product-menu-button" type="button" aria-label={m.workspace.openMenu} aria-expanded="false" aria-controls="product-mobile-nav" data-open-label={m.workspace.openMenu} data-close-label={m.workspace.closeMenu}><Icon name="menu" /><span data-product-menu-label>{m.workspace.openMenu}</span></button>
       <nav class="product-nav" id="product-mobile-nav" aria-label={m.landing.mainNavAria}>
-        <a href="/services/">{m.common.plans}</a>
-        <a href="/hosting/">Hosting</a>
-        {vpsEnabled && <a href="/vps/">Cloud VPS</a>}
-        <a href="/status/" aria-current="page">{m.common.status}</a>
+        <PublicNav lang={lang} active="status" />
         <div class="product-nav-actions">
           <LangToggle lang={lang} />
           {Astro.locals.account

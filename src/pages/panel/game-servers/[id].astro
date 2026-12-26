@@ -1,5 +1,0 @@
----
-export const prerender = false;
-const id = String(Astro.params.id ?? '');
-return Astro.redirect(`/panel/${encodeURIComponent(id)}/${Astro.url.search}`, 308);
----

@@ -362,7 +362,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             {fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[0]}<strong data-sr-countdown data-target={view.session.ends_at}>…</strong>{fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[1]}
           </p>
           {view.session.service_id && (
-            <a class="ws-primary" href={`/panel/game-servers/${view.session.service_id}/`}><Icon name="play" /> {t.openPanel}</a>
+            <a class="ws-primary" href={`/panel/${view.session.service_id}/`}><Icon name="play" /> {t.openPanel}</a>
           )}
           {view.is_host && (
             <form class="sr-extend" data-sr-extend>
