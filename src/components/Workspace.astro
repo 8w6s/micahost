@@ -981,7 +981,12 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
          closing drawer. */
       workspaceMain?.toggleAttribute('inert', open);
       if (open && moveFocus) {
-        sidebar?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
+        /* Focus after the visibility transition starts, or focus() no-ops;
+           skip controls hidden at this breakpoint (sidebar-top). */
+        requestAnimationFrame(() => setTimeout(() => {
+          [...(sidebar?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])') ?? [])]
+            .find((el) => el.getClientRects().length > 0)?.focus();
+        }, 60));
       } else if (!open && sidebar?.contains(document.activeElement)) {
         button?.focus();
       }

@@ -10,6 +10,7 @@ interface ActiveMenuState {
   trigger: HTMLButtonElement;
   menu: HTMLDivElement;
   cleanup: () => void;
+  onKeyDown: (event: KeyboardEvent) => void;
 }
 
 const SEARCH_THRESHOLD = 8;
@@ -405,6 +406,7 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     select,
     trigger,
     menu,
+    onKeyDown: onMenuKeyDown,
     cleanup: () => {
       menu.removeEventListener('keydown', onMenuKeyDown);
       list.removeEventListener('mousemove', onMouseMove);
@@ -460,6 +462,13 @@ function enhanceSelect(select: HTMLSelectElement) {
   });
 
   trigger.addEventListener('keydown', (event) => {
+    /* Focus stays on the trigger for short lists, so menu keys arrive
+       here, not on the menu element: route them to the open menu
+       instead of toggling it closed (arrow navigation was dead). */
+    if (activeMenu && activeMenu.select === select) {
+      activeMenu.onKeyDown(event);
+      return;
+    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       openMenuFor(select, trigger);

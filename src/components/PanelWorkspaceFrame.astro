@@ -337,7 +337,12 @@ const maskedEmail = (() => {
     document.documentElement.classList.toggle('ws-drawer-open', open);
     panelMain?.toggleAttribute('inert', open);
     if (open && moveFocus) {
-      sidebar?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
+      /* Focus after the visibility transition starts, or focus() no-ops;
+         skip controls hidden at this breakpoint (sidebar-top). */
+      requestAnimationFrame(() => setTimeout(() => {
+        [...(sidebar?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])') ?? [])]
+          .find((el) => el.getClientRects().length > 0)?.focus();
+      }, 60));
     } else if (!open && sidebar?.contains(document.activeElement)) {
       mobileBtn?.focus();
     }
