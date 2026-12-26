@@ -184,7 +184,7 @@ test('profile: paper loaders, folia strict, modded loader, bedrock unsupported',
   const modded = addons.resolveInstallerProfile('minecraft-modded',
     { MINECRAFT_VERSION: '1.21.1', LOADER: 'neoforge' });
   expect(modded.profile?.loaders.mod).toEqual(['neoforge']);
-  expect(modded.profile?.kinds).toEqual(['mod', 'datapack', 'resourcepack']);
+  expect(modded.profile?.kinds).toEqual(['mod', 'modpack', 'datapack', 'resourcepack']);
   expect(modded.profile?.hangar).toBe(false);
 
   expect(addons.resolveInstallerProfile('minecraft-bedrock', {}).reason).toBe('bedrock');

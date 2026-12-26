@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 import { database } from './accounts';
 import {
   ARTIFACT_TARGET_DIRS,
@@ -58,6 +59,9 @@ import { getInfraNode, isPayByPlayService, type InfraNode } from './shop';
  */
 
 export type AddonKind = ArtifactKind;
+/** Searchable/installable kinds in the panel tab; modpack is the
+ *  Modrinth .mrpack flow (modded egg only), the rest are single files. */
+export type InstallerKind = AddonKind | 'modpack';
 export type AddonSource = 'modrinth' | 'hangar';
 
 export const ADDON_KINDS: AddonKind[] = ['plugin', 'mod', 'datapack', 'resourcepack'];
@@ -70,7 +74,7 @@ const CACHE_MAX_ENTRIES = 200;
 export type InstallerErrorCode =
   | 'unsupported' | 'inactive' | 'invalid' | 'not-found' | 'incompatible'
   | 'external-only' | 'hash-mismatch' | 'host-blocked' | 'too-large'
-  | 'file-exists' | 'upstream' | 'unlinked' | 'limit';
+  | 'file-exists' | 'upstream' | 'unlinked' | 'limit' | 'invalid-pack';
 
 export class InstallerError extends Error {
   constructor(
@@ -96,9 +100,11 @@ export interface InstallerProfile {
   mcVersion: string;
   /** Display label: paper/folia/purpur/fabric/forge/neoforge. */
   loader: string;
-  kinds: AddonKind[];
+  kinds: InstallerKind[];
   /** Modrinth loader facet values per kind. */
-  loaders: Partial<Record<AddonKind, string[]>>;
+  loaders: Partial<Record<InstallerKind, string[]>>;
+  /** .mrpack modpack install (modded egg only; Paper cannot run mods). */
+  modpack: boolean;
   /** Hangar PAPER plugins (not for Folia: PAPER builds are not
    *  guaranteed folia-supported). */
   hangar: boolean;
@@ -144,6 +150,7 @@ export function resolveInstallerProfile(
         eggId, mcVersion, loader,
         kinds: ['plugin', 'datapack', 'resourcepack'],
         loaders: { plugin: pluginLoaders, ...shared },
+        modpack: false,
         hangar: loader !== 'folia',
       },
     };
@@ -154,8 +161,9 @@ export function resolveInstallerProfile(
     reason: 'ok',
     profile: {
       eggId, mcVersion, loader,
-      kinds: ['mod', 'datapack', 'resourcepack'],
-      loaders: { mod: [loader], ...shared },
+      kinds: ['mod', 'modpack', 'datapack', 'resourcepack'],
+      loaders: { mod: [loader], modpack: [loader], ...shared },
+      modpack: true,
       hangar: false,
     },
   };
@@ -334,6 +342,40 @@ export function ensureAddonTables() {
     );
     CREATE INDEX IF NOT EXISTS service_addons_service
       ON service_addons(service_id, kind, project_name);
+    CREATE TABLE IF NOT EXISTS service_modpacks (
+      id TEXT PRIMARY KEY,
+      service_id TEXT NOT NULL UNIQUE REFERENCES services(id) ON DELETE CASCADE,
+      source TEXT NOT NULL DEFAULT 'modrinth',
+      project_id TEXT NOT NULL,
+      project_slug TEXT NOT NULL DEFAULT '',
+      project_name TEXT NOT NULL DEFAULT '',
+      version_id TEXT NOT NULL,
+      version_name TEXT NOT NULL DEFAULT '',
+      version_published_at INTEGER,
+      pack_file_name TEXT NOT NULL DEFAULT '',
+      pack_sha256 TEXT NOT NULL DEFAULT '',
+      mc_version TEXT NOT NULL DEFAULT '',
+      loader TEXT NOT NULL DEFAULT '',
+      loader_version TEXT NOT NULL DEFAULT '',
+      file_count INTEGER NOT NULL DEFAULT 0,
+      total_bytes INTEGER NOT NULL DEFAULT 0,
+      prev_snapshot_path TEXT,
+      prev_snapshot_files TEXT NOT NULL DEFAULT '[]',
+      installed_by INTEGER,
+      installed_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS service_modpack_files (
+      modpack_id TEXT NOT NULL REFERENCES service_modpacks(id) ON DELETE CASCADE,
+      service_id TEXT NOT NULL,
+      rel_path TEXT NOT NULL,
+      origin TEXT NOT NULL CHECK (origin IN ('index', 'overrides', 'server-overrides')),
+      sha256 TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (modpack_id, rel_path)
+    );
+    CREATE INDEX IF NOT EXISTS service_modpack_files_service
+      ON service_modpack_files(service_id, rel_path);
   `);
   tablesReadyFor = db;
 }
@@ -443,10 +485,11 @@ async function fetchUpstreamJson(
 
 async function fetchUpstreamBytes(
   url: string, hosts: ReadonlySet<string>, what: string,
+  cap = ARTIFACT_MAX_BYTES, deadlineAt = nowMs() + 120_000,
 ): Promise<Uint8Array> {
   const fetchHttp = deps.fetchHttp ?? fetchArtifactCapped;
   try {
-    return await fetchHttp(url, ARTIFACT_MAX_BYTES, hosts, nowMs() + 120_000);
+    return await fetchHttp(url, cap, hosts, deadlineAt);
   } catch (error) {
     throw mapUpstreamError(error, what);
   }
@@ -458,7 +501,7 @@ async function fetchUpstreamBytes(
 
 export interface AddonSearchHit {
   source: AddonSource;
-  kind: AddonKind;
+  kind: InstallerKind;
   projectId: string;
   slug: string;
   title: string;
@@ -483,7 +526,7 @@ export interface AddonDependencyHint {
 
 export interface AddonVersion {
   source: AddonSource;
-  kind: AddonKind;
+  kind: InstallerKind;
   projectId: string;
   versionId: string;
   versionName: string;
@@ -525,16 +568,24 @@ const HANGAR_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 
 function validateKindSource(
   profile: InstallerProfile, source: string, kind: string,
-): { source: AddonSource; kind: AddonKind } {
+  opts: { allowModpack?: boolean } = {},
+): { source: AddonSource; kind: InstallerKind } {
   if (source !== 'modrinth' && source !== 'hangar') fail('invalid', 'Nguồn không hợp lệ.');
-  if (!ADDON_KINDS.includes(kind as AddonKind)) fail('invalid', 'Loại nội dung không hợp lệ.');
-  if (!profile.kinds.includes(kind as AddonKind)) {
-    fail('incompatible', `Server ${profile.loader} không dùng loại ${kind}.`, 409);
+  if (kind !== 'modpack' && !ADDON_KINDS.includes(kind as AddonKind)) {
+    fail('invalid', 'Loại nội dung không hợp lệ.');
+  }
+  if (kind === 'modpack' && opts.allowModpack === false) {
+    fail('invalid', 'Modpack cài qua luồng modpack riêng, không phải cài file đơn.');
+  }
+  if (!profile.kinds.includes(kind as InstallerKind)) {
+    fail('incompatible', kind === 'modpack'
+      ? 'Modpack .mrpack chỉ cài được trên server Modded (Fabric/Forge/NeoForge); server Paper/Purpur/Folia chạy plugin, không chạy mod.'
+      : `Server ${profile.loader} không dùng loại ${kind}.`, 409);
   }
   if (source === 'hangar' && (kind !== 'plugin' || !profile.hangar)) {
     fail('incompatible', 'Hangar chỉ có plugin PAPER cho server Paper/Purpur.', 409);
   }
-  return { source: source as AddonSource, kind: kind as AddonKind };
+  return { source: source as AddonSource, kind: kind as InstallerKind };
 }
 
 function validateProjectId(source: AddonSource, projectId: string) {
@@ -545,7 +596,7 @@ function validateProjectId(source: AddonSource, projectId: string) {
 /* ---------------- Modrinth ---------------- */
 
 export function buildModrinthSearchUrl(
-  profile: InstallerProfile, kind: AddonKind, query: string, offset: number,
+  profile: InstallerProfile, kind: InstallerKind, query: string, offset: number,
 ): string {
   const facets: string[][] = [[`project_type:${kind}`], [`versions:${profile.mcVersion}`]];
   const loaders = profile.loaders[kind] ?? [];
@@ -560,7 +611,7 @@ export function buildModrinthSearchUrl(
   return `https://api.modrinth.com/v2/search?${params}`;
 }
 
-export function parseModrinthSearch(json: unknown, kind: AddonKind): {
+export function parseModrinthSearch(json: unknown, kind: InstallerKind): {
   hits: AddonSearchHit[]; total: number;
 } {
   const root = record(json);
@@ -593,7 +644,7 @@ export function parseModrinthSearch(json: unknown, kind: AddonKind): {
 }
 
 export function buildModrinthVersionsUrl(
-  profile: InstallerProfile, kind: AddonKind, projectId: string,
+  profile: InstallerProfile, kind: InstallerKind, projectId: string,
 ): string {
   const params = new URLSearchParams({
     loaders: JSON.stringify(profile.loaders[kind] ?? []),
@@ -869,8 +920,11 @@ function markInstalled(serviceId: string, hits: AddonSearchHit[]): AddonSearchHi
   const installed = listInstalledAddons(serviceId);
   const byKey = new Map(installed.map((row) =>
     [`${row.source}:${row.kind}:${row.project_id}`, row.version_name]));
+  const pack = getInstalledModpack(serviceId);
   for (const hit of hits) {
-    hit.installedVersion = byKey.get(`${hit.source}:${hit.kind}:${hit.projectId}`) ?? null;
+    hit.installedVersion = byKey.get(`${hit.source}:${hit.kind}:${hit.projectId}`)
+      ?? (hit.kind === 'modpack' && pack && pack.project_id === hit.projectId
+        ? pack.version_name : null);
   }
   return hits;
 }
@@ -917,9 +971,13 @@ export async function listAddonVersions(
   const { source, kind } = validateKindSource(profile, input.source, input.kind);
   validateProjectId(source, input.projectId);
   const versions = source === 'modrinth'
-    ? parseModrinthVersions(
-      await fetchUpstreamJson(buildModrinthVersionsUrl(profile, kind, input.projectId),
-        MODRINTH_API_HOSTS, 'Modrinth'), profile, kind, input.projectId)
+    ? kind === 'modpack'
+      ? parseModpackVersions(
+        await fetchUpstreamJson(buildModrinthVersionsUrl(profile, kind, input.projectId),
+          MODRINTH_API_HOSTS, 'Modrinth'), profile, input.projectId)
+      : parseModrinthVersions(
+        await fetchUpstreamJson(buildModrinthVersionsUrl(profile, kind, input.projectId),
+          MODRINTH_API_HOSTS, 'Modrinth'), profile, kind, input.projectId)
     : parseHangarVersions(
       await fetchUpstreamJson(buildHangarVersionsUrl(profile, input.projectId),
         HANGAR_API_HOSTS, 'Hangar'), profile, input.projectId);
@@ -1144,7 +1202,8 @@ export async function installAddon(
 ): Promise<{ addon: InstalledAddon; updated: boolean; missingDependencies: AddonDependencyHint[]; warning: string | null }> {
   requireOperable(ctx);
   const profile = ctx.profile!;
-  const { source, kind } = validateKindSource(profile, input.source, input.kind);
+  const { source, kind: kindRaw } = validateKindSource(profile, input.source, input.kind, { allowModpack: false });
+  const kind = kindRaw as AddonKind;
   validateProjectId(source, input.projectId);
   const versionRe = source === 'modrinth' ? MODRINTH_ID_RE : HANGAR_VERSION_RE;
   if (!versionRe.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
@@ -1349,4 +1408,1018 @@ export async function checkAddonUpdates(
   });
   await Promise.all(workers);
   return results;
+}
+
+/* ------------------------------------------------------------------ */
+/* Modrinth modpack (.mrpack) install                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * .mrpack = zip with modrinth.index.json (files to download with
+ * sha1+sha512, env client/server flags, dependencies minecraft +
+ * loader), overrides/ and optional server-overrides/ (applied in that
+ * order on a server) and client-overrides/ (never applied here).
+ * Spec: support.modrinth.com "Modrinth Modpack Format (.mrpack)".
+ *
+ * Safety: the pack is hostile input. Own zip reader (no dependency):
+ * central-directory parse with entry/size/count caps, symlink and
+ * encrypted entries refused, CRC32 verified per extracted file, path
+ * traversal refused, only allowlisted top-level folders, blocked
+ * basenames (ops/whitelist/eula/...) and executable/script extensions
+ * refused, nothing is ever executed. Index downloads only from the
+ * spec allowlist (cdn.modrinth.com / github.com / gitlab.com, plus
+ * GitHub's redirect hosts) through the DNS-pinned fetcher, sha512 +
+ * size verified per file.
+ *
+ * Apply is staging + journal: every file is downloaded/extracted and
+ * verified into `.mica-modpack-staging-<rand>/` first; only then are
+ * files renamed into place, with overwritten/quarantined files moved
+ * to `.mica-modpack-prev-<rand>/` (the pre-install snapshot, kept one
+ * generation and recorded on the pack row). Any failure before the DB
+ * pin rolls the journal back in reverse. Existing mods/*.jar that are
+ * not in the pack are quarantined into the snapshot (a modpack server
+ * must run exactly the pack's mods), never deleted outright.
+ */
+
+export const MRPACK_MAX_BYTES = 128 * 1024 * 1024;
+export const MRPACK_MAX_INDEX_FILES = 600;
+export const MRPACK_MAX_OVERRIDE_FILES = 1000;
+export const MRPACK_MAX_PLAN_FILES = 1500;
+export const MRPACK_MAX_ENTRIES = 4000;
+export const MRPACK_MAX_TOTAL_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
+export const MRPACK_MAX_OVERRIDES_BYTES = 128 * 1024 * 1024;
+const MRPACK_INDEX_MAX_BYTES = 4 * 1024 * 1024;
+const MRPACK_DEADLINE_MS = 15 * 60_000;
+
+/** Spec download domains for index files (initial URL). */
+export const MRPACK_INDEX_HOSTS: ReadonlySet<string> = new Set([
+  'cdn.modrinth.com', 'github.com', 'gitlab.com', 'raw.githubusercontent.com',
+]);
+/** Fetcher allowlist: initial hosts + GitHub release redirect hosts. */
+export const MRPACK_DOWNLOAD_HOSTS: ReadonlySet<string> = new Set([
+  ...MRPACK_INDEX_HOSTS,
+  'objects.githubusercontent.com', 'release-assets.githubusercontent.com',
+  'media.githubusercontent.com',
+]);
+
+export interface InstalledModpack {
+  id: string;
+  service_id: string;
+  source: string;
+  project_id: string;
+  project_slug: string;
+  project_name: string;
+  version_id: string;
+  version_name: string;
+  version_published_at: number | null;
+  pack_file_name: string;
+  pack_sha256: string;
+  mc_version: string;
+  loader: string;
+  loader_version: string;
+  file_count: number;
+  total_bytes: number;
+  prev_snapshot_path: string | null;
+  prev_snapshot_files: string;
+  installed_by: number | null;
+  installed_at: number;
+  updated_at: number;
+}
+
+export interface ModpackFileRecord {
+  modpack_id: string;
+  service_id: string;
+  rel_path: string;
+  origin: 'index' | 'overrides' | 'server-overrides';
+  sha256: string;
+  size_bytes: number;
+}
+
+export function getInstalledModpack(serviceId: string): InstalledModpack | null {
+  ensureAddonTables();
+  return database().query<InstalledModpack, [string]>(
+    'SELECT * FROM service_modpacks WHERE service_id = ?',
+  ).get(serviceId) ?? null;
+}
+
+export function listModpackFiles(serviceId: string): ModpackFileRecord[] {
+  ensureAddonTables();
+  return database().query<ModpackFileRecord, [string]>(
+    'SELECT * FROM service_modpack_files WHERE service_id = ? ORDER BY rel_path',
+  ).all(serviceId);
+}
+
+/* ---------------- zip reader ---------------- */
+
+export interface ZipEntryDesc {
+  name: string;
+  method: number;
+  compressedSize: number;
+  size: number;
+  crc32: number;
+  localOffset: number;
+  isDir: boolean;
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+export function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+const invalidPack = (message: string): never => fail('invalid-pack', message, 422);
+
+/** Parse the central directory; refuses traversal names, symlinks,
+ *  encrypted entries and anything over the entry cap before any
+ *  extraction happens. */
+export function readZipDirectory(bytes: Uint8Array): ZipEntryDesc[] {
+  if (bytes.byteLength < 22) invalidPack('File .mrpack không phải zip hợp lệ.');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (off: number) => view.getUint16(off, true);
+  const u32 = (off: number) => view.getUint32(off, true);
+  // End of central directory: scan the tail (comment up to 64KB).
+  let eocd = -1;
+  const scanFrom = Math.max(0, bytes.byteLength - 22 - 65_536);
+  for (let i = bytes.byteLength - 22; i >= scanFrom; i--) {
+    if (u32(i) === 0x06054b50 && i + 22 + u16(i + 20) === bytes.byteLength) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) invalidPack('File .mrpack không phải zip hợp lệ (thiếu mục lục zip).');
+  const total = u16(eocd + 10);
+  const cdSize = u32(eocd + 12);
+  const cdOffset = u32(eocd + 16);
+  if (total === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    invalidPack('File .mrpack dạng zip64 quá lớn, trình cài đặt không hỗ trợ.');
+  }
+  if (total > MRPACK_MAX_ENTRIES) {
+    invalidPack(`Modpack có quá nhiều file trong zip (>${MRPACK_MAX_ENTRIES}).`);
+  }
+  if (cdOffset + cdSize > bytes.byteLength) invalidPack('Mục lục zip của .mrpack bị hỏng.');
+  const entries: ZipEntryDesc[] = [];
+  const seen = new Set<string>();
+  let off = cdOffset;
+  for (let i = 0; i < total; i++) {
+    if (off + 46 > bytes.byteLength || u32(off) !== 0x02014b50) {
+      invalidPack('Mục lục zip của .mrpack bị hỏng.');
+    }
+    const madeByOs = bytes[off + 5];
+    const flags = u16(off + 8);
+    const method = u16(off + 10);
+    const crc = u32(off + 16);
+    let compressedSize = u32(off + 20);
+    let size = u32(off + 24);
+    const nameLen = u16(off + 28);
+    const extraLen = u16(off + 30);
+    const commentLen = u16(off + 32);
+    const externalAttrs = u32(off + 38);
+    let localOffset = u32(off + 42);
+    const nameStart = off + 46;
+    const extraStart = nameStart + nameLen;
+    const next = extraStart + extraLen + commentLen;
+    if (nameLen === 0 || nameLen > 512 || next > bytes.byteLength) {
+      invalidPack('Tên file trong .mrpack không hợp lệ.');
+    }
+    // zip64 extra field: values in order size, compressed, offset.
+    if (size === 0xffffffff || compressedSize === 0xffffffff || localOffset === 0xffffffff) {
+      let p = extraStart;
+      const extraEnd = extraStart + extraLen;
+      let zip64: number[] = [];
+      while (p + 4 <= extraEnd) {
+        const tag = u16(p);
+        const len = u16(p + 2);
+        if (p + 4 + len > extraEnd) invalidPack('Mục lục zip của .mrpack bị hỏng.');
+        if (tag === 0x0001) {
+          zip64 = [];
+          for (let q = p + 4; q + 8 <= p + 4 + len; q += 8) {
+            const lo = u32(q);
+            const hi = u32(q + 4);
+            if (hi !== 0) invalidPack('File trong .mrpack quá lớn (>4GB).');
+            zip64.push(lo);
+          }
+        }
+        p += 4 + len;
+      }
+      let idx = 0;
+      if (size === 0xffffffff) size = zip64[idx++] ?? -1;
+      if (compressedSize === 0xffffffff) compressedSize = zip64[idx++] ?? -1;
+      if (localOffset === 0xffffffff) localOffset = zip64[idx++] ?? -1;
+      if (size < 0 || compressedSize < 0 || localOffset < 0) {
+        invalidPack('Mục lục zip của .mrpack bị hỏng.');
+      }
+    }
+    const name = new TextDecoder().decode(bytes.subarray(nameStart, nameStart + nameLen));
+    if (flags & 0x1) invalidPack('File .mrpack có mục bị mã hoá, không cài được.');
+    // Unix symlink entries carry file type 0o120000 in external attrs.
+    const unixMode = externalAttrs >>> 16;
+    if (madeByOs === 3 && (unixMode & 0o170000) === 0o120000) {
+      invalidPack(`Modpack chứa symlink (${name}); từ chối giải nén.`);
+    }
+    if (name.includes('\\') || name.includes('\0')
+      || /[\u0000-\u001f\u007f]/.test(name)
+      || name.startsWith('/') || /^[A-Za-z]:/.test(name)
+      || name.split('/').some((seg) => seg === '..' || seg === '.')) {
+      invalidPack(`Đường dẫn trong .mrpack không an toàn: ${name.slice(0, 80)}`);
+    }
+    const isDir = name.endsWith('/');
+    const key = name.toLowerCase();
+    if (!isDir) {
+      if (seen.has(key)) invalidPack(`Modpack có file trùng tên trong zip: ${name.slice(0, 80)}`);
+      seen.add(key);
+    }
+    entries.push({ name, method, compressedSize, size, crc32: crc, localOffset, isDir });
+    off = next;
+  }
+  return entries;
+}
+
+/** Extract one entry with size cap + CRC32 verification. */
+export function extractZipEntry(bytes: Uint8Array, entry: ZipEntryDesc, cap: number): Uint8Array {
+  if (entry.size > cap) {
+    fail('too-large', `File ${entry.name.slice(0, 80)} trong modpack vượt giới hạn kích thước.`, 413);
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const off = entry.localOffset;
+  if (off + 30 > bytes.byteLength || view.getUint32(off, true) !== 0x04034b50) {
+    invalidPack('File .mrpack bị hỏng (header cục bộ không khớp).');
+  }
+  const nameLen = view.getUint16(off + 26, true);
+  const extraLen = view.getUint16(off + 28, true);
+  const dataStart = off + 30 + nameLen + extraLen;
+  const dataEnd = dataStart + entry.compressedSize;
+  if (dataEnd > bytes.byteLength) invalidPack('File .mrpack bị cắt ngắn.');
+  const compressed = bytes.subarray(dataStart, dataEnd);
+  let out: Uint8Array;
+  if (entry.method === 0) {
+    out = compressed.slice();
+  } else if (entry.method === 8) {
+    try {
+      out = inflateRawSync(compressed, { maxOutputLength: cap + 1 });
+    } catch {
+      invalidPack(`Không giải nén được ${entry.name.slice(0, 80)} trong modpack.`);
+    }
+  } else {
+    invalidPack(`Modpack dùng thuật toán nén zip không hỗ trợ (method ${entry.method}).`);
+  }
+  if (out!.byteLength !== entry.size || crc32(out!) !== entry.crc32) {
+    invalidPack(`File ${entry.name.slice(0, 80)} trong modpack hỏng (CRC/kích thước không khớp).`);
+  }
+  return out!;
+}
+
+/* ---------------- pack path safety ---------------- */
+
+const PACK_BLOCKED_BASENAMES = new Set([
+  'ops.json', 'whitelist.json', 'banned-players.json', 'banned-ips.json',
+  'eula.txt', 'usercache.json', 'server.jar', 'server.properties.bak',
+]);
+const PACK_BLOCKED_EXT = new Set([
+  '.sh', '.bat', '.cmd', '.ps1', '.exe', '.dll', '.so', '.dylib', '.com', '.msi',
+]);
+const PACK_ALLOWED_TOP = new Set([
+  'mods', 'config', 'kubejs', 'resourcepacks', 'datapacks',
+  'defaultconfigs', 'scripts', 'patchouli_books', 'global_packs', 'openloader',
+]);
+
+/**
+ * Normalised in-server path for a pack file, or null when unsafe /
+ * outside the allowlist. Index files must live under an allowlisted
+ * folder; overrides may also drop root files (server.properties…)
+ * except blocked basenames and root jars.
+ */
+export function safePackPath(raw: unknown, opts: { index: boolean }): string | null {
+  if (typeof raw !== 'string') return null;
+  const path = raw;
+  if (path.length < 3 || path.length > 240) return null;
+  if (path.includes('\\') || path.includes(':') || /[\u0000-\u001f\u007f]/.test(path)) return null;
+  if (path.startsWith('/') || path.endsWith('/')) return null;
+  const segments = path.split('/');
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..' || seg.length > 120) return null;
+    if (seg.startsWith('.mica')) return null;
+    if (seg.endsWith(' ') || seg.endsWith('.')) return null;
+  }
+  const base = segments[segments.length - 1].toLowerCase();
+  if (PACK_BLOCKED_BASENAMES.has(base)) return null;
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 ? base.slice(dot) : '';
+  if (PACK_BLOCKED_EXT.has(ext)) return null;
+  if (segments.length === 1) {
+    if (opts.index || ext === '.jar') return null;
+    return path;
+  }
+  const top = segments[0].toLowerCase();
+  const isWorldDatapack = top === 'world' && segments[1].toLowerCase() === 'datapacks'
+    && segments.length >= 3;
+  if (!PACK_ALLOWED_TOP.has(top) && !isWorldDatapack) return null;
+  if (top === 'mods' && ext !== '.jar') return null;
+  if ((top === 'resourcepacks' || top === 'datapacks' || isWorldDatapack) && ext !== '.zip') {
+    return null;
+  }
+  return path;
+}
+
+/* ---------------- index parsing / plan ---------------- */
+
+export interface ModpackPlanFile {
+  path: string;
+  origin: 'index' | 'overrides' | 'server-overrides';
+  size: number;
+  /** index files only */
+  sha512?: string;
+  downloads?: string[];
+  /** overrides only */
+  entry?: ZipEntryDesc;
+}
+
+export interface ModpackPlan {
+  packName: string;
+  packVersionId: string;
+  loaderVersion: string;
+  files: ModpackPlanFile[];
+  skippedClientFiles: number;
+  ignoredEntries: number;
+  totalDownloadBytes: number;
+}
+
+const LOADER_DEP_KEYS: Record<string, string> = {
+  'fabric-loader': 'fabric', forge: 'forge', neoforge: 'neoforge',
+  'quilt-loader': 'quilt',
+};
+
+/** Parse + validate a .mrpack against the service profile. Pure: no
+ *  downloads, no writes; throws InstallerError with the reason. */
+export function parseMrpack(bytes: Uint8Array, profile: InstallerProfile): ModpackPlan {
+  const entries = readZipDirectory(bytes);
+  const indexEntry = entries.find((e) => !e.isDir && e.name === 'modrinth.index.json');
+  if (!indexEntry) invalidPack('File .mrpack thiếu modrinth.index.json.');
+  const indexBytes = extractZipEntry(bytes, indexEntry!, MRPACK_INDEX_MAX_BYTES);
+  let index: Record<string, unknown>;
+  try {
+    index = record(JSON.parse(new TextDecoder().decode(indexBytes)) as unknown);
+  } catch {
+    invalidPack('modrinth.index.json trong modpack không phải JSON hợp lệ.');
+  }
+  if (index!.formatVersion !== 1 || str(index!.game) !== 'minecraft') {
+    invalidPack('Modpack không đúng định dạng .mrpack v1 cho Minecraft.');
+  }
+  const dependencies = record(index!.dependencies);
+  const packMc = str(dependencies.minecraft);
+  if (!packMc) invalidPack('Modpack không khai báo phiên bản Minecraft (dependencies.minecraft).');
+  if (packMc !== profile.mcVersion) {
+    fail('incompatible',
+      `Modpack cần Minecraft ${packMc}, server đang chạy ${profile.mcVersion}. Đổi phiên bản server trước khi cài pack này.`, 409);
+  }
+  const loaderDeps = Object.keys(LOADER_DEP_KEYS).filter((key) => key in dependencies);
+  if (loaderDeps.length !== 1) {
+    fail('incompatible',
+      loaderDeps.length === 0
+        ? 'Modpack không khai báo loader (fabric-loader/forge/neoforge) nên không cài lên server Modded được.'
+        : 'Modpack khai báo nhiều loader cùng lúc, không xác định được loader cho server.', 409);
+  }
+  const packLoader = LOADER_DEP_KEYS[loaderDeps[0]];
+  const loaderVersion = str(dependencies[loaderDeps[0]]).slice(0, 40);
+  if (packLoader === 'quilt') {
+    fail('incompatible',
+      'Modpack dùng Quilt loader; egg Modded hiện chỉ có Fabric/Forge/NeoForge.', 409);
+  }
+  if (packLoader !== profile.loader) {
+    fail('incompatible',
+      `Modpack cần loader ${packLoader}${loaderVersion ? ` ${loaderVersion}` : ''}, server đang chạy ${profile.loader}. Đổi loader của server trước khi cài pack này.`, 409);
+  }
+
+  const plan = new Map<string, ModpackPlanFile>();
+  const putPlan = (file: ModpackPlanFile, replace: boolean) => {
+    const key = file.path.toLowerCase();
+    const existing = plan.get(key);
+    if (existing && !replace) {
+      invalidPack(`Modpack có hai file cùng đích ${file.path}.`);
+    }
+    if (existing && existing.origin === file.origin) {
+      invalidPack(`Modpack có hai file cùng đích ${file.path}.`);
+    }
+    plan.set(key, file);
+  };
+
+  const rawFiles = Array.isArray(index!.files) ? index!.files : null;
+  if (!rawFiles) invalidPack('modrinth.index.json thiếu danh sách files.');
+  if (rawFiles!.length > MRPACK_MAX_INDEX_FILES) {
+    fail('limit', `Modpack có quá nhiều file cần tải (>${MRPACK_MAX_INDEX_FILES}).`, 409);
+  }
+  let skippedClientFiles = 0;
+  let totalDownloadBytes = 0;
+  for (const raw of rawFiles!) {
+    const file = record(raw);
+    const env = record(file.env);
+    // Client-only files (shaders, minimap…) never land on the server;
+    // skip before path/host validation so their client paths
+    // (shaderpacks/…) do not fail the whole pack.
+    if (str(env.server) === 'unsupported') {
+      skippedClientFiles++;
+      continue;
+    }
+    const path = safePackPath(file.path, { index: true });
+    if (!path) {
+      invalidPack(`Đường dẫn file trong modpack không được phép: ${str(file.path).slice(0, 80)}`);
+    }
+    const hashes = record(file.hashes);
+    const sha512 = str(hashes.sha512).toLowerCase();
+    if (!/^[0-9a-f]{128}$/.test(sha512)) {
+      invalidPack(`File ${path} trong modpack thiếu sha512 để đối chiếu.`);
+    }
+    const size = num(file.fileSize);
+    if (!Number.isInteger(size) || size <= 0 || size > ARTIFACT_MAX_BYTES) {
+      fail('too-large', `File ${path} trong modpack vượt giới hạn 64MB/file.`, 413);
+    }
+    const downloadsRaw = Array.isArray(file.downloads) ? file.downloads : [];
+    const downloads = downloadsRaw
+      .filter((d): d is string => typeof d === 'string')
+      .slice(0, 8)
+      .filter((url) => {
+        try {
+          assertAllowedArtifactHost(url, MRPACK_INDEX_HOSTS);
+          return true;
+        } catch { return false; }
+      });
+    if (!downloads.length) {
+      fail('host-blocked',
+        `File ${path} trong modpack không có link tải trên host cho phép (cdn.modrinth.com, github.com, gitlab.com).`, 502);
+    }
+    totalDownloadBytes += size;
+    if (totalDownloadBytes > MRPACK_MAX_TOTAL_DOWNLOAD_BYTES) {
+      fail('too-large', 'Tổng dung lượng modpack vượt giới hạn 1GB của trình cài đặt.', 413);
+    }
+    putPlan({ path: path!, origin: 'index', size, sha512, downloads }, false);
+  }
+
+  let ignoredEntries = 0;
+  let overrideFiles = 0;
+  let overridesBytes = 0;
+  // Layer order: overrides first, server-overrides on top;
+  // client-overrides never applied on a server.
+  for (const prefix of ['overrides/', 'server-overrides/'] as const) {
+    for (const entry of entries) {
+      if (entry.isDir || !entry.name.startsWith(prefix)) continue;
+      const rel = entry.name.slice(prefix.length);
+      const path = safePackPath(rel, { index: false });
+      if (!path) {
+        invalidPack(`File overrides không được phép: ${entry.name.slice(0, 100)}`);
+      }
+      if (entry.size > ARTIFACT_MAX_BYTES) {
+        fail('too-large', `File ${entry.name.slice(0, 80)} trong overrides vượt giới hạn 64MB.`, 413);
+      }
+      overrideFiles++;
+      overridesBytes += entry.size;
+      if (overrideFiles > MRPACK_MAX_OVERRIDE_FILES
+        || overridesBytes > MRPACK_MAX_OVERRIDES_BYTES) {
+        fail('too-large', 'Phần overrides của modpack vượt giới hạn của trình cài đặt.', 413);
+      }
+      putPlan({
+        path: path!,
+        origin: prefix === 'overrides/' ? 'overrides' : 'server-overrides',
+        size: entry.size,
+        entry,
+      }, true);
+    }
+  }
+  for (const entry of entries) {
+    if (entry.isDir || entry.name === 'modrinth.index.json') continue;
+    if (entry.name.startsWith('overrides/') || entry.name.startsWith('server-overrides/')) continue;
+    ignoredEntries++; // client-overrides/ and anything else
+  }
+  const files = [...plan.values()].sort((a, b) => a.path.localeCompare(b.path));
+  if (!files.length) invalidPack('Modpack không có file nào cài được lên server.');
+  if (files.length > MRPACK_MAX_PLAN_FILES) {
+    fail('limit', `Modpack có quá nhiều file (>${MRPACK_MAX_PLAN_FILES}).`, 409);
+  }
+  return {
+    packName: str(index!.name).slice(0, 120),
+    packVersionId: str(index!.versionId).slice(0, 80),
+    loaderVersion,
+    files,
+    skippedClientFiles,
+    ignoredEntries,
+    totalDownloadBytes: files
+      .filter((f) => f.origin === 'index')
+      .reduce((sum, f) => sum + f.size, 0),
+  };
+}
+
+/* ---------------- versions / search shapes ---------------- */
+
+export function parseModpackVersions(
+  json: unknown, profile: InstallerProfile, projectId: string,
+): AddonVersion[] {
+  const list = Array.isArray(json) ? json : [];
+  return list.flatMap((raw) => {
+    const version = record(raw);
+    const versionId = str(version.id);
+    if (!MODRINTH_ID_RE.test(versionId)) return [];
+    if (str(version.project_id) && str(version.project_id) !== projectId) return [];
+    const loaders = strList(version.loaders).map((l) => l.toLowerCase());
+    if (!loaders.includes(profile.loader)) return [];
+    if (!strList(version.game_versions).includes(profile.mcVersion)) return [];
+    const file = modrinthPrimaryFile(version);
+    const rawName = file ? str(file.filename).trim() : '';
+    const fileName = FILE_NAME_RE.test(rawName) && !rawName.includes('..')
+      && rawName.toLowerCase().endsWith('.mrpack') ? rawName : null;
+    const size = file ? num(file.size) : 0;
+    return [{
+      source: 'modrinth' as const,
+      kind: 'modpack' as const,
+      projectId,
+      versionId,
+      versionName: str(version.version_number, versionId).slice(0, 80),
+      versionType: str(version.version_type, 'release'),
+      publishedAt: typeof version.date_published === 'string' ? version.date_published : null,
+      downloads: num(version.downloads),
+      fileName,
+      sizeBytes: size > 0 ? size : null,
+      gameVersions: strList(version.game_versions).slice(0, 12),
+      loaders: strList(version.loaders).slice(0, 8),
+      dependencies: [],
+      installable: Boolean(fileName) && size > 0 && size <= MRPACK_MAX_BYTES,
+      blockedReason: !fileName ? 'bad-file' : size > MRPACK_MAX_BYTES ? 'too-large' : null,
+    }];
+  }).sort((a, b) => String(b.publishedAt ?? '').localeCompare(String(a.publishedAt ?? '')))
+    .slice(0, 30);
+}
+
+/* ---------------- install / remove / update-check ---------------- */
+
+interface PackJournalEntry {
+  target: string;
+  prevPath: string | null;
+  appliedNew: boolean;
+}
+
+const parentDir = (path: string) => {
+  const idx = path.lastIndexOf('/');
+  return idx > 0 ? path.slice(0, idx) : '';
+};
+const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+export async function installModpack(
+  ctx: InstallerContext,
+  input: {
+    projectId: string; versionId: string;
+    projectName?: string; projectSlug?: string; actorId: number;
+  },
+): Promise<{
+  modpack: InstalledModpack;
+  updated: boolean;
+  replacedProjectName: string | null;
+  stats: {
+    downloadedFiles: number; overrideFiles: number;
+    skippedClientFiles: number; quarantinedMods: number;
+    removedOldFiles: number; totalBytes: number;
+    unlinkedAddons: number;
+  };
+  prevSnapshotPath: string | null;
+  prevSnapshotFiles: string[];
+  warning: string | null;
+}> {
+  requireOperable(ctx);
+  const profile = ctx.profile!;
+  if (!profile.modpack) {
+    fail('incompatible',
+      'Modpack .mrpack chỉ cài được trên server Modded (Fabric/Forge/NeoForge).', 409);
+  }
+  validateProjectId('modrinth', input.projectId);
+  if (!MODRINTH_ID_RE.test(input.versionId)) fail('invalid', 'Mã phiên bản không hợp lệ.');
+
+  // Fresh version metadata; compatibility re-validated, never trusted
+  // from search/client (same rule as single-file installs).
+  const versionJson = await fetchUpstreamJson(
+    `https://api.modrinth.com/v2/version/${encodeURIComponent(input.versionId)}`,
+    MODRINTH_API_HOSTS, 'Modrinth', { fresh: true });
+  const version = record(versionJson);
+  if (str(version.id) !== input.versionId || str(version.project_id) !== input.projectId) {
+    fail('not-found', 'Phiên bản không thuộc dự án modpack đã chọn trên Modrinth.', 404);
+  }
+  const parsedVersion = parseModpackVersions([versionJson], profile, input.projectId)[0];
+  if (!parsedVersion) {
+    fail('incompatible',
+      `Phiên bản modpack này không khớp Minecraft ${profile.mcVersion} / ${profile.loader} của server.`, 409);
+  }
+  if (!parsedVersion!.installable) {
+    fail(parsedVersion!.blockedReason === 'too-large' ? 'too-large' : 'invalid-pack',
+      parsedVersion!.blockedReason === 'too-large'
+        ? 'File .mrpack vượt giới hạn 128MB của trình cài đặt.'
+        : 'File chính của phiên bản không phải .mrpack hợp lệ.', 413);
+  }
+  const file = modrinthPrimaryFile(version)!;
+  const size = num(file.size);
+  const sha512 = str(record(file.hashes).sha512).toLowerCase();
+  if (!/^[0-9a-f]{128}$/.test(sha512)) {
+    fail('hash-mismatch', 'Modrinth không cung cấp sha512 để đối chiếu file .mrpack.', 502);
+  }
+  try {
+    assertAllowedArtifactHost(str(file.url), MODRINTH_DOWNLOAD_HOSTS);
+  } catch {
+    fail('host-blocked', 'Link tải .mrpack không nằm trên host Modrinth cho phép (cdn.modrinth.com).', 502);
+  }
+  const deadlineAt = nowMs() + MRPACK_DEADLINE_MS;
+  const packBytes = await fetchUpstreamBytes(
+    str(file.url), MODRINTH_DOWNLOAD_HOSTS, 'Modrinth', MRPACK_MAX_BYTES, deadlineAt);
+  if (packBytes.byteLength !== size
+    || createHash('sha512').update(packBytes).digest('hex') !== sha512) {
+    fail('hash-mismatch', 'File .mrpack tải về không khớp sha512/kích thước trên Modrinth; chưa ghi vào server.', 502);
+  }
+  const plan = parseMrpack(packBytes, profile);
+
+  ensureAddonTables();
+  const db = database();
+  const existing = getInstalledModpack(ctx.serviceId);
+  const existingFiles = existing ? listModpackFiles(ctx.serviceId) : [];
+  const planKeys = new Set(plan.files.map((f) => f.path.toLowerCase()));
+
+  // Existing mods must be listable before anything moves: jars outside
+  // the pack get quarantined, and guessing here would corrupt the set.
+  await fileOps.ensureDir(ctx, 'mods').catch(() => undefined);
+  let existingMods: string[];
+  try {
+    existingMods = await fileOps.listFiles(ctx, 'mods');
+  } catch {
+    fail('upstream', 'Không đọc được thư mục mods/ trên node; chưa thay đổi gì.', 502);
+  }
+  const quarantined = existingMods!
+    .filter((name) => name.toLowerCase().endsWith('.jar')
+      && !planKeys.has(`mods/${name}`.toLowerCase()))
+    .map((name) => `mods/${name}`);
+  const removedOld = existingFiles
+    .map((f) => f.rel_path)
+    .filter((path) => !planKeys.has(path.toLowerCase())
+      && !quarantined.some((q) => q.toLowerCase() === path.toLowerCase()));
+
+  const rand = randomUUID().replace(/-/g, '').slice(0, 8);
+  const stagingDir = `.mica-modpack-staging-${rand}`;
+  const prevDir = `.mica-modpack-prev-${rand}`;
+  const ensuredDirs = new Set<string>();
+  const ensureParent = async (path: string) => {
+    const dir = parentDir(path);
+    if (!dir || ensuredDirs.has(dir)) return;
+    ensuredDirs.add(dir);
+    await fileOps.ensureDir(ctx, dir);
+  };
+  const stagedPaths: string[] = [];
+  const cleanupStaging = async () => {
+    for (const path of stagedPaths) {
+      await fileOps.deleteFile(ctx, `${stagingDir}/${path}`).catch(() => undefined);
+    }
+    await fileOps.deleteFile(ctx, stagingDir).catch(() => undefined);
+  };
+
+  /* Stage: download/extract + verify everything before touching the
+   * live folders. Index downloads run 4-wide; first failure stops new
+   * work and the whole staging tree is removed. */
+  const fileSha256 = new Map<string, string>();
+  let downloadedFiles = 0;
+  let overrideFiles = 0;
+  try {
+    let cursor = 0;
+    let failure: unknown = null;
+    const stageOne = async (planFile: ModpackPlanFile) => {
+      let bytes: Uint8Array;
+      if (planFile.origin === 'index') {
+        let lastError: unknown = null;
+        let got: Uint8Array | null = null;
+        for (const url of planFile.downloads!) {
+          try {
+            const candidate = await fetchUpstreamBytes(
+              url, MRPACK_DOWNLOAD_HOSTS, 'Modrinth', ARTIFACT_MAX_BYTES, deadlineAt);
+            if (candidate.byteLength !== planFile.size
+              || createHash('sha512').update(candidate).digest('hex') !== planFile.sha512) {
+              lastError = new InstallerError('hash-mismatch',
+                `File ${planFile.path} tải về không khớp sha512 trong modpack; chưa ghi vào server.`, 502);
+              continue;
+            }
+            got = candidate;
+            break;
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        if (!got) throw lastError ?? new InstallerError('upstream', `Không tải được ${planFile.path}.`, 502);
+        bytes = got;
+        downloadedFiles++;
+      } else {
+        bytes = extractZipEntry(packBytes, planFile.entry!, ARTIFACT_MAX_BYTES);
+        overrideFiles++;
+      }
+      fileSha256.set(planFile.path, createHash('sha256').update(bytes).digest('hex'));
+      await ensureParent(`${stagingDir}/${planFile.path}`);
+      await fileOps.writeFile(ctx, `${stagingDir}/${planFile.path}`, bytes);
+      stagedPaths.push(planFile.path);
+    };
+    const workers = Array.from(
+      { length: Math.min(4, plan.files.length) },
+      async () => {
+        while (cursor < plan.files.length && !failure) {
+          const planFile = plan.files[cursor++];
+          try {
+            await stageOne(planFile);
+          } catch (error) {
+            failure ??= error;
+          }
+        }
+      },
+    );
+    await Promise.all(workers);
+    if (failure) throw failure;
+  } catch (error) {
+    await cleanupStaging();
+    if (error instanceof InstallerError) throw error;
+    fail('upstream', 'Không ghi được file modpack vào vùng đệm trên node; chưa thay đổi server.', 502);
+  }
+
+  /* Commit: journal every move so a failure can roll back in reverse.
+   * Overwritten and quarantined/removed files land in the prev
+   * snapshot instead of being deleted. */
+  const journal: PackJournalEntry[] = [];
+  const listingCache = new Map<string, Set<string> | null>();
+  const existsKnown = async (path: string): Promise<boolean> => {
+    const dir = parentDir(path) || '.';
+    if (!listingCache.has(dir)) {
+      try {
+        const names = await fileOps.listFiles(ctx, dir === '.' ? '' : dir);
+        listingCache.set(dir, new Set(names.map((n) => n.toLowerCase())));
+      } catch {
+        listingCache.set(dir, null);
+      }
+    }
+    return listingCache.get(dir)?.has(baseName(path).toLowerCase()) ?? false;
+  };
+  const moveToPrev = async (target: string): Promise<string | null> => {
+    const prevPath = `${prevDir}/${target}`;
+    await ensureParent(prevPath);
+    try {
+      await fileOps.renameFile(ctx, target, prevPath);
+      return prevPath;
+    } catch {
+      if (await existsKnown(target)) {
+        throw new InstallerError('upstream',
+          `Không di chuyển được file cũ ${target} vào bản chụp dự phòng; đã dừng và hoàn tác.`, 502);
+      }
+      return null; // did not exist
+    }
+  };
+  const rollback = async (): Promise<string[]> => {
+    const problems: string[] = [];
+    for (const entry of [...journal].reverse()) {
+      try {
+        if (entry.appliedNew) {
+          await fileOps.deleteFile(ctx, entry.target).catch(() => undefined);
+        }
+        if (entry.prevPath) {
+          await ensureParent(entry.target).catch(() => undefined);
+          await fileOps.renameFile(ctx, entry.prevPath, entry.target);
+        }
+      } catch {
+        problems.push(entry.target);
+      }
+    }
+    return problems;
+  };
+
+  try {
+    for (const target of [...quarantined, ...removedOld]) {
+      const prevPath = await moveToPrev(target);
+      journal.push({ target, prevPath, appliedNew: false });
+    }
+    for (const planFile of plan.files) {
+      const prevPath = await moveToPrev(planFile.path);
+      const entry: PackJournalEntry = { target: planFile.path, prevPath, appliedNew: false };
+      journal.push(entry);
+      await ensureParent(planFile.path);
+      await fileOps.renameFile(ctx, `${stagingDir}/${planFile.path}`, planFile.path);
+      entry.appliedNew = true;
+    }
+  } catch (error) {
+    const problems = await rollback();
+    await cleanupStaging();
+    const base = error instanceof InstallerError
+      ? error.message
+      : 'Không áp được modpack lên server qua node; đã hoàn tác về trạng thái cũ.';
+    fail('upstream',
+      problems.length
+        ? `${base} Hoàn tác chưa trọn với: ${problems.slice(0, 5).join(', ')} — kiểm tra mục Tệp và thư mục ${prevDir}/.`
+        : base, 502);
+  }
+
+  const prevSnapshotFiles = journal
+    .filter((entry) => entry.prevPath)
+    .map((entry) => entry.target);
+  const now = nowMs();
+  const label = (input.projectName ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ')
+    .trim().slice(0, 120);
+  const slugLabel = (input.projectSlug ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  const totalBytes = plan.files.reduce((sum, f) => sum + f.size, 0);
+  const packId = existing?.id ?? randomUUID();
+  let unlinkedAddons = 0;
+  try {
+    const run = db.transaction(() => {
+      db.query(`INSERT INTO service_modpacks
+        (id, service_id, source, project_id, project_slug, project_name,
+         version_id, version_name, version_published_at, pack_file_name,
+         pack_sha256, mc_version, loader, loader_version, file_count,
+         total_bytes, prev_snapshot_path, prev_snapshot_files,
+         installed_by, installed_at, updated_at)
+        VALUES (?, ?, 'modrinth', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(service_id) DO UPDATE SET
+          project_id = excluded.project_id,
+          project_slug = excluded.project_slug,
+          project_name = excluded.project_name,
+          version_id = excluded.version_id,
+          version_name = excluded.version_name,
+          version_published_at = excluded.version_published_at,
+          pack_file_name = excluded.pack_file_name,
+          pack_sha256 = excluded.pack_sha256,
+          mc_version = excluded.mc_version,
+          loader = excluded.loader,
+          loader_version = excluded.loader_version,
+          file_count = excluded.file_count,
+          total_bytes = excluded.total_bytes,
+          prev_snapshot_path = excluded.prev_snapshot_path,
+          prev_snapshot_files = excluded.prev_snapshot_files,
+          installed_by = excluded.installed_by,
+          updated_at = excluded.updated_at`)
+        .run(packId, ctx.serviceId, input.projectId, slugLabel,
+          label || plan.packName || input.projectId,
+          input.versionId, parsedVersion!.versionName,
+          parsedVersion!.publishedAt ? Date.parse(parsedVersion!.publishedAt) || null : null,
+          parsedVersion!.fileName,
+          createHash('sha256').update(packBytes).digest('hex'),
+          profile.mcVersion, profile.loader, plan.loaderVersion,
+          plan.files.length, totalBytes,
+          prevSnapshotFiles.length ? prevDir : null,
+          JSON.stringify(prevSnapshotFiles),
+          input.actorId, existing?.installed_at ?? now, now);
+      db.query('DELETE FROM service_modpack_files WHERE service_id = ?')
+        .run(ctx.serviceId);
+      const insertFile = db.query(`INSERT INTO service_modpack_files
+        (modpack_id, service_id, rel_path, origin, sha256, size_bytes)
+        VALUES (?, ?, ?, ?, ?, ?)`);
+      for (const planFile of plan.files) {
+        insertFile.run(packId, ctx.serviceId, planFile.path, planFile.origin,
+          fileSha256.get(planFile.path) ?? '', planFile.size);
+      }
+      // Single-file addon records whose file the pack overwrote or
+      // quarantined no longer describe disk state; unlink them.
+      const addonRows = db.query<{ id: string; target_dir: string; file_name: string }, [string]>(
+        'SELECT id, target_dir, file_name FROM service_addons WHERE service_id = ?',
+      ).all(ctx.serviceId);
+      const touched = new Set([
+        ...planKeys,
+        ...quarantined.map((q) => q.toLowerCase()),
+      ]);
+      for (const row of addonRows) {
+        if (touched.has(`${row.target_dir}/${row.file_name}`.toLowerCase())) {
+          db.query('DELETE FROM service_addons WHERE id = ?').run(row.id);
+          unlinkedAddons++;
+        }
+      }
+    });
+    run();
+  } catch (error) {
+    const problems = await rollback();
+    await cleanupStaging();
+    fail('upstream',
+      problems.length
+        ? `Không ghi được bản ghi modpack và hoàn tác chưa trọn với: ${problems.slice(0, 5).join(', ')}.`
+        : 'Không ghi được bản ghi modpack; đã hoàn tác về trạng thái cũ.', 502);
+  }
+
+  await cleanupStaging();
+  // One snapshot generation: drop the previous install's prev files.
+  let warning: string | null = null;
+  if (existing?.prev_snapshot_path
+    && /^\.mica-modpack-prev-[a-z0-9]{8}$/.test(existing.prev_snapshot_path)
+    && existing.prev_snapshot_path !== prevDir) {
+    try {
+      const oldFiles = JSON.parse(existing.prev_snapshot_files) as unknown;
+      for (const rel of Array.isArray(oldFiles) ? oldFiles : []) {
+        if (typeof rel === 'string' && safePackPath(rel, { index: false })) {
+          await fileOps.deleteFile(ctx, `${existing.prev_snapshot_path}/${rel}`)
+            .catch(() => undefined);
+        }
+      }
+      await fileOps.deleteFile(ctx, existing.prev_snapshot_path).catch(() => undefined);
+    } catch {
+      warning = `Chưa dọn được bản chụp dự phòng cũ ${existing.prev_snapshot_path}/; xoá tay trong mục Tệp nếu muốn.`;
+    }
+  }
+
+  return {
+    modpack: getInstalledModpack(ctx.serviceId)!,
+    updated: Boolean(existing && existing.project_id === input.projectId),
+    replacedProjectName: existing && existing.project_id !== input.projectId
+      ? existing.project_name : null,
+    stats: {
+      downloadedFiles,
+      overrideFiles,
+      skippedClientFiles: plan.skippedClientFiles,
+      quarantinedMods: quarantined.length,
+      removedOldFiles: removedOld.length,
+      totalBytes,
+      unlinkedAddons,
+    },
+    prevSnapshotPath: prevSnapshotFiles.length ? prevDir : null,
+    prevSnapshotFiles,
+    warning,
+  };
+}
+
+export async function removeModpack(
+  ctx: InstallerContext,
+): Promise<{ removed: InstalledModpack; deletedFiles: number; missingFiles: number }> {
+  requireOperable(ctx);
+  ensureAddonTables();
+  const pack = getInstalledModpack(ctx.serviceId);
+  if (!pack) fail('not-found', 'Server chưa cài modpack nào qua trình cài đặt.', 404);
+  const files = listModpackFiles(ctx.serviceId);
+  let deletedFiles = 0;
+  let missingFiles = 0;
+  const failed: ModpackFileRecord[] = [];
+  for (const file of files) {
+    try {
+      await fileOps.deleteFile(ctx, file.rel_path);
+      deletedFiles++;
+    } catch {
+      const onDisk = await fileOps.listFiles(ctx, parentDir(file.rel_path) || '')
+        .catch(() => null);
+      if (onDisk && !onDisk.some((n) => n.toLowerCase() === baseName(file.rel_path).toLowerCase())) {
+        missingFiles++;
+      } else {
+        failed.push(file);
+      }
+    }
+  }
+  const db = database();
+  if (failed.length) {
+    // Keep the record with only the files that could not be deleted,
+    // so a retry finishes the job instead of orphaning them.
+    const keep = new Set(failed.map((f) => f.rel_path));
+    for (const file of files) {
+      if (!keep.has(file.rel_path)) {
+        db.query('DELETE FROM service_modpack_files WHERE modpack_id = ? AND rel_path = ?')
+          .run(pack!.id, file.rel_path);
+      }
+    }
+    fail('upstream',
+      `Chưa xoá được ${failed.length} file của modpack (vd ${failed[0].rel_path}); bản ghi vẫn giữ để thử gỡ lại.`, 502);
+  }
+  db.query('DELETE FROM service_modpack_files WHERE modpack_id = ?').run(pack!.id);
+  db.query('DELETE FROM service_modpacks WHERE id = ? AND service_id = ?')
+    .run(pack!.id, ctx.serviceId);
+  return { removed: pack!, deletedFiles, missingFiles };
+}
+
+export async function checkModpackUpdate(
+  ctx: InstallerContext,
+): Promise<AddonUpdateInfo | null> {
+  const profile = requireProfile(ctx);
+  const pack = getInstalledModpack(ctx.serviceId);
+  if (!pack || !profile.modpack) return null;
+  try {
+    const versions = parseModpackVersions(
+      await fetchUpstreamJson(
+        buildModrinthVersionsUrl(profile, 'modpack', pack.project_id),
+        MODRINTH_API_HOSTS, 'Modrinth'),
+      profile, pack.project_id);
+    const latest = pickLatest(versions);
+    const latestAt = latest?.publishedAt ? Date.parse(latest.publishedAt) : null;
+    const newer = Boolean(latest)
+      && latest!.versionId !== pack.version_id
+      && (pack.version_published_at === null || latestAt === null
+        || latestAt > pack.version_published_at);
+    return {
+      installId: pack.id,
+      updateAvailable: newer,
+      latestVersionId: latest?.versionId ?? null,
+      latestVersionName: latest?.versionName ?? null,
+      latestPublishedAt: latest?.publishedAt ?? null,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      installId: pack.id,
+      updateAvailable: false,
+      latestVersionId: null,
+      latestVersionName: null,
+      latestPublishedAt: null,
+      error: error instanceof Error ? error.message : 'Không kiểm tra được.',
+    };
+  }
 }
