@@ -135,11 +135,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {products.length > 0 && (
         <details class="sr-bundle-details">
           <summary>{t.bundleBuyToggle}</summary>
-        <form class="sr-form" data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-5h-factor={pricingCfg.session5hFactor} data-sr-bundle-bps={JSON.stringify({ 5: pricingCfg.bundleDiscountBps.sessions5, 10: pricingCfg.bundleDiscountBps.sessions10, 20: pricingCfg.bundleDiscountBps.sessions20 })}>
+        <form class="sr-form" data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-factor5h={pricingCfg.session5hFactor} data-sr-bundle-bps={JSON.stringify({ 5: pricingCfg.bundleDiscountBps.sessions5, 10: pricingCfg.bundleDiscountBps.sessions10, 20: pricingCfg.bundleDiscountBps.sessions20 })}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
-                <option value={product.id} data-session-3h={product.session_3h_vnd} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
@@ -218,11 +218,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {products.length === 0 ? (
         <p class="client-alert">{t.noProducts}</p>
       ) : (
-        <form class="sr-form" data-sr-create data-account-id={String(account.id)} data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-5h-factor={pricingCfg.session5hFactor}>
+        <form class="sr-form" data-sr-create data-account-id={String(account.id)} data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-factor5h={pricingCfg.session5hFactor}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
-                <option value={product.id} data-session-3h={product.session_3h_vnd} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
@@ -769,9 +769,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     const hours = createForm.querySelector<HTMLSelectElement>('[data-sr-hours]')!;
     const split = createForm.querySelector<HTMLSelectElement>('[data-sr-split]')!;
     const update = () => {
-      const base3h = Number(product.selectedOptions[0]?.dataset.session3h || 20000);
+      const base3h = Number(product.selectedOptions[0]?.dataset.session3hVnd) || Number(createForm.dataset.srMinPrice || 0);
       const h = Number(hours.value); const count = Number(split.value);
-      const factor5h = Number(createForm.dataset.sr5hFactor || 1.5);
+      const factor5h = Number(createForm.dataset.srFactor5h || 1.5);
       const total = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? factor5h : h / 3)) / 1000) * 1000;
       const friend = Math.floor(total / count);
       createForm.querySelector('[data-sr-total]')!.textContent = vnd(total);
@@ -835,9 +835,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     let packs: Record<number, number> = { 5: 500, 10: 1000, 20: 1500 };
     try { packs = JSON.parse(bundleForm.dataset.srBundleBps || '{}'); } catch { /* fallback */ }
     const updateBundle = () => {
-      const base3h = Number(product.selectedOptions[0]?.dataset.session3h || 20000);
+      const base3h = Number(product.selectedOptions[0]?.dataset.session3hVnd) || Number(bundleForm.dataset.srMinPrice || 0);
       const h = Number(hours.value); const count = Number(sessions.value);
-      const factor5h = Number(bundleForm.dataset.sr5hFactor || 1.5);
+      const factor5h = Number(bundleForm.dataset.srFactor5h || 1.5);
       const list = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? factor5h : h / 3)) / 1000) * 1000;
       const per = Math.max(100, Math.floor((list * (10000 - (packs[count] ?? 0))) / 10000 / 100) * 100);
       bundleForm.querySelector('[data-sr-bundle-total]')!.textContent = vnd(per * count);
