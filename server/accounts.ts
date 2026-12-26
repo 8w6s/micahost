@@ -489,6 +489,12 @@ export function database() {
   db!.run('CREATE INDEX IF NOT EXISTS services_panel_status_expiry ON services(panel_type, status, expires_at)');
   db!.run('CREATE INDEX IF NOT EXISTS services_status_expiry ON services(status, expires_at)');
   db!.run('CREATE INDEX IF NOT EXISTS invoices_status_due ON invoices(status, due_at)');
+  // Expression indexes matching the admin list ORDER BY CASE ... LIMIT
+  // shapes, so SQLite walks in order and stops at the limit instead of
+  // scanning + sorting every row (perf 2026-12-27).
+  db!.run("CREATE INDEX IF NOT EXISTS invoices_admin_list ON invoices((CASE status WHEN 'unpaid' THEN 0 ELSE 1 END), due_at)");
+  db!.run("CREATE INDEX IF NOT EXISTS services_admin_list ON services((CASE status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END), created_at)");
+  db!.run('CREATE INDEX IF NOT EXISTS orders_created ON orders(created_at DESC)');
   addColumn('orders', 'billing_anchor_at', 'billing_anchor_at INTEGER');
   addColumn('orders', 'ssh_public_key', 'ssh_public_key TEXT');
   addColumn('services', 'ssh_username', 'ssh_username TEXT');
