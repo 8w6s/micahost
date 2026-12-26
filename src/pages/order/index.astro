@@ -9,7 +9,7 @@ import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, li
 import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
 import { quotaCheckoutState, resolveOrderSelection } from '../../lib/order-selection';
 import { isVpsEnabled } from '../../lib/features';
-import { PublishError, hasEnabledInfraNode, joinWaitlist, leaveWaitlist, monthlySlotFits, myInterests, myWaitlist, quotaState, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
+import { PublishError, hasEnabledInfraNode, joinWaitlist, leaveWaitlist, monthlySlotFits, myInterests, myWaitlist, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
 import InterestBox from '../../components/InterestBox.astro';
 import { parseRamGb } from '../../../server/pricing';
 
@@ -114,7 +114,6 @@ const initialContinueHref = currentPlan
 // Quota gói tháng game: hết slot thì mời vào danh sách chờ thay vì đặt mua.
 // Tính cho từng gói (RAM khác nhau) để đổi gói phía client vẫn đúng trạng
 // thái nút thanh toán (M1).
-const quota = planType === 'game' ? quotaState() : null;
 const quotaFullFor = (plan: CatalogProduct) => {
   if (planType !== 'game') return false;
   const ramGb = parseRamGb(plan.ram);
@@ -130,7 +129,6 @@ const checkoutState = quotaCheckoutState({
   checkoutAvailable,
   canPayWallet,
 });
-const fmtGb = (gb: number) => `${gb.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { maximumFractionDigits: 1 })} GB`;
 const myWaitlistEntry = account && currentPlan
   ? myWaitlist(account.id).find((e) => e.product_id === currentPlan.id) ?? null
   : null;
@@ -143,6 +141,11 @@ const myInterestEntry = account && currentPlan
 const interestFlash = Astro.url.searchParams.get('interest') ?? '';
 const showInterest = Boolean(currentPlan && (planType === 'game' || planType === 'code')
   && (myInterestEntry || !nodeEnabled));
+// One ask per screen: when the monthly waitlist is open for this plan it is
+// the single call to action; the interest box (a second form with its own
+// billing choice) only shows when there is no waitlist ask, or to report an
+// existing entry / flash result.
+const showInterestBox = showInterest && Boolean(myInterestEntry || interestFlash || !quotaFullForPlan);
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
@@ -200,10 +203,10 @@ if (Astro.request.method === 'POST') {
       </div>
 
       <nav class="public-kind-tabs" aria-label={c.order.kindAria}>
-        <a class:list={['public-kind-tab', { active: planType === 'hosting' }]} href={`?type=hosting&term=${cycle}`}><Icon name="docker" /> {c.order.hostingCardTitle} ({hostingPlans.length})</a>
+        {(hostingPlans.length > 0 || planType === 'hosting') && <a class:list={['public-kind-tab', { active: planType === 'hosting' }]} href={`?type=hosting&term=${cycle}`}><Icon name="docker" /> {c.order.hostingCardTitle} ({hostingPlans.length})</a>}
         {vpsEnabled && <a class:list={['public-kind-tab', { active: planType === 'vps' }]} href={`?type=vps&term=${cycle}`}><Icon name="cloud" /> Cloud VPS ({vpsPlans.length})</a>}
-        <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> {c.order.gameCardTitle} ({gamePlans.length})</a>
-        <a class:list={['public-kind-tab', { active: planType === 'code' }]} href={`?type=code&term=${cycle}`}><Icon name="mica-code" /> Code / Bot ({codePlans.length})</a>
+        {(gamePlans.length > 0 || planType === 'game') && <a class:list={['public-kind-tab', { active: planType === 'game' }]} href={`?type=game&term=${cycle}`}><Icon name="gamepad" /> {c.order.gameCardTitle} ({gamePlans.length})</a>}
+        {(codePlans.length > 0 || planType === 'code') && <a class:list={['public-kind-tab', { active: planType === 'code' }]} href={`?type=code&term=${cycle}`}><Icon name="mica-code" /> Code / Bot ({codePlans.length})</a>}
       </nav>
 
       {selection.notice !== 'none' && currentPlan && (
@@ -250,24 +253,11 @@ if (Astro.request.method === 'POST') {
             )}
             {!waitlistFlash && !myWaitlistEntry && quotaFullForPlan && (
               <p>
-                <strong>{wl.quotaFull}</strong>{account && quota ? ` (${fmtGb(quota.usedRamGb)} / ${fmtGb(quota.quotaRamGb)})` : ''}.
+                <strong>{wl.quotaFull}</strong>.
                 <>{wl.quotaFullLead}<a href="/customer/sessions/">{wl.quotaFullSessions}</a>{wl.quotaFullTail}</>
               </p>
             )}
           </div>
-          {quotaFullForPlan && !myWaitlistEntry && (
-            account ? (
-              <form method="post" action="/order/">
-                <input type="hidden" name="intent" value="waitlist-join" />
-                <input type="hidden" name="product_id" value={currentPlan.id} />
-                <button class="waitlist-btn" type="submit"><Icon name="mica-bell" /> {wl.joinBtn}</button>
-              </form>
-            ) : (
-              <a class="waitlist-btn" href={`/login/?next=${encodeURIComponent(`/order/?type=game&plan=${currentPlan.id}`)}`}>
-                <Icon name="mica-bell" /> {lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ'}
-              </a>
-            )
-          )}
           {myWaitlistEntry && myWaitlistEntry.status === 'waiting' && (
             <form method="post" action="/order/">
               <input type="hidden" name="intent" value="waitlist-leave" />
@@ -278,7 +268,7 @@ if (Astro.request.method === 'POST') {
         </section>
       )}
 
-      {showInterest && currentPlan && (
+      {showInterestBox && currentPlan && (
         <>
           {interestFlash && (
             <section class="waitlist-banner" role="status"><Icon name="mica-bell" /><div>
@@ -433,17 +423,14 @@ if (Astro.request.method === 'POST') {
                     <span>{c.order.payWithWalletLabel} ({currency(walletBal)})</span>
                   </label>
                   {canPayWallet && <small class="public-wallet-note" data-pub-wallet-note>{c.order.walletFirstNote}</small>}
-                  <button type="submit" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled={quotaFullForPlan}>
+                  <button type="submit" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled={quotaFullForPlan} hidden={quotaFullForPlan}>
                     <span data-pub-pay-label hidden={quotaFullForPlan}>{canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')} <Icon name="arrow-right" /></span>
-                    <span data-pub-quota-label hidden={!quotaFullForPlan}>{lang === 'en' ? 'Monthly full — join the waitlist above' : 'Gói tháng hết chỗ — vào danh sách chờ ở trên'}</span>
+                    <span data-pub-quota-label hidden={!quotaFullForPlan}>{account ? (lang === 'en' ? 'Join the waitlist' : 'Vào danh sách chờ') : (lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ')}</span>
                     <span data-pub-processing-label hidden><span class="checkout-spinner" aria-hidden="true"></span> {c.order.submitProcessing}</span>
                   </button>
                 </form>
               ) : (
                 <>
-                  <button type="button" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled hidden={!quotaFullForPlan}>
-                    {lang === 'en' ? 'Monthly full — join the waitlist above' : 'Gói tháng hết chỗ — vào danh sách chờ ở trên'}
-                  </button>
                   <a class="button button-primary public-continue-btn" href={initialContinueHref} data-pub-continue hidden={quotaFullForPlan}>
                     {account
                       ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng')
@@ -453,7 +440,7 @@ if (Astro.request.method === 'POST') {
               )}
               <div class="public-sticky-bar" data-pub-sticky-bar>
                 <span class="public-sticky-total"><small>{c.order.totalLabel}</small><strong data-pub-sticky-total>{currency(initialTotal)}</strong></span>
-                <button type="button" class="button button-primary public-sticky-btn" data-pub-sticky-btn disabled={quotaFullForPlan}>{quotaFullForPlan ? (lang === 'en' ? 'Monthly full' : 'Hết chỗ tháng') : canDirectCheckout ? (canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')) : (account ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng') : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán'))}</button>
+                <button type="button" class="button button-primary public-sticky-btn" data-pub-sticky-btn>{quotaFullForPlan ? (account ? (lang === 'en' ? 'Join the waitlist' : 'Vào danh sách chờ') : (lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ')) : canDirectCheckout ? (canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')) : (account ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng') : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán'))}</button>
               </div>
               <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates the invoice and shows the VietQR code.' : 'Bấm để tạo hóa đơn và hiện mã VietQR.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cấu hình bạn chọn được giữ nguyên sau khi đăng nhập.')}</small>
             </div>
@@ -652,6 +639,12 @@ if (Astro.request.method === 'POST') {
         if (stickyBtn && directForm && !stickyBtn.disabled) stickyBtn.textContent = label;
       };
       stickyBtn?.addEventListener('click', () => {
+        if (activePlanEl()?.dataset.quotaFull === '1') {
+          const waitlistForm = quotaBlock?.querySelector<HTMLFormElement>('form');
+          if (waitlistForm) waitlistForm.requestSubmit();
+          else if (waitlistLogin) waitlistLogin.click();
+          return;
+        }
         if (directForm && checkoutBtn && !checkoutBtn.disabled) directForm.requestSubmit(checkoutBtn);
         else if (continueBtn && !continueBtn.hidden) continueBtn.click();
       });
@@ -688,8 +681,8 @@ if (Astro.request.method === 'POST') {
         if (quotaBlock) quotaBlock.hidden = !quotaFull;
         if (checkoutBtn) {
           checkoutBtn.disabled = quotaFull;
-          // Nút disabled thay chỗ link tiếp tục khi quota đầy (đường anon).
-          if (!directForm) checkoutBtn.hidden = !quotaFull;
+          // Hết chỗ: ẩn nút thanh toán, khối danh sách chờ là hành động duy nhất.
+          checkoutBtn.hidden = quotaFull;
         }
         if (continueBtn) continueBtn.hidden = quotaFull;
         const processing = checkoutBtn?.getAttribute('aria-busy') === 'true';
@@ -701,7 +694,7 @@ if (Astro.request.method === 'POST') {
           waitlistLogin.href = `/login/?next=${encodeURIComponent(`/order/?type=game&plan=${plan.dataset.id || ''}`)}`;
         }
         if (stickyBtn) {
-          stickyBtn.disabled = quotaFull || Boolean(checkoutBtn?.disabled && directForm);
+          stickyBtn.disabled = !quotaFull && Boolean(checkoutBtn?.disabled && directForm);
           if (quotaFull) stickyBtn.textContent = quotaLabel?.textContent?.trim() || stickyBtn.textContent;
           else if (!directForm && continueBtn) stickyBtn.textContent = continueBtn.textContent?.trim() || stickyBtn.textContent;
           else syncPayLabel();
