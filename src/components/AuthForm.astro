@@ -118,7 +118,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
         {register && (
           <>
             <label for="username">{isEn ? 'Username' : 'Tên đăng nhập'}</label>
-            <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_.-]{3,32}" required placeholder={isEn ? 'e.g. nguyenvana' : 'vd: nguyenvana'} />
+            <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_.\-]{3,32}" required placeholder={isEn ? 'e.g. nguyenvana' : 'vd: nguyenvana'} />
             <small class="auth-hint">{isEn ? 'Used for sign-in and as your initial display name.' : 'Dùng để đăng nhập và làm tên hiển thị ban đầu.'}</small>
           </>
         )}

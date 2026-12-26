@@ -20,6 +20,7 @@ import type { Account, SupportReply, SupportTicket, SupportTicketRow } from '../
 import { VPS_OS_OPTIONS, WEB_RUNTIME_OPTIONS, calculateTermCharge, getCustomPlanPricing, getInfraNetworkConfig, resolveServiceConnectionView, type CatalogProduct, type CustomerActivityItem, type CustomerSshKey, type DailyRevenuePoint, type InvoiceRow, type PaymentAttempt, type PaymentSettings, type ServiceDomainRow, type ServiceEvent, type ShopOrder, type ShopService, type UpgradePlanOption, type WalletTransaction } from '../../server/shop';
 import { getModularUiConfig } from '../../server/updates';
 import { CRYPTO_COINS, SUPPORTED_FIATS, getFxRates, type CryptoQuote, type CryptoSettings, type FiatCode, type PaypalSettings, type SepaySettings } from '../../server/payments';
+import { myInterests } from '../../server/publish';
 import { isCryptoDirectPaymentReady, isCryptoPaymentReady, isNowPaymentsReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
 
 interface PaypalQuoteSummary {
@@ -340,6 +341,7 @@ const dashStatusItems = [
   { label: lang === 'en' ? 'Payment gateways' : 'Thanh toán', ok: isSepayPaymentReady(sepaySettings) || Boolean(paymentSettings.bank_bin && paymentSettings.account_number) || isCryptoPaymentReady(cryptoSettings) || isPaypalPaymentReady(paypalSettings) },
 ];
 const dashStatusReadyCount = dashStatusItems.filter((item) => item.ok).length;
+const myInterestEntries = section === '' ? myInterests(account.id) : [];
 const accountSummary = [
   totalActiveServices ? `${totalActiveServices} ${totalActiveServices === 1 ? c.overview.runningSummaryOne : c.overview.runningSummary}` : '',
   pendingServiceCount ? `${pendingServiceCount} ${pendingServiceCount === 1 ? c.overview.waitingSummaryOne : c.overview.waitingSummary}` : '',
@@ -503,6 +505,10 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <p class="next-action-line">{lang === 'en'
           ? `Next: ${expiringSoon.display_name || expiringSoon.product_name} ${expiryText(expiringSoon.expires_at)} — renew before ${money(expiringSoon.expires_at)}`
           : `Việc tiếp theo: ${expiringSoon.display_name || expiringSoon.product_name} ${expiryText(expiringSoon.expires_at)} — gia hạn trước ${money(expiringSoon.expires_at)}`}</p>
+      ) : myInterestEntries.length ? (
+        <p class="next-action-line">{lang === 'en'
+          ? `Interest registered: ${myInterestEntries.map((e) => e.product_name).join(' · ')} — Micahost will notify you here and by email when it opens. Nothing charged yet.`
+          : `Đã đăng ký quan tâm: ${myInterestEntries.map((e) => e.product_name).join(' · ')} — Micahost sẽ báo tại đây và qua email khi mở bán. Chưa thu tiền.`}</p>
       ) : null}
     </div>
     <div class="ws-welcome-actions">

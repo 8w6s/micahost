@@ -18,7 +18,7 @@ const da = getMessages(lang).admin.directadmin;
     <form class="admin-provision-form" action="/admin/services/" method="post">
       <input type="hidden" name="service_id" value={service.id} />
       <label>{da.domainLabel}<input name="domain" type="text" maxlength="253" required placeholder="example.com" /></label>
-      <label>{da.packageLabel}<input name="package_name" type="text" maxlength="64" pattern="[A-Za-z0-9_-]{1,64}" required placeholder="hosting-basic" /></label>
+      <label>{da.packageLabel}<input name="package_name" type="text" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" required placeholder="hosting-basic" /></label>
       <button class="ws-primary" name="intent" value="directadmin-provision" type="submit">{da.submitBtn}</button>
       <small>{da.helpNote}</small>
     </form>

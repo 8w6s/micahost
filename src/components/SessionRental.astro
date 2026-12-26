@@ -8,6 +8,7 @@ import {
   listMyRentalSessions,
   listSessionNotices,
   listSessionProducts,
+  firstSessionPromoEligible,
   sessionBundlePacks,
   sessionExtendVnd,
   splitShares,
@@ -86,6 +87,7 @@ const noticeCopy = (notice: { kind: string; title: string; body: string }) => {
   };
 };
 const pricingCfg = getPricingConfig();
+const promoEligible = mode === 'list' && firstSessionPromoEligible(account.id);
 const bundlePacks = sessionBundlePacks();
 // Link mời phải dùng origin công khai đã cấu hình (MICAHOST_ORIGIN), không
 // lộ origin dev/nội bộ mà host đang mở trang.
@@ -139,7 +141,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
-                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
@@ -218,11 +220,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {products.length === 0 ? (
         <p class="client-alert">{t.noProducts}</p>
       ) : (
-        <form class="sr-form" data-sr-create data-account-id={String(account.id)} data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-factor5h={pricingCfg.session5hFactor}>
+        <form class="sr-form" data-sr-create data-account-id={String(account.id)} data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-factor5h={pricingCfg.session5hFactor} data-sr-promo-vnd={promoEligible ? pricingCfg.promo.firstSessionVnd : 0}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
-                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
@@ -772,7 +774,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       const base3h = Number(product.selectedOptions[0]?.dataset.session3hVnd) || Number(createForm.dataset.srMinPrice || 0);
       const h = Number(hours.value); const count = Number(split.value);
       const factor5h = Number(createForm.dataset.srFactor5h || 1.5);
-      const total = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? factor5h : h / 3)) / 1000) * 1000;
+      let total = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? factor5h : h / 3)) / 1000) * 1000;
+      // Promo buổi đầu (≤4GB, đúng 3h): xem trước phải khớp giá server thu.
+      const promoVnd = Number(createForm.dataset.srPromoVnd || 0);
+      const ramGb = Number(product.selectedOptions[0]?.dataset.ramGb || 0);
+      if (promoVnd > 0 && h === 3 && ramGb > 0 && ramGb <= 4 && total > promoVnd) total = promoVnd;
       const friend = Math.floor(total / count);
       createForm.querySelector('[data-sr-total]')!.textContent = vnd(total);
       createForm.querySelector('[data-sr-host]')!.textContent = vnd(total - friend * (count - 1));

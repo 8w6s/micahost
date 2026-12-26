@@ -890,6 +890,34 @@ export function listSessionProducts(): SessionProductOption[] {
   });
 }
 
+/** Promo buổi đầu còn dùng được không (cùng điều kiện createRentalSession
+ *  áp giá) — UI xem trước giá phải khớp số tiền thật sẽ thu. */
+export function firstSessionPromoEligible(accountId: number): boolean {
+  ensureSessionRentalTables();
+  const cfg = getPricingConfig();
+  if (!cfg.promo.firstSessionEnabled) return false;
+  const db = database();
+  const paidBefore = db.query<{ n: number }, [number, number, number]>(`
+        SELECT COUNT(*) AS n FROM rental_session_members m
+        JOIN rental_sessions s ON s.id = m.session_id
+        WHERE m.account_id = ? AND m.is_host = 1 AND m.status = 'paid'
+        UNION ALL SELECT COUNT(*) FROM rental_sessions
+          WHERE host_account_id = ? AND is_promo = 1
+            AND status IN ('cancelled', 'expired')
+            AND EXISTS (SELECT 1 FROM rental_session_members m2
+              WHERE m2.session_id = rental_sessions.id AND m2.is_host = 1
+                AND m2.paid_amount > 0)
+        UNION ALL SELECT COUNT(*) FROM session_bundles
+          WHERE account_id = ? AND status <> 'refunded'
+      `).all(accountId, accountId, accountId)
+        .reduce((sum, row) => sum + row.n, 0);
+  const promoCollecting = db.query<{ n: number }, [number]>(
+    `SELECT COUNT(*) AS n FROM rental_sessions
+         WHERE host_account_id = ? AND is_promo = 1 AND status = 'collecting'`,
+  ).get(accountId)?.n ?? 0;
+  return paidBefore === 0 && promoCollecting === 0;
+}
+
 export function createRentalSession(input: {
   hostAccountId: number;
   productId: string;
@@ -944,30 +972,7 @@ export function createRentalSession(input: {
     let isPromo = 0;
     if (cfg.promo.firstSessionEnabled && input.durationHours === 3
       && ramGb !== null && ramGb <= 4 && totalAmount > cfg.promo.firstSessionVnd) {
-      // L7 (bughunt13): a promo session the host paid for then cancelled
-      // (full refund) still consumed the promo — eligibility does not
-      // recycle. Bundle history counts only non-refunded bundles.
-      const paidBefore = db.query<{ n: number }, [number, number, number]>(`
-        SELECT COUNT(*) AS n FROM rental_session_members m
-        JOIN rental_sessions s ON s.id = m.session_id
-        WHERE m.account_id = ? AND m.is_host = 1 AND m.status = 'paid'
-        UNION ALL SELECT COUNT(*) FROM rental_sessions
-          WHERE host_account_id = ? AND is_promo = 1
-            AND status IN ('cancelled', 'expired')
-            AND EXISTS (SELECT 1 FROM rental_session_members m2
-              WHERE m2.session_id = rental_sessions.id AND m2.is_host = 1
-                AND m2.paid_amount > 0)
-        UNION ALL SELECT COUNT(*) FROM session_bundles
-          WHERE account_id = ? AND status <> 'refunded'
-      `).all(input.hostAccountId, input.hostAccountId, input.hostAccountId)
-        .reduce((sum, row) => sum + row.n, 0);
-      // M6: chỉ MỘT buổi promo đang gom tiền mỗi tài khoản — tạo 5 buổi
-      // promo trước khi trả không còn khóa được 5 lần giá 9k.
-      const promoCollecting = db.query<{ n: number }, [number]>(
-        `SELECT COUNT(*) AS n FROM rental_sessions
-         WHERE host_account_id = ? AND is_promo = 1 AND status = 'collecting'`,
-      ).get(input.hostAccountId)?.n ?? 0;
-      if (paidBefore === 0 && promoCollecting === 0) {
+      if (firstSessionPromoEligible(input.hostAccountId)) {
         totalAmount = cfg.promo.firstSessionVnd;
         isPromo = 1;
       }

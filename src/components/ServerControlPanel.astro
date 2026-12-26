@@ -1096,7 +1096,7 @@ const activityItems = [
                     <input type="hidden" name="intent" value="snapshot-create" />
                     <label>
                       {pv.snapNameLabel}
-                      <input name="snapname" required pattern="[A-Za-z][A-Za-z0-9_-]{1,39}" maxlength="40" placeholder={pv.snapNamePlaceholder} disabled={preview} />
+                      <input name="snapname" required pattern="[A-Za-z][A-Za-z0-9_\-]{1,39}" maxlength="40" placeholder={pv.snapNamePlaceholder} disabled={preview} />
                     </label>
                     <label>
                       {pv.snapDescLabel}

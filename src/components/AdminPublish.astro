@@ -217,7 +217,7 @@ const reservedPct = quota.quotaRamGb > 0
                     <input
                       name={`price::${c.id}`}
                       aria-label={fmt(t.priceAria, { name: c.name })}
-                      type="number" min="1000" max="100000000" step="1000"
+                      type="number" min="0" max="100000000" step="1000"
                       value={c.priceVnd ?? ''}
                       placeholder={c.suggestedPriceVnd ? String(c.suggestedPriceVnd) : t.noMonthly}
                       disabled={Boolean(c.blockReason)}

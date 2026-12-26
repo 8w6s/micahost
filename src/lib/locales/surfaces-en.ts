@@ -1257,7 +1257,7 @@ export const surfacesEn = {
   },
   interest: {
     title: 'Not on sale yet - register interest',
-    lead: 'This plan is not on sale yet. Register interest so Micahost can measure real demand before ordering servers, and we will notify you at launch. Nothing is charged, no place is held, withdraw anytime.',
+    lead: 'This plan cannot be ordered yet. Register interest so Micahost can measure real demand before ordering servers, and we will notify you when sales truly open. Nothing is charged, no place is held, withdraw anytime.',
     billingMonthly: 'Monthly',
     billingSession: 'Per session',
     billingHourly: 'Per play hour',

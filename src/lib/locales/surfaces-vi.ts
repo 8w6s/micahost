@@ -1163,7 +1163,7 @@ export const surfacesVi = {
   },
   interest: {
     title: 'Chưa mở bán — đăng ký quan tâm',
-    lead: 'Gói này chưa mở bán. Đăng ký quan tâm để Micahost biết nhu cầu thật trước khi đặt máy chủ và báo bạn khi mở bán. Chưa thu tiền, không giữ chỗ, rút đăng ký bất cứ lúc nào.',
+    lead: 'Chưa đặt mua được gói này lúc này. Đăng ký quan tâm để Micahost biết nhu cầu thật trước khi đặt máy chủ và báo bạn khi mở bán thật. Chưa thu tiền, không giữ chỗ, rút đăng ký bất cứ lúc nào.',
     billingMonthly: 'Theo tháng',
     billingSession: 'Theo buổi',
     billingHourly: 'Theo giờ chơi',
