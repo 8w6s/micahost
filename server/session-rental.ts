@@ -350,6 +350,9 @@ export function ensureSessionRentalTables() {
     );
     CREATE INDEX IF NOT EXISTS rental_sessions_host ON rental_sessions(host_account_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS rental_sessions_status ON rental_sessions(status, collect_deadline_at);
+    -- Perf 2026-12-27: quota soldMonthlyRam excludes rental services via
+    -- NOT EXISTS on service_id; unindexed it scanned every session per service.
+    CREATE INDEX IF NOT EXISTS rental_sessions_service ON rental_sessions(service_id);
     CREATE TABLE IF NOT EXISTS rental_session_members (
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,

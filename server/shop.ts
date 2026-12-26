@@ -2311,7 +2311,10 @@ export function reviewPayment(
  * vì schema gốc nằm ở accounts.ts.
  * disposition: partial (đang chờ trả bù) | settled | credited_wallet
  */
+const gatewayLedgerReadyFor = new WeakSet<object>();
 function ensureGatewayLedger(db: ReturnType<typeof database>) {
+  // Perf 2026-12-27: invoice lists call this per render; skip DDL once ready.
+  if (gatewayLedgerReadyFor.has(db)) return;
   db.query(`CREATE TABLE IF NOT EXISTS gateway_payment_ledger (
     id TEXT PRIMARY KEY,
     provider TEXT NOT NULL,
@@ -2324,6 +2327,7 @@ function ensureGatewayLedger(db: ReturnType<typeof database>) {
     UNIQUE (provider, external_id)
   )`).run();
   db.query('CREATE INDEX IF NOT EXISTS gateway_ledger_invoice ON gateway_payment_ledger(invoice_id, disposition)').run();
+  gatewayLedgerReadyFor.add(db);
 }
 
 function creditWalletAmount(

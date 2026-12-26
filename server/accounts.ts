@@ -205,6 +205,10 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS payments_status ON payments(status, created_at);
     CREATE INDEX IF NOT EXISTS payments_reference ON payments(reference COLLATE NOCASE);
+    -- Perf 2026-12-27: invoice lists join the latest payment per invoice
+    -- via a correlated subquery; without this index every invoice row
+    -- scanned all pending payments (admin list: ~5.8s at 6k payments).
+    CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS payment_review_notes (
       payment_id TEXT PRIMARY KEY NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
       note TEXT NOT NULL,

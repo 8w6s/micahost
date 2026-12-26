@@ -111,7 +111,11 @@ export function getPublishConfig(): PublishConfig {
   return mergePublishConfig({ quotaPercent: getPricingConfig().monthlyQuotaPercentOfNode });
 }
 
+const publishSchemaReadyFor = new WeakSet<object>();
 export function ensurePublishSchema(db = database()) {
+  // Perf 2026-12-27: quotaState() calls this on every read (order page
+  // renders it per plan); DDL parse per call is pure overhead once ready.
+  if (publishSchemaReadyFor.has(db)) return;
   db.run(`
     CREATE TABLE IF NOT EXISTS plan_waitlist (
       id TEXT PRIMARY KEY,
@@ -151,6 +155,7 @@ export function ensurePublishSchema(db = database()) {
     CREATE INDEX IF NOT EXISTS plan_interest_queue
       ON plan_interest(product_id, status, created_at);
   `);
+  publishSchemaReadyFor.add(db);
 }
 
 function tableExists(db: ReturnType<typeof database>, name: string): boolean {
