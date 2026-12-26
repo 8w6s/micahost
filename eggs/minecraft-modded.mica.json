@@ -21,7 +21,7 @@
     }
   },
   "installScript": "#!/bin/bash\n# Loader chọn bằng biến LOADER. Fabric: server launcher jar. Forge/NeoForge: installer --installServer tạo libraries/ + unix_args.txt.\ncd /mnt/server\necho \"LOADER=${LOADER} MC=${MINECRAFT_VERSION} — tải installer chính thức của loader tương ứng (fabricmc.net / files.minecraftforge.net / neoforged.net), chạy --installServer nếu là Forge/NeoForge.\"\necho eula=true > eula.txt\nmkdir -p mods config",
-  "installContainer": "debian:bookworm-slim",
+  "installContainer": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
   "installEntrypoint": "bash",
   "variables": [
     {

@@ -5,13 +5,13 @@
   "author": "Micahost",
   "description": "Sons of the Forest dedicated server tối đa 8 người, Windows-only, Linux qua Wine (image cộng đồng jammsen). Cần đủ 3 cổng UDP gồm BlobSync 9700, thiếu là kẹt join. Chưa kiểm chứng image tại Micahost.",
   "dockerImages": {
-    "Wine (cộng đồng)": "jammsen/sons-of-the-forest-dedicated-server:latest"
+    "Wine (cộng đồng)": "jammsen/sons-of-the-forest-dedicated-server:latest@sha256:b90796016c632565d5f2c103c9eb407cb3f749c391bee6830db0e23c1fe90ad4"
   },
   "startup": "xvfb-run -a wine SonsOfTheForestDS.exe",
   "stopCommand": "^C",
   "configFiles": {},
   "installScript": "#!/bin/bash\n# Cài/cập nhật qua SteamCMD, app 2465200 (login anonymous, không cần sở hữu game trên máy chủ).\ncd /mnt/server\nmkdir -p steamcmd\nif [ ! -x steamcmd/steamcmd.sh ]; then\n  curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C steamcmd\nfi\n./steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir /mnt/server +login anonymous +app_update 2465200 validate +quit",
-  "installContainer": "debian:bookworm-slim",
+  "installContainer": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
   "installEntrypoint": "bash",
   "variables": [
     {

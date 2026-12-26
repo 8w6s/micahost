@@ -42,7 +42,9 @@ describe('normalizeCreateInput', () => {
       resources: { cpu: 50, ramMb: 512, diskMb: 2048 },
       ports: [{ containerPort: 3000 }],
     });
-    expect(n.image).toBe('oven/bun:1');
+    // Image đã pin digest trong egg (docs/image-pinning.md): agent giữ nguyên ref.
+    expect(n.image).toBe(Object.values(bunBotEgg.dockerImages)[0] as string);
+    expect(n.image).toMatch(/^oven\/bun:1@sha256:[a-f0-9]{64}$/);
     expect(n.startup).toBe('bun run index.ts');
     expect(n.env.SERVER_PORT).toBe('3000');
     expect(n.env.STARTUP).toBe('bun run index.ts');
