@@ -123,7 +123,9 @@ demo code. Details below; verdicts: **wire** (connect to real logic),
 - **Design/hero worker**: hero fallback card shows fabricated live-ish
   stats (12/40 players, TPS 20.0, "Online", backup-saved log) —
   `aria-hidden` illustration, but visually indistinguishable from a
-  live server. Consider an "minh họa/illustration" cue.
+  live server. Consider an "minh họa/illustration" cue. Hero title
+  "triển khai trong vài phút / deployed in minutes" also claims instant
+  provisioning even when checkout is paused or provisioning is manual.
 - **Subdomain worker**: `serviceHostname()` defaults to
   `micahost.local` — ensure customer-facing hostnames never render the
   `.local` fallback as a connect address when no domain is configured.
