@@ -166,9 +166,10 @@ không bao giờ vào manifest.
 
 ## Nhập (import)
 
-MVP: khôi phục vào **dịch vụ của chính mình** (cùng egg; Minecraft phải
-cùng phiên bản + loader nếu manifest có artifact/modpack). Tạo dịch vụ mới
-từ file là bước sau.
+Khôi phục vào **dịch vụ của chính mình** (cùng egg; Minecraft phải
+cùng phiên bản + loader nếu manifest có artifact/modpack), gồm cả dịch vụ
+vừa đặt/thanh toán xong còn đang cấp phát (luồng thuê lại, xem dưới). File
+không bao giờ tự tạo dịch vụ: chỉ gắn vào dịch vụ đã thanh toán sẵn có.
 
 1. Tải file lên (raw body stream ra file tạm, không nạp RAM), kiểm toàn bộ
    như mục trần kích thước. File hỏng/không hợp lệ → từ chối, server đích
@@ -200,9 +201,43 @@ chủ/quản trị tối cao, cần xác nhận rõ ràng, rate limit 3 lần/30
 audit như xuất. Trong lúc nhập, khóa khôi phục sao lưu được giữ nên
 file/power/addon mutation khác bị chặn như lúc restore.
 
+## Thuê lại: nhập vào dịch vụ vừa đặt (re-rent)
+
+Khách hết hạn tải bản chụp, đặt gói mới cùng egg, thanh toán xong là tải
+file lên được ngay — không cần chờ cấp phát xong:
+
+- Điểm vào: link "Khôi phục từ file .micasnap" ở hóa đơn đã thanh toán,
+  thẻ cấp phát trong panel, hoặc tab Sao lưu (`?tab=backups&snap=import`).
+- **Kiểm tra trước (preview)**: file được kiểm toàn bộ (checksum, schema,
+  trần kích thước) và đối chiếu egg/phiên bản Minecraft+loader với gói vừa
+  đặt (đọc từ cấu hình sản phẩm, chưa cần node/container). Hộp xác nhận
+  hiện tóm tắt manifest: egg, phiên bản, ngày tạo, số tệp/dung lượng, có
+  world không, plugin/mod + modpack sẽ tải lại, biến cấu hình, jar tải tay
+  không nằm trong file. Lệch egg/phiên bản thì chặn ngay với lý do rõ ràng
+  (kèm phiên bản trong bản chụp), không xếp hàng.
+- Xác nhận khi server đã sẵn sàng → nhập ngay như mục Nhập. Server còn
+  `pending`/`provisioning` (hoặc active nhưng chưa gắn node agent) → file
+  đã kiểm được giữ ở `snap-tmp/pending/` + hàng `snap_pending_imports`
+  (một bản chờ/dịch vụ, tối đa 3 bản chờ/tài khoản, hết hạn chờ
+  `MICAHOST_SNAP_PENDING_TTL_HOURS`, mặc định 72 giờ).
+- Runner (scheduler 1 phút + panel poll `snap-status` tự kích) nhập tự
+  động khi dịch vụ active trên node Mica Agent: claim `queued → running`
+  nguyên tử theo DB nên không chạy trùng; gửi lại cùng file khi đang chờ
+  là idempotent, file khác bị chặn tới khi hủy bản đang chờ (nút hủy trong
+  panel). Nhập chạy đúng đường cũ: sao lưu an toàn trước nhập, rollback
+  khi lỗi, tiến trình ở task tray, server để dừng sau khi xong.
+- Cấp phát thất bại / dịch vụ tạm ngưng-chấm dứt / node không phải Mica
+  Agent / quá hạn chờ / runner gián đoạn giữa chừng: hàng chờ chuyển
+  `failed`/`expired` với lý do rõ ràng + đường liên hệ hỗ trợ trong panel
+  (kèm mã dịch vụ), file chờ bị xóa. Kết quả chờ hiện trong panel 7 ngày.
+- Không có đường tạo dịch vụ miễn phí: hàng dịch vụ chỉ tồn tại sau thanh
+  toán; upload vào id không tồn tại/tài khoản khác bị từ chối, quota gói
+  (đĩa) vẫn chặn qua trần giải nén theo đĩa gói đích như nhập thường.
+
 ## Cắt khỏi MVP (cố ý)
 
-- Tạo dịch vụ mới / đổi egg / đổi phiên bản Minecraft từ file.
+- Tạo dịch vụ mới từ file (chưa đặt/thanh toán) / đổi egg / đổi phiên bản
+  Minecraft từ file.
 - Docker-driver node (không có archive API như agent) — cùng giới hạn với
   sao lưu tệp hiện tại.
 - Mã hóa file bằng mật khẩu, ký số, nén zstd, xuất từng phần (chọn world

@@ -1969,11 +1969,11 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       {invoice.invoice_type === 'topup'
         ? <>{c.invoices.topupCreditedPrefix} <strong>{currency(invoice.amount)}</strong> {c.invoices.topupCreditedSuffix} <a class="ws-primary" href="/customer/wallet/"><Icon name="wallet" /> {c.invoices.openMyWallet}</a></>
         : invoice.service_status === 'pending' || invoice.service_status === 'provisioning'
-        ? <>{c.invoices.paidProvisioning} <a class="ws-secondary" href={invoiceService ? '/customer/services/' + invoiceService.id + '/' : '/customer/services/'}>{c.invoices.trackService}</a></>
+        ? <>{c.invoices.paidProvisioning} <a class="ws-secondary" href={invoiceService ? '/customer/services/' + invoiceService.id + '/' : '/customer/services/'}>{c.invoices.trackService}</a>{invoiceService && (invoiceService.panel_type === 'game' || invoiceService.panel_type === 'code') && <> <a class="ws-secondary" href={'/panel/' + invoiceService.id + '/?tab=backups&snap=import'}>{c.invoices.restoreSnapLink}</a></>}</>
         : invoice.service_status === 'active' && invoiceService
           ? serviceNeedsInfrastructure(invoiceService)
             ? <>{c.invoices.paidAwaitingInfrastructure} <a class="ws-secondary" href={'/customer/services/' + invoiceService.id + '/'}>{c.invoices.trackService}</a> <a class="ws-secondary" href={'/customer/support/new/?service=' + invoiceService.id}>{c.services.sendRequest}</a></>
-            : <>{c.invoices.paidActive} <a class="ws-primary" href={servicePanelHref(invoiceService)}>{c.services.openControlPanel} <Icon name="arrow-right" /></a> <a class="ws-secondary" href={'/customer/services/' + invoiceService.id + '/'}>{c.invoices.serviceDetails}</a></>
+            : <>{c.invoices.paidActive} <a class="ws-primary" href={servicePanelHref(invoiceService)}>{c.services.openControlPanel} <Icon name="arrow-right" /></a> <a class="ws-secondary" href={'/customer/services/' + invoiceService.id + '/'}>{c.invoices.serviceDetails}</a>{(invoiceService.panel_type === 'game' || invoiceService.panel_type === 'code') && <> <a class="ws-secondary" href={'/panel/' + invoiceService.id + '/?tab=backups&snap=import'}>{c.invoices.restoreSnapLink}</a></>}</>
           : invoice.service_status === 'failed'
             ? <>{c.invoices.paidFailed} <a class="ws-secondary" href={invoiceService ? '/customer/services/' + invoiceService.id + '/' : '/customer/services/'}>{c.invoices.trackService}</a></>
             : invoice.service_status === 'suspended'

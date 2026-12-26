@@ -130,7 +130,7 @@ function fakeDeps(): import('./micasnap').SnapDeps {
 
 function insertService(opts: {
   status?: string; expiresAt?: number; account?: number; statusNote?: string;
-  files?: Record<string, string>;
+  files?: Record<string, string>; linked?: boolean;
 } = {}) {
   const db = database();
   const orderId = crypto.randomUUID();
@@ -143,7 +143,9 @@ function insertService(opts: {
     VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, ?, '127.0.0.1')`)
     .run(serviceId, orderId, opts.account ?? accountId,
       opts.status ?? 'active', opts.statusNote ?? null, T0,
-      opts.expiresAt ?? T0 + 30 * DAY, containerId, nodeId);
+      opts.expiresAt ?? T0 + 30 * DAY,
+      opts.linked === false ? null : containerId,
+      opts.linked === false ? null : nodeId);
   const dir = join(workDir, containerId);
   mkdirSync(dir, { recursive: true });
   serverDirs.set(containerId, dir);
@@ -577,5 +579,250 @@ test('M3 artifact size mismatch fails import and rolls back', async () => {
     accountId, now: T0, deps,
   })).rejects.toThrow(/đã được khôi phục/);
   expect(readTree(target.dir, 'world/level.dat')).toBe('before-import');
+  rmSync(exported.filePath, { force: true });
+});
+
+/* ------------------------------------------------------------------ */
+/* Re-rent flow: upload during provisioning, queue, auto-import       */
+/* ------------------------------------------------------------------ */
+
+async function exportFixture(files: Record<string, string> = SOURCE_FILES) {
+  const source = insertService({ files });
+  seedAddonRow(source.serviceId);
+  return snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+}
+
+function setServiceState(
+  serviceId: string, status: string,
+  containerId: string | null, node: string | null,
+) {
+  database().query(
+    `UPDATE services SET status = ?, docker_container_id = ?,
+     infra_node_id = ? WHERE id = ?`,
+  ).run(status, containerId, node, serviceId);
+}
+
+test('re-rent: preview during provisioning, queue, auto-import when ready', async () => {
+  const exported = await exportFixture();
+  const target = insertService({
+    status: 'provisioning', linked: false,
+    files: { 'world/level.dat': 'fresh-world' },
+  });
+  const status = snap.getSnapshotStatus(target.serviceId, T0)!;
+  expect(status.canImport).toBe(false);
+  expect(status.canQueueImport).toBe(true);
+  expect(status.pendingImport).toBeNull();
+
+  const preview = await snap.previewSnapshotImport(
+    target.serviceId, exported.filePath, { accountId, now: T0 });
+  expect(preview.ready).toBe(false);
+  expect(preview.summary.eggId).toBe('minecraft-paper');
+  expect(preview.summary.game).toEqual({ version: '1.21.4', loader: 'paper' });
+  expect(preview.summary.worldIncluded).toBe(true);
+  expect(preview.summary.fileCount).toBeGreaterThan(0);
+  expect(preview.summary.artifacts).toHaveLength(1);
+  expect(preview.summary.artifacts[0].name).toBe('EssentialsX');
+  expect(preview.summary.unmanagedJars).toContain('Unmanaged.jar');
+
+  /* Copy: submit consumes (moves) the uploaded file. */
+  const uploadPath = join(workDir, 'rerent-upload.micasnap');
+  writeFileSync(uploadPath, readFileSync(exported.filePath));
+  const submitted = await snap.submitSnapshotImport(
+    target.serviceId, uploadPath,
+    { accountId, fileName: 'old-server.micasnap', now: T0, deps: fakeDeps() });
+  expect(submitted.state).toBe('queued');
+  if (submitted.state !== 'queued') throw new Error('expected queued');
+  expect(submitted.consumedFile).toBe(true);
+  expect(existsSync(uploadPath)).toBe(false);
+  expect(submitted.pending.status).toBe('queued');
+  expect(submitted.pending.fileName).toBe('old-server.micasnap');
+  expect(submitted.pending.expiresAt).toBeGreaterThan(T0);
+  expect(snap.getSnapshotStatus(target.serviceId, T0)!.pendingImport?.status)
+    .toBe('queued');
+
+  /* Runner while still provisioning: waits, target untouched. */
+  running = true;
+  installedArtifacts.length = 0;
+  const waiting = await snap.runPendingSnapshotImports(T0 + 60_000, fakeDeps());
+  expect(waiting.ran).toBe(0);
+  expect(readTree(target.dir, 'world/level.dat')).toBe('fresh-world');
+  expect(snap.getPendingSnapshotImport(target.serviceId, T0)?.status)
+    .toBe('queued');
+
+  /* Provisioning finishes: runner imports exactly once. */
+  setServiceState(target.serviceId, 'active', target.containerId, nodeId);
+  const ran = await snap.runPendingSnapshotImports(T0 + 120_000, fakeDeps());
+  expect(ran).toEqual({ ran: 1, done: 1, failed: 0, expired: 0 });
+  expect(readTree(target.dir, 'world/level.dat')).toBe('level-data-v1');
+  expect(installedArtifacts).toEqual(['essentialsx@v2210']);
+  const done = snap.getPendingSnapshotImport(target.serviceId, T0 + 120_000)!;
+  expect(done.status).toBe('done');
+  expect(done.preImportBackupId).toBeTruthy();
+
+  /* Second pass: nothing left to run (no double-run). */
+  const again = await snap.runPendingSnapshotImports(T0 + 180_000, fakeDeps());
+  expect(again.ran).toBe(0);
+  expect(installedArtifacts).toEqual(['essentialsx@v2210']);
+  rmSync(exported.filePath, { force: true });
+});
+
+test('re-rent: double submit same file is idempotent, different file conflicts', async () => {
+  const exported = await exportFixture();
+  const other = await exportFixture({ ...SOURCE_FILES, 'world/level.dat': 'level-data-v2' });
+  const target = insertService({ status: 'pending', linked: false });
+  const first = join(workDir, 'dup-1.micasnap');
+  writeFileSync(first, readFileSync(exported.filePath));
+  const a = await snap.submitSnapshotImport(target.serviceId, first,
+    { accountId, now: T0, deps: fakeDeps() });
+  expect(a.state).toBe('queued');
+
+  const retry = join(workDir, 'dup-2.micasnap');
+  writeFileSync(retry, readFileSync(exported.filePath));
+  const b = await snap.submitSnapshotImport(target.serviceId, retry,
+    { accountId, now: T0, deps: fakeDeps() });
+  expect(b.state).toBe('queued');
+  if (a.state === 'queued' && b.state === 'queued') {
+    expect(b.pending.id).toBe(a.pending.id);
+    expect(b.consumedFile).toBe(false);
+  }
+  rmSync(retry, { force: true });
+
+  /* A different snapshot (different bytes) cannot replace the queue. */
+  const different = join(workDir, 'dup-3.micasnap');
+  const bytes = Buffer.from(readFileSync(other.filePath));
+  writeFileSync(different, bytes);
+  await expect(snap.submitSnapshotImport(target.serviceId, different,
+    { accountId, now: T0, deps: fakeDeps() }))
+    .rejects.toThrow(/đang chờ nhập/);
+  rmSync(different, { force: true });
+
+  /* Cancel frees the slot and deletes the queued file. */
+  const cancelled = snap.cancelPendingSnapshotImport(
+    target.serviceId, { accountId, now: T0 });
+  expect(cancelled.status).toBe('cancelled');
+  const third = join(workDir, 'dup-4.micasnap');
+  writeFileSync(third, readFileSync(other.filePath));
+  const c = await snap.submitSnapshotImport(target.serviceId, third,
+    { accountId, now: T0, deps: fakeDeps() });
+  expect(c.state).toBe('queued');
+  snap.cancelPendingSnapshotImport(target.serviceId, { accountId, now: T0 });
+  rmSync(exported.filePath, { force: true });
+  rmSync(other.filePath, { force: true });
+});
+
+test('re-rent: egg/version mismatch blocks at preview with plain reason', async () => {
+  const exported = await exportFixture();
+  /* Same egg but a different Minecraft version in the product config:
+     artifacts cannot reinstall, so preview must block before queue. */
+  const db = database();
+  db.query(`INSERT INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, ptero_backups, provision_config, enabled, is_template, updated_at)
+    VALUES ('snap-test-product-1210', 'hosting', 'game', 'Minecraft Paper 1.21.0', '2 vCPU', '4 GB', '20 GB', 'game', 72000, '[]', 2, ?, 1, 0, ?)
+    ON CONFLICT(id) DO NOTHING`)
+    .run(JSON.stringify({
+      eggId: 'minecraft-paper',
+      environmentJson: JSON.stringify({ MINECRAFT_VERSION: '1.21.0' }),
+    }), T0);
+  const target = insertService({ status: 'provisioning', linked: false });
+  db.query(`UPDATE orders SET product_id = 'snap-test-product-1210'
+    WHERE id = (SELECT order_id FROM services WHERE id = ?)`)
+    .run(target.serviceId);
+  await expect(snap.previewSnapshotImport(
+    target.serviceId, exported.filePath, { accountId, now: T0 }))
+    .rejects.toThrow(/không khớp bản chụp \(1\.21\.4\/paper\)/);
+  await expect(snap.submitSnapshotImport(
+    target.serviceId, exported.filePath, { accountId, now: T0, deps: fakeDeps() }))
+    .rejects.toThrow(/không khớp/);
+  expect(snap.getPendingSnapshotImport(target.serviceId, T0)).toBeNull();
+  rmSync(exported.filePath, { force: true });
+});
+
+test('re-rent: provisioning failure and queue expiry fail plainly, file removed', async () => {
+  const exported = await exportFixture();
+  const failedSvc = insertService({ status: 'provisioning', linked: false });
+  const up1 = join(workDir, 'fail-1.micasnap');
+  writeFileSync(up1, readFileSync(exported.filePath));
+  await snap.submitSnapshotImport(failedSvc.serviceId, up1,
+    { accountId, now: T0, deps: fakeDeps() });
+  setServiceState(failedSvc.serviceId, 'failed', null, null);
+  const counts = await snap.runPendingSnapshotImports(T0 + 60_000, fakeDeps());
+  expect(counts.failed).toBe(1);
+  const failed = snap.getPendingSnapshotImport(failedSvc.serviceId, T0 + 60_000)!;
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toContain('cấp phát chưa thành công');
+  expect(failed.error).toContain('hỗ trợ');
+
+  const expiringSvc = insertService({ status: 'provisioning', linked: false });
+  const up2 = join(workDir, 'fail-2.micasnap');
+  writeFileSync(up2, readFileSync(exported.filePath));
+  const queued = await snap.submitSnapshotImport(expiringSvc.serviceId, up2,
+    { accountId, now: T0, deps: fakeDeps() });
+  if (queued.state !== 'queued') throw new Error('expected queued');
+  const after = queued.pending.expiresAt + 1;
+  const expiredCounts = await snap.runPendingSnapshotImports(after, fakeDeps());
+  expect(expiredCounts.expired).toBe(1);
+  const expiredRow = snap.getPendingSnapshotImport(expiringSvc.serviceId, after)!;
+  expect(expiredRow.status).toBe('expired');
+  expect(expiredRow.error).toContain('hết hạn chờ');
+  rmSync(exported.filePath, { force: true });
+});
+
+test('re-rent: ready service imports immediately; no service, no free creation', async () => {
+  const exported = await exportFixture();
+  const target = insertService({
+    files: { 'world/level.dat': 'fresh-world' },
+  });
+  running = false;
+  const submitted = await snap.submitSnapshotImport(
+    target.serviceId, exported.filePath,
+    { accountId, now: T0, deps: fakeDeps() });
+  expect(submitted.state).toBe('imported');
+  expect(readTree(target.dir, 'world/level.dat')).toBe('level-data-v1');
+  expect(snap.getPendingSnapshotImport(target.serviceId, T0)).toBeNull();
+
+  /* Unknown/unpaid service id: nothing is created for the upload. */
+  const ghostId = crypto.randomUUID();
+  await expect(snap.previewSnapshotImport(
+    ghostId, exported.filePath, { accountId, now: T0 }))
+    .rejects.toThrow(/Không tìm thấy dịch vụ/);
+  await expect(snap.submitSnapshotImport(
+    ghostId, exported.filePath, { accountId, now: T0, deps: fakeDeps() }))
+    .rejects.toThrow(/Không tìm thấy dịch vụ/);
+  const ghost = database().query<{ n: number }, [string]>(
+    'SELECT COUNT(*) AS n FROM services WHERE id = ?').get(ghostId);
+  expect(ghost?.n).toBe(0);
+
+  /* Another account cannot queue onto someone else's new service. */
+  const foreign = insertService({ status: 'provisioning', linked: false });
+  await expect(snap.submitSnapshotImport(
+    foreign.serviceId, exported.filePath,
+    { accountId: otherAccountId, now: T0, deps: fakeDeps() }))
+    .rejects.toThrow(/tài khoản khác/);
+  expect(snap.getPendingSnapshotImport(foreign.serviceId, T0)).toBeNull();
+  rmSync(exported.filePath, { force: true });
+});
+
+test('re-rent: import failure after ready rolls back and records support path', async () => {
+  const exported = await exportFixture();
+  const target = insertService({
+    status: 'provisioning', linked: false,
+    files: { 'world/level.dat': 'before-import' },
+  });
+  const uploadPath = join(workDir, 'rollback-upload.micasnap');
+  writeFileSync(uploadPath, readFileSync(exported.filePath));
+  await snap.submitSnapshotImport(target.serviceId, uploadPath,
+    { accountId, now: T0, deps: fakeDeps() });
+  setServiceState(target.serviceId, 'active', target.containerId, nodeId);
+  running = false;
+  const deps = fakeDeps();
+  deps.installAddon = async () => { throw new Error('modrinth down'); };
+  const counts = await snap.runPendingSnapshotImports(T0 + 60_000, deps);
+  expect(counts).toEqual({ ran: 1, done: 0, failed: 1, expired: 0 });
+  expect(readTree(target.dir, 'world/level.dat')).toBe('before-import');
+  const failed = snap.getPendingSnapshotImport(target.serviceId, T0 + 60_000)!;
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toContain('đã được khôi phục');
+  expect(failed.error).toContain('liên hệ hỗ trợ');
   rmSync(exported.filePath, { force: true });
 });

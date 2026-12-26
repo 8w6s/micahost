@@ -315,3 +315,5 @@
   .mica-ui-danger-actions { width: 100%; }
   .mica-ui-resource-inputs { grid-template-columns: minmax(0, 1fr) 95px; }
 }
+
+.mica-confirm-message { white-space: pre-line; }

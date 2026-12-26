@@ -47,7 +47,8 @@ export const DEFAULT_SNAP_CAPS: SnapCaps = {
 
 export type SnapErrorCode =
   | 'not-found' | 'unsupported' | 'inactive' | 'forbidden' | 'conflict'
-  | 'invalid' | 'too-large' | 'checksum' | 'egg-mismatch' | 'failed';
+  | 'invalid' | 'too-large' | 'checksum' | 'egg-mismatch' | 'failed'
+  | 'pending-exists' | 'pending-quota';
 
 export class SnapError extends Error {
   constructor(

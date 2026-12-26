@@ -582,6 +582,7 @@ export const customerVi = {
     topupCreditedSuffix: 'vào số dư ví Micahost.',
     openMyWallet: 'Mở ví của tôi',
     paidProvisioning: 'Đã ghi nhận thanh toán. Máy chủ đang chờ cấp phát.',
+    restoreSnapLink: 'Khôi phục từ file .micasnap',
     paidAwaitingInfrastructure: 'Đã ghi nhận thanh toán. VPS đang chờ liên kết hạ tầng trước khi có thể sử dụng.',
     unpaidAwaitingInfrastructure: 'Hóa đơn tạm thời chưa thể thanh toán vì VPS chưa được kết nối hạ tầng. Theo dõi tiến độ dịch vụ hoặc liên hệ hỗ trợ nếu cần.',
     waitingForVpsPayment: 'Tạm hoãn đến khi VPS sẵn sàng',

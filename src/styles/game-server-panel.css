@@ -1884,6 +1884,21 @@
 .gp-msnap-window strong { font-size: 14px; color: var(--ink); }
 .gp-msnap-window p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
 .gp-msnap-window[hidden] { display: none; }
+.gp-msnap-hint { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.gp-msnap-hint strong { font-size: 14px; color: var(--ink); }
+.gp-msnap-hint p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.gp-msnap-hint[hidden] { display: none; }
+.gp-msnap-pending { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-soft, var(--surface)); }
+.gp-msnap-pending[data-status="queued"], .gp-msnap-pending[data-status="running"] { border-color: var(--accent-border); background: var(--accent-soft); }
+.gp-msnap-pending[data-status="done"] { border-color: var(--success-border, var(--border)); }
+.gp-msnap-pending[data-status="failed"], .gp-msnap-pending[data-status="expired"] { border-color: var(--warning-border); background: var(--warning-soft); }
+.gp-msnap-pending strong { font-size: 14px; color: var(--ink); }
+.gp-msnap-pending p { margin: 3px 0 0; font-size: 13px; line-height: 1.55; color: var(--muted); max-width: 72ch; }
+.gp-msnap-pending[hidden] { display: none; }
+.gp-msnap-pending-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gp-msnap-pending-actions .game-power-button[hidden] { display: none; }
+.gp-prov-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gp-prov-snap-note { font-size: 13px; }
 @media (max-width: 760px) {
   .gp-msnap-actions { width: 100%; }
   .gp-msnap-actions .game-power-button { flex: 1 1 auto; justify-content: center; }

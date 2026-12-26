@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync,
+  createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { database } from './accounts';
@@ -64,6 +64,8 @@ export interface SnapConfig {
   windowDays: number;
   deleteAfterWindow: boolean;
   tmpDir: string;
+  /** How long a queued re-rent import waits for provisioning. */
+  pendingTtlMs: number;
 }
 
 const envInt = (name: string, fallback: number, min: number, max: number) => {
@@ -79,6 +81,7 @@ export function snapConfig(): SnapConfig {
     deleteAfterWindow: process.env.MICAHOST_SNAP_WINDOW_DELETE !== '0',
     tmpDir: resolve(process.env.MICAHOST_SNAP_TMP_DIR?.trim()
       || join(backupConfig().dir, 'snap-tmp')),
+    pendingTtlMs: envInt('MICAHOST_SNAP_PENDING_TTL_HOURS', 72, 1, 720) * 3_600_000,
   };
 }
 
@@ -183,6 +186,78 @@ const expired = (ctx: SnapCtx, now: number) =>
 const operable = (ctx: SnapCtx, now: number) =>
   ctx.status === 'active' && !expired(ctx, now);
 
+/** Re-rent import may be uploaded while the freshly ordered service is
+ *  still provisioning (service rows only exist after payment, so this
+ *  never creates a free service) or once it is active. The egg must be
+ *  known from the product config so the manifest can be pre-checked
+ *  before a node/container exists. */
+function queueableCtx(ctx: SnapCtx, now: number): boolean {
+  if (ctx.panel_type !== 'game' && ctx.panel_type !== 'code') return false;
+  if (!snapshotPaths(ctx).paths.length) return false;
+  if (['pending', 'provisioning'].includes(ctx.status)) {
+    return !expired(ctx, now);
+  }
+  return operable(ctx, now);
+}
+
+function assertQueueable(ctx: SnapCtx, now: number) {
+  if (ctx.panel_type !== 'game' && ctx.panel_type !== 'code') {
+    throw new SnapError('unsupported',
+      'Bản chụp .micasnap chỉ nhập vào server game/code.', 409);
+  }
+  if (!snapshotPaths(ctx).paths.length) {
+    throw new SnapError('unsupported',
+      'Gói dịch vụ này chưa khai báo egg/đường dẫn sao lưu nên chưa nhập được bản chụp. Liên hệ hỗ trợ để kiểm tra gói.', 409);
+  }
+  if (ctx.status === 'failed') {
+    throw new SnapError('inactive',
+      'Server cấp phát chưa thành công nên chưa nhập được bản chụp. Liên hệ hỗ trợ để cấp phát lại, rồi tải file lên.', 423);
+  }
+  if (!queueableCtx(ctx, now)) {
+    throw new SnapError('inactive',
+      'Chỉ nhập bản chụp khi dịch vụ đang cấp phát hoặc đang hoạt động và chưa hết hạn. Gia hạn trước nếu đã hết hạn.', 423);
+  }
+}
+
+/** Manifest vs target service: same egg, declared paths inside the
+ *  egg backup paths, and (when artifacts/modpack ride along) the same
+ *  Minecraft version + loader. Runs identically at preview, queue and
+ *  import time; the egg/profile come from the product config, so it
+ *  works before provisioning assigns a node. */
+function assertManifestCompatible(
+  ctx: SnapCtx, manifest: SnapManifest, now: number,
+) {
+  const { eggId, paths } = snapshotPaths(ctx);
+  if (manifest.egg.id !== eggId) {
+    throw new SnapError('egg-mismatch',
+      `Bản chụp thuộc egg ${manifest.egg.id}, server này dùng egg ${eggId ?? 'khác'}. Chỉ nhập vào server cùng loại — hãy đặt gói cùng egg với bản chụp.`, 409);
+  }
+  const allowedPaths = new Set(paths);
+  for (const path of manifest.paths) {
+    if (!allowedPaths.has(path)) {
+      throw new SnapError('invalid',
+        `Bản chụp chứa đường dẫn ${path.slice(0, 80)} không thuộc egg của server này.`, 400);
+    }
+  }
+  for (const file of manifest.files) {
+    const inside = manifest.paths.some(
+      (path) => file.path === path || file.path.startsWith(`${path}/`));
+    if (!inside) {
+      throw new SnapError('invalid',
+        `Bản chụp chứa tệp ngoài các đường dẫn đã khai báo: ${file.path.slice(0, 80)}`, 400);
+    }
+  }
+  if (manifest.artifacts.length || manifest.modpack) {
+    const profile = getInstallerContext(ctx.id, now)?.profile;
+    if (!profile || !manifest.game
+      || profile.mcVersion !== manifest.game.version
+      || profile.loader !== manifest.game.loader) {
+      throw new SnapError('egg-mismatch',
+        `Phiên bản Minecraft/loader của server không khớp bản chụp (${manifest.game ? `${manifest.game.version}/${manifest.game.loader}` : 'không rõ'}) nên không cài lại được plugin/mod. Đặt gói đúng phiên bản trong bản chụp, hoặc đổi phiên bản server trước.`, 409);
+    }
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Download window                                                     */
 /* ------------------------------------------------------------------ */
@@ -227,6 +302,11 @@ export interface SnapshotStatus {
   paths: string[];
   canExport: boolean;
   canImport: boolean;
+  /** Upload accepted now: imports immediately when ready, otherwise
+   *  queues until provisioning finishes (re-rent flow). */
+  canQueueImport: boolean;
+  serviceStatus: string;
+  pendingImport: PendingSnapshotImport | null;
   window: SnapshotWindow;
   maxBytes: number;
 }
@@ -246,6 +326,9 @@ export function getSnapshotStatus(serviceId: string, now = Date.now()): Snapshot
       && ['active', 'suspended'].includes(ctx.status)
       && window.state !== 'closed',
     canImport: support.supported && operable(ctx, now),
+    canQueueImport: queueableCtx(ctx, now),
+    serviceStatus: ctx.status,
+    pendingImport: getPendingSnapshotImport(serviceId, now),
     window,
     maxBytes: cfg.maxBytes,
   };
@@ -742,35 +825,8 @@ async function importSnapshotInner(
         'Đang cài/gỡ plugin/mod trên server này, chờ xong rồi nhập bản chụp.', 409);
     }
 
-    if (manifest.egg.id !== support.eggId) {
-      throw new SnapError('egg-mismatch',
-        `Bản chụp thuộc egg ${manifest.egg.id}, server này dùng egg ${support.eggId ?? 'khác'}. Chỉ nhập vào server cùng loại.`, 409);
-    }
-    const allowedPaths = new Set(support.paths);
-    for (const path of manifest.paths) {
-      if (!allowedPaths.has(path)) {
-        throw new SnapError('invalid',
-          `Bản chụp chứa đường dẫn ${path.slice(0, 80)} không thuộc egg của server này.`, 400);
-      }
-    }
-    for (const file of manifest.files) {
-      const inside = manifest.paths.some(
-        (p) => file.path === p || file.path.startsWith(`${p}/`));
-      if (!inside) {
-        throw new SnapError('invalid',
-          `Bản chụp chứa tệp ngoài các đường dẫn đã khai báo: ${file.path.slice(0, 80)}`, 400);
-      }
-    }
+    assertManifestCompatible(ctx, manifest, now);
     const installerCtx = getInstallerContext(serviceId, now);
-    if (manifest.artifacts.length || manifest.modpack) {
-      const profile = installerCtx?.profile;
-      if (!profile || !manifest.game
-        || profile.mcVersion !== manifest.game.version
-        || profile.loader !== manifest.game.loader) {
-        throw new SnapError('egg-mismatch',
-          'Phiên bản Minecraft/loader của server không khớp bản chụp nên không cài lại được plugin/mod. Đổi server về đúng phiên bản trong bản chụp trước.', 409);
-      }
-    }
 
     if (!acquireRestoreLock(serviceId)) {
       throw new SnapError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
@@ -1066,6 +1122,453 @@ export function discardSnapshotUpload(filePath: string) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Re-rent pending import                                              */
+/*                                                                     */
+/* A customer who just ordered/paid a compatible service can upload   */
+/* a .micasnap while it is still provisioning. The manifest is fully  */
+/* validated and pre-checked against the ordered egg first; the file  */
+/* is then queued on disk and imported automatically once the         */
+/* service is active on a Mica Agent node. This only attaches to an   */
+/* existing paid service (service rows are created after payment) —   */
+/* it never creates a service or bypasses payment/quota.              */
+/* ------------------------------------------------------------------ */
+
+export type PendingImportStatus =
+  | 'queued' | 'running' | 'done' | 'failed' | 'expired' | 'cancelled';
+
+export interface SnapImportSummary {
+  eggId: string;
+  category: string | null;
+  game: { version: string; loader: string } | null;
+  createdAt: string;
+  productName: string;
+  worldIncluded: boolean;
+  fileCount: number;
+  totalBytes: number;
+  includedPaths: string[];
+  artifacts: { name: string; kind: string; versionName: string }[];
+  modpack: { name: string; versionName: string } | null;
+  variableKeys: string[];
+  unmanagedJars: string[];
+  secretFiles: number;
+  redactedFiles: number;
+}
+
+export interface SnapImportPreview {
+  summary: SnapImportSummary;
+  sizeBytes: number;
+  sha256: string;
+  serviceStatus: string;
+  /** True when the import would run right away on confirm. */
+  ready: boolean;
+}
+
+export interface PendingSnapshotImport {
+  id: string;
+  status: PendingImportStatus;
+  fileName: string;
+  sizeBytes: number;
+  summary: SnapImportSummary | null;
+  error: string | null;
+  preImportBackupId: string | null;
+  createdAt: number;
+  expiresAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+interface PendingRow {
+  id: string;
+  service_id: string;
+  account_id: number;
+  file_path: string;
+  file_name: string;
+  size_bytes: number;
+  sha256: string;
+  summary_json: string;
+  status: PendingImportStatus;
+  error: string | null;
+  pre_import_backup_id: string | null;
+  created_at: number;
+  expires_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+const PENDING_PER_ACCOUNT = 3;
+const PENDING_RUNNING_STALE_MS = 2 * 3_600_000;
+
+export function ensurePendingImportSchema() {
+  const db = database();
+  db.run(`CREATE TABLE IF NOT EXISTS snap_pending_imports (
+    id TEXT PRIMARY KEY,
+    service_id TEXT NOT NULL,
+    account_id INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    file_name TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL DEFAULT '',
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'queued',
+    error TEXT,
+    pre_import_backup_id TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER)`);
+  /* One live queued/running import per service, enforced by the DB so
+     double submits and racing ticks cannot double-run an import. */
+  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS snap_pending_imports_live
+    ON snap_pending_imports (service_id)
+    WHERE status IN ('queued', 'running')`);
+  db.run(`CREATE INDEX IF NOT EXISTS snap_pending_imports_queue
+    ON snap_pending_imports (status, created_at)`);
+}
+
+function summarizeManifest(manifest: SnapManifest): SnapImportSummary {
+  return {
+    eggId: manifest.egg.id,
+    category: manifest.egg.category,
+    game: manifest.game,
+    createdAt: manifest.createdAt,
+    productName: manifest.service.productName,
+    worldIncluded: manifest.worldIncluded,
+    fileCount: manifest.files.filter((f) => f.type === 'file').length,
+    totalBytes: manifest.payload.totalBytes,
+    includedPaths: manifest.includedPaths,
+    artifacts: manifest.artifacts.map((a) => ({
+      name: a.projectName || a.projectSlug || a.projectId,
+      kind: a.kind,
+      versionName: a.versionName,
+    })),
+    modpack: manifest.modpack ? {
+      name: manifest.modpack.projectName || manifest.modpack.projectSlug
+        || manifest.modpack.projectId,
+      versionName: manifest.modpack.versionName,
+    } : null,
+    variableKeys: Object.keys(manifest.variables),
+    unmanagedJars: manifest.excluded.unmanagedJars,
+    secretFiles: manifest.excluded.secretFiles,
+    redactedFiles: manifest.excluded.redactedFiles,
+  };
+}
+
+function pendingView(row: PendingRow): PendingSnapshotImport {
+  let summary: SnapImportSummary | null = null;
+  try {
+    summary = JSON.parse(row.summary_json) as SnapImportSummary;
+  } catch { /* summary is display-only */ }
+  return {
+    id: row.id,
+    status: row.status,
+    fileName: row.file_name,
+    sizeBytes: row.size_bytes,
+    summary,
+    error: row.error,
+    preImportBackupId: row.pre_import_backup_id,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  };
+}
+
+function livePendingRow(serviceId: string): PendingRow | null {
+  ensurePendingImportSchema();
+  return database().query<PendingRow, [string]>(
+    `SELECT * FROM snap_pending_imports
+     WHERE service_id = ? AND status IN ('queued', 'running')
+     ORDER BY created_at DESC LIMIT 1`).get(serviceId) ?? null;
+}
+
+/** Latest pending import for the panel; terminal rows stay visible for
+ *  7 days so the outcome (and support path) survives reloads. */
+export function getPendingSnapshotImport(
+  serviceId: string, now = Date.now(),
+): PendingSnapshotImport | null {
+  ensurePendingImportSchema();
+  const row = database().query<PendingRow, [string]>(
+    `SELECT * FROM snap_pending_imports WHERE service_id = ?
+     ORDER BY created_at DESC LIMIT 1`).get(serviceId);
+  if (!row) return null;
+  if (!['queued', 'running'].includes(row.status)
+    && row.finished_at !== null
+    && now - row.finished_at > 7 * 86_400_000) return null;
+  return pendingView(row);
+}
+
+const importReady = (ctx: SnapCtx, now: number) =>
+  operable(ctx, now) && supportInfo(ctx).supported;
+
+/** Manifest pre-check for the confirm dialog: full file validation +
+ *  egg/version compatibility, without touching the target service. */
+export async function previewSnapshotImport(
+  serviceId: string,
+  snapPath: string,
+  options: { accountId?: number; now?: number } = {},
+): Promise<SnapImportPreview> {
+  const now = options.now ?? Date.now();
+  const ctx = serviceCtx(serviceId);
+  if (!ctx) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
+  assertOwner(ctx, options.accountId);
+  assertQueueable(ctx, now);
+  const parsed = await parseSnapFile(snapPath, capsFor(snapConfig(), ctx.disk));
+  assertManifestCompatible(ctx, parsed.manifest, now);
+  return {
+    summary: summarizeManifest(parsed.manifest),
+    sizeBytes: parsed.sizeBytes,
+    sha256: parsed.sha256,
+    serviceStatus: ctx.status,
+    ready: importReady(ctx, now),
+  };
+}
+
+export type SubmitImportResult =
+  | { state: 'imported'; consumedFile: false; result: ImportResult }
+  | { state: 'queued'; consumedFile: boolean; pending: PendingSnapshotImport };
+
+/** Confirm step of the re-rent flow: import now when the service is
+ *  ready, otherwise queue the validated file until provisioning
+ *  finishes. Re-submitting the same file while queued is idempotent;
+ *  a different file must wait for cancel/finish. */
+export async function submitSnapshotImport(
+  serviceId: string,
+  snapPath: string,
+  options: {
+    accountId?: number; actorId?: number; fileName?: string;
+    now?: number; deps?: SnapDeps;
+  } = {},
+): Promise<SubmitImportResult> {
+  const now = options.now ?? Date.now();
+  const cfg = snapConfig();
+  const preview = await previewSnapshotImport(serviceId, snapPath, {
+    accountId: options.accountId, now,
+  });
+  const ctx = serviceCtx(serviceId)!;
+  const live = livePendingRow(serviceId);
+  if (live) {
+    if (live.sha256 === preview.sha256) {
+      return { state: 'queued', consumedFile: false, pending: pendingView(live) };
+    }
+    throw new SnapError('pending-exists',
+      'Server này đã có một bản chụp đang chờ nhập. Hủy bản đang chờ trước nếu muốn dùng file khác.', 409);
+  }
+  if (preview.ready) {
+    const result = await importSnapshot(serviceId, snapPath, {
+      accountId: options.accountId, actorId: options.actorId,
+      now: options.now, deps: options.deps,
+    });
+    return { state: 'imported', consumedFile: false, result };
+  }
+  ensurePendingImportSchema();
+  const db = database();
+  const queuedForAccount = db.query<{ n: number }, [number]>(
+    `SELECT COUNT(*) AS n FROM snap_pending_imports
+     WHERE account_id = ? AND status IN ('queued', 'running')`,
+  ).get(ctx.account_id)?.n ?? 0;
+  if (queuedForAccount >= PENDING_PER_ACCOUNT) {
+    throw new SnapError('pending-quota',
+      `Tài khoản đang có ${PENDING_PER_ACCOUNT} bản chụp chờ nhập. Chờ các bản đó xong hoặc hủy bớt rồi thử lại.`, 429);
+  }
+  const id = randomUUID();
+  const pendingDir = join(cfg.tmpDir, 'pending');
+  mkdirSync(pendingDir, { recursive: true });
+  const filePath = join(pendingDir, `${id}.micasnap`);
+  const expiresAt = now + cfg.pendingTtlMs;
+  try {
+    db.query(`INSERT INTO snap_pending_imports
+      (id, service_id, account_id, file_path, file_name, size_bytes,
+       sha256, summary_json, status, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`)
+      .run(id, serviceId, ctx.account_id, filePath,
+        (options.fileName ?? '').slice(0, 200), preview.sizeBytes,
+        preview.sha256, JSON.stringify(preview.summary), now, expiresAt);
+  } catch {
+    /* Unique live index raced a parallel submit: same-file retry is
+       idempotent, anything else is the plain conflict. */
+    const raced = livePendingRow(serviceId);
+    if (raced && raced.sha256 === preview.sha256) {
+      return { state: 'queued', consumedFile: false, pending: pendingView(raced) };
+    }
+    throw new SnapError('pending-exists',
+      'Server này đã có một bản chụp đang chờ nhập. Hủy bản đang chờ trước nếu muốn dùng file khác.', 409);
+  }
+  try {
+    renameSync(snapPath, filePath);
+  } catch {
+    db.query('DELETE FROM snap_pending_imports WHERE id = ?').run(id);
+    throw new SnapError('failed',
+      'Chưa lưu được file bản chụp để chờ nhập. Tải lên lại sau ít phút.', 502);
+  }
+  recordSnapEvent(ctx,
+    `Đã xếp hàng nhập bản chụp .micasnap (${preview.summary.fileCount} tệp, egg ${preview.summary.eggId}); tự nhập khi server cấp phát xong, hết hạn chờ ${new Date(expiresAt).toISOString()}`,
+    now);
+  log.info('snap.pending_queued', { serviceId, pendingId: id });
+  return {
+    state: 'queued', consumedFile: true,
+    pending: pendingView(livePendingRow(serviceId)!),
+  };
+}
+
+export function cancelPendingSnapshotImport(
+  serviceId: string,
+  options: { accountId?: number; now?: number } = {},
+): PendingSnapshotImport {
+  const now = options.now ?? Date.now();
+  const ctx = serviceCtx(serviceId);
+  if (!ctx) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
+  assertOwner(ctx, options.accountId);
+  const live = livePendingRow(serviceId);
+  if (!live || live.status !== 'queued') {
+    throw new SnapError('conflict',
+      live
+        ? 'Bản chụp đang nhập dở nên không hủy được nữa.'
+        : 'Server này không có bản chụp nào đang chờ nhập.', 409);
+  }
+  const db = database();
+  const claimed = db.query(
+    `UPDATE snap_pending_imports SET status = 'cancelled', finished_at = ?
+     WHERE id = ? AND status = 'queued'`).run(now, live.id);
+  if (!claimed.changes) {
+    throw new SnapError('conflict',
+      'Bản chụp đang nhập dở nên không hủy được nữa.', 409);
+  }
+  rmSync(live.file_path, { force: true });
+  recordSnapEvent(ctx, 'Đã hủy bản chụp .micasnap đang chờ nhập', now);
+  return pendingView({ ...live, status: 'cancelled', finished_at: now });
+}
+
+function finishPending(
+  row: PendingRow, status: PendingImportStatus,
+  now: number, error: string | null, preImportBackupId: string | null = null,
+) {
+  database().query(
+    `UPDATE snap_pending_imports
+     SET status = ?, error = ?, pre_import_backup_id = ?, finished_at = ?
+     WHERE id = ?`)
+    .run(status, error?.slice(0, 500) ?? null, preImportBackupId, now, row.id);
+  rmSync(row.file_path, { force: true });
+}
+
+/** One runner pass: expire stale queues, fail queues whose service
+ *  will never become importable (provisioning failed, terminated,
+ *  wrong node type), and run imports whose service is ready. The
+ *  queued->running claim is atomic, so overlapping ticks/processes
+ *  cannot double-run. Returns counts for logs/tests. */
+export async function runPendingSnapshotImports(
+  now = Date.now(),
+  deps?: SnapDeps,
+): Promise<{ ran: number; done: number; failed: number; expired: number }> {
+  ensurePendingImportSchema();
+  const db = database();
+  const counts = { ran: 0, done: 0, failed: 0, expired: 0 };
+
+  /* A runner that died mid-import leaves a stale 'running' row; the
+     import's own safety backup is the recovery path, so fail plainly
+     instead of silently re-running a half-applied import. */
+  const stale = db.query<PendingRow, [number]>(
+    `SELECT * FROM snap_pending_imports
+     WHERE status = 'running' AND started_at IS NOT NULL AND started_at < ?`,
+  ).all(now - PENDING_RUNNING_STALE_MS);
+  for (const row of stale) {
+    finishPending(row, 'failed', now,
+      'Lượt nhập bị gián đoạn giữa chừng. Kiểm tra mục Sao lưu (bản an toàn trước nhập) rồi tải file lên lại, hoặc liên hệ hỗ trợ kèm mã dịch vụ.');
+    counts.failed += 1;
+  }
+
+  const queued = db.query<PendingRow, []>(
+    `SELECT * FROM snap_pending_imports WHERE status = 'queued'
+     ORDER BY created_at ASC LIMIT 20`).all();
+  for (const row of queued) {
+    const ctx = serviceCtx(row.service_id);
+    if (now > row.expires_at) {
+      finishPending(row, 'expired', now,
+        'Bản chụp chờ quá lâu nên đã hết hạn chờ và file đã bị xóa. Tải file lên lại khi server sẵn sàng.');
+      if (ctx) recordSnapEvent(ctx, 'Bản chụp .micasnap chờ nhập đã hết hạn chờ', now);
+      counts.expired += 1;
+      continue;
+    }
+    if (!ctx || ['terminated', 'suspended', 'failed'].includes(ctx.status)) {
+      const reason = !ctx
+        ? 'Dịch vụ không còn tồn tại nên bản chụp chờ nhập đã hủy.'
+        : ctx.status === 'failed'
+          ? 'Server cấp phát chưa thành công nên chưa nhập được bản chụp. Liên hệ hỗ trợ để cấp phát lại, rồi tải file lên lại.'
+          : 'Dịch vụ đang tạm ngưng/chấm dứt nên chưa nhập được bản chụp. Gia hạn/khôi phục dịch vụ rồi tải file lên lại, hoặc liên hệ hỗ trợ.';
+      finishPending(row, 'failed', now, reason);
+      if (ctx) recordSnapEvent(ctx, `Nhập bản chụp chờ thất bại: ${reason}`, now);
+      counts.failed += 1;
+      continue;
+    }
+    if (!importReady(ctx, now)) {
+      const support = supportInfo(ctx);
+      /* Active on a node that can never import (Docker driver / no egg
+         paths) will not fix itself by waiting. */
+      if (ctx.status === 'active' && !expired(ctx, now)
+        && ['not-agent', 'no-egg-paths', 'not-game'].includes(support.reason)) {
+        const reason = 'Server đang ở node chưa hỗ trợ nhập bản chụp .micasnap (cần node Mica Agent). Liên hệ hỗ trợ để chuyển node, rồi tải file lên lại.';
+        finishPending(row, 'failed', now, reason);
+        recordSnapEvent(ctx, `Nhập bản chụp chờ thất bại: ${reason}`, now);
+        counts.failed += 1;
+      }
+      continue;
+    }
+    const claimed = db.query(
+      `UPDATE snap_pending_imports SET status = 'running', started_at = ?
+       WHERE id = ? AND status = 'queued'`).run(now, row.id);
+    if (!claimed.changes) continue;
+    counts.ran += 1;
+    try {
+      const result = await importSnapshot(row.service_id, row.file_path, {
+        accountId: row.account_id, actorId: row.account_id, now, deps,
+      });
+      finishPending(row, 'done', Date.now(), null, result.preImportBackupId);
+      counts.done += 1;
+      log.info('snap.pending_done', { serviceId: row.service_id, pendingId: row.id });
+    } catch (error) {
+      /* importSnapshot already rolled back to its safety backup when
+         files were written; its message carries that state. */
+      const message = error instanceof Error ? error.message : String(error);
+      finishPending(row, 'failed', Date.now(),
+        `${message} Nếu cần, liên hệ hỗ trợ kèm mã dịch vụ và bản sao lưu an toàn trong mục Sao lưu.`);
+      counts.failed += 1;
+      log.error('snap.pending_failed', {
+        serviceId: row.service_id, pendingId: row.id, err: error,
+      });
+    }
+  }
+
+  /* Orphan queued files (crash between move and row cleanup). */
+  try {
+    const pendingDir = join(snapConfig().tmpDir, 'pending');
+    if (existsSync(pendingDir)) {
+      const referenced = new Set(db.query<{ file_path: string }, []>(
+        `SELECT file_path FROM snap_pending_imports
+         WHERE status IN ('queued', 'running')`).all().map((r) => r.file_path));
+      for (const entry of readdirSync(pendingDir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const filePath = join(pendingDir, entry.name);
+        if (!referenced.has(filePath)
+          && now - statSync(filePath).mtimeMs > 24 * 3_600_000) {
+          rmSync(filePath, { force: true });
+        }
+      }
+    }
+  } catch { /* orphan sweep is best-effort */ }
+  return counts;
+}
+
+let pendingKickRunning = false;
+/** Fire-and-forget runner kick (panel polls, scheduler): safe to call
+ *  often, the DB claim prevents double-runs. */
+export function kickPendingSnapshotImports() {
+  if (pendingKickRunning) return;
+  pendingKickRunning = true;
+  void runPendingSnapshotImports()
+    .catch((error) => log.error('snap.pending_kick_failed', { err: error }))
+    .finally(() => { pendingKickRunning = false; });
+}
+
+/* ------------------------------------------------------------------ */
 /* Window scheduler                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -1117,4 +1620,12 @@ export function startSnapshotScheduler(intervalMs = 15 * 60_000) {
   };
   tick();
   setInterval(tick, intervalMs).unref?.();
+  /* Queued re-rent imports should start soon after provisioning
+     finishes, not on the 15-minute window cadence. */
+  const pendingTick = () => {
+    recordHeartbeat('micasnap-pending', 60_000);
+    kickPendingSnapshotImports();
+  };
+  pendingTick();
+  setInterval(pendingTick, 60_000).unref?.();
 }

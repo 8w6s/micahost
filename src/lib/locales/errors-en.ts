@@ -148,6 +148,8 @@ export const errorsEn = {
   'snap.checksum': '.micasnap file is corrupt or was modified (checksum mismatch); the server was not changed.',
   'snap.egg-mismatch': 'Snapshot does not match this service server type / Minecraft version.',
   'snap.failed': 'Snapshot export/import failed. Check server state and the safety backup before retrying.',
+  'snap.pending-exists': 'This server already has a snapshot waiting to import. Cancel the waiting one first to use a different file.',
+  'snap.pending-quota': 'Too many snapshots are waiting to import on this account. Wait for them to finish or cancel some, then retry.',
   'panel.snapOwnerOnly': 'Only the service owner can export/import .micasnap snapshots.',
   'panel.snapImportConfirm': 'Importing a snapshot requires explicit confirmation.',
   'panel.snapFailed': 'Snapshot export/import failed. Please try again in a few minutes.',

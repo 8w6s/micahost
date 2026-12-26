@@ -582,6 +582,7 @@ export const customerEn = {
     topupCreditedSuffix: 'to your Micahost Wallet.',
     openMyWallet: 'Open My Wallet',
     paidProvisioning: 'Payment recorded. Server is queued for provisioning.',
+    restoreSnapLink: 'Restore from a .micasnap file',
     paidAwaitingInfrastructure: 'Payment recorded. The VPS is waiting for an infrastructure link before it can be used.',
     unpaidAwaitingInfrastructure: 'This invoice is temporarily unavailable while the VPS is waiting for infrastructure. Track setup or contact support if you need help.',
     waitingForVpsPayment: 'Paused until the VPS is ready',

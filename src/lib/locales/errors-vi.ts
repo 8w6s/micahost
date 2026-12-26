@@ -153,6 +153,8 @@ export const errorsVi = {
   'snap.checksum': 'File .micasnap hỏng hoặc đã bị sửa (checksum không khớp); server không bị thay đổi.',
   'snap.egg-mismatch': 'Bản chụp không khớp loại server/phiên bản Minecraft của dịch vụ này.',
   'snap.failed': 'Chưa xuất/nhập được bản chụp. Kiểm tra trạng thái server và bản sao lưu an toàn trước khi thử lại.',
+  'snap.pending-exists': 'Server này đã có một bản chụp đang chờ nhập. Hủy bản đang chờ trước nếu muốn dùng file khác.',
+  'snap.pending-quota': 'Tài khoản đang có quá nhiều bản chụp chờ nhập. Chờ các bản đó xong hoặc hủy bớt rồi thử lại.',
   'panel.snapOwnerOnly': 'Chỉ chủ dịch vụ mới xuất/nhập bản chụp .micasnap.',
   'panel.snapImportConfirm': 'Nhập bản chụp cần xác nhận rõ ràng.',
   'panel.snapFailed': 'Chưa xuất/nhập được bản chụp .micasnap. Thử lại sau ít phút.',

@@ -68,8 +68,10 @@ import {
 import { modrinthImageProxyUrl } from '../../../../../server/modrinth-images';
 import { getOpOutcome, getOpProgress } from '../../../../../server/op-progress';
 import {
-  SnapError, discardSnapshotUpload, exportSnapshot, getSnapshotStatus,
-  importSnapshot, receiveSnapshotUpload, streamSnapshotFile,
+  SnapError, cancelPendingSnapshotImport, discardSnapshotUpload,
+  exportSnapshot, getSnapshotStatus, kickPendingSnapshotImports,
+  previewSnapshotImport, receiveSnapshotUpload, streamSnapshotFile,
+  submitSnapshotImport,
 } from '../../../../../server/micasnap';
 import { isRestoreInProgress } from '../../../../../server/service-locks';
 
@@ -136,6 +138,7 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   'game-backup-download': { limit: 20, windowMs: 10 * 60_000 },
   'snap-export': { limit: 5, windowMs: 30 * 60_000 },
   'snap-import': { limit: 3, windowMs: 30 * 60_000 },
+  'snap-preview': { limit: 6, windowMs: 30 * 60_000 },
   'file-upload': { limit: 30, windowMs: 10 * 60_000 },
   /* Handshake GET is cheap and precedes every batch/retry; sharing
      the POST bucket made a 30-file batch 429 its own tail (L3). */
@@ -1015,7 +1018,7 @@ async function handleBackupPost(service: ShopService, action: string, request: R
    Export stays available while suspended/expired inside the 7-day
    download window; import requires an active service (module guard).
    Owner-or-full-admin only, like backup download/restore. */
-const SNAP_ACTIONS = new Set(['snap-status', 'snap-export', 'snap-import']);
+const SNAP_ACTIONS = new Set(['snap-status', 'snap-export', 'snap-import', 'snap-preview', 'snap-pending-cancel']);
 
 function snapErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
   if (error instanceof SnapError) {
@@ -1037,6 +1040,11 @@ async function handleSnapGet(service: ShopService, action: string, actorId: numb
     if (action === 'snap-status') {
       const status = getSnapshotStatus(service.id);
       if (!status) return errJson(m, 'serverNotFound', 404);
+      /* Panel is watching: a queued re-rent import whose service just
+         became ready starts now instead of on the scheduler tick. */
+      if (status.pendingImport?.status === 'queued') {
+        kickPendingSnapshotImports();
+      }
       return json({ snapshot: status });
     }
     if (action === 'snap-export') {
@@ -1067,21 +1075,55 @@ async function handleSnapPost(service: ShopService, action: string, request: Req
   if (actorId !== service.account_id && !isFullAdmin(actorId)) {
     return errJson(m, 'snapOwnerOnly', 403);
   }
-  if (action !== 'snap-import') return errJson(m, 'actionNotFound', 404);
-  if (url.searchParams.get('confirm') !== '1') {
+  if (action === 'snap-pending-cancel') {
+    try {
+      const pending = cancelPendingSnapshotImport(service.id, {
+        accountId: service.account_id,
+      });
+      if (actorId !== service.account_id) {
+        recordPanelOperation(service.id, actorId, `Hủy bản chụp .micasnap chờ nhập bởi quản trị #${actorId}`);
+      }
+      return json({ cancelled: true, pending, snapshot: getSnapshotStatus(service.id) });
+    } catch (error) {
+      return snapErrorResponse(error, m, isEn);
+    }
+  }
+  if (action !== 'snap-import' && action !== 'snap-preview') {
+    return errJson(m, 'actionNotFound', 404);
+  }
+  if (action === 'snap-import' && url.searchParams.get('confirm') !== '1') {
     return errJson(m, 'snapImportConfirm', 400);
   }
   let uploadPath: string | null = null;
+  let consumed = false;
   try {
     /* Raw body streams to a capped temp file (no multipart RAM copy);
-       the module validates the whole file before touching the server. */
+       the module validates the whole file before touching the server.
+       Preview is the manifest pre-check behind the confirm dialog;
+       import either runs now or queues until provisioning finishes. */
     uploadPath = await receiveSnapshotUpload(request.body);
-    const result = await importSnapshot(service.id, uploadPath, {
+    if (action === 'snap-preview') {
+      const preview = await previewSnapshotImport(service.id, uploadPath, {
+        accountId: service.account_id,
+      });
+      return json({ preview, snapshot: getSnapshotStatus(service.id) });
+    }
+    const submitted = await submitSnapshotImport(service.id, uploadPath, {
       accountId: service.account_id, actorId,
+      fileName: url.searchParams.get('name') ?? undefined,
     });
+    consumed = submitted.consumedFile;
     if (actorId !== service.account_id) {
       recordPanelOperation(service.id, actorId, `Nhập bản chụp .micasnap bởi quản trị #${actorId} trên dịch vụ của khách #${service.account_id}`);
     }
+    if (submitted.state === 'queued') {
+      return json({
+        queued: true,
+        pending: submitted.pending,
+        snapshot: getSnapshotStatus(service.id),
+      });
+    }
+    const result = submitted.result;
     return json({
       imported: true,
       files: result.files,
@@ -1096,7 +1138,7 @@ async function handleSnapPost(service: ShopService, action: string, request: Req
   } catch (error) {
     return snapErrorResponse(error, m, isEn);
   } finally {
-    if (uploadPath) discardSnapshotUpload(uploadPath);
+    if (uploadPath && !consumed) discardSnapshotUpload(uploadPath);
   }
 }
 
