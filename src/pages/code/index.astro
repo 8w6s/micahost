@@ -5,7 +5,8 @@ import Icon from '../../components/Icon.astro';
 import LangToggle from '../../components/LangToggle.astro';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../../server/shop';
-import { freePoolState } from '../../../server/publish';
+import { PublishError, hasEnabledInfraNode, freePoolState, myInterests, registerInterest, withdrawInterest } from '../../../server/publish';
+import InterestBox from '../../components/InterestBox.astro';
 import {
   CODE_TIERS,
   FREE_CODE_TIER,
@@ -38,6 +39,33 @@ const freePublished = cheapestByTier.has('free');
 const freePool = freePublished ? freePoolState() : null;
 const checkoutAvailable = isCheckoutAvailable();
 const fmtVnd = (n: number) => formatVndLang(n, lang);
+const account = Astro.locals.account;
+const it = m.surfaces.interest;
+const nodeEnabled = hasEnabledInfraNode();
+const interestByProduct = new Map(
+  (account ? myInterests(account.id) : []).map((e) => [e.product_id, e]),
+);
+const interestFlash = Astro.url.searchParams.get('interest') ?? '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  const productId = String(form.get('product_id') ?? '');
+  if (!account) return Astro.redirect(`/login/?next=${encodeURIComponent('/code/#egg')}`, 303);
+  try {
+    if (intent === 'interest-register') {
+      registerInterest(account.id, productId, 'monthly');
+      return Astro.redirect('/code/?interest=registered#egg', 303);
+    }
+    if (intent === 'interest-withdraw') {
+      withdrawInterest(account.id, productId);
+      return Astro.redirect('/code/?interest=withdrawn#egg', 303);
+    }
+  } catch (error) {
+    const message = error instanceof PublishError ? error.message : it.error;
+    return Astro.redirect(`/code/?interest=${encodeURIComponent(`error:${message}`)}#egg`, 303);
+  }
+  return Astro.redirect('/code/#egg', 303);
+}
 const eggIcon = (icon: string): 'mica-bot' | 'mica-clock' | 'mica-code' => (icon === 'bot' ? 'mica-bot' : icon === 'clock' ? 'mica-clock' : 'mica-code');
 const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
 ---
@@ -84,6 +112,7 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
 
     <section class="section container" id="egg">
       <div class="section-intro"><div><p class="eyebrow">{t.eggsEyebrow}</p><h2>{t.eggsHeading}</h2></div><p>{t.eggsLead}</p></div>
+      {interestFlash && <p role="status">{interestFlash === 'registered' ? `${it.registered}. ${it.registeredNote}` : interestFlash === 'withdrawn' ? it.withdrawn : interestFlash.startsWith('error:') ? (lang === 'en' ? it.error : interestFlash.slice(6)) : ''}</p>}
       <div class="code-egg-grid">
         {eggs.map((egg) => (
           <article class="code-egg-card">
@@ -94,9 +123,13 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
             <h3>{egg.name}</h3>
             <p>{t.eggDescriptions[egg.id as keyof typeof t.eggDescriptions] || egg.description}</p>
             <p class="code-egg-meta">{egg.runtime.engine} {egg.runtime.versions.join(' / ')} · health: {egg.health.type}</p>
-            {published.some((p) => p.provision_config?.codeEggId === egg.id)
-              ? <a class="plain-link" href={`/order/?type=code&plan=code-${egg.id}-standard`}>{t.deployEgg} <Icon name="arrow-right" /></a>
-              : <span class="code-egg-soon">{t.eggSoon}</span>}
+            {interestByProduct.has(`code-${egg.id}-standard`) || (!published.some((p) => p.provision_config?.codeEggId === egg.id) && !nodeEnabled)
+              ? <InterestBox productId={`code-${egg.id}-standard`} panelType="code" signedIn={Boolean(account)}
+                  entry={interestByProduct.get(`code-${egg.id}-standard`) ?? null}
+                  actionPath="/code/" showBilling={false} compact />
+              : published.some((p) => p.provision_config?.codeEggId === egg.id)
+                ? <a class="plain-link" href={`/order/?type=code&plan=code-${egg.id}-standard`}>{t.deployEgg} <Icon name="arrow-right" /></a>
+                : <span class="code-egg-soon">{t.eggSoon}</span>}
           </article>
         ))}
       </div>

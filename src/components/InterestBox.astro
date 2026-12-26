@@ -1,0 +1,92 @@
+---
+import Icon from './Icon.astro';
+import { getMessages, resolveLang } from '../lib/i18n';
+import type { InterestEntry } from '../../server/publish';
+
+interface Props {
+  productId: string;
+  panelType: 'game' | 'code';
+  signedIn: boolean;
+  entry: InterestEntry | null;
+  /** Trang nhận POST + quay lại sau khi đăng ký/rút. */
+  actionPath: string;
+  /** Game: chọn tháng/buổi/giờ; code: chỉ tháng. */
+  showBilling?: boolean;
+  /** Preset RAM lớn không bán tháng: ẩn lựa chọn tháng. */
+  monthlyAllowed?: boolean;
+  compact?: boolean;
+}
+const {
+  productId, panelType, signedIn, entry, actionPath,
+  showBilling = panelType === 'game', monthlyAllowed = true, compact = false,
+} = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).surfaces.interest;
+const billingLabel = entry
+  ? entry.billing_type === 'session' ? t.billingSession
+    : entry.billing_type === 'hourly' ? t.billingHourly : t.billingMonthly
+  : '';
+const loginHref = `/login/?next=${encodeURIComponent(actionPath)}`;
+---
+{entry && entry.status === 'notified' && entry.productEnabled ? (
+  <div class:list={['interest-box', { compact }]} role="status">
+    <Icon name="mica-bell" />
+    <p><strong>{t.openNow}</strong> {entry.product_name} · {billingLabel}</p>
+    <a class="interest-btn" href={`/order/?type=${panelType}&plan=${encodeURIComponent(productId)}`}>
+      {t.orderBtn} <Icon name="arrow-right" />
+    </a>
+    <form method="post" action={actionPath}>
+      <input type="hidden" name="intent" value="interest-withdraw" />
+      <input type="hidden" name="product_id" value={productId} />
+      <input type="hidden" name="plan_type" value={panelType} />
+      <button class="interest-btn ghost" type="submit">{t.withdrawBtn}</button>
+    </form>
+  </div>
+) : entry ? (
+  <div class:list={['interest-box', { compact }]} role="status">
+    <Icon name="mica-check" />
+    <p><strong>{t.registered}</strong> · {entry.product_name} · {billingLabel}. {compact ? '' : t.registeredNote}</p>
+    <form method="post" action={actionPath}>
+      <input type="hidden" name="intent" value="interest-withdraw" />
+      <input type="hidden" name="product_id" value={productId} />
+      <input type="hidden" name="plan_type" value={panelType} />
+      <button class="interest-btn ghost" type="submit">{t.withdrawBtn}</button>
+    </form>
+  </div>
+) : (
+  <div class:list={['interest-box', { compact }]}>
+    <Icon name="mica-bell" />
+    <div>
+      {!compact && <p><strong>{t.title}</strong></p>}
+      <p>{compact ? t.title : t.lead}</p>
+    </div>
+    {signedIn ? (
+      <form method="post" action={actionPath} class="interest-form">
+        <input type="hidden" name="intent" value="interest-register" />
+        <input type="hidden" name="product_id" value={productId} />
+      <input type="hidden" name="plan_type" value={panelType} />
+        {showBilling && (
+          <select name="billing_type" aria-label={t.title}>
+            {monthlyAllowed && <option value="monthly">{t.billingMonthly}</option>}
+            <option value="session">{t.billingSession}</option>
+            <option value="hourly">{t.billingHourly}</option>
+          </select>
+        )}
+        <button class="interest-btn" type="submit">{t.registerBtn}</button>
+      </form>
+    ) : (
+      <a class="interest-btn" href={loginHref}>{t.loginBtn}</a>
+    )}
+  </div>
+)}
+<style>
+  .interest-box { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; padding: .8rem 1rem; border: 1px solid var(--border, rgba(127,127,127,.35)); border-radius: var(--radius, 12px); background: var(--surface, transparent); margin-block: .8rem; }
+  .interest-box.compact { padding: .55rem .7rem; margin-block: .4rem; font-size: .9rem; }
+  .interest-box p { margin: 0; }
+  .interest-box > div { flex: 1 1 260px; display: grid; gap: .2rem; }
+  .interest-box > p { flex: 1 1 260px; }
+  .interest-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .interest-form select { min-height: 40px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border, rgba(127,127,127,.4)); background: var(--surface-raised, transparent); color: inherit; font: inherit; }
+  .interest-btn { display: inline-flex; align-items: center; gap: .4rem; min-height: 40px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border, rgba(127,127,127,.4)); background: var(--surface-raised, transparent); color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
+  .interest-btn.ghost { font-weight: 500; opacity: .85; }
+</style>

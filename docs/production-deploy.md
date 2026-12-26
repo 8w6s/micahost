@@ -92,13 +92,25 @@ Node đầu Rise-Game-1 Singapore ~US$72/tháng + US$72 cài đặt (chưa thu�
 ~60–70% chi phí node tháng đầu (~1,24–1,45tr ₫/tháng trên ~2,07tr);
 chưa đạt thì panel vẫn deploy được, catalog để nháp, chưa hứa ngày mở
 bán. Admin → Xuất bản & quota, thẻ danh sách chờ, hiện readout cổng
-này một glance: cam kết tháng (service còn hạn + waitlist theo giá
-tháng) so với mốc 60–70%, còn thiếu bao nhiêu. Lưu ý cơ chế hiện tại:
-khách chỉ vào được waitlist khi gói đã xuất bản **và** quota tháng đã
-đầy cho gói đó (cần tài khoản; khách chưa đăng nhập được mời đăng
-nhập rồi quay lại trang đặt) — trước khi có node, nhu cầu thu qua
-xuất bản + bán/đặt trước, waitlist là hàng tràn quota, không phải
-danh sách quan tâm tự do.
+này một glance với **hai con số tách riêng**: (1) đã cam kết — service
+còn hạn + waitlist theo giá tháng, so với mốc 60–70%, còn thiếu bao
+nhiêu; (2) quan tâm trước mở bán — khách đăng ký quan tâm gói
+nháp/đã xuất bản (tháng/buổi/giờ chơi) khi chưa có node, quy đổi
+tháng theo giả định bảo thủ (buổi = 4 buổi 3h/tháng, giờ chơi = 30
+giờ/tháng, trần bằng giá tháng), kèm số lượt/khách và tách theo gói.
+Quan tâm **không phải tiền cam kết** (chưa thu tiền, không giữ slot,
+rút bất cứ lúc nào, tối đa 3 gói/tài khoản) nên không cộng vào cam
+kết; readout chỉ hiện thêm dòng "cam kết + quan tâm" để tham khảo.
+Cách dùng: deploy panel + để catalog nháp trước, khách đăng ký quan
+tâm từ trang game/code/đặt hàng; khi cam kết + quan tâm chạm ~60%
+thì bắt đầu chuẩn bị ngân sách/đàm phán, nhưng chỉ đặt node khi cam
+kết thật (đã bán + waitlist) đủ gần mốc hoặc chủ shop chấp nhận rủi
+ro phần quan tâm chưa chuyển đổi. Danh sách quan tâm chỉ admin thấy,
+không hiện số công khai. Khi node bật và gói được xuất bản, hệ thống
+báo người quan tâm một lần (trong tài khoản + email nếu SMTP sẵn
+sàng, chưa có SMTP thì ghi mock) kèm link đặt hàng thường — không tự
+trừ tiền. Waitlist vẫn là hàng tràn quota khi gói tháng đã mở bán mà
+hết slot.
 
 ### Bước 1 — Panel host (Oracle free tier hoặc VPS nhỏ gần VN)
 

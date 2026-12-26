@@ -18,7 +18,7 @@ import { ManualProvider, MockProvider, OvhProvider, type InfraProvider } from '.
 import { probeAgentHealth } from '../../../server/mica-agent';
 import { beginTokenRotation, cancelTokenRotation, completeTokenRotation, confirmTokenRotation } from '../../../server/agent-rotation';
 import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
-import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listPublishCandidates, listWaitlistQueue, notifyWaitlistIfSlotFree, precommitGateState, quotaState, savePublishConfig } from '../../../server/publish';
+import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listInterestQueue, listPublishCandidates, listWaitlistQueue, notifyInterestIfSalesOpen, notifyWaitlistIfSlotFree, precommitGateState, quotaState, savePublishConfig } from '../../../server/publish';
 import { listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/guest-refund-holds';
 import { listPaymentReconciliationHolds, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
 import { resolveHoldsBulk } from '../../../server/payment-holds-bulk';
@@ -648,15 +648,17 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
         waitlistNotifyMode: String(form.get('waitlist_notify_mode') ?? 'auto') as 'auto' | 'mock' | 'off',
       });
       const notified = await notifyWaitlistIfSlotFree();
+      const interestNotified = await notifyInterestIfSalesOpen();
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
-        `${rm.publishQuotaSaved}${notified.length ? fmt(rm.publishNotified, { count: notified.length }) : ''}`)}`, 303);
+        `${rm.publishQuotaSaved}${notified.length ? fmt(rm.publishNotified, { count: notified.length }) : ''}${interestNotified.length ? ` Đã báo mở bán cho ${interestNotified.length} khách quan tâm.` : ''}`)}`, 303);
     }
     if (intent === 'notify-waitlist') {
       const notified = await notifyWaitlistIfSlotFree();
+      const interestNotified = await notifyInterestIfSalesOpen();
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
-        notified.length
+        `${notified.length
           ? fmt(rm.publishNotifyList, { count: notified.length, list: notified.map((e) => e.email ?? e.product_name).join(', ') })
-          : rm.publishNoSlot)}`, 303);
+          : rm.publishNoSlot}${interestNotified.length ? ` Đã báo mở bán cho ${interestNotified.length} khách quan tâm.` : ''}`}`, 303);
     }
     const ids = form.getAll('ids').map(String).filter(Boolean);
     const items = ids.map((id) => {
@@ -682,8 +684,10 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
         confirm,
         overrideReason: String(form.get('override_reason') ?? ''),
       });
+      // Mở bán thật (node đã bật): báo khách quan tâm một lần, kèm link đặt.
+      const interestNotified = await notifyInterestIfSalesOpen();
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(
-        fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb }))}`, 303);
+        `${fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb })}${interestNotified.length ? ` Đã báo mở bán cho ${interestNotified.length} khách quan tâm.` : ''}`}`, 303);
     }
     return Astro.redirect('/admin/publish/', 303);
   } catch (error) {
@@ -1966,6 +1970,7 @@ const publishData = section === 'xuat-ban' ? {
   candidates: listPublishCandidates(),
   quota: quotaState(),
   waitlist: listWaitlistQueue(),
+  interest: listInterestQueue(),
   gate: precommitGateState(),
   locations: listLocations(),
   flash: Astro.url.searchParams.get('publish_flash') ?? '',

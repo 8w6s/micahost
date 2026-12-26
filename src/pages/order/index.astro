@@ -8,7 +8,8 @@ import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, li
 import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
 import { quotaCheckoutState, resolveOrderSelection } from '../../lib/order-selection';
 import { isVpsEnabled } from '../../lib/features';
-import { PublishError, joinWaitlist, leaveWaitlist, monthlySlotFits, myWaitlist, quotaState } from '../../../server/publish';
+import { PublishError, hasEnabledInfraNode, joinWaitlist, leaveWaitlist, monthlySlotFits, myInterests, myWaitlist, quotaState, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
+import InterestBox from '../../components/InterestBox.astro';
 import { parseRamGb } from '../../../server/pricing';
 
 export const prerender = false;
@@ -133,14 +134,32 @@ const myWaitlistEntry = account && currentPlan
   ? myWaitlist(account.id).find((e) => e.product_id === currentPlan.id) ?? null
   : null;
 const waitlistFlash = Astro.url.searchParams.get('waitlist') ?? '';
+const it = m.surfaces.interest;
+const nodeEnabled = hasEnabledInfraNode();
+const myInterestEntry = account && currentPlan
+  ? myInterests(account.id).find((e) => e.product_id === currentPlan.id) ?? null
+  : null;
+const interestFlash = Astro.url.searchParams.get('interest') ?? '';
+const showInterest = Boolean(currentPlan && (planType === 'game' || planType === 'code')
+  && (myInterestEntry || !nodeEnabled));
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? '');
   const productId = String(form.get('product_id') ?? '');
-  const back = `/order/?type=game&plan=${encodeURIComponent(productId)}`;
+  const backType = String(form.get('plan_type') ?? 'game');
+  const back = `/order/?type=${backType === 'code' ? 'code' : 'game'}&plan=${encodeURIComponent(productId)}`;
   if (!account) return Astro.redirect(`/login/?next=${encodeURIComponent(back)}`, 303);
   try {
+    if (intent === 'interest-register') {
+      registerInterest(account.id, productId,
+        String(form.get('billing_type') ?? 'monthly') as InterestBillingType);
+      return Astro.redirect(`${back}&interest=registered`, 303);
+    }
+    if (intent === 'interest-withdraw') {
+      withdrawInterest(account.id, productId);
+      return Astro.redirect(`${back}&interest=withdrawn`, 303);
+    }
     if (intent === 'waitlist-join') {
       const entry = joinWaitlist(account.id, productId);
       return Astro.redirect(`${back}&waitlist=${encodeURIComponent(`joined:${entry.position ?? 1}`)}`, 303);
@@ -151,7 +170,8 @@ if (Astro.request.method === 'POST') {
     }
   } catch (error) {
     const message = error instanceof PublishError ? error.message : 'Không vào được danh sách chờ, thử lại sau.';
-    return Astro.redirect(`${back}&waitlist=${encodeURIComponent(`error:${message}`)}`, 303);
+    const param = intent.startsWith('interest-') ? 'interest' : 'waitlist';
+    return Astro.redirect(`${back}&${param}=${encodeURIComponent(`error:${message}`)}`, 303);
   }
   return Astro.redirect(back, 303);
 }
@@ -256,6 +276,22 @@ if (Astro.request.method === 'POST') {
             </form>
           )}
         </section>
+      )}
+
+      {showInterest && currentPlan && (
+        <>
+          {interestFlash && (
+            <section class="waitlist-banner" role="status"><Icon name="mica-bell" /><div>
+              <p>{interestFlash === 'registered' ? `${it.registered}. ${it.registeredNote}`
+                : interestFlash === 'withdrawn' ? it.withdrawn
+                : interestFlash.startsWith('error:') ? (lang === 'en' ? it.error : interestFlash.slice(6))
+                : ''}</p>
+            </div></section>
+          )}
+          <InterestBox productId={currentPlan.id} panelType={planType === 'code' ? 'code' : 'game'}
+            signedIn={Boolean(account)} entry={myInterestEntry}
+            actionPath={`/order/?type=${planType}&plan=${encodeURIComponent(currentPlan.id)}`} />
+        </>
       )}
 
       {plansForType.length && currentPlan ? (

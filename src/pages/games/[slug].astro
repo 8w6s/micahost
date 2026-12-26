@@ -1,5 +1,7 @@
 ---
 import GamesShell from '../../components/GamesShell.astro';
+import InterestBox from '../../components/InterestBox.astro';
+import { PublishError, hasEnabledInfraNode, myInterests, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
 import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
 import { gameBySlug } from '../../../server/games-catalog';
@@ -16,6 +18,35 @@ const g = messages.games;
 const game = gameBySlug(Astro.params.slug ?? '');
 if (!game) Astro.response.status = 404;
 const products = game ? listCatalogProducts(false).filter((p) => p.provision_config?.eggId === game.egg.id) : [];
+const account = Astro.locals.account;
+const interestByProduct = new Map(
+  (account ? myInterests(account.id) : []).map((e) => [e.product_id, e]),
+);
+const interestFlash = Astro.url.searchParams.get('interest') ?? '';
+const nodeEnabled = hasEnabledInfraNode();
+const it = messages.interest;
+if (Astro.request.method === 'POST' && game) {
+  const form = await Astro.request.formData();
+  const intent = String(form.get('intent') ?? '');
+  const productId = String(form.get('product_id') ?? '');
+  const back = `/games/${game.slug}/`;
+  if (!account) return Astro.redirect(`/login/?next=${encodeURIComponent(back)}`, 303);
+  try {
+    if (intent === 'interest-register') {
+      registerInterest(account.id, productId,
+        String(form.get('billing_type') ?? 'monthly') as InterestBillingType);
+      return Astro.redirect(`${back}?interest=registered#presets`, 303);
+    }
+    if (intent === 'interest-withdraw') {
+      withdrawInterest(account.id, productId);
+      return Astro.redirect(`${back}?interest=withdrawn#presets`, 303);
+    }
+  } catch (error) {
+    const message = error instanceof PublishError ? error.message : it.error;
+    return Astro.redirect(`${back}?interest=${encodeURIComponent(`error:${message}`)}#presets`, 303);
+  }
+  return Astro.redirect(back, 303);
+}
 // M10 (bughunt13): match presets by stable specs, not the product name
 // suffix (renaming a product must not break the row), and price with
 // per-product overrides so the quote equals the charge.
@@ -99,8 +130,16 @@ const stickyPrice = cheapestSession
 
   <section class="container"><div class="game-detail-grid" style={`--game-color:${game.egg.mica.color}`}>
     <div>
-      <div class="game-panel">
+      <div class="game-panel" id="presets">
         <h2>{t.presetsTitle}</h2>
+        {interestFlash && (
+          <p class="game-cta-note" role="status">
+            {interestFlash === 'registered' ? `${it.registered}. ${it.registeredNote}`
+              : interestFlash === 'withdrawn' ? it.withdrawn
+              : interestFlash.startsWith('error:') ? (lang === 'en' ? it.error : interestFlash.slice(6))
+              : ''}
+          </p>
+        )}
         <table class="game-table game-preset-table">
           <thead><tr><th>{t.colPlan}</th><th>CPU</th><th>RAM</th><th>Disk</th><th>{t.colPrice}</th><th></th></tr></thead>
           <tbody>
@@ -121,10 +160,13 @@ const stickyPrice = cheapestSession
                     : suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id)
                       ? <strong>{fmt(t.priceDraftHourly, { hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)), cap: fmtVnd(capOf(preset.ramMb / 1024, product)), session: fmtVnd(product ? sessionPriceOf(product) : sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)) })}</strong>
                       : fmt(t.priceSessionOnly, { price: fmtVnd(product ? sessionPriceOf(product) : sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)), hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)) })}</td>
-                  <td class="game-preset-action">{open
-                    ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
-                    : product && product.enabled === 1 && (product.monthly_price ?? 0) > 0
-                      ? <a class="game-cta" href={`/customer/sessions/?product=${product.id}`}>{t.sessionCta} <Icon name="arrow-right" /></a>
+                  <td class="game-preset-action">{product && (interestByProduct.has(product.id) || (!open && !(product.enabled === 1 && nodeEnabled)))
+                    ? <InterestBox productId={product.id} panelType="game" signedIn={Boolean(account)}
+                        entry={interestByProduct.get(product.id) ?? null}
+                        actionPath={`/games/${game.slug}/`} compact
+                        monthlyAllowed={suggestedMonthlyPriceVnd(preset.ramMb / 1024, pricingCfg, game.egg.id) !== null} />
+                    : open
+                      ? <a class="game-cta" href={`/order/?type=game&plan=${product.id}`}>{t.orderNow} <Icon name="arrow-right" /></a>
                       : <a class="game-cta" href={registerHref}>{t.draftRowCta} <Icon name="arrow-right" /></a>}</td>
                 </tr>
               );

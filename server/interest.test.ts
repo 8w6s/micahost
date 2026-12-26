@@ -136,7 +136,7 @@ test('gate: interest tách riêng khỏi committed, hai con số %, không đế
 
 test('notify: chưa có node bật thì không báo; node bật + gói xuất bản thì báo một lần, idempotent', async () => {
   const sent: string[] = [];
-  const notifier = async (entry: pub.InterestEntry) => { sent.push(entry.id); return true; };
+  const notifier = async (entry: { id: string }) => { sent.push(entry.id); return true; };
   // Chưa node, gói còn nháp: không báo.
   expect(await pub.notifyInterestIfSalesOpen({ notifier })).toHaveLength(0);
   // Xuất bản gói 4GB nhưng chưa có node: vẫn không báo (chưa mở bán thật),
