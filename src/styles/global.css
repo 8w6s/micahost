@@ -1248,3 +1248,6 @@ astro-dev-toolbar { display: none !important; }
   small { font-size: max(12px, 0.75rem); }
   .preview-notice, .footer-note { font-size: max(12px, 0.75rem); }
 }
+
+/* ADHD/unslop pass 2: price/availability line on /services/ choice cards. */
+.service-card-status { margin-top: 14px !important; color: var(--ink) !important; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }

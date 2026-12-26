@@ -203,6 +203,8 @@ export const en = {
     gameDesc: 'Game servers with console, files and backups in the panel; pay by play hours or by session.',
     gameCtaPlans: 'View game server plans',
     gameCtaLearn: 'About game servers',
+    cardOpen: '{count} plans on sale · from {price}/month',
+    cardClosed: 'No plans on sale yet',
     payMethodsEyebrow: 'PAYMENT',
     payMethodsHeading: 'Ways to pay',
     payMethodsSub: 'Available methods appear during checkout.',

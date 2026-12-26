@@ -203,6 +203,8 @@ export const vi = {
     gameDesc: 'Server game với console, tệp, sao lưu trong panel; trả theo giờ chơi hoặc theo buổi.',
     gameCtaPlans: 'Xem gói server game',
     gameCtaLearn: 'Tìm hiểu server game',
+    cardOpen: '{count} gói đang mở bán · từ {price}/tháng',
+    cardClosed: 'Chưa có gói mở bán',
     payMethodsEyebrow: 'THANH TOÁN',
     payMethodsHeading: 'Cách thanh toán',
     payMethodsSub: 'Phương thức khả dụng sẽ hiện ở bước thanh toán.',
