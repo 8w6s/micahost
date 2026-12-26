@@ -81,6 +81,13 @@ const bytesUsed = (bytes: number, max: number) => max > 0 ? `${formatBytes(bytes
 const serviceLabel = service?.status === 'active' ? g.svcActive : service?.status === 'pending' ? g.svcPending : service?.status === 'provisioning' ? g.svcProvisioning : service?.status === 'suspended' ? g.svcSuspended : service?.status === 'failed' ? g.svcFailed : service?.status === 'terminated' ? g.svcTerminated : g.svcNotReady;
 const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() && !active ? g.rtExpired : service.status !== 'active' ? serviceLabel : g.rtUnlinked;
 const quickCommands = ['help', 'list', 'tps', 'say Xin chào mọi người!'];
+/* First-run state: one status sentence + one primary action per state. */
+const isProvisioning = !preview && service !== null && ['provisioning', 'pending'].includes(service.status);
+const nextStepText = isProvisioning ? g.nextProvisioning
+  : liveState === 'running' ? g.nextOnline
+  : liveState === 'starting' ? g.nextStarting
+  : liveState === 'stopping' ? g.nextStopping
+  : liveState === 'offline' ? g.nextOffline : '';
 
 const showAddons = preview || service?.panel_type === 'game';
 const canManageAddons = preview
@@ -184,17 +191,18 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                   </span>
                 </div>
                 <p class="gp-header-sub">{service?.product_name || g.subtitleDefault}</p>
+                {nextStepText && <p class="gp-next-step" data-next-step>{nextStepText}</p>}
               </div>
             </div>
-            <div class="game-panel-power-actions">
+            {!isProvisioning && <div class="game-panel-power-actions">
               {liveAppUrl && !connected && (
                 <a class="game-power-button start" href={liveAppUrl} target="_blank" rel="noreferrer noopener"><Icon name="globe" /> {lang === 'en' ? 'Open App' : 'Mở ứng dụng'}</a>
               )}
-              <button class="game-power-button start" type="button" data-power="start" disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> {lang === 'en' ? 'Start' : 'Bật'}</button>
-              <button class="game-power-button" type="button" data-power="restart" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> {lang === 'en' ? 'Restart' : 'Khởi động lại'}</button>
-              <button class="game-power-button stop" type="button" data-power="stop" disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> {lang === 'en' ? 'Stop' : 'Tắt'}</button>
-              <button class="game-power-button stop gp-kill-btn" type="button" data-power="kill" title={lang === 'en' ? 'Force kill' : 'Ép dừng (Kill)'} aria-label="Kill" disabled={preview || !connected || !operable || (liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping')}>{lang === 'en' ? 'Kill' : 'Ép dừng'}</button>
-            </div>
+              <button class="game-power-button start gp-power-primary" type="button" data-power="start" hidden={liveState !== 'offline'} disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> <span data-power-start-label>{g.startServerBtn}</span></button>
+              <button class="game-power-button" type="button" data-power="restart" hidden={liveState !== 'running'} disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> {lang === 'en' ? 'Restart' : 'Khởi động lại'}</button>
+              <button class="game-power-button stop" type="button" data-power="stop" hidden={liveState !== 'running'} disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> {lang === 'en' ? 'Stop' : 'Tắt'}</button>
+              <button class="game-power-button stop gp-kill-btn" type="button" data-power="kill" title={lang === 'en' ? 'Force kill' : 'Ép dừng (Kill)'} aria-label="Kill" hidden={liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping'} disabled={preview || !connected || !operable || (liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping')}>{lang === 'en' ? 'Kill' : 'Ép dừng'}</button>
+            </div>}
           </div>
         </header>
       )}
@@ -204,9 +212,21 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       )}
 
       <div class="gp-notice-stack">
-        {!preview && !connected && service && !service.docker_container_id && !connectionError && <Notice tone="warning" title={g.noticeUnlinkedTitle}>{g.noticeUnlinkedDesc}</Notice>}
+        {isProvisioning && (
+          <section class="gp-prov-card" data-provisioning aria-label={g.provTitle}>
+            <h2>{g.provTitle}</h2>
+            <p>{g.provDesc}</p>
+            <ol class="gp-prov-steps">
+              <li class="is-done"><span aria-hidden="true">✓</span> {g.provStepPaid}</li>
+              <li class="is-current" aria-current="step"><span class="gp-prov-dot" aria-hidden="true"></span> {g.provStepCreating}</li>
+              <li><span class="gp-prov-dot" aria-hidden="true"></span> {g.provStepReady}</li>
+            </ol>
+            <button type="button" class="game-power-button start" data-prov-check>{g.provCheckAgain}</button>
+          </section>
+        )}
+        {!isProvisioning && !preview && !connected && service && !service.docker_container_id && !connectionError && <Notice tone="warning" title={g.noticeUnlinkedTitle}>{g.noticeUnlinkedDesc}</Notice>}
         {connectionError && <Notice tone="danger" title={g.noticeSyncErrTitle}>{connectionError}</Notice>}
-        {!operable && service && <Notice tone="warning" title={service.status === 'active' ? g.noticeExpiredTitle : g.noticeNotOperableTitle}>{service.status === 'active' ? g.noticeExpiredDesc : `${g.noticeNotOperablePrefix} ${serviceLabel}.`}</Notice>}
+        {!isProvisioning && !operable && service && <Notice tone="warning" title={service.status === 'active' ? g.noticeExpiredTitle : g.noticeNotOperableTitle}>{service.status === 'active' ? g.noticeExpiredDesc : `${g.noticeNotOperablePrefix} ${serviceLabel}.`}</Notice>}
         <p class="game-panel-feedback" role="status" data-feedback hidden></p>
       </div>
 
@@ -245,21 +265,20 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </section>
 
           <aside class="gp-stat-stack" aria-label={g.metricsAria} data-live-metrics>
-            <article class="gp-stat-card">
+            <article class="gp-stat-card gp-address-card">
               <span class="gp-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
               <div class="gp-stat-body">
-                <div class="gp-stat-label-row">
-                  <span>{g.infoAddress}</span>
-                  {hasRevealableAddress && (
-                    <div class="gp-ip-actions">
-                      <button type="button" class="gp-mini-btn" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy} title={g.copyBtn}>
-                        <Icon name="copy" size={13} />
-                        <span class="visually-hidden" data-copy-label>{g.copyBtn}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <strong class="gp-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress ? effectiveAddress : g.infoUnassigned}</strong>
+                <span class="gp-stat-label">{g.infoAddress}</span>
+                <strong class="gp-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress && !isProvisioning ? effectiveAddress : g.infoUnassigned}</strong>
+                {hasRevealableAddress && !isProvisioning && (
+                  <>
+                    <span class="gp-address-hint">{g.addrHint}</span>
+                    <button type="button" class="game-power-button start gp-copy-address" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy}>
+                      <Icon name="copy" size={14} />
+                      <span data-copy-label>{g.copyAddressBtn}</span>
+                    </button>
+                  </>
+                )}
               </div>
             </article>
 
@@ -781,8 +800,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       ipEl.textContent = nextShown ? (ipEl.dataset.ipValue || '—') : '••••••••••••••••';
     });
 
-    root.querySelector<HTMLButtonElement>('[data-copy-address]')?.addEventListener('click', async (event) => {
-      const btn = event.currentTarget as HTMLButtonElement;
+    root.querySelectorAll<HTMLButtonElement>('[data-copy-address]').forEach((btn) => btn.addEventListener('click', async () => {
       const value = btn.dataset.copyAddress || '';
       const label = btn.querySelector<HTMLElement>('[data-copy-label]');
       if (!value) return;
@@ -790,12 +808,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
         await navigator.clipboard.writeText(value);
         if (label) {
           label.textContent = g.copiedBtn || 'Copied';
-          window.setTimeout(() => { label.textContent = g.copyBtn || 'Copy'; }, 1500);
+          window.setTimeout(() => { label.textContent = g.copyAddressBtn || g.copyBtn || 'Copy'; }, 2000);
         }
       } catch {
-        // Ignore if clipboard blocked
+        showFeedback(g.copyFailed || 'Could not copy.', true);
       }
-    });
+    }));
     root.querySelectorAll<HTMLButtonElement>('[data-copy-text]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const value = btn.dataset.copyText || '';
@@ -854,10 +872,29 @@ import { slugifySubdomain } from '../lib/addon-ux';
       }
       if (preview && stateLabel) {
         stateLabel.textContent = state === 'running' ? g.kickerSampleRunning : g.kickerSampleStopped;
+      } else if (stateLabel && state) {
+        stateLabel.textContent = state === 'running' ? g.stateRunning
+          : state === 'starting' ? g.stateStarting
+          : state === 'stopping' ? g.stateStopping
+          : root.dataset.sleepState === 'sleeping' ? (document.documentElement.lang === 'en' ? 'Sleeping' : 'Đang ngủ')
+          : g.stateOffline;
+      }
+      const nextStep = root.querySelector<HTMLElement>('[data-next-step]');
+      if (nextStep && state) {
+        nextStep.textContent = state === 'running' ? g.nextOnline
+          : state === 'starting' ? g.nextStarting
+          : state === 'stopping' ? g.nextStopping
+          : root.dataset.sleepState === 'sleeping' ? g.nextSleeping
+          : g.nextOffline;
       }
       for (const item of powerButtons) {
         const signal = item.dataset.power;
         const canKill = state === 'running' || state === 'starting' || state === 'stopping';
+        /* One primary action per state: buttons that cannot apply now
+           are hidden, not shown disabled beside the real action. */
+        item.hidden = signal === 'start' ? state !== 'offline'
+          : signal === 'kill' ? !canKill
+          : state !== 'running';
         item.disabled = preview || !connected || !active || powerPending ||
           (signal === 'start' && state !== 'offline') ||
           (signal === 'kill' ? !canKill : (signal !== 'start' && state !== 'running'));
@@ -891,6 +928,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const value = (event.currentTarget as HTMLSelectElement).value;
       if (value) location.assign(`/panel/${encodeURIComponent(value)}/`);
     });
+    if (root.querySelector('[data-provisioning]')) {
+      root.querySelector<HTMLButtonElement>('[data-prov-check]')?.addEventListener('click', () => location.reload());
+      /* Provisioning finishes server-side; recheck on our own so the
+         customer does not have to guess when to reload. */
+      window.setTimeout(() => { if (!document.hidden) location.reload(); }, 20000);
+    }
     root.querySelectorAll<HTMLButtonElement>('[data-power]').forEach((button) => button.addEventListener('click', async () => {
       if (preview || !connected || !active || powerPending) return;
       const signal = button.dataset.power;
@@ -913,6 +956,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
       }
       powerPending = true;
       setPowerState(liveState);
+      showFeedback(signal === 'start'
+        ? (root.dataset.sleepState === 'sleeping' ? g.powerSentWake : g.powerSentStart)
+        : signal === 'restart' ? g.powerSentRestart
+        : signal === 'kill' ? g.powerSentKill : g.powerSentStop);
       try {
         await postJson(endpoint('power'), { signal });
         // Live status badge & console reflect power transitions directly.
@@ -3067,7 +3114,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
     const applyStateUi = (state: string) => {
       powerPending = false;
       setPowerState(state);
-      const labels: Record<string, string> = { running: g.stateRunning, starting: g.stateStarting, stopping: g.stateStopping, offline: g.stateOffline };
+      const labels: Record<string, string> = { running: g.stateRunning, starting: g.stateStarting, stopping: g.stateStopping, offline: root.dataset.sleepState === 'sleeping' ? (document.documentElement.lang === 'en' ? 'Sleeping' : 'Đang ngủ') : g.stateOffline };
       const statusLabel = labels[state] ?? g.stateNoData;
       const stateNode = root.querySelector<HTMLElement>('[data-live-state]');
       if (stateNode) stateNode.textContent = statusLabel;
@@ -3253,6 +3300,18 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const renderSleep = () => {
         const st = sleepState;
         if (!st) return;
+        /* Header mirrors sleep state: a sleeping server reads "Đang ngủ"
+           with a Wake primary, not "Đã dừng" with a generic start. */
+        root.dataset.sleepState = st.enabled ? String(st.state || '') : '';
+        const startLabel = root.querySelector<HTMLElement>('[data-power-start-label]');
+        if (startLabel) startLabel.textContent = st.enabled && st.state === 'sleeping' ? g.wakeServerBtn : g.startServerBtn;
+        if (st.enabled && (st.state === 'sleeping' || st.state === 'waking')) {
+          const pillLabel = root.querySelector<HTMLElement>('[data-live-state]');
+          if (pillLabel) pillLabel.textContent = st.state === 'sleeping'
+            ? (isEn ? 'Sleeping' : 'Đang ngủ') : (isEn ? 'Waking…' : 'Đang đánh thức…');
+          const nextStep = root.querySelector<HTMLElement>('[data-next-step]');
+          if (nextStep) nextStep.textContent = st.state === 'sleeping' ? g.nextSleeping : g.nextStarting;
+        }
   
       for (const card of sleepCards) {
           const pill = card.querySelector<HTMLElement>('[data-sleep-pill]');
@@ -3873,6 +3932,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
         };
         const unsupported = backupCard.querySelector<HTMLElement>('[data-backup-unsupported]');
         if (unsupported) unsupported.hidden = Boolean(st.supported);
+        /* Unsupported: the note is the whole state — no dead create
+           button or zeroed quota stats competing with it. */
+        const bkGrid = backupCard.querySelector<HTMLElement>('.gp-backup-grid');
+        if (bkGrid) bkGrid.hidden = !st.supported;
+        const bkBar = backupCard.querySelector<HTMLElement>('.gp-backup-quota-bar');
+        if (bkBar) bkBar.hidden = !st.supported;
         setText('[data-backup-schedule]', String(g.bkScheduleValue).replace('{hours}', String(st.intervalHours)).replace('{keep}', String(st.keepScheduled)));
         setText('[data-backup-slots]', `${st.manualUsed}/${st.manualSlots}`);
         setText('[data-backup-quota]', `${bkFmtBytes(st.usedBytes)} / ${bkFmtBytes(st.quotaBytes)}`);
@@ -3886,6 +3951,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           if (st.cooldownUntil) cooldown.textContent = String(g.bkCooldown).replace('{time}', bkFmtTime(st.cooldownUntil));
         }
         const createBtn = backupCard.querySelector<HTMLButtonElement>('[data-backup-create]');
+        if (createBtn) createBtn.hidden = !st.supported;
         if (createBtn) createBtn.disabled = preview || bkBusy || !st.supported || root.dataset.active !== 'true' || Boolean(st.cooldownUntil)
           || st.manualUsed >= st.manualSlots
           || (st.backups ?? []).some((b: any) => b.status === 'running');

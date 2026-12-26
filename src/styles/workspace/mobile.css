@@ -1255,3 +1255,12 @@ html.ws-drawer-open body { overscroll-behavior: none; }
 .ws-panel-switcher-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-panel-switcher-item:hover { background: var(--surface-hover); color: var(--ink); }
 .ws-panel-switcher-item.active { background: var(--surface-hover); border-color: var(--border-strong); color: var(--ink); }
+
+/* adhd4: panel phones get content first — breadcrumb/dashboard row
+   duplicates the bottom tab bar and pushes the primary action down. */
+@media (max-width: 800px) {
+  .workspace-shell:has(.panel-tabbar) .ws-breadcrumb,
+  .workspace-shell:has(.panel-tabbar) .ws-top-home-btn,
+  .workspace-shell:has(.panel-tabbar) .ws-top-clock-wrap { display: none; }
+  .workspace-shell:has(.panel-tabbar) .ws-topline { justify-content: flex-end; padding-block: 4px; }
+}

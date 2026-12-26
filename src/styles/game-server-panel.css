@@ -2139,3 +2139,57 @@
 /* bughunt14 L3: previously used but undefined. */
 .gp-inline-note { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .gp-egress-card { min-width: 0; }
+
+/* adhd4 first-run panel: one primary action per state, status + next
+   step unmistakable, destructive actions quiet and separated. */
+.gp-next-step { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.game-panel-power-actions .game-power-button[hidden] { display: none; }
+.game-power-button.stop { border-color: var(--border); background: transparent; color: var(--danger); }
+.game-power-button.stop:hover:not(:disabled) { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+.game-power-button.stop:disabled { border-color: var(--border); background: transparent; color: var(--muted); }
+.gp-kill-btn { margin-left: 16px; }
+.gp-address-card .gp-stat-val.mono-ip { font-size: 14px; }
+.gp-address-hint { color: var(--dim); font-size: 12px; line-height: 1.45; }
+.gp-copy-address { min-height: 44px; margin-top: 6px; justify-content: center; }
+.gp-prov-card { display: grid; gap: 10px; padding: 18px; border: 1px solid var(--accent-border); border-radius: var(--radius); background: var(--accent-soft); }
+.gp-prov-card h2 { margin: 0; color: var(--ink); font-size: 16px; font-weight: 700; }
+.gp-prov-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.gp-prov-steps { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 2px 0; padding: 0; list-style: none; color: var(--dim); font-size: 13px; font-weight: 600; }
+.gp-prov-steps li { display: inline-flex; align-items: center; gap: 7px; }
+.gp-prov-steps .is-done { color: var(--success); }
+.gp-prov-steps .is-current { color: var(--ink); }
+.gp-prov-dot { width: 8px; height: 8px; border-radius: var(--radius-pill); border: 1px solid var(--border-strong); }
+.gp-prov-steps .is-current .gp-prov-dot { background: var(--accent); border-color: var(--accent); }
+.gp-prov-card .game-power-button { justify-self: start; min-height: 44px; }
+.gp-sleep-stat span { text-transform: none; letter-spacing: 0; }
+.gp-backup-actions .game-power-button.stop { margin-left: auto; }
+.gp-settings-stack { display: flex; flex-direction: column; }
+.gp-settings-stack > [data-sleep-card] { order: -2; }
+.gp-settings-stack > .gp-sub-card { order: -1; }
+@media (max-width: 1080px) {
+  /* Address + copy first on narrow screens: it is the primary action
+     when the server is online, ahead of console and charts. */
+  .gp-stat-stack { order: -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .gp-address-card { grid-column: 1 / -1; }
+  .gp-stat-card { padding: 10px 12px; }
+  .gp-stat-icon { display: none; }
+  .gp-stat-val { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (max-width: 680px) {
+  .game-panel-power-actions { display: flex; flex-wrap: wrap; width: 100%; }
+  .game-panel-power-actions .game-power-button { flex: 1 1 auto; }
+  .game-panel-power-actions .game-power-button.gp-power-primary { flex: 1 1 100%; min-height: 52px; font-size: 15px; }
+  .gp-kill-btn { margin-left: auto; flex: 0 0 auto; }
+  /* Delete lives in the row menu on phones; the always-visible red
+     trash beside edit invites mis-taps. */
+  .game-file-row-actions .gp-file-icon-btn.is-danger { display: none; }
+  .mp-files-head .game-file-actions { flex-wrap: wrap; }
+  .mp-files-head .game-file-actions .game-power-button { flex: 1 1 auto; }
+}
+/* Copy is the primary only while online; when start/wake is primary,
+   copy steps back to secondary so one white action leads. */
+[data-game-panel][data-power-state="offline"] .gp-copy-address,
+[data-game-panel][data-power-state="starting"] .gp-copy-address,
+[data-game-panel][data-power-state="stopping"] .gp-copy-address {
+  border-color: var(--border-strong); background: var(--surface-raised); color: var(--ink);
+}

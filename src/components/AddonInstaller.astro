@@ -46,6 +46,9 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
   </div>
 
   <p class="gp-sleep-note" data-addon-unsupported hidden>{g.adUnsupported}</p>
+  <p data-addon-unsupported-actions hidden>
+    <a class="game-power-button start" href={preview ? '/panel/demo/?tab=files' : `/panel/${serverId}/?tab=files`}>{g.addonFilesBtn}</a>
+  </p>
   <p class="gp-sleep-note" data-addon-readonly hidden>{g.adReadOnly}</p>
   <p class="gp-sleep-note" data-addon-suspended hidden>{g.adSuspended}</p>
   <p class="gp-sleep-note" data-addon-busy hidden>{g.adInstallBusyNote}</p>
@@ -1625,12 +1628,10 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
             'not-minecraft': g.adUnsupportedNotMinecraft,
           } as Record<string, string>)[addons.reason] ?? g.adUnsupported;
           unsupported.hidden = false;
-          document.querySelectorAll<HTMLElement>('a[href*="tab=addons"] span, a[href*="tab=addons"]')
-            .forEach((node) => {
-              if (node.childElementCount === 0 && node.textContent?.trim() === g.tabAddons) {
-                node.textContent = g.adTabGeneric;
-              }
-            });
+          /* Nav label stays "Plugin & Mod" in every state; the next
+             step here is manual upload in Files. */
+          const unsupportedActions = el<HTMLElement>('[data-addon-unsupported-actions]');
+          if (unsupportedActions) unsupportedActions.hidden = false;
           return;
         }
         state.profile = addons.profile;
