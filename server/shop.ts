@@ -1084,6 +1084,7 @@ import {
   enqueueWaitlistForQuotaBlock,
   fulfillWaitlistForOrder,
   monthlyQuotaFitsDelta,
+  notifyInterestIfSalesOpen,
   notifyWaitlistIfSlotFree,
   restoreWaitlistAfterOrderCancel,
 } from './publish';
@@ -4155,7 +4156,60 @@ export function saveInfraNode(input: {
           agent_next_probe_at = NULL WHERE id = ?`).run(id);
     } catch { /* pre-health-columns DB */ }
   }
-  return getInfraNode(id)!;
+  const saved = getInfraNode(id)!;
+  // Prod5: node vừa chuyển sang bật (tạo mới đã bật, hoặc tắt -> bật qua
+  // admin toggle / OVH enableProvisionedNode — mọi đường bật đều qua đây)
+  // là lúc mở bán thật: báo interest + kiểm slot waitlist cho gói đã xuất
+  // bản. Cả hai claim-first idempotent nên bật lại không báo trùng. Chạy
+  // nền, lỗi chỉ log + audit, không bao giờ chặn việc bật node.
+  if (enabled === 1 && (!existing || existing.enabled !== 1)) {
+    void notifySalesOpenAfterNodeEnable(saved, input.actorId ?? null).catch(() => {});
+  }
+  return saved;
+}
+
+/**
+ * Báo mở bán sau khi bật node: interest (notifyInterestIfSalesOpen tự
+ * kiểm node bật + gói đã xuất bản) và waitlist (notifyWaitlistIfSlotFree
+ * tự kiểm quota + gói đã xuất bản). Mỗi nhánh lỗi riêng vẫn chạy nhánh
+ * còn lại; kết quả/lỗi ghi log + admin audit. Không throw.
+ * `deps` chỉ để test注入 lỗi — production dùng hàm thật.
+ */
+export async function notifySalesOpenAfterNodeEnable(
+  node: Pick<InfraNode, 'id' | 'name'>,
+  actorId: number | null = null,
+  deps: {
+    notifyInterest?: () => Promise<unknown[]>;
+    notifyWaitlist?: () => Promise<unknown[]>;
+  } = {},
+): Promise<{ interestNotified: number; waitlistNotified: number; errors: string[] }> {
+  const errors: string[] = [];
+  let interestNotified = 0;
+  let waitlistNotified = 0;
+  try {
+    interestNotified = (await (deps.notifyInterest ?? (() => notifyInterestIfSalesOpen()))()).length;
+  } catch (error) {
+    errors.push(`interest: ${error instanceof Error ? error.message : 'unknown error'}`);
+    log.error('node_enable.interest_notify_failed', { nodeId: node.id, err: error });
+  }
+  try {
+    waitlistNotified = (await (deps.notifyWaitlist ?? (() => notifyWaitlistIfSlotFree()))()).length;
+  } catch (error) {
+    errors.push(`waitlist: ${error instanceof Error ? error.message : 'unknown error'}`);
+    log.error('node_enable.waitlist_notify_failed', { nodeId: node.id, err: error });
+  }
+  try {
+    recordAdminAudit(actorId, errors.length ? 'Báo mở bán sau bật node (có lỗi)' : 'Báo mở bán sau bật node',
+      'infra_node', node.id,
+      `${node.name} · interest đã báo ${interestNotified} · waitlist đã báo ${waitlistNotified}`
+      + (errors.length ? ` · lỗi: ${errors.join('; ')}` : ''));
+  } catch (error) {
+    log.error('node_enable.notify_audit_failed', { nodeId: node.id, err: error });
+  }
+  if (interestNotified || waitlistNotified) {
+    log.info('node_enable.sales_open_notified', { nodeId: node.id, interestNotified, waitlistNotified });
+  }
+  return { interestNotified, waitlistNotified, errors };
 }
 
 export function getInfraNodeNatStats(node: InfraNode) {
