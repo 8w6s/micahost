@@ -1,6 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { database } from '../accounts';
-import { saveInfraNode } from '../shop';
+import { getInfraNode, saveInfraNode, type InfraNode } from '../shop';
+import { recordAdminAudit } from '../shop/coupons-audit';
+import { OvhProvider } from '../providers/ovh';
+import {
+  ProviderError,
+  type InfraProvider,
+} from '../providers/types';
 import { findOvhPlan, type OvhRegion } from './catalog';
 import { OvhApiError, type OvhClient } from './client';
 import { normalizeOvhPricing, type OvhPricingConfig } from './pricing';
@@ -9,7 +15,7 @@ import { decryptSecret, encryptSecret, isEncryptedSecret } from '../secret-box';
 export type ProvisionState =
   | 'selected' | 'cart_created' | 'ordered' | 'awaiting_delivery'
   | 'installing_os' | 'bootstrapping_agent' | 'registering_node'
-  | 'health_check' | 'ready' | 'failed';
+  | 'health_check' | 'ready' | 'failed' | 'cancelled';
 
 export const PROVISION_STEPS: ProvisionState[] = [
   'selected', 'cart_created', 'ordered', 'awaiting_delivery',
@@ -18,8 +24,10 @@ export const PROVISION_STEPS: ProvisionState[] = [
 
 export interface OvhProvisioning {
   id: string;
+  /** Infra provider id ('ovh' | 'mock' | 'manual' | future). */
+  providerId: string;
   planId: string;
-  region: OvhRegion;
+  region: string;
   nodeName: string;
   state: ProvisionState;
   failedFrom: ProvisionState | null;
@@ -28,6 +36,11 @@ export interface OvhProvisioning {
   idempotencyKey: string;
   cartId: string;
   orderId: number | null;
+  /** Provider order reference (OVH numeric id as string, or generic). */
+  orderRef: string;
+  /** Quote snapshot at creation, ex. tax; null on legacy rows. */
+  quoteMonthlyUsd: number | null;
+  quoteSetupUsd: number | null;
   serviceName: string;
   ip: string;
   infraNodeId: string;
@@ -35,7 +48,11 @@ export interface OvhProvisioning {
   agentToken: string;
   mock: boolean;
   installTaskId: number | null;
+  installTaskRef: string;
   checkoutAttemptedAt: number | null;
+  lastOp: string;
+  lastOpAt: number | null;
+  lastOpDetail: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -72,6 +89,14 @@ function ensureTable(): void {
   addColumn('install_task_id', 'install_task_id INTEGER');
   addColumn('checkout_attempted_at', 'checkout_attempted_at INTEGER');
   addColumn('known_servers', "known_servers TEXT NOT NULL DEFAULT '[]'");
+  addColumn('provider_id', "provider_id TEXT NOT NULL DEFAULT 'ovh'");
+  addColumn('order_ref', "order_ref TEXT NOT NULL DEFAULT ''");
+  addColumn('quote_monthly_usd', 'quote_monthly_usd REAL');
+  addColumn('quote_setup_usd', 'quote_setup_usd REAL');
+  addColumn('install_task_ref', "install_task_ref TEXT NOT NULL DEFAULT ''");
+  addColumn('last_op', "last_op TEXT NOT NULL DEFAULT ''");
+  addColumn('last_op_at', 'last_op_at INTEGER');
+  addColumn('last_op_detail', "last_op_detail TEXT NOT NULL DEFAULT ''");
   // L4: encrypt legacy plaintext agent tokens in place (once per DB).
   const db = database();
   if (!tokenSweepDoneFor.has(db)) {
@@ -97,25 +122,42 @@ interface Row {
   infra_node_id: string; agent_token: string; mock: number; created_at: number; updated_at: number;
   claim_token?: string; claim_expires_at?: number; install_task_id?: number | null;
   checkout_attempted_at?: number | null; known_servers?: string;
+  provider_id?: string; order_ref?: string;
+  quote_monthly_usd?: number | null; quote_setup_usd?: number | null;
+  install_task_ref?: string; last_op?: string; last_op_at?: number | null;
+  last_op_detail?: string;
 }
 
 const toProvisioning = (r: Row): OvhProvisioning => ({
-  id: r.id, planId: r.plan_id, region: r.region as OvhRegion, nodeName: r.node_name,
+  id: r.id, providerId: r.provider_id ?? 'ovh',
+  planId: r.plan_id, region: r.region, nodeName: r.node_name,
   state: r.state as ProvisionState, failedFrom: r.failed_from as ProvisionState | null,
   error: r.error, attempts: r.attempts, idempotencyKey: r.idempotency_key,
-  cartId: r.cart_id, orderId: r.order_id, serviceName: r.service_name, ip: r.ip,
+  cartId: r.cart_id, orderId: r.order_id,
+  orderRef: r.order_ref || (r.order_id ? String(r.order_id) : ''),
+  quoteMonthlyUsd: r.quote_monthly_usd ?? null,
+  quoteSetupUsd: r.quote_setup_usd ?? null,
+  serviceName: r.service_name, ip: r.ip,
   infraNodeId: r.infra_node_id,
   agentToken: r.agent_token ? decryptSecret(r.agent_token, `ovh-provisioning:${r.id}`) : '',
   mock: r.mock === 1,
   installTaskId: r.install_task_id ?? null,
+  installTaskRef: r.install_task_ref || (r.install_task_id ? String(r.install_task_id) : ''),
   checkoutAttemptedAt: r.checkout_attempted_at ?? null,
+  lastOp: r.last_op ?? '', lastOpAt: r.last_op_at ?? null,
+  lastOpDetail: r.last_op_detail ?? '',
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
 export function createProvisioning(input: {
-  planId: string; region: OvhRegion; nodeName: string; mock: boolean;
+  planId: string; region: OvhRegion | string; nodeName: string; mock: boolean;
+  providerId?: string;
 }): OvhProvisioning {
   ensureTable();
+  const providerId = input.providerId ?? (input.mock ? 'ovh' : 'ovh');
+  if (providerId === 'manual') {
+    return createManualProvisioning(input);
+  }
   const plan = findOvhPlan(input.planId);
   if (!plan) throw new Error(`Không có gói OVH ${input.planId}.`);
   // L4: form tampering must not order unverified SYS or VPS plans through
@@ -127,7 +169,7 @@ export function createProvisioning(input: {
   if (!plan.verified) {
     throw new Error(`Gói ${plan.name} chưa kiểm chứng, không đặt qua provisioning tự động.`);
   }
-  if (!plan.apacRegions.includes(input.region)) {
+  if (!plan.apacRegions.includes(input.region as OvhRegion)) {
     throw new Error(`Gói ${plan.name} chưa xác nhận bán ở region ${input.region}.`);
   }
   const nodeName = input.nodeName.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 48);
@@ -135,7 +177,9 @@ export function createProvisioning(input: {
   const now = Date.now();
   const provisioningId = crypto.randomUUID();
   const row: Row = {
-    id: provisioningId, plan_id: plan.id, region: input.region, node_name: nodeName,
+    id: provisioningId, provider_id: providerId,
+    plan_id: plan.id, region: input.region, node_name: nodeName,
+    quote_monthly_usd: plan.monthlyUsd, quote_setup_usd: plan.setupUsd,
     state: 'selected', failed_from: null, error: '', attempts: 0,
     idempotency_key: `mica-ovh-${crypto.randomUUID()}`,
     cart_id: '', order_id: null, service_name: '', ip: '', infra_node_id: '',
@@ -146,12 +190,53 @@ export function createProvisioning(input: {
   };
   database().query(`INSERT INTO ovh_provisioning
     (id, plan_id, region, node_name, state, failed_from, error, attempts, idempotency_key,
-     cart_id, order_id, service_name, ip, infra_node_id, agent_token, mock, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+     cart_id, order_id, service_name, ip, infra_node_id, agent_token, mock, created_at, updated_at,
+     provider_id, quote_monthly_usd, quote_setup_usd)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(row.id, row.plan_id, row.region, row.node_name, row.state, row.failed_from, row.error,
       row.attempts, row.idempotency_key, row.cart_id, row.order_id, row.service_name, row.ip,
-      row.infra_node_id, row.agent_token, row.mock, row.created_at, row.updated_at);
+      row.infra_node_id, row.agent_token, row.mock, row.created_at, row.updated_at,
+      row.provider_id ?? 'ovh', row.quote_monthly_usd ?? null, row.quote_setup_usd ?? null);
   return toProvisioning(row);
+}
+
+/** Manual node: no upstream order, quote is zero, machine supplied by
+ *  admin. Same state machine + bootstrap/register/health steps. */
+function createManualProvisioning(input: {
+  nodeName: string; region?: string;
+}): OvhProvisioning {
+  const nodeName = input.nodeName.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 48);
+  if (!nodeName) throw new Error('Tên node không hợp lệ.');
+  const now = Date.now();
+  const provisioningId = crypto.randomUUID();
+  const row: Row = {
+    id: provisioningId, provider_id: 'manual',
+    plan_id: 'manual-node', region: input.region?.trim() || 'manual', node_name: nodeName,
+    quote_monthly_usd: 0, quote_setup_usd: 0,
+    state: 'selected', failed_from: null, error: '', attempts: 0,
+    idempotency_key: `mica-manual-${crypto.randomUUID()}`,
+    cart_id: '', order_id: null, service_name: '', ip: '', infra_node_id: '',
+    agent_token: encryptSecret(randomBytes(32).toString('hex'), `ovh-provisioning:${provisioningId}`),
+    mock: 0, created_at: now, updated_at: now,
+  };
+  database().query(`INSERT INTO ovh_provisioning
+    (id, plan_id, region, node_name, state, failed_from, error, attempts, idempotency_key,
+     cart_id, order_id, service_name, ip, infra_node_id, agent_token, mock, created_at, updated_at,
+     provider_id, quote_monthly_usd, quote_setup_usd)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(row.id, row.plan_id, row.region, row.node_name, row.state, row.failed_from, row.error,
+      row.attempts, row.idempotency_key, row.cart_id, row.order_id, row.service_name, row.ip,
+      row.infra_node_id, row.agent_token, row.mock, row.created_at, row.updated_at,
+      row.provider_id ?? 'ovh', row.quote_monthly_usd ?? null, row.quote_setup_usd ?? null);
+  return toProvisioning(row);
+}
+
+export function getProvisioningByNodeId(infraNodeId: string): OvhProvisioning | null {
+  ensureTable();
+  const row = database().query<Row, [string]>(
+    'SELECT * FROM ovh_provisioning WHERE infra_node_id = ? ORDER BY created_at DESC LIMIT 1',
+  ).get(infraNodeId);
+  return row ? toProvisioning(row) : null;
 }
 
 export function getProvisioning(id: string): OvhProvisioning | null {
@@ -227,10 +312,19 @@ export function buildBootstrapScript(
 }
 
 export interface AdvanceDeps {
-  client: OvhClient;
+  /** Generic provider (preferred). */
+  provider?: InfraProvider;
+  /** Legacy OVH client; wrapped into OvhProvider automatically. */
+  client?: OvhClient;
   /** Kiểm tra sức khỏe agent; mock trả true. */
   healthCheck?: (p: OvhProvisioning) => Promise<boolean>;
   osTemplate?: string;
+}
+
+export function resolveAdvanceProvider(deps: AdvanceDeps): InfraProvider {
+  if (deps.provider) return deps.provider;
+  if (deps.client) return new OvhProvider(deps.client);
+  throw new Error('Thiếu provider cho provisioning.');
 }
 
 /**
@@ -244,7 +338,7 @@ const inFlight = new Set<string>();
 export async function advanceProvisioning(id: string, deps: AdvanceDeps): Promise<OvhProvisioning> {
   const initial = getProvisioning(id);
   if (!initial) throw new Error('Không tìm thấy provisioning.');
-  if (initial.state === 'ready' || initial.state === 'failed') return initial;
+  if (initial.state === 'ready' || initial.state === 'failed' || initial.state === 'cancelled') return initial;
   // H8 single-flight: in-process set + DB claim CAS so two staff/processes
   // cannot advance (and double-order) the same provisioning concurrently.
   if (inFlight.has(id)) return initial;
@@ -269,95 +363,112 @@ export async function advanceProvisioning(id: string, deps: AdvanceDeps): Promis
 async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisioning> {
   const p = getProvisioning(id);
   if (!p) throw new Error('Không tìm thấy provisioning.');
-  if (p.state === 'ready' || p.state === 'failed') return p;
-  const plan = findOvhPlan(p.planId)!;
+  if (p.state === 'ready' || p.state === 'failed' || p.state === 'cancelled') return p;
+  const provider = resolveAdvanceProvider(deps);
+  const plan = findOvhPlan(p.planId);
   try {
     switch (p.state) {
       case 'selected': {
-        // Snapshot existing servers so delivery can be resolved by diff (H9).
-        const known = await deps.client.listServers().catch(() => [] as string[]);
+        // Snapshot existing machines so delivery can be resolved by diff (H9).
+        const known = await provider.listMachines().catch(() => [] as string[]);
         patch(id, { known_servers: JSON.stringify(known) });
         const cart = p.cartId
-          ? { cartId: p.cartId, itemId: 0 }
-          : await deps.client.createCart(p.planId, p.region, p.idempotencyKey);
+          ? { cartId: p.cartId }
+          : await provider.createCart({
+            planId: p.planId, region: p.region,
+            nodeName: p.nodeName, idempotencyKey: p.idempotencyKey,
+          });
         patch(id, { cart_id: cart.cartId, state: 'cart_created', attempts: p.attempts + 1 });
         break;
       }
       case 'cart_created': {
-        if (p.checkoutAttemptedAt && !p.orderId) {
+        if (p.checkoutAttemptedAt && !p.orderRef) {
           // A previous checkout may have succeeded with a lost response.
           // Reconcile; never blindly checkout again (duplicate paid order).
-          const found = deps.client.findOrderByIdempotencyKey
-            ? await deps.client.findOrderByIdempotencyKey(p.idempotencyKey).catch(() => null)
-            : null;
+          const found = await provider.reconcileOrder(p.idempotencyKey).catch(() => null);
           if (!found) {
             throw new Error(
-              'Checkout OVH trước đó có thể đã thành công nhưng mất phản hồi; '
-              + 'không tự checkout lại để tránh đơn trùng. Kiểm tra đơn trên OVH rồi đối soát thủ công.',
+              'Checkout trước đó có thể đã thành công nhưng mất phản hồi; '
+              + 'không tự checkout lại để tránh đơn trùng. Kiểm tra đơn trên nhà cung cấp rồi đối soát thủ công.',
             );
           }
-          patch(id, { order_id: found.orderId, state: 'ordered', attempts: p.attempts + 1 });
+          patch(id, {
+            order_ref: found.orderId,
+            order_id: /^\d+$/.test(found.orderId) ? Number(found.orderId) : null,
+            state: 'ordered', attempts: p.attempts + 1,
+          });
           break;
         }
         // Persist intent BEFORE the money-moving call.
         patch(id, { checkout_attempted_at: Date.now() });
         let order;
         try {
-          order = await deps.client.checkoutCart(p.cartId, p.idempotencyKey);
+          order = await provider.checkout(p.cartId, p.idempotencyKey);
         } catch (err) {
           // A definite HTTP rejection means no order was created: safe retry.
           // Network/ambiguous errors keep the attempted flag (fail closed).
-          if (err instanceof OvhApiError && err.status >= 400) {
+          const status = err instanceof OvhApiError ? err.status
+            : err instanceof ProviderError ? err.status : undefined;
+          if (status !== undefined && status >= 400) {
             patch(id, { checkout_attempted_at: null });
           }
           throw err;
         }
-        patch(id, { order_id: order.orderId, state: 'ordered', attempts: p.attempts + 1 });
+        patch(id, {
+          order_ref: order.orderId,
+          order_id: /^\d+$/.test(order.orderId) ? Number(order.orderId) : null,
+          state: 'ordered', attempts: p.attempts + 1,
+        });
         break;
       }
       case 'ordered':
         patch(id, { state: 'awaiting_delivery' });
         break;
       case 'awaiting_delivery': {
-        const order = await deps.client.getOrder(p.orderId!);
-        let serviceName = order.serviceName;
+        const delivery = await provider.pollDelivery(p.orderRef);
+        let serviceName = delivery.machineId;
         if (!serviceName) {
-          // Fallback: diff against the pre-order server snapshot.
+          // Fallback: diff against the pre-order machine snapshot.
           const row = database().query<{ known_servers: string }, [string]>(
             'SELECT known_servers FROM ovh_provisioning WHERE id = ?',
           ).get(id);
           let known: string[] = [];
           try { known = JSON.parse(row?.known_servers ?? '[]') as string[]; } catch { known = []; }
-          const current = await deps.client.listServers().catch(() => [] as string[]);
+          const current = await provider.listMachines().catch(() => [] as string[]);
           const fresh = current.filter((name) => !known.includes(name));
           if (fresh.length === 1) serviceName = fresh[0];
         }
         if (!serviceName) return p; // chưa giao, chờ lần advance sau
-        const server = await deps.client.getServer(serviceName);
-        patch(id, { service_name: server.serviceName, ip: server.ip, state: 'installing_os' });
+        const machine = await provider.getMachine(serviceName);
+        patch(id, {
+          service_name: machine.machineId, ip: machine.ip,
+          // Providers without OS install (manual) skip straight to bootstrap.
+          state: provider.capabilities.reinstall ? 'installing_os' : 'bootstrapping_agent',
+        });
         break;
       }
       case 'installing_os': {
         // H9: persist the install task and poll it; never re-issue reinstall.
-        let taskId = p.installTaskId;
-        if (!taskId) {
-          const existing = deps.client.listTasks
-            ? await deps.client.listTasks(p.serviceName).catch(() => [])
-            : [];
+        let taskRef = p.installTaskRef;
+        if (!taskRef) {
+          const existing = await provider.listTasks(p.serviceName).catch(() => []);
           const inProgress = existing.find((t) =>
-            /install|reinstall/i.test(t.function) && !['done', 'error', 'cancelled'].includes(t.status));
+            /install|reinstall/i.test(t.fn) && !['done', 'error', 'cancelled'].includes(t.status));
           if (inProgress) {
-            taskId = inProgress.id;
+            taskRef = inProgress.taskId;
           } else {
-            const task = await deps.client.installOs(p.serviceName, deps.osTemplate ?? 'debian12_64', p.nodeName);
-            taskId = task.id;
+            const task = await provider.installOs(p.serviceName, deps.osTemplate ?? 'debian12_64', p.nodeName);
+            taskRef = task.taskId;
           }
-          patch(id, { install_task_id: taskId });
+          patch(id, {
+            install_task_ref: taskRef,
+            install_task_id: /^\d+$/.test(taskRef) ? Number(taskRef) : null,
+          });
         }
-        const done = await deps.client.getTask(p.serviceName, taskId);
+        const done = await provider.getTask(p.serviceName, taskRef);
         if (done.status === 'error' || done.status === 'cancelled') {
-          patch(id, { install_task_id: null });
-          throw new Error(`Cài OS trên OVH thất bại (task ${taskId}: ${done.status}).`);
+          patch(id, { install_task_ref: '', install_task_id: null });
+          throw new Error(`Cài OS thất bại (task ${taskRef}: ${done.status}).`);
         }
         if (done.status !== 'done') return getProvisioning(id)!;
         patch(id, { state: 'bootstrapping_agent' });
@@ -370,20 +481,27 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
         // L4: always register DISABLED. Mock nodes (TEST-NET IP) must never
         // be picked by placement; real nodes stay off until admin puts
         // Caddy HTTPS on 443 with a real hostname and enables the node.
-        const node = saveInfraNode({
+        // Idempotent: a resume after a lost patch reuses the same node.
+        const existingNode = p.infraNodeId ? getInfraNode(p.infraNodeId) : null;
+        const specs = plan
+          ? { cpuCores: plan.cores, ramGb: plan.ramGb, diskGb: plan.diskGb }
+          : { cpuCores: 4, ramGb: 16, diskGb: 200 };
+        const node = existingNode ?? saveInfraNode({
           name: p.mock ? `${p.nodeName} (mock)` : p.nodeName,
           driver: 'mica-agent',
           endpoint: `https://${p.nodeName}`,
           authToken: p.agentToken,
-          location: `OVH ${p.region.toUpperCase()}`,
-          cpuCores: plan.cores, ramGb: plan.ramGb, diskGb: plan.diskGb,
+          location: p.providerId === 'ovh'
+            ? `OVH ${p.region.toUpperCase()}`
+            : `${p.providerId} ${p.region}`,
+          ...specs,
           enabled: false,
         });
         patch(id, { infra_node_id: node.id, state: 'health_check' });
         break;
       }
       case 'health_check': {
-        const ok = deps.healthCheck ? await deps.healthCheck(p) : deps.client.kind === 'mock';
+        const ok = deps.healthCheck ? await deps.healthCheck(p) : provider.kind === 'mock';
         if (!ok) throw new Error('Mica Agent chưa phản hồi health check.');
         patch(id, { state: 'ready', error: '' });
         break;
@@ -402,7 +520,7 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
 export async function runProvisioning(id: string, deps: AdvanceDeps, maxSteps = 20): Promise<OvhProvisioning> {
   let current = getProvisioning(id);
   if (!current) throw new Error('Không tìm thấy provisioning.');
-  for (let i = 0; i < maxSteps && current.state !== 'ready' && current.state !== 'failed'; i++) {
+  for (let i = 0; i < maxSteps && current.state !== 'ready' && current.state !== 'failed' && current.state !== 'cancelled'; i++) {
     const next = await advanceProvisioning(id, deps);
     if (next.state === current.state && next.updatedAt === current.updatedAt) break; // đang chờ giao/cài
     current = next;
@@ -416,6 +534,227 @@ export function retryProvisioning(id: string): OvhProvisioning {
   if (p.state !== 'failed' || !p.failedFrom) return p;
   patch(id, { state: p.failedFrom, failed_from: null, error: '' });
   return getProvisioning(id)!;
+}
+
+/* ------------------------------------------------------------------ */
+/* Billing guidance, cancel/rollback, enable, node operations          */
+/* ------------------------------------------------------------------ */
+
+export type BillingRisk = 'mock' | 'none' | 'possible' | 'active';
+
+export interface ProvisioningGuidance {
+  billing: BillingRisk;
+  /** i18n key suffix under surfaces.ovh (guidance<code>). */
+  code: 'Mock' | 'BeforeOrder' | 'CheckoutAmbiguous' | 'BillingActive' | 'ReadyDisabled' | 'Cancelled';
+  canRetry: boolean;
+  canCancel: boolean;
+  /** Cancel needs the admin to acknowledge billing may continue. */
+  cancelNeedsBillingAck: boolean;
+}
+
+/** Where the money stands for a provisioning record, so the admin UI
+ *  can warn before anyone abandons a record that is already billing.
+ *  Fail-closed: an attempted checkout with no reconciled order counts
+ *  as possibly billing, never as free. */
+export function provisioningGuidance(p: OvhProvisioning): ProvisioningGuidance {
+  if (p.mock) {
+    return { billing: 'mock', code: 'Mock', canRetry: p.state === 'failed', canCancel: p.state !== 'cancelled', cancelNeedsBillingAck: false };
+  }
+  if (p.state === 'cancelled') {
+    return { billing: p.orderRef ? 'active' : 'none', code: 'Cancelled', canRetry: false, canCancel: false, cancelNeedsBillingAck: false };
+  }
+  if (p.state === 'ready') {
+    return { billing: 'active', code: 'ReadyDisabled', canRetry: false, canCancel: true, cancelNeedsBillingAck: true };
+  }
+  if (p.orderRef) {
+    return { billing: 'active', code: 'BillingActive', canRetry: p.state === 'failed', canCancel: true, cancelNeedsBillingAck: true };
+  }
+  if (p.checkoutAttemptedAt) {
+    return { billing: 'possible', code: 'CheckoutAmbiguous', canRetry: p.state === 'failed', canCancel: true, cancelNeedsBillingAck: true };
+  }
+  return { billing: 'none', code: 'BeforeOrder', canRetry: p.state === 'failed', canCancel: true, cancelNeedsBillingAck: false };
+}
+
+export interface ProvisioningActor {
+  id: number;
+  email?: string;
+}
+
+function audit(actor: ProvisioningActor | undefined, action: string, p: OvhProvisioning, detail: string): void {
+  if (!actor) return;
+  recordAdminAudit(actor.id, action, 'infra', p.id,
+    `${p.nodeName} (${p.providerId}/${p.planId}@${p.region}) ${detail}`.trim(), actor.email ?? '');
+}
+
+function disableRegisteredNode(p: OvhProvisioning, actor?: ProvisioningActor): void {
+  if (!p.infraNodeId) return;
+  const node = getInfraNode(p.infraNodeId);
+  if (!node || node.enabled !== 1) return;
+  saveInfraNode({
+    id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
+    defaultNode: node.default_node, location: node.location,
+    cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
+    enabled: false, actorId: actor?.id,
+  });
+}
+
+/** Roll back a provisioning record. Before checkout this is free.
+ *  After an order exists (or a checkout may have landed) the admin
+ *  must acknowledge that provider billing continues until the
+ *  service is cancelled at the provider — cancelling here only
+ *  stops Micahost tracking and disables the node. */
+export function cancelProvisioning(
+  id: string,
+  options: { acknowledgeBilling?: boolean; actor?: ProvisioningActor } = {},
+): OvhProvisioning {
+  const p = getProvisioning(id);
+  if (!p) throw new Error('Không tìm thấy provisioning.');
+  if (p.state === 'cancelled') return p;
+  const guidance = provisioningGuidance(p);
+  if (guidance.cancelNeedsBillingAck && !options.acknowledgeBilling) {
+    throw new Error(
+      'Máy/đơn này có thể đã tính phí ở nhà cung cấp. Hủy trong panel không dừng hóa đơn: '
+      + 'hãy hủy dịch vụ trên console nhà cung cấp trước, rồi xác nhận đã hiểu để hủy bản ghi.',
+    );
+  }
+  disableRegisteredNode(p, options.actor);
+  patch(id, { state: 'cancelled', failed_from: null, error: '' });
+  const done = getProvisioning(id)!;
+  audit(options.actor, 'Hủy provisioning node', done,
+    guidance.billing === 'none' || guidance.billing === 'mock'
+      ? '(chưa tính phí)'
+      : '(admin xác nhận hóa đơn nhà cung cấp xử lý riêng)');
+  return done;
+}
+
+/** Enable a ready provisioned node for placement. Gates, in order:
+ *  not mock, real HTTPS hostname endpoint (Caddy in front of the
+ *  loopback agent), live agent health. Anything else stays disabled. */
+export async function enableProvisionedNode(
+  id: string,
+  options: {
+    actor?: ProvisioningActor;
+    healthCheck: (node: InfraNode) => Promise<boolean>;
+  },
+): Promise<InfraNode> {
+  const p = getProvisioning(id);
+  if (!p) throw new Error('Không tìm thấy provisioning.');
+  if (p.state !== 'ready') throw new Error(`Node chưa sẵn sàng (trạng thái ${p.state}).`);
+  if (p.mock) throw new Error('Node mock không bao giờ được bật cho khách thật.');
+  const node = p.infraNodeId ? getInfraNode(p.infraNodeId) : null;
+  if (!node) throw new Error('Chưa có node hạ tầng đã đăng ký cho provisioning này.');
+  let url: URL | null = null;
+  try { url = new URL(node.endpoint); } catch { /* reported below */ }
+  if (!url || url.protocol !== 'https:' || !url.hostname.includes('.')) {
+    throw new Error(
+      'Endpoint node chưa phải HTTPS hostname thật (Caddy 443 → agent loopback 9710). '
+      + 'Sửa endpoint trong Admin → Hạ tầng rồi bật lại.',
+    );
+  }
+  if (!(await options.healthCheck(node))) {
+    throw new Error('Mica Agent chưa phản hồi health check; node vẫn tắt.');
+  }
+  const enabled = saveInfraNode({
+    id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
+    defaultNode: node.default_node, location: node.location,
+    cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
+    enabled: true, actorId: options.actor?.id,
+  });
+  audit(options.actor, 'Bật node đã cấp phát', p, enabled.endpoint);
+  return enabled;
+}
+
+export type NodeOperation = 'health' | 'ips' | 'reboot' | 'start' | 'stop' | 'reinstall' | 'terminate';
+
+export interface NodeOperationResult {
+  op: NodeOperation;
+  detail: string;
+  ips?: string[];
+  taskId?: string;
+  provisioning: OvhProvisioning;
+}
+
+/** Confirmation proportional to danger: health/IPs are read-only,
+ *  reboot/start/stop need an explicit confirm flag, reinstall and
+ *  terminate need the admin to type the node name (data loss /
+ *  billing stop). Every operation is audited when an actor is given. */
+export async function runNodeOperation(
+  id: string,
+  op: NodeOperation,
+  options: {
+    provider: InfraProvider;
+    confirm?: boolean;
+    confirmText?: string;
+    actor?: ProvisioningActor;
+    osTemplate?: string;
+  },
+): Promise<NodeOperationResult> {
+  const p = getProvisioning(id);
+  if (!p) throw new Error('Không tìm thấy provisioning.');
+  if (p.state === 'cancelled') throw new Error('Provisioning đã hủy.');
+  if (!p.serviceName) throw new Error('Chưa có máy được giao cho provisioning này.');
+  const provider = options.provider;
+  const destructive = op === 'reinstall' || op === 'terminate';
+  if (destructive && (options.confirmText ?? '').trim() !== p.nodeName) {
+    throw new Error(`Thao tác phá hủy dữ liệu: gõ đúng tên node "${p.nodeName}" để xác nhận.`);
+  }
+  if ((op === 'reboot' || op === 'start' || op === 'stop') && !options.confirm) {
+    throw new Error('Cần xác nhận trước khi thao tác nguồn máy.');
+  }
+
+  let detail = '';
+  let ips: string[] | undefined;
+  let taskId: string | undefined;
+  try {
+    switch (op) {
+      case 'health': {
+        const health = await provider.health(p.serviceName);
+        detail = health.detail;
+        break;
+      }
+      case 'ips': {
+        ips = await provider.listIps(p.serviceName);
+        detail = ips.join(', ') || 'Nhà cung cấp chưa báo IP nào.';
+        break;
+      }
+      case 'reboot':
+      case 'start':
+      case 'stop': {
+        const task = await provider[op](p.serviceName);
+        taskId = task.taskId;
+        detail = `Đã gửi ${op} tới ${provider.label} (task ${task.taskId}: ${task.status}).`;
+        break;
+      }
+      case 'reinstall': {
+        const task = await provider.installOs(
+          p.serviceName, options.osTemplate ?? 'debian12_64', p.nodeName);
+        taskId = task.taskId;
+        // Agent + customer data are gone with the OS: node must leave
+        // placement until bootstrap runs again and admin re-enables.
+        disableRegisteredNode(p, options.actor);
+        detail = `Đã gửi reinstall OS (task ${task.taskId}). Node đã tắt: chạy lại bootstrap `
+          + 'Mica Agent sau khi cài xong rồi bật node lại.';
+        break;
+      }
+      case 'terminate': {
+        const result = await provider.terminate(p.serviceName, { confirm: true });
+        detail = result.guidance;
+        if (result.terminated) {
+          disableRegisteredNode(p, options.actor);
+          patch(id, { state: 'cancelled', failed_from: null, error: '' });
+        }
+        break;
+      }
+    }
+  } catch (err) {
+    audit(options.actor, `Thao tác node thất bại: ${op}`, p,
+      err instanceof Error ? err.message.slice(0, 200) : 'lỗi không rõ');
+    throw err;
+  }
+  patch(id, { last_op: op, last_op_at: Date.now(), last_op_detail: detail.slice(0, 500) });
+  const done = getProvisioning(id)!;
+  audit(options.actor, `Thao tác node: ${op}`, done, detail.slice(0, 200));
+  return { op, detail, ips, taskId, provisioning: done };
 }
 
 /* Cấu hình giá nguồn OVH (admin chỉnh, lưu shop_settings) */
