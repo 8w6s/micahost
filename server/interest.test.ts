@@ -29,10 +29,15 @@ function insertProduct(id: string, opts: {
   db.query(`INSERT INTO catalog_products
     (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations,
      enabled, is_template, provision_config, updated_at)
-    VALUES (?, 'hosting', ?, ?, '2 vCPU', ?, '40 GB NVMe', 'Interest test', ?, '[]', ?, ?, ?, ?)`)
+    VALUES (?, 'hosting', ?, ?, '2 vCPU', ?, '40 GB NVMe', 'Interest test', ?, ?, ?, ?, ?, ?)`)
     .run(id, opts.panelType ?? 'game', `Gói ${id}`, opts.ram ?? '4 GB',
       opts.price === undefined ? 95_000 : opts.price,
-      opts.enabled ?? 0, opts.enabled ? 0 : 1, opts.provision ?? '{}', Date.now());
+      // Bughunt26: sales-open means orderable (location + image).
+      JSON.stringify(['Singapore, SG']),
+      opts.enabled ?? 0, opts.enabled ? 0 : 1,
+      opts.provision ?? JSON.stringify({
+        eggId: 'factorio', codeEggId: 'node', dockerImage: 'example/factorio:2.0.0',
+      }), Date.now());
 }
 
 beforeAll(() => {

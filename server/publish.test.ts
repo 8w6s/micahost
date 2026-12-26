@@ -232,6 +232,13 @@ test('sold RAM + quota đầy: chặn xuất bản thêm và chặn tạo đơn,
 });
 
 test('waitlist notify: slot trống báo FIFO, giữ chỗ tính vào quota, đặt được đơn', async () => {
+  // Bughunt26: slot claims require a container node (sales open).
+  // Scoped to the waitlist tests: the free-tier test below relies on
+  // provisioning failing with no node present.
+  db.query(`INSERT INTO infra_nodes
+    (id, name, driver, endpoint, location, ram_gb, enabled, created_at, updated_at)
+    VALUES ('pub-node', 'Publish node', 'mica-agent', 'http://127.0.0.1:9', ?, 32, 1, ?, ?)`)
+    .run(location, Date.now(), Date.now());
   // Chưa có slot: notify không báo ai.
   expect(await pub.notifyWaitlistIfSlotFree({ notifier: async () => true })).toEqual([]);
   // Chấm dứt một service 4GB -> trống 4.4GB quota: chỉ người đầu hàng vừa.
@@ -291,6 +298,7 @@ test('waitlist hold hết hạn thì expire và báo người kế tiếp; rời
     'SELECT status FROM plan_waitlist WHERE id = ?').get(notified[0].id);
   expect(entry!.status).toBe('expired');
   expect(pub.quotaState(future).reservedRamGb).toBe(0);
+  db.query("DELETE FROM infra_nodes WHERE id = 'pub-node'").run();
   // Rời hàng: vào lại (quota vẫn đầy vì service đơn mới chưa thanh toán
   // không tính... sold còn 4GB nên còn slot -> join bị từ chối đúng thiết kế).
   expect(() => pub.joinWaitlist(customer2Id, 'pub-game-4g')).toThrow(/còn slot/);

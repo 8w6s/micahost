@@ -41,7 +41,8 @@ function insertProduct(id: string, enabled = 0) {
     (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations,
      enabled, is_template, provision_config, updated_at)
     VALUES (?, 'hosting', 'game', ?, '2 vCPU', '4 GB', '40 GB NVMe', 'Hunt15 test',
-     95000, '["Singapore, SG"]', ?, ?, '{}', ?)`)
+     95000, '["Singapore, SG"]', ?, ?,
+     '{"eggId":"factorio","dockerImage":"example/factorio:2.0.0"}', ?)`)
     .run(id, `Gói ${id}`, enabled, enabled ? 0 : 1, Date.now());
 }
 

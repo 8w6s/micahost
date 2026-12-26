@@ -56,8 +56,9 @@ beforeAll(async () => {
   friendId = Number(insert.run('friend2@example.test', 'Bạn Hai').lastInsertRowid);
   outsiderId = Number(insert.run('outsider2@example.test', 'Người Ngoài Hai').lastInsertRowid);
   db.query(`INSERT INTO catalog_products
-    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
-    VALUES (?, 'hosting', 'game', 'Minecraft Nhóm', '2 vCPU', '4 GB', '20 GB', 'Chơi nhóm', 240000, '["Singapore"]', 1, 0, 0)`)
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES (?, 'hosting', 'game', 'Minecraft Nhóm', '2 vCPU', '4 GB', '20 GB', 'Chơi nhóm', 240000, '["Singapore"]', 1, 0,
+     '{"eggId":"minecraft-paper","dockerImage":"itzg/minecraft-server:2026.1.0"}', 0)`)
     .run(PRODUCT_ID);
   db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES
     ('bank_name', 'Test Bank', 0), ('bank_bin', '970422', 0),
@@ -66,6 +67,7 @@ beforeAll(async () => {
     powerCalls.push({ serviceId, mode });
     return { attempted: ['docker'], failures: powerFailures };
   });
+  rental.setSessionProvisionForTests(async () => ({ triggered: false, status: 'pending' }));
   rental.setSessionMailerForTests(async (accountId, subject) => {
     sentEmails.push({ accountId, subject });
     return true;
@@ -81,6 +83,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
+  rental.setSessionProvisionForTests(null);
   rental.setSessionPowerSyncForTests(null);
   rental.setSessionMailerForTests(null);
   closeDatabase();

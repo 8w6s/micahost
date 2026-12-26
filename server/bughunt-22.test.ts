@@ -194,7 +194,13 @@ test('interest: owning the plan pay-by-play past expires_at still blocks', () =>
 });
 
 test('interest: stale pending notify claim is retried, not stuck forever', async () => {
-  insertProduct('h22-int-open', { codeTier: 'standard' }, 19_000, 1);
+  insertProduct('h22-int-open', {
+    codeTier: 'standard', codeEggId: 'node', dockerImage: 'example/node:22.0',
+  }, 19_000, 1);
+  // Bughunt26: sales-open notify requires an orderable plan (location).
+  database().query(
+    `UPDATE catalog_products SET locations = '["Singapore, SG"]' WHERE id = 'h22-int-open'`,
+  ).run();
   const other = Number(database().query(
     "INSERT INTO accounts (email, password_hash, role, balance) VALUES ('h22b@example.test', 'test', 'customer', 0)",
   ).run().lastInsertRowid);

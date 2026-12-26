@@ -493,19 +493,23 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
   const waitlistRows = db.query<{
     account_id: number; monthly_price: number; panel_type: string;
     provision_config: string | null;
-  }, [number]>(`
+  }, [number, number]>(`
     SELECT w.account_id, cp.monthly_price, cp.panel_type, cp.provision_config
     FROM plan_waitlist w
     JOIN catalog_products cp ON cp.id = w.product_id
-    WHERE w.status IN ('waiting', 'notified')
+    JOIN accounts a ON a.id = w.account_id
+    WHERE (w.status = 'waiting'
+        OR (w.status = 'notified' AND (w.hold_until IS NULL OR w.hold_until > ?)))
+      AND COALESCE(a.banned_at, 0) = 0
       AND cp.monthly_price > 0
       AND NOT EXISTS (
         SELECT 1 FROM services s JOIN orders o ON o.id = s.order_id
         WHERE s.account_id = w.account_id AND o.product_id = w.product_id
           AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
           AND s.expires_at > ?
+          ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = s.id)' : ''}
       )
-  `).all(now);
+  `).all(now, now);
   // Bughunt24: legacy waitlist demand for a licensing-held game is the
   // same unsellable demand as demand-only interest — it must not count
   // as committed toward ordering the first node. It folds into the
@@ -531,24 +535,28 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
   const committedMonthlyVnd = soldMonthlyVnd + waitlistMonthlyVnd;
   // Interest: loại khách đã có service cùng gói hoặc đang waitlist cùng
   // gói (đã tính trong committed) để committed+interest không đếm trùng.
-  const interestRows = db.query<InterestGateRow, [number]>(`
+  const interestRows = db.query<InterestGateRow, [number, number]>(`
     SELECT i.account_id, i.product_id, i.product_name, i.billing_type,
            cp.panel_type, cp.ram, cp.monthly_price, cp.provision_config
     FROM plan_interest i
     JOIN catalog_products cp ON cp.id = i.product_id
+    JOIN accounts a ON a.id = i.account_id
     WHERE i.status IN ('active', 'notified')
+      AND COALESCE(a.banned_at, 0) = 0
       AND NOT EXISTS (
         SELECT 1 FROM services s JOIN orders o ON o.id = s.order_id
         WHERE s.account_id = i.account_id AND o.product_id = i.product_id
           AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
           AND s.expires_at > ?
+          ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = s.id)' : ''}
       )
       AND NOT EXISTS (
         SELECT 1 FROM plan_waitlist w
         WHERE w.account_id = i.account_id AND w.product_id = i.product_id
-          AND w.status IN ('waiting', 'notified')
+          AND (w.status = 'waiting'
+            OR (w.status = 'notified' AND (w.hold_until IS NULL OR w.hold_until > ?)))
       )
-  `).all(now);
+  `).all(now, now);
   let interestMonthlyVnd = 0;
   let interestExcludedMonthlyVnd = 0;
   let interestExcludedEntryCount = 0;
@@ -752,7 +760,7 @@ export function listPublishCandidates(): PublishCandidate[] {
     let locations: string[] = [];
     try {
       const parsed = JSON.parse(row.locations);
-      if (Array.isArray(parsed)) locations = parsed.filter((v) => typeof v === 'string');
+      if (Array.isArray(parsed)) locations = parsed.filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim());
     } catch { locations = []; }
     const gsp = line === 'game' ? gspPolicyForEggId(eggId) : null;
     const gspBlock = line === 'game' ? gspBlockReasonVi(eggId, row.name) : null;
@@ -1209,11 +1217,11 @@ export const WAITLIST_MAX_ACTIVE_PER_ACCOUNT = 3;
 export function joinWaitlist(accountId: number, productId: string): WaitlistEntry {
   const db = database();
   ensurePublishSchema(db);
-  const account = db.query<{ id: number }, [number]>('SELECT id FROM accounts WHERE id = ?').get(accountId);
-  if (!account) throw new PublishError('forbidden', 'Cần đăng nhập để vào danh sách chờ.');
+  const account = db.query<{ id: number; banned_at: number | null }, [number]>(
+    'SELECT id, banned_at FROM accounts WHERE id = ?').get(accountId);
+  if (!account || account.banned_at) throw new PublishError('forbidden', 'Cần đăng nhập để vào danh sách chờ.');
   const product = db.query<CandidateRow, [string]>(
-    `SELECT * FROM catalog_products WHERE id = ? AND panel_type = 'game'
-     AND enabled = 1 AND is_template = 0 AND monthly_price > 0`,
+    `SELECT * FROM catalog_products WHERE id = ? AND panel_type = 'game'`,
   ).get(productId);
   if (!product) {
     throw new PublishError('not-found', 'Gói này chưa mở bán tháng nên chưa nhận danh sách chờ.');
@@ -1228,6 +1236,11 @@ export function joinWaitlist(accountId: number, productId: string): WaitlistEntr
   if (!gspPolicyForEggId(eggIdFromProvisionConfig(prov)).sellable) {
     throw new PublishError('license-blocked',
       'Game này chưa mở bán vì đang chờ xác nhận quyền bán từ nhà phát hành nên chưa nhận danh sách chờ.');
+  }
+  // Bughunt26: a legacy enabled template / location-less / image-less
+  // row is rejected by createOrder, so it must not collect slot holds.
+  if (!productSalesOpen(product)) {
+    throw new PublishError('not-found', 'Gói này chưa mở bán tháng nên chưa nhận danh sách chờ.');
   }
   const ramGb = parseRamGb(product.ram);
   if (ramGb === null) throw new PublishError('invalid-plan', 'Gói chưa có thông số RAM hợp lệ.');
@@ -1406,6 +1419,9 @@ export async function notifyWaitlistIfSlotFree(options: {
   // M4: mode mock thuần (admin chọn, không notifier thật) không giữ slot
   // của khách thật 48h cho một email không bao giờ gửi.
   if (config.waitlistNotifyMode === 'mock' && !options.notifier) return [];
+  // Bughunt26: no container node = sales are not open; claiming a 48h
+  // hold + "slot opened" mail then strands the customer at checkout.
+  if (!hasEnabledInfraNode(db)) return [];
 
   // M4: claim trước trong transaction immediate (hết hạn hold cũ + kiểm
   // quota + UPDATE ... WHERE status='waiting' kiểm changes), email sau.
@@ -1416,24 +1432,25 @@ export async function notifyWaitlistIfSlotFree(options: {
        WHERE status = 'notified' AND hold_until IS NOT NULL AND hold_until <= ?`,
     ).run(now, now);
     const queue = options.productId
-      ? db.query<WaitlistEntry, [string]>(
-          `SELECT w.*, a.email FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
+      ? db.query<WaitlistEntry & { banned_at: number | null }, [string]>(
+          `SELECT w.*, a.email, a.banned_at FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
            WHERE w.status = 'waiting' AND w.product_id = ? ORDER BY w.created_at`,
         ).all(options.productId)
-      : db.query<WaitlistEntry, []>(
-          `SELECT w.*, a.email FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
+      : db.query<WaitlistEntry & { banned_at: number | null }, []>(
+          `SELECT w.*, a.email, a.banned_at FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
            WHERE w.status = 'waiting' ORDER BY w.created_at`,
         ).all();
     const claimed: WaitlistEntry[] = [];
     for (const entry of queue) {
+      if (entry.banned_at) continue;
       const state = quotaState(now);
       if (state.usedRamGb + entry.ram_gb > state.quotaRamGb + 1e-9) continue;
-      const product = db.query<{ enabled: number; provision_config: string | null }, [string]>(
-        'SELECT enabled, provision_config FROM catalog_products WHERE id = ?',
+      const product = db.query<CandidateRow, [string]>(
+        'SELECT * FROM catalog_products WHERE id = ?',
       ).get(entry.product_id);
-      if (!product || product.enabled !== 1) continue;
-      // GSP: never hold a slot / notify for a non-sellable game.
-      if (!gspPolicyForEggId(eggIdFromProvisionConfig(product.provision_config)).sellable) continue;
+      // GSP + orderability: never hold a slot / notify for a plan
+      // createOrder would reject (held game, template, no location…).
+      if (!product || !productSalesOpen(product)) continue;
       const holdUntil = now + config.waitlistHoldHours * 3_600_000;
       const updated = db.query(
         `UPDATE plan_waitlist
@@ -1441,8 +1458,9 @@ export async function notifyWaitlistIfSlotFree(options: {
          WHERE id = ? AND status = 'waiting'`,
       ).run(now, holdUntil, now, entry.id);
       if (updated.changes !== 1) continue;
+      const { banned_at: _bannedAt, ...waitlistEntry } = entry;
       claimed.push({
-        ...entry, status: 'notified', notify_channel: 'pending',
+        ...waitlistEntry, status: 'notified', notify_channel: 'pending',
         notified_at: now, hold_until: holdUntil, updated_at: now,
       });
     }
@@ -1580,12 +1598,50 @@ export function interestMonthlyEquivVnd(
   return monthly > 0 ? Math.min(equiv, monthly) : equiv;
 }
 
-/** Đã có node hạ tầng bật chưa — mốc "mở bán thật" cho interest. */
+/** Đã có node container bật chưa — mốc "mở bán thật" cho interest/waitlist.
+ *  Bughunt26: a proxmox-only node provisions VPS VMs, not game/code
+ *  containers; counting it mailed "now on sale" for plans that could
+ *  not provision and turned new interest away as already-open. */
 export function hasEnabledInfraNode(db = database()): boolean {
   if (!tableExists(db, 'infra_nodes')) return false;
   return (db.query<{ cnt: number }, []>(
-    'SELECT COUNT(*) AS cnt FROM infra_nodes WHERE enabled = 1',
+    "SELECT COUNT(*) AS cnt FROM infra_nodes WHERE enabled = 1 AND driver IN ('docker', 'mica-agent')",
   ).get()?.cnt ?? 0) > 0;
+}
+
+function parseProductLocations(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed.filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+        .map((v) => v.trim());
+    }
+  } catch { /* locations hỏng -> chưa mở bán */ }
+  return [];
+}
+
+/**
+ * Bughunt26: "sales open" for a plan means createOrder would accept it
+ * (enabled, not a template, priced or free-tier code, has a location,
+ * has a provision image / code egg, GSP-sellable for games). Interest
+ * notify, the already-open refusal and waitlist holds all gate on
+ * this; enabled=1 alone mailed dead order links for legacy rows.
+ */
+function productSalesOpen(row: {
+  panel_type: string; monthly_price: number | null; locations: string;
+  enabled: number; is_template: number; provision_config: string | null;
+}): boolean {
+  if (row.enabled !== 1 || row.is_template === 1) return false;
+  if (!parseProductLocations(row.locations).length) return false;
+  const prov = interestProvision(row.provision_config);
+  const isFreeTier = row.panel_type === 'code' && prov.codeTier === 'free' && row.monthly_price === 0;
+  if (!isFreeTier && !(row.monthly_price !== null && row.monthly_price > 0)) return false;
+  if (!String(prov.dockerImage ?? prov.image ?? '').trim()) return false;
+  if (row.panel_type === 'code') return Boolean(prov.codeEggId);
+  if (row.panel_type === 'game') {
+    return gspPolicyForEggId(eggIdFromProvisionConfig(prov)).sellable;
+  }
+  return false;
 }
 
 const interestRateLimiter = new RateLimiter();
@@ -1593,9 +1649,13 @@ const interestRateLimiter = new RateLimiter();
 function interestEntryView(
   row: Omit<InterestEntry, 'monthlyEquivVnd' | 'productEnabled' | 'gspStatus' | 'demandOnly'> & {
     ram: string; monthly_price: number | null; provision_config: string | null; enabled: number;
+    is_template?: number; locations?: string; banned_at?: number | null;
   },
 ): InterestEntry {
-  const { ram, monthly_price, provision_config, enabled, ...entry } = row;
+  const {
+    ram, monthly_price, provision_config, enabled,
+    is_template: _isTemplate, locations: _locations, banned_at: _bannedAt, ...entry
+  } = row;
   const gsp = entry.panel_type === 'game'
     ? gspPolicyForEggId(eggIdFromProvisionConfig(provision_config))
     : null;
@@ -1625,12 +1685,18 @@ function ownedServiceSql(db: ReturnType<typeof database>): { join: string; live:
     ? 'LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id'
     : '';
   const sleepCond = sleepJoin ? " OR ss.billing_type = 'pay_by_play'" : '';
+  // Bughunt26: a 3h session rental on the same plan is not monthly
+  // ownership — it must not block monthly interest registration or
+  // close the entry at notify time.
+  const sessionCond = tableExists(db, 'rental_sessions')
+    ? ' AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = s.id)'
+    : '';
   return {
     join: `${sleepJoin}
       LEFT JOIN catalog_products ocp ON ocp.id = o.product_id`,
-    live: `(s.expires_at > ?${sleepCond}
+    live: `((s.expires_at > ?${sleepCond}
       OR (json_valid(ocp.provision_config)
-        AND json_extract(ocp.provision_config, '$.billingType') = 'pay_by_play'))`,
+        AND json_extract(ocp.provision_config, '$.billingType') = 'pay_by_play'))${sessionCond})`,
   };
 }
 
@@ -1641,8 +1707,9 @@ export function registerInterest(
 ): InterestEntry {
   const db = database();
   ensurePublishSchema(db);
-  const account = db.query<{ id: number }, [number]>('SELECT id FROM accounts WHERE id = ?').get(accountId);
-  if (!account) throw new PublishError('forbidden', 'Cần đăng nhập để đăng ký quan tâm.');
+  const account = db.query<{ id: number; banned_at: number | null }, [number]>(
+    'SELECT id, banned_at FROM accounts WHERE id = ?').get(accountId);
+  if (!account || account.banned_at) throw new PublishError('forbidden', 'Cần đăng nhập để đăng ký quan tâm.');
   if (!['monthly', 'session', 'hourly'].includes(billingType)) {
     throw new PublishError('invalid-billing', 'Cách trả không hợp lệ.');
   }
@@ -1672,14 +1739,13 @@ export function registerInterest(
         ? 'Gói này không bán theo tháng (RAM vượt trần gói tháng) — đăng ký quan tâm theo buổi hoặc giờ chơi.'
         : 'Gói chưa có thông số/giá hợp lệ để đăng ký quan tâm.');
   }
-  // Đã mở bán thật (node bật + gói xuất bản): đặt hàng luôn, không gom
-  // interest nữa — tránh thổi nhu cầu ảo sau khi đã bán được.
-  // Bughunt24: a legacy-enabled licensing-held plan is NOT open for
-  // sale even with a node on — demand-only interest must still register
-  // instead of telling the customer to order a blocked plan.
-  const gspSellable = product.panel_type !== 'game'
-    || gspPolicyForEggId(eggIdFromProvisionConfig(prov)).sellable;
-  if (gspSellable && product.enabled === 1 && hasEnabledInfraNode(db)) {
+  // Đã mở bán thật (node container bật + gói đặt hàng được): đặt hàng
+  // luôn, không gom interest nữa — tránh thổi nhu cầu ảo sau khi đã
+  // bán được. Bughunt24/26: a legacy-enabled licensing-held, template,
+  // location-less or image-less plan is NOT open for sale even with a
+  // node on — interest must still register instead of telling the
+  // customer to order a plan createOrder rejects.
+  if (productSalesOpen(product) && hasEnabledInfraNode(db)) {
     throw new PublishError('already-open', 'Gói này đã mở bán — bạn đặt hàng ngay được, không cần đăng ký quan tâm.');
   }
   const ownedSql = ownedServiceSql(db);
@@ -1841,7 +1907,8 @@ export async function notifyInterestIfSalesOpen(options: {
     // never retried). Retry it the same way; at-least-once after 1h
     // beats silently never notifying.
     const queue = db.query<Parameters<typeof interestEntryView>[0] & { email: string }, [number]>(
-      `SELECT i.*, a.email, cp.ram, cp.monthly_price, cp.provision_config, cp.enabled
+      `SELECT i.*, a.email, a.banned_at, cp.ram, cp.monthly_price, cp.provision_config,
+              cp.enabled, cp.is_template, cp.locations
        FROM plan_interest i
        JOIN accounts a ON a.id = i.account_id
        JOIN catalog_products cp ON cp.id = i.product_id
@@ -1853,12 +1920,16 @@ export async function notifyInterestIfSalesOpen(options: {
     ).all(now - 3_600_000);
     const claimed: InterestEntry[] = [];
     for (const row of queue) {
-      // GSP: demand-only/held interest is never notified "now on sale"
-      // while the game is not sellable, even if a legacy product row is
-      // enabled. It stays active and notifies after the status flips
-      // to sellable + the plan is published + a node is enabled.
-      if (row.panel_type === 'game'
-        && !gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable) continue;
+      if (row.banned_at) continue;
+      // GSP + orderability (bughunt26): demand-only/held, template,
+      // location-less or image-less plans are never notified "now on
+      // sale" while createOrder would reject them. The entry stays
+      // active and notifies once the plan is genuinely orderable.
+      if (!productSalesOpen({
+        panel_type: row.panel_type, monthly_price: row.monthly_price,
+        locations: row.locations ?? '[]', enabled: row.enabled,
+        is_template: row.is_template ?? 0, provision_config: row.provision_config,
+      })) continue;
       const updated = db.query(
         `UPDATE plan_interest
          SET status = 'notified', notify_channel = 'pending', notified_at = ?, updated_at = ?

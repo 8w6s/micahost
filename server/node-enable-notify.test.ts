@@ -49,7 +49,8 @@ beforeAll(() => {
     (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations,
      enabled, is_template, provision_config, updated_at)
     VALUES ('ne-game-4gb', 'hosting', 'game', 'Gói NE 4GB', '2 vCPU', '4 GB', '40 GB NVMe',
-     'Node enable test', 95000, '[]', 1, 0, '{}', ?)`)
+     'Node enable test', 95000, '["Singapore"]', 1, 0,
+     '{"eggId":"factorio","dockerImage":"example/factorio:2.0.0"}', ?)`)
     .run(Date.now());
   pub.registerInterest(alice, 'ne-game-4gb', 'monthly');
   const now = Date.now();

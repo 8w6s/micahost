@@ -7,8 +7,8 @@ import { isPinnedDockerImage } from './games-catalog';
 import { emailDeliveryReady } from './notifications';
 import { ovhInfraEnabled, readOvhApiConfig } from './ovh/client';
 import { getPaymentAvailability, type PaymentAvailability } from './payment-availability';
-import { PRICING_CONFIG_KEY } from './pricing';
-import { PUBLISH_CONFIG_KEY, listPublishCandidates, quotaState, type QuotaState } from './publish';
+import { DEFAULT_PRICING_CONFIG, PRICING_CONFIG_KEY } from './pricing';
+import { DEFAULT_PUBLISH_CONFIG, PUBLISH_CONFIG_KEY, listPublishCandidates, quotaState, type QuotaState } from './publish';
 import { backupConfig } from './service-backups';
 import { cardTopupAvailability } from './card-topup';
 
@@ -513,17 +513,22 @@ function countQuery(errors: string[], label: string, sql: string): number {
   }
 }
 
-function settingSaved(errors: string[], label: string, key: string): boolean {
+function settingSaved(
+  errors: string[], label: string, key: string, knownKeys: string[],
+): boolean {
   try {
     const row = database()
       .query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?')
       .get(key);
     if (!row) return false;
     // L5: row existence is not "saved" — invalid JSON falls back to
-    // defaults at runtime, so it must not count.
+    // defaults at runtime, so it must not count. Bughunt26: a JSON
+    // object with only unknown keys also merges to pure defaults, so
+    // it must not verdict "config reviewed" either.
     const parsed = JSON.parse(row.value) as unknown;
-    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      && Object.keys(parsed as Record<string, unknown>).length > 0);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    return Object.keys(parsed as Record<string, unknown>)
+      .some((k) => knownKeys.includes(k));
   } catch {
     errors.push(label);
     return false;
@@ -536,7 +541,7 @@ function lineState(errors: string[], line: 'game' | 'code', all?: ReturnType<typ
     return {
       // L5: published means actually orderable (price + location +
       // pinned provision image), not merely enabled.
-      published: candidates.filter((c) => c.enabled
+      published: candidates.filter((c) => c.enabled && !c.isTemplate
         && c.priceVnd !== null && c.priceVnd > 0
         && c.locations.length > 0
         && c.imagePin !== null && c.imagePin.kind !== 'floating'
@@ -555,8 +560,8 @@ function imagePinning(errors: string[]): { publishedUnpinned: string[]; draftUnp
   let draftUnpinned = 0;
   try {
     const rows = database().query<
-      { name: string; enabled: number; provision_config: string | null }, []
-    >(`SELECT name, enabled, provision_config FROM catalog_products
+      { name: string; enabled: number; is_template: number; provision_config: string | null }, []
+    >(`SELECT name, enabled, is_template, provision_config FROM catalog_products
        WHERE panel_type IN ('game', 'code') AND id NOT LIKE 'custom-%'
          AND name NOT LIKE 'DEMO %'`).all();
     for (const row of rows) {
@@ -566,7 +571,7 @@ function imagePinning(errors: string[]): { publishedUnpinned: string[]; draftUnp
         image = String(prov.dockerImage ?? prov.image ?? '');
       } catch { /* unparseable config: no image to pin */ }
       if (!image || isPinnedDockerImage(image)) continue;
-      if (row.enabled === 1) publishedUnpinned.push(`${row.name} (${image})`);
+      if (row.enabled === 1 && row.is_template !== 1) publishedUnpinned.push(`${row.name} (${image})`);
       else draftUnpinned += 1;
     }
   } catch { errors.push('image pinning (catalog_products)'); }
@@ -599,20 +604,27 @@ const isOn = (env: Record<string, string | undefined>, key: string) =>
 function nodeCoverage(errors: string[], all?: ReturnType<typeof listPublishCandidates>): { nodeCoverageOk: boolean; nodeCoverageDetail: string } {
   try {
     const published = (all ?? listPublishCandidates()).filter((c) => c.line === 'game' && c.enabled
-      && c.priceVnd !== null && c.priceVnd > 0 && c.locations.length > 0);
+      && !c.isTemplate && c.priceVnd !== null && c.priceVnd > 0 && c.locations.length > 0
+      && c.imagePin !== null && c.imagePin.kind !== 'floating' && !c.blockReason);
     if (!published.length) return { nodeCoverageOk: true, nodeCoverageDetail: '' };
     const nodes = database().query<{ location: string; ram_gb: number }, []>(
       "SELECT location, ram_gb FROM infra_nodes WHERE enabled = 1 AND driver = 'mica-agent'",
     ).all();
-    const locations = new Set(nodes.map((n) => n.location.trim()).filter(Boolean));
+    // Bughunt26: placement matches locations case-insensitively, and a
+    // blank-location node covers no named location (it previously
+    // passed coverage while provisioning silently fell back to it).
+    const norm = (loc: string) => loc.trim().toLowerCase();
+    const locations = new Set(nodes.map((n) => norm(n.location)).filter(Boolean));
     const maxNodeRam = Math.max(0, ...nodes.map((n) => n.ram_gb || 0));
     const missing = [...new Set(published.flatMap((c) => c.locations))]
-      .filter((loc) => locations.size > 0 && !locations.has(loc));
+      .filter((loc) => !locations.has(norm(loc)));
     const maxPlanRam = Math.max(0, ...published.map((c) => c.ramGb ?? 0));
     const problems: string[] = [];
     if (!nodes.length) problems.push('no enabled mica-agent node');
     if (missing.length) problems.push(`no node in: ${missing.join(', ')}`);
-    if (maxPlanRam > 0 && maxNodeRam > 0 && maxPlanRam > maxNodeRam) {
+    if (maxPlanRam > 0 && maxNodeRam <= 0) {
+      problems.push('enabled mica-agent node RAM is unknown (0GB)');
+    } else if (maxPlanRam > maxNodeRam) {
       problems.push(`largest published plan ${maxPlanRam}GB > largest node ${maxNodeRam}GB`);
     }
     return { nodeCoverageOk: problems.length === 0, nodeCoverageDetail: problems.join('; ') };
@@ -679,8 +691,8 @@ export function collectLaunchSnapshot(
        WHERE product_id = 'micahost-demo-vps' OR product_name LIKE 'DEMO %'`,
     ),
     payments: { ...getPaymentAvailability(), cardKind: cardTopupAvailability(env).kind },
-    pricingConfigSaved: settingSaved(snapshotErrors, 'pricing config', PRICING_CONFIG_KEY),
-    publishConfigSaved: settingSaved(snapshotErrors, 'publish config', PUBLISH_CONFIG_KEY),
+    pricingConfigSaved: settingSaved(snapshotErrors, 'pricing config', PRICING_CONFIG_KEY, Object.keys(DEFAULT_PRICING_CONFIG)),
+    publishConfigSaved: settingSaved(snapshotErrors, 'publish config', PUBLISH_CONFIG_KEY, Object.keys(DEFAULT_PUBLISH_CONFIG)),
     quota,
     gameLine: lineState(snapshotErrors, 'game', publishCandidates),
     codeLine: lineState(snapshotErrors, 'code', publishCandidates),

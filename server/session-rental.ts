@@ -527,6 +527,14 @@ export function setSessionPowerSyncForTests(fn: PowerSyncFn | null) {
 export function setSessionMailerForTests(fn: SessionMailerFn | null) {
   sessionMailerImpl = fn ?? emailCustomer;
 }
+type SessionProvisionFn = (serviceId: string, hostAccountId: number) => Promise<unknown>;
+let sessionProvisionImpl: SessionProvisionFn | null = null;
+/** Bughunt26: orderable session fixtures carry a real Docker image, so
+ *  background provisioning would fail against the absent test node and
+ *  refund mid-lifecycle; tests inject the pending outcome instead. */
+export function setSessionProvisionForTests(fn: SessionProvisionFn | null) {
+  sessionProvisionImpl = fn;
+}
 type SessionDeleteFn = (serviceId: string) => Promise<void>;
 let sessionDeleteImpl: SessionDeleteFn | null = null;
 export function setSessionDeleteForTests(fn: SessionDeleteFn | null) {
@@ -846,7 +854,8 @@ function provisionInBackground(serviceId: string | null, hostAccountId: number) 
   if (!serviceId) return;
   void (async () => {
     try {
-      await autoProvisionService(serviceId, hostAccountId, false);
+      if (sessionProvisionImpl) await sessionProvisionImpl(serviceId, hostAccountId);
+      else await autoProvisionService(serviceId, hostAccountId, false);
     } catch { /* settle below reads the resulting service status */ }
     try { settleSessionProvisioning(serviceId); } catch { /* sweep retries */ }
   })();
@@ -884,6 +893,31 @@ function sessionProductSellable(db: ReturnType<typeof database>, productId: stri
   return gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable;
 }
 
+/** Bughunt26: a session plan must actually provision — readable RAM
+ *  (list pricing throws on legacy '—' rows and 500'd the whole
+ *  catalog), a real location, and a Docker image. */
+function sessionProductLocations(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed.filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+        .map((v) => v.trim());
+    }
+  } catch { /* locations hỏng -> chưa bán buổi */ }
+  return [];
+}
+
+function sessionProductOrderable(row: {
+  ram: string; locations: string; provision_config: string | null;
+}): boolean {
+  if (parseRamGb(row.ram) === null) return false;
+  if (!sessionProductLocations(row.locations).length) return false;
+  try {
+    const prov = JSON.parse(row.provision_config ?? '{}') as Record<string, unknown>;
+    return Boolean(String(prov.dockerImage ?? prov.image ?? '').trim());
+  } catch { return false; }
+}
+
 function assertSessionSellable(db: ReturnType<typeof database>, productId: string) {
   if (!sessionProductSellable(db, productId)) {
     throw new Error('game licensing hold');
@@ -903,13 +937,10 @@ export function listSessionProducts(): SessionProductOption[] {
   // GSP: non-sellable games (licensing hold) never appear as session
   // products, even if a legacy product row is enabled.
   return rows.filter((row) =>
-    gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable,
+    gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable
+    && sessionProductOrderable(row),
   ).map((row) => {
-    let locations: string[] = [];
-    try {
-      const parsed = JSON.parse(row.locations) as unknown;
-      if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
-    } catch { /* locations hỏng -> danh sách rỗng */ }
+    const locations = sessionProductLocations(row.locations);
     const overrides = sessionPriceOverrides(row.provision_config);
     const { provision_config: _ignored, ...rest } = row;
     return {
@@ -991,14 +1022,11 @@ export function createRentalSession(input: {
     if (!gspPolicyForEggId(eggIdFromProvisionConfig(product.provision_config)).sellable) {
       throw new Error('game licensing hold');
     }
-    let locations: string[] = [];
-    try {
-      const parsed = JSON.parse(product.locations) as unknown;
-      if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
-    } catch { /* bỏ qua */ }
+    if (!sessionProductOrderable(product)) throw new Error('product unavailable');
+    const locations = sessionProductLocations(product.locations);
     const location = input.location && locations.includes(input.location)
       ? input.location
-      : locations[0] ?? '';
+      : locations[0];
     const overrides = sessionPriceOverrides(product.provision_config);
     let totalAmount = sessionPriceVnd(product.ram, input.durationHours, overrides.session3hPriceVnd);
     /* Promo buổi đầu 9.000 ₫ (≤4GB, 3h, một lần/tài khoản): chỉ khi host
@@ -1985,18 +2013,15 @@ export function buySessionBundle(input: {
     if (!gspPolicyForEggId(eggIdFromProvisionConfig(product.provision_config)).sellable) {
       throw new Error('game licensing hold');
     }
+    if (!sessionProductOrderable(product)) throw new Error('product unavailable');
     const price = bundlePriceVnd(
       product.ram, input.sessionHours, input.sessions,
       sessionPriceOverrides(product.provision_config).session3hPriceVnd,
     );
-    let locations: string[] = [];
-    try {
-      const parsed = JSON.parse(product.locations) as unknown;
-      if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
-    } catch { /* bỏ qua */ }
+    const locations = sessionProductLocations(product.locations);
     const location = input.location && locations.includes(input.location)
       ? input.location
-      : locations[0] ?? '';
+      : locations[0];
     const balanceAfter = debitWallet(db, input.accountId, price.total);
     const bundleId = randomUUID();
     db.query(`INSERT INTO session_bundles

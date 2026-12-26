@@ -133,8 +133,10 @@ beforeAll(async () => {
   accountId = Number(insert.run('pricing@example.test').lastInsertRowid);
   account2Id = Number(insert.run('pricing2@example.test').lastInsertRowid);
   db.query(`INSERT INTO catalog_products
-    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
-    VALUES ('pricing-game', 'hosting', 'game', 'Minecraft Giá', '2 vCPU', '4 GB', '20 GB', 'test', 95000, '["Singapore"]', 1, 0, 0)`).run();
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES ('pricing-game', 'hosting', 'game', 'Minecraft Giá', '2 vCPU', '4 GB', '20 GB', 'test', 95000, '["Singapore"]', 1, 0,
+     '{"eggId":"minecraft-paper","dockerImage":"itzg/minecraft-server:2026.1.0"}', 0)`).run();
+  rental.setSessionProvisionForTests(async () => ({ triggered: false, status: 'pending' }));
   db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES
     ('bank_name', 'Test Bank', 0), ('bank_bin', '970422', 0),
     ('account_number', '1234567890', 0), ('account_name', 'Test Account', 0)`).run();
@@ -143,6 +145,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  rental.setSessionProvisionForTests(null);
   closeDatabase();
   for (const suffix of ['', '-shm', '-wal']) rmSync(`${dbPath}${suffix}`, { force: true });
   if (originalDbPath === undefined) delete process.env.MICAHOST_DB;
