@@ -136,10 +136,11 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
       </div>
       <div class="ws-table-wrap">
         <table class="ws-table">
-          <thead><tr><th>{m.colAmount}</th><th>{lang === 'en' ? 'Source' : 'Nguồn'}</th><th>{lang === 'en' ? 'Detail' : 'Chi tiết'}</th><th>{m.colActions}</th></tr></thead>
+          <thead><tr><th aria-label={lang === 'en' ? 'Select for bulk resolve' : 'Chọn để xử lý hàng loạt'}></th><th>{m.colAmount}</th><th>{lang === 'en' ? 'Source' : 'Nguồn'}</th><th>{lang === 'en' ? 'Detail' : 'Chi tiết'}</th><th>{m.colActions}</th></tr></thead>
           <tbody>
             {guestRefundHolds.map((hold) => (
               <tr>
+                <td><input type="checkbox" name="guest_hold_ids" value={hold.id} form="holds-bulk-form" aria-label={lang === 'en' ? 'Select guest refund hold' : 'Chọn khoản hoàn tiền khách thuê'} /></td>
                 <td><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
                 <td>{lang === 'en' ? 'Guest refund hold' : 'Hoàn tiền khách thuê'}<small class="admin-subline">{hold.display_name || '—'}</small></td>
                 <td><code>{hold.reason}</code>{hold.invoice_id && <small class="admin-subline">invoice {hold.invoice_id.slice(0, 8)}</small>}</td>
@@ -155,6 +156,7 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
             ))}
             {reconciliationHolds.map((hold) => (
               <tr>
+                <td><input type="checkbox" name="recon_hold_ids" value={hold.id} form="holds-bulk-form" aria-label={lang === 'en' ? 'Select reconciliation hold' : 'Chọn khoản đối soát'} /></td>
                 <td><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
                 <td>{hold.provider}<small class="admin-subline"><code>{hold.external_id}</code></small></td>
                 <td><code>{hold.reason}</code><small class="admin-subline">{hold.invoice_numbers}</small></td>
@@ -171,6 +173,18 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
           </tbody>
         </table>
       </div>
+      <form id="holds-bulk-form" method="post" action="/admin/action-required/" class="holds-bulk-form"
+        data-confirm={lang === 'en' ? 'Mark all selected holds as resolved? Only do this after refunding/reconciling them outside Micahost.' : 'Đánh dấu tất cả khoản đã chọn là đã xử lý? Chỉ làm sau khi đã hoàn tiền/đối soát bên ngoài Micahost.'}>
+        <input type="hidden" name="intent" value="resolve-holds-bulk" />
+        <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Shared note (optional)' : 'Ghi chú chung (tuỳ chọn)'} aria-label={lang === 'en' ? 'Shared note' : 'Ghi chú chung'} />
+        <button class="ws-primary" type="submit"><Icon name="mica-check" /> {lang === 'en' ? 'Mark selected resolved' : 'Đã xử lý các khoản đã chọn'}</button>
+      </form>
+      <style>
+        .holds-bulk-form { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+        .holds-bulk-form input { flex: 1 1 220px; min-height: 44px; padding: 7px 11px; border: 1px solid #3a414d; border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
+        .holds-bulk-form .ws-primary { min-height: 44px; }
+        #money-holds input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--brand); }
+      </style>
     </section>
   )}
 

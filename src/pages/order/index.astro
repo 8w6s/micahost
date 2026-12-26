@@ -391,9 +391,10 @@ if (Astro.request.method === 'POST') {
                   <input type="hidden" name="coupon_code" value={requestedCoupon} data-direct-coupon />
                   <input type="hidden" name="idempotency_key" value={checkoutKey} data-direct-key />
                   <label class="public-wallet-check" data-pub-wallet-wrap hidden={walletBal <= 0}>
-                    <input type="checkbox" name="pay_with_wallet" value="1" data-pub-wallet-toggle disabled={!canPayWallet} />
+                    <input type="checkbox" name="pay_with_wallet" value="1" data-pub-wallet-toggle checked={canPayWallet} disabled={!canPayWallet} />
                     <span>{c.order.payWithWalletLabel} ({currency(walletBal)})</span>
                   </label>
+                  {canPayWallet && <small class="public-wallet-note" data-pub-wallet-note>{c.order.walletFirstNote}</small>}
                   <button type="submit" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled={quotaFullForPlan}>
                     <span data-pub-pay-label hidden={quotaFullForPlan}>{lang === 'en' ? 'Pay & Activate Now' : 'Thanh toán ngay'} <Icon name="arrow-right" /></span>
                     <span data-pub-quota-label hidden={!quotaFullForPlan}>{lang === 'en' ? 'Quota full — join the waitlist above' : 'Quota đầy — vào danh sách chờ ở trên'}</span>
@@ -487,6 +488,7 @@ if (Astro.request.method === 'POST') {
     .public-total-grand { display: flex; justify-content: space-between; align-items: baseline; padding-top: 8px; border-top: 1px solid var(--border); font-size: 15px; }
     .public-total-grand strong { font-size: 22px; color: #9db2ff; }
     .public-direct-form { display: grid; gap: 10px; }
+    .public-wallet-note { color: var(--muted); font-size: 12px; }
     .public-wallet-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
     .public-continue-btn { width: 100%; justify-content: center; min-height: 48px; }
     .public-continue-btn:disabled { opacity: .55; cursor: not-allowed; }
@@ -509,6 +511,7 @@ if (Astro.request.method === 'POST') {
   </style>
 
   <script>
+    import { parseSavedChoices, resolveOrderDefaults, walletFirstChecked } from '../../lib/flow-defaults';
     const root = document.querySelector<HTMLElement>('[data-public-order]');
     if (root) {
       const TERM_RATES: Record<number, number> = { 1: 0, 3: 0.05, 6: 0.10, 12: 0.15 };
@@ -555,6 +558,8 @@ if (Astro.request.method === 'POST') {
       const walletToggle = root.querySelector<HTMLInputElement>('[data-pub-wallet-toggle]');
 
       let couponDiscount = 0;
+      let walletUnticked = false;
+      walletToggle?.addEventListener('change', () => { walletUnticked = !walletToggle.checked; });
       let appliedCouponCode = '';
 
       const activePlanEl = () => planItems.find((item) => item.querySelector<HTMLInputElement>('input[type="radio"]')?.checked) ?? planItems[0];
@@ -605,7 +610,9 @@ if (Astro.request.method === 'POST') {
           if (walletToggle) {
             const enough = walletBal >= grand && grand > 0;
             walletToggle.disabled = !enough;
-            if (!enough) walletToggle.checked = false;
+            walletToggle.checked = walletFirstChecked({ balance: walletBal, total: grand, userUnticked: walletUnticked });
+            const note = root.querySelector<HTMLElement>('[data-pub-wallet-note]');
+            if (note) note.hidden = !walletToggle.checked;
           }
         }
       };
@@ -701,6 +708,19 @@ if (Astro.request.method === 'POST') {
         updateTotals();
       };
 
+      const savedKey = `mica_order_${kind}`;
+      const saveChoices = () => {
+        try {
+          const plan = activePlanEl();
+          localStorage.setItem(savedKey, JSON.stringify({
+            planId: plan?.dataset.id || '',
+            term: termInput?.value || '1',
+            location: locSelect?.value || '',
+            os: osSelect?.value || '',
+          }));
+        } catch {}
+      };
+
       termButtons.forEach((btn) => {
         btn.addEventListener('click', () => {
           const val = btn.dataset.pubTermBtn || '1';
@@ -710,6 +730,7 @@ if (Astro.request.method === 'POST') {
             b.classList.toggle('active', active);
             b.setAttribute('aria-pressed', String(active));
           });
+          saveChoices();
           updateTotals();
           if (couponInput?.value.trim()) void checkCoupon(true);
         });
@@ -722,14 +743,65 @@ if (Astro.request.method === 'POST') {
           couponDiscount = 0;
           appliedCouponCode = '';
           if (couponMsg) couponMsg.hidden = true;
+          saveChoices();
           updateTotals();
           if (couponInput?.value.trim()) void checkCoupon(true);
         });
       });
 
-      locSelect?.addEventListener('change', updateTotals);
-      osSelect?.addEventListener('change', updateTotals);
+      locSelect?.addEventListener('change', () => { saveChoices(); updateTotals(); });
+      osSelect?.addEventListener('change', () => { saveChoices(); updateTotals(); });
       applyCouponBtn?.addEventListener('click', () => void checkCoupon(false));
+      // Mã giảm giá tự áp khi rời ô/dán/Enter — khỏi bấm Áp dụng riêng.
+      couponInput?.addEventListener('blur', () => { if (couponInput.value.trim()) void checkCoupon(true); });
+      couponInput?.addEventListener('paste', () => window.setTimeout(() => { if (couponInput.value.trim()) void checkCoupon(true); }, 0));
+      couponInput?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); void checkCoupon(false); }
+      });
+
+      // Mặc định thông minh: nhớ gói/kỳ hạn/location/OS lần trước;
+      // deep link trên URL luôn thắng lựa chọn đã nhớ.
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const saved = parseSavedChoices(localStorage.getItem(savedKey));
+        const locationsByPlan: Record<string, string[]> = {};
+        planItems.forEach((item) => {
+          try { locationsByPlan[item.dataset.id || ''] = JSON.parse(item.dataset.locations || '[]'); } catch {}
+        });
+        const defaults = resolveOrderDefaults({
+          url: {
+            planId: params.get('plan') || undefined,
+            term: params.get('term') || undefined,
+            location: params.get('location') || undefined,
+          },
+          saved,
+          planIds: planItems.map((item) => item.dataset.id || ''),
+          locationsByPlan,
+        });
+        const targetPlan = planItems.find((item) => item.dataset.id === defaults.planId);
+        if (targetPlan && !targetPlan.querySelector<HTMLInputElement>('input[type="radio"]')?.checked) {
+          const radio = targetPlan.querySelector<HTMLInputElement>('input[type="radio"]');
+          if (radio) radio.checked = true;
+          planItems.forEach((el) => el.classList.toggle('selected', el === targetPlan));
+          syncLocations();
+        }
+        if (termInput && termInput.value !== defaults.term) {
+          termInput.value = defaults.term;
+          termButtons.forEach((b) => {
+            const active = b.dataset.pubTermBtn === defaults.term;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-pressed', String(active));
+          });
+        }
+        if (locSelect && defaults.location && [...locSelect.options].some((o) => o.value === defaults.location)) {
+          locSelect.value = defaults.location;
+          if (locSingleText) locSingleText.textContent = defaults.location;
+        }
+        if (osSelect && saved.os && !params.get('os') && [...osSelect.options].some((o) => o.value === saved.os)) {
+          osSelect.value = saved.os;
+        }
+        updateTotals();
+      } catch {}
       if (couponInput?.value.trim()) void checkCoupon(true);
     }
 

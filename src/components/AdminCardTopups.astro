@@ -42,12 +42,21 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     <div class="ws-table-wrap">
       <table class="ws-table">
         <thead><tr>
+          {fullAdmin && <th aria-label={t.bulkTitle}></th>}
           <th>{c.colTime}</th><th>{t.customer}</th><th>{t.card}</th>
           <th>{t.face}</th><th>{t.credit}</th><th>{t.status}</th><th></th>
         </tr></thead>
         <tbody>
           {rows.map((row) => (
             <tr>
+              {fullAdmin && (
+                <td class="card-bulk-cell">
+                  {!adminCardCreditBasis(row).requiresExplicit && adminCardCreditBasis(row).defaultVnd !== null && (
+                    <input type="checkbox" name="card_ids" value={row.id} form="card-bulk-form"
+                      aria-label={t.bulkSelectAria.replace('{email}', row.account_email)} />
+                  )}
+                </td>
+              )}
               <td class="tabular" data-label={c.colTime}>{dateFmt(row.created_at)}</td>
               <td data-label={t.customer}>{row.account_email}</td>
               <td data-label={t.card}>{row.card_type} · …{row.serial_last4}</td>
@@ -62,7 +71,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
                   <form class="card-resolve-form" action="/admin/action-required/" method="post">
                     <input type="hidden" name="intent" value="card-resolve" />
                     <input type="hidden" name="card_id" value={row.id} />
-                    <input name="note" type="text" required minlength="3" maxlength="200" placeholder={t.note} />
+                    <input name="note" type="text" required minlength="3" maxlength="200" placeholder={t.note} value={t.noteDefaultCredit} data-note-default-credit={t.noteDefaultCredit} data-note-default-reject={t.noteDefaultReject} />
                     <input name="credit_override" type="number" min="1" max={adminCardCreditBasis(row).capVnd} placeholder={adminCardCreditBasis(row).requiresExplicit ? t.overrideRequired : `${t.override} · ${t.defaultCredit} ${fmt(adminCardCreditBasis(row).defaultVnd ?? 0)}`} />
                     <button class="ws-primary" type="submit" name="action" value="credit">{t.creditBtn}</button>
                     <button class="ws-secondary" type="submit" name="action" value="reject">{t.rejectBtn}</button>
@@ -74,6 +83,17 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
         </tbody>
       </table>
     </div>
+  )}
+  {fullAdmin && rows.some((row) => !adminCardCreditBasis(row).requiresExplicit && adminCardCreditBasis(row).defaultVnd !== null) && (
+    <form id="card-bulk-form" class="card-bulk-form" action="/admin/action-required/" method="post">
+      <input type="hidden" name="intent" value="card-resolve-bulk" />
+      <div>
+        <strong>{t.bulkTitle}</strong>
+        <p>{t.bulkLead}</p>
+      </div>
+      <input name="note" type="text" required minlength="3" maxlength="200" value={t.noteDefaultCredit} aria-label={t.note} />
+      <button class="ws-primary" type="submit"><Icon name="mica-check" /> {t.bulkCreditBtn}</button>
+    </form>
   )}
   {fullAdmin && (
     <form class="card-settings-form" action="/admin/action-required/" method="post">
@@ -114,6 +134,18 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     .card-resolve-form .ws-primary, .card-resolve-form .ws-secondary {
       min-height: 40px; padding: 5px 10px; font-size: 12px;
     }
+    .card-bulk-cell input { width: 18px; height: 18px; accent-color: var(--brand); }
+    .card-bulk-form {
+      margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      padding: 12px; border: 1px solid #303744; border-radius: 10px;
+    }
+    .card-bulk-form div { flex: 1 1 260px; }
+    .card-bulk-form p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
+    .card-bulk-form input {
+      flex: 1 1 220px; min-height: 44px; padding: 7px 11px; border: 1px solid #3a414d;
+      border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 13px;
+    }
+    .card-bulk-form .ws-primary { min-height: 44px; }
     .card-settings-form {
       margin-top: 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 12px; align-items: end;
@@ -154,4 +186,20 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
       .card-resolve-form .ws-primary, .card-resolve-form .ws-secondary { min-height: 44px; font-size: 13px; }
     }
   </style>
+  <script>
+    // Ghi chú điền sẵn theo hành động: bấm Từ chối thì đổi ghi chú mặc
+    // định tương ứng (nếu admin chưa tự sửa) để audit vẫn đúng nghĩa.
+    document.querySelectorAll<HTMLFormElement>('.card-resolve-form').forEach((form) => {
+      const note = form.querySelector<HTMLInputElement>('input[name="note"]');
+      form.querySelectorAll<HTMLButtonElement>('button[name="action"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!note) return;
+          const credit = note.dataset.noteDefaultCredit || '';
+          const reject = note.dataset.noteDefaultReject || '';
+          if (btn.value === 'reject' && note.value === credit) note.value = reject;
+          if (btn.value === 'credit' && note.value === reject) note.value = credit;
+        });
+      });
+    });
+  </script>
 </section>
