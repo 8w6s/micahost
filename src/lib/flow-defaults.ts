@@ -222,6 +222,51 @@ export function createSubmitGuard(): SubmitGuard {
   };
 }
 
+/**
+ * M6 (bughunt8): checkout idempotency key vs changed intent.
+ * The key is stable while intent is unchanged (resubmit/bfcache-back
+ * replays the same order), but once a submit was attempted, changing
+ * intent (plan/term/coupon/location/OS/SSH/wallet) must mint a fresh
+ * key — otherwise the server answers "idempotency conflict" or
+ * silently replays the first order. Keys are remembered per intent
+ * fingerprint, so reverting to the attempted intent restores its
+ * original key (still a replay, never a duplicate debit).
+ */
+export interface CheckoutIntentTracker {
+  /** Record a submit attempt for this intent fingerprint + key. */
+  noteAttempt(fingerprint: string, key: string): void;
+  /**
+   * Key to use for the current intent: the attempted key when the
+   * fingerprint matches an attempt (or nothing was attempted yet),
+   * a freshly minted key when intent changed after an attempt.
+   */
+  keyFor(fingerprint: string, currentKey: string, mint: () => string): string;
+  readonly attempted: boolean;
+}
+export function createCheckoutIntentTracker(): CheckoutIntentTracker {
+  const keysByFingerprint = new Map<string, string>();
+  return {
+    noteAttempt: (fingerprint, key) => {
+      if (fingerprint && key) keysByFingerprint.set(fingerprint, key);
+    },
+    keyFor: (fingerprint, currentKey, mint) => {
+      const known = keysByFingerprint.get(fingerprint);
+      if (known) return known;
+      if (keysByFingerprint.size === 0) return currentKey;
+      const fresh = mint();
+      keysByFingerprint.set(fingerprint, fresh);
+      return fresh;
+    },
+    get attempted() { return keysByFingerprint.size > 0; },
+  };
+}
+
+/** Stable fingerprint of checkout intent fields (key excluded). */
+export function checkoutFingerprint(fields: Record<string, string>): string {
+  return Object.keys(fields).sort()
+    .map((key) => `${key}=${fields[key] ?? ''}`).join('&');
+}
+
 /** L7: remembered choices are scoped per account (shared-browser leak)
  *  and expire, so a stale 12-month term cannot re-arm months later. */
 export const REMEMBERED_TTL_MS = 30 * 86_400_000;

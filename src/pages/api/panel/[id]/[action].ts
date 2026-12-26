@@ -62,7 +62,7 @@ import {
 import {
   InstallerError, checkAddonUpdates, checkModpackUpdate, getInstalledModpack,
   getInstallerContext, installAddon, installModpack, listAddonVersions,
-  listInstalledAddons, removeAddon, removeModpack, searchAddons,
+  listInstalledAddonViews, removeAddon, removeModpack, searchAddons,
 } from '../../../../../server/modpack-installer';
 
 export const prerender = false;
@@ -952,10 +952,10 @@ async function handleBackupPost(service: ShopService, action: string, request: R
 }
 
 /* One-click plugin/mod installer (server/modpack-installer.ts).
-   Reads (installed/search/versions/update-check) are open to anyone
-   with panel access to the service; install/remove write code onto
-   the customer's server, so like backups they are owner-or-full-admin
-   only. Suspended/expired guards live in the module (all actors). */
+   Reads (installed/search/versions) are open to anyone with panel
+   access to the service; install/remove/update-check are
+   owner-or-full-admin only (update-check is bulk upstream work, M4).
+   Suspended/expired guards live in the module (all actors). */
 const ADDON_ACTIONS = new Set([
   'addons', 'addons-search', 'addons-versions',
   'addons-install', 'addons-remove', 'addons-update-check',
@@ -969,7 +969,11 @@ function addonErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
     const text = isEn || !/[^\x00-\x7F]/.test(error.message)
       ? ((dict as Record<string, string>)[code] ?? m.addonsFailed)
       : error.message;
-    return json({ error: text, message: text, code }, error.status);
+    /* L3: exact server-resolved file name for the overwrite confirm. */
+    return json({
+      error: text, message: text, code,
+      ...(error.detail?.fileName ? { fileName: error.detail.fileName } : {}),
+    }, error.status);
   }
   console.error('panel addons api error:', error instanceof Error ? error.message : error);
   return errJson(m, 'addonsFailed', 502);
@@ -981,14 +985,15 @@ function addonContext(service: ShopService) {
   return ctx;
 }
 
-function addonState(service: ShopService) {
+async function addonState(service: ShopService) {
   const ctx = addonContext(service);
   return {
     supported: Boolean(ctx.profile),
     reason: ctx.reason,
     operable: ctx.operable,
     profile: ctx.profile,
-    installed: ctx.profile ? listInstalledAddons(service.id) : [],
+    /* L4: installed rows re-verified against disk (presence/size). */
+    installed: ctx.profile ? await listInstalledAddonViews(ctx) : [],
     modpack: ctx.profile?.modpack ? getInstalledModpack(service.id) : null,
   };
 }
@@ -996,7 +1001,7 @@ function addonState(service: ShopService) {
 async function handleAddonGet(service: ShopService, action: string, url: URL, m: ApiMessages, isEn: boolean) {
   try {
     const ctx = addonContext(service);
-    if (action === 'addons') return json({ addons: addonState(service) });
+    if (action === 'addons') return json({ addons: await addonState(service) });
     if (action === 'addons-search') {
       const result = await searchAddons(ctx, {
         source: url.searchParams.get('source') ?? 'modrinth',
@@ -1024,14 +1029,20 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
   const ownerOrFullAdmin = actorId === service.account_id || isFullAdmin(actorId);
   try {
     const ctx = addonContext(service);
+    /* M4 (bughunt8): update-check triggers up to 50 upstream fetches;
+       gate it like install/remove (owner-or-full-admin), not open to
+       any staff viewer. Operable is enforced in the module. */
+    if (!ownerOrFullAdmin) return errJson(m, 'addonsOwnerOnly', 403);
     if (action === 'addons-update-check') {
-      const [updates, modpackUpdate] = await Promise.all([
+      const [result, modpackUpdate] = await Promise.all([
         checkAddonUpdates(ctx),
         checkModpackUpdate(ctx),
       ]);
-      return json({ updates, modpackUpdate });
+      return json({
+        updates: result.updates, modpackUpdate,
+        total: result.total, checked: result.checked, truncated: result.truncated,
+      });
     }
-    if (!ownerOrFullAdmin) return errJson(m, 'addonsOwnerOnly', 403);
     const body = await payload(request);
     if (action === 'addons-install') {
       const result = await installAddon(ctx, {
@@ -1047,7 +1058,7 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} ${result.addon.kind} ${result.addon.project_name} ${result.addon.version_name} từ ${result.addon.source} vào ${result.addon.target_dir}/${result.addon.file_name} bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      return json({ ...result, addons: addonState(service) });
+      return json({ ...result, addons: await addonState(service) });
     }
     if (action === 'addons-modpack-install') {
       if (body?.confirm !== true) return errJson(m, 'addonsModpackConfirm', 400);
@@ -1061,7 +1072,7 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `${result.updated ? 'Cập nhật' : 'Cài'} modpack ${result.modpack.project_name} ${result.modpack.version_name} từ Modrinth (${result.modpack.file_count} file, snapshot cũ: ${result.prevSnapshotPath ?? 'không có'}) bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      return json({ ...result, addons: addonState(service) });
+      return json({ ...result, addons: await addonState(service) });
     }
     if (action === 'addons-modpack-remove') {
       if (body?.confirm !== true) return errJson(m, 'addonsRemoveConfirm', 400);
@@ -1069,7 +1080,7 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `Gỡ modpack ${result.removed.project_name} ${result.removed.version_name} (${result.deletedFiles} file) bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      return json({ removed: true, deletedFiles: result.deletedFiles, missingFiles: result.missingFiles, addons: addonState(service) });
+      return json({ removed: true, deletedFiles: result.deletedFiles, missingFiles: result.missingFiles, addons: await addonState(service) });
     }
     if (action === 'addons-remove') {
       if (body?.confirm !== true) return errJson(m, 'addonsRemoveConfirm', 400);
@@ -1079,7 +1090,7 @@ async function handleAddonPost(service: ShopService, action: string, request: Re
       try {
         recordPanelOperation(service.id, actorId, `Gỡ ${result.removed.kind} ${result.removed.project_name} ${result.removed.version_name} (${result.removed.target_dir}/${result.removed.file_name}) bởi #${actorId}`);
       } catch { /* audit best-effort */ }
-      return json({ removed: true, fileMissing: result.fileMissing, addons: addonState(service) });
+      return json({ removed: true, fileMissing: result.fileMissing, addons: await addonState(service) });
     }
   } catch (error) {
     return addonErrorResponse(error, m, isEn);

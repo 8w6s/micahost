@@ -20,6 +20,10 @@ export interface BulkHoldsResult {
   /** Submitted beyond the cap and not attempted. */
   truncated: number;
   failed: number;
+  /** L9 (bughunt8): already-resolved/missing holds — neither
+   *  resolved nor failed, so totals reconcile:
+   *  resolved + failed + skipped + truncated = total. */
+  skipped: number;
 }
 
 export function resolveHoldsBulk(input: {
@@ -41,6 +45,7 @@ export function resolveHoldsBulk(input: {
   const db = database();
   let resolved = 0;
   let failed = 0;
+  let skipped = 0;
   const attempt = (resolve: () => boolean, action: string, holdId: string) => {
     try {
       const run = db.transaction((): boolean => {
@@ -49,6 +54,7 @@ export function resolveHoldsBulk(input: {
         return true;
       });
       if (run.immediate()) resolved += 1;
+      else skipped += 1;
     } catch {
       failed += 1;
     }
@@ -65,5 +71,5 @@ export function resolveHoldsBulk(input: {
       'Đã đối soát khoản giữ cổng thanh toán', holdId,
     );
   }
-  return { resolved, total, truncated, failed };
+  return { resolved, total, truncated, failed, skipped };
 }

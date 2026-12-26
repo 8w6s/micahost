@@ -38,13 +38,28 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
   kích thước. Cả hai đều ghim **sha256 của bytes đã kiểm** vào bảng
   `service_addons` cùng version/file/thư mục đích.
 - Version Hangar chỉ có `externalUrl` bị từ chối cài tự động.
-- Ghi file qua tên tạm + rename (không để jar ghi dở); cập nhật xoá
-  file cũ nếu đổi tên; file trùng tên chưa được quản lý cần xác nhận
-  ghi đè; file thuộc plugin/mod khác đã cài thì từ chối.
-- Thư mục đích cố định theo loại: `plugins/`, `mods/`,
-  `world/datapacks/`, `resourcepacks/` — qua agent/Docker file API
-  như công thức. Plugin/mod mới chỉ chạy sau khi khởi động lại server
-  (giao diện nhắc rõ; không tự restart).
+- Ghi file qua tên tạm + rename replace nguyên tử (không để jar ghi
+  dở; cập nhật cùng tên file và ghi đè đã xác nhận đều chạy trên cả
+  agent lẫn Docker — rename thường vẫn từ chối đích đã tồn tại).
+  File trùng tên được chuyển sang tên backup trong lúc ghi: nếu ghim
+  DB lỗi, jar cũ đang chạy được khôi phục. Cập nhật xoá file cũ nếu
+  đổi tên; file trùng tên chưa được quản lý cần xác nhận ghi đè (xác
+  nhận nêu đúng tên file server đã phân giải); file thuộc plugin/mod
+  khác đã cài thì từ chối. Kiểm tra trùng tên fail-closed: không
+  liệt kê được thư mục (hoặc listing bị cắt) thì hủy cài. Cài/gỡ
+  cùng một dịch vụ được khóa tuần tự (mutex theo service).
+- Thư mục đích theo loại: `plugins/`, `mods/`,
+  `<level-name>/datapacks/` (đọc `level-name` từ server.properties,
+  mặc định `world`), `resourcepacks/` (cảnh báo cần tự trỏ
+  `resource-pack` trong server.properties) — qua agent/Docker file
+  API như công thức, trần ghi 64MB trên cả hai driver và trần tổng
+  dung lượng addon theo đĩa gói. Danh sách đã cài đối chiếu lại
+  hiện diện/kích thước trên đĩa; file thiếu/khác bản ghim được đánh
+  dấu và cho cài lại để sửa. Plugin/mod mới chỉ chạy sau khi khởi
+  động lại server (giao diện nhắc rõ; không tự restart).
+- Version Modrinth nhiều loader đóng gói nhiều jar: chọn file ghi rõ
+  loader của server; không xác định được thì chặn thay vì lấy file
+  chính của loader khác.
 - Gợi ý phụ thuộc: Modrinth `dependencies` (tên tra qua
   `/v2/projects?ids=`), Hangar `pluginDependencies.PAPER`; đánh dấu
   đã cài/chưa cài, cảnh báo phụ thuộc bắt buộc còn thiếu sau khi cài.
@@ -52,22 +67,27 @@ cấp phát: mặc định của egg < `env`/`environmentJson` của gói <
 
 ## Quyền, giới hạn, audit
 
-- Đọc (danh sách đã cài/tìm/phiên bản/kiểm tra cập nhật): ai có quyền
-  panel với dịch vụ (chủ hoặc nhân sự bit 2). Cài/gỡ: **chỉ chủ dịch
-  vụ hoặc quản trị tối cao** (như sao lưu/tự ngủ).
-- Dịch vụ tạm ngưng/hết hạn: vẫn xem được danh sách/tìm kiếm, cài/gỡ
-  bị chặn ở cả API gate lẫn module (kể cả admin).
+- Đọc (danh sách đã cài/tìm/phiên bản): ai có quyền panel với dịch
+  vụ (chủ hoặc nhân sự bit 2). Cài/gỡ/kiểm tra cập nhật: **chỉ chủ
+  dịch vụ hoặc quản trị tối cao** (kiểm tra cập nhật là việc upstream
+  hàng loạt nên gate như cài).
+- Dịch vụ tạm ngưng/hết hạn: vẫn xem được danh sách/tìm kiếm, cài/gỡ/
+  kiểm tra cập nhật bị chặn ở cả API gate lẫn module (kể cả admin);
+  trạng thái được kiểm tra lại sau khi tải xong, trước khi ghi.
 - Rate limit theo tài khoản+dịch vụ+thao tác: search/versions
   60/phút, install 10/10 phút, remove 20/10 phút, update-check
   6/10 phút. Upstream còn được throttle theo host (Hangar 260ms,
-  Modrinth 120ms giữa các request) + cache metadata 60 giây
-  (riêng lúc cài luôn lấy metadata tươi).
+  Modrinth 120ms khoảng cách bắt đầu, hàng đợi có trần, deadline
+  tổng 15 giây cho metadata; tải artifact tối đa 4 luồng đồng thời
+  toàn hệ thống, deadline tổng 120 giây) + cache metadata 60 giây
+  có trần số lượng lẫn dung lượng (riêng lúc cài luôn lấy tươi).
 - Audit: cài/gỡ thành công ghi `service_events` (ai, plugin/mod gì,
   version, nguồn, đường dẫn); nhân sự thao tác trên dịch vụ khách còn
   có bản ghi panel-action trước khi chạy như các thao tác khác.
 - Trần 200 plugin/mod được quản lý mỗi dịch vụ; kiểm tra cập nhật
-  tối đa 50 mục/lần, ưu tiên bản Release mới nhất, không gợi ý
-  hạ cấp khi đang chạy bản beta/snapshot mới hơn.
+  tối đa 50 mục/lần (ưu tiên mục lâu chưa kiểm tra, giao diện báo rõ
+  đã kiểm tra bao nhiêu/tổng), ưu tiên bản Release mới nhất, chỉ gợi
+  ý khi ngày phát hành mới hơn thật (không gợi ý hạ cấp).
 
 ## Sự thật API (kiểm chứng trực tiếp 2026-12-26)
 

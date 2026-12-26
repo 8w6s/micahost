@@ -141,9 +141,10 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const error = new Error(data.error || data.message || g.adLoadErr) as Error & { code?: string; status?: number };
+        const error = new Error(data.error || data.message || g.adLoadErr) as Error & { code?: string; status?: number; fileName?: string };
         error.code = data.code;
         error.status = response.status;
+        error.fileName = data.fileName;
         throw error;
       }
       return data;
@@ -313,7 +314,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       ];
       state.total = state.hits.length;
       (state as any).seedHits = state.hits;
-      state.versions.set('modrinth:projEss', [
+      state.versions.set('modrinth:plugin:projEss', [
         {
           source: 'modrinth', kind: 'plugin', projectId: 'projEss', versionId: 'verEss1',
           versionName: '2.21.1', versionType: 'release', publishedAt: '2026-12-10T00:00:00Z',
@@ -359,6 +360,8 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         : `${g.adBrowseHint} ${g.adRestartHint}`;
       el<HTMLElement>('[data-addon-readonly]')!.hidden = preview || canManage;
       el<HTMLElement>('[data-addon-suspended]')!.hidden = preview || state.operable;
+      const checkBtn = el<HTMLButtonElement>('[data-addon-check-updates]');
+      if (checkBtn) checkBtn.disabled = preview || !canManage || !state.operable;
     };
 
     const depHint = (version: any) => {
@@ -367,7 +370,8 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       const wrap = document.createElement('p');
       wrap.className = 'gp-addon-deps';
       const required = deps.filter((d: any) => d.required);
-      const optional = deps.filter((d: any) => !d.required);
+      const incompatible = deps.filter((d: any) => d.type === 'incompatible');
+      const optional = deps.filter((d: any) => !d.required && d.type !== 'incompatible');
       const parts: string[] = [];
       if (required.length) {
         parts.push(`${g.adDepsRequired} ${required.map((d: any) =>
@@ -376,8 +380,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       if (optional.length) {
         parts.push(`${g.adDepsOptional} ${optional.map((d: any) => d.name).join(', ')}`);
       }
+      if (incompatible.length) {
+        parts.push(`${g.adDepsIncompatible} ${incompatible.map((d: any) => d.name).join(', ')}`);
+      }
       wrap.textContent = parts.join(' · ');
-      if (required.some((d: any) => !d.installed)) wrap.classList.add('is-missing');
+      if (required.some((d: any) => !d.installed) || incompatible.length) wrap.classList.add('is-missing');
       return wrap;
     };
 
@@ -407,15 +414,20 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
 
       const installed = installedFor(hit.source, hit.kind, hit.projectId);
       const isCurrent = installed?.version_id === version.versionId;
+      /* L4: current version stays reinstallable when the on-disk
+         file is missing/changed vs the pin (repair path). */
+      const needsRepair = isCurrent
+        && (installed.filePresent === false || installed.fileSizeMatches === false);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'game-power-button start';
       if (!version.installable) {
         btn.textContent = version.blockedReason === 'external-only'
           ? g.adExternalOnly
-          : version.blockedReason === 'too-large' ? g.adTooLarge : g.adBadFile;
+          : version.blockedReason === 'too-large' ? g.adTooLarge
+            : version.blockedReason === 'loader-file' ? g.adLoaderFile : g.adBadFile;
         btn.disabled = true;
-      } else if (isCurrent) {
+      } else if (isCurrent && !needsRepair) {
         btn.textContent = fmt(g.adInstalledBadge, { version: version.versionName });
         btn.disabled = true;
       } else {
@@ -498,7 +510,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
             card.append(chips);
           }
 
-          const key = `${hit.source}:${hit.projectId}`;
+          const key = `${hit.source}:${hit.kind}:${hit.projectId}`;
           const toggle = document.createElement('button');
           toggle.type = 'button';
           toggle.className = 'game-power-button gp-addon-versions-btn';
@@ -623,11 +635,18 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           badge.dataset.tone = 'warn';
           badge.textContent = fmt(g.adUpdateAvailable, { version: update.latestVersionName ?? '' });
           title.append(' ', badge);
-        } else if (update) {
+        } else if (update && !update.error) {
           const badge = document.createElement('span');
           badge.className = 'gp-addon-badge';
           badge.dataset.tone = 'ok';
           badge.textContent = g.adUpToDate;
+          title.append(' ', badge);
+        }
+        if (row.filePresent === false || row.fileSizeMatches === false) {
+          const badge = document.createElement('span');
+          badge.className = 'gp-addon-badge';
+          badge.dataset.tone = 'warn';
+          badge.textContent = g.adFileMissing;
           title.append(' ', badge);
         }
         const meta = document.createElement('span');
@@ -675,7 +694,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
     const renderAll = () => { renderProfile(); renderResults(); renderInstalled(); };
 
     /* ---------- actions ---------- */
+    /* L3: sequence guard — a slow earlier search must not overwrite
+       hits after a kind/source/query switch. */
+    let searchSeq = 0;
     async function search(reset: boolean) {
+      const seq = ++searchSeq;
       if (preview) {
         const q = state.query.toLowerCase();
         const all = (state as any).seedHits ?? state.hits;
@@ -700,17 +723,19 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           source: state.source, kind: state.kind,
           q: state.query, offset: String(state.offset),
         });
+        if (seq !== searchSeq) return;
         state.hits = reset ? result.hits : [...state.hits, ...result.hits];
         state.total = result.total;
         renderResults();
       } catch (error) {
+        if (seq !== searchSeq) return;
         showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
         if (reset) renderResults();
       }
     }
 
     async function toggleVersions(hit: Hit) {
-      const key = `${hit.source}:${hit.projectId}`;
+      const key = `${hit.source}:${hit.kind}:${hit.projectId}`;
       if (state.openProject === key) {
         state.openProject = null;
         renderResults();
@@ -743,6 +768,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           projectSlug: hit.slug ?? '', overwrite,
         });
         state.installed = result.addons.installed;
+        state.operable = result.addons.operable;
         state.updates.delete(result.addon.id);
         state.versions.clear();
         const missing = (result.missingDependencies ?? [])
@@ -754,11 +780,12 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
           + (result.warning ? ` ${result.warning}` : ''),
         );
       } catch (error) {
-        const err = error as Error & { code?: string };
+        const err = error as Error & { code?: string; fileName?: string };
         if (err.code === 'addons.file-exists' && !overwrite) {
           state.busy = false;
           const ok = await confirmDialog(
-            fmt(g.adOverwriteConfirm, { file: version.fileName ?? '' }),
+            /* L3: name the exact server-resolved file, not the listed one. */
+            fmt(g.adOverwriteConfirm, { file: err.fileName ?? version.fileName ?? '' }),
             g.adOverwriteTitle, g.adOverwriteBtn,
           );
           if (ok) return install(hit, version, true);
@@ -786,6 +813,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       try {
         const result = await api('addons-remove', { installId: row.id, confirm: true });
         state.installed = result.addons.installed;
+        state.operable = result.addons.operable;
         state.updates.delete(row.id);
         state.versions.clear();
         showFeedback(fmt(g.adRemovedOk, { name: row.project_name }));
@@ -898,7 +926,11 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
         const result = await api('addons-update-check', {});
         state.updates = new Map(result.updates.map((u: any) => [u.installId, u]));
         state.modpackUpdate = result.modpackUpdate ?? null;
-        showFeedback('');
+        showFeedback(result.truncated
+          ? fmt(g.adUpdateCheckPartial, {
+            checked: String(result.checked), total: String(result.total),
+          })
+          : '');
       } catch (error) {
         showFeedback(error instanceof Error ? error.message : g.adLoadErr, true);
       } finally {

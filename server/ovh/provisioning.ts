@@ -50,6 +50,10 @@ export interface OvhProvisioning {
   installTaskId: number | null;
   installTaskRef: string;
   checkoutAttemptedAt: number | null;
+  /** M7 (bughunt8): side-effect refs (order/cart/task/node/machine)
+   *  whose CAS write-back lost to a cancel/claim expiry, kept for
+   *  reconciliation instead of being silently dropped. */
+  orphanRefs: Record<string, string>;
   lastOp: string;
   lastOpAt: number | null;
   lastOpDetail: string;
@@ -97,6 +101,7 @@ function ensureTable(): void {
   addColumn('last_op', "last_op TEXT NOT NULL DEFAULT ''");
   addColumn('last_op_at', 'last_op_at INTEGER');
   addColumn('last_op_detail', "last_op_detail TEXT NOT NULL DEFAULT ''");
+  addColumn('orphan_refs', "orphan_refs TEXT NOT NULL DEFAULT '{}'");
   // L4: encrypt legacy plaintext agent tokens in place (once per DB).
   const db = database();
   if (!tokenSweepDoneFor.has(db)) {
@@ -125,7 +130,19 @@ interface Row {
   provider_id?: string; order_ref?: string;
   quote_monthly_usd?: number | null; quote_setup_usd?: number | null;
   install_task_ref?: string; last_op?: string; last_op_at?: number | null;
-  last_op_detail?: string;
+  last_op_detail?: string; orphan_refs?: string;
+}
+
+function parseOrphanRefs(raw: string | undefined): Record<string, string> {
+  try {
+    const parsed = JSON.parse(raw ?? '{}') as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
+      .filter(([, v]) => typeof v === 'string' && v)
+      .map(([k, v]) => [k, v as string]));
+  } catch {
+    return {};
+  }
 }
 
 const toProvisioning = (r: Row): OvhProvisioning => ({
@@ -144,6 +161,7 @@ const toProvisioning = (r: Row): OvhProvisioning => ({
   installTaskId: r.install_task_id ?? null,
   installTaskRef: r.install_task_ref || (r.install_task_id ? String(r.install_task_id) : ''),
   checkoutAttemptedAt: r.checkout_attempted_at ?? null,
+  orphanRefs: parseOrphanRefs(r.orphan_refs),
   lastOp: r.last_op ?? '', lastOpAt: r.last_op_at ?? null,
   lastOpDetail: r.last_op_detail ?? '',
   createdAt: r.created_at, updatedAt: r.updated_at,
@@ -399,7 +417,49 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
   const provider = resolveAdvanceProvider(deps);
   const plan = findOvhPlan(p.planId);
   // M3: every write in this step CASes on the starting state.
-  const step = (fields: Partial<Row>) => patchFromState(id, p.state, fields);
+  // M7 (bughunt8): when the CAS loses (claim expired + cancel landed
+  // during a long provider call), side-effect refs from the completed
+  // provider call are persisted to orphan_refs + audited instead of
+  // being silently dropped (orphan paid order / registered node).
+  const ORPHAN_FIELDS = [
+    'cart_id', 'order_ref', 'order_id', 'service_name', 'ip',
+    'install_task_ref', 'install_task_id', 'infra_node_id',
+  ] as const;
+  const step = (fields: Partial<Row>): boolean => {
+    if (patchFromState(id, p.state, fields)) return true;
+    const orphans: Record<string, string> = {};
+    for (const key of ORPHAN_FIELDS) {
+      const value = fields[key];
+      if (value !== undefined && value !== null && value !== '') {
+        orphans[key] = String(value);
+      }
+    }
+    if (Object.keys(orphans).length) {
+      const current = getProvisioning(id);
+      const merged = { ...(current?.orphanRefs ?? {}), ...orphans };
+      const detail = `Bước ${p.state} hoàn tất phía nhà cung cấp nhưng bản ghi đã đổi trạng thái `
+        + `(hủy/hết claim); ref cần đối soát: ${Object.entries(orphans)
+          .map(([k, v]) => `${k}=${v}`).join(', ')}`;
+      patch(id, {
+        orphan_refs: JSON.stringify(merged),
+        last_op: 'orphan-refs', last_op_at: Date.now(),
+        last_op_detail: detail.slice(0, 500),
+      });
+      try {
+        recordAdminAudit(null, 'Provisioning orphan refs cần đối soát', 'infra', id,
+          `${p.nodeName} (${p.providerId}/${p.planId}@${p.region}) ${detail}`, 'system');
+      } catch { /* audit best-effort; orphan_refs persisted */ }
+      // A just-registered node must not stay enabled behind a cancel
+      // whose infraNodeId snapshot was still empty.
+      if (orphans.infra_node_id) {
+        try {
+          disableRegisteredNode(
+            { ...p, infraNodeId: orphans.infra_node_id }, undefined);
+        } catch { /* cancel retry also disables (see cancelProvisioning) */ }
+      }
+    }
+    return false;
+  };
   try {
     switch (p.state) {
       case 'selected': {
@@ -595,9 +655,13 @@ export interface ProvisioningGuidance {
  *  Fail-closed: an attempted checkout with no reconciled order counts
  *  as possibly billing, never as free. */
 export function provisioningGuidance(
-  p: OvhProvisioning,
+  pIn: OvhProvisioning,
   opts: { nodeEnabled?: boolean } = {},
 ): ProvisioningGuidance {
+  /* M7: an orphan order ref is still a (possibly paid) order. */
+  const p = pIn.orderRef || !pIn.orphanRefs?.order_ref
+    ? pIn
+    : { ...pIn, orderRef: pIn.orphanRefs.order_ref };
   if (p.mock) {
     return { billing: 'mock', code: 'Mock', canRetry: p.state === 'failed', canCancel: p.state !== 'cancelled', cancelNeedsBillingAck: false };
   }
@@ -646,15 +710,20 @@ function audit(actor: ProvisioningActor | undefined, action: string, p: OvhProvi
 }
 
 function disableRegisteredNode(p: OvhProvisioning, actor?: ProvisioningActor): void {
-  if (!p.infraNodeId) return;
-  const node = getInfraNode(p.infraNodeId);
-  if (!node || node.enabled !== 1) return;
-  saveInfraNode({
-    id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
-    defaultNode: node.default_node, location: node.location,
-    cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
-    enabled: false, actorId: actor?.id,
-  });
+  /* M7: also disable an orphan-registered node the cancel snapshot
+     never saw. */
+  const nodeIds = [...new Set(
+    [p.infraNodeId, p.orphanRefs?.infra_node_id].filter(Boolean))];
+  for (const nodeId of nodeIds) {
+    const node = getInfraNode(nodeId);
+    if (!node || node.enabled !== 1) continue;
+    saveInfraNode({
+      id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
+      defaultNode: node.default_node, location: node.location,
+      cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
+      enabled: false, actorId: actor?.id,
+    });
+  }
 }
 
 /** Roll back a provisioning record. Before checkout this is free.
@@ -668,7 +737,13 @@ export function cancelProvisioning(
 ): OvhProvisioning {
   const p = getProvisioning(id);
   if (!p) throw new Error('Không tìm thấy provisioning.');
-  if (p.state === 'cancelled') return p;
+  if (p.state === 'cancelled') {
+    /* M7: re-cancel retries the node disable — if disabling threw
+       after the state CAS on the first cancel, the node must not
+       stay enabled forever behind an early return. */
+    disableRegisteredNode(p, options.actor);
+    return getProvisioning(id)!;
+  }
   assertNoActiveAdvanceClaim(id);
   const guidance = provisioningGuidance(p);
   if (guidance.cancelNeedsBillingAck && !options.acknowledgeBilling) {

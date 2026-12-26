@@ -91,6 +91,8 @@ test('isTypingTarget: bỏ qua phím tắt khi đang gõ', () => {
 });
 
 import {
+  checkoutFingerprint,
+  createCheckoutIntentTracker,
   createSequenceGuard,
   createSubmitGuard,
   rememberedKey,
@@ -142,4 +144,23 @@ test('L6 shouldIgnoreShortcut: modal/IME/repeat/interactive focus', () => {
   expect(shouldIgnoreShortcut({ tagName: 'A', isContentEditable: false })).toBe(true);
   expect(shouldIgnoreShortcut({ tagName: 'INPUT', isContentEditable: false })).toBe(true);
   expect(shortcutForKey('d', 'panel', true)).toEqual({ kind: 'nav', path: '/panel/' });
+});
+
+test('M6 checkout key: stable per intent, rotates on changed intent after attempt', () => {
+  let seq = 0;
+  const mint = () => `key-${++seq}`;
+  const tracker = createCheckoutIntentTracker();
+  const intentA = checkoutFingerprint({ plan: 'a', term: '1', coupon: '' });
+  const intentB = checkoutFingerprint({ coupon: '', term: '3', plan: 'a' });
+  // Before any attempt, edits never rotate.
+  expect(tracker.keyFor(intentB, 'key-0', mint)).toBe('key-0');
+  tracker.noteAttempt(intentA, 'key-0');
+  // Same intent (bfcache back, totals sync): replay key.
+  expect(tracker.keyFor(intentA, 'key-0', mint)).toBe('key-0');
+  // Changed intent after attempt: fresh key, remembered per intent.
+  expect(tracker.keyFor(intentB, 'key-0', mint)).toBe('key-1');
+  expect(tracker.keyFor(intentB, 'key-1', mint)).toBe('key-1');
+  // Reverting restores the original key (replay, not duplicate).
+  expect(tracker.keyFor(intentA, 'key-1', mint)).toBe('key-0');
+  expect(tracker.attempted).toBe(true);
 });

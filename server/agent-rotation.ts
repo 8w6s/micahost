@@ -121,7 +121,21 @@ export function beginTokenRotation(
   const now = options.now ?? Date.now();
   const existing = getRow(nodeId);
   if (existing?.state === 'grace') {
-    throw new Error('Đang trong thời gian ân hạn của lần xoay trước: hoàn tất lần đó trước.');
+    /* L7 (bughunt8): an expired grace row must not block rotation
+       forever — the old token is already dead panel-side
+       (wakeGraceToken honours the expiry). Clear it and proceed;
+       a grace row with no expiry (legacy) is treated as expired
+       once it is older than the grace window. */
+    const graceEndsAt = existing.grace_expires_at
+      ?? existing.updated_at + ROTATION_GRACE_MS;
+    if (now < graceEndsAt) {
+      throw new Error('Đang trong thời gian ân hạn của lần xoay trước: hoàn tất lần đó trước.');
+    }
+    database().query(
+      "DELETE FROM node_token_rotations WHERE node_id = ? AND state = 'grace' AND updated_at = ?",
+    ).run(nodeId, existing.updated_at);
+    audit(options.actor, 'Xóa ân hạn xoay token đã hết hạn', node,
+      '(token cũ đã hết ân hạn; bắt đầu lần xoay mới)');
   }
   if (existing?.state === 'pending') {
     if (now - existing.created_at <= ROTATION_PENDING_TTL_MS) {
@@ -357,7 +371,8 @@ export function cancelTokenRotation(
 export function wakeGraceToken(nodeId: string, now = Date.now()): string | null {
   const row = getRow(nodeId);
   if (!row || row.state !== 'grace' || !row.previous_token) return null;
-  if (row.grace_expires_at !== null && row.grace_expires_at <= now) return null;
+  const graceEndsAt = row.grace_expires_at ?? row.updated_at + ROTATION_GRACE_MS;
+  if (graceEndsAt <= now) return null;
   try {
     return decryptSecret(row.previous_token, `node-rotation:${nodeId}`);
   } catch {

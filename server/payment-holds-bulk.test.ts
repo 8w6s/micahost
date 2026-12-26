@@ -51,7 +51,7 @@ test('L1 bulk holds: resolve+audit atomic, partial success reported, truncation 
     adminEmail: 'admin@holds.test',
     note: 'đã hoàn tiền khách',
   });
-  expect(result).toMatchObject({ resolved: 2, total: 3, truncated: 0, failed: 0 });
+  expect(result).toMatchObject({ resolved: 2, total: 3, truncated: 0, failed: 0, skipped: 1 });
   const audits = database().query<{ n: number }, []>(
     "SELECT COUNT(*) AS n FROM admin_audit_logs WHERE target_type = 'payment-hold'",
   ).get();
@@ -60,11 +60,14 @@ test('L1 bulk holds: resolve+audit atomic, partial success reported, truncation 
   const again = bulk.resolveHoldsBulk({
     guestHoldIds: [a, b], reconHoldIds: [], adminId, note: 'lại',
   });
-  expect(again).toMatchObject({ resolved: 0, failed: 0 });
+  expect(again).toMatchObject({ resolved: 0, failed: 0, skipped: 2 });
 
   const many = Array.from({ length: 55 }, () => seedGuestHold());
   const capped = bulk.resolveHoldsBulk({
     guestHoldIds: many, reconHoldIds: [], adminId, note: 'bulk',
   });
-  expect(capped).toMatchObject({ resolved: 50, total: 55, truncated: 5 });
+  expect(capped).toMatchObject({ resolved: 50, total: 55, truncated: 5, skipped: 0 });
+  // Totals reconcile.
+  expect(capped.resolved + capped.failed + capped.skipped + capped.truncated)
+    .toBe(capped.total);
 });

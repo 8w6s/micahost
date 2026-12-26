@@ -351,3 +351,64 @@ test('L2/L11: cancelled-ambiguous keeps billing warning; ready-enabled label; un
     providerId: 'evil-provider',
   })).toThrow(/Provider không hợp lệ/);
 });
+
+test('M7: checkout completing after cancel persists orphan order ref + audit', async () => {
+  const provider = new MockProvider();
+  const p = prov.createProvisioning({
+    planId: 'rise-game-1', region: 'sgp', nodeName: nodeName(), mock: false, providerId: 'mock',
+  });
+  await prov.advanceProvisioning(p.id, { provider }); // selected -> cart_created
+  expect(prov.getProvisioning(p.id)!.state).toBe('cart_created');
+  const cancellingProvider = new Proxy(provider, {
+    get(target, prop, receiver) {
+      if (prop === 'checkout') {
+        return async (...args: unknown[]) => {
+          const order = await (target.checkout as (...a: unknown[]) => Promise<unknown>)(...args);
+          // Claim expired + cancel landed during the provider call.
+          database().query(
+            "UPDATE ovh_provisioning SET state = 'cancelled', claim_expires_at = 0 WHERE id = ?",
+          ).run(p.id);
+          return order;
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const after = await prov.advanceProvisioning(p.id, { provider: cancellingProvider as never });
+  expect(after.state).toBe('cancelled');
+  expect(after.orderRef).toBe('');
+  expect(after.orphanRefs.order_ref).toBeTruthy();
+  expect(after.lastOp).toBe('orphan-refs');
+  // Guidance treats the orphan order as billing-active, not free.
+  const real = { ...after, mock: false };
+  expect(prov.provisioningGuidance(real).billing).toBe('active');
+  const audit = database().query<{ n: number }, [string]>(
+    "SELECT COUNT(*) AS n FROM admin_audit_logs WHERE target_id = ? AND action LIKE '%orphan%'",
+  ).get(p.id);
+  expect(audit?.n).toBeGreaterThanOrEqual(1);
+});
+
+test('M7: re-cancel retries node disable (incl. orphan-registered node)', async () => {
+  const provider = new MockProvider();
+  const p = prov.createProvisioning({
+    planId: 'rise-game-1', region: 'sgp', nodeName: nodeName(), mock: false, providerId: 'mock',
+  });
+  const done = await prov.runProvisioning(p.id, { provider });
+  const node = shop.getInfraNode(done.infraNodeId)!;
+  const enable = () => shop.saveInfraNode({
+    id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
+    defaultNode: node.default_node, location: node.location,
+    cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
+    enabled: true, actorId: adminId,
+  });
+  enable();
+  prov.cancelProvisioning(p.id, { acknowledgeBilling: true, actor: actor() });
+  expect(shop.getInfraNode(done.infraNodeId)!.enabled).toBe(0);
+  // Node somehow re-enabled (or first disable threw): re-cancel fixes it.
+  enable();
+  expect(shop.getInfraNode(done.infraNodeId)!.enabled).toBe(1);
+  const again = prov.cancelProvisioning(p.id, { acknowledgeBilling: true, actor: actor() });
+  expect(again.state).toBe('cancelled');
+  expect(shop.getInfraNode(done.infraNodeId)!.enabled).toBe(0);
+});

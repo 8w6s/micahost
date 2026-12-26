@@ -840,7 +840,24 @@ export interface DockerFileOpOptions {
    *  the file API (they have no shell by design). */
   confineRoot?: string;
   maxBytes?: number;
+  /** H1 (bughunt8): atomic replace of an existing regular-file
+   *  destination (installer temp+rename overwrite). Default rename
+   *  refuses an existing destination; replace never overwrites a
+   *  directory or a symlink. */
+  replace?: boolean;
 }
+
+/** Fixed rename scripts (argv paths, never interpolated). Replace
+ *  mode: `mv` on POSIX rename(2) atomically swaps a regular file over
+ *  a regular file; refuse dir/symlink on either side first. */
+export const DOCKER_RENAME_SCRIPT =
+  'if [ -e "$2" ] || [ -L "$2" ]; then echo __EXISTS__; exit 0; fi; mv -- "$1" "$2" && echo __OK__';
+export const DOCKER_RENAME_REPLACE_SCRIPT = [
+  'if [ -L "$1" ] || [ ! -f "$1" ]; then echo __NOT_FILE__; exit 0; fi',
+  'if [ -L "$2" ]; then echo __NOT_FILE__; exit 0; fi',
+  'if [ -e "$2" ] && [ ! -f "$2" ]; then echo __NOT_FILE__; exit 0; fi',
+  'mv -- "$1" "$2" && echo __OK__',
+].join('; ');
 
 /** Fixed argv script: walks each component of $1 below $2 (the confine
  *  root) and prints __SYMLINK__ if any is a symlink. `set -f` stops glob
@@ -1115,14 +1132,18 @@ export async function renameDockerPath(node: InfraNode, containerId: string, fro
   await assertConfinedNoSymlink(node, containerId, from, opts, false);
   await assertConfinedNoSymlink(node, containerId, to, opts, false);
   // L3: plain `mv` silently clobbers an existing destination (the agent
-  // rename 409s); refuse instead.
+  // rename 409s); refuse instead — unless the caller explicitly asked
+  // for atomic replace (H1 installer overwrite, regular files only).
   const { output } = await execDockerArgv(node, containerId, [
     '/bin/sh', '-c',
-    'if [ -e "$2" ] || [ -L "$2" ]; then echo __EXISTS__; exit 0; fi; mv -- "$1" "$2" && echo __OK__',
+    opts?.replace ? DOCKER_RENAME_REPLACE_SCRIPT : DOCKER_RENAME_SCRIPT,
     'sh', from, to,
   ]);
   if (output.includes('__EXISTS__')) {
     throw new DockerEngineError('Tệp đích đã tồn tại.', 409);
+  }
+  if (output.includes('__NOT_FILE__')) {
+    throw new DockerEngineError('Chỉ ghi đè được tệp thường bằng tệp thường.', 409);
   }
   if (!output.includes('__OK__')) {
     throw new DockerEngineError('Không đổi tên được tệp trong container.', 502);

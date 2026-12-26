@@ -1643,10 +1643,15 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       const failNote = result.failed
         ? (lang === 'en' ? ` ${result.failed} failed.` : ` ${result.failed} khoản lỗi.`)
         : '';
+      const skippedNote = result.skipped
+        ? (lang === 'en'
+          ? ` ${result.skipped} already resolved/missing (skipped).`
+          : ` ${result.skipped} khoản đã xử lý trước/không còn (bỏ qua).`)
+        : '';
       const flash = (lang === 'en'
         ? `Bulk holds: ${result.resolved}/${result.total} marked resolved.`
         : `Khoản giữ hàng loạt: đã xử lý ${result.resolved}/${result.total} khoản.`)
-        + failNote + truncNote;
+        + failNote + skippedNote + truncNote;
       return Astro.redirect(`/admin/action-required/?queue_flash=${encodeURIComponent(flash)}`, 303);
     }
     if (intent === 'suspend-abuse') {
