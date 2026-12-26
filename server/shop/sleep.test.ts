@@ -518,6 +518,28 @@ test('product flagged pay-by-play auto-converts on enable with credit', async ()
   expect(balance()).toBe(72_000); // full month credited back
 });
 
+test('code tier pay-by-run: tier hourly + cap = monthly, no disk fee (comp5)', async () => {
+  const deps = fakeDeps();
+  // Legacy published code product: provision has codeTier but no
+  // hourlyPriceVnd (seeded before comp5). Metering must still charge
+  // the advertised Mini 25₫/h, not the game RAM ladder (512MB = 50₫/h),
+  // cap at the 9k monthly price (not the 13.750 game cap), no disk fee.
+  database().query(`INSERT OR REPLACE INTO catalog_products
+    (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, provision_config, updated_at)
+    VALUES ('code-mini-legacy', 'hosting', 'code', 'Discord Bot Mini', '-', '-', '-', '-', 9000, '[]', 1, 0, ?, 0)`)
+    .run(JSON.stringify({ codeEggId: 'discord-bot-node', codeTier: 'mini' }));
+  const { serviceId } = insertService({ balance: 100_000, monthly: 9_000, running: false, productId: 'code-mini-legacy' });
+  database().query("UPDATE orders SET panel_type = 'code', ram = '512 MB' WHERE id = (SELECT order_id FROM services WHERE id = ?)").run(serviceId);
+  database().query("UPDATE services SET panel_type = 'code', ram = '512 MB' WHERE id = ?").run(serviceId);
+  const status = await sleep.setSleepSettings(serviceId, accountId, { enabled: true }, T0, deps);
+  expect(status.hourlyPriceVnd).toBe(25);
+  expect(status.spendingCapVnd).toBe(9_000);
+  expect(status.diskFeeMonthlyVnd).toBe(0);
+  expect(sleep.unitPriceVnd(0, 15)).toBe(0); // free tier never meters
+  expect(sleep.effectiveSpendingCapVnd({ spending_cap_vnd: null, monthly_price: 69_000, ram: '4 GB', panel_type: 'code' })).toBe(69_000);
+  expect(sleep.effectiveSpendingCapVnd({ spending_cap_vnd: null, monthly_price: 69_000, ram: '4 GB', panel_type: 'game' })).toBe(95_000);
+});
+
 test('per-minute metering: derived rate, 15-minute minimum, itemized units', async () => {
   fakePlayers = 1; fakeLogs = '';
   const deps = fakeDeps();

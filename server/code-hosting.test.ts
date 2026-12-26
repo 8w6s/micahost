@@ -250,6 +250,12 @@ describe('billing hooks', () => {
     expect(CODE_TIERS.map((t) => t.ramMb)).toEqual([512, 1024, 2048, 4096]);
     expect(codeTier('free').monthlyPriceVnd).toBe(0);
     expect(codeTier('free').ramMb).toBe(256);
+    // Draft provision mang hourly của tier để metering/panel không suy
+    // theo thang giờ game (comp5: Mini niêm yết 25₫/h, game 512MB 50₫/h).
+    const mini = codeDraftProducts().find((d) => d.id === 'code-discord-bot-node-mini')!;
+    expect(mini.provisionConfig).toMatchObject({ codeTier: 'mini', hourlyPriceVnd: 25 });
+    const free = codeDraftProducts().find((d) => d.id === 'code-discord-bot-node-free')!;
+    expect(free.provisionConfig).not.toHaveProperty('hourlyPriceVnd');
   });
 
   test('bot idle = no recent event and negligible net delta', () => {

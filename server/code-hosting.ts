@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { database } from './accounts';
 import { validateMicaEgg, type MicaEgg, type MicaEggVariable } from './mica-egg';
 import { blockPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
+import { CODE_TIER_HOURLY_VND } from './pricing';
 import { decryptSecret, encryptSecret } from './secret-box';
 
 /**
@@ -65,25 +66,25 @@ export const CODE_TIERS: CodeTier[] = [
   {
     id: 'mini', name: 'Mini', cpuPercent: 25, ramMb: 512, diskMb: 2048,
     pidsLimit: 64, nofileSoft: 512, egressMbps: 5, egressQuotaGbPerMonth: 50,
-    monthlyPriceVnd: 9_000, hourlyPriceVnd: 25, restartMaxRetry: 5, tmpfsMb: 64,
+    monthlyPriceVnd: 9_000, hourlyPriceVnd: CODE_TIER_HOURLY_VND.mini, restartMaxRetry: 5, tmpfsMb: 64,
     blurb: 'Bot nhỏ, tool chạy theo lịch, ít người dùng.',
   },
   {
     id: 'standard', name: 'Standard', cpuPercent: 50, ramMb: 1024, diskMb: 5120,
     pidsLimit: 128, nofileSoft: 1024, egressMbps: 10, egressQuotaGbPerMonth: 100,
-    monthlyPriceVnd: 19_000, hourlyPriceVnd: 50, restartMaxRetry: 5, tmpfsMb: 128,
+    monthlyPriceVnd: 19_000, hourlyPriceVnd: CODE_TIER_HOURLY_VND.standard, restartMaxRetry: 5, tmpfsMb: 128,
     blurb: 'Bot cộng đồng, API/webhook nhỏ, worker nền.',
   },
   {
     id: 'plus', name: 'Plus', cpuPercent: 100, ramMb: 2048, diskMb: 10240,
     pidsLimit: 256, nofileSoft: 2048, egressMbps: 25, egressQuotaGbPerMonth: 300,
-    monthlyPriceVnd: 39_000, hourlyPriceVnd: 100, restartMaxRetry: 10, tmpfsMb: 256,
+    monthlyPriceVnd: 39_000, hourlyPriceVnd: CODE_TIER_HOURLY_VND.plus, restartMaxRetry: 10, tmpfsMb: 256,
     blurb: 'Bot nhiều guild/server, worker cần RAM thật.',
   },
   {
     id: 'pro', name: 'Pro', cpuPercent: 200, ramMb: 4096, diskMb: 20480,
     pidsLimit: 512, nofileSoft: 4096, egressMbps: 50, egressQuotaGbPerMonth: 600,
-    monthlyPriceVnd: 69_000, hourlyPriceVnd: 175, restartMaxRetry: 10, tmpfsMb: 512,
+    monthlyPriceVnd: 69_000, hourlyPriceVnd: CODE_TIER_HOURLY_VND.pro, restartMaxRetry: 10, tmpfsMb: 512,
     blurb: 'App/worker lớn, nhiều tiến trình con, CPU 2 nhân.',
   },
 ];
@@ -601,6 +602,7 @@ export function codeDraftProducts() {
         startup: egg.startup,
         codeEggId: egg.id,
         codeTier: tier.id,
+        ...(tier.hourlyPriceVnd > 0 ? { hourlyPriceVnd: tier.hourlyPriceVnd } : {}),
         ...(limits.publishPort ? { port: limits.publishPort } : {}),
       },
     };

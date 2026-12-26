@@ -18,6 +18,7 @@ import {
 import { getInfraNode, isLegacyDemoProduct, isValidServiceId, type InfraNode } from '../shop';
 import { discordWakeWebhookUrl, revokeWakeLinks, sendDiscordWakeWebhook, wakeLinkPath, type DiscordWakeInfo } from './wake-link';
 import {
+  codeTierHourlyVnd,
   diskFeeMonthlyForRamVnd,
   getPricingConfig,
   monthlyCapVnd,
@@ -150,6 +151,7 @@ export function blockPriceVnd(hourlyPriceVnd: number): number {
  *  (100 VND/hour -> 2 VND/minute = 120 VND/hour effective); the panel
  *  discloses the effective rate so there is no hidden markup. */
 export function unitPriceVnd(hourlyPriceVnd: number, unitMinutes: number): number {
+  if (!(hourlyPriceVnd > 0)) return 0; // free code tier: không tính tiền block
   const unit = unitMinutes === 1 ? 1 : SLEEP_BLOCK_MINUTES;
   return Math.max(1, Math.ceil((hourlyPriceVnd * unit) / 60));
 }
@@ -479,6 +481,7 @@ const CTX_SELECT = `
   LEFT JOIN catalog_products cp ON cp.id = o.product_id`;
 
 interface ProductBilling {
+  codeTier: string | null;
   billingType: SleepBillingType;
   diskFeeMonthlyVnd: number | null;
   hourlyPriceVnd: number | null;
@@ -488,11 +491,12 @@ interface ProductBilling {
 /** Pay-by-play flags an admin set on the product (provision_config JSON).
  *  Parsed defensively here; shop.ts sanitizes on save. */
 export function parseProductBilling(provisionConfig: string | null | undefined): ProductBilling {
-  const out: ProductBilling = { billingType: 'monthly', diskFeeMonthlyVnd: null, hourlyPriceVnd: null, meteringMinutes: null };
+  const out: ProductBilling = { codeTier: null, billingType: 'monthly', diskFeeMonthlyVnd: null, hourlyPriceVnd: null, meteringMinutes: null };
   if (!provisionConfig) return out;
   try {
     const raw = JSON.parse(provisionConfig) as Record<string, unknown>;
     if (raw.billingType === 'pay_by_play') out.billingType = 'pay_by_play';
+    if (typeof raw.codeTier === 'string') out.codeTier = raw.codeTier;
     const pos = (v: unknown) => {
       const n = Number(v);
       return Number.isSafeInteger(n) && n > 0 && n <= 100_000_000 ? n : null;
@@ -515,9 +519,14 @@ function billingType(ctx: ServiceCtx): SleepBillingType {
 }
 
 function diskFeeMonthly(ctx: ServiceCtx): number {
-  return ctx.disk_fee_monthly_vnd && ctx.disk_fee_monthly_vnd > 0
-    ? ctx.disk_fee_monthly_vnd
-    : productBilling(ctx).diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram);
+  if (ctx.disk_fee_monthly_vnd && ctx.disk_fee_monthly_vnd > 0) return ctx.disk_fee_monthly_vnd;
+  const product = productBilling(ctx);
+  if (product.diskFeeMonthlyVnd) return product.diskFeeMonthlyVnd;
+  // Code/bot: giá niêm yết chỉ gồm block giờ thức có trần = giá tháng,
+  // không phí đĩa riêng (trang /code/ không hứa phí đĩa) — đừng suy
+  // phí đĩa game theo RAM cho dòng này.
+  if (ctx.panel_type === 'code') return 0;
+  return deriveDiskFeeMonthlyVnd(ctx.ram);
 }
 
 function meteringMinutes(ctx: ServiceCtx): number {
@@ -536,7 +545,16 @@ function ensureRow(db: ReturnType<typeof database>, serviceId: string, now: numb
 
 function hourlyPrice(ctx: ServiceCtx): number {
   if (ctx.hourly_price_vnd && ctx.hourly_price_vnd > 0) return ctx.hourly_price_vnd;
-  return productBilling(ctx).hourlyPriceVnd ?? deriveHourlyPriceVnd(ctx.ram);
+  const product = productBilling(ctx);
+  if (product.hourlyPriceVnd) return product.hourlyPriceVnd;
+  // Code/bot trả theo giờ chạy của tier (25/50/100/175), KHÔNG theo
+  // thang giờ game theo RAM (512MB game = 50₫/h = gấp đôi Mini).
+  // Sản phẩm đã xuất bản trước khi seed mang hourlyPriceVnd vẫn đúng giá.
+  if (ctx.panel_type === 'code') {
+    const tierHourly = codeTierHourlyVnd(product.codeTier);
+    if (tierHourly !== null) return tierHourly;
+  }
+  return deriveHourlyPriceVnd(ctx.ram);
 }
 
 /** Rolling-30-day cap. NULL setting = approved default cap for the RAM
@@ -546,8 +564,12 @@ function hourlyPrice(ctx: ServiceCtx): number {
  * sleeps/blocks wake when reached. */
 export function effectiveSpendingCapVnd(ctx: {
   spending_cap_vnd: number | null; monthly_price: number; ram?: string;
+  panel_type?: string; provision_config?: string | null;
 }): number {
   if (ctx.spending_cap_vnd === null || ctx.spending_cap_vnd === undefined) {
+    // Code/bot: trần 30 ngày = giá tháng của gói (copy /code/), không
+    // phải trần game theo RAM (4GB game 95k > Pro 69k).
+    if (ctx.panel_type === 'code') return Math.max(0, Math.trunc(ctx.monthly_price) || 0);
     const ramGb = parseRamGb(ctx.ram ?? null);
     if (ramGb !== null) return monthlyCapVnd(ramGb, getPricingConfig());
     return Math.max(0, Math.trunc(ctx.monthly_price) || 0);

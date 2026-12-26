@@ -348,7 +348,7 @@ export const surfacesVi = {
     sandboxTitle: 'Giới hạn sandbox ghi rõ theo gói',
     sandboxBody: 'Mỗi gói có trần CPU, RAM, đĩa, egress và số tiến trình ở bảng dưới, áp thẳng vào container: không root, bỏ mọi capability, rootfs chỉ đọc, /tmp giới hạn {tmpFree}–{tmpPro} MB theo gói. Bot/cron chỉ kết nối ra ngoài; app/worker mở đúng 1 cổng HTTP. Token che ••••, không ghi vào log hay bản sao lưu.',
     freeLimitsTitle: 'Gói Free: giới hạn nói thẳng',
-    freeLimitsBody: 'Free {ram} MB RAM, {vcpu} vCPU, {disk} MB đĩa, egress {mbps} Mbps và {quota} GB/tháng, tối đa {pids} tiến trình. Một gói mỗi tài khoản, số chỗ giới hạn theo máy, tự ngủ khi trống, dùng 1 tháng và không tự gia hạn. Cần chạy liên tục hoặc nhiều RAM hơn thì lên gói trả tiền.',
+    freeLimitsBody: 'Free {ram} MB RAM, {vcpu} vCPU, {disk} MB đĩa, egress {mbps} Mbps và {quota} GB/tháng, tối đa {pids} tiến trình. Một gói mỗi tài khoản, số chỗ giới hạn theo máy, tự ngủ khi trống, dùng 1 tháng và không tự gia hạn. Không cần thẻ thanh toán, không phải vào panel điểm danh định kỳ để giữ gói trong tháng đó. Cần chạy liên tục hoặc nhiều RAM hơn thì lên gói trả tiền.',
     cardClosedNote: 'Nạp ví bằng thẻ cào chưa mở. Khi mở, ví ghi nhận {percent}% mệnh giá và số thực nhận hiện rõ trước khi bạn gửi thẻ; hiện tại nạp ví bằng VietQR.',
     cardOpenNote: 'Nạp ví bằng thẻ cào đã mở trong trang ví: ví ghi nhận {percent}% mệnh giá, số thực nhận hiện rõ trước khi bạn gửi thẻ.',
     locationNote: 'Máy đặt ở Singapore, ping từ Việt Nam ước tính khoảng 30–50ms (ước tính, chưa đo trên node thật). Bot, cron và worker thường ít nhạy ping hơn game; Micahost không hứa ping trong nước.',

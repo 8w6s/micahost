@@ -234,7 +234,7 @@ const freeVcpu = lang === 'en'
     <section class="section container code-details-section" id="dinh-vi-gia">
       <details class="code-details">
         <summary><span><span class="eyebrow">{t.positionEyebrow}</span><strong>{t.positionHeading}</strong></span><span class="code-details-toggle">{t.detailsToggle}</span></summary>
-      <p class="code-position-body">{fmt(t.positionBody, { mini: fmtVnd(CODE_TIERS[0].monthlyPriceVnd), standard: fmtVnd(CODE_TIERS[1].monthlyPriceVnd), plus: fmtVnd(CODE_TIERS[2].monthlyPriceVnd), pro: fmtVnd(CODE_TIERS[3].monthlyPriceVnd) })}</p>
+      <p class="code-position-body">{fmt(t.positionBody, { mini: fmtVnd(cheapestByTier.get('mini') ?? CODE_TIERS[0].monthlyPriceVnd), standard: fmtVnd(cheapestByTier.get('standard') ?? CODE_TIERS[1].monthlyPriceVnd), plus: fmtVnd(cheapestByTier.get('plus') ?? CODE_TIERS[2].monthlyPriceVnd), pro: fmtVnd(cheapestByTier.get('pro') ?? CODE_TIERS[3].monthlyPriceVnd) })}</p>
       <p class="code-position-note">{t.positionNote}</p>
       </details>
     </section>
@@ -270,7 +270,7 @@ const freeVcpu = lang === 'en'
       </details>
     </section>
     <div class="code-sticky-cta">
-      <span>{published.length && checkoutAvailable ? t.summaryFrom.replace('{price}', fmtVnd(CODE_TIERS[0].monthlyPriceVnd)) : t.stickyClosedNote}</span>
+      <span>{cheapestPaid !== undefined && checkoutAvailable ? fmt(t.summaryFrom, { price: fmtVnd(cheapestPaid) }) : t.stickyClosedNote}</span>
       {published.length && checkoutAvailable
         ? <a class="button button-primary" href="/order/?type=code">{t.stickyOrder}</a>
         : <a class="button button-primary" href="/register/?next=%2Fcode%2F">{t.stickyRegister}</a>}

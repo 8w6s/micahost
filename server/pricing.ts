@@ -125,6 +125,21 @@ export const PROMO_COUPON_CODE_MINI_RETIRED = 'CODEMINI9K';
 export const CODE_MINI_LIST_VND = 9_000;
 export const PROMO_COUPON_CODES = [PROMO_COUPON_FIRST_MONTH, PROMO_COUPON_CODE_MINI] as const;
 
+/** Pay-by-run giờ thức theo tier code/bot (docs/pricing.md mục code):
+ *  Mini 25 · Standard 50 · Plus 100 · Pro 175 ₫/giờ, trần 30 ngày =
+ *  giá tháng của gói. Nguồn duy nhất: CODE_TIERS (code-hosting.ts) và
+ *  metering tự ngủ (shop/sleep.ts) cùng đọc bảng này — trước đây
+ *  metering rơi xuống thang giờ game theo RAM (512MB = 50₫/h, gấp đôi
+ *  giá niêm yết 25₫/h) vì provision_config nháp không mang hourly. */
+export const CODE_TIER_HOURLY_VND: Record<string, number> = {
+  free: 0, mini: 25, standard: 50, plus: 100, pro: 175,
+};
+export function codeTierHourlyVnd(tierId: string | null | undefined): number | null {
+  if (!tierId) return null;
+  const v = CODE_TIER_HOURLY_VND[tierId];
+  return typeof v === 'number' ? v : null;
+}
+
 const posInt = (value: unknown, fallback: number, max = 100_000_000) => {
   const n = Number(value);
   return Number.isSafeInteger(n) && n > 0 && n <= max ? n : fallback;
