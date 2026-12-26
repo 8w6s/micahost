@@ -80,22 +80,22 @@ const en = resolveLang(Astro.cookies, Astro.url) === 'en';
   .env-field label {
     font-size: 13px;
     font-weight: 600;
-    color: var(--muted, #a5a5b1);
+    color: var(--muted);
   }
   .env-field input {
     min-height: 40px;
     padding: 0 12px;
     border-radius: 8px;
-    border: 1px solid var(--border, #262632);
-    background: var(--bg, #07070a);
-    color: var(--ink, #f5f5f7);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--ink);
     font-family: inherit;
     font-size: 14px;
     outline: none;
     transition: border-color 0.15s ease;
   }
   .env-field input:focus {
-    border-color: var(--brand, #fff);
+    border-color: var(--brand);
   }
   .env-submit {
     min-height: 40px;

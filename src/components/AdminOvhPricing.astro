@@ -422,18 +422,18 @@ const roundSteps = [1000, 5000, 10000];
               <tr>
                 <td>
                   <strong>{plan.modelName}</strong>
-                  <small style="display:block;color:var(--dim);"><code>{plan.planCode}</code> · {plan.family}</small>
+                  <small class="u-block u-dim"><code>{plan.planCode}</code> · {plan.family}</small>
                 </td>
                 <td>
                   <strong>{plan.cpu} · {plan.ram} · {plan.disk}</strong>
-                  <small style="display:block;color:var(--dim);">{plan.bandwidth}</small>
+                  <small class="u-block u-dim">{plan.bandwidth}</small>
                 </td>
                 <td><small>{plan.datacenters.join(', ')}</small></td>
                 <td><strong>{plan.sourcePrice} {plan.currency}</strong></td>
                 <td>{formatVnd(calc.baseCostVnd)}</td>
                 <td>
                   <strong>{formatVnd(calc.retailVnd)}</strong>
-                  <small style="display:block;color:var(--dim);">{m.profitPrefix}{formatVnd(calc.profitVnd)} ({calc.marginPercent}%)</small>
+                  <small class="u-block u-dim">{m.profitPrefix}{formatVnd(calc.profitVnd)} ({calc.marginPercent}%)</small>
                 </td>
                 <td>
                   {matched.length > 0 ? (

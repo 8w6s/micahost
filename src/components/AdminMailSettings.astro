@@ -184,7 +184,7 @@ const statusBadge = source === 'panel'
       <input type="hidden" name="intent" value="smtp-verify" />
       <label>
         <span>{m.verifyTitle}</span>
-        <small style="display: block; color: var(--dim); margin-bottom: 8px;">{m.verifyDesc}</small>
+        <small class="u-block u-dim">{m.verifyDesc}</small>
       </label>
       <button class="ws-secondary" type="submit" disabled={!ready}>{m.verifyBtn}</button>
     </form>
@@ -206,7 +206,7 @@ const statusBadge = source === 'panel'
   </div>
 
   <details style="margin-top: 14px;">
-    <summary style="font-size: 12px; color: var(--dim); cursor: pointer;">{m.envSummary}</summary>
+    <summary class="u-dim">{m.envSummary}</summary>
     <pre style="margin-top: 8px;"><code>MICAHOST_SMTP_URL=smtps://user:app_password@smtp.gmail.com:465
 MICAHOST_EMAIL_FROM="Micahost &lt;noreply@domain.com&gt;"</code></pre>
   </details>
@@ -269,7 +269,7 @@ MICAHOST_EMAIL_FROM="Micahost &lt;noreply@domain.com&gt;"</code></pre>
   </div>
 
   {emailLogs.length === 0 ? (
-    <p style="color: var(--dim); font-size: 13px; margin: 8px 0 0;">
+    <p class="u-dim">
       {isEn ? 'No emails have been logged yet.' : 'Chưa có lượt gửi email nào được ghi nhận.'}
     </p>
   ) : (

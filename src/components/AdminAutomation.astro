@@ -94,10 +94,10 @@ const actionLabels: Record<string, string> = {
         ) : (
           <>
             <input type="hidden" name="autoSyncOvhEnabled" value={automation.autoSyncOvhEnabled ? '1' : '0'} />
-            <small style="color:var(--dim);">{m.ovhDisabledHint}</small>
+            <small class="u-dim">{m.ovhDisabledHint}</small>
           </>
         )}
-        <small style="color:var(--dim);">
+        <small class="u-dim">
           {m.lastSweepPrefix} <strong>{fmtTime(automation.lastSweepAt)}</strong>
           {automation.lastSweepSummary ? ` · ${automation.lastSweepSummary}` : ''}
         </small>
@@ -181,7 +181,7 @@ const actionLabels: Record<string, string> = {
               <tr>
                 <td>
                   <strong>{sc.name}</strong>
-                  <small style="display:block;color:var(--dim);">
+                  <small class="u-block u-dim">
                     {sc.service_name}
                     {sc.proxmox_node && sc.proxmox_vmid ? ` · ${sc.proxmox_node} #${sc.proxmox_vmid}` : ''}
                   </small>
@@ -189,13 +189,13 @@ const actionLabels: Record<string, string> = {
                 <td><small>{sc.customer_email}</small></td>
                 <td>
                   <strong>{actionLabels[sc.action] ?? sc.action}</strong>
-                  <small style="display:block;color:var(--dim);">
+                  <small class="u-block u-dim">
                     {sc.frequency === 'weekly' ? `${m.weeklyPrefix} ${sc.weekday}${m.weeklySuffix}` : m.dailyLabel} {m.atTime} {pad2(sc.run_hour)}:{pad2(sc.run_minute)}
                   </small>
                 </td>
                 <td>
                   <small style="display:block;">{fmtTime(sc.last_run_at)}</small>
-                  {sc.last_status && <small style="color:var(--dim);">{sc.last_status}</small>}
+                  {sc.last_status && <small class="u-dim">{sc.last_status}</small>}
                 </td>
                 <td>
                   <span class:list={['ws-status', sc.enabled === 1 ? 'is-ok' : '']}>
@@ -263,10 +263,10 @@ const actionLabels: Record<string, string> = {
             <tbody>
               {backups.recentFailures.map((row) => (
                 <tr>
-                  <td><strong>{row.serviceName}</strong><small style="display:block;color:var(--dim);">{row.serviceId.slice(0, 8)}</small></td>
+                  <td><strong>{row.serviceName}</strong><small class="u-block u-dim">{row.serviceId.slice(0, 8)}</small></td>
                   <td><small>{row.email}</small></td>
                   <td>{row.kind}</td>
-                  <td><small style="color:var(--danger, #fca5a5);">{row.error ?? '—'}</small></td>
+                  <td><small class="u-danger">{row.error ?? '—'}</small></td>
                   <td><small>{fmtTime(row.createdAt)}</small></td>
                 </tr>
               ))}
@@ -283,13 +283,13 @@ const actionLabels: Record<string, string> = {
           <tbody>
             {backups.recentBackups.map((row) => (
               <tr>
-                <td><strong>{row.serviceName}</strong><small style="display:block;color:var(--dim);">{row.serviceId.slice(0, 8)}</small></td>
+                <td><strong>{row.serviceName}</strong><small class="u-block u-dim">{row.serviceId.slice(0, 8)}</small></td>
                 <td><small>{row.email}</small></td>
                 <td>{row.kind}</td>
                 <td>{formatBytes(row.sizeBytes) ?? '0 B'}</td>
                 <td>
                   <span class:list={['ws-status', row.status === 'ready' ? 'is-ok' : row.status === 'failed' ? 'is-warn' : '']}>{row.status}</span>
-                  {row.offsiteStatus !== 'none' && <small style="display:block;color:var(--dim);">offsite: {row.offsiteStatus}</small>}
+                  {row.offsiteStatus !== 'none' && <small class="u-block u-dim">offsite: {row.offsiteStatus}</small>}
                 </td>
                 <td><small>{fmtTime(row.createdAt)}</small></td>
               </tr>

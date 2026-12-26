@@ -162,7 +162,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
 {saved && <p class="client-alert success" role="status">{savedMessages[savedKey] ?? m.savedDefault}</p>}
 {error && <p class="client-alert error" role="alert">{errorKey === 'service-op' ? (serviceErrorDetail || m.errServiceOp) : errorKey === 'location' ? m.errLocation : errorKey === 'product' ? m.errProduct : errorKey === 'save' ? m.errSave : errorKey === 'address' ? m.errAddress : errorKey === 'game-provision' ? m.errGameProvision : errorKey === 'hosting-provision' ? m.errHostingProvision : `${m.errDefaultPrefix} (${errorKey || m.errDefaultFallback}).`}</p>}
 
-{section === 'goi-dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.catalogTitle}</h2><p>{m.catalogSubtitle}</p></div><span class="ws-count">{catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)).length}{' '}{m.plansSellingUnit}</span></div><div class="admin-service-ops-bar" style="margin-bottom: 14px;">{ovhEnabled ? <><span class="ws-status is-ok">{m.ovhBackupOnBadge}</span><a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhConfigLink}</a><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="0" /><button class="ws-secondary" type="submit">{m.ovhDisableBtn}</button></form></> : <><small style="color:var(--dim);">{m.ovhDisabledSmall}</small><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="1" /><input type="hidden" name="open_pricing" value="1" /><button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.ovhEnableBtn}</button></form></>}</div><form class="admin-location-add" action="/admin/products/" method="post"><Field id="new-location" label={m.addLocationLabel} hint={m.addLocationHint} required><input id="new-location" name="location_name" maxlength="60" required placeholder={m.addLocationPlaceholder} /></Field><button class="ws-secondary" type="submit" name="intent" value="add-location">{m.addLocationBtn}</button></form>
+{section === 'goi-dich-vu' && <section class="ws-card"><div class="ws-card-head"><div><h2>{m.catalogTitle}</h2><p>{m.catalogSubtitle}</p></div><span class="ws-count">{catalog.filter((item) => item.enabled === 1 && isCatalogProductOrderable(item)).length}{' '}{m.plansSellingUnit}</span></div><div class="admin-service-ops-bar" style="margin-bottom: 14px;">{ovhEnabled ? <><span class="ws-status is-ok">{m.ovhBackupOnBadge}</span><a class="ws-secondary" href="/admin/pricing-sync/"><Icon name="cloud-sync" /> {m.ovhConfigLink}</a><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="0" /><button class="ws-secondary" type="submit">{m.ovhDisableBtn}</button></form></> : <><small class="u-dim">{m.ovhDisabledSmall}</small><form action="/admin/products/" method="post"><input type="hidden" name="intent" value="toggle-ovh-backup" /><input type="hidden" name="enabled" value="1" /><input type="hidden" name="open_pricing" value="1" /><button class="ws-secondary" type="submit"><Icon name="cloud-sync" /> {m.ovhEnableBtn}</button></form></>}</div><form class="admin-location-add" action="/admin/products/" method="post"><Field id="new-location" label={m.addLocationLabel} hint={m.addLocationHint} required><input id="new-location" name="location_name" maxlength="60" required placeholder={m.addLocationPlaceholder} /></Field><button class="ws-secondary" type="submit" name="intent" value="add-location">{m.addLocationBtn}</button></form>
 <details class="admin-product-create">
   <summary class="admin-product-summary"><strong>{m.sliderTitle}</strong><small>{m.sliderDesc}</small></summary>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:12px;">
@@ -203,17 +203,17 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
   </summary>
   <div class="admin-product-card" style="display:grid;gap:14px;">
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
-      <label style="display:grid;gap:4px;font-size:12px;color:var(--muted);">
+      <label class="u-field-label">
         <span>{lang === 'en' ? 'USD → VND Rate' : 'Tỷ giá USD → VNĐ'}</span>
-        <input type="number" value="25500" min="1000" step="100" data-calc-usd style="min-height:36px;padding:6px 10px;border:1px solid #3a414d;border-radius:8px;background:var(--bg);color:var(--ink);" />
+        <input type="number" value="25500" min="1000" step="100" data-calc-usd class="u-input" />
       </label>
-      <label style="display:grid;gap:4px;font-size:12px;color:var(--muted);">
+      <label class="u-field-label">
         <span>{lang === 'en' ? 'EUR → VND Rate' : 'Tỷ giá EUR → VNĐ'}</span>
-        <input type="number" value="27500" min="1000" step="100" data-calc-eur style="min-height:36px;padding:6px 10px;border:1px solid #3a414d;border-radius:8px;background:var(--bg);color:var(--ink);" />
+        <input type="number" value="27500" min="1000" step="100" data-calc-eur class="u-input" />
       </label>
-      <label style="display:grid;gap:4px;font-size:12px;color:var(--muted);">
+      <label class="u-field-label">
         <span>{lang === 'en' ? 'Gateway Fee (%)' : 'Phí cổng thanh toán (%)'}</span>
-        <input type="number" value="0" min="0" max="30" step="0.1" data-calc-fee style="min-height:36px;padding:6px 10px;border:1px solid #3a414d;border-radius:8px;background:var(--bg);color:var(--ink);" />
+        <input type="number" value="0" min="0" max="30" step="0.1" data-calc-fee class="u-input" />
       </label>
     </div>
     <div class="ws-table-wrap">
@@ -234,8 +234,8 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               <td data-label={lang === 'en' ? 'Sell Price' : 'Giá bán'}>{new Intl.NumberFormat('vi-VN').format(p.monthly_price ?? 0)} ₫</td>
               <td data-label={lang === 'en' ? 'Cost Input' : 'Giá vốn'}>
                 <div style="display:flex;gap:6px;align-items:center;">
-                  <input type="number" min="0" step="0.1" placeholder="0" data-calc-cost aria-label={`${lang === 'en' ? 'Cost input for' : 'Giá vốn của'} ${p.name}`} style="width:110px;min-height:44px;padding:4px 8px;border:1px solid #3a414d;border-radius:6px;background:var(--bg);color:var(--ink);" />
-                  <select data-calc-unit aria-label={`${lang === 'en' ? 'Cost currency for' : 'Đơn vị giá vốn của'} ${p.name}`} style="min-height:44px;padding:4px 6px;border:1px solid #3a414d;border-radius:6px;background:var(--bg);color:var(--ink);">
+                  <input type="number" min="0" step="0.1" placeholder="0" data-calc-cost aria-label={`${lang === 'en' ? 'Cost input for' : 'Giá vốn của'} ${p.name}`} class="u-input u-input-cost" />
+                  <select data-calc-unit aria-label={`${lang === 'en' ? 'Cost currency for' : 'Đơn vị giá vốn của'} ${p.name}`} class="u-input u-select-cost">
                     <option value="USD">USD</option>
                     <option value="EUR">EUR</option>
                     <option value="VND">VNĐ</option>
@@ -298,7 +298,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
         const net = sell - costVnd;
         const margin = sell > 0 ? ((net / sell) * 100).toFixed(1) : '0.0';
         profitEl.textContent = `${new Intl.NumberFormat('vi-VN').format(Math.round(net))} ₫ (${margin}%)`;
-        profitEl.style.color = net >= 0 ? '#4ade80' : '#f87171';
+        profitEl.style.color = net >= 0 ? 'var(--success)' : 'var(--danger)';
       });
     });
   </script>
@@ -385,8 +385,8 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
 
       <div class="ws-card-head" style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:20px;">
         <div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;display:flex;align-items:center;gap:6px;">
-            <a href="/admin/products/" style="color:var(--muted);text-decoration:none;">← {lang === 'en' ? 'Products' : 'Gói dịch vụ'}</a>
+          <div class="u-muted">
+            <a href="/admin/products/" class="u-muted">← {lang === 'en' ? 'Products' : 'Gói dịch vụ'}</a>
             <span>/</span>
             <span>{item.name}</span>
           </div>
@@ -441,7 +441,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                   <label>{m.pteroAllocLabel}<input name="ptero_allocations" type="number" min="0" max="100" step="1" value={item.ptero_allocations} /></label>
                   <label>{m.pteroBackupLabel}<input name="ptero_backups" type="number" min="0" max="100" step="1" value={item.ptero_backups} /></label>
                 </div>
-                <small style="display:block;margin-top:8px;color:var(--muted);">{m.pteroQuotaHint}</small>
+                <small class="u-block u-muted">{m.pteroQuotaHint}</small>
               </fieldset>
             )}
 
@@ -507,12 +507,12 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
                 </div>
                 <div class="admin-ovh-kpi">
                   <span>{lang === 'en' ? 'Est. Net Profit' : 'Lãi ròng dự kiến'}</span>
-                  <strong data-kpi-net style={`color:${initNet >= 0 ? '#4ade80' : '#f87171'};`}>{initCostVnd > 0 ? `${new Intl.NumberFormat('vi-VN').format(initNet)} ₫` : '—'}</strong>
+                  <strong data-kpi-net style={`color:${initNet >= 0 ? 'var(--success)' : 'var(--danger)'};`}>{initCostVnd > 0 ? `${new Intl.NumberFormat('vi-VN').format(initNet)} ₫` : '—'}</strong>
                   <small data-kpi-net-note>{initNet >= 0 ? (lang === 'en' ? 'Profitable' : 'Có lãi') : (lang === 'en' ? 'Below cost' : 'Thấp hơn giá vốn')}</small>
                 </div>
                 <div class="admin-ovh-kpi">
                   <span>{lang === 'en' ? 'Profit Margin' : 'Tỷ suất lợi nhuận'}</span>
-                  <strong data-kpi-margin style={`color:${initNet >= 0 ? '#4ade80' : '#f87171'};`}>{initCostVnd > 0 ? `${initMargin}%` : '—'}</strong>
+                  <strong data-kpi-margin style={`color:${initNet >= 0 ? 'var(--success)' : 'var(--danger)'};`}>{initCostVnd > 0 ? `${initMargin}%` : '—'}</strong>
                   <small data-kpi-specs>{linkedOvhPlan ? `${linkedOvhPlan.cpu} · ${linkedOvhPlan.ram} · ${linkedOvhPlan.disk}` : ''}</small>
                 </div>
               </div>
@@ -818,12 +818,12 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
             if (kpiSuggested) kpiSuggested.textContent = (kpiGrid.dataset.kpiSuggestedLabel || '{price}').replace('{price}', fmt(suggested));
             if (kpiNet) {
               kpiNet.textContent = sell > 0 ? fmt(net) : '—';
-              kpiNet.style.color = net >= 0 ? '#4ade80' : '#f87171';
+              kpiNet.style.color = net >= 0 ? 'var(--success)' : 'var(--danger)';
             }
             if (kpiNetNote) kpiNetNote.textContent = sell > 0 ? (net >= 0 ? kpiGrid.dataset.kpiProfitable || '' : kpiGrid.dataset.kpiBelowCost || '') : '';
             if (kpiMargin) {
               kpiMargin.textContent = sell > 0 ? `${margin}%` : '—';
-              kpiMargin.style.color = net >= 0 ? '#4ade80' : '#f87171';
+              kpiMargin.style.color = net >= 0 ? 'var(--success)' : 'var(--danger)';
             }
             if (kpiSpecs) kpiSpecs.textContent = `${plan.cpu} · ${plan.ram} · ${plan.disk}`;
           };
@@ -1062,7 +1062,7 @@ const visibleServices = services.filter((service) => (serviceStatus === 'all' ? 
               </tbody>
             </table>
           </div>
-        ) : <p style="color:var(--muted); margin:0;">{m.noPaymentReported}</p>}
+        ) : <p class="u-muted">{m.noPaymentReported}</p>}
       </div>
     </section>
   );

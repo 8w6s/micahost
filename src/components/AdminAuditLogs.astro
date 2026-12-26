@@ -104,7 +104,7 @@ const auditTargetMeta = (targetType: string): { label: string; icon: IconName } 
                 <td><span class:list={['ws-status', auditActionTone(row.action)]}>{auditActionLabel(row.action)}</span></td>
                 <td>
                   <span class="audit-target-pill"><Icon name={meta.icon} /> {meta.label}</span>
-                  {row.target_id && <small class="mono-break" style="display:block;color:var(--dim);margin-top:3px">#{row.target_id}</small>}
+                  {row.target_id && <small class="mono-break u-block u-dim">#{row.target_id}</small>}
                 </td>
                 <td>{row.detail || '—'}</td>
               </tr>
