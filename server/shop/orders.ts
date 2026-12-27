@@ -11,7 +11,9 @@ import {
   isCheckoutAvailable,
   listLocations,
   normalizeSshPublicKey,
+  notifyReleasedCouponHolds,
   product,
+  releaseExpiredCouponHolds,
   seedCatalog,
   snapshotInvoicePaymentDetails,
   VPS_OS_OPTIONS,
@@ -95,6 +97,13 @@ export function createOrder(
   if (isPayByPlayProduct && months !== 1) {
     throw new Error('pay-by-play deposit is one month');
   }
+  // Hunt62: no coupon on a pay-by-play deposit — the discount would
+  // only shrink the wallet deposit credited back 1:1, and a first-month
+  // promo would burn on a non-monthly plan (published scope: monthly
+  // game/code first order, not play-hours/session/bundle).
+  if (isPayByPlayProduct && normalizedCoupon) {
+    throw new Error('invalid coupon: Mã giảm giá không áp dụng cho gói trả theo giờ chơi.');
+  }
   // GSP licensing hold first (bughunt24: isCatalogProductOrderable is
   // also false for held games, but the licensing error is the one the
   // UI maps to plain copy): even a legacy/manually-enabled plan for a
@@ -114,6 +123,7 @@ export function createOrder(
   const subtotal = (config.monthly_price ?? 0) * months;
   if (!Number.isSafeInteger(subtotal)) throw new Error('invalid amount');
   const periodEnd = addBillingMonths(now, months);
+  let releasedHolds: ReturnType<typeof releaseExpiredCouponHolds> = [];
   const run = db.transaction(() => {
     const existingInTx = findExistingOrderByIdempotencyKey(db, accountId, idempotencyKey, expected);
     if (existingInTx) return existingInTx;
@@ -132,6 +142,9 @@ export function createOrder(
     }
     if (latest.provision_config?.billingType === 'pay_by_play' && months !== 1) {
       throw new Error('pay-by-play deposit is one month');
+    }
+    if (latest.provision_config?.billingType === 'pay_by_play' && normalizedCoupon) {
+      throw new Error('invalid coupon: Mã giảm giá không áp dụng cho gói trả theo giờ chơi.');
     }
     if (latest.panel_type === 'game'
       && !gspPolicyForEggId(latest.provision_config?.eggId).sellable) {
@@ -158,6 +171,9 @@ export function createOrder(
     let discountAmount = 0;
     let charge = baseCharge + setupFee;
     if (normalizedCoupon) {
+      // Hunt62: expired 2h coupon holds release lazily here, not only
+      // when the billing sweep next runs.
+      releasedHolds = releaseExpiredCouponHolds(normalizedCoupon, now);
       const evaluated = evaluateCoupon(normalizedCoupon, baseCharge, latest.panel_type, { accountId, termMonths: months, productId: latest.id, monthlyPriceVnd: latest.monthly_price ?? undefined });
       if (!evaluated.valid) throw new Error('invalid coupon: ' + evaluated.error);
       const bumped = db.query('UPDATE coupons SET used_count = used_count + 1 WHERE code = ? AND enabled = 1 AND (max_uses = 0 OR used_count < max_uses)').run(evaluated.code);
@@ -219,6 +235,7 @@ export function createOrder(
     return { orderId, invoiceId, number, amount: charge, created: true, serviceId };
   });
   const result = run.immediate();
+  notifyReleasedCouponHolds(releasedHolds);
   if (!result) throw new Error('order not created');
   if (result.created && result.amount <= 0 && 'serviceId' in result && result.serviceId) {
     void autoProvisionService(result.serviceId, accountId, false);

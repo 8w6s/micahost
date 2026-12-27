@@ -88,6 +88,7 @@ export const errorsVi = {
   'coupon plan unavailable': 'Gói dịch vụ không khả dụng.',
   'coupon custom unavailable': 'Cấu hình tự chọn hiện không khả dụng.',
   'coupon invalid': 'Mã giảm giá không hợp lệ hoặc không áp dụng được cho đơn này.',
+  'coupon pay by play': 'Mã giảm giá không áp dụng cho gói trả theo giờ chơi.',
   // Panel (error vẫn bản địa hoá theo lang như trước; code để client tra cứu)
   'panel.infraConnFailed': 'Không thể kết nối tới máy chủ hạ tầng. Kiểm tra cấu hình và thử lại.',
   'panel.loginRequired': 'Vui lòng đăng nhập lại.',

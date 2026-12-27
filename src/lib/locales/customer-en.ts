@@ -492,7 +492,7 @@ export const customerEn = {
     customWalletEnough: 'Enough balance to pay now ({amount} remaining).',
     customWalletShort: 'Your wallet is short by {amount}.',
     planPriceRowLabel: 'Plan price',
-    couponPlanOnlyHint: 'One code per order; coupons discount the plan price, not the setup fee (where one applies). First-month codes discount only the first month and do not apply at renewal.',
+    couponPlanOnlyHint: 'One code per order; coupons discount the plan price, not the setup fee (where one applies), and do not apply to pay-by-play plans. First-month codes discount only the first month and do not apply at renewal.',
     setupRowLabel: 'Setup fee (one-time)',
     totalLabel: 'Total',
     forPrefix: 'for',

@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { calculateCustomPlanMonthlyPrice, calculateTermCharge, evaluateCoupon, isCatalogProductOrderable, listCatalogProducts } from '../../../../server/shop';
+import { calculateCustomPlanMonthlyPrice, calculateTermCharge, evaluateCoupon, isCatalogProductOrderable, listCatalogProducts, normalizeCouponCode, notifyReleasedCouponHolds, releaseExpiredCouponHolds } from '../../../../server/shop';
 import { resolveLang } from '../../../lib/i18n';
 import { RateLimiter } from '../../../../server/rate-limit';
 import { apiErrorMessage, type ApiErrorCode } from '../../../lib/api-error';
@@ -15,10 +15,11 @@ const couponErrEn = (err: string): string => {
   if (err.includes('hết lượt')) return 'This coupon code has reached its usage limit.';
   if (err.includes('tối thiểu')) return 'Order amount does not meet the minimum required for this coupon.';
   if (err.includes('không áp dụng')) return 'This coupon code does not apply to this service type.';
-  if (err.includes('chỉ dùng được một lần')) return 'This promo can be used once per account.';
-  if (err.includes('đơn đầu tiên')) return 'This promo is for your first order only.';
+  if (err.includes('chỉ dùng một lần')) return 'This promo can be used once per account.';
+  if (err.includes('đơn game/code đầu tiên')) return 'This promo is for your first game/code order only.';
   if (err.includes('Đăng nhập')) return 'Please sign in to use this coupon.';
-  if (err.includes('Code Mini') || err.includes('máy game')) return 'This promo does not apply to this product.';
+  if (err.includes('giờ chơi')) return 'Coupons do not apply to pay-by-play plans.';
+  if (err.includes('chỉ áp dụng cho gói')) return 'This promo does not apply to this product.';
   // L9: never leak a raw Vietnamese server message to EN clients.
   return 'This coupon cannot be applied.';
 };
@@ -88,7 +89,16 @@ export const GET: APIRoute = async (context) => {
     panelType = expectedPanel;
   }
   const termCalc = calculateTermCharge(monthlyPrice, term);
-  const result = evaluateCoupon(code, termCalc.finalSubtotal, panelType, { accountId: accountId ?? null, termMonths: term, productId: product.id, monthlyPriceVnd: monthlyPrice });
+  // Hunt62: preview must match checkout — no coupon on a pay-by-play
+  // deposit, and expired 2h holds release before evaluating.
+  const isPayByPlay = product.provision_config?.billingType === 'pay_by_play'
+    && context.url.searchParams.get('custom') !== '1';
+  if (!isPayByPlay) {
+    notifyReleasedCouponHolds(releaseExpiredCouponHolds(normalizeCouponCode(code)));
+  }
+  const result = isPayByPlay
+    ? { valid: false as const, error: apiErrorMessage('coupon pay by play', 'vi') }
+    : evaluateCoupon(code, termCalc.finalSubtotal, panelType, { accountId: accountId ?? null, termMonths: term, productId: product.id, monthlyPriceVnd: monthlyPrice });
   /* Unauthenticated callers get one generic invalid response so the
      endpoint is not an oracle for which codes exist/expired/exhausted.
      Signed-in customers keep the specific reason. */
