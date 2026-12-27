@@ -269,6 +269,7 @@ export function database() {
       last_status TEXT,
       last_attempt_at INTEGER,
       attempt_count INTEGER NOT NULL DEFAULT 0,
+      enabled_at INTEGER,
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS server_schedules_service ON server_schedules(service_id, created_at DESC);
@@ -535,6 +536,7 @@ export function database() {
   addColumn('services', 'display_name', 'display_name TEXT');
   addColumn('server_schedules', 'last_attempt_at', 'last_attempt_at INTEGER');
   addColumn('server_schedules', 'attempt_count', 'attempt_count INTEGER NOT NULL DEFAULT 0');
+  addColumn('server_schedules', 'enabled_at', 'enabled_at INTEGER');
   addColumn('services', 'infra_driver', 'infra_driver TEXT');
   addColumn('services', 'infra_node_id', 'infra_node_id TEXT');
   addColumn('services', 'nat_public_host', 'nat_public_host TEXT');

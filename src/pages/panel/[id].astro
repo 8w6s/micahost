@@ -259,6 +259,20 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
       }
       throw new Error(pId.errRequiresProxmox);
     }
+    /* Hunt60: disabling/deleting a schedule must stay possible after
+       the Proxmox link is detached (stale schedules otherwise cannot
+       be cleaned up); only creating one needs the live link. Every
+       schedule mutation leaves an actor event (staff included). */
+    if (intent === 'schedule-toggle') {
+      toggleServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id, form.get('enabled') === '1');
+      recordPanelOperation(service.id, account.id, `${form.get('enabled') === '1' ? 'Bật' : 'Tắt'} lịch tác vụ VPS`);
+      return redirectWith(pId.savedScheduleToggle, 'success', 'schedules');
+    }
+    if (intent === 'schedule-delete') {
+      deleteServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id);
+      recordPanelOperation(service.id, account.id, 'Xóa lịch tác vụ VPS');
+      return redirectWith(pId.savedScheduleDelete, 'success', 'schedules');
+    }
     if (!hasProxmox) throw new Error(pId.errRequiresProxmox);
 
     if (intent === 'snapshot-create') {
@@ -304,16 +318,8 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
         weekday: form.get('schedule_weekday') ? Number(form.get('schedule_weekday')) : null,
         runHour: Number(form.get('run_hour')),
         runMinute: Number(form.get('run_minute')),
-      });
+      }, account.id);
       return redirectWith(pId.savedScheduleCreate, 'success', 'schedules');
-    }
-    if (intent === 'schedule-toggle') {
-      toggleServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id, form.get('enabled') === '1');
-      return redirectWith(pId.savedScheduleToggle, 'success', 'schedules');
-    }
-    if (intent === 'schedule-delete') {
-      deleteServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id);
-      return redirectWith(pId.savedScheduleDelete, 'success', 'schedules');
     }
     return redirectWith(pId.errUnknownOp, 'error');
   } catch (error) {
@@ -460,6 +466,7 @@ let backupStorages: string[] = [];
 let proxmoxTasks: ProxmoxTask[] = [];
 let proxmoxReadError = '';
 let dockerReady = false;
+let dockerShellReady = false;
 
 if (!isGame) {
   if (hasProxmox) {
@@ -488,6 +495,7 @@ if (!isGame) {
       try {
         const cStatus = await inspectContainerCore(node, service.docker_container_id);
         dockerReady = true;
+        dockerShellReady = node.driver === 'docker';
         proxmoxStatus = {
           status: cStatus.state === 'running' ? 'running' : 'stopped',
           cpu: cStatus.cpuPercent / 100,
@@ -561,6 +569,7 @@ const pageTitle = service.display_name || service.product_name;
         tab={requestedTab}
         timeframe={timeframe}
         proxmoxReady={hasProxmox || dockerReady}
+        dockerShellReady={dockerShellReady}
         proxmoxReadError={proxmoxReadError}
         proxmoxStatus={proxmoxStatus}
         vmConfig={vmConfig}

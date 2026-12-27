@@ -386,6 +386,9 @@ export interface ServerSchedule {
   last_status: string | null;
   last_attempt_at: number | null;
   attempt_count: number;
+  /** Hunt60: when the schedule was last switched on (create/enable);
+   *  the runner never retro-fires a slot from before this moment. */
+  enabled_at?: number | null;
   created_at: number;
 }
 
@@ -5041,6 +5044,7 @@ export function createServerSchedule(
   serviceId: string,
   accountId: number,
   input: { name: string; action: string; frequency: string; weekday?: number | null; runHour: number; runMinute: number },
+  actorId: number = accountId,
 ) {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const name = input.name.trim().replace(/\s+/g, ' ');
@@ -5063,10 +5067,10 @@ export function createServerSchedule(
     if (count >= 12) throw new Error('schedule limit reached');
     const now = Date.now();
     db.query(`INSERT INTO server_schedules
-      (id, service_id, account_id, name, action, frequency, weekday, run_hour, run_minute, enabled, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`)
-      .run(randomUUID(), serviceId, accountId, name, input.action, input.frequency, weekday, input.runHour, input.runMinute, now);
-    recordServiceEvent(db, serviceId, accountId, 'status', existing.status, existing.status, `Tạo lịch tác vụ "${name}" (${input.action})`, now);
+      (id, service_id, account_id, name, action, frequency, weekday, run_hour, run_minute, enabled, enabled_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
+      .run(randomUUID(), serviceId, accountId, name, input.action, input.frequency, weekday, input.runHour, input.runMinute, now, now);
+    recordServiceEvent(db, serviceId, actorId, 'status', existing.status, existing.status, `Tạo lịch tác vụ "${name}" (${input.action})`, now);
   });
   run.immediate();
 }
@@ -5074,8 +5078,8 @@ export function createServerSchedule(
 export function toggleServerSchedule(scheduleId: string, serviceId: string, accountId: number, enabled: boolean) {
   if (!/^[0-9a-f-]{36}$/i.test(scheduleId) || !isValidServiceId(serviceId)) throw new Error('invalid schedule');
   const result = database().query(
-    'UPDATE server_schedules SET enabled = ? WHERE id = ? AND service_id = ? AND account_id = ?'
-  ).run(enabled ? 1 : 0, scheduleId, serviceId, accountId);
+    'UPDATE server_schedules SET enabled = ?, enabled_at = CASE WHEN ? = 1 THEN ? ELSE enabled_at END WHERE id = ? AND service_id = ? AND account_id = ?'
+  ).run(enabled ? 1 : 0, enabled ? 1 : 0, Date.now(), scheduleId, serviceId, accountId);
   if (!result.changes) throw new Error('schedule not found');
 }
 
@@ -5118,6 +5122,14 @@ export async function runDueServerSchedules(now = Date.now()) {
     const scheduledDay = scheduledAt < vnTodayStart ? (currentDay + 6) % 7 : currentDay;
 
     if (now - scheduledAt > runWindow) continue;
+    /* Hunt60: a schedule created (or re-enabled) minutes after its slot
+       must not retro-fire inside the catch-up window — a 05:00 shutdown
+       created at 05:10 first runs tomorrow, not immediately. Catch-up
+       still applies to schedules that already existed at the slot. */
+    if (scheduledAt < Math.max(item.created_at, item.enabled_at ?? 0)) continue;
+    /* Hunt60: skip without burning attempts when no Proxmox link is
+       configured at all (config removed after the runner started). */
+    if (!proxmoxConfigured(item.proxmox_node)) continue;
     if (item.frequency === 'weekly' && item.weekday !== scheduledDay) continue;
     if (item.last_run_at !== null && item.last_run_at >= scheduledAt) continue;
     /* Cho phép thử lại trong cửa sổ 30 phút nhưng giới hạn số lần để lỗi kéo dài không gọi Proxmox liên tục. */
@@ -5145,7 +5157,7 @@ export async function runDueServerSchedules(now = Date.now()) {
       let task: ProxmoxPowerTask;
       if (item.action === 'snapshot') {
         const localRunDate = new Date(scheduledAt + offset).toISOString().slice(0, 10).replaceAll('-', '');
-        const snapName = `auto_${localRunDate}_${String(item.run_hour).padStart(2, '0')}${String(item.run_minute).padStart(2, '0')}`;
+        const snapName = `auto_${localRunDate}_${String(item.run_hour).padStart(2, '0')}${String(item.run_minute).padStart(2, '0')}_${item.id.slice(0, 8)}`;
         task = await createProxmoxSnapshot(item.proxmox_node, item.proxmox_vmid, snapName, `Lịch: ${item.name}`, { pruneOldest: true });
       } else if (item.action === 'backup') {
         task = await createProxmoxBackup(item.proxmox_node, item.proxmox_vmid, undefined, `micahost-auto-${item.service_id.slice(0, 12)}`, { pruneOldest: true });
@@ -8857,7 +8869,7 @@ export function adminToggleServerSchedule(adminUserId: number, scheduleId: strin
   ).get(scheduleId);
   if (!row) throw new Error('Không tìm thấy lịch tác vụ.');
   const nextEnabled = row.enabled === 1 ? 0 : 1;
-  db.query('UPDATE server_schedules SET enabled = ? WHERE id = ?').run(nextEnabled, scheduleId);
+  db.query('UPDATE server_schedules SET enabled = ?, enabled_at = CASE WHEN ? = 1 THEN ? ELSE enabled_at END WHERE id = ?').run(nextEnabled, nextEnabled, Date.now(), scheduleId);
   recordAdminAudit(adminUserId, nextEnabled ? 'Bật lịch tác vụ máy chủ' : 'Tạm dừng lịch tác vụ máy chủ', 'schedule', scheduleId, row.name);
   return { enabled: nextEnabled === 1 };
 }

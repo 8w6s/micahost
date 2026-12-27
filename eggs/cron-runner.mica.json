@@ -3,7 +3,7 @@
   "id": "cron-runner",
   "name": "Cron / Scheduled Tool",
   "author": "Micahost",
-  "description": "Chạy tool theo lịch (cron expression): cào dữ liệu nhẹ, gửi thông báo, đồng bộ. Giữa các lần chạy container ngủ để tiết kiệm.",
+  "description": "Chạy tool theo lịch cron (giờ Việt Nam, mặc định mỗi 15 phút): cào dữ liệu nhẹ, gửi thông báo, đồng bộ. Đổi lịch/lệnh bằng tệp cron.json trong panel; tiến trình chờ lịch luôn chạy, job tối đa 10 phút/lần.",
   "dockerImages": {
     "Bun 1": "oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
     "Node 22": "node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"
@@ -17,7 +17,7 @@
   "variables": [
     {
       "name": "Lịch cron",
-      "description": "Cron 5 trường (phút giờ ngày tháng thứ), giờ Asia/Ho_Chi_Minh. Tối thiểu mỗi 5 phút.",
+      "description": "Cron 5 trường (phút giờ ngày tháng thứ), giờ Asia/Ho_Chi_Minh, tối thiểu mỗi 5 phút. Sửa cron.json trong panel để đổi lịch đang chạy.",
       "envVariable": "CRON_EXPRESSION",
       "defaultValue": "*/15 * * * *",
       "userViewable": true,
@@ -26,7 +26,7 @@
     },
     {
       "name": "Lệnh chạy",
-      "description": "Lệnh tool chạy mỗi lần tới lịch (một tiến trình duy nhất, timeout 10 phút)",
+      "description": "Lệnh tool chạy mỗi lần tới lịch (một tiến trình duy nhất, timeout 10 phút). Sửa cron.json trong panel để đổi lệnh đang chạy.",
       "envVariable": "CRON_COMMAND",
       "defaultValue": "bun run job.ts",
       "userViewable": true,
@@ -130,9 +130,10 @@
     },
     "files": {
       "templates": {
-        "mica-cron.mjs": "// Mica Cron runner: đọc CRON_EXPRESSION + CRON_COMMAND, chạy 1 tiến trình/lần,\n// timeout 10 phút, không chạy chồng. Hỗ trợ *, */n, số, danh sách a,b và khoảng a-b.\nimport { spawn } from 'node:child_process';\nconst expr = (process.env.CRON_EXPRESSION || '*/15 * * * *').trim().split(/\\s+/);\nconst cmd = process.env.CRON_COMMAND || 'bun run job.ts';\nconst field = (spec, value) => spec.split(',').some((part) => {\n  const [range, stepRaw] = part.split('/');\n  const step = stepRaw ? Number(stepRaw) : 1;\n  if (range === '*') return value % step === 0;\n  if (range.includes('-')) { const [a, b] = range.split('-').map(Number); return value >= a && value <= b && (value - a) % step === 0; }\n  return Number(range) === value;\n});\nlet running = false;\nconst tick = () => {\n  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));\n  const due = field(expr[0], now.getMinutes()) && field(expr[1], now.getHours())\n    && field(expr[2], now.getDate()) && field(expr[3], now.getMonth() + 1) && field(expr[4], now.getDay());\n  if (!due || running) return;\n  running = true;\n  console.log(`[cron] run: ${cmd}`);\n  const child = spawn('/bin/sh', ['-c', cmd], { stdio: 'inherit', env: process.env });\n  const killer = setTimeout(() => child.kill('SIGKILL'), 10 * 60_000);\n  child.on('exit', (code) => { clearTimeout(killer); running = false; console.log(`[cron] job done (exit ${code})`); });\n};\nconsole.log(`cron ready: ${expr.join(' ')} -> ${cmd}`);\nsetInterval(tick, 20_000);\n",
+        "mica-cron.mjs": "// Mica Cron runner: lịch theo giờ Asia/Ho_Chi_Minh.\n// Đổi lịch/lệnh: sửa cron.json trong trình quản lý tệp (expression/command),\n// hoặc biến CRON_EXPRESSION/CRON_COMMAND khi Micahost cấp lại container.\n// Cron 5 trường (phút giờ ngày tháng thứ), hỗ trợ *, */n, số, a,b và a-b;\n// thứ 0 hoặc 7 = Chủ nhật; ngày + thứ cùng giới hạn thì chạy khi một trong\n// hai khớp (chuẩn cron). Tối thiểu 5 phút/lần, mỗi phút lịch chỉ chạy 1 lần,\n// một tiến trình/lần, timeout 10 phút, không chạy chồng.\nimport { spawn } from 'node:child_process';\nimport { readFileSync } from 'node:fs';\nconst RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];\nconst parseField = (spec, [lo, hi]) => {\n  const values = new Set();\n  for (const part of String(spec).split(',')) {\n    const [range, stepRaw, ...extra] = part.split('/');\n    const step = stepRaw === undefined ? 1 : Number(stepRaw);\n    if (extra.length || !Number.isInteger(step) || step < 1) return null;\n    let a; let b;\n    if (range === '*') { a = lo; b = hi; }\n    else if (range.includes('-')) { [a, b] = range.split('-').map(Number); }\n    else { a = Number(range); b = stepRaw === undefined ? a : hi; }\n    if (!Number.isInteger(a) || !Number.isInteger(b) || a < lo || b > hi || a > b) return null;\n    for (let v = a; v <= b; v += step) values.add(v === 7 && hi === 7 ? 0 : v);\n  }\n  return values.size ? values : null;\n};\nconst parseExpr = (expr) => {\n  const fields = String(expr || '').trim().split(/\\s+/);\n  if (fields.length !== 5) return null;\n  const parsed = fields.map((f, i) => parseField(f, RANGES[i]));\n  return parsed.every(Boolean) ? { fields, parsed } : null;\n};\nconst loadConfig = () => {\n  let file = {};\n  try { file = JSON.parse(readFileSync(new URL('./cron.json', import.meta.url), 'utf8')) || {}; } catch {}\n  return {\n    expression: typeof file.expression === 'string' && file.expression.trim()\n      ? file.expression : (process.env.CRON_EXPRESSION || '*/15 * * * *'),\n    command: typeof file.command === 'string' && file.command.trim()\n      ? file.command : (process.env.CRON_COMMAND || 'bun run job.ts'),\n  };\n};\nlet running = false;\nlet lastFiredKey = '';\nlet lastRunAt = 0;\nlet warned = '';\nconst tick = () => {\n  const { expression, command } = loadConfig();\n  const cron = parseExpr(expression);\n  if (!cron) {\n    if (warned !== expression) { warned = expression; console.error(`[cron] lịch không hợp lệ, không chạy: ${expression}`); }\n    return;\n  }\n  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));\n  const domRestricted = cron.fields[2] !== '*';\n  const dowRestricted = cron.fields[4] !== '*';\n  const dayOk = domRestricted && dowRestricted\n    ? cron.parsed[2].has(now.getDate()) || cron.parsed[4].has(now.getDay())\n    : cron.parsed[2].has(now.getDate()) && cron.parsed[4].has(now.getDay());\n  const due = cron.parsed[0].has(now.getMinutes()) && cron.parsed[1].has(now.getHours())\n    && dayOk && cron.parsed[3].has(now.getMonth() + 1);\n  if (!due || running) return;\n  const key = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()} ${now.getHours()}:${now.getMinutes()}`;\n  if (key === lastFiredKey) return;\n  if (Date.now() - lastRunAt < 5 * 60_000) {\n    if (warned !== `min:${expression}`) { warned = `min:${expression}`; console.log('[cron] bỏ qua: tối thiểu 5 phút giữa hai lần chạy'); }\n    return;\n  }\n  lastFiredKey = key;\n  lastRunAt = Date.now();\n  running = true;\n  console.log(`[cron] run: ${command}`);\n  const child = spawn('/bin/sh', ['-c', command], { stdio: 'inherit', env: process.env });\n  const killer = setTimeout(() => child.kill('SIGKILL'), 10 * 60_000);\n  child.on('error', (err) => { clearTimeout(killer); running = false; console.error(`[cron] không chạy được lệnh: ${err.message}`); });\n  child.on('exit', (code) => { clearTimeout(killer); running = false; console.log(`[cron] job done (exit ${code})`); });\n};\nconst boot = loadConfig();\nconsole.log(`cron ready: ${boot.expression} -> ${boot.command} (Asia/Ho_Chi_Minh, sửa cron.json để đổi)`);\nsetInterval(tick, 20_000);\n",
         "job.ts": "// Tool mẫu chạy theo lịch — thay bằng code của bạn.\nconsole.log('job done', new Date().toISOString());\n",
-        "package.json": "{\n  \"name\": \"cron-tool\",\n  \"private\": true\n}\n"
+        "package.json": "{\n  \"name\": \"cron-tool\",\n  \"private\": true\n}\n",
+        "cron.json": "{\n  \"expression\": \"*/15 * * * *\",\n  \"command\": \"bun run job.ts\"\n}\n"
       },
       "backupPaths": [
         "data"

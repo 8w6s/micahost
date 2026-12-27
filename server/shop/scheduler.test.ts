@@ -70,8 +70,10 @@ function insertSchedule(): string {
     .run(orderId, accountId, now);
   db.query("INSERT INTO services (id, order_id, account_id, product_name, kind, location, cpu, ram, disk, status, created_at, expires_at, proxmox_node, proxmox_vmid) VALUES (?, ?, ?, 'Scheduler test', 'vps', 'test', '-', '-', '-', 'active', ?, ?, 'pve1', 101)")
     .run(serviceId, orderId, accountId, now, scheduledAt + 30 * 86_400_000);
+  // Hunt60: fixture schedule pre-exists its slot (a schedule created
+  // after the slot must not retro-fire inside the catch-up window).
   db.query("INSERT INTO server_schedules (id, service_id, account_id, name, action, frequency, weekday, run_hour, run_minute, enabled, created_at) VALUES (?, ?, ?, 'Test reboot', 'reboot', 'daily', NULL, 10, 0, 1, ?)")
-    .run(scheduleId, serviceId, accountId, now);
+    .run(scheduleId, serviceId, accountId, scheduledAt - 86_400_000);
   return scheduleId;
 }
 

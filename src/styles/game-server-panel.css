@@ -428,7 +428,7 @@
 
 .game-tab-card { padding: 0 18px 20px; overflow-x: clip; }
 .game-tab-card > .game-card-heading { margin: 0 -18px; }
-.gp-settings-card { padding: 0 18px 18px; }
+.gp-settings-card { padding: 0 18px 18px; scroll-margin-top: 84px; }
 .gp-settings-card > .gp-card-head-compact { padding: 18px 18px 12px; }
 .gp-settings-card > .gp-card-head-compact h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
 .gp-settings-card > .gp-card-head-compact p { margin: 5px 0 0; font-size: 13px; line-height: 1.5; color: var(--dim); }
