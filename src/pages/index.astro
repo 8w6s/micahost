@@ -75,9 +75,11 @@ const payMethods = [
 const payClaim = checkoutAvailable && payMethods.length
   ? (lang === 'en' ? `pay by ${payMethods.join(' / ')}` : `thanh toán ${payMethods.join(' / ')}`)
   : (lang === 'en' ? 'payment methods shown at checkout' : 'phương thức thanh toán hiện ở bước thanh toán');
-const heroDesc = vpsEnabled
-  ? (lang === 'en' ? `Game servers by session or play hours, code/bot, hosting and Cloud VPS. Specs and prices are listed per plan; ${payClaim}.` : `Server game theo buổi hoặc giờ chơi, code/bot, hosting và Cloud VPS. Cấu hình và giá ghi rõ theo gói; ${payClaim}.`)
-  : (lang === 'en' ? `Game servers by session or play hours, plus code/bot and hosting. Specs and prices are listed per plan; ${payClaim}.` : `Server game theo buổi hoặc giờ chơi, thêm code/bot và hosting. Cấu hình và giá ghi rõ theo gói; ${payClaim}.`);
+// Hero copy (user 2026-12-27): solo or group, session/play-hours/month
+// up front; split-bill is one feature in the panel demo, not the hook.
+const heroDesc = lang === 'en'
+  ? `One session, by play hours, or a whole month — solo or with a group. ${vpsEnabled ? 'Plus code/bot, hosting and Cloud VPS. ' : 'Plus code/bot and hosting. '}Specs and prices are listed per plan; ${payClaim}.`
+  : `Một buổi, theo giờ chơi, hoặc cả tháng — chơi một mình hay cùng nhóm. ${vpsEnabled ? 'Thêm code/bot, hosting và Cloud VPS. ' : 'Thêm code/bot và hosting. '}Cấu hình và giá ghi rõ theo gói; ${payClaim}.`;
 
 const questions = [
   vpsEnabled
@@ -112,47 +114,87 @@ const questions = [
           <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'Game servers, code/bot, hosting, Cloud VPS' : 'Server game, code/bot, hosting, Cloud VPS') : (lang === 'en' ? 'Game servers, code/bot, hosting' : 'Server game, code/bot, hosting')}</p>
           <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{heroDesc}</p>
-          {hasPublishedPlans
-            ? <div class="hero-actions"><a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a><a class="plain-link" href="/games/">{m.landing.heroGames} <Icon name="mica-gamepad" /></a></div>
-            : <div class="hero-actions"><a class="button button-primary" href="/games/">{m.landing.heroGamesInterest} <Icon name="mica-gamepad" /></a><a class="plain-link" href="#services">{m.landing.servicesHeading} <Icon name="mica-server" /></a></div>}
+          {/* One CTA: plans when selling, games/interest before launch. */}
+          <div class="hero-actions">{hasPublishedPlans
+            ? <a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a>
+            : <a class="button button-primary" href="/games/">{m.landing.heroGamesInterest} <Icon name="mica-gamepad" /></a>}</div>
           <p class="hero-price-line">{heroPriceLine(heroLive ? m.landing.heroPreviewSessionPrice : m.landing.heroPreviewSessionPriceDraft)}</p>
         </div>
         <div class="hero-art">
           {/* Product preview is the hero visual (SSR, first paint).
               Data is illustrative, labelled as such. */}
-          <figure class="hero-fallback" aria-label={m.landing.heroPreviewAria}>
-            <div class="hero-fallback-head">
-              <span class="hero-fallback-title"><Icon name="mica-console" size={15} /> mica-agent · Singapore</span>
-              <span class="hero-fallback-demo">{m.landing.heroPreviewDemo}</span>
-              <span class="hero-fallback-online"><i></i>Online</span>
+          <figure class="hero-demo" data-hero-demo aria-label={m.landing.heroPreviewAria}>
+            <div class="hero-demo-head">
+              <span class="hero-demo-title"><Icon name="mica-console" size={15} /> mica-agent · Singapore</span>
+              <span class="hero-demo-badge">{m.landing.heroPreviewDemo}</span>
+              <span class="hero-demo-online"><i></i>Online</span>
             </div>
-            <div class="hero-fallback-server">
-              <span class="hero-fallback-server-icon"><Icon name="mica-gamepad" size={20} /></span>
-              <span class="hero-fallback-server-meta"><strong>Survival SMP</strong><small>Paper 1.21 · play.micahost</small></span>
-              <span class="hero-fallback-tps"><strong>20.0</strong><small>TPS</small></span>
+            <div class="hero-demo-server">
+              <span class="hero-demo-server-icon"><Icon name="mica-gamepad" size={20} /></span>
+              <span class="hero-demo-server-meta"><strong>Survival SMP</strong><small>Paper 1.21 · play.micahost</small></span>
+              <span class="hero-demo-tps"><strong>20.0</strong><small>TPS</small></span>
             </div>
-            <div class="hero-fallback-stats">
+            <div class="hero-demo-stats">
               <div><span><Icon name="mica-users" size={14} /> {m.landing.heroPreviewPlayers}</span><strong>12/40</strong></div>
-              <div><span><Icon name="mica-ram" size={14} /> RAM</span><strong>3.1 / 8 GB</strong><i class="hero-fallback-bar"><b style="width:39%"></b></i></div>
-              <div><span><Icon name="mica-cpu" size={14} /> CPU</span><strong>24%</strong><i class="hero-fallback-bar is-cpu"><b style="width:24%"></b></i></div>
+              <div><span><Icon name="mica-ram" size={14} /> RAM</span><strong>3.1 / 8 GB</strong><i class="hero-demo-bar"><b style="width:39%"></b></i></div>
+              <div><span><Icon name="mica-cpu" size={14} /> CPU</span><strong>24%</strong><i class="hero-demo-bar is-cpu"><b style="width:24%"></b></i></div>
             </div>
-            <div class="hero-fallback-log">
-              <p><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</p>
-              <p><span>[23:08:40 INFO]:</span> Player01 joined the game</p>
-              <p class="is-ok"><span>[mica]:</span> {m.landing.heroPreviewBackup}</p>
+            {/* Sequential preview: console -> resources -> split bill.
+                No-JS / reduced motion shows all three stacked; JS cycles. */}
+            <div class="hero-demo-stage">
+              <div class="hero-demo-panel is-active" data-hero-panel>
+                <div class="hero-demo-log">
+                  <p><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</p>
+                  <p><span>[23:08:40 INFO]:</span> Player01 joined the game</p>
+                  <p><span>[23:09:02 INFO]:</span> Player02 joined the game</p>
+                  <p><span>[23:11:47 INFO]:</span> Player01 has made the advancement [Diamonds!]</p>
+                  <p class="is-ok"><span>[mica]:</span> {m.landing.heroPreviewBackup}</p>
+                  <p class="hero-demo-prompt"><span>&gt;</span> <i aria-hidden="true"></i></p>
+                </div>
+              </div>
+              <div class="hero-demo-panel" data-hero-panel>
+                <div class="hero-demo-chart-head">
+                  <span><i class="is-ram"></i>RAM <strong>3.1 GB</strong></span>
+                  <span><i class="is-cpu"></i>CPU <strong>24%</strong></span>
+                  <span class="hero-demo-chart-tps">20.0 TPS</span>
+                </div>
+                <svg class="hero-demo-chart" viewBox="0 0 480 132" role="img" aria-label={m.landing.heroChartAria} preserveAspectRatio="none">
+                  <path class="hero-demo-grid" d="M0 33H480M0 66H480M0 99H480" />
+                  <path class="hero-demo-area" d="M0 96 C60 88 90 52 150 58 C210 64 240 30 300 38 C360 46 390 66 480 44 L480 132 L0 132 Z" />
+                  <path class="hero-demo-line is-ram" d="M0 96 C60 88 90 52 150 58 C210 64 240 30 300 38 C360 46 390 66 480 44" />
+                  <path class="hero-demo-line is-cpu" d="M0 112 C70 104 110 118 170 100 C230 82 270 104 330 92 C390 80 430 96 480 84" />
+                </svg>
+                <div class="hero-demo-chart-axis" aria-hidden="true"><span>23:00</span><span>23:30</span><span>00:00</span></div>
+              </div>
+              <div class="hero-demo-panel" data-hero-panel>
+                <div class="hero-demo-split">
+                  <span class="hero-demo-split-icon"><Icon name="mica-qr" size={16} /></span>
+                  <span class="hero-demo-split-meta">
+                    <strong>{m.landing.heroPreviewSession}</strong>
+                    <i class="hero-demo-bar is-split"><b style="width:75%"></b></i>
+                  </span>
+                  <span class="hero-demo-avatars" aria-hidden="true"><i>M</i><i>A</i><i>K</i><i class="is-pending">?</i></span>
+                  <span class="hero-demo-split-amount"><strong>{m.landing.heroPreviewSplitPaid}</strong><small>{heroPerPerson}</small></span>
+                </div>
+                <ul class="hero-demo-split-people">
+                  <li><i aria-hidden="true">M</i><span>{heroPerPerson}</span><strong>{m.landing.heroPaid}</strong></li>
+                  <li><i aria-hidden="true">A</i><span>{heroPerPerson}</span><strong>{m.landing.heroPaid}</strong></li>
+                  <li><i aria-hidden="true">K</i><span>{heroPerPerson}</span><strong>{m.landing.heroPaid}</strong></li>
+                  <li class="is-pending"><i aria-hidden="true">?</i><span>{heroPerPerson}</span><strong>{m.landing.heroPending}</strong></li>
+                </ul>
+                <p class="hero-demo-split-note">{m.landing.heroSplitNote}</p>
+              </div>
             </div>
-            <div class="hero-fallback-split">
-              <span class="hero-fallback-split-icon"><Icon name="mica-qr" size={16} /></span>
-              <span class="hero-fallback-split-meta">
-                <strong>{m.landing.heroPreviewSession}</strong>
-                <i class="hero-fallback-bar is-split"><b style="width:75%"></b></i>
-              </span>
-              <span class="hero-fallback-avatars" aria-hidden="true"><i>M</i><i>A</i><i>K</i><i class="is-pending">?</i></span>
-              <span class="hero-fallback-split-amount"><strong>{m.landing.heroPreviewSplitPaid}</strong><small>{heroPerPerson}</small></span>
-            </div>
-            <div class="hero-fallback-chips">
-              <span><Icon name="mica-bolt" size={14} /> {m.landing.heroPreviewPayByPlay}</span>
-              <span><Icon name="mica-moon" size={14} /> {m.landing.heroPreviewAutoSleep}</span>
+            <div class="hero-demo-foot">
+              <div class="hero-demo-steps" role="group" aria-label={m.landing.heroStepsAria}>
+                <button type="button" data-hero-step aria-pressed="true"><span>{m.landing.heroStepConsole}</span><i aria-hidden="true"></i></button>
+                <button type="button" data-hero-step aria-pressed="false"><span>{m.landing.heroStepChart}</span><i aria-hidden="true"></i></button>
+                <button type="button" data-hero-step aria-pressed="false"><span>{m.landing.heroStepSplit}</span><i aria-hidden="true"></i></button>
+              </div>
+              <div class="hero-demo-chips">
+                <span><Icon name="mica-bolt" size={14} /> {m.landing.heroPreviewPayByPlay}</span>
+                <span><Icon name="mica-moon" size={14} /> {m.landing.heroPreviewAutoSleep}</span>
+              </div>
             </div>
           </figure>
         </div>
@@ -225,6 +267,44 @@ const questions = [
     </div>
   </footer>
   <script>
+    // Hero panel demo: cycle console -> resources -> split bill.
+    // Pauses offscreen, on hover/focus, after a manual pick, and
+    // never starts under reduced motion (panels stay stacked).
+    const heroDemo = document.querySelector<HTMLElement>('[data-hero-demo]');
+    if (heroDemo && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const panels = [...heroDemo.querySelectorAll<HTMLElement>('[data-hero-panel]')];
+      const steps = [...heroDemo.querySelectorAll<HTMLButtonElement>('[data-hero-step]')];
+      let current = 0;
+      let timer: ReturnType<typeof setInterval> | undefined;
+      let manual = false;
+      const show = (index: number) => {
+        current = index;
+        panels.forEach((panel, i) => panel.classList.toggle('is-active', i === index));
+        steps.forEach((step, i) => {
+          step.setAttribute('aria-pressed', String(i === index));
+          step.classList.remove('is-running');
+          if (i === index && !manual) void step.offsetWidth;
+          if (i === index && !manual) step.classList.add('is-running');
+        });
+      };
+      const stop = () => { clearInterval(timer); timer = undefined; };
+      const start = () => {
+        if (manual || timer) return;
+        show(current);
+        timer = setInterval(() => show((current + 1) % panels.length), 3600);
+      };
+      heroDemo.classList.add('is-sequential');
+      steps.forEach((step, i) => step.addEventListener('click', () => {
+        manual = true; stop(); show(i);
+      }));
+      heroDemo.addEventListener('pointerenter', stop);
+      heroDemo.addEventListener('pointerleave', start);
+      heroDemo.addEventListener('focusin', stop);
+      heroDemo.addEventListener('focusout', start);
+      new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting) start(); else stop();
+      }, { threshold: 0.35 }).observe(heroDemo);
+    }
     const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
     const planList = document.querySelector<HTMLElement>('[data-plan-list]');
     const emptyState = document.querySelector<HTMLElement>('[data-filter-empty]');
